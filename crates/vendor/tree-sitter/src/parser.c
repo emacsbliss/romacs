@@ -650,6 +650,11 @@ static Subtree ts_parser__reuse_node(
         reusable_node_advance(&self->reusable_node);
         ts_parser__breakdown_top_of_stack(self, version);
         *state = ts_stack_state(self->stack, version);
+      } else if (ts_subtree_extra(result)) {
+        // Inside a non-terminal extra, a breakdown can't reach a reused node before the extra, so
+        // break that node down now: where it ends depended on the token after the extra.
+        ts_parser__breakdown_top_of_stack(self, version);
+        *state = ts_stack_state(self->stack, version);
       }
       continue;
     }
@@ -657,6 +662,13 @@ static Subtree ts_parser__reuse_node(
     TSSymbol leaf_symbol = ts_subtree_leaf_symbol(result);
     ts_language_table_entry(self->language, *state, leaf_symbol, table_entry);
     if (!ts_parser__can_reuse_first_leaf(self, *state, result, table_entry)) {
+      if (ts_subtree_extra(result) && ts_subtree_child_count(result) > 0) {
+        // This non-terminal extra will be parsed again, and inside it, a breakdown can't reach a
+        // reused node before the extra, so break that node down now: where it ends depended on the
+        // token after the extra.
+        ts_parser__breakdown_top_of_stack(self, version);
+        *state = ts_stack_state(self->stack, version);
+      }
       reusable_node_advance_past_leaf(&self->reusable_node);
       break;
     }
