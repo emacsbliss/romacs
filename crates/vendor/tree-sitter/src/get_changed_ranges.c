@@ -353,6 +353,25 @@ static void iterator_advance(Iterator *self) {
   }
 }
 
+// Ascends both iterators through each parent that both trees share at the same position.
+static void iterator_ascend_shared(Iterator *old_iter, Iterator *new_iter) {
+  if (old_iter->in_padding || new_iter->in_padding) return;
+  for (;;) {
+    uint32_t old_size = old_iter->cursor.stack.size, new_size = new_iter->cursor.stack.size;
+    if (old_size < 2 || new_size < 2) return;
+    // A stack runs from the root to the iterator's node, so the parent is second from the top.
+    const TreeCursorEntry *old_parent = array_get(&old_iter->cursor.stack, old_size - 2);
+    const TreeCursorEntry *new_parent = array_get(&new_iter->cursor.stack, new_size - 2);
+    // Parents are never inline, so equal pointers mean the same node.
+    if (
+      old_parent->subtree->ptr != new_parent->subtree->ptr ||
+      old_parent->position.bytes != new_parent->position.bytes
+    ) return;
+    iterator_ascend(old_iter);
+    iterator_ascend(new_iter);
+  }
+}
+
 typedef enum {
   IteratorDiffers,
   IteratorMayDiffer,
@@ -492,6 +511,7 @@ unsigned ts_subtree_get_changed_ranges(
       // If the subtrees are definitely identical, move to the end
       // of both subtrees.
       case IteratorMatches:
+        iterator_ascend_shared(&old_iter, &new_iter);
         next_position = iterator_end_position(&old_iter);
         break;
 
