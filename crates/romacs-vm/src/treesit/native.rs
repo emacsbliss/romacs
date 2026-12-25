@@ -454,6 +454,7 @@ impl Parser {
         let mut run = Progress::new(bound, memory::held());
         let (mut stopped, mut within) = (false, true);
         let mut progress = |state: &tree_sitter::ParseState| {
+            if state.again() { run.begin_again(); }
             within = run.check(runtime_field(state.current_byte_offset()), state.balancing(), &reads, memory::held());
             stopped = stop();
             if stopped || !within { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }

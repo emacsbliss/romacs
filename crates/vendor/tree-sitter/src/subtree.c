@@ -492,6 +492,8 @@ void ts_subtree_summarize_children(
 
     if (ts_subtree_fragile_left(first_child)) self.ptr->fragile_left = true;
     if (ts_subtree_fragile_right(last_child)) self.ptr->fragile_right = true;
+    if (!first_child.data.is_inline && first_child.ptr->list_left) self.ptr->list_left = true;
+    if (!last_child.data.is_inline && last_child.ptr->list_right) self.ptr->list_right = true;
 
     if (
       self.ptr->child_count >= 2 &&
@@ -623,13 +625,20 @@ void ts_subtree_release(SubtreePool *pool, Subtree self) {
   }
 }
 
-int ts_subtree_compare(Subtree left, Subtree right, SubtreePool *pool) {
+// Sets `met_list` when the answer may depend on how a repetition is grouped, or, with `any_list`,
+// when it comes to any repetition that the two do not share.
+int ts_subtree_compare(Subtree left, Subtree right, SubtreePool *pool, bool any_list, bool *met_list) {
   array_push(&pool->tree_stack, ts_subtree_to_mut_unsafe(left));
   array_push(&pool->tree_stack, ts_subtree_to_mut_unsafe(right));
 
   while (pool->tree_stack.size > 0) {
     right = ts_subtree_from_mut(array_pop(&pool->tree_stack));
     left = ts_subtree_from_mut(array_pop(&pool->tree_stack));
+
+    if (left.ptr != right.ptr && ts_subtree_symbol(left) == ts_subtree_symbol(right) && (any_list
+      ? ts_subtree_is_list(left) || ts_subtree_is_list(right)
+      : ts_subtree_is_regrouped(left) || ts_subtree_is_regrouped(right)
+    )) *met_list = true;
 
     int result = 0;
     if (ts_subtree_symbol(left) < ts_subtree_symbol(right)) result = -1;
@@ -738,6 +747,8 @@ Subtree ts_subtree_edit(Subtree self, const TSInputEdit *input_edit, SubtreePool
         data->extra = result.data.extra;
         data->fragile_left = false;
         data->fragile_right = false;
+        data->list_left = false;
+        data->list_right = false;
         data->has_changes = false;
         data->has_external_tokens = false;
         data->depends_on_column = result.data.depends_on_column;

@@ -122,6 +122,9 @@ typedef struct {
   bool extra : 1;
   bool fragile_left : 1;
   bool fragile_right : 1;
+  // Starts or ends with a repetition that may be regrouped; both on the repetition itself.
+  bool list_left : 1;
+  bool list_right : 1;
   bool has_changes : 1;
   bool has_external_tokens : 1;
   bool has_external_scanner_state_change : 1;
@@ -218,7 +221,7 @@ Subtree ts_subtree_new_missing_leaf(
 MutableSubtree ts_subtree_make_mut(SubtreePool *pool, Subtree self);
 void ts_subtree_retain(Subtree self);
 void ts_subtree_release(SubtreePool *pool, Subtree self);
-int ts_subtree_compare(Subtree left, Subtree right, SubtreePool *pool);
+int ts_subtree_compare(Subtree left, Subtree right, SubtreePool *pool, bool any_list, bool *met_list);
 void ts_subtree_set_symbol(MutableSubtree *self, TSSymbol symbol, const TSLanguage *language);
 void ts_subtree_compress(MutableSubtree self, unsigned count, const TSLanguage *language, MutableSubtreeArray *stack);
 void ts_subtree_summarize_children(MutableSubtree self, const TSLanguage *language);
@@ -369,6 +372,22 @@ static inline bool ts_subtree_has_external_scanner_state_change(Subtree self) {
 
 static inline bool ts_subtree_depends_on_column(Subtree self) {
   return self.data.is_inline ? self.data.depends_on_column : self.ptr->depends_on_column;
+}
+
+static inline bool ts_subtree_is_list(Subtree self) {
+  return !self.data.is_inline && self.ptr->list_left && self.ptr->list_right;
+}
+
+// Whether `self` ends with a list of its own kind. A parse adds one item at a time, so only a list
+// that `ts_subtree_compress` regrouped, or that ends with a reused part, has that shape.
+static inline bool ts_subtree_is_regrouped(Subtree self) {
+  if (ts_subtree_child_count(self) < 2) return false;
+  Subtree last = ts_subtree_children(self)[ts_subtree_child_count(self) - 1];
+  return ts_subtree_is_list(last) && ts_subtree_symbol(last) == ts_subtree_symbol(self);
+}
+
+static inline bool ts_subtree_touches_list(Subtree self) {
+  return self.data.is_inline ? false : (self.ptr->list_left || self.ptr->list_right);
 }
 
 static inline bool ts_subtree_is_fragile(Subtree self) {

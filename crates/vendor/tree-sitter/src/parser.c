@@ -50,6 +50,9 @@ struct TSParser {
   unsigned included_range_difference_index;
   bool canceled_balancing;
   bool has_error;
+  // Whether this parse reuses no repetition, and whether it met one it cannot treat as a new one.
+  bool without_lists;
+  bool met_list;
 };
 
 typedef struct {
@@ -118,6 +121,11 @@ static bool ts_parser__breakdown_top_of_stack(
       StackSlice slice = *array_get(&pop, i);
       TSStateId state = ts_stack_state(self->stack, slice.version);
       Subtree parent = *array_front(&slice.subtrees);
+      // A parse joins two parts of a repetition before it reads on, and never has both on its stack.
+      if (
+        ts_subtree_is_list(parent) &&
+        ts_stack_may_end_with(self->stack, slice.version, ts_subtree_symbol(parent))
+      ) self->met_list = true;
 
       for (uint32_t j = 0, n = ts_subtree_child_count(parent); j < n; j++) {
         Subtree child = ts_subtree_children(parent)[j];
@@ -650,6 +658,7 @@ static Subtree ts_parser__reuse_node(
       ts_subtree_is_error(result) ||
       ts_subtree_missing(result) ||
       ts_subtree_is_fragile(result) ||
+      (self->without_lists && ts_subtree_touches_list(result)) ||
       ts_parser__has_included_range_difference(
         self,
         byte_offset,
@@ -727,7 +736,7 @@ static bool ts_parser__select_tree(TSParser *self, Subtree left, Subtree right) 
 
   if (ts_subtree_error_cost(left) > 0) return true;
 
-  int comparison = ts_subtree_compare(left, right, &self->tree_pool);
+  int comparison = ts_subtree_compare(left, right, &self->tree_pool, self->without_lists, &self->met_list);
   switch (comparison) {
     case -1:
       return false;
@@ -797,6 +806,7 @@ static StackVersion ts_parser__reduce(
   int dynamic_precedence,
   uint16_t production_id,
   bool is_fragile,
+  bool is_list,
   bool end_of_non_terminal_extra
 ) {
   uint32_t initial_version_count = ts_stack_version_count(self->stack);
@@ -876,6 +886,7 @@ static StackVersion ts_parser__reduce(
     if (end_of_non_terminal_extra && next_state == state) {
       parent.ptr->extra = true;
     }
+    if (is_list) parent.ptr->list_left = parent.ptr->list_right = true;
     if (is_fragile || pop.size > 1 || has_competitors) {
       parent.ptr->fragile_left = true;
       parent.ptr->fragile_right = true;
@@ -1052,7 +1063,7 @@ static bool ts_parser__do_all_potential_reductions(
       reduction_version = ts_parser__reduce(
         self, version, action.symbol, action.count,
         action.dynamic_precedence, action.production_id,
-        true, false
+        true, false, false
       );
     }
 
@@ -1564,11 +1575,12 @@ static bool ts_parser__advance(
           uint32_t action_count = table_entry.action_count;
           if (last_action->type == TSParseActionTypeShift && last_action->shift.repetition) action_count--;
           bool is_fragile = action_count > 1;
+          bool is_list = action_count < table_entry.action_count;
           bool end_of_non_terminal_extra = lookahead.ptr == NULL;
           StackVersion reduction_version = ts_parser__reduce(
             self, version, action.reduce.symbol, action.reduce.child_count,
             action.reduce.dynamic_precedence, action.reduce.production_id,
-            is_fragile, end_of_non_terminal_extra
+            is_fragile, is_list, end_of_non_terminal_extra
           );
           did_reduce = true;
           if (reduction_version != STACK_VERSION_NONE) {
@@ -1934,9 +1946,26 @@ void ts_parser_reset(TSParser *self) {
   }
   self->accept_count = 0;
   self->has_error = false;
+  self->without_lists = false;
+  self->met_list = false;
   self->canceled_balancing = false;
   self->parse_options = (TSParseOptions) {0};
   self->parse_state = (TSParseState) {0};
+}
+
+// Starts the parse again, reusing no repetition of the old tree.
+static void ts_parser__begin_again(TSParser *self) {
+  Subtree old_tree = self->old_tree;
+  TSParseOptions options = self->parse_options;
+  ts_subtree_retain(old_tree);
+  ts_parser_reset(self);
+  self->old_tree = old_tree;
+  self->parse_options = options;
+  self->parse_state = (TSParseState) {.payload = options.payload, .again = true};
+  self->without_lists = true;
+  self->included_range_difference_index = 0;
+  ts_parser__external_scanner_create(self);
+  reusable_node_reset(&self->reusable_node, old_tree);
 }
 
 TSTree *ts_parser_parse(
@@ -1969,11 +1998,13 @@ TSTree *ts_parser_parse(
         &self->included_range_differences
       );
       reusable_node_reset(&self->reusable_node, old_tree->root);
+      self->without_lists = old_tree->has_list_tie;
     } else {
       reusable_node_clear(&self->reusable_node);
     }
   }
 
+again:;
   uint32_t position = 0, last_position = 0, version_count = 0;
   do {
     for (
@@ -1986,6 +2017,10 @@ TSTree *ts_parser_parse(
       while (ts_stack_is_active(self->stack, version)) {
         if (!ts_parser__advance(self, version, allow_node_reuse)) {
           return NULL;
+        }
+        if (self->met_list && !self->without_lists && self->old_tree.ptr) {
+          ts_parser__begin_again(self);
+          goto again;
         }
 
         position = ts_stack_position(self->stack, version).bytes;
@@ -2033,6 +2068,7 @@ balance:
     self->lexer.included_ranges,
     self->lexer.included_range_count
   );
+  result->has_list_tie = self->without_lists && self->met_list;
   self->finished_tree = NULL_SUBTREE;
 
   ts_parser_reset(self);
