@@ -14,4 +14,18 @@
           (should-not (eq first rust-ts--flymake-proc)))
         (should (eq first rust-ts--flymake-proc))))))
 
+(ert-deftest language-flymake-releases-output-after-signal ()
+  (let* ((command '("sh" "-c" "cat >/dev/null; kill -KILL $$"))
+         (rust-ts-flymake-command command)
+         (python-flymake-command command))
+    (dolist (backend '(rust-ts-flymake python-flymake))
+      (with-temp-buffer
+        (funcall backend #'ignore)
+        (let* ((proc (if (eq backend 'rust-ts-flymake)
+                         rust-ts--flymake-proc python--flymake-proc))
+               (output (process-buffer proc)))
+          (while (accept-process-output proc 2))
+          (should (eq (process-status proc) 'signal))
+          (should-not (buffer-live-p output)))))))
+
 ;;; languages-flymake-tests.el ends here

@@ -6706,12 +6706,14 @@ REPORT-FN is Flymake's callback function."
              :command python-flymake-command
              :sentinel
              (lambda (proc _event)
-               (when (eq 'exit (process-status proc))
-                 (unwind-protect
-                     (when (with-current-buffer source
-                             (eq proc python--flymake-proc))
-                       (python--flymake-parse-output source proc report-fn))
-                   (kill-buffer (process-buffer proc)))))))
+               (when (memq (process-status proc) '(exit signal))
+                 (let ((output (process-buffer proc)))
+                   (unwind-protect
+                       (when (and (eq 'exit (process-status proc))
+                                  (buffer-live-p source) (buffer-live-p output)
+                                  (eq proc (buffer-local-value 'python--flymake-proc source)))
+                         (python--flymake-parse-output source proc report-fn))
+                     (when (buffer-live-p output) (kill-buffer output))))))))
       (process-send-region python--flymake-proc (point-min) (point-max))
       (process-send-eof python--flymake-proc))))
 
