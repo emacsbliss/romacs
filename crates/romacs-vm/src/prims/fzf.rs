@@ -391,10 +391,14 @@ mod tests {
         }
     }
 
+    /// The lists around it die too: a freed place is used again only in a
+    /// card half free (`table/open.rs`).
     #[test]
     fn a_dropped_list_s_place_is_no_other_list_s() {
-        for (collect, level) in COLLECT.into_iter().flat_map(|collect| [(collect, 0), (collect, 1)]) {
+        for ((kind, collect), level) in COLLECT.into_iter().enumerate().flat_map(|collect| [(collect, 0), (collect, 1)]) {
             let mut vm = crate::Vm::new();
+            vm.set_gc_stress(0);
+            vm.set_gc_verify(false);
             prompt(&mut vm, level, 1);
             let make = |vm: &mut crate::Vm, name| {
                 let mut cx = Leaf::new(vm);
@@ -402,13 +406,17 @@ mod tests {
                 cx.list(&[name])
             };
             collect(&mut vm, &mut []);
-            let list = make(&mut vm, "aaa");
+            let around: Vec<Value> = (0..3 * crate::table::CARD).map(|_| make(&mut vm, "aaa")).collect();
+            let list = around[around.len() / 2];
             assert_eq!(matches(&mut vm, list, "a"), 1);
             collect(&mut vm, &mut []);
-            // The prompt's list keeps its place, another's is used again.
-            let mut made = (0..10_000).map(|_| make(&mut vm, "bbb"));
-            let next = if level == 1 { made.next() } else { made.find(|&next| next == list) };
-            assert_eq!(matches(&mut vm, next.expect("the place used again"), "a"), 0);
+            let (place, dropped) = (list.payload(), !vm.has_fzf());
+            if kind != 2 { assert_eq!(place >= vm.conses.len() || vm.conses.is_free(place), level == 0, "whether the list is dead"); }
+            let next = if level == 1 && kind != 2 { make(&mut vm, "bbb") } else {
+                (0..10_000).map(|_| make(&mut vm, "bbb")).find(|&next| next == list).expect("the place used again")
+            };
+            assert_eq!(matches(&mut vm, next, "a"), 0, "collection {kind}, prompt {level}");
+            assert_eq!(dropped, level == 0 || kind == 2);
         }
     }
 
