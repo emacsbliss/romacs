@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'ert)
 (require 'romacs-server)
+(require 'romacs-buffer-switch)
 
 (defvar warm-restart-directory)
 (defvar romacs-checkpoint--inhibit-recovery)
