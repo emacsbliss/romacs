@@ -219,5 +219,5 @@ fn a_timer_still_needs_two() {
     vm.eval_source_raw("(run 10)").expect_err("the second in it quits");
     assert!(began.elapsed() >= Duration::from_millis(650), "the first was a key: {:?}", began.elapsed());
     assert_eq!(user.join().unwrap(), [false, true]);
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
 }

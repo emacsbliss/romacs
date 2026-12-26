@@ -16,6 +16,7 @@
 (require 'seq)
 (require 'ewoc)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-foot)
 (require 'romacs-agent-selection)
 (require 'romacs-agent-status)
 (require 'romacs-agent-workers)
@@ -304,7 +305,7 @@ a thread's row, a hidden draft's pill."
   (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
   (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t))
 
-(defun romacs-agent-log-activity--row-at-point (focused)
+(defun romacs-agent-log-activity--row-at-point (focused &optional _window)
   "The thread at point as `romacs-list-select-setup' asks for it, outlined
 only when FOCUSED."
   (when-let* ((id (romacs-agent-log-activity--at-point)))
@@ -667,7 +668,7 @@ when EWOC deletes and reinserts that row."
     (let ((win (car entry))
           (start (romacs-agent-log-activity--resolve (nth 1 entry)))
           (pos (romacs-agent-log-activity--resolve (nth 2 entry))))
-      (when (and start (/= start (window-start win))) (set-window-start win start t))
+      (when (and start (/= start (window-start win))) (romacs-agent-log-foot-start win start t))
       (when (and pos (/= pos (window-point win))) (set-window-point win pos))))
   (romacs-list-highlight))
 
