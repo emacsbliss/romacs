@@ -109,14 +109,14 @@ impl<'a> PreparedChildFrame<'a> {
             // Cursor and motion ink blend over.
             window_cursors: _, cursor_blinked_off: _, motion_overlays: _,
         } = child;
-        // What a selection leaves glowing is drawn beside a selected box
-        // alone, and that box needs a picture itself.
-        let Glows { selections: _, lights } = glows;
+        // Light blends over. What a selection leaves glowing is drawn beside
+        // a selected box alone, and that box needs a picture itself.
+        let Glows { selections: _, lights: _ } = glows;
         if super::is_opaque(*background_alpha) {
             return false;
         }
-        // Rounded backgrounds and light replace even in an ink_only pass.
-        if !rounded_fills.is_empty() || !lights.is_empty() {
+        // Rounded backgrounds replace even in an ink_only pass.
+        if !rounded_fills.is_empty() {
             return true;
         }
         let content = !rows.is_empty() || !blocks.is_empty();
