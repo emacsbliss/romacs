@@ -74,6 +74,19 @@
       (should (equal questions '((0 nil save-buffers-kill-emacs))))
       (should (equal held '(8 8 7))))))
 
+(ert-deftest romacs-server-kill-after-mode-change-answers-the-client ()
+  (let ((buffer (generate-new-buffer " *client visit*")) replies)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mcp-reply)
+                   (lambda (handle _result &optional _error) (push handle replies))))
+          (romacs-server--wait 'visit 'peer (list buffer))
+          (with-current-buffer buffer (fundamental-mode))
+          (kill-buffer buffer)
+          (should (equal replies '(visit)))
+          (should-not (gethash 'peer romacs-server--peers)))
+      (romacs-server--peer-closed 'peer)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest romacs-server-window-failure-is-scoped-to-its-show ()
   (with-temp-buffer
     (let ((id 1) (buffers (list (current-buffer))) replies)

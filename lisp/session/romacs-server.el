@@ -224,6 +224,8 @@ KIND defaults to `frame'.  An `ask' waits only for OPENING."
   (when-let* ((clients (gethash peer romacs-server--peers)))
     (mapc #'romacs-server--detach (hash-table-keys clients))))
 
+(put 'romacs-server--kill-buffer 'permanent-local-hook t)
+
 (defun romacs-server--kill-buffer ()
   "Finish the current buffer's native waiters as it is killed.
 Respects the `server-kill-buffer-running' guard."
