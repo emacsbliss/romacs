@@ -746,6 +746,8 @@ window's.  Code that divides or resizes windows adds =window-measure-room=,
 the pixels left over, to the text's width.  Mode line and pane header span
 the window.  Splits and resizes need no code: each window works its place out
 from its own width.  Batch has no reader and no measure.
+A column is the frame's: another size of the default face changes the page's
+width with it, at the next redisplay.
 =romacs-markdown-view-mode= and an agent's chat read in 100 columns.
 
 ** Rules
