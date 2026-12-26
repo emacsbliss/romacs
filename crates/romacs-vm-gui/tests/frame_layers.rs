@@ -10,7 +10,7 @@ use output::printed;
 mod evaluator;
 use evaluator::on_evaluator;
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
-use romacs_vm_gui::startup;
+use crate::test_world::session_with;
 
 /// A display of any number of top-level frames, never asked for input.
 struct Display;
@@ -36,18 +36,10 @@ impl romacs_vm::DisplayHost for Pgtk {
 
 fn on_loadup(test: impl FnOnce(&mut Vm) + Send + 'static) {
     on_evaluator(move || {
-        let home = std::env::temp_dir().join(format!("romacs-frame-layers-{}", std::process::id()));
-        std::fs::create_dir_all(home.join("config")).unwrap();
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
-        vm.eval_source(&format!("(setq process-environment (append (list {:?} {:?}) process-environment))",
-            format!("HOME={}", home.display()), format!("XDG_CONFIG_HOME={}", home.join("config").display()))).unwrap();
         // The session opens the display it finds attached, as the GUI's does.
-        vm.set_display_host(Some(Box::new(Pgtk)));
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let (mut vm, _) = session_with((1280, 800, 20, 10), "frame-layers", |vm, _| vm.set_display_host(Some(Box::new(Pgtk))));
         vm.set_host_input(Some(Box::new(Display)));
         test(&mut vm);
-        let _ = std::fs::remove_dir_all(&home);
     });
 }
 

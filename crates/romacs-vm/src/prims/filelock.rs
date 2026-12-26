@@ -121,17 +121,23 @@ fn dispatch(cx: &mut Leaf<'_>, file: Value, mode: i64, then: crate::prim::Then) 
         return Ok(Step::Call { f: handler, args: vec![operation, file], then, saved: vec![] });
     }
     if mode == 1 && cx.variable_or_nil("create-lockfiles")? == Value::NIL {
-        return supersession(cx, Value::NIL, &[file, Value::NIL]);
+        return super::fileio::expanding(cx, file, unlocked_name_expanded, vec![]);
     }
     // make_lock_file_name: Fexpand_file_name, then the Lisp naming.
-    super::fileio::expanding(cx, file, lock_name_expanded, vec![file, Value::expect_fixnum(mode)])
+    super::fileio::expanding(cx, file, lock_name_expanded, vec![Value::expect_fixnum(mode)])
+}
+/// `lock_file`'s `Fexpand_file_name`: a buffer's truename may be `~/NAME`, and
+/// visits are found by their whole names.
+fn unlocked_name_expanded(cx: &mut Leaf<'_>, name: Value, _: &[Value]) -> Next {
+    supersession(cx, Value::NIL, &[name, Value::NIL])
 }
 fn lock_name_expanded(cx: &mut Leaf<'_>, name: Value, saved: &[Value]) -> Next {
     // Bootstrap regime: before files.el defines the naming, a file has no
     // lock name, as when make-lock-file-name returns nil.
+    let saved = vec![name, saved[0]];
     let naming = cx.intern("make-lock-file-name");
-    if !cx.fboundp(naming) { return got_lock_name(cx, Value::NIL, saved); }
-    Ok(call(cx, "make-lock-file-name", vec![name], got_lock_name, saved.to_vec()))
+    if !cx.fboundp(naming) { return got_lock_name(cx, Value::NIL, &saved); }
+    Ok(call(cx, "make-lock-file-name", vec![name], got_lock_name, saved))
 }
 fn got_lock_name(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
     let mode = saved[1].saved_index();

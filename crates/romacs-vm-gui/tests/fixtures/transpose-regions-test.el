@@ -27,10 +27,10 @@
         (progn
           (with-current-buffer other (goto-char 2))
           (with-current-buffer base (transpose-regions 1 3 7 11))
-          ;; Its point and narrowing are markers of the shared text
-          ;; (pt_marker, begv_marker, zv_marker): they move as markers do.
+          ;; Its point moves as a marker of the shared text does; not
+          ;; narrowed, it goes on showing all of it.
           (with-current-buffer other
-            (should (equal (list (point) (point-min) (point-max)) '(10 9 11)))
+            (should (equal (list (point) (point-min) (point-max)) '(10 1 11)))
             (widen)
             (should (equal (buffer-string) "defgcXYZab"))))
       (kill-buffer other)

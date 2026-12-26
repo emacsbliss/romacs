@@ -17,12 +17,14 @@ pub(super) struct FormatSpec {
     precision: Option<usize>,
 }
 
+const TOO_LARGE: &str = "format width or precision exceeds supported limit";
+
 fn digits(chars: &mut Codes<'_>) -> Result<usize> {
     let mut number = 0usize;
     while let Some(code @ 48..=57) = chars.peek().copied() {
         chars.next();
         number = number.checked_mul(10).and_then(|n| n.checked_add((code - 48) as usize))
-            .filter(|&n| n <= 1 << 20).ok_or("format width or precision exceeds supported limit")?;
+            .filter(|&n| n <= 1 << 20).ok_or(TOO_LARGE)?;
     }
     Ok(number)
 }
@@ -52,6 +54,10 @@ impl FormatSpec {
         result.conversion = chars.next().and_then(char::from_u32).ok_or("incomplete format specifier")?;
         if !matches!(result.conversion, '%' | 's' | 'S' | 'c' | 'd' | 'i' | 'b' | 'B' | 'o' | 'x' | 'X' | 'e' | 'f' | 'g') {
             return Err("unsupported format specifier".into());
+        }
+        // Rust's float formatting panics past it.
+        if matches!(result.conversion, 'e' | 'f' | 'g') && result.precision > Some(u16::MAX.into()) {
+            return Err(TOO_LARGE.into());
         }
         Ok(result)
     }

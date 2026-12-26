@@ -94,7 +94,8 @@ buffer-local functions with the window selected, then the default ones."
             (progn
               (unless (eq old-frame frame) (select-frame frame t))
               (dolist (window (window-list frame 'never))
-                (when (local-variable-p 'window-configuration-change-hook (window-buffer window))
+                (when (and (window-live-p window)
+                           (local-variable-p 'window-configuration-change-hook (window-buffer window)))
                   (romacs--window-configuration-change-locally window)))
               (dolist (function global)
                 (unless (eq function t) (romacs--window-change-call function))))

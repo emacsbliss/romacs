@@ -44,7 +44,6 @@
 See `display-line-numbers' for value options."
   :group 'display-line-numbers
   :type '(choice (const :tag "Relative line numbers" relative)
-                 (const :tag "Relative visual line numbers" visual)
                  (other :tag "Absolute line numbers" t))
   :version "26.1")
 

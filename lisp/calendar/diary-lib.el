@@ -61,7 +61,7 @@ sexp warns and gives nil, unless `calendar-debug-sexp' is non-nil."
   "The time at the start of string S as an integer HHMM: 1325 for 1:25pm.
 Knows XXXX, X:XX and XX:XX (24-hour), XXam, XXpm, XX:XXam and XX:XXpm, in
 either case, with `.' allowed for `:'.  `diary-unknown-time' otherwise."
-  (let (case-fold-search)
+  (let ((case-fold-search t))
     (cond ((string-match "\\`[ \t\n]*\\([0-9]?[0-9]\\)[:.]?\\([0-9][0-9]\\)\\(\\>\\|[^ap]\\)" s)
            (+ (* 100 (string-to-number (match-string 1 s))) (string-to-number (match-string 2 s))))
           ((string-match "\\`[ \t\n]*\\([0-9]?[0-9]\\)\\([ap]\\)m\\>" s)

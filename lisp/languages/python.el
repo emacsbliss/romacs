@@ -1772,36 +1772,31 @@ the lines in which START and END lie."
 This function is intended to be added to `post-self-insert-hook.'
 If a line renders a paren alone, after adding a char before it,
 the line will be re-indented automatically if needed."
-  (when (and electric-indent-mode
-             (eq (char-before) last-command-event)
-             (not (python-syntax-context 'string))
-             (save-excursion
-               (beginning-of-line)
-               (not (python-syntax-context 'string (syntax-ppss)))))
+  (when-let* (electric-indent-mode
+              (_ (eq (char-before) last-command-event))
+              (trigger (cond ((or (eq last-command-event ?,)
+                                  (memq (char-after) '(?\) ?\] ?\})))
+                              'paren)
+                             ((eq last-command-event ?:) 'colon)))
+              (_ (not (python-syntax-context 'string)))
+              (_ (save-excursion
+                   (beginning-of-line)
+                   (not (python-syntax-context 'string (syntax-ppss))))))
     (cond
-     ;; Electric indent inside parens
-     ((and
-       (not (bolp))
-       (let ((paren-start (python-syntax-context 'paren)))
-         ;; Check that point is inside parens.
-         (when paren-start
-           (not
-            ;; Filter the case where input is happening in the same
-            ;; line where the open paren is.
-            (= (line-number-at-pos)
-               (line-number-at-pos paren-start)))))
-       ;; When content has been added before the closing paren or a
-       ;; comma has been inserted, it's ok to do the trick.
-       (or
-        (memq (char-after) '(?\) ?\] ?\}))
-        (eq (char-before) ?,)))
+     ;; Electric indent inside parens opened on an earlier line.
+     ((and (eq trigger 'paren)
+           (not (bolp))
+           (let ((paren-start (python-syntax-context 'paren)))
+             (and paren-start
+                  (/= (line-number-at-pos)
+                      (line-number-at-pos paren-start)))))
       (save-excursion
         (goto-char (line-beginning-position))
         (let ((indentation (python-indent-calculate-indentation)))
           (when (and (numberp indentation) (< (current-indentation) indentation))
             (indent-line-to indentation)))))
      ;; Electric colon
-     ((and (eq ?: last-command-event)
+     ((and (eq trigger 'colon)
            (memq ?: electric-indent-chars)
            (not current-prefix-arg)
            ;; Trigger electric colon only at end of line
@@ -4070,7 +4065,8 @@ t when called interactively."
     nil                                 ; temp-file-name
     nil                                 ; delete
     t))                                 ; msg
-  (setq process (or process (python-shell-get-process-or-error msg)))
+  (setq process (or process (python-shell-get-process-or-error msg))
+        file-name (expand-file-name file-name))
   (with-current-buffer (process-buffer process)
     (unless (or temp-file-name
                 (string= (file-remote-p file-name)

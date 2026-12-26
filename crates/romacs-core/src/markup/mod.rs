@@ -8,7 +8,7 @@ mod xml;
 use std::collections::HashSet;
 
 pub use html::parse as parse_html;
-pub use xml::{Read, parse_document as parse_xml, read_first_element};
+pub use xml::parse_document as parse_xml;
 
 /// One node in document order. XML preserves CDATA boundaries and nodes
 /// that map to nil (processing instructions, doctypes and entity references).

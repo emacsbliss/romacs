@@ -54,6 +54,14 @@ impl Vm {
         Ok(self.change_value(buffer)? == self.buffer_cell())
     }
 
+    /// Deferred changes of the current buffer must be run before its next
+    /// one, which may not join them: they are kept as distances from the
+    /// ends of the text, which that change moves. HOOKS are the text's own,
+    /// which can make the overlay that keeps it from joining.
+    pub(crate) fn after_changes_run_first(&mut self, hooks: bool) -> Faulty<bool> {
+        Ok(self.after_changes_pending()? && !self.change_inhibited()? && (hooks || !self.after_change_deferred()?))
+    }
+
     /// Any buffer's deferred changes wait in SLOT, the Lisp half's queue.
     pub(crate) fn changes_pending_in(&mut self, slot: usize) -> Faulty<bool> {
         // The Lisp half's own plain variable, void until it is installed:

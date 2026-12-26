@@ -43,6 +43,20 @@
        (kill-buffer buffer)
        (delete-directory root t))))
 
+(ert-deftest dired-subdir-insertion-reads-only-what-it-inserts ()
+  "Reverting N subdirectories read each of them N times, for a newline in a name."
+  (let* ((root (dired-subdir-pass-tests--tree)) (reads 0)
+         (count (lambda (&optional directories)
+                  (setq reads (+ reads (length (or directories dired-subdir-alist)))) nil)))
+    (unwind-protect
+        (with-current-buffer (dired-noselect root "-al")
+          (dolist (dir '("a/" "a/b/" "c/" "c/d/")) (dired-insert-subdir (expand-file-name dir root)))
+          (cl-letf (((symbol-function 'dired--filename-with-newline-p) count)) (revert-buffer))
+          (should (= (length dired-subdir-alist) 5))
+          (should (<= reads 5))
+          (kill-buffer))
+      (delete-directory root t))))
+
 (defun dired-subdir-pass-tests--positions ()
   "Every position of the buffer."
   (number-sequence (point-min) (point-max)))

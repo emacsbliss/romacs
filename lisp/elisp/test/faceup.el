@@ -533,6 +533,7 @@ Interactively, confirmation is required unless you supply a prefix argument."
            (not current-prefix-arg))))
   (unless file-name
     (setq file-name (concat (buffer-file-name) ".faceup")))
+  (setq file-name (expand-file-name file-name))
   (let ((buffer (current-buffer)))
     (with-temp-buffer
       (faceup-markup-to-buffer (current-buffer) buffer)
