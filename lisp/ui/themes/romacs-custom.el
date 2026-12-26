@@ -325,7 +325,7 @@ they end."
   "Run BODY, whose `romacs-theme-preview--show's are undone at its end,
 however it ends."
   (declare (indent 0))
-  `(let* ((romacs-theme-preview--base custom-enabled-themes)
+  `(let* ((romacs-theme-preview--base (copy-sequence custom-enabled-themes))
           (romacs-theme-preview--candidate nil)
           (romacs-theme-preview--faces nil)
           (romacs-theme-preview--specs nil)
