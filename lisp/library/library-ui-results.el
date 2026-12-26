@@ -23,8 +23,9 @@ It is as wide as the search line, and looks as what is selected on Home."
 
 (defun library-ui-results--layout (words width)
   "Where a row WIDTH columns wide has what, and the regexp of WORDS in it.
-:end is the column every title ends before.  :place is that places end
-before, or nil: they show where titles have 30 columns beside them."
+:end is the column a title ends before, sooner beside a long place.
+:place is that places end before, or nil: they show where titles have 30
+columns beside them."
   (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width 3)))))
          (year (and (>= width 44) (- width 8 (or tags 0))))
          (place (and (>= width 60) (>= (- year 16) 36) (- year 3))))
@@ -139,8 +140,8 @@ out again, in a way that takes several times as long for each key."
 (defun library-ui-results--place (item layout)
   "Where ITEM was left, or a check mark when it is done, or nil."
   (if (plist-get item :done) (library-ui-results--icon 'library-done layout 'library-ui-muted)
-    (when-let* ((place (library-place-text item)))
-      (library-ui--muted (romacs-truncate place 11)))))
+    (when-let* ((place (library-ui--place-text item)))
+      (library-ui--muted (romacs-truncate place 15)))))
 
 (defun library-ui-results-line (item layout)
   "ITEM's line, as LAYOUT has it."
@@ -149,8 +150,10 @@ out again, in a way that takes several times as long for each key."
          (place (and place-end (library-ui-results--place item layout)))
          (year-at (plist-get layout :year)) (year (and year-at (plist-get item :year)))
          (chips (library-ui-results--chips (plist-get item :tags) layout))
+         ;; A long place takes its room from its own title alone.
+         (end (if place (min (plist-get layout :end) (- place-end (string-width place) 2)) (plist-get layout :end)))
          (title (library-ui-results--title
-                 (plist-get item :title) (max 10 (- (plist-get layout :end) (string-width lead)))
+                 (plist-get item :title) (max 10 (- end (string-width lead)))
                  (plist-get layout :words))))
     (library-ui-results--joined
      lead (propertize title 'mouse-face 'highlight 'help-echo "Open")

@@ -10,13 +10,13 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - `lisp/library/library-scan.el`, in a worker, alone touches the items' disks, and writes nothing.
 - `lisp/library/library-query.el` is pure: the grammar of a search, its SQL as text
   and values, what completes it, and `library-types`.
-- `lisp/library/library-ui.el` is the screen, the other `library-ui` files its text.
+- `lisp/library/library-ui.el` is the screen, `library-ui-parts.el` a show's page, others its text.
 - A screen, an agent tool and Gnosis use the functions without `--`. The core
   knows none of them.
 
 ## Contracts
 
-- A new type is an entry of `library-types`, a new source a `:scan` in `library-sources`.
+- A type is an entry of `library-types`, with `:parts` if it opens on a page; a source has a `:scan`.
 - The user's are tags that are `mine`, `place`, `opened`, `done` and `id`. A scan
   writes none of them, but a place where there is none. A tag may be both `mine`
   and `found`, and goes when it is neither.
@@ -40,7 +40,7 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - `library--awaited`, asked last, is what is shown. Each ends once, in `library--finish`.
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
 - A folder that is another source's own is not looked into: `library-scan--apart`.
-- A command of the screen takes its item's id before it asks anything.
+- A screen's command takes its item's id before it asks. `library-parts-next` says what is next.
 
 ## Tests
 

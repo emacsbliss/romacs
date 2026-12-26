@@ -1122,6 +1122,32 @@ Each is a function that has it arrive."
   (should (equal (mapcar #'cadddr (library-parts-all-named '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "2 - End.mp4" "A/S01E01.mkv" "B/S01E01.mkv")))
                  '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "End" "A/S01E01.mkv" "B/S01E01.mkv"))))
 
+(ert-deftest library-parts-next-is-what-to-go-on-with ()
+  "Of three seasons and a special, as DONE says when each was, LEFT in one."
+  (let* ((files '("Extras/X.S00E01.mkv" "S1/X.S01E01.mkv" "S1/X.S01E02.mkv" "S1/X.S01E03.mkv" "S2/X.S02E01.mkv" "S10/X.S10E01.mkv"))
+         (parts (mapcar #'car (apply #'append (mapcar #'cdr (library-parts-grouped (library-parts-all-named files)))))))
+    (cl-flet ((next (left &rest done)
+                (let ((kept (make-hash-table :test #'equal)))
+                  (pcase-dolist (`(,part . ,facts) done) (puthash (nth part parts) facts kept))
+                  (seq-position parts (library-parts-next parts kept (and left (if (stringp left) left (nth left parts))))))))
+      (pcase-dolist (`(,what ,is . ,said)
+                     '(("nothing was watched" 0 nil)
+                       ("stopped in one" 1 1 (0 5.0) (1 nil 30 100))
+                       ("stopped in one, others done after it" 1 1 (1 nil 30 100) (3 9.0))
+                       ("finished one, the next still loading" 1 1 (0 5.0))
+                       ("finished one and stopped there" 2 1 (0 5.0) (1 6.0))
+                       ("finished a season" 3 2 (0 5.0) (1 6.0) (2 7.0))
+                       ("a hole before what was watched last" 4 3 (0 5.0) (1 6.0) (3 7.0))
+                       ("what is after is done already" 4 1 (0 5.0) (1 9.0) (2 6.0) (3 7.0))
+                       ("the end, with a hole" 2 5 (0 1.0) (1 2.0) (3 3.0) (4 4.0) (5 5.0))
+                       ("the last season, and then the special" 5 4 (0 1.0) (1 2.0) (2 3.0) (3 3.0) (4 4.0))
+                       ("all of it" 0 5 (0 1.0) (1 2.0) (2 3.0) (3 3.0) (4 4.0) (5 5.0))
+                       ("all of it, and the first again" 1 0 (0 9.0) (1 2.0) (2 3.0) (3 3.0) (4 4.0) (5 5.0))
+                       ("all of it, and stopped in one again" 2 2 (0 9.0) (1 2.0) (2 3.0 30 100) (3 3.0) (4 4.0) (5 5.0))
+                       ("done by hand, never played" 2 nil (0 5.0) (1 5.0))
+                       ("the file it was left in is gone" 1 "S1/gone.mkv" (0 5.0))))
+        (should (equal (list what is) (list what (apply #'next said))))))))
+
 (ert-deftest library-parts-are-kept-each ()
   "Each keeps where it was left and is done once most of it played.
 The player goes on by itself, and nothing is saved between."
@@ -1160,6 +1186,12 @@ The player goes on by itself, and nothing is saved between."
         ;; What was left before is saved after, once a lock is gone.
         (library--write-place `((filename . ,(concat library-scan-mark "2.mp4")) (time . 11) (duration . 100)) 1.0 id 'late)
         (should (equal (kept "2.mp4") '(nil 70.0 100.0)))
+        ;; Left in its last tenth it is done; begun again it goes on from there.
+        (cl-flet ((again (time) (library--write-place `((filename . ,(concat library-scan-mark "1.mp4")) (time . ,time) (duration . 100)) (+ (float-time) 9) id)))
+          (again 97)
+          (should-not (cadr (kept "1.mp4")))
+          (again 20)
+          (should (equal (cdr (kept "1.mp4")) '(20.0 100.0))))
         (library-part-done id '("1.mp4") t)
         (should-not (car (kept "1.mp4"))))))))
 

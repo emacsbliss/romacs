@@ -269,7 +269,7 @@ has the card there, and among several it is over the one whose item it tells."
   "What to tell of ITEM on a card in a window WIDTH columns wide.
 WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (- width 8))
-                                      `(,@(and (directory-name-p (plist-get item :path)) '((library-ui-episodes . "episodes")))
+                                      `(,@(and (directory-name-p (plist-get item :path)) `((library-ui-episodes . ,(library-ui-parts-noun item))))
                                         (library-ui-cite . "cite") (library-ui-done . "done")
                                         (library-ui-tag . "tag"))
                                       whole)))
@@ -404,11 +404,13 @@ a restart brought back, if that is still to be shown."
                                              (format "%s" value))))))
 
 (defun library-ui-open ()
-  "Open the item selected where it was left, or what is selected on Home."
+  "Open the item selected where it was left, or what is selected on Home.
+A show, or another item of many parts, opens on the page of those."
   (interactive nil library-ui-mode)
   (if-let* ((stop (get-text-property (point) 'library-ui-stop)))
       (library-ui--open-stop stop)
-    (library-open (library-ui--id))))
+    (let ((id (library-ui--id)))
+      (if (library-ui-parts-p (library-ui--item)) (library-ui-parts id) (library-open id)))))
 
 (defun library-ui-open-clicked (event)
   "Open what EVENT, a click, is on.  The search line takes no selection."
@@ -432,7 +434,7 @@ a restart brought back, if that is still to be shown."
     (message "The window is too low for the preview")))
 
 (defun library-ui-episodes (id)
-  "List the episodes, lessons or chapters of the item ID, the one selected."
+  "Show the episodes, lessons or chapters of the item ID, the one selected."
   (interactive (list (library-ui--id)) library-ui-mode)
   (library-ui-parts id))
 

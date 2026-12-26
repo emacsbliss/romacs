@@ -9,6 +9,8 @@
 ;;; Code:
 
 (require 'hl-line)
+(require 'library)
+(require 'library-parts)
 (require 'library-query)
 (require 'romacs-faces)
 (require 'romacs-icons-roles)
@@ -177,6 +179,14 @@ As its font has them, in whole pixels, and not as it was asked for."
             ((< dt 172800) "yesterday")
             ((< dt 604800) (format-time-string "%A" (seconds-to-time ts)))
             (t (format "%dd ago" (floor dt 86400)))))))
+
+(defun library-ui--place-text (item)
+  "Where ITEM was left, to read, or nil: of a series \"S1 E4 · 12:30\"."
+  (if-let* ((part (library-part-left item))
+            (label (library-parts-label (library-parts-named part) (eq (plist-get item :type) 'series)))
+            (time (or (alist-get 'time (plist-get item :place)) 0)))
+      (if (> time 0) (concat label " · " (library--clock time)) label)
+    (library-place-text item)))
 
 (defun library-ui--stop (text id help)
   "TEXT as what ID names, to act on: with RET, or by a click as HELP says."

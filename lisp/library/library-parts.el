@@ -68,6 +68,52 @@ Those that would read the same have themselves for titles."
                 (list (car name) (cadr name) (caddr name) (car name))))
             names)))
 
+;;;; Their order and what to go on with, pure
+
+(defconst library-parts--season "\\`Season 0*\\([0-9]+\\)\\'" "A season's name, and its number.")
+
+(defun library-parts-season (group)
+  "The number of the season GROUP names, 0 being the specials, or nil."
+  (let ((case-fold-search t))
+    (cond ((null group) nil) ((string-equal-ignore-case group "Specials") 0)
+          ((string-match library-parts--season group) (string-to-number (match-string 1 group))))))
+
+(defun library-parts-grouped (names)
+  "NAMES, `library-parts-all-named'', by group: ((GROUP . NAMES)...).
+Seasons are by number, the specials last, and other groups before those as
+their parts are played.  What is in no group is in \"Other\" beside some that
+are, and else the one GROUP is nil."
+  (cl-flet ((rank (group) (pcase (library-parts-season (car group)) ('nil 1000) (0 1001) (n n))))
+    (let ((groups (sort (seq-group-by #'cadr names) :key #'rank)))
+      (if (cdr groups) (mapcar (lambda (group) (cons (or (car group) "Other") (cdr group))) groups) groups))))
+
+(defun library-parts-open-p (facts)
+  "Whether a part of FACTS, `library-parts-kept''s, is still to be played on."
+  (or (null (car facts)) (and (cadr facts) t)))
+
+(defun library-parts-next (parts kept left)
+  "The one of PARTS, in the order they are shown, to go on with, or nil.
+It is the one LEFT, unless that is done; else the first that is not done
+after the one done last, looked for from the start again after the end; else,
+all being done, the one after that.  KEPT is `library-parts-kept''s."
+  (cl-flet ((kept (part) (gethash part kept)))
+    (if (and (member left parts) (library-parts-open-p (kept left))) left
+      (let ((last nil))
+        (dolist (part parts)
+          (when-let* ((done (car (kept part)))) (when (>= done (or (car (kept last)) 0)) (setq last part))))
+        (let ((on (append (cdr (member last parts)) parts)))
+          (or (seq-find (lambda (part) (null (car (kept part)))) on) (car on)))))))
+
+(defun library-parts-label (name &optional series)
+  "NAME, `library-parts-named'', in short, as \"S1 E4\", or nil if it is no episode.
+One of no season is, as \"E4\", in a SERIES alone."
+  (pcase-let ((`(,group ,number . ,_) name))
+    (and number
+         (pcase (library-parts-season group)
+           ('nil (and series (concat "E" number)))
+           (0 (concat "Special " number))
+           (season (format "S%d E%s" season number))))))
+
 ;;;; What is kept of them
 
 (defun library-part-left (item)
@@ -79,12 +125,16 @@ Those that would read the same have themselves for titles."
 (defun library-parts-kept (item)
   "What is kept of the parts of ITEM, a table by part.
 Each is (DONE TIME DURATION).
-DONE is when it was, and TIME and DURATION are seconds, or nil."
+DONE is when it was, and TIME and DURATION are seconds, or nil.  One that is
+done has a TIME to go on from only if it was begun again since."
   (let ((kept (make-hash-table :test #'equal)) (left (library-part-left item)))
-    (pcase-dolist (`(,part . ,facts) (library--select "SELECT part, done, time, duration FROM parts WHERE id = ?" (plist-get item :id)))
+    (pcase-dolist (`(,part . ,facts)
+                   ;; It is done at nine tenths, and may be left after that.
+                   (library--select "SELECT part, done, CASE WHEN done IS NULL OR (saved > done AND time < 0.9 * duration) THEN time END, duration
+                                       FROM parts WHERE id = ?" (plist-get item :id)))
       (puthash part facts kept))
     ;; It may have been left there before places of parts were kept.
-    (unless (or (null left) (cadr (gethash left kept)))
+    (unless (or (null left) (car (gethash left kept)) (cadr (gethash left kept)))
       (let-alist (plist-get item :place) (puthash left (list (car (gethash left kept)) .time .duration) kept)))
     kept))
 

@@ -103,7 +103,7 @@ BAR says that it has a line for how far it was read."
   (let ((icon (library-ui--icon (plist-get item :type) 'romacs-ui-accent))
         (title (plist-get item :title))
         (left (delq nil
-                    (list (library-place-text item) (library-ui--ago (plist-get item :opened)))))
+                    (list (library-ui--place-text item) (library-ui--ago (plist-get item :opened)))))
         (progress (library-progress item)))
     (list :lines `(,(concat icon (if (string-empty-p icon) "" " ") (propertize title 'face 'bold))
                    ,(library-ui--muted (if left (string-join left " · ") " "))
