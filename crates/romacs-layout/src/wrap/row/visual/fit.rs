@@ -54,9 +54,10 @@ impl Walk<'_> {
             let shaped = line.shaped.get().and_then(|s| s.cell(at));
             cluster_end = cluster_end.max(shaped.map_or(end, |s| s.cluster_end));
             let rule = self.context.mode == Mode::Truncate && line.stretch_at(at).is_some_and(|s| s.rule.is_some());
-            let width = tree::rule_fit(self.advance_at(pen, &item), pen.x, rule.then_some(self.context.last_x + self.context.shift));
-            cells.push(Cell { at, width, height: item.height, ascent: item.baseline(), mixed: item.mixed, first, open: pen.state.box_open });
-            pen.x += width;
+            let advance = self.advance_at(pen, &item, cells.is_empty());
+            let width = tree::rule_fit(advance.own, pen.x + advance.before, rule.then_some(self.context.last_x + self.context.shift));
+            cells.push(Cell { at, width, beside: (advance.before, advance.after), height: item.height, ascent: item.baseline(), mixed: item.mixed, first, open: pen.state.box_open });
+            pen.x += advance.before + width + advance.after;
             pen.state.at = end;
             pen.state.box_open = item.step.open;
             if self.context.mode != Mode::Truncate && x > origin && pen.x > self.context.last_x && pen.x > x {
@@ -64,7 +65,7 @@ impl Walk<'_> {
                 pen.state.at = cells[split].at;
                 pen.state.box_open = cells[split].open;
                 cells.truncate(split);
-                pen.x = cells.iter().fold(origin, |sum, c| sum + c.width);
+                pen.x = cells.iter().fold(origin, |sum, c| sum + c.total());
                 break;
             }
         }
@@ -79,8 +80,10 @@ impl Walk<'_> {
 /// Search only as far as the overflowing cluster. Searching for the next
 /// opportunity in the entire suffix on each row is quadratic for a long word.
 fn break_index(line: &LineText, context: &Context, cells: &[Cell], overflow: usize, end: usize) -> usize {
-    if context.mode != Mode::Word { return overflow; }
     let from = cells[0].at;
+    let inline = context.inline();
+    let held = || inline.and_then(|inline| inline.held(from, cells[overflow].at)).and_then(|start| cells[..overflow].binary_search_by_key(&start, |cell| cell.at).ok()).filter(|&at| cells[at].first).unwrap_or(overflow);
+    if context.mode != Mode::Word { return held(); }
     let mut breaks = linebreaks(&line.text[from..end]).map(|(at, _)| at + from).peekable();
     let mut last = None;
     for (i, pair) in cells[..=overflow].windows(2).enumerate() {
@@ -91,7 +94,11 @@ fn break_index(line: &LineText, context: &Context, cells: &[Cell], overflow: usi
         let allowed = if line.flipped(a) || line.flipped(b) || line.text[a..].starts_with('\t') {
             space(a) && !space(b)
         } else { breaks.peek() == Some(&b) };
+        let allowed = inline.map_or(allowed, |inline| {
+            if inline.fits(from, b) { last = None; }
+            inline.parts(from, b, allowed, space(a))
+        });
         if allowed { last = Some(i + 1); }
     }
-    last.unwrap_or(overflow)
+    last.unwrap_or_else(held)
 }
