@@ -42,8 +42,6 @@ running no callback: what `romacs--isolate-notify' is to run, a list."
       (let ((one (romacs--isolate-mark-resolved (cdr entry) state value)))
         (when one (push one resolved))))))
 
-(defvar absolute-file-names-on-host)
-
 (defun romacs--isolate-each (function list)
   "Call FUNCTION on each element of LIST, in order, every one whatever an
 earlier call signals or throws; that exit goes on once all have run.  It

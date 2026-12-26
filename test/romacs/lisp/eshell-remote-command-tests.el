@@ -318,6 +318,15 @@ Do so for commands evaluated by a program, then for typed ones."
       (should (equal (seq-uniq (sort eshell-remote-command-tests--calls))
                      '((filter . "/x") (isolate . "/x") (sentinel . "/x") (timer . "/x")))))))
 
+(ert-deftest eshell-remote-command-special-events-see-this-machine ()
+  "So does what a file notification, read while a command waits, saves."
+  (let* ((absolute-file-names-on-host t) (default-directory "/mock:local:/tmp/") (name nil)
+         (special-event-map (make-sparse-keymap)))
+    (define-key special-event-map [noted] (lambda () (interactive) (setq name (expand-file-name "/x"))))
+    (should (equal (expand-file-name "/x") "/mock:local:/x"))
+    (should (romacs--special-event '(noted)))
+    (should (equal name "/x"))))
+
 (ert-deftest eshell-remote-command-quoted-directory-is-local ()
   (eshell-remote-command-tests--with-mock-dir
     (should (equal (eshell-remote-command-tests--result "cd /:/usr; *pwd; expand-file-name x") "/usr\n/:/usr/x"))))

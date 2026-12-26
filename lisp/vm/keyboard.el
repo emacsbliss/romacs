@@ -269,8 +269,6 @@ declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
              (romacs-gui-application-quit)))
     (romacs--decline-quit)))
 
-(defvar absolute-file-names-on-host)
-
 (defun romacs--special-event (event)
   "keyboard.c read_char for a special EVENT such as (focus-in FRAME): run
 its `special-event-map' binding at once, outside any key sequence, with

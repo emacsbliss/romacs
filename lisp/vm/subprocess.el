@@ -418,7 +418,14 @@ again, so a wait inside a filter or a sentinel is bounded by nothing.")
   "Whether no filter or sentinel call is left (`romacs--process-dispatches')."
   (and romacs--process-dispatches (<= romacs--process-dispatches 0)))
 
-(defvar absolute-file-names-on-host)
+(defvar absolute-file-names-on-host nil
+  "Non-nil if an absolute file name without a host is on `default-directory's.
+`expand-file-name' then takes it for one, where it is a local one
+otherwise.  Eshell binds this in its own buffer while it runs a command,
+whose names mean what they mean to a program run there.  What runs
+while that command waits (a timer, a process or worker callback, a
+special event) binds it to nil.")
+(make-variable-buffer-local 'absolute-file-names-on-host)
 
 (defun romacs--process-callback (proc function argument context)
   "Call FUNCTION, PROC's filter or sentinel, on PROC and ARGUMENT, with the

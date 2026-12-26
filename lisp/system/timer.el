@@ -306,8 +306,6 @@ TIME is a Lisp time value."
                       "")
                     err))))
 
-(defvar absolute-file-names-on-host)
-
 (defun timer-event-handler (timer)
   "Call the handler for the timer TIMER.
 This function is called, by name, directly by the C code."

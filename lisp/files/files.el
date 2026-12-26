@@ -1444,12 +1444,6 @@ The returned file name can be used directly as argument of
 `process-file', `start-file-process', or `shell-command'."
   (or (file-remote-p file 'localname) file))
 
-(defvar-local absolute-file-names-on-host nil
-  "Non-nil if an absolute file name without a host is on `default-directory's.
-`expand-file-name' then takes it for one, where it is a local one
-otherwise.  Eshell binds this in its own buffer while it runs a command,
-whose names mean what they mean to a program run there.")
-
 (defun file-name-on-host (name directory)
   "Expand NAME, which a program run in DIRECTORY gave, on DIRECTORY's host.
 Such a program does not name its host, and `expand-file-name' takes an
