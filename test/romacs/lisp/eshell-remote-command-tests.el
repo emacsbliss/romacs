@@ -19,7 +19,10 @@
 (defvar eshell-history-file-name)
 (defvar eshell-last-dir-ring-file-name)
 (defvar eshell-virtual-targets)
+(defvar bookmark-alist)
 (defvar dired-vc-rename-file)
+(defvar hfy-tags-rmap)
+(defvar vc-dir-buffers)
 (defvar eshell-aliases-file)
 (defvar eshell-user-names)
 (defvar eshell-user-timestamp)
@@ -365,6 +368,49 @@ Do so for commands evaluated by a program, then for typed ones."
       (unwind-protect
           (progn (eshell-remote-command-tests--result (format "dired-rename-file %s/old %s/new t" tmp tmp))
                  (should (equal (buffer-local-value 'default-directory buffer) (concat default-directory "new/"))))
+        (kill-buffer buffer)))))
+
+(ert-deftest eshell-remote-command-writes-from-another-buffer-on-the-host ()
+  "What a function writes from a buffer of its own goes to the host's file."
+  (eshell-remote-command-tests--with-mock-dir
+    (eshell-remote-command-tests--result "echo")
+    (dolist (library '(profiler faceup loaddefs-gen bookmark gdb-mi ediff ediff-util)) (require library))
+    (let ((out (concat tmp "/out")) (written nil) (ediffed nil) (bookmark-alist nil))
+      (make-directory (concat tmp "/src"))
+      (write-region "text" nil (concat tmp "/src/file") nil 'silent)
+      (with-current-buffer (setq ediffed (get-buffer-create "ediffed")) (insert "text"))
+      (dolist (command '("profiler-write-profile (profiler-make-profile :log (make-hash-table)) %s" "faceup-write-file %s" "bookmark-write-file %s"
+                         "(loaddefs-generate (list default-directory) \"%s\" nil \"text\")" "gdb-save-window-configuration %s"
+                         "ediff-save-buffer-in-file (get-buffer \"ediffed\") %s")) ; Last: its buffer goes on to visit the file.
+        (ignore-errors (delete-file out))
+        (push (list command (seq-uniq (seq-filter (lambda (name) (and name (string-suffix-p out name)))
+                                                  (eshell-remote-command-tests--meant-by 'write-region 2 (format command out)))))
+              written))
+      (should-not (seq-remove (lambda (entry) (equal (cadr entry) (list (concat "/mock:local:" out)))) written))
+      (kill-buffer ediffed))))
+
+(ert-deftest eshell-remote-command-exports-to-the-host ()
+  (eshell-remote-command-tests--with-mock-dir
+    (require 'htmlfontify)
+    (make-directory (concat tmp "/src"))
+    (write-region "text" nil (concat tmp "/src/file") nil 'silent)
+    (let ((hfy-tags-rmap (list (list (concat tmp "/src") (make-hash-table)))))
+      (cl-letf (((symbol-function 'hfy-list-files) (lambda (_dir) '("file"))) ((symbol-function 'hfy-subtract-maps) #'ignore)
+                ((symbol-function 'hfy-prepare-index) #'ignore) ((symbol-function 'hfy-prepare-tag-map) #'ignore))
+        (should (equal (eshell-remote-command-tests--meant-by 'write-region 2 (format "htmlfontify-copy-and-link-dir %s/src %s/html" tmp tmp))
+                       (list (concat default-directory "html/file.html"))))))))
+
+(ert-deftest eshell-remote-command-moves-a-working-tree-on-the-host ()
+  (eshell-remote-command-tests--with-mock-dir
+    (require 'vc-dir)
+    (make-directory (concat tmp "/from"))
+    (let* ((buffer (generate-new-buffer "tree")) (vc-dir-buffers (list buffer)) (here default-directory))
+      (with-current-buffer buffer (setq default-directory (concat here "from/")))
+      (unwind-protect
+          (cl-letf (((symbol-function 'vc-call-backend) #'ignore) ((symbol-function 'project-forget-project) #'ignore)
+                    ((symbol-function 'project-current) #'ignore))
+            (eshell-remote-command-tests--result (format "vc-move-working-tree (quote Git) %s/from %s/to" tmp tmp))
+            (should (equal (buffer-local-value 'default-directory buffer) (concat here "to/"))))
         (kill-buffer buffer)))))
 
 (defun eshell-remote-command-tests--complete (&rest commands)

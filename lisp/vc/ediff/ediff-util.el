@@ -3854,6 +3854,7 @@ Ediff Control Panel to restore highlighting."
 
 ;; save BUFFER in FILE.  used in hooks.
 (defun ediff-save-buffer-in-file (buffer file)
+  (setq file (expand-file-name file))
   (ediff-with-current-buffer buffer
     (write-file file)))
 

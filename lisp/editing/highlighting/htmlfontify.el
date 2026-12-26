@@ -2291,7 +2291,7 @@ You may also want to set `hfy-page-header' and `hfy-page-footer'."
   (interactive "D source directory: \nD output directory: ")
   ;;(message "htmlfontify-copy-and-link-dir")
   (setq srcdir (directory-file-name srcdir))
-  (setq dstdir (directory-file-name dstdir))
+  (setq dstdir (directory-file-name (expand-file-name dstdir)))
   (let ((source-files "SETME: list of source files, relative to srcdir")
         (tr-cache  (assoc srcdir hfy-tags-rmap))
         (hfy-extn            (or f-ext ".html"))
