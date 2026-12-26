@@ -911,14 +911,15 @@ This function changes the set of information shown for each files."
   "Make sure a file FNAME can be created uniquely in directory DIR.
 
 If FNAME can be uniquely created in DIR, it is returned unaltered.
-If FNAME is something our underlying filesystem can't grok, or if another
-file by that name already exists in DIR, a unique new name is generated
-using `make-temp-file', and the generated name is returned."
+If FNAME is something our underlying filesystem can't grok, leads out of
+DIR, or if another file by that name already exists in DIR, a unique new
+name is generated using `make-temp-file', and the generated name is returned."
   (if (file-name-absolute-p fname)
       ;; We need a file name relative to the filesystem root.
       (setq fname (substring fname (1+ (string-search "/" fname)))))
   (let ((fullname (expand-file-name fname dir))
-	(alien (string-match file-name-invalid-regexp fname))
+	(alien (or (string-match file-name-invalid-regexp fname)
+		   (not (archive--inside-p fname dir))))
 	(tmpfile (expand-file-name "arc-mode." dir)))
     (if (or alien (file-exists-p fullname))
 	(progn
@@ -979,19 +980,23 @@ using `make-temp-file', and the generated name is returned."
 	     (buffer-name (current-buffer))))
 	(set-buffer-modified-p (or modified (not unchanged))))))
 
+(defun archive--inside-p (name dir)
+  "Return non-nil if file NAME, a member's, is below DIR.
+An archive can hold names such as \"../x\" and \"/x\"."
+  (string-prefix-p (file-name-as-directory (expand-file-name dir))
+                   (expand-file-name name dir)))
+
+(defun archive--member-file (name dir)
+  "Return the file for member NAME below DIR, or signal an error."
+  (if (archive--inside-p name dir)
+      (expand-file-name name dir)
+    (error "Member name leads out of the temporary directory: %s" name)))
+
 (defun archive-delete-local (name)
-  "Delete file NAME and its parents up to and including `archive-tmpdir'."
-  (let ((again t)
-	(top (directory-file-name (file-name-as-directory archive-tmpdir))))
-    (condition-case nil
-	(delete-file name)
-      (error nil))
-    (while again
-      (setq name (directory-file-name (file-name-directory name)))
-      (condition-case nil
-	  (delete-directory name t)
-	(error nil))
-      (if (string= name top) (setq again nil)))))
+  "Delete file NAME, if it is in `archive-tmpdir', and that directory."
+  (when (archive--inside-p name archive-tmpdir)
+    (ignore-errors (delete-file name)))
+  (ignore-errors (delete-directory archive-tmpdir t)))
 ;; -------------------------------------------------------------------------
 ;;; Section: Member extraction
 
@@ -1305,6 +1310,7 @@ NEW-NAME."
 	  (delete-file stderr-file)))))
 
 (defun archive-extract-by-file (archive name command &optional stdout-test)
+  (archive--member-file name temporary-file-directory)
   (let ((dest (make-temp-file "arc-dir" 'dir))
 	(stdout-file (make-temp-file "arc-stdout")))
     (unwind-protect
@@ -1417,7 +1423,7 @@ NEW-NAME."
 (defun archive-*-write-file-member (archive descr command)
   (let* ((archive (expand-file-name archive))
          (ename (archive--file-desc-ext-file-name descr))
-         (tmpfile (expand-file-name ename archive-tmpdir))
+         (tmpfile (archive--member-file ename archive-tmpdir))
          (top (directory-file-name (file-name-as-directory archive-tmpdir)))
 	 (default-directory (file-name-as-directory top)))
     (unwind-protect
