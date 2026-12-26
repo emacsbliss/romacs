@@ -270,8 +270,9 @@ In a field it is `romacs-complete-indent' in."
   (setq cand (concat cand "\n"))
   (when (or (= index romacs-complete--index) (and (= index 0) (romacs-complete--offered-p)))
     ;; On a box in a field: the ground of its text would reach over the room there.
+    ;; Only a chosen one has an outline: RET takes that, and not what is offered.
     (if (romacs-complete--given)
-        (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current))
+        (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current :radius 7 :edge (= index romacs-complete--index)))
       (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
   ;; The row a click is on (`romacs-complete-mouse-press').
   (put-text-property 0 (length cand) 'romacs-complete-index index cand)

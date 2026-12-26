@@ -400,13 +400,12 @@ is then, and so does the end of a prompt entered from it."
 
 ;; Defect: rows that lose their room, as to an input that wraps in less width, are
 ;; cut, the chosen one with them, which RET still takes; or none says what TAB
-;; takes, or all prompts' do, or it is not marked; or they start elsewhere than
-;; what is typed.
+;; takes, or all prompts' do, or it is not marked, or as a chosen one is; or they
+;; start elsewhere than what is typed.
 (ert-deftest romacs-complete-rows-of-a-box-that-shrinks ()
   (let ((place '(34 59 900 57 14)))
     (romacs-complete-placement-tests--in-prompt
-      (let ((prompt (current-buffer)) (shown nil) (marked nil) (input 25)
-            (on '((romacs-block :id rows :pad (0 16 0 0)) (romacs-block :id current :face romacs-complete-current))))
+      (let ((prompt (current-buffer)) (shown nil) (marked nil) (input 25))
         (use-local-map romacs-complete-map)
         (setq-local romacs-complete-position (lambda () place)
                     romacs-complete-indent 2
@@ -427,10 +426,13 @@ is then, and so does the end of a prompt entered from it."
                      (setq shown (split-string (with-current-buffer buffer (buffer-substring-no-properties (point-min) (point-max))) "\n")))))
           (cl-flet ((shown-for (index) (setq romacs-complete--index index) (romacs-complete--preview-resize 'root) shown))
             (should (equal (take 2 (shown-for -1)) '("  0· TAB" "  1")))
-            ;; The room over the first row is not its own.
-            (should (equal marked (list 0 on)))
+            ;; The room over the first row is not its own.  RET takes only a
+            ;; chosen one, which has an outline.
+            (should (equal marked '(0 ((romacs-block :id rows :pad (0 16 0 0))
+                                       (romacs-block :id current :face romacs-complete-current :radius 7 :edge nil)))))
             (should (length= (shown-for 7) 12))
-            (should (equal marked (list 7 on)))
+            (should (equal marked '(7 ((romacs-block :id rows :pad (0 16 0 0))
+                                       (romacs-block :id current :face romacs-complete-current :radius 7 :edge t)))))
             (setq place '(34 450 900 57 14))
             (should (length= (shown-for 7) 2))
             (should (member "  7· TAB" shown))
