@@ -217,6 +217,24 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (let ((package-alist (list (list 'simple-single one))))
           (should-error (romacs-package--crossed installed) :type 'user-error))))))
 
+(ert-deftest romacs-package-review-stays-with-the-user ()
+  (romacs-package-tests--with-archive
+    (let ((this-command 'package-install)
+          (package-review-policy nil)
+          (romacs-package--queue nil)
+          (romacs-package--running 'earlier)
+          asked)
+      (cl-letf (((symbol-function 'romacs-package--session-p) #'always)
+                ((symbol-function 'romacs-package--spawn) (lambda (&rest _) (ert-fail "Sent review to a worker")))
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) (setq asked t) '(?n))))
+        (let ((package-review-policy t)) (package-install 'simple-single))
+        (should-not asked)
+        (setq romacs-package--running nil)
+        (should-error (romacs-package--next))
+        (should asked)
+        (should-not romacs-package--running)
+        (should-not (package-installed-p 'simple-single))))))
+
 (ert-deftest romacs-package-lisp-callers-get-gnus-call ()
   "A Lisp caller, and anything out of a session, expects the package afterwards."
   (romacs-package-tests--with-archive
