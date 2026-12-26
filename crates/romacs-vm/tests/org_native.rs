@@ -430,3 +430,15 @@ fn org_fontify_keeps_apostrophes_inside_plain_links() {
         (get-text-property 3 'help-echo))"#;
     assert_eq!(eval(&mut vm, code), "LINK: https://example.org/O'Brien");
 }
+
+#[test]
+fn org_fontify_stops_plain_links_before_closing_quotes() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-quoted-url*"))
+        (insert "{'url': 'https://x.org/a'}\n")
+        (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+          (romacs-org--fontify-region (point-min) (point-max) nil))
+        (get-text-property 11 'help-echo))"#;
+    assert_eq!(eval(&mut vm, code), "LINK: https://x.org/a");
+}

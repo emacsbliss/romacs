@@ -257,3 +257,13 @@
       (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
       (when (get-buffer "*Org Agenda*") (kill-buffer "*Org Agenda*"))
       (delete-file file))))
+
+(ert-deftest romacs-org-quoted-plain-link ()
+  (with-temp-buffer
+    (insert "{'url': 'https://x.org/a'}\n'https://x.org/O'Brien'.\nhttps://x.org/b'}next")
+    (org-mode)
+    (goto-char (point-min))
+    (dolist (path '("a" "O'Brien" "b"))
+      (search-forward "https:")
+      (should (equal (org-element-property :raw-link (org-element-context))
+                     (concat "https://x.org/" path))))))

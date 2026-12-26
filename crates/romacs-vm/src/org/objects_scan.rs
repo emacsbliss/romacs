@@ -112,6 +112,13 @@ pub(super) fn try_statistics_cookie(
     Ok((bytes.get(close) == Some(&b']')).then_some((Object { kind, begin: base + i, end: base + end }, end)))
 }
 
+fn starts_link_word(bytes: &[u8]) -> bool {
+    // Decode at most one scalar's worth of bytes, even in a long URL.
+    bytes.get(..4).unwrap_or(bytes).utf8_chunks().next()
+        .and_then(|chunk| chunk.valid().chars().next())
+        .is_some_and(|c| c == '_' || c.is_alphanumeric())
+}
+
 pub(super) fn try_plain_link(
     bytes: &[u8],
     colon: usize,
@@ -136,6 +143,9 @@ pub(super) fn try_plain_link(
         if b.is_ascii_whitespace() || matches!(b, b'<' | b'>' | b'[' | b']' | b'"') {
             break;
         }
+        if b == b'\'' && !starts_link_word(&bytes[end + 1..]) {
+            break;
+        }
         if b == b'(' {
             paren_depth += 1;
         } else if b == b')' {
@@ -146,7 +156,7 @@ pub(super) fn try_plain_link(
         }
         end += 1;
     }
-    while end > path_start && matches!(bytes[end - 1], b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'') {
+    while end > path_start && matches!(bytes[end - 1], b'.' | b',' | b';' | b':' | b'!' | b'?') {
         end -= 1;
     }
     Ok((end > path_start).then(|| {
