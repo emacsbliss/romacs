@@ -242,3 +242,18 @@
     (should (equal cell "The foo function use make now make ￼ 中 -> 中"))
     (should (eq (get-text-property 0 'face cell) 'org-link))
     (should (eq (get-text-property 17 'face cell) 'bold))))
+
+(ert-deftest romacs-org-bad-diary-entry-reported-once ()
+  (let* ((file (make-temp-file "diary" nil ".org" "* Diary\n%%(error \"broken diary\")\n"))
+         (org-agenda-files (list file))
+         (calendar-debug-sexp nil)
+         (warnings 0))
+    (unwind-protect
+        (save-window-excursion
+          (cl-letf (((symbol-function 'beep) (lambda () (cl-incf warnings)))
+                    ((symbol-function 'sleep-for) #'ignore))
+            (dotimes (_ 2) (org-agenda-list nil "2027-12-25" 2))
+            (should (= warnings 1))))
+      (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
+      (when (get-buffer "*Org Agenda*") (kill-buffer "*Org Agenda*"))
+      (delete-file file))))

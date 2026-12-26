@@ -15176,23 +15176,27 @@ D may be an absolute day number, or a calendar-type list (month day year)."
           ((eq cached 'none) (puthash key (org--eval-diary-sexp sexp entry d) cache))
           (t cached))))
 
+(defvar org--reported-diary-errors (make-hash-table :test #'equal)
+  "Diary entries whose evaluation errors were already reported this session.")
+
 (defun org--eval-diary-sexp (sexp entry d)
   "Evaluate diary SEXP with ENTRY and date D dynamically bound."
   (require 'diary-lib)
-  (let* ((sexp `(let ((entry ,entry)
-                      (date ',d))
-                  ,(car (read-from-string sexp))))
-         ;; FIXME: Do not use (eval ... t) in the following sexp as
-         ;; diary vars are still using dynamic scope.
-         (result (if calendar-debug-sexp (eval sexp)
+  (let* ((form `(let ((entry ,entry)
+                     (date ',d))
+                 ,(car (read-from-string sexp))))
+         ;; Diary variables rely on dynamic scope.
+         (result (if calendar-debug-sexp (eval form)
                    (condition-case nil
-                       (eval sexp)
+                       (eval form)
                      (error
-                      (beep)
-                      (message "Bad sexp at line %d in %s: %s"
-                               (org-current-line)
-                               (buffer-file-name) sexp)
-                      (sleep-for 2))))))
+                      (let ((key (list (buffer-file-name) sexp entry)))
+                        (unless (gethash key org--reported-diary-errors)
+                          (puthash key t org--reported-diary-errors)
+                          (beep)
+                          (message "Bad sexp at line %d in %s: %s"
+                                   (org-current-line) (buffer-file-name) form)
+                          (sleep-for 2))))))))
     (cond ((stringp result) (split-string result "; "))
           ((and (consp result)
                 (not (consp (cdr result)))
