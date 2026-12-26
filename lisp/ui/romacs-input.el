@@ -42,6 +42,7 @@ The input leaves it that room in its window.")
 
 (defun romacs-input-session-dismiss ()
   "Dismiss the active floating input session and return focus to its owner."
+  (declare (completion (lambda (_ buffer) (romacs-input-buffer-session buffer))))
   (interactive)
   (when (romacs-input-session-p romacs-input--session)
     (romacs-input-hide romacs-input--session t)))
