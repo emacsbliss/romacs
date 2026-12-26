@@ -77,5 +77,38 @@ Undo that was off stays off."
                     ?y))
                  '("alpha  gamma\n" t))))
 
+(defun changed-file-question--save (failure)
+  "Save an edited buffer over its changed file, answering yes.
+With FAILURE, a condition the first write signals, save again.
+Return the questions asked, last first, and the text on disk."
+  (let* ((process-environment (cons "HOME=/nonexistent" process-environment))
+         (abbreviated-home-dir nil) (create-lockfiles nil) (make-backup-files nil)
+         (file (make-temp-file "changed-file" nil ".txt" "alpha\n"))
+         (buffer (find-file-noselect file))
+         (asked nil))
+    (unwind-protect
+        (with-current-buffer buffer
+          (insert "mine ")
+          (with-temp-file file (insert changed-file-question--new))
+          (let ((noninteractive nil))
+            (cl-letf (((symbol-function 'discard-input) #'ignore)
+                      ((symbol-function 'yes-or-no-p) (lambda (_) (push 'save asked) t))
+                      ((symbol-function 'read-char-choice) (lambda (&rest _) (push 'edit asked) ?y)))
+              (when failure
+                (cl-letf (((symbol-function 'write-region) (lambda (&rest _) (signal failure nil))))
+                  (condition-case nil (save-buffer) ((error quit) nil))))
+              (save-buffer)))
+          (list asked (with-temp-buffer (insert-file-contents file) (buffer-string))))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
+(ert-deftest changed-file-question-save-anyway-asks-once ()
+  "A save the user agreed to asks no more; one that failed warns again."
+  (should (equal (changed-file-question--save nil) '((save) "mine alpha\n")))
+  (dolist (failure '(error quit))
+    (should (equal (changed-file-question--save failure)
+                   '((save save) "mine alpha\n")))))
+
 (provide 'changed-file-question-tests)
 ;;; changed-file-question-tests.el ends here

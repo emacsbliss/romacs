@@ -5995,14 +5995,15 @@ Before and after saving the buffer, this function runs
 	    (and buffer-file-name
 		 (not (file-exists-p buffer-file-name))))
 	(let ((recent-save (recent-auto-save-p))
-	      setmodes)
+	      save-over setmodes)
 	  (or (null buffer-file-name)
               (verify-visited-file-modtime (current-buffer))
 	      (not (file-exists-p buffer-file-name))
-	      (yes-or-no-p
-	       (format
-		"%s has changed since visited or saved.  Save anyway? "
-		(file-name-nondirectory buffer-file-name)))
+	      (setq save-over
+		    (yes-or-no-p
+		     (format
+		      "%s has changed since visited or saved.  Save anyway? "
+		      (file-name-nondirectory buffer-file-name))))
 	      (user-error "Save not confirmed"))
 	  (save-restriction
 	    (widen)
@@ -6063,7 +6064,8 @@ Before and after saving the buffer, this function runs
                             "Directory `%s' does not exist; create? " dir))
 		          (make-directory dir t)
 		        (error "Canceled")))
-		    (setq setmodes (basic-save-buffer-1)))))
+		    (setq setmodes (if save-over (files--save-over-change)
+                                     (basic-save-buffer-1))))))
 	    ;; Now we have saved the current buffer.  Let's make sure
 	    ;; that buffer-file-coding-system is fixed to what
 	    ;; actually used for saving by binding it locally.
@@ -6106,6 +6108,16 @@ Before and after saving the buffer, this function runs
 	(basic-save-buffer-2))
     (if buffer-file-coding-system-explicit
 	(setcar buffer-file-coding-system-explicit last-coding-system-used))))
+
+(defun files--save-over-change ()
+  "`basic-save-buffer-1' over a changed file, as the user agreed to.
+The visited time is the file's meanwhile, so that the write does not ask
+about the change again.  A save that fails or is quit puts it back."
+  (let ((buffer (current-buffer)) (old-time (visited-file-modtime)) (saved nil))
+    (set-visited-file-modtime)
+    (unwind-protect (prog1 (basic-save-buffer-1) (setq saved t))
+      (unless (or saved (not (buffer-live-p buffer)))
+        (with-current-buffer buffer (set-visited-file-modtime old-time))))))
 
 (declare-function romacs-save-by-rename "romacs-save" (modes))
 
