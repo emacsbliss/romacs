@@ -601,14 +601,14 @@ fn a_stand_in_keeps_the_tab_of_the_buffer_it_is_for() {
     eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab)) (setq-local mode-name \"Page\")
         (defvar-local romacs-pane-header--mode-icon \"\") (defvar-local romacs-pane-header-tab-buffer nil)
         (setq romacs-pane-header--mode-icon \"P \" page (current-buffer) found (get-buffer-create \"*found*\"))
-        (with-current-buffer found (setq romacs-pane-header--mode-icon \"F \") (setq-local mode-name \"Found\")))");
+        (with-current-buffer found (setq romacs-pane-header--mode-icon \"F \") (setq-local mode-name \"List\")))");
     let mut tab = |form: &str| { eval(&mut vm, form); headers(&mut vm).headers.remove(0).text.utf8 };
     let page = tab("nil");
     assert_eq!(page, " P *scratch*  Page ");
     assert_eq!(tab("(progn (with-current-buffer found (setq romacs-pane-header-tab-buffer page)) (set-window-buffer nil found))"), page);
     assert_eq!(tab("(with-current-buffer page (setq mode-name '(\"Long\" \" page\")))"), " P *scratch*  Long page ");
-    assert_eq!(tab("(with-current-buffer found (setq romacs-pane-header-tab-buffer nil))"), " F *found*  Found ");
-    assert_eq!(tab("(progn (with-current-buffer found (setq romacs-pane-header-tab-buffer page)) (kill-buffer page))"), " F *found*  Found ");
+    assert_eq!(tab("(with-current-buffer found (setq romacs-pane-header-tab-buffer nil))"), " F *found*  List ");
+    assert_eq!(tab("(progn (with-current-buffer found (setq romacs-pane-header-tab-buffer page)) (kill-buffer page))"), " F *found*  List ");
 }
 
 /// The tab's parts in their own faces, each the focused pane's or another
