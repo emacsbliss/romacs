@@ -277,6 +277,7 @@ fn insert_message_with_tags(
     ])?;
     insert_file_row(tx, item, db_id)?;
     insert_fts_row(tx, db_id, &item.parsed)?;
+    crate::db::mailbox::store(tx, db_id, &item.parsed.mailboxes)?;
     let mut ins_tag =
         tx.prepare_cached("INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)")?;
     for tag in tags {

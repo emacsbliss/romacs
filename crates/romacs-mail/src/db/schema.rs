@@ -149,6 +149,7 @@ pub fn open_writer_telling(path: &Path, upgrading: impl FnOnce()) -> Result<Conn
     if crate::db::migrate::is_old(&conn)? {
         upgrading();
     }
+    crate::db::mailbox::install(&mut conn)?;
     crate::db::split::add_columns(&conn)?;
     conn.execute_batch(SECONDARY_INDEXES)?;
     conn.execute_batch(crate::sync::store::SYNC_SCHEMA)?;
