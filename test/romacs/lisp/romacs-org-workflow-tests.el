@@ -112,3 +112,9 @@
            (org-open-at-point-functions (list (lambda () (setq opened t)))))
       (org-return)
       (should opened))))
+
+(ert-deftest romacs-calendar-uppercase-afternoon ()
+  (let ((timer (run-at-time "1:30PM" nil #'ignore)))
+    (unwind-protect
+        (should (equal "13:30" (format-time-string "%H:%M" (timer--time timer))))
+      (cancel-timer timer))))
