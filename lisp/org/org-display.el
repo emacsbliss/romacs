@@ -57,6 +57,11 @@ apply a local change in an existing buffer."
   (org-table-display--setup)
   (save-restriction (widen) (font-lock-flush)))
 
+(defun org-display--heading-text (text)
+  "Remove source line layout from the fresh heading string TEXT."
+  (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block) text)
+  text)
+
 (defun org-display--clear (beg end)
   "Remove only our decorations between BEG and END."
   (org-presentation-blocks--clear beg end)

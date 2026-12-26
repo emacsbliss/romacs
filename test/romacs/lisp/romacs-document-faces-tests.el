@@ -3,6 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 (require 'ert)
+(require 'outline)
 (require 'org-faces)
 (require 'romacs-markdown)
 (require 'romacs-theme)

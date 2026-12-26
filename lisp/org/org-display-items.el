@@ -265,12 +265,13 @@
             (char (char-after)))
         (cond
          ((and (= pos bol) (eq char ?*))
-          ;; The star stays visible even when the last delimiter is
-          ;; hidden, and never travels with the heading's words.
-          (when (and (<= wbeg pos) (< pos wend) (eq (char-after (1+ pos)) ?\s)
-                     (not (org-display-items--src-block-p pos))
-                     (not (get-text-property pos 'romacs-block)))
-            (put-text-property pos (1+ pos) 'romacs-block romacs-ui-section-rule))
+          ;; Span every wrapped row, including visible text before
+          ;; hidden closing delimiters.  Leave the line break outside.
+          (when-let* (((eq (char-after (1+ pos)) ?\s))
+                      (start (max wbeg pos)) (stop (min wend (pos-eol)))
+                      ((< start stop)) ((not (org-display-items--src-block-p pos)))
+                      ((not (text-property-not-all start stop 'romacs-block nil))))
+            (put-text-property start stop 'romacs-block romacs-ui-section-rule))
           (org-display-items--headline-metadata (max pos wbeg) (min (pos-eol) wend))
           (org-display-items--tag-gap lend wbeg wend))
          ((eq char ?#)
