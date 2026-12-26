@@ -846,6 +846,7 @@ Sentinels will always get the two parameters PROCESS and EVENT."
 
 (define-derived-mode shell-command-mode comint-mode "Shell"
   "Major mode for the output of asynchronous `shell-command'."
+  (setq-local switch-to-buffer-preserve-window-point nil)
   (setq-local font-lock-defaults '(shell-font-lock-keywords t))
   ;; See comments in `shell-mode'.
   (setq-local ansi-color-apply-face-function #'shell-apply-ansi-color)
