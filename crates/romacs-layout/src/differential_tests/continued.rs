@@ -1,7 +1,7 @@
 //! The rows a line goes on in, asked for from where one of them starts, as
 //! motion does: they are those drawn from the line's own start.
 use super::{Rng, rooms::{ask, lay_out}, snapshot};
-use romacs_layout_input::{BidiPolicy, Goal, Hscroll, LineWrap, Query, Reply};
+use romacs_layout_input::{BidiPolicy, Goal, Hscroll, LineWrap, Query, Reply, Row};
 
 /// A tab and a space to a column reach as far as the line before the row leaves
 /// them, and a face's box that is open there has no edge.
@@ -19,10 +19,10 @@ fn a_row_asked_for_from_its_start_is_the_one_drawn() {
         let text = &window.text.utf8;
         for (at, pair) in end.rows.windows(2).enumerate().filter(|(_, pair)| pair[0].start > 0 && text.as_bytes()[pair[0].start - 1] != b'\n') {
             let (row, next) = (&pair[0], pair[1].start);
-            let from = Query::RowsBetween { row_start: true, from: row.start, to: text.len(), y_limit: Some(end.body_height) };
+            let from = Query::RowsBetween { row_start: true, from: row.start, to: text.len(), y_limit: Some(end.body_height - row.y) };
             let Reply::RowsBetween(asked) = ask(&mut engine, &window, end.body_height, from) else { unreachable!() };
-            let drawn = end.rows[at..].iter().map(|row| (row.start, row.height));
-            assert!(drawn.zip(&asked.rows).all(|(drawn, asked)| drawn == (asked.start, asked.height)), "seed {seed} from {}: {:?}", row.start, asked.rows);
+            let shape = |rows: &[Row]| rows.iter().map(|row| (row.start, row.height)).collect::<Vec<_>>();
+            assert_eq!(shape(&asked.rows), shape(&end.rows[at..]), "seed {seed} from {}", row.start);
             rows += 1;
             for (pos, _) in text[row.start..next].char_indices().filter(|(_, ch)| ch.is_ascii_alphabetic()) {
                 let pos = row.start + pos;

@@ -214,8 +214,11 @@ impl<'a, 'v> Pass<'a, 'v> {
     fn read_rows(&mut self, kept: &mut Kept, start: usize, limit: usize) -> Result<LineHandle, String> {
         let head = if self.geom.truncate { start } else { line_start(self.view, start) };
         let alone = head == start || self.view.plain_ascii(start..self.view.newline_after(start, limit).unwrap_or(limit))?;
-        let mut handle = self.read_line(kept, if alone { start } else { head }, limit, false, None)?;
-        if !alone { handle.restart_at(start - head, kept)?; }
+        if alone { return self.read_line(kept, start, limit, false, None); }
+        let mut handle = self.read_line(kept, head, limit, false, None)?;
+        // A line that turned out to be of cells alone has no more to say.
+        if matches!(handle.kind, LineKind::Fast(_) | LineKind::Cells(_)) { return self.read_line(kept, start, limit, false, None); }
+        handle.restart_at(start - head, kept)?;
         Ok(handle)
     }
 
