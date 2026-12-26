@@ -50,5 +50,16 @@ Undo that was off stays off."
                     (lambda () ?r))
                    (list changed-file-question--new nil)))))
 
+(ert-deftest changed-file-question-holds-back-auto-revert ()
+  "Text the question is about does not change under it: `y' edits that text."
+  (should (equal (changed-file-question--edit
+                  (lambda () (kill-word 1))
+                  (lambda ()
+                    (auto-revert-mode 1)
+                    (setq auto-revert-notify-modified-p t)
+                    (auto-revert-buffer (current-buffer))
+                    ?y))
+                 '("alpha  gamma\n" t))))
+
 (provide 'changed-file-question-tests)
 ;;; changed-file-question-tests.el ends here
