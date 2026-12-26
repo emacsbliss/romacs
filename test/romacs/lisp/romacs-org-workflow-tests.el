@@ -267,3 +267,11 @@
       (search-forward "https:")
       (should (equal (org-element-property :raw-link (org-element-context))
                      (concat "https://x.org/" path))))))
+
+(ert-deftest romacs-org-formula-currency-in-range ()
+  (with-temp-buffer
+    (insert "| $9.50 | USD |   |\n#+TBLFM: $3='(concat $1..$2)\n")
+    (org-mode)
+    (goto-char (point-min))
+    (org-table-recalculate 'all)
+    (should (equal "$9.50USD" (string-trim (org-table-get-field 3))))))
