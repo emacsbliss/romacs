@@ -212,9 +212,11 @@ summarized in detail."
   (let ((items (romacs-agent--codex-items text))
         (turn (plist-get (romacs-agent-driver-state session) :turn)))
     (if turn
-        (romacs-agent-driver-rpc-request
-         "turn/steer" id (romacs-mcp--object "threadId" (romacs-agent-harness-session session)
-                                            "expectedTurnId" turn "input" items))
+        (let* ((params (romacs-mcp--object "threadId" (romacs-agent-harness-session session)
+                                          "expectedTurnId" turn "input" items))
+               (line (romacs-agent-driver-rpc-request "turn/steer" id params)))
+          (puthash "clientUserMessageId" (gethash "id" line) params)
+          line)
       (romacs-agent--codex-turn session id items))))
 
 (defun romacs-agent--codex-interrupt (session)
@@ -318,6 +320,8 @@ note, a rollback): that one waits, and goes with the conversation it is
 left to (`romacs-agent--codex-owed-turns')."
   (let ((owed (plist-get (romacs-agent-driver-state session) :owed)))
     (if (or (plist-get (romacs-agent-driver-state session) :compact-turn)
+            (romacs-agent-cancelled session)
+            (romacs-agent--turn-under-way-p session)
             (romacs-agent--held-p session))
         (cl-find :reply owed :key #'car)
       (car owed))))
@@ -503,6 +507,7 @@ thread: its rollout, wherever its day put it, compressed or not."
                (let ((state (romacs-agent-driver-state session)))
                  (and (not (plist-get state :compact-turn)) (plist-get state :turn))))
   :interrupt #'romacs-agent--codex-interrupt
+  :steer-deferred t
   :held-messages #'romacs-agent--codex-held-messages
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event

@@ -18,6 +18,39 @@
   "Record SEQ's line as the supervisor writes it: keys sorted."
   (concat (json-serialize (romacs-mcp--object key value "seq" seq "t" (+ 1794600000.25 seq))) "\n"))
 
+(ert-deftest romacs-agent-events-journal-page-keeps-agy-steers-with-the-open-reply ()
+  "A steer needs the start of its reply, even after a superseded response."
+  (let* ((dir (make-temp-file "agy-page-" t))
+         (journal (expand-file-name "journal.jsonl" dir))
+         (session (romacs-agent--make :id "agy-page" :dir dir :harness 'agy :provider "agy"))
+         (handle nil))
+    (unwind-protect
+        (progn
+          (with-temp-file journal
+            (cl-flet* ((rpc-id (n) (format "session/prompt:%d" n))
+                       (line (n key &rest fields)
+                         (insert (romacs-agent-events-tests--line n key (apply #'romacs-mcp--object fields))))
+                       (prompt (n text)
+                         (let ((block (romacs-mcp--object "type" "text" "text" text)))
+                           (line n "in" "id" (rpc-id n) "method" "session/prompt" "romacsRequest" n
+                                 "params" (romacs-mcp--object "prompt" (vector block)))))
+                       (answer (n id stop)
+                         (line n "out" "id" (rpc-id id) "result" (romacs-mcp--object "stopReason" stop)))
+                       (chunk (n text)
+                         (let* ((block (romacs-mcp--object "type" "text" "text" text))
+                                (update (romacs-mcp--object "sessionUpdate" "agent_message_chunk" "content" block)))
+                           (line n "out" "method" "session/update" "params" (romacs-mcp--object "update" update)))))
+              (prompt 1 "older") (answer 2 1 "cancelled")
+              (prompt 3 "first") (chunk 4 "Part 1")
+              (prompt 5 "steer A") (answer 6 3 "end_turn")
+              (prompt 7 "steer B") (chunk 8 "Part 2") (answer 9 7 "end_turn")))
+          (setq handle (romacs--harness-log-open (list journal) 'journal))
+          (let* ((page (romacs-agent-events-journal-read-page session handle '(2 524288 4194304)))
+                 (records (romacs-agent-events-journal-records (plist-get page :items))))
+            (should (equal (mapcar (lambda (r) (gethash "seq" r)) records) '(3 4 5 6 7 8 9)))))
+      (when handle (romacs--harness-log-close handle))
+      (delete-directory dir t))))
+
 (defun romacs-agent-events-tests--turn (n seq)
   "Turn N's lines from SEQ: its prompt, its answer, its result."
   (concat (romacs-agent-events-tests--line
