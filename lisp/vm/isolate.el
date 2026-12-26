@@ -549,7 +549,7 @@ Unlike `isolate-spawn', never kill a worker of other features to make room."
     (let* ((key (romacs--isolate-zygote-key require))
            (worker (or (isolate-idle-worker require)
                       (condition-case nil (romacs--isolate-zygote-worker key t)
-                        (isolate-process-limit nil))
+                        ((isolate-process-limit isolate-queue-full) nil))
                       (and (not (romacs--isolate-zygote-live-p key))
                            ;; A worker that cannot start, or prepare, is none.
                            (condition-case nil (romacs--isolate-warm-pooled require) (error nil)))
