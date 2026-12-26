@@ -570,7 +570,7 @@ as rows come above."
                               (cl-letf (((symbol-function 'romacs-insert-rows)
                                          (lambda (&rest args)
                                            (if (= (setq calls (1+ calls)) 3) (signal 'quit nil) (apply insert args)))))
-                                (call-interactively #'romacs-list-rows-last))
+                                (romacs-list-rows-grow))
                             (quit 'quit))))
         (should (= (plist-get romacs-list-rows--ends :rows) (length (romacs-list-rows-tests--ids)) (+ first (* 2 romacs-list-rows-slice))))
         (should (= (get-text-property marker 'romacs-list-id) 3))

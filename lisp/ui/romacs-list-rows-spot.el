@@ -40,6 +40,11 @@ window, or for the mark a marker where the mark was left, SPOT as
   "Where the windows and the mark were when the list was asked for: what
 moves until it is drawn stays on the row it moved to.")
 
+(defmacro romacs-list-rows--drawing (&rest body)
+  "Change the list's text in BODY."
+  (declare (indent 0) (debug t))
+  `(let ((inhibit-read-only t)) (with-silent-modifications ,@body)))
+
 ;;; The head and the foot
 
 (defun romacs-list-rows--from ()
