@@ -434,9 +434,11 @@ class Runner(unittest.TestCase):
         path = 'test/romacs/lisp/empty-tests.el'
         write(self.root, path, '(ert-deftest empty () (skip-unless nil))\n')
         write(self.root, LISP_TEST, '(ert-deftest ordinary () (should t))\n')
-        result = self.run_test(2, 'quick')
-        self.assertIn(path, result['reason'])
-        self.assertEqual(result['stages'][-1]['tests'], 1)
+        for args in (('quick',), ('only', path, LISP_TEST)):
+            with self.subTest(args=args):
+                result = self.run_test(2, *args)
+                self.assertIn(path, result['reason'])
+                self.assertEqual(result['stages'][-1]['tests'], 1)
 
     def test_quick_leaves_out_the_display_and_slow_tests_and_says_so(self):
         write(self.root, 'crates/romacs-json/src/lib.rs', '// changed\n')

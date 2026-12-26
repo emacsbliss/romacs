@@ -386,13 +386,14 @@ def plan(run, args, paths):
     if run.mode == 'only':
         files = dict.fromkeys(Path(name).resolve(strict=True) for name in args.what if name.endswith(('.el', '.py')))
         python = [str(path.relative_to(ROOT)) for path in files if path.suffix == '.py']
+        run.related = {path: {path} for path in files if path.suffix == '.el'}
         runners = owned(python)
         run.choose(args.package and {*args.package, *runners.values()})
         rust = ' + '.join(f'({name})' for name in filters(args.what))
         if args.package:  # The build also has the packages of RUNNERS, which the filters do not ask for.
             rust = f"({' + '.join(f'package(={name})' for name in args.package)}) & ({rust})"
         return (' + '.join([*[rust] * bool(rust), *runners]),
-                [path for path in files if path.suffix == '.el'],
+                list(run.related),
                 python_tests.unowned(ROOT, python, focused=True), [])
     every = {package['name'] for package in run.packages}
     python = python_tests.unowned(ROOT, python_tests.test_files(ROOT, paths))

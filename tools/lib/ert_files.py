@@ -61,5 +61,5 @@ def run(root, files, binary, store, logs, jobs, interrupted, related):
     failed, unjudged = ([name for each in outcomes for name in each[column]] for column in (1, 2))
     if not failed and not unjudged:
         missing = runner.missing_coverage(results, runner.required_suites(related))
-        unjudged.extend(f'{path.relative_to(root)}: no related test bodies completed' for path in sorted(missing))
+        unjudged.extend(f'{runner.shown(path)}: no related test bodies completed' for path in sorted(missing))
     return sum(each[0] for each in outcomes), failed, unjudged
