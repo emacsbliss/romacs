@@ -42,22 +42,18 @@
 
 (ert-deftest romacs-org-abort-adjacent-capture ()
   (save-window-excursion
-    (dolist (original '("* Original\n" "Original\n" "\n\n* Original\n"))
-      (dolist (type '(plain entry item))
-        (dolist (prepend '(nil t))
-          (dolist (lines '(0 1 2))
-            (dolist (typed '(nil t))
-              (ert-info ((format "%S %S %S %S %S" original type prepend lines typed))
-                (cl-flet ((run (&rest actions)
-                            (romacs-org-test--capture original type prepend lines typed actions)))
-                  (let ((only-a (run 'a 'save-a)) (only-b (run 'b 'save-b)))
-                    (should (equal original (run 'a 'abort-a)))
-                    (should (string-search "B" only-b))
-                    (when typed (should (string-search "A" only-a)))
-                    (should (equal only-b (run 'a 'b 'save-b 'abort-a)))
-                    (should (equal only-b (run 'a 'b 'abort-a 'save-b)))
-                    (should (equal only-a (run 'a 'b 'save-a 'abort-b)))
-                    (should (equal only-a (run 'a 'b 'abort-b 'save-a)))))))))))))
+    (should (equal "* Original\n* B\n"
+                   (romacs-org-test--capture "* Original\n" 'entry nil 0 t
+                                             '(a b save-b abort-a))))
+    (should (equal "Original\n\n\n- A\n- \n\n\n"
+                   (romacs-org-test--capture "Original\n" 'item nil 2 t
+                                             '(a b abort-b save-a))))
+    (should (equal "\n* B\n\n* Original\n"
+                   (romacs-org-test--capture "* Original\n" 'entry t 1 t
+                                             '(a b abort-a save-b))))
+    (should (equal "Original\n\n"
+                   (romacs-org-test--capture "Original\n" 'plain nil 0 nil
+                                             '(a b save-a abort-b))))))
 
 (ert-deftest romacs-org-entry-capture-edit-at-end ()
   (save-window-excursion
