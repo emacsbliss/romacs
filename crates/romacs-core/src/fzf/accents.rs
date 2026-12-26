@@ -38,17 +38,15 @@ fn strip_code(code: u32, emit: &mut impl FnMut(u32)) {
 /// Whether CODE is the same without its accents.
 #[inline]
 fn stays(code: u32) -> bool {
-    match NEAR.get(code as usize) {
-        Some(&one) => one == code,
-        None => {
-            let (mut same, mut count) = (true, 0);
-            read_code(code, &mut |one| {
-                same &= one == code;
-                count += 1;
-            });
-            same && count == 1
-        }
+    if let Some(&one) = NEAR.get(code as usize) {
+        return one == code;
     }
+    let (mut same, mut count) = (true, 0);
+    read_code(code, &mut |one| {
+        same &= one == code;
+        count += 1;
+    });
+    same && count == 1
 }
 
 fn read_code(code: u32, emit: &mut impl FnMut(u32)) {

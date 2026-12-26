@@ -139,12 +139,13 @@
 (ert-deftest romacs-search-set-narrows-a-long-line-in-one-reading ()
   (with-temp-buffer
     (insert "foo foo foo two\nfoo\n" (mapconcat #'identity (make-list 40 "foo") " ") " two\n")
-    (let ((narrowed (romacs-search-set-narrow (romacs-search-tests--set "foo") "two")) (read 0))
-      (cl-letf* ((row-p (symbol-function 'romacs-search-row-p))
-                 ((symbol-function 'romacs-search-row-p) (lambda (&rest line) (setq read (1+ read)) (apply row-p line))))
-        (romacs-search-set-scan narrowed))
-      (should (= 43 (length (romacs-search-tests--list narrowed))))
-      (should (= 3 read)))))
+    (pcase-dolist (`(,term . ,kept) '(("two" . 43) ("zzq" . 0) ("!two" . 1)))
+      (let ((narrowed (romacs-search-set-narrow (romacs-search-tests--set "foo") term)) (read 0))
+        (cl-letf* ((row-p (symbol-function 'romacs-search-row-p))
+                   ((symbol-function 'romacs-search-row-p) (lambda (&rest line) (setq read (1+ read)) (apply row-p line))))
+          (romacs-search-set-scan narrowed))
+        (should (= kept (length (romacs-search-tests--list narrowed))))
+        (should (= 3 read))))))
 
 (ert-deftest romacs-search-set-knows-a-changed-text ()
   (with-temp-buffer
