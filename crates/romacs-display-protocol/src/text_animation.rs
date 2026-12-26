@@ -11,7 +11,7 @@ use crate::types::{Color, FaceId};
 use rustc_hash::FxHashMap;
 
 mod motion;
-pub use motion::{BEACON_PERIOD, Block, LETTER_RISE, LOOP_CYCLE, MARK_PERIOD, SPIN_FLOOR, MarkSample, MarkStyle, MotionOverlay, SWEEP, beacon_pulse, clear_within, ease_in_out, flash_alpha, letters, sweep_head};
+pub use motion::{BEACON_PERIOD, Block, LETTER_RISE, LOOP_CYCLE, MARK_PERIOD, SPIN_FLOOR, MarkSample, MarkStyle, MotionOverlay, SWEEP, beacon_pulse, clear_within, ease_in_out, letters, sweep_head};
 
 /// One animation over window WINDOW's text: its ROWS by COLS cells,
 /// whose first row is the window's visual row TOP (negative when scrolled
@@ -67,9 +67,6 @@ pub enum TextAnimationKind {
     /// ACCENT sweeps left to right: once per EPOCH, then still, or over and
     /// over while LOOPING.
     RuleSweep { epoch: u64, colour: [u8; 3], accent: [u8; 3], looping: bool },
-    /// A wash of COLOUR over the block fading out over `duration_ms`, once
-    /// per EPOCH.
-    Flash { epoch: u64, colour: [u8; 3], duration_ms: u32 },
     /// A dot in COLOUR at the block's centre, breathing a soft halo.
     Beacon { epoch: u64, colour: [u8; 3] },
 }
@@ -112,7 +109,7 @@ impl TextAnimationKind {
         match *self {
             Self::LaunchLogo { .. } => 0,
             Self::Logo { epoch, .. } | Self::Mark { epoch, .. } | Self::RuleSweep { epoch, .. }
-            | Self::Flash { epoch, .. } | Self::Beacon { epoch, .. } => epoch,
+            | Self::Beacon { epoch, .. } => epoch,
         }
     }
 }
@@ -162,7 +159,7 @@ impl TextAnimation {
             // Drawn over the block, leaving its laid-out fallback intact.
             TextAnimationKind::LaunchLogo { .. } |
             TextAnimationKind::Mark { .. } | TextAnimationKind::RuleSweep { .. }
-            | TextAnimationKind::Flash { .. } | TextAnimationKind::Beacon { .. } => vec![],
+            | TextAnimationKind::Beacon { .. } => vec![],
         }
     }
 }

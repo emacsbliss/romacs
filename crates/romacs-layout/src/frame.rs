@@ -73,7 +73,7 @@ impl LayoutEngine {
     pub fn layout_frame(&mut self, snapshot: &Rc<FrameSnapshot>, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
         self.store.adopt_catalog();
         let (mut frame, ends) = layout_retained(&mut self.last, snapshot, 0, presentation, cursor, &mut self.store)?;
-        frame.afterglow = snapshot.chrome.style.afterglow;
+        frame.glows.selections = snapshot.chrome.style.afterglow;
         Ok((frame, ends))
     }
 
@@ -318,7 +318,7 @@ fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &Child
     );
     let style = &snapshot.chrome.style;
     frame.layer = layer_look(child, snapshot);
-    frame.afterglow = style.afterglow;
+    frame.glows.selections = style.afterglow;
     let selected = child.selection.and_then(|row| selection_box(child, ends.first()?, row, style));
     if let Some(selected) = selected { Arc::make_mut(&mut frame.blocks).insert(0, selected); }
     // A rounded layer is light, not chrome: its border is padding, unpainted,

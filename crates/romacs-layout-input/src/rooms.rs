@@ -104,11 +104,10 @@ impl Rooms {
     /// The room BLOCKS keep in the lines of TEXT.
     #[must_use]
     pub fn of(blocks: &[Block], text: &str) -> Self {
-        let has_room = |inline: bool| blocks.iter().any(|block| (block.extent == Extent::Inline) == inline && block.room != BoxRoom::default());
+        let has_room = |inline: bool| boxes(blocks, inline).any(|(_, block)| block.room != BoxRoom::default());
         let inline = if has_room(true) { inlined(blocks, text) } else { vec![] };
         if !has_room(false) { return Self { inline, ..Self::default() }; }
-        let mut lined: Vec<_> = blocks.iter().enumerate().filter(|(_, block)| block.extent != Extent::Inline)
-            .map(|(at, block)| lined(at, block, text)).collect();
+        let mut lined: Vec<_> = boxes(blocks, false).map(|(at, block)| lined(at, block, text)).collect();
         lined.sort_by_key(|block| block.first);
         let mut starts: Vec<_> = lined.iter().flat_map(|block| [block.first, block.second, block.last, block.after]).collect();
         starts.sort_unstable();
@@ -167,12 +166,17 @@ impl Rooms {
     pub fn is_empty(&self) -> bool { self.lines.is_empty() && self.inline.is_empty() }
 }
 
+/// Those of BLOCKS on parts of lines (INLINE) or on whole ones, by number. A
+/// light is no box: it neither nests nor parts the gaps of those it is on.
+fn boxes(blocks: &[Block], inline: bool) -> impl Iterator<Item = (usize, &Block)> {
+    blocks.iter().enumerate().filter(move |(_, block)| (block.extent == Extent::Inline) == inline && block.lit().is_none())
+}
+
 /// The lines of TEXT with one of BLOCKS on a part of them that keeps room, and
 /// all the blocks on parts of those.
 fn inlined(blocks: &[Block], text: &str) -> Vec<Inlined> {
     let bytes = text.as_bytes();
-    let parts = || blocks.iter().enumerate().filter(|(_, block)| block.extent == Extent::Inline);
-    let mut roomy: Vec<_> = parts().map(|(_, block)| block).filter(|block| block.room != BoxRoom::default()).collect();
+    let mut roomy: Vec<_> = boxes(blocks, true).map(|(_, block)| block).filter(|block| block.room != BoxRoom::default()).collect();
     roomy.sort_by_key(|block| block.bytes.start);
     let mut lines: Vec<(Range<usize>, Vec<usize>)> = vec![];
     for block in roomy {
@@ -185,7 +189,7 @@ fn inlined(blocks: &[Block], text: &str) -> Vec<Inlined> {
             lines.push((line, vec![]));
         }
     }
-    for (at, block) in parts() {
+    for (at, block) in boxes(blocks, true) {
         let first = lines.partition_point(|(line, _)| line.end <= block.bytes.start);
         for (_, on) in lines[first..].iter_mut().take_while(|(line, _)| line.start < block.bytes.end) { on.push(at); }
     }
@@ -247,7 +251,7 @@ mod tests {
 
     fn block(bytes: std::ops::Range<usize>, depth: u8, room: BoxRoom) -> Block {
         Block { bytes, depth, room, face: None, edge: false, rail: None, extent: Extent::Full, radius: 0.0, left: 0.0, inset_right: 0.0,
-            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }
+            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], moves: None }
     }
 
     fn pad(side: u16) -> BoxRoom { BoxRoom { pad: Sides { left: side, top: side, right: side, bottom: side }, ..BoxRoom::default() } }
@@ -262,6 +266,23 @@ mod tests {
         let expected = [(0, sides(0, 0, 0, 0)), (2, sides(8, 8, 8, 0)), (5, sides(11, 3, 11, 3)), (8, sides(8, 0, 8, 8)), (11, sides(0, 0, 0, 0)), (13, sides(0, 0, 0, 0))];
         for (line, sides) in expected { assert_eq!((rooms.at(line), rooms.at(line + 1)), (sides, sides), "line at {line}"); }
         assert_eq!((rooms.outside(0), rooms.outside(1)), (sides(0, 0, 0, 0), sides(8, 0, 8, 0)));
+    }
+
+    /// Defect: a flash on the second of two cards in one was the outermost
+    /// block there, so their gaps no longer met and the card moved down.
+    #[test]
+    fn a_light_keeps_no_room_and_parts_no_gaps() {
+        let glow = romacs_motion::Glow::new(std::time::Duration::from_millis(300), &[(0.0, 1.0)]).unwrap();
+        let lit = |bytes, extent| Block { extent, moves: Some(crate::Moves::Lit(romacs_motion::Lit { glow: Arc::new(glow.clone()), once: None })), ..block(bytes, 0, BoxRoom::default()) };
+        let gap = BoxRoom { gap: Sides { top: 6, bottom: 6, ..Sides::default() }, ..pad(2) };
+        let chip = |bytes| Block { extent: Extent::Inline, ..block(bytes, 2, pad(1)) };
+        let cards = vec![block(0..12, 0, pad(8)), block(0..6, 1, gap), block(6..12, 1, gap), chip(6..8), chip(9..11)];
+        let (text, plain) = ("aa\naa\nbb bb\n", Rooms::of(&cards, "aa\naa\nbb bb\n"));
+        assert_eq!(plain.at(6).top, 2, "the gap between the cards is over the second once");
+        for light in [lit(6..12, Extent::Full), lit(6..11, Extent::Inline)] {
+            let rooms = Rooms::of(&[&cards[..], &[light]].concat(), text);
+            assert_eq!((&rooms.lines, &rooms.outside[..5], &rooms.inline), (&plain.lines, &plain.outside[..], &plain.inline));
+        }
     }
 
     #[test]

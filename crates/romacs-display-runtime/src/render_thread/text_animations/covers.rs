@@ -15,20 +15,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What decides where a frame lays an animation's block
-/// (`TextAnimation::anchored_block`), and whether the text there goes.
+/// (`TextAnimation::anchored_block`).
 #[derive(PartialEq)]
 struct Ask {
     window: u64,
     rise: Option<(f32, f32)>,
     row_byte: Option<u32>,
     size: (u32, u32),
-    covers: bool,
 }
 
 impl Ask {
     fn of(animation: &TextAnimation) -> Self {
-        let &TextAnimation { window, rise, row_byte, cols, rows, ref kind, .. } = animation;
-        Self { window, rise, row_byte, size: (cols, rows), covers: kind.covers() }
+        let &TextAnimation { window, rise, row_byte, cols, rows, .. } = animation;
+        Self { window, rise, row_byte, size: (cols, rows) }
     }
 }
 
@@ -53,13 +52,6 @@ struct Kept {
     drawn: bool,
 }
 
-impl Kept {
-    /// The blocks taken out, in order.
-    fn covered(&self) -> impl Iterator<Item = (u64, Rect)> {
-        covered(&self.asks, &self.under.blocks)
-    }
-}
-
 /// The covers of the last pass over a window's root and child frames.
 #[derive(Default)]
 pub(super) struct Covers(Vec<Kept>);
@@ -82,7 +74,7 @@ impl Covers {
             .filter(|kept| kept.source == source);
         let mut kept = match last {
             Some(kept) if kept.asks.len() == overlaid.len() && kept.asks.iter().zip(overlaid).all(|(ask, now)| *ask == Ask::of(now)) => kept,
-            last => fresh(frame, overlaid, last.as_ref()),
+            _ => fresh(frame, overlaid),
         };
         kept.drawn = true;
         let under = kept.under.clone();
@@ -91,29 +83,17 @@ impl Covers {
     }
 }
 
-/// FRAME under OVERLAID, computed. What is left keeps LAST's identity where
-/// the same blocks went from the same frame: a flash over them came or went.
-fn fresh(frame: &FrameGlyphBuffer, overlaid: &[&TextAnimation], last: Option<&Kept>) -> Kept {
-    let asks: Vec<Ask> = overlaid.iter().map(|animation| Ask::of(animation)).collect();
+/// FRAME under OVERLAID, computed.
+fn fresh(frame: &FrameGlyphBuffer, overlaid: &[&TextAnimation]) -> Kept {
     let mut under = take_out(frame, overlaid);
-    if let Some((_, identity)) = &mut under.left {
-        *identity = last.filter(|last| last.covered().eq(covered(&asks, &under.blocks)))
-            .and_then(|last| last.under.left.as_ref())
-            .map_or_else(next_identity, |(_, identity)| *identity);
-    }
+    if let Some((_, identity)) = &mut under.left { *identity = next_identity(); }
     Kept {
         frame: frame.frame_placement.frame(),
         source: (frame.layout_identity, frame.background),
-        asks,
+        asks: overlaid.iter().map(|animation| Ask::of(animation)).collect(),
         under: Arc::new(under),
         drawn: true,
     }
-}
-
-/// The window and block of each of ASKS that covers its text.
-fn covered(asks: &[Ask], blocks: &[Option<Block>]) -> impl Iterator<Item = (u64, Rect)> {
-    asks.iter().zip(blocks).filter(|(ask, _)| ask.covers)
-        .filter_map(|(ask, block)| block.map(|(rect, ..)| (ask.window, rect)))
 }
 
 /// Place OVERLAID over FRAME one after the other, taking out the text each
@@ -122,9 +102,7 @@ fn take_out(frame: &FrameGlyphBuffer, overlaid: &[&TextAnimation]) -> Under {
     let mut left: Option<FrameGlyphBuffer> = None;
     let blocks = overlaid.iter().map(|animation| {
         let block = animation.anchored_block(left.as_ref().unwrap_or(frame))?;
-        if animation.kind.covers() {
-            clear_within_pruned(left.get_or_insert_with(|| frame.clone()), animation.window, block.0);
-        }
+        clear_within_pruned(left.get_or_insert_with(|| frame.clone()), animation.window, block.0);
         Some(block)
     }).collect();
     Under { blocks, left: left.map(|frame| (frame.rows, 0)) }

@@ -48,11 +48,18 @@ pub const BYTES_UPLOADED: &str = "render.bytes-uploaded";
 /// Instructions inside `Queue::submit`: wgpu's own and the driver's.
 pub const SUBMIT_INSTRUCTIONS: &str = "render.submit-instructions";
 
+/// Draws of light on boxes: at most one a glyph pass.
+pub const LIGHT_DRAWS: &str = "render.light-draws";
+/// Boxes of light those draws had.
+pub const LIGHT_BOXES: &str = "render.light-boxes";
+
 /// Color passes begun, regardless of how many frames draw into each.
 pub const COLOR_PASSES: &str = "render.color-passes";
 
 /// Every count above.
-pub const COUNTS: [&str; 16] = [
+pub const COUNTS: [&str; 18] = [
+    LIGHT_DRAWS,
+    LIGHT_BOXES,
     ROWS_TESSELLATED,
     ROWS_REUSED,
     CURSOR_ROWS,

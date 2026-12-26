@@ -117,8 +117,8 @@ for one that is dearer or misdrawn, and leave NAME as it was.  Return NAME."
 selected frame: its `:buffer', the `:film', the `:columns' that show it, and
 whether it `:plays' or rests on its still.
 `:frames' is ((MOVER . FRAMES)...): the frames drawn since the session began, in
-all windows, in which each of these moved: `text' animations, `films', `faces'
-easing into another, the `glow' a selection left, `layers' that open or close,
+all windows, in which each of these moved: `text' animations, `films', `lights' on
+boxes, `faces' easing into another, the `glow' a selection left, `layers' that open or close,
 the `busy' mark and `documents' that scroll.  `:time' is when that was, as
 `float-time'.
 With SINCE, what an earlier call returned, `:moved' is the same for the frames
