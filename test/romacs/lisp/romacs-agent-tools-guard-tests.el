@@ -76,6 +76,45 @@
       (kill-buffer buffer)
       (delete-file file))))
 
+(ert-deftest romacs-agent-tools-guard-a-changed-file-is-an-error-not-a-question ()
+  "An agent's edit of a buffer whose file changed says so, naming the file.
+Nobody is asked and nothing is edited, in the buffer or an indirect one."
+  (let* ((process-environment (cons "HOME=/nonexistent" process-environment))
+         (abbreviated-home-dir nil)
+         (file (make-temp-file "agent-file-" nil ".txt" "alpha beta\n"))
+         (buffer (find-file-noselect file))
+         (clone (make-indirect-buffer buffer " *agent-clone*"))
+         (create-lockfiles nil) (debug-on-error nil)
+         (edits (vector (romacs-mcp--object "start" 1 "end" 2 "text" "A")
+                        (romacs-mcp--object "start" 7 "end" 8 "text" "B")))
+         (code (format "(with-current-buffer %S (insert \"x\"))" (buffer-name buffer)))
+         (asked nil))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "changed on disk\n"))
+          (with-current-buffer buffer (set-visited-file-modtime '(1 0)))
+          (cl-letf (((symbol-function 'read-char-choice) (lambda (&rest _) (setq asked t) ?y)))
+            (dolist (call `(("romacs_eval" "code" ,code)
+                            ("romacs_buffer_edit" "name" ,(buffer-name buffer) "edits" ,edits)
+                            ("romacs_buffer_edit" "name" ,(buffer-name clone) "edits" ,edits)))
+              (let* ((noninteractive nil)
+                     (args (apply #'romacs-mcp--object (cdr call)))
+                     (reply (romacs-mcp--call (romacs-mcp--object "name" (car call) "arguments" args) nil))
+                     (text (gethash "text" (aref (gethash "content" reply) 0))))
+                (should-not asked)
+                (should (eq t (gethash "isError" reply)))
+                (should (string-match-p (regexp-quote (file-name-nondirectory file)) text))
+                (should (string-match-p "changed on disk" text))
+                (unless (string-search "Read both versions" text)
+                  (should (string-match-p "revert the buffer.*save over" text))))))
+          (with-current-buffer buffer
+            (should (equal "alpha beta\n" (buffer-string)))
+            (should-not (buffer-modified-p))))
+      (kill-buffer clone)
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
 (ert-deftest romacs-agent-file-tools-go-on-without-a-question ()
   "No conflict, no refusal: a file gone, one reverted unasked, none asked about."
   (dolist (case '(gone revert unasked))

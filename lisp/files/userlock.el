@@ -107,6 +107,11 @@ You can <\\`p'>roceed; you edit at your own (and the other user's) risk.
 You can <\\`q'>uit; don't modify this file."))
       (help-mode))))
 
+(defvar userlock-inhibit-questions nil
+  "Non-nil means an edit of a buffer whose file changed on disk is an error.
+Bound while Lisp runs for a program, whose edits the user is not to answer
+for.")
+
 (define-error 'file-supersession nil 'file-error)
 
 (defun userlock--check-content-unchanged (filename)
@@ -185,6 +190,11 @@ in which case the proposed buffer modification will not be made.
 
 You can rewrite this to use any criterion you like to choose which one to do.
 The buffer in question is current when this function is called."
+  (when (or noninteractive inhibit-interaction userlock-inhibit-questions)
+    (signal 'file-supersession
+            (list "File changed on disk; revert the buffer (`revert-buffer'), \
+or to save over the file call `set-visited-file-modtime' and edit again"
+                  filename)))
   (discard-input)
   ;; The edit goes on at the positions it was asked with: no timer may
   ;; revert the text meanwhile, which an indirect buffer shares.
@@ -206,9 +216,6 @@ really edit the buffer? (\\`y', \\`n', \\`r' or \\`C-h') ")
                    (file-name-nondirectory filename)))
           (choices '(?y ?n ?r ?? ?\C-h))
           answer)
-      (when noninteractive
-        (message "%s" prompt)
-        (error "Cannot resolve conflict in batch mode"))
       (while (null answer)
         (setq answer (read-char-choice prompt choices))
         (cond ((memq answer '(?? ?\C-h))
