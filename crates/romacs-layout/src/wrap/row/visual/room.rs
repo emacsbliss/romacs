@@ -30,7 +30,7 @@ pub(super) fn arrange(inline: &Inline, cells: &mut [Cell], order: &[usize], (byt
         places
     };
     let mut sides = Sides(vec![(0.0, 0.0); cells.len()]);
-    let mut covered: Vec<(usize, Range<usize>, f32, f32)> = vec![];
+    let mut covered: Vec<(usize, Range<usize>, [f32; 2], [bool; 2])> = vec![];
     let boxes = inline.boxes();
     let on = boxes.partition_point(|one| one.bytes.start < bytes.end);
     // Each after the ones in it.
@@ -38,12 +38,14 @@ pub(super) fn arrange(inline: &Inline, cells: &mut [Cell], order: &[usize], (byt
         let places = places(&one.bytes);
         let (Some(&left), Some(&right)) = (places.first(), places.last()) else { continue };
         let ends = [(End::Start, one.bytes.start >= bytes.start), (End::Stop, one.bytes.end <= bytes.end)];
+        let goes_on = |end: End| !(ends[end as usize].1 && one.ends[end as usize]);
+        let open = if rtl { [goes_on(End::Stop), goes_on(End::Start)] } else { [goes_on(End::Start), goes_on(End::Stop)] };
         let ends = ends.map(|(end, here)| (if here { one.own(end, rtl) } else { (0.0, 0.0) }, (end == End::Start) == rtl));
         let place = |on_right| if on_right { right } else { left };
         for ((pad, _), on_right) in ends { sides.add(place(on_right), on_right, pad); }
         for run in places.chunk_by(|a, b| a + 1 == *b) {
             let (first, last) = (run[0], run[run.len() - 1]);
-            covered.push((at, first..last, sides.0[first].0, sides.0[last].1));
+            covered.push((at, first..last, [sides.0[first].0, sides.0[last].1], [open[0] && first == left, open[1] && last == right]));
         }
         for ((_, gap), on_right) in ends { sides.add(place(on_right), on_right, gap); }
     }
@@ -66,5 +68,5 @@ pub(super) fn arrange(inline: &Inline, cells: &mut [Cell], order: &[usize], (byt
         x += cells[cell].total();
     }
     let right_of = |place: usize| lefts[place] + cells[order[place]].width;
-    covered.into_iter().map(|(at, on, before, after)| Covered { at, left: lefts[on.start] - before, right: right_of(on.end) + after }).collect()
+    covered.into_iter().map(|(at, on, [before, after], open)| Covered { at, left: lefts[on.start] - before, right: right_of(on.end) + after, open }).collect()
 }

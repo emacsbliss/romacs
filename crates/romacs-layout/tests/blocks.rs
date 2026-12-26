@@ -117,7 +117,7 @@ fn a_box_in_a_line_keeps_its_room_and_goes_to_the_next_row_whole() {
     let (line, column) = cell();
     let sides = |h, v| Sides { left: h, top: v, right: h, bottom: v };
     let chip = |bytes, gap| Block { room: BoxRoom { pad: sides(10, 2), gap: sides(gap, 6) }, ..block(bytes, Extent::Inline) };
-    let of = |text: &str, blocks| boxes(&window(text, 9, blocks)).iter().map(|block| block.bounds).collect::<Vec<_>>();
+    let of = |text: &str, blocks| boxes(&window(text, 9, blocks)).iter().map(|block| block.shown().unwrap()).collect::<Vec<_>>();
     let rect = |left, width, top| Rect::new(left, top, width, line + 4.0);
     // The larger of two gaps is between them, and none is before the first.
     assert_eq!(of("a bcd ef\n", vec![chip(0..3, 8), chip(3..7, 5)]), [rect(0.0, 3.0 * column + 20.0, 0.0), rect(3.0 * column + 28.0, 4.0 * column + 20.0, 0.0)]);
@@ -177,6 +177,27 @@ fn a_pad_wider_than_the_window_leaves_the_text_a_cell() {
                 assert!(made.bounds.x <= letters[0].1 && letters[0].1 + column <= made.bounds.right() + 0.5 && Px(made.bounds.height) == Px(3.0 * line), "{:?} round {letters:?}", made.bounds);
             }
         }
+    }
+}
+
+/// Defect: a box broken between rows drawn as if it ended there, its edge on
+/// the letters at the break.
+#[test]
+fn a_box_in_a_line_is_open_where_a_row_breaks_it() {
+    let sides = Sides { left: 10, top: 2, right: 10, bottom: 2 };
+    let wide = |room, bytes| Block { edge: true, room, ..block(bytes, Extent::Inline) };
+    // At a side past what shows, and its corner too, there is no edge.
+    let open = |made: &TextBlock| {
+        let shown = made.shown().unwrap();
+        [shown.x - made.bounds.x, made.bounds.right() - shown.right()].map(|past| { assert!(past < 0.5 || past > made.radius); past > 0.5 })
+    };
+    let padded = BoxRoom { pad: sides, ..BoxRoom::default() };
+    for (letter, ends) in [("c", [[false, true], [true, true], [true, false]]), ("ש", [[true, false], [true, true], [false, true]])] {
+        let text = format!("{}\n", letter.repeat(50));
+        let of = |room| boxes(&window(&text, 9, vec![wide(room, 0..text.len() - 1)])).iter().map(open).collect::<Vec<_>>();
+        assert_eq!(of(padded), ends, "{letter}");
+        // One that keeps no room is drawn as ever.
+        assert_eq!(of(BoxRoom::default()), [[false; 2]; 3]);
     }
 }
 

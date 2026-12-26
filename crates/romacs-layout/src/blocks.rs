@@ -6,7 +6,7 @@ use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
 use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
 use crate::wrap::Lie;
-use romacs_layout_input::{Block, Extent, FaceHandle, Inline, Sides, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Inline, Sides, WindowSnapshot};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -39,13 +39,14 @@ pub(crate) struct Parts { pub(crate) line: Arc<Inline>, pub(crate) blocks: Arc<[
 
 impl Line {
     /// Where the part of block AT is on it, from its left to its right and its
-    /// top to its bottom, when it is known from the row.
-    fn part(&self, at: usize) -> Option<impl Iterator<Item = ((f32, f32), (f32, f32))>> {
+    /// top to its bottom, and at which sides it goes on, when it is known from
+    /// the row.
+    fn part(&self, at: usize) -> Option<impl Iterator<Item = ((f32, f32), (f32, f32), [bool; 2])>> {
         let parts = self.parts.as_ref()?;
         let (top, bottom) = (self.top + self.room.over, self.bottom - self.room.under);
         Some(parts.on.boxes.iter().filter(move |on| parts.blocks[on.at] == at).map(move |on| {
             let [over, under] = parts.line.boxes()[on.at].reach.map(f32::from);
-            ((self.origin + on.left, self.origin + on.right), (top - over, bottom + under))
+            ((self.origin + on.left, self.origin + on.right), (top - over, bottom + under), on.open)
         }))
     }
 }
@@ -87,18 +88,21 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
         let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
         if first >= end { continue; }
-        let mut add = |bounds: Rect| {
-            let made = text_block(snapshot, block, window, bounds, area);
+        let mut add = |bounds: Rect, open: [bool; 2]| {
+            let (bounds, clip) = cut(bounds, open, block.radius, area);
+            let made = text_block(snapshot, block, window, bounds, clip);
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
         if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
                 if let Some(parts) = line.part(number) {
-                    for (across, down) in parts { add(grown(block.bleed, across, down)); }
+                    // One without room looks the same on every line.
+                    let has_room = block.room != BoxRoom::default();
+                    for (across, down, open) in parts { add(grown(block.bleed, across, down), open.map(|open| open && has_room)); }
                     continue;
                 }
                 for (left, right) in runs(line, at, &block.bytes, edge)? {
-                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)));
+                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)), [false; 2]);
                 }
             }
             continue;
@@ -268,14 +272,24 @@ fn grown((h, [up, down]): (f32, [f32; 2]), (left, right): (f32, f32), (top, bott
     Rect::new(left - h, top - up, right - left + 2.0 * h, bottom - top + up + down)
 }
 
-/// BLOCK as BOUNDS paints it in WINDOW's text AREA. A face with the
+/// BOUNDS, a box in AREA with corners of RADIUS, and what cuts it: at a side
+/// where it is OPEN it goes on past the cut, and so shows no edge or corner.
+fn cut(bounds: Rect, [left, right]: [bool; 2], radius: f32, area: Rect) -> (Rect, Rect) {
+    let by = |open| if open { radius + 2.0 } else { 0.0 };
+    let from = if left { bounds.x.max(area.x) } else { area.x };
+    let to = if right { bounds.right().min(area.right()) } else { area.right() };
+    let whole = Rect { x: bounds.x - by(left), width: bounds.width + by(left) + by(right), ..bounds };
+    (whole, Rect { x: from, width: (to - from).max(0.0), ..area })
+}
+
+/// BLOCK as BOUNDS paints it in WINDOW's text, inside CLIP. A face with the
 /// default background fills nothing, as one that names none.
-fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId, bounds: Rect, area: Rect) -> TextBlock {
+fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId, bounds: Rect, clip: Rect) -> TextBlock {
     let faces = &snapshot.faces;
     let base = faces[0].background;
     let face = block.face.map(|face| &faces[face.0 as usize]);
     TextBlock {
-        window, depth: block.depth, bounds, clip: area,
+        window, depth: block.depth, bounds, clip,
         radius: block.radius.min(bounds.width / 2.0).min(bounds.height / 2.0).max(0.0),
         fill: face.map(|face| face.background).filter(|&fill| fill != base).map(color),
         edge: face.filter(|_| block.edge).map(|face| color(face.foreground)),
