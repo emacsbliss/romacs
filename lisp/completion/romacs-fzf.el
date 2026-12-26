@@ -76,7 +76,8 @@ environment variable's name."
   "TABLE's candidates for PREFIX and PRED that QUERY matches, best first.
 QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
   (let* ((completion-ignore-case (if (eq case 'smart) (string= query (downcase query)) case))
-         (candidates (romacs-completion-list prefix table pred)))
+         (candidates (let ((romacs-completion--query query))
+                       (romacs-completion-list prefix table pred))))
     (condition-case err
         (romacs--fzf-filter (car candidates) query case romacs-fzf-parallel-threshold
                             (cdr candidates))

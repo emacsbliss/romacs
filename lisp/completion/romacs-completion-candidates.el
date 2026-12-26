@@ -54,6 +54,9 @@ these are the CANDIDATES themselves."
       (while (and n (eq (car n) (car c))) (setq n (cdr n) c (cdr c)))
       (and n names))))
 
+(defvar romacs-completion--query ""
+  "Exact input a snapshot resolver may also offer when listing an empty prefix.")
+
 (defvar romacs-completion--snapshots
   (make-hash-table :test #'eq :weakness 'key)
   "Completion table closures mapped weakly to a backing list or resolver.

@@ -119,13 +119,15 @@ not in `romacs-commands-modal-predicates' is asked about every command."
 (defun romacs-commands--names (kept string)
   "Candidate name list from KEPT for STRING, prepending STRING if obsolete."
   (let ((typed (intern-soft string)))
-    (if (and typed (memq typed (nth 4 kept)))
+    (if (and typed (get typed 'byte-obsolete-info) (memq typed (nth 4 kept)))
         (cons string (nth 3 kept))
       (nth 3 kept))))
 
+(defvar romacs-completion--query)
+
 (defun romacs-commands--snapshot (pred buffer)
   "M-x's read-only backing command-name list for PRED in BUFFER."
-  (list (romacs-commands--names (romacs-commands--candidates pred buffer) "")))
+  (list (romacs-commands--names (romacs-commands--candidates pred buffer) romacs-completion--query)))
 
 (defun romacs-commands--snapshot-resolver (pred buffer)
   "Return a snapshot resolver for PRED in BUFFER."
