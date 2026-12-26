@@ -26,7 +26,11 @@
 
 (defun romacs-agent-log-sides--changed (&optional prompts)
   "Update once after changes to workers or PROMPTS."
-  (when prompts (setq romacs-agent-log-sides--index nil))
+  (when (and prompts romacs-agent-log-sides--index)
+    (setq romacs-agent-log-sides--index
+          (and (integerp prompts)
+               (vconcat romacs-agent-log-sides--index
+                        (vector (cons (car romacs-agent-log--prompts) (copy-marker prompts t)))))))
   (setq imenu--index-alist nil)
   (when romacs-agent-log-sides (romacs-sides-refresh)))
 
@@ -45,7 +49,7 @@
               (let ((at (point-min)) (places nil))
                 (dolist (text (reverse romacs-agent-log--prompts))
                   (when-let* ((start (text-property-any at romacs-agent-log--end 'romacs-agent-log-entry 'prompt)))
-                    (push (cons (romacs-agent-log-sides--title text) (copy-marker start t)) places)
+                    (push (cons text (copy-marker start t)) places)
                     (setq at (1+ start))))
                 (vconcat (nreverse places)))))))
 
@@ -96,7 +100,7 @@
 (defun romacs-agent-log-sides--imenu ()
   "Offer the same places by keyboard, even in a narrow window."
   ;; Imenu truncates its labels and detaches its markers on rescan.
-  (append (mapcar (lambda (item) (cons (car item) (copy-marker (cdr item)))) (romacs-agent-log-sides--asks))
+  (append (mapcar (lambda (item) (cons (romacs-agent-log-sides--title (car item)) (copy-marker (cdr item)))) (romacs-agent-log-sides--asks))
           (cl-loop for (title . rows) in (romacs-agent-log-sides--workers)
                    collect (cons title (cl-loop for row in rows
                                                 collect (list (romacs-agent-log-sides--name row) 0
@@ -136,10 +140,17 @@
         (list index (mapconcat (lambda (group) (romacs-agent-log-sides--section group room)) groups "\n\n")
               (car bounds) (cdr bounds))))))
 
+(defun romacs-agent-log-sides--cover-changed ()
+  "Restore the cursor and keep the end down after moving worker rows."
+  (romacs-agent-log-activity--show-cursor)
+  (romacs-agent-log-foot-keep-down))
+
 (defun romacs-agent-log-sides-setup (open)
   "Follow asks and activity in this chat.  OPEN visits a thread by id."
   (setq-local romacs-agent-log-sides--open open
               romacs-agent-log-places-changed-function #'romacs-agent-log-sides--changed
+              romacs-sides-cover-changed-function #'romacs-agent-log-sides--cover-changed
+              romacs-sides-label-function #'romacs-agent-log-sides--title
               imenu-create-index-function #'romacs-agent-log-sides--imenu)
   (romacs-sides-setup #'romacs-agent-log-sides--view))
 

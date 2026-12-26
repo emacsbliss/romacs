@@ -525,8 +525,8 @@ When MODE is one of those symbols, set it directly."
   "Open the work, thread, earlier turns, journal, reasoning, tool or link at point."
   (interactive nil romacs-agent-log-mode)
   (cond ((romacs-agent-log-work-toggle (point)))
-        ((get-text-property (point) 'romacs-agent-log-delegated-thread)
-         (romacs-agent-log--open-delegated-thread (get-text-property (point) 'romacs-agent-log-delegated-thread)))
+        ((romacs-agent-log-activity--at-point)
+         (romacs-agent-log--open-delegated-thread (romacs-agent-log-activity--at-point)))
         ((get-text-property (point) 'romacs-agent-log-earlier) (romacs-agent-log-earlier))
         ((get-text-property (point) 'romacs-agent-log-journal)
          (romacs-agent-log-open-journal romacs-agent-log--session))

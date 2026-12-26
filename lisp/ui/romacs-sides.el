@@ -21,6 +21,12 @@ Optional TEXT stands on the right, one line per row, in place of
 START..END in this window.  Use `romacs-sides-link' on its buttons.
 Call `romacs-sides-refresh' when either side changes.")
 
+(defvar-local romacs-sides-label-function #'identity
+  "Function turning one index label into a single line when it is shown.")
+
+(defvar-local romacs-sides-cover-changed-function #'ignore
+  "Function called in the page window after hiding or restoring its rows.")
+
 (defconst romacs-sides-wide 30 "Free columns at which words replace ticks.")
 (defconst romacs-sides--gap 3 "Empty columns next to the page.")
 
@@ -42,6 +48,8 @@ Call `romacs-sides-refresh' when either side changes.")
 
 (defun romacs-sides--jump (position)
   "Show POSITION near the top of the page."
+  (push-mark nil t)
+  (deactivate-mark)
   (goto-char position)
   (skip-chars-forward "\n")
   (recenter 1))
@@ -76,7 +84,7 @@ Call `romacs-sides-refresh' when either side changes.")
 
 (defun romacs-sides--line (item lit width)
   "Show ITEM in WIDTH columns, with a rail when LIT."
-  (pcase-let ((`(,title . ,position) item))
+  (let ((title (funcall romacs-sides-label-function (car item))) (position (cdr item)))
     (romacs-sides-link
      (if (< width romacs-sides-wide)
          (propertize (if lit "━━" " ─") 'face (if lit 'romacs-layer-glow 'romacs-ui-muted))
@@ -152,26 +160,38 @@ Centre TICKS vertically."
     (romacs-sides--place view (romacs-sides--view-left view) (string-join lines "\n")
                          width (length lines) t (= width 2))))
 
+(defun romacs-sides--cover-changed (view)
+  "Tell VIEW's page that the rows showing in its window changed."
+  (let ((window (romacs-sides--view-window view)))
+    (when (and (window-live-p window) (eq (window-buffer window) (romacs-sides--view-page view)))
+      (with-selected-window window
+        (funcall romacs-sides-cover-changed-function)))))
+
 (defun romacs-sides--uncover (view)
   "Restore the part of the page replaced in VIEW."
   (when-let* ((cover (romacs-sides--view-cover view)))
     (delete-overlay cover)
-    (setf (romacs-sides--view-cover view) nil)))
+    (setf (romacs-sides--view-cover view) nil)
+    (romacs-sides--cover-changed view)))
 
 (defun romacs-sides--right (view text room rows start end)
   "Show TEXT in ROOM by ROWS beside VIEW instead of START through END."
   (unless (buffer-live-p (romacs-sides--view-right view))
     (setf (romacs-sides--view-right view) (romacs-sides--layer view)))
   (romacs-sides--place view (romacs-sides--view-right view) text room rows nil nil)
-  (when (and start end)
-    (unless (romacs-sides--view-cover view)
-      (let ((cover (make-overlay start end nil t nil)))
-        (overlay-put cover 'window (romacs-sides--view-window view))
-        (overlay-put cover 'invisible t)
-        (setf (romacs-sides--view-cover view) cover)))
-    (let ((cover (romacs-sides--view-cover view)))
-      (unless (and (eql start (overlay-start cover)) (eql end (overlay-end cover)))
-        (move-overlay cover start end)))))
+  (if (not (and start end))
+      (romacs-sides--uncover view)
+    (let* ((window (romacs-sides--view-window view))
+           (cover (romacs-sides--view-cover view))
+           (inside (and (<= start (window-point window)) (< (window-point window) end))))
+      (unless (and cover (= start (overlay-start cover)) (= end (overlay-end cover)) (not inside))
+        (if cover (move-overlay cover start end)
+          (setq cover (make-overlay start end nil t nil))
+          (overlay-put cover 'window window)
+          (overlay-put cover 'invisible t)
+          (setf (romacs-sides--view-cover view) cover))
+        (when inside (set-window-point window end))
+        (romacs-sides--cover-changed view)))))
 
 (defun romacs-sides--drop (view)
   "Release both sides of VIEW, even if its window has gone."

@@ -261,7 +261,9 @@ the TITLE of one without any.")
 (defun romacs-agent-log-activity--at-point ()
   "The id of the thread at point.  Nil at once off the view, as in the composer."
   (when-let* ((bounds (romacs-agent-log-activity-bounds))
-              ((<= (car bounds) (point) (cdr bounds))))
+              ((<= (car bounds) (point) (cdr bounds)))
+              ((not (invisible-p (get-char-property (point) 'invisible
+                                                    (and (eq (current-buffer) (window-buffer)) (selected-window)))))))
     (get-text-property (pos-bol) 'romacs-agent-log-delegated-thread)))
 
 (defun romacs-agent-log-activity--title-at (start)
