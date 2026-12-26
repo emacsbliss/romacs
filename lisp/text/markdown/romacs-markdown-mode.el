@@ -56,7 +56,10 @@ BEG..END, text just faced, on their boxes, and the rest of it on none."
 (defun romacs-markdown--font-lock-region (beg end &optional _loudly)
   "Font Lock's region function: face the blocks that hold BEG..END."
   (with-silent-modifications
-    (pcase-let* ((faces (append romacs-markdown--task-faces romacs-markdown-faces))
+    (pcase-let* ((faces (append romacs-markdown-faces
+                               ;; Whoever gave tasks a face, or none, has said how they look.
+                               (when (eq (alist-get 'task romacs-markdown-faces) 'romacs-markdown-task)
+                                 romacs-markdown--task-faces)))
                  (`(,start ,stop . ,codes) (romacs-markdown--fontify-buffer beg end faces)))
       (romacs-markdown--colour-codes codes)
       (romacs-markdown--box-written start stop codes)

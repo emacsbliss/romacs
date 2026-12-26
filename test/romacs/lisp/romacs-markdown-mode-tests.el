@@ -77,6 +77,19 @@
       (should (equal (romacs-markdown-mode-tests--faces-at "[ ]")
                      '(romacs-ui-info romacs-markdown-task))))))
 
+(ert-deftest romacs-markdown-mode-task-state-yields-to-the-user ()
+  "A user's own task face, or none, is all a task gets."
+  (dolist (mine '(((task . error)) ((task . nil)) nil))
+    (let ((romacs-markdown-faces mine))
+      (romacs-markdown-mode-tests--with "- [x] done\n"
+        (font-lock-ensure)
+        (should (equal (romacs-markdown-mode-tests--faces-at "[x]") (delq nil (list (alist-get 'task mine)))))
+        (should-not (romacs-markdown-mode-tests--faces-at "done")))))
+  (let ((romacs-markdown-faces '((task-checked . error) (task . romacs-markdown-task))))
+    (romacs-markdown-mode-tests--with "- [x] done\n"
+      (font-lock-ensure)
+      (should (equal (romacs-markdown-mode-tests--faces-at "[x]") '(error romacs-markdown-task))))))
+
 (ert-deftest romacs-markdown-mode-reading-follows-edits ()
   "The rail disappears when its quote marker goes away."
   (romacs-markdown-mode-tests--with
