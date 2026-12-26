@@ -119,26 +119,32 @@ commands find the item by COLUMN; its key sequence is [tab-bar TYPE]."
 
 ;;;; The mouse: frame.c, over what the host says of the pointer
 
-(defun romacs--mouse (x y)
-  "(FRAME X . Y) on the selected frame, through `mouse-position-function'."
-  (let ((position (cons (selected-frame) (cons x y))))
+(defun romacs--mouse-characters (frame at)
+  "Convert pixel pair AT to character coordinates in FRAME."
+  (let ((border (frame-internal-border-width frame)))
+    (cons (floor (- (car at) border) (frame-char-width frame))
+          (floor (- (cdr at) border) (frame-char-height frame)))))
+
+(defun romacs--mouse (pixels)
+  "Return the pointer position in characters, or in pixels if PIXELS."
+  (let* ((over (romacs--pointer-over))
+         (frame (if over (car over) (selected-frame)))
+         (at (if over (cdr over) (romacs--pointer)))
+         (position
+          (cond ((null at) (list frame nil))
+                (pixels (or over (cons frame at)))
+                (t (cons frame (romacs--mouse-characters frame at))))))
     (if mouse-position-function (funcall mouse-position-function position) position)))
 
 (defun mouse-pixel-position ()
   "Return a list (FRAME X . Y) giving the mouse frame and position in pixels.
 X and Y are nil when the mouse is not over the frame, or there is none."
-  (let ((at (romacs--pointer)))
-    (romacs--mouse (car at) (cdr at))))
+  (romacs--mouse t))
 
 (defun mouse-position ()
   "Return a list (FRAME X . Y) giving the mouse frame and position in characters.
 X and Y are nil when the mouse is not over the frame, or there is none."
-  (let ((at (romacs--pointer)))
-    (if at
-        (let ((border (frame-internal-border-width)))
-          (romacs--mouse (floor (- (car at) border) (frame-char-width))
-                         (floor (- (cdr at) border) (frame-char-height))))
-      (romacs--mouse nil nil))))
+  (romacs--mouse nil))
 
 (defun handle-switch-frame (event)
   "Handle a switch-frame event EVENT.
@@ -154,13 +160,22 @@ necessarily represent user-visible input focus."
   (let ((frame (car (cdr-safe event))))
     (if (frame-live-p frame) (select-frame frame) nil)))
 
+(defun frame-root-pixel-position (position)
+  "Translate POSITION (FRAME X . Y) to pixels (ROOT X . Y) on its top-level frame.
+Return nil if POSITION has no coordinates."
+  (let ((frame (car position)) (x (car (cdr position))) (y (cdr (cdr position))) parent)
+    (when (and (framep frame) x y)
+      (while (setq parent (frame-parent frame))
+        (let ((offset (frame-position frame)))
+          (setq x (+ x (car offset)) y (+ y (cdr offset)) frame parent)))
+      (if (eq frame (car position)) position (cons frame (cons x y))))))
+
 (defun mouse-position-in-root-frame ()
-  "Return (X . Y), `mouse-position' on the root frame.
-Romacs's frames measure from the root frame's corner, as a Wayland
-frame's position is not known."
-  (let ((position (mouse-position)))
-    (and (framep (car position))
-         (cons (or (car (cdr position)) 0) (or (cdr (cdr position)) 0)))))
+  "Return the pointer's (X . Y) in characters on its top-level frame."
+  (let* ((position (mouse-pixel-position))
+         (at (frame-root-pixel-position position)))
+    (cond (at (romacs--mouse-characters (car at) (cdr at)))
+          ((framep (car position)) (cons 0 0)))))
 
 (defun romacs--check-mouse-target (frame x y)
   "frame.c's checks of FRAME, X and Y, which nothing warps with.

@@ -22,7 +22,7 @@ def rust_record(path, text):
     lexed = unsafe_census.lex(text)
     functions, unwraps, undocumented = rust_functions.file_census(text, lexed, rust_functions.module_path(path))
     return {'functions': functions, 'unwraps': unwraps, 'unsafe_undocumented': undocumented,
-            'test_modules': sorted(rust_functions.test_modules(path, text, lexed[0])),
+            **rust_functions.module_edges(path, text, lexed[0]),
             'lines': long_files.rust_long(text, lexed), **state_census.rust_file(path, text, lexed)}
 
 
@@ -48,7 +48,7 @@ def records(sources, kept, measure):
 
 def summary(rust, lisp):
     """What the ratchets compare of the RUST and LISP records, {path: record}."""
-    tests = {name for record in rust.values() for name in record['test_modules']}
+    tests = rust_functions.test_modules(rust)
     rust = {path: record for path, record in rust.items() if path not in tests}
     functions = lisp_functions.joined({path: record['functions'] for path, record in lisp.items()})
     return {'unread': [record['error'] for record in lisp.values() if record['error']],

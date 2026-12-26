@@ -322,7 +322,7 @@ impl Leaf<'_> {
             return Ok(result);
         }
         let tokens = if encode && utf8 && !source.is_multibyte() {
-            coding_encode_unibyte(source.bytes)
+            coding_encode_unibyte(source.bytes, pass)
         } else { coding_source_tokens(source, pass) };
         if pass.stopped { return Ok(Conversion::Stopped); }
         if wants_detect && source.is_multibyte() {

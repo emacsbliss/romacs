@@ -73,6 +73,8 @@ impl RenderApp {
         });
         if captured {
             self.release_pointer(romacs_display_protocol::surface_pointer::PointerResetReason::Destroyed);
+        } else if let Some(window) = self.frame_windows.get(frame).and_then(|state| state.window()) {
+            self.release_window_presses(window.id(), romacs_display_protocol::surface_pointer::PointerResetReason::Destroyed);
         }
         if let Some(window) = self.frame_windows.get_mut(frame) {
             window.render.compositor.text_animations.install(Vec::new(), self.renderer.as_mut());

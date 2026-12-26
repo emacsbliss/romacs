@@ -25,30 +25,30 @@
 
 (eval-when-compile (require 'cl-lib))
 
-(declare-function sqlite-transaction "sqlite.c")
-(declare-function sqlite-commit "sqlite.c")
+(declare-function sqlite-execute "sqlite.c")
 (declare-function sqlite-rollback "sqlite.c")
 
 (defmacro with-sqlite-transaction (db &rest body)
   "Execute BODY while holding a transaction for DB.
 If BODY completes normally, commit the changes and return
 the value of BODY.
-If BODY signals an error, or transaction commit fails, roll
-back the transaction changes before allowing the signal to
-propagate."
+If BODY exits nonlocally or the commit fails, roll back the
+transaction.  Signal SQLite errors from beginning or committing."
   (declare (indent 1) (debug (form body)))
-  (cl-with-gensyms (db-var func-var res-var commit-var)
+  (cl-with-gensyms (db-var func-var active)
     `(let ((,db-var ,db)
            (,func-var (lambda () ,@body))
-           ,res-var ,commit-var)
+           ,active)
        (if (sqlite-available-p)
            (unwind-protect
                (progn
-                 (sqlite-transaction ,db-var)
-                 (setq ,res-var (funcall ,func-var))
-                 (setq ,commit-var (sqlite-commit ,db-var))
-                 ,res-var)
-             (or ,commit-var (sqlite-rollback ,db-var)))
+                 ;; Unlike the boolean helpers, these signal SQLite's error.
+                 (sqlite-execute ,db-var "BEGIN")
+                 (setq ,active t)
+                 (prog1 (funcall ,func-var)
+                   (sqlite-execute ,db-var "COMMIT")
+                   (setq ,active nil)))
+             (when ,active (sqlite-rollback ,db-var)))
          (funcall ,func-var)))))
 
 (provide 'sqlite)
