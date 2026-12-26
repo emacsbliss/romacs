@@ -47,10 +47,10 @@ Call DONE with how many messages changed, or FAILED with no arguments on error."
      "tag" (apply #'romacs-agent-rpc-object
                   "utc_offset" (romacs-mail-utc-offset) "add" (vconcat add) "remove" (vconcat remove) which)
      (lambda (result err)
+       (when (and err failed) (funcall failed))
        (cond ((member (romacs-mail-error-kind err) '("changed" "not_found")) (romacs-mail--notify again 'error))
              (err (romacs-mail--notify (format "Tag failed: %s" (romacs-mail-error-text err)) 'error))
-             (done (funcall done (gethash "messages" result))))
-       (when (and err failed) (funcall failed))))))
+             (done (funcall done (gethash "messages" result))))))))
 
 (provide 'romacs-mail-tag)
 ;;; romacs-mail-tag.el ends here

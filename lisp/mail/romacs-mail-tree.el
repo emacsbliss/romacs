@@ -2,13 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; A thread as a tree, one row per message in reply order (the daemon's
-;; `tree' request, doc/mail-protocol.org): state glyphs, a compact date,
-;; the author in a colour that stays with them, the reply graph, the
-;; subject where it changes, tags and a one-line snippet.  Pressing RET
-;; opens the selected message alone in a buffer (`romacs-mail-show-mode'
-;; over `show {message}') and marks it read; moving in the tree never
-;; fetches or opens messages.
+;; One row per message in reply order (`tree', doc/mail-protocol.org).
+;; RET opens and marks it read.  Moving in the tree never fetches messages.
 ;;
 ;; The tree filters itself (`l', `/', `t', `O'): matches show with their
 ;; ancestors as dim context rows, and the graph is drawn for the rows
@@ -280,9 +275,9 @@ tree has not read it, or found it gone."
           (get-buffer-create (format "*romacs-mail-message: %s*" romacs-mail-tree--thread-id))))
   romacs-mail-tree--viewer)
 
-(defun romacs-mail-tree--mark-read-locally (row)
-  "Show ROW read immediately, before the daemon answers."
-  (puthash "tags" (vconcat (remove "unread" (romacs-mail-message-tags row))) row)
+(defun romacs-mail-tree--mark-read-locally (row &optional restore)
+  "Show ROW read immediately, or RESTORE its previous tags on failure."
+  (puthash "tags" (or restore (vconcat (remove "unread" (romacs-mail-message-tags row)))) row)
   (setq romacs-mail-tree--summary-cache nil)
   (romacs-mail-tree--refresh-in-place (list (gethash "id" row))))
 
@@ -293,12 +288,17 @@ tree has not read it, or found it gone."
       (with-current-buffer romacs-mail-tree--viewer (romacs-mail-show-mark-terms terms)))))
 
 (defun romacs-mail-tree-message-read (tree id)
-  "Show ID read in TREE and return a function to refresh on failure."
+  "Show ID read in TREE and return a function to recover on failure."
   (cl-flet ((lookup () (when-let* ((rows (and (buffer-live-p tree) (buffer-local-value 'romacs-mail-tree--by-id tree))))
                          (gethash id rows))))
-    (when-let* ((row (lookup)) ((romacs-mail-tree--unread-p row)))
+    (when-let* ((row (lookup)) ((romacs-mail-tree--unread-p row)) (tags (gethash "tags" row)))
       (with-current-buffer tree (romacs-mail-tree--mark-read-locally row))
-      (lambda () (when (eq row (lookup)) (with-current-buffer tree (romacs-mail-tree-refresh)))))))
+      (lambda ()
+        (when (eq row (lookup))
+          (with-current-buffer tree
+            (if (and (romacs-mail-connected-p) (not (romacs-mail-view-asked-p "tree")))
+                (romacs-mail-tree-refresh)
+              (romacs-mail-tree--mark-read-locally row tags))))))))
 
 (defun romacs-mail-tree-last-matching-p (tree &optional id)
   "Return non-nil when no matching message follows ID in TREE."
