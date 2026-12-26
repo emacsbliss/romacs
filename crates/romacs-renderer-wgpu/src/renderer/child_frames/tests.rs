@@ -34,26 +34,54 @@ fn a_fade_needs_a_picture_but_a_background_alone_does_not() {
         assert!(PreparedChildFrame::new(&child, 1.0, size, None).is_ok());
         assert_eq!(PreparedChildFrame::new(&child, 0.5, size, None).err(), Some(ChildPreparationError::MissingPicture));
     }
-    child.background_alpha = 0.0;
-    child.layer.glow_light = [10.0, 0.5];
-    romacs_display_protocol::FrameGlyphBuilder::new(&mut child).add_background(0.0, 0.0, 40.0, 40.0, Color::BLACK);
-    assert!(!PreparedChildFrame::needs_picture(&child, 1.0));
-    child.layer.glow = Some(Color::WHITE);
-    assert!(PreparedChildFrame::needs_picture(&child, 1.0));
+}
+
+fn outlined_block(child: &FrameGlyphBuffer) -> TextBlock {
+    use romacs_display_protocol::DisplayWindowId;
+    let bounds = Rect::new(0.0, 0.0, 96.0, 20.0);
+    TextBlock {
+        window: DisplayWindowId::new(1), depth: 0, bounds, clip: bounds, radius: 8.0,
+        fill: Some(Color::BLUE), edge: Some(Color::WHITE), rail: None,
+        base: child.background, within: None, selected: None,
+    }
 }
 
 #[test]
-fn a_clear_selection_can_cut_its_own_outline() {
-    use romacs_display_protocol::frame_glyphs::{Selected, TextBlock};
-    use romacs_display_protocol::types::DisplayWindowId;
+fn child_paints_that_need_a_picture() {
+    use romacs_display_protocol::{FrameGlyphBuilder, Ground, RoundedFill, Selected};
 
-    let mut child = FrameGlyphBuffer::with_size(96.0, 64.0);
-    child.background_alpha = 0.0;
-    let bounds = Rect::new(0.0, 0.0, 96.0, 20.0);
-    child.blocks = std::sync::Arc::new(vec![TextBlock {
-        window: DisplayWindowId::new(1), depth: 0, bounds, clip: bounds, radius: 8.0,
-        fill: Some(Color::BLUE), edge: Some(Color::WHITE), rail: None,
-        base: child.background, within: None, selected: Some(Selected { row: 1, buffer: None }),
-    }]);
-    assert!(PreparedChildFrame::needs_picture(&child, 1.0));
+    type Case = (&'static str, fn(&mut FrameGlyphBuffer), bool);
+    let cases: &[Case] = &[
+        ("plain ink", |_| {}, false),
+        ("fractional fill under glyphs", |c| c.background_alpha = 0.5, true),
+        ("rounded fill", |c| c.rounded_fills.push(RoundedFill {
+            bounds: Rect::new(0.0, 0.0, 40.0, 20.0), radius: 4.0,
+            color: Color::BLUE, border: None, opaque: false,
+        }), true),
+        ("outline", |c| c.layer.outline = Some(Color::WHITE), true),
+        ("border", |c| c.border_width = 1.0, true),
+        ("radius", |c| c.layer.radius = 4.0, true),
+        ("shadow", |c| c.layer.shadow = Some([6.0, 2.0, 0.5]), true),
+        ("glow", |c| c.layer.glow = Some(Color::WHITE), true),
+        ("ground", |c| c.layer.ground = Some(Ground {
+            below: 2.0, outlined: false, color: Color::BLACK,
+        }), true),
+        ("unselected box", |c| c.blocks = vec![outlined_block(c)].into(), false),
+        ("selected box", |c| {
+            let selected = Some(Selected { row: 1, buffer: None });
+            c.blocks = vec![TextBlock { selected, ..outlined_block(c) }].into();
+        }, true),
+        ("nested fill", |c| {
+            let outer = outlined_block(c);
+            c.blocks = vec![outer, TextBlock { depth: 1, ..outer }].into();
+        }, true),
+    ];
+    for &(name, paint, picture) in cases {
+        let mut child = FrameGlyphBuffer::with_size(96.0, 64.0);
+        child.background_alpha = 0.0;
+        child.layer.glow_light = [10.0, 0.5];
+        FrameGlyphBuilder::new(&mut child).add_background(0.0, 0.0, 40.0, 40.0, Color::BLACK);
+        paint(&mut child);
+        assert_eq!(PreparedChildFrame::needs_picture(&child, 1.0), picture, "{name}");
+    }
 }

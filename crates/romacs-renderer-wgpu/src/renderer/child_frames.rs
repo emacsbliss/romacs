@@ -8,7 +8,7 @@ use super::layer_media::textured_quad_vertices;
 use super::paint::color_pass;
 use super::scissor::SurfaceScissor;
 use crate::vertex::{RectVertex, RoundedRectVertex};
-use romacs_display_protocol::RootSurfaceRect;
+use romacs_display_protocol::{RootSurfaceRect, TextBlock};
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
@@ -65,6 +65,20 @@ fn child_alpha(alpha: f32) -> f32 {
     }
 }
 
+// A selected row's face can erase its own box edge, and a nested fill
+// can erase an outer edge or rail. For an unselected box we accept
+// keeping the edge under a glyph with its own background.
+fn box_needs_picture(block: &TextBlock) -> bool {
+    let TextBlock {
+        selected, depth, fill,
+        // Placement and clipping, and the colour identifying default text.
+        window: _, bounds: _, clip: _, radius: _, within: _, base: _,
+        // Edges and rails blend over the box.
+        edge: _, rail: _,
+    } = block;
+    selected.is_some() || (*depth > 0 && fill.is_some())
+}
+
 impl<'a> PreparedChildFrame<'a> {
     /// A fade scales the whole drawing once. A background alone blends
     /// straight onto the parent. Other backgrounds (windows, faces, blocks)
@@ -76,26 +90,45 @@ impl<'a> PreparedChildFrame<'a> {
         if !super::is_opaque(child_alpha(alpha)) {
             return true;
         }
-        let fill = child.background_alpha;
-        if super::is_opaque(fill) {
+        // Name every field so adding a paint requires deciding whether
+        // it blends over the parent or needs a private destination.
+        let FrameGlyphBuffer {
+            background_alpha, rows, blocks, rounded_fills, border_width, layer,
+            // Geometry, input and identity carry no paint.
+            width: _, height: _, char_width: _, char_height: _, font_pixel_size: _,
+            presentation_id: _, frame_placement: _, pointer_passthrough: _, layout_identity: _,
+            // Colours of the fill and rim already counted above.
+            background: _, border_color: _,
+            // Glyph resources. Row ink blends over, and ink_only skips
+            // replacement backgrounds in the clear case.
+            faces: _, fonts: _, char_fonts: _, shaped_clusters: _, fringe_bitmaps: _,
+            font_catalog_generation: _,
+            // Panes and busy marks belong to the root.
+            panes: _, busy_logo_text_area: _, busy_logo_owner_areas: _,
+            busy_logo_foreground: _, busy_caption: _, busy_plate: _,
+            // Cursor and motion ink blend over. Afterglow uses the same
+            // box pass as blocks, which omits fills for ink_only.
+            window_cursors: _, cursor_blinked_off: _, motion_overlays: _, afterglow: _,
+        } = child;
+        if super::is_opaque(*background_alpha) {
             return false;
         }
-        if !child.rounded_fills.is_empty() {
+        // Rounded backgrounds replace even in an ink_only pass.
+        if !rounded_fills.is_empty() {
             return true;
         }
-        if fill != 0.0 {
-            return !child.is_empty() || !child.blocks.is_empty();
+        let content = !rows.is_empty() || !blocks.is_empty();
+        if *background_alpha != 0.0 {
+            return content;
         }
-        // A selected row's face can erase the edge of its own box,
-        // and a nested fill can erase the edge or rail of an outer box.
-        if child.blocks.iter().any(|b| b.selected.is_some() || (b.depth > 0 && b.fill.is_some())) {
-            return true;
-        }
-        let layer = &child.layer;
-        // A theme supplies glow_light even to layers without a glow.
-        let decorated = child.border_width > 0.0 || layer.radius > 0.0 || layer.outline.is_some()
-            || layer.shadow.is_some() || layer.glow.is_some() || layer.ground.is_some();
-        decorated && (!child.is_empty() || !child.blocks.is_empty())
+        // A theme supplies glow_light even without a glow. It only sizes
+        // and dims the glow when one is present.
+        let romacs_display_protocol::Layer {
+            radius, outline, shadow, glow, ground, glow_light: _,
+        } = layer;
+        let decorated = *border_width > 0.0 || *radius > 0.0 || outline.is_some()
+            || shadow.is_some() || glow.is_some() || ground.is_some();
+        (decorated && content) || blocks.iter().any(box_needs_picture)
     }
 
     /// Validate pre-admitted resources without allocating or drawing anything.
