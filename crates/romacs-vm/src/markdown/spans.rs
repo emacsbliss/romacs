@@ -180,7 +180,17 @@ fn record_leaf(text: &str, event: &Event<'_>, range: &Range<usize>, depth: u32, 
             }
         }
         Event::InlineHtml(_) => spans.push(element(Kind::Html)),
-        Event::TaskListMarker(_) => spans.push(element(Kind::Task)),
+        Event::TaskListMarker(checked) => {
+            spans.push(element(Kind::Task));
+            spans.push(element(if *checked { Kind::TaskChecked } else { Kind::TaskUnchecked }));
+            if *checked {
+                let start = range.end;
+                let end = text[start..].find(['\r', '\n']).map_or(text.len(), |i| start + i);
+                if start < end {
+                    spans.push(Span { start, end, kind: Kind::TaskDoneText, depth: 0 });
+                }
+            }
+        }
         Event::Rule => spans.push(element(Kind::Rule)),
         _ => {}
     }

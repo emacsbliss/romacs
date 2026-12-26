@@ -51,6 +51,45 @@
     (should (equal (romacs-markdown-mode-tests--faces-at "#") '(romacs-markdown-markup)))
     (should (memq 'romacs-markdown-heading-1 (romacs-markdown-mode-tests--faces-at "Title")))))
 
+(ert-deftest romacs-markdown-mode-task-state-follows-edits ()
+  "Only source tasks get state faces.  Inline faces keep precedence."
+  (let* ((text "- [X] Read *this*\n  continued\n- [ ] Next\n\nLiteral [x] here\n")
+         (generic (romacs-markdown-string text)))
+    (should (eq (get-text-property 2 'face generic) 'romacs-markdown-task))
+    (should-not (get-text-property 6 'face generic))
+    (romacs-markdown-mode-tests--with text
+      (font-lock-ensure)
+      (let ((tick (buffer-modified-tick)))
+        (font-lock-fontify-region 5 6)
+        (should (= (buffer-modified-tick) tick)))
+      (should (equal (romacs-markdown-mode-tests--faces-at "[X]")
+                     '(romacs-ui-success romacs-markdown-task)))
+      (should (equal (romacs-markdown-mode-tests--faces-at "this")
+                     '(romacs-markdown-emphasis romacs-ui-muted)))
+      (should-not (romacs-markdown-mode-tests--faces-at "continued"))
+      (should-not (romacs-markdown-mode-tests--faces-at "here"))
+      (should (equal (romacs-markdown-mode-tests--faces-at "[ ]")
+                     '(romacs-ui-info romacs-markdown-task)))
+      (search-forward "X")
+      (replace-match " ")
+      (font-lock-ensure)
+      (should-not (romacs-markdown-mode-tests--faces-at "Read"))
+      (should (equal (romacs-markdown-mode-tests--faces-at "[ ]")
+                     '(romacs-ui-info romacs-markdown-task))))))
+
+(ert-deftest romacs-markdown-mode-task-state-yields-to-the-user ()
+  "A user's own task face, or none, is all a task gets."
+  (dolist (mine '(((task . error)) ((task . nil)) nil))
+    (let ((romacs-markdown-faces mine))
+      (romacs-markdown-mode-tests--with "- [x] done\n"
+        (font-lock-ensure)
+        (should (equal (romacs-markdown-mode-tests--faces-at "[x]") (delq nil (list (alist-get 'task mine)))))
+        (should-not (romacs-markdown-mode-tests--faces-at "done")))))
+  (let ((romacs-markdown-faces '((task-checked . error) (task . romacs-markdown-task))))
+    (romacs-markdown-mode-tests--with "- [x] done\n"
+      (font-lock-ensure)
+      (should (equal (romacs-markdown-mode-tests--faces-at "[x]") '(error romacs-markdown-task))))))
+
 (ert-deftest romacs-markdown-mode-reading-follows-edits ()
   "The rail disappears when its quote marker goes away."
   (romacs-markdown-mode-tests--with

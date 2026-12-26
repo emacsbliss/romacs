@@ -215,9 +215,9 @@ impl QuitSignal {
 
     pub(super) fn terminal_closed(&self) -> bool { self.poll_word() & TURN_CLOSED != 0 }
 
-    fn try_interrupt(&self, frame: Option<u64>, key: Option<&InputReceipt>) -> Interrupt {
+    /// A press made at NOW ([`Self::interrupt_from`]).
+    fn try_interrupt(&self, frame: Option<u64>, key: Option<&InputReceipt>, now: u64) -> Interrupt {
         let mut outcome = Interrupt::Queued;
-        let now = clock();
         let _ = self.word.try_update(Ordering::AcqRel, Ordering::Acquire, |word| {
             if word & BUSY == 0 {
                 outcome = Interrupt::Queued;
