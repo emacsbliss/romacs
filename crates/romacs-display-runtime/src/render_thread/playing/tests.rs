@@ -47,7 +47,7 @@ impl Window {
         let plan = self.coordinator.begin_frame(ID, tick);
         let (grid, at) = self.coordinator.grid_at(ID, tick, self.hz);
         let shown = if self.compositor.plays(self.allows) { self.cast.play(grid, at) } else { self.cast.rest(grid, at) };
-        self.compositor.playing.change = shown.change.map(|change| change.map(|then| self.now.plus(then.saturating_sub(at))));
+        self.compositor.playing.films = shown.change.map(|change| change.map(|then| self.now.plus(then.saturating_sub(at))));
         self.drawn.push((self.now.saturating_since(self.began), shown.pictures));
         self.coordinator.finish_frame(ID, &plan, SubmissionResult::Submitted, self.now);
     }

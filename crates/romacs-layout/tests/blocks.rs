@@ -21,7 +21,13 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], selected: None }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], moves: None }
+}
+
+/// Light on BYTES, over and over.
+fn light(bytes: Range<usize>) -> Block {
+    let glow = romacs_motion::Glow::new(std::time::Duration::from_millis(300), &[(0.0, 1.0)]).unwrap();
+    Block { moves: Some(romacs_layout_input::Moves::Lit(romacs_motion::Lit { glow: std::sync::Arc::new(glow), once: None })), radius: 4.0, ..block(bytes, Extent::Full) }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -54,7 +60,7 @@ fn at(cells: [f32; 4]) -> [Px; 4] { cells.map(Px) }
 /// cover what is between them.
 #[test]
 fn the_pieces_of_a_selected_tile_are_one_box() {
-    let piece = |bytes| Block { selected: Some(2), ..block(bytes, Extent::Inline) };
+    let piece = |bytes| Block { moves: Some(romacs_layout_input::Moves::Selected(2)), ..block(bytes, Extent::Inline) };
     let of = |text: &str, blocks| boxes(&window(text, 6, blocks));
     let places = |made: &[TextBlock]| made.iter().map(|block| cells(block.bounds)).collect::<Vec<_>>();
     let made = of("one two \nsix four\n", vec![piece(4..8), piece(13..17), block(9..12, Extent::Inline)]);
@@ -196,6 +202,11 @@ fn a_box_in_a_line_is_open_where_a_row_breaks_it() {
         let text = format!("{}\n", letter.repeat(50));
         let of = |room| boxes(&window(&text, 9, vec![wide(room, 0..text.len() - 1)])).iter().map(open).collect::<Vec<_>>();
         assert_eq!(of(padded), ends, "{letter}");
+        // Light on it fills what is drawn of it, no more. Defect: it went on
+        // over the text past the break.
+        let (frame, _) = lay_out(&mut LayoutEngine::new().unwrap(), &window(&text, 9, vec![wide(padded, 0..text.len() - 1), light(0..text.len() - 1)]));
+        let drawn: Vec<_> = frame.blocks.iter().map(|made| (made.bounds, made.clip)).collect();
+        assert_eq!(frame.glows.lights.iter().map(|light| (light.bounds, light.clip)).collect::<Vec<_>>(), drawn, "{letter}");
         // One that keeps no room is drawn as ever.
         assert_eq!(of(BoxRoom::default()), [[false; 2]; 3]);
     }
@@ -224,6 +235,40 @@ fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
         assert_eq!([Px(free), Px(cut)], [Px(whole), Px(70.0)], "{text:?} by {shift}");
         assert_eq!(rows, padded, "its advance is its own");
     }
+}
+
+/// Light has no shape of its own: it takes that of the box its text has in
+/// each window, all of it or the lines it covers, that of the chip on the
+/// same text, and with no box that of the text. It moves nothing.
+#[test]
+fn a_light_takes_the_shape_of_the_box_its_text_has() {
+    let lay = |snapshot: &WindowSnapshot| lay_out(&mut LayoutEngine::new().unwrap(), snapshot);
+    let text = "ab\ncd ef gh\nij\nkl\n";
+    let ((line, _), (tall, wide)) = (cell(), romacs_layout::frame_metrics(&faces()[0]).unwrap());
+    let card = Block { bleed: (0.0, [-2.0; 2]), ..block(3..15, Extent::Full) };
+    let chip = Block { depth: 1, radius: 3.0, ..block(6..8, Extent::Inline) };
+    let still = lay(&window(text, 6, vec![card.clone(), chip.clone()]));
+    let on = |bytes| {
+        let (frame, end) = lay(&window(text, 6, vec![card.clone(), chip.clone(), light(bytes)]));
+        assert_eq!((&frame.blocks, end), (&still.0.blocks, still.1.clone()), "the boxes and rows are as they were");
+        frame.glows.lights.iter().map(|light| (cells(light.bounds), Px(light.radius), light.within.map(|within| Px(within.radius)))).collect::<Vec<_>>()
+    };
+    let rows = |top, bottom| [0.0, 20.0, top, bottom];
+    assert_eq!(on(3..15), [(at(rows(1.0 + 2.0 / line, 3.0 - 2.0 / line)), Px(0.0), Some(Px(8.0)))], "the card, inside its corners");
+    assert_eq!(on(12..15), [(at(rows(2.0, 3.0 - 2.0 / line)), Px(0.0), Some(Px(8.0)))], "a line of it");
+    assert_eq!(on(9..11), [(at([6.0, 8.0, 1.0, 2.0]), Px(4.0), Some(Px(8.0)))], "a word of it");
+    assert_eq!(on(6..8), [(at([3.0, 5.0, 1.0, 2.0]), Px(3.0), None)], "the chip");
+    assert_eq!(on(0..2), [(at([0.0, 2.0, 0.0, 1.0]), Px(4.0), None)], "no box");
+    // A window half as wide wraps the text and has a box of its own.
+    let narrow = |blocks| lay(&WindowSnapshot { blocks, ..support::window(6 * wide, 8 * tall, support::slice(text), faces()) }).0;
+    let frame = narrow(vec![card.clone(), light(3..15)]);
+    assert_eq!(frame.glows.lights[0].bounds, frame.blocks[0].bounds);
+    assert_eq!(cells(frame.blocks[0].bounds), at([0.0, 6.0, 1.0 + 2.0 / line, 4.0 - 2.0 / line]));
+    // With no box each row is lit as far as its letters go, of six columns
+    // one the wrap's mark. Defect: a wrapped heading lit the empty end of its
+    // last row.
+    let bare = narrow(vec![light(3..12)]).glows.lights;
+    assert_eq!(bare.iter().map(|light| cells(light.bounds)).collect::<Vec<_>>(), [at([0.0, 5.0, 1.0, 2.0]), at([0.0, 3.0, 2.0, 3.0])]);
 }
 
 /// The number is beside its line's text, not at the top of the room over it.

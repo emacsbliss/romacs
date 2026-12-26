@@ -81,6 +81,36 @@ fn the_region_moves_beside_numbers_without_rebuilding() {
     }
 }
 
+/// Light under the region, on a card and over a line with a mark in it: it
+/// stays as the region comes, moves and goes, and no move converts the text.
+#[test]
+fn a_region_moves_over_light_and_leaves_it() {
+    let mut h = with_text(r#"(put 'lit 'romacs-glow (romacs--glow-compile 100 '((0 1) (1 0))))
+      (insert "above\n" (propertize "a card\nof two\n" 'romacs-block '(romacs-block :id c :face highlight :motion lit)) "changed line\nbelow\n")
+      (overlay-put (make-overlay 21 33 nil t) 'romacs-block '(romacs-block :face highlight :motion (lit 0 60000)))
+      (overlay-put (make-overlay 23 26) 'face 'underline) (goto-char 1)"#);
+    let lights = |h: &mut Hosted| {
+        let shown = h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.clone();
+        shown.blocks.iter().filter(|block| block.lit().is_some()).cloned().collect::<Vec<_>>()
+    };
+    h.paint();
+    let lit = lights(&mut h);
+    assert_eq!(lit.iter().map(|light| light.bytes.clone()).collect::<Vec<_>>(), [6..20, 20..32]);
+    h.eval("(push-mark 1 t t)");
+    h.paint();
+    let rebuilt = count(&mut h, "windows-rebuilt");
+    for point in [9, 24, 39, 22, 4] {
+        h.eval(&format!("(goto-char {point})"));
+        h.paint();
+        assert_eq!(lights(&mut h), lit, "point {point}");
+        assert_eq!(selected(&mut h)[0].chars().count(), point - 1, "point {point}");
+    }
+    assert_eq!(count(&mut h, "windows-rebuilt"), rebuilt, "a move converted the text again");
+    h.eval("(deactivate-mark)");
+    h.paint();
+    assert_eq!(lights(&mut h), lit);
+}
+
 /// Two windows on one buffer: the selected one alone shows the region, to
 /// its own point, though that is inside hidden markup.
 #[test]
