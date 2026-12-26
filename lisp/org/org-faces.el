@@ -64,11 +64,11 @@ color of the frame."
   "Face for highlighted keys in the dispatcher."
   :group 'org-faces)
 
-(defface org-level-1 '((t :inherit (romacs-document-entry-size font-lock-function-name-face) :weight bold))
+(defface org-level-1 '((t :inherit (romacs-document-entry-size outline-1) :weight bold))
   "Face used for level 1 headlines."
   :group 'org-faces)
 
-(defface org-level-2 '((t :inherit (romacs-document-subheading-size font-lock-variable-name-face) :weight bold))
+(defface org-level-2 '((t :inherit (romacs-document-subheading-size outline-2) :weight bold))
   "Face used for level 2 headlines."
   :group 'org-faces)
 

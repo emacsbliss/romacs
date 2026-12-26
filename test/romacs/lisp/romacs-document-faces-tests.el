@@ -8,6 +8,25 @@
 (require 'romacs-theme)
 (require 'romacs-ui-faces)
 
+(ert-deftest romacs-document-faces-follow-foreign-outline-colours ()
+  (let ((enabled custom-enabled-themes))
+    (unwind-protect
+        (progn
+          (mapc #'disable-theme custom-enabled-themes)
+          (deftheme reading-outline)
+          (apply #'custom-theme-set-faces 'reading-outline
+                 (cl-loop for i from 1 to 8 collect
+                          (list (intern (format "outline-%d" i))
+                                (list (list t :foreground (format "#%d%d0000" i i))))))
+          (provide-theme 'reading-outline)
+          (enable-theme 'reading-outline)
+          (dolist (prefix '("org-level-" "romacs-markdown-heading-"))
+            (dotimes (n (if (equal prefix "org-level-") 8 6))
+              (let ((face (intern (format "%s%d" prefix (1+ n)))))
+                (should (equal (face-foreground face nil t) (format "#%d%d0000" (1+ n) (1+ n))))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled)))))
+
 (ert-deftest romacs-document-headings-use-one-scale ()
   "The stock theme must neither flatten the title nor multiply two scales."
   (dolist (pair '((org-document-title romacs-markdown-heading-1 1.6)
