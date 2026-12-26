@@ -110,6 +110,9 @@ pub(crate) fn session_with(frame: (u32, u32, u32, u32), name: &str,
                            prepare: impl FnOnce(&mut Vm, &std::path::Path)) -> (Vm, startup::Started) {
     let (mut vm, loadup) = chain(Boot::LOADUP);
     let home = test_home::private_home(&mut vm, name);
+    // The restart cached the HOME it ran under; startup.el's `command-line'
+    // forgets it too, and the session's steps then find this one.
+    vm.eval_source("(setq abbreviated-home-dir nil)").unwrap();
     if frame != Boot::LOADUP.frame {
         let (width, height, line, column) = frame;
         vm.set_frame_geometry(width, height, line, column).unwrap();
