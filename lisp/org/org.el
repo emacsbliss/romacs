@@ -180,6 +180,7 @@ This regular expression matches these groups:
 (declare-function org-clocktable-shift "org-clock" (dir n))
 (declare-function org-columns-quit "org-colview" ())
 (declare-function org-columns-insert-dblock "org-colview" ())
+(declare-function org-display-reveal-before-delete "org-display-headings" (n))
 (declare-function org-duration-from-minutes "org-duration" (minutes &optional fmt canonical))
 (declare-function org-duration-to-minutes "org-duration" (duration &optional canonical))
 (declare-function org-element-at-point "org-element" (&optional pom cached-only))
@@ -16913,32 +16914,31 @@ overwritten, and the table is not marked as requiring realignment."
 
 (defun org-delete-backward-char (N)
   "Like `delete-backward-char', insert whitespace at field end in tables.
-When deleting backwards, in tables this function will insert whitespace in
-front of the next \"|\" separator, to keep the table aligned.  The table will
-still be marked for re-alignment if the field did fill the entire column,
-because, in this case the deletion might narrow the column."
-  (interactive "p")
-  (save-match-data
-    (if (and (= N 1)
-	     (not overwrite-mode)
-	     (not (org-region-active-p))
-	     (not (eq (char-before) ?|))
-	     (save-excursion (skip-chars-backward " \t") (not (bolp)))
-	     (looking-at-p ".*?|")
-	     (org-at-table-p))
-	(progn (forward-char -1) (org-delete-char 1))
-      (funcall-interactively #'backward-delete-char N)
-      (when org-auto-align-tags (org-fix-tags-on-the-fly)))))
-
-(defun org-delete-char (N)
-  "Like `delete-char', but insert whitespace at field end in tables.
-When deleting characters, in tables this function will insert whitespace in
-front of the next \"|\" separator, to keep the table aligned.  The table will
-still be marked for re-alignment if the field did fill the entire column,
-because, in this case the deletion might narrow the column."
+The first press on a hidden emphasis mark shows it and deletes nothing.
+Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
   (interactive "p")
   (save-match-data
     (cond
+     ((and org-display--active (org-display-reveal-before-delete (- N))))
+     ((and (= N 1) (not overwrite-mode) (not (org-region-active-p))
+           (not (eq (char-before) ?|))
+           (save-excursion (skip-chars-backward " \t") (not (bolp)))
+           (looking-at-p ".*?|")
+           (org-at-table-p))
+      (forward-char -1) (org-delete-char 1))
+     (t (funcall-interactively #'backward-delete-char N)
+        (when org-auto-align-tags (org-fix-tags-on-the-fly))))))
+
+(defun org-delete-char (N)
+  "Like `delete-char', but insert whitespace at field end in tables.
+The first press on a hidden emphasis mark shows it and deletes nothing.
+Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
+  (interactive "p")
+  (save-match-data
+    (cond
+     ((and org-display--active (org-display-reveal-before-delete N)))
+     ((eq this-original-command 'delete-forward-char)
+      (funcall-interactively #'delete-forward-char N current-prefix-arg))
      ((or (/= N 1)
 	  (eq (char-after) ?|)
 	  (save-excursion (skip-chars-backward " \t") (bolp))

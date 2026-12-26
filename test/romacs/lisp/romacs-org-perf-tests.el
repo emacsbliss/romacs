@@ -249,17 +249,17 @@ Plain newlines in prose and source blocks stay local."
     (search-forward "x")
     (should-not (romacs-org-chrome--structural-change-p (point) (progn (insert "\n") (point)) 0))))
 
-(ert-deftest romacs-org-perf-chrome-reveal-scans-only-emphasis ()
-  "A prose line without emphasis never runs the emphasis scan."
-  (let ((org-hide-emphasis-markers t))
-    (romacs-org-perf-tests--in-org "* H\nplain words here\n*bold* words\n"
-      (font-lock-ensure)
-      (search-forward "plain")
-      (cl-letf (((symbol-function 'romacs-org-chrome--emphasis-bounds) (lambda (_) (error "Scanned"))))
-        (romacs-org-perf-tests--command))
+(ert-deftest romacs-org-perf-chrome-motion-keeps-fontification ()
+  "Crossing plain and emphasized prose does not invalidate displayed text."
+  (romacs-org-perf-tests--in-org "* H\nplain words here\n*bold* words\n"
+    (font-lock-ensure)
+    (search-forward "plain")
+    (romacs-org-perf-tests--command)
+    (let ((tick (buffer-modified-tick)))
       (search-forward "bol")
       (romacs-org-perf-tests--command)
-      (should romacs-org-chrome--reveal-range))))
+      (should (= tick (buffer-modified-tick)))
+      (should (invisible-p (- (point) 4))))))
 
 ;;;; romacs-org-table
 
