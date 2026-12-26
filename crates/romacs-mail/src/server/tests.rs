@@ -123,6 +123,8 @@ fn rpc_an_existing_reader_sees_the_write_after_changed_and_disconnect_is_local()
         call(&mut observer, &count),
         format_result_line(&json!(9), &json!({"count":1}))
     );
+    handle.shared.emit_changed(&(1..=180_000).collect::<Vec<_>>());
+    assert_eq!(line(&mut observer), format_event_line("changed", &json!({"threads":[]})));
     handle.stop();
     assert!(!tmp.path().join("mail.sock").exists());
 }
