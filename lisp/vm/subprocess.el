@@ -237,12 +237,18 @@ more, reading output and running filters and timers as any wait
 does, returning right after the last write, so a peer's answer reaches
 no filter before the send returns.  As in a write queue, what the
 channel holds is written only by a send (`romacs--proc-send'): a send
-that quits leaves the rest for the next send to PROC, and the send's own
-wait, given PROC as SEND-PROC, ends once PROC can take more."
+that quits leaves the rest for the next send to PROC, or for the end of
+input to drop, and the send's own wait, given PROC as SEND-PROC, ends
+once PROC can take more."
   (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
   (if (not (romacs--proc-send proc (romacs--process-encode proc string)))
-      (while (not (romacs--proc-send proc nil))
-        (romacs--wait-reading-process-output 0.02 nil 0 nil proc))))
+      (let ((sent nil))
+        (unwind-protect
+            (progn
+              (while (not (romacs--proc-send proc nil))
+                (romacs--wait-reading-process-output 0.02 nil 0 nil proc))
+              (setq sent t))
+          (if (not sent) (romacs--proc-send-quit proc))))))
 
 ;; GNU process.c `Fprocess_send_string'.
 (defun process-send-string (process string)

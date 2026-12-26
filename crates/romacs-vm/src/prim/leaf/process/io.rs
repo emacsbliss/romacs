@@ -209,6 +209,13 @@ impl Leaf<'_> {
             Err(error) => Err(self.file_errno_value("Writing to process", &error, proc)),
         }
     }
+    /// `Channel::quit_send`.
+    pub(crate) fn process_send_quit(&mut self, proc: Value) -> Out {
+        self.process(proc)?;
+        if let Some(channel) = self.channel_mut(proc) { channel.quit_send(); }
+        Ok(Value::NIL)
+    }
+
     /// `Fprocess_send_eof`'s channel work, after the status check.
     pub(crate) fn process_send_eof(&mut self, proc: Value) -> Result<()> {
         if self.process(proc)?.pty_in {
