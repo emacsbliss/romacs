@@ -167,7 +167,7 @@ file points.  Read from files, no process."
   (let* ((dotgit (expand-file-name ".git" root))
          (link (and (file-regular-p dotgit) (vc-git--review-file dotgit))))
     (if (and link (string-prefix-p "gitdir: " link))
-        (expand-file-name (substring link 8) root)
+        (file-name-on-host (substring link 8) root)
       dotgit)))
 
 (defun vc-git-status-operation (git-dir)

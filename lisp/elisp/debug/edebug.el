@@ -2614,6 +2614,7 @@ when edebug becomes active."
 (defvar edebug-outside-windows) ; outside window configuration
 (defvar edebug-eval-buffer) ; for the evaluation list.
 (defvar edebug-outside-d-c-i-n-s-w) ; outside default cursor-in-non-selected-windows
+(defvar edebug--arrow) ; the overlay that marks the line stopped at
 
 (defvar edebug-eval-list nil) ;; List of expressions to evaluate.
 
@@ -2627,7 +2628,10 @@ when edebug becomes active."
   ;; edebug--display-1 is too big, we should split it.  This function
   ;; here was just introduced to avoid making edebug--display-1
   ;; yet a bit deeper.
-  (save-excursion (edebug--display-1 value offset-index arg-mode)))
+  (let ((edebug--arrow (make-overlay (point) (point))))
+    (unwind-protect
+        (save-excursion (edebug--display-1 value offset-index arg-mode))
+      (delete-overlay edebug--arrow))))
 
 (defun edebug--display-1 (value offset-index arg-mode)
   (unless (marker-position edebug-def-mark)
@@ -2721,150 +2725,147 @@ when edebug becomes active."
                               edebug-function)
                 ))
 
-          ;; Margin setup for overlay arrow when there is no left
+          ;; Margin setup for the arrow when there is no left
           ;; fringe.
           (when (zerop (car (window-fringes)))
             (edebug-prepare-margin))
 
-          ;; Make sure we bind those in the right buffer (bug#16410).
-          (let ((overlay-arrow-position overlay-arrow-position)
-                (overlay-arrow-string overlay-arrow-string))
-            ;; Now display arrow based on mode.
+          ;; Now display arrow based on mode.
+          (edebug-overlay-arrow)
+
+          (cond
+           ((eq 'error arg-mode)
+            ;; Display error message
+            (setq edebug-execution-mode 'step)
             (edebug-overlay-arrow)
-
+            (beep)
+            (if (eq 'quit (car value))
+                (message "Quit")
+              (edebug-report-error value)))
+           (edebug-break
             (cond
-             ((eq 'error arg-mode)
-              ;; Display error message
-              (setq edebug-execution-mode 'step)
-              (edebug-overlay-arrow)
-              (beep)
-              (if (eq 'quit (car value))
-                  (message "Quit")
-                (edebug-report-error value)))
-             (edebug-break
-              (cond
-               (edebug-global-break
-                (message "Global Break: %s => %s"
-                         edebug-global-break-condition
-                         edebug-global-break-result))
-               (edebug-break-condition
-                (message "Break: %s => %s"
-                         edebug-break-condition
-                         edebug-break-result))
-               ((not (eq edebug-execution-mode 'Continue-fast))
-                (message "Break"))
-               (t)))
+             (edebug-global-break
+              (message "Global Break: %s => %s"
+                       edebug-global-break-condition
+                       edebug-global-break-result))
+             (edebug-break-condition
+              (message "Break: %s => %s"
+                       edebug-break-condition
+                       edebug-break-result))
+             ((not (eq edebug-execution-mode 'Continue-fast))
+              (message "Break"))
+             (t)))
 
-             (t (message "")))
+           (t (message "")))
 
-            (if (eq 'after arg-mode)
-                (progn
-                  ;; Display result of previous evaluation.
-                  (if (and edebug-break
-                           edebug-sit-on-break
-                           (not (eq edebug-execution-mode 'Continue-fast)))
-                      (sit-for edebug-sit-for-seconds)) ; Show message.
-                  (edebug-previous-result)))
+          (if (eq 'after arg-mode)
+              (progn
+                ;; Display result of previous evaluation.
+                (if (and edebug-break
+                         edebug-sit-on-break
+                         (not (eq edebug-execution-mode 'Continue-fast)))
+                    (sit-for edebug-sit-for-seconds)) ; Show message.
+                (edebug-previous-result)))
 
+          (cond
+           (edebug-break
             (cond
-             (edebug-break
-              (cond
-               ((eq edebug-execution-mode 'continue)
-                (sit-for edebug-sit-for-seconds))
-               ((eq edebug-execution-mode 'Continue-fast) (sit-for 0))
-               (t (setq edebug-stop t))))
-             ;; not edebug-break
-             ((eq edebug-execution-mode 'trace)
-              (sit-for edebug-sit-for-seconds)) ; Force update and pause.
-             ((eq edebug-execution-mode 'Trace-fast)
-              (sit-for 0)))		; Force update and continue.
+             ((eq edebug-execution-mode 'continue)
+              (sit-for edebug-sit-for-seconds))
+             ((eq edebug-execution-mode 'Continue-fast) (sit-for 0))
+             (t (setq edebug-stop t))))
+           ;; not edebug-break
+           ((eq edebug-execution-mode 'trace)
+            (sit-for edebug-sit-for-seconds)) ; Force update and pause.
+           ((eq edebug-execution-mode 'Trace-fast)
+            (sit-for 0)))		; Force update and continue.
 
-            (when (input-pending-p)
-	      (setq edebug-stop t)
-	      (setq edebug-execution-mode 'step) ; for `edebug-overlay-arrow'
-	      (edebug-stop))
+          (when (input-pending-p)
+	    (setq edebug-stop t)
+	    (setq edebug-execution-mode 'step) ; for `edebug-overlay-arrow'
+	    (edebug-stop))
 
-	    (edebug-overlay-arrow)
-            (edebug--overlay-breakpoints edebug-function)
+	  (edebug-overlay-arrow)
+          (edebug--overlay-breakpoints edebug-function)
 
-            (unwind-protect
-                (if (or edebug-stop
-                        (memq edebug-execution-mode '(step next))
-                        (eq arg-mode 'error))
-		    (edebug--recursive-edit arg-mode)) ; <--- Recursive edit
+          (unwind-protect
+              (if (or edebug-stop
+                      (memq edebug-execution-mode '(step next))
+                      (eq arg-mode 'error))
+		  (edebug--recursive-edit arg-mode)) ; <--- Recursive edit
 
-              ;; Reset the edebug-window-data to whatever it is now.
-              (let ((window (if (eq (window-buffer) edebug-buffer)
-                                (selected-window)
-                              (get-buffer-window edebug-buffer))))
-                ;; Remember window-start for edebug-buffer, if still displayed.
-                (if window
-                    (progn
-                      (setcar edebug-window-data window)
-                      (setcdr edebug-window-data (window-start window)))))
-
-              ;; Save trace window point before restoring outside windows.
-              ;; Could generalize this for other buffers.
-              (setq edebug-trace-window
-                    (get-buffer-window edebug-trace-buffer))
-              (if edebug-trace-window
-                  (setq edebug-trace-window-start
-                        (and edebug-trace-window
-                             (window-start edebug-trace-window))))
-
-              ;; Restore windows before continuing.
-              (if edebug-save-windows
+            ;; Reset the edebug-window-data to whatever it is now.
+            (let ((window (if (eq (window-buffer) edebug-buffer)
+                              (selected-window)
+                            (get-buffer-window edebug-buffer))))
+              ;; Remember window-start for edebug-buffer, if still displayed.
+              (if window
                   (progn
-                    (edebug-set-windows edebug-outside-windows)
+                    (setcar edebug-window-data window)
+                    (setcdr edebug-window-data (window-start window)))))
 
-                    ;; Restore displayed buffer points.
-                    ;; Needed even if restoring windows because
-                    ;; window-points are not restored. (should they be??)
-                    (if edebug-save-displayed-buffer-points
-                        (edebug-set-buffer-points edebug-buffer-points))
+            ;; Save trace window point before restoring outside windows.
+            ;; Could generalize this for other buffers.
+            (setq edebug-trace-window
+                  (get-buffer-window edebug-trace-buffer))
+            (if edebug-trace-window
+                (setq edebug-trace-window-start
+                      (and edebug-trace-window
+                           (window-start edebug-trace-window))))
 
-                    ;; Unrestore trace window's window-point.
-                    (if edebug-trace-window
-                        (set-window-start edebug-trace-window
-                                          edebug-trace-window-start))
+            ;; Restore windows before continuing.
+            (if edebug-save-windows
+                (progn
+                  (edebug-set-windows edebug-outside-windows)
 
-                    ;; Unrestore edebug-buffer's window-start, if displayed.
-                    (let ((window (car edebug-window-data)))
-                      (if (and (window-live-p window)
-                               (eq (window-buffer) edebug-buffer))
-                          (progn
-                            (set-window-start window (cdr edebug-window-data)
-                                              'no-force)
-                            ;; Unrestore edebug-buffer's window-point.
-                            ;; Needed in addition to setting the buffer point
-                            ;; - otherwise quitting doesn't leave point as is.
-                            ;; But can this causes point to not be restored.
-                            ;; Also, it may not be a visible window.
-                            ;; (set-window-point window edebug-point)
-                            )))
+                  ;; Restore displayed buffer points.
+                  ;; Needed even if restoring windows because
+                  ;; window-points are not restored. (should they be??)
+                  (if edebug-save-displayed-buffer-points
+                      (edebug-set-buffer-points edebug-buffer-points))
 
-                    ;; Unrestore edebug-buffer's point.   Rerestored below.
-                    ;;  (goto-char edebug-point) ;; in edebug-buffer
-                    )
-                ;; Since we may be in a save-excursion, in case of quit,
-                ;; reselect the outside window only.
-                ;; Only needed if we are not recovering windows??
-                (if (window-live-p edebug-outside-window)
-                    (select-window edebug-outside-window))
-                )                       ; if edebug-save-windows
+                  ;; Unrestore trace window's window-point.
+                  (if edebug-trace-window
+                      (set-window-start edebug-trace-window
+                                        edebug-trace-window-start))
 
-              ;; Restore current buffer always, in case application needs it.
-              (if (buffer-name edebug-outside-buffer)
-                  (set-buffer edebug-outside-buffer))
-              ;; Restore point, and mark.
-              ;; Needed even if restoring windows because
-              ;; that doesn't restore point and mark in the current buffer.
-              ;; But don't restore point if edebug-buffer is current buffer.
-              (if (not (eq edebug-buffer edebug-outside-buffer))
-                  (goto-char edebug-outside-point))
-              (if (marker-buffer (mark-marker))
-                  (set-marker (mark-marker) edebug-outside-mark))
-              ))     ; unwind-protect
+                  ;; Unrestore edebug-buffer's window-start, if displayed.
+                  (let ((window (car edebug-window-data)))
+                    (if (and (window-live-p window)
+                             (eq (window-buffer) edebug-buffer))
+                        (progn
+                          (set-window-start window (cdr edebug-window-data)
+                                            'no-force)
+                          ;; Unrestore edebug-buffer's window-point.
+                          ;; Needed in addition to setting the buffer point
+                          ;; - otherwise quitting doesn't leave point as is.
+                          ;; But can this causes point to not be restored.
+                          ;; Also, it may not be a visible window.
+                          ;; (set-window-point window edebug-point)
+                          )))
+
+                  ;; Unrestore edebug-buffer's point.   Rerestored below.
+                  ;;  (goto-char edebug-point) ;; in edebug-buffer
+                  )
+              ;; Since we may be in a save-excursion, in case of quit,
+              ;; reselect the outside window only.
+              ;; Only needed if we are not recovering windows??
+              (if (window-live-p edebug-outside-window)
+                  (select-window edebug-outside-window))
+              )                       ; if edebug-save-windows
+
+            ;; Restore current buffer always, in case application needs it.
+            (if (buffer-name edebug-outside-buffer)
+                (set-buffer edebug-outside-buffer))
+            ;; Restore point, and mark.
+            ;; Needed even if restoring windows because
+            ;; that doesn't restore point and mark in the current buffer.
+            ;; But don't restore point if edebug-buffer is current buffer.
+            (if (not (eq edebug-buffer edebug-outside-buffer))
+                (goto-char edebug-outside-point))
+            (if (marker-buffer (mark-marker))
+                (set-marker (mark-marker) edebug-outside-mark))
+            )     ; unwind-protect
 	  ;; None of the following is done if quit or signal occurs.
 
 	  ;; Restore edebug-buffer's outside point.
@@ -3018,14 +3019,18 @@ when edebug becomes active."
       (set-window-margins nil arrow-len))))
 
 (defun edebug-overlay-arrow ()
-  ;; Set up the overlay arrow at beginning-of-line in current buffer.
-  ;; The arrow string is derived from edebug-arrow-alist and
+  ;; Mark the current line with an arrow in the left fringe or, in a window
+  ;; that has none, in the margin: the string that edebug-arrow-alist gives
   ;; edebug-execution-mode.
   (let ((pos (line-beginning-position)))
-    (setq overlay-arrow-string
-	  (cdr (assq edebug-execution-mode edebug-arrow-alist)))
-    (setq overlay-arrow-position (make-marker))
-    (set-marker overlay-arrow-position pos (current-buffer))))
+    (move-overlay edebug--arrow pos pos (current-buffer))
+    (overlay-put edebug--arrow 'before-string
+                 (propertize
+                  "x" 'display
+                  (if (zerop (car (window-fringes)))
+                      `((margin left-margin)
+                        ,(cdr (assq edebug-execution-mode edebug-arrow-alist)))
+                    '(left-fringe right-triangle))))))
 
 (defun edebug-toggle-save-all-windows ()
   "Toggle the saving and restoring of all windows.

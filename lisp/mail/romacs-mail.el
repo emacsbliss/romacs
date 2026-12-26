@@ -312,7 +312,9 @@ Only one does: two editors with different programs would take turns.")
                       ((and (romacs-mail--conn-spawned conn) (<= attempt 500)) 1))))
     (when delay
       (setf (romacs-mail--conn-retry-timer conn)
-            (run-at-time delay nil #'romacs-mail--retry-connect))
+            (run-at-time delay nil (lambda ()
+                                     (when (eq conn romacs-mail--conn)
+                                       (romacs-mail--retry-connect)))))
       (when (= attempt 201)
         (romacs-mail--notify "Waiting for the mail daemon to start"))
       t)))
@@ -520,8 +522,13 @@ when the socket's directory is another user's, who would read the mail.  A
     (let ((conn (romacs-mail--conn-make)))
       (setq romacs-mail--conn conn)
       (unless (romacs-mail--try-socket conn)
-        (setf (romacs-mail--conn-spawned conn) (romacs-mail--spawn-daemon))
-        (romacs-mail--schedule-retry conn))
+        ;; Spawning checks the runtime directory again and can also wait.
+        (setf (romacs-mail--conn-connecting conn) t)
+        (unwind-protect
+            (progn
+              (setf (romacs-mail--conn-spawned conn) (romacs-mail--spawn-daemon))
+              (when (eq conn romacs-mail--conn) (romacs-mail--schedule-retry conn)))
+          (setf (romacs-mail--conn-connecting conn) nil)))
       conn)))
 
 (defun romacs-mail--dispatch-request (conn method params callback &optional admit)
@@ -764,9 +771,14 @@ ended before it was ready would end so again: the next request starts it."
     (let ((lines (romacs-agent-rpc-lines (romacs-mail--conn-rpc conn) chunk)))
       (if (eq lines 'over)
           (romacs-mail--drop conn)
-        (dolist (line lines)
-          (when-let* ((msg (romacs-agent-rpc-parse line)))
-            (romacs-mail--receive conn msg)))))))
+        ;; All these replies have already left the socket.
+        (let (interrupted)
+          (dolist (line lines)
+            (condition-case err
+                (when-let* ((msg (romacs-agent-rpc-parse line)))
+                  (romacs-mail--receive conn msg))
+              (quit (setq interrupted (or interrupted err)))))
+          (when interrupted (signal (car interrupted) (cdr interrupted))))))))
 
 (defun romacs-mail--sentinel (process _event)
   "Process sentinel for the `romacs-mail' socket PROCESS."

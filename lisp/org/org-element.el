@@ -269,7 +269,7 @@ made them others.  The native parser reads the syntax these match.")
 		      ;; and verbatim.
                       (rx (or "*" "~" "=" "+" "_" "/") (not space))
 		      ;; Plain links.
-		      (concat "\\<" link-types ":")
+		      (concat "\\(?:\\<\\|'\\)" link-types ":")
 		      ;; Objects starting with "[": citations,
 		      ;; footnote reference, statistics cookie,
 		      ;; timestamp (inactive) and regular link.
@@ -4044,13 +4044,23 @@ Assume point is at the beginning of the link."
 	  (setq type "fuzzy")
 	  (setq path raw-link))))
        ;; Type 3: Plain link, e.g., https://orgmode.org
-       ((looking-at org-link-plain-re)
-	(setq format 'plain)
-	(setq raw-link (match-string-no-properties 0))
-	(setq type (match-string-no-properties 1))
-        (setq explicit-type-p t)
-	(setq link-end (match-end 0))
-	(setq path (match-string-no-properties 2)))
+       ((or (looking-at org-link-plain-re)
+            ;; Org treats apostrophes as word constituents.  Exclude a
+            ;; leading quote when testing the scheme's word boundary.
+            (and (eq (char-before) ?')
+                 (save-restriction
+                   (narrow-to-region (point) (point-max))
+                   (looking-at org-link-plain-re))))
+        (setq format 'plain
+              type (match-string-no-properties 1)
+              explicit-type-p t
+              path (match-string-no-properties 2)
+              link-end (match-end 0))
+        (when-let* (((eq (char-before begin) ?'))
+                    (close (string-match "'[^[:alnum:]_]" path)))
+          (setq link-end (+ close (- link-end (length path)))
+                path (substring path 0 close)))
+        (setq raw-link (buffer-substring-no-properties begin link-end)))
        ;; Type 4: Angular link, e.g., <https://orgmode.org>.  Unlike to
        ;; bracket links, follow RFC 3986 and remove any extra
        ;; whitespace in URI.
@@ -5417,6 +5427,8 @@ to an appropriate container (e.g., a paragraph)."
                             (re-search-forward org-element--object-regexp limit 'move))
                   (let ((mend (match-end 0)))
                     (goto-char (match-beginning 0))
+                    ;; The optional quote before a plain link is prose.
+                    (when (eq (char-after) ?') (forward-char))
                     (setq found (org-element--object-lex-dispatch mask mend))
                     (or (eobp) (forward-char))))
                 (cond (found)

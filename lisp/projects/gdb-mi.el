@@ -5127,6 +5127,7 @@ You can later restore this configuration from that file by
                       "Save window configuration to file: "
                       (or gdb-window-configuration-directory
                           default-directory))))
+  (setq file (expand-file-name file))
   ;; We replace the buffer in each window with a placeholder, store
   ;; the buffer type (register, breakpoint, etc) in window parameters,
   ;; and write the window configuration to the file.

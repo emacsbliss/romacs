@@ -349,16 +349,11 @@ In particular, handle the case where this is a linked working
 tree, such that .git is a plain file.
 
 See the --git-dir and --git-path options to git-rev-parse(1)."
-  (if (and path (not (string-empty-p path)))
-      ;; Canonicalize in this branch because --git-dir always returns
-      ;; an absolute file name.
-      (expand-file-name
-       (string-trim-right
-        (vc-git--run-command-string nil "rev-parse"
-                                    "--git-path" path)))
-    (concat (string-trim-right
-             (vc-git--run-command-string nil "rev-parse" "--git-dir"))
-            "/")))
+  (let* ((path (and path (not (string-empty-p path)) path))
+         (name (string-trim-right
+                (if path (vc-git--run-command-string nil "rev-parse" "--git-path" path)
+                  (vc-git--run-command-string nil "rev-parse" "--git-dir")))))
+    (concat (file-name-on-host name default-directory) (unless path "/"))))
 
 (defun vc-git--git-status-to-vc-state (code-list)
   "Convert CODE-LIST to a VC status.
@@ -2785,7 +2780,8 @@ page for the meanings of these attributes."
               (let ((k (intern (match-string 2)))
                     (v (or (match-string 3) t)))
                 (cond ((and (not current-root) (eq k 'worktree))
-                       (setq current-root (file-name-as-directory v)))
+                       (setq current-root (file-name-as-directory
+                                           (file-name-on-host v default-directory))))
                       ((not (eq k 'worktree))
                        (push (cons k v) current-rest))
                       (t

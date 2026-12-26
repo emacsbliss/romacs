@@ -168,15 +168,25 @@ fn run_job(
 
 /// Run the account until told to stop: a pass at start, then one per wake-up
 /// or poll, with backoff after failures.
-pub fn run_account(
+pub(super) fn run_with_folders(
     ctx: &AccountCtx,
     rx: &Receiver<Wake>,
     tx: &Sender<Wake>,
     stop: &Arc<StopSignal>,
     host: &dyn SyncHost,
     statuses: &Statuses,
+    listed: impl Fn(&[FolderJob]),
 ) {
-    let idle = account_loop(ctx, rx, tx, stop, host, statuses);
+    // A stopped thread's last word would overwrite what replaced it.
+    let set_status = |s: AccountStatus| {
+        let mut map = hold(statuses);
+        if !stop.is_set() {
+            map.insert(s.name.clone(), s);
+        }
+        drop(map);
+        host.status_changed();
+    };
+    let idle = account_loop(ctx, rx, tx, stop, host, set_status, &listed);
     stop.set();
     if let Some(idle) = idle {
         let _ = idle.join();
@@ -189,27 +199,23 @@ fn account_loop(
     tx: &Sender<Wake>,
     stop: &Arc<StopSignal>,
     host: &dyn SyncHost,
-    statuses: &Statuses,
+    set_status: impl Fn(AccountStatus),
+    listed: &impl Fn(&[FolderJob]),
 ) -> Option<JoinHandle<()>> {
     let mut idle = None;
     let mut client = None;
     let mut reader = None;
     let mut failures = 0u32;
     let mut wake = Wake::All;
+    let mut poll = Instant::now() + POLL;
     let mut last = None;
-    // A stopped thread's last word would overwrite what replaced it.
-    let set_status = |s: AccountStatus| {
-        let mut map = hold(statuses);
-        if !stop.is_set() {
-            map.insert(s.name.clone(), s);
-        }
-        drop(map);
-        host.status_changed();
-    };
     while wake != Wake::Stop && !stop.is_set() {
         set_status(account_status(&ctx.name, SyncState::Syncing, None, last));
-        let error = match pass(&mut client, &mut reader, ctx, &wake, host, stop) {
+        let error = match pass(&mut client, &mut reader, ctx, &wake, host, stop, listed) {
             Ok(errors) => {
+                if wake == Wake::All {
+                    poll = Instant::now() + POLL;
+                }
                 failures = 0;
                 last = Some(now_unix());
                 (!errors.is_empty()).then(|| errors.join("; "))
@@ -225,20 +231,23 @@ fn account_loop(
         if idle.is_none() && client.as_ref().is_some_and(|c| c.has_capability("IDLE")) {
             idle = ctx.start_idle(tx, stop);
         }
-        wake = next_wake(rx, failures);
+        wake = next_wake(rx, failures, poll);
     }
     idle
 }
 
-fn next_wake(rx: &Receiver<Wake>, failures: u32) -> Wake {
+fn next_wake(rx: &Receiver<Wake>, failures: u32, poll: Instant) -> Wake {
     let wait = if failures == 0 {
-        POLL
+        poll.saturating_duration_since(Instant::now())
     } else {
         backoff(failures)
     };
     match rx.recv_timeout(wait) {
         Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => Wake::Stop,
-        Ok(wake) => rx.try_iter().fold(wake, Wake::merge),
+        Ok(wake) => {
+            let queued = rx.try_iter().fold(wake, Wake::merge);
+            if Instant::now() >= poll { queued.merge(Wake::All) } else { queued }
+        }
         Err(RecvTimeoutError::Timeout) => Wake::All,
     }
 }
@@ -252,6 +261,7 @@ fn pass(
     wake: &Wake,
     host: &dyn SyncHost,
     stop: &StopSignal,
+    listed: &impl Fn(&[FolderJob]),
 ) -> Result<Vec<String>, String> {
     if client.as_mut().is_some_and(|c| c.noop().is_err()) {
         *client = None;
@@ -267,7 +277,9 @@ fn pass(
         None => reader.insert(open_reader(&ctx.index_path).map_err(|e| e.to_string())?),
     };
     let mut errors = Vec::new();
-    for job in list_jobs(c, ctx).map_err(|e| e.to_string())? {
+    let jobs = list_jobs(c, ctx).map_err(|e| e.to_string())?;
+    listed(&jobs);
+    for job in jobs {
         if stop.is_set() {
             break;
         }
@@ -335,7 +347,14 @@ fn backoff(failures: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{FolderJob, Wake, backoff, next_wake, pass_order};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn busy_inbox_does_not_postpone_full_poll() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Wake::Folder("INBOX".into())).expect("folder");
+        assert_eq!(next_wake(&rx, 0, Instant::now()), Wake::All);
+    }
 
     #[test]
     fn inbox_syncs_first() {
@@ -366,9 +385,9 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         tx.send(Wake::Folder("Sent".into())).expect("folder");
         tx.send(Wake::Stop).expect("stop");
-        assert_eq!(next_wake(&rx, 4), Wake::Stop);
+        assert_eq!(next_wake(&rx, 4, Instant::now()), Wake::Stop);
         drop(tx);
-        assert_eq!(next_wake(&rx, 4), Wake::Stop);
+        assert_eq!(next_wake(&rx, 4, Instant::now()), Wake::Stop);
     }
 
     #[test]

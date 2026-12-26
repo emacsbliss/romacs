@@ -250,8 +250,7 @@ abbrevs have been saved."
     (read-file-name "Write abbrev file: "
 		    (file-name-directory (expand-file-name abbrev-file-name))
 		    abbrev-file-name)))
-  (or (and file (> (length file) 0))
-      (setq file abbrev-file-name))
+  (setq file (if (and file (> (length file) 0)) (expand-file-name file) abbrev-file-name))
   (let ((coding-system-for-write 'utf-8))
     (with-temp-buffer
       (dolist (table

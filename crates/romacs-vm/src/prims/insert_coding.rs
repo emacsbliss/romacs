@@ -530,18 +530,15 @@ fn decided(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
 /// a marker and restored at the end (`restore_point_unwind`, not on a
 /// non-local exit).
 fn replace(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
-    let decoded = decode(cx, &r)?;
-    let (text, name) = match decoded {
-        Some(pair) => pair,
-        None => (cx.byte_string(&[]), r[CODING]),
+    let multibyte = !cx.buffer_shape()?.unibyte;
+    let as_read = if multibyte && count(&r) > 0 { super::fileio_stream::text_as_read(cx, r[BYTES], r[CODING])? } else { None };
+    let (new, name) = match as_read {
+        Some(read) => read,
+        None => replacement(cx, &r, multibyte)?,
     };
     let (_, begv, zv) = cx.point_extent()?;
     let old = cx.region_text(begv, zv)?;
-    let multibyte = !cx.buffer_shape()?.unibyte;
-    let (old, new) = (cx.string_view(old)?.bytes().to_vec(), cx.string_view(text)?.bytes().to_vec());
-    // A unibyte decoding (no-conversion) into a multibyte buffer is
-    // inserted as insert_from_string does, bytes above 127 as raw bytes.
-    let new = if multibyte && !cx.string_view(text)?.is_multibyte() { crate::text::octets_to_multibyte(&new) } else { new };
+    let old = cx.string_view(old)?.bytes().to_vec();
     let (start, end, middle) = common_ends(&old, &new, multibyte);
     let chars = |bytes: &[u8]| {
         let n = if multibyte { bytes.iter().filter(|&&b| b & 0xc0 != 0x80).count() } else { bytes.len() };
@@ -558,6 +555,17 @@ fn replace(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     r[CODING] = name;
     r[PREPARED] = checked_fixnum(RESUME_REPLACE)?;
     if r[VISIT] == Value::NIL { replace_delete(cx, Value::NIL, &r) } else { with_half(cx, &r, replace_delete) }
+}
+
+/// The read bytes decoded, in the representation of a MULTIBYTE buffer or
+/// not, and the coding system that decoded them.
+fn replacement(cx: &mut Leaf<'_>, r: &[Value], multibyte: bool) -> std::result::Result<(Vec<u8>, Value), Fault> {
+    let Some((text, name)) = decode(cx, r)? else { return Ok((Vec::new(), r[CODING])) };
+    let view = cx.string_view(text)?;
+    // A unibyte decoding (no-conversion) into a multibyte buffer is
+    // inserted as insert_from_string does, bytes above 127 as raw bytes.
+    let new = if multibyte && !view.is_multibyte() { crate::text::octets_to_multibyte(view.bytes()) } else { view.bytes().to_vec() };
+    Ok((new, name))
 }
 
 /// fileio.c:4828-4833: a visiting REPLACE of the whole buffer deletes, and

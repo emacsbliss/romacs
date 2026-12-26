@@ -1122,8 +1122,7 @@ Runs `change-log-mode-hook'.
   (setq left-margin 8
 	fill-column 74
 	indent-tabs-mode t
-	tab-width 8
-	show-trailing-whitespace t)
+	tab-width 8)
   (setq-local fill-forward-paragraph-function
               'change-log-fill-forward-paragraph)
   (setq-local comment-start nil)

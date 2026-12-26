@@ -64,7 +64,7 @@ directory its .git file names (a linked worktree)."
                      (with-temp-buffer
                        (insert-file-contents dot)
                        (and (re-search-forward "^gitdir: \\(.*\\)$" nil t)
-                            (expand-file-name (match-string 1) root))))))
+                            (file-name-on-host (match-string 1) root))))))
          (attributes (and dir (file-attributes (expand-file-name "index" dir)))))
     (and attributes (file-attribute-size attributes))))
 

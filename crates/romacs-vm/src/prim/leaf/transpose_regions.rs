@@ -244,9 +244,14 @@ impl Leaf<'_> {
                     let (begv, pt, zv) = (begv?, pt?, zv?);
                     // Moved apart, they still make a view: point inside its
                     // narrowing.  GNU fetches the three markers as they are,
-                    // which can leave BEGV after ZV; Romacs keeps a view.
-                    let (begv, zv) = (begv.min(zv), begv.max(zv));
-                    if let data::Object::Buffer(b) = self.vm.objects.entry_mut(other) { b.set_view(begv..zv, pt.clamp(begv, zv)); }
+                    // which can leave BEGV after ZV; Romacs keeps a view,
+                    // and the whole text of one that is not narrowed.
+                    if let data::Object::Buffer(b) = self.vm.objects.entry_mut(other) {
+                        let whole = b.whole_text();
+                        let view = if b.accessible() == whole { whole } else { begv.min(zv)..begv.max(zv) };
+                        let pt = pt.clamp(view.start, view.end);
+                        b.set_view(view, pt);
+                    }
                 }
             }
         }
