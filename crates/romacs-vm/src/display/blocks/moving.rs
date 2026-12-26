@@ -84,14 +84,19 @@ impl Vm {
         Some(glow)
     }
 
-    /// Put the overlays' blocks on SHOWN's text that move among FOUND, its
-    /// other blocks: a selection as deep as the innermost that holds its
+    /// Put the overlays' blocks on SPANS, what SHOWN's text shows, that move
+    /// among FOUND, its other blocks: a selection as deep as the innermost that holds its
     /// rows, over that one's fill and under its edge and rail, and under the
     /// chips in them; lights after all.
-    pub(super) fn moving(&mut self, reader: &mut Reader, found: &mut Vec<Open>, shown: &mut ShownText) -> Result<()> {
+    pub(super) fn moving(&mut self, reader: &mut Reader, found: &mut Vec<Open>, (shown, spans): (&mut ShownText, &[Range<usize>])) -> Result<()> {
         let range = shown.range.clone();
-        let mut asked = self.overlay_values_in(reader.buffer, range.clone(), Key::ROMACS_BLOCK.symbol(), reader.window, reader.mask)?;
-        asked.retain(|(value, _)| self.motion(*value).is_some());
+        let (mut asked, mut before) = (vec![], 0);
+        for span in spans {
+            let on = self.overlay_values_in(reader.buffer, span.clone(), Key::ROMACS_BLOCK.symbol(), reader.window, reader.mask)?;
+            // One that is on the span before too was asked there.
+            asked.extend(on.into_iter().filter(|(value, on)| on.start >= before && self.motion(*value).is_some()));
+            before = span.end;
+        }
         for (value, span) in asked {
             self.note_read(value);
             let Some(mut look) = self.block_level(value, shown).look else { continue };

@@ -171,6 +171,18 @@ fn a_light_leaves_the_boxes_under_it_as_they_are() {
     assert!(blocks(&mut vm).iter().all(|block| block.lit().is_none()));
 }
 
+/// A light that goes on past a fold longer than what is read with its
+/// neighbours is one light still. Defect: each visible part gave its own.
+#[test]
+fn a_light_across_a_fold_is_one() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (put 'blk-glow 'romacs-glow (romacs--glow-compile 100 '((0 1) (1 0))))
+        (setq buffer-invisibility-spec '(gone))
+        (insert "one\n" (propertize (make-string 2000 ?h) 'invisible 'gone) "two\n")
+        (overlay-put (make-overlay 1 (point-max)) 'romacs-block '(romacs-block :face blk-card :motion blk-glow)))"#);
+    assert_eq!(blocks(&mut vm).iter().filter(|block| block.lit().is_some()).count(), 1);
+}
+
 #[test]
 fn hidden_text_takes_its_block_along() {
     let mut vm = session();

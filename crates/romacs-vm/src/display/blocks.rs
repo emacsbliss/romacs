@@ -82,13 +82,15 @@ impl Vm {
     pub(super) fn row_blocks(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<()> {
         let key = Key::ROMACS_BLOCK.symbol();
         let range = shown.range.clone();
-        if range.is_empty() || self.char_property_absent(buffer, key, range.clone()) { return Ok(()); }
+        if range.is_empty() { return Ok(()); }
+        let spans = seen(shown);
+        if spans.iter().all(|span| self.char_property_absent(buffer, key, span.clone())) { return Ok(()); }
         let mut reader = self.block_reader(window, buffer)?;
         // With no overlay the box that is drawn is the one that keeps room.
         if reader.mask == 0 && self.boxes_keep_room(window, buffer)? { reader.part = Part::Both; }
         let mut found = self.pieces(&mut reader, shown)?;
-        self.moving(&mut reader, &mut found, shown)?;
-        if reader.mask != 0 && self.keeps_room(window, buffer, &seen(shown))? {
+        self.moving(&mut reader, &mut found, (shown, &spans))?;
+        if reader.mask != 0 && self.keeps_room(window, buffer, &spans)? {
             reader.part = Part::Room;
             found.extend(self.pieces(&mut reader, shown)?);
         }
