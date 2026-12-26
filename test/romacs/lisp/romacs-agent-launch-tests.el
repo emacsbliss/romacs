@@ -215,7 +215,9 @@ ENDED: it has ended before the first look for its supervisor."
       (setf (romacs-agent-state child) 'starting)
       (should-not (funcall poll))
       (romacs-agent--attach child 0)
-      (should-error (funcall poll) :type 'user-error)
+      (let ((romacs-mcp-deferred-finish-function nil) (romacs-mcp-deferred-expected-error nil))
+        (should-error (funcall poll) :type 'user-error)
+        (funcall romacs-mcp-deferred-finish-function t))
       ;; The caller has the failure: no wake besides.
       (romacs-agent-tools--wake child)
       (romacs-agent-tools--flush parent)
@@ -237,10 +239,12 @@ ENDED: it has ended before the first look for its supervisor."
   ;; and the caller having the failure, its end wakes no one besides.
   (romacs-agent-launch-tests--with
     (let ((poll (cadr (romacs-agent-tools--started child (lambda () 'answered) t))))
-      (setf (romacs-agent-state child) 'starting)
+      (setf (romacs-agent-state child) 'starting (romacs-agent-driver-state child) '(:run 1))
       (romacs-agent--raise child (list :type 'exit :status 1 :seq 3))
       (should (eq (romacs-agent-state child) 'ended))
-      (should-error (funcall poll) :type 'user-error)
+      (let ((romacs-mcp-deferred-finish-function nil) (romacs-mcp-deferred-expected-error nil))
+        (should-error (funcall poll) :type 'user-error)
+        (funcall romacs-mcp-deferred-finish-function t))
       (romacs-agent-tools--wake child)
       (romacs-agent-tools--flush parent)
       (should-not delivered))))
@@ -356,6 +360,24 @@ ENDED: it has ended before the first look for its supervisor."
         (should timer)
         (funcall timer)
         (should delivered)))))
+
+(ert-deftest romacs-agent-launch-failure-wakes-unless-error-sent ()
+  (dolist (sent '(nil t))
+    (romacs-agent-launch-tests--with
+      (let* ((peer (make-pipe-process :name "launcher" :noquery t))
+             (romacs-mcp--peers (list peer))
+             (request (list :peer peer :generation romacs-mcp--generation :message (romacs-mcp--object)))
+             (poll (cadr (romacs-agent-tools--started child #'ignore t))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'cancel-timer) #'ignore)
+                      ((symbol-function 'process-send-string)
+                       (lambda (&rest _) (unless sent (delete-process peer)))))
+              (romacs-agent--attach child 0)
+              (romacs-mcp--poll-one (list request 1 poll t nil nil))
+              (romacs-agent-tools--wake child)
+              (romacs-agent-tools--flush parent)
+              (should (eq (null delivered) sent)))
+          (when (process-live-p peer) (delete-process peer)))))))
 
 (provide 'romacs-agent-launch-tests)
 ;;; romacs-agent-launch-tests.el ends here
