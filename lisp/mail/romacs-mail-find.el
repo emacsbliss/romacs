@@ -4,8 +4,8 @@
 ;;; Commentary:
 ;; What every mail view uses to find mail (doc/mail-protocol.org):
 ;;
-;; - `romacs-mail-find-read-query' reads a query, completing its last
-;;   term: `from:'/`to:' over the people of the index by name or address
+;; - `romacs-mail-find-read-query' reads a query, completing the term at
+;;   point: `from:'/`to:' over the people of the index by name or address
 ;;   (the daemon's `addresses', fetched as one types), `tag:', `folder:',
 ;;   `date:' presets, and the prefixes themselves.  The daemon matched the
 ;;   people already, so the table filters its own candidates and a style
@@ -121,9 +121,12 @@ that has no end: a backslash takes what is after it as it is."
         (cons (substring term 0 (1+ colon)) (substring term (1+ colon)))
       (cons nil term))))
 
-(defun romacs-mail-find--key (term)
-  "The key of TERM alone, as `romacs-mail-find--fields' has it, or nil."
-  (when-let* ((key (car (romacs-mail-find--parts term)))) (downcase (string-trim key "-" ":"))))
+(defun romacs-mail-find--key (term &optional prefix-only)
+  "The key of TERM alone, as `romacs-mail-find--fields' has it, or nil.
+With PREFIX-ONLY, require that the key has no value yet."
+  (pcase-let ((`(,key . ,value) (romacs-mail-find--parts term)))
+    (when (and key (or (not prefix-only) (string-empty-p value)))
+      (downcase (string-trim key "-" ":")))))
 
 (defun romacs-mail-find--term-end (string start)
   "Index in STRING after its term that starts at START: a word, a quoted
@@ -132,22 +135,38 @@ text, or a key with either."
                (or (string-match romacs-mail-find--word-end string start) (length string)))))
     (if (and (< end (length string)) (eq (aref string end) ?\")
              (or (= end start)
-                 (pcase (romacs-mail-find--parts (substring string start end)) (`(,(pred stringp) . "") t))))
+                 (romacs-mail-find--key (substring string start end) t)))
         (or (romacs-mail-find--quote-end string end) (length string))
       end)))
 
-(defun romacs-mail-find--terms (string)
-  "Where the terms of the query STRING are, each as (START . END)."
-  (let ((at 0) (terms nil))
-    (while (setq at (string-match "[^ \t\n\f\r()]" string at))
-      (push (cons at (setq at (romacs-mail-find--term-end string at))) terms))
-    (nreverse terms)))
+(defun romacs-mail-find--scan (string)
+  "Return (GROUP . TERMS) at the end of query STRING.
+GROUP is the enclosing address key, if any.  TERMS are (START . END)
+pairs, most recent first."
+  (let ((at 0) terms groups)
+    (while (setq at (string-match "[^ \t\n\f\r]" string at))
+      (pcase (aref string at)
+        (?\(
+         (let ((key (and (eq (cdar terms) at) (romacs-mail-find--key (substring string (caar terms) at) t))))
+           (push (if (member key '("from" "to")) key (car groups)) groups))
+         (setq at (1+ at)))
+        (?\) (pop groups) (setq at (1+ at)))
+        (_ (push (cons at (setq at (romacs-mail-find--term-end string at))) terms))))
+    (cons (car groups) terms)))
 
 (defun romacs-mail-find--term-at (string point)
   "Where the term of STRING that is typed at POINT is, as (START . END):
 nothing yet, where only a term after POINT starts."
-  (or (seq-find (pcase-lambda (`(,start . ,end)) (< start point (1+ end))) (romacs-mail-find--terms string))
+  (or (seq-find (pcase-lambda (`(,start . ,end)) (< start point (1+ end))) (cdr (romacs-mail-find--scan string)))
       (cons point point)))
+
+(defun romacs-mail-find--field (string)
+  "Return (INHERITED-PREFIX . TERM) for completion at the end of STRING.
+Inside an address group only names and addresses can be completed."
+  (pcase-let* ((`(,group . ,terms) (romacs-mail-find--scan string))
+               (term (if (eq (cdar terms) (length string)) (substring string (caar terms)) "")))
+    (unless (and group (or (romacs-mail-find--key term) (member (downcase term) '("and" "or" "not" "*"))))
+      (cons (and group (concat group ":")) term))))
 
 (defun romacs-mail-find--unquoted (value)
   "What VALUE, a term's as typed, says: without quotes, the last not typed yet too."
@@ -195,7 +214,7 @@ by none are the ones with the most mail."
 (defun romacs-mail-find-query-tags (query)
   "Return positive `tag:NAME' values searched by QUERY."
   (let ((query (or query "")))
-    (seq-uniq (cl-loop for (start . end) in (romacs-mail-find--terms query)
+    (seq-uniq (cl-loop for (start . end) in (nreverse (cdr (romacs-mail-find--scan query)))
                        for (key . value) = (romacs-mail-find--parts (substring query start end))
                        when (and key (equal (downcase key) "tag:") (not (string-empty-p value)))
                        collect (romacs-mail-find--unquoted value)))))
@@ -236,46 +255,58 @@ it has read its address book: it is asked again once what is typed changes."
   "CANDS as (CANDIDATE PREFIX SUFFIX) rows: a person's name first, in the
 text's face, padded so their addresses line up, then the candidate
 dimmed; TYPED marked in both.  NAMES maps a candidate to its name."
-  (let ((width (apply #'max 0 (mapcar (lambda (c) (string-width (gethash c names ""))) cands)))
-        (terms (and (not (string-empty-p typed)) (list typed))))
-    (mapcar (lambda (cand)
-              (let ((name (gethash cand names "")))
-                (if (= width 0)
-                    (list cand "" "")
-                  (list (romacs-mail-highlight (propertize cand 'face 'completions-annotations) terms)
-                        (concat (romacs-mail-highlight name terms)
-                                (make-string (+ 2 (- width (string-width name))) ?\s))
-                        ""))))
-            cands)))
+  (let* ((labels (mapcar (lambda (c) (gethash (string-remove-suffix " " c) names "")) cands))
+         (width (apply #'max 0 (mapcar #'string-width labels)))
+         (terms (and (not (string-empty-p typed)) (list typed))))
+    (cl-mapcar (lambda (cand name)
+                 (if (= width 0)
+                     (list cand "" "")
+                   (list (romacs-mail-highlight (propertize cand 'face 'completions-annotations) terms)
+                         (concat (romacs-mail-highlight name terms)
+                                 (make-string (+ 2 (- width (string-width name))) ?\s))
+                         "")))
+               cands labels)))
+
+(defun romacs-mail-find--member (prefix term candidate)
+  "Remove inherited PREFIX from CANDIDATE, keeping TERM's quote delimiters.
+The quotes can be all that separates the member from an adjacent operator."
+  (let ((value (substring candidate (length prefix))))
+    (if (and (string-prefix-p "\"" term) (not (string-prefix-p "\"" value)))
+        (romacs-mail-quote value)
+      value)))
 
 (defun romacs-mail-find--table ()
   "A completion table over the last term of a query, in the minibuffer
 that asks it."
   (let ((names (make-hash-table :test #'equal)) (typed ""))
     (lambda (string pred action)
-      (let* ((minibuffer (current-buffer))
-             (start (car (romacs-mail-find--term-at string (length string))))
-             (field (substring string start)))
-        (pcase action
-          ('metadata
-           `(metadata (category . romacs-mail-query)
-                      (display-sort-function . identity)
-                      (affixation-function . ,(lambda (cands) (romacs-mail-find--people-rows cands names typed)))))
-          (`(boundaries . ,suffix)
-           `(boundaries ,start . ,(- (cdr (romacs-mail-find--term-at (concat string suffix) (length string))) (length string))))
-          (_
-           (let* ((text (romacs-mail-find--people-text field))
-                  (people (and text (romacs-mail-find--people (romacs-mail-find--key field) text minibuffer)))
-                  (tags (and (member (romacs-mail-find--key field) '("tag" "is")) (romacs-mail-known-tags)))
+      (pcase action
+        ('metadata
+         `(metadata (category . romacs-mail-query)
+                    (display-sort-function . identity)
+                    (affixation-function . ,(lambda (cands) (romacs-mail-find--people-rows cands names typed)))))
+        (`(boundaries . ,suffix)
+         (let ((term (romacs-mail-find--term-at (concat string suffix) (length string))))
+           `(boundaries ,(car term) . ,(- (cdr term) (length string)))))
+        (_
+         (when-let* ((input (romacs-mail-find--field string)))
+           ;; Format a full term, omitting the inherited prefix only
+           ;; from what replaces the member in the query.
+           (let* ((prefix (car input)) (term (cdr input))
+                  (field (concat prefix term))
+                  (key (romacs-mail-find--key field))
+                  (text (romacs-mail-find--people-text field))
+                  (people (and text (romacs-mail-find--people key text (current-buffer))))
+                  (tags (and (member key '("tag" "is")) (romacs-mail-known-tags)))
                   (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
+             (when prefix
+               (setq all (mapcar (lambda (cand) (romacs-mail-find--member prefix term cand)) all)))
              (setq typed (or text ""))
-             (dolist (p people)
-               (puthash (romacs-mail-find-term (car (romacs-mail-find--parts field)) (gethash "address" p))
-                        (gethash "name" p) names))
+             (cl-loop for cand in all for person in people do (puthash cand (gethash "name" person) names))
              (pcase action
-               ('nil (if (member field all) t field))
+               ('nil (if (member term all) t term))
                ('t (if pred (seq-filter pred all) all))
-               ('lambda (and (member field all) t))))))))))
+               ('lambda (and (member term all) t))))))))))
 
 ;; The table matched its candidates itself (the daemon, people by name):
 ;; this style shows them unfiltered, wherever the user's styles would
@@ -284,12 +315,34 @@ that asks it."
   "Leave STRING as typed, point at POINT."
   (cons string point))
 
+(defun romacs-mail-find--keep-suffix (candidate offset suffix)
+  "Keep SUFFIX intact when inserting CANDIDATE at OFFSET within a member.
+If insertion would merge text, try separating the terms by a space.
+Offer no replacement when even that would lose text."
+  (condition-case nil
+      (if (equal suffix (completion--merge-suffix candidate offset suffix))
+          candidate
+        (let ((spaced (concat candidate " ")))
+          (and (equal suffix (completion--merge-suffix spaced offset suffix)) spaced)))
+    ;; A long typed name can put OFFSET past the merge's entire input.
+    (args-out-of-range nil)))
+
 (defun romacs-mail-find--style-all (string table pred point)
   "Every completion TABLE gives for STRING's last term before POINT."
   (let* ((before (substring string 0 point))
-         (bounds (completion-boundaries before table pred ""))
-         (all (all-completions before table pred)))
-    (when all (nconc all (car bounds)))))
+         (bounds (completion-boundaries before table pred (substring string point)))
+         (start (car bounds)) (end (+ point (cdr bounds)))
+         ;; Check operators through END even when point is inside one.
+         (input (romacs-mail-find--field (substring string 0 end)))
+         (group (and (< end (length string)) (car input))))
+    ;; An empty cut immediately before a member has no room to insert.
+    (unless (or (null input)
+                (and group (= start point) (= end (car (romacs-mail-find--term-at string (1+ end))))))
+      (let ((all (all-completions before table pred)))
+        (when group
+          (let ((suffix (substring string end)) (offset (- point start)))
+            (setq all (delq nil (mapcar (lambda (cand) (romacs-mail-find--keep-suffix cand offset suffix)) all)))))
+        (when all (nconc all start))))))
 
 (add-to-list 'completion-styles-alist
              '(romacs-mail-find--style romacs-mail-find--style-try romacs-mail-find--style-all
