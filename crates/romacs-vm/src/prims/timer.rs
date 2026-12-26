@@ -212,12 +212,20 @@ fn choose(cx: &Leaf<'_>, ordinary: Option<(Value, i64)>, idle: Option<(Value, i6
     }
 }
 
-/// The lists a pass reads now: the ordinary timers, and the idle timers
-/// while Emacs is idle (nil otherwise). A void list is empty: a VM without
-/// `timer.el` has no timers.
-fn live_lists(cx: &mut Leaf<'_>) -> Result<(Value, Value), Fault> {
+/// Whether the idle timers are for the running turn's wait to run. One the
+/// host can park leaves them to the host, which runs each in the user's
+/// window, not the waiting command's.
+pub(crate) fn wait_runs_idle(cx: &mut Leaf<'_>) -> bool {
+    let vm = cx.vm_mut();
+    !(vm.host_parks() && vm.may_park() && vm.turn_blocks_at().is_none())
+}
+
+/// The lists a pass reads now: the ordinary timers, and with IDLE the idle
+/// timers while Emacs is idle (nil otherwise). A void list is empty: a VM
+/// without `timer.el` has no timers.
+fn live_lists(cx: &mut Leaf<'_>, idle: bool) -> Result<(Value, Value), Fault> {
     let timers = cx.known_value(Known::TimerList)?.unwrap_or(Value::NIL);
-    let idle_timers = if cx.idle_since().is_some() { cx.known_value(Known::TimerIdleList)?.unwrap_or(Value::NIL) } else { Value::NIL };
+    let idle_timers = if idle && cx.idle_since().is_some() { cx.known_value(Known::TimerIdleList)?.unwrap_or(Value::NIL) } else { Value::NIL };
     Ok((timers, idle_timers))
 }
 
@@ -230,9 +238,9 @@ fn choose_live(cx: &mut Leaf<'_>, timers: Value, idle_timers: Value) -> Due {
 
 /// The nanoseconds until the next valid timer in the live lists is ripe,
 /// 0 when one is, or None: the deadline a wait blocks until
-/// (`Vm::next_timer_deadline`).
-pub(crate) fn next_deadline(cx: &mut Leaf<'_>) -> Result<Option<i64>, Fault> {
-    let (timers, idle_timers) = live_lists(cx)?;
+/// (`Vm::next_timer_deadline`). IDLE counts the idle timers too.
+pub(crate) fn next_deadline(cx: &mut Leaf<'_>, idle: bool) -> Result<Option<i64>, Fault> {
+    let (timers, idle_timers) = live_lists(cx, idle)?;
     Ok(match choose_live(cx, timers, idle_timers) {
         Due::Ripe(_) => Some(0),
         Due::In(nanos) => Some(nanos),
@@ -279,7 +287,8 @@ defsubr! { name = "romacs--timer-delay", gnu = "keyboard.c:4851", effect = Reads
 fn timer_delay(cx) {
     // What `romacs--timer-check' would answer now, without running a
     // timer: 0 when one is ripe, the seconds until the next, or nil.
-    let (timers, idle_timers) = live_lists(cx)?;
+    let idle = wait_runs_idle(cx);
+    let (timers, idle_timers) = live_lists(cx, idle)?;
     let due = choose_live(cx, timers, idle_timers);
     delay(cx, due)
 }}
@@ -293,19 +302,21 @@ const QUEUES: usize = 3;
 const STORES: usize = 5;
 
 defsubr! { name = "romacs--timer-check", gnu = "keyboard.c:4851", effect = Global,
-fn timer_check(cx) -> Next {
+fn timer_check(cx; optional idle: Value) -> Next {
     // keyboard.c timer_check: run every ripe timer, idle ones only while
-    // Emacs is idle; answer the seconds until the next, or nil. Once the
+    // Emacs is idle and the host does not run them (`wait_runs_idle'), or
+    // with IDLE, from a read that holds the host's loop; answer the seconds until the next, or nil. Once the
     // pass has run `romacs-timer-pass-budget' and input is pending, it
     // stops and answers 0: the ripe timers left run on the next pass.
-    pass(cx, false)
+    let idle = idle != Value::NIL || wait_runs_idle(cx);
+    pass(cx, false, idle)
 }}
 
 defsubr! { name = "romacs--timer-run-ripe", gnu = "keyboard.c:4851", effect = Global,
 fn timer_run_ripe(cx) -> Next {
     // One ripe timer of the live lists, run as a host turn of its own
     // (`Vm::run_timer_turn`): t once it has run, nil when none is ripe.
-    let (timers, idle_timers) = live_lists(cx)?;
+    let (timers, idle_timers) = live_lists(cx, true)?;
     let Due::Ripe(timer) = choose_live(cx, timers, idle_timers) else { return Ok(Step::Done(Value::NIL)) };
     let f = cx.known_symbol(Known::RomacsTimerRun);
     let args = cx.step_vec(&[timer]);
@@ -333,14 +344,14 @@ fn idle_started(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
 }
 
 fn idle_safe(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
-    pass(cx, true)
+    pass(cx, true, true)
 }
 
-/// A pass: the ripe timers of the live lists run, in order. As the idle
-/// form, it answers as `romacs--timer-check-idle`, else as
+/// A pass: the ripe timers of the live lists run, in order, the idle ones
+/// with IDLE. As the idle form, it answers as `romacs--timer-check-idle`, else as
 /// `romacs--timer-check`.
-fn pass(cx: &mut Leaf<'_>, idle_form: bool) -> Next {
-    let (timers, idle_timers) = live_lists(cx)?;
+fn pass(cx: &mut Leaf<'_>, idle_form: bool, idle: bool) -> Next {
+    let (timers, idle_timers) = live_lists(cx, idle)?;
     let first = match choose_live(cx, timers, idle_timers) {
         Due::Ripe(timer) => timer,
         due => return answer(cx, idle_form, false, due),
@@ -368,10 +379,11 @@ fn answer(cx: &mut Leaf<'_>, idle_form: bool, ran: bool, due: Due) -> Next {
     Ok(Step::Done(if idle_form { cx.cons(if ran { Value::TRUE } else { Value::NIL }, delay) } else { delay }))
 }
 
-/// Run TIMER through `romacs--timer-run`, then go on with the pass.
+/// Run TIMER through `romacs--timer-run`, borrowing the turn whose wait
+/// this is, then go on with the pass.
 fn run(cx: &mut Leaf<'_>, timer: Value, saved: Vec<Value>) -> Step {
     let f = cx.known_symbol(Known::RomacsTimerRun);
-    let args = cx.step_vec(&[timer]);
+    let args = cx.step_vec(&[timer, Value::TRUE]);
     Step::Call { f, args, then: ran, saved }
 }
 

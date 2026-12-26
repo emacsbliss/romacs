@@ -549,12 +549,12 @@ current command's keys, and drop requeued input."
     (setq final (indirect-function macro))
     (unless (or (stringp final) (vectorp final))
       (error "Keyboard macros must be strings or vectors"))
-    (let ((outer-macro executing-kbd-macro)
-          (outer-index executing-kbd-macro-index)
-          (outer-command real-this-command))
-      ;; pop_kbd_macro restores the outer macro on every exit.
+    ;; pop_kbd_macro restores the outer macro on every exit.  The macro is
+    ;; bound, not set: while one of its commands waits, the keys of another
+    ;; turn are the user's.
+    (let ((outer-command real-this-command))
       (unwind-protect
-          (progn
+          (let ((executing-kbd-macro final) (executing-kbd-macro-index 0))
             (while continue
               (setq executing-kbd-macro final romacs--executing-macro final
                     executing-kbd-macro-index 0 prefix-arg nil)
@@ -568,9 +568,7 @@ current command's keys, and drop requeued input."
                                         (vectorp executing-kbd-macro))))))
             (setq romacs--executing-macro nil
                   real-this-command executing-kbd-macro))
-        (setq executing-kbd-macro outer-macro
-              executing-kbd-macro-index outer-index
-              real-this-command outer-command)
+        (setq real-this-command outer-command)
         (run-hooks 'kbd-macro-termination-hook))))
   nil)
 

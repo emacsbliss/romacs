@@ -549,6 +549,10 @@ fn proc_send(cx, process: Value, bytes: Value; optional nowait: Value) {
     cx.process_send(process, bytes, writer)
 }}
 
+// The send to PROCESS that waited leaves early: the end of input drops what it left (`Writer`).
+defsubr! { name = "romacs--proc-send-quit", gnu = "romacs:process", effect = Global,
+fn proc_send_quit(cx, process: Value) { cx.process_send_quit(process) }}
+
 // Frame PROCESS's output by KIND (lines, content-length or nil), each frame at most LIMIT
 // bytes (nil: none): its filter is then called with the list of whole frames a read completed.
 defsubr! { name = "romacs--proc-set-framing", gnu = "romacs:process", effect = Global,

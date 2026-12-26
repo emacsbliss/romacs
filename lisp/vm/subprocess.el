@@ -177,9 +177,13 @@ that is done (`romacs--tls-finished')."
 (defun romacs--boot-tls-parameters (proc)
   "connect_network_socket's boot of PROC's :tls-parameters (TYPE . PLIST):
 a blocking client's handshake is done here and its connection finished
-\(`romacs--finish-tls-connection'); a :nowait one's goes on in the wait."
+\(`romacs--finish-tls-connection'); a :nowait one's goes on in the wait.
+A quit in the handshake deletes PROC."
   (let* ((params (plist-get (romacs--proc-get proc 'childp) :tls-parameters))
-         (boot (gnutls-boot proc (car params) (cdr params)))
+         (booted nil)
+         (boot (unwind-protect
+                   (prog1 (gnutls-boot proc (car params) (cdr params)) (setq booted t))
+                 (if (not booted) (delete-process proc))))
          (stage (gnutls-get-initstage proc)))
     (cond
      ((= stage 9) (romacs--finish-tls-connection proc))
@@ -237,12 +241,18 @@ more, reading output and running filters and timers as any wait
 does, returning right after the last write, so a peer's answer reaches
 no filter before the send returns.  As in a write queue, what the
 channel holds is written only by a send (`romacs--proc-send'): a send
-that quits leaves the rest for the next send to PROC, and the send's own
-wait, given PROC as SEND-PROC, ends once PROC can take more."
+that quits leaves the rest for the next send to PROC, or for the end of
+input to drop, and the send's own wait, given PROC as SEND-PROC, ends
+once PROC can take more."
   (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
   (if (not (romacs--proc-send proc (romacs--process-encode proc string)))
-      (while (not (romacs--proc-send proc nil))
-        (romacs--wait-reading-process-output 0.02 nil 0 nil proc))))
+      (let ((sent nil))
+        (unwind-protect
+            (progn
+              (while (not (romacs--proc-send proc nil))
+                (romacs--wait-reading-process-output 0.02 nil 0 nil proc))
+              (setq sent t))
+          (if (not sent) (romacs--proc-send-quit proc))))))
 
 ;; GNU process.c `Fprocess_send_string'.
 (defun process-send-string (process string)
@@ -522,14 +532,20 @@ network stream queues one per stanza) then holds the key behind it.  Past
 this budget, with input pending, the ripe timers left run on the next pass,
 in order, after the key.  Nil runs them all.")
 
-(defun romacs--timer-run (timer)
+(defvar romacs--timer-borrows nil
+  "Non-nil in a timer run by a command's wait.
+Its edits claim no buffer for the command.")
+
+(defun romacs--timer-run (timer &optional borrows)
   "Run the ripe TIMER for `romacs--timer-check', as keyboard.c
 timer_check_2 does: triggered first, in case its Lisp fails to reschedule
-it, with quits held and `deactivate-mark' kept."
+it, with quits held and `deactivate-mark' kept.  BORROWS non-nil says it
+runs in the wait of another turn (`romacs--timer-borrows')."
   (let ((buffer (current-buffer)) (old-deactivate-mark deactivate-mark))
     (romacs--timer-aset timer 0 t)
     (unwind-protect
         (let ((inhibit-quit t)
+              (romacs--timer-borrows borrows)
               (inhibit-message (if romacs--message-hold (car romacs--message-hold) inhibit-message))
               (message-log-max (if romacs--message-hold (cdr romacs--message-hold) message-log-max))
               (romacs--message-hold nil))
