@@ -109,6 +109,16 @@ after its text only where its own text has some."
 
 (defvar-local romacs-ui-field--columns 0 "The columns the input takes as it is drawn.")
 
+(defun romacs-ui-field-room ()
+  "The columns after the prompt of this minibuffer, over a field or a window,
+but for the last one.  Until that is placed its window is as wide as the last
+one was, and what then wraps leaves it a line too high."
+  (let* ((window (minibuffer-selected-window))
+         (over (or (and romacs-ui-field--how (nth 2 (romacs-ui-field-place window))) (window-pixel-width window))))
+    ;; Its edges take less than three.
+    (- (min (window-body-width (minibuffer-window)) (- (/ over (frame-char-width)) 3))
+       (string-width (minibuffer-prompt)) 1)))
+
 (defun romacs-ui-field--draw-hint (hint)
   "Draw HINT, a text, where nothing is typed, and return the columns it takes."
   (let ((hint (copy-sequence hint)) (start (minibuffer-prompt-end)))
@@ -185,14 +195,18 @@ input is not near it and has nothing else after it, as a message."
   (when (buffer-live-p minibuffer)
     (with-current-buffer minibuffer (romacs-ui-field-draw-note))))
 
-(defun romacs-ui-field--refit-note ()
+(defun romacs-ui-field--refit ()
   "Have the note out of the way as this minibuffer gets another width, for
-which it may be too long.  Returns a function that ends this."
+which it may be too long, as the hint may.  Returns a function that ends this."
   (let* ((minibuffer (current-buffer))
          (clear (lambda (_frame)
                   (when (buffer-live-p minibuffer)
                     (with-current-buffer minibuffer (romacs-ui-field--clear-note)))))
-         (draw (lambda (_frame) (romacs-ui-field--draw-note-in minibuffer))))
+         (draw (lambda (_frame)
+                 (when (buffer-live-p minibuffer)
+                   (with-current-buffer minibuffer
+                     (if (string-empty-p (minibuffer-contents-no-properties)) (romacs-ui-field--draw)
+                       (romacs-ui-field-draw-note)))))))
     (add-hook 'window-size-change-functions clear -90)
     (add-hook 'window-size-change-functions draw 90)
     (lambda ()
@@ -200,6 +214,24 @@ which it may be too long.  Returns a function that ends this."
       (remove-hook 'window-size-change-functions draw))))
 
 ;;;; Typing
+
+(defun romacs-ui-field-previous (n)
+  "Put the Nth text before this one in the history here, the cursor after it:
+what is found for it shows, not what its start may be completed to."
+  (interactive "p")
+  (previous-history-element n)
+  (goto-char (point-max)))
+
+(defun romacs-ui-field-next (n)
+  "Put the Nth text after this one in the history here, the cursor after it."
+  (interactive "p")
+  (next-history-element n)
+  (goto-char (point-max)))
+
+(defvar-keymap romacs-ui-field-map
+  :doc "Keys while a field is typed in, over those of any minibuffer."
+  "<remap> <previous-history-element>" #'romacs-ui-field-previous
+  "<remap> <next-history-element>" #'romacs-ui-field-next)
 
 (defun romacs-ui-field--new-keys (window)
   "Have the header line of WINDOW say the keys of what is typed now."
@@ -212,7 +244,7 @@ which it may be too long.  Returns a function that ends this."
 (defun romacs-ui-field--follow (window)
   "Draw what is typed over WINDOW, now and as it changes.  Then, once that is
 painted, say it is so.  Returns a function that ends this."
-  (let ((shown nil) (keys nil) (timer nil) (refit (romacs-ui-field--refit-note))
+  (let ((shown nil) (keys nil) (timer nil) (refit (romacs-ui-field--refit))
         (changed (plist-get romacs-ui-field--how :changed)))
     (romacs-ui-field--draw)
     (add-hook 'post-command-hook
@@ -263,6 +295,8 @@ Whoever shows another buffer in the window meanwhile tells that of the read
               (setq-local romacs-complete-preselect 'prompt
                           romacs-complete-position (lambda () (romacs-ui-field-place window))
                           romacs-ui-field--how how)
+              (setq-local minor-mode-overriding-map-alist
+                          (cons (cons 'romacs-ui-field--how romacs-ui-field-map) minor-mode-overriding-map-alist))
               ;; The magnifier as the field has it, not as a prompt's words.
               (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
                            'face '(:inherit romacs-ui-accent :weight normal))

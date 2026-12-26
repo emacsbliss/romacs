@@ -262,20 +262,30 @@ that asks it."
                                        "Mail query terms as their table found them."))
 (add-to-list 'completion-category-defaults '(romacs-mail-query (styles romacs-mail-find--style)))
 
-(defconst romacs-mail-find--hint "ann budget: both in one message · ann or bob: either"
-  "What is said where a query is asked for and nothing is typed.")
+(defconst romacs-mail-find--hints '("ann budget: both in one message" "ann or bob: either" "bud*: budget")
+  "What is said where a query is asked for and nothing is typed, first things
+first.")
 
 (defun romacs-mail-find--hint ()
-  "How the terms of a query go together, muted."
-  (propertize romacs-mail-find--hint 'face 'romacs-ui-muted))
+  "How the terms of a query go together, muted: as much as this prompt has room
+for, nothing cut."
+  (let ((room (romacs-ui-field-room)) (hint ""))
+    (cl-loop for part in romacs-mail-find--hints
+             for longer = (if (string-empty-p hint) part (concat hint " · " part))
+             while (<= (string-width longer) room) do (setq hint longer))
+    (propertize hint 'face 'romacs-ui-muted)))
 
 (defun romacs-mail-find--hint-while-empty ()
   "Say after this prompt how terms go together, while nothing is typed."
-  (let ((overlay (make-overlay (point-max) (point-max) nil t t)) (hint (romacs-mail-find--hint)))
-    (put-text-property 0 1 'cursor t hint)
-    (cl-flet ((draw () (overlay-put overlay 'after-string (and (= (minibuffer-prompt-end) (point-max)) hint))))
+  (let ((overlay (make-overlay (point-max) (point-max) nil t t)))
+    (cl-flet ((draw (&rest _)
+                (let ((hint (if (= (minibuffer-prompt-end) (point-max)) (romacs-mail-find--hint) "")))
+                  (put-text-property 0 (min 1 (length hint)) 'cursor t hint)
+                  (overlay-put overlay 'after-string hint))))
       (draw)
-      (add-hook 'post-command-hook #'draw nil t))))
+      (add-hook 'post-command-hook #'draw nil t)
+      ;; Until it is placed, its width is that of the last prompt.
+      (add-hook 'window-size-change-functions #'draw nil t))))
 
 (defun romacs-mail-find--when-typed (function sent allow-empty)
   "Have this minibuffer call FUNCTION with its query each time typing rests,

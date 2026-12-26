@@ -282,8 +282,9 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
 ;; that is late, with nothing typed any more; or the field is gone from it, or the
 ;; page comes back elsewhere, or with the search's keys.
 (ert-deftest romacs-mail-home-is-searched-in-its-field ()
-  "By its keys: typed over the page, then over what is found, and back."
-  (let ((held nil) (seen nil) (romacs-mail-find-live-delay 0))
+  "By its keys: typed over the page, then over what is found, and back.  The
+page stays until something is, and the cursor is after a query had again."
+  (let ((held nil) (seen nil) (romacs-mail-find-live-delay 0) (romacs-mail-query-history '("from:ann tea")))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (if (equal method "search") (progn (push id held) nil) (romacs-mail-tests--default-handler method params id)))
@@ -299,14 +300,18 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
                      (answer () (interactive)
                              (romacs-mail-tests--wait (lambda () held))
                              (let ((reply (romacs-mail-tests--default-handler "search" (romacs-agent-rpc-object "query" "*") (pop held))))
-                               (puthash "total" 3 (gethash "result" reply))
+                               (puthash "total" (if (eq last-command-event 'f7) 0 3) (gethash "result" reply))
                                (romacs-agent-rpc-send fake-peer reply))
                              (romacs-mail-tests--wait #'ignore 0.2)
                              (push (shown) seen)))
             (minibuffer-with-setup-hook
-                (lambda () (local-set-key [f5] #'look) (local-set-key [f6] #'answer))
-              (condition-case nil (execute-kbd-macro (kbd "s <f5> x <f5> <f6> DEL <f5> y <f5> DEL <f6> z <f6> C-g")) (quit nil)))
-            (should (equal (nreverse seen) '((home t) (home t) (list-in-field t) (home t) (home t) (home t) (list-in-field t))))
+                (lambda () (local-set-key [f5] #'look) (local-set-key [f6] #'answer) (local-set-key [f7] #'answer))
+              (condition-case nil (execute-kbd-macro (kbd "s <f5> x <f7> y <f6> z <f7> C-a C-k <f5> y <f5> DEL <f6> z <f6> C-g")) (quit nil)))
+            (should (equal (nreverse seen) '((home t) (home t) (list-in-field t) (list-in-field t) (home t) (home t) (home t) (list-in-field t))))
+            (should (equal (minibuffer-with-setup-hook (lambda () (local-set-key [f5] (lambda () (interactive) (push (eobp) seen))))
+                             (condition-case nil (execute-kbd-macro (kbd "s M-p <f5> C-g")) (quit nil))
+                             (car seen))
+                           t))
             (should (equal (shown) '(home nil)))
             (should (equal (with-selected-window window (romacs-page-selected-name)) selected))
             (should-not (get-buffer "*romacs-mail-search*"))))))))

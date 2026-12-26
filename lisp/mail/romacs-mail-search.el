@@ -664,22 +664,25 @@ With FIELD, the one the query is typed in stays where it is, over the rows."
 
 (defun romacs-mail-search--preview-query (query preview window field)
   "Search QUERY, being typed in this minibuffer, in PREVIEW, a list, which
-WINDOW shows from its first answer on, with FIELD at its top."
+WINDOW shows from its first answer on, with FIELD at its top.  A page with
+that field stays until an answer has threads."
   (let ((minibuffer (current-buffer)))
     (romacs-mail-find-status "..." minibuffer)
     (with-current-buffer preview
       (let ((told (romacs-mail-search--live-reply preview minibuffer)))
         (setq romacs-mail-search--on-reply
               (lambda (total)
-                (when total (romacs-mail-search--show-preview preview window field))
+                (when (and total (or (not field) (> total 0)))
+                  (romacs-mail-search--show-preview preview window field))
                 (funcall told total))))
       (romacs-mail-search--run query t))))
 
 (defun romacs-mail-search-read (prompt &optional initial)
   "Read a query with PROMPT (INITIAL its start), showing its threads as it
 is typed in the window it was asked from.  Where that shows a page with a
-field it is typed there, and the page stays while nothing is.  The list is
-left for `romacs-mail-search' to keep; \\[keyboard-quit] puts the window back."
+field it is typed there, and the page stays until threads are found.  The
+list is left for `romacs-mail-search' to keep; \\[keyboard-quit] puts the window
+back."
   (let* ((window (selected-window)) (page (current-buffer)) (back (romacs-mail-search--way-back window))
          (field (romacs-ui-field-reach)) (preview nil) (done nil))
     (when (buffer-live-p romacs-mail-search--preview) (kill-buffer romacs-mail-search--preview))
