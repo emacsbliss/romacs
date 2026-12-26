@@ -59,7 +59,7 @@
   (next nil :documentation "The item after it, nil for the last.")
   (waits nil :documentation "Whether it is a question or a plan, the user's to answer.")
   (ask nil :documentation "The id of the request it is, or nil.")
-  (commentary nil :documentation "Whether its harness marks it as said between calls.")
+  (phase nil :documentation "The harness's mark on its words: `commentary', `final' or nil.")
   (message nil :documentation "The id of the message it is words of, if its harness says one.")
   (calls 0 :documentation "How many calls were made since the one before it of `talk'.")
   (text nil :documentation "Its first words, once it is over."))
@@ -254,7 +254,7 @@ calls between two it reads no more than whether there was one, or more."
       (let* ((item (pop talk)) (text (romacs-agent-log-item-text item)))
         (pcase (romacs-agent-log-item-kind item)
           ('text (when says (cl-decf says))
-                 (when text (push `(says ,item ,text . ,(romacs-agent-log-item-commentary item)) entries)))
+                 (when text (push `(says ,item ,text . ,(romacs-agent-log-item-phase item)) entries)))
           ('prompt (push '(asks) entries))
           ('arrival (push '(wakes) entries))
           (_ (push '(waits) entries)))
@@ -464,9 +464,8 @@ call it is of, as before it was drawn, or nil."
       ;; Whatever went on is over.
       (setq romacs-agent-log-work--led t romacs-agent-log-work--loose nil))
     (when-let* ((work romacs-agent-log-work--now) (type))
-      (when (and (eq type 'delta) (romacs-agent-log-work-items work))
-        (setf (romacs-agent-log-item-message (car (romacs-agent-log-work-items work))) (plist-get event :message)))
-      (when (and (eq type 'message-end) (plist-get event :commentary)) (romacs-agent-log-work--mark-commentary work))
+      (when (and (memq type '(delta message-end)) (not (romacs-agent-log--block (plist-get event :parent))))
+        (romacs-agent-log-work--message work event))
       (cond ((eq type 'done) (romacs-agent-log-work--done work event))
             ((eq type 'exit) (romacs-agent-log-work--close))
             (romacs-agent-log-work--at-once)
@@ -518,10 +517,15 @@ subagent's in that of its own call, whichever turn goes on."
           (romacs-agent-log-work--retell work)
           (romacs-agent-log-work--lay-out work))))))
 
-(defun romacs-agent-log-work--mark-commentary (work)
-  "The harness marks what WORK said last as said between calls."
-  (when-let* ((says (romacs-agent-log-work-said work)) ((eq (romacs-agent-log-item-kind says) 'text)))
-    (setf (romacs-agent-log-item-commentary says) t)))
+(defun romacs-agent-log-work--message (work event)
+  "Record the identity and phase of WORK's root text from EVENT."
+  (when-let* ((item (romacs-agent-log-work-said work)) ((eq (romacs-agent-log-item-kind item) 'text)))
+    (let ((id (plist-get event :message)) (known (romacs-agent-log-item-message item)))
+      (if (eq (plist-get event :type) 'delta)
+          (unless known (setf (romacs-agent-log-item-message item) id))
+        (when (equal id known)
+          (cond ((plist-get event :final) (setf (romacs-agent-log-item-phase item) 'final))
+                ((plist-get event :commentary) (setf (romacs-agent-log-item-phase item) 'commentary))))))))
 
 (defun romacs-agent-log-work-tells-end-p (event)
   "Whether the turn under way says EVENT, its end, on its own line: how long
@@ -731,7 +735,7 @@ UNDER, is the rest."
     (cl-callf2 delq first (romacs-agent-log-work-items under))
     ;; Its words are read anew, whole.
     (setf (romacs-agent-log-item-text last) nil
-          (romacs-agent-log-item-commentary last) (romacs-agent-log-item-commentary first))))
+          (romacs-agent-log-item-phase last) (romacs-agent-log-item-phase first))))
 
 (defun romacs-agent-log-work--join-text (above under halved)
   "Take the line of UNDER off, and have what is under it follow ABOVE, which
