@@ -9,10 +9,12 @@
 (require 'romacs-ui-card)
 
 (defvar org-display--active)
+(defvar org-done-keywords)
 (defvar org-level-faces)
 (defvar org-list-full-item-re)
 (defvar org-tag-line-re)
 (defvar org-tags-column)
+(defvar org-todo-line-regexp)
 
 (declare-function org-presentation--local-faces "org-display" ())
 (declare-function org-presentation-blocks--delimiter "org-presentation-blocks" (beg end label))
@@ -285,8 +287,21 @@
       (goto-char bol)
       (forward-line 1))))
 
+(defun org-display-items--done-p (planning)
+  "Whether the entry whose PLANNING line holds that position is done."
+  (save-excursion
+    (goto-char planning)
+    (and (zerop (forward-line -1)) (looking-at org-todo-line-regexp)
+         (member (match-string-no-properties 2) org-done-keywords))))
+
+(defun org-display-items--todo-changed ()
+  "Fontify the planning line under the heading at point: its deadline may be met."
+  (save-excursion
+    (forward-line 1)
+    (font-lock-flush (point) (pos-eol))))
+
 (defun org-display-items--timestamps (lbeg lend wbeg wend)
-  "Dim inactive dates and warn on due deadlines in the fontified range."
+  "Dim inactive dates and warn on deadlines due, of entries not done."
   (goto-char lbeg)
   (let (today)
     (while (re-search-forward org-display-items--timestamp-re lend t)
@@ -298,7 +313,8 @@
            ((not due) (org-display-items--add-face ts te 'org-presentation-items-secondary))
            ((and (org-display-items--has-face-p (match-beginning 0) 'org-special-keyword)
                  (not (string< (or today (setq today (format-time-string "%Y-%m-%d")))
-                               (match-string-no-properties 2))))
+                               (match-string-no-properties 2)))
+                 (not (org-display-items--done-p ts)))
             (org-display-items--add-face ts te 'romacs-ui-warning))))))))
 
 ;;;###autoload
@@ -357,6 +373,7 @@
   (setq org-display-items--remaps nil)
   (when (fboundp 'org-presentation--local-faces)
     (org-presentation--local-faces))
+  (add-hook 'org-after-todo-state-change-hook #'org-display-items--todo-changed nil t)
   (setq org-display-items--remaps
         (mapcar (lambda (entry)
                   (face-remap-add-relative (car entry) (cdr entry)))
@@ -365,6 +382,7 @@
 ;;;###autoload
 (defun org-display-items--teardown ()
   "Remove buffer-local face remappings installed for Org display items."
+  (remove-hook 'org-after-todo-state-change-hook #'org-display-items--todo-changed t)
   (mapc #'face-remap-remove-relative org-display-items--remaps)
   (setq org-display-items--remaps nil))
 

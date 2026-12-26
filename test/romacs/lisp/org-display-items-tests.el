@@ -53,11 +53,17 @@
   (org-display-items-tests--with
       (concat "* TODO Visit\nDEADLINE: <" (format-time-string "%Y-%m-%d") ">\n"
               "* TODO Later\nDEADLINE: <2099-01-02>\n"
-              "* TODO Now\nSCHEDULED: <2001-01-01> DEADLINE: <2001-01-02>\n") t
-    (dolist (entry '(("<20" . t) ("<2099") ("<2001-01-01") ("<2001-01-02" . t)))
+              "* TODO Now\nSCHEDULED: <2001-01-01> DEADLINE: <2001-01-02>\n"
+              "* DONE Sent\nDEADLINE: <2002-01-02>\n") t
+    (dolist (entry '(("<20" . t) ("<2099") ("<2001-01-01") ("<2001-01-02" . t) ("<2002")))
       (should (eq (not (null (memq 'romacs-ui-warning
                                     (ensure-list (org-display-items-tests--at (car entry) 'face)))))
-                  (cdr entry))))))
+                  (cdr entry))))
+    ;; Finishing the entry takes the warning off the line below it.
+    (goto-char (point-min))
+    (let ((org-log-done nil)) (org-todo "DONE"))
+    (font-lock-ensure)
+    (should-not (memq 'romacs-ui-warning (ensure-list (org-display-items-tests--at "<20" 'face))))))
 
 (ert-deftest org-display-items-keeps-values-and-metadata ()
   (let ((text (concat "* TODO [#A] Write [12345/123456789012] [2026-12-13 Sun] :draft:work:\n"
