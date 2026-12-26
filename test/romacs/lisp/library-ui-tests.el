@@ -1570,7 +1570,7 @@ plays nothing."
 
 ;; Defect: beside the player that finished an episode, a screen still says it plays.
 (ert-deftest library-ui-screens-in-sight-follow-a-player ()
-  "Without what it was, a bar, and not one that a search is typed over."
+  "Without what it was, a bar."
   (library-ui-tests--on-show library-ui-tests--show-parts
     (let ((part "Season 1/A.Show.S01E02.Two.mkv"))
       (library-ui-tests--left id part 95 1.0)

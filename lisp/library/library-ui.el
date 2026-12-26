@@ -179,11 +179,10 @@ What a restart brought back is kept until then, and while a search is typed."
 
 (defun library-ui--heard (id)
   "Have each screen in sight tell where the item ID now is, as one plays on
-beside it.  Not while a search is typed over it, and the others do once shown."
+beside it.  The others do once they are shown."
   (dolist (buffer (buffer-list))
     (when (and (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'library-ui-mode) (get-buffer-window buffer t))
-      (with-current-buffer buffer
-        (unless library-ui--typed-over (library-ui--update id))))))
+      (with-current-buffer buffer (library-ui--update id)))))
 
 (add-hook 'library-left-functions #'library-ui--heard)
 
