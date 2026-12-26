@@ -141,3 +141,14 @@
               (forward-line))))
       (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
       (delete-file file))))
+
+(ert-deftest romacs-org-align-display-widths ()
+  (with-temp-buffer
+    (org-mode)
+    (font-lock-set-defaults)
+    (font-lock-add-keywords nil '(("A | \\(WIDE\\)" 1 '(face nil display "1234"))
+                                  ("B | \\(WIDE\\)" 1 '(face nil display "12345678"))))
+    (insert "| A | WIDE |\n| B | WIDE |\n")
+    (goto-char (point-min))
+    (org-table-align)
+    (should (equal org-table-last-column-widths '(1 8)))))
