@@ -80,8 +80,8 @@ impl Vm {
     /// selected window: the shown layer hosting the minibuffer that is typed
     /// in, or REAL's own. A passive layer, such as a toast, is never one.
     fn focused_layer(&mut self, root: Value, real: Value) -> Result<Option<Value>> {
-        let selected = self.selected_window_value()?;
-        let host = if self.window(selected)?.mini { self.minibuffer_host(root) } else { None };
+        let typed_in = self.selected_window_value()? == self.frame(root)?.minibuffer;
+        let host = if typed_in { self.minibuffer_host(root) } else { None };
         if let Some(host) = host.filter(|&host| self.frame_shown(host)) { return Ok(Some(host)); }
         let frame = self.window(real)?.frame;
         Ok((frame != root).then_some(frame))
