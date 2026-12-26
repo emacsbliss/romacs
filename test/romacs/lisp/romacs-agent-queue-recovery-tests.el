@@ -164,5 +164,17 @@
     (should (eq (car outcome) :done))
     (should (eq (romacs-agent-harness session) 'claude))))
 
+(ert-deftest romacs-agent-queue-switch-from-claude-ring ()
+  (romacs-agent-queue-recovery-tests--switch 'claude
+    (let ((log (romacs-agent--ring-launch-p session)))
+      (make-directory (file-name-directory log) t)
+      (write-region "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"carry this request\"}}\n"
+                    nil log nil 'silent))
+    (romacs-agent-switch-harness session "codex" nil nil nil (lambda (answer) (setq outcome answer)))
+    (funcall read-next)
+    (should-not (plist-get outcome :error))
+    (should (eq (car outcome) :done))
+    (should (string-search "carry this request" (romacs-agent-brief session)))))
+
 (provide 'romacs-agent-queue-recovery-tests)
 ;;; romacs-agent-queue-recovery-tests.el ends here
