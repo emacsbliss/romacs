@@ -118,3 +118,67 @@ fn failed_notmuch_dump_leaves_the_index_intact() {
     let partial: i64 = conn.query_row("SELECT COUNT(*) FROM tags WHERE tag='partial'", [], |r| r.get(0)).expect("tags");
     assert_eq!(partial, 0);
 }
+
+#[test]
+fn a_move_then_a_flag_change_during_rescan_preserves_tags() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("Mail");
+    let config = write_mail(&root, 1);
+    let mut conn = index(tmp.path(), "index.sqlite");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("index");
+    conn.execute("INSERT INTO tags SELECT id, 'mine' FROM messages", []).expect("tag");
+    let cur = root.join("Archive/cur");
+    std::fs::create_dir_all(&cur).expect("mkdir");
+    let moved = cur.join("0:2,S");
+    std::fs::rename(root.join("Inbox/cur/0:2,"), &moved).expect("move");
+    conn.execute("UPDATE dirs SET mtime_sec = 0", []).expect("rescan");
+    let flagged = cur.join("0:2,FS");
+    index_maildir(&mut conn, &config, |done, total| {
+        if done == 0 && total > 0 {
+            std::fs::rename(&moved, &flagged).expect("flag");
+        }
+    }).expect("rescan");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("retry");
+    let path: String = conn.query_row("SELECT path FROM files JOIN tags USING(message_id) WHERE tag = 'mine'", [], |r| r.get(0))
+        .expect("moved message kept its tag");
+    assert_eq!(Path::new(&path), flagged);
+}
+
+#[test]
+fn same_tick_delivery_cannot_hide_a_move_from_new_to_cur() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("Mail");
+    let config = write_mail(&root, 1);
+    let mut conn = index(tmp.path(), "index.sqlite");
+    let cur = root.join("Inbox/cur");
+    let new = root.join("Inbox/new");
+    std::fs::create_dir(&new).expect("mkdir");
+    std::fs::rename(cur.join("0:2,"), new.join("0")).expect("new");
+    // A tick no wall-clock boundary in this test can end.
+    let tick = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let stamp = |dir: &Path| std::fs::File::open(dir).expect("directory").set_modified(tick).expect("stamp");
+    stamp(&cur);
+    index_maildir(&mut conn, &config, |_, _| {}).expect("index");
+    conn.execute("INSERT INTO tags SELECT id, 'mine' FROM messages", []).expect("tag");
+    let read = cur.join("0:2,S");
+    // The scan observed the source after removal and the destination before delivery.
+    let moving = tmp.path().join("moving");
+    std::fs::rename(new.join("0"), &moving).expect("move");
+    stamp(&new);
+    let deliver = std::sync::Once::new();
+    index_maildir(&mut conn, &config, |_, _| deliver.call_once(|| {
+        std::fs::rename(&moving, &read).expect("deliver");
+        stamp(&cur);
+    })).expect("rescan");
+    assert!(read.exists());
+    index_maildir(&mut conn, &config, |_, _| {}).expect("retry");
+    let path: String = conn.query_row("SELECT path FROM files JOIN tags USING(message_id) WHERE tag = 'mine'", [], |r| r.get(0))
+        .expect("same tick move kept its tag");
+    assert_eq!(Path::new(&path), read);
+
+    std::fs::remove_file(read).expect("delete");
+    stamp(&cur);
+    let pass = index_maildir(&mut conn, &config, |_, _| {}).expect("deletion");
+    assert_eq!(pass.files_removed, 1);
+    assert!(threaded(&conn).is_empty());
+}
