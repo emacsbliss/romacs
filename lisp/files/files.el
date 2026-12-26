@@ -6611,6 +6611,11 @@ non-nil and if FN fails due to a missing file or directory."
       (apply fn args)
     (file-missing (or no-such (signal err)))))
 
+(defun file-goes-to-trash-p (filename trash)
+  "Whether deleting FILENAME with TRASH moves it to the trash.
+A remote host has none: its files are deleted."
+  (and trash delete-by-moving-to-trash (not (file-remote-p filename))))
+
 (defun delete-file (filename &optional trash)
   "Delete file named FILENAME.  If it is a symlink, remove the symlink.
 If file has multiple names, it continues to exist with the other names.
@@ -6620,7 +6625,7 @@ TRASH non-nil means to trash the file instead of deleting, provided
 When called interactively, TRASH is t if no prefix argument is given.
 With a prefix argument, TRASH is nil."
   (interactive (list (read-file-name
-                      (if (and delete-by-moving-to-trash (null current-prefix-arg))
+                      (if (file-goes-to-trash-p default-directory (null current-prefix-arg))
                           "Move file to trash: " "Delete file: ")
                       nil default-directory (confirm-nonexistent-file-or-buffer))
                      (null current-prefix-arg)))
@@ -6629,7 +6634,7 @@ With a prefix argument, TRASH is nil."
   (let* ((filename (expand-file-name filename))
          (handler (find-file-name-handler filename 'delete-file)))
     (cond (handler (funcall handler 'delete-file filename trash))
-          ((and delete-by-moving-to-trash trash) (move-file-to-trash filename))
+          ((file-goes-to-trash-p filename trash) (move-file-to-trash filename))
           (t (delete-file-internal filename)))))
 
 (defun delete-directory (directory &optional recursive trash)
@@ -6643,8 +6648,7 @@ When called interactively, TRASH is nil if and only if a prefix
 argument is given, and a further prompt asks the user for
 RECURSIVE if DIRECTORY is nonempty."
   (interactive
-   (let* ((trashing (and delete-by-moving-to-trash
-			 (null current-prefix-arg)))
+   (let* ((trashing (file-goes-to-trash-p default-directory (null current-prefix-arg)))
 	  (dir (expand-file-name
 		(read-directory-name
 		 (if trashing
@@ -6655,7 +6659,7 @@ RECURSIVE if DIRECTORY is nonempty."
 	   (if (directory-files	dir nil directory-files-no-dot-files-regexp)
 	       (y-or-n-p
 		(format-message "Directory `%s' is not empty, really %s? "
-                                dir (if trashing "trash" "delete")))
+                                dir (if (file-goes-to-trash-p dir (null current-prefix-arg)) "trash" "delete")))
 	     nil)
 	   (null current-prefix-arg))))
   ;; If default-directory is a remote directory, make sure we find its
@@ -6665,7 +6669,7 @@ RECURSIVE if DIRECTORY is nonempty."
     (cond
      (handler
       (funcall handler 'delete-directory directory recursive trash))
-     ((and delete-by-moving-to-trash trash)
+     ((file-goes-to-trash-p directory trash)
       ;; Move non-empty dir to trash only if recursive deletion was
       ;; requested.  This mimics the non-`delete-by-moving-to-trash'
       ;; case, where the operation fails in delete-directory-internal.
@@ -6692,14 +6696,6 @@ RECURSIVE if DIRECTORY is nonempty."
 			  files))
 		  directory-exists))
 	(files--force recursive #'delete-directory-internal directory))))))
-
-(defcustom remote-file-name-inhibit-delete-by-moving-to-trash nil
-  "Whether remote files shall be moved to the Trash.
-This overrules any setting of `delete-by-moving-to-trash'."
-  :version "30.1"
-  :group 'files
-  :group 'tramp
-  :type 'boolean)
 
 (defun file-equal-p (file1 file2)
   "Return non-nil if files FILE1 and FILE2 name the same file.

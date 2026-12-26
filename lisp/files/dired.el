@@ -4353,7 +4353,7 @@ TRASH non-nil means to trash the file instead of deleting, provided
                (unless (eq recursive 'always)
                  (let ((prompt
                         (format "Recursively %s %s? "
-				(if (and trash delete-by-moving-to-trash)
+				(if (file-goes-to-trash-p file trash)
 				    "trash"
 				  "delete")
 				(dired-make-relative file))))
@@ -4487,7 +4487,7 @@ only the marked files, or none if no files are marked."
 	 ;; Bind `dired-recursive-deletes' so that we can change it
 	 ;; locally according with the user answer within `dired-delete-file'.
 	 (dired-recursive-deletes dired-recursive-deletes)
-	 (trashing (and trash delete-by-moving-to-trash)))
+	 (trashing (and trash (seq-every-p (lambda (file) (file-goes-to-trash-p file trash)) files))))
     ;; canonicalize file list for pop up
     (setq files (mapcar #'dired-make-relative files))
     (if (dired-mark-pop-up
