@@ -77,16 +77,26 @@ def reached(paths, quick):
     notes = [f'no ERT file tests {path.relative_to(ROOT)}' for path, tests in sorted(lisp.items()) if not tests]
     # No crate depends on the one with the source rules.
     packages = {'romacs-vm-test-build'} if impact.source_rules_needed(paths) else set()
+    inputs = []
     for path in sorted(present.union(paths)):
-        top, package = (path.split('/') + [''])[:2]
+        top, package, rest = (path.split('/', 2) + ['', ''])[:3]
         if BUILD.match(path):
             return None, lisp, [f'{path} can reach every test']
         if top == 'crates' and (ROOT / top / package / 'Cargo.toml').is_file():
             packages.add(package)
+            if not QUIET.match(path) and not re.fullmatch(r'src/.*\.rs|build\.rs|tests/[^/]+\.rs|harness/(?!fixtures/).*', rest):
+                inputs.append(path)
         elif top == 'lisp' and path.endswith('.el'):
             packages |= set() if quick else {'romacs-vm'}  # Its tests and its dependents' boot this Lisp.
         elif not QUIET.match(path):
             return None, lisp, [f'{path} can reach every test']
+    if inputs:
+        # Cargo's dependency graph misses shared fixtures and helpers included by path.
+        dirs = {p.parent.name: f'crates/{p.parent.name}' for p in ROOT.glob('crates/*/Cargo.toml')
+                if p.parent.name not in packages}
+        packages.update(name for name, rx in impact.CORPUS_READERS.items() if name in dirs and any(map(rx.match, inputs)))
+        readers = impact.cross_includers(inputs, impact.rust_sources(ROOT, dirs), (), dirs.items())
+        packages.update(path.split('/')[1] for path in readers)
     return packages, lisp, notes
 
 

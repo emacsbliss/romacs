@@ -611,6 +611,22 @@ class InProcess(unittest.TestCase):
                     self.tool.limit_memory('14G')
                     execute.assert_not_called()
 
+    def test_crate_inputs_reach_readers_outside_the_dependency_graph(self):
+        for paths, readers in (
+                (['crates/romacs-vm-gui/harness/fixtures/images/anim.gif',
+                  'crates/romacs-display-runtime/icons/toolbar/undo.svg'],
+                 {'romacs-vm', 'romacs-imaging'}),
+                (['crates/romacs-display-runtime/assets/window-icon.svg',
+                  'crates/romacs-vm/tests/fixtures/tls/server.pem',
+                  'crates/romacs-vm/tests/support/own_test.rs',
+                  'crates/romacs-vm-test-build/list.rs'],
+                 {'romacs-logo', 'romacs-browser', 'romacs-font', 'romacs-vm-gui-test-build'})):
+            for quick in (False, True):
+                with self.subTest(paths=paths, quick=quick):
+                    packages, _, _ = self.tool.reached(paths, quick)
+                    self.assertLessEqual(readers | {path.split('/')[1] for path in paths}, packages)
+                    self.assertNotIn('romacs-attach', packages)  # Its own unrelated anim.gif.
+
     def test_what_no_rule_places_reaches_everything(self):
         """A build or data file whose change selects no test."""
         for path in ('Cargo.lock', '.config/nextest.toml', 'crates/romacs-json/Cargo.toml', 'crates/vendor/mupdf/build.rs', 'etc/a', 'lisp/bundled.json', 'tools/test',

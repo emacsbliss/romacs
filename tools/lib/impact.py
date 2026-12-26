@@ -593,11 +593,11 @@ def includers(support, sources, tests_dir):
 
 
 def cross_includers(support, sources, tests_dir, by_dir):
-    """Cross-crate Rust files outside TESTS_DIR that include SUPPORT via a path
-    naming `PACKAGE/tests/support/NAME.rs`."""
-    qualified = support.split('/', 1)[1] if '/' in support else support
+    """Rust files outside TESTS_DIR naming one of the crate-qualified SUPPORT paths."""
+    paths = [support] if isinstance(support, str) else support
+    qualified = re.compile('|'.join(re.escape(p.split('/', 1)[-1]) for p in paths))
     return sorted(path for path, text in sources.items()
-                  if not path.startswith(tests_dir) and qualified in text and owner_of(path, by_dir)[0])
+                  if not path.startswith(tests_dir) and qualified.search(text) and owner_of(path, by_dir)[0]) if paths else []
 
 
 def harness_importers(changed, root, *, exclude=()):
