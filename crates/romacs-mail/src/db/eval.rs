@@ -1,5 +1,5 @@
-//! A query's messages from the in-memory index (`FastIndex`): full text
-//! through FTS5, everything else as sets in memory.  Two shapes: every
+//! A query combines the in-memory index (`FastIndex`), exact mailboxes
+//! and full text through FTS5. Two shapes: every
 //! matching message of the index (`matching`, set algebra), or which of a
 //! few messages match (`Scoped`, one message at a time, for a thread).
 
@@ -7,10 +7,11 @@ use crate::db::bitset::Bitset;
 use crate::db::fast_index::FastIndex;
 use crate::db::name;
 use crate::model::MailError;
-use crate::query::compiler::{compute_excl_mask, try_pure_fts_match};
+use crate::query::compiler::{compute_excl_mask, exact_mailbox, try_pure_fts_match};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term};
 use rusqlite::Connection;
+use std::borrow::Cow;
 
 /// When a query is evaluated: date terms resolve against it.
 #[derive(Debug, Clone, Copy)]
@@ -27,7 +28,7 @@ pub struct Clock {
 /// # Errors
 /// Returns `MailError::Query` on a bad date, `MailError::Db` on `SQLite` failure.
 pub fn matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, exclude: bool) -> Result<Bitset, MailError> {
-    let mut set = eval(fi, conn, expr, clock)?;
+    let mut set = eval(fi, conn, &mailbox_logic(expr), clock)?;
     if exclude {
         fi.remove_excluded(&mut set, compute_excl_mask(expr));
     }
@@ -118,6 +119,43 @@ fn union_expr(
     Ok(())
 }
 
+/// A pending mailbox proves neither presence nor absence. Apply this
+/// rule only to leaves: `not (A and B)` is true if A is false even when
+/// B is unknown. Keep ordinary queries and their FTS groups intact.
+fn mailbox_logic(expr: &Expr) -> Cow<'_, Expr> {
+    if needs_distribution(expr, false) {
+        Cow::Owned(distribute(expr, false))
+    } else {
+        Cow::Borrowed(expr)
+    }
+}
+
+fn needs_distribution(expr: &Expr, under_group_not: bool) -> bool {
+    match expr {
+        Expr::Term(t) => under_group_not && exact_mailbox(t).is_some(),
+        Expr::And(items) | Expr::Or(items) => items.iter().any(|e| needs_distribution(e, under_group_not)),
+        Expr::Not(inner) => needs_distribution(inner, under_group_not || !matches!(**inner, Expr::Term(_))),
+        Expr::All => false,
+    }
+}
+
+fn distribute(expr: &Expr, negate: bool) -> Expr {
+    match expr {
+        Expr::Not(inner) => distribute(inner, !negate),
+        Expr::And(items) | Expr::Or(items) => {
+            let terms = items.iter().map(|e| distribute(e, negate)).collect();
+            let conjunction = matches!(expr, Expr::And(_)) != negate;
+            if conjunction { Expr::And(terms) } else { Expr::Or(terms) }
+        }
+        _ if negate => Expr::Not(Box::new(expr.clone())),
+        _ => expr.clone(),
+    }
+}
+
+fn mailbox_leaf(expr: &Expr) -> bool {
+    matches!(expr, Expr::Term(t) if exact_mailbox(t).is_some())
+}
+
 fn subtract_expr(
     fi: &FastIndex,
     conn: &Connection,
@@ -125,6 +163,9 @@ fn subtract_expr(
     inner: &Expr,
     clock: Clock,
 ) -> Result<(), MailError> {
+    if mailbox_leaf(inner) {
+        set.and_not(&selected_messages(conn, "SELECT message_id FROM mailbox_pending", [])?);
+    }
     match inner {
         Expr::Term(Term::Tag(tag)) => {
             if let Some(bits) = fi.tag_set(tag) {
@@ -282,6 +323,10 @@ fn eval_and(fi: &FastIndex, conn: &Connection, items: &[Expr], clock: Clock) -> 
 }
 
 fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -> Result<Bitset, MailError> {
+    if let Some((address, role)) = exact_mailbox(term) {
+        let sql = "SELECT message_id FROM mailboxes WHERE address = ?1 AND role = ?2";
+        return selected_messages(conn, sql, (address.to_lowercase(), role));
+    }
     Ok(match term {
         Term::Tag(tag) => fi.tagged(tag),
         Term::Folder(folder) => fi.in_folder(folder),
@@ -298,8 +343,12 @@ fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -
 }
 
 fn fts_messages(conn: &Connection, fts: &str) -> Result<Bitset, MailError> {
-    let mut stmt = conn.prepare_cached("SELECT rowid FROM fts WHERE fts MATCH ?1")?;
-    let mut rows = stmt.query([fts])?;
+    selected_messages(conn, "SELECT rowid FROM fts WHERE fts MATCH ?1", [fts])
+}
+
+fn selected_messages(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Bitset, MailError> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    let mut rows = stmt.query(args)?;
     let mut set = Bitset::default();
     while let Some(row) = rows.next()? {
         if let Ok(id) = usize::try_from(row.get::<_, i64>(0)?) {
@@ -320,7 +369,7 @@ fn thread_by_id(fi: &FastIndex, conn: &Connection, mid: &str) -> Result<Option<i
 pub struct Scoped<'a> {
     fi: &'a FastIndex,
     conn: &'a Connection,
-    expr: &'a Expr,
+    expr: Cow<'a, Expr>,
     clock: Clock,
     excl_mask: u8,
 }
@@ -330,7 +379,7 @@ impl<'a> Scoped<'a> {
     #[must_use]
     pub fn new(fi: &'a FastIndex, conn: &'a Connection, expr: &'a Expr, clock: Clock, exclude: bool) -> Self {
         let excl_mask = if exclude { compute_excl_mask(expr) } else { 0 };
-        Self { fi, conn, expr, clock, excl_mask }
+        Self { fi, conn, expr: mailbox_logic(expr), clock, excl_mask }
     }
 
     /// Whether message `id` matches.
@@ -342,7 +391,7 @@ impl<'a> Scoped<'a> {
         if self.fi.is_excluded(i, self.excl_mask) {
             return Ok(false);
         }
-        self.test(self.expr, id, i)
+        self.test(&self.expr, id, i)
     }
 
     fn test(&self, expr: &Expr, id: i64, i: usize) -> Result<bool, MailError> {
@@ -351,7 +400,11 @@ impl<'a> Scoped<'a> {
         }
         Ok(match expr {
             Expr::All => true,
-            Expr::Not(inner) => !self.test(inner, id, i)?,
+            Expr::Not(inner) => {
+                let pending = mailbox_leaf(inner)
+                    && self.conn.prepare_cached("SELECT 1 FROM mailbox_pending WHERE message_id = ?1")?.exists([id])?;
+                !pending && !self.test(inner, id, i)?
+            }
             Expr::Or(items) => {
                 for item in items {
                     if self.test(item, id, i)? {
@@ -373,6 +426,10 @@ impl<'a> Scoped<'a> {
     }
 
     fn term_has(&self, term: &Term, i: usize) -> Result<bool, MailError> {
+        if let Some((address, role)) = exact_mailbox(term) {
+            let sql = "SELECT 1 FROM mailboxes WHERE address = ?1 AND role = ?2 AND message_id = ?3";
+            return Ok(self.conn.prepare_cached(sql)?.exists((address.to_lowercase(), role, i))?);
+        }
         Ok(match term {
             Term::Tag(tag) => self.fi.has_tag(i, tag),
             Term::Folder(folder) => self.fi.has_folder(i, folder),

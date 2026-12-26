@@ -1,6 +1,7 @@
-//! What a query (`Expr`) is in SQL: a relation that already lists its threads,
-//! or an FTS5 `MATCH` expression.  The rest of it `db::eval` finds in memory.
+//! SQL for a query (`Expr`): a relation that already lists its threads,
+//! a mailbox lookup or an FTS5 `MATCH` expression. `db::eval` combines them.
 
+use crate::db::{mailbox, name};
 use crate::model::{EXCLUDED_TAGS, SearchReply, excluded_tag_bit};
 use crate::query::parser::{Expr, Term};
 use rustc_hash::FxHashSet;
@@ -91,7 +92,39 @@ pub(crate) fn compute_excl_mask(expr: &Expr) -> u8 {
 /// expand to most of the index's words (`"m"*` reads 176K documents).
 const ADDRESS_PREFIX_MIN: usize = 3;
 
+/// A complete address selects one mailbox. A domain without a dot still
+/// finds prefixes while typing. Brackets force a match on a local host.
+pub(crate) fn exact_mailbox(term: &Term) -> Option<(&str, i64)> {
+    let (value, role) = match term {
+        Term::From(value) => (value.trim(), mailbox::FROM),
+        Term::To(value) => (value.trim(), mailbox::TO),
+        _ => return None,
+    };
+    let bracketed = name::bracketed(value);
+    let address = bracketed.unwrap_or(value);
+    let (local, domain) = address.rsplit_once('@')?;
+    if local.is_empty() || domain.is_empty() || value.ends_with('*') {
+        return None;
+    }
+    if bracketed.is_none() {
+        // The index preserves local-part quotes, including any spaces or @ inside.
+        let quoted = local.starts_with('"') && local.ends_with('"');
+        if !quoted && (local.contains(['@', '<', '>']) || local.contains(char::is_whitespace)) {
+            return None;
+        }
+        if domain.contains(['<', '>']) || domain.contains(char::is_whitespace)
+            || !domain.contains('.') || domain.split('.').any(str::is_empty)
+        {
+            return None;
+        }
+    }
+    Some((address, role))
+}
+
 fn term_to_fts(term: &Term) -> Option<String> {
+    if exact_mailbox(term).is_some() {
+        return None;
+    }
     match term {
         Term::From(v) => format_fts_column("from_addr", &address_prefix(v)),
         Term::To(v) => format_fts_column("to_addr", &address_prefix(v)),
