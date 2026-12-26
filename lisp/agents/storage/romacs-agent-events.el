@@ -275,8 +275,8 @@ to replay: a line's JSON hash table, a record too long to read its
 (defconst romacs-agent-events--journal-fill-pages 16
   "Maximum consecutive `journal.jsonl' pages read to reach a prompt record.")
 
-(defun romacs-agent-events--journal-prompt-p (items)
-  "Whether journal page ITEMS contain a prompt record."
+(defun romacs-agent-events--journal-prompt (items)
+  "Return the first prompt input in journal page ITEMS, or nil."
   (cl-some (lambda (item)
              (and (eq (car-safe item) 'line)
                   (let ((text (nth 3 item)))
@@ -286,12 +286,38 @@ to replay: a line's JSON hash table, a record too long to read its
                              (string-search "\"user\"" text))
                          (let* ((record (ignore-errors (json-parse-string text)))
                                 (inp (and (hash-table-p record) (gethash "in" record))))
-                           (or (and (hash-table-p record) (romacs-agent--record-request record))
-                               (and (hash-table-p inp)
-                                    (or (member (gethash "method" inp) '("session/prompt" "turn/start"))
-                                        (and (equal (gethash "type" inp) "user")
-                                             (gethash "message" inp))))))))))
+                           (and (hash-table-p inp)
+                                (or (romacs-agent--record-request record)
+                                    (member (gethash "method" inp) '("session/prompt" "turn/start"))
+                                    (and (equal (gethash "type" inp) "user")
+                                         (gethash "message" inp)))
+                                inp))))))
            items))
+
+(defun romacs-agent-events--agy-cut-p (session at)
+  "Whether SESSION's journal can be replayed from byte AT.
+An ACP steer looks like a fresh prompt.  Only an answer to the latest
+prompt closes it.  Look back at most 64 KiB, as for a legacy tail."
+  (with-temp-buffer
+    (let ((start (max 0 (- at 65536))) (case-fold-search nil) answers)
+      (set-buffer-multibyte nil)
+      (insert-file-contents-literally (expand-file-name "journal.jsonl" (romacs-agent-dir session)) nil start at)
+      (goto-char (point-max))
+      (catch 'cut
+        (while (re-search-backward "\"session/prompt\\|\"exit\"\\|\"renew\"" nil t)
+          (goto-char (line-beginning-position))
+          (when-let* ((line (buffer-substring (point) (line-end-position)))
+                      (record (romacs-agent--parse-line (decode-coding-string line 'utf-8)))
+                      ((hash-table-p record)))
+            (let* ((in (gethash "in" record)) (out (gethash "out" record))
+                   (id (and (hash-table-p out) (gethash "id" out))))
+              (cond ((or (gethash "exit" record) (romacs-agent--note-p record "renew")) (throw 'cut t))
+                    ((and (hash-table-p in) (equal (gethash "method" in) "session/prompt"))
+                     (throw 'cut (member (gethash "id" in) answers)))
+                    ((and (stringp id) (string-prefix-p "session/prompt:" id) (not (gethash "method" out)))
+                     (push id answers))))))
+        ;; The previous prompt may be outside the window.
+        (or (zerop start) answers)))))
 
 (defun romacs-agent-events-journal-read-page (session handle budget)
   "Read from SESSION's `journal.jsonl' HANDLE with BUDGET up to a prompt.
@@ -303,9 +329,14 @@ Return `(:items ITEMS :more MORE :sqlite-end END)'."
              (page-items (if journal (cdr journal) (plist-get page :items))))
         (setq sqlite-end (car journal)
               more (and (plist-get page :hole) (not sqlite-end))
-              found (romacs-agent-events--journal-prompt-p page-items)
+              found (and more (romacs-agent-events--journal-prompt page-items))
               items (append page-items items)
-              pages (1+ pages))))
+              pages (1+ pages))
+        (when (and found (equal (gethash "method" found) "session/prompt")
+                   ;; A moved journal still has its open snapshot and original cut.
+                   (ignore-error file-missing (not (romacs-agent-events--agy-cut-p session (nth 2 (car items))))))
+          ;; Read to the preceding prompt without taking another page of turns.
+          (setq found nil budget (cons 1 (cdr budget))))))
     (list :items items :more more :sqlite-end sqlite-end)))
 
 (defun romacs-agent-events-journal-turn-p (items)
