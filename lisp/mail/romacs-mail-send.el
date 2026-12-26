@@ -235,12 +235,13 @@ in place of text a stretch is not drawn, but its characters, with gaps."
       (save-restriction
         (widen)
         (goto-char (point-min))
-        (let ((sep (romacs-mail-send--separator-position)) (beg nil) (end nil) (count 0))
+        (let ((sep (romacs-mail-send--separator-position)) (beg nil) (end nil) (count 0) gap)
           (while (re-search-forward "^\\(?:In-Reply-To\\|References\\):.*\\(?:\n[ \t]+.*\\)*" sep t)
+            (when (and end (/= (1+ end) (match-beginning 0))) (setq gap t))
             (setq beg (or beg (match-beginning 0))
                   end (match-end 0)
                   count (1+ count)))
-          (when (and beg (> count 0))
+          (when (and beg (not gap))
             (let* ((label (format "%s %d threading header%s"
                                   (romacs-mail-glyph 'closed 'romacs-mail-muted)
                                   count (if (= count 1) "" "s")))

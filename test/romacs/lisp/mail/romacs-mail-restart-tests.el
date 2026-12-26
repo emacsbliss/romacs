@@ -396,4 +396,17 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (should (eq (current-buffer) draft))
       (should (buffer-modified-p)))))
 
+(ert-deftest romacs-mail-reopened-draft-shows-intervening-bcc ()
+  (save-window-excursion
+    (let* ((text (concat "In-Reply-To: <a@example.org>\nBcc: b@example.org\n"
+                         "References: <a@example.org>\n" mail-header-separator "\nbody"))
+           (draft (romacs-mail-send--reopen-draft text nil)))
+      (unwind-protect
+          (with-current-buffer draft
+            (goto-char (point-min))
+            (search-forward "b@example.org")
+            (should-not (get-char-property (1- (point)) 'display)))
+        (with-current-buffer draft (set-buffer-modified-p nil))
+        (kill-buffer draft)))))
+
 ;;; romacs-mail-restart-tests.el ends here
