@@ -5,15 +5,10 @@
 ;; One row per message in reply order (`tree', doc/mail-protocol.org).
 ;; RET opens and marks it read.  Moving in the tree never fetches messages.
 ;;
-;; The tree filters itself (`l', `/', `t', `O'): matches show with their
-;; ancestors as dim context rows, and the graph is drawn for the rows
-;; that show, so it never points at a row that is gone.  A filter's words
-;; go to the daemon (`filter'), which matches them in each message's
-;; author, subject and own lines as they are typed and gives the line a
-;; word is in, shown in place of the row's snippet.  Opened from a search,
-;; every row shows, those the query does not match dim, point on the
-;; newest match.  Opened messages mark the words of both.  Keys follow
-;; notmuch-tree's (lisp/mail/AGENTS.md).
+;; Filters (`l', `/', `t', `O') retain ancestors as dim context.  The
+;; daemon matches author, subject and own lines as words are typed,
+;; replacing snippets with matching lines.  Searches show every row,
+;; dim nonmatches and select the newest hit.  See lisp/mail/AGENTS.md.
 
 ;;; Code:
 
@@ -279,7 +274,9 @@ tree has not read it, or found it gone."
   "Show ROW read immediately, or RESTORE its previous tags on failure."
   (puthash "tags" (or restore (vconcat (remove "unread" (romacs-mail-message-tags row)))) row)
   (setq romacs-mail-tree--summary-cache nil)
-  (romacs-mail-tree--refresh-in-place (list (gethash "id" row))))
+  (if (and restore (member "tag:unread" (romacs-mail-tree--terms (romacs-mail-tree--filter))))
+      (romacs-mail-tree--refresh-filter)
+    (romacs-mail-tree--refresh-in-place (list (gethash "id" row)))))
 
 (defun romacs-mail-tree--mark-viewer ()
   "Mark the words of `romacs-mail-tree--marked-terms' in the message buffer."
@@ -490,6 +487,12 @@ Its words go to the daemon, the tree following its answer."
           (romacs-mail-tree--refilter)
           (romacs-mail-tree--mark-viewer))))))
 
+(defun romacs-mail-tree--refresh-filter ()
+  "Recompute filter matches, keeping each window on its row."
+  (romacs-mail-tree--redisplay t)
+  (romacs-mail-tree--tell-reader)
+  (force-mode-line-update))
+
 (defun romacs-mail-tree--ask-filter (words)
   "Ask which messages hold WORDS, keeping each window on its row on refresh."
   (romacs-mail-view-request
@@ -499,10 +502,7 @@ Its words go to the daemon, the tree following its answer."
        (if err (romacs-mail--notify (format "Filter failed: %s" (romacs-mail-error-text err)) 'error)
          (seq-doseq (m (gethash "matches" result)) (puthash (romacs-mail-name m) m found)))
        (romacs-mail-tree--narrow (romacs-mail-tree--filter) (romacs-mail-tree--only) (if err 'failed found))
-       (if keep
-           (progn (romacs-mail-tree--redisplay t)
-                  (romacs-mail-tree--tell-reader)
-                  (force-mode-line-update))
+       (if keep (romacs-mail-tree--refresh-filter)
          (romacs-mail-tree--refilter)
          (romacs-mail-tree--mark-viewer)))))
   (romacs-mail-tree--tell-reader)
