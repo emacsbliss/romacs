@@ -79,9 +79,9 @@ import test_modules  # noqa: E402
 # so running them never compiles romacs-vm.
 SOURCE_RULES = tuple(f'romacs-vm-test-build::{name}' for name in (
     'fault_lazy_lint', 'host_boundary_lint', 'no_remote_references', 'quit_polls', 'reentry_sites', 'rooting_brand_rules'))
-# The crates they read (`CRATES` of host_boundary_lint.rs), and their own.
+# host_boundary_lint.rs reads CRATES, rooting_brand_rules.rs also reads romacs-brand.
 SOURCE_RULE_CRATES = re.compile(
-    r'^crates/romacs-(?:vm|face|layout-input|display-protocol|regex|agent-log|vm-test-build)/')
+    r'^crates/romacs-(?:vm|brand|face|layout-input|display-protocol|regex|agent-log|vm-test-build)/')
 
 # The rules a change can break anywhere, which no path would select: what may
 # run Lisp, what may hold a value across it, what each primitive declares,

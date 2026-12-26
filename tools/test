@@ -300,10 +300,17 @@ class Run:
                         *([f'--package={name}' for name in sorted(packages)] or ['--workspace']), *['--lib'] * library, '--bins',
                         *(f'--test={name}' for name in sorted(names))]
 
+    def dependents(self, crates):
+        """CRATES and all workspace packages depending on them, including through tests."""
+        while True:
+            users = {p['name'] for p in self.packages if any(d['name'] in crates for d in p['dependencies'])}
+            if users <= crates:
+                return crates
+            crates = crates | users
+
     def clippy(self, crates):
         """The Clippy stage of CRATES and all that depend on them, as a list, empty for no crate."""
-        for _ in self.packages:  # The longest chain of dependents.
-            crates = crates | {p['name'] for p in self.packages if any(d['name'] in crates for d in p['dependencies'])}
+        crates = self.dependents(crates)
         command = f"cargo clippy --locked --no-deps --package={' --package='.join(sorted(crates))} --all-targets --keep-going --"
         return [('clippy', [*command.split(), '-D', 'warnings'])] if crates else []
 
@@ -402,6 +409,10 @@ def plan(run, args, paths):
     packages, run.related, notes = reached(paths, run.mode == 'quick')
     lisp = ert_files.every(ROOT) if packages is None else sorted(set().union(*run.related.values()))
     rust = 'all()' if packages is None else packages and f"rdeps(/^({'|'.join(sorted(packages))})$/)"
+    # The VM panic rule also reads the sources of packages depending on the VM.
+    if (packages and 'romacs-vm' not in packages and any(path.endswith('.rs') for path in paths)
+            and packages & run.dependents({'romacs-vm'})):
+        rust += ' + ' + impact.test_file('romacs-vm::panic_boundary', ROOT)
     if run.mode == 'quick':
         rust = rust and ' + '.join([f'(({rust}) - group(graphics) - ({slow_tests()}))', *owned(paths)])
         if (rust or lisp) and not any(path.endswith('.py') or path.startswith('tools/') for path in paths):

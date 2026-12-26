@@ -441,6 +441,12 @@ class Runner(unittest.TestCase):
                 self.assertIn(path, result['reason'])
                 self.assertEqual(result['stages'][-1]['tests'], 1)
 
+    def test_gui_edits_reach_the_vm_panic_rule_without_all_vm_tests(self):
+        write(self.root, 'crates/romacs-vm-gui/src/lib.rs', 'fn f() { let _ = std::panic::catch_unwind(|| ()); }')
+        self.run_test(0, 'quick', 'HEAD')
+        self.assertIn('panic_boundary', self.expression())
+        self.assertIn('rdeps(/^(romacs-vm-gui)$/)', self.expression())
+
     def test_quick_leaves_out_the_display_and_slow_tests_and_says_so(self):
         write(self.root, 'crates/romacs-json/src/lib.rs', '// changed\n')
         result = self.run_test(0, 'quick', 'HEAD')
