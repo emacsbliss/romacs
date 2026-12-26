@@ -105,11 +105,11 @@ mod tests {
     #[test]
     fn a_search_given_up_stops_and_nothing_after_it_does() {
         let mut conn = Connection::open_in_memory().unwrap();
-        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n WHERE ?1 < 0";
+        let slow = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 20000000) SELECT count(*) FROM n";
         let given_up = GivenUp::default();
         let result = unless(&given_up, &mut conn, |conn| {
             given_up.store(true, Ordering::Relaxed);
-            Ok(conn.query_row(endless, [1], |row| row.get::<_, i64>(0))?)
+            Ok(conn.query_row(slow, [], |row| row.get::<_, i64>(0))?)
         });
         assert!(matches!(result, Err(MailError::GivenUp)), "{result:?}");
         let long = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 9999) SELECT count(*) FROM n";
