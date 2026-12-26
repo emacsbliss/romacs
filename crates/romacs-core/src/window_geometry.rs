@@ -405,20 +405,18 @@ pub fn plan_top_frame_bands(chrome: TopFrameChrome) -> TopFrameBands {
 }
 
 /// Check whether `mini_new_pixel` and `root_new_pixel` preserve the combined
-/// height of root + mini-window, returning how many rows LINE pixels tall
-/// the new mini-window has.
+/// height of root + mini-window, returning the new mini-window's.
 #[must_use]
-pub fn resize_mini_window_lines(
+pub fn resized_mini_window_height(
     root_height: u32,
     mini_height: u32,
     root_new_pixel: u32,
     mini_new_pixel: u32,
-    line: u32,
 ) -> Option<u32> {
     if mini_new_pixel == 0 || root_height.checked_add(mini_height) != root_new_pixel.checked_add(mini_new_pixel) {
         return None;
     }
-    Some((mini_new_pixel / line.max(1)).max(1))
+    Some(mini_new_pixel)
 }
 
 /// Right and bottom divider widths for a window at `window` within `root`.
@@ -974,9 +972,9 @@ mod tests {
     fn cell_and_pixel_arithmetic_helpers_handle_boundaries() {
         assert_eq!(frame_inner_size(800, 600, 10), Some((780, 580)));
         assert_eq!(frame_inner_size(10, 600, 10), None);
-        assert_eq!(resize_mini_window_lines(400, 20, 360, 60, 20), Some(3));
-        assert_eq!(resize_mini_window_lines(400, 20, 360, 50, 20), None);
-        assert_eq!(resize_mini_window_lines(400, 20, 420, 0, 20), None);
+        assert_eq!(resized_mini_window_height(400, 20, 370, 50), Some(50));
+        assert_eq!(resized_mini_window_height(400, 20, 360, 50), None);
+        assert_eq!(resized_mini_window_height(400, 20, 420, 0), None);
         assert_eq!(total_cells(25, 10, false), 2);
         assert_eq!(total_cells(25, 10, true), 3);
         assert_eq!(compute_new_pixel(100, 50, true), Some(150));

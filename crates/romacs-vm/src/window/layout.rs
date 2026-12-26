@@ -63,19 +63,18 @@ impl Vm {
         let top = self.top_frame(frame);
         let line = self.window_state.line;
         let (r, m) = (self.window(root)?, self.window(w)?);
-        let Some(lines) = window_geometry::resize_mini_window_lines(
+        let Some(height) = window_geometry::resized_mini_window_height(
             r.height,
             m.height,
             r.new_pixel,
             m.new_pixel,
-            line,
         ) else {
             return Err("Cannot resize mini window".into());
         };
         if !self.prepared_check(root, false, Value::NIL)? {
             return Err("Cannot resize mini window".into());
         }
-        self.top_geometry_mut(top)?.mini = MiniHeight::new(lines.saturating_mul(line), line, true);
+        self.top_geometry_mut(top)?.mini = MiniHeight::new(height, line, self.open_prompt());
         let geometry = self.top_geometry(top)?;
         self.refit_mini_window(top, geometry.width, geometry.height)
     }

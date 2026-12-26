@@ -497,9 +497,10 @@ impl Vm {
         let old = self.top_geometry(root)?.mini;
         // grow-only's shrink to one line, then the next cycle's growth
         // (window.c shrink_mini_window), in one step.
-        let exact = mode != self.known_symbol(crate::known::Known::GrowOnly) || empty || self.minibuffer_level_here() <= 0;
+        let grows = mode == self.known_symbol(crate::known::Known::GrowOnly) && !empty;
+        let prompt = if grows { self.open_prompt() } else { None };
         let line = self.window_state.line.max(1);
-        let new = old.refit(lines.saturating_mul(row), most, line, exact);
+        let new = old.refit(lines.saturating_mul(row), most, line, prompt);
         if new != old { self.top_geometry_mut(root)?.mini = new; }
         Ok(new.pixels(line) != old.pixels(line))
     }

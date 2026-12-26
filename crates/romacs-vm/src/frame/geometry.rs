@@ -4,32 +4,37 @@ use romacs_core::window_geometry::{CellSize, Rect};
 
 /// How tall a mini-window is: LINES of its frame's, which follow the frame's
 /// font, and PIXELS more where rows of another height do not fill them.
-/// Whether it GREW to that for a prompt, or was fitted to what it showed.
+/// A prompt keeps what it grew to while it is read in the same frame font.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(crate) struct MiniHeight {
     lines: u32,
     pixels: u32,
-    grew: bool,
+    /// The prompt it grew in, as `Vm::open_prompt` names it.
+    grew: Option<[i64; 2]>,
+    /// The frame's line it was counted in.
+    line: u32,
 }
 
 impl MiniHeight {
-    pub const LINE: Self = Self { lines: 1, pixels: 0, grew: false };
+    pub const LINE: Self = Self { lines: 1, pixels: 0, grew: None, line: 0 };
 
-    /// PIXELS, one line at least, on a frame whose line is LINE tall.
-    pub fn new(pixels: u32, line: u32, grew: bool) -> Self {
+    /// PIXELS, one line at least, on a frame whose line is LINE tall, for
+    /// PROMPT to keep.
+    pub fn new(pixels: u32, line: u32, prompt: Option<[i64; 2]>) -> Self {
         let (pixels, line) = (pixels.max(line), line.max(1));
-        Self { lines: pixels / line, pixels: pixels % line, grew }
+        Self { lines: pixels / line, pixels: pixels % line, grew: prompt, line }
     }
 
     /// Its pixels on a frame whose line is LINE tall.
     pub fn pixels(self, line: u32) -> u32 { self.lines.saturating_mul(line).saturating_add(self.pixels) }
 
     /// This height once the rows shown take WANTED pixels (xdisp.c
-    /// `resize_mini_window`): what it grew to before stays, up to MOST,
-    /// unless EXACT.
-    pub fn refit(self, wanted: u32, most: u32, line: u32, exact: bool) -> Self {
-        let kept = if self.grew && !exact { self.pixels(line).min(most) } else { 0 };
-        Self::new(wanted.max(kept), line, !exact)
+    /// `resize_mini_window`): what it grew to in this same PROMPT stays, up
+    /// to MOST, while the frame's line does. Without one it fits exactly.
+    pub fn refit(self, wanted: u32, most: u32, line: u32, prompt: Option<[i64; 2]>) -> Self {
+        let grown = prompt.is_some() && self.grew == prompt && self.line == line;
+        let kept = if grown { self.pixels(line).min(most) } else { 0 };
+        Self::new(wanted.max(kept), line, prompt)
     }
 }
 

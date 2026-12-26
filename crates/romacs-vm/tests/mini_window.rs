@@ -285,6 +285,54 @@ fn a_prompt_keeps_no_height_another_text_was_fitted_to() {
     assert_eq!(mini(&mut vm).1, LINE);
 }
 
+/// Nor does a prompt keep what one read inside it grew to.
+#[test]
+fn a_prompt_keeps_no_height_an_inner_one_grew_to() {
+    let mut vm = vm();
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE);
+    eval(&mut vm, "(setq romacs--minibuf-level 2)");
+    show(&mut vm, "a\nb\nc");
+    assert_eq!(mini(&mut vm).1, 3 * LINE);
+    eval(&mut vm, "(setq romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE);
+}
+
+/// A height given by hand is kept to the pixel by the prompt it was given
+/// to, and by no later one.
+#[test]
+fn a_height_given_by_hand_is_the_open_prompts() {
+    let mut vm = vm();
+    let taller = "(let* ((mini (minibuffer-window)) (root (frame-root-window)))
+        (set-window-new-pixel root (- (window-pixel-height root) 30))
+        (set-window-new-pixel mini (+ (window-pixel-height mini) 30))
+        (resize-mini-window-internal mini) (window-pixel-height mini))";
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only)");
+    show(&mut vm, "");
+    assert_eq!(mini(&mut vm).1, LINE);
+    assert_eq!(eval(&mut vm, taller), "50");
+    eval(&mut vm, "(setq romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE, "given before it was read");
+    assert_eq!(eval(&mut vm, taller), "50");
+    assert_eq!(mini(&mut vm).1, 50);
+}
+
+/// The frame's line changes under a prompt whose own font stays as it is.
+#[test]
+fn a_prompt_fits_its_rows_again_once_the_frames_line_changes() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only romacs--minibuf-level 1)");
+    in_font(&mut vm, "Tall");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+    vm.set_frame_geometry(800, 400, 25, 10).unwrap();
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+}
+
 /// Ad hoc scrolling starts at the screen row that shows the last
 /// `max-mini-window-height' rows, a continuation row of a long text line
 /// too. Pinned GNU 32.0.50 in an 80x24 tty (-nw -Q, `read-string' with
