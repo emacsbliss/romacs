@@ -8,6 +8,7 @@ pub mod fast_index;
 pub mod files;
 pub mod hits;
 pub mod index;
+pub(crate) mod mailbox;
 pub mod migrate;
 pub mod name;
 pub mod notmuch;

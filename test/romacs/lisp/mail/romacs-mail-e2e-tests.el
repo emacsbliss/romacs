@@ -553,6 +553,105 @@ FILE starts with a number, the minute it is from: later ones come later."
            "Subject: " subject
            (format "\r\nDate: Fri, 04 Dec 2026 12:%02d:00 +0000\r\n\r\nText.\r\n" (mod (truncate (string-to-number file)) 60)))))
 
+(defun romacs-mail-e2e--hold-filter-refresh ()
+  "Refresh this tree and return a function delivering its filter reply or an error."
+  (let ((request (symbol-function 'romacs-mail-request)) reply)
+    (cl-letf (((symbol-function 'romacs-mail-request)
+               (lambda (method params &optional callback admit)
+                 (if (equal method "filter")
+                     (funcall request method params
+                              (lambda (result err)
+                                (setq reply (lambda (&optional failure)
+                                              (funcall callback (unless failure result) (or failure err)))))
+                              admit)
+                   (funcall request method params callback admit)))))
+      (romacs-mail-tree-refresh)
+      (should (romacs-mail-e2e--wait (lambda () reply)))
+      reply)))
+
+(defmacro romacs-mail-e2e--with-seeded-tree (root &rest body)
+  "Run BODY on the open two-message thread in a private Maildir ROOT."
+  (declare (indent 1))
+  `(let ((,root (make-temp-file "rmail-e2e-root-" t)))
+     (unwind-protect
+         (save-window-excursion
+           (romacs-mail-e2e--seed-maildir ,root)
+           (romacs-mail-e2e--with-daemon ,root "allowed@example.org"
+             (romacs-mail-e2e--indexed 3)
+             (set-buffer (romacs-mail-tree "e2e-root-1@example.org"))
+             (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+             ,@body))
+       (delete-directory ,root t))))
+
+(ert-deftest romacs-mail-e2e-tree-filter-finds-new-replies ()
+  "A refreshed tree keeps the selected match and can step to a new one."
+  (romacs-mail-e2e--with-seeded-tree root
+    (romacs-mail-tree-filter "reply")
+    (should (romacs-mail-e2e--wait #'romacs-mail-tree--filter-ready-p))
+    (let ((stale (romacs-mail-e2e--hold-filter-refresh)))
+      (romacs-mail-point-seen)
+      (should-error (romacs-mail-tag-all '(("pending"))) :type 'user-error)
+      (romacs-mail-e2e--message root "34" "later" "Re: Alpha Thread reply"
+                                "In-Reply-To: <e2e-root-1@example.org>")
+      (romacs-mail-request "configure" (romacs-mail--configure-params))
+      (should (romacs-mail-e2e--wait-indexed 4))
+      (romacs-mail-tree-refresh)
+      (should (romacs-mail-e2e--wait
+               (lambda () (and (= 3 (length romacs-mail-tree--rows))
+                               (not (romacs-mail-view-asked-p "tree"))
+                               (romacs-mail-tree--filter-ready-p)))))
+      (should (equal "e2e-reply-1@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))
+      (funcall stale)
+      (romacs-mail-tree-next-matching)
+      (should (equal "later@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point)))))))
+
+(ert-deftest romacs-mail-e2e-tree-filter-retries-after-failure ()
+  "A failed refresh guards bulk actions and the next refresh restores the filter."
+  (romacs-mail-e2e--with-seeded-tree root
+    (romacs-mail-tree-filter "alice")
+    (should (romacs-mail-e2e--wait #'romacs-mail-tree--filter-ready-p))
+    (should (= 1 (length romacs-mail-tree--visible)))
+    (funcall (romacs-mail-e2e--hold-filter-refresh) (romacs-mail--error "unavailable" "Disconnected"))
+    (should (= 2 (length romacs-mail-tree--visible)))
+    (romacs-mail-point-seen)
+    (should-error (romacs-mail-tag-all '(("failed"))) :type 'user-error)
+    (romacs-mail-tree-refresh)
+    (should (romacs-mail-e2e--wait
+             (lambda () (not (or (romacs-mail-view-asked-p "tree")
+                                 (romacs-mail-view-asked-p "filter"))))))
+    (should (romacs-mail-tree--filter-ready-p))
+    (should (= 1 (length romacs-mail-tree--visible)))))
+
+(ert-deftest romacs-mail-e2e-tree-failed-read-stays-unread ()
+  "Opening the first message fails to mark it read.  Back from its reply finds it."
+  (romacs-mail-e2e--with-seeded-tree root
+    (make-directory (expand-file-name "Work/Inbox/cur/1000.1:2,S" root))
+    (romacs-mail-point-seen)
+    (save-window-excursion (romacs-mail-tree-show-message))
+    (romacs-mail-tree-next-matching)
+    (should (romacs-mail-e2e--wait (lambda () (and (rassq 'error e2e-toasts)
+                                                   (not (romacs-mail-view-asked-p "tree"))))))
+    (should (equal "e2e-reply-1@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))
+    (romacs-mail-tree-previous-unread)
+    (should (equal "e2e-root-1@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))))
+
+(ert-deftest romacs-mail-e2e-tree-navigation-after-last-unread ()
+  "Reading the last unread message removes search dimming and frees navigation."
+  (let ((root (make-temp-file "rmail-e2e-root-" t)))
+    (unwind-protect
+        (save-window-excursion
+          (romacs-mail-e2e--seed-maildir root)
+          (romacs-mail-e2e--with-daemon root "allowed@example.org"
+            (romacs-mail-e2e--indexed 3)
+            (set-buffer (romacs-mail-tree "e2e-root-1@example.org" "tag:unread"))
+            (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--query-matches)))
+            (romacs-mail-point-seen)
+            (save-window-excursion (romacs-mail-tree-show-message))
+            (should (romacs-mail-e2e--wait (lambda () (not romacs-mail-tree--query-matches))))
+            (romacs-mail-tree-next-matching)
+            (should (equal "e2e-reply-1@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))))
+      (delete-directory root t))))
+
 (defun romacs-mail-e2e--opened-reply ()
   "The reply's own buffer, opened from its thread's tree, with its message."
   (set-buffer (romacs-mail-tree "start@example.org"))
