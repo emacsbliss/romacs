@@ -168,7 +168,8 @@ impl Leaf<'_> {
     }
 
     /// Lay out BUFFER's bytes FROM..TO in WINDOW via `Query::RowsBetween`,
-    /// polling quit across chunks on plain buffers. None without a layout host.
+    /// polling quit across chunks. No more of them than fills `Y_LIMIT` is
+    /// converted. None without a layout host.
     fn measure_span_rows(
         &mut self,
         window: Value,
@@ -181,16 +182,9 @@ impl Leaf<'_> {
         self.vm.showing(window, buffer, |vm| {
             if !vm.ui.has_layout() { return Ok(None); }
             let opts = QueryOpts { width, body_height: Some(y_limit.unwrap_or(16_777_216.0)), vscroll_px: Some(0), point_byte: None };
-            if vm.plain_measurement(window, buffer, from..to)? {
-                return measure_plain_span(vm, window, buffer, from, to, opts, y_limit);
-            }
-            let shown = vm.shown_query_width(window, buffer, from..to, None, width)?;
-            let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
-            let q = Query::RowsBetween { row_start: false, from: shown.display_byte(from), to: end, y_limit };
-            let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
-            vm.native_poll_text()?;
-            let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
-            Ok(Some((rows, span.widest, shown.has_line_prefix(end))))
+            if vm.plain_measurement(window, buffer, from..to)?
+                && let Some(measure) = measure_plain_span(vm, window, buffer, from, to, opts, y_limit)? { return Ok(Some(measure)); }
+            measure_shown_span(vm, window, buffer, from..to, opts, y_limit)
         }).map_err(|e| self.vm.rows_fault(e))
     }
 
@@ -260,6 +254,9 @@ impl Leaf<'_> {
     pub(crate) fn scroll_window(&mut self, whole: bool, n: i64) -> super::super::Out {
         self.vm.scroll_window(whole, n)?;
         Ok(Value::NIL)
+    }
+    pub(crate) fn scroll_window_pixels(&mut self, window: Value, pixels: i64, noforce: bool) -> std::result::Result<i64, Fault> {
+        self.vm.scroll_window_pixels(window, pixels, noforce)
     }
     pub(crate) fn move_to_window_line(&mut self, target: Option<i64>) -> super::super::Out {
         let moved = self.vm.move_to_window_line(target).map_err(|e| self.vm.rows_fault(e))?;
@@ -596,6 +593,27 @@ impl Leaf<'_> {
 }
 
 type SpanMeasure = (Vec<(usize, f32, f32)>, f32, bool);
+
+/// Measure SPAN as shown: the lines that reach `Y_LIMIT`, or all of it. Where
+/// they fall short, as lines in a fold do, more are taken after them.
+fn measure_shown_span(vm: &mut Vm, window: Value, buffer: Value, span: std::ops::Range<usize>, opts: QueryOpts, y_limit: Option<f32>)
+    -> crate::Result<Option<SpanMeasure>> {
+    let mut lines = match y_limit { Some(limit) => vm.rows_held(window, px::extent(limit))?.saturating_add(1), None => usize::MAX };
+    let mut to = span.start;
+    loop {
+        to = vm.visible_lines_end(window, buffer, to..span.end, lines)?;
+        let shown = vm.shown_query_width(window, buffer, span.start..to, None, opts.width)?;
+        let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
+        let q = Query::RowsBetween { row_start: false, from: shown.display_byte(span.start), to: end, y_limit };
+        let Some(Reply::RowsBetween(found)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
+        vm.native_poll_text()?;
+        if to >= span.end || y_limit.is_some_and(|limit| found.reach(&shown.text.utf8[..end], limit)) {
+            let rows = found.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
+            return Ok(Some((rows, found.widest, to >= span.end && shown.has_line_prefix(end))));
+        }
+        lines = lines.saturating_mul(2);
+    }
+}
 
 /// Measure plain-buffer bytes FROM..TO in bounded chunks, polling quit
 /// between chunks so C-g interrupts large spans.

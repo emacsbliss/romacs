@@ -35,10 +35,25 @@ fn parser(name: &str) -> Parser {
 
 /// How TEXT's parse in the grammar NAME ends, and the reads it took.
 fn parse(name: &str, text: String, wanted: &Weak<()>) -> (Result<bool, Halt>, usize) {
+    let (end, reads) = tree(name, text, wanted);
+    (end.map(|tree| tree.is_some()), reads)
+}
+/// The end of that parse itself.
+fn tree(name: &str, text: String, wanted: &Weak<()>) -> (Result<Option<Tree>, Halt>, usize) {
     let mut parser = parser(name);
     let text = Text { text, reads: Cell::new(0) };
-    let end = parser.parse(None, &text, wanted).map(|tree| tree.is_some());
+    let end = parser.parse(None, &text, wanted);
     (end, text.reads.get())
+}
+
+/// A VM with upstream's Kotlin grammar.
+pub(super) fn kotlin_vm() -> crate::Vm {
+    crate::register_bundled_grammars(vec![crate::BundledGrammar {
+        name: "kotlin", language: tree_sitter_kotlin_ng::LANGUAGE, url: "", commit: "",
+    }]);
+    let mut vm = crate::Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm
 }
 
 fn endless() -> String {
@@ -68,6 +83,21 @@ fn a_long_honest_parse_ends_by_itself_or_when_unwanted() {
     assert_eq!(parse("json", dense(), &asked).0, Err(Halt::Stopped));
 }
 
+/// A key in a large text replaces its tree: freeing the old one, node by
+/// node, is not the evaluator's. A small one is, sooner than handed over.
+#[test]
+fn a_large_tree_is_freed_on_another_thread() {
+    let wanted = Arc::new(());
+    let freed = |digits: usize| {
+        let (tree, _) = tree("json", format!("[{}1]", "1,".repeat(digits)), &Arc::downgrade(&wanted));
+        let held = super::memory::held();
+        drop(tree.unwrap().unwrap());
+        held - super::memory::held()
+    };
+    assert!(freed(100) > 0, "a small tree is not freed here");
+    assert_eq!(freed(60_000), 0, "a large tree is freed here");
+}
+
 /// A window at the end of a megabyte whose last part is endless, as after
 /// `end-of-buffer`, while the thread still reads what comes before: every
 /// frame that lays it out, for a scroll or a property, asks for a view of
@@ -76,11 +106,7 @@ fn a_long_honest_parse_ends_by_itself_or_when_unwanted() {
 /// remembers keeps the next one from them.
 #[test]
 fn a_view_given_up_is_not_tried_again() {
-    crate::register_bundled_grammars(vec![crate::BundledGrammar {
-        name: "kotlin", language: tree_sitter_kotlin_ng::LANGUAGE, url: "", commit: "",
-    }]);
-    let mut vm = crate::Vm::new();
-    vm.install_lisp_prelude().unwrap();
+    let mut vm = kotlin_vm();
     vm.eval_source(&format!("(progn (insert {:?}) (treesit-parser-create 'kotlin))", endless())).unwrap();
     let tries = |vm: &mut crate::Vm, start, end| {
         let buffer = vm.eval_source_raw("(current-buffer)").unwrap();

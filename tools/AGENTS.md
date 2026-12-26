@@ -5,20 +5,20 @@ Checks and runners for branches and builds.
 - Commands live in `tools/`, shared rules in `tools/lib/`, tests in `tools/tests/`.
 - `tools/lib/git_changes.py` lists paths since the merge base for a worktree
   or a frozen tree. Include both sides of renames.
-- `tools/lib/impact.py` alone maps paths to Python suites, Rust packages and
+- `tools/lib/impact.py` maps paths for the gate and dev-check to Python suites, Rust packages and
   tests, live harnesses, runtime Lisp and structural rules (`STRUCTURAL`,
   `SLOW_RULES`, `CRATE_RULES`, `HARNESSES`). Add a rule there with a case in
-  `tools/tests/test_impact.py`. The gate and dev-check use the same map.
-  Run `python3 -B tools/lib/impact.py plan` to see the selection.
+  `tools/tests/test_impact.py`. `python3 -B tools/lib/impact.py plan` shows the selection.
   Name in `SOURCE_ERT` the ERT files that test a Rust source or document.
 - `tools/lib/test_modules.py` folds romacs-vm and romacs-vm-gui test files into
   `all`, or for the VM `counting` if they count allocations and `gnu` if they
   boot GNU Lisp. Other packages list theirs by hand, as
   `crates/romacs-layout/tests/all.rs`. `targets PACKAGE` lists targets.
-- `tools/gate` runs its frozen inner script outside the tree. That script
-  imports nothing from `tools/lib/`: the gate passes it the resolved tools.
-- `tools/lib/tool_env.py` finds the tools for the gate, dev-check, dev-loop and
-  check-derived: explicit settings, `tools/agent-env --wait`, the fallback
+- `tools/test`, to replace the gate, dev-check, dev-loop and `tools/test-ert`, is one thin script:
+  Nextest and `.config/nextest.toml` do the Rust work. It takes whole crates and their dependents.
+- `tools/gate` runs a frozen script outside the tree that imports nothing from `tools/lib/`.
+- `tools/lib/tool_env.py` finds the tools for `tools/test`, the gate, dev-check,
+  dev-loop and check-derived: explicit settings, `tools/agent-env --wait`, the fallback
   environment.d/40-romacs-pins.conf, PATH. A setting equal to that file's is
   the host default, not explicit. Importing the gate never asks Nix.
 
@@ -48,9 +48,9 @@ Checks and runners for branches and builds.
 - `make quick` omits dependent crates but checks VM source rules and
   the Rust tests of bootstrap and startup Lisp. A standalone tool
   in `PYTHON_ONLY` reaches its Python suite in the small gate and dev-check.
-- `tools/dev-check` runs selected tests except `SLOW_RULES`. For everything it runs
-  structural and non-incremental tests and exits 2 pending a full gate. On clean HEAD
-  `--gate-run DIR` can verify a full gate in place of the Rust stage (see `doc/testing.md`).
+- `tools/dev-check` runs `SOURCE_RULES` as its source-rules lint stage, `--no-tests` or not, then
+  selected tests except `SLOW_RULES`. For everything it runs structural and non-incremental tests and
+  exits 2 pending a full gate, which `--gate-run DIR` can supply on clean HEAD (see `doc/testing.md`).
 - `tools/lib/nonincremental_tests.txt` lists Nextest cases that need non-incremental codegen.
 - `tools/lib/nonincremental_harnesses.txt` lists live harnesses with instruction budgets.
   `tools/gate` does not run them. Run them on a `CARGO_INCREMENTAL=0` editor build.

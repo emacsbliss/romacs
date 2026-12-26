@@ -6,9 +6,11 @@ pub use blocks::{Block, Extent, blocks_fit};
 pub mod cancel;
 mod films;
 mod prefix;
+mod rooms;
 mod spacing;
 pub use films::FilmRun;
 pub use prefix::{Prefix, PrefixRun};
+pub use rooms::{BoxRoom, NO_ROOMS, Room, Rooms, Sides};
 pub use spacing::Spacing;
 mod geometry;
 pub use geometry::{Goal, PointPlace, Row, RowCoverage, WindowEnd};
@@ -23,7 +25,7 @@ pub mod tree;
 pub mod view;
 pub use advance::{stretch_advance, tab_advance};
 pub use fontset::{Alternative, Alternatives, FontDef, Fontset, FontsetMode, FontsetState, FontsetTarget, OpenedDefFont, OtfSpec};
-pub use view::{MotionRows, PlacedPos, Query, Reply, Slice, SliceView, SpanRows, TextView, Visibility, WindowCtx};
+pub use view::{MotionRows, PlacedPos, Query, Reply, Scrolled, Slice, SliceView, SpanRows, TextView, Travel, Visibility, WindowCtx};
 pub use romacs_display_protocol::{RuleStyle, TreeNodeKind};
 pub use tree::TreeConnector;
 pub use bands::{BAND_ACCENT, BAND_PAD, BandMarks, HeaderShape, PaneHeaderSnapshot, PaneHeaders, Pill, Segment, band_columns};
@@ -685,14 +687,20 @@ impl CursorKinds {
 
 /// A stretch's width before it depends on where it is laid out, in pixels
 /// (GNU's `produce_stretch_glyph`): `:width`, which may be zero when `ZERO_OK`,
-/// or `:align-to` TARGET pixels from the text area's left edge.
+/// or `:align-to` a place that many pixels from the text area's left edge,
+/// which was given from one of its edges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, romacs_snapshot::Snapshot)]
 pub enum StretchWidth {
     Width { width: i64, zero_ok: bool },
-    AlignTo(i64),
+    AlignTo(i64, AlignEdge),
     /// Fixed width with an explicit pixel height and optional percentage ascent.
     Sized { width: i64, height: u32, ascent: Option<u8> },
 }
+
+/// The edge of the text area an `:align-to` counts from. The room beside a
+/// line (`Sides`) moves the edge for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, romacs_snapshot::Snapshot)]
+pub enum AlignEdge { #[default] Left, Center, Right }
 
 /// GNU's `it->line_wrap': `truncate-lines' (or a partial-width window
 /// under `truncate-partial-width-windows') truncates, `word-wrap'

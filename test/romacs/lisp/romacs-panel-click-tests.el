@@ -124,6 +124,17 @@ is chosen, neither what is under the pointer nor what is selected."
       (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
       (should-not (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 2 '(rows))))))
 
+(ert-deftest romacs-panel-click-a-finger-scrolls-by-lines ()
+  "A panel counts a wheel's rows: a finger's pixels, less than a line of
+them, are none there, as they are to a window's own wheel."
+  (romacs-panel-click-tests--on 'passive (define-keymap "<wheel-down>" #'mwheel-scroll)
+    (cl-flet ((finger (lines on)
+                (let ((romacs--reading-command-keys t))
+                  (cdr (cdr (romacs--pointer-event (list 'romacs-pointer nil 'wheel-down 5 5 lines 0 on nil -15)))))))
+      (should (equal (finger 0 nil) '(1 0 (0 . -15))))
+      (should-not (finger 0 panel))
+      (should (equal (finger 2 panel) '(1 2))))))
+
 (ert-deftest romacs-panel-click-on-rows-that-are-gone-is-none ()
   "A press read after the panel's rows were replaced, nor its release."
   (romacs-panel-click-tests--on 'transient nil
@@ -135,8 +146,8 @@ is chosen, neither what is under the pointer nor what is selected."
     (should (pointer 'down-mouse-1 5 5 0 t))))
 
 (ert-deftest romacs-panel-click-a-focused-panel-keeps-to-its-own ()
-  "In a panel one types in the mouse places the cursor, selects and
-scrolls.  Pasting, or a menu of the windows, is not for it."
+  "In a panel one types in the mouse places the cursor, selects, pastes and
+scrolls.  A menu of the windows is not for it."
   (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<mouse-9>" #'ignore)
     (should (eq (car (pointer 'down-mouse-1 5 5)) 'down-mouse-1))
     (let ((track-mouse t)) (should (eq (car (pointer 'mouse-movement 9 5)) 'mouse-movement)))
@@ -146,9 +157,10 @@ scrolls.  Pasting, or a menu of the windows, is not for it."
     (pointer 'down-mouse-1 25 5)
     (pointer 'mouse-1 25 5)
     (should (pointer 'wheel-down 5 5 1))
-    (dolist (button '(mouse-2 mouse-3))
-      (should-not (pointer (intern (format "down-%s" button)) 5 5))
-      (should-not (pointer button 5 5)))
+    (pointer 'down-mouse-2 5 5)
+    (should (pointer 'mouse-2 5 5))
+    (should-not (pointer 'down-mouse-3 5 5))
+    (should-not (pointer 'mouse-3 5 5))
     (should-not (pointer 'down-mouse-1 5 5 0 nil 'C-))
     (should-not (pointer 'mouse-1 5 5 0 nil 'C-))
     (pointer 'down-mouse-9 5 5)
@@ -158,7 +170,8 @@ scrolls.  Pasting, or a menu of the windows, is not for it."
   "In its own map: a panel hears nothing of the global one."
   (dolist (map (list romacs-agent-composer-mode-map romacs-input-mode-map minibuffer-local-map romacs-complete-map))
     (should (eq (lookup-key map [down-mouse-1]) #'mouse-drag-region))
-    (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))))
+    (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))
+    (should (eq (lookup-key map [mouse-2]) #'mouse-yank-primary))))
 
 (ert-deftest romacs-panel-click-a-double-click-is-read-by-the-panel-s-name ()
   "The reader looks a second or third press up under its own name first, in

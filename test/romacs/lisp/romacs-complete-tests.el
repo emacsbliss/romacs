@@ -279,6 +279,51 @@
       (romacs-complete-mode -1)
       (delete-directory dir t))))
 
+;; What a prompt holds is seen through a weak table of its names.
+(defun romacs-complete-tests--left-over (keys leave)
+  "Whether all of the prompt's names are alive while it is open, how many are
+after LEAVE, and the depth then.
+KEYS are typed in it.  LEAVE takes a function that reads a minibuffer."
+  (let ((names (make-hash-table :test 'eq :weakness 'key)) (map (make-sparse-keymap)) open)
+    (cl-flet ((alive () (garbage-collect) (hash-table-count names)))
+      (set-keymap-parent map minibuffer-local-map)
+      (define-key map [f7] (lambda () (interactive)
+                             (let ((list (cl-loop for i below 50 collect (format "name-%d" i))))
+                               (dolist (name list) (puthash name t names))
+                               (romacs--fzf-filter list "name" nil nil)
+                               ;; The command loop holds a command's value.
+                               nil)))
+      (define-key map [f8] (lambda () (interactive) (setq open (= (alive) 50))))
+      (define-key map [f9] (lambda () (interactive) (throw 'romacs-complete-tests nil)))
+      (define-key map [f10] (lambda () (interactive) (recursive-edit)))
+      (define-key map [f11] (lambda () (interactive) (exit-recursive-edit)))
+      (define-key map [f12] (lambda () (interactive) (read-from-minibuffer "Inner: " nil map)))
+      (romacs-complete-tests--type
+       (vconcat keys) (lambda () (funcall leave (lambda () (read-from-minibuffer "Name: " nil map)))))
+      (list open (alive) (minibuffer-depth)))))
+
+(ert-deftest romacs-complete-a-prompt-s-names-go-with-it ()
+  (let ((enable-recursive-minibuffers t))
+    (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+      (dolist (way `(([f7 f8 ?\r] funcall)
+                     ([f7 f8 ?\C-g] ,(lambda (read) (condition-case nil (funcall read) (quit nil))))
+                     ([f7 f8 f9] ,(lambda (read) (catch 'romacs-complete-tests (funcall read))))
+                     ([f7 f10 f11 f8 ?\r] funcall)
+                     ([f7 f8 f12 f9] ,(lambda (read) (catch 'romacs-complete-tests (funcall read))))
+                     ([f7 f8 ?\r] ,(lambda (read)
+                                    (let ((minibuffer-exit-hook (list (lambda () (throw 'romacs-complete-tests nil)))))
+                                      (catch 'romacs-complete-tests (funcall read)))))
+                     ([] ,(lambda (read)
+                            (minibuffer-with-setup-hook
+                                (lambda () (call-interactively (key-binding [f7])) (call-interactively (key-binding [f8]))
+                                  (error "No prompt"))
+                              (should-error (funcall read)))))))
+        (ert-info ((format "%S" (car way)))
+          (should (equal (romacs-complete-tests--left-over (car way) (cadr way)) '(t 0 0)))))
+      ;; The inner prompt's names do not stay with the outer one.
+      (should (equal (romacs-complete-tests--left-over [f12 f7 f8 ?\r ?\r] #'funcall) '(t 0 0)))
+      (should (equal (romacs-complete-tests--left-over [f12 f7 ?\r f8 ?\r] #'funcall) '(nil 0 0))))))
+
 (ert-deftest romacs-complete-an-update-put-off-is-its-reader-s ()
   "Typed ahead of, a picker shows its candidates later: a picker opened in
 it leaves that be, and none comes once the picker is over."
@@ -422,6 +467,20 @@ it leaves that be, and none comes once the picker is over."
           (should (eq (romacs-layer--toast-make-room) (nth 1 buffers)))
           (should (equal romacs-layer--toast-lasting (list (car buffers)))))
       (mapc #'kill-buffer buffers))))
+
+(ert-deftest romacs-layer-toast-names-every-file-of-a-message-from-a-lisp-buffer ()
+  "The buffer a message comes from does not say where a file name ends."
+  (let* ((home (directory-file-name (expand-file-name "~"))) (text (format "%s/a.el\n%s/b.el\N{NO-BREAK SPACE}%s/c.el" home home home))
+         (romacs-layer--toasts nil) (romacs-layer--toast-lasting nil))
+    (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame) ((symbol-function 'current-message) (lambda () text)))
+      (with-temp-buffer
+        (emacs-lisp-mode)
+        (romacs-complete--message text))
+      (let ((toast (car romacs-layer--toasts)))
+        (unwind-protect (should (equal (nth 1 toast) "~/a.el\n~/b.el\N{NO-BREAK SPACE}~/c.el"))
+          (cancel-timer (nth 2 toast))
+          (romacs-layer-hide (car toast))
+          (kill-buffer (car toast)))))))
 
 (ert-deftest romacs-complete-startup-prompt-survives-notifications-and-nested-reads ()
   (let ((echo "Startup key") (romacs-layer-toast-max 1)
