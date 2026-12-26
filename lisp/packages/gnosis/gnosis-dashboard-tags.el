@@ -252,13 +252,14 @@ Translates {n}, {n,}, {n,m} to \\{n\\}, \\{n,\\}, \\{n,m\\}."
    pattern))
 
 (defun gnosis-dashboard-tags--matching (pattern tags)
-  "The TAGS that the regexp PATTERN matches, or that have it in them as
-text, whatever case and accents either has."
+  "The TAGS that the regexp PATTERN matches, and those that have PATTERN
+itself in them, whatever case and accents either has."
   (let ((regexp (gnosis-dashboard--pcre-to-emacs pattern)))
     (seq-filter (lambda (tag) (or (string-match-p regexp tag) (romacs-search-folded pattern tag))) tags)))
 
 (defun gnosis-dashboard-filter-tags (&optional pattern)
-  "Filter current tags view by PATTERN, a regexp or text without its accents."
+  "Filter current tags view by the regexp PATTERN.
+A tag with PATTERN itself in it is found whatever accents either has."
   (interactive)
   (unless gnosis-dashboard-tags-current
     (user-error "No tags to filter"))
@@ -273,7 +274,8 @@ text, whatever case and accents either has."
       (message "No tags match pattern: %s" pattern))))
 
 (defun gnosis-dashboard-search-tags (&optional pattern)
-  "Search all tags by PATTERN, a regexp or text without its accents."
+  "Search all tags by the regexp PATTERN.
+A tag with PATTERN itself in it is found whatever accents either has."
   (interactive)
   (let* ((pattern (or pattern (read-string "Search tags (regex): ")))
          (all-tags (mapcar #'car (gnosis-select 'tag 'thema-tag)))

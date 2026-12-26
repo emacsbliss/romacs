@@ -423,13 +423,14 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
   "Text finds a tag whatever case and accents either has; a regexp still does."
   (gnosis-test-with-db
     (gnosis-test--add-basic-thema "Q1" "A1" '("Αντώνης" "καφες"))
-    (gnosis-test--add-basic-thema "Q2" "A2" '("beta"))
+    (gnosis-test--add-basic-thema "Q2" "A2" '("beta" "other"))
     (gnosis-test-with-dashboard-buffer
       (pcase-dolist (`(,pattern ,tag) '(("αντωνης" "Αντώνης") ("ΑΝΤΏΝΗΣ" "Αντώνης") ("καφές" "καφες") ("^b.t" "beta")))
         (gnosis-dashboard-output-tags)
         (with-current-buffer gnosis-dashboard-buffer-name
           (gnosis-dashboard-filter-tags pattern)
           (should (equal gnosis-dashboard-tags-current (list tag)))
+          (gnosis-dashboard-output-tags '("other"))
           (gnosis-dashboard-search-tags pattern)
           (should (equal gnosis-dashboard-tags-current (list tag))))))))
 

@@ -32,10 +32,22 @@ fn rows_match_as_their_lines_do() {
     for (exact, fuzzy) in [
         ("alpha", "'alpha"), ("Alpha", "'Alpha"), ("ALPHA", "'ALPHA"), ("alpha one", "'alpha 'one"), ("beta !gamma", "'beta !gamma"),
         ("'alpha", "alpha"), ("^1", "^1"), ("two$", "two$"), ("alpha | gamma", "'alpha | 'gamma"), ("word\\ one", "'word\\ one"),
-        ("λόγος", "'λόγος"), ("λογος", "'λογος"), ("ΛΟΓΟΣ", "'ΛΟΓΟΣ"), ("naive", "'naive"), ("nāive wórd", "'nāive 'wórd"), ("!λογος", "!λογος"), ("ΛΌΓΟΣ", "'ΛΌΓΟΣ"), ("naïve word", "'naïve 'word"), ("k", "'k"), ("30", "'30"), ("zzq", "'zzq"), ("", ""),
+        ("λόγος", "'λόγος"), ("naïve word", "'naïve 'word"), ("k", "'k"), ("30", "'30"), ("zzq", "'zzq"), ("", ""),
         ("6 w o r d", "'6 'w 'o 'r 'd"), ("a b c d e f g h i", "'a 'b 'c 'd 'e 'f 'g 'h 'i"), ("!alpha", "!alpha"), ("!'apa", "!'apa"),
     ] {
         assert_eq!(native(exact, ""), reference(fuzzy), "{exact}");
+    }
+}
+
+/// A capital still respects case, and only the case of its own letter.
+#[test]
+fn rows_match_whatever_accents_they_or_the_words_have() {
+    for (query, ids) in [
+        ("λόγος", "(300)"), ("λογος", "(300)"), ("λογοσ", "(300)"), ("Λογος", "nil"), ("ΛΌΓΟΣ", "nil"), ("^300 λογος$", "nil"),
+        ("naive", "(9)"), ("naïve", "(9)"), ("nāive wórd", "(9)"), ("naive Wórd", "(9)"), ("Naïve", "nil"), ("ālpha", "(1 300 4 10)"), ("Álpha", "(1 300)"),
+        ("!λογος", "(1 20 4 5 66 7 8 9 10)"), ("alpha !λογος", "(1 4 10)"),
+    ] {
+        assert_eq!(native(query, ""), ids, "{query}");
     }
 }
 

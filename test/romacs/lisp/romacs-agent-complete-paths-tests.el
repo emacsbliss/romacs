@@ -109,6 +109,12 @@
           (romacs-agent-complete-accept (car (romacs-agent-complete-candidates)))
           (should (equal (buffer-string) (concat "@notes/todo.org " (string-trim-left tail)))))))))
 
+(ert-deftest romacs-agent-complete-paths-a-file-by-its-name ()
+  "A file typed whole comes first, whatever a search makes of its name."
+  (dolist (name '("!important.md" "'quoted.md" "^top.md" "cost$" "a | b.md"))
+    (should (equal name (car (romacs-agent-complete-paths--top name (list "other.md" "b.md" name)))))
+    (should (equal '("docs/a.md") (romacs-agent-complete-paths--top "docs/" '("docs/" "docs/a.md"))))))
+
 (ert-deftest romacs-agent-complete-paths-expiry ()
   (let ((state (romacs-agent-complete-paths-tests--state "seen.el"))
         callbacks cancelled)

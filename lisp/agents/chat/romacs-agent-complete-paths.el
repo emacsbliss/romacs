@@ -116,13 +116,11 @@ recent first.  They are matched apart from the files, whose list stays read."
   (romacs-match-rows rows (mapconcat (lambda (word) (concat "'" word)) (split-string (downcase query)) " ") '(0)))
 
 (defun romacs-agent-complete-paths--top (name files)
-  "Keep the exact NAME even beyond the first 80 matching FILES."
+  "The first 80 of FILES for NAME, the one so named before all, whatever
+its characters mean to a search (`!', `^')."
   (let* ((query (if (equal name "./region") "region" name))
-         (matches (romacs-agent-complete-paths--matches query files))
-         (matches (if (string-suffix-p "/" query) (remove query matches) matches)))
-    (seq-take (if (and (not (string-empty-p query)) (member query matches))
-                  (cons query (remove query matches))
-                matches)
+         (others (remove query (romacs-agent-complete-paths--matches query files))))
+    (seq-take (if (and (not (string-suffix-p "/" query)) (member query files)) (cons query others) others)
               80)))
 
 (defun romacs-agent-complete-paths (session query exclude files-for)
