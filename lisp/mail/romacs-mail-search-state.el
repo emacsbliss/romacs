@@ -9,7 +9,11 @@
 ;; (romacs-mail-search.el) reads everything it says and does from that.
 ;;
 ;; A list asks for nothing but what is wanted, so an answer is that query's or
-;; nobody's, and rows of another query are never taken for the wanted one's.
+;; nobody's, and rows of another query are never taken for the wanted one's:
+;; nothing acts on them (`romacs-mail-search-state-refuses').  The daemon keeps
+;; the rows of a list in one place, which each query asked takes over at some
+;; time before its answer: until that is in, they are not read from there
+;; (`romacs-mail-search-state-readable-p').
 
 ;;; Code:
 
@@ -28,7 +32,7 @@ or nil, and whether it is only typed so far, of which the newest threads do."
   (partial nil :documentation "Whether the rows are only the newest of these.")
   (error nil :documentation "Why there is no answer to WANTED, a text, or nil.")
   (stale nil :documentation "Whether WANTED is to be asked again once nothing is.")
-  (dirty nil :documentation "Whether the daemon may keep another query's rows where SHOWN's were."))
+  (kept nil :documentation "The query whose rows the daemon is sure to have where those of this list are."))
 
 (defun romacs-mail-search-state--with (state &rest changes)
   "STATE with CHANGES, a plist of its slots' names and values."
@@ -47,12 +51,30 @@ or nil, and whether it is only typed so far, of which the newest threads do."
   "Whether the rows STATE shows are of the query wanted."
   (romacs-mail-search-state--same-p (romacs-mail-search-state-shown state) (romacs-mail-search-state-wanted state)))
 
+(defun romacs-mail-search-state-kept-p (state)
+  "Whether the rows STATE shows can be read again where they were."
+  (equal (romacs-mail-search-state-kept state) (car (romacs-mail-search-state-shown state))))
+
+(defun romacs-mail-search-state-readable-p (state query)
+  "Whether the daemon has QUERY's rows where STATE's list reads them, and they
+are to show: they do, or their answer is just drawn."
+  (and (equal query (romacs-mail-search-state-kept state))
+       (or (romacs-mail-search-state-kept-p state) (equal query (car (romacs-mail-search-state-asked state))))))
+
+(defun romacs-mail-search-state-refuses (state)
+  "Why no thread STATE shows may be acted on, a text, or nil.  That its own
+query is asked again, as after changed mail, is no reason."
+  (unless (romacs-mail-search-state-own-p state)
+    (if (romacs-mail-search-state-filter state) "The filter has no answer: wait, filter again or clear it"
+      "This search has no answer yet: wait, or search again")))
+
 (defun romacs-mail-search-state-settled-p (state)
   "Whether the rows STATE shows are of the query wanted, and neither what was
 asked since nor mail that changed makes them others."
   (and (romacs-mail-search-state-own-p state)
        (not (or (romacs-mail-search-state-asked state) (romacs-mail-search-state-error state)
-                (romacs-mail-search-state-dirty state) (romacs-mail-search-state-stale state)))))
+                (romacs-mail-search-state-stale state)))
+       (romacs-mail-search-state-kept-p state)))
 
 (defun romacs-mail-search-state-refused-p (state)
   "Whether STATE's list has no rows to show, only why."
@@ -86,11 +108,18 @@ can be found, or that this is not known yet."
 
 ;;; What happens to it
 
+(defun romacs-mail-search-state--whole (ask)
+  "ASK for all threads, or nil without one."
+  (and ask (list (car ask) (nth 1 ask) nil)))
+
 (defun romacs-mail-search-state-asking (state ask slot)
   "STATE once ASK is wanted and sent to the daemon, whatever was before.
-SLOT says that its rows replace those the daemon keeps for this list."
+SLOT says that its rows replace those the daemon keeps for this list; `lost',
+that the daemon which kept these is gone."
   (romacs-mail-search-state--with
-   state 'wanted ask 'asked ask 'stale nil 'dirty (or (romacs-mail-search-state-dirty state) slot)
+   state 'wanted ask 'asked ask 'stale nil
+   'kept (and (or (null slot) (and (not (eq slot 'lost)) (equal (car ask) (romacs-mail-search-state-kept state))))
+              (romacs-mail-search-state-kept state))
    'error (and (romacs-mail-search-state--same-p ask (romacs-mail-search-state-wanted state))
                (romacs-mail-search-state-error state))))
 
@@ -110,25 +139,38 @@ SLOT says that its rows replace those the daemon keeps for this list."
   "STATE once mail changed: it is asked again, after what is asked now."
   (romacs-mail-search-state--with state 'stale t))
 
+(defun romacs-mail-search-state-landed (state)
+  "STATE once the daemon answered what was asked, whose rows are to be drawn."
+  (romacs-mail-search-state--with state 'kept (car (romacs-mail-search-state-asked state))))
+
+(defun romacs-mail-search-state-interrupted (state)
+  "STATE once the rows that answer what was asked could not be drawn: they are
+asked for again with the next change, or by the user.  Some may be: unless they
+are of the same query, those that show are nobody's."
+  (romacs-mail-search-state--with state 'asked nil 'shown (and (romacs-mail-search-state-kept-p state)
+                                                               (romacs-mail-search-state-shown state))))
+
 (defun romacs-mail-search-state-answered (state total partial)
   "STATE once what it asked is answered: TOTAL threads, PARTIAL if not all are
 shown."
   (romacs-mail-search-state--with
-   state 'shown (romacs-mail-search-state-asked state) 'asked nil 'error nil 'dirty nil 'total total 'partial partial))
+   (romacs-mail-search-state-landed state)
+   'shown (romacs-mail-search-state-asked state) 'asked nil 'error nil 'total total 'partial partial))
 
 (defun romacs-mail-search-state-failed (state why &optional firm)
   "STATE once the daemon said WHY it does not answer what was asked.
-What is only typed stays wanted.  Else the list goes back to what it shows, or
-to the query it is of: with neither, or if FIRM, it is refused."
+What is only typed stays wanted.  Else the list goes back to what it shows, all
+of that, or to the query it is of: with neither, or if FIRM, it is refused."
   (pcase-let* ((`(,query ,_ ,live) (romacs-mail-search-state-asked state))
                (shown (romacs-mail-search-state-shown state)) (base (romacs-mail-search-state-base state))
                (state (romacs-mail-search-state--with state 'asked nil)))
     (cond ((or live firm) (romacs-mail-search-state--with state 'error why))
           ;; Its own rows, as after changed mail, stay as they are.
-          ((and shown (equal query (car shown))) state)
-          (shown (romacs-mail-search-state--with state 'wanted shown
+          ((and shown (equal query (car shown))) (romacs-mail-search-state--with state 'error nil))
+          (shown (romacs-mail-search-state--with state 'wanted (romacs-mail-search-state--whole shown) 'error nil
                                                   'stale (or (romacs-mail-search-state-stale state)
-                                                             (romacs-mail-search-state-dirty state))))
+                                                             (romacs-mail-search-state-partial state)
+                                                             (not (romacs-mail-search-state-kept-p state)))))
           ((equal query base) (romacs-mail-search-state--with state 'error why))
           (t (romacs-mail-search-state--with state 'wanted (list base nil nil) 'stale t)))))
 
@@ -141,9 +183,8 @@ wanted, as it was asked, for when there is a daemon again."
 
 (defun romacs-mail-search-state-taken (state)
   "STATE once what was typed is taken as it is."
-  (cl-flet ((whole (ask) (and ask (list (car ask) (nth 1 ask) nil))))
-    (romacs-mail-search-state--with state 'wanted (whole (romacs-mail-search-state-wanted state))
-                                    'shown (whole (romacs-mail-search-state-shown state)))))
+  (romacs-mail-search-state--with state 'wanted (romacs-mail-search-state--whole (romacs-mail-search-state-wanted state))
+                                  'shown (romacs-mail-search-state--whole (romacs-mail-search-state-shown state))))
 
 (defun romacs-mail-search-state-adopted (state query)
   "STATE as the list of QUERY, which was typed over it, or nil if it does not
