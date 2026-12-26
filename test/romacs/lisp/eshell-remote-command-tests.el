@@ -314,6 +314,27 @@ Do so for commands evaluated by a program, then for typed ones."
     (should (equal (eshell-remote-command-tests--meant-by 'find-file-noselect 0 (format "eshell-poor-mans-grep (list \"text\" \"%s/file\")" tmp))
                    (list (concat default-directory "file"))))))
 
+;; The host's disk is this one, so these say that only the host has the directory.
+(ert-deftest eshell-remote-command-quoted-directory-is-never-the-hosts ()
+  "`cd' to a quoted name that this machine lacks fails, and stays."
+  (eshell-remote-command-tests--with-mock-dir
+    (make-directory (concat tmp "/only-on-host"))
+    (let* ((there default-directory)
+           (only (lambda (is name) (and (or (file-remote-p (expand-file-name name)) (not (string-search "only-on-host" name))) (funcall is name)))))
+      (unwind-protect
+          (progn
+            (advice-add 'file-directory-p :around only)
+            (advice-add 'file-accessible-directory-p :around only)
+            (should (equal (string-replace "\n" "" (eshell-remote-command-tests--result (format "cd /:%s/only-on-host; expand-file-name x" tmp)))
+                           (concat "cd: No such directory: /:" tmp "/only-on-host" there "x"))))
+        (advice-remove 'file-directory-p only)
+        (advice-remove 'file-accessible-directory-p only)))))
+
+(ert-deftest eshell-remote-command-quoted-home-is-local ()
+  (eshell-remote-command-tests--with-mock-dir
+    (let ((process-environment (cons (concat "HOME=" tmp) process-environment)))
+      (should (equal (eshell-remote-command-tests--result "cd /:~; expand-file-name x") (concat tmp "/x"))))))
+
 (ert-deftest eshell-remote-command-compiles-the-hosts-directory ()
   "`byte-recompile-directory' reads its argument in its log buffer and in the buffers to save."
   (eshell-remote-command-tests--with-mock-dir
