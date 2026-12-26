@@ -2650,6 +2650,10 @@ Type \\`SPC' or \\`y' to overwrite file `%s',
 	      (error "Cannot symlink `%s' to `%s' on another host" from to))
             (condition-case err
                 (progn
+                  ;; `copy-directory' would merge into TO without asking.
+                  (and overwrite (not dired-overwrite-confirmed)
+                       (eq file-creator 'dired-copy-file) (file-directory-p from)
+                       (signal 'file-already-exists (list "File already exists" to)))
                   (funcall file-creator from to dired-overwrite-confirmed)
                   (if overwrite
                       ;; If we get here, file-creator hasn't been aborted
