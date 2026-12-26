@@ -34,3 +34,26 @@
                                (if older "* Original\n* B\n" "* Original\n* A\n")))))
           (kill-buffer base)
           (delete-file file))))))
+
+(ert-deftest romacs-org-source-save-interrupted ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "#+begin_src emacs-lisp\n(foo)\n#+end_src\n")
+      (org-mode)
+      (goto-char (point-min))
+      (forward-line)
+      (let ((source (current-buffer))
+            (org-src-window-setup 'current-window))
+        (org-edit-special)
+        (unwind-protect
+            (dolist (failure '(error quit))
+              (insert ";; changed\n")
+              (with-current-buffer source
+                (setq-local write-contents-functions
+                            (list (lambda () (signal failure (list "Stopped save"))))))
+              (should (eq failure (condition-case err (org-edit-src-save)
+                                    ((error quit) (car err)))))
+              (should (eq source (overlay-buffer org-src--overlay)))
+              (should (buffer-modified-p)))
+          (org-edit-src-abort))))))
