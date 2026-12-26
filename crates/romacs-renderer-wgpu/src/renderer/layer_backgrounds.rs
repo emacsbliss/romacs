@@ -491,6 +491,7 @@ pub(super) fn draw_background_quads(ctx: &mut FramePassCtx<'_, '_>, rects: Optio
 
 /// Draw the background rects of RECTS in RANGE, as `draw_background_quads`.
 pub(super) fn draw_background_range(ctx: &mut FramePassCtx<'_, '_>, rects: &Upload, range: std::ops::Range<u32>, opacity: f32) {
+    if ctx.ink_only { return; }
     if super::is_opaque(opacity) {
         rects.draw_quad_range(&mut ctx.pass, ctx.pipes.quad(), range);
         return;

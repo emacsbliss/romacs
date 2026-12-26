@@ -53,8 +53,11 @@ pub const LIGHT_DRAWS: &str = "render.light-draws";
 /// Boxes of light those draws had.
 pub const LIGHT_BOXES: &str = "render.light-boxes";
 
+/// Color passes begun, regardless of how many frames draw into each.
+pub const COLOR_PASSES: &str = "render.color-passes";
+
 /// Every count above.
-pub const COUNTS: [&str; 17] = [
+pub const COUNTS: [&str; 18] = [
     LIGHT_DRAWS,
     LIGHT_BOXES,
     ROWS_TESSELLATED,
@@ -62,6 +65,7 @@ pub const COUNTS: [&str; 17] = [
     CURSOR_ROWS,
     ROOT_REPLAYS,
     CHILD_REPLAYS,
+    COLOR_PASSES,
     ROWS_CACHE_BYTES,
     SURFACE_REPAINTS,
     GLYPHS_WALKED,
