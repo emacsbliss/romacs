@@ -163,6 +163,9 @@
     (cl-letf (((symbol-function 'romacs-server-native-waiting-p) #'always)
               ((symbol-function 'server-done) (lambda (&rest _) (list target nil))))
       (let ((server-clients nil)) (romacs-server--edit #'ignore)))
+    (should (= (window-point) 30)))
+  (romacs-buffer-switch-test--left-at-5 target
+    (let ((server-window nil) (server-raise-frame nil)) (server-switch-buffer target))
     (should (= (window-point) 30))))
 
 ;;; romacs-buffer-switch-parity-tests.el ends here

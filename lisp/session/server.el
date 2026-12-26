@@ -1695,13 +1695,9 @@ be a cons cell (LINENUMBER . COLUMNNUMBER)."
 			      (frame-terminal))))
 		'nomini 'visible (selected-window))))
 	    (condition-case nil
-                ;; If the client specified a new buffer position,
-                ;; treat that as an explicit point-move command, and
-                ;; override switch-to-buffer-preserve-window-point.
-                (let ((switch-to-buffer-preserve-window-point
-                       (if filepos
-                           nil
-                         switch-to-buffer-preserve-window-point)))
+                ;; The client's position is the buffer's own point, set as
+                ;; it was visited: it wins over the window's last place.
+                (let ((switch-to-buffer-preserve-window-point nil))
                   (switch-to-buffer next-buffer))
 	      ;; After all the above, we might still have ended up with
 	      ;; a minibuffer/dedicated-window (if there's no other).
