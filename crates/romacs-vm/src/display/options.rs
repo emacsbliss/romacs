@@ -544,8 +544,8 @@ impl Vm {
     }
     /// The least height a painted row can have: the default face's row
     /// height as the host realizes it, which every row reaches (the frame's
-    /// line, set only at a resize, can be taller after the default face
-    /// shrinks), else the frame's line. Kept per face revision.
+    /// line can be taller, until a redisplay follows a default face that
+    /// shrank), else the frame's line. Kept per face revision.
     pub(crate) fn min_row_height(&mut self) -> u32 {
         match self.display_faces() {
             Ok(table) => self.row_floor_of(&table),

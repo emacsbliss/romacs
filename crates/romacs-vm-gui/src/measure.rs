@@ -22,6 +22,9 @@ impl romacs_vm::LayoutHost for Host {
     fn measure_band(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<Vec<f32>, String> {
         self.borrow_engine()?.measure_band(input, columns)
     }
+    fn frame_cell(&mut self, face: &romacs_layout_input::Face) -> Result<Option<(u32, u32)>, String> {
+        self.borrow_engine()?.frame_metrics(face).map(Some)
+    }
     fn lay_out(&mut self, frame: &romacs_layout_input::FrameSnapshot, columns: &dyn romacs_layout_input::Columns) -> Result<Vec<romacs_vm::WindowEnd>, String> {
         self.borrow_engine()?.lay_out(frame, columns)
     }
