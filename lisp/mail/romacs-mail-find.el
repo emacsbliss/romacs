@@ -99,26 +99,27 @@ error or nil."
 
 ;;; Terms (pure)
 
+(defconst romacs-mail-find--breaks '(?\s ?\t ?\( ?\))
+  "The characters no term has outside double quotes, as the daemon reads one.")
+
 (defun romacs-mail-find--field-start (string)
-  "Index in STRING where its last term starts: after the last blank
-outside double quotes."
+  "Index in STRING where its last term starts: after the last of
+`romacs-mail-find--breaks' outside double quotes."
   (let ((start 0) (quoted nil))
     (dotimes (i (length string))
-      (pcase (aref string i)
-        (?\" (setq quoted (not quoted)))
-        ((or ?\s ?\t) (unless quoted (setq start (1+ i))))))
+      (cond ((eq (aref string i) ?\") (setq quoted (not quoted)))
+            ((and (not quoted) (memq (aref string i) romacs-mail-find--breaks)) (setq start (1+ i)))))
     start))
 
 (defun romacs-mail-find--field-end (string suffix)
   "Index in SUFFIX, the text after STRING, where STRING's last term ends:
-at the first blank outside double quotes."
+at the first of `romacs-mail-find--breaks' outside double quotes."
   (let ((quoted (cl-oddp (cl-count ?\" string :start (romacs-mail-find--field-start string))))
         (end nil))
     (dotimes (i (length suffix))
-      (unless end
-        (pcase (aref suffix i)
-          (?\" (setq quoted (not quoted)))
-          ((or ?\s ?\t) (unless quoted (setq end i))))))
+      (cond (end nil)
+            ((eq (aref suffix i) ?\") (setq quoted (not quoted)))
+            ((and (not quoted) (memq (aref suffix i) romacs-mail-find--breaks)) (setq end i))))
     (or end (length suffix))))
 
 (defun romacs-mail-find--matching (text candidates)
@@ -141,7 +142,7 @@ values; anything else to the prefixes it is part of."
               (romacs-mail-find--matching (match-string 2 field) tags))))
    ((string-match "\\`\\(-?folder:\\)\\(.*\\)" field)
     (let ((key (match-string 1 field)))
-      (mapcar (lambda (f) (concat key (if (string-match-p "[[:space:]\"]" f) (format "%S" f) f)))
+      (mapcar (lambda (f) (concat key (if (string-match-p "[[:space:]\"()]" f) (format "%S" f) f)))
               (romacs-mail-find--matching (match-string 2 field) folders))))
    ((string-match "\\`\\(-?date:\\)\\(.*\\)" field)
     (let ((key (match-string 1 field)))
@@ -152,8 +153,9 @@ values; anything else to the prefixes it is part of."
                   romacs-mail-find--keywords))))
 
 (defun romacs-mail-find--people-text (field)
-  "The text a `from:'/`to:' FIELD asks people for, or nil."
-  (and (string-match "\\`-?\\(?:from\\|to\\):\\(.+\\)" field)
+  "The text a `from:'/`to:' FIELD asks people for, or nil.  Those asked for
+by none are the ones with the most mail."
+  (and (string-match "\\`-?\\(?:from\\|to\\):\\(.*\\)" field)
        (match-string 1 field)))
 
 (defun romacs-mail-find-query-tags (query)

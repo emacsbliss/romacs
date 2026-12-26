@@ -2837,14 +2837,20 @@ refresh, and legacy row-view clearing."
                    '(10 . 17)))
     (should (equal (completion-boundaries "folder:\"Client" table nil " Projects\" tag:inbox")
                    '(0 . 10)))
-    (should (equal (completion-boundaries "from:ann" table nil " tag:inbox") '(0 . 0))))
+    (should (equal (completion-boundaries "from:ann" table nil " tag:inbox") '(0 . 0)))
+    ;; So does one in parentheses, whose own stay.
+    (should (equal (completion-boundaries "(from:bob or from:ali" table nil "ce) to:dan") '(13 . 2)))
+    (should (equal (completion-boundaries "(folder:\"A (b" table nil ") c\") to:dan") '(1 . 4))))
   (should (equal (romacs-mail-find--people-text "from:stef") "stef"))
-  (should-not (romacs-mail-find--people-text "from:"))
+  ;; Before a letter is typed these are those with the most mail.
+  (should (equal (romacs-mail-find--people-text "from:") ""))
+  (should-not (romacs-mail-find--people-text "tag:"))
   (let ((people (list (romacs-agent-rpc-object "name" "Ann Example" "address" "ann@example.org"))))
     (should (equal (romacs-mail-find--candidates "-to:ann" people nil nil) '("-to:ann@example.org"))))
   (should (equal (romacs-mail-find--candidates "tag:bug" nil '("inbox" "emacs-bugs" "unread") nil)
                  '("tag:emacs-bugs")))
   (should (equal (romacs-mail-find--candidates "folder:εργα" nil nil '("INBOX" "Έργα/Νέα")) '("folder:Έργα/Νέα")))
+  (should (equal (romacs-mail-find--candidates "folder:a" nil nil '("A(b)")) '("folder:\"A(b)\"")))
   (should (equal (romacs-mail-find--candidates "date:1" nil nil nil) '("date:1y..")))
   (should (equal (romacs-mail-find--candidates "fr" nil nil nil) '("from:")))
   (should-not (romacs-mail-find--candidates "subject:x" nil nil nil))
@@ -2903,6 +2909,25 @@ refresh, and legacy row-view clearing."
         (should-not (romacs-mail-address-at-point))
         (message-goto-body)
         (should-not (romacs-mail-address-at-point))))))
+
+;; Its query was what the list shows, which is nothing until then.
+(ert-deftest romacs-mail-search-can-be-saved-and-edited-before-its-answer ()
+  (romacs-mail-tests--with-daemon
+      (lambda (method params id)
+        (unless (equal method "search") (romacs-mail-tests--default-handler method params id)))
+    (save-window-excursion
+      (romacs-mail-connect)
+      (should (romacs-mail-tests--wait #'romacs-mail-connected-p))
+      (romacs-mail-search "from:ann")
+      (let ((romacs-mail-saved-searches nil) (asked nil))
+        (cl-letf (((get 'romacs-mail-saved-searches 'saved-value) nil)
+                  ((symbol-function 'read-string) (lambda (_prompt &optional initial &rest _) (or initial "")))
+                  ((symbol-function 'romacs-mail-search-read)
+                   (lambda (_prompt initial) (setq asked initial) (signal 'quit nil))))
+          (call-interactively #'romacs-mail-search-save)
+          (should (equal romacs-mail-saved-searches '((:name "from:ann" :query "from:ann"))))
+          (should (condition-case nil (progn (call-interactively #'romacs-mail-search-edit) nil) (quit t)))
+          (should (equal asked "from:ann")))))))
 
 (ert-deftest romacs-mail-search-live-hits-and-keep ()
   "A query typed shows its newest threads; rows show why they matched; RET keeps all."

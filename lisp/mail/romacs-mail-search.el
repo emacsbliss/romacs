@@ -254,6 +254,11 @@ they are asked again when their page is next read."
   "The (QUERY . FILTER) this list is asked for, else the one it shows."
   (or romacs-mail-search--pending (cons romacs-mail-search--query romacs-mail-search--filter)))
 
+(defun romacs-mail-search--query-wanted ()
+  "The whole query of this list, before its first answer and after a failed
+one too, or nil without any."
+  (or (car (romacs-mail-search--wanted)) romacs-mail-search--base-query))
+
 (defun romacs-mail-search-filtered-p ()
   "The filter the current search buffer has or is asked for, or nil."
   (or romacs-mail-search--filter (cdr romacs-mail-search--pending) (romacs-list-rows-filter-text)))
@@ -570,14 +575,14 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
 
 (defun romacs-mail-search-edit (query)
   "Search QUERY, read starting from this one."
-  (interactive (list (romacs-mail-search-read "Edit search: " romacs-mail-search--query))
+  (interactive (list (romacs-mail-search-read "Edit search: " (romacs-mail-search--query-wanted)))
                romacs-mail-search-mode)
   (romacs-mail-search query))
 
 (defun romacs-mail-search-save (name key)
   "Save this query as a saved search NAME, on KEY under the jump (none when empty).
 It persists in the image, as `romacs-option-save' does."
-  (interactive (list (read-string "Name: " romacs-mail-search--query)
+  (interactive (list (read-string "Name: " (romacs-mail-search--query-wanted))
                      (let ((key (read-string "Jump key (empty for none): ")))
                        (unless (or (string-empty-p key) (key-valid-p key))
                          (user-error "Not a key: %s" key))
@@ -587,14 +592,14 @@ It persists in the image, as `romacs-option-save' does."
   (romacs-option-save
    'romacs-mail-saved-searches
    (append romacs-mail-saved-searches
-           (list (append (list :name name :query romacs-mail-search--query)
+           (list (append (list :name name :query (romacs-mail-search--query-wanted))
                          (and (not (string-empty-p key)) (list :key key))))))
   (message "Saved search %s" name))
 
 (defun romacs-mail-search-refresh ()
   "Re-run the current (or pending) search query."
   (interactive nil romacs-mail-search-mode)
-  (pcase-let* ((`(,query . ,filter) (romacs-mail-search--wanted)) (whole (or query romacs-mail-search--base-query)))
+  (pcase-let* ((`(,query . ,filter) (romacs-mail-search--wanted)) (whole (romacs-mail-search--query-wanted)))
     (unless (or (romacs-desktop-view-refill) (null whole)) (romacs-mail-search--run whole nil (and query filter)))))
 
 (defun romacs-mail-search--with-last-message (action &optional thread)
