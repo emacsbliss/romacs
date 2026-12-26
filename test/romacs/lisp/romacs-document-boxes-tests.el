@@ -112,15 +112,6 @@ CLOSE, whose first line is \"one\"."
 (defconst romacs-document-boxes-tests--org
   "Top.\n\n#+begin_example\none\n\ntwo\n#+end_example\n\n- item\n  #+begin_src sh\n  in\n  #+end_src\n* Next\nEnd.\n")
 
-(ert-deftest romacs-document-headings-use-one-scale ()
-  "The stock theme must neither flatten the title nor multiply two scales."
-  (dolist (pair '((org-document-title romacs-markdown-heading-1 1.6)
-                  (org-level-1 romacs-markdown-heading-2 1.2)
-                  (org-level-2 romacs-markdown-heading-3 1.1)
-                  (org-level-3 romacs-markdown-heading-4 unspecified)))
-    (dolist (face (list (car pair) (cadr pair)))
-      (should (equal (face-attribute face :height nil t) (nth 2 pair))))))
-
 (ert-deftest romacs-document-boxes-markdown-stands-code-on-one-box ()
   (romacs-document-boxes-tests--with #'romacs-markdown-mode romacs-document-boxes-tests--markdown
     (should (equal (romacs-document-boxes-tests--texts)

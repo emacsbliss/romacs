@@ -41,6 +41,7 @@
 (defvar romacs-treesit--mode-languages)
 
 (require 'romacs-lexical)
+(require 'romacs-document-faces)
 (require 'seq)
 (require 'romacs-ui-faces)     ; a table's rules
 (require 'romacs-ui-card)      ; a code block's box
@@ -56,19 +57,20 @@
   "Delimiters, fences, list and quote markers, and table pipes.")
 (defface romacs-markdown-heading '((t :inherit bold))
   "Every heading; each level's face inherits it.")
-;; Use Outline's fallback colours directly.  Its themed faces already
-;; carry a relative height, which would multiply the document scale.
-(defface romacs-markdown-heading-1 '((t :inherit (romacs-markdown-heading font-lock-function-name-face) :height 1.6))
+(defface romacs-markdown-heading-1
+  '((t :inherit (romacs-markdown-heading romacs-document-title-size romacs-document-title)))
   "A level 1 heading.")
-(defface romacs-markdown-heading-2 '((t :inherit (romacs-markdown-heading font-lock-variable-name-face) :height 1.2))
+(defface romacs-markdown-heading-2
+  '((t :inherit (romacs-markdown-heading romacs-document-entry-size romacs-document-accent)))
   "A level 2 heading.")
-(defface romacs-markdown-heading-3 '((t :inherit (romacs-markdown-heading font-lock-keyword-face) :height 1.1))
+(defface romacs-markdown-heading-3
+  '((t :inherit (romacs-markdown-heading romacs-document-subheading-size romacs-document-text)))
   "A level 3 heading.")
-(defface romacs-markdown-heading-4 '((t :inherit romacs-markdown-heading))
+(defface romacs-markdown-heading-4 '((t :inherit (romacs-markdown-heading romacs-document-text)))
   "A level 4 heading.")
-(defface romacs-markdown-heading-5 '((t :inherit romacs-markdown-heading))
+(defface romacs-markdown-heading-5 '((t :inherit (romacs-markdown-heading romacs-document-text)))
   "A level 5 heading.")
-(defface romacs-markdown-heading-6 '((t :inherit romacs-markdown-heading))
+(defface romacs-markdown-heading-6 '((t :inherit (romacs-markdown-heading romacs-document-text)))
   "A level 6 heading.")
 (defface romacs-markdown-emphasis '((t :inherit italic))
   "Emphasis: *text*.")
