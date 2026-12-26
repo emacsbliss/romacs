@@ -17,13 +17,18 @@
   "During an auto-save, the source buffer and creation mode as (BUFFER . MODE).
 The native `write-region' uses this binding only in BUFFER.")
 
+(defvar romacs--auto-save-warned nil
+  "The (TICK . NAME) whose failed auto-save was already reported here.")
+(make-variable-buffer-local 'romacs--auto-save-warned)
+
 (defun romacs--auto-save-replace (file modes &optional text)
   "Install a plain recovery copy or list TEXT at FILE with creation MODES.
 The prelude runs without files.el.  Auto-save can create the sibling
 exclusively with the right modes while streaming the entire source."
   (when (directory-name-p file) (signal 'file-error (list "Is a directory" file)))
   (let* ((target (expand-file-name file))
-         (temp (format "%s.%d-%x.tmp" target (emacs-pid) (random most-positive-fixnum)))
+         (temp (format "%s.romacs-%d-%x.tmp" (file-name-directory target)
+                       (emacs-pid) (random most-positive-fixnum)))
          (romacs--auto-save-write (cons (current-buffer) modes))
          ours)
     (unwind-protect
@@ -106,13 +111,17 @@ SAVED-SIZE to be auto-saved over it; never with NO-MESSAGE."
                          (equal name buffer-auto-save-file-name)
                          (equal visited buffer-file-name))
                 (romacs--auto-saved-tick)
-                (setq buffer-saved-size (buffer-size)))))
+                (setq buffer-saved-size (buffer-size) romacs--auto-save-warned nil))))
           'saved)
-      (error
-       (ding)
-       (display-warning 'auto-save
-                        (format "Auto-saving %s: %s" (buffer-name b) (error-message-string err))
-                        :error)
+      ((error quit)
+       (when (buffer-live-p b)
+         (with-current-buffer b
+           (unless (equal romacs--auto-save-warned (cons tick name))
+             (setq romacs--auto-save-warned (cons tick name))
+             (ding)
+             (display-warning 'auto-save
+                              (format "Auto-saving %s: %s" (buffer-name) (error-message-string err))
+                              :error))))
        'failed))))
 
 (defun romacs--auto-save-buffer (name no-message announce)
