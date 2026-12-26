@@ -60,6 +60,22 @@ fn may_replace(cx: &mut Leaf<'_>, ok: Value, name: Value, operation: &str) -> st
     Ok(())
 }
 
+/// `barf_or_query_if_file_exists` asking: call OPERATION with ARGS, which
+/// allow the replacement of the second, once the user agrees to VERB to it.
+pub(super) fn ask_to_replace(cx: &mut Leaf<'_>, operation: &str, verb: &str, args: &[Value]) -> Step {
+    let f = cx.intern("yes-or-no-p");
+    let name = cx.string_text(args[1]).unwrap_or_default();
+    let question = cx.string(&format!("File {name} already exists; {verb} to it anyway? "));
+    let mut saved = vec![cx.intern(operation)];
+    saved.extend(args);
+    Step::Call { f, args: vec![question], then: replacement_answered, saved }
+}
+
+fn replacement_answered(cx: &mut Leaf<'_>, answer: Value, saved: &[Value]) -> Next {
+    if answer == Value::NIL { return Err(already_exists(cx, saved[2])); }
+    Ok(Step::Call { f: saved[0], args: saved[1..].to_vec(), then: super::RETURNED, saved: vec![] })
+}
+
 /// fileio.c `barf_or_query_if_file_exists` refusing an existing NAME.
 pub(super) fn already_exists(cx: &mut Leaf<'_>, name: Value) -> Fault {
     let message = cx.string("File already exists");
@@ -111,6 +127,10 @@ pub(super) fn copy_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> N
     if let Some(call) = handler(cx, file, "copy-file", args.clone())? { return call; }
     if let Some(call) = handler(cx, newname, "copy-file", args)? { return call; }
     utf8_file_names(cx, "filesave")?;
+    // HOST(fs::symlink_metadata, pure): `copy-file' asks about a name that is taken
+    if ok_if_already_exists.integer_value().is_some() && host::symlink_metadata(&target).is_ok() {
+        return Ok(ask_to_replace(cx, "copy-file", "copy", &[file, newname, Value::TRUE, keep_time, preserve_uid_gid, preserve_permissions]));
+    }
     let mut input = open_for_reading(&source)
         .map_err(|e| errno(cx, "Opening input file", &[file], &e))?;
     let status = input.stat().map_err(|e| errno(cx, "Input file status", &[file], &e))?;
@@ -122,7 +142,9 @@ pub(super) fn copy_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> N
     let preserve_mode = preserve_permissions != Value::NIL;
     #[cfg(target_os = "linux")]
     if preserve_mode && input.has_acl() {
-        return Err(Fault::unsupported("copy-file ACL preservation"));
+        // A file-error, which has `backup-buffer' copy the file another way.
+        let unkept = std::io::Error::from_raw_os_error(libc::EOPNOTSUPP);
+        return Err(errno(cx, "Copying access control list to", &[newname], &unkept));
     }
     let new_mask = status.mode() & if preserve_owner { 0o700 } else { 0o777 };
     let (mut output, existed) = open_target(cx, &target, (file, newname), ok_if_already_exists, &status, new_mask)?;

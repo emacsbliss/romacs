@@ -101,9 +101,11 @@ The local name is FILE's tail and keeps its text properties."
         (_ (nth 5 parts))))))
 
 (defun romacs-remote--expand-file-name (name &optional default-dir)
-  "Handle `expand-file-name' for remote NAME and DEFAULT-DIR."
+  "Handle `expand-file-name' for remote NAME and DEFAULT-DIR.
+An absolute NAME without a host is a local one, whatever DEFAULT-DIR is."
   (let ((dir (or default-dir default-directory)))
-    (if (or (romacs-remote-file-p name) (romacs-remote-file-p dir))
+    (if (or (romacs-remote-file-p name)
+            (and (romacs-remote-file-p dir) (not (file-name-absolute-p name))))
         (romacs--remote-expand-file-name name dir)
       (let ((inhibit-file-name-handlers (cons #'romacs-remote-file-name-handler inhibit-file-name-handlers))
             (inhibit-file-name-operation 'expand-file-name))
@@ -211,6 +213,11 @@ The local name is FILE's tail and keeps its text properties."
           ((null a2) t)
           (t (time-less-p (file-attribute-modification-time a2)
                           (file-attribute-modification-time a1))))))
+
+(defun romacs-remote--file-truename (filename)
+  "Handle `file-truename' for remote FILENAME; a directory name stays one."
+  (let ((true (romacs--remote-truename (expand-file-name filename))))
+    (if (directory-name-p filename) (file-name-as-directory true) true)))
 
 (defun romacs-remote--file-in-directory-p (file dir)
   "Handle `file-in-directory-p' for FILE and DIR."
@@ -381,13 +388,14 @@ the answers to them all come with the list.")
     (file-notify-add-watch . romacs-remote--watch-add)
     (file-notify-rm-watch . romacs-remote--watch-rm)
     (file-notify-valid-p . romacs-remote--watch-valid-p)
-    (file-ownership-preserved-p . ,(lambda (_f &optional _g) t))
+    ;; Not known here: a backup is made by copying, which keeps the file's own.
+    (file-ownership-preserved-p . ignore)
     (file-readable-p . ,(lambda (f) (romacs--remote-access (expand-file-name f) 4)))
     (file-regular-p . romacs-remote--file-regular-p)
     (file-remote-p . romacs-remote--file-remote-p)
     (file-symlink-p . romacs-remote--file-symlink-p)
     (file-system-info . ,(lambda (f) (condition-case nil (romacs--remote-statvfs (expand-file-name f)) (file-error nil))))
-    (file-truename . ,(lambda (f) (romacs--remote-truename (expand-file-name f))))
+    (file-truename . romacs-remote--file-truename)
     (file-writable-p . ,(lambda (f) (let ((e (expand-file-name f))) (if (romacs--remote-stat e t) (romacs--remote-access e 2) (romacs--remote-access (file-name-directory e) 2)))))
     (insert-directory . romacs-remote--insert-directory)
     (insert-file-contents . romacs-remote--insert-file-contents)

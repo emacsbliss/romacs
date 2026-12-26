@@ -424,11 +424,14 @@ to writing a completion function."
     ;; Determine, whether remote file names shall be completed.  They
     ;; shouldn't for external commands, or when in a pipe.  Respect
     ;; also `eshell-cmpl-remote-file-ignore', which could be set by
-    ;; the user.
-    (setq-local pcomplete-remote-file-ignore
-                (or eshell-cmpl-remote-file-ignore
-                    eshell-in-pipeline-p ; does not work
-                    (eshell-external-command-p (car args))))
+    ;; the user.  In a remote directory absolute names are the host's.
+    (let ((host (file-remote-p default-directory)))
+      (setq-local comint-file-name-prefix (or host ""))
+      (setq-local pcomplete-remote-file-ignore
+                  (or eshell-cmpl-remote-file-ignore
+                      (and (not host)
+                           (or eshell-in-pipeline-p ; does not work
+                               (eshell-external-command-p (car args)))))))
     ;; Convert arguments to forms that Pcomplete can understand.
     (cons (mapcar
            (lambda (arg)

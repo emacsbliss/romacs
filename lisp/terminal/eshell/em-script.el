@@ -185,14 +185,14 @@ top in order to make it into an executable script:
 (defun eshell/source (file &rest args)
   "Source a FILE in a subshell environment."
   (throw 'eshell-replace-command
-         (eshell--source-file file args t)))
+         (eshell--source-file (eshell-host-file-name file) args t)))
 
 (put 'eshell/source 'eshell-no-numeric-conversions t)
 
 (defun eshell/. (file &rest args)
   "Source a FILE in the current environment."
   (throw 'eshell-replace-command
-         (eshell--source-file file args)))
+         (eshell--source-file (eshell-host-file-name file) args)))
 
 (put 'eshell/. 'eshell-no-numeric-conversions t)
 

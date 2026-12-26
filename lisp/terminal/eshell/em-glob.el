@@ -359,8 +359,9 @@ character literally.
 This function is primarily intended for use within Eshell command
 forms.  If you want to use an ordinary string as a glob, use
 `eshell-extended-glob' instead."
-  (let ((globs (eshell-glob-convert glob))
-        eshell-glob-matches message-shown)
+  (let* ((globs (eshell-glob-convert glob))
+         (start (eshell-host-file-name (car globs)))
+         eshell-glob-matches message-shown)
     (unwind-protect
         ;; After examining GLOB, make sure we actually got some globs
         ;; before computing the results.  We can get zero globs for
@@ -369,7 +370,10 @@ forms.  If you want to use an ordinary string as a glob, use
         ;; the "~" is a home directory reference or part of a glob
         ;; (e.g. if the argument was assembled from variables).
         (when (cadr globs)
-          (apply #'eshell-glob-entries globs))
+          (apply #'eshell-glob-entries start (cdr globs))
+          (unless (eq start (car globs))
+            ;; As names without a host are typed.
+            (setq eshell-glob-matches (mapcar #'eshell-typed-file-name eshell-glob-matches))))
       (when message-shown
         (message nil)))
     (cond
@@ -378,7 +382,10 @@ forms.  If you want to use an ordinary string as a glob, use
      ((and eshell-error-if-no-glob (cadr globs))
       (error "No matches found: %s" glob))
      (t
-      (let ((result (substring-no-properties glob)))
+      (let ((result (substring-no-properties glob))
+            (host (get-text-property 0 'eshell-host glob)))
+        ;; For programs, which are given the name without it.
+        (when host (put-text-property 0 (length host) 'eshell-host host result))
         (if eshell-glob-splice-results (list result) result))))))
 
 (defun eshell-extended-glob (glob)

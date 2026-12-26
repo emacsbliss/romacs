@@ -617,8 +617,9 @@ marker for a file named TARGET."
           (unless (eshell-generic-target-p target)
             (setq target (eshell-function-target-create target))))
         target)
-    (let ((exists (get-file-buffer raw-target))
-          (buf (find-file-noselect raw-target t)))
+    (let* ((file (eshell-host-file-name raw-target))
+           (exists (get-file-buffer file))
+           (buf (find-file-noselect file t)))
       (with-current-buffer buf
         (when buffer-file-read-only
           (error "Cannot write to read-only file `%s'" raw-target))

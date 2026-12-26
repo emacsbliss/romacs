@@ -549,7 +549,7 @@ Possible variable references are:
       (unless end
         (throw 'eshell-incomplete "$<"))
       (forward-char)
-      (let* ((temp (make-temp-file temporary-file-directory))
+      (let* ((temp (eshell-host-file-name (file-local-name (make-nearby-temp-file "eshell-"))))
              (subcmd (or (eshell-unescape-inner-double-quote end)
                          (cons (point) end))))
         (prog1

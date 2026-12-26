@@ -55,12 +55,21 @@ def _error(code, message, number=None):
     return {"Error": {"code": code, "errno": number, "message": message}}
 
 
+def _encode(obj):
+    text = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        # A name that is not UTF-8. The client takes no lone surrogate.
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace").encode("utf-8")
+
+
 def _send_frame(out, obj):
-    raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    raw = _encode(obj)
     if len(raw) > MAX_FRAME and "Response" in obj:
         message = f"{len(raw)} bytes exceed the remote link's limit of {MAX_FRAME} per message"
         obj = {"Response": {"id": obj["Response"]["id"], "res": _error("Io", message)}}
-        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        raw = _encode(obj)
     flags = 0
     if len(raw) >= COMPRESS_THRESH:
         comp = zlib.compress(raw, 1)
@@ -237,6 +246,43 @@ def _check_agent(path, cancel_ev):
             raise OSError(f"Agent did not send RMTR: {detail}")
 
 
+def _replace_file(path, data, mode, group, cancel_ev):
+    """Write DATA beside PATH, then put it there. A GROUP it must have comes
+    before the bits of MODE for a group."""
+    parent = os.path.dirname(path) or "."
+    tmp = os.path.join(parent, f".{os.path.basename(path)}.romacs-tmp-{os.getpid()}-{time.time_ns()}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644 if mode is None else mode & 0o700)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            if group is not None and os.fstat(fd).st_gid != group:
+                os.fchown(fd, -1, group)
+            if mode is not None:
+                os.fchmod(fd, mode)
+        if DEPLOYING:
+            _check_agent(tmp, cancel_ev)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _keep_group(path, meta):
+    """Give the copy at PATH the group of META's file, or that group's bits to nobody."""
+    if os.stat(path).st_gid == meta.st_gid:
+        return
+    mode = stat.S_IMODE(meta.st_mode)
+    try:
+        os.chown(path, -1, meta.st_gid)
+    except OSError:
+        mode &= ~0o070
+    os.chmod(path, mode)
+
+
 def _handle_write_file(path, data_b64, offset, append, atomic, mode, cancel_ev):
     data = base64.b64decode(data_b64)
     replace = atomic and not append and offset is None
@@ -252,26 +298,15 @@ def _handle_write_file(path, data_b64, offset, append, atomic, mode, cancel_ev):
                 raise
         replace = meta is None or (meta.st_nlink == 1 and meta.st_uid == os.geteuid())
     if replace:
-        existing_mode = stat.S_IMODE(meta.st_mode) if meta else 0o644
-        parent = os.path.dirname(path) or "."
-        tmp = os.path.join(parent, f".{os.path.basename(path)}.romacs-tmp-{os.getpid()}-{time.time_ns()}")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else existing_mode)
+        kept = stat.S_IMODE(meta.st_mode) if meta and mode is None else mode
         try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-                stream.flush()
-                if mode is not None or meta:
-                    os.fchmod(fd, mode if mode is not None else existing_mode)
-            if DEPLOYING:
-                _check_agent(tmp, cancel_ev)
-            os.replace(tmp, path)
-        except Exception:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    else:
+            _replace_file(path, data, kept, meta.st_gid if meta else None, cancel_ev)
+        except OSError as e:
+            # The directory takes no new file, or a new file not the group.
+            if meta is None or e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+                raise
+            replace = False
+    if not replace:
         flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else (0 if offset is not None else os.O_TRUNC))
         fd = os.open(path, flags, mode if mode is not None else 0o644)
         with os.fdopen(fd, "wb") as stream:
@@ -504,6 +539,23 @@ def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
     return {"GrepMatches": matches}
 
 
+def _make_link(make, p):
+    """Make the link P asks for. What it replaces stays when MAKE fails."""
+    path = p["link_path"]
+    if not p["replace"] or not os.path.lexists(path) or (os.path.isdir(path) and not os.path.islink(path)):
+        make(p["target"], path)
+        return "Ok"
+    tmp = os.path.join(os.path.dirname(path), f".romacs-tmp-{os.getpid()}-{time.time_ns()}")
+    make(p["target"], tmp)
+    try:
+        os.replace(tmp, path)
+    finally:
+        # Still there when both were one file already.
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+    return "Ok"
+
+
 def _dispatch(out, rid, op, cancel_ev):
     try:
         if op == "Ping":
@@ -577,19 +629,14 @@ def _dispatch(out, rid, op, cancel_ev):
                 return _error("AlreadyExists", "File already exists", errno.EEXIST)
             if p["preserve_time"]:
                 shutil.copy2(p["from"], p["to"])
+                _keep_group(p["to"], os.stat(p["from"]))
             else:
                 shutil.copyfile(p["from"], p["to"])
             return "Ok"
         if kind == "Symlink":
-            if p["replace"] and os.path.lexists(p["link_path"]):
-                os.unlink(p["link_path"])
-            os.symlink(p["target"], p["link_path"])
-            return "Ok"
+            return _make_link(os.symlink, p)
         if kind == "HardLink":
-            if p["replace"] and os.path.lexists(p["link_path"]):
-                os.unlink(p["link_path"])
-            os.link(p["target"], p["link_path"])
-            return "Ok"
+            return _make_link(os.link, p)
         if kind == "SetModes":
             os.chmod(p["path"], p["mode"])
             return "Ok"

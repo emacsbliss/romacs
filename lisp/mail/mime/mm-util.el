@@ -661,7 +661,7 @@ If INHIBIT is non-nil, inhibit `mm-inhibit-file-name-handlers'."
   (and coding-system
        (coding-system-get coding-system 'mime-charset)))
 
-(defvar jka-compr-acceptable-retval-list)
+(declare-function jka-compr-succeeded-p "jka-compr" (prog status))
 (declare-function jka-compr-make-temp-name "jka-compr" (&optional local))
 
 (defun mm-decompress-buffer (filename &optional inplace force)
@@ -698,10 +698,11 @@ decompressed data.  The buffer's multibyteness must be turned off."
 	    (insert-buffer-substring cur)
 	    (condition-case err
 		(progn
-		  (unless (memq (apply #'call-process-region
-				       (point-min) (point-max)
-				       prog t (list t err-file) nil args)
-				jka-compr-acceptable-retval-list)
+		  (unless (jka-compr-succeeded-p
+			   prog
+			   (apply #'call-process-region
+				  (point-min) (point-max)
+				  prog t (list t err-file) nil args))
 		    (erase-buffer)
 		    (insert (mapconcat #'identity
 				       (split-string

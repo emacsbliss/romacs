@@ -1580,7 +1580,7 @@ This simply calls FUNC with the specified ARGS.  FUNC may be a symbol or
 a string naming a Lisp function."
   (when (stringp func)
     (setq func (intern func)))
-  (apply func args))
+  (apply func (eshell-convert-args args func)))
 
 (defvar eshell-last-output-end)         ;Defined in esh-mode.el.
 

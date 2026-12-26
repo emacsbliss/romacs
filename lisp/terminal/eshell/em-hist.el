@@ -367,6 +367,8 @@ unless a different file is specified on the command line.")
                    ref (1+ ref))))))))
    nil))
 
+(put 'eshell/history 'eshell-filename-arguments t)
+
 (defun eshell-put-history (input &optional ring at-beginning)
   "Put a new input line into the history ring."
   (unless ring (setq ring eshell-history-ring))

@@ -1,7 +1,7 @@
 //! GNU fileio.c save-side filesystem primitives. Native syscalls live behind
 //! Leaf; Lisp handlers return `Step::Call` so no evaluator runs inside a leaf.
 use super::{Fault, Leaf, Next, Step, Value};
-use super::copy_file::{already_exists, copy_staged, create_name, expand_target};
+use super::copy_file::{already_exists, ask_to_replace, copy_staged, create_name, expand_target};
 use super::file_error::errno;
 use super::filename::utf8_file_names;
 use crate::host;
@@ -174,26 +174,19 @@ fn rename_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     if let Some(call) = handler(cx, source_value, "rename-file", args.clone())? { return call; }
     if let Some(call) = handler(cx, target_value, "rename-file", args)? { return call; }
     utf8_file_names(cx, "filesave")?;
-    if overwrite.integer_value().is_some() {
-        // GNU can prompt after EEXIST. The leaf must never prompt or replace
-        // without confirmation; allow the non-colliding atomic operation.
-        match Leaf::filesave_rename(&source, &target, false) {
-            Ok(()) => return Ok(Step::Done(Value::NIL)),
-            Err(e) if e.raw_os_error() == Some(libc::EEXIST) => return Err(Fault::unsupported("rename-file interactive overwrite confirmation")),
-            // fileio.c:2809: past the no-replace rename, a non-nil
-            // OK-IF-ALREADY-EXISTS is t.
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => return across_devices(cx, source_value, target_value, Value::TRUE, &source),
-            Err(e) => return Err(errno(cx, "Renaming", &[source_value, target_value], &e)),
-        }
-    }
-    match Leaf::filesave_rename(&source, &target, overwrite != Value::NIL) {
+    let asks = overwrite.integer_value().is_some();
+    let replace = overwrite != Value::NIL && !asks;
+    match Leaf::filesave_rename(&source, &target, replace) {
         Ok(()) => Ok(Step::Done(Value::NIL)),
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-            let ok = if overwrite == Value::NIL { Value::NIL } else { Value::TRUE };
-            across_devices(cx, source_value, target_value, ok, &source)
+        // This comes before the kernel looks whether the name is taken.
+        // HOST(fs::symlink_metadata, pure): `rename-file' to another file system asks about a name that is taken
+        Err(e) if e.raw_os_error() == Some(libc::EXDEV) && (replace || host::symlink_metadata(&target).is_err()) => {
+            across_devices(cx, source_value, target_value, if replace { Value::TRUE } else { Value::NIL }, &source)
         }
-        // GNU queries before renaming, so EEXIST names only the destination.
-        Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Err(already_exists(cx, target_value)),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EEXIST | libc::EXDEV)) => {
+            if asks { return Ok(ask_to_replace(cx, "rename-file", "rename", &[source_value, target_value, Value::TRUE])); }
+            Err(already_exists(cx, target_value))
+        }
         Err(e) => Err(errno(cx, "Renaming", &[source_value, target_value], &e)),
     }
 }

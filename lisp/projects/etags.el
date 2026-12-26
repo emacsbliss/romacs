@@ -1278,7 +1278,7 @@ buffer-local values of tags table format variables."
                 (buffer-substring (match-beginning 1) (match-end 1)))))
       (if relative
 	  str
-	(expand-file-name str (file-truename default-directory))))))
+	(file-name-on-host str (file-truename default-directory))))))
 
 
 (defun etags-tags-completion-table () ; Doc string?
@@ -1585,8 +1585,9 @@ hits the start of file."
       (skip-chars-backward "^," beg)
       (when (looking-at "include$")
         ;; Expand in the default-directory of the tags table buffer.
-        (push (expand-file-name (convert-standard-filename
-                                 (buffer-substring beg (1- (point)))))
+        (push (file-name-on-host (convert-standard-filename
+                                  (buffer-substring beg (1- (point))))
+                                 default-directory)
               files)))
     (nreverse files)))
 

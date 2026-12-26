@@ -4210,19 +4210,17 @@ Considers buffers closer to the car of `buffer-list' to be more recent."
        (memq buffer1 (buffer-list))
        (not (memq buffer1 (memq buffer2 (buffer-list))))))
 
-(defun dired--filename-with-newline-p ()
+(defun dired--filename-with-newline-p (&optional directories)
   "Check whether a file name in this Dired buffer has a newline.
+With DIRECTORIES look at the names in those only.
 Return non-nil if at least one file name in this Dired buffer (including
 any Dired subdirectories in the buffer) contains a newline character
 (regardless of whether Dired displays the character as a literal newline
 or as \"\\n\")."
-  (if (length> dired-subdir-alist 1)
-      (let (res)
-        (catch 'found
-          (dolist (subdir dired-subdir-alist res)
-            (setq res (directory-files (car subdir) nil "\n"))
-            (and res (throw 'found res)))))
-    (directory-files default-directory nil "\n")))
+  (seq-some (lambda (directory) (directory-files directory nil "\n"))
+            (cond (directories)
+                  ((length> dired-subdir-alist 1) (mapcar #'car dired-subdir-alist))
+                  (t (list default-directory)))))
 
 (defun dired--remove-b-switch ()
   "Remove all variants of the `b' switch from `dired-actual-switches'.
@@ -4353,7 +4351,7 @@ TRASH non-nil means to trash the file instead of deleting, provided
                (unless (eq recursive 'always)
                  (let ((prompt
                         (format "Recursively %s %s? "
-				(if (and trash delete-by-moving-to-trash)
+				(if (file-goes-to-trash-p file trash)
 				    "trash"
 				  "delete")
 				(dired-make-relative file))))
@@ -4487,7 +4485,7 @@ only the marked files, or none if no files are marked."
 	 ;; Bind `dired-recursive-deletes' so that we can change it
 	 ;; locally according with the user answer within `dired-delete-file'.
 	 (dired-recursive-deletes dired-recursive-deletes)
-	 (trashing (and trash delete-by-moving-to-trash)))
+	 (trashing (and trash (seq-every-p (lambda (file) (file-goes-to-trash-p file trash)) files))))
     ;; canonicalize file list for pop up
     (setq files (mapcar #'dired-make-relative files))
     (if (dired-mark-pop-up
