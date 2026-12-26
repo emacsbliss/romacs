@@ -451,6 +451,19 @@ that holds the git whose command line has the word `hold' names, until
     (should (equal (vc-status-tests--read root "a.txt") "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"))
     (should (equal (vc-status-tests--git root "status" "--porcelain") ""))))
 
+;; A path names the directory now in its place too, and all that is in it.
+(ert-deftest vc-status-discards-no-file-below-the-one-asked-about ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--git root "rm" "-q" "b.txt")
+    (make-directory (expand-file-name "b.txt" root))
+    (vc-status-tests--write root "b.txt/new.txt" "work\n")
+    (vc-status-tests--git root "add" "-A")
+    (vc-status-tests--open root)
+    (goto-char (romacs-section-start (vc-status-tests--file 'staged "b.txt")))
+    (should (vc-status-tests--do #'vc-status-discard))
+    (should (equal (vc-status-tests--read root "b.txt/new.txt") "work\n"))
+    (should (equal (vc-status-tests--git root "status" "--porcelain") "D  b.txt\nA  b.txt/new.txt\n"))))
+
 (ert-deftest vc-status-discard-refused-when-the-file-moved-on ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "b.txt" "bee\nhive\n")

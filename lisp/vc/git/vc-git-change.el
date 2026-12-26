@@ -176,13 +176,16 @@ CALLBACK gets a list of (:file :old :status :added :deleted :binary
     (lambda () (mapc #'funcall stops))))
 
 (defun vc-git--change-only (file callback)
-  "A git callback giving CALLBACK its output narrowed to FILE's patch, or
-an error when FILE has none in it: never another file's patch."
+  "A git callback giving CALLBACK its output cut down to FILE's patch, or
+an error when FILE has none in it: never another file's patch.  A path
+also matches what is below it, in a directory put in its place."
   (lambda (out error)
     (let ((span (and out (with-current-buffer out (cdr (assoc file (vc-git--patch-spans)))))))
       (cond (error (funcall callback nil error))
             ((null span) (funcall callback nil (format "%s is not in this change; refresh the view" file)))
-            (t (with-current-buffer out (narrow-to-region (car span) (cdr span)))
+            (t (with-current-buffer out
+                 (delete-region (cdr span) (point-max))
+                 (delete-region (point-min) (car span)))
                (funcall callback out nil))))))
 
 (defun vc-git-change-patch (root base target entry callback &optional full)
