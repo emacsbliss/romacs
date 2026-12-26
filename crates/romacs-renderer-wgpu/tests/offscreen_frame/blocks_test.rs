@@ -13,21 +13,21 @@ use romacs_renderer_wgpu::cost;
 use super::row_cache_test::{Drawn, rows_equal_whole, whole};
 
 const WINDOW: DisplayWindowId = DisplayWindowId::new(1);
-const BASE: Color = Color::rgb(0.0, 0.0, 0.0);
+pub(super) const BASE: Color = Color::rgb(0.0, 0.0, 0.0);
 const FILL: Color = Color::rgb(0.0, 0.0, 1.0);
 const EDGE: Color = Color::rgb(0.0, 1.0, 0.0);
-const RAIL: Color = Color::rgb(1.0, 0.0, 0.0);
-const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
+pub(super) const RAIL: Color = Color::rgb(1.0, 0.0, 0.0);
+pub(super) const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
 const ROW: f32 = 10.0;
 const POINT: Option<Selected> = Some(Selected { row: 2, buffer: None });
 
-fn block(bounds: Rect) -> TextBlock {
+pub(super) fn block(bounds: Rect) -> TextBlock {
     TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None, selected: None }
 }
 
 /// LINES in one window at SCALE over BLOCKS, painted as text with no
 /// background is, a band of a face's own at the end of the second.
-fn frame(scale: f32, lines: &[&str], blocks: &[TextBlock]) -> FrameGlyphBuffer {
+pub(super) fn frame(scale: f32, lines: &[&str], blocks: &[TextBlock]) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(px::of(W) / scale, px::of(H) / scale);
     (frame.char_width, frame.char_height) = (6.0, ROW);
     frame.background = BASE;
@@ -50,7 +50,7 @@ fn frame(scale: f32, lines: &[&str], blocks: &[TextBlock]) -> FrameGlyphBuffer {
 }
 
 const BLANK: [&str; 5] = [""; 5];
-const TEXT: [&str; 5] = ["first", "mWiwWm", "third gW", "WWWWWWWW", "last"];
+pub(super) const TEXT: [&str; 5] = ["first", "mWiwWm", "third gW", "WWWWWWWW", "last"];
 
 fn rgb(color: Color) -> [u8; 3] {
     [color.r, color.g, color.b].map(|v| if v > 0.5 { 255 } else { 0 })

@@ -12,7 +12,7 @@ use std::time::Duration;
 use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
-use romacs_motion::{Cast, Cell, Change, Film, Grid};
+use romacs_motion::{Ask, Cast, Cell, Change, Film, Grid, LightTime};
 
 use super::WgpuRenderer;
 use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
@@ -21,6 +21,7 @@ use super::blocks::{pieces, repainted};
 use super::frame_pass::FrameParams;
 use super::glyphs::coverage_background_color;
 use super::layer_text::CoveragePaint;
+use super::lights::FrameLights;
 use super::overhang::{PageRuns, clip_coverage};
 use super::rows::Segment;
 use super::text_geometry::snap_glyph_origin;
@@ -31,7 +32,17 @@ pub struct PlayTime {
     pub grid: Grid,
     /// Since the grid began.
     pub at: Duration,
+    /// On `EventTime::on_clock`.
+    pub clock: Duration,
     pub moving: bool,
+}
+
+/// How long after a frame's time what it drew looks otherwise: its films, and
+/// its lights. Where nothing moves, no time for what would.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waits {
+    pub films: Option<Change<Duration>>,
+    pub lights: Ask,
 }
 
 /// The films of a frame being drawn: without a time, their stills.
@@ -197,22 +208,27 @@ impl FilmMark {
 }
 
 impl WgpuRenderer {
-    /// Draw the films of the next frame, root and child frames alike, at TIME.
+    /// Draw the films and lights of the next frame, root and child frames
+    /// alike, at TIME.
     pub fn set_play_time(&mut self, time: PlayTime) {
+        let PlayTime { grid, at, clock, moving } = time;
         self.films = FramePlay { time: Some(time), change: None };
+        self.lights = FrameLights { time: Some(LightTime { grid, at, clock, moving }), ..FrameLights::default() };
     }
 
-    /// How long after the frame's time a film it drew changes; if films do
-    /// not move, no time where one would.
-    pub fn take_play_wait(&mut self) -> Option<Change<Duration>> {
+    /// What the frame drawn since then waits for.
+    pub fn take_play_waits(&mut self) -> Waits {
         let FramePlay { time, change } = std::mem::take(&mut self.films);
-        change.zip(time).map(|(change, time)| change.map(|at| at.saturating_sub(time.at)))
+        let FrameLights { ask, .. } = std::mem::take(&mut self.lights);
+        let Some(time) = time else { return Waits::default() };
+        let wait = |change: Change<Duration>| change.map(|at| at.saturating_sub(time.at));
+        Waits { films: change.map(wait), lights: Ask { change: ask.change.map(wait), ..ask } }
     }
 
     /// Have ATLAS hold the picture of each of CAST for the frame being drawn:
     /// before the pass that shows them is submitted.
     pub(super) fn play_films(&mut self, cast: &Cast, atlas: &mut WgpuGlyphAtlas) {
-        let Some(PlayTime { grid, at, moving }) = self.films.time else {
+        let Some(PlayTime { grid, at, moving, .. }) = self.films.time else {
             for showing in cast.iter() { atlas.show_film(&self.queue, showing, showing.film().still()); }
             return;
         };
