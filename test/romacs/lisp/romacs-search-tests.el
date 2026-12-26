@@ -121,7 +121,7 @@
 
 (ert-deftest romacs-search-set-narrows-by-terms-on-the-line ()
   (with-temp-buffer
-    (insert "foo one\nfoo two\nbar two\nfoo Two three\n")
+    (insert "foo one\nfoo two\nbar two\nfoo Two three\nfoo Αντώνης\n")
     (let ((set (romacs-search-tests--set "foo")))
       (cl-flet ((lines (terms) (let ((narrowed (romacs-search-set-narrow set terms)))
                                  (romacs-search-set-scan narrowed)
@@ -130,8 +130,22 @@
         (should (equal '(2 4) (lines "two")))
         (should (equal '(4) (lines "Two")))
         (should (equal '(4) (lines "two thr")))
-        (should (equal '(1) (lines "!two")))
-        (should (equal '(1 2 4) (lines "")))))))
+        (should (equal '(1 5) (lines "!two")))
+        (should (equal '(5) (lines "αντωνης")))
+        (should (equal '(5) (lines "Αντω")))
+        (should (equal '() (lines "ΑΝΤΩ")))
+        (should (equal '(1 2 4 5) (lines "")))))))
+
+(ert-deftest romacs-search-set-narrows-a-long-line-in-one-reading ()
+  (with-temp-buffer
+    (insert "foo foo foo two\nfoo\n" (mapconcat #'identity (make-list 40 "foo") " ") " two\n")
+    (pcase-dolist (`(,term . ,kept) '(("two" . 43) ("zzq" . 0) ("!two" . 1)))
+      (let ((narrowed (romacs-search-set-narrow (romacs-search-tests--set "foo") term)) (read 0))
+        (cl-letf* ((row-p (symbol-function 'romacs-search-row-p))
+                   ((symbol-function 'romacs-search-row-p) (lambda (&rest line) (setq read (1+ read)) (apply row-p line))))
+          (romacs-search-set-scan narrowed))
+        (should (= kept (length (romacs-search-tests--list narrowed))))
+        (should (= 3 read))))))
 
 (ert-deftest romacs-search-set-knows-a-changed-text ()
   (with-temp-buffer

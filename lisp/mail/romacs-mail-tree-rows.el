@@ -44,9 +44,8 @@ What is asked for since does not count until it is drawn.")
 
 (defun romacs-mail-tree--narrow (filter only &optional answer)
   "Have the messages match the text FILTER and be from the sender ONLY, nil any.
-ANSWER says which match FILTER's words: a table (id -> match) the daemon
-gave, `asked' until it does, `failed' when it could not, and every message
-shows, as none is known not to match; or nil, by what is known of them here."
+ANSWER is the daemon's match table (id -> match), `failed' to show all
+on error, or nil to match from what is known of the rows here."
   (setq romacs-mail-tree--narrowing (and (or filter only) (list filter only answer))))
 
 (defun romacs-mail-tree--filter () "The filter's text, or nil." (car romacs-mail-tree--narrowing))
@@ -386,6 +385,13 @@ its graph drawn at its one of PLACES."
                      (not (eq (romacs-mail-tree--narrow-p width)
                               (eq romacs-list-rows-columns romacs-mail-tree--narrow-columns)))))
         (romacs-mail-tree--redisplay t)))))
+
+(defun romacs-mail-tree--same-shape-p (rows)
+  "Whether ROWS have the same ids in order and truncation as the drawn tree."
+  (and romacs-mail-tree--source (eq romacs-mail-tree--cut romacs-mail-tree--truncated)
+       (= (length romacs-mail-tree--rows) (length rows))
+       (cl-every (lambda (a b) (equal (gethash "id" a) (gethash "id" b)))
+                 romacs-mail-tree--rows rows)))
 
 (defun romacs-mail-tree--refresh-in-place (&optional ids)
   "Draw the shown rows again from their rows' current state, each in its place.

@@ -553,12 +553,12 @@ Refuse a switch if either the active or return mode has no equivalent."
 
 ;;; Relaunch, resume and continuation
 
-(defun romacs-agent--relaunch (session &optional before)
+(defun romacs-agent--relaunch (session &optional before message)
   "Run SESSION's harness anew, its conversation where its journal now has
 it (a rollback's, a renewal's): stopped first when it runs.  BEFORE, when
-given, is called just before the resume."
+given, runs just before resume.  MESSAGE is as in `romacs-agent-resume'."
   (unless (romacs-agent-cancelled session)
-    (let ((token (list before)))
+    (let ((token (list message)))
       (puthash session token romacs-agent--relaunching)
       (let ((gone (romacs-agent--relaunch-gone-p session)))
         (when (eq token (gethash session romacs-agent--relaunching))
@@ -573,12 +573,13 @@ given, is called just before the resume."
                      (signal (car err) (cdr err))))))))))
 
 (defun romacs-agent--resume-relaunch (session token before)
-  "Resume SESSION only if TOKEN still owns the relaunch after BEFORE."
+  "Resume SESSION if TOKEN still owns the relaunch after BEFORE.
+TOKEN holds the message flag for the resume."
   (when (eq token (gethash session romacs-agent--relaunching))
     (when (and before (not (romacs-agent-cancelled session))) (funcall before))
     (when (eq token (gethash session romacs-agent--relaunching))
       (remhash session romacs-agent--relaunching)
-      (unless (romacs-agent-cancelled session) (romacs-agent-resume session)))))
+      (unless (romacs-agent-cancelled session) (romacs-agent-resume session (car-safe token))))))
 
 (defun romacs-agent--not-stopped (session)
   "SESSION's old run did not stop for its relaunch: held still, so nothing
@@ -652,6 +653,7 @@ forking; one still held was never written and the new one takes its place."
   (cond ((romacs-agent--per-turn-p session) 'turn)
         ((process-live-p (romacs-agent-connection session)) 'attached)
         ((eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting) 'restart)
+        ((gethash (romacs-agent-id session) romacs-agent--note-hosts) 'resume)
         ((when-let* ((socket (romacs-agent-host-socket session))) (file-exists-p socket)) 'attach)
         (t 'resume)))
 
@@ -675,6 +677,9 @@ resumed, for a MESSAGE when non-nil (`romacs-agent-resume'); a per-turn
 harness goes on with its next message.  One a worker folds still goes on
 once it is folded."
   (pcase (romacs-agent--continuation session)
+    ('attached (when (and message (romacs-agent--records-ended-p session t))
+                 (romacs-agent--check-resume session)
+                 (romacs-agent--relaunch session nil t)))
     ;; A stopped supervisor leaves its socket behind.
     ('attach (unless (processp (romacs-agent--attach session 0))
                (romacs-agent-resume session message)))

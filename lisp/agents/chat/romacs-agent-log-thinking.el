@@ -46,7 +46,7 @@ at the end of a word if it can, or nil when the whole line fits."
 (defun romacs-agent-log--thinking-cutoff (text max-lines max-width)
   "Return the character offset in TEXT where its reasoning summary ends,
 or nil when TEXT fits within MAX-LINES lines and MAX-WIDTH columns.
-An ellipsis follows it: no space or punctuation comes before that."
+An ellipsis follows it: no space, punctuation or arrow comes before that."
   (let ((len (length text)) (pos 0) (lines 0) (limit (max 1 max-lines)) (cutoff nil))
     (while (and (< pos len) (not cutoff))
       (let* ((nl (string-search "\n" text pos))
@@ -58,7 +58,7 @@ An ellipsis follows it: no space or punctuation comes before that."
           (setq cutoff nl))
          (t (setq pos (if nl (1+ nl) len))))))
     (when cutoff
-      (let ((words (length (string-trim-right (substring text pos cutoff) "[] \t.,;:!?…–—-]+"))))
+      (let ((words (length (string-trim-right (substring text pos cutoff) "[] \t.,;:!?…→–—-]+"))))
         (if (> words 0) (+ pos words) cutoff)))))
 
 (defun romacs-agent-log--thinking-tail-start (start end width)

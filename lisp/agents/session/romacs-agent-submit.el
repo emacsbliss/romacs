@@ -214,7 +214,7 @@ what was done, or refuses it with the command's error."
 \(answer . ANSWER), answer it; (wait . DRAFT), wait for the answer of
 DRAFT, being admitted; `again', look again, as loading its session took
 its id meanwhile; or (admit SESSION DIGEST), admit it
-\(`romacs-agent--submit-admit').  An ended harness is `closed'."
+\(`romacs-agent--submit-admit')."
   (let* ((invalid (romacs-agent--intent-invalid intent))
          (id (and (not invalid) (romacs-agent--submit-item-id scope (plist-get intent :draft-id))))
          (digest (and id (romacs-agent--submit-digest session-id intent)))
@@ -235,8 +235,8 @@ its id meanwhile; or (admit SESSION DIGEST), admit it
                            (when (eq (plist-get answer :status) 'accepted)
                              (puthash id (list 'command (romacs-agent-id session) digest answer) romacs-agent--submit-drafts))
                            (cons 'answer answer))))
-                      ((romacs-agent--ended-p session)
-                       (cons 'answer (romacs-agent-submit-refused intent 'closed (romacs-agent--ended-text session))))
+                      ((romacs-agent-cancelled session)
+                       (cons 'answer (romacs-agent-submit-refused intent 'closed "This task was cancelled")))
                       (t (list 'admit session digest)))))))))
 
 (defun romacs-agent--submit-draft (scope session-id intent callback)
@@ -249,9 +249,8 @@ draft comes this way, and is known by its item id for the editor's run
 for its answer; one queued or written gets its answer again, nothing
 sent (unconfirmed, one cut short as it was sent); one named for another
 session or with other text, `conflict'.  Its session is found, loaded
-if it must be, before it is admitted (`romacs-agent--submit-admit'); one
-whose harness ended (`romacs-agent--ended-p') is `closed', nothing done
-\(`romacs-agent--submit-step')."
+if it must be, before it is admitted (`romacs-agent--submit-admit').
+A new message resumes an ended harness once queued."
   (let ((answered nil))
     (cl-flet ((answer (result)
                 (let ((inhibit-quit t))
@@ -287,7 +286,7 @@ TEXT or FILES something to send.  CALLBACK is called once, after this
 returns, with the answer, (:draft-id ID :status STATUS ...): STATUS
 `accepted', with :queued N while it waits, N its place in the queue; or
 `refused', with :reason and :message, and nothing done.  A reason is
-`invalid', `no-session', `closed' (its harness ended: resume it),
+`invalid', `no-session', `closed' (cancelled task),
 `conflict' (ID was sent before with other text: this text needs an id
 of its own) or `owner-unavailable'; `busy' is kept for an owner that
 refuses for now.  An id accepted before gets its answer again, nothing

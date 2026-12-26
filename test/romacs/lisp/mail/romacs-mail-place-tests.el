@@ -425,7 +425,8 @@ and find it again.  A list, which asks for its filter again, finds all there is.
                (lambda (asked params &optional callback &rest rest)
                  (if (equal asked method) (push callback waits) ; Also as it is typed.
                    (apply request asked params callback rest)))))
-      (should-not (romacs-mail-place-tests--type (if (eq view 'tree) "/ z z z RET" "/ n o t SPC t a g : z z z RET")))
+      ;; The tree retries on reconnect.  Its surviving message must still match.
+      (should-not (romacs-mail-place-tests--type (if (eq view 'tree) "/ p l a n s RET" "/ n o t SPC t a g : z z z RET")))
       (should waits)
       (funcall gone))
     (romacs-mail-disconnect)

@@ -11,10 +11,10 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-fzf)
 (require 'seq)
 (require 'subr-x)
 
-(declare-function romacs-agent-complete-flex "romacs-agent-complete-engine" (query table))
 (declare-function project-current "project" (&optional maybe-prompt directory))
 (declare-function project-files "project" (project &optional dirs))
 (defvar project-files-relative-names)
@@ -103,45 +103,30 @@ A file's is relative to DIR, or outside it from `~/'."
                   (push (list text "open file") files))))))))
     (nconc (and region (list region)) (nreverse modified) (nreverse files) (nreverse others))))
 
-(defun romacs-agent-complete-paths--literal (query table)
-  "The entries of TABLE that contain QUERY, in either case."
-  (let ((completion-ignore-case t)
-        (completion-regexp-list (list (regexp-quote query))))
-    (all-completions "" table)))
-
-(defun romacs-agent-complete-paths--matches (query table)
-  "Find literal or abbreviated QUERY matches in TABLE."
-  (if (string-empty-p query) table
-    (or (romacs-agent-complete-paths--literal query table)
-        (romacs-agent-complete-flex query table))))
-
-(defvar romacs-agent-complete-paths--last nil
-  "The last search of an index, (FILES QUERY LITERAL . MATCHES): its
-matches, containing QUERY when LITERAL, else abbreviated by it.")
-
-(defun romacs-agent-complete-paths--narrow (query files)
-  "As `romacs-agent-complete-paths--matches' of QUERY in the index FILES.
-What matches a longer query matched the one it goes on from: each key
-reads the last one's matches, not the index."
+(defun romacs-agent-complete-paths--matches (query files)
+  "FILES that QUERY abbreviates in either case, best first, as completion
+ranks file names (`romacs-fzf-all-completions'); all of them, in their
+order, for no QUERY.  FILES is read once while it stays the same list."
   (if (string-empty-p query) files
-    (pcase-let* ((`(,index ,before ,literal . ,matches) romacs-agent-complete-paths--last)
-                 (on (and (eq index files) before (string-prefix-p before query)
-                          ;; What it escaped is another query's.
-                          (not (string-suffix-p "\\" before))))
-                 (found (unless (and on (not literal))
-                          (romacs-agent-complete-paths--literal query (if on matches files)))))
-      (cdddr (setq romacs-agent-complete-paths--last
-                   (cl-list* files query (and found t)
-                             (or found (romacs-agent-complete-flex query (if (and on (not literal)) matches files)))))))))
+    (romacs--fzf-filter files query t romacs-fzf-parallel-threshold)))
+
+(defun romacs-agent-complete-paths--matching-buffers (query rows)
+  "The buffer ROWS that QUERY abbreviates in either case, still the most
+recent first.  They are matched apart from the files, whose list stays read."
+  (romacs-match-rows rows (mapconcat (lambda (word) (concat "'" word)) (split-string (downcase query)) " ") '(0)))
 
 (defun romacs-agent-complete-paths--top (name files)
-  "Keep the exact NAME even beyond the first 80 matching FILES."
+  "The first 80 of FILES for NAME, the one so named before all, whatever
+its characters mean to a search (`!', `^')."
   (let* ((query (if (equal name "./region") "region" name))
-         (matches (romacs-agent-complete-paths--narrow query files))
-         (matches (if (string-suffix-p "/" query) (remove query matches) matches)))
-    (seq-take (if (and (not (string-empty-p query)) (member query matches))
-                  (cons query (remove query matches))
-                matches)
+         (matches (romacs-agent-complete-paths--matches query files)))
+    (seq-take (cond ((string-empty-p query) matches)
+                    ((string-suffix-p "/" query) (remove query matches))
+                    ((or (member query matches)
+                         ;; A search reads these as syntax, so may miss the name.
+                         (and (string-match-p "[!'^$|\\]" query) (member query files)))
+                     (cons query (remove query matches)))
+                    (t matches))
               80)))
 
 (defun romacs-agent-complete-paths (session query exclude files-for)
@@ -161,9 +146,7 @@ reads the last one's matches, not the index."
               (file (romacs-agent-complete-paths--label path)))
           (unless (or (gethash file seen) (and directory (not (string-empty-p suffix))))
             (push (list (concat "@" file suffix) (if directory "directory" "file")) rows))))
-      (append (mapcar (lambda (key) (assoc key buffers))
-                      (romacs-agent-complete-paths--matches name (mapcar #'car buffers)))
-              (nreverse rows)))))
+      (append (romacs-agent-complete-paths--matching-buffers name buffers) (nreverse rows)))))
 
 (provide 'romacs-agent-complete-paths)
 ;;; romacs-agent-complete-paths.el ends here

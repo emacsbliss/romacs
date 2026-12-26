@@ -7,7 +7,7 @@
 //! made again from the list. The lists stay the truth: what Lisp writes
 //! to them it writes as GNU's code does.
 //! An index holds Values as bits only, read while it is current. `fzf`'s alone
-//! outlives a collection, which marks its lists for it.
+//! outlives a collection, as long as its lists do.
 use crate::{Result, Value, Vm, data::Conses, table::watch::Watch};
 
 pub(crate) mod custom;

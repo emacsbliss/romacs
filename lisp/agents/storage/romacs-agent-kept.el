@@ -363,6 +363,9 @@ supervisor runs, else its journal read on here."
           (cond
            ((when-let* (((romacs-agent--ring-host-p session))
                         (status (romacs-agent--read-status session)))
+              ;; A dead ring has no replay of the run notes that switched harnesses.
+              (when-let* ((name (gethash "harness" manifest)))
+                (setf (romacs-agent-harness session) (intern name) (romacs-agent-driver session) nil))
               (let ((st (romacs-agent--apply-status session status)))
                 (setf (romacs-agent-state session)
                       (if (or (eq st 'ended) (romacs-agent--host-dead-p session))
