@@ -34,5 +34,20 @@ Return the buffer's text after each, or the error's symbol."
     (should (equal (undo-steps--run "X" #'undo-only #'beginning-of-buffer undo)
                    '("aXaa\nbbb\n" "aaa\nbbb\n" "aaa\nbbb\n" user-error)))))
 
+(defun undo-steps--insert-at-end ()
+  "Insert a line at the end, as a command that adds an import."
+  (save-excursion (goto-char (point-max)) (insert "import\n")))
+
+(defun undo-steps--region-undo ()
+  "`undo' in the first line."
+  (goto-char 1)
+  (push-mark (pos-eol) t t)
+  (undo))
+
+(ert-deftest undo-steps-the-first-undo-in-a-region-undoes ()
+  "A change outside the region leaves no step of its own."
+  (should (equal (undo-steps--run "X" #'undo-steps--insert-at-end #'undo-steps--region-undo)
+                 '("aXaa\nbbb\n" "aXaa\nbbb\nimport\n" "aaa\nbbb\nimport\n"))))
+
 (provide 'undo-steps-tests)
 ;;; undo-steps-tests.el ends here

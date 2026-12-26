@@ -3891,6 +3891,9 @@ list can be applied to the current buffer."
             (setq ulist (and (consp equiv) equiv)))))
       (setq undo-elt (car ulist))
       (cond
+       ;; Point saved with a change outside the region: no step of its own.
+       ((and (integerp undo-elt) (null (car selective-list)))
+        nil)
        ((null undo-elt)
         ;; Don't put two nils together in the list
         (when (car selective-list)
