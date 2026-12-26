@@ -19,6 +19,7 @@
 (defvar eshell-history-file-name)
 (defvar eshell-last-dir-ring-file-name)
 (defvar eshell-virtual-targets)
+(defvar dired-vc-rename-file)
 (defvar eshell-aliases-file)
 (defvar eshell-user-names)
 (defvar eshell-user-timestamp)
@@ -324,6 +325,26 @@ Do so for commands evaluated by a program, then for typed ones."
                                              (eshell-remote-command-tests--meant-by 'insert-file-contents 0 (format "byte-recompile-directory %s 0" tmp))))
                        (list (concat default-directory "file.el"))))
         (should (equal searched (list (concat "/mock:local:" tmp))))))))
+
+(ert-deftest eshell-remote-command-renames-the-hosts-file ()
+  "A buffer that visits it goes on to the host's new name."
+  (eshell-remote-command-tests--with-mock-dir
+    (write-region "text" nil (concat tmp "/a") nil 'silent)
+    (let ((dired-vc-rename-file nil) (buffer (find-file-noselect (concat default-directory "a"))))
+      (unwind-protect
+          (progn (eshell-remote-command-tests--result (format "dired-rename-file %s/a %s/b t" tmp tmp))
+                 (should (equal (buffer-file-name buffer) (concat default-directory "b"))))
+        (kill-buffer buffer)))))
+
+(ert-deftest eshell-remote-command-renames-the-hosts-directory ()
+  "Its Dired buffer goes on to the host's new name."
+  (eshell-remote-command-tests--with-mock-dir
+    (make-directory (concat tmp "/old"))
+    (let ((dired-vc-rename-file nil) (buffer (dired-noselect (concat default-directory "old"))))
+      (unwind-protect
+          (progn (eshell-remote-command-tests--result (format "dired-rename-file %s/old %s/new t" tmp tmp))
+                 (should (equal (buffer-local-value 'default-directory buffer) (concat default-directory "new/"))))
+        (kill-buffer buffer)))))
 
 (defun eshell-remote-command-tests--complete (&rest commands)
   "Complete COMMANDS in an Eshell; return them and the names looked up."
