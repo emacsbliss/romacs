@@ -29,6 +29,8 @@
 (defvar-local vc-status--commit-view nil "The staged change shown beside a message buffer.")
 (defvar-local vc-status--commit-windows nil "The window layout before committing.")
 
+(defvar-local vc-status--commit-prefill nil "The old message put in a message buffer to edit.")
+
 (defun vc-status--drop-draft (message-buffer message)
   "Drop MESSAGE-BUFFER and its staged change unless its text changed."
   (when (and (buffer-live-p message-buffer)
@@ -77,13 +79,19 @@
   (interactive nil log-edit-mode)
   (vc-status--run-commit vc-status--commit-status (buffer-string) vc-status--commit-keys (current-buffer)))
 
-(defun vc-status--prefill (buffer revision)
-  "Fill message BUFFER with REVISION's message when empty."
+(defun vc-status--prefill (buffer revision keys)
+  "Fill message BUFFER with REVISION's message when empty and still for KEYS."
   (vc-call-backend (vc-change-backend-name vc-change--change) 'commit-message (vc-status--root) revision
                    (lambda (text _error)
                      (when (and text (buffer-live-p buffer))
                        (with-current-buffer buffer
-                         (when (= (buffer-size) 0) (insert text) (goto-char (point-min))))))))
+                         (when (and (= (buffer-size) 0) (eq vc-status--commit-keys keys))
+                           (insert (setq vc-status--commit-prefill text))
+                           (goto-char (point-min))))))))
+
+(defun vc-status--drop-prefill ()
+  "Empty this message buffer while it has only the old message put there."
+  (when (equal (buffer-string) vc-status--commit-prefill) (erase-buffer)))
 
 (defun vc-status--show-staged (root base)
   "Show the staged change of ROOT from BASE below the selected window."
@@ -102,13 +110,15 @@
                           'shadow))
 
 (defun vc-status--compose (keys &optional prefill)
-  "Compose a commit message for KEYS, prefilling from PREFILL when empty."
+  "Compose a commit message for KEYS, prefilling from PREFILL when empty.
+A draft left in the buffer stays, an old message nobody edited does not."
   (let* ((status (current-buffer))
          (root (vc-status--root))
          (base (plist-get vc-status--data :oid))
          (buffer (get-buffer-create (format "*commit message: %s*" (abbreviate-file-name (directory-file-name root)))))
          (windows (current-window-configuration)))
-    (when (and prefill (= (buffer-size buffer) 0)) (vc-status--prefill buffer prefill))
+    (with-current-buffer buffer (vc-status--drop-prefill))
+    (when (and prefill (= (buffer-size buffer) 0)) (vc-status--prefill buffer prefill keys))
     (log-edit #'vc-status--message-done nil nil buffer 'log-edit-mode)
     (with-current-buffer buffer
       (setq default-directory root

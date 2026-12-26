@@ -717,6 +717,28 @@ that holds the git whose command line has the word `hold' names, until
     (vc-status-tests--visit-change)
     (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots)) '("a.txt")))))
 
+;; One buffer has every message: what an amend left there is not the next's.
+(ert-deftest vc-status-commit-takes-no-message-left-by-an-amend ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "b.txt" "bee\nhive\n")
+    (vc-status-tests--git root "add" "b.txt")
+    (let* ((status (vc-status-tests--open root))
+           (compose (lambda (command)
+                      (set-buffer status)
+                      (funcall command)
+                      (set-buffer (window-buffer (selected-window)))
+                      (let ((deadline (+ (float-time) 1)))
+                        (while (and (= (buffer-size) 0) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+                      (buffer-string))))
+      (should (equal (string-trim (funcall compose #'vc-status-amend)) "one"))
+      (should (equal (funcall compose #'vc-status-commit) ""))
+      ;; The amend's answer comes once the buffer is the commit's.
+      (set-buffer status)
+      (vc-status-amend)
+      (should (equal (funcall compose #'vc-status-commit) ""))
+      (insert "draft")
+      (should (equal (funcall compose #'vc-status-amend) "draft")))))
+
 (ert-deftest vc-status-extends-rewords-and-fixes-up ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "b.txt" "bee\nhive\n")
