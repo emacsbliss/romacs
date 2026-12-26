@@ -20,6 +20,7 @@
 (require 'romacs-mail-find)
 (require 'romacs-mail-look)
 (require 'romacs-page)
+(require 'romacs-pane-header)
 (require 'romacs-working)
 
 (defun romacs-mail-search-field-lead (base)
@@ -48,10 +49,19 @@ there."
   (romacs-ui-block (propertize "No matching threads." 'face 'romacs-mail-muted)
                    :id 'none :pad (list (romacs-page-field-edge romacs-mail-find-measure) 0 0 0)))
 
+(defun romacs-mail-search-field--named-p (base width)
+  "Whether the name of this list's buffer has BASE and is whole beside a header
+line of WIDTH columns: what is about it has 48% of these, its icons and the
+mode's name among them (`embedded_name_budget' in pane_header/cut.rs)."
+  (let ((name (buffer-name)))
+    (and (string-search (concat ": " base "*") name)
+         (<= (string-width name) romacs-pane-header-name-width)
+         (<= (+ (string-width name) 7 2 (string-width mode-name)) (/ (* 48 width) 100)))))
+
 (defun romacs-mail-search-field-header (base filter pending asked busy commands)
   "The header line of a list of BASE's threads: the keys of COMMANDS, first
 things first, and, where its field is out of sight, what that says, less a BASE
-the buffer's name has.  FILTER is
+that the buffer's name beside it has.  FILTER is
 what narrows them, or nil, PENDING if it does not yet; the first command is
 then to clear it.  ASKED says that threads are still to come, and
 BUSY that the daemon works."
@@ -60,7 +70,7 @@ BUSY that the daemon works."
                       ;; Drawn as large as the list.
                       ((= 0 (romacs-ui-zoom)) (window-body-width window))
                       ((/ (window-body-width window t) (default-font-width)))))
-         (base (if (string-search (concat ": " base "*") (buffer-name)) "" base))
+         (base (if (romacs-mail-search-field--named-p base width) "" base))
          (clear (if filter (string-width (romacs-key-hints (take 1 commands) 'romacs-mail-muted width)) 0))
          (more (if asked (propertize " ..." 'face 'romacs-mail-count) "")) (mark (if busy (concat " " (romacs-working-mark 4)) ""))
          (lead (if (and window (romacs-list-rows-headed-p window)) (concat more mark)

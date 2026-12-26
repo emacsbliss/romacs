@@ -474,9 +474,12 @@ nothing having been searched for that."
     (set-window-start nil (point-min))
     (should-not (string-search "lamps" (romacs-mail-search--header-line)))
     (romacs-mail-search-field-tests--scroll-to 0)
-    ;; The buffer's name before it has the query this narrows, and `l' looks
-    ;; like a 1.
-    (should (string-match-p "\\` *[^ *[:alnum:]]? / lamps · L clear filter .*/ filter" (substring-no-properties (romacs-mail-search--header-line))))
+    ;; Of what this narrows only where the buffer's name, which has it, is whole
+    ;; before that.  `l' looks like a 1.
+    (pcase-dolist (`(,width . ,before) '((160 . "") (80 . "\\*")))
+      (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+        (should (string-match-p (format "\\` *[^ *[:alnum:]]? %s ?/ lamps · L clear filter .*/ filter" before)
+                                (substring-no-properties (romacs-mail-search--header-line))))))
     ;; Point on the first row brings nothing back by itself.
     (let ((start (window-start)))
       (run-hooks 'post-command-hook)

@@ -2450,8 +2450,7 @@ restore on \\[keyboard-quit]."
           (should (romacs-mail-search-filtered-p))
           (should (equal (romacs-mail--all-shown (romacs-mail-search--target)) '("tag:emacs-devel vibe" . "1.0000000000000001")))
           (let ((hdr (romacs-mail-tests--list-header)))
-            ;; The buffer's name beside it has the query.
-            (should (string-prefix-p (concat (string-trim-right (romacs-mail-icon 'search 'romacs-mail-section)) " / vibe · L ") (string-trim-left hdr)))
+            (should (string-search " tag:emacs-devel / vibe · L " hdr))
             (should (string-match-p "L clear filter" hdr)))
           ;; Re-filtering replaces the filter over the base query (never stacks parentheses).
           (romacs-mail-search-filter "local")
