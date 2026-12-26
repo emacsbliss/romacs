@@ -18,7 +18,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
-use romacs_layout_input::{FaceHandle, LineNumbers, PointPlace, Rooms, Row, Spacing, TextSlice, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, Inlined, LineNumbers, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
 
 /// What a layout works with beside its snapshot: the lines kept, the
 /// faces realised, and the fonts.
@@ -185,9 +185,8 @@ struct Placed {
 impl Placed {
     /// The row as a block's box needs it, in a text AREA, no
     /// prefix before it when BARE.
-    fn line(&self, area: Rect, bare: bool, rooms: &Rooms) -> crate::blocks::Line {
+    fn line(&self, area: Rect, bare: bool, (sides, inline): (Sides, Option<&Inlined>)) -> crate::blocks::Line {
         let (seen, row) = (&self.seen, &self.row);
-        let (sides, inline) = (rooms.at(seen.start), rooms.inline(seen.start));
         let origin = area.x + if seen.rtl { self.shift } else { -self.shift };
         let text_end = if row.continued { seen.start + row.end } else { seen.end };
         let over = self.y - self.top;
@@ -195,7 +194,7 @@ impl Placed {
         crate::blocks::Line {
             bytes: seen.start + row.restart.at..text_end + usize::from(!row.continued && seen.newline), text_end,
             top: area.y + self.top, bottom: area.y + self.top + row.height,
-            room: crate::blocks::Around { left: sides.left.into(), over, right: sides.right.into(), under },
+            room: crate::blocks::Around { sides, over, under },
             origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
             row: row.ops.clone(), reordered: row.lie.as_ref().is_some_and(|lie| lie.spans.is_some()),
             parts: inline.zip(row.lie.clone()).map(|(line, on)| crate::blocks::Parts { line: line.boxes.clone(), blocks: line.blocks.clone(), on }),
@@ -409,8 +408,9 @@ pub(crate) fn spaced(spacing: Spacing, (ascent, height, cell, space): Metrics) -
 /// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, on the rows PLACED
 /// there. Only a byte inside a row is looked for by walking it.
 fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<Vec<TextBlock>, String> {
-    let Some(gutter) = placed.first().map(|first| first.row.x0 - f32::from(pass.rooms.at(first.seen.start).left)) else { return Ok(vec![]) };
-    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), &pass.rooms)).collect();
+    let beside = |placed: &Placed| frame.geom.beside(snapshot.line_numbers.as_ref(), placed.seen.start, pass.rooms.at(placed.seen.start));
+    let Some(gutter) = placed.first().map(|first| beside(first).0) else { return Ok(vec![]) };
+    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), (beside(placed).1, pass.rooms.inline(placed.seen.start)))).collect();
     let outside: Vec<_> = (0..snapshot.blocks.len()).map(|at| pass.rooms.outside(at)).collect();
     crate::blocks::boxes(snapshot, &outside, (window, area, gutter), &lines, &mut |at, byte| {
         let Placed { seen, row, .. } = &placed[at];
