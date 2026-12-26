@@ -106,6 +106,7 @@ fn completed_mailboxes_select_only_their_own_mail() {
         ("sales-vip@example.org", "bob@example.org"),
         ("\"ann@example.org,\" <\"a b\"@evil.example>", "bob@example.org"),
         ("a-b@evil.example", "bob@example.org"),
+        ("Someone <\"a@b\"@evil.example>", "bob@example.org"),
     ];
     let (_dir, mut conn) = indexed(people.into_iter().enumerate().map(|(i, (from, to))| {
         let id = format!("m{i}@test.org");
@@ -122,6 +123,9 @@ fn completed_mailboxes_select_only_their_own_mail() {
     assert_eq!(count("from:sales*vip@example.org"), 1);
     assert_eq!(count(r#"from:"<a b@evil.example>""#), 0);
     assert_eq!(count(r#"from:"<\"a b\"@evil.example>""#), 1);
+    assert_eq!(count(r#"from:"\"a b\"@evil.example""#), 1);
+    assert_eq!(count(r#"from:"\"a@b\"@evil.example""#), 1);
+    assert_eq!(count(r#"from:"Alice Example Org <john@unrelated.test>""#), 1);
     assert_eq!(count("to:alice@example.org"), 2);
     assert_eq!(count("from:<alice@host>"), 1);
     assert_eq!(count("to:<alice@host>"), 0);

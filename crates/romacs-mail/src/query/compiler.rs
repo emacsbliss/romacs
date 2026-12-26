@@ -106,12 +106,17 @@ pub(crate) fn exact_mailbox(term: &Term) -> Option<(&str, i64)> {
     if local.is_empty() || domain.is_empty() || value.ends_with('*') {
         return None;
     }
-    // Brackets delimit even quoted local parts with spaces or another @.
-    if bracketed.is_none()
-        && (local.contains('@') || address.contains(['<', '>']) || address.contains(char::is_whitespace)
-            || !domain.contains('.') || domain.split('.').any(str::is_empty))
-    {
-        return None;
+    if bracketed.is_none() {
+        // The index preserves local-part quotes, including any spaces or @ inside.
+        let quoted = local.starts_with('"') && local.ends_with('"');
+        if !quoted && (local.contains(['@', '<', '>']) || local.contains(char::is_whitespace)) {
+            return None;
+        }
+        if domain.contains(['<', '>']) || domain.contains(char::is_whitespace)
+            || !domain.contains('.') || domain.split('.').any(str::is_empty)
+        {
+            return None;
+        }
     }
     Some((address, role))
 }
