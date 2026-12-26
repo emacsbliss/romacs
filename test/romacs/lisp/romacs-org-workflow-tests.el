@@ -65,3 +65,15 @@
     (goto-char (point-min))
     (org-table-recalculate 'all)
     (should (equal "$9.50" (string-trim (org-table-get-field 2))))))
+
+(ert-deftest romacs-org-repeat-without-deadline ()
+  (let* ((today (org-today))
+         (date (calendar-gregorian-from-absolute (+ 2 today)))
+         (org-agenda-show-future-repeats t)
+         (org-agenda-skip-scheduled-repeats-after-deadline t)
+         (org-prefix-format-compiled '(nil "")))
+    (with-temp-buffer
+      (setq buffer-file-name (expand-file-name "repeat.org" temporary-file-directory))
+      (insert "* TODO Repeat\nSCHEDULED: <" (format-time-string "%Y-%m-%d") " +1d>\n")
+      (org-mode)
+      (should (= 1 (length (org-agenda-get-scheduled)))))))

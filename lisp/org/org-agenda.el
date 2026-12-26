@@ -6580,14 +6580,12 @@ scheduled items with an hour specification like [h]h:mm."
                        ;; FIXME: Backwards-compatibility.
                        (eq org-agenda-skip-scheduled-if-deadline-is-shown
                            'repeated-after-deadline))
-               (let ((deadline
-                      (time-to-days
-                       (when (org-element-property :deadline el)
-                         (org-time-string-to-time
-                          (org-element-interpret-data
-                           (org-element-property :deadline el)))))))
-		 (when (and (or (<= (org-agenda--timestamp-to-absolute s) deadline)
-                                (not (= schedule current)))
+               (when-let* ((stamp (org-element-property :deadline el))
+                           (deadline (time-to-days
+                                      (org-time-string-to-time
+                                       (org-element-interpret-data stamp)))))
+                 (when (and (or (<= (org-agenda--timestamp-to-absolute s) deadline)
+                                (/= schedule current))
                             (> current deadline))
                    (throw :skip nil))))
 	     (when (pcase org-agenda-skip-scheduled-if-deadline-is-shown
