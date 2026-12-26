@@ -193,7 +193,7 @@ still change that."
                 (or romacs-mail-search--base-query (car (romacs-mail-search--wanted)) "")
                 filter (and (null romacs-mail-search--filter) (cdr romacs-mail-search--pending) 'romacs-mail-count)
                 (if romacs-mail-search--pending (propertize " ..." 'face 'romacs-mail-count) "")
-                (if (or (null romacs-mail-search--source) (romacs-mail-syncing-p))
+                (if (or (and romacs-mail-search--pending (null romacs-mail-search--source)) (romacs-mail-syncing-p))
                     (concat " " (romacs-working-mark 4)) "")
                 (max 0 (- width (if filter (+ clear-w 4) 4)))))
          (room (- width (string-width lead) 4))
