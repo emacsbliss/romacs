@@ -280,6 +280,30 @@ newer press of the button keeps its release, and any button closes one."
       (should (equal unread-command-events (list (cons 'no-record click) '(no-record . item))))
       (should (equal (recorded nil 'down ?x) (list ?a ?x))))))
 
+(ert-deftest romacs-panel-click-menu-at-the-pointer-on-a-nested-panel ()
+  "A menu at the pointer and one at the same explicit pixel agree on the root."
+  (let* ((root (selected-frame))
+         (panel (romacs--create-frame `((parent-frame . ,root) (left . 83) (top . 41))))
+         (inner (romacs--create-frame `((parent-frame . ,panel) (left . 21) (top . 22))))
+         place)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--pointer-over) (lambda () (cons inner '(13 . 12)))))
+          (dolist (position (list t (list '(13 12) inner)))
+            (setq place nil)
+            (romacs-panel-click-tests--answer
+             (lambda (window)
+               (setq place (buffer-local-value 'romacs-click-menu--place (window-buffer window)))
+               (list ?\r))
+             (lambda () (x-popup-menu position romacs-panel-click-tests--copy-or-move)))
+            (should (equal place '(117 . 75))))
+          ;; Batch frames have one-pixel cells.  Round only on the root.
+          (cl-letf (((symbol-function 'frame-char-width) (lambda (frame) (if (eq frame root) 10 8)))
+                    ((symbol-function 'frame-char-height) (lambda (frame) (if (eq frame root) 20 16)))
+                    ((symbol-function 'frame-internal-border-width) (lambda (_) 2)))
+            (should (equal (mouse-position-in-root-frame) '(11 . 3)))))
+      (delete-frame inner t)
+      (delete-frame panel t))))
+
 (ert-deftest romacs-panel-click-a-question-s-letters-answer-it ()
   "Dropped on Dired or Org, a file's question is answered by a letter,
 which its row shows."
