@@ -214,3 +214,24 @@
                 (org-edit-src-abort)))
           (kill-buffer source)
           (delete-file file))))))
+
+(ert-deftest romacs-org-agenda-capture-goto-date ()
+  (let* ((file (make-temp-file "datetree" nil ".org"))
+         (org-capture-templates
+          (list (list "d" "Day" 'entry (list 'file+olp+datetree file) "* Note")))
+         (org-capture-use-agenda-date t)
+         (org-overriding-default-time nil))
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (insert (propertize "Day" 'day (calendar-absolute-from-gregorian '(4 5 2037))))
+            (goto-char (point-min))
+            (org-agenda-mode)
+            (org-capture '(4) "d")
+            (should (string-search "2037-04-05" (buffer-string)))
+            (should-not org-overriding-default-time)))
+      (when-let* ((buf (find-buffer-visiting file)))
+        (with-current-buffer buf (set-buffer-modified-p nil))
+        (kill-buffer buf))
+      (delete-file file))))

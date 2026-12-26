@@ -730,15 +730,15 @@ agenda will use the date at point as the default date.  Then, a
 `C-1' prefix will tell the capture process to use the HH:MM time
 of the day at point (if any) or the current HH:MM time."
   (interactive "P")
-  (cond
-   ((equal goto '(4))  (org-capture-goto-target keys))
-   ((equal goto '(16)) (org-capture-goto-last-stored))
-   (t
-    (let* ((org-overriding-default-time
-            (if (and org-capture-use-agenda-date (eq major-mode 'org-agenda-mode))
-                (org-get-cursor-date (equal goto 1))
-              org-overriding-default-time))
-           (orig-buf (current-buffer))
+  (let ((org-overriding-default-time
+         (if (and org-capture-use-agenda-date (eq major-mode 'org-agenda-mode))
+             (org-get-cursor-date (equal goto 1))
+           org-overriding-default-time)))
+    (cond
+     ((equal goto '(4)) (org-capture-goto-target keys))
+     ((equal goto '(16)) (org-capture-goto-last-stored))
+     (t
+      (let* ((orig-buf (current-buffer))
 	   (annotation (if (and (boundp 'org-capture-link-is-already-stored)
 				org-capture-link-is-already-stored)
 			   (plist-get org-store-link-plist :annotation)
@@ -804,7 +804,7 @@ of the day at point (if any) or the current HH:MM time."
                             (copy-marker org-clock-marker)))
 	    (error "Could not start the clock in this capture buffer")))
 	(when (org-capture-get :immediate-finish)
-	  (org-capture-finalize))))))))
+	  (org-capture-finalize)))))))))
 
 (defun org-capture-get-template ()
   "Get the template from a file or a function if necessary."
