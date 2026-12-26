@@ -1200,14 +1200,12 @@ newest first."
     (car answers)))
 
 (ert-deftest romacs-agent-submit-admission-a-quit-in-the-send-sends-at-most-once ()
-  ;; C-g as the line goes: the draft may have gone, so it is unconfirmed
-  ;; and goes no second time, its retry answered the same.
   (romacs-agent-submit-admission-tests--with
    (lambda (session)
      (let ((intent (romacs-agent-submit-admission-tests--intent "cut short")) (once t))
-       (cl-letf (((symbol-function 'romacs-agent--line)
-                  (lambda (&rest args)
-                    (apply #'romacs-agent-submit-admission-tests--record args)
+       (cl-letf (((symbol-function 'romacs-agent--line) #'romacs-agent-submit-admission-tests--harness-line)
+                 ((symbol-function 'process-send-string) (lambda (_ wire)
+                    (romacs-agent-submit-admission-tests--record session (json-parse-string (gethash "journal" (json-parse-string wire))))
                     (when once (setq once nil) (signal 'quit nil)))))
          (should (eq (plist-get (car (romacs-agent-submit-admission-tests--quitting session intent)) :status)
                      'unconfirmed))
@@ -1342,15 +1340,17 @@ newest first."
        (should (eq (plist-get (caar next) :status) 'accepted))))))
 
 (ert-deftest romacs-agent-submit-admission-a-cut-send-is-unconfirmed-over-the-wire ()
-  ;; A draft whose line is cut short by a quit, sent through the service:
-  ;; its result is unconfirmed, which the remote chat keeps, never taken.
   (romacs-agent-submit-admission-tests--serving
    (lambda (session connect _ask)
      (let* ((client (funcall connect "cut"))
             (source (romacs-agent-remote--make :client client))
             (intent (romacs-agent-submit-admission-tests--intent "cut short"))
             (got nil))
-       (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (signal 'quit nil))))
+       (cl-letf (((symbol-function 'romacs-agent--line) #'romacs-agent-submit-admission-tests--harness-line)
+                 ((symbol-function 'process-send-string)
+                  (let ((send (symbol-function 'process-send-string)))
+                    (lambda (process wire)
+                      (if (eq process (romacs-agent-connection session)) (signal 'quit nil) (funcall send process wire))))))
          (romacs-agent-log-source-submit source session intent (lambda (answer) (setq got answer)))
          (romacs-agent-submit-admission-tests--await (lambda () got)))
        (should (eq (plist-get got :status) 'unconfirmed))

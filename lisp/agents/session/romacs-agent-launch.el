@@ -187,7 +187,7 @@ Both encodings use the same request id and turn uuid."
         (unwind-protect
             (progn (romacs-agent--commit-request session id) (setq fence nil))
           (when fence (romacs-agent-checkpoint-deferred session fence))))
-      (romacs-agent--sent (lambda () (romacs-agent--line session wire record))))
+      (romacs-agent--sent (lambda () (romacs-agent--line session wire record)) t))
     ;; Written: what fails after is said, never a failed write.
     (when (eq connection (romacs-agent-connection session))
       (when (stringp turn-uuid) (puthash session turn-uuid romacs-agent--turn-uuids))
