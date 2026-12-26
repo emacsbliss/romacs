@@ -240,7 +240,15 @@ impl Leaf<'_> {
     pub(crate) fn remote_expand_file_name(&mut self, name: Value, default_dir: Value) -> Out {
         let name_s = self.string_text(name)?;
         let dir_s = if default_dir == Value::NIL { None } else { Some(self.string_text(default_dir)?) };
-        let Some(rp) = remote_base(&name_s, dir_s.as_deref()) else { return Ok(name) };
+        let on_host = self.variable_or_nil("absolute-file-names-on-host")? != Value::NIL;
+        let (name_s, rp) = match (remote_base(&name_s, dir_s.as_deref()), dir_s.as_deref().and_then(parse_remote_path)) {
+            (Some(rp), _) => (name_s, rp),
+            (None, Some(dir)) if on_host => {
+                let named = dir.with_localname(name_s);
+                (named.format(), named)
+            }
+            _ => return Ok(name),
+        };
         let needs_home = name_s.contains('~') || rp.localname.is_empty() || !rp.localname.starts_with('/');
         let home = if needs_home {
             self.remote_call("Expanding remote file name", &rp, |remote, quit| remote.remote_home(&rp, quit))?

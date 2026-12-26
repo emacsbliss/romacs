@@ -20,6 +20,24 @@ fn an_absolute_name_in_a_remote_directory_is_local() {
     assert_eq!(eval(&mut vm, source), r#"("/etc/hosts" "/etc/hosts" t "/mock:h:/tmp/x" "/mock:other:/x")"#);
 }
 
+/// What a command typed in Eshell names is on the host of its directory.
+#[test]
+fn an_absolute_name_is_the_hosts_where_lisp_says_so() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"(progn
+      (setq romacs-remote-mode t
+            file-name-handler-alist '(("\\`/mock:" . romacs-remote-file-name-handler))
+            absolute-file-names-on-host t
+            default-directory "/mock:h:/tmp/")
+      (list (expand-file-name "/a/../etc/hosts")
+            (equal (expand-file-name "~/x") (expand-file-name "/mock:h:~/x"))
+            (expand-file-name "x")
+            (expand-file-name "/mock:other:/x")
+            (expand-file-name "/x" "/")))"#;
+    assert_eq!(eval(&mut vm, source), r#"("/mock:h:/etc/hosts" t "/mock:h:/tmp/x" "/mock:other:/x" "/x")"#);
+}
+
 /// The id may be anyone's here: this test's own process, say.
 #[test]
 fn a_process_id_of_another_host_is_not_signalled_here() {
