@@ -56,6 +56,8 @@ Call `romacs-sides-refresh' when either side changes.")
 
 (defun romacs-sides-click (event)
   "Follow the place pressed and released by EVENT, if still there."
+  ;; Only a press on a side's own rows means anything.
+  (declare (completion ignore))
   (interactive "e")
   (let* ((pos (event-start event)) (at (posn-point pos))
          (buffer (window-buffer (posn-window pos))))

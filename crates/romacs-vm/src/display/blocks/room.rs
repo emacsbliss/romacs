@@ -9,6 +9,8 @@ use std::ops::Range;
 
 /// The last two boxes a question found to keep no room. A box is on many runs
 /// of its text, by itself and around the boxes in it: it is looked at once.
+// CELL(Passing): On the stack of one question, asked under a shared borrow of the
+// VM: no collection runs before it is gone.
 pub(super) type Without = Cell<[Value; 2]>;
 
 impl Vm {
