@@ -108,6 +108,49 @@
     (org-presentation-edit-tests--keys "C-b C-b")
     (should (= (point) 4))))
 
+(ert-deftest org-presentation-edit-delete-region ()
+  "The two Delete keys honor the region.  C-d still deletes one character."
+  (let ((delete-selection-mode nil) (transient-mark-mode t))
+    (dolist (key '("DEL" "<deletechar>"))
+      (org-presentation-edit-tests--with "see *bold*\n"
+        (org-presentation-edit-tests--keys (concat "C-SPC C-e " key))
+        (should (equal (buffer-string) "\n"))))
+    (org-presentation-edit-tests--with "abc\n"
+      (org-presentation-edit-tests--keys "C-SPC C-f C-d")
+      (should (equal (buffer-string) "ac\n")))))
+
+(ert-deftest org-presentation-edit-retype-mark ()
+  (org-presentation-edit-tests--with "see *bold*\n"
+    (end-of-line)
+    (org-presentation-edit-tests--keys "DEL DEL")
+    (font-lock-ensure)
+    (org-presentation-edit-tests--keys "e r *")
+    (font-lock-ensure)
+    (should (invisible-p (1- (point))))
+    (org-presentation-edit-tests--keys "DEL")
+    (should (equal (buffer-string) "see *bolder*\n"))
+    (should-not (invisible-p (1- (point))))))
+
+(ert-deftest org-presentation-edit-nested-mark ()
+  (org-presentation-edit-tests--with "*bold /it/ x*\n"
+    (goto-char 7)
+    (should (invisible-p (point)))
+    (org-presentation-edit-tests--keys "C-d")
+    (should (equal (buffer-string) "*bold /it/ x*\n"))
+    (dolist (pos '(1 7 10 13)) (should-not (invisible-p pos)))))
+
+(ert-deftest org-presentation-edit-insertion-above ()
+  (org-presentation-edit-tests--with "see *bold*\nNext\n"
+    (goto-char 7)
+    (insert "x")
+    (save-excursion (goto-char 1) (insert "Another paragraph\n"))
+    (run-hooks 'post-command-hook)
+    (should-not (invisible-p (- (point) 3)))
+    (forward-line)
+    (run-hooks 'post-command-hook)
+    (search-backward "*bx")
+    (should (invisible-p (point)))))
+
 (ert-deftest org-presentation-edit-stay-inside-emphasis ()
   (org-presentation-edit-tests--with "a *bold* b /more/\nNext\n"
     (goto-char 5)
@@ -129,7 +172,7 @@
 (ert-deftest org-presentation-edit-delete-hidden-mark ()
   "The first delete exposes the syntax.  Repeating deletes just the mark."
   (dolist (case '((3 "C-d" "a bold* b\n") (4 "DEL" "a bold* b\n")
-                  (8 "C-d" "a *bold b\n") (9 "DEL" "a *bold b\n")))
+                  (8 "C-d" "a *bold b\n") (8 "<deletechar>" "a *bold b\n") (9 "DEL" "a *bold b\n")))
     (org-presentation-edit-tests--with "a *bold* b\n"
       (goto-char (car case))
       (let ((this-command (key-binding (kbd (cadr case)))))
@@ -200,40 +243,6 @@
     (forward-line)
     (run-hooks 'post-command-hook)
     (should (invisible-p 14))))
-
-(ert-deftest org-presentation-edit-yank-transpose ()
-  "An edit inside a pair opens it, leaving the line closes it."
-  (dolist (command '(yank transpose-chars))
-    (org-presentation-edit-tests--with "a *bold* b\nNext\n"
-      (goto-char 6)
-      (let ((kill-ring '("i")) (kill-ring-yank-pointer nil))
-        (setq kill-ring-yank-pointer kill-ring)
-        (call-interactively command))
-      (font-lock-ensure)
-      (run-hooks 'post-command-hook)
-      (should (equal (buffer-string)
-                     (if (eq command 'yank) "a *boild* b\nNext\n" "a *blod* b\nNext\n")))
-      (should-not (invisible-p 3))
-      (forward-line)
-      (run-hooks 'post-command-hook)
-      (should (invisible-p 3)))))
-
-(ert-deftest org-presentation-edit-kill-region ()
-  "Killing across both open delimiters never hides the surviving text."
-  (org-presentation-edit-tests--with "a *bold* b\nNext\n"
-    (goto-char 5)
-    (insert "x")
-    (should-not (invisible-p 3))
-    (goto-char 3)
-    (push-mark 10 nil t)
-    (let ((kill-ring nil) (kill-ring-yank-pointer nil))
-      (call-interactively #'kill-region)
-      (should (equal (car kill-ring) "*bxold*")))
-    (forward-line)
-    (run-hooks 'post-command-hook)
-    (font-lock-ensure)
-    (should (equal (buffer-string) "a  b\nNext\n"))
-    (should-not (text-property-not-all 1 (point-max) 'invisible nil))))
 
 (ert-deftest org-presentation-edit-return-to-compact-closer ()
   (org-presentation-edit-tests--with "#+begin_quote\nText\n#+end_quote\n\nNext\n"

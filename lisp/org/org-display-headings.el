@@ -118,7 +118,7 @@ Nil keeps it breathing while the buffer has focus.")
 
 (defvar-local romacs-org-chrome--installed nil "Buffer that installed heading display, or nil.")
 (defvar-local romacs-org-chrome--editing nil
-  "Last edit position and temporary delimiter overlays on its line.")
+  "Marker on the edited line followed by its temporary delimiter overlays.")
 (defvar-local romacs-org-chrome--active-l1 nil "Marker at active level-1 heading start, or nil.")
 (defvar-local romacs-org-chrome--active-l1-end nil "Marker at next level-1 heading after cached section.")
 
@@ -446,6 +446,7 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
 
 (defun romacs-org-chrome--close-emphasis ()
   "Drop the visibility overrides without touching shared or refontified text."
+  (when romacs-org-chrome--editing (set-marker (car romacs-org-chrome--editing) nil))
   (mapc #'delete-overlay (cdr romacs-org-chrome--editing))
   (setq romacs-org-chrome--editing nil))
 
@@ -454,34 +455,44 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
   (unless (<= (pos-bol) (car romacs-org-chrome--editing) (pos-eol))
     (romacs-org-chrome--close-emphasis)))
 
+(defun romacs-org-chrome--show-mark (beg end)
+  "Override invisibility on BEG..END until the line closes or the mark is deleted."
+  (let ((ov (make-overlay beg end nil t)))
+    ;; An unlisted category overrides invisible=t even after Font Lock.
+    (overlay-put ov 'invisible 'org-editing)
+    (overlay-put ov 'evaporate t)
+    ov))
+
 (defun romacs-org-chrome--open-emphasis (left right)
-  "Show the delimiters around LEFT and RIGHT, either side of an edit.
+  "Show hidden marks around LEFT and RIGHT, returning non-nil if any opened.
 Inserted text between them need not have been fontified yet."
-  ;; The other mark can be outside a narrowing.
   (save-restriction
+    ;; The other mark can be outside a narrowing.
     (when (buffer-narrowed-p) (widen))
-    (when-let* ((start (car (org-find-text-property-region left 'org-emphasis)))
-                (end (cdr (org-find-text-property-region right 'org-emphasis)))
-                (stop (1- end)))
-      (when (and (eq (char-after start) (char-after stop))
-                 (eq t (get-char-property start 'invisible))
-                 (eq t (get-char-property stop 'invisible)))
-        ;; Query-replace can visit several lines in a single command.
-        (when romacs-org-chrome--editing (romacs-org-chrome--leave-line))
-        (setq romacs-org-chrome--editing (cons right (cdr romacs-org-chrome--editing)))
-        (dolist (pos (list start stop))
-          (let ((ov (make-overlay pos (1+ pos) nil t)))
-            ;; An unlisted category overrides invisible=t even after Font Lock.
-            (overlay-put ov 'invisible 'org-editing)
-            (overlay-put ov 'evaporate t)
-            (push ov (cdr romacs-org-chrome--editing))))
-        t))))
+    (when-let* ((pos (car (org-find-text-property-region left 'org-emphasis)))
+                (end (cdr (org-find-text-property-region right 'org-emphasis))))
+      ;; Query-replace can visit several lines in a single command.
+      (when romacs-org-chrome--editing (romacs-org-chrome--leave-line))
+      ;; One span can contain nested pairs or a newly retyped closer.
+      (let (opened)
+        (while (< pos end)
+          (let ((next (next-single-char-property-change pos 'invisible nil end)))
+            (when (eq t (get-char-property pos 'invisible))
+              (unless romacs-org-chrome--editing
+                (setq romacs-org-chrome--editing (list (copy-marker right t))))
+              (push (romacs-org-chrome--show-mark pos next) (cdr romacs-org-chrome--editing))
+              (setq opened t))
+            (setq pos next)))
+        opened))))
 
 (defun org-display-reveal-before-delete (n)
   "Show a hidden emphasis mark instead of deleting it for a single step N."
   (let ((pos (if (< n 0) (1- (point)) (point))))
     (and (= (abs n) 1) (<= (point-min) pos) (< pos (point-max))
          (eq t (get-char-property pos 'invisible))
+         ;; C-d deliberately ignores the active region (bindings.el).
+         (or (eq this-original-command 'delete-char)
+             (not delete-active-region) (not (org-region-active-p)))
          (romacs-org-chrome--open-emphasis pos pos))))
 
 ;;;; Lifecycle & hooks

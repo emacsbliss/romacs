@@ -16906,15 +16906,13 @@ overwritten, and the table is not marked as requiring realignment."
 
 (defun org-delete-backward-char (N)
   "Like `delete-backward-char', insert whitespace at field end in tables.
-A single delete first reveals a hidden emphasis mark.  In tables, realign
-if the field filled the column and the deletion might narrow it."
+The first press on a hidden emphasis mark shows it and deletes nothing.
+Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
   (interactive "p")
   (save-match-data
     (cond
      ((and org-display--active (org-display-reveal-before-delete (- N))))
-     ((and (= N 1)
-           (not overwrite-mode)
-           (not (org-region-active-p))
+     ((and (= N 1) (not overwrite-mode) (not (org-region-active-p))
            (not (eq (char-before) ?|))
            (save-excursion (skip-chars-backward " \t") (not (bolp)))
            (looking-at-p ".*?|")
@@ -16925,12 +16923,14 @@ if the field filled the column and the deletion might narrow it."
 
 (defun org-delete-char (N)
   "Like `delete-char', but insert whitespace at field end in tables.
-A single delete first reveals a hidden emphasis mark.  In tables, realign
-if the field filled the column and the deletion might narrow it."
+The first press on a hidden emphasis mark shows it and deletes nothing.
+Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
   (interactive "p")
   (save-match-data
     (cond
      ((and org-display--active (org-display-reveal-before-delete N)))
+     ((eq this-original-command 'delete-forward-char)
+      (funcall-interactively #'delete-forward-char N current-prefix-arg))
      ((or (/= N 1)
 	  (eq (char-after) ?|)
 	  (save-excursion (skip-chars-backward " \t") (bolp))

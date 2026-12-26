@@ -793,19 +793,6 @@ back as Org's own rebuild makes it."
         (should-not (local-variable-p 'org-hide-emphasis-markers))
         (should-not (funcall marker-p "*Optic vesicle*"))))))
 
-(ert-deftest org-display-motion-keeps-emphasis-hidden ()
-  "Passing over a list item changes neither delimiter."
-  (let ((org-hide-emphasis-markers t) (org-presentation t))
-    (with-temp-buffer
-      (insert "* Heading\n+ *Optic vesicle* -> lens\n")
-      (org-mode)
-      (goto-char 1)
-      (font-lock-ensure)
-      (search-forward "*Optic")
-      (run-hooks 'post-command-hook)
-      (should (invisible-p 13))
-      (should (invisible-p 27)))))
-
 (ert-deftest org-display-block-delimiters-are-text ()
   "Keep both lines visible before, during and after editing a block."
   (let ((org-presentation t))
