@@ -109,6 +109,21 @@
           (romacs-agent-complete-accept (car (romacs-agent-complete-candidates)))
           (should (equal (buffer-string) (concat "@notes/todo.org " (string-trim-left tail)))))))))
 
+(ert-deftest romacs-agent-complete-paths-a-file-by-its-name ()
+  "A file typed whole comes first, whatever a search makes of its name."
+  (dolist (name '("!important.md" "'quoted.md" "^top.md" "cost$" "a | b.md" "a\\ b.md"))
+    (should (equal name (car (romacs-agent-complete-paths--top name (list "other.md" "b.md" name)))))
+    (should (equal '("docs/a.md") (romacs-agent-complete-paths--top "docs/" '("docs/" "docs/a.md"))))))
+
+(ert-deftest romacs-agent-complete-paths-a-bare-at-copies-no-list ()
+  "Nothing typed offers the first files of a long list without copying it."
+  (let* ((files (mapcar #'number-to-string (number-sequence 1 5000)))
+         (before (car (memory-use-counts)))
+         (shown (romacs-agent-complete-paths--top "" files))
+         (made (- (car (memory-use-counts)) before)))
+    (should (equal shown (take 80 files)))
+    (should (< made 1000))))
+
 (ert-deftest romacs-agent-complete-paths-expiry ()
   (let ((state (romacs-agent-complete-paths-tests--state "seen.el"))
         callbacks cancelled)
@@ -170,26 +185,18 @@ its worker sent already.  No key pays for a copy of rows nobody will see."
   (let ((state (romacs-agent-complete-paths-tests--state "region")))
     (should (assoc "@./region" (romacs-agent-complete-discover (romacs-agent--make :cwd "/tmp/") ?@ "region" state)))))
 
-
-(ert-deftest romacs-agent-complete-paths-narrows-to-the-same-matches ()
-  "Each key searches the last one's matches, and finds what a whole search does."
-  (let ((files (append (mapcar (lambda (n) (format "src/layout-%d.rs" n)) (number-sequence 1 50))
-                       (mapcar (lambda (n) (format "doc/notes %d/README.org" n)) (number-sequence 1 50))))
-        (romacs-agent-complete-paths--last nil)
-        (searched nil))
-    (cl-letf* ((literal (symbol-function 'romacs-agent-complete-paths--literal))
-               ((symbol-function 'romacs-agent-complete-paths--literal)
-                (lambda (query table) (setq searched (length table)) (funcall literal query table))))
-      (dolist (query '("s" "sl" "slt" "sl" "l" "la" "LAY" "lay" "layout-1" "layout-12" "layout-12x" "no" "notes 4" "" "d"))
-        (should (equal (romacs-agent-complete-paths--narrow query files)
-                       (romacs-agent-complete-paths--matches query files))))
-      (romacs-agent-complete-paths--narrow "layout-1" files)
-      (romacs-agent-complete-paths--narrow "layout-12" files)
-      (should (= searched 11))
-      ;; So are abbreviations, from the abbreviations before them.
-      (romacs-agent-complete-paths--narrow "lyt1" files)
-      (should (equal (romacs-agent-complete-paths--narrow "lyt12" files) '("src/layout-12.rs")))
-      ;; Another index is searched whole.
-      (should (equal (romacs-agent-complete-paths--narrow "layout-123" (list "layout-1234")) '("layout-1234"))))))
+(ert-deftest romacs-agent-complete-paths-best-first-open-buffers-before ()
+  "The best file comes first, whatever its accents.  Open files stay before
+the others, the last used first, and nothing typed leaves all as they were."
+  (let ((session (romacs-agent--make :cwd "/tmp/"))
+        (state (romacs-agent-complete-paths-tests--state "old/m-e-n-u.org" "Μενού.org" "menu.org" "zoo.org"))
+        (buffers (mapcar #'generate-new-buffer '("m-e-n-u two" "menu one"))))
+    (unwind-protect
+        (cl-letf* (((symbol-function 'buffer-list) (lambda (&rest _) buffers))
+                   (found (lambda (query) (mapcar #'car (romacs-agent-complete-discover session ?@ query state)))))
+          (should (equal (funcall found "") '("@m-e-n-u two" "@menu one" "@old/m-e-n-u.org" "@Μενού.org" "@menu.org" "@zoo.org")))
+          (should (equal (funcall found "Menu") '("@m-e-n-u two" "@menu one" "@menu.org" "@old/m-e-n-u.org")))
+          (should (equal (funcall found "μενου") '("@Μενού.org"))))
+      (mapc #'kill-buffer buffers))))
 
 ;;; romacs-agent-complete-paths-tests.el ends here

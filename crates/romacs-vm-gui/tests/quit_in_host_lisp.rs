@@ -11,7 +11,7 @@ use std::{path::Path, process::Command, time::Duration};
 use romacs_infra::display::DisplaySession;
 
 #[path = "support/display_test.rs"]
-#[expect(dead_code, reason = "its X11 half: these sessions need one display")]
+#[expect(dead_code, reason = "its X11 half and shared world: these sessions need one display and boot from source")]
 mod display_test;
 
 const LABWC: &str = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
@@ -56,9 +56,8 @@ fn quit_by_keys(case: &str, times: usize) -> Option<(String, Option<i32>)> {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     let (display, wtype) = display_test::start_labwc_or_skip(root, LABWC)?;
+    let _keyboard = display_test::Keyboard::hold(root, &display, &wtype);
     let wtype = wtype.to_string_lossy();
-    // One keyboard stays on the seat, so that the window keeps its focus.
-    let mut seat = display.isolated_command(root, &wtype).unwrap().args(["-s", "90000", "-k", "Shift_L"]).spawn().unwrap();
     let mut editor = editor(root, &display, case).spawn().expect("run the editor");
     let mut wait = |lines: usize| {
         while said(root).is_none_or(|said| said.lines().count() < lines) && editor.try_wait().unwrap().is_none() {
@@ -78,7 +77,6 @@ fn quit_by_keys(case: &str, times: usize) -> Option<(String, Option<i32>)> {
         press(&["-k", "F7"]);
         std::thread::sleep(Duration::from_secs(1));
     };
-    seat.kill().and_then(|()| seat.wait()).unwrap();
     Some((told(root), status.code()))
 }
 

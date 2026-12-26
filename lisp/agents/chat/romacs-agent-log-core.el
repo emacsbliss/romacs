@@ -659,12 +659,21 @@ known to n and p."
   "The queued message on the row at POS (point by default), or nil."
   (get-text-property (or pos (point)) 'romacs-agent-log-queued))
 
+(defun romacs-agent-log-queue--at (item)
+  "Where ITEM's row starts inside the narrowing, or nil."
+  (let ((start (max (point-min) romacs-agent-log--end))
+        (end (min (point-max) romacs-agent-log--input)))
+    (and item (< start end) (text-property-any start end 'romacs-agent-log-queued item))))
+
 (defun romacs-agent-log-queue--goto (item)
   "Move to ITEM's row inside the narrowing, returning nil if it is hidden."
-  (let* ((start (max (point-min) romacs-agent-log--end))
-         (end (min (point-max) romacs-agent-log--input))
-         (at (and (< start end) (text-property-any start end 'romacs-agent-log-queued item))))
-    (when at (goto-char at))))
+  (when-let* ((at (romacs-agent-log-queue--at item))) (goto-char at)))
+
+(defun romacs-agent-log-queue--on ()
+  "The windows of this chat whose point is on a queued message, (WINDOW . ITEM)."
+  (cl-loop for window in (get-buffer-window-list nil nil t)
+           for item = (romacs-agent-log-queue--item-at (window-point window))
+           when item collect (cons window item)))
 
 (defun romacs-agent-log--entry-at (pos)
   "The transcript entry holding POS, as (START . END)."
