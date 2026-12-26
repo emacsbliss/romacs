@@ -121,8 +121,7 @@ that goes on is seen to once, after them."
               'mouse-face 'highlight 'pointer 'hand))
 
 (defun romacs-agent-log-work--heading (work)
-  "What WORK's line says: how many calls and, while it goes on, the lines
-they changed; how long it took once it is over."
+  "Show WORK's calls and changes while live, then its timing."
   (let ((live (not (romacs-agent-log-work-end work))) (steps (romacs-agent-log-work-steps work)))
     (concat (when (romacs-agent-log-work-folds work)
               (concat (propertize (if (or live (romacs-agent-log-work-open work)) "▾ " "▸ ") 'face 'romacs-ui-rule-label)
@@ -131,7 +130,9 @@ they changed; how long it took once it is over."
                       (when-let* ((counts (and live (romacs-agent-log-tally-counts (romacs-agent-log-work-tally work)))))
                         (concat "  " counts))
                       " "))
-            (romacs-ui-rule :align-to 'right :meta (romacs-agent-log-work-facts work)))))
+            (if (or (not live) (romacs-agent-log-work-folds work))
+                (romacs-ui-rule :align-to 'right :meta (romacs-agent-log-work-facts work))
+              " "))))
 
 (defun romacs-agent-log-work--put-heading (work)
   "Write WORK's line anew.  Its line break stays, and what follows its place."
@@ -528,14 +529,16 @@ subagent's in that of its own call, whichever turn goes on."
                 ((plist-get event :commentary) (setf (romacs-agent-log-item-phase item) 'commentary))))))))
 
 (defun romacs-agent-log-work-tells-end-p (event)
-  "Whether the turn under way says EVENT, its end, on its own line: how long
-it took.  Why it went wrong is said where it did."
+  "Whether EVENT belongs in the turn heading.  Errors stay by the failure."
   (and romacs-agent-log-work--now
-       (not (or (plist-get event :interrupted) (plist-get event :error) (plist-get event :reason)))))
+       (if (plist-get event :interrupted)
+           (member (plist-get event :reason) '("Interrupted" "interrupted"))
+         (not (or (plist-get event :error) (plist-get event :reason))))))
 
 (defun romacs-agent-log-work--facts (event)
   "What a turn's line says of EVENT, its end; its cost on hover."
-  (let ((facts (string-join (delq nil (list (when-let* ((seconds (plist-get event :duration))) (romacs-duration seconds))
+  (let ((facts (string-join (delq nil (list (and (plist-get event :interrupted) "Interrupted")
+                                            (when-let* ((seconds (plist-get event :duration))) (romacs-duration seconds))
                                             (when-let* ((time (plist-get event :time))) (format-time-string "%H:%M" time))))
                             " · ")))
     (if-let* ((cost (plist-get event :cost))) (propertize facts 'help-echo (format "Reported cost so far $%.2f." cost)) facts)))

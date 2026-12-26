@@ -16,6 +16,7 @@
 (require 'romacs-agent-record)
 (require 'romacs-agent-usage)
 (require 'romacs-agent-codex-tools)
+(require 'romacs-agent-codex-history)
 
 (defconst romacs-agent--codex-maintenance-phases '(probe sample checkpoint stage)
   "Renewal RPC purposes recognized in both live and replayed journals.")
@@ -102,38 +103,63 @@ asked for a subagent too."
 ;;; Messages and approvals
 
 (defun romacs-agent--codex-message (state object sender-fields)
-  "The events of message OBJECT from the prior driver STATE: for a steer
-what to do should it miss its turn.  A missed steer's turn is its
-message again: its text and record (another session's) the steer's.
-SENDER-FIELDS as for `romacs-agent--message-sender-of'."
+  "Decode an input OBJECT using STATE and SENDER-FIELDS.
+A retry carries the original steer's id, text and sender."
   (let* ((params (gethash "params" object))
-         (steer (romacs-agent--value (gethash "clientUserMessageId" params)))
-         (retry (and steer (lambda (entry) (and (eq (car entry) :turn) (equal (cadr entry) steer)))))
+         (steering (equal (gethash "method" object) "turn/steer"))
+         (client (romacs-agent--value (gethash "clientUserMessageId" params)))
+         (retry (and client (not steering) (lambda (entry) (and (eq (car entry) :turn) (equal (cadr entry) client)))))
          (owed (and retry (cl-find-if retry (plist-get state :owed))))
          (text (if owed (nth 2 owed) (romacs-agent--text-of (gethash "input" params))))
-         (messages (if owed (nth 4 owed) (romacs-agent--messages-of (gethash "romacsMessages" object) sender-fields)))
          (images (if-let* ((files (gethash "images" object))) (append files nil)
                    (cl-loop for item across (gethash "input" params)
-                            when (equal (gethash "type" item) "localImage") collect (gethash "path" item)))))
-    (cons (append (list :type 'input :text text :images images) (and messages (list :messages messages)))
-          (cond ((eq (gethash "romacsCompact" object) t)
-                 (list (list :type 'handshake :state (list :compact-turn (gethash "id" object)))))
-                ((equal (gethash "method" object) "turn/steer")
-                 (let ((entry (list (gethash "id" object) text images messages)))
-                   (list (list :type 'handshake :state (list :steers (cons entry (plist-get state :steers)))))))
-                (owed (romacs-agent-driver-paid (plist-get state :owed) retry))))))
+                            when (equal (gethash "type" item) "localImage") collect (gethash "path" item))))
+         (input (list :type 'input :text text :images images)))
+    (cond (steering
+           (romacs-agent--codex-steer state (gethash "id" object) client input
+                                      (romacs-agent--record-input-context object t sender-fields)
+                                      (gethash "expectedTurnId" params)))
+          (owed (cons (append input (list :messages (nth 4 owed))) (romacs-agent-driver-paid (plist-get state :owed) retry)))
+          ((eq (gethash "romacsCompact" object) t)
+           (list input (list :type 'handshake :state (list :compact-turn (gethash "id" object)))))
+          (t (list input)))))
+
+(defun romacs-agent--codex-steer (state id client input context turn)
+  "Track ID for retry and CLIENT for placement of INPUT in TURN.
+Old journals lack CLIENT.  They keep their input at write time."
+  (let* ((entry (list id (plist-get input :text) (plist-get input :images) (plist-get context :messages)))
+         (patch (list :steers (cons entry (plist-get state :steers)))))
+    (if client
+        (let ((event (append input context (list :client-id client :native-turn turn))))
+          (setq patch (plist-put patch :deferred-steers (append (plist-get state :deferred-steers) (list event))))
+          (list (list :type 'handshake :state patch :echoed-request (plist-get context :request))))
+      (list input (list :type 'handshake :state patch)))))
+
+(defun romacs-agent--codex-pending-steer (state client)
+  "The input waiting for CLIENT in STATE, if still pending."
+  (and (stringp client)
+       (cl-find client (plist-get state :deferred-steers) :key (lambda (e) (plist-get e :client-id)) :test #'equal)))
+
+(defun romacs-agent--codex-taken (state client)
+  "Release the steer CLIENT at its first userMessage in STATE."
+  (when-let* ((event (romacs-agent--codex-pending-steer state client)))
+    (list (list :type 'handshake :state (list :deferred-steers (remq event (plist-get state :deferred-steers)))) event)))
 
 (defun romacs-agent--codex-steered (state id error)
-  "Steer ID answered: done with, or, failed with ERROR (its turn ended
-first), owed as a turn of its own."
+  "Resolve RPC ID in STATE.  Only an explicit ERROR warrants retry.
+A success after turn end lacks evidence the steer reached the model."
   (let* ((steer (assoc id (plist-get state :steers)))
-         (steers (remove steer (plist-get state :steers))))
-    (if (not (and error steer))
-        (list (list :type 'handshake :state (list :steers steers)))
-      (list (list :type 'status :text (format "Not steered (%s): queued to be sent as a new turn" error))
-            (list :type 'handshake
-                  :state (list :steers steers
-                               :owed (append (plist-get state :owed) (list (cons :turn steer)))))))))
+         (patch (list :steers (remove steer (plist-get state :steers))))
+         (event (romacs-agent--codex-pending-steer state id))
+         (late (and event (member (plist-get event :native-turn) (plist-get state :ended)))))
+    (when (and event (or error late))
+      (setq patch (plist-put patch :deferred-steers (remq event (plist-get state :deferred-steers)))))
+    (when (and error steer)
+      (setq patch (plist-put patch :owed (append (plist-get state :owed) (list (cons :turn steer))))))
+    (append (cond ((and error steer)
+                   (list (list :type 'status :text (format "Not steered (%s): queued to be sent as a new turn" error))))
+                  (late (list (list :type 'status :text (concat "Steer unconfirmed: " (plist-get event :text))))))
+            (list (list :type 'handshake :state patch)))))
 
 (defun romacs-agent--codex-asked (state id method params)
   "The events of request ID, METHOD with PARAMS, Codex asks of Romacs:
@@ -381,8 +407,10 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
       ("turn/completed" (romacs-agent--codex-turn-completed-events state (plist-get context :reply) params))
       ((or "item/started" "item/completed")
        (let ((item (gethash "item" params)) (completed (equal method "item/completed")))
-         (if (and completed (eq (plist-get state :naming) 'new) (equal (gethash "type" item) "userMessage"))
-             (romacs-agent--codex-title-state (list 'sample (gethash "turnId" params)))
+         (if (equal (gethash "type" item) "userMessage")
+             (append (romacs-agent--codex-taken state (gethash "clientId" item))
+                     (when (and completed (eq (plist-get state :naming) 'new))
+                       (romacs-agent--codex-title-state (list 'sample (gethash "turnId" params)))))
            (romacs-agent--codex-item-events context item completed))))
       ("item/agentMessage/delta" (romacs-agent--codex-message-delta params))
       ("item/reasoning/summaryTextDelta" (romacs-agent--codex-summary-delta params (plist-get context :shown)))
@@ -449,11 +477,26 @@ Only an ordinary turn carries a change of effort."
          (active (plist-get state :turn)) (ended (plist-get state :ended)))
     ;; A turn may finish before its start is acknowledged.
     (unless (or (and id (member id ended)) (and active id (not (equal id active))))
-      (list '(:type record-state :state (:message nil))
-            (list :type 'handshake
-                  :state (append (list :turn nil :ended (seq-take (cons id ended) 8) :thinking nil)
-                                 (and (plist-get state :compact-turn) '(:compact-turn nil))))
-            (romacs-agent--codex-done turn reply (plist-get state :window))))))
+      (let* ((split (romacs-agent--codex-split-steers state)) (pending (car split)) (unconfirmed (cdr split)))
+        (nconc (romacs-agent--unconfirmed-steers unconfirmed)
+               (list '(:type record-state :state (:message nil))
+                     (list :type 'handshake
+                           :state (append (list :turn nil :ended (seq-take (cons id ended) 8) :thinking nil)
+                                          (and (plist-get state :deferred-steers) (list :deferred-steers pending))
+                                          (and (plist-get state :compact-turn) '(:compact-turn nil))))
+                     (romacs-agent--codex-done turn reply (plist-get state :window))))))))
+
+(defun romacs-agent--codex-split-steers (state)
+  "Split STATE's held steers into unanswered RPCs and unconfirmed inputs.
+A refusal can arrive after completion.  Its new turn owns the prompt."
+  (when-let* ((waiting (plist-get state :deferred-steers)))
+    (let ((requests (make-hash-table :test #'equal)) pending unconfirmed)
+      (dolist (entry (plist-get state :steers)) (puthash (car entry) t requests))
+      (dolist (event waiting)
+        (if (gethash (plist-get event :client-id) requests)
+            (push event pending)
+          (push event unconfirmed)))
+      (cons (nreverse pending) (nreverse unconfirmed)))))
 
 (defun romacs-agent--codex-done (turn reply window)
   "Decode the end of TURN using the prior REPLY and context WINDOW."
@@ -559,9 +602,7 @@ plans, MONTHLY the plans whose first is a month."
        (let ((text (gethash "text" item)))
          (list (list :type 'record-state :state (list :reply text))
                (list :type 'delta :text (if shown "\n" (concat text "\n")) :message id)
-               ;; Said between calls, or the answer: Codex marks which.
-               (append (list :type 'message-end :message id)
-                       (when (equal (gethash "phase" item) "commentary") '(:commentary t)))))))
+               (romacs-agent--codex-message-end id item)))))
     ("reasoning" (when completed (romacs-agent--codex-summary-end id item shown)))
     ("contextCompaction" (romacs-agent--compaction-events (not completed) (and completed "Context compacted")))
     ;; A plan proposed (plan mode): the completed item is the plan, no

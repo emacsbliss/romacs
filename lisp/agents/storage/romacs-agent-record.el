@@ -151,6 +151,14 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
               (and own (list :own own))
               (and steer (list :steer t))))))
 
+(defun romacs-agent--unconfirmed-steers (events)
+  "Keep EVENTS visible when a turn ends without confirming their intake."
+  (mapcar (lambda (event) (append '(:unconfirmed t) event)) events))
+
+(defun romacs-agent--record-exit (state status)
+  "Release the steers held in STATE before the harness exits with STATUS."
+  (nconc (romacs-agent--unconfirmed-steers (plist-get state :deferred-steers)) (list (list :type 'exit :status status))))
+
 (defun romacs-agent--annotate-input-events (events context)
   "Add journal CONTEXT to each input event in EVENTS."
   (if context
