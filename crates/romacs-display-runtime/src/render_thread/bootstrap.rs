@@ -88,8 +88,9 @@ impl RenderApp {
 
         let device = Arc::new(device);
         let queue = Arc::new(queue);
-        device.set_device_lost_callback(self.device_lost.lost_callback());
-        device.on_uncaptured_error(Arc::new(self.device_lost.uncaptured_errors()));
+        let next = super::device_loss::DeviceLossDetector::new();
+        device.set_device_lost_callback(next.lost_callback());
+        device.on_uncaptured_error(Arc::new(next.uncaptured_errors()));
 
         // The window may have changed size or scale during acquisition.
         crate::paint_host::trace_gpu("installing");
@@ -114,7 +115,7 @@ impl RenderApp {
         self.install_backend_profile(profile);
         // The evaluator re-creates declarative surfaces on the next
         // redisplay walk, uploads its images again and redisplays in full.
-        if self.device_lost.installed() {
+        if self.device_lost.installed(next) {
             self.comms.tell(crate::thread_comm::Fact::DisplayReset);
         }
         Ok(())
