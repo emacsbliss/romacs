@@ -72,6 +72,9 @@
 (defvar quit-test-silence 0
   "How many seconds `quit-test-run-away' runs before it says so.")
 
+(defvar quit-test-rest nil
+  "What `quit-test-run-away' does for its ten seconds, if not run.")
+
 (defun quit-test-run-away (&optional start)
   "Run for ten seconds at the first call, and say how that ended.
 Say so at the second.  START, a position, is text to call fontified."
@@ -82,7 +85,8 @@ Say so at the second.  START, a position, is text to call fontified."
            (unwind-protect
                (progn (while (< (float-time) (+ end -10 quit-test-silence)))
                       (quit-test-say "runs away")
-                      (while (< (float-time) end))
+                      (if quit-test-rest (funcall quit-test-rest)
+                        (while (< (float-time) end)))
                       (setq how "ran on"))
              (quit-test-say how))))
         ((eq quit-test-ran t)
@@ -91,14 +95,26 @@ Say so at the second.  START, a position, is text to call fontified."
   (when start (put-text-property start (point-max) 'fontified t))
   "")
 
+(defvar quit-test-keys nil "How many C-g were read as keys, in a case that counts them.")
+
+(defun quit-test-count-keys ()
+  "Count each C-g read as a key."
+  (setq quit-test-keys 0)
+  (keymap-global-set "C-g" (lambda () (interactive) (setq quit-test-keys (1+ quit-test-keys)))))
+
+(defvar quit-test-echoed "nothing" "The last message the echo area showed.")
+
+(defun quit-test-watch-echo ()
+  "Keep what the echo area shows: the next key clears it."
+  (run-with-timer 0 0.05 (lambda () (setq quit-test-echoed (or (current-message) quit-test-echoed)))))
+
 (defun quit-test-usable (turn start)
   "Say that the session is usable, and what it said and shows.
 The window should still start at START.  Then TURN the case's mode off and
 on, and leave."
   (quit-test-say
-   (concat (with-current-buffer (messages-buffer)
-             (if (= 0 (how-many "turn its mode off and on" (point-min) (point-max)))
-                 "" "set aside, "))
+   (concat (if quit-test-keys (format "%d C-g read, " quit-test-keys) "")
+           (if (string-search "turn its mode off and on" quit-test-echoed) "set aside, " "")
            (if (= (window-start) start) "" "start lost, ")
            "usable"))
   (funcall turn nil)
@@ -166,9 +182,78 @@ A C-g left over would be the next key."
   (setq-local fontification-functions (and on '(quit-test-fontify)))
   (when on (put-text-property (point-min) (point-max) 'fontified nil)))
 
+(defun quit-test-draw (start)
+  "Fontify from START, slowly but surely."
+  (quit-test-say "draws")
+  (let ((end (+ (float-time) 0.9))) (while (< (float-time) end)))
+  (put-text-property start (point-max) 'fontified t)
+  (quit-test-say "drawn"))
+
+(defun quit-test-slow (on)
+  "Have a slow fontification function, if ON, the first time."
+  (when (and on (not fontification-functions))
+    (setq-local fontification-functions '(quit-test-draw))
+    (put-text-property (point-min) (point-max) 'fontified nil)))
+
+(defun quit-test-woken-mode ()
+  "A mode that runs away the first time."
+  (interactive)
+  (text-mode)
+  (quit-test-run-away))
+
+(defun quit-test-split ()
+  "Say what the echo area last showed, split the window and leave."
+  (quit-test-say quit-test-echoed)
+  (split-window)
+  (run-with-timer 1 nil #'kill-emacs 0))
+
+(defun quit-test-wake ()
+  "Show a buffer a restart left without its mode, whose mode runs away.
+F7 then says what the echo area last showed, and splits the window onto it."
+  (require 'warm-restart-buffer)
+  (with-current-buffer (get-buffer-create "quit-woken")
+    (warm-restart--defer-modes '(:mode quit-test-woken-mode) nil))
+  (keymap-global-set "<f7>" (lambda ()
+                              (interactive)
+                              (keymap-global-set "<f7>" #'ignore)
+                              (run-with-timer 0.5 nil #'quit-test-split)))
+  (switch-to-buffer "quit-woken"))
+
 (defun quit-test-start ()
-  "Run the case QUIT_CASE names."
-  (pcase (getenv "QUIT_CASE")
+  "Run the case QUIT_CASE names, counting C-g keys if that starts with one-."
+  (let ((case (getenv "QUIT_CASE")))
+    (when (string-prefix-p "one-" case) (quit-test-count-keys))
+    (quit-test-case (string-remove-prefix "one-" case))))
+
+(defun quit-test-shown-case (case)
+  "Run CASE, one of Lisp on screen that runs until a key ends it."
+  (quit-test-watch-echo)
+  (pcase case
+    ("command" (quit-test-shown #'quit-test-in-command))
+    ("header-line" (quit-test-early #'quit-test-header-line))
+    ("pane-header" (quit-test-early #'quit-test-pane-header))
+    ("fontification" (quit-test-early #'quit-test-fontification))
+    ("sleep"
+     (setq quit-test-rest (lambda () (sleep-for 10)))
+     (quit-test-early #'quit-test-header-line))
+    ("process"
+     (setq quit-test-rest (lambda () (accept-process-output (start-process "quit-test" nil "sleep" "20") 10)))
+     (quit-test-early #'quit-test-header-line))
+    ("slow" (quit-test-shown #'quit-test-slow))
+    ("wake" (quit-test-wake))
+    ("stuck-pane-header"
+     (setq quit-test-silence 1.2)
+     (quit-test-shown #'quit-test-pane-header))
+    ("stuck-header-line"
+     (setq quit-test-silence 1.2)
+     (quit-test-shown #'quit-test-header-line))
+    ("stuck-fontification"
+     (setq quit-test-silence 1.2)
+     (quit-test-shown #'quit-test-fontification))))
+
+(defun quit-test-case (case)
+  "Run CASE."
+  (pcase case
     ("pre-redisplay"
      (quit-test-in 'pre-redisplay-functions (lambda () (force-mode-line-update t))))
     ("window-change"
@@ -186,24 +271,12 @@ A C-g left over would be the next key."
     ("waiting"
      (add-hook 'pre-redisplay-functions #'quit-test-wait)
      (run-with-timer 2 nil #'quit-test-count))
-    ("command" (quit-test-shown #'quit-test-in-command))
-    ("header-line" (quit-test-early #'quit-test-header-line))
-    ("pane-header" (quit-test-early #'quit-test-pane-header))
-    ("fontification" (quit-test-early #'quit-test-fontification))
-    ("stuck-pane-header"
-     (setq quit-test-silence 1.2)
-     (quit-test-shown #'quit-test-pane-header))
-    ("stuck-header-line"
-     (setq quit-test-silence 1.2)
-     (quit-test-shown #'quit-test-header-line))
-    ("stuck-fontification"
-     (setq quit-test-silence 1.2)
-     (quit-test-shown #'quit-test-fontification))
     ("shutdown"
      (setq quit-test-hook 'kill-emacs-hook)
      (add-hook 'kill-emacs-hook (lambda () (quit-test-say "next function")) t)
      (add-hook 'kill-emacs-hook #'quit-test-quit)
-     (signal-process (emacs-pid) 'TERM))))
+     (signal-process (emacs-pid) 'TERM))
+    (_ (quit-test-shown-case case))))
 
 (run-with-timer 1 nil #'quit-test-start)
 

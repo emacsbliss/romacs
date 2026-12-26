@@ -106,6 +106,7 @@ impl Leaf<'_> {
     pub(crate) fn discard_host_input(&mut self) {
         let readers: Vec<_> = self.vm.parked_prefixes().map(|(_, root)| root).collect();
         self.vm.ui.discard_input(&readers);
+        self.vm.mutator.quit.first_read();
     }
 
     /// `romacs--take-key-repeats`: (REPEATS AFTER-PRESS LONGEST-HOLD-MS)

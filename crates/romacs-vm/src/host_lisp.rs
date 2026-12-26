@@ -2,7 +2,8 @@
 //! `safe_calln` makes those of its redisplay. The evaluator is idle there
 //! and an idle evaluator never quits, so the call marks it as running
 //! non-command work, like a timer's: the first C-g is a key, a second
-//! while the same call runs ends that Lisp. Inside a command, a timer or
+//! while the same call runs ends that Lisp, and so does the first once it
+//! has waited (quit/first.rs). Inside a command, a timer or
 //! another such call, whose own mark says what a C-g does, it only calls.
 //!
 //! The caller catches what leaves it. Lisp callers use
@@ -56,7 +57,7 @@ impl Vm {
         }
         let [flag, inhibit, _] = self.quit_variables();
         self.set_quit_variables([Value::NIL; 2]);
-        self.enter_non_command_busy();
+        self.mutator.quit.set_busy_state(crate::quit::BusyState::HostLisp { defer_first: true });
         let began = Value::integer(self.mutator.quit.busy_since()).unwrap_or(Value::NIL);
         [began, presses, Value::from_bool(std::mem::replace(&mut self.mutator.host_lisp.running, true)), inhibit, flag]
     }

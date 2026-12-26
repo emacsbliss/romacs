@@ -626,6 +626,7 @@ fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<crate::threaded::Resize>, b
         vm.mutator.quit.set_busy_state(busy);
     }
     let event = event?;
+    if matches!(event, HostEvent::Key(CommandEvent::Character(QUIT_CHAR)) | HostEvent::NativeKey(CommandEvent::Character(QUIT_CHAR), _)) { vm.mutator.quit.first_read(); }
     if watching && only_buried_ready(vm, &fds[..own], deadline, &event) { return Ok((None, false)); }
     if frame.is_some_and(|id| id != vm.selected_root_id() && vm.root_size(id).is_none()) {
         if matches!(event, HostEvent::Closed) { vm.ui.waiting(|wait| wait.host.keep_reading()); }
