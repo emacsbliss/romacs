@@ -1346,7 +1346,13 @@ For BOL see `treesit-simple-indent-rules'."
   "Query that finds a FOR_EACH_* macro with an unbracketed body.")
 
 (defvar-local c-ts-mode--for-each-tail-ranges nil
-  "Ranges covering all the FOR_EACH_* macros in the buffer.")
+  "Marker pairs covering all the FOR_EACH_* macros in the buffer.")
+
+(defun c-ts-mode--for-each-tail-positions ()
+  "Current integer bounds of the cached macro ranges."
+  (mapcar (pcase-lambda (`(,beg . ,end))
+            (cons (marker-position beg) (marker-position end)))
+          c-ts-mode--for-each-tail-ranges))
 
 (defun c-ts-mode--for-each-tail-query-bounds (root beg end)
   "Extend BEG..END in ROOT over declarations crossing its edges.
@@ -1405,7 +1411,7 @@ parser parse the whole buffer."
 BEG and END are described in `treesit-range-rules'."
   (let* ((c-parser (treesit-parser-create 'c))
          (for-each-parser (treesit-parser-create 'c nil nil 'for-each))
-         (old-ranges c-ts-mode--for-each-tail-ranges)
+         (old-ranges (c-ts-mode--for-each-tail-positions))
          (root (treesit-parser-root-node for-each-parser))
          (new-ranges (unless (c-ts-mode--for-each-tail-absent-p root beg end)
                        (treesit-query-range
@@ -1416,7 +1422,11 @@ BEG and END are described in `treesit-range-rules'."
                       (point-min) (point-max)))
          (reversed-ranges (c-ts-mode--reverse-ranges
                            set-ranges (point-min) (point-max))))
-    (setq-local c-ts-mode--for-each-tail-ranges set-ranges)
+    (unless (equal set-ranges old-ranges)
+      (setq c-ts-mode--for-each-tail-ranges
+            (mapcar (pcase-lambda (`(,start . ,stop))
+                      (cons (copy-marker start t) (copy-marker stop)))
+                    set-ranges)))
     (treesit-parser-set-included-ranges c-parser reversed-ranges)))
 
 ;;; Modes
