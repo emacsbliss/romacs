@@ -70,7 +70,7 @@ If that is LATE, not when it was opened again since."
   (with-sqlite-transaction (library--database)
     (library--do (concat "UPDATE items SET place = ?1, opened = ?2, digest = ifnull(digest, '') WHERE id = ?3"
                          (if late " AND (opened IS NULL OR opened < ?2)" ""))
-                 (prin1-to-string (library--part-again id place)) opened id)
+                 (prin1-to-string (library--part-loading id place)) opened id)
     (library--write-part id place opened))
   (library--tell-left id))
 
@@ -126,7 +126,7 @@ If another Romacs has the database locked it is saved later."
   "Note that the part FILE of the item this buffer plays is done."
   (pcase-let ((`(,id . ,path) library--item))
     (when (and (directory-name-p path) (string-prefix-p path file))
-      (push (list #'library-part-done id (list (substring file (length path)))) library--left)
+      (push (list #'library--part-played id (substring file (length path)) (float-time)) library--left)
       (library--save-left))))
 
 (defun library--clock (seconds)
@@ -136,11 +136,11 @@ If another Romacs has the database locked it is saved later."
 
 (defun library-place-text (item)
   "Where ITEM was left, to read, or nil.
-As \"p. 312\", \"14:30 of 52:00\" or, of many parts, \"part 3 · 14:30\"."
+As \"p. 312\", \"14:30 of 52:00\" or, of many parts, \"S1 E4 · 14:30\"."
   (let-alist (plist-get item :place)
     (cond ((integerp .page) (format "p. %d" .page))
           (.info-node .info-node)
-          (t (let ((part (and (integerp .part) (> (or .parts-count 1) 1) (format "part %d" (1+ .part))))
+          (t (let ((part (library-part-text item))
                    (clock (and (numberp .time) (> .time 0) (library--clock .time))))
                (cond ((and part clock) (concat part " · " clock))
                      ((and clock (numberp .duration)) (format "%s of %s" clock (library--clock .duration)))
@@ -188,40 +188,43 @@ What it calls may open another or fail, and stops nothing here."
         (when (library--awaited-p ,request) (message "Cannot open it: %s" (error-message-string err)))
         (library--finish ,request nil (error-message-string err))))))
 
-(defun library--default-place (path parts)
-  "Where to begin PATH, whose PARTS a worker found if it is a folder to play."
+(defun library--default-place (path)
+  "Where to begin PATH, in which there is nothing to play."
   (cond ((string-match-p "\\`https?://" path) `((location . ,path) (handler . romacs-browser-bookmark-jump)))
-        (parts `((filename . ,(concat path (car parts))) (handler . romacs-media-bookmark-jump)))
         ;; A folder with nothing to play is shown as one.
         (t `((filename . ,path)))))
 
-(defun library--place-in (path place parts)
-  "PLACE, where the item at PATH was left, as one there is among its PARTS."
-  (let ((files (mapcar (lambda (part) (concat path part)) parts)))
-    ;; What it was left in may be gone, or not be played.
-    (unless (if parts (member (alist-get 'filename place) files) (and place (not (directory-name-p path))))
-      (setq place (library--default-place path parts)))
-    (if parts (cons (cons 'parts files) place) place)))
+(defun library--place-now (item live)
+  "Where ITEM is: in the buffer LIVE, which has it open, and which is then
+saved, or if that is nil where it was left."
+  (if (null live) (plist-get item :place)
+    (with-current-buffer live
+      (with-demoted-errors "Library: %S" (library-save))
+      (let ((path (plist-get item :path))) (library-scan-swap (library--place path) library-scan-mark path)))))
 
-(defun library--place-now (id path parts live)
-  "Where the item ID at PATH is among its PARTS: where the buffer LIVE that
-has it open is in it, which is then saved, or if that is nil where it was left."
-  (library--place-in
-   path
-   (if (not (and live parts)) (plist-get (library-item id) :place)
-     (with-current-buffer live
-       (with-demoted-errors "Library: %S" (library-save))
-       (library-scan-swap (library--place path) library-scan-mark path)))
-   parts))
+(defun library--place-of (item part place kept)
+  "Where to play PART of ITEM: at PLACE, if that is in it and is to go on, else
+at its own time, of KEPT, or its start.  Another part's time is never its."
+  (let ((left (library-part-left (list :path (plist-get item :path) :place place))) (facts (gethash part kept)))
+    (if (and (equal part left) (or (null (car facts)) (null (library-type-parts (plist-get item :type))))) place
+      `((filename . ,(concat (plist-get item :path) part)) (time . ,(or (cadr facts) 0)) (handler . romacs-media-bookmark-jump)))))
 
-(defun library--place-after (id path place parts)
-  "PLACE of the item ID at PATH, or if it is in one of its PARTS that is done
-where to go on instead, unless that is the same (`library-parts-next')."
-  (let* ((kept (and parts (library-parts-kept (library-item id)))) (part (string-remove-prefix path (or (alist-get 'filename place) "")))
-         (next (if (or (null parts) (library-parts-open-p (gethash part kept))) part (library-parts-next parts kept part))))
-    (if (equal next part) place
-      `((parts . ,(alist-get 'parts place)) (filename . ,(concat path next)) (time . ,(or (cadr (gethash next kept)) 0))
-        (handler . romacs-media-bookmark-jump)))))
+(defun library--place-in-parts (item place asked parts)
+  "Where to open ITEM, left at PLACE, at the file ASKED for of its PARTS.
+Without one it is where to go on (`library-part-to-go-on')."
+  (let* ((path (plist-get item :path)) (kept (library-parts-kept item))
+         (left (library-part-left (list :path path :place place))))
+    (cons (cons 'parts (mapcar (lambda (part) (concat path part)) parts))
+          (library--place-of item (or asked (library-part-to-go-on item parts kept left)) place kept))))
+
+(defun library--place-to-open (item place fields parts)
+  "Where to open ITEM, left at PLACE, as FIELDS (`library--read-fields') say.
+PARTS are what there is in it to play, in their order."
+  (let ((path (plist-get item :path)) (file (cdr (assoc "filename" (reverse fields)))))
+    (cond (parts (library--place-in-parts item place (and file (string-remove-prefix "./" file)) parts))
+          ;; What it was left in may be gone.
+          ((and place (not (directory-name-p path))) place)
+          (t (library--default-place path)))))
 
 (defun library--display (buffer request)
   "Show BUFFER, of REQUEST.  If its viewer opened another item, that stays."
@@ -251,17 +254,17 @@ Of an item that has PARTS it is in one of them."
 (defun library--show (request parts)
   "Show what REQUEST asks for: at its fields, else where to go on, or its start.
 PARTS are what there is in it to play, in their order."
-  (pcase-let* ((item (library-item (library--request-id request))) ((map :id :path) item)
-               (fields (library--request-fields request))
+  (pcase-let* ((id (library--request-id request)) ((map :path) (library-item id)) (fields (library--request-fields request))
                (live (and (null fields) (library--live id path parts)))
-               (left (library--place-now id path parts live))
-               (place (if fields left (library--place-after id path left parts)))
+               (left (library--place-now (library-item id) live)) (item (library-item id))
+               (place (library--place-to-open item left (library--read-fields (or fields "")) parts))
                ;; Before anything is shown, for a link to a part that is not there.
-               (linked (and fields (library--with-fields place fields path))))
+               (linked (if fields (library--with-fields place fields path) place)))
     (unless fields (library--say-opening item place))
     ;; What is still open is where it is, not where it was last saved.
-    (if (and live (eq place left)) (library--display live request)
-      (library--jump request path (if (alist-get 'handler place) (or linked place) place)))
+    (if (and live (cl-tailp left place)) (library--display live request)
+      (library--jump request path (if (alist-get 'handler place) linked place))
+      (library--begun item linked))
     ;; Only the viewer can say how one never left anywhere goes to a place.
     (when (and fields (null (alist-get 'handler place)) (library--awaited-p request))
       (library--jump request path (library--with-fields (append (library-scan-swap (library--place path) library-scan-mark path) place) fields path)))
@@ -269,6 +272,12 @@ PARTS are what there is in it to play, in their order."
     (when (library--awaited-p request)
       (library--track id path)
       (library--finish request (current-buffer)))))
+
+(defun library--begun (item place)
+  "Note that the user had ITEM played at PLACE (`library--part-begun')."
+  (when-let* ((part (library-part-left (list :path (plist-get item :path) :place place))))
+    (push (list #'library--part-begun (plist-get item :id) part (or (alist-get 'time place) 0) (float-time)) library--left)
+    (library--save-left)))
 
 (defun library-open-cancel (&optional then)
   "Have the item asked for and not yet shown not be shown.
@@ -279,7 +288,7 @@ Of the one opened with THEN alone, unless nil.  Its THEN is called."
 ;;;###autoload
 (defun library-open (id-or-path &optional fields then wanted)
   "Open the item ID-OR-PATH where it was left, or where a link's FIELDS say.
-If the part it was left in is done it goes on with `library-parts-next'.
+Of many parts it goes on with `library-part-to-go-on'.
 A worker reads it first, so a disk that sleeps or is gone keeps nothing
 waiting, and this returns at once.  THEN, if a function, is called once,
 with the buffer that shows it, or nil and why not, a string.  WANTED, if a
@@ -356,6 +365,8 @@ or the window to show it in, which is not selected, or t for the selected one."
           ;; It may be another part that was left.
           (when (equal (alist-get 'filename place) buffer-file-name)
             (save-window-excursion (save-current-buffer (bookmark-handle-bookmark (cons path place)))))
+          (library--begun (library-item id) `((filename . ,buffer-file-name)
+                                              (time . ,(if (equal (alist-get 'filename place) buffer-file-name) (alist-get 'time place) 0))))
           (library--track id path))))))
 
 ;;;###autoload

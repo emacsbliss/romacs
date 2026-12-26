@@ -39,6 +39,7 @@
 emoji, and :names are other names a search may use for it.  Its label and
 plural are names of it too.  :parts is for one whose folders hold many things
 to play: what the folders in it, and those things, are called, one of each.
+Such an item goes on with the next of them once one is done.
 With :page such an item opens on a page of them, and else goes on at once."
   :type '(alist :key-type symbol :value-type plist)
   :group 'library)
@@ -48,6 +49,10 @@ With :page such an item opens on a page of them, and else goes on at once."
   (or (plist-get (alist-get type library-types) prop)
       (if (eq prop :icon) 'document
         (if type (capitalize (symbol-name type)) "Other"))))
+
+(defun library-type-parts (type)
+  "What the folders in an item of TYPE, and what is in them, are called, or nil."
+  (plist-get (alist-get type library-types) :parts))
 
 ;;;; Names
 

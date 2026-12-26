@@ -1308,7 +1308,7 @@ quitting is back at the show among the results."
     (should (string-match-p "2004 · 3 seasons · 6 episodes" (buffer-string)))
     (should (string-match-p "^S1 E2 Two 0:30 of 1:40$" (library-ui-tests--section "Continue")))
     (library-ui-tests--keys "RET")
-    (should (equal asked (list id (library-ui-tests--part-link "Season 1/A.Show.S01E02.Two.mkv" 30.0))))
+    (should (equal asked (list id)))
     ;; By number, the specials last; and of one season alone.
     (should (string-match-p "S1 .*S2 .*S10 .*Specials" (library-ui-tests--section "Seasons")))
     (should (string-match-p "1 One" (library-ui-tests--section "Season 1")))
@@ -1333,7 +1333,7 @@ quitting is back at the show among the results."
     (library-ui-tests--keys "e")
     (should (library-ui-tests--section "Specials"))
     (library-ui-tests--keys "RET")
-    (should (equal (cadr asked) (library-ui-tests--part-link "Season 1/A.Show.S01E02.Two.mkv" 30.0)))))
+    (should (equal asked (list id)))))
 
 (ert-deftest library-ui-show-says-what-is-done ()
   "What is done on the page or was played meanwhile shows at once."
@@ -1358,22 +1358,19 @@ quitting is back at the show among the results."
     (library-ui-tests--keys "C-u D")
     (should-not (string-match-p "done" (buffer-string)))))
 
-(ert-deftest library-ui-show-plays-once-its-episodes-are-read ()
+(ert-deftest library-ui-show-plays-before-its-episodes-are-read ()
   "A disk that sleeps loses no RET, and one pressed for a page that was left
 plays nothing."
   (library-ui-tests--on-show library-ui-tests--show-parts
     (setq read (list #'ignore))
     (library-ui "a show")
     (library-ui-tests--keys "RET" "RET")
-    (should-not asked)
+    (should (equal asked (list id)))
+    (should (funcall wanted))
     (funcall (pop read) library-ui-tests--show-parts nil)
-    (should (equal asked (list id (library-ui-tests--part-link "Season 1/A.Show.S01E01.One.mkv" 0))))
+    (should (funcall wanted))
     (library-ui-tests--keys "q")
-    (setq asked nil)
-    (library-ui "other")
-    (library-ui-tests--keys "RET" "RET" "q")
-    (funcall (pop read) library-ui-tests--show-parts nil)
-    (should-not asked)))
+    (should-not (funcall wanted))))
 
 (ert-deftest library-ui-only-what-has-many-parts-has-a-page ()
   "What is played through goes on at once, and so does a show from Home's cards."
@@ -1405,7 +1402,7 @@ plays nothing."
 
 ;; Defect: what is saved as it plays on takes back that it was marked.
 (ert-deftest library-ui-a-part-marked-as-it-plays-stays-done ()
-  "Until it is played for a while again, and the page beside it follows."
+  "Until it is started again, and the page beside it follows."
   (library-ui-tests--on-show library-ui-tests--show-parts
     (let ((one "Season 1/A.Show.S01E01.One.mkv") (two "Season 1/A.Show.S01E02.Two.mkv") (time 30))
       (cl-flet ((next () (car (string-lines (library-ui-tests--section "Continue") t))))
@@ -1422,6 +1419,10 @@ plays nothing."
           (should (equal (next) "S1 E2 Two"))
           (setq time 300)
           (library-save-all)
+          (should (equal (next) "S1 E2 Two"))
+          (library--part-begun id one time (float-time))
+          (library-save-all)
+          (library-ui-parts--heard id)
           (should (equal (next) "S1 E1 One 5:00 of 16:40"))
           ;; The player goes on by itself: a save shows that, and what is
           ;; pressed finds it without one.
@@ -1432,7 +1433,8 @@ plays nothing."
           (should (equal (romacs-page-selected-name) '(parts "Season 1/A.Show.S01E01.One.mkv")))
           (setq one "Season 2/A.Show.S02E01.Three.mkv" time 9)
           (library-ui-tests--keys "M-<" "RET")
-          (should (equal (cadr asked) (library-ui-tests--part-link one 9.0)))
+          (should (equal asked (list id)))
+          (should (equal (next) "S2 E1 Three 0:09 of 16:40"))
           (should (library-ui-tests--section "Season 1")))))))
 
 ;; Defect: the selection goes to an episode as the player goes on to the next.
@@ -1451,31 +1453,49 @@ plays nothing."
           (should (equal library-ui-parts--next next))
           (should (equal (romacs-page-selected-name) '(next next))))))))
 
-;; Defect: marks by a list that is not the folder's, or none at all, silently.
-(ert-deftest library-ui-marking-up-to-here-waits-for-the-folder ()
-  "And marks nothing if that cannot be read."
+;; Defect: what is marked as the folder is read is marked later, over what was
+;; done meanwhile, or by a list that is not the folder's.
+(ert-deftest library-ui-marking-up-to-here-refuses-while-the-folder-is-read ()
+  "It marks nothing then or later.  One row alone needs no folder."
   (library-ui-tests--on-show library-ui-tests--show-parts
     (cl-flet ((done () (cl-loop for part being the hash-keys of (library-parts-kept (library-item id)) using (hash-values facts)
                                 when (car facts) collect part)))
-      (let ((old (mapcar (lambda (part) (string-replace "One" "Won" part)) library-ui-tests--show-parts)) (two "Season 1/A.Show.S01E02.Two.mkv"))
+      (let* ((one "Season 1/A.Show.S01E01.One.mkv") (two "Season 1/A.Show.S01E02.Two.mkv")
+             (all (list one two "Season 2/A.Show.S02E01.Three.mkv" "Season 2/A.Show.S02E02.Four.mkv")))
         (library-ui-tests--left id two 30 1.0)
         (setq read (list #'ignore))
         (library-ui "a show")
-        (library-ui-tests--keys "RET" "D")
-        (should-not (done))
-        (funcall (pop read) old nil)
-        (should (equal (sort (done)) (list "Season 1/A.Show.S01E01.Won.mkv" two)))
-        (library-ui-tests--keys "C-u D")
-        (should-not (done))
-        ;; Open again, what it lists is from before.
-        (library-ui-tests--keys "q" "RET" "D" "q")
-        (funcall (pop read) library-ui-tests--show-parts nil)
-        (should (equal (sort (done)) (list "Season 1/A.Show.S01E01.One.mkv" two)))
-        (library-ui-tests--keys "RET" "C-u D")
+        (library-ui-tests--keys "RET")
+        (dolist (key '("D" "C-u D")) (should-error (library-ui-tests--keys key) :type 'user-error))
+        (library-ui-tests--keys "d" "q" "RET")
+        (should-error (library-ui-tests--keys "D") :type 'user-error)
+        (dotimes (_ 2) (funcall (pop read) library-ui-tests--show-parts nil))
+        (should (equal (done) (list two)))
+        ;; Of the season after it: that and the one before.
+        (library-ui-tests--keys "M->" "D")
+        (should (equal (sort (done)) all))
+        ;; Known from before, it still may be old while it is read again.
+        (library-ui-tests--keys "g")
+        (should-error (library-ui-tests--keys "C-u D") :type 'user-error)
         (funcall (pop read) nil "The disk is asleep")
-        (should (done))
-        (should (string-search "Three" (progn (library-ui-tests--keys "]") (buffer-string))))
-        (should-error (library-ui-tests--keys "D") :type 'user-error)))))
+        (should-error (library-ui-tests--keys "C-u D") :type 'user-error)
+        (should (equal (sort (done)) all))))))
+
+;; Defect: the player opens in a window that was selected meanwhile.
+(ert-deftest library-ui-show-plays-in-the-window-it-was-asked-in ()
+  "Of two of one page, before the folder is read too, or not at all."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (setq read (list #'ignore))
+    (library-ui "a show")
+    (library-ui-tests--keys "RET")
+    (let* ((first (selected-window)) (second (split-window)))
+      (library-ui-tests--keys "RET")
+      (select-window second)
+      (should (eq (funcall wanted) first))
+      (funcall (pop read) library-ui-tests--show-parts nil)
+      (should (eq (funcall wanted) first))
+      (delete-window first)
+      (should-not (funcall wanted)))))
 
 ;; Defect: a player that was given up takes the place of what is shown since.
 (ert-deftest library-ui-show-left-plays-no-more ()
@@ -1528,7 +1548,8 @@ plays nothing."
         (library-ui)
         (should (string-match-p (concat "S1 E2 " (regexp-quote mark) " · ") (buffer-string)))
         (should (equal (substring-no-properties (library-ui-preview--place (library-item id))) "Finished S1 E2"))
-        ;; Begun again it has a time, and so has the one file of a film, which goes on there.
+        ;; Started again it has a time, and so has the one file of a film, which goes on there.
+        (library--part-begun id part 0 (float-time))
         (library-ui-tests--left id part 20 (+ (float-time) 9))
         (should (string-match-p "S1 E2 · 0:20" (row id)))
         (library--write-place `((filename . ,(concat library-scan-mark "Film.mkv")) (time . 95) (duration . 100)) 1.0 film)
@@ -1544,7 +1565,7 @@ plays nothing."
                              (current-buffer))))
       (library-ui "a show")
       (library-ui-tests--keys "RET" "RET")
-      (should (eq (funcall wanted) t))
+      (should (eq (funcall wanted) (selected-window)))
       (let ((this (split-window-right)) (other (split-window-below)))
         (set-window-buffer other (player "another"))
         (should (eq (funcall wanted) other))

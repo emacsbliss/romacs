@@ -91,13 +91,21 @@ Library in another window of the frame it plays there. The page stays beside it
 and follows what plays, and so do the Library's Home and results.
 
 What else is in a folder, as an audiobook, an album or a film, plays at once. =e=
-opens the page of its parts too. The types =RET= opens on a page are those with
+opens the page of its parts too. Only a show, a course, an audiobook and music go
+on after a part that is done. A film with a trailer beside it plays the film
+again, where you left it. The types =RET= opens on a page are those with
 =:page= in ~library-types~, where =:parts= says what folders and parts are called.
 
 A part is done once nine tenths of it have played. =d= says that it is or is not.
 =D= says that all up to it are, in the order the page has them, or with a prefix
 argument that none of them is. This stays when the folder moves, as long as the
-files in it keep their names.
+files in it keep their names. While the folder is being read =D= says so and marks
+nothing.
+
+Where you left a part is saved whatever is marked. Start one that is done again,
+from its page, a link or its file, and it isn't done until it has played or you
+mark it once more. A player that comes to it by itself, or by its keys for the
+next and the previous part, leaves it done.
 
 * What is yours
 

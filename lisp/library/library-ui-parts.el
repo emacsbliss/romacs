@@ -34,9 +34,6 @@
 (defvar-local library-ui-parts--next nil "The part to go on with, as last drawn, or nil while that is not known.")
 (defvar-local library-ui-parts--columns nil "The columns a row had as last drawn (`romacs-page-row-columns').")
 (defvar-local library-ui-parts--reading nil "The read under way, an object of its own, or nil.")
-(defvar-local library-ui-parts--marks nil
-  "What to mark up to once the parts are read, the newest first: (PART . UNDO).")
-(defvar-local library-ui-parts--waiting nil "Whether to play what is next once that is known.")
 (defvar-local library-ui-parts--playing nil "What was last asked to be played from here, an object of its own.")
 (defvar-local library-ui-parts--from nil "What it was opened from, (BUFFER . SIZE), SIZE its text's (`library-ui-zoom').")
 
@@ -52,7 +49,7 @@
 
 (defun library-ui-parts--words (item)
   "What the folders in ITEM, and what is in those, are called: one of each."
-  (or (plist-get (alist-get (plist-get item :type) library-types) :parts) '("folder" "part")))
+  (or (library-type-parts (plist-get item :type)) '("folder" "part")))
 
 (defun library-ui-parts--done (names kept)
   "How many of NAMES are done, as KEPT, `library-parts-kept''s, has them."
@@ -187,8 +184,8 @@ what is next."
   "Draw the page of ITEM."
   (let ((kept (library-parts-kept item)) (left (library-part-left item)) (groups library-ui-parts--groups))
     ;; What was left is what is next, also before there is more to choose from.
-    (setq library-ui-parts--next (library-parts-next (if groups (library-parts-order groups) (and left (library-parts-open-p (gethash left kept)) (list left)))
-                                                     kept left)
+    (setq library-ui-parts--next (library-part-to-go-on item (if groups (library-parts-order groups) (and left (null (car (gethash left kept))) (list left)))
+                                                        kept left)
           library-ui-parts--group (library-ui-parts--shown) library-ui-parts--known item library-ui-parts--columns (romacs-page-row-columns)
           mode-name (capitalize (library-ui-parts-noun item)))
     (romacs-page-show (library-ui-parts--page item groups kept library-ui-parts--next library-ui-parts--group (unless groups library-ui-parts--told)
@@ -238,27 +235,14 @@ Its rows and what is selected stay: it plays beside them."
            (with-current-buffer buffer
              (setq library-ui-parts--reading nil)
              (library-ui-parts--arrived parts why)
-             (when (and then (null why)) (funcall then))
-             (library-ui-parts--play-waiting))))))))
+             (when (and then (null why)) (funcall then)))))))))
 
 (defun library-ui-parts--arrived (parts why)
-  "Show PARTS as they were read, or WHY they were not, and mark what was to be."
-  (let ((marks (reverse library-ui-parts--marks)))
-    (setq library-ui-parts--marks nil)
-    (if why (message "Library: %s%s" why (if marks ".  Nothing was marked" ""))
-      (setq library-ui-parts--groups (library-parts-grouped (library-parts-all-named parts))))
-    (setq library-ui-parts--told (or why (unless library-ui-parts--groups "Nothing here to play")))
-    (library-ui-parts--draw)
-    (unless why
-      (pcase-dolist (`(,part . ,undo) marks)
-        (with-demoted-errors "Library: %S" (library-ui-parts--mark-to part undo))))))
-
-(defun library-ui-parts--play-waiting ()
-  "Play what is next if that was asked for before it was known, and the
-selected window is still at it."
-  (when (and (prog1 library-ui-parts--waiting (setq library-ui-parts--waiting nil)) library-ui-parts--next
-             (eq (window-buffer) (current-buffer)) (equal (romacs-page-selected-name (selected-window)) '(next next)))
-    (library-ui-parts-play library-ui-parts--next)))
+  "Show PARTS as they were read, or WHY they were not."
+  (if why (message "Library: %s" why)
+    (setq library-ui-parts--groups (library-parts-grouped (library-parts-all-named parts))))
+  (setq library-ui-parts--told (or why (unless library-ui-parts--groups "Nothing here to play")))
+  (library-ui-parts--draw))
 
 ;;;; Acting
 
@@ -269,38 +253,35 @@ selected window is still at it."
     (`(parts ,(and (pred stringp) part)) part)
     (_ (user-error "No %s here" (cadr (library-ui-parts--words library-ui-parts--known))))))
 
-(defun library-ui-parts--beside ()
-  "The window beside this one that shows a player of the Library, or nil:
-the one that plays this item, if there are more."
+(defun library-ui-parts--beside (window)
+  "The window beside WINDOW that shows a player of the Library, or nil: the one
+that plays this item, if there are more."
   (let ((id library-ui-parts--id) (players nil))
-    (dolist (window (cdr (window-list)))
-      (with-current-buffer (window-buffer window)
-        (when (and library--item (derived-mode-p 'romacs-media-mode)) (push (cons (car library--item) window) players))))
+    (dolist (other (delq window (window-list (window-frame window))))
+      (with-current-buffer (window-buffer other)
+        (when (and library--item (derived-mode-p 'romacs-media-mode)) (push (cons (car library--item) other) players))))
     (cdr (or (assoc id players) (car players)))))
+
+(defun library-ui-parts--play (&optional fields)
+  "Play this item at FIELDS, a link's, or where to go on, for this window.
+It comes beside a player there is on its frame, and else here, whatever is
+selected then, unless this window shows the page no more."
+  ;; What plays now is left where it is, not where it was last saved.
+  (library-save-all)
+  (let* ((buffer (current-buffer)) (window (selected-window)) (id library-ui-parts--id) (playing (setq library-ui-parts--playing (list id))))
+    (library-open id fields
+                  ;; For this page beside it to tell of it at once, but selected again.
+                  (lambda (&rest _) (run-with-timer 0 nil (lambda () (library-save-all) (library--tell-left id))))
+                  (lambda ()
+                    (and (window-live-p window) (eq (window-buffer window) buffer)
+                         (eq playing (buffer-local-value 'library-ui-parts--playing buffer))
+                         (with-current-buffer buffer (or (library-ui-parts--beside window) window)))))))
 
 (defun library-ui-parts-play (part)
   "Play PART, the one selected, from where it was left, and those after it.
-Beside a player it plays there, and else in place of the page.  It does not
-come once the selected window has left the page."
+Beside a player it plays there, and else in place of the page."
   (interactive (list (library-ui-parts--selected)) library-ui-parts-mode)
-  ;; What plays now is left where it is, not where it was last saved.
-  (library-save-all)
-  (let ((buffer (current-buffer)) (playing (setq library-ui-parts--playing (list part))))
-    (library-open library-ui-parts--id
-                  (format "filename=%s&time=%s" (url-hexify-string (concat "./" part))
-                          (or (cadr (library-ui-parts--kept part)) 0))
-                  ;; For this page beside it to tell of it at once, but selected again.
-                  (lambda (&rest _) (run-with-timer 0 nil #'library-save-all))
-                  (lambda ()
-                    (and (eq (window-buffer) buffer) (eq playing (buffer-local-value 'library-ui-parts--playing buffer))
-                         (or (library-ui-parts--beside) t))))))
-
-(defun library-ui-parts--go-on ()
-  "Play what is next, as it now is, or once that is known."
-  (library-save-all)
-  (library-ui-parts--draw)
-  (if library-ui-parts--next (library-ui-parts-play library-ui-parts--next)
-    (setq library-ui-parts--waiting t)))
+  (library-ui-parts--play (format "filename=%s&time=%s" (url-hexify-string (concat "./" part)) (or (cadr (library-ui-parts--kept part)) 0))))
 
 (defun library-ui-parts--choose (group)
   "Show the parts in GROUP, each selection staying in its section."
@@ -323,7 +304,7 @@ come once the selected window has left the page."
   (pcase action
     (`(play . ,part) (library-ui-parts-play part))
     (`(group . ,group) (library-ui-parts--choose group))
-    ('(go-on) (library-ui-parts--go-on))))
+    ('(go-on) (library-ui-parts--play))))
 
 (defun library-ui-parts-next-group (n)
   "Show the season, or folder, N after the one that shows."
@@ -358,11 +339,9 @@ come once the selected window has left the page."
 
 (defun library-ui-parts-done-to-here (part &optional undo)
   "Note that all parts up to PART, the one selected, are done or, to UNDO, are not.
-What those are the folder says: while it is read this waits for that."
+What those are the folder says: not while it is read."
   (interactive (list (library-ui-parts--selected) current-prefix-arg) library-ui-parts-mode)
-  (cond (library-ui-parts--reading
-         (push (cons part undo) library-ui-parts--marks)
-         (message "Marking up to here once the folder is read"))
+  (cond (library-ui-parts--reading (user-error "The folder is still being read.  Nothing was marked"))
         (library-ui-parts--told (user-error "What is before this is not known: %s" library-ui-parts--told))
         (t (library-ui-parts--mark-to part undo))))
 
@@ -482,7 +461,7 @@ What was asked for when it was open before is given up."
   (romacs-desktop-view-claim)
   (romacs-desktop-view-settle)
   (setq library-ui-parts--id id library-ui-parts--group nil library-ui-parts--from from
-        library-ui-parts--waiting nil library-ui-parts--playing nil)
+        library-ui-parts--playing nil)
   (unless (= (cdr from) (library-ui-zoom)) (text-scale-set (cdr from)))
   (library-ui-parts--draw))
 

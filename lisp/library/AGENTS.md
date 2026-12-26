@@ -36,11 +36,11 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
   a key waits, so it may be short or empty with `:more`. No turn looks at them all.
 - A title or year is read from a name only when its whole form is one of those
   in `library-scan-name`. Anything else stays as it is.
-- What a worker read counts only while `library--read-holds-p`: read last, nothing moved.
-- `library--awaited`, asked last, is what is shown. Each ends once, in `library--finish`.
+- A read counts only while `library--read-holds-p`. `library--awaited`, asked last, is shown. Each ends once, in `library--finish`.
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
 - A folder that is another source's own is not looked into: `library-scan--apart`.
-- A screen's command takes its item's id before it asks. Parts have one order: `library-parts-in-order`.
+- A screen's command takes its item's id before it asks. Parts have one order, `library-parts-in-order`, and
+  one next, `library-part-to-go-on`. One done is until the user starts it (`begun`). Its place is always saved.
 
 ## Tests
 

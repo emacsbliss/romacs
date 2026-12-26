@@ -766,7 +766,7 @@ Each is a function that has it arrive."
           (library--write-place `((filename . ,(concat library-scan-mark "00 Intro.pdf")) (page . 3) (handler . documents-bookmark-jump))
                                 1.0 (library-id path))
           (opened path nil)
-          (should (equal (cdr shown) `((filename . ,(concat path "01.mp4")) (handler . romacs-media-bookmark-jump))))
+          (should (equal (cdr shown) `((filename . ,(concat path "01.mp4")) (time . 0) (handler . romacs-media-bookmark-jump))))
           ;; What was read is old when the folder was read again since.
           (library-tests--await #'library-tests--settled-p)
           (library-tests--held held
@@ -803,6 +803,7 @@ Also when the finished one is still open."
                         (library-open id fields (lambda (&rest what) (setq told what)))
                         (library-tests--await (lambda () told))
                         (and shown (list (string-remove-prefix (plist-get (library-item id) :path) (alist-get 'filename shown)) (alist-get 'time shown) (length (alist-get 'parts shown)))))))
+          (library--do "UPDATE items SET type = CASE id WHEN ? THEN 'series' ELSE 'film' END" id)
           (left id two 30)
           (left id one 95)
           (should (equal (opened id) (list one 95 4)))
@@ -823,18 +824,27 @@ Also when the finished one is still open."
           (left film "Film.mkv" 95)
           (library-part-done film '("Film.mkv"))
           (should (equal (opened film) (list "Film.mkv" 95 1)))
+          ;; What is beside a film is not what is next, though it is after it.
+          (library-tests--file "S/Film/Trailer.mkv")
+          (library-part-done film '("Film.mkv"))
+          (should (equal (opened film) (list "Film.mkv" 95 2)))
+          ;; A file asked for without a time has its own, and no other's.
+          (left id two 50 (+ (float-time) 9))
+          (should (equal (opened id (concat "filename=./" (url-hexify-string special))) (list special 0 4)))
+          (left id special 12 (+ (float-time) 9))
+          (should (equal (opened id (concat "filename=./" (url-hexify-string two))) (list two 50.0 4)))
+          (library-part-done id (list one two last))
           (with-temp-buffer
             (let ((part last) (time 98))
               (setq-local bookmark-make-record-function (lambda () `("x" (filename . ,(concat path part)) (time . ,time) (duration . 100))))
               (setq library--item (cons id path))
-              (should (equal (opened id) (list special 0 4)))
+              (should (equal (opened id) (list special 12.0 4)))
               ;; What is open and not finished is where it is.
               (setq part special)
               (should-not (opened id))
-              ;; Nor is one that was finished and begun again, though not saved yet.
-              (library-part-done id (list two) t)
-              (left id two 5 2.0)
+              ;; Nor is one that was finished and started again, though not saved yet.
               (library-part-done id (list two))
+              (opened id (format "filename=./%s&time=5" (url-hexify-string two)))
               (setq part two time 75)
               (should-not (opened id))))))))))
 
@@ -1177,8 +1187,12 @@ Also when the finished one is still open."
   (cl-flet ((left (&rest place) (library-place-text (list :path "/x/" :place place))))
     (should (equal (left '(time . 870.4) '(duration . 3120)) "14:30 of 52:00"))
     (should (equal (left '(time . 870) '(duration . 3120) '(part . 0) '(parts-count . 1)) "14:30 of 52:00"))
-    (should (equal (left '(location . "https://a.org") '(time . 870) '(duration . 3120) '(part . 2) '(parts-count . 9)) "part 3 · 14:30"))
-    (should (equal (left '(filename . "/x/a.mp4") '(time . 0) '(part . 2) '(parts-count . 9)) "part 3"))
+    ;; By its file's name, as the page has it: a number of an order may be of another by now.
+    (cl-flet ((named (type file time) (library-place-text `(:path "/x/" :type ,type :place ((filename . ,(concat "/x/" file)) (time . ,time) (part . 2) (parts-count . 9))))))
+      (should (equal (named 'series "Season 1/X.S01E04.mkv" 870) "S1 E4 · 14:30"))
+      (should (equal (named 'course "2 - More/05 Oars.mp4" 870) "lesson 5 · 14:30"))
+      (should (equal (named 'audiobook "The Mast.mp3" 0) "The Mast"))
+      (should (equal (named 'film "Film/Making Of.mkv" 0) "Making Of")))
     (should-not (left '(time . 0) '(duration . 3120)))))
 
 (ert-deftest library-parts-say-season-number-and-title ()
@@ -1224,7 +1238,7 @@ Also when the finished one is still open."
                        ("the last season, and then the special" 5 4 (0 1.0) (1 2.0) (2 3.0) (3 3.0) (4 4.0))
                        ("all of it" 0 5 (0 1.0) (1 2.0) (2 3.0) (3 3.0) (4 4.0) (5 5.0))
                        ("all of it, and the first again" 1 0 (0 9.0) (1 2.0) (2 3.0) (3 3.0) (4 4.0) (5 5.0))
-                       ("all of it, and stopped in one again" 2 2 (0 9.0) (1 2.0) (2 3.0 30 100) (3 3.0) (4 4.0) (5 5.0))
+                       ("all of it, and stopped in one again" 2 2 (0 9.0) (1 2.0) (2 nil 30 100) (3 3.0) (4 4.0) (5 5.0))
                        ("done by hand, never played" 2 nil (0 5.0) (1 5.0))
                        ("the file it was left in is gone" 1 "S1/gone.mkv" (0 5.0))))
         (should (equal (list what is) (list what (apply #'next said))))))))
@@ -1281,14 +1295,79 @@ The player goes on by itself, and nothing is saved between."
         ;; What was left before is saved after, once a lock is gone.
         (library--write-place `((filename . ,(concat library-scan-mark "2.mp4")) (time . 11) (duration . 100)) 1.0 id 'late)
         (should (equal (kept "2.mp4") '(nil 70.0 100.0)))
-        ;; Left in its last tenth it is done; begun again it goes on from there.
-        (cl-flet ((again (time) (library--write-place `((filename . ,(concat library-scan-mark "1.mp4")) (time . ,time) (duration . 100)) (+ (float-time) 9) id)))
-          (again 97)
-          (should-not (cadr (kept "1.mp4")))
-          (again 20)
-          (should (equal (cdr (kept "1.mp4")) '(20.0 100.0))))
+        ;; Left in its last tenth it has no place to go on from.
+        (library--write-place `((filename . ,(concat library-scan-mark "1.mp4")) (time . 97) (duration . 100)) (+ (float-time) 9) id)
+        (should-not (cadr (kept "1.mp4")))
         (library-part-done id '("1.mp4") t)
         (should-not (car (kept "1.mp4"))))))))
+
+;; Defects: a real save is thrown away as too near a mark, and with it that a
+;; done episode was watched again; or an older one is written over a newer.
+(ert-deftest library-the-latest-place-of-a-part-is-always-kept ()
+  "Whatever is marked, and only that the user started it makes it not done."
+  (library-tests--here
+   (library-tests--with '("S/Show/1.mp4" "S/Show/2.mp4" "S/Show/3.mp4") (list (library-tests--source "S" :depth 1))
+    (let* ((path (expand-file-name "S/Show/" library-tests--root)) (id (library-id path)) (item (library-item id)) (now (float-time)) (library--left nil))
+      (cl-labels ((kept (part) (gethash part (library-parts-kept (library-item id))))
+                  (place (part time duration) `((filename . ,(concat library-scan-mark part)) (time . ,time) (duration . ,duration)))
+                  (left (part time duration after) (library--write-place (place part time duration) (+ now after) id))
+                  (starts (part time after)
+                    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) (+ now after))))
+                      (library--begun item `((filename . ,(concat path part)) (time . ,time)))))
+                  (marks (part after)
+                    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) (+ now after)))) (library-part-done id (list part)))))
+        ;; Marked at 9 s and stopped at 53, that is where it goes on.
+        (left "1.mp4" 9 2650 1)
+        (marks "1.mp4" 2)
+        (left "1.mp4" 53 2650 46)
+        (should (equal (cdr (kept "1.mp4")) '(53.0 2650.0)))
+        (should (car (kept "1.mp4")))
+        ;; An episode of 90 s, played to its end and then watched again.
+        (library--part-played id "2.mp4" (+ now 100))
+        (should (equal (kept "2.mp4") (list (+ now 100) nil nil)))
+        (starts "2.mp4" 0 200)
+        (left "2.mp4" 50 90 250)
+        (should (equal (kept "2.mp4") '(nil 50.0 90.0)))
+        (should (equal (library-parts-next '("1.mp4" "2.mp4" "3.mp4") (library-parts-kept (library-item id)) "2.mp4") "2.mp4"))
+        (library--part-played id "2.mp4" (+ now 290))
+        (should (car (kept "2.mp4")))
+        ;; Left at 2:05 and then at 4:16 while the database is locked.
+        (left "3.mp4" 230 2650 1)
+        (marks "3.mp4" 2)
+        (let ((other (sqlite-open library-database)))
+          (unwind-protect
+              (progn
+                (sqlite-execute other "BEGIN IMMEDIATE")
+                (with-temp-buffer
+                  (setq library--item (cons id path))
+                  (pcase-dolist (`(,time . ,after) '((125 . 10) (256 . 20)))
+                    (setq-local bookmark-make-record-function (lambda () `("x" (filename . ,(concat path "3.mp4")) (time . ,time) (duration . 2650))))
+                    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) (+ now after)))) (library--leave))))
+                (should (length= library--left 2)))
+            (sqlite-execute other "ROLLBACK")
+            (sqlite-close other)))
+        (library--save-left)
+        (should (equal (cdr (kept "3.mp4")) '(256.0 2650.0)))
+        ;; So is what was played to its end and started again meanwhile.
+        (setq library--left (list (list #'library--part-begun id "3.mp4" 0 (+ now 40)) (list #'library--part-played id "3.mp4" (+ now 30))))
+        (library--save-left)
+        (should (equal (kept "3.mp4") '(nil 0.0 2650.0))))))))
+
+;; Defect: the page chooses one episode, and what is opened is the first.
+(ert-deftest library-open-goes-on-when-the-last-file-is-gone ()
+  "With what the page says is next, from where that one was left."
+  (library-tests--here
+   (library-tests--with '("S/Show/1.mp4" "S/Show/2.mp4" "S/Show/3.mp4") (list (library-tests--source "S" :depth 1))
+    (let* ((path (expand-file-name "S/Show/" library-tests--root)) (id (library-id path)) (shown nil) (told nil))
+      (library--write-place `((filename . ,(concat library-scan-mark "3.mp4")) (time . 40) (duration . 100)) 1.0 id)
+      (library--write-place `((filename . ,(concat library-scan-mark "4.mp4")) (time . 95) (duration . 100)) 2.0 id)
+      (library-part-done id '("2.mp4"))
+      (library--do "UPDATE items SET type = 'series'")
+      (cl-letf (((symbol-function 'bookmark-jump) (lambda (record &rest _) (setq shown (cdr record))))
+                ((symbol-function 'library--track) #'ignore))
+        (library-open id nil (lambda (&rest what) (setq told what)))
+        (library-tests--await (lambda () told)))
+      (should (equal (list (alist-get 'filename shown) (alist-get 'time shown)) (list (concat path "3.mp4") 40.0)))))))
 
 (ert-deftest library-progress-is-told-only-when-known ()
   (cl-flet ((far (&rest place) (library-progress (list :path "/x" :place place))))

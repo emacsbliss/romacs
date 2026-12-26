@@ -59,7 +59,7 @@ the notes' titles.")
   (let-alist (plist-get item :place)
     (cond ((plist-get item :done) (propertize "Finished" 'face 'romacs-ui-success))
           ((and (integerp .page) (integerp .pages)) (format "Left at p. %d of %d" .page .pages))
-          ((and-let* (((library-part-finished-p item)) (part (library-ui--part-text item)))
+          ((and-let* (((library-part-finished-p item)) (part (library-part-text item)))
              (concat (propertize "Finished" 'face 'romacs-ui-success) " " part)))
           (t (when-let* ((place (library-ui--place-text item))) (concat "Left at " place))))))
 
