@@ -192,6 +192,13 @@ mod tests {
         }
         assert!(!progress.check(first + 9, false, &reads, 0), "more work than one parse may do");
         let mut progress = Progress::new(bound, 0);
+        let mut stands_at_nine = || {
+            progress.begin_again();
+            progress.check(9, false, &reads, 0)
+        };
+        assert!((0..bound.standing).all(|_| stands_at_nine()));
+        assert!(!stands_at_nine(), "it stands still in its second try");
+        let mut progress = Progress::new(bound, 0);
         assert!(progress.check(9, false, &reads, 0));
         progress.begin_again();
         assert!(!progress.check(1, false, &reads, bound.held + 1), "more memory than one parse may take");

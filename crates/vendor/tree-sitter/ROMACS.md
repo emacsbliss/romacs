@@ -156,6 +156,11 @@ stretch is 41 ms.
   again than it saved.
   The progress callback sees both tries as one parse, and
   `crates/romacs-vm/src/treesit/bound.rs` holds them to one limit.
+  A cancelled parse must be reset before the parser is used again, as
+  `Parser::parse_checked` in `crates/romacs-vm/src/treesit/native.rs` does.
+  Resumed without `ts_parser_reset`, one cancelled at byte 0 of its second try
+  leaks the old tree and does the first try over, in a grammar without an
+  external scanner.
   **Known on text with errors**, where a reparse can differ from a fresh parse
   in any case: over 3,745 real files and 170,612 such states, 591 trees
   differ and 658 did before. 69 of those before are right now, and two are
