@@ -114,6 +114,7 @@ fn index_pass_failed(conn: &Connection, why: String, shared: &SharedState, quiet
     };
     // It can have committed mail before it failed.
     if read_counts(conn).is_ok_and(|counts| counts != shown) && shared.publish_index(conn, None).is_ok() {
+        shared.find.refresh_book(&shared.paths.index_path);
         shared.emit_changed(&[]);
     }
     shared.emit_status(true);
@@ -129,7 +130,7 @@ fn publish_index_outcome(
     msgs: i64,
     shared: &SharedState,
 ) {
-    if stats.messages_added > 0 {
+    if stats.rebuilt || !stats.changed_threads.is_empty() {
         shared.find.refresh_book(&shared.paths.index_path);
     }
     if stats.rebuilt {
