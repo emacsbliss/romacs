@@ -104,6 +104,55 @@
         (should (eq 'missing (cadr (assoc "lost" all))))
         (should (eq 'missing (cadr (assoc "lost" (vc-dir-status-files dir '("lost") 'Git)))))))))
 
+(ert-deftest vc-dir-git-linked-subdirectory ()
+  (vc-dir-tests--with-repo
+    (let ((other (expand-file-name "other/" scratch)))
+      (make-directory other)
+      (vc-dir-tests--git other "init" "-q")
+      (vc-dir-tests--write root "sub/b.txt" "edited")
+      (dolist (parent (list root other))
+        (let ((link (expand-file-name "link" parent)))
+          (make-symbolic-link (expand-file-name "sub" root) link)
+          (dolist (files '(nil ("b.txt")))
+            (should (eq 'edited (cadr (assoc "b.txt" (vc-dir-status-files link files 'Git)))))))))))
+
+(ert-deftest vc-dir-git-warnings-leave-status-readable ()
+  (vc-dir-tests--with-repo
+    (let ((hidden (expand-file-name "unreadable" root)))
+      (vc-dir-tests--write root "a.txt" "edited")
+      (make-directory hidden)
+      (unwind-protect
+          (progn
+            (set-file-modes hidden 0)
+            (should (eq 'edited (cadr (assoc "a.txt" (vc-dir-status-files root nil 'Git))))))
+        (set-file-modes hidden #o700)))))
+
+(ert-deftest vc-dir-git-shows-submodule-edits ()
+  (vc-dir-tests--with-repo
+    (vc-dir-tests--git root "-c" "protocol.file.allow=always" "submodule" "add" "-q" root "lib")
+    (vc-dir-tests--git root "commit" "-qm" "submodule")
+    (vc-dir-tests--git root "config" "submodule.lib.ignore" "all")
+    (vc-dir-tests--write root "lib/a.txt" "edit")
+    (should (eq 'edited (cadr (assoc "lib" (vc-dir-status-files root nil 'Git)))))))
+
+(ert-deftest vc-dir-git-conflict-after-many-edits ()
+  (vc-dir-tests--with-repo
+    (dotimes (n 40) (vc-dir-tests--write root (format "file%d" n) "base"))
+    (vc-dir-tests--git root "add" ".")
+    (vc-dir-tests--git root "commit" "-qm" "many")
+    (vc-dir-tests--git root "checkout" "-qb" "topic")
+    (vc-dir-tests--write root "a.txt" "topic")
+    (vc-dir-tests--git root "commit" "-qam" "topic")
+    (vc-dir-tests--git root "checkout" "-q" "main")
+    (vc-dir-tests--write root "a.txt" "main")
+    (vc-dir-tests--git root "commit" "-qam" "main")
+    (let ((default-directory root))
+      (should (= 1 (call-process "git" nil nil nil "merge" "topic"))))
+    (dotimes (n 40) (vc-dir-tests--write root (format "file%d" n) "edit"))
+    (vc-dir root 'Git)
+    (vc-dir-tests--wait (current-buffer))
+    (should (ewoc-collect vc-ewoc (lambda (item) (eq (vc-dir-fileinfo->state item) 'conflict))))))
+
 (ert-deftest vc-dir-refresh-hook-defined ()
   (should (boundp 'vc-dir-refresh-hook))
   (should (stringp (documentation-property 'vc-dir-refresh-hook

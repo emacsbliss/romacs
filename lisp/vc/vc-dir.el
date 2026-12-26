@@ -1810,6 +1810,7 @@ a subdirectory of your repository containing thousands of files."
 TEXT is added to the EWOC footer on a line after the button.
 Called by VC backend `dir-status-files' implementations when the output
 to process exceeds a non-nil `vc-dir-process-output-limit'."
+  (require 'help-mode)
   (ewoc-set-hf
    vc-ewoc nil
    (with-temp-buffer
@@ -1827,10 +1828,10 @@ to process exceeds a non-nil `vc-dir-process-output-limit'."
      (when text (insert "\n" text))
      (buffer-string))))
 
-(defun vc-dir-maybe-narrow-and-show-more-button (&optional text terminator)
+(defun vc-dir-maybe-narrow-and-show-more-button (&optional text)
   "Handle `vc-dir-process-output-limit' in `vc-dir-process-buffer'.
-Pass TEXT to `vc-dir-show-more-button'.  Records end in TERMINATOR
-or newline by default."
+TEXT is passed on to `vc-dir-show-more-button'.
+Called by VC backend `dir-status-files' implementations."
   (when (and (natnump vc-dir-process-output-limit)
              (> (buffer-size) vc-dir-process-output-limit)
              vc-parent-buffer
@@ -1840,8 +1841,7 @@ or newline by default."
                       (save-excursion
                         (goto-char (+ (point-min)
                                       vc-dir-process-output-limit))
-                        (if (search-backward (string (or terminator ?\n)) nil t)
-                            (1+ (point)) (point-min))))
+                        (pos-bol)))
     (with-current-buffer vc-parent-buffer
       (vc-dir-show-more-button text))))
 

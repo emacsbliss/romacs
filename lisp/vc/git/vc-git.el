@@ -591,13 +591,10 @@ or an empty string if none."
      (vc-git-file-type-as-string old-perm new-perm)
      (vc-git-rename-as-string state extra))))
 
-;; Follows vc-git-command (or vc-do-async-command), which uses vc-do-command
-;; from vc-dispatcher.
 (declare-function vc-exec-after "vc-dispatcher" (code &optional okstatus proc))
-;; Follows vc-exec-after.
 (declare-function vc-set-async-update "vc-dispatcher" (process-buffer))
 
-(declare-function vc-dir-maybe-narrow-and-show-more-button "vc-dir")
+(declare-function vc-dir-show-more-button "vc-dir")
 
 (defun vc-git--dir-entries (status prefix)
   "Index STATUS entries relative to the subdirectory PREFIX."
@@ -632,22 +629,23 @@ or an empty string if none."
   "Run Git ARGS on FILES in VC-Dir's cancellable buffer.
 READ consumes the output, returning a table or nil while a second
 query runs.  Pass completed entries or a failure message to UPDATE."
-  (widen)
   (erase-buffer)
-  (let ((limit vc-dir-process-output-limit)
-        (proc (apply #'vc-git-command (current-buffer) 'async files args)))
+  (let* (errors
+         (pipe (make-pipe-process :name "vc-dir stderr" :noquery t :sentinel #'ignore
+                                  :filter (lambda (_ text) (push text errors))))
+         (proc (condition-case err
+                   (apply #'vc-git-command (list (current-buffer) pipe) 'async files args)
+                 (t (delete-process pipe) (signal (car err) (cdr err))))))
     (set-process-query-on-exit-flag proc nil)
     (vc-exec-after
      (lambda ()
-       (let* ((vc-dir-process-output-limit limit)
-              (result
-               (condition-case err
-                   (progn
-                     (unless (and (eq (process-status proc) 'exit) (zerop (process-exit-status proc)))
-                       (error "Git %s failed: %s" (car args) (string-trim (buffer-string))))
-                     (vc-dir-maybe-narrow-and-show-more-button nil ?\0)
-                     (funcall read))
-                 (error (error-message-string err)))))
+       (let ((result
+              (condition-case err
+                  (if (and (eq (process-status proc) 'exit) (zerop (process-exit-status proc)))
+                      (funcall read)
+                    (vc-git--drain pipe)
+                    (format "Git %s failed: %s" (car args) (string-trim (apply #'concat (nreverse errors)))))
+                (error (error-message-string err)))))
          (when result
            (funcall update (if (stringp result) result (hash-table-values result)) nil))))
      nil proc)))
@@ -656,20 +654,22 @@ query runs.  Pass completed entries or a failure message to UPDATE."
   "Report Git status relative to DIR to UPDATE-FUNCTION.
 For explicit FILES include ignored and unchanged paths too."
   (require 'vc-dir)
-  (let* ((relative (file-relative-name (file-name-as-directory dir) (vc-git-root dir)))
-         (prefix (if (equal relative "./") "" relative)))
+  (let* ((real (file-name-as-directory (file-truename dir)))
+         (relative (file-relative-name real (vc-git-root real)))
+         (prefix (if (equal relative "./") "" relative))
+         (limit (and (not files) vc-parent-buffer vc-dir-process-output-limit)))
     (vc-git--dir-query
      (or files '("."))
      (list "status" "--porcelain=v2" "--branch" "--no-ahead-behind" "-z" "--renames"
-           "--untracked-files=all" (and files "--ignored") "--")
+           "--ignore-submodules=none" "--untracked-files=all" (and files "--ignored") "--")
      update-function
      (lambda ()
-       (let* ((limited (buffer-narrowed-p))
-              (status (or (vc-git--porcelain (buffer-string) (not limited))
+       (let* ((status (or (vc-git--porcelain (buffer-string) t limit)
                           (error "Incomplete worktree status")))
               (entries (vc-git--dir-entries status prefix)))
-         ;; An omitted record in a shortened listing is not proof of a clean file.
-         (if (or limited (null files)) entries
+         (when (plist-get status :limited)
+           (with-current-buffer vc-parent-buffer (vc-dir-show-more-button)))
+         (if (null files) entries
            (vc-git--dir-query files '("ls-files" "-z" "-s" "--") update-function
                               (lambda () (vc-git--dir-unchanged entries) entries))
            nil))))))

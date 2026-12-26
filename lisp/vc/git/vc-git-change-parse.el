@@ -32,15 +32,17 @@
   "\\`[12] \\(..\\) [^ ]+ \\([0-7]+\\) \\([0-7]+\\) \\([0-7]+\\) \\([^ ]+\\) \\([^ ]+\\) "
   "XY, modes and object names before a porcelain v2 path or rename score.")
 
-(defun vc-git--porcelain (text &optional strict)
+(defun vc-git--porcelain (text &optional strict limit)
   "Decode git status --porcelain=v2 -z TEXT into headers and :files.
 A file is (KIND XY PATH OLD MH MI MW HEAD INDEX), with only the first
 three fields for untracked and ignored paths.  Keep modes in octal
 and paths verbatim.  With STRICT, return nil for incomplete records
-or missing branch headers."
+or missing branch headers.  Beyond LIMIT characters, keep conflicts
+and headers, and set :limited when omitting ordinary files."
   (let ((tokens (split-string text "\0" t)) status files invalid)
     (while tokens
       (let* ((token (pop tokens)) (kind (aref token 0)))
+        (when limit (cl-decf limit (1+ (length token))))
         (cond
          ((string-prefix-p "# " token) (setq status (vc-git--status-header token status)))
          ((string-match-p "\\`[?!] [^\0]" token)
@@ -54,12 +56,16 @@ or missing branch headers."
                  (score-end (and rename (string-search " " token start)))
                  (path (if score-end (1+ score-end) start))
                  (old (and rename (pop tokens))))
+            (when (and limit old) (cl-decf limit (1+ (length old))))
             (if (or (= path (length token)) (and rename (not (and old score-end))))
                 (setq invalid t)
               (push (list kind (match-string 1 token) (substring token path) old
                           (match-string 2 token) (match-string 3 token) (match-string 4 token)
                           (match-string 5 token) (match-string 6 token)) files))))
-         (t (setq invalid t)))))
+         (t (setq invalid t)))
+        (when (and limit (< limit 0) (not invalid) (memq kind '(?1 ?2 ?? ?!)))
+          (pop files)
+          (setq status (plist-put status :limited t)))))
     (when (or (not strict)
               (and (not invalid) (string-prefix-p "# branch.oid " text) (string-suffix-p "\0" text)
                    (plist-member status :oid) (plist-member status :branch)))
