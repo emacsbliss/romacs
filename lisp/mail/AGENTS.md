@@ -18,8 +18,8 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   `count`, daemon Tags and accounts: news replaces the section it is about; a saved search's `:key`
   works under `j` (a popup of the searches), never as a top-level key.
 - `lisp/mail/romacs-mail-search.el` pages threads in `romacs-list-rows-mode`. `s` previews
-  as typed, `/` and `l` filter, `L` clears. `lisp/mail/romacs-mail-find.el` reads queries
-  (`addresses`, `tag:`, `date:`), holds the index's tags and folders, and shares chips and hits with the tree.
+  as typed, `/` and `l` filter, `L` clears; `lisp/mail/romacs-mail-search-state.el` has what it is asked and shows as one value.
+  `lisp/mail/romacs-mail-find.el` reads queries (`addresses`, `tag:`, `date:`), holds the index's tags and folders, and shares chips and hits with the tree.
 - `lisp/mail/romacs-mail-show.el` opens single messages flat, others per `romacs-mail-thread-view`, and fetches `part`.
   `lisp/mail/romacs-mail-message.el` owns tags, headings, cached `mm-decode`/EPG bodies and folds.
 - `lisp/mail/romacs-mail-html.el`: HTML email rendering in `romacs-browser` (`html` RPC, local PGP hardening, `romacs-mail-html-view-mode`).
