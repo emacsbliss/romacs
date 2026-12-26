@@ -15,6 +15,10 @@ impl Sides {
     }
 }
 
+/// The places FIRST to LAST that box AT is on, what it has BESIDE them on the
+/// left and on the right, and at which side it goes on.
+struct On { at: usize, first: usize, last: usize, beside: [f32; 2], open: [bool; 2] }
+
 /// Give CELLS of a row of BYTES, seen in ORDER from X on and read from the
 /// right when RTL, the room of INLINE's boxes at their left and right, and
 /// answer where the boxes are.
@@ -30,7 +34,7 @@ pub(super) fn arrange(inline: &Inline, cells: &mut [Cell], order: &[usize], (byt
         places
     };
     let mut sides = Sides(vec![(0.0, 0.0); cells.len()]);
-    let mut covered: Vec<(usize, Range<usize>, [f32; 2], [bool; 2])> = vec![];
+    let mut covered: Vec<On> = vec![];
     let boxes = inline.boxes();
     let on = boxes.partition_point(|one| one.bytes.start < bytes.end);
     // Each after the ones in it.
@@ -45,7 +49,7 @@ pub(super) fn arrange(inline: &Inline, cells: &mut [Cell], order: &[usize], (byt
         for ((pad, _), on_right) in ends { sides.add(place(on_right), on_right, pad); }
         for run in places.chunk_by(|a, b| a + 1 == *b) {
             let (first, last) = (run[0], run[run.len() - 1]);
-            covered.push((at, first..last, [sides.0[first].0, sides.0[last].1], [open[0] && first == left, open[1] && last == right]));
+            covered.push(On { at, first, last, beside: [sides.0[first].0, sides.0[last].1], open: [open[0] && first == left, open[1] && last == right] });
         }
         for ((_, gap), on_right) in ends { sides.add(place(on_right), on_right, gap); }
     }
@@ -68,5 +72,5 @@ pub(super) fn arrange(inline: &Inline, cells: &mut [Cell], order: &[usize], (byt
         x += cells[cell].total();
     }
     let right_of = |place: usize| lefts[place] + cells[order[place]].width;
-    covered.into_iter().map(|(at, on, [before, after], open)| Covered { at, left: lefts[on.start] - before, right: right_of(on.end) + after, open }).collect()
+    covered.into_iter().map(|On { at, first, last, beside: [before, after], open }| Covered { at, left: lefts[first] - before, right: right_of(last) + after, open }).collect()
 }

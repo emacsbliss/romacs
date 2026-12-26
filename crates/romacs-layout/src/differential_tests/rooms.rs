@@ -130,7 +130,9 @@ fn a_box_on_part_of_a_line_holds_its_letters_alone() {
                 let byte = row.start + byte as usize;
                 let Some(char) = window.text.utf8[byte..].chars().next().filter(|char| char.is_alphabetic() && width >= 1.0) else { continue };
                 let inside = on.contains(&byte);
-                let over = frame.blocks.iter().any(|block| block.bounds.x <= middle.0 && middle.0 < block.bounds.right() && block.bounds.y <= middle.1 && middle.1 < block.bounds.bottom());
+                // Where its line goes on, a box reaches past what shows of it.
+                let over = frame.blocks.iter().any(|block| block.bounds.y <= middle.1 && middle.1 < block.bounds.bottom()
+                    && [block.bounds, block.clip].iter().all(|on| on.x <= middle.0 && middle.0 < on.right()));
                 assert_eq!(inside, over, "seed {seed}: {char:?} at {x} {y} of {on:?}, boxes {:?}", frame.blocks.iter().map(|block| block.bounds).collect::<Vec<_>>());
                 if inside { held += 1; hebrew += u32::from(char > '\u{590}' && char < '\u{600}'); } else { apart += 1; }
             }

@@ -61,10 +61,17 @@ impl Chrome<'_> {
     }
 
     /// The room around BYTE's line, as far as it fits.
-    pub(crate) fn sides(&self, byte: usize) -> Sides { self.rooms.at(byte).within(self.area.width - self.gutter(byte).0 - self.metrics[0].2) }
+    pub(crate) fn sides(&self, byte: usize) -> Sides {
+        let line = self.snapshot.text.utf8[..byte].rfind('\n').map_or(0, |at| at + 1);
+        self.rooms.at(byte).within(self.area.width - self.gutter(line).0 - self.metrics[0].2)
+    }
 
-    /// Where the text of a row of BYTE's line starts.
-    pub(crate) fn text_left(&self, byte: usize) -> f32 { self.gutter(byte).0 + f32::from(self.sides(byte).left) }
+    /// Where the text of a row of BYTE's line starts. A number inside the line
+    /// can be wider than the line's own, and still leaves a cell.
+    pub(crate) fn text_left(&self, byte: usize) -> f32 {
+        let (gutter, Sides { left, right, .. }) = (self.gutter(byte).0, self.sides(byte));
+        gutter + f32::from(left).min((self.area.width - f32::from(right) - gutter - self.metrics[0].2).max(0.0))
+    }
 
     /// A continuation row keeps its line number's face and width, in blanks.
     fn line_numbers(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row]) {

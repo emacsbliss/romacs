@@ -37,16 +37,18 @@ pub(crate) struct Line {
 /// The boxes on parts of a line, and those of them on one row.
 pub(crate) struct Parts { pub(crate) line: Arc<Inline>, pub(crate) blocks: Arc<[usize]>, pub(crate) on: Rc<Lie> }
 
+/// Where the part of a block is on a line, from its left to its right and its
+/// top to its bottom, and at which sides it goes on.
+struct Part { across: (f32, f32), down: (f32, f32), open: [bool; 2] }
+
 impl Line {
-    /// Where the part of block AT is on it, from its left to its right and its
-    /// top to its bottom, and at which sides it goes on, when it is known from
-    /// the row.
-    fn part(&self, at: usize) -> Option<impl Iterator<Item = ((f32, f32), (f32, f32), [bool; 2])>> {
+    /// The parts of block AT on it, when they are known from the row.
+    fn part(&self, at: usize) -> Option<impl Iterator<Item = Part>> {
         let parts = self.parts.as_ref()?;
         let (top, bottom) = (self.top + self.room.over, self.bottom - self.room.under);
         Some(parts.on.boxes.iter().filter(move |on| parts.blocks[on.at] == at).map(move |on| {
             let [over, under] = parts.line.boxes()[on.at].reach.map(f32::from);
-            ((self.origin + on.left, self.origin + on.right), (top - over, bottom + under), on.open)
+            Part { across: (self.origin + on.left, self.origin + on.right), down: (top - over, bottom + under), open: on.open }
         }))
     }
 }
@@ -98,7 +100,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
                 if let Some(parts) = line.part(number) {
                     // One without room looks the same on every line.
                     let has_room = block.room != BoxRoom::default();
-                    for (across, down, open) in parts { add(grown(block.bleed, across, down), open.map(|open| open && has_room)); }
+                    for Part { across, down, open } in parts { add(grown(block.bleed, across, down), open.map(|open| open && has_room)); }
                     continue;
                 }
                 for (left, right) in runs(line, at, &block.bytes, edge)? {

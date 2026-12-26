@@ -448,15 +448,14 @@ impl Walk<'_> {
                    row_height: self.default_metrics().1, baseline: Baseline { ascent: None, mixed } }
     }
 
-    /// The gutter of a row of the line that starts at BYTE: the line's,
-    /// or a label's inside it at or before BYTE.
+    /// Where a row of the line that starts at BYTE has its text: after the
+    /// line's gutter, or a label's inside it at or before BYTE. A wider one
+    /// still leaves a cell.
     pub(crate) fn x0_at(&self, byte: usize) -> f32 {
-        let labels = &self.line.labels;
-        if labels.is_empty() { return self.context.x0; }
-        match labels.partition_point(|label| label.0 <= byte).checked_sub(1) {
-            Some(at) => f32::from(labels[at].1) * self.context.number_cell + f32::from(self.context.room.sides.left),
-            None => self.context.x0,
-        }
+        let (labels, context) = (&self.line.labels, self.context);
+        let Some(at) = labels.partition_point(|label| label.0 <= byte).checked_sub(1) else { return context.x0 };
+        let gutter = f32::from(labels[at].1) * context.number_cell;
+        gutter + f32::from(context.room.sides.left).min((context.width - gutter - self.line.faces[0].metrics.2).max(0.0))
     }
 
     /// The metrics of the face in SLOT: none of a face no character of
