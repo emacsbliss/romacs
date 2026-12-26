@@ -269,6 +269,8 @@ declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
              (romacs-gui-application-quit)))
     (romacs--decline-quit)))
 
+(defvar absolute-file-names-on-host)
+
 (defun romacs--special-event (event)
   "keyboard.c read_char for a special EVENT such as (focus-in FRAME): run
 its `special-event-map' binding at once, outside any key sequence, with
@@ -277,7 +279,8 @@ the preloaded Lisp has the bindings but not frame.el's handlers.  A
 keymap primitive comes first: a VM's first one binds `special-event-map'
 (keymap.rs `ensure_keymaps'), and a VM that reads no key has run none."
   (current-global-map)
-  (let ((command (lookup-key special-event-map (vector (if (consp event) (car event) event)))))
+  (let ((command (lookup-key special-event-map (vector (if (consp event) (car event) event))))
+        (absolute-file-names-on-host nil)) ; It may run while a command waits.
     (when (commandp command)
       (setq last-input-event event)
       (command-execute command nil (vector event) t)

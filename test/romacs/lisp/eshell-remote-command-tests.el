@@ -302,20 +302,21 @@ Do so for commands evaluated by a program, then for typed ones."
 (defvar eshell-remote-command-tests--calls nil "Callbacks run, each with what it takes \"/x\" for.")
 
 (ert-deftest eshell-remote-command-callbacks-see-this-machine ()
-  "What a timer or another program's process saves while a command waits stays here."
-  (setq eshell-remote-command-tests--calls nil)
+  "What a timer, a worker's result or another program saves while a command waits stays here."
   (eshell-remote-command-tests--with-mock-dir
+    (setq eshell-remote-command-tests--calls nil)
     (let* ((note (lambda (what) (push (cons what (expand-file-name "/x")) eshell-remote-command-tests--calls)))
            (process (let ((default-directory "/"))
                       (make-process :name "elsewhere" :command '("sh" "-c" "sleep 0.1; echo out") :noquery t
                                     :filter (lambda (&rest _) (funcall note 'filter))
                                     :sentinel (lambda (&rest _) (funcall note 'sentinel)))))
            (timer (run-at-time 0.1 nil note 'timer)))
-      (unwind-protect (eshell-remote-command-tests--result "(let ((end (+ (float-time) 5))) (while (and (< (length eshell-remote-command-tests--calls) 3) (< (float-time) end)) (accept-process-output nil 0.05)))")
+      (isolate-on-done (isolate-spawn '(lambda () (sleep-for 0.1))) (lambda (_) (funcall note 'isolate)))
+      (unwind-protect (eshell-remote-command-tests--result "(let ((end (+ (float-time) 5))) (while (and (cl-set-difference (quote (timer filter sentinel isolate)) (mapcar (function car) eshell-remote-command-tests--calls)) (< (float-time) end)) (accept-process-output nil 0.05) (isolate-await (isolate-spawn (quote identity) 2) 5)))")
         (cancel-timer timer)
         (delete-process process))
-      (dolist (what '(timer filter sentinel))
-        (should (equal (assq what eshell-remote-command-tests--calls) (cons what "/x")))))))
+      (should (equal (seq-uniq (sort eshell-remote-command-tests--calls))
+                     '((filter . "/x") (isolate . "/x") (sentinel . "/x") (timer . "/x")))))))
 
 (ert-deftest eshell-remote-command-quoted-directory-is-local ()
   (eshell-remote-command-tests--with-mock-dir
