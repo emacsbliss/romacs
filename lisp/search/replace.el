@@ -3631,16 +3631,16 @@ characters."
 				 (goto-char (if backward (car match-again) (cadr match-again)))
 				 (replace-match-data
 				  nil real-match-data match-again))
-				;; MATCH-AGAIN non-nil means accept an
-				;; adjacent match.
-				(match-again
-				 (and
-				  (replace-search search-string limit
-						  regexp-flag delimited-flag
-						  case-fold-search backward)
-				  ;; For speed, use only integers and
-				  ;; reuse the list used last time.
-				  (replace-match-data nil real-match-data)))
+				;; An empty bounded retry must advance like
+				;; an empty lookahead.  Initial matches may be empty.
+				((and match-again
+				      (not (replace-search search-string limit
+							   regexp-flag delimited-flag
+							   case-fold-search backward)))
+				 nil)
+				((and match-again (or (eq match-again t)
+						      (/= (match-beginning 0) (match-end 0))))
+				 (replace-match-data nil real-match-data))
 				((and (if backward
 					  (> (1- (point)) (point-min))
 					(< (1+ (point)) (point-max)))
