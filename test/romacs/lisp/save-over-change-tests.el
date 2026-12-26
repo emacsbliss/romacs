@@ -4,6 +4,26 @@
 (require 'ert)
 (require 'cl-lib)
 
+(ert-deftest save-over-change-backs-up-what-the-other-wrote ()
+  "Also when this buffer has made its one backup already."
+  (let* ((dir (file-name-as-directory (make-temp-file "save-over-" t))) (file (concat dir "f"))
+         (make-backup-files t) (backup-enable-predicate #'always))
+    (unwind-protect
+        (with-current-buffer (progn (write-region "first" nil file nil 'silent) (find-file-noselect file))
+          (insert "mine ")
+          (save-buffer)
+          (write-region "theirs" nil file nil 'silent)
+          (set-file-times file 1000)
+          (insert "again ")
+          (cl-letf (((symbol-function 'yes-or-no-p) #'always)
+                    ((symbol-function 'ask-user-about-supersession-threat) #'ignore))
+            (save-buffer))
+          (kill-buffer)
+          (should (equal (mapcar (lambda (name) (with-temp-buffer (insert-file-contents name) (buffer-string)))
+                                 (list file (car (find-backup-file-name file))))
+                         '("mine again first" "theirs"))))
+      (delete-directory dir t))))
+
 (ert-deftest save-over-change-backup-opens-to-no-other-group ()
   "The group of a file one is not in cannot be given to its backup."
   (let ((file (make-temp-file "backup-group-")) (attributes (symbol-function 'file-attributes)))

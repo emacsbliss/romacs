@@ -6009,10 +6009,13 @@ Before and after saving the buffer, this function runs
 	  (or (null buffer-file-name)
               (verify-visited-file-modtime (current-buffer))
 	      (not (file-exists-p buffer-file-name))
-	      (yes-or-no-p
-	       (format
-		"%s has changed since visited or saved.  Save anyway? "
-		(file-name-nondirectory buffer-file-name)))
+	      (when (yes-or-no-p
+	             (format
+		      "%s has changed since visited or saved.  Save anyway? "
+		      (file-name-nondirectory buffer-file-name)))
+                ;; What is there now has no backup, whatever had one before.
+                (setq buffer-backed-up nil)
+                t)
 	      (user-error "Save not confirmed"))
 	  (save-restriction
 	    (widen)
