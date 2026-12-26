@@ -561,18 +561,20 @@ impl Vm {
     /// line where a buffer's text is zoomed.
     pub(super) fn default_row_height(&mut self, table: &TableRef) -> u32 { self.default_cell(table)[0] }
     /// How tall a row and how wide a column of text in TABLE's default face
-    /// are: the frame's own cell where the row is as tall as its line, else
-    /// what the host paints. Kept per table and face revision.
+    /// are, as the host paints them: the frame's own cell, whose column may
+    /// be rounded otherwise, where that is the frame's font and the row as
+    /// tall as its line. Kept per table and face revision.
     pub(super) fn default_cell(&mut self, table: &TableRef) -> [u32; 2] {
         let frame = [self.window_state.line.max(1), self.window_state.column.max(1)];
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;
         if let Some((known, cell)) = self.face_table(table).cell.get() && known == revision { return cell; }
         let default = self.face_table(table).face(FaceHandle(0));
+        let own = self.display_default_face().is_ok_and(|face| face.lays_out_as(&default));
         let blank = self.measure_input(vec![default].into(), " ".into(), vec![]).and_then(|input| self.host_layout(&input));
         let cell = blank.map_or(frame, |blank| {
             let height = blank.face_heights[0].max(1);
-            if height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] }
+            if own && height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] }
         });
         self.face_table(table).cell.set(Some((revision, cell)));
         cell

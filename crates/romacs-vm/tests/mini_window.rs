@@ -198,6 +198,36 @@ fn a_rows_end_keeps_the_width_of_its_continuation_glyph() {
     eval(&mut vm, "(with-current-buffer (window-buffer (minibuffer-window)) (kill-local-variable 'buffer-display-table))");
 }
 
+/// Character cells whose font "Wide" advances two, and any other a pixel
+/// less than the frame's column, as one rounded otherwise does.
+struct Fonts(romacs_layout::LayoutEngine);
+
+impl romacs_vm::LayoutHost for Fonts {
+    fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured, String> {
+        let mut measured = self.0.measure(input, columns)?;
+        let wide = input.faces[0].family == "Wide";
+        for (advance, _) in &mut measured.glyphs { *advance = if wide { *advance * 2 } else { *advance - 1 } }
+        Ok(measured)
+    }
+    fn lay_out(&mut self, frame: &romacs_layout_input::FrameSnapshot, columns: &dyn romacs_layout_input::Columns) -> Result<Vec<romacs_vm::WindowEnd>, String> { self.0.lay_out(frame, columns) }
+    fn query(&mut self, view: &dyn romacs_layout_input::TextView, ctx: &romacs_layout_input::WindowCtx<'_>, columns: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply, String> { self.0.query(view, ctx, columns, query) }
+}
+
+/// A row holds what its buffer's own font lets it, though that is as tall
+/// as the frame's, and in the frame's font the frame's columns.
+#[test]
+fn a_rows_columns_are_as_wide_as_its_buffers_font() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows t)");
+    show(&mut vm, &"y".repeat(82));
+    assert_eq!(mini(&mut vm).1, 2 * LINE, "82 of the frame's columns pass its 80");
+    show(&mut vm, &"y".repeat(60));
+    assert_eq!(mini(&mut vm).1, LINE);
+    eval(&mut vm, "(with-current-buffer (window-buffer (minibuffer-window)) (set (make-local-variable 'face-remapping-alist) '((default :family \"Wide\"))))");
+    assert_eq!(mini(&mut vm).1, 2 * LINE, "60 twice as wide do not fit");
+}
+
 /// Ad hoc scrolling starts at the screen row that shows the last
 /// `max-mini-window-height' rows, a continuation row of a long text line
 /// too. Pinned GNU 32.0.50 in an 80x24 tty (-nw -Q, `read-string' with
