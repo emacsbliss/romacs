@@ -413,17 +413,29 @@ that image, never the world (`romacs--isolate-forget-world')."
       (error (isolate-retire isolate) (signal (car err) (cdr err))))
     isolate))
 
+(defun romacs--isolate-stale-p (worker)
+  "Whether WORKER would now boot from a different live image or the world."
+  (let ((world (romacs--isolate-get worker :world))
+        (require (romacs--isolate-get worker :require)))
+    (not (eql (and (eq (car-safe world) 'live) (cdr world))
+              (and (not (romacs--isolate-zygotes-p))
+                   (romacs--live-image-for require) (romacs--live-image-generation))))))
+
 (defun romacs--isolate-recycle ()
-  "End the idle workers a job changed the features of: they are not reused.
+  "End idle workers a job changed and unused ones whose live image changed.
 Retired, not killed: each ends its loop by itself and nothing waits for
 its exit here, where a killed worker's end cost a spawn hundreds of
 milliseconds of the editor's under load.  A zygote and its children are
 never recycled: a zygote runs no job but its preparation, and a child
 ends after its one job."
   (dolist (isolate (copy-sequence romacs--isolates))
-    (when (and (isolate-live-p isolate) (romacs--isolate-get isolate :tainted) (null (romacs--isolate-get isolate :pending))
-               (memq (romacs--isolate-get isolate :role) '(nil pool fresh)))
-      (isolate-retire isolate))))
+    (when (isolate-live-p isolate)
+      (let ((role (romacs--isolate-get isolate :role)))
+        (if (romacs--isolate-get isolate :tainted)
+            (when (and (null (romacs--isolate-get isolate :pending)) (memq role '(nil pool fresh)))
+              (isolate-retire isolate))
+          (when (and (eq role 'pool) (romacs--isolate-stale-p isolate))
+            (romacs--isolate-end isolate)))))))
 
 (defun romacs--isolate-acquire (require fresh)
   "A worker for a pooled job requiring REQUIRE: a child of their zygote
@@ -510,6 +522,7 @@ and is prepared with REQUIRE either way, so a world boot loads them."
 the spare child of REQUIRE's zygote, else an idle pooled worker."
   (or (condition-case nil (romacs--isolate-zygote-worker (romacs--isolate-zygote-key require) nil) (isolate-process-limit nil))
       (let (found)
+        (romacs--isolate-recycle)
         (dolist (isolate (romacs--isolate-unspent) found)
           (when (and (romacs--isolate-get isolate :hello) (null (romacs--isolate-get isolate :pending)) (equal (romacs--isolate-get isolate :require) require))
             (setq found isolate))))))
