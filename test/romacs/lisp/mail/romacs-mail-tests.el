@@ -2900,20 +2900,25 @@ refresh, and legacy row-view clearing."
         (should-not (romacs-mail-address-at-point))))))
 
 (ert-deftest romacs-mail-search-live-hits-and-keep ()
-  "A query typed shows its newest threads; rows show why they matched; RET keeps all."
-  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "hits" "tree" "filter"]))
+  "A query typed shows its newest threads; rows show why they matched; RET keeps all.
+Why a row matched before its thread changed is not why it does now."
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "hits" "tree" "filter"])
+        (snippet "the alpha plan") (hold nil) (held nil))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
-          (pcase method
-            ("search" (romacs-agent-rpc-result
-                       id (apply #'romacs-agent-rpc-object
-                                 "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 4 "terms" ["alpha"]
-                                 (and (gethash "limit" params) (list "total" 900)))))
-            ("hits" (romacs-agent-rpc-result
-                     id (romacs-agent-rpc-object
-                         "hits" (vector (romacs-agent-rpc-object "thread" 1 "message" 11
-                                                                 "snippet" "the alpha plan" "spans" [[4 9]])))))
-            (_ (romacs-mail-tests--default-handler method params id))))
+          (let ((reply (pcase method
+                         ("search" (romacs-agent-rpc-result
+                                    id (apply #'romacs-agent-rpc-object
+                                              "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 4 "terms" ["alpha"]
+                                              (and (gethash "limit" params) (list "total" 900)))))
+                         ("hits" (romacs-agent-rpc-result
+                                  id (romacs-agent-rpc-object
+                                      "hits" (vector (romacs-agent-rpc-object "thread" 1 "message" 11
+                                                                              "snippet" snippet "spans" [[4 9]])))))
+                         (_ (romacs-mail-tests--default-handler method params id)))))
+            (if (not (and hold (member method '("hits" "search")))) reply
+              (push (cons method reply) held)
+              nil)))
       (romacs-mail-connect)
       (should (romacs-mail-tests--wait #'romacs-mail-connected-p))
       (save-window-excursion
@@ -2955,7 +2960,27 @@ refresh, and legacy row-view clearing."
               ;; Only rows shown are asked about, each once.
               (should (= 1 (length (funcall asked))))
               (should (equal (sort (append (gethash "threads" (cadr (car (funcall asked)))) nil) #'<)
-                             '(1 2 3))))))))))
+                             '(1 2 3)))
+              (cl-flet ((next (method) (should (romacs-mail-tests--wait (lambda () (assoc method held)))))
+                        (answer (method)
+                          (romacs-agent-rpc-send fake-peer (cdr (assoc method held)))
+                          (setq held (assoc-delete-all method held))
+                          (romacs-mail-tests--wait #'ignore 0.1)
+                          (romacs-list-rows-redraw)))
+                (setq hold t)
+                (fake-send-event "changed" (romacs-agent-rpc-object "threads" [1]))
+                (next "search")
+                (answer "search")
+                (next "hits")
+                (setq snippet "an alpha note")
+                (fake-send-event "changed" (romacs-agent-rpc-object "threads" [1]))
+                (next "search")
+                ;; Late: what is said of the thread as it was.
+                (answer "hits")
+                (answer "search")
+                (next "hits")
+                (answer "hits")
+                (should (equal (gethash "snippet" (gethash 1 romacs-mail-search--hits)) "an alpha note"))))))))))
 
 ;; A list whose name, rows and count are of three queries shows somebody's mail
 ;; under another's name, and the next command acts on it.

@@ -63,7 +63,7 @@ nil while it is drawn.")
   "The query's text terms, as the daemon's `search' gave them.")
 (defvar-local romacs-mail-search--hits nil
   "Hash table from a thread id to why it matched (a `hits' hash table),
-`wait' while asked, or `none'.")
+a list while asked, that ask's own, or `none'.")
 (defconst romacs-mail-search-live-limit 200
   "Threads a search shows while its query is typed: the newest.")
 (defvar-local romacs-mail-search--follower nil
@@ -106,13 +106,14 @@ HITS keeps why each row matched the TERMS of QUERY."
 (defun romacs-mail-search--want-hits (buf query hits rows)
   "Ask the daemon why the threads of ROWS (formatted rows) in BUF matched QUERY,
 those not in HITS yet; draw them again when it answers.  After an error
-they are asked again when their page is next read."
+they are asked again when their page is next read.  An answer is not taken
+for a thread that changed since: it says why that matched before."
   (when (and (romacs-mail-connected-p) (buffer-live-p buf))
-    (let ((want nil))
+    (let ((want nil) (mark (list 'asked)))
       (seq-doseq (row rows)
         (let ((id (aref row 0)))
           (unless (gethash id hits)
-            (puthash id 'wait hits)
+            (puthash id mark hits)
             (push id want))))
       (when want
         (romacs-mail-request
@@ -123,10 +124,12 @@ they are asked again when their page is next read."
            (let ((found nil))
              (unless err
                (seq-doseq (hit (gethash "hits" result))
-                 (puthash (gethash "thread" hit) hit hits)
-                 (push (gethash "thread" hit) found)))
+                 (let ((id (gethash "thread" hit)))
+                   (when (eq (gethash id hits) mark)
+                     (puthash id hit hits)
+                     (push id found)))))
              (dolist (id want)
-               (when (eq (gethash id hits) 'wait)
+               (when (eq (gethash id hits) mark)
                  (if err (remhash id hits) (puthash id 'none hits))))
              (when (and found (buffer-live-p buf))
                (with-current-buffer buf
