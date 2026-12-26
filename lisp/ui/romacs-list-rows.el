@@ -60,7 +60,11 @@ until it returns non-nil, or `end' while the page at an end is looked for.")
   "What dims the rows that show while `romacs-list-pending': a timer, then
 the overlay.")
 
-(defvar-local romacs-list-filter-lighter-function #'romacs-list-filter-lighter
+(defun romacs-list-rows--lighter (filter)
+  "How the list shows FILTER, and that rows it matches are looked for still."
+  (and filter (append (romacs-list-filter-lighter filter) '((:eval (and (romacs-list-rows-dim-p) " searching…"))))))
+
+(defvar-local romacs-list-filter-lighter-function #'romacs-list-rows--lighter
   "How a list of a source's rows shows its filter in `mode-line-process',
 a function of it or nil.  `ignore' where the header says it.")
 
@@ -79,6 +83,7 @@ What shows until then is dim, but not at once: most pages come within a key."
     (with-current-buffer buffer
       (setq romacs-list-rows--waiting (make-overlay (romacs-list-rows--from) (romacs-list-rows--to)))
       (overlay-put romacs-list-rows--waiting 'face 'romacs-list-pending)
+      (force-mode-line-update)
       (romacs-list-highlight))))
 
 (defun romacs-list-rows-dim-p ()
@@ -89,7 +94,7 @@ What shows until then is dim, but not at once: most pages come within a key."
   "Have rows again: those drawn are what was asked for."
   (pcase (prog1 romacs-list-rows--waiting (setq romacs-list-rows--waiting nil romacs-list-pending nil))
     ((and (pred timerp) timer) (cancel-timer timer))
-    ((and (pred overlayp) overlay) (delete-overlay overlay))))
+    ((and (pred overlayp) overlay) (delete-overlay overlay) (force-mode-line-update))))
 
 (defun romacs-list-rows--start (page)
   "Make PAGE the stretch: all of it or, on an error or a quit, nothing changes."

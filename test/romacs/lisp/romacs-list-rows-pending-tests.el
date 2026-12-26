@@ -21,6 +21,10 @@
   "Whether the list's first row is dim."
   (memq 'romacs-list-pending (mapcar (lambda (overlay) (overlay-get overlay 'face)) (overlays-at (romacs-list-rows--from)))))
 
+(defun romacs-list-rows-pending-tests--lighter ()
+  "What `mode-line-process' shows; a batch session formats no mode line."
+  (mapconcat (lambda (part) (if (stringp part) part (or (eval (cadr part) t) ""))) mode-line-process))
+
 (defun romacs-list-rows-pending-tests--none-is-current ()
   "Check that rows still show, and that no command has one."
   (should (get-text-property (pos-bol) 'romacs-list-id))
@@ -61,8 +65,10 @@
     (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 5000))
       (romacs-list-rows--filter "title 4999" (romacs-list-rows--window-spots))
       (romacs-list-rows-pending-tests--none-is-current)
+      (should (equal (romacs-list-rows-pending-tests--lighter) " /title 4999 searching…"))
       (romacs-list-rows-pending-tests--turns #'romacs-list-row)
       (should (= (plist-get (romacs-list-row) :id) 4999))
+      (should (equal (romacs-list-rows-pending-tests--lighter) " /title 4999"))
       (should-not (romacs-list-rows-pending-tests--dim-p)))))
 
 (ert-deftest romacs-list-rows-ends-are-the-sources-past-the-limit ()
