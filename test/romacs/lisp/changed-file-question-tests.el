@@ -110,5 +110,64 @@ Return the questions asked, last first, and the text on disk."
     (should (equal (changed-file-question--save failure)
                    '((save save) "mine alpha\n")))))
 
+(defun changed-file-question--auto-reverted (act)
+  "Call ACT with the file in an auto-reverted buffer whose file just changed.
+Return what it signalled, whether it was asked about, the text, whether it
+is modified and point."
+  (let* ((process-environment (cons "HOME=/nonexistent" process-environment))
+         (abbreviated-home-dir nil) (create-lockfiles nil) (auto-revert-verbose nil)
+         (file (make-temp-file "changed-file" nil ".txt" "alpha beta gamma\n"))
+         (buffer (find-file-noselect file))
+         (asked nil))
+    (unwind-protect
+        (with-current-buffer buffer
+          (auto-revert-mode 1)
+          (goto-char 7)
+          (with-temp-file file (insert changed-file-question--new))
+          (let* ((noninteractive nil)
+                 (failure (cl-letf (((symbol-function 'discard-input) #'ignore)
+                                    ((symbol-function 'read-char-choice)
+                                     (lambda (&rest _) (setq asked t) ?n)))
+                            (condition-case err (progn (funcall act file) nil)
+                              (file-supersession (cadr err))))))
+            (list failure asked (buffer-string) (buffer-modified-p) (point))))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
+(ert-deftest changed-file-question-is-not-asked-when-a-revert-is-due ()
+  "An unmodified buffer that auto-revert would refresh is, and the key dropped.
+Point goes where auto-revert puts it."
+  (let* ((reverted (changed-file-question--auto-reverted
+                    (lambda (_) (setq auto-revert-notify-modified-p t) (auto-revert-buffer (current-buffer)))))
+         (new (cdr reverted)))
+    (should (equal reverted (list nil nil changed-file-question--new nil (nth 4 reverted))))
+    (should (equal (changed-file-question--auto-reverted (lambda (_) (insert "x")))
+                   (cons "File reverted" new)))
+    (should (equal (changed-file-question--auto-reverted
+                    (lambda (_)
+                      (let ((clone (make-indirect-buffer (current-buffer) " *clone*")))
+                        (unwind-protect (with-current-buffer clone (insert "x")) (kill-buffer clone)))))
+                   (cons "File reverted" new)))))
+
+(ert-deftest changed-file-question-is-asked-when-the-revert-fails ()
+  "Text that auto-revert could not refresh, or may not, is asked about."
+  (dolist (hinder (list (lambda () (setq-local revert-buffer-function (lambda (&rest _) (error "No"))))
+                        (lambda () (auto-revert-mode -1))
+                        (lambda () (setq-local inhibit-auto-revert-buffers (list (current-buffer))))))
+    (should (equal (changed-file-question--auto-reverted (lambda (_) (funcall hinder) (insert "x")))
+                   '("File changed on disk" t "alpha beta gamma\n" nil 7)))))
+
+(ert-deftest changed-file-question-lets-another-buffer-write ()
+  "Lisp that writes a file is not asked about the buffer that shows it."
+  (let (written)
+    (should (equal (seq-take (changed-file-question--auto-reverted
+                              (lambda (file)
+                                (with-temp-file file (insert "written\n"))
+                                (setq written (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+                             2)
+                   '(nil nil)))
+    (should (equal written "written\n"))))
+
 (provide 'changed-file-question-tests)
 ;;; changed-file-question-tests.el ends here

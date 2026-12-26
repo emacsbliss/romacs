@@ -148,10 +148,32 @@ You can <\\`q'>uit; don't modify this file."))
                 (set-visited-file-modtime))))
           'unchanged)))))
 
+(declare-function auto-revert-active-p "autorevert" ())
+(declare-function auto-revert-buffer "autorevert" (buf))
+(defvar auto-revert-notify-modified-p)
+
+(defun userlock--revert-due (filename)
+  "Revert the buffer visiting FILENAME now if auto-revert would soon.
+Return nil if it is modified, not auto-reverted or could not be.
+If the current buffer shows its text, the edit about to be made there has
+lost its place: signal `file-supersession'.  Else the file is about to be
+written from elsewhere, and the write goes on."
+  (let ((visitor (find-buffer-visiting filename)))
+    (when (and visitor (featurep 'autorevert)
+               (with-current-buffer visitor
+                 (when (and (not (buffer-modified-p)) (auto-revert-active-p))
+                   (setq auto-revert-notify-modified-p t)
+                   (save-match-data (auto-revert-buffer visitor))
+                   (verify-visited-file-modtime visitor))))
+      (when (eq visitor (or (buffer-base-buffer) (current-buffer)))
+        (signal 'file-supersession (list "File reverted" filename)))
+      t)))
+
 ;;;###autoload
 (defun userlock--ask-user-about-supersession-threat (filename)
   ;; Called from filelock.c.
-  (unless (userlock--check-content-unchanged filename)
+  (unless (or (userlock--check-content-unchanged filename)
+              (userlock--revert-due filename))
     (ask-user-about-supersession-threat filename)))
 
 ;;;###autoload
