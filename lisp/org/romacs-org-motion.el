@@ -7,7 +7,7 @@
 ;; buffers, built on `romacs-ui-motion':
 ;;
 ;; - Active level-1 section beacon with timed settle callback;
-;; - One-shot GPU washes (`flash') over heading or title ranges;
+;; - Light on a line that changed (`romacs-ui-glow');
 ;; - One-shot GPU `rule-sweep' gliding along a newly committed `-----' rule;
 ;; - Pure newline commit classifier (`title', `heading', `rule').
 ;;
@@ -16,6 +16,7 @@
 
 ;;; Code:
 
+(require 'romacs-glow)
 (require 'romacs-ui-motion)
 
 (defvar-local romacs-org-motion--beacon-id nil
@@ -78,17 +79,10 @@ ANCHOR-FN receives the anchor marker; ON-SETTLE runs after SETTLE-SECONDS."
 
 ;;;; One-shot flashes & horizontal rule sweep
 
-(defun romacs-org-motion-flash-range (beg end enabled &optional face duration-ms)
-  "Wash buffer range BEG..END in FACE when ENABLED and motion is active."
-  (when (and (romacs-org-motion-active-p enabled) (< beg end))
-    (romacs-ui-flash beg end
-                     :face (or face 'romacs-ui-flash)
-                     :duration-ms (or duration-ms 240))))
-
-(defun romacs-org-motion-flash-line (enabled &optional face duration-ms)
-  "Wash the current line in FACE when ENABLED and motion is active."
-  (romacs-org-motion-flash-range (line-beginning-position) (line-end-position)
-                                 enabled face (or duration-ms 260)))
+(defun romacs-org-motion-flash-line (enabled ms &optional face)
+  "Light the current line in FACE for MS milliseconds, when ENABLED."
+  (when enabled
+    (romacs-ui-glow (line-beginning-position) (line-end-position) 'romacs-flash :face (or face 'romacs-ui-flash) :ms ms)))
 
 (defun romacs-org-motion-stop-sweep ()
   "Stop any active horizontal rule GPU sweep and restore its display."

@@ -24,6 +24,7 @@
 
 (require 'keymap-popup)
 (require 'romacs-animate)
+(require 'romacs-glow)
 (require 'romacs-ui-motion)
 (require 'romacs-key-hint)
 (require 'button)
@@ -384,11 +385,11 @@ the logo's motion.  The display places it wherever the window scrolls."
 (defun romacs-landing--choose (value)
   (romacs-save-editing-style value)
   (romacs-landing--refresh-style)
-  (when (and (romacs-animate-motion-p) (not (romacs-animate-paused-p 'romacs-landing)))
-    (when-let* ((hit (text-property-any (point-min) romacs-landing--end 'romacs-landing-active t)))
-      (romacs-ui-flash hit (next-single-property-change hit 'romacs-landing-active nil
-                                                       (marker-position romacs-landing--end))
-                       :face (nth 2 (romacs-landing--style)) :duration-ms 360))))
+  (when-let* (((not (romacs-animate-paused-p 'romacs-landing)))
+              (hit (text-property-any (point-min) romacs-landing--end 'romacs-landing-active t)))
+    (romacs-ui-glow hit (next-single-property-change hit 'romacs-landing-active nil
+                                                     (marker-position romacs-landing--end))
+                    'romacs-flash :face (nth 2 (romacs-landing--style)) :ms 360)))
 
 (defun romacs-landing-use-emacs ()
   "Switch to Emacs bindings now and remember them."

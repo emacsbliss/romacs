@@ -1031,7 +1031,6 @@ frame, and they draw in root windows and visible child frames alike.
 | =romacs-ui-mark-insert=       | =COLS= x =ROWS= cells, an =R=    | =(mark STYLE EPOCH FACE ACCENT-FACE)=     |
 | =romacs-ui-rule-sweep-insert= | =COLS= =─=                       | =(rule-sweep EPOCH FACE ACCENT LOOPING)=  |
 | =romacs-ui-beacon-insert=     | =●=                            | =(beacon EPOCH FACE)=                     |
-| =romacs-ui-flash=             | nothing: over existing text  | =(flash EPOCH FACE DURATION-MS)=          |
 
 - A block anchors on a character it inserted, never on a stretch: the GPU
   finds the block by that character's glyph.  The mark's filler cells are
@@ -1047,10 +1046,6 @@ frame, and they draw in root windows and visible child frames alike.
   7px GPU dot at rest, asking for no frames, for a settled or idle one.
 - A child frame the render pass skips (moved off its parent, faded out)
   takes its overlays out of view: they ask for no frames until it shows.
-- A buffer has one flash: a new one replaces the last, and a timer stops
-  it once it settled, unless a later flash took its place; a new major
-  mode stops it and its timer.  A flash over a tab ends where its text
-  does: a stretch counts the columns its width holds.
 - =romacs-ui-floating-badge= shows a compact =card= layer at the workspace
   window's top right: a 2 x 1 mark, a title, a rule and muted text.  It
   eases in as every new layer does (120 ms), and its mark moves on the GPU

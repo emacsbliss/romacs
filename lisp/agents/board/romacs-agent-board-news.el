@@ -12,7 +12,7 @@
 (require 'romacs-agent-ui-marks)
 (require 'romacs-animate)
 (require 'romacs-list)
-(require 'romacs-ui-motion)
+(require 'romacs-glow)
 
 (defcustom romacs-agent-board-flash t
   "Whether a thread's card is washed once when it needs you or ends."
@@ -50,40 +50,30 @@
       'romacs-agent-board-wash)))
 
 (defvar-local romacs-agent-board--washed nil
-  "The wash under way, (ID MARKER ANIMATION): its thread, the marker of
-its title and its animation (`romacs-ui-flash').")
+  "The wash under way, (LIGHT ID FACE START), of the thread named ID.")
 
-(defun romacs-agent-board--title-of (id)
-  "Where the title of the thread named ID starts, or nil."
-  (save-excursion
-    (when-let* ((start (romacs-list-goto id)))
-      (text-property-any start (pos-eol) 'romacs-agent-board-title t))))
-
-(defun romacs-agent-board--wash (id key)
-  "Wash the lines of the thread named ID from its title on, in KEY's colour."
-  (when-let* ((title (romacs-agent-board--title-of id))
-              (marker (copy-marker title)))
-    (setq romacs-agent-board--washed
-          (list id marker
-                (romacs-ui-flash marker (1- (cdr (romacs-list-row-bounds title))) :duration-ms 1200
-                                 :cols (- (1+ romacs-list-drawn-width)
-                                          (string-width (buffer-substring (save-excursion (goto-char title) (pos-bol)) title)))
-                                 :face (romacs-agent-board--wash-face key))))))
+(defun romacs-agent-board--wash (id face start)
+  "Light the card of the thread named ID in FACE, as from START."
+  (setq romacs-agent-board--washed
+        (when-let* ((at (save-excursion (romacs-list-goto id)))
+                    (bounds (romacs-list-row-bounds at))
+                    (light (romacs-ui-glow (car bounds) (1- (cdr bounds)) 'romacs-flash :ms 1200 :face face :start start)))
+          (list light id face start))))
 
 (defun romacs-agent-board--show-news (rows)
   "Wash the card of what is new in ROWS, drawn, since this board's last draw.
 A wash under way stays on its thread, wherever the draw put it."
   (pcase romacs-agent-board--washed
-    (`(,id ,marker ,animation)
-     (if (romacs-animate-buffer animation)
-         (set-marker marker (romacs-agent-board--title-of id))
-       (set-marker marker nil)
-       (setq romacs-agent-board--washed nil))))
+    (`(,light . ,wash)
+     (delete-overlay light)
+     (apply #'romacs-agent-board--wash wash)))
   (let ((news (and romacs-agent-board-flash romacs-agent-board--states
                    (romacs-list-windows (current-buffer))
                    (romacs-agent-board--news rows romacs-agent-board--states))))
     (setq romacs-agent-board--states (romacs-agent-board--states-of rows))
-    (when news (romacs-agent-board--wash (plist-get news :id) (plist-get news :key)))))
+    (when news
+      (when romacs-agent-board--washed (delete-overlay (car romacs-agent-board--washed)))
+      (romacs-agent-board--wash (plist-get news :id) (romacs-agent-board--wash-face (plist-get news :key)) (romacs-motion-now)))))
 
 (provide 'romacs-agent-board-news)
 ;;; romacs-agent-board-news.el ends here
