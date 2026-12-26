@@ -35,7 +35,9 @@
 KEYS say how light it is when: each is (WHEN LEVEL), a share of MS and one
 of the light's colour, both from 0 to 1, in order.  Between two it goes
 straight.  Signal an error for a misdrawn glow, and leave NAME as it was.
+NAME is not `selection', which as a `:motion' is a list's selected row.
 Return NAME."
+  (when (eq name 'selection) (error "No glow can be named `selection'"))
   (put name 'romacs-glow (romacs--glow-compile ms keys))
   ;; Text already on screen may be lit with it.
   (force-window-update)
@@ -73,7 +75,8 @@ Return NAME."
 
 (defun romacs-glow--cloned ()
   "Delete the lights this buffer was cloned with: nothing would end them."
-  (dolist (overlay (overlays-in (point-min) (point-max)))
+  ;; Those outside a narrowing too.
+  (dolist (overlay (car (overlay-lists)))
     (when (overlay-get overlay 'romacs-glow-end) (delete-overlay overlay))))
 
 (add-hook 'clone-indirect-buffer-hook #'romacs-glow--cloned)

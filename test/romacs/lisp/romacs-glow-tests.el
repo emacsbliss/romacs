@@ -21,7 +21,10 @@
       (should-error (define-glow name :keys keys)))
     (dolist (ms '(0 29 60001 -1 0.5 nil))
       (should-error (define-glow name :ms ms :keys '((0 1)))))
-    (should (eq (get name 'romacs-glow) kept))))
+    (should (eq (get name 'romacs-glow) kept)))
+  ;; As a `:motion' that is a selected row, so it would never light.
+  (should-error (define-glow 'selection :keys '((0 1) (1 0))))
+  (should-not (get 'selection 'romacs-glow)))
 
 (ert-deftest romacs-ui-glow-lights-nothing-that-would-not-show ()
   "Text drawn again lights again with the START it had: not once it is over."
@@ -55,13 +58,14 @@
         (should (= (length timer-list) timers))))))
 
 (ert-deftest romacs-ui-glow-a-clone-takes-no-light ()
-  "Nothing would end them there."
+  "Nothing would end them there, those out of its narrowing too."
   (romacs-glow-tests--at 1000
     (romacs-ui-glow 1 5 'romacs-flash)
+    (narrow-to-region 8 12)
     (dolist (clone (list (clone-indirect-buffer " glow-indirect" nil) (clone-buffer " glow-clone")))
-      (unwind-protect (should-not (with-current-buffer clone (overlays-in (point-min) (point-max))))
+      (unwind-protect (should-not (with-current-buffer clone (car (overlay-lists))))
         (kill-buffer clone)))
-    (should (= (length (overlays-in 1 5)) 1))))
+    (should (= (length (car (overlay-lists))) 1))))
 
 (provide 'romacs-glow-tests)
 ;;; romacs-glow-tests.el ends here
