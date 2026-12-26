@@ -236,9 +236,11 @@ On the first upgrade the writer reads existing message headers to build
 the mailbox index.  This can delay startup on a large Maildir.  When the
 original file is missing or copies disagree, neither an exact address nor
 its negation matches that message.  It contributes no suggestions.
-Other terms can still match it.  Restore the original file and reopen
-the writer or explicitly index the Maildir to retry.  Periodic
-checks skip these retries.
+Other terms can still match it.  If a copy disappears and no surviving
+copy can be read, the index keeps the message and its tags but also
+drops the old full-text entry.  Restore file access and reopen the
+writer or explicitly index the Maildir to retry.  Periodic checks
+skip these retries.
 
 ** count ={query, utc_offset?}=
 → ={"count":N}=, threads.  =utc_offset= as in =search=.
