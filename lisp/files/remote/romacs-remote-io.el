@@ -294,7 +294,7 @@ directory name and COPY-CONTENTS is nil, when the copy goes inside it."
         (set-file-times dst (file-attribute-modification-time (file-attributes src)))))))
 
 (defun romacs-remote--move-between (from to ok-if-already-exists)
-  "Move FROM to TO on another host: copy it, then delete it once that is whole."
+  "Move FROM to TO on another host or file system: copy it, then delete it once that is whole."
   (let ((type (file-attribute-type (file-attributes from))))
     (cond ((stringp type) (make-symbolic-link type to ok-if-already-exists))
           ((not type) (romacs-remote--copy-file from to ok-if-already-exists t nil t))
@@ -311,10 +311,17 @@ FILE goes into NEWNAME when that is a directory name."
                                    (concat newname (file-name-nondirectory (directory-file-name from)))
                                  newname))))
     (if (romacs-remote--same-host-p from to)
-        (romacs-remote--put (lambda (replace) (romacs--remote-rename from to replace))
-                            from to (romacs-remote--replace-p to ok-if-already-exists)
-                            (lambda (from to)
-                              (and (romacs--remote-read-link from) (romacs-remote--last-name-p from to))))
+        (let ((replace (romacs-remote--replace-p to ok-if-already-exists)))
+          (condition-case err
+              (romacs-remote--put (lambda (replace) (romacs--remote-rename from to replace))
+                                  from to replace
+                                  (lambda (from to)
+                                    (and (romacs--remote-read-link from) (romacs-remote--last-name-p from to))))
+            (file-error
+             ;; EXDEV, in either agent's words: another file system of the host.
+             (if (string-match-p "\\(?:os error\\|Errno\\) 18\\_>" (format "%s" (nth 2 err)))
+                 (romacs-remote--move-between from to replace)
+               (signal (car err) (cdr err))))))
       (romacs-remote--move-between from to ok-if-already-exists))))
 
 (defun romacs-remote--add-name-to-file (file newname &optional ok-if-already-exists)

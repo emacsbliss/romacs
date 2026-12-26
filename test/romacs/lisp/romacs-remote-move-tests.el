@@ -49,5 +49,21 @@ file in it is ever open to others, and the source goes only then."
                                  '("home/rc" "far/from/~/rc"))
                          '("mine" "moved"))))
       (delete-directory tmp t))))
+(ert-deftest romacs-remote-move-to-another-file-system-of-the-host ()
+  "The host cannot rename there, so its files are copied, as `mv' does."
+  (skip-unless (and (file-writable-p "/dev/shm/")
+                    (/= (file-attribute-device-number (file-attributes "/dev/shm/"))
+                        (file-attribute-device-number (file-attributes temporary-file-directory)))))
+  (let ((tmp (make-temp-file "remote-exdev-" t))
+        (shm (let ((temporary-file-directory "/dev/shm/")) (make-temp-file "remote-exdev-" t))))
+    (unwind-protect
+        (progn
+          (make-directory (concat tmp "/d"))
+          (write-region "text" nil (concat tmp "/d/f") nil 'silent)
+          (rename-file (concat "/mock:h:" tmp "/d") (concat "/mock:h:" shm "/"))
+          (should (equal (directory-files (concat shm "/d") nil "^f") '("f")))
+          (should-not (file-exists-p (concat tmp "/d"))))
+      (delete-directory tmp t)
+      (delete-directory shm t))))
 
 ;;; romacs-remote-move-tests.el ends here
