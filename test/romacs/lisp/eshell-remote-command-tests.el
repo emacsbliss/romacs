@@ -313,6 +313,18 @@ Do so for commands evaluated by a program, then for typed ones."
     (should (equal (eshell-remote-command-tests--meant-by 'find-file-noselect 0 (format "eshell-poor-mans-grep (list \"text\" \"%s/file\")" tmp))
                    (list (concat default-directory "file"))))))
 
+(ert-deftest eshell-remote-command-compiles-the-hosts-directory ()
+  "`byte-recompile-directory' reads its argument in its log buffer and in the buffers to save."
+  (eshell-remote-command-tests--with-mock-dir
+    (write-region ";;; -*- lexical-binding: t -*-\n" nil (concat tmp "/file.el") nil 'silent)
+    (let ((noninteractive nil) (searched nil))
+      (cl-letf (((symbol-function 'save-some-buffers) (lambda (_arg pred) (with-temp-buffer (setq buffer-file-name "/x.el") (funcall pred) (setq buffer-file-name nil))))
+                ((symbol-function 'file-in-directory-p) (lambda (_file dir) (push (expand-file-name dir) searched) nil)))
+        (should (equal (seq-uniq (seq-filter (lambda (name) (string-suffix-p (concat tmp "/file.el") name))
+                                             (eshell-remote-command-tests--meant-by 'insert-file-contents 0 (format "byte-recompile-directory %s 0" tmp))))
+                       (list (concat default-directory "file.el"))))
+        (should (equal searched (list (concat "/mock:local:" tmp))))))))
+
 (defun eshell-remote-command-tests--complete (&rest commands)
   "Complete COMMANDS in an Eshell; return them and the names looked up."
   (let ((asked nil) (complete (symbol-function 'completion-file-name-table)))
