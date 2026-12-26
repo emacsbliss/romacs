@@ -168,11 +168,10 @@ What a restart brought back is kept until then, and while a search is typed."
 
 (defun library-ui--update (id)
   "Show what changed (`library-ui--changed') on this screen."
-  ;; That its part is done is no part of the item it tells of.
-  (setq library-ui--told nil)
   (unless (library-ui--refill)
     (pcase-let (((cl-struct library-ui--screen results text query source) library-ui--now))
-      (setf (library-ui--screen-facts library-ui--now) nil)
+      ;; That a part is done is no part of the item the preview tells of.
+      (setf (library-ui--screen-facts library-ui--now) nil library-ui--told nil)
       (if (not (and id results source (equal query (library-query text))))
           (library-ui--draw (library-ui--places))
         (setf (library-ui--screen-stored library-ui--now) (library-count-stored query))
