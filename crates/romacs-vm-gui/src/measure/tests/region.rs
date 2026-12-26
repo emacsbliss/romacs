@@ -81,7 +81,8 @@ fn the_region_is_the_selected_window_s_to_its_own_point() {
 
 /// Which of the region and an overlay of its priority shows turns on
 /// which covers the other, so on where the region ends; and a region can
-/// swap two such overlays that cross. Flymake's marks do neither.
+/// swap two such overlays that cross. Flymake's marks do neither, nor
+/// does a mark with no face, which shows nothing.
 #[test]
 fn an_overlay_of_the_region_s_priority_shows_where_the_region_covers_it() {
     let mut h = with_text(r##"(insert "abcdefgh\n") (overlay-put (make-overlay 3 6) 'face '(:background "#506070"))
@@ -94,6 +95,7 @@ fn an_overlay_of_the_region_s_priority_shows_where_the_region_covers_it() {
     for (first, second, reused) in [
         ("(make-overlay 1 7) '(:underline \"#a00000\") '(nil . 45)", "(make-overlay 3 8) '(:underline \"#0000a0\") nil", false),
         ("(make-overlay 2 7) '(:underline \"#a00000\") '(nil . 45)", "(make-overlay 3 6) '(:underline \"#0000a0\") '(nil . 46)", true),
+        ("(make-overlay 1 7) nil '(nil . 45)", "(make-overlay 3 8) '(:underline \"#0000a0\") nil", true),
     ] {
         h.eval(&format!(r"(progn (deactivate-mark) (remove-overlays)
           (dolist (mark (list (list {first}) (list {second})))
