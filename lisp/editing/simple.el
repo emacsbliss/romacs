@@ -4743,9 +4743,7 @@ whose `car' is BUFFER."
           (if win
               (set-window-point win pos)
             (when pos
-              (with-current-buffer buf
-                (setq-local switch-to-buffer-preserve-window-point nil)
-                (goto-char pos)))
+              (with-current-buffer buf (goto-char pos)))
             (save-window-excursion
               (let ((win (display-buffer
                           buf
@@ -5334,8 +5332,9 @@ newlines."
                 ;; output there.
                 (let ((directory default-directory))
                   (with-current-buffer buffer
-                    (if (not output-buffer)
-                        (setq default-directory directory))
+                    (unless output-buffer
+                      (setq default-directory directory)
+                      (setq-local switch-to-buffer-preserve-window-point nil))
                     (shell-command-save-pos-or-erase)))
                 (setq exit-status
                       (call-shell-region start end command nil

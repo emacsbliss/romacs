@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'romacs-server)
+(require 'shell)
 (require 'trace)
 (require 'ediff-util)
 (require 'romacs-gui-command-line)
@@ -170,15 +171,29 @@
     (let ((server-window nil) (server-raise-frame nil)) (server-switch-buffer target))
     (should (= (window-point) 30))))
 
+(ert-deftest romacs-buffer-switch-goes-where-a-shell-command-put-point ()
+  "Shell output returns to its command's place, a user's own buffer to its window's."
+  (dolist (case '((nil . 7) ("switch-notes" . 4)))
+    (romacs-buffer-switch-test--with-buffers
+      (let* ((shell-command-dont-erase-buffer 'end-last-out)
+             (target (get-buffer-create (or (car case) shell-command-buffer-name))))
+        (unwind-protect
+            (progn
+              (shell-command "printf abc" (car case))
+              (switch-to-buffer target)
+              (goto-char (point-max))
+              (switch-to-buffer source)
+              (shell-command "printf def" (car case))
+              (switch-to-buffer target)
+              (should (equal (buffer-string) "abcdef"))
+              (should (= (window-point) (cdr case))))
+          (kill-buffer target)))))
+  (with-temp-buffer
+    (shell-command-mode)
+    (should-not switch-to-buffer-preserve-window-point)))
+
 (ert-deftest romacs-buffer-switch-goes-where-a-command-put-point ()
-  "Shell output, traces and Ediff's diff choose the place of a buffer not shown."
-  (romacs-buffer-switch-test--left-at-5 target
-    (let ((shell-command-dont-erase-buffer 'end-last-out))
-      (cl-letf (((symbol-function 'display-buffer) #'ignore)
-                ((symbol-function 'set-window-point) #'ignore))
-        (shell-command-set-point-after-cmd target)))
-    (switch-to-buffer target)
-    (should (= (window-point) 41)))
+  "Traces and Ediff's diff choose the place of a buffer not shown."
   (romacs-buffer-switch-test--left-at-5 target
     (let ((trace-buffer target) (noninteractive nil)) (trace--insert "call\n"))
     (switch-to-buffer target)
