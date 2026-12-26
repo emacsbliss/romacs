@@ -306,8 +306,9 @@ Once all ended the first line counts those that are done."
              when (> n 0) collect (cons kind n))))
 
 (defun romacs-agent-log-threads-more (threads width)
-  "The last line of THREADS, WIDTH columns wide, for those without a row: how many of each kind.  Nil for none.  Those that wait for something
-else are held up: the first line has who waits for the user."
+  "The last line of THREADS, WIDTH columns wide, for those without a row:
+how many of each kind, nil for none.  Those that wait for something else
+are held up: the first line has who waits for the user."
   (when-let* ((hidden (romacs-agent-log-threads--hidden threads)))
     (concat (romacs-agent-log-threads--stand-in)
             (romacs-ui--muted
