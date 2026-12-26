@@ -124,9 +124,10 @@ what is after it muted."
 
 (defun library-ui-search--prompt ()
   "The mark as a prompt: a minibuffer shows what `display' says in the strings
-after its text only where its own text has some."
+after its text only where its own text has some.  A blank as wide as itself is
+that, and has the text begin where the field has it, however large."
   (let ((mark (romacs-ui-field-mark)))
-    (put-text-property (1- (length mark)) (length mark) 'display '(space :width 1) mark)
+    (put-text-property (1- (length mark)) (length mark) 'display '(space :relative-width 1) mark)
     mark))
 
 (defvar-keymap library-ui-search-line-map
