@@ -318,6 +318,12 @@ their buffers' names, or with `wait' once every one is done."
 
 (defvar romacs-checkpoint--exit-confirmed)
 
+(defun romacs-server--end-if-saved ()
+  "A client may edit a file between the stop reply and this timer."
+  (if-let* ((left (romacs-server--modified)))
+      (message "Not stopping: %s not saved" (mapconcat #'buffer-name left ", "))
+    (kill-emacs)))
+
 (defun romacs-server--end-confirmed ()
   "End the session as its user asked, letting unsaved text go: its crash
 checkpoint goes with it (`romacs-checkpoint--exit-confirmed')."
@@ -340,7 +346,7 @@ discards; `ask' shows the window and asks there, as `C-x C-c' would."
          (with-current-buffer buffer (save-buffer)))
        (when-let* ((left (romacs-server--modified)))
          (error "Not stopping: %s not saved" (mapconcat #'buffer-name left ", ")))
-       (run-at-time 0 nil #'romacs-server--end-confirmed)
+       (run-at-time 0 nil #'romacs-server--end-if-saved)
        (romacs-mcp--object "stopping" t))
       ("none"
        (run-at-time 0 nil #'romacs-server--end-confirmed)

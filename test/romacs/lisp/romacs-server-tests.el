@@ -22,6 +22,26 @@
             (should (equal (made dir) (list (expand-file-name "romacs/work/" dir) nil))))
         (delete-directory dir t)))))
 
+(defvar romacs-checkpoint--exit-confirmed)
+
+(ert-deftest romacs-server-stop-all-spares-an-edit-after-the-reply ()
+  (with-temp-buffer
+    (let ((romacs-checkpoint--exit-confirmed nil) end exits)
+      (cl-letf (((symbol-function 'run-at-time) (lambda (_delay _repeat function) (setq end function)))
+                ((symbol-function 'kill-emacs) (lambda () (push romacs-checkpoint--exit-confirmed exits))))
+        (setq buffer-file-name (expand-file-name "edited" temporary-file-directory))
+        (romacs-server--stop 'peer (romacs-agent-rpc-object "save" "all"))
+        (insert "later")
+        (funcall end)
+        (should-not exits)
+        (romacs-server--stop 'peer (romacs-agent-rpc-object "save" "none"))
+        (funcall end)
+        (should (equal exits '(t)))
+        (set-buffer-modified-p nil)
+        (romacs-server--stop 'peer (romacs-agent-rpc-object "save" "all"))
+        (funcall end)
+        (should (equal exits '(nil t)))))))
+
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
   (let ((id 7) (params (romacs-agent-rpc-object "save" "ask")) held replies questions)
     (cl-letf (((symbol-function 'romacs--native-window)
