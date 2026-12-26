@@ -241,8 +241,9 @@ Tell TOKEN the outcome while it still owns the handoff."
            (switch (plist-get target :harness))
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
-           ;; Cleared, the new conversation starts with nothing of this one.
            (brief (if (plist-get target :clear) ""
+                    (when (and (null note) (null items) (> (romacs-agent-turns session) 0))
+                      (user-error "No transcript or summary for renewal. The conversation is unchanged"))
                     (romacs-agent-handoff-brief
                      (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
                        items)
@@ -402,17 +403,16 @@ however long its journal, the editor reads none of them."
            (other (funcall fail (format "the worker answered %S" other)))))))))
 
 (defun romacs-agent-renew--thread (dir end)
-  "In a worker VM: what a renewal takes of the conversation of the session
-recorded in DIR, its records to place END: (SUMMARY ITEMS), as
-`romacs-agent-renew--read' gives them, from its records since its last
-renewal."
+  "In a worker VM, return (SUMMARY ITEMS) since DIR's last renewal to END."
   (let* ((load-path load-path)
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (_ (romacs-agent--load-driver-sources romacs-agent--fold-drivers))
          (session (romacs-agent--of-manifest dir (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
          (note (romacs-agent-renew--last-note session))
          (events (romacs-agent-events session end (and note (romacs-agent-renew--place-of session (gethash "seq" note))))))
-    (list (romacs-agent-renew--compaction events) (romacs-agent-renew--items session events))))
+    (list (romacs-agent-renew--compaction events)
+          (or (romacs-agent-renew--items session events)
+              (and (not note) (romacs-agent-handoff-native-items session))))))
 
 (defun romacs-agent-renew--last-note (session)
   "The record of SESSION's last renewal note, or nil.  Only a record that

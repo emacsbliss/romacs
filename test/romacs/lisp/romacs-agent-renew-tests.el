@@ -225,10 +225,10 @@ state root that has said two things, its writes to its harness in
                               count t do (setq start (1+ (string-search "User: build the parser" second start))))))))))
 
 (ert-deftest romacs-agent-renew-codex-starts-a-new-thread ()
-  ;; Codex names the new thread as it starts it; a fork is one no more.
   (romacs-agent-renew-tests--with 'codex
     (setf (romacs-agent-harness-session session) "thread-old"
           (romacs-agent-options session) (list :fork "thread-source" :model "m"))
+    (romacs-agent-renew-tests--journal session (romacs-mcp--object "in" (romacs-agent--codex-input session "build" 1)))
     (let ((outcome (romacs-agent-renew-tests--run session)))
       (should (equal outcome '(:done nil)))
       (should-not (romacs-agent-harness-session session))

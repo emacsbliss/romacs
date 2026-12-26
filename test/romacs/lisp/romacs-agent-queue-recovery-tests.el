@@ -65,5 +65,36 @@
               (should-not (gethash (romacs-agent-id session) romacs-agent--asks)))
           (funcall cancel))))))
 
+(ert-deftest romacs-agent-queue-renewal-needs-a-brief-before-switching ()
+  (require 'romacs-agent-codex)
+  (romacs-agent-test-with-store
+    (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent-renew-summary 'selection)
+           (session (romacs-agent--create :id (romacs-agent--uuid) :harness 'codex :provider "codex" :cwd store-root
+                                          :title "test" :config-dir store-root :harness-session "old" :state 'idle :turns 1))
+           (dir (expand-file-name "sessions/2026/12/01" store-root))
+           (log (expand-file-name "rollout-test-old.jsonl" dir))
+           outcome read-next)
+      (romacs-agent--manifest session nil)
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_ _ fn &rest args)
+                   (when (eq fn #'romacs-agent-renew--read) (setq read-next (lambda () (apply fn args))))))
+                ((symbol-function 'isolate-spawn)
+                 (lambda (fn &rest args) (list 'done (apply fn (seq-take-while (lambda (a) (not (keywordp a))) args)))))
+                ((symbol-function 'isolate-on-done) (lambda (future then) (funcall then future)))
+                ((symbol-function 'isolate-await) #'cadr)
+                ((symbol-function 'romacs-agent--note)
+                 (lambda (_ object) (when (equal (gethash "type" object) "renew") (setq outcome '(:empty t)))))
+                ((symbol-function 'romacs-agent--relaunch) (lambda (_) (ert-fail "changed the conversation"))))
+        (romacs-agent-renew session nil (lambda (answer) (setq outcome answer)))
+        (funcall read-next)
+        (should (plist-get outcome :error))
+        (should (equal (romacs-agent-harness-session session) "old"))
+        (make-directory dir t)
+        (write-region "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"carry me\"}}\n"
+                      nil log nil 'silent)
+        (let ((items (cadr (romacs-agent-renew--thread (romacs-agent-dir session) 0))))
+          (should (equal (plist-get (car items) :text) "carry me")))))))
+
 (provide 'romacs-agent-queue-recovery-tests)
 ;;; romacs-agent-queue-recovery-tests.el ends here
