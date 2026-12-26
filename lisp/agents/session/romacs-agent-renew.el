@@ -223,26 +223,26 @@ this conversation."
     (run-at-time
      0 nil #'romacs-agent-renew--read
      session
-     (lambda (summary items)
+     (lambda (summary items &optional renewed)
        (when (eq (romacs-agent-renew--holder session) token)
          (romacs-agent-renew--with-note
           session token (if target (or summary 'none) summary)
           (lambda (note source)
             (condition-case err
-                (romacs-agent-renew--journal session token items note source)
+                (romacs-agent-renew--journal session token items note source renewed)
               (error (funcall fail (error-message-string err))))))))
      fail)))
 
-(defun romacs-agent-renew--journal (session token items note source)
+(defun romacs-agent-renew--journal (session token items note source renewed)
   "Journal SESSION's renewal from ITEMS and NOTE, whose origin is SOURCE.
-Tell TOKEN the outcome while it still owns the handoff."
+RENEWED means the turns counted may all precede the last renewal."
   (when (eq (romacs-agent-renew--holder session) token)
     (let* ((target (romacs-agent-renewal-target token))
            (switch (plist-get target :harness))
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
            (brief (if (plist-get target :clear) ""
-                    (when (and (null note) (null items) (> (romacs-agent-turns session) 0))
+                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0))
                       (user-error "No transcript or summary for renewal. The conversation is unchanged"))
                     (romacs-agent-handoff-brief
                      (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
@@ -374,11 +374,9 @@ message waits; THEN is told the outcome as `romacs-agent-renew' says."
                               :model model :effort effort))))
 
 (defun romacs-agent-renew--read (session then fail)
-  "Call THEN with what SESSION's renewal takes of its conversation: its
-harness's compaction summary since its last turn, or nil, and its brief's
-items (`romacs-agent-renew--items'); FAIL with why, should reading fail.
-Its records are read and replayed in a worker VM, to where they end now:
-however long its journal, the editor reads none of them."
+  "Call THEN with SESSION's compaction summary, brief items and whether a
+prior renewal was found.  Call FAIL with why if the read failed.
+A worker VM reads the records to where they end now."
   (let ((future (condition-case err
                     (isolate-spawn 'romacs-agent-renew--thread (romacs-agent-dir session) (romacs-agent--journal-end session)
                                    :name "romacs-agent renew"
@@ -398,12 +396,12 @@ however long its journal, the editor reads none of them."
          (when-let* ((worker (ignore-errors (isolate-future-isolate done)))) (ignore-errors (isolate-retire worker)))
          (pcase (condition-case err (cons 'read (isolate-await done))
                   (error (cons 'failed (error-message-string err))))
-           (`(read ,summary ,items) (funcall then summary items))
+           (`(read ,summary ,items ,renewed) (funcall then summary items renewed))
            (`(failed . ,why) (funcall fail why))
            (other (funcall fail (format "the worker answered %S" other)))))))))
 
 (defun romacs-agent-renew--thread (dir end)
-  "In a worker VM, return (SUMMARY ITEMS) since DIR's last renewal to END."
+  "In a worker VM, return (SUMMARY ITEMS RENEWED) through DIR's END."
   (let* ((load-path load-path)
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (_ (romacs-agent--load-driver-sources romacs-agent--fold-drivers))
@@ -412,7 +410,8 @@ however long its journal, the editor reads none of them."
          (events (romacs-agent-events session end (and note (romacs-agent-renew--place-of session (gethash "seq" note))))))
     (list (romacs-agent-renew--compaction events)
           (or (romacs-agent-renew--items session events)
-              (and (not note) (romacs-agent-handoff-native-items session))))))
+              (and (not note) (romacs-agent-handoff-native-items session)))
+          (and note t))))
 
 (defun romacs-agent-renew--last-note (session)
   "The record of SESSION's last renewal note, or nil.  Only a record that

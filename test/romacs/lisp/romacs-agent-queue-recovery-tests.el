@@ -128,5 +128,41 @@
         (let ((items (cadr (romacs-agent-renew--thread (romacs-agent-dir session) 0))))
           (should (equal (plist-get (car items) :text) "carry me")))))))
 
+(defmacro romacs-agent-queue-recovery-tests--switch (harness &rest body)
+  "Run BODY with a private HARNESS session and a synchronous renewal reader."
+  (declare (indent 1))
+  `(romacs-agent-test-with-store
+     (require 'romacs-test-notes)
+     (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+            (romacs-agent-providers (list (cons "codex" store-root) (cons "claude" store-root)))
+            (session (romacs-agent--create :id (romacs-agent--uuid) :harness ,harness :provider (symbol-name ,harness)
+                                           :config-dir store-root :cwd store-root :title "test" :state 'idle :seq 1 :turns 1))
+            outcome read-next)
+       (romacs-agent--manifest session nil)
+       (romacs-agent-test-old-records session nil)
+       (cl-letf (((symbol-function 'run-at-time)
+                  (lambda (_ _ fn &rest args)
+                    (when (eq fn #'romacs-agent-renew--read) (setq read-next (lambda () (apply fn args))))))
+                 ((symbol-function 'isolate-spawn)
+                  (lambda (fn &rest args) (list 'done (apply fn (seq-take-while (lambda (a) (not (keywordp a))) args)))))
+                 ((symbol-function 'isolate-on-done) (lambda (future then) (funcall then future)))
+                 ((symbol-function 'isolate-await) #'cadr)
+                 ((symbol-function 'romacs-agent--relaunch)
+                  (lambda (s) (romacs-agent-renew--resume-target s))))
+         ,@body))))
+
+(ert-deftest romacs-agent-queue-switch-after-clear ()
+  (romacs-agent-queue-recovery-tests--switch 'codex
+    (should (eq (romacs-agent-clear-soon session) 'now))
+    (funcall read-next)
+    (should (romacs-agent-renew--last-note session))
+    (romacs-agent--note session (romacs-mcp--object "type" "run" "harness" "codex"))
+    (should (> (romacs-agent-turns session) 0))
+    (romacs-agent-switch-harness session "claude" nil nil nil (lambda (answer) (setq outcome answer)))
+    (funcall read-next)
+    (should-not (plist-get outcome :error))
+    (should (eq (car outcome) :done))
+    (should (eq (romacs-agent-harness session) 'claude))))
+
 (provide 'romacs-agent-queue-recovery-tests)
 ;;; romacs-agent-queue-recovery-tests.el ends here
