@@ -71,7 +71,7 @@ impl Contact {
         entry.count += 1;
         if sent && display_name(&entry.name).is_empty() {
             entry.name = name;
-        } else if !sent && name > entry.name {
+        } else if !sent && display_name(&name) > display_name(&entry.name) {
             entry.address = address;
             entry.name = name;
         }
@@ -189,11 +189,14 @@ mod tests {
         conn.execute_batch(
             "CREATE TABLE tags (message_id INTEGER, tag TEXT);
              INSERT INTO mailboxes VALUES ('a@example.org', 0, 1, 'Αντώνης Δοκιμή', 'a@example.org'),
-             ('bugs@example.org', 0, 2, 'Ann via Bug reports', 'bugs@example.org');",
+             ('bugs@example.org', 0, 2, 'Ann via Bug reports', 'bugs@example.org'),
+             ('list@example.org', 1, 1, 'Alice Doe', 'list@example.org'),
+             ('list@example.org', 1, 2, 'Zoe via List', 'list@example.org');",
         )
         .unwrap();
         let book = Book::load(&conn).unwrap();
         assert_eq!(book.lookup("bugs", 1)[0].name, "");
+        assert_eq!(book.lookup_field(Some("to"), "alice", 1)[0].address, "list@example.org");
         for typed in ["Αντωνης", "ΑΝΤΩΝΗΣ", "αντώνης δοκ", "Αντω\u{301}νης"] {
             assert_eq!(book.lookup(typed, 10).len(), 1, "{typed}");
         }
