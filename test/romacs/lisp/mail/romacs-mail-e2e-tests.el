@@ -553,9 +553,24 @@ FILE starts with a number, the minute it is from: later ones come later."
            "Subject: " subject
            (format "\r\nDate: Fri, 04 Dec 2026 12:%02d:00 +0000\r\n\r\nText.\r\n" (mod (truncate (string-to-number file)) 60)))))
 
+(defun romacs-mail-e2e--hold-filter-refresh ()
+  "Refresh this tree and return a function delivering its filter reply."
+  (let ((request (symbol-function 'romacs-mail-request)) reply)
+    (cl-letf (((symbol-function 'romacs-mail-request)
+               (lambda (method params &optional callback admit)
+                 (if (equal method "filter")
+                     (funcall request method params
+                              (lambda (result err)
+                                (setq reply (lambda () (funcall callback result err))))
+                              admit)
+                   (funcall request method params callback admit)))))
+      (romacs-mail-tree-refresh)
+      (should (romacs-mail-e2e--wait (lambda () reply)))
+      reply)))
+
 (ert-deftest romacs-mail-e2e-tree-filter-finds-new-replies ()
   "A refreshed tree keeps the selected match and can step to a new one."
-  (let ((root (make-temp-file "rmail-e2e-root-" t)))
+  (let ((root (make-temp-file "rmail-e2e-root-" t)) stale)
     (unwind-protect
         (save-window-excursion
           (romacs-mail-e2e--seed-maildir root)
@@ -565,6 +580,9 @@ FILE starts with a number, the minute it is from: later ones come later."
             (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
             (romacs-mail-tree-filter "reply")
             (should (romacs-mail-e2e--wait #'romacs-mail-tree--filter-ready-p))
+            (setq stale (romacs-mail-e2e--hold-filter-refresh))
+            (romacs-mail-point-seen)
+            (should-error (romacs-mail-tag-all '(("pending"))) :type 'user-error)
             (romacs-mail-e2e--message root "34" "later" "Re: Alpha Thread reply"
                                       "In-Reply-To: <e2e-root-1@example.org>")
             (romacs-mail-request "configure" (romacs-mail--configure-params))
@@ -575,6 +593,7 @@ FILE starts with a number, the minute it is from: later ones come later."
                                      (not (romacs-mail-view-asked-p "tree"))
                                      (romacs-mail-tree--filter-ready-p)))))
             (should (equal "e2e-reply-1@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))
+            (funcall stale)
             (romacs-mail-tree-next-matching)
             (should (equal "later@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))))
       (delete-directory root t))))

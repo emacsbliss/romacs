@@ -503,8 +503,8 @@ Its words go to the daemon, the tree following its answer."
            (progn (romacs-mail-tree--redisplay t)
                   (romacs-mail-tree--tell-reader)
                   (force-mode-line-update))
-         (romacs-mail-tree--refilter))
-       (romacs-mail-tree--mark-viewer))))
+         (romacs-mail-tree--refilter)
+         (romacs-mail-tree--mark-viewer)))))
   (romacs-mail-tree--tell-reader)
   (force-mode-line-update))
 
