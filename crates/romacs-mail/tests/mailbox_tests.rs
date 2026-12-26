@@ -27,6 +27,18 @@ fn postings(conn: &Connection) -> Vec<String> {
     rows.query_map([], |r| r.get(0)).expect("query").collect::<Result<_, _>>().expect("rows")
 }
 
+fn upgrade(db: &Path, conn: Connection) -> Connection {
+    conn.execute_batch(
+        "DROP TRIGGER queue_mailboxes; DROP TRIGGER forget_mailboxes;
+         DROP TABLE mailboxes; DROP TABLE mailbox_pending;",
+    ).expect("old index");
+    drop(conn);
+    let mut upgrading = false;
+    let conn = open_writer_telling(db, || upgrading = true).expect("upgrade");
+    assert!(upgrading);
+    conn
+}
+
 #[test]
 fn upgrade_distinguishes_display_names_from_recipients() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -37,17 +49,38 @@ fn upgrade_distinguishes_display_names_from_recipients() {
     assert_eq!(fresh, [
         "0 ann@x Ann@X Ann", "0 s@x s@x Second", "1 b@x b@x B", "1 c@x c@x ", "1 jo@x Jo@x Doe, Jo",
     ]);
-    conn.execute_batch(
-        "DROP TRIGGER queue_mailboxes; DROP TRIGGER forget_mailboxes;
-         DROP TABLE mailboxes; DROP TABLE mailbox_pending;",
-    ).expect("old index");
-    drop(conn);
-    let mut upgrading = false;
-    let conn = open_writer_telling(&db, || upgrading = true).expect("upgrade");
-    assert!(upgrading);
+    let conn = upgrade(&db, conn);
     assert_eq!(postings(&conn), fresh);
     conn.execute("DELETE FROM messages", []).expect("older build forgets mail");
     assert!(postings(&conn).is_empty());
+}
+
+#[test]
+fn upgrade_matches_the_copy_that_supplied_the_row() {
+    let repeated = "Message-ID: <one@x>\nFrom: a@x\nTo: team@x\n\nBody";
+    let quoted = "Message-ID: <one@x>\nFrom: a@x\nTo: \"Nobody <fake@x>\"\n\nBody";
+    for (original, copy, ambiguous) in [
+        (repeated, repeated.replace("To: team@x", "To: other@x\nTo: team@x"), false),
+        (quoted, quoted.replace('"', "").replace("Body", "BodyXX"), true),
+        (quoted, quoted.to_owned(), false),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (db, _, config, mut conn) = indexed(tmp.path(), original);
+        let earlier = tmp.path().join("Mail/A/cur");
+        std::fs::create_dir_all(&earlier).expect("maildir");
+        std::fs::write(earlier.join("two:2,S"), &copy).expect("write copy");
+        let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
+        assert_eq!((stats.files_scanned, stats.messages_added), (1, 0));
+        let fresh = postings(&conn);
+        let conn = upgrade(&db, conn);
+        if ambiguous {
+            assert_eq!(original.len(), copy.len());
+            assert!(postings(&conn).is_empty());
+            assert!(conn.prepare("SELECT 1 FROM mailbox_pending").expect("pending").exists([]).expect("query"));
+        } else {
+            assert_eq!(postings(&conn), fresh);
+        }
+    }
 }
 
 #[test]
@@ -67,9 +100,11 @@ fn older_writer_and_an_unavailable_header_are_repaired() {
     assert!(postings(&conn).is_empty());
     drop(conn);
     let mut conn = open_writer_telling(&db, || panic!("upgrade again")).expect("reopen");
-    std::fs::write(&path, raw.replace("b@x", "other@x")).expect("different recipients");
-    index_maildir(&mut conn, &config, |_, _| {}).expect("rescan");
-    assert!(postings(&conn).is_empty());
+    for changed in [raw.replace("b@x", "c@x"), raw.replace("To: b@x", "To: other@x\nTo: b@x")] {
+        std::fs::write(&path, changed).expect("different recipients");
+        index_maildir(&mut conn, &config, |_, _| {}).expect("rescan");
+        assert!(postings(&conn).is_empty());
+    }
     std::fs::write(&path, raw).expect("restored");
     let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("retry");
     assert!(!stats.changed_threads.is_empty());

@@ -1,7 +1,7 @@
 //! An address occurs once per role and message, independent of how it is displayed.
 //! A writer from before mailboxes leaves its new messages queued for the next upgrade.
 
-use crate::db::files::{PATHS, par_map, paths, read_headers};
+use crate::db::files::{par_map, paths, read_headers};
 use crate::db::index::parse_one_file;
 use crate::db::name::name;
 use crate::mime::{Mailboxes, headers_for_index};
@@ -84,41 +84,54 @@ struct Pending {
     from: String,
     to: String,
     cc: String,
+    size: u64,
     paths: Vec<String>,
 }
 
 impl Pending {
-    /// Display text cannot tell a bare address from a quoted name alone. Look
-    /// for the file that supplied the indexed headers, even among copies of
-    /// one mail that differ in their recipients.
+    /// The indexed size narrows down which copy made the row. Display text
+    /// alone can hide a repeated header or a quoted name that looks like a
+    /// mailbox. Where possible originals disagree, leave the row pending.
     fn read(&self) -> Option<Mailboxes> {
-        self.paths.iter().find_map(|path| {
-            let parsed = headers_for_index(&read_headers(path)?);
-            if parsed.from_addr != self.from || parsed.to_addr != self.to || parsed.cc_addr != self.cc {
+        let mut matched = None;
+        for path in &self.paths {
+            if std::fs::metadata(path).ok()?.len() != self.size {
                 return None;
             }
-            if parsed.message_id.is_empty() {
+            let mut parsed = headers_for_index(&read_headers(path)?);
+            let identity = if parsed.message_id.is_empty() {
                 // A message without an ID is identified by its complete file.
                 let file = parse_one_file("", Path::new(path))?;
-                return (file.name == self.name).then_some(file.parsed.mailboxes);
+                parsed = file.parsed;
+                file.name
+            } else {
+                name(&parsed.message_id, &parsed.senders, parsed.date)
+            };
+            if identity != self.name || parsed.from_addr != self.from || parsed.to_addr != self.to || parsed.cc_addr != self.cc {
+                continue;
             }
-            (name(&parsed.message_id, &parsed.senders, parsed.date) == self.name).then_some(parsed.mailboxes)
-        })
+            if matched.as_ref().is_some_and(|boxes| boxes != &parsed.mailboxes) {
+                return None;
+            }
+            matched = Some(parsed.mailboxes);
+        }
+        matched
     }
 }
 
 /// A bounded set of messages and paths. Never hold the entire Maildir in memory.
 fn batch(conn: &Connection, after: i64, retry: bool) -> Result<Vec<Pending>, MailError> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT m.id, m.thread_id, m.name, m.from_addr, m.to_addr, m.cc_addr, {PATHS}
+    let mut stmt = conn.prepare_cached(
+        "SELECT m.id, m.thread_id, m.name, m.from_addr, m.to_addr, m.cc_addr, m.size,
+                (SELECT json_group_array(f.path) FROM files f WHERE f.message_id = m.id AND f.size = m.size)
          FROM mailbox_pending p JOIN messages m ON m.id = p.message_id
          WHERE p.message_id > ?1 AND (p.unreadable = 0 OR ?2)
-         ORDER BY p.message_id LIMIT 4096"
-    ))?;
+         ORDER BY p.message_id LIMIT 4096",
+    )?;
     let rows = stmt.query_map(params![after, retry], |r| {
         Ok(Pending {
             id: r.get(0)?, thread: r.get(1)?, name: r.get(2)?, from: r.get(3)?,
-            to: r.get(4)?, cc: r.get(5)?, paths: paths(&r.get::<_, String>(6)?),
+            to: r.get(4)?, cc: r.get(5)?, size: r.get(6)?, paths: paths(&r.get::<_, String>(7)?),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
