@@ -139,6 +139,21 @@ fn a_search_cut_to_its_newest_says_not_which_it_showed() {
     mail.handle.stop();
 }
 
+/// All mail and one tag are read where the index keeps them: how many threads
+/// these have is said beside what is typed as of any other search.
+#[test]
+fn a_search_with_a_limit_says_how_many_it_finds() {
+    let mut mail = Mail::new();
+    mail.write("two", "");
+    mail.rescan();
+    for query in ["*", "tag:inbox", "blue"] {
+        let typed = mail.ask("search", &json!({"query": query, "limit": 1}));
+        assert_eq!(typed["result"]["total"], 2, "{typed}");
+    }
+    assert!(mail.ask("search", &json!({"query": "*"}))["result"].get("total").is_none());
+    mail.handle.stop();
+}
+
 /// The number of a mail that went is another mail's before the daemon knows.
 #[test]
 fn a_number_that_is_another_mails_is_not_changed() {

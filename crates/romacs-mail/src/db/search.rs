@@ -61,8 +61,8 @@ pub fn json_args_to_values(args: &[serde_json::Value]) -> Vec<Value> {
 }
 
 /// Compile `query`, materializing into `search_results` when needed, and return `{from, where, args}`.
-/// With `limit`, `total` says how many threads match and only the newest
-/// `limit` are materialized: a live search's list as one types.
+/// With `limit`, only the newest `limit` threads are materialized and
+/// `total` says how many match: a live search's list as one types.
 ///
 /// # Errors
 /// Returns `MailError::Query` or `MailError::Db` on failure.
@@ -75,8 +75,7 @@ pub fn execute_search(
     limit: Option<usize>,
 ) -> Result<SearchReply, MailError> {
     let expr = parse_for(conn, query, clock)?;
-    if let Some(mut reply) = direct_search(&expr) {
-        reply.total = limit.map(|_| count_direct(conn, &reply)).transpose()?;
+    if let Some(reply) = direct_search(&expr) {
         return Ok(reply);
     }
     let messages = eval::matching(fast, conn, &expr, clock, true)?;
@@ -137,7 +136,11 @@ pub fn execute_count(
     Ok(i64::try_from(fast.threads_of(&messages).count()).unwrap_or(i64::MAX))
 }
 
-fn count_direct(conn: &Connection, reply: &SearchReply) -> Result<i64, MailError> {
+/// How many threads `reply`, a direct query's, finds.
+///
+/// # Errors
+/// Returns `MailError::Db` on `SQLite` failure.
+pub fn count_direct(conn: &Connection, reply: &SearchReply) -> Result<i64, MailError> {
     if reply.from == "thread_tag_rows" && reply.where_clause == "_tag = ? AND _visible = 1" {
         let vals = json_args_to_values(&reply.args);
         let count: i64 = conn.query_row(

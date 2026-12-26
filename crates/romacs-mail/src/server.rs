@@ -4,7 +4,7 @@ use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_gone;
 use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
-use crate::db::search::{clear_search_results, execute_count, seen_by};
+use crate::db::search::{clear_search_results, count_direct, execute_count, seen_by};
 use crate::db::tags::{folders, tag_counts};
 use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
@@ -562,7 +562,11 @@ impl Client {
                 let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
             }
             let index = lock::read(&shared.fast_index)?;
-            reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock))?);
+            self.with_reader(|conn| {
+                reply.seen = Some(seen_by(conn, &index, query, clock)?);
+                reply.total = limit(params).map(|_| count_direct(conn, &reply)).transpose()?;
+                Ok(())
+            })?;
             reply
         } else {
             let (query, limit) = (query.to_owned(), limit(params));

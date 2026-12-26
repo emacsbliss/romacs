@@ -88,11 +88,6 @@ fn partial_names_and_composite_queries() {
     assert_eq!((live.total, live.search), (Some(2), Some(7)));
     let rows: i64 = conn.query_row("SELECT COUNT(*) FROM search_results WHERE search_id = 7", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 1, "a limited search keeps only the newest threads");
-    // These are read where they are kept, whole: how many is not to be had from the rows.
-    for (query, all) in [("*", 2), ("tag:inbox", 2)] {
-        let kept = execute_search(&mut conn, &fi, query, NOW, 7, Some(1)).unwrap();
-        assert_eq!((kept.total, kept.search), (Some(all), None), "{query}");
-    }
     let full = execute_search(&mut conn, &fi, "dash or pizza", NOW, 8, None).unwrap();
     assert_eq!((full.total, full.terms.clone()), (None, vec!["dash".to_owned(), "pizza".to_owned()]));
 }

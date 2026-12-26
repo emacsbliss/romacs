@@ -302,7 +302,7 @@ page stays until something is, and the cursor is after a query had again."
                      (answer () (interactive)
                              (romacs-mail-tests--wait (lambda () held))
                              (let ((reply (romacs-mail-tests--default-handler "search" (romacs-agent-rpc-object "query" "*") (pop held))))
-                               ;; `*' and a plain tag are answered without their number.
+                               ;; <f8> answers without their number.
                                (pcase last-command-event
                                  ('f6 (puthash "total" 3 (gethash "result" reply)))
                                  ('f7 (puthash "total" 0 (gethash "result" reply)))
@@ -322,6 +322,28 @@ page stays until something is, and the cursor is after a query had again."
             (should (equal (shown) '(home nil)))
             (should (equal (with-selected-window window (romacs-page-selected-name)) selected))
             (should-not (get-buffer "*romacs-mail-search*"))))))))
+
+;; Red when RET asks again for a list that shows all it found: the rows of `*' and
+;; a tag are read where the index keeps them, however many there are.
+(ert-deftest romacs-mail-home-a-list-read-where-it-is-kept-is-whole ()
+  (let ((romacs-mail-find-live-delay 0) (romacs-mail-query-history nil))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (let ((reply (romacs-mail-tests--default-handler method params id)))
+            (when (equal method "search") (puthash "total" 900 (gethash "result" reply)))
+            reply))
+      (save-window-excursion
+        (delete-other-windows)
+        (romacs-mail)
+        (cl-flet ((state () (buffer-local-value 'romacs-mail-search--state (get-buffer "*romacs-mail-search*"))))
+          (minibuffer-with-setup-hook
+              (lambda ()
+                (local-set-key [f5] (lambda () (interactive)
+                                      (romacs-mail-tests--wait (lambda () (and (get-buffer "*romacs-mail-search*") (romacs-mail-search-state-settled-p (state))))))))
+            (execute-kbd-macro (kbd "s * <f5> RET"))))
+        (should (equal (buffer-name) "*romacs-mail-search: **"))
+        (should (equal (romacs-mail-search-state-says romacs-mail-search--state) "900 threads"))
+        (should-not (romacs-mail-search-state-asked romacs-mail-search--state))))))
 
 (defun romacs-mail-home-tests--show (buffer)
   "Show BUFFER in the selected window, as redisplay notices it."
