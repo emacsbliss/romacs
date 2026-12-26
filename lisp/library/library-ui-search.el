@@ -85,29 +85,27 @@ Else it stays, which is an answer too: no other style is asked."
     (alist-get value library-ui-search--examples "" nil #'equal)))
 
 (defun library-ui-search--affixes (values)
-  "VALUES as they are listed: an icon before, how many items have one after,
-or after a field, in the accent, what it takes."
+  "VALUES as they are listed: an icon before, where any has one, how many items
+have one after, or after a field, in the accent, what it takes."
   (let* ((found (mapcar (lambda (value) (cdr (assoc value (nth 3 library-ui-search--asked))))
                         values))
          (counts (mapcar (lambda (candidate)
                            (if (car candidate) (romacs-grouped (car candidate)) ""))
                          found))
+         (icons (mapcar (lambda (candidate)
+                          (library-ui--icon (cadr candidate) (if (eq (cadr candidate) 'tag) 'romacs-ui-info 'romacs-ui-accent)))
+                        found))
+         (none (if (seq-every-p #'string-empty-p icons) "" "  "))
          (width (seq-max (cons 0 (mapcar #'string-width values))))
          (room (seq-max (cons 0 (mapcar #'length counts)))))
-    (cl-mapcar (lambda (value candidate count)
-                 (let ((icon (library-ui--icon (cadr candidate)
-                                               (if (eq (cadr candidate) 'tag) 'romacs-ui-info
-                                                 'romacs-ui-accent))))
-                   (list (if (string-suffix-p ":" value) (library-ui-search-field value) value)
-                         (if (string-empty-p icon) "   " (concat " " icon " "))
-                         (if (string-empty-p count)
-                             (concat (make-string (+ 3 (- width (string-width value))) ?\s)
-                                     (library-ui--muted (library-ui-search--example value)))
-                           (concat (make-string (+ 3 (- width (string-width value))
-                                                   (- room (length count)))
-                                                ?\s)
-                                   (library-ui--muted count))))))
-               values found counts)))
+    (cl-mapcar (lambda (value icon count)
+                 (list (if (string-suffix-p ":" value) (library-ui-search-field value) value)
+                       (if (string-empty-p icon) none (concat icon " "))
+                       (concat (make-string (+ 3 (- width (string-width value))
+                                               (if (string-empty-p count) 0 (- room (length count))))
+                                            ?\s)
+                               (library-ui--muted (if (string-empty-p count) (library-ui-search--example value) count)))))
+               values icons counts)))
 
 ;;;; What is shown
 
