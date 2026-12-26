@@ -209,6 +209,9 @@ impl Remap {
     /// that names `default` means the default as shown, so a relative height
     /// counts once, wherever in the list it stands.
     fn settle_default_height(&mut self, view: &LiveView, shown: &Slot) {
+        if !self.entries.contains_key("default") {
+            return;
+        }
         let set = render_named(view, self, "default", &Attrs::default());
         if let Some(layers) = self.entries.get_mut("default")
             && !matches!(set.get(Attribute::Height), Slot::Unspecified)
