@@ -133,6 +133,19 @@ pub(super) fn try_stream_insert(
     Ok(Some(inserted))
 }
 
+/// BYTES as the text of a multibyte buffer, and the coding system that
+/// decoded them, when they are that text already: ASCII, or valid UTF-8
+/// whose line ends stay. None leaves BYTES to the ordinary decoder.
+pub(super) fn text_as_read(cx: &mut Leaf<'_>, bytes: Value, coding: Value) -> std::result::Result<Option<(Vec<u8>, Value)>, Fault> {
+    let Some((kind, coding)) = stream_plan(cx, bytes, coding)? else { return Ok(None) };
+    let same = match kind {
+        StreamKind::Raw => cx.file_piece_summary(bytes).is_some_and(|(ascii, _)| ascii),
+        StreamKind::Utf8 => cx.quittable(|cx| cx.file_piece_valid_utf8(bytes, 0))? == Some(true),
+    };
+    if !same { return Ok(None); }
+    Ok(cx.take_file_chunks(bytes).map(|piece| (piece.to_raw_vec(), coding)))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -446,6 +446,10 @@ impl Text {
     pub fn accessible(&self) -> Range<ByteOffset> {
         self.restriction.clone()
     }
+    /// The range of a buffer that is not narrowed.
+    pub(crate) fn whole_text(&self) -> Range<ByteOffset> {
+        ByteOffset(0)..ByteOffset(self.len_bytes())
+    }
     /// Restrict the accessible bytes and clip point to the new range.
     ///
     /// # Errors
@@ -457,7 +461,7 @@ impl Text {
         Ok(())
     }
     pub fn widen(&mut self) {
-        self.restriction = ByteOffset(0)..ByteOffset(self.len_bytes());
+        self.restriction = self.whole_text();
     }
     /// Set this view's narrowing and point, where another view's edit of
     /// the shared body moved them (`Vm::family_fetch`).

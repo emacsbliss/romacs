@@ -9,7 +9,7 @@
 //! others' point and narrowing as GNU's `pt_marker`, `begv_marker` and
 //! `zv_marker` move: [`Vm::family_record`] gives each other member's
 //! positions anchors before the edit and [`Vm::family_fetch`] reads them
-//! back after it.
+//! back after it. A member that is not narrowed stays so.
 use crate::coordinates::ByteOffset;
 use crate::data::Object;
 use crate::{Result, Value, Vm};
@@ -119,8 +119,9 @@ fn arena(value: Value) -> Result<usize> {
 }
 
 /// Other members' point and narrowing across an edit of their shared text,
-/// parked in the shared store (`Buffer::park`).
-pub(crate) struct FamilyMarks(Vec<usize>);
+/// parked in the shared store (`Buffer::park`), and whether each showed all
+/// of it.
+pub(crate) struct FamilyMarks(Vec<(usize, bool)>);
 
 impl Vm {
     /// The arena indexes of the buffers sharing buffer INDEX's text, its
@@ -149,20 +150,22 @@ impl Vm {
             let place = romacs_store::Place { point: pt.0, begv: r.start.0, zv: r.end.0 };
             let owner = b.overlay_owner;
             b.store_mut().park(owner, &place);
-            marks.push(member);
+            marks.push((member, r == b.whole_text()));
         }
         Some(FamilyMarks(marks))
     }
 
     /// After the edit `family_record` prepared: each other member's point
-    /// and narrowing where the edit moved their parked places.
+    /// and narrowing where the edit moved their parked places. One that
+    /// showed the whole text still does, whatever was inserted at its ends.
     pub(crate) fn family_fetch(&mut self, marks: Option<FamilyMarks>) {
         let Some(FamilyMarks(marks)) = marks else { return };
-        for member in marks {
+        for (member, whole) in marks {
             let Object::Buffer(b) = self.objects.entry_mut(member) else { continue };
             let owner = b.overlay_owner;
             let Some(place) = b.store_mut().unpark(owner) else { continue };
-            b.set_view(ByteOffset(place.begv)..ByteOffset(place.zv), ByteOffset(place.point));
+            let view = if whole { b.whole_text() } else { ByteOffset(place.begv)..ByteOffset(place.zv) };
+            b.set_view(view, ByteOffset(place.point));
         }
     }
 

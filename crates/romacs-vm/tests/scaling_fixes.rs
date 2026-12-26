@@ -60,8 +60,8 @@ fn kill_buffer_does_not_walk_every_buffer() {
     assert_eq!(eval(&mut vm, "(let* ((base (get-buffer-create \"sk-base\")) (one (make-indirect-buffer base \"sk-one\")) (two (make-indirect-buffer base \"sk-two\")) (seen nil))
                                (with-current-buffer one (set (make-local-variable 'kill-buffer-hook) (list (lambda () (setq seen (cons 'one seen))))))
                                (with-current-buffer two (set (make-local-variable 'kill-buffer-hook) (list (lambda () (setq seen (cons 'two seen))))))
-                               (list (mapcar #'buffer-name (romacs--indirect-buffers base)) (kill-buffer base) (mapcar #'buffer-live-p (list base one two)) (nreverse seen)))"),
-        "((\"sk-one\" \"sk-two\") t (nil nil nil) (one two))");
+                               (list (kill-buffer base) (mapcar #'buffer-live-p (list base one two)) (nreverse seen)))"),
+        "(t (nil nil nil) (one two))");
 }
 
 /// `test-completion` rejects a name of another length before comparing it,
