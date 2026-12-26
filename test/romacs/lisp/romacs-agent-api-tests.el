@@ -168,10 +168,57 @@ the first few."
         (should-error (romacs-agent-list :parent "Unknown" :ids-only t) :type 'user-error)))
     (should-not (romacs-agent-loaded romacs-agent-api-tests--beta))))
 
+(ert-deftest romacs-agent-api-info-by-id ()
+  "Exact saved ID lookup matches public info without loading or fallback."
+  (romacs-agent-api-tests--with-sessions
+    (let ((alpha romacs-agent-api-tests--alpha)
+          (beta romacs-agent-api-tests--beta)
+          (custom-id "custom-session-42"))
+      (should (equal (romacs-agent-info-by-id alpha) (romacs-agent-info alpha)))
+      (should (equal (romacs-agent-info-by-id beta) (romacs-agent-info beta)))
+      (should (equal (romacs-agent-info-by-id beta :title) "Beta task"))
+      (should-not (romacs-agent-loaded beta))
+      (romacs-agent-api-tests--record root custom-id "Custom task")
+      (should (equal (romacs-agent-info-by-id custom-id :title) "Custom task"))
+      (should-not (romacs-agent-loaded custom-id))
+      (dolist (other (list "aaaa1" "aaaa" "Alpha task" "Dup" "native-beta"
+                           "ffff9999-9999-4999-8999-000000000009"
+                           (unibyte-string 255) "" nil))
+        (should-not (romacs-agent-info-by-id other)))
+      (should-error (romacs-agent-info-by-id 42) :type 'wrong-type-argument)
+      (should-error (romacs-agent-info-by-id nil :colour) :type 'error))))
+
+(ert-deftest romacs-agent-api-info-by-id-mismatch-rename-and-collision ()
+  "Exact saved ID rejects mismatched manifests, survives renames, and
+returns nil after deletion even when reused as another session's title."
+  (romacs-agent-api-tests--with-sessions
+    (let ((alpha romacs-agent-api-tests--alpha)
+          (beta romacs-agent-api-tests--beta)
+          (decoy1 "dddd1111-1111-4111-8111-000000000011")
+          (decoy2 "dddd2222-2222-4222-8222-000000000012")
+          (mismatch-dir "eeee1111-1111-4111-8111-000000000013")
+          (mismatch-id "eeee2222-2222-4222-8222-000000000014"))
+      (romacs-agent-api-tests--record root mismatch-id "Mismatched")
+      (rename-file (expand-file-name mismatch-id root) (expand-file-name mismatch-dir root))
+      (should-not (romacs-agent-info-by-id mismatch-dir))
+      (should-not (romacs-agent-info-by-id mismatch-dir :title))
+      (setf (romacs-agent-title (romacs-agent-loaded alpha)) "Alpha renamed")
+      (romacs-agent--summary-stale alpha)
+      (should (equal (romacs-agent-info-by-id alpha :title) "Alpha renamed"))
+      (delete-directory (expand-file-name beta root) t)
+      (romacs-agent-api-tests--record root decoy1 beta)
+      (should (equal (romacs-agent-info beta :id) decoy1))
+      (should-not (romacs-agent-info-by-id beta))
+      (should-not (romacs-agent-loaded decoy1))
+      (romacs-agent-api-tests--record root decoy2 beta)
+      (should-error (romacs-agent-info beta) :type 'user-error)
+      (should-not (romacs-agent-info-by-id beta)))))
+
 (ert-deftest romacs-agent-api-the-dev-guide-finds-it ()
   "Each public function is described by name, and words an agent asks
 with find them."
-  (let ((api '(romacs-agent-list romacs-agent-find romacs-agent-info romacs-agent-parent)))
+  (let ((api '(romacs-agent-list romacs-agent-find romacs-agent-info
+               romacs-agent-info-by-id romacs-agent-parent)))
     (dolist (function api)
       (should (string-match-p "lisp/agents/romacs-agent-api\\.el" (romacs-dev-guide (symbol-name function)))))
     (should (string-match-p "romacs-agent-list .*direct children.*IDs"
