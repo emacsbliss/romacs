@@ -4,6 +4,50 @@
 (require 'cl-lib)
 (require 'replace)
 
+(ert-deftest occur-results-undo ()
+  "Swapping in generated results must leave user edits undoable."
+  (save-window-excursion
+    (with-temp-buffer
+      (insert "foo\n")
+      (dolist (collect '(nil "\\&"))
+        (let ((name (generate-new-buffer-name "*Occur undo*")))
+          (unwind-protect
+              (progn
+                (occur-1 "foo" collect (list (current-buffer)) name)
+                (with-current-buffer name
+                  (if collect (setq buffer-read-only nil) (occur-edit-mode))
+                  (goto-char (point-max))
+                  (skip-chars-backward "\n")
+                  (let ((before (buffer-string)))
+                    (insert "!")
+                    (undo-boundary)
+                    (undo)
+                    (should (equal (buffer-string) before)))))
+            (when (get-buffer name) (kill-buffer name))))))))
+
+(ert-deftest occur-empty-match-boundaries ()
+  "An empty match cannot start a row beyond the searched lines."
+  (with-temp-buffer
+    (let ((src (current-buffer)) (inhibit-read-only t))
+      (with-temp-buffer
+        (should (zerop (occur-engine "^$" (list src) (current-buffer) 0 nil nil nil nil nil))))
+      (insert "foo\nbar\n")
+      (dolist (target (list src (make-overlay 1 5)))
+        (with-temp-buffer
+          (occur-engine "^" (list target) (current-buffer) 0 nil nil nil nil nil)
+          (should (= (count-lines (point-min) (point-max)) (if (overlayp target) 2 3))))))))
+
+(ert-deftest occur-newlines-keep-independent-targets ()
+  "A match on a continuation line must not swallow the following row."
+  (with-temp-buffer
+    (insert "a\nb\nc\nd\n")
+    (let ((src (current-buffer)) (inhibit-read-only t))
+      (with-temp-buffer
+        (occur-engine "\n" (list src) (current-buffer) 0 nil nil nil 'match t)
+        (forward-line 4)
+        (should (looking-at "      3:c"))
+        (should (= 6 (marker-position (occur-mode-find-occurrence))))))))
+
 (ert-deftest occur-source-anchors-and-targets ()
   "Copied lines must not invent buffer boundaries or lose real targets."
   (with-temp-buffer

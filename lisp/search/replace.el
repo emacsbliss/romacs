@@ -2656,6 +2656,7 @@ See also `multi-occur'."
             (setq default-directory source-buffer-default-directory
                   overlay-arrow-position nil)
             (if (stringp nlines) (fundamental-mode) (occur-mode))
+            (unless (eq buffer-undo-list t) (buffer-enable-undo output))
             (buffer-swap-text output)
             (goto-char pos)
             (when coding (set-buffer-file-coding-system coding)))))
@@ -2692,22 +2693,26 @@ See also `multi-occur'."
 
 (defun occur--rows (regexp limit)
   "Search from point to LIMIT, grouping REGEXP targets by source lines."
-  (let (rows beg end targets)
-    (while (and limit (<= (point) limit) (re-search-forward regexp limit t))
-      (let ((start (match-beginning 0))
-            (stop (point)))
-        (when (or (null end) (> start end))
-          (when targets
-            (push (list beg end (nreverse targets)) rows))
-          (setq targets nil
-                beg (save-excursion (goto-char start) (line-beginning-position))))
-        (when (or (null end) (> stop end))
-          (setq end (line-end-position)))
-        (push (cons (copy-marker start) (copy-marker stop)) targets)
-        (when (= start stop)
-          (if (< stop limit) (forward-char 1) (setq limit nil)))))
-    (when targets
-      (push (list beg end (nreverse targets)) rows))
+  (let (rows)
+    (while (and (< (point) limit) (re-search-forward regexp limit t))
+      ;; The first hit fixes the row.  Later hits may not extend it
+      ;; through another newline into the next independently numbered row.
+      (let* ((beg (save-excursion
+                    (goto-char (match-beginning 0))
+                    (line-beginning-position)))
+             (end (line-end-position))
+             (bound (min limit end))
+             targets)
+        (while
+            (progn
+              (push (cons (copy-marker (match-beginning 0)) (point-marker)) targets)
+              (and (< (point) bound)
+                   (or (/= (match-beginning 0) (point))
+                       (progn (forward-char 1) (< (point) bound)))
+                   (re-search-forward regexp bound t))))
+        (push (list beg end (nreverse targets)) rows)
+        (goto-char end)
+        (forward-line 1)))
     (nreverse rows)))
 
 (defun occur--line (beg end keep-props current)
@@ -2765,7 +2770,7 @@ See also `multi-occur'."
                   start))
          (before (if next
                      (progn (goto-char next) (forward-line (- (abs nlines)))
-                            (max after (point)))
+                            (point))
                    limit)))
     (occur--context out start after current keep-props face)
     (when (and current (<= after current)
@@ -2774,9 +2779,9 @@ See also `multi-occur'."
                         (not (equal prev current)))))
       (goto-char current)
       (occur--context-line out current keep-props face))
-    (when (and prev next (/= nlines 0) (< after before))
+    (when (and prev next (/= nlines 0) (<= after before))
       (with-current-buffer out (insert (occur--prefix "-------\n" face))))
-    (occur--context out before limit current keep-props face)))
+    (occur--context out (max after before) limit current keep-props face)))
 
 (defun occur--render (rows out nlines current prefix-face match-face keep-props)
   (let ((number 1) (position (point-min)) (matches 0) prev)
@@ -2787,7 +2792,7 @@ See also `multi-occur'."
               matches (+ matches (length targets)))
         (when (or current (/= nlines 0))
           (occur--gap out prev beg nlines current keep-props prefix-face))
-        (let ((text (occur--match-row beg end targets number prefix-face
+        (let ((text (occur--match-row beg end (unless (= beg end) targets) number prefix-face
                                       match-face keep-props current)))
           (with-current-buffer out (insert text)))
         (setq prev end)))
