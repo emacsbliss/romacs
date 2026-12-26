@@ -67,7 +67,7 @@ pub(crate) struct GuiFrameWindowState {
     /// committed render geometry until the corresponding native size is known.
     pub(super) pending_scale_factor: Option<f64>,
     /// Typing hid the pointer over this window.
-    mouse_hidden_for_typing: bool,
+    pub(super) mouse_hidden_for_typing: bool,
     /// A surface captured the pointer: it stays hidden whatever typing does.
     pointer_captured: bool,
     ime_enabled: bool,
