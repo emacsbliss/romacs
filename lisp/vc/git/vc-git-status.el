@@ -65,13 +65,18 @@ the path PATH was renamed from; HEAD and INDEX its object names there."
   "A changed file's porcelain v2 record up to its path, or a rename's
 score before it: kind, XY, the object names in HEAD and the index.")
 
-(defun vc-git-status-parse (text)
+(defun vc-git-status-parse (text &optional strict)
   "TEXT, `git status --porcelain=v2 --branch --show-stash -z' output, as a
 plist (:oid :branch :upstream :ahead :behind :stash-count :files).
 :oid is nil on an unborn branch, :branch nil on a detached HEAD.  Each
 of :files is a change-files plist with a :section, `staged',
 `unstaged', `untracked' or `conflict'; a file changed in the index and
-on disk has an entry in each."
+on disk has an entry in each.  With STRICT, insist on complete branch
+headers and file records before a destructive operation."
+  (when (and strict (not (and (string-prefix-p "# branch.oid " text)
+                              (string-search "\0# branch.head " text)
+                              (string-suffix-p "\0" text))))
+    (error "Incomplete worktree status"))
   (let ((tokens (split-string text "\0" t)) (status (list :oid nil)) (files nil))
     (while tokens
       (let ((token (pop tokens)))
@@ -88,9 +93,11 @@ on disk has an entry in each."
                  (rest (substring token (match-end 0)))
                  (path (if renamed (substring rest (1+ (string-search " " rest))) rest))
                  (old (and renamed (pop tokens))))
+            (when (and strict renamed (not old)) (error "Incomplete worktree rename"))
             (setq files (append (reverse (vc-git--status-entries (match-string 2 token) path old
                                                                  (match-string 3 token) (match-string 4 token)))
-                                files)))))))
+                                files))))
+         (strict (error "Unrecognized worktree status record")))))
     (plist-put status :files (nreverse files))))
 
 (defun vc-git-status-parse-commits (text)
