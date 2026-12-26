@@ -51,7 +51,7 @@
 
 (cl-defstruct (romacs-rows-source (:constructor romacs-rows--make) (:copier nil))
   "A source of rows (romacs-rows.el)."
-  ask (id 0) key cancel listeners filters current)
+  ask (id 0) key cancel listeners filters current change)
 
 (define-error 'romacs-rows-unsupported "This source of rows can't show that")
 
@@ -62,7 +62,8 @@ row, the KEY of the first one shown and how many rows after it, to the row's
 KEY when it was read, :cancel, called with a ticket no longer wanted,
 :filters, non-nil when ASK filters by VIEW's :filter itself, and :current, a
 function of a page's :stamp and the time it was read, whether its rows would
-be the same read now.  A source without one can't tell."
+be the same read now.  A source without one can't tell.  :change is called
+with the ids `romacs-rows-changed' names, before the lists are told."
   (apply #'romacs-rows--make :ask ask props))
 
 (defconst romacs-rows--budget 0.002 "The seconds one ask looks for rows that match.")
@@ -134,41 +135,144 @@ the same read now; nil when it can't tell."
   "Call WHO's listener no more."
   (setf (alist-get who (romacs-rows-source-listeners source) nil t) nil))
 
+(defun romacs-rows--tell (source ids)
+  "Tell the lists showing SOURCE that its rows named IDS changed, or any."
+  (pcase-dolist (`(,_ . ,listener) (romacs-rows-source-listeners source)) (funcall listener ids)))
+
 (defun romacs-rows-changed (source &optional ids)
   "Tell the lists showing SOURCE its rows changed: those named IDS, every
 one that did, or any.  Whoever changes a vector's rows says so."
-  (pcase-dolist (`(,_ . ,listener) (romacs-rows-source-listeners source)) (funcall listener ids)))
+  (when-let* ((change (romacs-rows-source-change source))) (funcall change ids))
+  (romacs-rows--tell source ids))
 
 ;;; A Lisp sequence
+
+;; A vector's rows may be made as they are asked for: then it has their ids,
+;; and a row, once made, is kept until it changes.  Whatever changes forgets
+;; what was kept of it before any list is told, so no list reads it again.
+
+(cl-defstruct (romacs-rows--vector (:constructor romacs-rows--vector) (:copier nil))
+  "What a source over a vector goes by: ROWS, or their ids where MAKE makes
+them, and MADE, a vector of those it made.  PLACES has each id's index, as
+it was after PLACED of the CHANGES there were.  STAMP counts the changes
+that may be to any row, or to their order."
+  rows make made places placed (changes 0) (stamp 0) (id 0))
+
+(defconst romacs-rows--makes 100 "The most rows one ask has made: what it makes, no key waits for.")
 
 (defun romacs-rows--span (from to size)
   "FROM..TO of SIZE rows as a page's bounds: (START . N)."
   (let* ((start (max 0 (min from size))) (end (max start (min to size)))) (cons start (- end start))))
 
+(defun romacs-rows--id-at (vector at)
+  "The id of VECTOR's row at the index AT."
+  (let ((row (aref (romacs-rows--vector-rows vector) at)))
+    (if (romacs-rows--vector-make vector) row (elt row (romacs-rows--vector-id vector)))))
+
+(defun romacs-rows--index (vector)
+  "Note the place of each of VECTOR's ids, an id's first."
+  (let* ((size (length (romacs-rows--vector-rows vector))) (places (make-hash-table :test #'equal :size size)))
+    (cl-loop for at from (1- size) downto 0 do (puthash (romacs-rows--id-at vector at) at places))
+    (setf (romacs-rows--vector-places vector) places
+          (romacs-rows--vector-placed vector) (romacs-rows--vector-changes vector))))
+
+(defun romacs-rows--place (vector id)
+  "The index of VECTOR's row named ID, or nil."
+  (cl-flet ((noted () (when-let* ((places (romacs-rows--vector-places vector)) (at (gethash id places)))
+                        (and (< at (length (romacs-rows--vector-rows vector))) (equal id (romacs-rows--id-at vector at)) at))))
+    (or (noted)
+        (unless (eql (romacs-rows--vector-placed vector) (romacs-rows--vector-changes vector))
+          (romacs-rows--index vector)
+          (noted)))))
+
+(defun romacs-rows--bounds (vector anchor n)
+  "Which of VECTOR's rows are the N at ANCHOR: (START . N)."
+  (let ((size (length (romacs-rows--vector-rows vector))))
+    (pcase anchor
+      ('first (romacs-rows--span 0 n size))
+      ('last (romacs-rows--span (- size n) size size))
+      (`(after ,_ . ,key) (romacs-rows--span (1+ key) (+ 1 key n) size))
+      (`(before ,_ . ,key) (romacs-rows--span (- key n) key size))
+      (`(at ,id . ,key)
+       (let ((at (if (or (null id) (and key (< -1 key size) (equal id (romacs-rows--id-at vector key)))) key
+                   (or (romacs-rows--place vector id) key))))
+         (romacs-rows--span at (+ at n) size))))))
+
+(defun romacs-rows--few (vector start n backward)
+  "Of VECTOR's N rows from START those one ask may have made: (START . N),
+the nearest, the last when BACKWARD."
+  (let ((made (romacs-rows--vector-made vector)) (left romacs-rows--makes) (few 0))
+    (while (and (< few n)
+                (or (aref made (if backward (- (+ start n) few 1) (+ start few))) (>= (cl-decf left) 0)))
+      (cl-incf few))
+    (cons (if backward (- (+ start n) few) start) few)))
+
+(defun romacs-rows--fill (vector start n)
+  "Have VECTOR's N rows from START made.  Non-nil unless rows changed while
+they were: none of these is kept then."
+  (let ((made (romacs-rows--vector-made vector)) (changes (romacs-rows--vector-changes vector)))
+    (when-let* ((missing (cl-loop for at from start below (+ start n) unless (aref made at) collect at)))
+      (let ((rows (funcall (romacs-rows--vector-make vector) (mapcar (lambda (at) (romacs-rows--id-at vector at)) missing))))
+        (when (eql changes (romacs-rows--vector-changes vector))
+          (dolist (at missing) (aset made at (or (pop rows) (romacs-rows--gone vector at)))))))
+    (eql changes (romacs-rows--vector-changes vector))))
+
+(defun romacs-rows--gone (vector at)
+  "A row of its id alone, for VECTOR's at the index AT, which is no more."
+  (let ((row (make-vector (1+ (romacs-rows--vector-id vector)) nil)))
+    (aset row (romacs-rows--vector-id vector) (romacs-rows--id-at vector at))
+    row))
+
+(defun romacs-rows--vector-page (vector anchor n &optional again)
+  "The page of VECTOR's N rows at ANCHOR, read AGAIN while they change."
+  (pcase-let* ((backward (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
+               (make (romacs-rows--vector-make vector))
+               (`(,start . ,size) (romacs-rows--bounds vector anchor n))
+               (`(,start . ,size) (if make (romacs-rows--few vector start size backward) (cons start size)))
+               (end (+ start size))
+               (page (list :rows (if make (romacs-rows--vector-made vector) (romacs-rows--vector-rows vector))
+                           :start start :n size :first start :last (1- end) :less (> start 0)
+                           :more (< end (length (romacs-rows--vector-rows vector)))
+                           :stamp (romacs-rows--vector-stamp vector))))
+    (cond ((or (null make) (romacs-rows--fill vector start size)) page)
+          ((< (or again 0) 2) (romacs-rows--vector-page vector anchor n (1+ (or again 0))))
+          (t (error "Rows change whenever they are read")))))
+
+(defun romacs-rows--vector-changed (vector ids)
+  "Forget what VECTOR keeps of its rows named IDS, or of any."
+  (let ((made (romacs-rows--vector-made vector)))
+    (cl-incf (romacs-rows--vector-changes vector))
+    (unless ids (cl-incf (romacs-rows--vector-stamp vector)))
+    (cond ((null made))
+          ((null ids) (setf (romacs-rows--vector-made vector) (make-vector (length (romacs-rows--vector-rows vector)) nil)))
+          (t (dolist (id ids) (when-let* ((at (romacs-rows--place vector id))) (aset made at nil)))))))
+
 (defun romacs-rows-sequence (rows &rest props)
-  "A source over the vector ROWS, in its order.
-PROPS are `romacs-rows-source''s.  A row's KEY is its index."
-  (let* ((source (apply #'romacs-rows-source nil :current #'always props))
-         (size (length rows))
-         (find (lambda (id) (cl-position id rows :test #'equal :key (lambda (row) (romacs-rows-id source row))))))
-    ;; Of filtered rows it is only near: an id there is finds its own.
-    (setf (romacs-rows-source-key source) (lambda (_row first n) (+ first n)))
-    (setf (romacs-rows-source-ask source)
-          (lambda (view anchor n _land)
-            (when (plist-get view :order) (signal 'romacs-rows-unsupported (list view)))
-            (pcase-let* ((`(,start . ,n)
-                          (pcase anchor
-                            ('first (romacs-rows--span 0 n size))
-                            ('last (romacs-rows--span (- size n) size size))
-                            (`(after ,_ . ,key) (romacs-rows--span (1+ key) (+ 1 key n) size))
-                            (`(before ,_ . ,key) (romacs-rows--span (- key n) key size))
-                            (`(at ,id . ,key)
-                             (let ((at (if (or (null id) (and (< -1 key size) (equal id (romacs-rows-id source (aref rows key))))) key
-                                         (or (funcall find id) key))))
-                               (romacs-rows--span at (+ at n) size)))))
-                         (end (+ start n)))
-              (list :rows rows :start start :n n :first start :last (1- end) :less (> start 0) :more (< end size)))))
-    source))
+  "A source over the vector ROWS, in its order; a row's KEY is its index.
+PROPS are `romacs-rows-source''s, and :make: with it ROWS are the rows'
+ids, and MAKE, called with a list of some, returns their rows, in that
+order, nil for one that is no more.  Few are made at once, when a page or a
+filter needs them.  `romacs-rows-replace' gives it other ROWS."
+  (let* ((make (plist-get props :make))
+         (vector (romacs-rows--vector :rows rows :make make :made (and make (make-vector (length rows) nil))
+                                      :id (or (plist-get props :id) 0))))
+    (apply #'romacs-rows-source
+           (lambda (view anchor n _land)
+             (when (plist-get view :order) (signal 'romacs-rows-unsupported (list view)))
+             (romacs-rows--vector-page vector anchor n))
+           :current (lambda (stamp _read) (eql stamp (romacs-rows--vector-stamp vector)))
+           ;; Of filtered rows it is only near: an id there is finds its own.
+           :key (lambda (_row first n) (+ first n))
+           :change (lambda (ids &optional rows)
+                     (when rows (setf (romacs-rows--vector-rows vector) rows))
+                     (romacs-rows--vector-changed vector ids))
+           (cl-loop for (prop value) on props by #'cddr unless (eq prop :make) append (list prop value)))))
+
+(defun romacs-rows-replace (source rows)
+  "Have SOURCE, a sequence, be over ROWS, others or in another order, and tell
+the lists that show it."
+  (funcall (romacs-rows-source-change source) nil rows)
+  (romacs-rows--tell source nil))
 
 ;;; An SQLite query
 

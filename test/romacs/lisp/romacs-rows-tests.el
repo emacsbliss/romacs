@@ -34,6 +34,90 @@
     (should (equal (romacs-rows-tests--ids source (romacs-rows-ask source nil '(at 4 . 4) 3 #'ignore)) '(4 5 6)))
     (should-error (romacs-rows-ask source '(:order (("a" . asc))) 'first 3 #'ignore) :type 'romacs-rows-unsupported)))
 
+(defun romacs-rows-tests--made (ids title &optional made)
+  "A source over IDS whose rows are made: their ids and TITLE's of them.
+MADE is called with the ids each time."
+  (romacs-rows-sequence ids :make (lambda (ids)
+                                    (when made (funcall made ids))
+                                    (mapcar (lambda (id) (vector id (funcall title id))) ids))))
+
+(ert-deftest romacs-rows-made-as-asked-for-are-the-rows ()
+  "Either way, filtered or not, and none is made twice."
+  (let* ((ids (vconcat (number-sequence 1000 1349))) (made nil)
+         (title (lambda (id) (format "title %d" id)))
+         (whole (romacs-rows-sequence (vconcat (mapcar (lambda (id) (vector id (funcall title id))) ids)))))
+    (dolist (view '(nil (:filter "7" :cells (1)) (:filter "1349" :cells (1)) (:filter "none" :cells (1))))
+      (dolist (n '(3 60 500))
+        (dolist (backward '(nil t))
+          (setq made nil)
+          (let ((source (romacs-rows-tests--made ids title (lambda (ids) (setq made (append ids made)))))
+                (romacs-rows--budget 1))
+            (should (equal (romacs-rows-tests--walk source view n backward) (romacs-rows-tests--walk whole view n backward)))
+            (should (equal (sort (copy-sequence made)) (append ids nil)))))))))
+
+(ert-deftest romacs-rows-one-ask-makes-few ()
+  "No key waits for more, wherever the page is."
+  (let* ((asks nil)
+         (source (romacs-rows-tests--made (vconcat (number-sequence 0 4999)) #'number-to-string (lambda (ids) (push (length ids) asks)))))
+    (dolist (anchor '(first last (at 3000 . 3000) (after nil . 1000) (before nil . 2000)))
+      (setq asks nil)
+      (let ((page (romacs-rows-ask source nil anchor 2000 #'ignore)))
+        (should (equal asks (list romacs-rows--makes)))
+        (should (= (plist-get page :n) romacs-rows--makes))))
+    ;; Next to what it was asked for, not the other end.
+    (should (= (plist-get (romacs-rows-ask source nil '(before nil . 4000) 500 #'ignore) :last) 3999))))
+
+(ert-deftest romacs-rows-a-made-row-that-changed-is-made-anew ()
+  "The list told of it reads the new one, and the others stay."
+  (let* ((titles (vector "a" "b" "c")) (made nil) (told nil)
+         (source (romacs-rows-tests--made [0 1 2] (lambda (id) (aref titles id)) (lambda (ids) (push ids made))))
+         (read (lambda () (mapcar (lambda (row) (aref row 1)) (plist-get (romacs-rows-ask source nil 'first 3 #'ignore) :rows)))))
+    (romacs-rows-listen source 'list (lambda (ids) (push (cons ids (funcall read)) told)))
+    (should (equal (funcall read) '("a" "b" "c")))
+    (aset titles 1 "B")
+    (romacs-rows-changed source '(1 99))
+    (should (equal told '(((1 99) "a" "B" "c"))))
+    (should (equal made '((1) (0 1 2))))
+    (aset titles 0 "A")
+    (romacs-rows-changed source)
+    (should (equal (car told) '(nil "A" "B" "c")))))
+
+(ert-deftest romacs-rows-in-another-order-are-found-and-stamped ()
+  "A page read before is of other rows, and an id is where it went."
+  (let* ((source (romacs-rows-tests--made ["a" "b" "c" "d"] #'identity)) (told 0)
+         (at (lambda (id key) (romacs-rows-tests--ids source (romacs-rows-ask source nil `(at ,id . ,key) 1 #'ignore))))
+         (stamp (plist-get (romacs-rows-ask source nil 'first 2 #'ignore) :stamp)))
+    (should (equal (funcall at "d" 0) '("d")))
+    (romacs-rows-listen source 'list (lambda (_ids) (cl-incf told)))
+    (romacs-rows-replace source ["d" "e" "a"])
+    (should (= told 1))
+    (should-not (romacs-rows-current-p source stamp 0))
+    (should-not (equal stamp (plist-get (romacs-rows-ask source nil 'first 2 #'ignore) :stamp)))
+    (should (equal (romacs-rows-tests--walk source nil 2 nil) '("d" "e" "a")))
+    (should (equal (funcall at "a" 0) '("a")))
+    ;; One that went leaves the place it had.
+    (should (equal (funcall at "b" 1) '("e")))))
+
+(ert-deftest romacs-rows-changed-while-they-are-made-are-made-again ()
+  "Making a row may wait, and another turn change it meanwhile."
+  (let* ((title "old") (changes 1) source)
+    (setq source (romacs-rows-sequence [0 1] :make (lambda (ids)
+                                                     (let ((was title))
+                                                       (when (>= (cl-decf changes) 0)
+                                                         (setq title "new")
+                                                         (romacs-rows-changed source '(1)))
+                                                       (mapcar (lambda (id) (vector id was)) ids)))))
+    (should (equal (append (plist-get (romacs-rows-ask source nil 'first 2 #'ignore) :rows) nil) '([0 "new"] [1 "new"])))
+    (setq changes 100)
+    (romacs-rows-changed source)
+    (should-error (romacs-rows-ask source nil 'first 2 #'ignore))))
+
+(ert-deftest romacs-rows-one-that-went-while-shown-has-its-id ()
+  "Until its source is told, it is a row of no text."
+  (let* ((source (romacs-rows-sequence [5 6] :id 1 :make (lambda (ids) (mapcar (lambda (id) (and (= id 5) (vector "five" id))) ids)))))
+    (should (equal (romacs-rows-tests--ids source (romacs-rows-ask source nil 'first 2 #'ignore)) '(5 6)))
+    (should (equal (romacs-rows-tests--walk source '(:filter "five" :cells (0 2)) 2 nil) '(5)))))
+
 (ert-deftest romacs-rows-empty-sources ()
   (let ((page (romacs-rows-ask (romacs-rows-sequence []) nil 'first 5 #'ignore)))
     (should (equal (list (plist-get page :n) (plist-get page :less) (plist-get page :more)) '(0 nil nil))))
