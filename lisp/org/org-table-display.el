@@ -4,8 +4,7 @@
 
 ;;; Commentary:
 ;; Fit Org tables to every window showing them, align numeric columns and
-;; stand the table on a card with a line between its columns, without
-;; changing the text.
+;; draw a single line under the header without changing the text.
 ;; Each window gets its own row overlays (the `window' overlay property),
 ;; so views of one buffer at different widths each fit.  Editing a table
 ;; reveals its Org source in every window until point leaves it.
@@ -149,13 +148,6 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
        (<= (car romacs-org-table--editing) end)
        (>= (cdr romacs-org-table--editing) beg)))
 
-(defun romacs-org-table--row-kind (row idx header-idx body-num)
-  "Classify ROW at IDX against HEADER-IDX and BODY-NUM."
-  (cond ((eq row 'hline) 'hline)
-        ((and header-idx (< idx header-idx)) 'header)
-        ((cl-oddp body-num) 'alt)
-        (t nil)))
-
 ;;;; Per-window placement
 
 (defun romacs-org-table--overlay (window beg end)
@@ -166,18 +158,18 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
     (overlay-put ov 'evaporate t)
     ov))
 
-(defun romacs-org-table--make-overlay (window line prep widths look)
+(defun romacs-org-table--make-overlay (window line prep widths places)
   "Create WINDOW's overlay for LINE, (BOL EOL ROW KIND BOTTOM), of table PREP.
-The table's columns are WIDTHS wide and LOOK is `romacs-org-table-look's.
+The table's columns are WIDTHS wide and end at PLACES.
 A rule takes no line: the row above it shows it."
   (pcase-let* ((`(,bol ,eol ,row ,kind ,bottom) line) (rule (eq kind 'hline))
                (ov (romacs-org-table--overlay window bol (if rule (min (point-max) (1+ eol)) eol))))
     (overlay-put ov 'priority 10)
-    (overlay-put ov 'romacs-org-table-meta (list :kind kind :ruled bottom :look look))
+    (overlay-put ov 'romacs-org-table-meta (list :kind kind :ruled bottom))
     (if rule (overlay-put ov 'invisible t)
-      (overlay-put ov 'romacs-block (romacs-org-table-row-block look kind bottom))
+      (when bottom (overlay-put ov 'romacs-block (romacs-ui-ruled-row)))
       (overlay-put ov 'display (romacs-org-table-render-row
-                                row widths kind (plist-get prep :indent) (plist-get prep :right) (cdr look))))))
+                                row widths kind (plist-get prep :indent) (plist-get prep :right) places)))))
 
 (defun romacs-org-table--format-rows (lines)
   "Format and column-pad parsed rows in LINES."
@@ -190,13 +182,11 @@ A rule takes no line: the row above it shows it."
 
 (defun romacs-org-table--index-rows (lines rows header-idx)
   "Index formatted ROWS by line number with LINES positions and HEADER-IDX styling."
-  (let ((index (make-vector (length lines) nil)) (body-num 0))
-    (cl-loop for (bol eol) in lines for (row . rest) on rows for idx from 0
-             for kind = (romacs-org-table--row-kind row idx header-idx body-num)
-             ;; Its box parts a header from the rows below it.
-             for bottom = (and (eq (car rest) 'hline) (cl-some #'consp rest))
-             do (when (memq kind '(nil alt)) (cl-incf body-num))
-             (aset index idx (list bol eol row kind bottom)))
+  (let ((index (make-vector (length lines) nil)))
+    (cl-loop for (bol eol) in lines for (row next) on rows for idx from 0
+             for kind = (cond ((eq row 'hline) 'hline) ((and header-idx (< idx header-idx)) 'header))
+             for bottom = (and (not (eq row 'hline)) (eq next 'hline))
+             do (aset index idx (list bol eol row kind bottom)))
     index))
 
 (defun romacs-org-table--prepare (block)
@@ -243,18 +233,17 @@ A rule takes no line: the row above it shows it."
     (+ (if (stringp prefix) (string-width prefix) 0) (string-width (plist-get prep :indent)))))
 
 (defun romacs-org-table--place (prep window)
-  "Create WINDOW's visible row overlays for prepared table PREP, on a card."
+  "Create WINDOW's visible row overlays for prepared table PREP."
   (pcase-let* ((left (romacs-org-table--left prep)) (stats (plist-get prep :stats))
          (`(,columns . ,unit) (alist-get window romacs-org-table--views))
          (widths (romacs-org-table-solve-widths (car stats) (cdr stats) (- columns left)))
-         (look (romacs-org-table-look widths left unit))
+         (places (romacs-org-table-places widths left unit))
          (start (plist-get prep :beg)) (rows (plist-get prep :rows)))
-    (overlay-put (romacs-org-table--overlay window start (plist-get prep :end)) 'romacs-block (romacs-org-table-row-block look))
     (pcase-dolist (`(,beg . ,end) (alist-get window romacs-org-table--ranges))
       (when (and (< start end) (<= beg (plist-get prep :end)))
         (let ((idx (- (line-number-at-pos (max beg start)) (line-number-at-pos start))))
           (while (and (< idx (length rows)) (< (car (aref rows idx)) end))
-            (romacs-org-table--make-overlay window (aref rows idx) prep widths look)
+            (romacs-org-table--make-overlay window (aref rows idx) prep widths places)
             (cl-incf idx)))))))
 
 (defun romacs-org-table--render-block (layout windows)
@@ -431,11 +420,15 @@ not starting with `|' is never looked up."
              (or (at pos) (and (eolp) (not (bolp)) (at (1- pos)))))))))
 
 (defun romacs-org-table--set-row-active (ov active)
-  "Stand OV's row on the box of the row at point when ACTIVE, else on its own."
-  (when (and ov (overlay-buffer ov))
-    (pcase-let (((map :kind :ruled :look) (overlay-get ov 'romacs-org-table-meta)))
-      (unless (memq kind '(hline header))
-        (overlay-put ov 'romacs-block (romacs-org-table-row-block look (if active 'active kind) ruled))))))
+  "Highlight body row OV while ACTIVE without replacing its text."
+  (when (and ov (overlay-buffer ov)
+             (not (plist-get (overlay-get ov 'romacs-org-table-meta) :kind)))
+    (overlay-put ov 'romacs-block
+                 (cond
+                  ((plist-get (overlay-get ov 'romacs-org-table-meta) :ruled)
+                   (append (romacs-ui-ruled-row)
+                           (and active '(:id table-row :face romacs-org-table-row-active))))
+                  (active (append (romacs-ui-band 'table-row 'romacs-org-table-row-active) '(:extent fit)))))))
 
 (defun romacs-org-table--update-active-row ()
   "Highlight the selected window's rendered table row at point, clearing the
