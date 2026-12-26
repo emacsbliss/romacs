@@ -46,11 +46,6 @@ into this list; they also should call `dired-log' to log the errors.")
 
 ;;; Diffing and compressing
 
-(defconst dired-star-subst-regexp "\\(^\\|[ \t]\\)\\*\\([ \t]\\|$\\)")
-(defconst dired-quark-subst-regexp "\\(^\\|[ \t]\\)\\?\\([ \t]\\|$\\)")
-(make-obsolete-variable 'dired-star-subst-regexp nil "26.1")
-(make-obsolete-variable 'dired-quark-subst-regexp nil "26.1")
-
 (defun dired-isolated-string-re (string)
   "Return a regexp to match STRING isolated.
 Isolated means that STRING is surrounded by spaces or at the beginning/end
@@ -3681,37 +3676,6 @@ of marked files.  If KILL-ROOT is non-nil, kill DIRNAME as well."
 	    ((null c2)			; c1 is a subdir of c2: c1>c2
 	     nil)
 	    (t (error "This can't happen"))))))
-
-(defun dired-split (pat str &optional limit)
-  "Splitting on regexp PAT, turn string STR into a list of substrings.
-Optional third arg LIMIT (>= 1) is a limit to the length of the
-resulting list.
-Thus, if SEP is a regexp that only matches itself,
-
-   (mapconcat #\\='identity (dired-split SEP STRING) SEP)
-
-is always equal to STRING."
-  (declare (obsolete split-string "29.1"))
-  (let* ((start (string-match pat str))
-	 (result (list (substring str 0 start)))
-	 (count 1)
-	 (end (if start (match-end 0))))
-    (if end				; else nothing left
-	(while (and (or (not (integerp limit))
-			(< count limit))
-		    (string-match pat str end))
-	  (setq start (match-beginning 0)
-		count (1+ count)
-		result (cons (substring str end start) result)
-		end (match-end 0)
-		start end)
-	  ))
-    (if (and (or (not (integerp limit))
-		 (< count limit))
-	     end)			; else nothing left
-	(setq result
-	      (cons (substring str end) result)))
-    (nreverse result)))
 
 
 ;;; Moving by subdirectories
