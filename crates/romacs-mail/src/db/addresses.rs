@@ -1,11 +1,12 @@
 //! Ranked, folded names and addresses for compose and field completion.
 //! Only search offers people seen solely on incoming To or Cc lines.
 
-use super::mailbox::{FROM, TO};
+use super::mailbox::FROM;
 use crate::model::MailError;
 use romacs_core::search_fold::fold;
 use rusqlite::Connection;
-use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 use serde::Serialize;
 
 /// A person: their address, the name it goes by most, and how many messages.
@@ -53,72 +54,86 @@ fn display_name(name: &str) -> &str {
     if name.contains(" via") { "" } else { name.trim_matches('"') }
 }
 
+#[derive(Default)]
 struct Contact {
-    entry: Address,
-    best: i64,
-    sender: bool,
+    senders: BTreeMap<(String, String), i64>,
+    sent: Option<Address>,
+    received: Option<Address>,
 }
 
-/// Preserve compose ranking. Count grouped senders first, then each
-/// recipient of sent mail. A received Cc must never rename a contact.
-fn contacts(conn: &Connection) -> Result<FxHashMap<String, Contact>, MailError> {
-    let mut contacts = FxHashMap::default();
-    let mut query = conn.prepare(
-        "SELECT address, original, name, COUNT(*), role FROM mailboxes
-         WHERE role = ?1 GROUP BY name, original
-         UNION ALL
-         SELECT address, original, name, 1, role FROM mailboxes
-         JOIN tags USING (message_id) WHERE role = ?2 AND tag = 'sent'",
-    )?;
-    let mut rows = query.query([FROM, TO])?;
-    while let Some(row) = rows.next()? {
-        let address: String = row.get(1)?;
-        let name: String = row.get(2)?;
-        let count = row.get::<_, i64>(3)?;
-        let sender = row.get::<_, i64>(4)? == FROM;
-        let contact = contacts.entry(row.get(0)?).or_insert_with(|| Contact {
-            entry: Address { name: String::new(), address, count: 0 },
-            best: 0,
-            sender,
-        });
-        contact.entry.count += count;
-        let name = display_name(&name);
-        if !name.is_empty() && count > contact.best {
-            name.clone_into(&mut contact.entry.name);
-            contact.best = count;
+impl Contact {
+    fn recipient(&mut self, sent: bool, name: String, address: String) {
+        let slot = if sent { &mut self.sent } else { &mut self.received };
+        let Some(entry) = slot else {
+            *slot = Some(Address { name, address, count: 1 });
+            return;
+        };
+        entry.count += 1;
+        if sent && display_name(&entry.name).is_empty() {
+            entry.name = name;
+        } else if !sent && name > entry.name {
+            entry.address = address;
+            entry.name = name;
         }
     }
-    Ok(contacts)
+
+    fn finish(self) -> Option<Person> {
+        let Some(((_, address), _)) = self.senders.first_key_value() else {
+            let role = if self.sent.is_some() { Role::SentTo } else { Role::IncomingOnly };
+            let mut entry = self.sent.or(self.received)?;
+            entry.name = display_name(&entry.name).to_owned();
+            return Some(Person::new(entry, role));
+        };
+        let mut entry = Address { name: String::new(), address: address.clone(), count: 0 };
+        let mut best = 0;
+        for ((name, _), count) in self.senders {
+            entry.count += count;
+            let name = display_name(&name);
+            if count > best && !name.is_empty() {
+                name.clone_into(&mut entry.name);
+                best = count;
+            }
+        }
+        let recipient = self.sent.is_some() || self.received.is_some();
+        if let Some(sent) = self.sent {
+            entry.count += sent.count;
+            if entry.name.is_empty() {
+                display_name(&sent.name).clone_into(&mut entry.name);
+            }
+        }
+        Some(Person::new(entry, if recipient { Role::Both } else { Role::Sender }))
+    }
 }
 
 impl Book {
-    /// Read every sender and recipient, folding each mailbox once.
+    /// Read mailboxes in key order so only one person's aliases are held
+    /// at a time. Names on incoming To or Cc lines cannot rename contacts.
     ///
     /// # Errors
-    /// Returns `MailError::Db`.
+    /// Returns `MailError::Db` on a failed read.
     pub fn load(conn: &Connection) -> Result<Self, MailError> {
-        let mut known = contacts(conn)?;
-        let mut people = Vec::with_capacity(known.len());
-        let mut recipients = conn.prepare(
-            "SELECT address, original, MAX(name), COUNT(*) FROM mailboxes
-             WHERE role = ?1 GROUP BY address",
+        let sent: FxHashSet<i64> = conn.prepare("SELECT message_id FROM tags WHERE tag='sent'")?
+            .query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+        let mut stmt = conn.prepare(
+            "SELECT address, role, message_id, name, original FROM mailboxes ORDER BY address, role, message_id",
         )?;
-        let mut rows = recipients.query([TO])?;
+        let mut rows = stmt.query([])?;
+        let mut last = String::new();
+        let mut group = Contact::default();
+        let mut people = Vec::new();
         while let Some(row) = rows.next()? {
-            let person = if let Some(contact) = known.remove(&row.get::<_, String>(0)?) {
-                Person::new(contact.entry, if contact.sender { Role::Both } else { Role::SentTo })
+            let key: String = row.get(0)?;
+            if key != last {
+                people.extend(std::mem::take(&mut group).finish());
+                last = key;
+            }
+            if row.get::<_, i64>(1)? == FROM {
+                *group.senders.entry((row.get(3)?, row.get(4)?)).or_default() += 1;
             } else {
-                let name: String = row.get(2)?;
-                let entry = Address {
-                    name: display_name(&name).to_owned(),
-                    address: row.get(1)?,
-                    count: row.get(3)?,
-                };
-                Person::new(entry, Role::IncomingOnly)
-            };
-            people.push(person);
+                group.recipient(sent.contains(&row.get::<_, i64>(2)?), row.get(3)?, row.get(4)?);
+            }
         }
-        people.extend(known.into_values().map(|contact| Person::new(contact.entry, Role::Sender)));
+        people.extend(group.finish());
         people.sort_unstable_by(|a, b| {
             (a.role == Role::IncomingOnly).cmp(&(b.role == Role::IncomingOnly))
                 .then_with(|| b.entry.count.cmp(&a.entry.count))
