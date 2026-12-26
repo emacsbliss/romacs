@@ -7,6 +7,7 @@ use crate::thread_comm::{
 use romacs_display_protocol::TransportModifierBit::Ctrl;
 use romacs_display_protocol::busy_logo::BusyMark;
 use romacs_display_protocol::frame_time::EventTime;
+use romacs_display_protocol::input_progress::InputReceipt;
 use romacs_display_protocol::key_edge::KeyEdge;
 use std::sync::Arc;
 use winit::event::{ElementState, Ime, KeyEvent, WindowEvent};
@@ -173,7 +174,7 @@ fn a_focus_lost_while_starting_lets_go_of_what_was_held() {
 struct Hook(Arc<InputCutoff>);
 
 impl InputInterrupt for Hook {
-    fn interrupt(&self, event: &InputEvent) -> bool {
+    fn interrupt(&self, event: &InputEvent, _: Option<&InputReceipt>) -> bool {
         matches!(event, InputEvent::Key { key: Character('x'), .. })
     }
     fn input_generation(&self) -> u64 { self.0.current() }

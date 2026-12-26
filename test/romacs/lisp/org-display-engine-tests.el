@@ -36,7 +36,7 @@
         (fallback (org-display-engine-tests--sample nil)))
     (should (> (car native) 0))
     (should (zerop (car fallback)))
-    (should (equal (cdr native) '("" "Author " "Quote" " " "emacs-lisp" " " "Note" " " "☑")))
+    (should (equal (cdr native) '("" "Author " "" " " "emacs-lisp" " " "Note" " " "☑")))
     (should (equal (cdr native) (cdr fallback)))))
 
 (ert-deftest org-display-engine-keeps-custom-keywords ()
@@ -48,7 +48,7 @@
       (cl-letf (((symbol-function 'romacs-org--fontify-region)
                  (lambda (&rest _) (ert-fail "Unexpected native fontification"))))
         (font-lock-ensure)
-        (should (equal (get-text-property 1 'display) "Quote"))
+        (should (equal (get-text-property 1 'display) ""))
         (goto-char 1)
         (search-forward "CUSTOM")
         (should (eq (get-text-property (1- (point)) 'face) 'warning))))))

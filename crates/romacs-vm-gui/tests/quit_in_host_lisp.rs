@@ -71,6 +71,8 @@ fn quit_by_keys(case: &str, times: usize) -> Option<(String, Option<i32>)> {
         std::thread::sleep(Duration::from_millis(100));
     }
     wait(2);
+    // For the C-g to be read, and what the session says of it to be seen.
+    std::thread::sleep(Duration::from_millis(500));
     // The quit drops what was typed before its C-g is read, as GNU's does.
     let status = loop {
         if let Some(status) = editor.try_wait().unwrap() { break status; }
@@ -139,6 +141,42 @@ fn a_second_c_g_ends_a_header_line_that_runs_away() {
 fn a_second_c_g_ends_a_fontification_function_that_runs_away() {
     let Some(ended) = quit_by_keys("fontification", 2) else { return };
     assert_eq!(ended, ("runs away\nended early\nruns again\nusable\n".into(), Some(0)));
+}
+
+/// The first C-g alone ends it too, a moment after it was typed, in Lisp that
+/// runs as in Lisp that waits, and is still read as a key, once.
+#[test]
+fn one_c_g_ends_what_runs_away_and_is_read() {
+    for case in ["one-header-line", "one-fontification", "one-pane-header", "one-sleep", "one-process"] {
+        let Some(ended) = quit_by_keys(case, 1) else { return };
+        assert_eq!(ended, ("runs away\nended early\nruns again\n1 C-g read, usable\n".into(), Some(0)), "{case}");
+    }
+}
+
+/// One that a terminal took for its program, past the command loop, was read:
+/// it ends no Lisp the display runs later.
+#[test]
+fn a_c_g_sent_to_a_terminal_ends_no_later_lisp() {
+    let Some(ended) = quit_by_keys("terminal", 1) else { return };
+    assert_eq!(ended, ("waits\nran on\n".into(), Some(0)));
+}
+
+/// Text that is only slow to fontify is cut short by a C-g meant for
+/// something else, and drawn at the next frame.
+#[test]
+fn slow_text_a_c_g_cut_short_is_drawn_again() {
+    let Some(ended) = quit_by_keys("one-slow", 1) else { return };
+    assert_eq!(ended, ("draws\ndraws\ndrawn\n1 C-g read, usable\n".into(), Some(0)));
+}
+
+/// A buffer a restart brought back gets its mode at its first showing. The
+/// one C-g that ends a mode that hangs leaves it to the next window to show
+/// the buffer, a split's too, and the session says what the buffer lacks.
+#[test]
+fn a_mode_one_c_g_ended_at_a_showing_is_set_by_a_split() {
+    let Some(ended) = quit_by_keys("wake", 1) else { return };
+    let said = "C-g left \u{2018}quit-woken\u{2019} without its modes; switch away and back to set them up";
+    assert_eq!(ended, (format!("runs away\nended early\n{said}\nruns again\n"), Some(0)));
 }
 
 /// One that had run for over a second is stuck: the display does without it

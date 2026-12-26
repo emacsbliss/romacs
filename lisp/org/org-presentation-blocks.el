@@ -40,7 +40,7 @@ theme or the user gives `org-block' a background of its own."
                 ("danger" 'error)
                 ((or "warning" "important" "caution") 'warning)
                 ("tip" 'success)
-                ((or "note" "quote") 'romacs-ui-muted)
+                ("note" 'romacs-ui-muted)
                 (_ 'org-presentation-blocks-label))))
 
 (defun org-presentation-blocks--delimiter (beg end label)
@@ -55,7 +55,7 @@ theme or the user gives `org-block' a background of its own."
   "Present KEY from HASH up to VALUE unless Org already hides it."
   (unless (get-text-property hash 'invisible)
     (org-presentation-blocks--delimiter
-     hash value (if (equal key "title") "" (format "%-7s" (capitalize key))))))
+     hash value (if (member key '("title" "subtitle")) "" (format "%-7s" (capitalize key))))))
 
 (defun org-presentation-blocks--properties (beg end line-end)
   "Keep a TAB target at BEG..END for a folded file drawer."
@@ -71,9 +71,9 @@ theme or the user gives `org-block' a background of its own."
            (quote-p (equal type "quote"))
            (source (and (equal type "src") (org-string-nw-p lang)
                         (memq (char-after head-end) '(?\s ?\t))))
-           (label (if source
-                      (propertize lang 'face 'org-presentation-blocks-label)
-                    (org-presentation-blocks--label type))))
+           (label (cond (source (propertize lang 'face 'org-presentation-blocks-label))
+                        (quote-p "")
+                        (t (org-presentation-blocks--label type)))))
       ;; The theme's delimiter faces may extend a background to the edge.
       (put-text-property beg body 'face 'romacs-ui-muted)
       (goto-char head-end)
@@ -93,6 +93,7 @@ theme or the user gives `org-block' a background of its own."
         (org-presentation-blocks--delimiter (point) end " "))
       (when (and quote-p (< body close))
         (add-face-text-property body close 'org-presentation-blocks-quotation t)
+        (put-text-property body close 'romacs-block romacs-ui-quotation-box)
         (put-text-property body close 'org-presentation-blocks 'quotation)))))
 
 ;;;; The box a block stands on
@@ -163,6 +164,8 @@ when SHOWN, else out of it."
         (if (stringp value)
             (alter-text-property pos next 'display
                                  (lambda (old) (unless (eq old value) old)))
+          (alter-text-property pos next 'romacs-block
+                               (lambda (old) (unless (equal old romacs-ui-quotation-box) old)))
           (font-lock--remove-face-from-text-property
            pos next 'face 'org-presentation-blocks-quotation))
         (remove-text-properties pos next '(org-presentation-blocks nil))

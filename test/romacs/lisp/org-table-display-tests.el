@@ -83,17 +83,18 @@
       (concat "| widest | col |\n" (apply #'concat (make-list 160 "| X | Y |\n"))
               "#+begin_src text\n" (make-string 120 ?\n) "| raw |\n#+end_src\n")
     (let* ((w (selected-window))
-           (layout (lambda () (plist-get (overlay-get (romacs-org-table--overlay-at (point) w)
-                                                      'romacs-org-table-meta)
-                                         :look)))
+           (layout (lambda ()
+                     (let ((row (overlay-get (romacs-org-table--overlay-at (point) w) 'display)))
+                       (cl-loop for at below (length row)
+                                for gap = (get-text-property at 'display row)
+                                when gap return (plist-get (cdr gap) :align-to)))))
            (first (funcall layout)))
       (should first)
       (forward-line 100)
       (set-window-start w (point))
       (run-window-scroll-functions w)
       (should (equal first (funcall layout)))
-      ;; The table's card and a row each.
-      (should (<= (length (org-table-display-tests--ovs w)) (+ 1 16 (window-body-height w))))
+      (should (<= (length (org-table-display-tests--ovs w)) (+ 16 (window-body-height w))))
       (search-forward "| raw")
       (beginning-of-line)
       (set-window-start w (point))
@@ -610,17 +611,18 @@ flag or undo."
     (let ((ov (romacs-org-table--overlay-at (point))))
       (dolist (active '(nil t nil))
         (romacs-org-table--set-row-active ov active)
+        (should (plist-get (cdr (overlay-get ov 'romacs-block)) :rule))
         (should (equal (overlay-get ov 'display) " 2           4      8% ")))
-      (should (plist-get (cdar (last (overlay-get ov 'romacs-block))) :rule)))
+      (should (plist-get (overlay-get ov 'romacs-org-table-meta) :ruled)))
     (forward-line 1)
     (should (overlay-get (romacs-org-table--overlay-at (point)) 'invisible))
     (goto-char (point-min))
+    (should (plist-get (cdr (overlay-get (romacs-org-table--overlay-at (point)) 'romacs-block)) :rule))
     (should (eq (plist-get (overlay-get (romacs-org-table--overlay-at (point)) 'romacs-org-table-meta) :kind)
                 'header))))
 
-(ert-deftest org-table-display-lines-stand-between-columns ()
-  "Each line of the card is in the space before the cells of its column, in
-an indented table too, whose budget its indent takes from."
+(ert-deftest org-table-display-columns-align-without-grid-lines ()
+  "Columns stay aligned with and without indentation, without vertical rules."
   (dolist (indent '("" "    "))
     (org-table-display-tests--with (replace-regexp-in-string "^|" (concat indent "|") "| Item | Count | Of |\n|--+--+--|\n| Apple -> pear | 7 | x |\n")
       (forward-line 2)
@@ -628,19 +630,23 @@ an indented table too, whose budget its indent takes from."
              (columns (mapcar #'car (plist-get (cdr (overlay-get ov 'romacs-block)) :columns))))
         ;; An arrow is given two columns, for a font that draws it wider.
         (should (equal row (concat indent " Apple → pear       7   x  ")))
-        (should (equal columns (mapcar (lambda (at) (+ at (length indent))) '(15.5 23.5))))
+        (should-not columns)
         ;; What follows a cell ends at the next one's start, however wide it is.
         (should (equal (cl-loop for at from 0 below (length row)
                                 for space = (get-text-property at 'display row)
                                 when (and space (not (equal space (and (> at 0) (get-text-property (1- at) 'display row)))))
                                 collect (caadr (memq :align-to space)))
                        (mapcar (lambda (at) (+ at (length indent))) '(17 25 28)))))
-      ;; The row at point keeps its table's card, and so the lines.
-      (let* ((ov (romacs-org-table--overlay-at (point))) (card (overlay-get ov 'romacs-block)))
+      ;; Only the row at point gets a fill, without changing its text.
+      (let* ((ov (romacs-org-table--overlay-at (point))) (text (overlay-get ov 'display)))
+        (should-not (overlay-get ov 'romacs-block))
         (romacs-org-table--set-row-active ov t)
-        (should (eq card (car (overlay-get ov 'romacs-block))))
+        (should (eq (plist-get (cdr (overlay-get ov 'romacs-block)) :face) 'romacs-org-table-row-active))
+        ;; As wide as over a rule, or it changes width as point goes there.
+        (should (eq (plist-get (cdr (overlay-get ov 'romacs-block)) :extent) 'fit))
         (romacs-org-table--set-row-active ov nil)
-        (should (eq card (overlay-get ov 'romacs-block)))))))
+        (should-not (overlay-get ov 'romacs-block))
+        (should (eq text (overlay-get ov 'display)))))))
 
 (provide 'org-table-display-tests)
 ;;; org-table-display-tests.el ends here

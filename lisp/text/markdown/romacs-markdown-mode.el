@@ -26,6 +26,7 @@
 
 (require 'romacs-markdown)
 (require 'romacs-markdown-code)
+(require 'romacs-markdown-display)
 (require 'romacs-markdown-links)
 (require 'outline)
 (require 'romacs-sides)
@@ -47,10 +48,10 @@ BEG..END, text just faced, on their boxes, and the rest of it on none."
   (let ((at (min beg (max (point-min) (car (romacs-markdown--block-at beg))))))
     (pcase-dolist (`(,from ,to ,left ,marked) (romacs-markdown--code-places codes end))
       (let ((to (romacs-markdown--box-text-end from to)))
-        (when (< at from) (romacs-ui-unbox-code at from))
+        (when (< at from) (romacs-markdown-display-prose at from))
         (romacs-ui-box-code from to left nil marked)
         (setq at to)))
-    (when (< at end) (romacs-ui-unbox-code at end))))
+    (when (< at end) (romacs-markdown-display-prose at end))))
 
 (defun romacs-markdown--font-lock-region (beg end &optional _loudly)
   "Font Lock's region function: face the blocks that hold BEG..END."
@@ -65,6 +66,7 @@ BEG..END, text just faced, on their boxes, and the rest of it on none."
 Markdown link invisibility."
   (font-lock-default-unfontify-region beg end)
   (romacs-ui-unbox-code beg end)
+  (romacs-markdown-display-clear beg end)
   (romacs-markdown-clear-link-invisibility beg end))
 
 ;;; Outline
