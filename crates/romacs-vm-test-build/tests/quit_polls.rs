@@ -51,7 +51,7 @@ const LONG: &[(&str, &str)] = &[
     // call_process_wait's rounds ask `look' for a quit before each park.
     ("prim/leaf/call_process_wait.rs", "fn look(cx: &mut Leaf<'_>,"),
     // Measured by the probe (a3/GAPS.md).
-    ("prim/leaf/coding.rs", "fn coding_convert(&mut self"),
+    ("prim/leaf/coding.rs", "fn encode_internal_plain("),
     ("prim/leaf/coding.rs", "fn coding_encode_tokens(&mut self"),
     ("prim/leaf/casing.rs", "pub(crate) fn case_mappings("),
     ("prim/leaf/casing/batch.rs", "fn apply_stepwise("),
@@ -123,9 +123,23 @@ const LONG: &[(&str, &str)] = &[
 ];
 
 /// What a poll looks like in a loop's function.
-const POLLS: &[&str] = &["native_poll", "kernel_poll", ".due()", "stop_due()", "self.poll()", "poll(self)?", "self.poll_counted(", "pass.", "stop()", "native_stop_due()"];
+const POLLS: &[&str] = &["native_poll", "kernel_poll", ".due()", "stop_due()", "self.poll()", "poll(self)?", "self.poll_counted(", "pass.check()", "pass.goes_on(", "stop()", "native_stop_due()"];
 
 const MARK: &str = "// NOPOLL:";
+
+fn polls(body: &str) -> bool {
+    body.lines().any(|line| {
+        let code = line.split_once("//").map_or(line, |(code, _)| code);
+        POLLS.iter().any(|poll| code.contains(poll))
+    })
+}
+
+#[test]
+fn a_second_pass_does_not_poll() {
+    let source = std::fs::read_to_string(src().join("prims/completion.rs")).unwrap();
+    let walk = body(&source, "fn walk(").unwrap();
+    assert!(!polls(&walk.replace("Leaf::native_poll", "other")));
+}
 
 fn src() -> PathBuf {
     vm_root::vm_root().join("src")
@@ -167,7 +181,7 @@ fn every_long_loop_polls_or_names_its_bound() {
             wrong.push(format!("{file}: `{opener}` has no body"));
             continue;
         };
-        if !POLLS.iter().any(|poll| body.contains(poll)) && !body.contains(MARK) {
+        if !polls(body) && !body.contains(MARK) {
             wrong.push(format!("{file}: `{opener}` neither polls nor says `{MARK} BOUND`"));
         }
     }
