@@ -286,6 +286,12 @@
         (romacs-page-goto 'trees "elm")
         (set-window-start window (romacs-page--find '(days 2)) t)
         (should (equal (comes-back '("ash" "yew" "elm") '((1) (4) (2) (3))) '((days 2) (trees "elm"))))
+        ;; On a heading, what is under it is selected.
+        (romacs-page-goto 'trees "ash")
+        (set-window-point window (1- (window-point window)))
+        (should-not (get-text-property (window-point window) 'romacs-page-stop))
+        (should (equal (cadr (comes-back '("yew" "ash" "elm") '((1) (4) (2) (3)))) '(trees "ash")))
+        (romacs-page-goto 'trees "elm")
         ;; Gone, it is the last of its section, as in sight.
         (should (equal (comes-back '("ash" "yew") '((1) (4) (2) (3))) '((days 2) (trees "yew"))))))))
 

@@ -628,9 +628,13 @@ point's own under nil."
         (mapcar (lambda (window) (cons window (romacs-page--place (window-point window)))) (get-buffer-window-list nil nil t))))
 
 (defun romacs-page-view (window)
-  "Where WINDOW shows this page, for `romacs-page-view-back'."
+  "Where WINDOW shows this page, for `romacs-page-view-back': its start, and
+point or, where that is on no item, the one selected by it."
   (cl-flet ((spot (at) (cons (romacs-page--place at) (copy-marker at))))
-    (list (spot (window-point window)) (spot (window-start window)))))
+    (list (spot (save-excursion
+                  (goto-char (window-point window))
+                  (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
+          (spot (window-start window)))))
 
 (defun romacs-page-view-back (window view)
   "Have WINDOW, which shows this page, show it where VIEW has it: on the same
