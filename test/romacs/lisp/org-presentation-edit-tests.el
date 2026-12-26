@@ -72,6 +72,42 @@
       (org-delete-indentation nil)
       (should (equal (buffer-string) "**** Read this     :work:\n")))))
 
+(defun org-presentation-edit-tests--keys (keys)
+  "Dispatch KEYS through the command loop, including point adjustment."
+  (let ((unread-command-events (append (kbd keys) '(f12)))
+        (command-error-function nil)
+        (overriding-local-map (make-sparse-keymap)))
+    (set-keymap-parent overriding-local-map (current-local-map))
+    (define-key overriding-local-map [f12] #'exit-recursive-edit)
+    (recursive-edit)))
+
+(ert-deftest org-presentation-edit-line-boundaries ()
+  "A hidden delimiter must not make a line command cross a newline."
+  (org-presentation-edit-tests--with "Intro line\n*Bold* starts this\nEnds in *mark*\nNext\n"
+    ;; Give batch C-n the same landing just inside the star as a GUI window.
+    (add-text-properties 12 13 '(front-sticky (invisible) rear-nonsticky (invisible)))
+    (dolist (key '("C-a" "M-m"))
+      (goto-char 1)
+      (org-presentation-edit-tests--keys (concat "C-n " key))
+      (should (= (point) 12))
+      (org-presentation-edit-tests--keys "C-b")
+      (should (= (point) 11)))
+    (search-forward "Ends in ")
+    (org-presentation-edit-tests--keys "M-f C-e")
+    (should (= (point) 45))
+    (org-presentation-edit-tests--keys "C-f")
+    (should (= (point) 46)))
+  ;; Cross the folded newline but stop before the visible one at 12.
+  (org-presentation-edit-tests--with "Head\nhidden\nTail\n"
+    (put-text-property 5 12 'invisible t)
+    (goto-char 5)
+    (org-presentation-edit-tests--keys "C-f")
+    (should (= (point) 12))
+    (org-presentation-edit-tests--keys "C-f")
+    (should (= (point) 13))
+    (org-presentation-edit-tests--keys "C-b C-b")
+    (should (= (point) 4))))
+
 (ert-deftest org-presentation-edit-stay-inside-emphasis ()
   (org-presentation-edit-tests--with "a *bold* b /more/\nNext\n"
     (goto-char 5)
