@@ -212,6 +212,11 @@ The local name is FILE's tail and keeps its text properties."
           (t (time-less-p (file-attribute-modification-time a2)
                           (file-attribute-modification-time a1))))))
 
+(defun romacs-remote--file-truename (filename)
+  "Handle `file-truename' for remote FILENAME; a directory name stays one."
+  (let ((true (romacs--remote-truename (expand-file-name filename))))
+    (if (directory-name-p filename) (file-name-as-directory true) true)))
+
 (defun romacs-remote--file-in-directory-p (file dir)
   "Handle `file-in-directory-p' for FILE and DIR."
   (let ((f (file-truename (expand-file-name file)))
@@ -387,7 +392,7 @@ the answers to them all come with the list.")
     (file-remote-p . romacs-remote--file-remote-p)
     (file-symlink-p . romacs-remote--file-symlink-p)
     (file-system-info . ,(lambda (f) (condition-case nil (romacs--remote-statvfs (expand-file-name f)) (file-error nil))))
-    (file-truename . ,(lambda (f) (romacs--remote-truename (expand-file-name f))))
+    (file-truename . romacs-remote--file-truename)
     (file-writable-p . ,(lambda (f) (let ((e (expand-file-name f))) (if (romacs--remote-stat e t) (romacs--remote-access e 2) (romacs--remote-access (file-name-directory e) 2)))))
     (insert-directory . romacs-remote--insert-directory)
     (insert-file-contents . romacs-remote--insert-file-contents)
