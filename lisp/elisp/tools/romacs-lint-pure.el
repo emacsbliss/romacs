@@ -96,6 +96,7 @@
     (romacs--timer-delete 1) (romacs--timer-insert 1 2) (romacs--theme-setting-delete 1)
     (cl-delete 1) (cl-delete-if 1) (cl-delete-if-not 1) (cl-delete-duplicates 0) (cl-sort 0) (cl-stable-sort 0)
     (cl-merge 1 2) (cl-fill 0) (cl-replace 0) (cl-nsubst 2) (cl-nsubstitute 2) (cl-nunion 0 1)
+    (cl-nsubstitute-if 2) (cl-nsubstitute-if-not 2)
     (cl-nintersection 0 1) (cl-nset-difference 0 1) (bool-vector-not 1) (bool-vector-union 2)
     (bool-vector-intersection 2) (bool-vector-set-difference 2) (bool-vector-exclusive-or 2))
   "Which arguments a function changes, unless it is the first of a primitive
@@ -410,6 +411,7 @@ its arguments say, or (KIND . WORDS)."
        ((memq name '(string-match match-string match-string-no-properties match-beginning match-end match-data
                                   set-match-data match-data--translate replace-match))
         '(purity-match . "uses the match data"))
+       ((eq name 'seq-random-elt) '(purity-effect . "draws a random element"))
        ((eq name 'truncate-string-to-width) '(purity-effect . "asks for the session's ellipsis"))
        ((or (assq name romacs-lint-pure--trusted) (memq class '(pure settings calls mutates-args mutates-calls))) 'value)
        ((eq class 'reads) '(purity-effect . "reads the machine's state"))
@@ -458,7 +460,7 @@ A library that is not followed says so by the names of its parameters."
           ('library
            (cl-loop for parameter in (remq '&optional (nth 2 (cdddr (romacs-lint-pure--defined name 'defun run))))
                     for argument in arguments
-                    when (memq parameter '(pred func function predicate cl-pred cl-func cl-function))
+                    when (memq parameter '(pred func function predicate testfn cl-pred cl-func cl-function))
                     collect argument)))))))
 
 (defun romacs-lint-pure--by-table (regexp)
