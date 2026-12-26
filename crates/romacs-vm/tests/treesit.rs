@@ -70,12 +70,15 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
     let mut vm = gnu_lisp(&[]);
     vm.set_gc_stress(0);
     vm.eval_source("(require 'treesit)").unwrap();
+    // Each array size wraps what comes before it, so the keys at the start
+    // cost a reparse of them all, which still runs when the next key comes.
+    // Functions after the first would be reused as they are.
     let setup = format!("(progn {SYSTEM_SETUP} \
         (defvar romacs-treesit-show-before-parse 8) \
         (setq parsed 0 pre 0 fontified 0) \
         (defalias 'treesit-test-parsed (lambda (_ranges _parser) (setq parsed (1+ parsed)))) \
         (set-window-buffer nil (get-buffer-create \"ts\")) (set-buffer \"ts\") \
-        (dotimes (i 400) (insert (format \"int f%d (int a) {{ return a + %d; }}\\n\" i i))) \
+        (insert \"int f0 (int a)\") (dotimes (i 3200) (insert (format \" [%d]\\n\" i))) (insert \";\\n\") \
         (setq treesit-test-parser (treesit-parser-create 'c)) \
         (setq treesit-test-twin (treesit-parser-create 'c nil nil 'twin)) \
         (treesit-parser-add-notifier treesit-test-parser 'treesit-test-parsed) \
@@ -115,6 +118,7 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
     // text, and catches up on its thread.
     vm.eval_source("(progn (setq fontified 0) (insert \"y\"))").unwrap();
     frame(&mut vm);
+    assert_eq!(eval_display(&mut vm, "(romacs--treesit-parsing-p)").unwrap(), "t", "the parse still runs when the next key comes");
     vm.eval_source("(insert \"z\")").unwrap();
     frame(&mut vm);
     for _ in 0..4 {
@@ -129,7 +133,7 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
         (list (equal (treesit-node-string (treesit-parser-root-node treesit-test-parser)) (treesit-node-string (treesit-parser-root-node fresh))) \
               (equal (treesit-node-string (treesit-parser-root-node treesit-test-twin)) (treesit-node-string (treesit-parser-root-node fresh))) \
               (buffer-substring 1 20)))").unwrap();
-    assert_eq!(same, "(t t \"int f0 (xyzint a) {\")");
+    assert_eq!(same, "(t t \"int f0 (xyzint a) [\")");
     // What asks for the tree while its parse runs waits for it, and gets it.
     vm.eval_source("(insert \"w\")").unwrap();
     frame(&mut vm);
