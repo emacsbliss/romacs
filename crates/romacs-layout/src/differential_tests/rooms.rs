@@ -64,7 +64,7 @@ fn generated_boxes_with_room_lay_out_as_whole() {
     }
 }
 
-fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, body_height: f32, query: Query) -> Reply {
+pub(super) fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, body_height: f32, query: Query) -> Reply {
     let rooms = Rooms::of(&window.blocks, &window.text.utf8);
     let view = SliceView { prefixes: &window.prefixes, rooms: &rooms, ..SliceView::with_elements(&window.text, &window.stretches, &window.images, &window.wrap_flips) };
     let frame = frame(vec![]);
@@ -87,7 +87,7 @@ fn asked(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, end: &Window
     Some((place, hit?))
 }
 
-fn lay_out(engine: &mut crate::LayoutEngine, window: &WindowSnapshot) -> WindowEnd {
+pub(super) fn lay_out(engine: &mut crate::LayoutEngine, window: &WindowSnapshot) -> WindowEnd {
     let Ok(mut ends) = engine.lay_out(&frame(vec![window.clone()]), &OneColumn) else { panic!("the window is refused") };
     ends.remove(0)
 }

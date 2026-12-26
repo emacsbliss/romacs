@@ -127,8 +127,8 @@ fn point_below_a_window_with_a_bottom_divider_scrolls_it() {
     assert!(scrolled, "the window scrolled");
 }
 
-/// A default face shrunk live, with no frame resize, makes rows shorter
-/// than the frame's line: the window still fills with text, and point
+/// A default face shrunk live, with no frame resize, makes rows and the
+/// frame's line shorter: the window still fills with text, and point
 /// moved below its last whole row still scrolls it, the text it has
 /// not shown being no end of the buffer.
 #[test]
@@ -138,13 +138,15 @@ fn a_shrunk_default_face_fills_and_scrolls_the_window() {
           (let ((i 0)) (while (< i 300) (insert (format "line %d\n" i)) (setq i (1+ i))))
           (goto-char 1) (set-window-start nil 1))"#);
     h.paint();
+    let line: f32 = h.eval("(frame-char-height)").parse().unwrap();
     h.eval("(internal-set-lisp-face-attribute 'default :height 60 (selected-frame))");
     let paint = h.paint();
     let band = paint.glyphs.iter().find(|g| g.5 == GlyphRowRole::ModeLine).map(|g| g.2).unwrap();
     let text = || paint.glyphs.iter().filter(|g| g.5 == GlyphRowRole::Text);
     let row = text().map(|g| g.4).fold(f32::MAX, f32::min);
     let bottom = text().map(|g| g.2 + g.4).fold(0.0, f32::max);
-    assert!(row < h.eval("(frame-char-height)").parse::<f32>().unwrap(), "rows of {row}px are shorter than the frame's line");
+    assert!(row < line, "rows of {row}px are shorter than the line was");
+    assert_eq!(h.eval("(frame-char-height)"), row.to_string(), "the frame's line follows");
     assert!(bottom + row > band, "text fills the window: its last row ends at {bottom}, the band starts at {band}");
     // Down a line at a time: the start moves once point passes the last whole row.
     let mut scrolled = false;
