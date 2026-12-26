@@ -158,7 +158,7 @@ fn a_box_on_part_of_a_line_holds_its_letters_alone() {
     assert!(held > 700 && hebrew > 40 && apart > 10_000, "{held} {hebrew} {apart}");
 }
 
-fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, body_height: f32, query: Query) -> Reply {
+pub(super) fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, body_height: f32, query: Query) -> Reply {
     // A question is asked of the boxes that keep room alone.
     let blocks: Vec<_> = window.blocks.iter().filter(|block| block.room != BoxRoom::default()).cloned().collect();
     let rooms = Rooms::of(&blocks, &window.text.utf8);
@@ -183,7 +183,7 @@ fn asked(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, end: &Window
     Some((place, hit?))
 }
 
-fn lay_out(engine: &mut crate::LayoutEngine, window: &WindowSnapshot) -> WindowEnd {
+pub(super) fn lay_out(engine: &mut crate::LayoutEngine, window: &WindowSnapshot) -> WindowEnd {
     let Ok(mut ends) = engine.lay_out(&frame(vec![window.clone()]), &OneColumn) else { panic!("the window is refused") };
     ends.remove(0)
 }
