@@ -187,3 +187,28 @@ fn a_row_changes_its_own_messages_when_threads_join() {
     assert_eq!(mail.count("tag:row and (subject:two or subject:late)"), 0);
     mail.handle.stop();
 }
+
+/// A list that is closed leaves nothing in the index: not one that says so,
+/// nor one whose editor went, and what others show stays.
+#[test]
+fn the_results_of_a_list_go_with_it() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let kept = |mail: &Mail, wanted: i64| {
+        let index = mail.index();
+        let count = || index.query_row("SELECT COUNT(*) FROM search_results", [], |row| row.get::<_, i64>(0)).unwrap();
+        (0..200).any(|_| count() == wanted || { std::thread::sleep(std::time::Duration::from_millis(10)); false })
+    };
+    let mine = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
+    let mut other = connect(&mail.handle);
+    call(&mut other, &json!({"id": 1, "method": "search", "params": {"query": "blue"}}));
+    assert!(kept(&mail, 2));
+    call(&mut other, &json!({"id": 2, "method": "release", "params": {"search": mine}}));
+    assert_eq!(mail.ask("release", &json!({"search": 99}))["result"], json!({}));
+    assert!(mail.ask("release", &json!({}))["error"].is_object());
+    drop(other);
+    assert!(kept(&mail, 1));
+    mail.ask("release", &json!({"search": mine}));
+    assert!(kept(&mail, 0));
+    mail.handle.stop();
+}

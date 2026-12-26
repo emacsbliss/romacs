@@ -92,21 +92,29 @@ fn partial_names_and_composite_queries() {
     assert_eq!((full.total, full.terms.clone()), (Some(2), vec!["dash".to_owned(), "pizza".to_owned()]));
 }
 
-/// A list narrowed by a filter is asked for `BASE FILTER`, in brackets only
-/// where a side has an `or` or a dangling operator (`romacs-mail-find-combine-query`):
+/// A list narrowed by a filter is asked for `BASE FILTER`, each side in
+/// brackets unless it is plain terms alone (`romacs-mail-find-combine-query`):
 /// that is the same mail, words and tags of a thread in one message or in two.
+/// What is glued together here is cut by the daemon alone.
 #[test]
-fn brackets_round_what_has_no_or_say_nothing() {
+fn brackets_round_all_but_plain_terms_say_nothing() {
     let (_dir, mut conn) = fixture();
     let fi = FastIndex::load(&conn).unwrap();
-    let sides = ["tag:inbox", "from:ann", "example", "not threading", "threading dash", "\"dash\"", "-tag:inbox", "from:(ann or bob)", "(pizza or threading)", "*"];
     let mut found = |query: &str| {
-        let reply = execute_search(&mut conn, &fi, query, NOW, 7, None).unwrap();
+        let reply = execute_search(&mut conn, &fi, query, NOW, 7, None).map_err(|err| err.to_string())?;
         let threads = read_thread_page(&conn, &reply, 100).unwrap().iter().map(|row| row.id).collect::<Vec<_>>();
-        (threads, reply.seen, reply.terms)
+        Ok::<_, String>((threads, reply.seen, reply.terms))
     };
-    for base in sides {
-        for filter in sides {
+    let plain = ["tag:inbox", "from:ann", "example", "threading dash", "-tag:inbox", "thread*", "from:ann* to:bob*", "FROM:ann@example.org dash.el"];
+    let mut sides = plain.map(str::to_owned).to_vec();
+    sides.extend(["not threading", "\"dash\"", "from:(ann or bob)", "pizza or threading", "*"].map(|side| format!("({side})")));
+    for key in ["from:", "to:", "-from:", ""] {
+        for glued in ["\"ann\"*or pizza", "\"ann\"or pizza", "\"ann\"* or pizza", "\"ann\"-tag:inbox", "\"ann\"\"bob\"or pizza"] {
+            sides.push(format!("({key}{glued})"));
+        }
+    }
+    for base in &sides {
+        for filter in &sides {
             assert_eq!(found(&format!("{base} {filter}")), found(&format!("({base}) and ({filter})")), "{base} | {filter}");
         }
     }

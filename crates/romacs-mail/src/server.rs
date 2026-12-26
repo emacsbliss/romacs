@@ -27,6 +27,7 @@ use waiting::Waiting;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::io::{BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -397,9 +398,13 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         out,
         reader,
         named: Cell::new(false),
+        slots: RefCell::default(),
         jobs: RefCell::default(),
     };
     client.serve(stream);
+    for slot in client.slots.take() {
+        client.drop_slot(slot);
+    }
     lock::hold(&client.shared.clients).retain(|other| !other.same_channel(&client.out));
     for job in client.jobs.take() {
         let _ = job.join();
@@ -442,6 +447,8 @@ struct Client {
     reader: Option<Connection>,
     /// Whether it said `client`, and so gives no numbers.
     named: Cell<bool>,
+    /// The search results kept for it: nobody else reads them.
+    slots: RefCell<HashSet<i64>>,
     /// Its requests answered in the background.
     jobs: RefCell<Vec<JoinHandle<()>>>,
 }
@@ -489,6 +496,7 @@ impl Client {
             }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
             "search" => self.query(&req.method, params).and_then(|query| self.search(query, params)),
+            "release" => self.release(params),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -559,7 +567,7 @@ impl Client {
         let clock = clock(params);
         let result = if let Some(mut reply) = direct_search(&parse_query(query)?) {
             if let Some(old) = replace {
-                let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
+                self.drop_slot(old);
             }
             let index = lock::read(&shared.fast_index)?;
             self.with_reader(|conn| {
@@ -572,7 +580,24 @@ impl Client {
             let (query, limit) = (query.to_owned(), limit(params));
             shared.write(|reply| WriteCmd::MaterializeSearch(SearchCmd { query, clock, replace, limit, reply }))?
         };
+        self.slots.borrow_mut().extend(result.search);
         Ok(serde_json::to_value(result)?)
+    }
+
+    /// Have the writer drop the result `slot`, after what it was asked before.
+    fn drop_slot(&self, slot: i64) {
+        self.slots.borrow_mut().remove(&slot);
+        let _ = self.shared.writer_tx.send(WriteCmd::DropSearch(slot));
+    }
+
+    /// The list that `search` answered with a slot shows it no more.  Only one
+    /// of this client's own is dropped.
+    fn release(&self, params: &Value) -> Result<Value, MailError> {
+        let slot = params["search"].as_i64().ok_or_else(|| MailError::Invalid("release needs the search it is of".into()))?;
+        if self.slots.borrow().contains(&slot) {
+            self.drop_slot(slot);
+        }
+        Ok(json!({}))
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {
