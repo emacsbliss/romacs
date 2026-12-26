@@ -32,7 +32,7 @@ impl BarFaces {
     /// in its inactive variant off the active pane; a floating one on its
     /// pill's (`romacs-pane-header-float`, else the inactive tab's); a mode
     /// line's text (no LOOK) on `mode-line-active'.
-    fn bases(look: Option<HeaderLook>) -> &'static [&'static str] {
+    pub(super) fn bases(look: Option<HeaderLook>) -> &'static [&'static str] {
         match look.map(|l| (l.shape, l.active)) {
             None => &["mode-line-active", "mode-line"],
             Some((HeaderShape::Float, _)) => &[super::float::FLOAT_FACE, "romacs-pane-header-tab-inactive", "romacs-pane-header-inactive", "default", "mode-line"],
