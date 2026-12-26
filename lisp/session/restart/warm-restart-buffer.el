@@ -528,10 +528,20 @@ on, and leaves the rest to another wake (`warm-restart--cut-short')."
           (quit
            (when (buffer-live-p buffer)
              (with-current-buffer buffer (setq warm-restart--deferred deferred))
-             (push buffer warm-restart--cut-short))
+             (push buffer warm-restart--cut-short)
+             ;; The C-g that waits as a key says "Quit" first.
+             (run-with-timer 0 nil #'warm-restart--say-cut-short buffer))
            (warm-restart--trim-deferred)
            (signal (car err) (cdr err)))))))
   (when (or warm-restart--deferred-buffers warm-restart--cut-short) (warm-restart--trim-deferred)))
+
+(defun warm-restart--say-cut-short (buffer)
+  "Say that BUFFER still lacks its modes, and what gives them to it."
+  (when (and (buffer-live-p buffer) (memq buffer warm-restart--cut-short))
+    (message (substitute-command-keys
+              (if (buffer-file-name buffer) "C-g left `%s' without its modes; \\[find-file] it again to set them up"
+                "C-g left `%s' without its modes; switch away and back to set them up"))
+             (buffer-name buffer))))
 
 (defun warm-restart--run-deferred (buffer deferred)
   "Run what DEFERRED (`warm-restart--deferred') names in BUFFER, the current
