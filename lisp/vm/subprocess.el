@@ -418,6 +418,8 @@ again, so a wait inside a filter or a sentinel is bounded by nothing.")
   "Whether no filter or sentinel call is left (`romacs--process-dispatches')."
   (and romacs--process-dispatches (<= romacs--process-dispatches 0)))
 
+(defvar absolute-file-names-on-host)
+
 (defun romacs--process-callback (proc function argument context)
   "Call FUNCTION, PROC's filter or sentinel, on PROC and ARGUMENT, with the
 caller's match data preserved, as one of `romacs--process-dispatches',
@@ -429,6 +431,7 @@ with no bound inside it.  An error is reported with CONTEXT
   (let ((match-data (match-data)))
     (unwind-protect
         (let ((inhibit-quit t)
+              (absolute-file-names-on-host nil) ; It may run while a command waits.
               (inhibit-message (if romacs--message-hold (car romacs--message-hold) inhibit-message))
               (message-log-max (if romacs--message-hold (cdr romacs--message-hold) message-log-max))
               (romacs--message-hold nil)

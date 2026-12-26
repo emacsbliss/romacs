@@ -299,13 +299,23 @@ Do so for commands evaluated by a program, then for typed ones."
       (should (equal (eshell-remote-command-tests--names default-directory "*printf /tmp/x > /dev/delete")
                      '("/mock:local:/tmp/x"))))))
 
-(ert-deftest eshell-remote-command-timers-see-this-machine ()
-  "What Romacs saves from a timer while a command waits stays here."
+(defvar eshell-remote-command-tests--calls nil "Callbacks run, each with what it takes \"/x\" for.")
+
+(ert-deftest eshell-remote-command-callbacks-see-this-machine ()
+  "What a timer or another program's process saves while a command waits stays here."
+  (setq eshell-remote-command-tests--calls nil)
   (eshell-remote-command-tests--with-mock-dir
-    (let* ((there nil) (timer (run-at-time 0.1 nil (lambda () (push (expand-file-name "/x") there)))))
-      (unwind-protect (eshell-remote-command-tests--result "(let ((end (+ (float-time) 0.3))) (while (< (float-time) end) (accept-process-output nil 0.05)))")
-        (cancel-timer timer))
-      (should (equal there '("/x"))))))
+    (let* ((note (lambda (what) (push (cons what (expand-file-name "/x")) eshell-remote-command-tests--calls)))
+           (process (let ((default-directory "/"))
+                      (make-process :name "elsewhere" :command '("sh" "-c" "sleep 0.1; echo out") :noquery t
+                                    :filter (lambda (&rest _) (funcall note 'filter))
+                                    :sentinel (lambda (&rest _) (funcall note 'sentinel)))))
+           (timer (run-at-time 0.1 nil note 'timer)))
+      (unwind-protect (eshell-remote-command-tests--result "(let ((end (+ (float-time) 5))) (while (and (< (length eshell-remote-command-tests--calls) 3) (< (float-time) end)) (accept-process-output nil 0.05)))")
+        (cancel-timer timer)
+        (delete-process process))
+      (dolist (what '(timer filter sentinel))
+        (should (equal (assq what eshell-remote-command-tests--calls) (cons what "/x")))))))
 
 (ert-deftest eshell-remote-command-quoted-directory-is-local ()
   (eshell-remote-command-tests--with-mock-dir
