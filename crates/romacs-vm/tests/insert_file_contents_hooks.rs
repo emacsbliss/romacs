@@ -59,9 +59,10 @@ fn insert_file_contents_refuses_to_toggle_a_buffer_sharing_its_text() {
     assert_eq!(refused, serde_json::to_string(expected).unwrap());
 }
 
-/// A REPLACE takes a file that is its buffer's text already without
-/// decoding it, and still decodes the others: a signature, CR LF, a byte
-/// that is no text, and any file into a unibyte buffer.
+/// A REPLACE decodes each file as a visit does, plain text or not: a
+/// signature, CR LF, a byte that is no text, and any file into a unibyte
+/// buffer. It guards the text; it does not see whether plain text skipped
+/// decoding.
 #[test]
 fn a_replace_keeps_each_files_own_decoding() {
     let file = std::env::temp_dir().join(format!("romacs-ifc-shape-{}", std::process::id()));
