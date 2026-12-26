@@ -47,6 +47,16 @@ Return its file."
   (romacs-lint-pure-tests--with-tree
     (romacs-lint-pure-tests--lint (apply #'romacs-lint-pure-tests--write "romacs-trial-core" ";; Purity: core" forms))))
 
+(ert-deftest romacs-lint-pure-tests-conditional-copies ()
+  (let ((found (romacs-lint-pure-tests--core
+                "(require 'seq)" "(require 'cl-seq)"
+                "(defun trial-conditional-copies-0 (x n) (aset (remove nil x) 0 42))"
+                "(defun trial-conditional-copies-1 (x n) (setcar (butlast x n) 42))"
+                "(defun trial-conditional-copies-2 (x n) (setcar (butlast x) 42))")))
+    (should (seq-some (lambda (item) (string-search "in trial-conditional-copies-0:" item)) found))
+    (should (seq-some (lambda (item) (string-search "in trial-conditional-copies-1:" item)) found))
+    (should (= (length found) 2))))
+
 (ert-deftest romacs-lint-pure-tests-chain ()
   "An effect is said once, where it is, with the calls that lead down to it."
   (should (equal (romacs-lint-pure-tests--core

@@ -49,14 +49,14 @@ function returns by (NAME . PLACE), and OPEN those still being found."
   "Functions whose value is new, as is all it holds, or that never return.")
 
 (defconst romacs-lint-fresh--copies
-  '((copy-sequence . 0) (reverse . 0) (copy-hash-table . 0) (copy-alist . 0) (cl-copy-list . 0) (butlast . 0)
-    (take . 1) (remove . 1) (hash-table-values . 0) (seq-filter . 1) (seq-remove . 1)
+  '((copy-sequence . 0) (reverse . 0) (copy-hash-table . 0) (copy-alist . 0) (cl-copy-list . 0)
+    (take . 1) (hash-table-values . 0) (seq-filter . 1) (seq-remove . 1)
     (seq-uniq . 0))
   "Functions whose value is new and holds what that argument does.")
 
 (defconst romacs-lint-fresh--tails
   '((cdr . 0) (cdr-safe . 0) (cddr . 0) (nthcdr . 1) (last . 0) (memq . 1) (member . 1) (memql . 1)
-    (nreverse . 0) (delq . 1) (delete . 1) (remq . 1) (ntake . 1) (cl-remove . 1)
+    (nreverse . 0) (delq . 1) (delete . 1) (remq . 1) (remove . 1) (ntake . 1) (cl-remove . 1)
     (cl-remove-if . 1) (cl-remove-if-not . 1) (cl-remove-duplicates . 0) (identity . 0))
   "Functions whose value is that argument, or a tail of it.")
 
@@ -167,6 +167,11 @@ OF gives the step to an argument at a place.  CODE is as in
        ((eq head 'vconcat) (and held (all arguments place)))
        ((eq head 'nconc) (all arguments place))
        ((eq head 'sort) (and (or held (= (length arguments) 2)) (funcall of (car arguments) (max 1 place))))
+       ;; A zero or negative count gives the list itself.
+       ((eq head 'butlast)
+        (let ((count (cadr arguments)))
+          (when (or held (and count (not (and (integerp count) (> count 0)))))
+            (funcall of (car arguments) place))))
        ((assq head romacs-lint-fresh--copies) (and held (funcall of (argument romacs-lint-fresh--copies) place)))
        ((assq head romacs-lint-fresh--tails) (funcall of (argument romacs-lint-fresh--tails) (max 1 place)))
        ((eq head 'plist-put) (append (funcall of (car arguments) (max 1 place)) (and held (funcall of (nth 2 arguments) held))))
