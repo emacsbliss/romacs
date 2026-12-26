@@ -183,9 +183,9 @@ A rule takes no line: the row above it shows it."
 (defun romacs-org-table--index-rows (lines rows header-idx)
   "Index formatted ROWS by line number with LINES positions and HEADER-IDX styling."
   (let ((index (make-vector (length lines) nil)))
-    (cl-loop for (bol eol) in lines for row in rows for idx from 0
+    (cl-loop for (bol eol) in lines for (row next) on rows for idx from 0
              for kind = (cond ((eq row 'hline) 'hline) ((and header-idx (< idx header-idx)) 'header))
-             for bottom = (and header-idx (= (1+ idx) header-idx))
+             for bottom = (and (not (eq row 'hline)) (eq next 'hline))
              do (aset index idx (list bol eol row kind bottom)))
     index))
 
@@ -423,7 +423,12 @@ not starting with `|' is never looked up."
   "Highlight body row OV while ACTIVE without replacing its text."
   (when (and ov (overlay-buffer ov)
              (not (plist-get (overlay-get ov 'romacs-org-table-meta) :kind)))
-    (overlay-put ov 'romacs-block (and active (romacs-ui-band 'table-row 'romacs-org-table-row-active)))))
+    (overlay-put ov 'romacs-block
+                 (cond
+                  ((plist-get (overlay-get ov 'romacs-org-table-meta) :ruled)
+                   (append (romacs-ui-ruled-row)
+                           (and active '(:id table-row :face romacs-org-table-row-active))))
+                  (active (romacs-ui-band 'table-row 'romacs-org-table-row-active))))))
 
 (defun romacs-org-table--update-active-row ()
   "Highlight the selected window's rendered table row at point, clearing the
