@@ -395,6 +395,21 @@ rest of KEYS would go, and the prompt wait for ever."
     (should (string-search "urgent" (buffer-string)))
     (should (equal (romacs-page-selected-name window) '(tags "tag:work")))))
 
+;; Red when a search asks how the page it is made from is saved, and that is
+;; not: nothing is asked, as from the startup page.
+(ert-deftest romacs-mail-home-a-page-saved-by-nothing-is-searched-from ()
+  (romacs-mail-home-tests--with-search
+    (with-temp-buffer
+      (use-local-map (define-keymap "s" #'romacs-mail-search))
+      (romacs-page-mode)
+      (romacs-page-show (list (romacs-page-section 'start "Start" 'rows (list (romacs-page-item 'a "One") (romacs-page-item 'b "Two")))))
+      (switch-to-buffer (current-buffer))
+      (romacs-page-goto 'start 'b)
+      (let ((shown nil) (page (current-buffer)))
+        (search "s x <f5> <f6> C-g" (lambda () (push (window-buffer window) shown) (push (preview) shown)))
+        (should (and (car shown) (eq (car shown) (cadr shown))))
+        (should (equal (list (window-buffer window) (preview) (romacs-page-selected-name window)) (list page nil '(start b))))))))
+
 ;; Red when a search in a second window ends the first one's too: its keys, what
 ;; it is saved by, or that its field is typed in.
 (ert-deftest romacs-mail-home-a-search-within-another-leaves-that-one ()

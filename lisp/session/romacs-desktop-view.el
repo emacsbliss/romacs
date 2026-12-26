@@ -180,11 +180,13 @@ What it was a view of stays its recipe."
 
 (defun romacs-desktop-view-current ()
   "This buffer's recipe: the one it is still read by or held at, else its live
-state's, asked for with point where a window that shows it has it."
+state's, asked for with point where a window that shows it has it.  Nil where
+its mode declared none."
   (or romacs-desktop-view--recipe (caar romacs-desktop-view--held)
-      (save-excursion
-        (when-let* ((window (get-buffer-window nil t))) (goto-char (window-point window)))
-        (funcall (romacs-desktop-view--of-mode :save)))))
+      (when-let* ((save (romacs-desktop-view--of-mode :save)))
+        (save-excursion
+          (when-let* ((window (get-buffer-window nil t))) (goto-char (window-point window)))
+          (funcall save)))))
 
 (defun romacs-desktop-view-save (_dirname)
   "This buffer's recipe as `desktop-save-buffer' saves it, or nil when it
