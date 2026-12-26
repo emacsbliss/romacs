@@ -23,6 +23,7 @@
 ;; any other way leaves it.  Until then `-refill' and `-supersede' do the
 ;; reading for the mode's commands, which start a read of their own only
 ;; when those return nil; a new read makes the mode drop the one before.
+;; What is typed over a view for a while may move it: `-hold' saves what it was.
 ;; A mode with a format of its own uses `-when-shown' and `-claim' alone.
 
 ;;; Code:
@@ -97,9 +98,23 @@ of MODE.  REFRESH is the command named to try again when FILL fails."
   "The recipe this buffer was restored from while it is not settled, or nil."
   romacs-desktop-view--recipe)
 
+(defvar-local romacs-desktop-view--held nil
+  "The recipe this buffer is saved by while something is typed over it, or nil.")
+
+(defun romacs-desktop-view-hold (recipe)
+  "Save this buffer by RECIPE, what `romacs-desktop-view-current' said of it,
+wherever it is shown meanwhile, until the function this returns is called.
+One that a restart brought back and that was not read yet is, then."
+  (let ((buffer (current-buffer)) (outer romacs-desktop-view--held))
+    (setq romacs-desktop-view--held recipe)
+    (lambda ()
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (unless (setq romacs-desktop-view--held outer) (romacs-desktop-view-refill)))))))
+
 (defun romacs-desktop-view-settle ()
-  "Drop this buffer's recipe, its view now showing the data."
-  (setq romacs-desktop-view--recipe nil))
+  "Drop this buffer's recipe, its view now showing the data, unless held."
+  (unless romacs-desktop-view--held (setq romacs-desktop-view--recipe nil)))
 
 (defun romacs-desktop-view--fill ()
   "Start reading what this buffer's recipe says, explaining an error or a quit."
@@ -161,9 +176,9 @@ What it was a view of stays its recipe."
         (t data)))
 
 (defun romacs-desktop-view-current ()
-  "This buffer's recipe: the one it is still read by, else its live state's,
-asked for with point where a window that shows it has it."
-  (or romacs-desktop-view--recipe
+  "This buffer's recipe: the one it is still read by or held at, else its live
+state's, asked for with point where a window that shows it has it."
+  (or romacs-desktop-view--recipe romacs-desktop-view--held
       (save-excursion
         (when-let* ((window (get-buffer-window nil t))) (goto-char (window-point window)))
         (funcall (romacs-desktop-view--of-mode :save)))))

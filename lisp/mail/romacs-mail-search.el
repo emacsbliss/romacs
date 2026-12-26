@@ -681,10 +681,10 @@ that field stays until an answer has threads."
   "Read a query with PROMPT (INITIAL its start), showing its threads as it
 is typed in the window it was asked from.  Where that shows a page with a
 field it is typed there, and the page stays until threads are found.  The
-list is left for `romacs-mail-search' to keep; \\[keyboard-quit] puts the window
-back."
+list is left for `romacs-mail-search' to keep, and the window put back."
   (let* ((window (selected-window)) (page (current-buffer)) (back (romacs-mail-search--way-back window))
-         (field (romacs-ui-field-reach)) (preview nil) (done nil))
+         (recipe (and romacs-ui-field-reach-function (romacs-desktop-view-current))) (field (romacs-ui-field-reach))
+         (let-go #'ignore) (preview nil) (done nil))
     (when (buffer-live-p romacs-mail-search--preview) (kill-buffer romacs-mail-search--preview))
     (cl-flet ((typed (query)
                 (cond ((not (window-live-p window)))
@@ -699,11 +699,13 @@ back."
                              (romacs-ui-field-read-in preview (buffer-local-value 'romacs-ui-field-reading page))))
                          (romacs-mail-search--preview-query query preview window field)))))
       (unwind-protect
-          (prog1 (if field (romacs-mail-read-query prompt initial #'typed t t)
-                   (romacs-mail-read-query prompt initial #'typed))
+          (prog1 (if (not field) (romacs-mail-read-query prompt initial #'typed)
+                   (setq let-go (romacs-desktop-view-hold recipe))
+                   (romacs-mail-read-query prompt initial #'typed t t))
             (setq done t romacs-mail-search--preview preview))
+        (funcall back)
+        (funcall let-go)
         (if done (romacs-ui-field-read-in preview nil)
-          (funcall back)
           (when (buffer-live-p preview) (kill-buffer preview)))))))
 
 (defun romacs-mail-search--adopt-preview (query name)
