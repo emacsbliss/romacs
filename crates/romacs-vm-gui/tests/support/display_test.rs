@@ -1,8 +1,11 @@
 //! Shared helpers for isolated Wayland (`labwc` + `wtype`) and X11 (`Xvfb` + `x11rb`) GUI tests.
 
+use std::ffi::OsStr;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use romacs_infra::display::{DisplaySession, start_labwc, start_xvfb};
 use x11rb::connection::Connection;
@@ -12,6 +15,93 @@ use x11rb::rust_connection::{DefaultStream, RustConnection};
 
 pub fn editor_binary() -> PathBuf {
     std::path::absolute(env!("CARGO_BIN_EXE_romacs-vm-gui")).expect("resolve editor binary")
+}
+
+/// What `DisplaySession::isolated_command` passes on from this process. A
+/// world binds the environment its build reads, so its builder gets the same.
+const INHERITED: [&str; 4] = ["PATH", "ROMACS_GNU_SOURCE", "WGPU_BACKEND", "LD_LIBRARY_PATH"];
+
+/// Boot CMD, an editor on its command line already, from the shared world,
+/// or from source where there is none. Compiled Lisp stays off either way.
+pub fn configure_gui_world(cmd: &mut Command) {
+    match gui_world_store() {
+        Some(store) => cmd.arg("--world-store").arg(store).env("ROMACS_COMPILED_LISP", "off"),
+        None => cmd.env("ROMACS_WORLD", "off"),
+    };
+}
+
+/// The store of the GUI world the display tests' sessions share, on disk in
+/// the target's test directory, or None with `ROMACS_WORLD=off` or where no
+/// image can be made. The first test process to ask builds the world, before
+/// its session's own time limits start; the others wait for the lock.
+pub fn gui_world_store() -> Option<PathBuf> {
+    if std::env::var_os("ROMACS_WORLD").as_deref() == Some(OsStr::new("off"))
+        || !romacs_vm::world::arena::images_possible()
+    {
+        return None;
+    }
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gui-test-worlds-cache");
+    std::fs::create_dir_all(&base).expect("create the shared world's directory");
+    // A world store refuses a path through a symlink.
+    let base = base.canonicalize().expect("resolve the shared world's directory");
+    let lock = std::fs::File::create(base.join("lock")).expect("open the shared world's lock");
+    lock.lock().expect("lock the shared world");
+    let (store, prepared, stamp) = (base.join("store"), base.join("prepared"), world_stamp());
+    let has_image = || {
+        std::fs::read_dir(&store).is_ok_and(|entries| {
+            entries.flatten().any(|entry| entry.path().extension().is_some_and(|kind| kind == "rwi"))
+        })
+    };
+    if std::fs::read_to_string(&prepared).ok().as_ref() != Some(&stamp) || !has_image() {
+        build_gui_world(&base.join("builder-home"), &store);
+        // Whole or not at all: a killed run leaves no stamp for a half-made one.
+        let new = base.join("prepared.new");
+        std::fs::write(&new, stamp).and_then(|()| std::fs::rename(&new, &prepared)).expect("record the shared world");
+    }
+    Some(store)
+}
+
+/// Build the world in STORE as a test's session would find it: in that
+/// session's environment, with no login name, but in the private HOME.
+fn build_gui_world(home: &Path, store: &Path) {
+    let mut builder = Command::new(editor_binary());
+    builder.args(["--loadup", "--world-store"]).arg(store).arg("--world-build").env_clear()
+        .envs(INHERITED.iter().filter_map(|name| Some((name, std::env::var_os(name)?))))
+        .env("ROMACS_RUNTIME_ROOT", romacs_infra::workspace_root())
+        .env("ROMACS_NO_OWN_PAGES", "1").env("ROMACS_COMPILED_LISP", "off").env("LC_ALL", "C.UTF-8");
+    for (name, dir) in [
+        ("HOME", "home"), ("XDG_RUNTIME_DIR", "runtime"), ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state"),
+        ("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("TMPDIR", "tmp"),
+    ] {
+        std::fs::create_dir_all(home.join(dir)).expect("create the builder's directories");
+        builder.env(name, home.join(dir));
+    }
+    let output = builder.current_dir(home).output().expect("run the world builder");
+    let said = String::from_utf8_lossy(&output.stderr);
+    let clean = said.lines().any(|line| {
+        line.contains("\"mode\":\"prepared\"") && line.contains("launch loadup live") && line.contains("\"lisp_errors\":[]")
+    });
+    assert!(output.status.success() && clean, "the shared GUI world was not built ({})\nstderr: {said}\nstdout: {}",
+        output.status, String::from_utf8_lossy(&output.stdout));
+}
+
+/// What the shared world holds for: the executable, the Lisp it loads and
+/// the environment its builder inherits.
+fn world_stamp() -> String {
+    let mut hash = DefaultHasher::new();
+    INHERITED.map(std::env::var_os).hash(&mut hash);
+    let root = romacs_infra::workspace_root();
+    let mut paths = vec![editor_binary(), root.join("lisp"), root.join("etc")];
+    while let Some(path) = paths.pop() {
+        if path.is_dir() {
+            let mut entries: Vec<_> = std::fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()).collect();
+            entries.sort();
+            paths.extend(entries);
+        } else if let Ok(meta) = std::fs::metadata(&path) {
+            (path, meta.len(), meta.ino(), meta.mtime(), meta.mtime_nsec()).hash(&mut hash);
+        }
+    }
+    format!("{:016x}", hash.finish())
 }
 
 pub fn wtype() -> PathBuf {
@@ -54,6 +144,25 @@ pub fn start_labwc_or_skip(root: &Path, config: &str) -> Option<(DisplaySession,
         return None;
     }
     start_untyped_labwc_or_skip(root, config).map(|session| (session, wtype_bin))
+}
+
+/// A keyboard on a labwc session's seat until dropped. The seat has none of
+/// its own, and without one no window there gets the focus: a `wtype` that
+/// types brings its keyboard, and takes it along when it ends.
+pub struct Keyboard(Child);
+
+impl Keyboard {
+    pub fn hold(root: &Path, session: &DisplaySession, wtype: &Path) -> Self {
+        Self(session.isolated_command(root, &wtype.to_string_lossy()).expect("prepare the seat's keyboard")
+            .args(["-s", "120000", "-k", "Shift_L"]).spawn().expect("hold the seat's keyboard"))
+    }
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// A labwc session for a test that types nothing, so needs no `wtype`.
