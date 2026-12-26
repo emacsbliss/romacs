@@ -134,24 +134,44 @@
         (dolist (command '("cd /usr" "cd" "cd /:/usr")) (eshell-command-result command)))
       (should (equal names '("/:/usr" "/mock:local:~" "/mock:local:/usr"))))))
 
+(defun eshell-remote-command-tests--complete (&rest commands)
+  "Complete COMMANDS in an Eshell; return them and the names looked up."
+  (let ((asked nil) (complete (symbol-function 'completion-file-name-table)))
+    (with-temp-buffer
+      (eshell-mode)
+      (cl-letf (((symbol-function 'completion-file-name-table)
+                 (lambda (name pred action)
+                   (when (memq action '(nil t lambda)) (push name asked)) ; Others read no file.
+                   (funcall complete name pred action))))
+        (list (mapcar (lambda (command)
+                        (goto-char (point-max))
+                        (insert command)
+                        (completion-at-point)
+                        (substring-no-properties
+                         (string-trim-right (delete-and-extract-region eshell-last-output-end (point-max)))))
+                      commands)
+              asked)))))
+
 (ert-deftest eshell-remote-command-completes-absolute-names-on-the-host ()
   "They complete as they are typed, for programs and for Eshell's commands."
   (eshell-remote-command-tests--with-mock-dir
     (write-region "" nil (concat default-directory "a-long-name") nil 'silent)
-    (let ((asked nil) (complete (symbol-function 'completion-file-name-table)))
-      (with-temp-buffer
-        (eshell-mode)
-        (cl-letf (((symbol-function 'completion-file-name-table)
-                   (lambda (name pred action)
-                     (when (memq action '(nil t lambda)) (push name asked)) ; Others read no file.
-                     (funcall complete name pred action))))
-          (dolist (command '("*cat" "rm"))
-            (goto-char (point-max))
-            (insert command " " tmp "/a-lo")
-            (completion-at-point)
-            (should (string-suffix-p (concat command " " tmp "/a-long-name") (string-trim-right (buffer-string))))
-            (delete-region eshell-last-output-end (point-max))))
-        (should asked)
-        (should-not (seq-remove #'file-remote-p asked))))))
+    (pcase-let ((`(,completed ,asked) (eshell-remote-command-tests--complete (concat "*cat " tmp "/a-lo") (concat "rm " tmp "/a-lo"))))
+      (should (equal completed (list (concat "*cat " tmp "/a-long-name") (concat "rm " tmp "/a-long-name"))))
+      (should asked)
+      (should-not (seq-remove #'file-remote-p asked)))))
+
+(ert-deftest eshell-remote-command-completes-names-that-have-a-host ()
+  "A name from ~ or on another host is looked up as it is."
+  (eshell-remote-command-tests--with-mock-dir
+    (let* ((home (file-local-name (expand-file-name "/mock:local:~/")))
+           (file (let ((default-directory "/")) (make-temp-file (concat home "eshell-long-name-"))))
+           (typed (substring (file-name-nondirectory file) 0 -2)))
+      (unwind-protect
+          (pcase-let ((`(,completed ,asked)
+                       (eshell-remote-command-tests--complete (concat "cat ~/" typed) (concat "cat /mock:other:" home typed))))
+            (should (equal completed (list (concat "cat ~/" (file-name-nondirectory file)) (concat "cat /mock:other:" file))))
+            (should-not (seq-filter (lambda (name) (file-remote-p (file-local-name name))) asked)))
+        (delete-file file)))))
 
 ;;; eshell-remote-command-tests.el ends here

@@ -3429,7 +3429,8 @@ Returns t if successful."
     (comint--complete-file-name-data)))
 
 (defun comint-completion-file-name-table (string pred action)
-  (if (not (file-name-absolute-p string))
+  (if (or (not (file-name-absolute-p string))
+          (file-remote-p string))       ; Its host is `comint-file-name-prefix', or another.
       (completion-file-name-table string pred action)
     (cond
      ((memq action '(t lambda))
