@@ -32,13 +32,11 @@ fn rows_match_as_their_lines_do() {
     for (exact, fuzzy) in [
         ("alpha", "'alpha"), ("Alpha", "'Alpha"), ("ALPHA", "'ALPHA"), ("alpha one", "'alpha 'one"), ("beta !gamma", "'beta !gamma"),
         ("'alpha", "alpha"), ("^1", "^1"), ("two$", "two$"), ("alpha | gamma", "'alpha | 'gamma"), ("word\\ one", "'word\\ one"),
-        ("λόγος", "'λόγος"), ("ΛΌΓΟΣ", "'ΛΌΓΟΣ"), ("naïve word", "'naïve 'word"), ("k", "'k"), ("30", "'30"), ("zzq", "'zzq"), ("", ""),
+        ("λόγος", "'λόγος"), ("λογος", "'λογος"), ("ΛΟΓΟΣ", "'ΛΟΓΟΣ"), ("naive", "'naive"), ("nāive wórd", "'nāive 'wórd"), ("!λογος", "!λογος"), ("ΛΌΓΟΣ", "'ΛΌΓΟΣ"), ("naïve word", "'naïve 'word"), ("k", "'k"), ("30", "'30"), ("zzq", "'zzq"), ("", ""),
         ("6 w o r d", "'6 'w 'o 'r 'd"), ("a b c d e f g h i", "'a 'b 'c 'd 'e 'f 'g 'h 'i"), ("!alpha", "!alpha"), ("!'apa", "!'apa"),
     ] {
         assert_eq!(native(exact, ""), reference(fuzzy), "{exact}");
     }
-    // Completion finds "naïve" so, a row filter does not.
-    assert_eq!((native("naive", ""), reference("'naive")), ("nil".into(), "(9)".into()));
 }
 
 #[test]

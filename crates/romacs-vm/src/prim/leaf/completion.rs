@@ -359,23 +359,15 @@ impl Leaf<'_> {
 }
 
 impl Leaf<'_> {
-    /// QUERY compiled to fzf terms (`fzf`).  CASE is `smart` (a
+    /// QUERY compiled to fzf terms (`fzf`) without their accents, for
+    /// candidates decoded without theirs.  CASE is `smart` (a
     /// term with an upper-case letter respects case, others ignore it),
     /// nil (all respect it) or anything else (all ignore it).  The
     /// folding, when a term ignores case, comes back to decode the
     /// candidates with.
     pub(crate) fn fzf_query(&mut self, query: Value, case: Value, mode: fzf::Mode)
         -> std::result::Result<(fzf::Query, Option<CaseFold>), Fault> {
-        let mut query = self.fzf_terms(query, case, mode)?;
-        let mut fold = None;
-        self.fzf_fold(&mut query, &mut fold)?;
-        Ok((query, fold))
-    }
-
-    /// `fzf_query` for candidates decoded without their accents.
-    pub(crate) fn fzf_accentless_query(&mut self, query: Value, case: Value)
-        -> std::result::Result<(fzf::Query, Option<CaseFold>), Fault> {
-        let mut typed = self.fzf_terms(query, case, fzf::Mode::Fuzzy)?;
+        let mut typed = self.fzf_terms(query, case, mode)?;
         let (mut query, mut fold) = (typed.accentless(), None);
         self.fzf_fold(&mut typed, &mut fold)?;
         self.fzf_fold(&mut query, &mut fold)?;
@@ -403,25 +395,10 @@ impl Leaf<'_> {
         fold.map(|case| (case.canon, case.native))
     }
 
-    /// Add STRING's characters to CORPUS, folded too when FOLD, and without
-    /// their accents where it has any.
+    /// Add STRING to CORPUS as a candidate, folded too when FOLD, and once
+    /// more without its accents where it has any.
     pub(crate) fn fzf_decode(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
         -> std::result::Result<(), Fault> {
-        let ascii = self.fzf_extend(corpus, fold, string)?;
-        if !ascii && let Some(texts) = corpus.strip() && fold.is_some() {
-            for i in texts.folded.len()..texts.original.len() {
-                let folded = self.fold_code(fold.as_mut(), texts.original[i])?;
-                texts.folded.push(folded);
-            }
-        }
-        corpus.end();
-        Ok(())
-    }
-
-    /// `fzf_decode` of STRING as more of the candidate CORPUS is at, accents
-    /// and all; whether it is ASCII.
-    pub(super) fn fzf_extend(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
-        -> std::result::Result<bool, Fault> {
         let start = corpus.original.len();
         let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
         let ascii = view.bytes().is_ascii();
@@ -430,15 +407,34 @@ impl Leaf<'_> {
         } else {
             corpus.original.extend(view.chars());
         }
-        if let Some(case) = fold.as_mut() {
-            for i in start..corpus.original.len() {
-                let c = corpus.original[i];
-                let folded = match case.ascii.get(c as usize) { Some(&f) => f, None => self.fold_code(Some(&mut *case), c)? };
-                corpus.folded.push(folded);
-            }
+        self.fzf_fold_from(corpus, fold, start)?;
+        if !ascii && let Some(texts) = corpus.strip() {
+            self.fzf_fold_from(texts, fold, texts.folded.len())?;
         }
-        Ok(ascii)
+        corpus.end();
+        Ok(())
     }
+
+    /// Add STRING, without its accents only, to the candidate CORPUS is at.
+    pub(super) fn fzf_extend(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
+        -> std::result::Result<(), Fault> {
+        let start = corpus.original.len();
+        let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
+        corpus.extend_accentless(view.chars());
+        self.fzf_fold_from(corpus, fold, start)
+    }
+
+    /// Fold CORPUS's characters from START on, when FOLD.
+    fn fzf_fold_from(&self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, start: usize)
+        -> std::result::Result<(), Fault> {
+        let Some(case) = fold else { return Ok(()) };
+        for i in start..corpus.original.len() {
+            let folded = self.fold_code(Some(&mut *case), corpus.original[i])?;
+            corpus.folded.push(folded);
+        }
+        Ok(())
+    }
+
     /// A completion walk's INPUT, read once for the walk: what each
     /// candidate's prefix is compared with.
     pub(crate) fn completion_input(&self, input: Value, compares: bool) -> std::result::Result<CompletionInput, Fault> {

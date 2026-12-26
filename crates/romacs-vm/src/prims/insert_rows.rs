@@ -110,6 +110,7 @@ fn edit(cx: &mut Leaf<'_>, saved: &[Value], rows: crate::prim::leaf::PrintedRows
 // and word$ at the line's ends, !word not at all, a | b either.  A word with
 // an upper-case letter respects case.  A row's line is its CELLS, a list of
 // indices, with spaces between; a cell neither string nor integer is empty.
+// Accents, in either, make no difference (romacs-core's fzf/accents.rs).
 // Only COUNT rows from START are looked at.
 defsubr! { name = "romacs-match-rows", gnu = "romacs:list", effect = Reads,
 fn romacs_match_rows(cx, rows: Value, query: Value, cells: Value; optional start: Value, count: Value) {

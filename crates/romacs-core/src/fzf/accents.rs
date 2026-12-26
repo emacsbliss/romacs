@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MIT
-//! Matching without accents.  A candidate that has accents is kept a second
-//! time without them, and a query's terms lose theirs, so that `καφες` finds
-//! `καφές`.  What a match's rank and marks need of the text as written is
-//! asked here.  Case stays as it is: the caller folds it.
+//! Matching without accents, the one rule of completion and of every list's
+//! filter: a term finds a text whatever accents either has, so that `καφες`
+//! and `καφές` both find `καφες` and `καφές`.  Accents only rank: of two texts
+//! that match as well, the one that has a term as typed comes first.
+//!
+//! A filter keeps its rows in order, so it reads them without accents
+//! (`Corpus::extend_accentless`).  Where matches rank or are marked, a
+//! candidate that has accents is kept a second time without them, and what
+//! the text as written tells of a match is asked here.  Case stays as it is:
+//! the caller folds it.
 use super::{Corpus, Item, Kind, Query, Scratch, Term, algorithm::fuzzy_index, match_item};
 use crate::search_fold::{source_span, strip_char};
 
@@ -107,6 +113,13 @@ impl Accentless {
 }
 
 impl Corpus {
+    /// Add CODES without their accents to the candidate being appended.
+    pub fn extend_accentless(&mut self, codes: impl Iterator<Item = u32>) {
+        for code in codes {
+            strip_code(code, &mut |code| self.original.push(code));
+        }
+    }
+
     /// Keep the candidate being appended, whose codes are in ORIGINAL, without
     /// its accents too, before [`Self::end`].  The corpus those are in, for
     /// the caller to fold what it has just been given; None when there are none.
@@ -115,9 +128,7 @@ impl Corpus {
         let written = &self.original[start..];
         let texts = self.accentless.texts.get_or_insert_default();
         let from = texts.original.len();
-        for &code in written {
-            strip_code(code, &mut |code| texts.original.push(code));
-        }
+        texts.extend_accentless(written.iter().copied());
         if texts.original[from..] == *written {
             texts.original.truncate(from);
             return None;

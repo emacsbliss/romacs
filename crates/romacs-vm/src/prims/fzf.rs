@@ -50,7 +50,7 @@ fn filter(cx: &mut Leaf<'_>, heads: [Value; 2], query: Value, case: Value, paral
         None if parallel == Value::NIL => None,
         None => return Err(Fault::Wrong("integerp", parallel)),
     };
-    let (query, mut fold) = cx.fzf_accentless_query(query, case)?;
+    let (query, mut fold) = cx.fzf_query(query, case, fzf::Mode::Fuzzy)?;
     let key = Leaf::fzf_case_key(fold.as_ref());
     let mut index = candidates(cx, heads, key, stale, |cx, names| {
         let mut corpus = Corpus::default();
@@ -157,7 +157,7 @@ fn superseded(cx: &mut Leaf<'_>) -> Fault {
 // copies when COPY.
 defsubr! { name = "romacs--fzf-highlight", gnu = "romacs:fzf", effect = Reads,
 fn romacs_fzf_highlight(cx, strings: Value, query: Value, case: Value, face: Value; optional copy: Value, names: Value) {
-    let (query, mut fold) = cx.fzf_accentless_query(query, case)?;
+    let (query, mut fold) = cx.fzf_query(query, case, fzf::Mode::Fuzzy)?;
     let strings = elements(cx, strings)?;
     let names = names_for(cx, &strings, names)?;
     let mut scratch = Scratch::default();
