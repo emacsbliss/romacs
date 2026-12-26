@@ -48,14 +48,16 @@ impl RenderApp {
             }
         };
 
-        self.install_wgpu(PreparedGpu {
+        if let Err(error) = self.try_install_wgpu(PreparedGpu {
             window,
             instance,
             surface,
             adapter,
             device,
             queue,
-        });
+        }) {
+            tracing::error!("Failed to install wgpu during recovery: {error}");
+        }
     }
 
     /// A renderer is up on a new device: the models it draws and the
@@ -73,6 +75,13 @@ impl RenderApp {
     }
 
     pub(super) fn install_wgpu(&mut self, prepared: PreparedGpu) {
+        if let Err(error) = self.try_install_wgpu(prepared) {
+            tracing::error!("Failed to install wgpu: {error}");
+            self.startup_error = Some(error);
+        }
+    }
+
+    fn try_install_wgpu(&mut self, prepared: PreparedGpu) -> Result<(), String> {
         let PreparedGpu { window, instance, surface, adapter, device, queue } = prepared;
         let (backend, profile) = report_adapter(&adapter, &device);
         self.comms.tell(crate::thread_comm::Fact::AdapterChosen { software: profile.software });
@@ -86,7 +95,7 @@ impl RenderApp {
         crate::paint_host::trace_gpu("installing");
         let size = window.surface_size();
         let scale = self.comms.pixel_policy.effective_scale(window.scale_factor());
-        let config = configure_surface(&surface, &adapter, &device, size);
+        let config = configure_surface(&surface, &adapter, &device, size)?;
         let format = config.format;
         let mut renderer = WgpuRenderer::with_device(
             device.clone(), queue.clone(), format, px::narrow(scale),
@@ -108,6 +117,7 @@ impl RenderApp {
         if self.device_lost.installed() {
             self.comms.tell(crate::thread_comm::Fact::DisplayReset);
         }
+        Ok(())
     }
 
     /// Install FRAME's native window, tell the evaluator its size, and
@@ -282,22 +292,39 @@ fn native_window_on(
 ) -> Result<GuiFrameNativeWindowState, String> {
     super::frame_windows::enable_text_input(window.as_ref());
     let surface = gpu.instance.create_surface(window.clone()).map_err(|error| error.to_string())?;
-    let config = configure_surface(&surface, &gpu.adapter, &gpu.device, window.surface_size());
+    let config = configure_surface(&surface, &gpu.adapter, &gpu.device, window.surface_size())?;
     let scale = pixels.effective_scale(window.scale_factor());
     Ok(GuiFrameNativeWindowState::configured(window, surface, config, gpu.adapter.get_info().backend, scale))
 }
 
-/// SURFACE configured on DEVICE for USAGE at the window's physical SIZE:
-/// an sRGB format when it offers one, the pacing's present mode and the
-/// composite mode `composite_alpha_mode` picks.
+/// A surface can have no usable format after device loss. A minimized
+/// window still needs a format, but must wait for a resize to configure.
+fn surface_settings(
+    caps: &wgpu::SurfaceCapabilities,
+    backend: wgpu::Backend,
+    size: winit::dpi::PhysicalSize<u32>,
+) -> Result<(wgpu::TextureFormat, wgpu::CompositeAlphaMode, bool), String> {
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(wgpu::TextureFormat::is_srgb)
+        .or_else(|| caps.formats.first().copied())
+        .ok_or_else(|| "surface reported no supported texture formats".to_string())?;
+    let alpha_mode = composite_alpha_mode(&caps.alpha_modes, backend)
+        .ok_or_else(|| "surface reported no composite alpha modes".to_string())?;
+    Ok((format, alpha_mode, size.width > 0 && size.height > 0))
+}
+
 fn configure_surface(
     surface: &wgpu::Surface<'static>,
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
     size: winit::dpi::PhysicalSize<u32>,
-) -> wgpu::SurfaceConfiguration {
+) -> Result<wgpu::SurfaceConfiguration, String> {
     let caps = surface.get_capabilities(adapter);
-    let format = caps.formats.iter().copied().find(wgpu::TextureFormat::is_srgb).unwrap_or(caps.formats[0]);
+    let backend = adapter.get_info().backend;
+    let (format, alpha_mode, live_size) = surface_settings(&caps, backend, size)?;
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
@@ -305,13 +332,18 @@ fn configure_surface(
         width: size.width,
         height: size.height,
         present_mode: crate::presentation::pacing::present_mode(&caps.present_modes),
-        alpha_mode: composite_alpha_mode(&caps.alpha_modes, adapter.get_info().backend),
+        alpha_mode,
         view_formats: vec![],
         desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
     };
-    surface.configure(device, &config);
-    romacs_renderer_wgpu::diagnostics::surface_fingerprint(adapter, surface, &config);
-    config
+    if !blends_premultiplied(backend, alpha_mode) {
+        write_message(format_args!("romacs: surface composites {:?}, not pre-multiplied alpha; frame transparency renders opaque", caps.alpha_modes));
+    }
+    if live_size {
+        surface.configure(device, &config);
+        romacs_renderer_wgpu::diagnostics::surface_fingerprint(adapter, surface, &config);
+    }
+    Ok(config)
 }
 
 /// Whether the compositor blends a surface of BACKEND composed in MODE as
@@ -331,14 +363,14 @@ pub(super) fn blends_premultiplied(backend: wgpu::Backend, mode: wgpu::Composite
 /// A surface of BACKEND's composite mode, of its MODES: one that blends
 /// pre-multiplied colour, which `alpha' and `alpha-background' need, else
 /// the first, opaque in effect.
-pub(super) fn composite_alpha_mode(modes: &[wgpu::CompositeAlphaMode], backend: wgpu::Backend) -> wgpu::CompositeAlphaMode {
+pub(super) fn composite_alpha_mode(
+    modes: &[wgpu::CompositeAlphaMode],
+    backend: wgpu::Backend,
+) -> Option<wgpu::CompositeAlphaMode> {
     let blending = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
         .into_iter()
         .find(|mode| modes.contains(mode) && blends_premultiplied(backend, *mode));
-    blending.unwrap_or_else(|| {
-        write_message(format_args!("romacs: surface composites {modes:?}, not pre-multiplied alpha; frame transparency renders opaque"));
-        modes[0]
-    })
+    blending.or_else(|| modes.first().copied())
 }
 
 #[cfg(target_os = "linux")]
@@ -451,15 +483,30 @@ mod composite_alpha_tests {
 
     #[test]
     fn metal_blends_its_post_multiplied_layer_as_pre_multiplied() {
-        assert_eq!(composite_alpha_mode(&[Opaque, PostMultiplied], Metal), PostMultiplied);
+        assert_eq!(composite_alpha_mode(&[Opaque, PostMultiplied], Metal), Some(PostMultiplied));
         assert!(blends_premultiplied(Metal, PostMultiplied));
     }
 
     #[test]
     fn elsewhere_only_pre_multiplied_blends() {
-        assert_eq!(composite_alpha_mode(&[Opaque, PreMultiplied, PostMultiplied], Vulkan), PreMultiplied);
-        assert_eq!(composite_alpha_mode(&[Inherit, PostMultiplied], Vulkan), Inherit);
+        assert_eq!(composite_alpha_mode(&[Opaque, PreMultiplied, PostMultiplied], Vulkan), Some(PreMultiplied));
+        assert_eq!(composite_alpha_mode(&[Inherit, PostMultiplied], Vulkan), Some(Inherit));
         assert!(!blends_premultiplied(Vulkan, PostMultiplied));
         assert!(!blends_premultiplied(Metal, Opaque));
+    }
+
+    #[test]
+    fn empty_capabilities_fail_without_panicking_and_zero_size_defers_configure() {
+        let size = winit::dpi::PhysicalSize::new(640, 480);
+        let mut valid = wgpu::SurfaceCapabilities::default();
+        assert!(surface_settings(&valid, Vulkan, size).is_err());
+        valid.formats.push(wgpu::TextureFormat::Bgra8UnormSrgb);
+        valid.present_modes.push(wgpu::PresentMode::Fifo);
+        valid.alpha_modes.clear();
+        assert!(surface_settings(&valid, Vulkan, size).is_err());
+        valid.alpha_modes.push(Opaque);
+        let (_, _, configure_now) = surface_settings(&valid, Vulkan, winit::dpi::PhysicalSize::new(0, 480)).unwrap();
+        assert!(!configure_now, "0xN surface must not call surface.configure");
+        assert!(surface_settings(&valid, Vulkan, size).unwrap().2);
     }
 }

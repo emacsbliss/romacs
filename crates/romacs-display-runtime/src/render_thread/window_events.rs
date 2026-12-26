@@ -297,7 +297,7 @@ impl RenderApp {
         input: StartupInput,
         waker: Option<&winit::event_loop::EventLoopProxy>,
     ) -> bool {
-        if self.process_commands_with_waker(waker) { return true; }
+        if self.startup_error.is_some() || self.process_commands_with_waker(waker) { return true; }
         if focused && !input.tells_gain() { self.handle_native_focus(window, true); }
         for (event, arrival) in input.into_events() {
             if self.admit_window_event(window, &event, arrival.at) {
