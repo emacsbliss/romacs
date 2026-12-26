@@ -610,38 +610,29 @@ request's method, or says too which of several of one method it is.")
   "Whether this view waits for the answer to what it last asked by METHOD."
   (and (assoc method romacs-mail-view--asked) t))
 
-(defun romacs-mail--give-up (request)
-  "Have the daemon stop work on REQUEST, (KEY CONN . ID), if it is asked still.
-Its reply comes all the same, for whoever counts them."
-  (pcase-let ((`(,_ ,conn . ,id) request))
-    (when (and id (eq conn romacs-mail--conn) (romacs-mail-connected-p)
-               (gethash id (romacs-mail--conn-pending conn))
-               (seq-contains-p (gethash "capabilities" (romacs-mail--conn-hello conn)) "cancel" #'equal))
-      (romacs-mail-request "cancel" (romacs-agent-rpc-object "id" id)))))
+(defun romacs-mail--cancel (conn id)
+  "Have the daemon at CONN stop work on request ID, unless that is answered."
+  (when (and id (eq conn romacs-mail--conn) (gethash id (romacs-mail--conn-pending conn))
+             (seq-contains-p (gethash "capabilities" (romacs-mail--conn-hello conn)) "cancel" #'equal))
+    (romacs-mail-request "cancel" (romacs-agent-rpc-object "id" id))))
 
 (defun romacs-mail-view-request (method params callback &optional key)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
 A reply to a request before the last by KEY, METHOD unless given, or to a
-mode before this, is dropped, and the daemon need not finish that request."
-  (let* ((view (current-buffer)) (key (or key method)) (request (list key nil))
-         (before (alist-get key romacs-mail-view--asked nil nil #'equal)))
+mode before this, is dropped, and the former is cancelled."
+  (let* ((view (current-buffer)) (key (or key method)) (request (list key))
+         (before (cdr (alist-get key romacs-mail-view--asked nil nil #'equal))))
     (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
-    (when before (romacs-mail--give-up before))
-    (romacs-mail-view--send
-     request
-     method params
-     (lambda (result err)
-       (when (and (buffer-live-p view)
-                  (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
-         (with-current-buffer view
-           (romacs-mail-view-forget key)
-           (funcall callback result err)
-           (romacs-mail-point-drawn (and (not err) request))))))))
-
-(defun romacs-mail-view--send (request method params callback)
-  "Send METHOD with PARAMS and CALLBACK, and note in REQUEST which that is."
-  (let ((id (romacs-mail-request method params callback)))
-    (setcdr request (cons romacs-mail--conn id))))
+    (romacs-mail--cancel (car before) (cdr before))
+    (let ((id (romacs-mail-request method params
+               (lambda (result err)
+                 (when (and (buffer-live-p view)
+                            (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
+                   (with-current-buffer view
+                     (romacs-mail-view-forget key)
+                     (funcall callback result err)
+                     (romacs-mail-point-drawn (and (not err) request))))))))
+      (setcdr request (cons romacs-mail--conn id)))))
 
 (defun romacs-mail-view-await (method)
   "Let the answer to what this view last asked by METHOD put another mail at

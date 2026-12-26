@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-mail)
 (require 'romacs-mail-search-state)
 
 (defun romacs-mail-search-state-tests--after (steps)
@@ -139,4 +140,33 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
                      (list steps (and adopted (list query (list query nil nil)))))))))
 
 (provide 'romacs-mail-search-state-tests)
+;; Red when each key's search is worked through before the last one's.
+(ert-deftest romacs-mail-search-of-the-last-key-gives-up-that-before ()
+  (let* ((conn (romacs-mail--conn-make :hello (romacs-agent-rpc-object "capabilities" ["search" "cancel"])))
+         (romacs-mail--conn conn) (sent nil) (shown nil))
+    (cl-letf (((symbol-function 'romacs-mail--socket-live-p) #'always)
+              ((symbol-function 'romacs-agent-rpc-send)
+               (lambda (_rpc request)
+                 (push (list (gethash "id" request) (gethash "method" request) (gethash "id" (gethash "params" request))) sent))))
+      (romacs-mail--ready conn)
+      (cl-flet ((ask (key) (romacs-mail-view-request "search" (romacs-agent-rpc-object) (lambda (&rest _) (push key shown))))
+                (answered (id) (romacs-mail--receive conn (romacs-agent-rpc-object "id" id "result" (romacs-agent-rpc-object)))))
+        (setq sent nil)
+        (with-temp-buffer
+          (ask 'k) (ask 'ka)
+          (pcase-let ((`((,last "search" ,_) (,_ "cancel" ,cancelled) (,first "search" ,_)) sent))
+            (should (equal cancelled first))
+            (answered first)
+            (should-not shown)
+            (answered last)
+            (should (equal shown '(ka))))
+          ;; That one was answered: there is nothing to give up.
+          (setq sent nil)
+          (ask 'kaf)
+          (should (equal (mapcar #'cadr sent) '("search"))))
+        ;; Nor is another view's.
+        (setq sent nil)
+        (with-temp-buffer (ask 'other))
+        (should (equal (mapcar #'cadr sent) '("search")))))))
+
 ;;; romacs-mail-search-state-tests.el ends here
