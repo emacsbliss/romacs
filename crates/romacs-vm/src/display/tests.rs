@@ -30,7 +30,7 @@ fn busy_badge_plate_uses_the_visible_minibuffer_host() {
     let background = vm.intern("background-color");
     let ink = vm.eval_source_raw(r##""#293842""##).unwrap();
     let top = vm.selected_top_frame();
-    let geometry = crate::frame::ChildGeometry { left: 10, top: 10, width: 280, height: 80, border: 0 };
+    let geometry = crate::frame::ChildGeometry { left: 10, top: 10, width: 280, height: 80, border: 0, input_room: [0; 2] };
     let child = vm.allocate_child_frame(top, vm.buffer_cell(), geometry, vec![(background, ink)]).unwrap();
     let child_id = vm.frame(child).unwrap().id;
     vm.frame_mut(child).unwrap().visible = true;

@@ -256,21 +256,24 @@ chrome's bottom layers end and `window' has no placement."
 ;; The panel over a box, on a frame 600 pixels high with lines of 25.  Defects:
 ;; it moves off the field it opened over as what is typed draws the page anew,
 ;; as its rows have no room below, or where a frame of another size had it; or
-;; it is not as high as the field, which shows behind it.
+;; it is not as high as the field, which shows behind it; or its input has less
+;; room under it than over it, or keeps an empty line; or a prompt after it has
+;; that room or its window, or is one that shrinks.
 
 (defvar romacs-complete-placement-tests--outer nil "The panel's outer edges: (LEFT TOP WIDTH HEIGHT).")
 
 (defmacro romacs-complete-placement-tests--in-prompt (&rest body)
   "BODY in a prompt, its panel at `romacs-complete-placement-tests--outer'."
   (declare (indent 0) (debug t))
-  `(let ((border 1) (romacs-complete-placement-tests--outer (list 0 0 0 0)) (romacs-complete--looks nil)
+  `(let ((parameters (list '(child-frame-border-width . 1))) (romacs-complete-placement-tests--outer (list 0 0 0 0)) (romacs-complete--looks nil)
          (romacs-complete--layer 'panel) (romacs-complete-count 12) (romacs-complete-file-preview nil))
      (cl-letf (((symbol-function 'frame-parent) (lambda (&rest _) 'root))
                ((symbol-function 'frame-live-p) (lambda (frame) (eq frame 'panel)))
                ((symbol-function 'frame-visible-p) (lambda (frame) (eq frame 'panel)))
-               ((symbol-function 'frame-parameter) (lambda (_ name) (and (eq name 'child-frame-border-width) border)))
-               ((symbol-function 'modify-frame-parameters)
-                (lambda (_ parameters) (setq border (alist-get 'child-frame-border-width parameters))))
+               ((symbol-function 'frame-parameter) (lambda (_ name) (alist-get name parameters)))
+               ((symbol-function 'modify-frame-parameters) (lambda (_ new) (setq parameters (append new parameters))))
+               ((symbol-function 'default-font-height) (lambda () 25))
+               ((symbol-function 'minibuffer-selected-window) (lambda () 'page))
                ((symbol-function 'romacs-complete--frame) (lambda () (romacs-complete--look 'panel) 'panel))
                ((symbol-function 'frame-char-height) (lambda (&rest _) 25))
                ((symbol-function 'frame-char-width) (lambda (&rest _) 10))
@@ -291,8 +294,8 @@ chrome's bottom layers end and `window' has no placement."
                   (setcar (cdr romacs-complete-placement-tests--outer) top)))
                ((symbol-function 'set-frame-size)
                 (lambda (_ width height &rest _)
-                  (setcdr (cdr romacs-complete-placement-tests--outer)
-                          (list (+ width (* 2 border)) (+ height (* 2 border)))))))
+                  (let ((borders (* 2 (alist-get 'child-frame-border-width parameters))))
+                    (setcdr (cdr romacs-complete-placement-tests--outer) (list (+ width borders) (+ height borders)))))))
        (with-temp-buffer ,@body))))
 
 (defun romacs-complete-placement-tests--placed (rows)
@@ -301,16 +304,21 @@ chrome's bottom layers end and `window' has no placement."
   romacs-complete-placement-tests--outer)
 
 (ert-deftest romacs-complete-panel-stays-on-the-box-it-is-given ()
-  "With glass and without: the box's room is the panel's border."
+  "With glass and without: the box's room is the panel's border, over its input
+and under it."
   (dolist (romacs-layer-glass '(t nil))
     (romacs-complete-placement-tests--in-prompt
-      (let ((place '(34 59 900 57 14)) (asked 0))
+      (let ((place '(34 59 900 57 14)) (asked 0) (resize-mini-windows 'grow-only))
         (setq-local romacs-complete-position (lambda () (incf asked) place))
         ;; Alone the input is the box, and candidates only add to its foot.
         (should (equal (romacs-complete-placement-tests--placed 0) '(34 59 900 57)))
-        (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 82)))
+        (should (equal (alist-get 'romacs-input-room parameters) '(0 . 0)))
+        (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 98)))
+        (should (equal (alist-get 'romacs-input-room parameters) '(0 . 16)))
+        (should (eq (alist-get 'romacs-layer-anchor parameters) 'page))
+        (should (eq resize-mini-windows t))
         (setq place '(34 450 900 57 14))
-        (should (equal (romacs-complete-placement-tests--placed 3) '(34 59 900 132)))
+        (should (equal (romacs-complete-placement-tests--placed 3) '(34 59 900 148)))
         (should (= asked 1))
         ;; What ends a read has it asked again.  There all have no room.
         (romacs-complete--prompt-clear-metrics)
@@ -323,7 +331,23 @@ chrome's bottom layers end and `window' has no placement."
         (romacs-complete--prompt-clear-metrics)
         (pcase-let ((`(,left ,top ,width ,height) (romacs-complete-placement-tests--placed 12)))
           (should (equal (list left top width) '(34 540 900)))
-          (should (<= 57 height 60)))))))
+          (should (<= 57 height 60))
+          ;; Room under the input would have the frame taller, and so off its parent.
+          (should (<= (+ 57 (cdr (alist-get 'romacs-input-room parameters))) height)))
+        ;; Its text begins less far in than under its top.
+        (setq place '(34 59 900 61 14 16))
+        (romacs-complete--prompt-clear-metrics)
+        (should (equal (romacs-complete-placement-tests--placed 0) '(34 59 900 61)))
+        (should (equal (alist-get 'romacs-input-room parameters) '(2 . 2)))
+        (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 102)))
+        (should (equal (alist-get 'romacs-input-room parameters) '(2 . 18)))
+        (should (= (alist-get 'child-frame-border-width parameters) 16))
+        ;; The next prompt is of the whole frame.
+        (with-temp-buffer
+          (romacs-complete-placement-tests--placed 3)
+          (should (eq resize-mini-windows 'grow-only))
+          (should-not (alist-get 'romacs-input-room parameters))
+          (should-not (alist-get 'romacs-layer-anchor parameters)))))))
 
 (ert-deftest romacs-complete-box-is-its-own-prompt-s ()
   "A resize, which another buffer's turn sees, moves its panel to where the box
