@@ -22,14 +22,11 @@ impl Vm {
     /// `signal_after_change` defers the current buffer's change under
     /// `combine-after-change-calls`: `before-change-functions` is nil or
     /// only a local `syntax-ppss-flush-cache` over a nil default, and the
-    /// buffer has no overlays. A change that met no overlay's or text's
-    /// HOOKS also joins those already waiting: they are kept as distances
-    /// from the ends of the text, which it moves.
-    pub(crate) fn after_change_deferred(&mut self, hooks: bool) -> Faulty<bool> {
+    /// buffer has no overlays.
+    pub(crate) fn after_change_deferred(&mut self) -> Faulty<bool> {
         let combine_slot = self.known_slot(Known::CombineAfterChangeCalls);
         let before_slot = self.known_slot(Known::BeforeChangeFunctions);
         if self.change_value(combine_slot)? == Value::NIL { return Ok(false); }
-        if !hooks && self.after_changes_pending()? { return Ok(true); }
         let before = self.change_value(before_slot)?;
         if before != Value::NIL && !self.only_ppss_flush(before, before_slot)? { return Ok(false); }
         let index = self.buffer_index().map_err(Fault::Error)?;
@@ -55,6 +52,14 @@ impl Vm {
         if !self.changes_pending_in(slot)? { return Ok(false); }
         let buffer = self.slot("romacs--combined-changes-buffer");
         Ok(self.change_value(buffer)? == self.buffer_cell())
+    }
+
+    /// Deferred changes of the current buffer must be run before its next
+    /// one, which may not join them: they are kept as distances from the
+    /// ends of the text, which that change moves. HOOKS are the text's own,
+    /// which can make the overlay that keeps it from joining.
+    pub(crate) fn after_changes_run_first(&mut self, hooks: bool) -> Faulty<bool> {
+        Ok(self.after_changes_pending()? && !self.change_inhibited()? && (hooks || !self.after_change_deferred()?))
     }
 
     /// Any buffer's deferred changes wait in SLOT, the Lisp half's queue.

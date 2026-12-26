@@ -33,8 +33,8 @@ fn an_insertion_with_change_hooks_enters_few_calls() {
 }
 
 /// Under `combine-after-change-calls` a change that an overlay made since
-/// keeps from being deferred joins those waiting. Run after it, they would
-/// be counted from the end it moved: once `(3 1 -4)`, a length below zero.
+/// keeps from being deferred runs those waiting first. Run after it, they
+/// were counted from the end it moved: `(3 1 -4)`, a length below zero.
 #[test]
 fn a_change_beside_a_new_overlay_keeps_its_place_among_those_waiting() {
     let mut vm = Vm::new();
@@ -45,5 +45,24 @@ fn a_change_beside_a_new_overlay_keeps_its_place_among_those_waiting() {
         (goto-char 3) (insert \"AB\") (make-overlay 1 2) (delete-region 6 10))
       (combine-after-change-execute)
       (list (buffer-string) heard))").unwrap();
-    assert_eq!(heard.display().unwrap(), "(\"01AB2789\" ((3 6 5)))");
+    assert_eq!(heard.display().unwrap(), "(\"01AB2789\" ((6 6 4) (3 5 0)))");
+}
+
+/// A change that may not wait runs those waiting first, while they still
+/// count from the end they were made at: its own before hooks may make the
+/// overlay whose hooks it then has to run, as `sgml-electric-tag-pair-mode`'s.
+#[test]
+fn a_change_with_hooks_runs_those_waiting_first() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let heard = vm.eval_source("(with-temp-buffer (insert \"0123456789\") (setq heard nil)
+      (set (make-local-variable 'after-change-functions) (list (lambda (b e l) (setq heard (cons (list b e l) heard)))))
+      (let ((combine-after-change-calls t))
+        (goto-char 3) (insert \"AB\")
+        (set (make-local-variable 'before-change-functions)
+             (list (lambda (b e) (setq heard (cons 'before heard)) (overlay-put (make-overlay b e) 'modification-hooks (list #'ignore)))))
+        (delete-region 6 10))
+      (combine-after-change-execute)
+      (list (buffer-string) (nreverse heard)))").unwrap();
+    assert_eq!(heard.display().unwrap(), "(\"01AB2789\" ((3 5 0) before (6 6 4)))");
 }
