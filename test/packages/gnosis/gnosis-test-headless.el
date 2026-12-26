@@ -192,6 +192,14 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
           (should (= 1 (plist-get summary :first-success)))
           (should (= 1 (plist-get summary :retry-success))))))))
 
+(ert-deftest gnosis-headless-cloze-prefers-exact-remaining-answer ()
+  (gnosis-test-headless
+    (let* ((answers '("care" "cure" "cute"))
+           (id (gnosis-test-headless--add "cloze" "care cure cute" '("" "" "") answers))
+           (token (plist-get (gnosis-headless-start :thema-ids (list id) :limit 1) :token)))
+      (should (eq t (plist-get (gnosis-headless-answer token "cure; cute; care") :correct)))
+      (should (= 1 (car (gnosis-review-cloze--input answers "cure")))))))
+
 (ert-deftest gnosis-headless-cloze-requires-one-answer-per-blank ()
   (gnosis-test-headless
     (gnosis-test-headless--deck)
