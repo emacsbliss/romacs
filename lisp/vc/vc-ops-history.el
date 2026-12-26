@@ -138,10 +138,19 @@ of each commit after BASE up to REVISION."
   (interactive (list (vc-ops-read-revision "Reset to: ")))
   (vc-ops--reset revision 'mixed))
 
-(defun vc-ops--tracked-changes (status)
-  "The tracked files that STATUS (the backend's `status') has changed."
-  (seq-uniq (mapcar (lambda (f) (plist-get f :file))
-                    (seq-remove (lambda (f) (eq (plist-get f :section) 'untracked)) (plist-get status :files)))))
+(defun vc-ops--on-disk (root file)
+  "ROOT's FILE and which very file it is on disk now: another after any write."
+  (cons file (vc-change--file-identity (file-attributes (vc-change-path file root)))))
+
+(defun vc-ops--tracked-changes (root status)
+  "The tracked files of ROOT that STATUS (the backend's `status') has
+changed, each with its changes as they are: its index entries' ids, and
+the file on disk."
+  (mapcar (lambda (entries)
+            (cons (vc-ops--on-disk root (car entries))
+                  (mapcar (lambda (f) (list (plist-get f :section) (plist-get f :old-oid) (plist-get f :new-oid))) (cdr entries))))
+          (seq-group-by (lambda (f) (plist-get f :file))
+                        (seq-remove (lambda (f) (eq (plist-get f :section) 'untracked)) (plist-get status :files)))))
 
 (defun vc-ops--hard-question (id lost overwritten)
   "The question before a hard reset to ID losing the changes of LOST files
@@ -155,8 +164,8 @@ and overwriting OVERWRITTEN untracked ones."
 
 (defun vc-ops--hard-losses (root id finish then)
   "Give THEN what a hard reset of ROOT to ID takes now, as (HEAD BRANCH
-CHANGED OVERWRITTEN): the paths of the tracked files with changes and of
-the untracked ones in the way."
+CHANGED OVERWRITTEN): the tracked files with changes, as
+`vc-ops--tracked-changes' has them, and the untracked ones in the way."
   (vc-ops-step
    finish root 'status nil
    (vc-ops-then
@@ -168,7 +177,8 @@ the untracked ones in the way."
         finish
         (lambda (overwritten)
           (funcall then (list (plist-get status :oid) (plist-get status :branch)
-                              (vc-ops--tracked-changes status) overwritten)))))))))
+                              (vc-ops--tracked-changes root status)
+                              (mapcar (lambda (file) (vc-ops--on-disk root file)) overwritten))))))))))
 
 (defun vc-ops--reset-hard-as-asked (root id losses finish)
   "Reset ROOT hard to ID, taking no more than LOSSES (`vc-ops--hard-losses'),

@@ -1199,6 +1199,28 @@ READ is the backend function reading it."
       (should-not (vc-ops-tests--do t #'vc-ops-reset-hard "HEAD^"))
       (should (equal (vc-ops-tests--read root "a.txt") "one\n")))))
 
+;; The same files, but another change in them than the one asked about.
+(ert-deftest vc-ops-reset-hard-loses-no-later-edit-of-a-changed-file ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--commit root "a.txt" "two\n" "two")
+    (vc-ops-tests--write root "a.txt" "work\n")
+    (cl-flet ((refused-after (change)
+                (should (string-match-p "changed meanwhile"
+                                        (or (vc-ops-tests--do (lambda (_) (funcall change) t) #'vc-ops-reset-hard "HEAD^") "")))))
+      (refused-after (lambda () (vc-ops-tests--write root "a.txt" "more\n")))
+      (should (equal (vc-ops-tests--read root "a.txt") "more\n"))
+      ;; Staged as something else, the file on disk the same.
+      (vc-ops-tests--git root "add" "a.txt")
+      (vc-ops-tests--write root "a.txt" "disk\n")
+      (refused-after (lambda ()
+                       (let ((id (with-temp-buffer
+                                   (insert "staged\n")
+                                   (let ((default-directory root))
+                                     (call-process-region nil nil "git" t t nil "hash-object" "-w" "--stdin"))
+                                   (string-trim (buffer-string)))))
+                         (vc-ops-tests--git root "update-index" "--cacheinfo" (format "100644,%s,a.txt" id)))))
+      (should (equal (vc-ops-tests--git root "show" ":a.txt") "staged")))))
+
 (ert-deftest vc-ops-occupied-names-what-is-in-the-way ()
   (pcase-dolist (`(,tracked ,others ,there ,expected)
                  '((("a") ("a" "b") nil ("a"))
