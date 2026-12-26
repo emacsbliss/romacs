@@ -97,6 +97,14 @@ impl FindState {
         self.load_book(index, true);
     }
 
+    /// Retry after a failed refresh at the writer's regular interval.
+    /// Keystrokes keep using the previous book without retrying a failed disk.
+    pub(super) fn retry_book(&self, index: &Path) {
+        if matches!(hold(&self.book.state).read, Read::Failed(_)) {
+            self.load_book(index, false);
+        }
+    }
+
     fn load_book(&self, index: &Path, changed: bool) {
         {
             let mut state = hold(&self.book.state);
@@ -107,7 +115,7 @@ impl FindState {
                 }
                 return;
             }
-            if !changed && state.current.is_some() {
+            if !changed && state.current.is_some() && !matches!(state.read, Read::Failed(_)) {
                 return;
             }
             state.read = Read::Loading;
@@ -250,6 +258,24 @@ mod tests {
         assert_eq!(reply["id"], 1);
         assert_eq!(reply["result"]["addresses"][0]["address"], "a@example.test");
         handle.stop();
+    }
+
+    #[test]
+    fn failed_refresh_serves_previous_contacts_until_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("index.sqlite");
+        let find = FindState::default();
+        let slot = &find.book;
+        let old = Arc::new(Book::default());
+        slot.publish(Ok(Arc::clone(&old)));
+        slot.publish(Err(MailError::Internal("unavailable index".into())));
+        assert!(Arc::ptr_eq(&slot.wait().unwrap(), &old));
+        drop(crate::db::schema::open_writer(&db).unwrap());
+        find.retry_book(&db);
+        let (state, _) = slot.ready.wait_timeout_while(hold(&slot.state), Duration::from_secs(5), |s| {
+            matches!(s.read, Read::Loading)
+        }).unwrap();
+        assert!(!Arc::ptr_eq(state.current.as_ref().unwrap(), &old));
     }
 
     #[test]
