@@ -2,25 +2,31 @@
 use super::Frame;
 use romacs_core::window_geometry::{CellSize, Rect};
 
-/// What a mini-window shows (xdisp.c `resize_mini_window`): LINES rows, each
-/// ROW pixels tall, or as tall as the frame's line where that is None.
+/// How tall a mini-window is: LINES of its frame's, which follow the frame's
+/// font, and PIXELS more where rows of another height do not fill them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
-pub(crate) struct MiniRows {
-    pub lines: u32,
-    pub row: Option<u32>,
+pub(crate) struct MiniHeight {
+    lines: u32,
+    pixels: u32,
 }
 
-impl MiniRows {
-    pub const ONE: Self = Self { lines: 1, row: None };
+impl MiniHeight {
+    pub const LINE: Self = Self { lines: 1, pixels: 0 };
 
-    /// The pixels they take on a frame whose line is LINE tall.
-    pub fn height(self, line: u32) -> u32 { self.lines.max(1).saturating_mul(self.row.unwrap_or(line)) }
+    /// PIXELS, one line at least, on a frame whose line is LINE tall.
+    pub fn new(pixels: u32, line: u32) -> Self {
+        let (pixels, line) = (pixels.max(line), line.max(1));
+        Self { lines: pixels / line, pixels: pixels % line }
+    }
 
-    /// These rows once the display takes LINES of them, each ROW tall on a
-    /// frame whose line is LINE: fewer only where EXACT, but always as tall
-    /// as they are drawn.
-    pub fn refit(self, lines: u32, row: u32, line: u32, exact: bool) -> Self {
-        Self { lines: if exact { lines } else { lines.max(self.lines) }, row: (row != line).then_some(row) }
+    /// Its pixels on a frame whose line is LINE tall.
+    pub fn pixels(self, line: u32) -> u32 { self.lines.saturating_mul(line).saturating_add(self.pixels) }
+
+    /// This height once the rows shown take WANTED pixels (xdisp.c
+    /// `resize_mini_window`): what it grew to before stays, up to MOST,
+    /// unless EXACT.
+    pub fn refit(self, wanted: u32, most: u32, line: u32, exact: bool) -> Self {
+        Self::new(if exact { wanted } else { wanted.max(self.pixels(line).min(most)) }, line)
     }
 }
 
@@ -40,8 +46,8 @@ pub(crate) struct TopGeometry {
     pub device_scale: f32,
     pub width: u32,
     pub height: u32,
-    /// The rows its mini-window has room for.
-    pub mini: MiniRows,
+    /// What its mini-window grew to, whoever hosts it.
+    pub mini: MiniHeight,
     /// The pixels the last layout left below the root windows for the
     /// mini-window: none while a child frame hosts it.
     pub mini_reserved: u32,
@@ -53,7 +59,7 @@ pub(crate) struct TopGeometry {
 }
 impl Default for TopGeometry {
     fn default() -> Self {
-        Self { device_scale: 1.0, width: 640, height: 480, mini: MiniRows::ONE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
+        Self { device_scale: 1.0, width: 640, height: 480, mini: MiniHeight::LINE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
     }
 }
 

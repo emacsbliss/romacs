@@ -198,19 +198,31 @@ fn a_rows_end_keeps_the_width_of_its_continuation_glyph() {
     eval(&mut vm, "(with-current-buffer (window-buffer (minibuffer-window)) (kill-local-variable 'buffer-display-table))");
 }
 
-/// Character cells whose font "Wide" advances two, and any other a pixel
-/// less than the frame's column, as one rounded otherwise does.
+/// Character cells whose font "Wide" advances two and "Tall" is twice as
+/// tall; any other advances a pixel less than the frame's column, as one
+/// rounded otherwise does.
 struct Fonts(romacs_layout::LayoutEngine);
 
 impl romacs_vm::LayoutHost for Fonts {
     fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured, String> {
         let mut measured = self.0.measure(input, columns)?;
-        let wide = input.faces[0].family == "Wide";
-        for (advance, _) in &mut measured.glyphs { *advance = if wide { *advance * 2 } else { *advance - 1 } }
+        let family = input.faces[0].family.as_str();
+        for (advance, _) in &mut measured.glyphs { *advance = if family == "Wide" { *advance * 2 } else { *advance - 1 } }
+        if family == "Tall" { for height in &mut measured.face_heights { *height *= 2; } }
         Ok(measured)
     }
     fn lay_out(&mut self, frame: &romacs_layout_input::FrameSnapshot, columns: &dyn romacs_layout_input::Columns) -> Result<Vec<romacs_vm::WindowEnd>, String> { self.0.lay_out(frame, columns) }
     fn query(&mut self, view: &dyn romacs_layout_input::TextView, ctx: &romacs_layout_input::WindowCtx<'_>, columns: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply, String> { self.0.query(view, ctx, columns, query) }
+}
+
+/// Have the minibuffer's buffer in the font FAMILY.
+fn in_font(vm: &mut Vm, family: &str) {
+    eval(vm, &format!("(with-current-buffer (window-buffer (minibuffer-window)) (set (make-local-variable 'face-remapping-alist) '((default :family \"{family}\"))))"));
+}
+
+/// Have it in the frame's font again.
+fn plain(vm: &mut Vm) {
+    eval(vm, "(with-current-buffer (window-buffer (minibuffer-window)) (kill-local-variable 'face-remapping-alist))");
 }
 
 /// A row holds what its buffer's own font lets it, though that is as tall
@@ -224,8 +236,33 @@ fn a_rows_columns_are_as_wide_as_its_buffers_font() {
     assert_eq!(mini(&mut vm).1, 2 * LINE, "82 of the frame's columns pass its 80");
     show(&mut vm, &"y".repeat(60));
     assert_eq!(mini(&mut vm).1, LINE);
-    eval(&mut vm, "(with-current-buffer (window-buffer (minibuffer-window)) (set (make-local-variable 'face-remapping-alist) '((default :family \"Wide\"))))");
+    in_font(&mut vm, "Wide");
     assert_eq!(mini(&mut vm).1, 2 * LINE, "60 twice as wide do not fit");
+}
+
+/// An active minibuffer keeps the pixels it grew to when its text gets
+/// another size, within the maximum, and shows the end that fits in them.
+#[test]
+fn a_grown_minibuffer_keeps_its_pixels_as_its_text_is_zoomed() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only romacs--minibuf-level 1)");
+    show(&mut vm, "1\n2\n3\n4\n5");
+    assert_eq!(mini(&mut vm).1, 5 * LINE);
+    in_font(&mut vm, "Tall");
+    let (text, height, _, start, _) = mini(&mut vm);
+    assert_eq!((height, &text[start..]), (5 * LINE, "4\n5"), "two rows twice as tall fit in the maximum");
+    plain(&mut vm);
+    let (_, height, _, start, _) = mini(&mut vm);
+    assert_eq!((height, start), (5 * LINE, 0));
+    // One row twice as tall, then as before: it keeps what it grew to.
+    show(&mut vm, "");
+    assert_eq!(mini(&mut vm).1, LINE);
+    show(&mut vm, "1");
+    in_font(&mut vm, "Tall");
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+    plain(&mut vm);
+    assert_eq!(mini(&mut vm).1, 2 * LINE, "no shorter while it is read in");
 }
 
 /// Ad hoc scrolling starts at the screen row that shows the last

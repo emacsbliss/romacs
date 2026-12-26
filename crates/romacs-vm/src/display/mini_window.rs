@@ -434,9 +434,9 @@ impl Vm {
         Ok(rows(reserved))
     }
 
-    /// The most rows, each ROW tall, `max-mini-window-height` lets a
-    /// mini-window on a frame TOTAL pixels tall have: one at least.
-    fn most_mini_rows(&mut self, total: u32, row: u32) -> Result<u32> {
+    /// The most pixels `max-mini-window-height` lets a mini-window on a frame
+    /// TOTAL pixels tall have: a line at least.
+    fn most_mini_height(&mut self, total: u32) -> Result<u32> {
         let line = self.window_state.line.max(1);
         let slot = self.known_slot(crate::known::Known::MaxMiniWindowHeight);
         let limit = self.variable_value(slot)?;
@@ -446,7 +446,7 @@ impl Vm {
                 u32::try_from(n.max(0)).unwrap_or(u32::MAX).saturating_mul(line)
             }),
         };
-        Ok((most.clamp(line, total.max(line)) / row).max(1))
+        Ok(most.clamp(line, total.max(line)))
     }
 
     /// xdisp.c `resize_mini_window`: give the mini-window the rows its
@@ -481,7 +481,8 @@ impl Vm {
         let spliced = self.splice_overlay_strings(mini, buffer, &text)?;
         let table = self.display_faces_for(mini, buffer)?;
         let [row, column] = self.default_cell(&table);
-        let max_lines = self.most_mini_rows(self.top_geometry(root)?.height, row)?;
+        let most = self.most_mini_height(self.top_geometry(root)?.height)?;
+        let max_lines = (most / row).max(1);
         let starts = self.mini_row_starts(mini, buffer, (width, column), &spliced.text)?;
         let lines = starts.len();
         if lines > max_lines as usize && adhoc {
@@ -497,7 +498,7 @@ impl Vm {
         // grow-only's shrink to one line, then the next cycle's growth
         // (window.c shrink_mini_window), in one step.
         let exact = mode != self.known_symbol(crate::known::Known::GrowOnly) || empty || self.minibuffer_level_here() <= 0;
-        let new = old.refit(lines, row, self.window_state.line.max(1), exact);
+        let new = old.refit(lines.saturating_mul(row), most, self.window_state.line.max(1), exact);
         if new != old { self.top_geometry_mut(root)?.mini = new; }
         Ok(new != old)
     }

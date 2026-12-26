@@ -3,14 +3,15 @@
 use romacs_core::window_geometry::{self, CellSize, PlanNode, Rect, Sides, SplitAxis, TopFrameChrome};
 
 use super::{HeaderPlacement, ROOT, Window, placement::{self, PaneWant}};
-use crate::{Result, Value, Vm, coordinates, data::Object, frame::MiniRows, known::Known};
+use crate::{Result, Value, Vm, coordinates, data::Object, frame::MiniHeight, known::Known};
 
 /// A box in pixels: (x, y, width, height).
 type PixelBox = (u32, u32, u32, u32);
 
 struct TopFrameLayout {
-    /// The mini-window's rows this layout has room for, and the pixels it has.
-    mini: MiniRows,
+    /// The mini-window's height this layout has room for, and what it takes
+    /// of this frame.
+    mini: MiniHeight,
     mini_height: u32,
     geometry: Vec<(Value, Rect)>,
 }
@@ -60,21 +61,21 @@ impl Vm {
         if minibuffer != w { return Err("Not a valid minibuffer window".into()); }
         if root == w { return Err("Cannot resize a minibuffer-only frame".into()); }
         let top = self.top_frame(frame);
-        let rows = self.top_geometry(top)?.mini;
+        let line = self.window_state.line;
         let (r, m) = (self.window(root)?, self.window(w)?);
         let Some(lines) = window_geometry::resize_mini_window_lines(
             r.height,
             m.height,
             r.new_pixel,
             m.new_pixel,
-            rows.row.unwrap_or(self.window_state.line),
+            line,
         ) else {
             return Err("Cannot resize mini window".into());
         };
         if !self.prepared_check(root, false, Value::NIL)? {
             return Err("Cannot resize mini window".into());
         }
-        self.top_geometry_mut(top)?.mini.lines = lines;
+        self.top_geometry_mut(top)?.mini = MiniHeight::new(lines.saturating_mul(line), line);
         let geometry = self.top_geometry(top)?;
         self.refit_mini_window(top, geometry.width, geometry.height)
     }
@@ -574,7 +575,7 @@ impl Vm {
             inner_height: height,
             cell,
             prev_line: self.window_state.line,
-            mini_rows: native.mini.height(cell.line),
+            mini_rows: native.mini.pixels(cell.line),
             mini_reserved: native.mini_reserved,
             hosted_mini: self.minibuffer_host(root_frame).is_some() || !self.owns_minibuffer(root_frame)?,
             tab_bar_lines: self.tab_bar_lines(root_frame),
@@ -587,12 +588,12 @@ impl Vm {
     fn plan_top_frame_layout(&self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
         let planned = self.plan_top_frame_bands(root_frame, chrome, self.top_geometry(root_frame)?.mini);
         if planned.is_err() && chrome.mini_rows > chrome.cell.line && !chrome.hosted_mini {
-            return self.plan_top_frame_bands(root_frame, TopFrameChrome { mini_rows: chrome.cell.line, ..chrome }, MiniRows::ONE);
+            return self.plan_top_frame_bands(root_frame, TopFrameChrome { mini_rows: chrome.cell.line, ..chrome }, MiniHeight::LINE);
         }
         planned
     }
 
-    fn plan_top_frame_bands(&self, root_frame: Value, chrome: TopFrameChrome, mini: MiniRows) -> Result<TopFrameLayout> {
+    fn plan_top_frame_bands(&self, root_frame: Value, chrome: TopFrameChrome, mini: MiniHeight) -> Result<TopFrameLayout> {
         let frame = self.frame(root_frame)?;
         let bands = window_geometry::plan_top_frame_bands(chrome);
         let mut geometry = vec![];

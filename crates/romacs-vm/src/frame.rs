@@ -18,7 +18,7 @@ pub(crate) const DEFAULT_FRINGE: u32 = 8;
 pub(crate) const FRAME_LIST: &str = "#:vm2-frame-list";
 mod geometry;
 pub(super) use geometry::TopGeometry;
-pub(crate) use geometry::{ChildGeometry, HostedInput, MiniRows, PaneHeaderLineMode, PaneHeaderParams, PaneHeaderStyle};
+pub(crate) use geometry::{ChildGeometry, HostedInput, MiniHeight, PaneHeaderLineMode, PaneHeaderParams, PaneHeaderStyle};
 mod buffers;
 mod roots; pub use roots::NativeRoot;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -411,7 +411,7 @@ impl Vm {
         let cell = CellSize { line: self.window_state.line.max(1), column: self.window_state.column.max(1) };
         let host = if self.frame(frame)?.input.hosted {
             let top = self.frame(self.top_frame(frame))?;
-            Some((top.minibuffer, top.native.mini.height(cell.line)))
+            Some((top.minibuffer, top.native.mini.pixels(cell.line)))
         } else { None };
         let fringes = self.frame_fringes(frame)?;
         let child = self.frame_mut(frame)?;
@@ -529,7 +529,7 @@ impl Vm {
     /// change: the frame grows or shrinks by the difference downward.
     pub(super) fn refit_minibuffer_host(&mut self, frame: Value) -> Result<()> {
         let top = self.top_frame(frame);
-        let wanted = i64::from(self.top_geometry(top)?.mini.height(self.window_state.line.max(1)));
+        let wanted = i64::from(self.top_geometry(top)?.mini.pixels(self.window_state.line.max(1)));
         let delta = wanted - i64::from(self.window(self.frame(top)?.minibuffer)?.height);
         let mut geometry = self.child_geometry(frame)?;
         geometry.height = u32::try_from(i64::from(geometry.height) + delta).unwrap_or(0);
