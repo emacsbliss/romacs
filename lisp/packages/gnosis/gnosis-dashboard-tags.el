@@ -251,18 +251,22 @@ Translates {n}, {n,}, {n,m} to \\{n\\}, \\{n,\\}, \\{n,m\\}."
    "\\\\{\\1\\\\}"
    pattern))
 
+(defun gnosis-dashboard-tags--matching (pattern tags)
+  "The TAGS that the regexp PATTERN matches, and those that have PATTERN
+itself in them, whatever case and accents either has."
+  (let ((regexp (gnosis-dashboard--pcre-to-emacs pattern)))
+    (seq-filter (lambda (tag) (or (string-match-p regexp tag) (romacs-search-folded pattern tag))) tags)))
+
 (defun gnosis-dashboard-filter-tags (&optional pattern)
-  "Filter current tags view by regex PATTERN."
+  "Filter current tags view by the regexp PATTERN.
+A tag with PATTERN itself in it is found whatever accents either has."
   (interactive)
   (unless gnosis-dashboard-tags-current
     (user-error "No tags to filter"))
   (let* ((owner (gnosis-dashboard--command-owner))
-         (pattern (gnosis-dashboard--pcre-to-emacs
-                   (or pattern (read-string "Filter tags (regex): "))))
+         (pattern (or pattern (read-string "Filter tags (regex): ")))
          (_ (gnosis-dashboard--command-owner owner))
-         (filtered (cl-remove-if-not
-                    (lambda (tag) (string-match-p pattern tag))
-                    gnosis-dashboard-tags-current)))
+         (filtered (gnosis-dashboard-tags--matching pattern gnosis-dashboard-tags-current)))
     (if filtered
         (progn
           (gnosis-dashboard--push-current-view)
@@ -270,15 +274,12 @@ Translates {n}, {n,}, {n,m} to \\{n\\}, \\{n,\\}, \\{n,m\\}."
       (message "No tags match pattern: %s" pattern))))
 
 (defun gnosis-dashboard-search-tags (&optional pattern)
-  "Search all tags by regex PATTERN."
+  "Search all tags by the regexp PATTERN.
+A tag with PATTERN itself in it is found whatever accents either has."
   (interactive)
-  (let* ((pattern (gnosis-dashboard--pcre-to-emacs
-                   (or pattern (read-string "Search tags (regex): "))))
+  (let* ((pattern (or pattern (read-string "Search tags (regex): ")))
          (all-tags (mapcar #'car (gnosis-select 'tag 'thema-tag)))
-         (all-tags (seq-uniq all-tags))
-         (filtered (cl-remove-if-not
-                    (lambda (tag) (string-match-p pattern tag))
-                    all-tags)))
+         (filtered (gnosis-dashboard-tags--matching pattern (seq-uniq all-tags))))
     (if filtered
         (progn
           (when gnosis-dashboard-tags-current

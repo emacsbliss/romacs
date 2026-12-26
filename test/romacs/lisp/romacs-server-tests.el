@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'ert)
 (require 'romacs-server)
+(require 'romacs-buffer-switch)
 
 (defvar warm-restart-directory)
 (defvar romacs-checkpoint--inhibit-recovery)
@@ -21,6 +22,26 @@
             (dolist (unset '("" "run" "~/run")) (should (equal (made unset) none)))
             (should (equal (made dir) (list (expand-file-name "romacs/work/" dir) nil))))
         (delete-directory dir t)))))
+
+(defvar romacs-checkpoint--exit-confirmed)
+
+(ert-deftest romacs-server-stop-all-spares-an-edit-after-the-reply ()
+  (with-temp-buffer
+    (let ((romacs-checkpoint--exit-confirmed nil) end exits)
+      (cl-letf (((symbol-function 'run-at-time) (lambda (_delay _repeat function) (setq end function)))
+                ((symbol-function 'kill-emacs) (lambda () (push romacs-checkpoint--exit-confirmed exits))))
+        (setq buffer-file-name (expand-file-name "edited" temporary-file-directory))
+        (romacs-server--stop 'peer (romacs-agent-rpc-object "save" "all"))
+        (insert "later")
+        (funcall end)
+        (should-not exits)
+        (romacs-server--stop 'peer (romacs-agent-rpc-object "save" "none"))
+        (funcall end)
+        (should (equal exits '(t)))
+        (set-buffer-modified-p nil)
+        (romacs-server--stop 'peer (romacs-agent-rpc-object "save" "all"))
+        (funcall end)
+        (should (equal exits '(nil t)))))))
 
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
   (let ((id 7) (params (romacs-agent-rpc-object "save" "ask")) held replies questions)
@@ -53,6 +74,76 @@
       (should (equal (gethash "stopping" (romacs-server--stop 'peer params)) "asking in the window"))
       (should (equal questions '((0 nil save-buffers-kill-emacs))))
       (should (equal held '(8 8 7))))))
+
+(ert-deftest romacs-server-kill-after-mode-change-answers-the-client ()
+  (let ((buffer (generate-new-buffer " *client visit*")) replies)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mcp-reply)
+                   (lambda (handle _result &optional _error) (push handle replies))))
+          (romacs-server--wait 'visit 'peer (list buffer))
+          (with-current-buffer buffer (fundamental-mode))
+          (kill-buffer buffer)
+          (should (equal replies '(visit)))
+          (should-not (gethash 'peer romacs-server--peers)))
+      (romacs-server--peer-closed 'peer)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
+(ert-deftest romacs-server-waits-only-for-surviving-visits ()
+  (dolist (kill-last '(nil visit hold))
+    (let* ((files (list (make-temp-file "visit-a") (make-temp-file "visit-b")))
+           (params (romacs-agent-rpc-object "wait" t "files"
+                                            (vconcat (mapcar (lambda (file) (romacs-agent-rpc-object "path" file)) files))))
+           first replies
+           (server-visit-hook
+            (list (lambda ()
+                    (if first
+                        (progn
+                          (kill-buffer first)
+                          (when (eq kill-last 'visit) (kill-buffer (current-buffer))))
+                      (setq first (current-buffer)))))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs--native-window) (lambda (action) (eq action 'show)))
+                    ((symbol-function 'romacs-mcp-hold)
+                     (lambda () (when (eq kill-last 'hold) (kill-buffer (current-buffer))) 'visit))
+                    ((symbol-function 'romacs-mcp-reply)
+                     (lambda (handle _result &optional _error) (push handle replies)))
+                    ((symbol-function 'server-done) (lambda () (romacs-server--done #'ignore))))
+            (save-window-excursion
+              (let ((result (romacs-server--frame 'peer params)))
+                (should-not (buffer-live-p first))
+                (should-not (romacs-server-native-waiting-p first))
+                (unless kill-last
+                  (should (eq (current-buffer) (get-file-buffer (cadr files))))
+                  (should (romacs-server-native-waiting-p))
+                  (romacs-server--edit #'ignore))
+                (if (eq kill-last 'visit)
+                    (should (equal (gethash "buffers" result) []))
+                  (should (equal replies '(visit))))
+                (should-not (romacs-server--next-buffer))
+                (should-not (gethash 'peer romacs-server--peers)))))
+        (romacs-server--peer-closed 'peer)
+        (dolist (file files)
+          (when-let* ((buffer (get-file-buffer file))) (kill-buffer buffer))
+          (delete-file file))))))
+
+(ert-deftest romacs-server-disconnect-during-visit-leaves-no-waiter ()
+  (let* ((file (make-temp-file "server-visit-"))
+         (peer (make-pipe-process :name "visiting" :noquery t))
+         (romacs-mcp--peers (list peer))
+         (romacs-mcp-serving t)
+         (romacs-mcp--active (list :peer peer :generation romacs-mcp--generation))
+         (romacs-mcp-peer-close-functions '(romacs-server--peer-closed))
+         (server-visit-hook (list (lambda () (romacs-mcp--close peer)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--native-window) (lambda (action) (eq action 'show))))
+          (save-window-excursion
+            (romacs-server--frame peer (romacs-agent-rpc-object "wait" t "files" (vector (romacs-agent-rpc-object "path" file))))
+            (should (plist-get romacs-mcp--active :cancelled))
+            (should-not (romacs-server-native-waiting-p (get-file-buffer file)))))
+      (romacs-server--peer-closed peer)
+      (when (process-live-p peer) (delete-process peer))
+      (when (get-file-buffer file) (kill-buffer (get-file-buffer file)))
+      (delete-file file))))
 
 (ert-deftest romacs-server-window-failure-is-scoped-to-its-show ()
   (with-temp-buffer

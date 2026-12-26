@@ -127,6 +127,30 @@ fn a_page_follows_the_default_face_with_no_resize() {
     assert_eq!(h.eval(SIZES), sizes, "as it was");
 }
 
+/// A prompt a child frame hosts follows the default face too, larger and
+/// smaller, while it is read; the rows under it keep theirs.
+#[test]
+fn a_hosted_prompt_follows_the_default_face() {
+    let mut h = stacked();
+    h.eval("(progn (setq c (romacs--create-frame `((parent-frame . ,(selected-frame)) (minibuffer . ,(minibuffer-window))
+                      (width . (text-pixels . 400)) (height . (text-pixels . 160)) (left . 0) (top . 0))))
+                (romacs--host-minibuffer c) (setq resize-mini-windows 'grow-only romacs--minibuf-level 1)
+                (with-current-buffer (window-buffer (minibuffer-window)) (erase-buffer) (insert \"M-x \")))");
+    shown(&mut h);
+    let rows = h.eval("(window-pixel-height (frame-root-window c))");
+    let height: u32 = h.eval("(face-attribute 'default :height)").parse().unwrap();
+    let mut sizes = |height: u32| {
+        h.eval(&format!("(set-face-attribute 'default nil :height {height})"));
+        shown(&mut h);
+        let line = h.vm.canonical_cell().0;
+        (h.eval("(list (window-pixel-height (minibuffer-window)) (window-pixel-height (frame-root-window c)))"), format!("({line} {rows})"))
+    };
+    for height in [height * 3 / 2, height * 2 / 3, height] {
+        let (found, wanted) = sizes(height);
+        assert_eq!(found, wanted, "{height}");
+    }
+}
+
 /// Dragging the frame's edge a pixel at a time past where a page's measure
 /// fits its windows: the text keeps the measure's pixels, only its place
 /// moves, and lines wrap, `:align-to` lands and point goes down as in a

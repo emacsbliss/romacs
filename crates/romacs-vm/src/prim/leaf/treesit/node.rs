@@ -156,6 +156,8 @@ impl Leaf<'_> {
         if node == Value::NIL { return Ok(Value::NIL); }
         let (ts_node, buffer, beg) = self.ts_validate_node_buf(node)?;
         let delta = self.ts_position_byte(pos, buffer)? - beg;
+        // No child can end after its parent. Avoid the fallback scan at EOF.
+        if delta >= i64::from(ts_node.end()) { return Ok(Value::NIL); }
         let target = ts::relative(delta);
         let named = named != Value::NIL;
         // treesit_cursor_first_child_for_byte (bug#60127).

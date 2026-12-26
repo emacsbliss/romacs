@@ -57,9 +57,10 @@ pub(crate) struct FaceTable {
     /// lface vectors, whatever frame is selected when a face is first
     /// shown; 0 for none (a VM without windows).
     pub(crate) frame: u64,
-    /// The host row height of its default face (the row floor), once asked.
+    /// The host's row height and column width of its default face, once asked
+    /// at a face revision (`Vm::default_cell`).
     // CELL(Plain)
-    pub(super) floor: std::cell::Cell<Option<(u64, u32)>>,
+    pub(super) cell: std::cell::Cell<Option<(u64, [u32; 2])>>,
     /// The distinct faces each window showing it last showed through it,
     /// by window id (`Tables::note_shown`), and their sum: it keeps room for
     /// twice that (`DisplayState::table_serves`), which falls as their text leaves view.
@@ -363,7 +364,7 @@ impl Vm {
             view: std::cell::RefCell::new(view),
             id,
             frame,
-            floor: std::cell::Cell::default(),
+            cell: std::cell::Cell::default(),
             shown: std::cell::RefCell::default(),
             published: std::cell::RefCell::default(),
         })

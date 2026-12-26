@@ -20,6 +20,7 @@
 
 ;;; Code:
 
+(defvar treesit-defun-type-regexp)
 (defvar treesit--font-lock-query-expand-range)
 (defvar treesit--font-lock-fast-mode)
 (defvar treesit--font-lock-verbose)
@@ -75,6 +76,22 @@ An error when the primary parser has none; another one is left out."
                         (treesit-parse-error nil)))
                     (append (treesit-local-parsers-on start end) (treesit-parser-list)))))
 
+(defun romacs-treesit--font-lock-nodes (root start end)
+  "Query roots covering START..END without splitting a definition's header."
+  (if (not (eq t treesit--font-lock-fast-mode))
+      (list root)
+    ;; Splitting a large definition into its children loses patterns
+    ;; matching the definition itself.  The query still ends near END.
+    (let ((node (treesit-node-first-child-for-pos root start))
+          (defun-type (or treesit-defun-type-regexp 'defun)))
+      (catch 'header
+        (while (and node (<= (treesit-node-start node) end))
+          (when (and (<= start (treesit-node-start node))
+                     (treesit-node-match-p node defun-type t))
+            (throw 'header (list root)))
+          (setq node (treesit-node-next-sibling node)))
+        (treesit--children-covering-range-recurse root start end (* 4 jit-lock-chunk-size))))))
+
 (defun treesit-font-lock-fontify-region (start end &optional loudly)
   "Fontify the region between START and END.
 Text whose primary parser has no tree is a `treesit-parse-error', its
@@ -98,10 +115,7 @@ If LOUDLY is non-nil, display some debugging information."
       (pcase-dolist (`(,language . ,combined) (romacs-treesit--font-lock-runs))
         (dolist (root root-nodes)
           (when (eq (treesit-node-language root) language)
-            (dolist (node (if (eq t treesit--font-lock-fast-mode)
-                              (treesit--children-covering-range-recurse
-                               root start end (* 4 jit-lock-chunk-size))
-                            (list root)))
+            (dolist (node (romacs-treesit--font-lock-nodes root start end))
               (romacs--treesit-fontify node combined query-start query-end region)))))))
   `(jit-lock-bounds ,start . ,end))
 

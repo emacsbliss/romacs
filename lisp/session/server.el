@@ -1454,17 +1454,17 @@ so don't mark these buffers specially, just visit them normally."
             (unless server-buffer-clients
               (setq server-existing-buffer t)))
           (server-goto-line-column (cdr file))
-          (run-hooks 'server-visit-hook)
-	  ;; hooks may be specific to current buffer:
-	  (run-hooks 'post-command-hook))
-	(unless nowait
-	  ;; When the buffer is killed, inform the clients.
-	  (add-hook 'kill-buffer-hook #'server-kill-buffer nil t)
-	  (push proc server-buffer-clients))
-	(push (current-buffer) client-record)))
+          ;; A hook can kill this visit or an earlier one.
+          (let ((visited (current-buffer)))
+            (run-hooks 'server-visit-hook 'post-command-hook)
+            (when (buffer-live-p visited)
+              (unless nowait
+                (add-hook 'kill-buffer-hook #'server-kill-buffer nil t)
+                (push proc server-buffer-clients))
+              (push (current-buffer) client-record))))))
+    (setq client-record (cl-delete-if-not #'buffer-live-p client-record))
     (unless nowait
-      (process-put proc 'buffers
-                   (nconc (process-get proc 'buffers) client-record)))
+      (process-put proc 'buffers (nconc (process-get proc 'buffers) client-record)))
     client-record))
 
 (defvar server-kill-buffer-running nil
@@ -1582,6 +1582,8 @@ their waiting processes, so ask the user to be sure."
                        server-clients))
         (yes-or-no-p "This Romacs session has other clients; exit anyway? "))))
 
+(put 'server-kill-buffer 'permanent-local-hook t)
+
 (defun server-kill-buffer ()
   "Remove the current buffer from its clients' buffer list.
 Designed to be added to `kill-buffer-hook'."
@@ -1695,13 +1697,9 @@ be a cons cell (LINENUMBER . COLUMNNUMBER)."
 			      (frame-terminal))))
 		'nomini 'visible (selected-window))))
 	    (condition-case nil
-                ;; If the client specified a new buffer position,
-                ;; treat that as an explicit point-move command, and
-                ;; override switch-to-buffer-preserve-window-point.
-                (let ((switch-to-buffer-preserve-window-point
-                       (if filepos
-                           nil
-                         switch-to-buffer-preserve-window-point)))
+                ;; The client's position is the buffer's own point, set as
+                ;; it was visited: it wins over the window's last place.
+                (let ((switch-to-buffer-preserve-window-point nil))
                   (switch-to-buffer next-buffer))
 	      ;; After all the above, we might still have ended up with
 	      ;; a minibuffer/dedicated-window (if there's no other).

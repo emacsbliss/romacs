@@ -159,6 +159,7 @@ mod accents;
 mod algorithm;
 
 use accents::Accentless;
+pub use accents::Folded;
 use algorithm::{Matrix, equal, exact, fuzzy_v2, leading_spaces, prefix, suffix, trailing_spaces};
 
 /// Reuse both the decoded classes and scoring matrix across candidates.

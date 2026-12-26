@@ -1393,19 +1393,16 @@ the table."
                (:type vector))
   version reqs summary kind extras)
 
-(defun package--append-to-alist (pkg-desc alist)
-  "Append an entry for PKG-DESC to the start of ALIST and return it.
-This entry takes the form (`package-desc-name' PKG-DESC).
-
-If ALIST already has an entry with this name, destructively add
-PKG-DESC to the cdr of this entry instead, sorted by version
-number."
+(defun package--append-to-alist (pkg-desc alist &optional index)
+  "Prepend PKG-DESC to ALIST or insert into its existing entry by priority.
+INDEX, when supplied, maps package names to ALIST entries."
   (let* ((name (package-desc-name pkg-desc))
          (priority-version (package-desc-priority-version pkg-desc))
-         (existing-packages (assq name alist)))
+         (existing-packages (if index (gethash name index) (assq name alist))))
     (if (not existing-packages)
-        (cons (list name pkg-desc)
-              alist)
+        (let ((entry (list name pkg-desc)))
+          (when index (puthash name entry index))
+          (cons entry alist))
       (while (if (and (cdr existing-packages)
                       (version-list-< priority-version
                                       (package-desc-priority-version
@@ -1415,10 +1412,10 @@ number."
                nil))
       alist)))
 
-(defun package--add-to-archive-contents (package archive)
+(defun package--add-to-archive-contents (package archive &optional index)
   "Add the PACKAGE from the given ARCHIVE if necessary.
 PACKAGE should have the form (NAME . PACKAGE--AC-DESC).
-Also, add the originating archive to the `package-desc' structure."
+INDEX is as in `package--append-to-alist'."
   (let* ((name (car package))
          (version (package--ac-desc-version (cdr package)))
          (pkg-desc
@@ -1438,7 +1435,7 @@ Also, add the originating archive to the `package-desc' structure."
     (when (not (and pinned-to-archive
                     (not (equal (cdr pinned-to-archive) archive))))
       (setq package-archive-contents
-            (package--append-to-alist pkg-desc package-archive-contents)))))
+            (package--append-to-alist pkg-desc package-archive-contents index)))))
 
 (defun package--read-archive-file (file)
   "Read cached archive FILE data, if it exists.
@@ -1461,14 +1458,13 @@ If successful, set or update the variable `package-archive-contents'.
 ARCHIVE should be a string matching the name of a package archive
 in the variable `package-archives'.
 If the archive version is too new, signal an error."
-  ;; Version 1 of 'archive-contents' is identical to our internal
-  ;; representation.
-  (let* ((contents-file (format "archives/%s/archive-contents" archive))
-         (contents (package--read-archive-file contents-file)))
-    (when contents
+  (let ((contents (package--read-archive-file (format "archives/%s/archive-contents" archive))))
+    (when-let* (contents (index (make-hash-table :test #'eq)))
+      (dolist (entry package-archive-contents)
+        (puthash (car entry) entry index))
       (dolist (package contents)
         (if package
-            (package--add-to-archive-contents package archive)
+            (package--add-to-archive-contents package archive index)
           (lwarn '(package refresh) :warning
                  "Ignoring nil package on `%s' package archive" archive))))))
 
@@ -2110,9 +2106,9 @@ NAME should be a symbol."
                          ;; An active built-in has never been "selected"
                          ;; before.  Mark it as installed explicitly.
                          (and pkg-desc 'dont-select))
-        (when (and pkg-desc (not (package-matches-selector-p
-                                  package-retention-policy
-                                  pkg-desc)))
+        (when (and pkg-desc
+                   (package-installed-p name (package-desc-version new-desc))
+                   (not (package-matches-selector-p package-retention-policy pkg-desc)))
           (package-delete pkg-desc 'force 'dont-unselect))))))
 
 (defun package--upgradeable-packages (&optional include-builtins)
@@ -2400,11 +2396,8 @@ If NOSAVE is non-nil, the package is not removed from
              current-prefix-arg nil))))
   (let* ((dir (package-desc-dir pkg-desc))
          (name (package-desc-name pkg-desc))
-         (new-package-alist (let ((pkgs (assq name package-alist)))
-                              (if (null (remove pkg-desc (cdr pkgs)))
-                                  (remq pkgs package-alist)
-                                package-alist)))
-         pkg-used-elsewhere-by)
+         (other (car (remove pkg-desc (alist-get name package-alist))))
+         (users (unless force (package--used-elsewhere-p pkg-desc nil t))))
     ;; If the user is trying to delete this package, they definitely
     ;; don't want it marked as selected, so we remove it from
     ;; `package-selected-packages' even if it can't be deleted.
@@ -2425,23 +2418,20 @@ If NOSAVE is non-nil, the package is not removed from
            ;; Don't delete "system" packages.
            (error "Package `%s' is a system package, not deleting"
                   (package-desc-full-name pkg-desc)))
-          ((and (null force)
-                (setq pkg-used-elsewhere-by
-                      (let ((package-alist new-package-alist))
-                        (package--used-elsewhere-p pkg-desc))) ;See bug#65475
-                (and-let* ((other (package-get-descriptor
-                                   name 'installed
-                                   (lambda (pkg-other)
-                                     (not (equal pkg-desc pkg-other))))))
-                  (not (yes-or-no-p
-                        (format "Package `%s' is used by `%s' as dependency, but `%s' is also available.  Use that instead?"
-                                (package-desc-full-name pkg-desc)
-                                (package-desc-name pkg-used-elsewhere-by)
-                                (package-desc-full-name other))))))
-           ;; Don't delete packages used as dependency elsewhere.
+          ((and users
+                (or (null other)
+                    (cl-some (lambda (user)
+                               (version-list-< (package-desc-version other)
+                                               (cadr (assq name (package-desc-reqs user)))))
+                             users)
+                    (not (yes-or-no-p
+                          (format "Package `%s' is used by `%s'.  Use `%s' instead?"
+                                  (package-desc-full-name pkg-desc)
+                                  (package-desc-name (car users))
+                                  (package-desc-full-name other))))))
            (error "Package `%s' is used by `%s' as dependency, not deleting"
                   (package-desc-full-name pkg-desc)
-                  (package-desc-name pkg-used-elsewhere-by)))
+                  (package-desc-name (car users))))
           (t
            (add-hook 'post-command-hook #'package-menu--post-refresh)
            (package--delete-directory dir)
@@ -2458,7 +2448,8 @@ If NOSAVE is non-nil, the package is not removed from
                (when (file-exists-p file)
                  (delete-file file))))
            ;; Update package-alist.
-           (setq package-alist new-package-alist)
+           (setf (alist-get name package-alist nil t)
+                 (remove pkg-desc (alist-get name package-alist)))
            (package--quickstart-maybe-refresh)
            (message "Package `%s' deleted."
                     (package-desc-full-name pkg-desc))))))
@@ -2536,7 +2527,7 @@ argument, don't ask for confirmation to install packages."
                              (length removable)
                              (mapconcat #'package-desc-full-name
                               removable ", "))))
-            (mapc #'package-delete removable))
+            (dolist (desc removable) (package-delete desc 'force 'nosave)))
         (message "Nothing to autoremove")))))
 
 (defun package-isolate (packages &optional temp-init)

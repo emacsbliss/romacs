@@ -198,6 +198,141 @@ fn a_rows_end_keeps_the_width_of_its_continuation_glyph() {
     eval(&mut vm, "(with-current-buffer (window-buffer (minibuffer-window)) (kill-local-variable 'buffer-display-table))");
 }
 
+/// Character cells whose font "Wide" advances two and "Tall" is twice as
+/// tall; any other advances a pixel less than the frame's column, as one
+/// rounded otherwise does.
+struct Fonts(romacs_layout::LayoutEngine);
+
+impl romacs_vm::LayoutHost for Fonts {
+    fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured, String> {
+        let mut measured = self.0.measure(input, columns)?;
+        let family = input.faces[0].family.as_str();
+        for (advance, _) in &mut measured.glyphs { *advance = if family == "Wide" { *advance * 2 } else { *advance - 1 } }
+        if family == "Tall" { for height in &mut measured.face_heights { *height *= 2; } }
+        Ok(measured)
+    }
+    fn lay_out(&mut self, frame: &romacs_layout_input::FrameSnapshot, columns: &dyn romacs_layout_input::Columns) -> Result<Vec<romacs_vm::WindowEnd>, String> { self.0.lay_out(frame, columns) }
+    fn query(&mut self, view: &dyn romacs_layout_input::TextView, ctx: &romacs_layout_input::WindowCtx<'_>, columns: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply, String> { self.0.query(view, ctx, columns, query) }
+}
+
+/// Have the minibuffer's buffer in the font FAMILY.
+fn in_font(vm: &mut Vm, family: &str) {
+    eval(vm, &format!("(with-current-buffer (window-buffer (minibuffer-window)) (set (make-local-variable 'face-remapping-alist) '((default :family \"{family}\"))))"));
+}
+
+/// Have it in the frame's font again.
+fn plain(vm: &mut Vm) {
+    eval(vm, "(with-current-buffer (window-buffer (minibuffer-window)) (kill-local-variable 'face-remapping-alist))");
+}
+
+/// A row holds what its buffer's own font lets it, though that is as tall
+/// as the frame's, and in the frame's font the frame's columns.
+#[test]
+fn a_rows_columns_are_as_wide_as_its_buffers_font() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows t)");
+    show(&mut vm, &"y".repeat(82));
+    assert_eq!(mini(&mut vm).1, 2 * LINE, "82 of the frame's columns pass its 80");
+    show(&mut vm, &"y".repeat(60));
+    assert_eq!(mini(&mut vm).1, LINE);
+    in_font(&mut vm, "Wide");
+    assert_eq!(mini(&mut vm).1, 2 * LINE, "60 twice as wide do not fit");
+}
+
+/// An active minibuffer keeps the pixels it grew to when its text gets
+/// another size, within the maximum, and shows the end that fits in them.
+#[test]
+fn a_grown_minibuffer_keeps_its_pixels_as_its_text_is_zoomed() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only romacs--minibuf-level 1)");
+    show(&mut vm, "1\n2\n3\n4\n5");
+    assert_eq!(mini(&mut vm).1, 5 * LINE);
+    in_font(&mut vm, "Tall");
+    let (text, height, _, start, _) = mini(&mut vm);
+    assert_eq!((height, &text[start..]), (5 * LINE, "4\n5"), "two rows twice as tall fit in the maximum");
+    plain(&mut vm);
+    let (_, height, _, start, _) = mini(&mut vm);
+    assert_eq!((height, start), (5 * LINE, 0));
+    // One row twice as tall, then as before: it keeps what it grew to.
+    show(&mut vm, "");
+    assert_eq!(mini(&mut vm).1, LINE);
+    show(&mut vm, "1");
+    in_font(&mut vm, "Tall");
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+    plain(&mut vm);
+    assert_eq!(mini(&mut vm).1, 2 * LINE, "no shorter while it is read in");
+}
+
+/// Only what a prompt grew to stays: one read after a long message, or over
+/// a prompt fitted to larger text, is as tall as it is.
+#[test]
+fn a_prompt_keeps_no_height_another_text_was_fitted_to() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only)");
+    show(&mut vm, "a\nb\nc");
+    assert_eq!(mini(&mut vm).1, 3 * LINE);
+    eval(&mut vm, "(setq romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE);
+    eval(&mut vm, "(setq resize-mini-windows t)");
+    in_font(&mut vm, "Tall");
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only)");
+    plain(&mut vm);
+    assert_eq!(mini(&mut vm).1, LINE);
+}
+
+/// Nor does a prompt keep what one read inside it grew to.
+#[test]
+fn a_prompt_keeps_no_height_an_inner_one_grew_to() {
+    let mut vm = vm();
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE);
+    eval(&mut vm, "(setq romacs--minibuf-level 2)");
+    show(&mut vm, "a\nb\nc");
+    assert_eq!(mini(&mut vm).1, 3 * LINE);
+    eval(&mut vm, "(setq romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE);
+}
+
+/// A height given by hand is kept to the pixel by the prompt it was given
+/// to, and by no later one.
+#[test]
+fn a_height_given_by_hand_is_the_open_prompts() {
+    let mut vm = vm();
+    let taller = "(let* ((mini (minibuffer-window)) (root (frame-root-window)))
+        (set-window-new-pixel root (- (window-pixel-height root) 30))
+        (set-window-new-pixel mini (+ (window-pixel-height mini) 30))
+        (resize-mini-window-internal mini) (window-pixel-height mini))";
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only)");
+    show(&mut vm, "");
+    assert_eq!(mini(&mut vm).1, LINE);
+    assert_eq!(eval(&mut vm, taller), "50");
+    eval(&mut vm, "(setq romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE, "given before it was read");
+    assert_eq!(eval(&mut vm, taller), "50");
+    assert_eq!(mini(&mut vm).1, 50);
+}
+
+/// The frame's line changes under a prompt whose own font stays as it is.
+#[test]
+fn a_prompt_fits_its_rows_again_once_the_frames_line_changes() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only romacs--minibuf-level 1)");
+    in_font(&mut vm, "Tall");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+    vm.set_frame_geometry(800, 400, 25, 10).unwrap();
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+}
+
 /// Ad hoc scrolling starts at the screen row that shows the last
 /// `max-mini-window-height' rows, a continuation row of a long text line
 /// too. Pinned GNU 32.0.50 in an 80x24 tty (-nw -Q, `read-string' with
@@ -249,6 +384,31 @@ fn leaving_the_minibuffer_shrinks_the_mini_window_at_once() {
                format!("(t ({LINE} 100))"));
     vm.frame_snapshot(800, 400).unwrap();
     assert_eq!(eval(&mut vm, heights), format!("({LINE} 100)"));
+}
+
+/// A child frame keeps the room it is asked for above and below the
+/// minibuffer it hosts, whose rows grow between them, and gives it up again.
+#[test]
+fn a_hosted_minibuffer_has_the_room_its_frame_asks_for() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source("(set-buffer \"*scratch*\")").unwrap();
+    vm.set_frame_geometry(800, 400, LINE, 10).unwrap();
+    eval(&mut vm, "(setq c (romacs--create-frame `((parent-frame . ,(selected-frame)) (minibuffer . ,(minibuffer-window))
+                     (width . (text-pixels . 700)) (height . (text-pixels . 160)) (child-frame-border-width . 5) (left . 40) (top . 30))))
+                   (romacs--host-minibuffer c)
+                   (setq resize-mini-windows t)");
+    // The minibuffer's top and bottom on the root, the rows' top and bottom on the child.
+    let mut edges = |form: &str, text: &str| {
+        eval(&mut vm, form);
+        show(&mut vm, text);
+        vm.frame_snapshot(800, 400).unwrap();
+        eval(&mut vm, "(apply #'append (mapcar (lambda (w) (list (window-pixel-top w) (+ (window-pixel-top w) (window-pixel-height w)))) (list (minibuffer-window) (frame-root-window c))))")
+    };
+    assert_eq!(edges("nil", "a"), "(35 55 25 165)");
+    assert_eq!(edges("(modify-frame-parameters c '((romacs-input-room . (6 . 11))))", "a"), "(41 61 42 165)");
+    assert_eq!(edges("nil", "a\nb"), "(41 81 62 185)", "a second row pushes the rows down");
+    assert_eq!(edges("(modify-frame-parameters c '((romacs-input-room . nil)))", "a"), "(35 55 25 165)");
 }
 
 /// `read-passwd--hide-password' stars each character by a `display'

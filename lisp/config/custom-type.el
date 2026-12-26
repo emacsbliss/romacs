@@ -125,6 +125,14 @@ OPTION is a key, or (KEY-OR-KEY-TYPE TYPE); VALUE-TYPE is for one with no type."
      (lambda (option) `(group :inline t ,@(custom-type--option-types option value-type)))
      `(group :inline t ,(widget-get widget :key-type) ,value-type))))
 
+(defun custom-type--match-plist (widget value)
+  "Match VALUE without letting WIDGET's catch-all accept mistyped keywords."
+  (and (custom-type--whole-p widget value)
+       (let ((options (widget-get widget :options)))
+         (cl-loop for (key val) on value by #'cddr
+                  for option = (and (keywordp key) (assq key options))
+                  always (or (not option) (custom-type-match-p (cadr option) val))))))
+
 (defun custom-type--convert-hook (widget)
   "WIDGET, a hook type, as a list of functions, its :options first."
   (let ((options (widget-get widget :options)))
@@ -713,7 +721,8 @@ keys that :options names, which may have a type each."
   :tag "Plist"
   :key-type '(symbol :tag "Key")
   :value-type '(sexp :tag "Value")
-  :convert-widget #'custom-type--convert-plist)
+  :convert-widget #'custom-type--convert-plist
+  :match #'custom-type--match-plist)
 
 (define-widget 'alist 'list
   "An association list.

@@ -61,10 +61,12 @@ the chat's end, negative where it goes on."
   "Move the chat's end, where WINDOW's point is, down to WINDOW's bottom.
 A window that starts at a whole row leaves up to a row there, more or less
 as the composer's height is, and the last words stood as much further from
-it."
+it.  Whether it had to."
   (when (and romacs-agent-log--floating (eql (window-point window) (romacs-agent-log-foot-end)))
     (let ((below (romacs-agent-log-foot--below window)))
-      (when (> below 0) (romacs-scroll-pixels (- below) window t)))))
+      (when (> below 0)
+        (romacs-scroll-pixels (- below) window t)
+        t))))
 
 (defun romacs-agent-log-foot--ended-p (window)
   "Whether the chat's end was at WINDOW's bottom before its size changed:
@@ -201,13 +203,12 @@ A `window-scroll-functions' hook."
     (romacs-agent-log-foot-show-end window)
     (set-window-point window at)))
 
-(defun romacs-agent-log-foot-shrank (at)
-  "What shows of the chat before AT became less: keep the end down in the
-windows that follow it and begin before that."
+(defun romacs-agent-log-foot-keep-down ()
+  "Text of the chat went or was hidden: where less shows now, keep the end
+down in the windows that follow it."
   (when romacs-agent-log--floating
     (dolist (window (get-buffer-window-list nil nil t))
-      (when (and (< (window-start window) at) (eql (window-point window) (romacs-agent-log-foot-end)))
-        (romacs-agent-log-foot--put-end window)))))
+      (when (romacs-agent-log-foot-settle window) (romacs-agent-log-foot--remember window)))))
 
 (defun romacs-agent-log-foot--at-end (windows)
   "Those of WINDOWS that show this chat's end."

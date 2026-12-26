@@ -3,7 +3,7 @@ use super::{Fault, Value};
 use crate::data::StrBytes;
 use crate::lstring::{StrView, char_string, low_byte};
 use crate::quit::{KERNEL_CHUNK, NativeStop};
-use romacs_core::search_fold::{Matcher, fold_char};
+use romacs_core::search_fold::{Matcher, fold_char, strip_char};
 use romacs_regex::emacs_char::{char_to_byte8, unibyte_to_char};
 
 // (romacs-search-fold STRING): STRING as it is searched, without case or
@@ -27,12 +27,13 @@ fn romacs_search_fold(cx, string: Value) {
     Ok(cx.make_string(bytes, multibyte))
 }}
 
-// (romacs-search-folded PART TEXT &optional START): where PART first is in
-// TEXT from START on, both as `romacs-search-fold' has them: (BEG . END),
-// positions in TEXT as it is, or nil.  A character is found whole, with the
-// accents after it: "s" is all of "ß".  An empty PART is found at START.
+// (romacs-search-folded PART TEXT &optional START CASE): where PART first is
+// in TEXT from START on, both as `romacs-search-fold' has them, or with CASE
+// only without their accents: (BEG . END), positions in TEXT as it is, or
+// nil.  A character is found whole, with the accents after it: "s" is all of
+// "ß".  An empty PART is found at START.
 defsubr! { name = "romacs-search-folded", gnu = "romacs:search", effect = Pure,
-fn romacs_search_folded(cx, part: Value, text: Value; optional start: Value) {
+fn romacs_search_folded(cx, part: Value, text: Value; optional start: Value, case: Value) {
     let (len, _) = cx.string_shape(text)?;
     let from = if start == Value::NIL { 0 } else {
         let at = start.integer_value().ok_or_else(|| Fault::Wrong("fixnump", start))?;
@@ -42,7 +43,7 @@ fn romacs_search_folded(cx, part: Value, text: Value; optional start: Value) {
         let mut stop = cx.native_stop();
         loop {
             let (part, text) = (cx.string_view_from(part, 0)?, cx.string_view_from(text, from)?);
-            match find_folded(part, text, || stop.due()) {
+            match find_folded(part, text, case != Value::NIL, || stop.due()) {
                 Search::Found(beg, end) => return Ok(Some((from + beg, from + end))),
                 Search::Absent => return Ok(None),
                 Search::Stopped => cx.native_poll()?,
@@ -62,13 +63,13 @@ enum Search {
     Stopped,
 }
 
-/// Where `part` first is in `text`, both folded.  `stopped` is asked between
-/// parts of either whether to stop.
-fn find_folded(part: StrView<'_>, text: StrView<'_>, stopped: impl Fn() -> bool) -> Search {
+/// Where `part` first is in `text`, both folded, or if `case` only without
+/// their accents.  `stopped` is asked between parts of either whether to stop.
+fn find_folded(part: StrView<'_>, text: StrView<'_>, case: bool, stopped: impl Fn() -> bool) -> Search {
     let mut matcher = Matcher::default();
     for codes in part.char_parts(KERNEL_CHUNK) {
         if stopped() { return Search::Stopped; }
-        codes.for_each(|code| fold_code(code, part.is_multibyte(), &mut |code| matcher.want(code)));
+        codes.for_each(|code| fold_code(code, part.is_multibyte(), case, &mut |code| matcher.want(code)));
     }
     if matcher.is_empty() { return Search::Found(0, 0); }
     let (mut chars, mut found) = (0, None);
@@ -76,7 +77,7 @@ fn find_folded(part: StrView<'_>, text: StrView<'_>, stopped: impl Fn() -> bool)
         if stopped() { return Search::Stopped; }
         for code in codes {
             let (before, mut letter) = (found, false);
-            fold_code(code, text.is_multibyte(), &mut |code| {
+            fold_code(code, text.is_multibyte(), case, &mut |code| {
                 letter = true;
                 if found.is_none() { found = matcher.give(code, chars); }
             });
@@ -103,7 +104,7 @@ fn folded_polled(view: StrView<'_>, stopped: impl Fn() -> bool) -> Option<StrByt
 fn append_folded(bytes: &mut StrBytes, codes: impl Iterator<Item = u32>, multibyte: bool) {
     let mut encoded = [0; 5];
     for code in codes {
-        fold_code(code, multibyte, &mut |code| {
+        fold_code(code, multibyte, false, &mut |code| {
             if multibyte {
                 let width = char_string(code, &mut encoded);
                 bytes.extend_from_slice(&encoded[..width]);
@@ -114,12 +115,14 @@ fn append_folded(bytes: &mut StrBytes, codes: impl Iterator<Item = u32>, multiby
     }
 }
 
-/// Give EMIT what `code`, of a string that is `multibyte` or not, folds to.
+/// Give EMIT what `code`, of a string that is `multibyte` or not, folds to,
+/// or if `case` what it is without its accents.
 /// What is no Unicode character folds to itself, as does the raw byte that a
 /// unibyte string's byte above ASCII is.
-fn fold_code(code: u32, multibyte: bool, emit: &mut impl FnMut(u32)) {
+fn fold_code(code: u32, multibyte: bool, case: bool, emit: &mut impl FnMut(u32)) {
     let code = if multibyte { code } else { unibyte_to_char(low_byte(code)) };
     match char::from_u32(code) {
+        Some(c) if case => strip_char(c, &mut |c| emit(u32::from(c))),
         Some(c) => fold_char(c, &mut |c| emit(u32::from(c))),
         None => emit(code),
     }
@@ -147,6 +150,7 @@ mod tests {
             (r#""ω" "τω\u0313\u0301ν""#, "(1 . 4)"),
             (r#""a" "banana" 4"#, "(5 . 6)"),
             (r#""an" "banana" 4"#, "nil"),
+            (r#""Αν" "αν Άν" nil t"#, "(3 . 5)"),
             (r#""\u0301" "ab" 2"#, "(2 . 2)"),
             // The same raw byte, whichever kind of string holds it.
             ("(unibyte-string 201) (string 201 4194249)", "(1 . 2)"),
@@ -163,7 +167,7 @@ mod tests {
     fn a_find_far_into_a_long_text_can_be_stopped() {
         let text = "É".repeat(5 * KERNEL_CHUNK);
         let asked = Cell::new(0);
-        let found = find_folded(view("a"), view(&text), || asked.replace(asked.get() + 1) == 4);
+        let found = find_folded(view("a"), view(&text), false, || asked.replace(asked.get() + 1) == 4);
         assert!(matches!(found, Search::Stopped));
     }
 
@@ -183,7 +187,7 @@ mod tests {
             let (wanted, folded, sources) = (fold(&part), fold(&text), sources(&text));
             let plain = (0..=folded.len()).find(|&at| folded[at..].starts_with(&wanted));
             let plain = plain.map(|at| if wanted.is_empty() { (0, 0) } else { source_span(&sources, (at, at + wanted.len())) });
-            let found = match find_folded(view(&part), view(&text), || false) {
+            let found = match find_folded(view(&part), view(&text), false, || false) {
                 Search::Found(beg, end) => Some((beg, end)),
                 _ => None,
             };

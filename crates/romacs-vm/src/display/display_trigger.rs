@@ -211,7 +211,7 @@ impl Vm {
             let frame = lists.frames[i];
             let (x, y) = self.frame_origin(frame)?;
             let f = self.frame(frame)?;
-            let (id, width, height, hosts, child_root) = (f.id, f.width, f.height, f.hosts_minibuffer, f.root);
+            let (id, width, height, hosts, child_root) = (f.id, f.width, f.height, f.input.hosted, f.root);
             if (id, x, y, width, height) != (child.id, child.x, child.y, child.width, child.height) { return Ok(true); }
             lists.ids.clear();
             self.window_leaf_ids(child_root, &mut lists.ids)?;

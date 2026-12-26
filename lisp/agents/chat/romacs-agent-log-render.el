@@ -136,14 +136,14 @@ call's input, or nil for a plan, shown above it."
         (start (copy-marker romacs-agent-log--end)))
     (romacs-agent-log--put (if (romacs-agent-log--blank-p) "" "\n"))
     (set-marker start romacs-agent-log--end)
-    (romacs-agent-log--put (propertize (romacs-agent-log--entry
-                                        (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning :below 12) 'ask event)
-                                       'romacs-agent-log-request id
-                                       'romacs-agent-log-full (list (plist-get event :input))
-                                       'romacs-agent-log-questions (plist-get event :questions)
-                                       'romacs-agent-log-once-only (plist-get event :once-only)
-                                       'romacs-agent-log-plan (plist-get event :plan)
-                                       'keymap romacs-agent-log-ask-map))
+    (romacs-agent-log--put-row (propertize (romacs-agent-log--entry
+                                            (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning :below 12) 'ask event)
+                                           'romacs-agent-log-request id
+                                           'romacs-agent-log-full (list (plist-get event :input))
+                                           'romacs-agent-log-questions (plist-get event :questions)
+                                           'romacs-agent-log-once-only (plist-get event :once-only)
+                                           'romacs-agent-log-plan (plist-get event :plan)
+                                           'keymap romacs-agent-log-ask-map))
     (push (romacs-agent-log-ask--make :id id :start start :end (copy-marker romacs-agent-log--end))
           romacs-agent-log--asks)
     (romacs-agent-log--put "\n")))
@@ -681,21 +681,20 @@ The line itself has the state's colour only where light moves on it."
       (romacs-agent-log-foot-place)
       (romacs-agent-composer-refresh-foot (current-buffer)))))
 
-(defun romacs-agent-log--activity-refresh (&optional _window)
+(defun romacs-agent-log--activity-refresh ()
   "Show the round's threads and the active subagents above the divider."
   (when romacs-agent-log--input
     (save-restriction
       (widen)
       (let ((prior (romacs-agent-log-activity-bounds))
+            (text (buffer-chars-modified-tick))
             (end (marker-position romacs-agent-log--end)))
         (romacs-agent-log--writing
-          (romacs-agent-log-activity-set romacs-agent-log--session (romacs-agent-log--page-width) end)
+          (romacs-agent-log-activity-set romacs-agent-log--session end)
           (set-marker romacs-agent-log--end end))
-        (when (romacs-agent-log-activity-bounds)
-          (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
-          (romacs-agent-log--tick-start))
-        (unless (eq (null prior) (null (romacs-agent-log-activity-bounds)))
-          (romacs-agent-log--separator t))))))
+        (when (romacs-agent-log-activity-bounds) (romacs-agent-log--tick-start))
+        (cond ((not (eq (null prior) (null (romacs-agent-log-activity-bounds)))) (romacs-agent-log--separator t))
+              ((/= text (buffer-chars-modified-tick)) (romacs-agent-log-foot-keep-down)))))))
 
 (defun romacs-agent-log--separator (&optional force)
   "Write the separator again when what the session does, or what waits to
@@ -709,8 +708,8 @@ more (`romacs-agent-log--offer-moved')."
     (when (or force (not (equal-including-properties jobs romacs-agent-log--jobs))
               (not (equal doing romacs-agent-log--state))
               (not (equal-including-properties rows romacs-agent-log--rows)))
-      (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
-      (let ((on (romacs-agent-log-queue--item-at)))
+      (let ((on (romacs-agent-log-queue--item-at)) (others (romacs-agent-log-queue--on)))
+        (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
         (romacs-agent-log--writing
           (save-restriction
             (widen)
@@ -719,7 +718,10 @@ more (`romacs-agent-log--offer-moved')."
               ;; composer stays there, one at the transcript's end stays there.
               (romacs-agent-log--write-separator (romacs-agent-log--divider-text doing) rows)))
           (romacs-agent-log-attach-place))
-        (when on (romacs-agent-log-queue--goto on))))))
+        (romacs-agent-log-queue--goto on)
+        (pcase-dolist (`(,window . ,item) others)
+          (when-let* ((at (romacs-agent-log-queue--at item))) (set-window-point window at)))
+        (romacs-agent-log-foot-keep-down)))))
 
 (defun romacs-agent-log--marks-changed ()
   "A mark of `romacs-agent-glyph-alist' changed: every chat's separator,
