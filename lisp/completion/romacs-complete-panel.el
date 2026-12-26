@@ -317,7 +317,7 @@ While a button is down on a row no row moves."
   "Show LINES in the minibuffer's layer."
   (setq romacs-complete--lines lines)
   (let ((buffer (romacs-complete--candidates-buffer)) (candidates romacs-complete--candidates)
-        (over (if (romacs-complete--given) (car (romacs-complete--row-air (romacs-complete--frame))) 0)))
+        (over (if (romacs-complete--given) (romacs-complete--over-rows (romacs-complete--frame)) 0)))
     (with-current-buffer buffer
       (setq romacs-complete--shown candidates)
       (let ((inhibit-read-only t) (inhibit-modification-hooks t))
@@ -407,8 +407,7 @@ pixels; nil for a completion one (`romacs-complete--measure-prompt').")
 (defvar-local romacs-complete--given nil
   "What `romacs-complete-position', a function, returned in this minibuffer:
 \(FUNCTION ROOM . PLACE), with ROOM pixels over the input in PLACE, and so
-under it.  A seventh of PLACE is how far under that the rows of what is there
-begin, if they are as high as a candidate's.")
+under it.")
 
 (defun romacs-complete--given ()
   "The box `romacs-complete-position' gives the panel, or nil."
@@ -437,20 +436,18 @@ input from them is where the box ends."
         (cons more (if (> rows 0) room more)))
     '(0 . 0)))
 
-(defun romacs-complete--row-air (frame)
-  "The pixels free in FRAME, the panel, over the first candidate in a box it is
-given and under the last, less those of its border there: (OVER . UNDER).  They
-are as many on both ends, and as few more than the border's as have it end
-between two of the rows that begin some way under the box, where these do."
-  (let* ((given (romacs-complete--given)) (gap (nth 6 given)) (border (romacs-complete--border frame))
-         (more (if gap (mod (- gap (* 2 border)) (romacs-complete--row-height (frame-parent frame))) 0)))
-    (if given (cons (+ border (/ more 2)) (- more (/ more 2))) '(0 . 0))))
+(defun romacs-complete--over-rows (frame)
+  "The pixels free over the first candidate in FRAME, the panel, in a box it is
+given: as many as its border has under the last."
+  (if (romacs-complete--given) (romacs-complete--border frame) 0))
 
-(defun romacs-complete--rows-height (frame rows)
-  "The pixels ROWS candidates take in FRAME, the panel, with those free at both
-ends of them: none when there are none."
-  (pcase-let ((`(,over . ,under) (romacs-complete--row-air frame)))
-    (if (= rows 0) 0 (+ over (* rows (romacs-complete--row-height (frame-parent frame))) under))))
+(defun romacs-complete--row-cut (end)
+  "How many pixels under END, the bottom of a panel over a box it is given, the
+line of text ends that it would cut in the window under it: 0 for none."
+  (let* ((window (minibuffer-selected-window)) (y (- end (nth 1 (window-edges window nil nil t))))
+         (posn (and (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
+         (in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
+    (if (and in height (null (posn-area posn)) (< 0 in height)) (- height in) 0)))
 
 (defun romacs-complete--cut-air (frame rows height)
   "`romacs-complete--air' of FRAME with ROWS as FRAME is HEIGHT pixels, less
@@ -579,7 +576,7 @@ would else reach the mode line it ends above, and under a box it is given."
       (let ((room (if (romacs-complete--given) (romacs-complete--below frame root)
                     (- (romacs-complete--mode-line-top root) ch (* 2 (romacs-complete--border frame))))))
         (max 1 (min romacs-complete-count
-                    (/ (- room (romacs-complete--input-height frame 1) (- (romacs-complete--rows-height frame 1) ch)) ch))))
+                    (/ (- room (romacs-complete--input-height frame 1) (romacs-complete--over-rows frame)) ch))))
     romacs-complete-count))
 
 (defun romacs-complete--anchor-rows (rows)
@@ -608,14 +605,17 @@ is as wide as the window; the candidates are below."
 
 (defun romacs-complete--given-placement (frame rows)
   "FRAME's (LEFT TOP WIDTH HEIGHT) with ROWS candidate rows over the box
-`romacs-complete--given', or nil without one: as high as that at least, and
-cut where the frame ends, so its input is always there."
+`romacs-complete--given', or nil without one: as high as that at least, ending
+under a line of text it would cut, and cut where the frame ends, so its input
+is always there."
   (pcase (romacs-complete--given)
     (`(,left ,top ,width ,height . ,_)
-     (let ((root (frame-parent frame)) (borders (* 2 (romacs-complete--border frame))))
+     (let* ((root (frame-parent frame)) (borders (* 2 (romacs-complete--border frame)))
+            (tall (max (- height borders)
+                       (+ (* rows (romacs-complete--row-height root)) (romacs-complete--input-height frame rows)
+                          (if (> rows 0) (romacs-complete--over-rows frame) 0)))))
        (list left top (- width borders)
-             (min (max (- height borders)
-                       (+ (romacs-complete--input-height frame rows) (romacs-complete--rows-height frame rows)))
+             (min (+ tall (if (> rows 0) (romacs-complete--row-cut (+ top tall borders)) 0))
                   (romacs-complete--below frame root)))))))
 
 (defun romacs-complete--placement (frame rows)

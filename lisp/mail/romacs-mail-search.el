@@ -643,7 +643,8 @@ is for something else.  The field stays where it is, over the rows."
         (romacs-mail-search--draw-field)
         (romacs-mail-search--fit-columns)
         (romacs-list-rows-redraw)
-        (set-window-start window (point-min) t)))))
+        (set-window-start window (point-min) t))
+      (romacs-mail-search-typing-refit typing))))
 
 (defun romacs-mail-search--typed (typing base text)
   "Show what TEXT finds, as TYPING has it so far in this minibuffer, from its

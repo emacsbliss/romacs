@@ -238,8 +238,7 @@ window's now.  The panel asks a `romacs-complete-position' once, so this one is
 new."
   (let ((zoom (with-current-buffer (window-buffer window) (romacs-ui-zoom))))
     (unless (= zoom (romacs-ui-zoom)) (text-scale-set zoom)))
-  (let ((rows (and (plist-get romacs-ui-field--how :rows) (list (romacs-ui-space 'l)))))
-    (setq-local romacs-complete-position (lambda () (when-let* ((place (romacs-ui-field-place window))) (append place rows))))))
+  (setq-local romacs-complete-position (lambda () (romacs-ui-field-place window))))
 
 (defun romacs-ui-field--zoomed (minibuffer window)
   "Have MINIBUFFER, a buffer, go over the field of WINDOW, whose text has got
@@ -351,8 +350,7 @@ painted, say it is so.  Returns a function that ends this."
   "Read over the field of the selected window with completion over TABLE, in
 text as large as that window's, also once that changes.
 HISTORY is a variable and TEXT what is there at first.  HOW is a plist of
-functions, each called in the minibuffer and each optional, but for :lead
-and :rows:
+functions, each called in the minibuffer and each optional, but for :lead:
 
 :lead     a text that stands before what is typed, muted where it has no face,
           a symbol, of its own: what that is of
@@ -362,8 +360,6 @@ and :rows:
 :note     returns (NOTE . END), what is said at the right, ending at the
           column END, or the last one if nil; `romacs-ui-field-draw-note'
           asks again
-:rows     no function: that lines of text are under the field, a list, none of
-          which is to show in part under the candidates
 :keys     returns the keys that do something now, (COMMAND . LABEL) each
 :changed  given the text and where the cursor is in it, once a change of
           either is painted

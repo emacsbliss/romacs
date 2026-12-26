@@ -36,6 +36,8 @@
 (require 'romacs-pane-header)
 (require 'romacs-ui-field-read)
 
+(declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
+
 ;;; Whose a list is
 
 (defvar-local romacs-mail-search-typing-over nil
@@ -121,14 +123,22 @@ was, however that was changed since."
           (set-window-dedicated-p window dedicated)
           t)))))
 
+(defun romacs-mail-search-typing-refit (typing)
+  "Have what is suggested over the window of TYPING, which shows another buffer
+now, end between two lines of that."
+  (when-let* ((minibuffer (cdr (romacs-mail-search-typing-reading typing))) ((fboundp 'romacs-complete-refresh)))
+    (romacs-complete-refresh minibuffer)))
+
 (defun romacs-mail-search-typing-back (typing &optional on)
   "Show the page of TYPING where it was, if its window is still for that.  With
 ON, as while it is typed in a field, have that in view."
   (let ((window (romacs-mail-search-typing-window typing)) (page (romacs-mail-search-typing-page typing)))
-    (romacs-mail-search-typing-show typing page)
-    (when (and (window-live-p window) (eq (window-buffer window) page))
-      (funcall (romacs-mail-search-typing-place typing))
-      (when (and on (romacs-mail-search-typing-field typing)) (with-selected-window window (romacs-ui-field-reach))))))
+    (let ((new (romacs-mail-search-typing-show typing page)))
+      (when (and (window-live-p window) (eq (window-buffer window) page))
+        (funcall (romacs-mail-search-typing-place typing))
+        (when (and on (romacs-mail-search-typing-field typing))
+          (with-selected-window window (romacs-ui-field-reach))
+          (when new (romacs-mail-search-typing-refit typing)))))))
 
 (defun romacs-mail-search-typing-resize (list size)
   "Have LIST, a buffer, in text SIZE steps larger, unless nil, as what it takes

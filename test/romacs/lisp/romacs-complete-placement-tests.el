@@ -268,6 +268,9 @@ chrome's bottom layers end and `window' has no placement."
 ;; that room or its window, or is one that shrinks.
 
 (defvar romacs-complete-placement-tests--outer nil "The panel's outer edges: (LEFT TOP WIDTH HEIGHT).")
+(defvar romacs-complete-placement-tests--lines nil
+  "The first line of the window under the panel, as high as all after it, and what
+each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
 
 (defmacro romacs-complete-placement-tests--in-prompt (&rest body)
   "BODY in a prompt, its panel at `romacs-complete-placement-tests--outer'."
@@ -281,6 +284,10 @@ chrome's bottom layers end and `window' has no placement."
                ((symbol-function 'modify-frame-parameters) (lambda (_ new) (setq parameters (append new parameters))))
                ((symbol-function 'default-font-height) (lambda () 25))
                ((symbol-function 'minibuffer-selected-window) (lambda () 'page))
+               ((symbol-function 'window-edges) (lambda (&rest _) '(0 10 1000 600)))
+               ((symbol-function 'posn-at-x-y)
+                (lambda (x y _) (pcase romacs-complete-placement-tests--lines
+                                  (`(,top ,height ,step) (list 'page 1 (cons x y) 0 nil 1 nil nil (cons 0 (mod (- (+ y 10) top) step)) (cons 10 height))))))
                ((symbol-function 'romacs-complete--frame) (lambda () (romacs-complete--look 'panel) 'panel))
                ((symbol-function 'frame-char-height) (lambda (&rest _) 25))
                ((symbol-function 'frame-char-width) (lambda (&rest _) 10))
@@ -294,7 +301,7 @@ chrome's bottom layers end and `window' has no placement."
                ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) 600))
                ((symbol-function 'romacs-popup-clear-drawers) (lambda (_ left _) left))
                ((symbol-function 'minibuffer-window) (lambda (&rest _) 'mini))
-               ((symbol-function 'window-pixel-height) (lambda (&rest _) 25))
+               ((symbol-function 'window-pixel-height) (lambda (window) (if (eq window 'page) 590 25)))
                ((symbol-function 'romacs--resize-mini-window) #'ignore)
                ((symbol-function 'set-frame-position)
                 (lambda (_ left top) (setcar romacs-complete-placement-tests--outer left)
@@ -349,12 +356,13 @@ and under it, and over its rows and under them."
         (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 118)))
         (should (equal (alist-get 'romacs-input-room parameters) '(2 . 18)))
         (should (= (alist-get 'child-frame-border-width parameters) 16))
-        ;; Over a list, whose rows begin 16 pixels under it, it ends between two.
-        (setq place '(34 59 900 57 14 16 16))
+        ;; It ends under a line that it would cut, in a list or a page with air between lines.
+        (setq place '(34 59 900 57 14 16))
         (romacs-complete--prompt-clear-metrics)
-        (should (equal (romacs-complete-placement-tests--placed 0) '(34 59 900 57)))
-        (dolist (rows '(1 2 3))
-          (should (equal (list rows 0) (list rows (mod (- (nth 3 (romacs-complete-placement-tests--placed rows)) 57 16) 25)))))
+        (pcase-dolist (`(,lines . ,heights) '(((132 25 25) 57 123 148 173) ((136 25 38) 57 114 140 178)))
+          (let ((romacs-complete-placement-tests--lines lines))
+            (should (equal (cons lines heights)
+                           (cons lines (mapcar (lambda (rows) (nth 3 (romacs-complete-placement-tests--placed rows))) '(0 1 2 3)))))))
         ;; The next prompt is of the whole frame.
         (with-temp-buffer
           (romacs-complete-placement-tests--placed 3)

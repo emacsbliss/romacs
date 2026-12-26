@@ -456,7 +456,7 @@ taken with the completion UI's insert."
      (if field
          (romacs-ui-field-read (romacs-mail-find--table) 'romacs-mail-query-history initial
                                :lead (and (stringp field) field) :hint (lambda () (romacs-ui-field-hint (romacs-mail-find--hint (stringp field))))
-                               :rows t :draw #'romacs-mail-find--draw :keys (lambda () romacs-mail-find--keys)
+                               :draw #'romacs-mail-find--draw :keys (lambda () romacs-mail-find--keys)
                                ;; With nothing typed there is only what that narrows.
                                :note (lambda () (when (and romacs-mail-find--note
                                                            (or (stringp field) (not (string-empty-p (minibuffer-contents-no-properties)))))
