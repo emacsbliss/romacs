@@ -27,6 +27,61 @@
     (search-forward string)
     (get-text-property (match-beginning 0) (or property 'display))))
 
+(ert-deftest org-display-items-edit-chips ()
+  "The state and tags stay traversable, and editing a keyword releases its box."
+  (dolist (native '(t nil))
+    (org-display-items-tests--with "** TODO [#A] Order :bank:work:\n" native
+      (org-display-items--fontify (point-min) (point-max))
+      (dolist (word '("TODO" ":bank:work:"))
+        (let ((box (org-display-items-tests--at word 'romacs-block)))
+          (should (eq (plist-get (cdr box) :extent) 'inline))
+          (search-forward word)
+          (let ((end (point)) (start (match-beginning 0)))
+            (should-not (text-property-not-all start end 'romacs-block box))
+            (should-not (text-property-not-all start end 'display nil))
+            (dotimes (i (- end start))
+              (backward-char)
+              (should (= (point) (- end 1 i))))
+            (dotimes (i (- end start))
+              (forward-char)
+              (should (= (point) (+ start 1 i)))))))
+      (should-not (org-display-items-tests--at "[#A]" 'romacs-block))
+      (goto-char 4)
+      (insert "X")
+      (font-lock-ensure)
+      (should-not (org-display-items-tests--at "TODO" 'romacs-block))
+      (delete-char -1)
+      (font-lock-ensure)
+      (should (org-display-items-tests--at "TODO" 'romacs-block))
+      (setq-local org-presentation nil)
+      (org-display-refresh)
+      (should-not (text-property-not-all 1 (point-max) 'romacs-block nil)))))
+
+(ert-deftest org-display-items-user-state-chip ()
+  "A keyword with the user's own face still gets a chip and keeps its ink."
+  (let ((org-todo-keyword-faces '(("TODO" . warning) ("DONE" . error))))
+    (org-display-items-tests--with "** TODO Check\n** DONE Failed\n" t
+      (dolist (pair org-todo-keyword-faces)
+        (let ((box (org-display-items-tests--at (car pair) 'romacs-block)))
+          (should (eq (plist-get (cdr box) :extent) 'inline))
+          (should (eq (plist-get (cdr box) :face)
+                      (if (eq (cdr pair) 'warning) 'romacs-ui-surface-warning 'romacs-ui-surface)))
+          (should (eq (car (ensure-list (org-display-items-tests--at (car pair) 'face)))
+                      (cdr pair))))))))
+
+(ert-deftest org-display-items-cancellation-is-quiet ()
+  "A closed cancellation gets the same neutral chip as an open task."
+  (org-display-items-tests--with
+      "#+todo: TODO WAITING | DONE CANCELLED\n** WAITING Call\n** CANCELLED Visit\n** DONE Filed\n" t
+    (forward-line 1)
+    (let ((neutral (get-text-property (+ 3 (point)) 'romacs-block)))
+      (should neutral)
+      (forward-line 1)
+      (should (equal neutral (get-text-property (+ 3 (point)) 'romacs-block)))
+      (should (memq 'org-headline-done (org-display-items-tests--at "Visit" 'face)))
+      (forward-line 1)
+      (should-not (equal neutral (get-text-property (+ 3 (point)) 'romacs-block))))))
+
 (ert-deftest org-display-items-dated-heading-releases-rule ()
   "The timestamp owns its face even when the heading extends past it."
   (org-display-items-tests--with "* Visit [2026-12-26 Sat]\n" t
@@ -203,7 +258,7 @@
           (goto-char (point-min))
           (search-forward "Aligned")
           (should-not (get-text-property (point) 'display))
-          (should (equal '(space :align-to 54) (get-text-property (1+ (point)) 'display)))
+          (should (equal '(space :align-to (- 54 (10))) (get-text-property (1+ (point)) 'display)))
           (search-forward "Tight")
           (should-not (get-text-property (point) 'display))
           (should (equal '(space :width text :rule hairline)
@@ -214,7 +269,7 @@
           (goto-char (point-min))
           (search-forward "\n----\n")
           (should-not (get-text-property (1+ (match-beginning 0)) 'display))))
-      (dolist (case '((40 . 40) (5 . 5) (-10 . 4) (-3 . 0)))
+      (dolist (case '((40 . 40) (5 . 5) (-10 . (- 4 (10))) (-3 . 0)))
         (let ((org-tags-column (car case)))
           (org-display-items-tests--with "* Long heading      :work:\n" native
             (goto-char (point-min))
