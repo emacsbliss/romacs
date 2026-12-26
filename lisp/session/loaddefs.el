@@ -27326,7 +27326,7 @@ The buffer in question is current when this function is called.
 "Report an ERROR that occurred while unlocking a file.
 
 (fn ERROR)")
-(register-definition-prefixes "userlock" '("ask-user-about-" "file-" "userlock--check-content-unchanged"))
+(register-definition-prefixes "userlock" '("ask-user-about-" "file-" "userlock-"))
 
 
 ;;; Generated autoloads from ../international/utf-7.el
