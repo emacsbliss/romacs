@@ -114,6 +114,14 @@ for.")
 
 (define-error 'file-supersession nil 'file-error)
 
+;;;###autoload
+(defun userlock--signal-changed (filename action)
+  "Signal that FILENAME changed on disk, for a program that would ACTION."
+  (signal 'file-supersession
+          (list (format-message "File changed on disk; revert the buffer (`revert-buffer'), \
+or to save over the file call `set-visited-file-modtime' and %s again" action)
+                filename)))
+
 (defun userlock--visitor (filename)
   "Return the buffer visiting FILENAME, by its truename, that is concerned.
 The one whose text the current buffer shows comes before any other."
@@ -206,10 +214,7 @@ in which case the proposed buffer modification will not be made.
 You can rewrite this to use any criterion you like to choose which one to do.
 The buffer in question is current when this function is called."
   (when (or noninteractive inhibit-interaction userlock-inhibit-questions)
-    (signal 'file-supersession
-            (list "File changed on disk; revert the buffer (`revert-buffer'), \
-or to save over the file call `set-visited-file-modtime' and edit again"
-                  filename)))
+    (userlock--signal-changed filename "edit"))
   (discard-input)
   ;; The edit goes on at the positions it was asked with: no timer may
   ;; revert the text meanwhile, which an indirect buffer shares.

@@ -6002,6 +6002,8 @@ in such cases.")
           (file-attribute-size attributes)
           (file-attribute-file-identifier attributes))))
 
+(declare-function userlock--signal-changed "userlock" (filename action))
+
 (defun files--agree-to-save-over (&optional agreed)
   "Have the user agree to save over the visited file, if it changed.
 Return the `files--stamp' of the version agreed to, or nil if there is no
@@ -6011,6 +6013,8 @@ change.  The version AGREED is not asked about again."
               (not (file-exists-p buffer-file-name)))
     (let ((stamp (files--stamp buffer-file-name)))
       (unless (equal stamp agreed)
+        (when (bound-and-true-p userlock-inhibit-questions)
+          (userlock--signal-changed buffer-file-name "save"))
         (unless (yes-or-no-p
                  (format "%s has changed since visited or saved.  Save anyway? "
                          (file-name-nondirectory buffer-file-name)))

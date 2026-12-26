@@ -27308,6 +27308,10 @@ You can redefine this function to choose among those three alternatives
 in any way you like.
 
 (fn FILE OPPONENT)")
+(autoload 'userlock--signal-changed "userlock"
+"Signal that FILENAME changed on disk, for a program that would ACTION.
+
+(fn FILENAME ACTION)")
 (autoload 'userlock--ask-user-about-supersession-threat "userlock"
 "
 

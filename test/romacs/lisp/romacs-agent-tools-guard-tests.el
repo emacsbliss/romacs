@@ -115,6 +115,32 @@ Nobody is asked and nothing is edited, in the buffer or an indirect one."
       (kill-buffer buffer)
       (delete-file file))))
 
+(ert-deftest romacs-agent-tools-guard-a-save-over-a-change-is-an-error ()
+  "`romacs_eval' that saves over a changed file fails, and asks nobody."
+  (let* ((file (make-temp-file "agent-file-" nil ".txt" "alpha\n"))
+         (buffer (find-file-noselect file))
+         (code (format "(with-current-buffer %S (save-buffer))" (buffer-name buffer)))
+         (create-lockfiles nil) (debug-on-error nil) (asked nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer (insert "mine "))
+          (write-region "theirs, longer\n" nil (concat file ".new") nil 'silent)
+          (rename-file (concat file ".new") file t)
+          (let* ((noninteractive nil)
+                 (reply (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (setq asked t))))
+                          (romacs-mcp--call (romacs-mcp--object "name" "romacs_eval" "arguments"
+                                                                (romacs-mcp--object "code" code))
+                                            nil)))
+                 (text (gethash "text" (aref (gethash "content" reply) 0))))
+            (should-not asked)
+            (should (eq t (gethash "isError" reply)))
+            (should (string-match-p "changed on disk.*save again" text))
+            (should (string-match-p (regexp-quote (file-name-nondirectory file)) text)))
+          (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "theirs, longer\n")))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
 (ert-deftest romacs-agent-file-tools-go-on-without-a-question ()
   "No conflict, no refusal: a file gone, one reverted unasked, none asked about."
   (dolist (case '(gone revert unasked))
