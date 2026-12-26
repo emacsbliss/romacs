@@ -17,4 +17,10 @@
       (should (equal (seq-difference index (list (assoc "Again" index)))
                      '(("a" . 1) ("b" . 39) ("c" . 76)))))))
 
+(ert-deftest imenu-lisp-struct-with-options ()
+  (with-temp-buffer
+    (insert "(cl-defstruct (example (:constructor make-example)) field)\n")
+    (emacs-lisp-mode)
+    (should (assoc "example" (cdr (assoc "Types" (funcall imenu-create-index-function)))))))
+
 ;;; imenu-generic-tests.el ends here
