@@ -705,6 +705,7 @@ list is left for `romacs-mail-search' to keep, and the window put back."
             (setq done t romacs-mail-search--preview preview))
         (funcall back)
         (funcall let-go)
+        (when (and field (buffer-live-p page)) (with-current-buffer page (romacs-desktop-view-refill)))
         (if done (romacs-ui-field-read-in preview nil)
           (when (buffer-live-p preview) (kill-buffer preview)))))))
 

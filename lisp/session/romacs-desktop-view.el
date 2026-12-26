@@ -103,14 +103,14 @@ of MODE.  REFRESH is the command named to try again when FILL fails."
 
 (defun romacs-desktop-view-hold (recipe)
   "Save this buffer by RECIPE, what `romacs-desktop-view-current' said of it,
-wherever it is shown meanwhile, until the function this returns is called.
-One that a restart brought back and that was not read yet is, then."
+whatever it shows meanwhile, until the function this returns is called; within
+another hold that one goes on then.  A recipe still to be read is kept, and
+read by no `romacs-desktop-view-refill' until after."
   (let ((buffer (current-buffer)) (outer romacs-desktop-view--held))
     (setq romacs-desktop-view--held recipe)
     (lambda ()
       (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (unless (setq romacs-desktop-view--held outer) (romacs-desktop-view-refill)))))))
+        (with-current-buffer buffer (setq romacs-desktop-view--held outer))))))
 
 (defun romacs-desktop-view-settle ()
   "Drop this buffer's recipe, its view now showing the data, unless held."
@@ -127,8 +127,8 @@ One that a restart brought back and that was not read yet is, then."
 
 (defun romacs-desktop-view-refill ()
   "Whether this buffer is read by its recipe, which starts now, whatever
-became of a read before; or when a window first shows it."
-  (when romacs-desktop-view--recipe
+became of a read before; or when a window first shows it.  Not while held."
+  (when (and romacs-desktop-view--recipe (not romacs-desktop-view--held))
     (unless (romacs-desktop-view-unseen-p) (romacs-desktop-view--fill))
     t))
 
