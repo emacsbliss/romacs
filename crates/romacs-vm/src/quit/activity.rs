@@ -31,6 +31,9 @@ impl QuitSignal {
         super::wake::wake_if_taken(self, taken)
     }
 
+    /// When the evaluator last became busy, in nanoseconds of [`clock`].
+    pub(crate) fn busy_since(&self) -> u64 { self.since.load(Ordering::Relaxed) }
+
     pub(super) fn other_root(&self, frame: Option<u64>) -> bool {
         let root = self.command_root.load(Ordering::Acquire);
         root != 0 && frame.is_some_and(|id| id != root)
