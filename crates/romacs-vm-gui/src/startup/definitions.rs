@@ -39,7 +39,7 @@ const SESSION_DEFINITIONS: [(Option<&str>, &[&str]); 7] = [
     // the sexp, off until `romacs-eval-chip-mode' is enabled.
     (Some("(and (fboundp 'make-frame) (featurep 'minibuffer))"), &["romacs-complete", "romacs-eval-chip"]),
     // The scheduler for animations drawn in buffer text, and the startup
-    // screen's logo, its first client, where the chain gave them the GNU
+    // screen's launcher, where the chain gave them the GNU
     // Lisp they use (simple.el, nadvice.el, timer.el).
     (Some("(and (fboundp 'buffer-disable-undo) (fboundp 'add-function) (fboundp 'run-at-time) (fboundp 'make-composed-keymap))"),
      &["romacs-animate", "romacs-landing"]),
