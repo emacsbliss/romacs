@@ -3521,7 +3521,12 @@ for which there is currently no acceptable solution."))
     (unless (or dired-auto-toggle-b-switch
                 (dired-switches-escape-p dired-listing-switches)
                 (dired-switches-escape-p dired-actual-switches))
-      (when (and (dired--filename-with-newline-p)
+      ;; What was there before has been looked at.
+      (when (and (dired--filename-with-newline-p
+                  (if switches-have-R
+                      (seq-filter (lambda (dir) (dired-in-this-tree-p dir dirname))
+                                  (mapcar #'car dired-subdir-alist))
+                    (list dirname)))
                  (dired--check-use-ls-dired))
         (dired--display-filename-with-newline-warning (current-buffer))))
     (dired-initial-position dirname)
