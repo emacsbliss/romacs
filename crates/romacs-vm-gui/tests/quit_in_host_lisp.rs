@@ -155,6 +155,14 @@ fn one_c_g_ends_what_runs_away_and_is_read() {
     }
 }
 
+/// One that a terminal took for its program, past the command loop, was read:
+/// it ends no Lisp the display runs later.
+#[test]
+fn a_c_g_sent_to_a_terminal_ends_no_later_lisp() {
+    let Some(ended) = quit_by_keys("terminal", 1) else { return };
+    assert_eq!(ended, ("waits\nran on\n".into(), Some(0)));
+}
+
 /// Text that is only slow to fontify is cut short by a C-g meant for
 /// something else, and drawn at the next frame.
 #[test]

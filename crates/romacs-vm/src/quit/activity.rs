@@ -17,16 +17,17 @@ impl crate::Vm {
 }
 
 impl QuitSignal {
-    /// An interrupt with no native window, as in batch.
+    /// An interrupt with no native window or key, as in batch.
     pub fn interrupt(&self) -> bool {
-        self.interrupt_from(None)
+        self.interrupt_from(None, None)
     }
 
     /// The compositor can change focus before Lisp reads the focus event.
     /// Keep a first press from another frame in its key queue and apply
-    /// the usual second-press escape for stuck background work.
-    pub fn interrupt_from(&self, frame: Option<u64>) -> bool {
-        let taken = self.try_interrupt(frame) == super::Interrupt::Taken;
+    /// the usual second-press escape for stuck background work. KEY is the
+    /// receipt of the key it stays if it is not taken (`first.rs`).
+    pub fn interrupt_from(&self, frame: Option<u64>, key: Option<&romacs_display_protocol::input_progress::InputReceipt>) -> bool {
+        let taken = self.try_interrupt(frame, key) == super::Interrupt::Taken;
         self.presses.fetch_add(1, Ordering::Release);
         super::wake::wake_if_taken(self, taken)
     }
@@ -123,13 +124,13 @@ mod tests {
     fn another_frame_queues_one_quit_and_can_still_escape_a_stuck_command() {
         let signal = QuitSignal::new();
         signal.command_owner(Some(42), 7);
-        assert!(!signal.interrupt_from(Some(9)));
+        assert!(!signal.interrupt_from(Some(9), None));
         assert!(!signal.pressed());
-        assert!(signal.interrupt_from(Some(9)));
+        assert!(signal.interrupt_from(Some(9), None));
         assert!(signal.forced());
         assert_eq!(signal.set_busy(false), 1);
         signal.set_busy(true);
-        assert!(signal.interrupt_from(Some(7)));
+        assert!(signal.interrupt_from(Some(7), None));
         assert!(!signal.forced());
         assert_eq!(signal.set_busy(false), 1);
     }
@@ -138,8 +139,8 @@ mod tests {
     fn a_quit_in_the_owning_frame_still_obeys_inhibit_quit_after_a_peer_press() {
         let signal = QuitSignal::new();
         signal.command_owner(Some(42), 7);
-        assert!(!signal.interrupt_from(Some(9)));
-        assert!(signal.interrupt_from(Some(7)));
+        assert!(!signal.interrupt_from(Some(9), None));
+        assert!(signal.interrupt_from(Some(7), None));
         assert!(!signal.forced());
         assert_eq!(signal.set_busy(false), 1);
     }

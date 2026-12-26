@@ -219,6 +219,37 @@ F7 then says what the echo area last showed, and splits the window onto it."
                               (run-with-timer 0.5 nil #'quit-test-split)))
   (switch-to-buffer "quit-woken"))
 
+(defun quit-test-for-a-second ()
+  "Run for a second at the first call, say how that ended and leave."
+  (unless quit-test-ran
+    (setq quit-test-ran t)
+    (let ((end (1+ (float-time)))
+          (how "ended early"))
+      (unwind-protect
+          (progn (while (< (float-time) end))
+                 (setq how "ran on"))
+        (quit-test-say how)
+        (run-with-timer 1 nil #'kill-emacs 0))))
+  "")
+
+(defun quit-test-terminal ()
+  "Show a terminal that takes C-g itself.
+Once it has one, have a header line that runs for a second."
+  (require 'romacs-term)
+  (setq romacs-keeper-enabled nil)
+  (setopt romacs-term-keymap-exceptions (remove "C-g" romacs-term-keymap-exceptions))
+  (let* ((shell (make-temp-file "quit-test-cat" nil nil "#!/bin/sh\nexec cat\n"))
+         (buffer (progn (set-file-modes shell #o700) (romacs-term shell)))
+         timer)
+    (run-with-timer 1 nil #'quit-test-say "waits")
+    (setq timer (run-with-timer
+                 1 0.5
+                 (lambda ()
+                   (with-current-buffer buffer
+                     (when (save-excursion (goto-char (point-min)) (search-forward "^G" nil t))
+                       (cancel-timer timer)
+                       (setq header-line-format '((:eval (quit-test-for-a-second)))))))))))
+
 (defun quit-test-start ()
   "Run the case QUIT_CASE names, counting C-g keys if that starts with one-."
   (let ((case (getenv "QUIT_CASE")))
@@ -241,6 +272,7 @@ F7 then says what the echo area last showed, and splits the window onto it."
      (quit-test-early #'quit-test-header-line))
     ("slow" (quit-test-shown #'quit-test-slow))
     ("wake" (quit-test-wake))
+    ("terminal" (quit-test-terminal))
     ("stuck-pane-header"
      (setq quit-test-silence 1.2)
      (quit-test-shown #'quit-test-pane-header))

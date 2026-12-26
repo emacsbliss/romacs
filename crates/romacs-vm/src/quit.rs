@@ -31,7 +31,7 @@ use first::{FIRST, HOST_LISP};
 /// `quit-flag`, `inhibit-quit` and `throw-on-input`, the variables the
 /// evaluator's quit polls read, resolved as the VM starts.
 pub(crate) const QUIT_NAMES: [Known; 3] = [Known::QuitFlag, Known::InhibitQuit, Known::ThrowOnInput];
-use romacs_display_protocol::frame_time::EventTime;
+use romacs_display_protocol::{frame_time::EventTime, input_progress::InputReceipt};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -54,9 +54,10 @@ pub struct QuitSignal {
     owner: AtomicU64,
     /// Native root of the command, zero when there is no frame target.
     command_root: AtomicU64,
-    /// When the first `C-g` that waits as a key came (`first.rs`).
+    /// The `C-g` that waits as a key (`first.rs`).
+    // CELL(Plain)
     #[snapshot(fresh)]
-    first_at: AtomicU64,
+    first: std::sync::Mutex<Option<first::First>>,
     /// Commands that have parked at a wait (`park.rs`), by turn.
     // CELL(Plain)
     #[snapshot(fresh)]
@@ -204,7 +205,7 @@ impl QuitSignal {
     /// quit; a host with a keyboard marks its waits idle.
     #[must_use]
     pub fn new() -> Self {
-        Self { word: AtomicU32::new(BUSY), presses: AtomicU64::new(0), first_at: AtomicU64::new(0), since: AtomicU64::new(0), owner: AtomicU64::new(0), command_root: AtomicU64::new(0), waiting_owners: std::sync::Mutex::default() }
+        Self { word: AtomicU32::new(BUSY), presses: AtomicU64::new(0), first: std::sync::Mutex::default(), since: AtomicU64::new(0), owner: AtomicU64::new(0), command_root: AtomicU64::new(0), waiting_owners: std::sync::Mutex::default() }
     }
 
     /// The terminal stops the running turn, including child cleanup.
@@ -214,17 +215,17 @@ impl QuitSignal {
 
     pub(super) fn terminal_closed(&self) -> bool { self.poll_word() & TURN_CLOSED != 0 }
 
-    fn try_interrupt(&self, frame: Option<u64>) -> Interrupt {
+    fn try_interrupt(&self, frame: Option<u64>, key: Option<&InputReceipt>) -> Interrupt {
         let mut outcome = Interrupt::Queued;
         let now = clock();
         let _ = self.word.try_update(Ordering::AcqRel, Ordering::Acquire, |word| {
             if word & BUSY == 0 {
                 outcome = Interrupt::Queued;
-                return Some(self.first(word, now));
+                return Some(self.queued(word, now, key));
             }
             if word & DEFER_FIRST_QUIT != 0 {
                 outcome = Interrupt::Queued;
-                return Some(self.first(word, now) & !DEFER_FIRST_QUIT);
+                return Some(self.queued(word, now, key) & !DEFER_FIRST_QUIT);
             }
             let peer = word & NON_COMMAND == 0 && self.other_root(frame);
             if peer && word & PEER_QUIT == 0 {
@@ -259,10 +260,8 @@ impl QuitSignal {
         let current = self.word.load(Ordering::Relaxed);
         let busy = state != BusyState::Idle;
         let bits = state.to_bits();
-        // A command reads the key, or began after it was read.
-        let read = if state == BusyState::Command { FIRST } else { 0 };
         if busy {
-            if current & (BUSY_MODE_BITS | read) == bits {
+            if current & BUSY_MODE_BITS == bits {
                 return 0;
             }
             if current & BUSY == 0 {
@@ -282,7 +281,7 @@ impl QuitSignal {
         let order = if busy { Ordering::AcqRel } else { Ordering::SeqCst };
         let previous = self.word.try_update(order, Ordering::Acquire, |word| {
             Some(if busy {
-                (word & !(BUSY_MODE_BITS | PEER_QUIT | read)) | bits
+                (word & !(BUSY_MODE_BITS | PEER_QUIT)) | bits
             } else if keep_input {
                 word & (KEPT | if word & FORCE_QUIT != 0 { FORCE_QUIT | PRESSES } else { 0 })
             } else {

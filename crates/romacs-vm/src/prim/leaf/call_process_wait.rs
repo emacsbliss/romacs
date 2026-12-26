@@ -175,7 +175,7 @@ pub(crate) fn call_process_stop(cx: &mut Leaf<'_>, pid: i32, pidfd: Option<&Owne
     while !sp::exited(pid) {
         let vm = &mut *cx.vm;
         let asked = vm.mutator.quit.take_deadline() || vm.worker_quit().is_some();
-        let again = vm.terminal_stopping() || vm.mutator.quit.take_one() != 0;
+        let again = vm.terminal_stopping() || vm.take_presses(crate::quit::QuitSignal::take_one) != 0;
         if asked {
             deadline.get_or_insert_with(|| crate::host::monotonic() + CANCEL_GRACE);
         }

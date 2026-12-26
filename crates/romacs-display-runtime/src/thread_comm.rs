@@ -529,8 +529,9 @@ pub(crate) struct EmacsComms {
 /// key event is that character and counts it for a busy evaluator.
 pub trait InputInterrupt: Send + Sync {
     /// Whether the key EVENT was taken as an interrupt instead of being
-    /// queued: true only while the evaluator is busy.
-    fn interrupt(&self, event: &InputEvent) -> bool;
+    /// queued: true only while the evaluator is busy. RECEIPT tells when one
+    /// that is queued was read.
+    fn interrupt(&self, event: &InputEvent, receipt: Option<&romacs_display_protocol::input_progress::InputReceipt>) -> bool;
     /// Current `discard-input` generation read at ingress (0 when unused).
     fn input_generation(&self) -> u64 { 0 }
     /// The last native window requested a close.
@@ -696,12 +697,12 @@ impl RenderComms {
         event: InputEvent,
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
     ) -> Option<(InputEvent, Option<romacs_display_protocol::input_progress::InputReceipt>)> {
-        if self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event)) {
-            return None;
-        }
         let delivery = matches!(&event, InputEvent::Key { pressed: true, .. })
             .then(|| romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress));
         let receipt = delivery.as_ref().map(romacs_display_protocol::input_progress::InputDelivery::receipt);
+        if self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event, receipt.as_ref())) {
+            return None;
+        }
         Some((self.stamped(event, delivery), receipt))
     }
 
