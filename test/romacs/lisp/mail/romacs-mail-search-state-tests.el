@@ -53,7 +53,17 @@ one asked next, and whether `*' or RET may take those rows for the wanted ones."
          (((of "a") (ask "a b" "b") (failed "no")) "..." nil ("a" nil nil) nil)
          (((of "a") (ask "a b" "b") (failed "no") next (failed "no")) "no" nil nil nil)
          (((of "a") (ask "a b" "b") (failed "no" t)) "no" nil nil nil)
-         (((of "a") (ask "a" nil) (answered 3 nil) (ask "a" nil) (failed "no")) "3 threads" "a" nil nil)
+         (((of "a") (ask "a" nil) (answered 3 nil) (ask "a" nil) (failed "no")) "3 threads" "a" nil t)
+         ;; Typed so far it said why, then taken: that is over with it.
+         (((of "a") (ask "a" nil) (answered 3 nil) (asking ("a (" "(" t) t) (failed "no") (ask "a (" "(") (failed "no"))
+          "3 threads" "a" ("a" nil nil) nil)
+         ;; Back is to all threads, not the newest that a preview showed.
+         (("a" (answered 900 t) (of "a") (ask "a b" "b") (failed "no")) "900 threads" "a" ("a" nil nil) nil)
+         (("a" (answered 900 t) (of "a") (asking ("a b" "b" nil) nil) (failed "no")) "900 threads" "a" ("a" nil nil) nil)
+         ;; Not drawn, it waits for the next change.
+         (("a" (landed) (interrupted)) "..." nil nil nil)
+         (("a" (landed) (interrupted) (changed)) "..." nil ("a" nil t) nil)
+         (("a" (answered 1 nil) "a" (landed) (interrupted)) "1 thread" "a" nil t)
          (((of "a") (ask "a" nil) (answered 3 nil) (ask "a b" "b") (disconnected "gone")) "..." "a" nil nil)))
     (let ((state (romacs-mail-search-state-tests--after steps)))
       (should (equal (list steps (romacs-mail-search-state-says state) (car (romacs-mail-search-state-shown state))
@@ -63,6 +73,37 @@ one asked next, and whether `*' or RET may take those rows for the wanted ones."
   (should (equal (romacs-mail-search-state-wanted
                   (romacs-mail-search-state-tests--after '("a" (answered 1 nil) "ab" (disconnected "gone"))))
                  '("ab" nil t))))
+
+;; Red when a key acts on another query's thread, or no longer on the list's own.
+(ert-deftest romacs-mail-search-state-knows-whose-rows-show-and-are-kept ()
+  "After STEPS, whether the rows may be ACTED on, and the query whose rows are
+where the list reads them, if any."
+  (pcase-dolist
+      (`(,steps ,acted ,read)
+       '((("a") nil nil)
+         (("a" (answered 1 nil)) t "a")
+         (("a" (answered 1 nil) "ab") nil nil)
+         (("a" (answered 1 nil) "ab" (disconnected "gone")) nil nil)
+         (("a" (answered 1 nil) "ab" (failed "no")) nil nil)
+         ;; Its answer is in, and its rows are read to be drawn.
+         (("a" (answered 1 nil) "ab" (landed)) nil "ab")
+         ;; Some of them may be: they are not a's any more.
+         (("a" (answered 1 nil) "ab" (landed) (interrupted) (wanting ("a" nil t))) nil nil)
+         ;; Its own query again takes nothing away.
+         (("a" (answered 1 nil) (changed) next) t "a")
+         (("a" (answered 1 nil) (changed) next (failed "no")) t "a")
+         ;; Back where it was: what shows is right, what is kept may be the other's.
+         (("a" (answered 1 nil) "ab" "a") t nil)
+         (("a" (answered 1 nil) (of "a") (ask "a b" "b") (failed "no")) t nil)
+         (("a" (answered 1 nil) "ab" "a" (answered 1 nil)) t "a")
+         ;; Another daemon has other rows there.
+         (("a" (answered 1 nil) (asking ("a" nil t) lost)) t nil)
+         ;; Without a place each time, no other query takes it.
+         (("a" (answered 1 nil) (asking ("ab" nil t) nil) (asking ("a" nil t) nil)) t "a")))
+    (let ((state (romacs-mail-search-state-tests--after steps)))
+      (should (equal (list steps (null (romacs-mail-search-state-refuses state))
+                           (seq-filter (lambda (query) (romacs-mail-search-state-readable-p state query)) '("a" "ab" "a b")))
+                     (list steps acted (ensure-list read)))))))
 
 (ert-deftest romacs-mail-search-state-adopts-only-the-rows-of-the-query-taken ()
   (pcase-dolist (`(,steps ,query ,adopted)

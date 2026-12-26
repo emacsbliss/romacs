@@ -372,8 +372,8 @@ same view or in another buffer."
 
 (defun romacs-mail-place-tests--act (command window)
   "Do COMMAND by key in WINDOW as it is, and undo what it did here.
-Return `asked', nil when it acted on nothing, or the mails it named to the
-daemon or a reply."
+Return `asked', `refused' while no answer is in, nil when there is no mail,
+or the mails it named to the daemon or a reply."
   (with-current-buffer (window-buffer window)
     (let ((seen romacs-mail-point--seen) (at (window-point window)) (named nil)
           (romacs-mail-place-tests--do (lambda () (call-interactively command))))
@@ -390,6 +390,7 @@ daemon or a reply."
                                                                     do (setq at (match-end 0)) collect (match-string 1 text)))
                                             named)))
                       ((string-search "another mail" said) (should-not named) 'asked)
+                      ((string-search "has no answer" said) (should-not named) 'refused)
                       (t (should (string-search "No message" said)) (should-not named) nil)))))
         (with-current-buffer (window-buffer window)
           (setq romacs-mail-point--seen seen)
@@ -538,7 +539,7 @@ the Nth that waits, and takes the answer; (acts) is what each command does."
     (should (equal '(("one")) (acts))))
   (romacs-mail-place-tests--holding     ; It has another.
     (filter "subject:two")
-    (should (equal '(("one")) (acts)))
+    (should (equal '(refused) (acts)))  ; What shows is not what it finds.
     (answer 0)
     (should (equal '(("two")) (acts)))
     (rebuild (list (car romacs-mail-place-tests--twins)) nil) ; A later draw has no leave.
@@ -561,14 +562,18 @@ the Nth that waits, and takes the answer; (acts) is what each command does."
       (filter "subject:two")
       (dolist (n order)
         (answer n)
-        (should (equal (if (or (= n 1) (equal order '(1 0))) '(("two")) '(("one"))) (acts)))))))
+        (should (equal (if (or (= n 1) (equal order '(1 0))) '(("two")) '(refused)) (acts)))))))
 
 (ert-deftest romacs-mail-place-another-draw-or-command-has-not-a-filter-s-leave ()
-  (romacs-mail-place-tests--holding     ; A draw before the answer.
+  (romacs-mail-place-tests--holding     ; A draw before the answer: only that has it.
     (filter "subject:two")
     (romacs-mail-place-tests--put (selected-window) two)
     (romacs-mail-point-drawn)
-    (should (equal '(asked) (acts))))
+    (should (equal '(refused) (acts)))
+    (let ((romacs-mail-point--seen (copy-hash-table romacs-mail-point--seen)))
+      (should-error (romacs-mail-point-check) :type 'user-error))
+    (answer 0)
+    (should (equal '(("two")) (acts))))
   (romacs-mail-place-tests--holding     ; A command before it.
     (filter "subject:two")
     (should-not (romacs-mail-place-tests--type "C-l"))
