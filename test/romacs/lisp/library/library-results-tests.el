@@ -16,5 +16,22 @@
       (should (eq (get-text-property 0 'face shown) 'library-ui-match))
       (should (equal (library-ui-results--matches "Book Title" "") "Book Title")))))
 
+(ert-deftest library-results-long-match-near-start-and-nfd-title-highlight ()
+  "A long match near a truncated title's start and NFD titles highlight cleanly."
+  (let* ((title "The Architecture of Open Source Applications Volume Two")
+         (phrase (plist-get (library-ui-results--layout '("architecture of open source applications") 80) :words))
+         (shown (library-ui-results--title title 35 phrase)))
+    (should (<= (string-width shown) 35))
+    (should (eq (get-text-property 4 'face shown) 'library-ui-match)))
+  (let* ((narrow-re (plist-get (library-ui-results--layout '("klmnop") 40) :words))
+         (narrow (library-ui-results--title "abcdefghij klmnopqrstuvwxyz" 14 narrow-re)))
+    (should (<= (string-width narrow) 14)))
+  (let* ((nfd (concat "Cafe" (string ?\u0301) ": A Guide"))
+         (re (plist-get (library-ui-results--layout '("cafe" "guide") 80) :words))
+         (shown (library-ui-results--title nfd 40 re)))
+    (should (eq (get-text-property 0 'face shown) 'library-ui-match))
+    (should (eq (get-text-property 4 'face shown) 'library-ui-match))
+    (should (eq (get-text-property 9 'face shown) 'library-ui-match))))
+
 (provide 'library-results-tests)
 ;;; library-results-tests.el ends here
