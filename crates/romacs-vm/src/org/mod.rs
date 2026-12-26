@@ -5,6 +5,7 @@
 //! Lisp `Value` references, and zero full-buffer string copies during indexing.
 #![forbid(unsafe_code)]
 
+pub(crate) mod clock;
 pub(crate) mod elements;
 pub(crate) mod fontify;
 pub(crate) mod fontify_runs;
@@ -20,6 +21,7 @@ pub(crate) mod presentation;
 pub(crate) mod scanner;
 pub(crate) mod scanner_cache;
 mod scanner_lists;
+mod stamp;
 
 #[cfg(test)]
 mod org_tests;
