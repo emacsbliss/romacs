@@ -489,7 +489,7 @@ See `prettify-symbols-compose-predicate'."
                    "operator"))
          (_ t))))
 
-(defvar rust-ts--flymake-proc nil)
+(defvar-local rust-ts--flymake-proc nil)
 
 (defun rust-ts-flymake--helper (process-name command parser-fn)
   (when (process-live-p rust-ts--flymake-proc)
