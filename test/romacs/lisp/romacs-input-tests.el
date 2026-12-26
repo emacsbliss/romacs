@@ -360,6 +360,8 @@
                    :owner owner :buffer comp :placeholder "Ask...")))
     (unwind-protect
         (with-current-buffer comp
+          (should (command-completion-default-include-p 'romacs-input-session-dismiss comp))
+          (should-not (command-completion-default-include-p 'romacs-input-session-dismiss owner))
           (should (overlayp (romacs-input-session-start-ov session)))
           (should (string-search "Ask..." (overlay-get (romacs-input-session-start-ov session) 'after-string)))
           (should (eq (key-binding [escape]) #'romacs-input-session-dismiss))
@@ -375,7 +377,8 @@
           (romacs-input-session-dismiss)
           (should-not (romacs-input-session-open-p session))
           (setf (romacs-input-session-frame session) nil)
-      (romacs-input-destroy session)
+          (romacs-input-destroy session)
+          (should-not (command-completion-default-include-p 'romacs-input-session-dismiss comp))
           (should-not (romacs-input-session-start-ov session))
           (should-not (eq (key-binding [escape]) #'romacs-input-session-dismiss)))
       (when (buffer-live-p owner) (kill-buffer owner))
