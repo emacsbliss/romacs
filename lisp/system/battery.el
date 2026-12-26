@@ -124,10 +124,14 @@ The full `format-spec' formatting syntax is supported."
   :version "24.1"
   :type 'integer)
 
+(defun battery--status-function ()
+  "Return the configured backend unless it names the retired UPower driver."
+  (unless (eq battery-status-function 'battery-upower) battery-status-function))
+
 (defcustom battery-mode-line-format
   (cond ((eq battery-status-function #'battery-linux-proc-acpi)
 	 "[%b%p%%,%d°C] ")
-	(battery-status-function
+	((battery--status-function)
 	 "[%b%p%%] "))
   "Control string formatting the string to display in the mode line.
 Ordinary characters in the control string are printed as-is, while
@@ -189,7 +193,7 @@ See the option `battery-load-critical'."
 The text being displayed in the echo area is controlled by the variables
 `battery-echo-area-format' and `battery-status-function'."
   (interactive)
-  (message "%s" (if (and battery-echo-area-format battery-status-function)
+  (message "%s" (if (and battery-echo-area-format (battery--status-function))
 		    (battery-format battery-echo-area-format
 				    (funcall battery-status-function))
 		  "Battery status not available")))
@@ -244,7 +248,7 @@ trigger actions based on battery-related events."
   (setq battery-mode-line-string "")
   (or global-mode-string (setq global-mode-string '("")))
   (and battery-update-timer (cancel-timer battery-update-timer))
-  (if (and battery-status-function battery-mode-line-format)
+  (if (and (battery--status-function) battery-mode-line-format)
       (if (not display-battery-mode)
 	  (setq global-mode-string
 		(delq 'battery-mode-line-string global-mode-string))
@@ -262,9 +266,9 @@ trigger actions based on battery-related events."
 
 (defun battery-update ()
   "Update battery status information in the mode line."
-  (let* ((data (and battery-status-function (funcall battery-status-function)))
-         (percentage (car (read-from-string (cdr (assq ?p data)))))
-         (res (and battery-mode-line-format
+  (let* ((data (and (battery--status-function) (funcall battery-status-function)))
+         (percentage (and data (car (read-from-string (cdr (assq ?p data))))))
+         (res (and data battery-mode-line-format
                    (or (not (numberp percentage))
                        (<= percentage battery-mode-line-limit))
                    (battery-format battery-mode-line-format data)))
