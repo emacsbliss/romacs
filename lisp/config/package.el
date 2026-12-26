@@ -2400,11 +2400,8 @@ If NOSAVE is non-nil, the package is not removed from
              current-prefix-arg nil))))
   (let* ((dir (package-desc-dir pkg-desc))
          (name (package-desc-name pkg-desc))
-         (new-package-alist (let ((pkgs (assq name package-alist)))
-                              (if (null (remove pkg-desc (cdr pkgs)))
-                                  (remq pkgs package-alist)
-                                package-alist)))
-         pkg-used-elsewhere-by)
+         (other (car (remove pkg-desc (alist-get name package-alist))))
+         (users (unless force (package--used-elsewhere-p pkg-desc nil t))))
     ;; If the user is trying to delete this package, they definitely
     ;; don't want it marked as selected, so we remove it from
     ;; `package-selected-packages' even if it can't be deleted.
@@ -2425,23 +2422,20 @@ If NOSAVE is non-nil, the package is not removed from
            ;; Don't delete "system" packages.
            (error "Package `%s' is a system package, not deleting"
                   (package-desc-full-name pkg-desc)))
-          ((and (null force)
-                (setq pkg-used-elsewhere-by
-                      (let ((package-alist new-package-alist))
-                        (package--used-elsewhere-p pkg-desc))) ;See bug#65475
-                (and-let* ((other (package-get-descriptor
-                                   name 'installed
-                                   (lambda (pkg-other)
-                                     (not (equal pkg-desc pkg-other))))))
-                  (not (yes-or-no-p
-                        (format "Package `%s' is used by `%s' as dependency, but `%s' is also available.  Use that instead?"
-                                (package-desc-full-name pkg-desc)
-                                (package-desc-name pkg-used-elsewhere-by)
-                                (package-desc-full-name other))))))
-           ;; Don't delete packages used as dependency elsewhere.
+          ((and users
+                (or (null other)
+                    (cl-some (lambda (user)
+                               (version-list-< (package-desc-version other)
+                                               (cadr (assq name (package-desc-reqs user)))))
+                             users)
+                    (not (yes-or-no-p
+                          (format "Package `%s' is used by `%s'.  Use `%s' instead?"
+                                  (package-desc-full-name pkg-desc)
+                                  (package-desc-name (car users))
+                                  (package-desc-full-name other))))))
            (error "Package `%s' is used by `%s' as dependency, not deleting"
                   (package-desc-full-name pkg-desc)
-                  (package-desc-name pkg-used-elsewhere-by)))
+                  (package-desc-name (car users))))
           (t
            (add-hook 'post-command-hook #'package-menu--post-refresh)
            (package--delete-directory dir)
@@ -2458,7 +2452,8 @@ If NOSAVE is non-nil, the package is not removed from
                (when (file-exists-p file)
                  (delete-file file))))
            ;; Update package-alist.
-           (setq package-alist new-package-alist)
+           (setf (alist-get name package-alist nil t)
+                 (remove pkg-desc (alist-get name package-alist)))
            (package--quickstart-maybe-refresh)
            (message "Package `%s' deleted."
                     (package-desc-full-name pkg-desc))))))

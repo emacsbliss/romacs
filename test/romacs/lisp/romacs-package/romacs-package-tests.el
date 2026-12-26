@@ -240,6 +240,23 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (prin1 `(progn (defun ,name () ',result) (provide ',name)) (current-buffer)))
     dir))
 
+(ert-deftest romacs-package-delete-keeps-dependencies-and-only-surviving-versions ()
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (let ((required (package-get-descriptor 'simple-single 'installed)))
+      (should-error (package-delete required))
+      (should (package-installed-p required))
+      (package-load-descriptor (romacs-package-tests--write 'simple-single "1.2" t))
+      (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+        (should-error (package-delete required)))
+      (package-load-descriptor (romacs-package-tests--write 'simple-single "1.4" t))
+      (let ((newest (package-get-descriptor 'simple-single 'installed)))
+        (should (package-installed-p 'simple-single '(1 4)))
+        (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+          (package-delete newest))
+        (should-not (package-installed-p 'simple-single '(1 4)))
+        (should (package-installed-p 'simple-single '(1 3)))))))
+
 (ert-deftest romacs-package-activation-transitions ()
   "Keep the leading descriptors in order and retire only superseded paths."
   (let* ((before '((same . "/same") (gone . "/gone") (upgrade . "/old")))
