@@ -18,7 +18,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
-use romacs_layout_input::{FaceHandle, LineNumbers, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, Inlined, LineNumbers, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
 
 /// What a layout works with beside its snapshot: the lines kept, the
 /// faces realised, and the fonts.
@@ -185,17 +185,19 @@ struct Placed {
 impl Placed {
     /// The row as a block's box needs it, in a text AREA, no
     /// prefix before it when BARE.
-    fn line(&self, area: Rect, bare: bool, sides: Sides) -> crate::blocks::Line {
+    fn line(&self, area: Rect, bare: bool, (sides, inline): (Sides, Option<&Inlined>)) -> crate::blocks::Line {
         let (seen, row) = (&self.seen, &self.row);
         let origin = area.x + if seen.rtl { self.shift } else { -self.shift };
         let text_end = if row.continued { seen.start + row.end } else { seen.end };
-        let (over, under) = sides.ends(row.restart.at == 0, !row.continued);
+        let over = self.y - self.top;
+        let under = sides.ends(false, !row.continued).1 + inline.map_or(0.0, |inline| inline.boxes.ends(false).1);
         crate::blocks::Line {
             bytes: seen.start + row.restart.at..text_end + usize::from(!row.continued && seen.newline), text_end,
             top: area.y + self.top, bottom: area.y + self.top + row.height,
             room: crate::blocks::Around { sides, over, under },
             origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
-            row: row.ops.clone(), reordered: row.spans.is_some(),
+            row: row.ops.clone(), reordered: row.lie.as_ref().is_some_and(|lie| lie.spans.is_some()),
+            parts: inline.zip(row.lie.as_deref()).map(|(line, row)| crate::blocks::Parts::new(line, row)),
         }
     }
 }
@@ -407,9 +409,9 @@ pub(crate) fn spaced(spacing: Spacing, (ascent, height, cell, space): Metrics) -
 /// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, on the rows PLACED
 /// there. Only a byte inside a row is looked for by walking it.
 fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<Vec<TextBlock>, String> {
-    let room = |placed: &Placed| frame.geom.beside(snapshot.line_numbers.as_ref(), placed.seen.start, pass.rooms.at(placed.seen.start));
-    let Some(gutter) = placed.first().map(|first| room(first).0) else { return Ok(vec![]) };
-    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), room(placed).1)).collect();
+    let beside = |placed: &Placed| frame.geom.beside(snapshot.line_numbers.as_ref(), placed.seen.start, pass.rooms.at(placed.seen.start));
+    let Some(gutter) = placed.first().map(|first| beside(first).0) else { return Ok(vec![]) };
+    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), (beside(placed).1, pass.rooms.inline(placed.seen.start)))).collect();
     let outside: Vec<_> = (0..snapshot.blocks.len()).map(|at| pass.rooms.outside(at)).collect();
     crate::blocks::boxes(snapshot, &outside, (window, area, gutter), &lines, &mut |at, byte| {
         let Placed { seen, row, .. } = &placed[at];
@@ -441,9 +443,9 @@ fn context_of(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, seen: &
         for (slot, &index) in slots.iter().enumerate().skip(1) {
             if !pass.keeps(index as usize) && !pass.shown(kept)?[index as usize].used { bits[slot / 64] |= 1 << (slot % 64); }
         }
-        ghosts = bits.iter().any(|&word| word != 0).then(|| bits.into());
+        ghosts = bits.iter().any(|&word| word != 0).then(|| bits.into_boxed_slice());
     }
-    let context = frame.geom.context(snapshot.line_numbers.as_ref(), (seen.start, pass.rooms.at(seen.start)), shift, ghosts);
+    let context = frame.geom.context(snapshot.line_numbers.as_ref(), (seen.start, &pass.rooms), shift, ghosts);
     Ok(frame.geom.directed(context, seen.rtl))
 }
 
@@ -487,7 +489,7 @@ impl Shown {
     }
 
     /// Where the glyphs are of a row at Y, the line's FIRST or a later one.
-    fn clip(&self, first: bool, y: f32) -> Clip { Clip { y: y + self.context.room.sides.ends(first, false).0, body: self.body } }
+    fn clip(&self, first: bool, y: f32) -> Clip { Clip { y: y + self.context.free(first, false).0, body: self.body } }
 
     /// A top cut that drops a glyph can also change the settled baseline.
     /// Walk the row again for its place unless every glyph survives.
@@ -608,12 +610,12 @@ fn start_inside(shown: &Shown, kept: &mut Kept, at: usize, top: f32) -> Result<S
     let point = shown.point;
     let restart = Restart { at, ..held.restart };
     let (row, next, pointed, started) = shown.walk(kept, |walk| {
-        drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y: top, body: shown.body }), point, starting: true, ..Ask::default() }, false)
+        drawn(walk, &standing, &restart, &Ask { clip: Some(shown.clip(false, top)), point, starting: true, ..Ask::default() }, false)
     })?;
     let y = if started == Started::Never && shown.seen.newline.not() { top + raw_above } else { top };
     let (row, pointed) = if y == top { (row, pointed) } else {
         // The pen's y differs from where it was walked: walk it there.
-        let (row, _, pointed, _) = shown.walk(kept, |walk| drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y, body: shown.body }), point, starting: true, ..Ask::default() }, false))?;
+        let (row, _, pointed, _) = shown.walk(kept, |walk| drawn(walk, &standing, &restart, &Ask { clip: Some(shown.clip(false, y)), point, starting: true, ..Ask::default() }, false))?;
         (row, pointed)
     };
     let next = shown.after(kept, next)?;
@@ -693,7 +695,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
                 visible_end = if ends_text { text_len + 1 } else { row_end };
             }
             end_byte = row_end;
-            if let Some(runs) = row.spans.as_deref() { visual_spans.extend(runs.iter().map(|r| row_start + r.start..row_start + r.end)); }
+            if let Some(runs) = row.lie.as_ref().and_then(|lie| lie.spans.as_deref()) { visual_spans.extend(runs.iter().map(|r| row_start + r.start..row_start + r.end)); }
             if pointed.is_some() { place = pointed.map(|p| p.place); }
             if !ends_text || y < body {
                 let shift = shown.context.shift;

@@ -157,17 +157,17 @@ are free between them."
   (concat (romacs-agent-log-threads--stand-in) (propertize title 'face 'romacs-ui-muted)
           " " (romacs-ui-tag (number-to-string count) :look 'muted) " " (romacs-ui-rule :align-to 'right :meta meta) "\n"))
 
-(defun romacs-agent-log-threads-row (mark title state kept width)
+(defun romacs-agent-log-threads-row (mark title state kept width &optional inset)
   "A worker's line WIDTH columns wide: MARK, two columns, TITLE, and STATE
 at the right edge.  TITLE leaves KEPT columns for STATE, which has all that
-TITLE does not take."
+TITLE does not take.  Leave INSET columns at the right of a layer."
   (let* ((room (if (string-empty-p state) (- width romacs-agent-log-threads--title-column) (romacs-agent-log-threads--line-room width)))
          ;; A title keeps eight columns.
          (title (romacs-agent-log-threads-clip title (max 1 (- room (max 0 (min kept (- room 8)))))))
          (state (romacs-agent-log-threads-clip state (- room (string-width title)))))
     (concat mark (romacs-agent-log-threads--stand-in) (propertize title 'romacs-agent-log-thread-title t)
             (unless (string-empty-p state)
-              (concat (propertize " " 'display `(space :align-to (- right ,(string-width state)))) state))
+              (concat (propertize " " 'display `(space :align-to (- right ,(+ (or inset 0) (string-width state))))) state))
             "\n")))
 
 (defun romacs-agent-log-threads--face (row)
@@ -192,11 +192,12 @@ mark says.  At its limit it says until when if that fits COLUMNS."
     (propertize (romacs-agent-glyph (pcase face ('romacs-agent-approval 'chip-you) ('romacs-agent-error 'failure) (_ 'chip-rests)))
                 'face face)))
 
-(defun romacs-agent-log-threads-line (row mark width)
-  "Thread ROW's line WIDTH columns wide, after MARK if it is at work."
-  (let* ((title (romacs-agent-log-threads--title row))
+(defun romacs-agent-log-threads-line (row mark width &optional side-title)
+  "Thread ROW's line WIDTH columns wide, after MARK if it is at work.
+With SIDE-TITLE, show that title beside the page with a trailing inset."
+  (let* ((title (or side-title (romacs-agent-log-threads--title row)))
          (state (romacs-agent-log-threads--state row mark (- (romacs-agent-log-threads--line-room width) (string-width title)))))
-    (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width)))
+    (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width (and side-title 1))))
 
 ;;; The round
 

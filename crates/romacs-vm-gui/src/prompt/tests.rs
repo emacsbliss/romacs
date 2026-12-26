@@ -141,6 +141,44 @@ fn a_prompt_discard_keeps_both_peers_suffixes_in_transit() {
     assert_eq!(roots, [Some(1), Some(3)]);
 }
 
+/// A C-g the evaluator left as a key also ends the display's Lisp that runs
+/// on a moment later (romacs-vm's quit/first.rs), but not once it is off its
+/// queue: gone to a parked prompt, dropped with a frame that is gone, or
+/// discarded.
+#[test]
+fn a_c_g_off_its_queue_ends_no_lisp_of_the_displays() {
+    use romacs_display_protocol::input_progress::InputDelivery;
+    use romacs_display_runtime::thread_comm::InputInterrupt;
+    type Use = fn(&mut Shared, InputEvent, &InputCutoff);
+    let uses: [(&str, bool, Use); 4] = [
+        ("still queued", true, |shared, event, _| shared.enqueue(event)),
+        ("to a parked prompt", false, |shared, event, _| {
+            shared.reserve_prompt(2);
+            shared.enqueue(event);
+            assert!(shared.prompt_quits(|root| root == 2));
+        }),
+        ("dropped", false, |_, event, _| drop(event)),
+        ("discarded", false, |shared, event, cutoff| {
+            let (sender, input) = crossbeam_channel::unbounded();
+            sender.send(event).unwrap();
+            let cut = cutoff.discard_now();
+            discard_pending(shared, &input, cutoff, cut);
+        }),
+    ];
+    let ended = uses.map(|(how, _, take)| {
+        let (mut vm, mut shared, cutoff) = (editor((800, 600, 20, 10), "prompt"), Shared::default(), std::sync::Arc::new(InputCutoff::default()));
+        let signal = vm.quit_signal();
+        signal.set_busy(false);
+        let delivery = InputDelivery::new().with_generation(cutoff.current());
+        let hook = crate::quit::QuitHook(signal, cutoff.clone());
+        assert!(!hook.interrupt(&crate::quit::quit_key(2), Some(&delivery.receipt())), "a key");
+        take(&mut shared, InputEvent::Tracked { event: Box::new(crate::quit::quit_key(2)), delivery }, &cutoff);
+        let ran = vm.eval_source("(romacs--host-lisp (lambda () (let ((end (+ (float-time) 0.6))) (while (< (float-time) end)))))");
+        (how, ran.is_err())
+    });
+    assert_eq!(ended, uses.map(|(how, ends, _)| (how, ends)));
+}
+
 #[test]
 fn only_the_prompt_roots_quits_wake_it_once_per_press() {
     use crate::quit::{is_quit_char, quit_key};
