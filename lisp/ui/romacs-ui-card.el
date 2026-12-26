@@ -394,16 +394,19 @@ ID is as `romacs-ui-card's.  Ends in a newline."
   "The steps this buffer's text is larger than the frame's (`text-scale-set')."
   (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
 
-(defun romacs-ui-field (line id around &optional columns ends)
+(defun romacs-ui-field (line id around &optional columns)
   "LINE, a whole one, as a field to type in, a box that ID names.
 AROUND is the room round it, as `:pad' in `romacs-ui-box', and COLUMNS what
-the box stands in from the sides besides.  ENDS is the room over and under
-the line in it, (TOP . BOTTOM), where that is not the usual."
-  (romacs-ui-block
-   (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
-          :pad (let ((l (romacs-ui-space 'l)) (m (romacs-ui-space 'm))) (list l (or (car ends) m) l (or (cdr ends) m)))
-          (and columns (list :left columns :inset-right columns)))
-   :id (list 'around id) :pad around))
+the box stands in from the sides besides.  Its text has the same room on all
+sides, however the lines of this buffer are spaced: what is typed over it has
+that round a line of its own (`romacs-complete--given'), and so stays there."
+  (let* ((l (romacs-ui-space 'l))
+         (more (- (default-line-height) (let ((line-spacing nil)) (default-line-height)))))
+    (romacs-ui-block
+     (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
+            :pad (list l (max 0 (- l (ceiling more 2))) l (max 0 (- l (floor more 2))))
+            (and columns (list :left columns :inset-right columns)))
+     :id (list 'around id) :pad around)))
 
 (defun romacs-ui-field-mark ()
   "What the line of a field to search in begins with, typed in or not."

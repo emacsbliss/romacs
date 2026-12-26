@@ -349,6 +349,12 @@ and under it, and over its rows and under them."
         (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 118)))
         (should (equal (alist-get 'romacs-input-room parameters) '(2 . 18)))
         (should (= (alist-get 'child-frame-border-width parameters) 16))
+        ;; Over a list, whose rows begin 16 pixels under it, it ends between two.
+        (setq place '(34 59 900 57 14 16 16))
+        (romacs-complete--prompt-clear-metrics)
+        (should (equal (romacs-complete-placement-tests--placed 0) '(34 59 900 57)))
+        (dolist (rows '(1 2 3))
+          (should (equal (list rows 0) (list rows (mod (- (nth 3 (romacs-complete-placement-tests--placed rows)) 57 16) 25)))))
         ;; The next prompt is of the whole frame.
         (with-temp-buffer
           (romacs-complete-placement-tests--placed 3)

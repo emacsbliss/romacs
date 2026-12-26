@@ -33,6 +33,7 @@
 (require 'romacs-list-rows)
 (require 'romacs-mail-point)
 (require 'romacs-page)
+(require 'romacs-pane-header)
 (require 'romacs-ui-field-read)
 
 ;;; Whose a list is
@@ -143,7 +144,10 @@ is none, as when it was killed."
     (unless (buffer-live-p preview)
       (setq preview (generate-new-buffer "*romacs-mail-search*"))
       (setf (romacs-mail-search-typing-preview typing) preview)
-      (with-current-buffer preview (funcall mode))
+      (with-current-buffer preview
+        (funcall mode)
+        ;; The window keeps the tab it has till this is taken.
+        (setq romacs-pane-header-tab-buffer (romacs-mail-search-typing-page typing)))
       (when (romacs-mail-search-typing-field typing)
         (romacs-ui-field-read-in
          preview (setf (romacs-mail-search-typing-reading typing) (cons (romacs-mail-search-typing-window typing) minibuffer)))))
@@ -158,6 +162,7 @@ with KEEP, left with the size of the field for who shows the search."
     (unwind-protect (romacs-mail-search-typing-back typing)
       (unwind-protect
           (cond (keep (setq romacs-mail-search-typing--left (cons preview (romacs-mail-search-typing-size typing)))
+                      (when (buffer-live-p preview) (with-current-buffer preview (setq romacs-pane-header-tab-buffer nil)))
                       (romacs-ui-field-read-in preview (romacs-mail-search-typing-reading typing) t))
                 ((buffer-live-p preview) (kill-buffer preview)))
         (when (and (romacs-mail-search-typing-field typing) (buffer-live-p page))

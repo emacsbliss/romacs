@@ -592,6 +592,25 @@ fn the_tab_is_compact_and_names_its_mode_once() {
     assert_eq!(headers(&mut vm).headers.remove(0).text.utf8, " *Ibuffer* ");
 }
 
+/// A buffer that stands in for another in its window, as what is found
+/// while a search is typed over a page, keeps that one's tab, and follows
+/// it; its own shows once that is over, or the other buffer is gone.
+#[test]
+fn a_stand_in_keeps_the_tab_of_the_buffer_it_is_for() {
+    let mut vm = session("pill");
+    eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab)) (setq-local mode-name \"Page\")
+        (defvar-local romacs-pane-header--mode-icon \"\") (defvar-local romacs-pane-header-tab-buffer nil)
+        (setq romacs-pane-header--mode-icon \"P \" page (current-buffer) found (get-buffer-create \"*found*\"))
+        (with-current-buffer found (setq romacs-pane-header--mode-icon \"F \") (setq-local mode-name \"Found\")))");
+    let mut tab = |form: &str| { eval(&mut vm, form); headers(&mut vm).headers.remove(0).text.utf8 };
+    let page = tab("nil");
+    assert_eq!(page, " P *scratch*  Page ");
+    assert_eq!(tab("(progn (with-current-buffer found (setq romacs-pane-header-tab-buffer page)) (set-window-buffer nil found))"), page);
+    assert_eq!(tab("(with-current-buffer page (setq mode-name '(\"Long\" \" page\")))"), " P *scratch*  Long page ");
+    assert_eq!(tab("(with-current-buffer found (setq romacs-pane-header-tab-buffer nil))"), " F *found*  Found ");
+    assert_eq!(tab("(progn (with-current-buffer found (setq romacs-pane-header-tab-buffer page)) (kill-buffer page))"), " F *found*  Found ");
+}
+
 /// The tab's parts in their own faces, each the focused pane's or another
 /// pane's: the mode's icon calm whatever its own face, the mode's name
 /// dim.

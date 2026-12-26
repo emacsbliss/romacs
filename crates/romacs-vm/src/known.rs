@@ -365,6 +365,7 @@ known! {
     RomacsPaneHeaderIconEpoch = "romacs-pane-header--icon-epoch",
     RomacsPaneHeaderIcons = "romacs-pane-header--icons",
     RomacsPaneHeaderModeIcon = "romacs-pane-header--mode-icon",
+    RomacsPaneHeaderTabBuffer = "romacs-pane-header-tab-buffer",
     RomacsPaneHeaderNameWidth = "romacs-pane-header-name-width",
     RomacsPaneHeaderIgnoreRecursiveDepth = "romacs-pane-header-ignore-recursive-depth",
     RomacsPaneHeaderGnuModes = "romacs-pane-header--gnu-modes",

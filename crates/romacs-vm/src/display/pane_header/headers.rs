@@ -41,6 +41,9 @@ pub(super) struct HeaderKey {
     /// `HostLisp::ended`: what a quit cut short is not kept.
     ended: u64,
     buffer: (u64, u64, [bool; 3]),
+    /// The buffer its tab is of (`tab_buffer`) and the name of its mode,
+    /// where that is another than its own.
+    tab: Option<((u64, u64, [bool; 3]), Content)>,
     mode: (Content, Content, (u64, u64, Content)),
     vars: Vec<Content>,
     frame_wide: (usize, bool, bool),
@@ -207,9 +210,11 @@ impl Vm {
         if motion.is_none() && state.spec.iter().any(|i| matches!(i, BarItem::Builtin(Builtin::Position | Builtin::Selection, _))) {
             motion = Some(self.window_motion(window)?);
         }
+        let of = self.tab_buffer(buf)?;
+        let tab = if of == buf { None } else { Some((self.header_buffer_facts(of)?, self.bar_known(Known::ModeName, of).map(|v| self.content_key(v))?)) };
         Ok(HeaderKey {
             look, spec: state.spec_epoch, icons: state.icon_epoch, faces: (self.display_state.face_revision, table.id()), columns,
-            stamp: self.mode_line_stamp(buf), ended: self.mutator.host_lisp.ended, buffer: self.header_buffer_facts(buf)?,
+            stamp: self.mode_line_stamp(buf), ended: self.mutator.host_lisp.ended, buffer: self.header_buffer_facts(buf)?, tab,
             mode: (self.bar_known(Known::ModeName, buf).map(|v| self.content_key(v))?, self.bar_known(Known::VcMode, buf).map(|v| self.content_key(v))?, self.buffer_process_key(buf)),
             vars, frame_wide, motion, header_line: (placement, format),
         })

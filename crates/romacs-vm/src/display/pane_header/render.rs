@@ -497,7 +497,7 @@ impl Vm {
         let dim = bar.palette.resolve(self, self.face_table(bar.table), name);
         match which {
             Builtin::Vc => self.push_vc(bar, out)?,
-            Builtin::MajorMode => self.push_mode_name(" ", None, |n| ClickPiece::Band(2, n), bar, out)?,
+            Builtin::MajorMode => self.push_mode_name(" ", None, |n| ClickPiece::Band(2, n), bar.buffer, bar, out)?,
             Builtin::Process => self.push_process(bar, dim, out)?,
             Builtin::GlobalMode | Builtin::MinorModes => {
                 let key = (bar.window, bar.buffer.0, self.mode_line_stamp(bar.buffer), self.gc.stats.collections, bar.columns);
@@ -518,20 +518,22 @@ impl Vm {
         Ok(())
     }
 
-    /// A string mode name shows as-is. Other constructs, such as
+    /// OF's mode's name: a string shows as-is. Other constructs, such as
     /// `emacs-lisp-mode`'s list, expand once without the binding suffix.
-    fn push_mode_name(&mut self, prefix: &str, def: Option<FaceHandle>, click: fn(usize) -> ClickPiece,
+    fn push_mode_name(&mut self, prefix: &str, def: Option<FaceHandle>, click: fn(usize) -> ClickPiece, of: Value,
                       bar: &mut Render<'_>, out: &mut PieceOut) -> Result<()> {
-        let val = self.bar_known(Known::ModeName, bar.buffer)?;
+        let val = self.bar_known(Known::ModeName, of)?;
         if matches!(self.object_if(val), Some(Object::String(_))) {
             out.push_plain(prefix, None);
             let n = self.append_lisp_str(val, def, bar, out)?;
             if n > 0 { out.clicks.push(click(n)); }
         } else if !matches!(val, Value::NIL | Value::UNBOUND) {
-            let lex = self.bar_known(Known::LexicalBinding, bar.buffer)?.0;
-            let key = (bar.window, bar.buffer.0, val.0, lex, self.mode_line_stamp(bar.buffer), self.gc.stats.collections);
-            let band = self.cached_band(&mut bar.slow.major_mode, key, &mut bar.owner, &mut bar.buffer, bar.columns,
+            let lex = self.bar_known(Known::LexicalBinding, of)?.0;
+            let key = (bar.window, of.0, val.0, lex, self.mode_line_stamp(of), self.gc.stats.collections);
+            let (own, mut of) = (of == bar.buffer, of);
+            let band = self.cached_band(&mut bar.slow.major_mode, key, &mut bar.owner, &mut of, bar.columns,
                 |vm, b| { let v = vm.bar_known(Known::ModeName, b)?; Ok(Some(humanise_mode_name(vm.mode_line_form(v)))) })?;
+            bar.buffer = if own { of } else { self.window(bar.owner)?.buffer };
             let ft = self.face_table(bar.table);
             out.push_band(band, prefix, def, click, |name| bar.palette.resolve(self, ft, name));
         }
@@ -564,7 +566,7 @@ impl Vm {
     /// `romacs-pane-header-float` as its row was measured
     /// (`float_header_height`), never that face again over itself, and
     /// leaves its blanks and its pill to the floating header's
-    /// (`float_pieces`, `float_marks`).
+    /// (`float_pieces`, `float_marks`). All it says is of `tab_buffer`.
     fn push_tab(&mut self, bar: &mut Render<'_>, out: &mut PieceOut) -> Result<()> {
         let look = bar.look.unwrap_or_default();
         let icons = bar.icons;
@@ -577,17 +579,19 @@ impl Vm {
         let [name, icon, dim, modified] = names.map(|n| bar.palette.resolve(self, ft, n));
         let name = if look.floating() { Some(FaceHandle(0)) } else { name };
         out.pill = (look.shape == HeaderShape::Pill).then(|| bar.palette.pill(self, ft, names[0], None)).flatten();
-        let glyph = self.bar_known(Known::RomacsPaneHeaderModeIcon, bar.buffer)?;
+        let of = self.tab_buffer(bar.buffer)?;
+        let (status, narrow) = if of == bar.buffer { (bar.indicators.status, bar.indicators.narrow) } else { self.buffer_marks(of)? };
+        let glyph = self.bar_known(Known::RomacsPaneHeaderModeIcon, of)?;
         let glyph = self.str_view(glyph).map(|g| String::from_utf8_lossy(g.bytes()).into_owned()).unwrap_or_default();
-        let state = match bar.indicators.status {
+        let state = match status {
             BufferStatus::ReadOnly if !look.floating() => Some((&icons[ICON_READ_ONLY], dim)),
             BufferStatus::Modified => Some((&icons[ICON_MODIFIED], modified)),
             _ => None,
         }.filter(|(g, _)| !g.is_empty());
-        let narrow = bar.indicators.narrow.then_some(&icons[ICON_NARROW]);
+        let narrow = narrow.then_some(&icons[ICON_NARROW]);
+        let full = self.buffer_state(of)?.name.clone().unwrap_or_default();
         let mut mode = PieceOut::new(None, None);
-        self.push_mode_name("", dim, ClickPiece::ModeName, bar, &mut mode)?;
-        let full = self.buffer_state(bar.buffer)?.name.clone().unwrap_or_default();
+        self.push_mode_name("", dim, ClickPiece::ModeName, of, bar, &mut mode)?;
         let mut fixed = format!("  {glyph}");
         for g in [state.map(|(g, _)| g), narrow].into_iter().flatten() { fixed.push(' '); fixed.push_str(g); }
         if !(fixed.is_ascii() && full.is_ascii()) && bar.rule.is_none() { bar.rule = Some(self.buffer_width_rule(bar.buffer)?); }

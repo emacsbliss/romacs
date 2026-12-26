@@ -522,6 +522,43 @@ deletes that mail or, with SAID, first says that it is another's turn."
       (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
       (says "lamps"))))
 
+;; Red when what is found takes the tab of the window as it shows and gives it back
+;; as it goes, or a list that was taken keeps another's.
+(ert-deftest romacs-mail-search-field-typing-keeps-the-tab ()
+  (romacs-mail-search-field-tests--with 60
+    (let* ((list (current-buffer)) (tabs nil)
+           (tab (lambda ()
+                  (with-current-buffer (window-buffer (minibuffer-selected-window))
+                    (push (list (eq (current-buffer) list) (or romacs-pane-header-tab-buffer (current-buffer))) tabs)))))
+      (dolist (keys '("s <f6> boats <f5> <f6> C-g" "/ <f6> boats <f5> <f6> C-g"))
+        (setq tabs nil)
+        (romacs-mail-search-field-tests--same keys tab tab)
+        (should (equal (list keys tabs) `(,keys ((nil ,list) (t ,list))))))
+      (romacs-mail-search-field-tests--type "s boats <f5> RET")
+      (should-not (eq (window-buffer) list))
+      (should-not (buffer-local-value 'romacs-pane-header-tab-buffer (window-buffer))))))
+
+(defun romacs-mail-search-field-tests--accented (beg end)
+  "What is drawn in the accent from BEG to END, without blanks."
+  (cl-loop for at from beg below end
+           when (memq 'romacs-ui-accent (flatten-tree (get-char-property at 'face))) concat (string-trim (char-to-string (char-after at)))))
+
+;; Red when a query is in one colour, or loses its colours as it is taken: what is a
+;; key and what a word is then not seen, here `or' in quotes.
+(ert-deftest romacs-mail-search-field-tells-keys-from-words ()
+  (romacs-mail-search-field-tests--with 60
+    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda (_) 160)) ((symbol-function 'romacs-list-columns) (lambda (_) 200)))
+      (let* ((typed nil) (mark (string-trim (romacs-ui-field-mark)))
+             (look (lambda () (setq typed (romacs-mail-search-field-tests--accented (point-min) (point-max))))))
+        (pcase-dolist (`(,keys . ,accented)
+                       '(("s FROM:nobody SPC or SPC boats SPC -subject:\"x SPC or\" <f5> <f6> RET" . "FROM:or-subject:")
+                         ("/ id:100 SPC or SPC boats <f5> <f6> RET" . "FROM:or-subject:/id:or")))
+          (romacs-mail-search-field-tests--type keys look)
+          (set-buffer (window-buffer))
+          (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+          (should (equal (list keys typed) (list keys (concat mark accented))))
+          (should (equal (romacs-mail-search-field-tests--accented (point-min) (romacs-list-rows--from)) typed)))))))
+
 (defun romacs-mail-search-field-tests--noted (keys)
   "Type KEYS and return what is at the right of what is typed at their <f6>,
 nothing having been searched for that."
@@ -555,7 +592,11 @@ nothing having been searched for that."
         (says "6 threads" "boats")
         (romacs-mail-search-field-tests--type "/ 100 <f5> RET")
         (says "1 thread" "boats / 100")
-        (should (equal (romacs-mail-search-field-tests--noted "/ <f6> C-g") "1 thread"))))))
+        (should (equal (romacs-mail-search-field-tests--noted "/ <f6> C-g") "1 thread"))
+        ;; Its number alone where the rest has no room.
+        (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda (_) (+ (string-width (romacs-ui-field-mark)) (length "boats / 100") 5))))
+          (romacs-mail-search--fit)
+          (says "1" "boats / 100"))))))
 
 ;; Red when that is copied as one starts to type: a mail that comes then is under
 ;; it and not counted.

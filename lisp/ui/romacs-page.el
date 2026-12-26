@@ -240,11 +240,8 @@ list, where a page of MEASURE columns (`romacs-measure') has the one at its
 top: what is typed in either stays where it is as the other shows.
 A list is the same text in all its windows.  With some as wide as their frame
 and others not, the field is from side to side in each."
-  (let* ((l (romacs-ui-space 'l)) (m (romacs-ui-space 'm))
-         (room (romacs-page--field-room measure))
-         (more (- (let ((line-spacing romacs-page--spacing)) (default-line-height)) (default-line-height))))
-    (romacs-ui-field line 'field (list (+ l (/ room 2)) l (+ l (- room (/ room 2))) l) nil
-                     (cons (+ m (/ more 2)) (+ m (- more (/ more 2)))))))
+  (let ((l (romacs-ui-space 'l)) (room (romacs-page--field-room measure)))
+    (romacs-ui-field line 'field (list (+ l (/ room 2)) l (+ l (- room (/ room 2))) l))))
 
 (defun romacs-page--heading (section)
   "The heading of SECTION, a list of its line, or nil when it has no title."

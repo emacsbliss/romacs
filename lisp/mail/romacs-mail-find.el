@@ -228,6 +228,28 @@ by none are the ones with the most mail."
                        when (and key (equal (downcase key) "tag:") (not (string-empty-p value)))
                        collect (romacs-mail-find--unquoted value)))))
 
+;;; How a query looks
+
+(defun romacs-mail-find--marks-of (query)
+  "What tells QUERY's parts apart, as (BEG END) each: a term's key, and `and',
+`or' and `not'."
+  (cl-loop for (beg . end) in (cdr (romacs-mail-find--scan query))
+           for term = (substring query beg end) for key = (car (romacs-mail-find--parts term))
+           if key collect (list beg (+ beg (length key)))
+           else if (member (downcase term) '("and" "or" "not")) collect (list beg end)))
+
+(defun romacs-mail-find-coloured (query &optional face)
+  "QUERY in FACE, its keys and operators in the accent, as while it is typed."
+  (let ((query (if face (propertize query 'face face) (copy-sequence query))))
+    (pcase-dolist (`(,beg ,end) (romacs-mail-find--marks-of query) query)
+      (put-text-property beg end 'face 'romacs-ui-accent query))))
+
+(defun romacs-mail-find--draw (query)
+  "Draw QUERY, typed over a field, as `romacs-mail-find-coloured' has it, which
+adds no column to it."
+  (pcase-dolist (`(,beg ,end) (romacs-mail-find--marks-of query) 0)
+    (romacs-ui-field-overlay (+ (minibuffer-prompt-end) beg) (+ (minibuffer-prompt-end) end) 'face 'romacs-ui-accent)))
+
 ;;; People, fetched as they are typed
 
 (defvar-local romacs-mail-find--people nil
@@ -377,13 +399,15 @@ that term itself where it is the only one: it is typed already."
   "What may be typed, said where a query is asked for and nothing is, first
 things first.")
 
-(defun romacs-mail-find--hint ()
-  "Examples of a query's terms, muted: as many as this prompt has room for."
+(defun romacs-mail-find--hint (&optional narrows)
+  "Examples of a query's terms, muted: as many as this prompt has room for.
+What NARROWS another, which is before it, needs fewer."
   (let ((room (romacs-ui-field-room)) (hint ""))
-    (cl-loop for part in romacs-mail-find--hints
+    (cl-loop for part in (if narrows '("filter by words" "from:ann") romacs-mail-find--hints)
              for longer = (if (string-empty-p hint) part (concat hint ", " part))
              while (<= (string-width longer) room) do (setq hint longer))
-    (propertize hint 'face 'romacs-ui-muted)))
+    ;; `romacs-ui-muted' is nearly as dark as what is typed on a light ground.
+    (propertize hint 'face 'romacs-ui-row-muted)))
 
 (defun romacs-mail-find--hint-while-empty ()
   "Say after this prompt what may be typed, while nothing is."
@@ -432,10 +456,12 @@ taken with the completion UI's insert."
     (string-trim
      (if field
          (romacs-ui-field-read (romacs-mail-find--table) 'romacs-mail-query-history initial
-                               :lead (and (stringp field) field) :hint #'romacs-mail-find--hint :keys (lambda () romacs-mail-find--keys)
+                               :lead (and (stringp field) field) :hint (lambda () (romacs-mail-find--hint (stringp field)))
+                               :rows t :draw #'romacs-mail-find--draw :keys (lambda () romacs-mail-find--keys)
                                ;; With nothing typed there is only what that narrows.
-                               :note (lambda () (unless (and (not (stringp field)) (string-empty-p (minibuffer-contents-no-properties)))
-                                               (list romacs-mail-find--note))))
+                               :note (lambda () (when (and romacs-mail-find--note
+                                                           (or (stringp field) (not (string-empty-p (minibuffer-contents-no-properties)))))
+                                               (list (romacs-mail-find-count-fitting romacs-mail-find--note (romacs-ui-field-note-room))))))
        (romacs-mail-find-over-window
         (lambda () (completing-read prompt (romacs-mail-find--table) nil nil initial 'romacs-mail-query-history)))))))
 
@@ -459,6 +485,13 @@ the window it filters, none of its rows covered, and no candidate count:
 
 (defvar-local romacs-mail-find--note nil
   "In one over a field, what its text finds, said at its right; else nil.")
+
+(defun romacs-mail-find-count-fitting (count room)
+  "COUNT, as `romacs-counted' says it, in fewer than ROOM columns: without its
+noun if need be, or nothing."
+  (or (seq-find (lambda (text) (< (string-width text) room))
+                (list count (if (string-match "\\`[0-9][^ ]*" count) (match-string 0 count) "")))
+      ""))
 
 (defun romacs-mail-find-status (text &optional minibuffer error)
   "Show TEXT before MINIBUFFER's prompt (the current buffer's by default), or
@@ -547,26 +580,6 @@ itself gets one too many, for the daemon to refuse: `a) or (b' is no part."
          (concat " " (propertize (concat "@" (romacs-mail-truncate-width only (- budget 2)))
                                  'face 'romacs-mail-header-subject)))
         (t "")))
-
-(defun romacs-mail-find-search-lead (icon base filter badge-face p-str b-str avail)
-  "Build search header-line lead (ICON, BASE, FILTER, P-STR, B-STR) in AVAIL.
-It is no larger than the keys beside it: it comes and goes as the list
-scrolls, and a header line that grew with it would move the rows.
-Nothing is said without BASE and FILTER."
-  (let* ((face '(bold romacs-mail-subject)) (icon (if (or filter (not (string-empty-p base))) icon ""))
-         (icon-str (if (or (string-empty-p icon) (and filter (< avail 9))) " " (concat " " icon " ")))
-         (lead-avail (max 0 (- avail (string-width icon-str))))
-         (min-badge (if filter (min lead-avail 8) 0))
-         (suffix (cond ((<= (+ (string-width p-str) (string-width b-str)) (- lead-avail min-badge))
-                        (concat p-str b-str))
-                       ((<= (string-width p-str) (- lead-avail min-badge)) p-str)
-                       (t "")))
-         (rem (max 0 (- lead-avail (string-width suffix))))
-         (base-room (if filter (max 0 (min (/ rem 2) (- rem min-badge))) rem))
-         (base-fit (if (> base-room 0) (romacs-mail-truncate-width base base-room) ""))
-         (badge (if filter (romacs-mail-find-compact-filter filter (- rem (string-width base-fit)) (or badge-face face)) "")))
-    (concat icon-str (propertize base-fit 'face face)
-            (replace-regexp-in-string "\\` +" (if (string-empty-p base-fit) "" " ") badge) suffix)))
 
 (defun romacs-mail-find-min-badge-width (filter only query avail)
   "Minimum columns to reserve for active FILTER, ONLY, or QUERY within AVAIL."

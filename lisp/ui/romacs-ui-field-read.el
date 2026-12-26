@@ -66,7 +66,7 @@ returns nil when there is none now; nil in a buffer without fields.")
 it.  In one without, a field would cut the lines it is over."
   (let ((line (window-default-line-height window)))
     (or (not (display-graphic-p)) ; Nothing is so small in a batch frame's cells.
-        (<= (+ (* 2 (+ (romacs-ui-space 'l) (romacs-ui-space 'm))) line line) (window-body-height window t)))))
+        (<= (+ (* 4 (romacs-ui-space 'l)) line line) (window-body-height window t)))))
 
 (defun romacs-ui-field-reach ()
   "Bring the field at the top of the selected window's buffer in view, if it
@@ -105,9 +105,13 @@ that, and has the text begin where the field has it, however large."
 (defun romacs-ui-field--look-of-prompt ()
   "Show the mark, and what is after it in the prompt, as a field has them, and
 not as a prompt's words."
-  (let ((lead (+ (point-min) (length (romacs-ui-field-mark)))))
-    (pcase-dolist (`(,beg ,end ,face) `((,(point-min) ,lead romacs-ui-accent) (,lead ,(minibuffer-prompt-end) romacs-ui-muted)))
-      (overlay-put (make-overlay beg end) 'face `(:inherit ,face :weight normal)))))
+  (let ((lead (or (plist-get romacs-ui-field--how :lead) "")) (start (+ (point-min) (length (romacs-ui-field-mark)))) (at 0))
+    (cl-flet ((look (beg end face) (overlay-put (make-overlay beg end) 'face `(:inherit ,face :weight normal))))
+      (look (point-min) start 'romacs-ui-accent)
+      (while (< at (length lead))
+        (let ((next (next-single-property-change at 'face lead (length lead))))
+          (look (+ start at) (+ start next) (or (get-text-property at 'face lead) 'romacs-ui-muted))
+          (setq at next))))))
 
 (defvar-local romacs-ui-field--overlays nil "What the input is drawn with.")
 
@@ -185,6 +189,11 @@ column and MARGIN pixels from the right."
   (let ((unit (if (= (romacs-ui-zoom) 0) 1 (list (default-font-width)))))
     (romacs-ui-at-right note unit (cons 1 unit) (list margin))))
 
+(defun romacs-ui-field-note-room ()
+  "The columns at the right of this input, but for three that part it from what
+is said there."
+  (- (romacs-ui-field--window-columns) romacs-ui-field--columns 3))
+
 (defun romacs-ui-field-draw-note ()
   "Say at the right of this input what its reader has for that now, while the
 input is not near it and has nothing else after it, as a message."
@@ -192,7 +201,7 @@ input is not near it and has nothing else after it, as a message."
   (unless (romacs-ui-field--told-p)
     (pcase (romacs-ui-field--ask :note)
       (`(,(and note (pred stringp) (pred (not string-empty-p))) . ,end)
-       (when (> (- (romacs-ui-field--window-columns) romacs-ui-field--columns (string-width note)) 3)
+       (when (< (string-width note) (romacs-ui-field-note-room))
          (setq romacs-ui-field--note (make-overlay (point-max) (point-max)))
          ;; After the blank of a box that ends there.
          (overlay-put romacs-ui-field--note 'priority -1)
@@ -222,7 +231,8 @@ window's now.  The panel asks a `romacs-complete-position' once, so this one is
 new."
   (let ((zoom (with-current-buffer (window-buffer window) (romacs-ui-zoom))))
     (unless (= zoom (romacs-ui-zoom)) (text-scale-set zoom)))
-  (setq-local romacs-complete-position (lambda () (romacs-ui-field-place window))))
+  (let ((rows (and (plist-get romacs-ui-field--how :rows) (list (romacs-ui-space 'l)))))
+    (setq-local romacs-complete-position (lambda () (when-let* ((place (romacs-ui-field-place window))) (append place rows))))))
 
 (defun romacs-ui-field--zoomed (minibuffer window)
   "Have MINIBUFFER, a buffer, go over the field of WINDOW, whose text has got
@@ -334,15 +344,19 @@ painted, say it is so.  Returns a function that ends this."
   "Read over the field of the selected window with completion over TABLE, in
 text as large as that window's, also once that changes.
 HISTORY is a variable and TEXT what is there at first.  HOW is a plist of
-functions, each called in the minibuffer and each optional, but for :lead:
+functions, each called in the minibuffer and each optional, but for :lead
+and :rows:
 
-:lead     a text that stands before what is typed, muted: what that is of
+:lead     a text that stands before what is typed, muted where it has no face,
+          a symbol, of its own: what that is of
 :hint     returns what is said while nothing is typed, muted: it is not typed
 :draw     given the text, draws it with `romacs-ui-field-overlay' and
           returns the columns that adds to it
 :note     returns (NOTE . END), what is said at the right, ending at the
           column END, or the last one if nil; `romacs-ui-field-draw-note'
           asks again
+:rows     no function: that lines of text are under the field, a list, none of
+          which is to show in part under the candidates
 :keys     returns the keys that do something now, (COMMAND . LABEL) each
 :changed  given the text and where the cursor is in it, once a change of
           either is painted
