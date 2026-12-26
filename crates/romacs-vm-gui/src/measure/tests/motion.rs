@@ -589,3 +589,24 @@ fn next_line_near_the_bottom_over_tall_and_wrapped_rows() {
         assert_eq!(vm.eval_source("last-command").unwrap().display().unwrap(), "next-line");
     });
 }
+
+/// A start scrolled to belongs to its buffer. Another one shown in the
+/// window before the next redisplay is scrolled to its point: point is not
+/// moved to where the window starts.
+#[test]
+fn a_scrolled_start_does_not_outlive_its_buffer() {
+    for leave in ["(set-window-buffer nil next)", "(kill-buffer old)"] {
+        let mut h = hosted();
+        h.eval(r#"(progn (setq next (current-buffer) old (get-buffer-create "hosted-old"))
+              (dolist (b (list old next))
+                (set-buffer b) (dotimes (_ 200) (insert "line\n")) (goto-char 1))
+              (set-buffer next) (goto-char 801)
+              (set-window-buffer nil old) (set-buffer old))"#);
+        h.paint();
+        h.eval(&format!("(progn (scroll-up 5) {leave} (set-buffer (window-buffer)))"));
+        let shown = "(list (buffer-name) (window-point))";
+        assert_eq!(h.eval(shown), "(\"hosted\" 801)", "{leave}");
+        h.paint();
+        assert_eq!(h.eval(shown), "(\"hosted\" 801)", "{leave}, then redisplay");
+    }
+}
