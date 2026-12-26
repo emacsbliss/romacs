@@ -206,10 +206,15 @@ fn a_light_takes_the_shape_of_the_box_its_text_has() {
     assert_eq!(on(6..8), [(at([3.0, 5.0, 1.0, 2.0]), Px(3.0), None)], "the chip");
     assert_eq!(on(0..2), [(at([0.0, 2.0, 0.0, 1.0]), Px(4.0), None)], "no box");
     // A window half as wide wraps the text and has a box of its own.
-    let narrow = WindowSnapshot { blocks: vec![card.clone(), light(3..15)], ..support::window(6 * wide, 8 * tall, support::slice(text), faces()) };
-    let (frame, _) = lay(&narrow);
+    let narrow = |blocks| lay(&WindowSnapshot { blocks, ..support::window(6 * wide, 8 * tall, support::slice(text), faces()) }).0;
+    let frame = narrow(vec![card.clone(), light(3..15)]);
     assert_eq!(frame.glows.lights[0].bounds, frame.blocks[0].bounds);
     assert_eq!(cells(frame.blocks[0].bounds), at([0.0, 6.0, 1.0 + 2.0 / line, 4.0 - 2.0 / line]));
+    // With no box each row is lit as far as its letters go, of six columns
+    // one the wrap's mark. Defect: a wrapped heading lit the empty end of its
+    // last row.
+    let bare = narrow(vec![light(3..12)]).glows.lights;
+    assert_eq!(bare.iter().map(|light| cells(light.bounds)).collect::<Vec<_>>(), [at([0.0, 5.0, 1.0, 2.0]), at([0.0, 3.0, 2.0, 3.0])]);
 }
 
 /// The number is beside its line's text, not at the top of the room over it.

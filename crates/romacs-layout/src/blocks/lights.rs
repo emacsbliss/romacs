@@ -1,11 +1,12 @@
 //! Where a window's lights show: a light has no shape of its own, but that of
 //! the box its text has in this window.
-use super::{Edge, Line, fitted, grown, holds, runs, tall};
+use super::{Edge, Line, covered, grown, holds, runs};
 use crate::color;
 use romacs_display_protocol::frame_glyphs::BoxLight;
 use romacs_display_protocol::{Rect, RoundBox, TextBlock};
-use romacs_layout_input::{Block, Extent, Sides, WindowSnapshot};
+use romacs_layout_input::{Block, Extent, WindowSnapshot};
 use romacs_motion::Lit;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 /// The box SHAPE that BLOCK made on the lines ROWS: one on each line it is
@@ -32,32 +33,60 @@ impl Made<'_> {
     }
 }
 
-/// The light LIT of BLOCK, on the lines COVERED of LINES, by what the boxes
-/// FOUND there are: the shape of a box on its very text, whole lines of the
-/// innermost box that holds it, or its text alone, cut to the box it is in.
-pub(super) fn on((block, lit): (&Block, &Lit), found: &[Made<'_>], (snapshot, area, gutter): (&WindowSnapshot, Rect, f32), (lines, covered): (&[Line], Range<usize>), edge: &mut Edge<'_>) -> Result<Vec<BoxLight>, String> {
+/// The boxes a light can take its shape from, by where they are: a window of
+/// many lights must not look through all its boxes for each.
+struct Index<'a> {
+    /// The inline ones, by their text.
+    chips: FxHashMap<&'a Range<usize>, Vec<&'a Made<'a>>>,
+    /// The others on each line, the outer ones first. One that keeps room
+    /// alone has no shape.
+    over: Vec<Vec<&'a Made<'a>>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(found: &'a [Made<'a>], lines: usize) -> Self {
+        let mut index = Self { chips: FxHashMap::default(), over: vec![vec![]; lines] };
+        for made in found {
+            if made.block.extent == Extent::Inline {
+                index.chips.entry(&made.block.bytes).or_default().push(made);
+            } else if made.block.face.is_some() || made.block.rail.is_some() {
+                for on in &mut index.over[made.rows.clone()] { on.push(made); }
+            }
+        }
+        index
+    }
+
+    /// The innermost box that holds BYTES, which start on line AT. It may
+    /// leave out the newline a light takes.
+    fn outer(&self, at: usize, bytes: &Range<usize>) -> Option<&'a Made<'a>> {
+        self.over[at].iter().copied().filter(|made| holds(&(made.block.bytes.start..made.block.bytes.end + 1), bytes)).max_by_key(|made| made.block.depth)
+    }
+}
+
+/// The lights of SNAPSHOT, on its LINES in AREA, by the boxes FOUND there.
+pub(super) fn all(snapshot: &WindowSnapshot, found: &[Made<'_>], area: Rect, lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<BoxLight>, String> {
+    let mut lit = snapshot.blocks.iter().filter_map(|block| Some((block, block.lit()?, covered(lines, &block.bytes)?))).peekable();
+    if lit.peek().is_none() { return Ok(vec![]); }
+    let index = Index::new(found, lines.len());
+    let mut out = vec![];
+    for (block, lit, rows) in lit { out.extend(on((block, lit), &index, (snapshot, area), (lines, rows), edge)?); }
+    Ok(out)
+}
+
+/// The light LIT of BLOCK, on the lines COVERED of LINES: the shape of a box
+/// on its very text, whole lines of the innermost box that holds it, or its
+/// text alone, line by line, cut to the box it is in.
+fn on((block, lit): (&Block, &Lit), index: &Index<'_>, (snapshot, area): (&WindowSnapshot, Rect), (lines, covered): (&[Line], Range<usize>), edge: &mut Edge<'_>) -> Result<Vec<BoxLight>, String> {
     let Some(face) = block.face else { return Ok(vec![]) };
     let colour = color(snapshot.faces[face.0 as usize].foreground);
     let light = |bounds: Rect, radius: f32, within| BoxLight { bounds, clip: area, radius: radius.min(bounds.width / 2.0).min(bounds.height / 2.0), within, colour, lit: lit.clone() };
-    let own: Vec<_> = found.iter().filter(|made| made.block.extent == Extent::Inline && made.block.bytes == block.bytes).collect();
-    if !own.is_empty() { return Ok(own.into_iter().map(|made| light(made.shape.bounds, made.shape.radius, None)).collect()); }
-    // One that keeps room alone has no shape, and one that has may leave out
-    // the newline a light takes.
-    let holds = |made: &&Made<'_>| {
-        let Range { start, end } = made.block.bytes;
-        made.block.extent != Extent::Inline && (made.block.face.is_some() || made.block.rail.is_some()) && holds(&(start..end + 1), &block.bytes)
-    };
-    let outer = found.iter().filter(holds).max_by_key(|made| made.block.depth);
+    if let Some(chips) = index.chips.get(&block.bytes) { return Ok(chips.iter().map(|made| light(made.shape.bounds, made.shape.radius, None)).collect()); }
+    let outer = index.outer(covered.start, &block.bytes);
     let within = outer.and_then(Made::round);
-    let ends = outer.map_or(0..usize::MAX, |outer| outer.block.bytes.clone());
-    let (first, last) = (&lines[covered.start], &lines[covered.end - 1]);
-    let whole = block.bytes.start <= first.bytes.start.max(ends.start) && block.bytes.end >= last.text_end.min(ends.end);
-    if let Some(outer) = outer.filter(|_| whole) { return Ok(vec![light(outer.part(&covered, lines), 0.0, within)]); }
-    if whole {
-        let own = (block, Sides::default());
-        let width = fitted(own, area, (gutter, covered.clone()), lines, edge)?;
-        let shown = (width.0 < width.1).then(|| light(grown((0.0, [0.0; 2]), width, tall(own, lines, covered)), block.radius, None));
-        return Ok(shown.into_iter().collect());
+    if let Some(outer) = outer {
+        let (first, last, ends) = (&lines[covered.start], &lines[covered.end - 1], &outer.block.bytes);
+        let whole = block.bytes.start <= first.bytes.start.max(ends.start) && block.bytes.end >= last.text_end.min(ends.end);
+        if whole { return Ok(vec![light(outer.part(&covered, lines), 0.0, within)]); }
     }
     let mut out = vec![];
     for (at, line) in lines.iter().enumerate().take(covered.end).skip(covered.start) {

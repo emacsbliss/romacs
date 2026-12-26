@@ -64,16 +64,10 @@ type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 /// after a line number GUTTER wide, each inside its rows by its OUTSIDE, and
 /// the light on them. EDGE says where a byte inside a line is.
 pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
-    let (mut out, mut lights) = (vec![], vec![]);
+    let mut out = vec![];
     let mut found: Vec<Made<'_>> = vec![];
-    for (block, &outside) in snapshot.blocks.iter().zip(outside) {
-        let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
-        let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
-        if first >= end { continue; }
-        if let Some(lit) = block.lit() {
-            lights.extend(lights::on((block, lit), &found, (snapshot, area, gutter), (lines, first..end), edge)?);
-            continue;
-        }
+    for (block, &outside) in snapshot.blocks.iter().zip(outside).filter(|(block, _)| block.lit().is_none()) {
+        let Some(Range { start: first, end }) = covered(lines, &block.bytes) else { continue };
         let mut add = |bounds: Rect| {
             let made = text_block(snapshot, block, window, bounds, area);
             found.push(Made { block, shape: made, rows: first..end });
@@ -105,8 +99,16 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
         out.extend(columns(snapshot, block, start + gutter + f32::from(lines[first].room.sides.left), &whole));
     }
+    let lights = lights::all(snapshot, &found, area, lines, edge)?;
     join_tiles(&mut out);
     Ok((out, lights))
+}
+
+/// Which of LINES show some of BYTES, if any do.
+fn covered(lines: &[Line], bytes: &Range<usize>) -> Option<Range<usize>> {
+    let first = lines.partition_point(|line| line.bytes.end <= bytes.start);
+    let end = lines.partition_point(|line| line.bytes.start < bytes.end);
+    (first < end).then_some(first..end)
 }
 
 /// Make one box of the pieces of each selected tile among BLOCKS, where its
