@@ -54,5 +54,49 @@
                        "δύο"))
         (should-not (get-char-property 13 'face))))))
 
+(ert-deftest diff-refine-rounds-the-second-of-two-matching-words ()
+  (with-temp-buffer
+    (insert "Foo_(_supercalifragilisticFoo12Fooxasupercalifragilisticαλφα\tx_é́")
+    (let ((middle (point)))
+      (insert "Foo(_supercalifragilisticFooFoo12aFooxa\tx_é́")
+      (smerge-refine-regions 1 middle middle (point-max) '((face . changed)))
+      (goto-char middle)
+      (search-forward "FooFoo")
+      (let* ((other (get-char-property (- (point) 3) 'smerge--refine-other))
+             (added (overlay-get other 'smerge--refine-other)))
+        (should (= (overlay-start added) (- (point) 3)))
+        (should (= (overlay-end added) (point)))))))
+
+(ert-deftest diff-refine-skips-expired-pair-and-finishes-hunk ()
+  (with-temp-buffer
+    (insert "@@ -1,3 +1,3 @@\n-old\n+new\n same\n-red\n+blue\n")
+    (let ((compare (symbol-function 'romacs--replace-runs))
+          (first t))
+      (cl-letf (((symbol-function 'romacs--replace-runs)
+                 (lambda (beg end source cost seconds)
+                   (funcall compare beg end source cost
+                            (if (and seconds (prog1 first (setq first nil)))
+                                0.0 seconds)))))
+        (diff--refine-hunk (point-min) (point-max) t)))
+    (goto-char (point-min))
+    (search-forward "new")
+    (should-not (overlays-at (1- (point))))
+    (search-forward "blue")
+    (should (eq (get-char-property (1- (point)) 'face) 'diff-refine-added))))
+
+(ert-deftest diff-refine-idle-continues-after-a-word-mover-error ()
+  (with-temp-buffer
+    (insert "@@ -1,3 +1,3 @@\n-old\n+new\n same\n-red\n+pink\n")
+    (let ((smerge-refine-forward-function
+           (lambda (n)
+             (when (looking-at "old") (error "Cannot scan this word"))
+             (forward-char n))))
+      (diff--refine-hunk (point-min) (point-max) 'idle))
+    (goto-char (point-min))
+    (search-forward "old")
+    (should-not (overlays-at (1- (point))))
+    (search-forward "pink")
+    (should (get-char-property (1- (point)) 'smerge--refine-other))))
+
 (provide 'diff-refine-tests)
 ;;; diff-refine-tests.el ends here

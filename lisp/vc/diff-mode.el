@@ -2796,8 +2796,12 @@ when IDLE is non-nil."
             (cond
              ((diff--forward-while-leading-char ?+ end)
               (diff--forward-while-leading-char ?\\ end)
-              (smerge-refine-regions beg add add (point)
-                                     nil #'diff-refine-preproc props-r props-a))
+              (condition-case err
+                  (smerge-refine-regions beg add add (point)
+                                         nil #'diff-refine-preproc props-r props-a)
+                (error
+                 (if idle (message "Diff refinement: %s" (error-message-string err))
+                   (signal (car err) (cdr err))))))
              (diff-refine-nonmodified
               (diff--refine-propertize beg add 'diff-refine-removed)))))))))
 

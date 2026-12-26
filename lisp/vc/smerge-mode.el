@@ -1086,12 +1086,17 @@ end of the combined span in LEFT and RIGHT at the same edit cost."
       (list a (- end gap) c (- other gap))))))
 
 (defun smerge--refine-runs (left right)
-  "Return whole-word changes as zero-based offsets into LEFT and RIGHT."
+  "Return zero-based whole-word changes, or t if comparison stopped early."
   (let ((runs (with-temp-buffer
                 (insert left)
-                (romacs--replace-runs (point-min) (point-max) right 1000000 nil)))
-        result)
-    (when (eq runs t) (error "Not enough memory to refine regions"))
+                ;; A cost of 1600 preserves most ordinary word matches.
+                ;; Bound the search even when an idle timer inhibits quit.
+                (romacs--replace-runs (point-min) (point-max) right 1600 0.016))))
+    (if (eq runs t) t (smerge--refine-word-runs left right runs))))
+
+(defun smerge--refine-word-runs (left right runs)
+  "Round and join character RUNS from comparing LEFT with RIGHT."
+  (let (result)
     ;; Runs arrive last first.  LEFT uses buffer positions, RIGHT string indices.
     (dolist (run runs result)
       (pcase-let* ((`(,x ,y ,u ,v) run)
@@ -1108,23 +1113,25 @@ end of the combined span in LEFT and RIGHT at the same edit cost."
             (push change result)))))))
 
 (defun smerge--refine-compare (ol1 ol2 preproc props-c props-r props-a)
-  "Compare the encoded regions and link each pair of changed ranges."
+  "Link changed ranges and return t, or nil if comparison was abandoned."
   (let* ((words (make-hash-table :test #'equal))
          (left (smerge--refine-encode ol1 words preproc))
          (right (smerge--refine-encode ol2 words preproc))
          (runs (smerge--refine-runs (car left) (car right))))
-    (dolist (run runs)
-      (pcase-let* ((`(,a ,b ,c ,d) run)
-                   (changed (and (< a b) (< c d) props-c))
-                   (removed (smerge--refine-highlight-change
-                             ol1 (cdr left) a b
-                             (or changed props-r props-c)))
-                   (added (smerge--refine-highlight-change
-                           ol2 (cdr right) c d (or changed props-a props-c))))
-        (overlay-put removed 'smerge--refine-other added)
-        (overlay-put added 'smerge--refine-other removed)))
-    ;; Setting `evaporate' detaches a region if that side was empty.
-    (smerge--refine-set-overlay-props ol1 ol2 props-c props-r props-a)))
+    (unless (eq runs t)
+      (dolist (run runs)
+        (pcase-let* ((`(,a ,b ,c ,d) run)
+                     (changed (and (< a b) (< c d) props-c))
+                     (removed (smerge--refine-highlight-change
+                               ol1 (cdr left) a b
+                               (or changed props-r props-c)))
+                     (added (smerge--refine-highlight-change
+                             ol2 (cdr right) c d (or changed props-a props-c))))
+          (overlay-put removed 'smerge--refine-other added)
+          (overlay-put added 'smerge--refine-other removed)))
+      ;; Setting `evaporate' detaches a region if that side was empty.
+      (smerge--refine-set-overlay-props ol1 ol2 props-c props-r props-a)
+      t)))
 
 ;;;###autoload
 (defun smerge-refine-regions (beg1 end1 beg2 end2 props-c &optional preproc props-r props-a)
@@ -1146,9 +1153,15 @@ need to be markers to indicate the corresponding buffers)."
   (let ((ol1 (make-overlay beg1 end1 (and (markerp beg1) (marker-buffer beg1))
                            'front-advance nil))
         (ol2 (make-overlay beg2 end2 (and (markerp beg2) (marker-buffer beg2))
-                           'front-advance nil)))
-    (save-match-data
-      (smerge--refine-compare ol1 ol2 preproc props-c props-r props-a))))
+                           'front-advance nil))
+        complete)
+    (unwind-protect
+        (save-match-data
+          (setq complete (smerge--refine-compare ol1 ol2 preproc props-c props-r props-a))
+          nil)
+      (unless complete
+        (delete-overlay ol1)
+        (delete-overlay ol2)))))
 (define-obsolete-function-alias 'smerge-refine-subst
   #'smerge-refine-regions "26.1")
 
