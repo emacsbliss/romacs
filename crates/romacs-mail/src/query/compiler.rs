@@ -102,11 +102,15 @@ pub(crate) fn exact_mailbox(term: &Term) -> Option<(&str, i64)> {
     };
     let bracketed = name::bracketed(value);
     let address = bracketed.unwrap_or(value);
-    let (local, domain) = address.split_once('@')?;
-    if local.is_empty() || domain.contains('@') || address.contains(['*', '<', '>']) || address.contains(char::is_whitespace) {
+    let (local, domain) = address.rsplit_once('@')?;
+    if local.is_empty() || domain.is_empty() || value.ends_with('*') {
         return None;
     }
-    if domain.split('.').any(str::is_empty) || (bracketed.is_none() && !domain.contains('.')) {
+    // Brackets delimit even quoted local parts with spaces or another @.
+    if bracketed.is_none()
+        && (local.contains('@') || address.contains(['<', '>']) || address.contains(char::is_whitespace)
+            || !domain.contains('.') || domain.split('.').any(str::is_empty))
+    {
         return None;
     }
     Some((address, role))

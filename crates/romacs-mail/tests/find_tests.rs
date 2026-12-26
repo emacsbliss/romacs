@@ -102,6 +102,10 @@ fn completed_mailboxes_select_only_their_own_mail() {
         ("al+ice@example.org", "alice@example.org.uk"),
         ("al-ice@example.org", "\"alice@example.org, Example\" <bob@example.org>"),
         ("alice@host", "alice@host.uk"),
+        ("sales*vip@example.org", "bob@example.org"),
+        ("sales-vip@example.org", "bob@example.org"),
+        ("\"ann@example.org,\" <\"a b\"@evil.example>", "bob@example.org"),
+        ("a-b@evil.example", "bob@example.org"),
     ];
     let (_dir, mut conn) = indexed(people.into_iter().enumerate().map(|(i, (from, to))| {
         let id = format!("m{i}@test.org");
@@ -115,6 +119,9 @@ fn completed_mailboxes_select_only_their_own_mail() {
     assert_eq!(count("from:alice@examp"), 4);
     assert_eq!(count("from:alice@example.org*"), 4);
     assert_eq!(count("from:al+ice@example.org"), 1);
+    assert_eq!(count("from:sales*vip@example.org"), 1);
+    assert_eq!(count(r#"from:"<a b@evil.example>""#), 0);
+    assert_eq!(count(r#"from:"<\"a b\"@evil.example>""#), 1);
     assert_eq!(count("to:alice@example.org"), 2);
     assert_eq!(count("from:<alice@host>"), 1);
     assert_eq!(count("to:<alice@host>"), 0);
@@ -141,6 +148,10 @@ fn completed_mailboxes_cannot_rule_out_an_unreadable_sender() {
         let expr = parse_query(query).unwrap();
         thread_matches(&fi, &conn, &expr, NOW, &[ann, bob]).unwrap()
     };
+    for query in ["not (tag:work and from:bob@example.org)", "not tag:work or not from:bob@example.org"] {
+        assert_eq!(kept(query), [ann, bob]);
+        assert_eq!(execute_count(&conn, &fi, &format!("id:q1@example.org ({query})"), NOW).unwrap(), 1);
+    }
     assert!(kept("not from:bob@example.org").is_empty());
     assert_eq!(kept("id:q1@example.org or not from:bob@example.org"), [ann]);
     assert_eq!(execute_count(&conn, &fi, "dash -from:bob@example.org", NOW).unwrap(), 0);

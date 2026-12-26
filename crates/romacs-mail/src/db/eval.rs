@@ -11,6 +11,7 @@ use crate::query::compiler::{compute_excl_mask, exact_mailbox, try_pure_fts_matc
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term};
 use rusqlite::Connection;
+use std::borrow::Cow;
 
 /// When a query is evaluated: date terms resolve against it.
 #[derive(Debug, Clone, Copy)]
@@ -27,7 +28,7 @@ pub struct Clock {
 /// # Errors
 /// Returns `MailError::Query` on a bad date, `MailError::Db` on `SQLite` failure.
 pub fn matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, exclude: bool) -> Result<Bitset, MailError> {
-    let mut set = eval(fi, conn, expr, clock)?;
+    let mut set = eval(fi, conn, &mailbox_logic(expr), clock)?;
     if exclude {
         fi.remove_excluded(&mut set, compute_excl_mask(expr));
     }
@@ -118,15 +119,41 @@ fn union_expr(
     Ok(())
 }
 
-/// An unreadable header cannot establish the absence of an address.
-/// Guard the negation itself so an independent OR branch still works.
-fn needs_mailbox(expr: &Expr) -> bool {
+/// A pending mailbox proves neither presence nor absence. Apply this
+/// rule only to leaves: `not (A and B)` is true if A is false even when
+/// B is unknown. Keep ordinary queries and their FTS groups intact.
+fn mailbox_logic(expr: &Expr) -> Cow<'_, Expr> {
+    if needs_distribution(expr, false) {
+        Cow::Owned(distribute(expr, false))
+    } else {
+        Cow::Borrowed(expr)
+    }
+}
+
+fn needs_distribution(expr: &Expr, under_group_not: bool) -> bool {
     match expr {
-        Expr::Term(t) => exact_mailbox(t).is_some(),
-        Expr::And(items) | Expr::Or(items) => items.iter().any(needs_mailbox),
-        Expr::Not(inner) => needs_mailbox(inner),
+        Expr::Term(t) => under_group_not && exact_mailbox(t).is_some(),
+        Expr::And(items) | Expr::Or(items) => items.iter().any(|e| needs_distribution(e, under_group_not)),
+        Expr::Not(inner) => needs_distribution(inner, under_group_not || !matches!(**inner, Expr::Term(_))),
         Expr::All => false,
     }
+}
+
+fn distribute(expr: &Expr, negate: bool) -> Expr {
+    match expr {
+        Expr::Not(inner) => distribute(inner, !negate),
+        Expr::And(items) | Expr::Or(items) => {
+            let terms = items.iter().map(|e| distribute(e, negate)).collect();
+            let conjunction = matches!(expr, Expr::And(_)) != negate;
+            if conjunction { Expr::And(terms) } else { Expr::Or(terms) }
+        }
+        _ if negate => Expr::Not(Box::new(expr.clone())),
+        _ => expr.clone(),
+    }
+}
+
+fn mailbox_leaf(expr: &Expr) -> bool {
+    matches!(expr, Expr::Term(t) if exact_mailbox(t).is_some())
 }
 
 fn subtract_expr(
@@ -136,7 +163,7 @@ fn subtract_expr(
     inner: &Expr,
     clock: Clock,
 ) -> Result<(), MailError> {
-    if needs_mailbox(inner) {
+    if mailbox_leaf(inner) {
         set.and_not(&selected_messages(conn, "SELECT message_id FROM mailbox_pending", [])?);
     }
     match inner {
@@ -342,7 +369,7 @@ fn thread_by_id(fi: &FastIndex, conn: &Connection, mid: &str) -> Result<Option<i
 pub struct Scoped<'a> {
     fi: &'a FastIndex,
     conn: &'a Connection,
-    expr: &'a Expr,
+    expr: Cow<'a, Expr>,
     clock: Clock,
     excl_mask: u8,
 }
@@ -352,7 +379,7 @@ impl<'a> Scoped<'a> {
     #[must_use]
     pub fn new(fi: &'a FastIndex, conn: &'a Connection, expr: &'a Expr, clock: Clock, exclude: bool) -> Self {
         let excl_mask = if exclude { compute_excl_mask(expr) } else { 0 };
-        Self { fi, conn, expr, clock, excl_mask }
+        Self { fi, conn, expr: mailbox_logic(expr), clock, excl_mask }
     }
 
     /// Whether message `id` matches.
@@ -364,7 +391,7 @@ impl<'a> Scoped<'a> {
         if self.fi.is_excluded(i, self.excl_mask) {
             return Ok(false);
         }
-        self.test(self.expr, id, i)
+        self.test(&self.expr, id, i)
     }
 
     fn test(&self, expr: &Expr, id: i64, i: usize) -> Result<bool, MailError> {
@@ -374,7 +401,7 @@ impl<'a> Scoped<'a> {
         Ok(match expr {
             Expr::All => true,
             Expr::Not(inner) => {
-                let pending = needs_mailbox(inner)
+                let pending = mailbox_leaf(inner)
                     && self.conn.prepare_cached("SELECT 1 FROM mailbox_pending WHERE message_id = ?1")?.exists([id])?;
                 !pending && !self.test(inner, id, i)?
             }
