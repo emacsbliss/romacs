@@ -118,3 +118,26 @@
     (unwind-protect
         (should (equal "13:30" (format-time-string "%H:%M" (timer--time timer))))
       (cancel-timer timer))))
+
+(require 'icalendar)
+(require 'diary-lib)
+
+(ert-deftest romacs-calendar-recurring-import ()
+  (let ((file (make-temp-file "diary")))
+    (unwind-protect
+        (with-temp-buffer
+          (insert "BEGIN:VCALENDAR\n")
+          (dolist (rule '("WEEKLY;BYDAY=MO,WE" "MONTHLY;INTERVAL=2" "YEARLY;INTERVAL=2"))
+            (insert "BEGIN:VEVENT\nDTSTART;VALUE=DATE:20270104\nRRULE:FREQ="
+                    rule "\nSUMMARY:Meeting\nEND:VEVENT\n"))
+          (insert "END:VCALENDAR\n")
+          (icalendar-import-buffer file)
+          (with-current-buffer (find-file-noselect file)
+            (goto-char (point-min))
+            (dolist (excluded '((12 30 2026) (2 4 2027) (1 4 2028)))
+              (let ((sexp (buffer-substring (+ (point) 2) (line-end-position))))
+                (should (diary-sexp-entry sexp "Meeting" '(1 4 2027)))
+                (should-not (diary-sexp-entry sexp "Meeting" excluded)))
+              (forward-line))))
+      (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
+      (delete-file file))))
