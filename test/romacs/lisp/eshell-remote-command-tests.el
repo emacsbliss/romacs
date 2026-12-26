@@ -18,6 +18,7 @@
 (defvar eshell-foreground-command)
 (defvar eshell-history-file-name)
 (defvar eshell-last-dir-ring-file-name)
+(defvar eshell-virtual-targets)
 (defvar eshell-aliases-file)
 (defvar eshell-user-names)
 (defvar eshell-user-timestamp)
@@ -278,6 +279,21 @@ Do so for commands evaluated by a program, then for typed ones."
     (let ((read (eshell-remote-command-tests--meant-by 'file-attributes 0 (concat "ls -l " tmp) (format "echo %s/*(m-'%s/ref')" tmp tmp))))
       (should (member (concat "/mock:local:" tmp "/ref") read))
       (should-not (seq-remove (lambda (name) (or (file-remote-p name) (string-prefix-p "/etc/" name))) read)))))
+
+;; The function is called from the filter or sentinel of the program.
+(ert-deftest eshell-remote-command-piped-names-are-the-hosts ()
+  "A name that a program prints into a Lisp function is the host's."
+  (eshell-remote-command-tests--with-mock-dir
+    (should (equal (eshell-remote-command-tests--names
+                    default-directory "*printf '/tmp/x\\n/tmp/y\\n' | map-lines #'delete-file" "*printf /tmp/z | accumulate #'delete-file")
+                   '("/mock:local:/tmp/x" "/mock:local:/tmp/y" "/mock:local:/tmp/z")))))
+
+(ert-deftest eshell-remote-command-redirected-names-are-the-hosts ()
+  "A name that a program prints into a Lisp target is the host's."
+  (eshell-remote-command-tests--with-mock-dir
+    (let ((eshell-virtual-targets '(("/dev/delete" delete-file nil))))
+      (should (equal (eshell-remote-command-tests--names default-directory "*printf /tmp/x > /dev/delete")
+                     '("/mock:local:/tmp/x"))))))
 
 (defun eshell-remote-command-tests--complete (&rest commands)
   "Complete COMMANDS in an Eshell; return them and the names looked up."
