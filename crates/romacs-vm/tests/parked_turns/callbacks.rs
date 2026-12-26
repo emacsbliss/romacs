@@ -107,3 +107,19 @@ fn a_buffer_a_timer_in_a_wait_wrote_stays_free() {
     assert!(events_turn(&mut vm, &keys, 13, typed("z")), "nor does the key after it");
     assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (and (= (buffer-size) 3) (string-match-p \"P.*T\" (buffer-string)) t))"), "t");
 }
+
+/// An idle timer due while a command waits is the host's to run, in the
+/// user's window: the command's wait ran it in its own.
+#[test]
+fn a_command_s_wait_leaves_the_idle_timers_to_the_host() {
+    let (mut vm, _keys, _) = waiting_in_a("(sleep-for 30)");
+    text(&mut vm, "(progn (setq t-idle nil t-b-window (split-window))
+        (select-window t-b-window)
+        (run-with-idle-timer 0 nil (lambda () (push (eq (selected-window) t-b-window) t-idle)))
+        (romacs--timer-start-idle))");
+    let step = vm.resume_command_turn(TurnId(1), Woke::Polled(Vec::new())).unwrap();
+    assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "the command waits on: {step:?}");
+    assert_eq!(text(&mut vm, "t-idle"), "nil", "the wait ran no idle timer");
+    assert_eq!(vm.run_timer_turn(TurnId(2)).unwrap(), Some(romacs_core::Step::Done), "the host runs it");
+    assert_eq!(text(&mut vm, "t-idle"), "(t)");
+}
