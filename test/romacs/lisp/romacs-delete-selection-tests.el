@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'delsel)
 (unless (fboundp 'romacs-delete-selection-before-command)
   (load "romacs-editing"))
 
@@ -34,6 +35,19 @@
       (romacs--command-execute)
       (should (equal (buffer-string) "cd"))
       (should-not mark-active))))
+
+(ert-deftest romacs-delete-selection-respects-manual-mark ()
+  (with-temp-buffer
+    (let ((transient-mark-mode t)
+          (delete-selection-mode t)
+          (delete-selection-temporary-region 'selection)
+          (this-command 'delete-char))
+      (insert "abcdef")
+      (goto-char 5)
+      (set-mark 2)
+      (delete-selection-pre-hook)
+      (romacs--command-execute)
+      (should (equal (buffer-string) "abcdf")))))
 
 (provide 'romacs-delete-selection-tests)
 ;;; romacs-delete-selection-tests.el ends here
