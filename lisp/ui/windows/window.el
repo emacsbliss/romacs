@@ -494,18 +494,15 @@ its buffer, `(setq-local romacs-measure 72)'."
   :local t
   :group 'windows)
 
-(defun window-measure-room (&optional window)
+(defun window-measure-room (&optional window parts)
   "Return the pixels WINDOW keeps beside its text, past fringes and margins.
 This includes line numbers and what `romacs-measure' leaves over.
+With PARTS non-nil return (FREE-LEFT NUMBERS FREE-RIGHT) in pixels
+instead of their sum.  Each pixel belongs to just one part.
 WINDOW must be a live window and defaults to the selected one.
-Code that divides or resizes windows adds it to `window-body-width',
+Code that divides or resizes windows adds the sum to `window-body-width',
 which counts only the text."
-  (setq window (window-normalize-window window t))
-  (let ((fringes (window-fringes window)) (margins (window-margins window)))
-    (max 0 (- (window-pixel-width window) (window-body-width window t)
-              (car fringes) (cadr fringes) (window-right-divider-width window)
-              (* (+ (or (car margins) 0) (or (cdr margins) 0))
-                 (frame-char-width (window-frame window)))))))
+  (romacs--window-room window parts))
 
 (defcustom window-min-width 10
   "The minimum total width, in columns, of any window.

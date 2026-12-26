@@ -7,9 +7,10 @@ use crate::prim::Fault;
 use crate::{Result, Value, Vm};
 
 /// A window as the record keeps it: the window, its buffer, its pixel
-/// width and height, its body's pixel width and height, and the device
-/// scale's bits, so a new scale is a size change though no size is.
-type State = [Value; 7];
+/// width and height, its body's pixel width and height, the device
+/// scale's bits and the width of its numbers. On a centred page
+/// the numbers can grow without moving the text.
+type State = [Value; 8];
 
 /// Switching buffers also counts as a size change. A new window has no old buffer.
 enum WindowChange {
@@ -138,7 +139,8 @@ impl Windows<'_> {
             let body_width = self.window_body_size(window, Value::TRUE, true)?;
             let body_height = self.window_body_size(window, Value::TRUE, false)?;
             let scale = Self::int(i64::from(self.vm.top_geometry(self.vm.top_frame(frame)).map_err(internal)?.device_scale.to_bits()))?;
-            Ok([window, buffer, Self::int(i64::from(width))?, Self::int(i64::from(height))?, body_width, body_height, scale])
+            let numbers = Self::int(i64::from(self.vm.window_sides(window).map_err(internal)?.numbers))?;
+            Ok([window, buffer, Self::int(i64::from(width))?, Self::int(i64::from(height))?, body_width, body_height, scale, numbers])
         }).collect()
     }
 
@@ -272,7 +274,7 @@ impl Vm {
                 let w = self.window(window)?;
                 let buffer = w.buffer;
                 numbers.extend([u64::from(w.x), u64::from(w.y), u64::from(w.width), u64::from(w.height),
-                                w.parameters.len() as u64, placement]);
+                                w.parameters.len() as u64, placement, u64::from(sides.numbers)]);
                 numbers.extend(sides.margins.into_iter().chain(sides.fringes).map(u64::from));
                 objects.extend([window, buffer]);
                 objects.extend(w.parameters.iter().flat_map(|&(k, v)| [k, v]));

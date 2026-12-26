@@ -255,10 +255,20 @@ fn the_page_and_its_numbers_follow_the_windows_font() {
     assert!(zoom > column);
     let narrow = width - 4 * (zoom - column);
     assert_eq!(measure(&mut h), (8 + 4 * zoom, narrow, 0));
+    assert_eq!(h.eval("(window-measure-room nil t)"), format!("(0 {} 0)", 4 * zoom));
     h.eval("(setq romacs-measure nil)");
     assert_eq!(measure(&mut h), (8 + 4 * zoom, narrow, 4 * zoom));
     h.eval("(progn (delete-other-windows) (setq romacs-measure 30))");
-    assert_eq!(measure(&mut h).1, 30 * zoom);
+    let (x, page, _) = measure(&mut h);
+    assert_eq!(page, 30 * zoom);
+    // A list beside the page can use the space up to the numbers.
+    let free = x - 8 - 4 * zoom;
+    assert_eq!(h.eval("(window-measure-room nil t)"), format!("({free} {} {})", 4 * zoom, h.width - x - page - 8));
+    h.eval("(progn (setq-local calls 0)
+                   (add-hook 'window-configuration-change-hook (lambda () (setq calls (1+ calls))) nil t)
+                   (setq-local display-line-numbers-width 6))");
+    assert_eq!(measure(&mut h).1, page);
+    assert_eq!(h.eval("calls"), "1", "the outline must move when only the numbers grow");
     h.eval("(set-window-parameter nil 'zoom-me nil)");
     assert_eq!(measure(&mut h).1, 30 * column);
 }

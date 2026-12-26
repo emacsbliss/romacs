@@ -315,6 +315,16 @@ impl Windows<'_> {
         Self::int(i64::from(self.vm.window_sides(w).map_err(internal)?.start()))
     }
 
+    /// Room kept for a page and its numbers, beyond explicit margins and fringes.
+    pub(crate) fn window_room(&mut self, window: Value, parts: Value) -> Out {
+        let w = self.live(window)?;
+        let sides = self.vm.window_sides(w).map_err(internal)?;
+        let [left, right] = sides.room;
+        if parts == Value::NIL { return Self::int(i64::from(left + right)); }
+        let pixels = |n: u32| Self::int(i64::from(n));
+        Ok(self.vm.list_value(&[pixels(left - sides.numbers)?, pixels(sides.numbers)?, pixels(right)?]))
+    }
+
     /// The height of a row of default text in live WINDOW, or of the current
     /// buffer when nil; or the PART of it that is `line-spacing`.
     pub(crate) fn line_height(&mut self, window: Value, part: Value) -> Out {
