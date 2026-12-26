@@ -92,7 +92,7 @@ git to compare with that file's; git's output is UTF-8."
             (setq stderr (make-pipe-process :name "vc-git-change-error" :buffer err :noquery t
                                             :coding coding :sentinel #'ignore)))
           (setq process (make-process
-                         :name "vc-git-change" :buffer out :stderr stderr :noquery t
+                         :name "vc-git-change" :buffer out :stderr stderr :noquery t :file-handler t
                          :connection-type 'pipe :coding coding
                          :command (append (list vc-git-program "--no-pager" "-c" "core.quotepath=false") args)
                          :sentinel (lambda (process _)

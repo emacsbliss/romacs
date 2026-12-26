@@ -46,9 +46,11 @@ OUTPUT, when non-nil, receives each chunk as it arrives."
       (when (process-live-p git)
         ;; Its group: a pull's rebase and its checkout are gits of their own,
         ;; and a bisect's test can outlive its git.
-        (let ((group (- (process-id git))))
-          (signal-process group 'SIGTERM)
-          (run-at-time 2 nil #'signal-process group 'SIGKILL))))))
+        (if (file-remote-p root)
+            (delete-process git)
+          (let ((group (- (process-id git))))
+            (signal-process group 'SIGTERM)
+            (run-at-time 2 nil #'signal-process group 'SIGKILL)))))))
 
 (defun vc-git--ops-then (fail then)
   "A git callback of (OUT ERROR) for a step of an operation: ERROR goes to
@@ -186,14 +188,22 @@ or git's error.  Return a stopper."
 Refuse the main or current worktree.  Forget the project only on success."
   (require 'project)
   (let ((root (file-name-as-directory (expand-file-name directory))))
-    (vc-ops-worktree-remove root nil (lambda () (project-forget-project (abbreviate-file-name root))))))
+    (vc-ops-worktree-remove
+     root nil (lambda ()
+                (condition-case err (project-forget-project (abbreviate-file-name root))
+                  (error (message "Removed worktree %s, but could not forget project: %s"
+                                  root (error-message-string err))))))))
 
 (defun vc-git-ops-worktrees (root callback)
   "Start listing the worktrees of ROOT's repository, the main one first,
 as `vc-git-review-parse-worktrees' reads them; CALLBACK gets them and
 nil, or nil and an error.  Return a stopper."
   (vc-git--async root '("worktree" "list" "--porcelain" "-z")
-                 (vc-git--change-output callback #'vc-git-review-parse-worktrees)))
+                 (vc-git--change-output
+                  callback (lambda (text)
+                             (let ((rows (vc-git-review-parse-worktrees text)))
+                               (dolist (row rows rows)
+                                 (plist-put row :path (file-name-on-host (plist-get row :path) root))))))))
 
 (cl-defun vc-git-ops-worktree-add (root path branch callback &key new start)
   "Start adding a worktree at PATH in ROOT's repository with BRANCH checked
@@ -208,6 +218,23 @@ nil or git's error.  Return a stopper."
   "Start listing the files changed in the worktree at ROOT, each untracked
 one too, whatever the configuration hides, sorted.  CALLBACK gets them
 and nil, or nil and an error.  Return a stopper."
+  ;; --force overrides Git's submodule guard.  A worktree's own
+  ;; modules directory can still hold commits after a staged removal.
+  (let ((fail (lambda (error) (funcall callback nil error))))
+    (vc-git--steps
+     fail
+     (lambda (run)
+       (funcall run #'vc-git--async root '("submodule" "status" "--cached")
+                (vc-git--ops-then
+                 fail
+                 (lambda (out)
+                   (if (or (> (buffer-size out) 0)
+                           (file-exists-p (expand-file-name "modules" (vc-git--status-git-dir root))))
+                       (funcall fail (format "%s has submodules" root))
+                     (funcall run #'vc-git--worktree-status root callback)))))))))
+
+(defun vc-git--worktree-status (root callback)
+  "Report changed paths at ROOT to CALLBACK or fail on incomplete output."
   (vc-git--async
    root '("status" "--porcelain=v2" "--branch" "--no-ahead-behind" "-z"
           "--untracked-files=all" "--ignore-submodules=none")
@@ -223,12 +250,18 @@ and nil, or nil and an error.  Return a stopper."
 remote branch has.  CALLBACK gets the count and nil, or nil and an
 error.  Return a stopper."
   (vc-git--async root (list "rev-list" "--count" revision "--not" "--branches" "--tags" "--remotes" "--")
-                 (vc-git--change-output callback #'string-to-number)))
+                 (vc-git--ops-then
+                  (lambda (error) (funcall callback nil error))
+                  (lambda (out)
+                    (let ((text (with-current-buffer out (buffer-string))))
+                      (if (string-match-p "\\`[0-9]+\n\\'" text)
+                          (funcall callback (string-to-number text) nil)
+                        (funcall callback nil "Incomplete commit count")))))))
 
 (cl-defun vc-git-ops-worktree-remove (root path callback &key force)
   "Start removing the worktree at PATH of ROOT's repository, even with
 changes with FORCE; CALLBACK gets nil or git's error.  Return a stopper."
-  (vc-git--ops-run root (append '("worktree" "remove") (and force '("--force")) (list path)) callback))
+  (vc-git--ops-run root (append '("worktree" "remove") (and force '("--force")) (list (file-local-name path))) callback))
 
 (cl-defun vc-git-ops-merge (root revision callback &key no-ff squash)
   "Start merging REVISION into ROOT's HEAD, fast-forward when it can be
