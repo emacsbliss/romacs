@@ -50,7 +50,11 @@
 ;; Defect: in a light theme the chosen chip has all but the page's own colour.
 (ert-deftest romacs-page-outlines-a-chosen-chip ()
   (romacs-page-tests--with (list (romacs-page-section 'trees "Trees" 'chips (list (romacs-page-item "ash" "ash") (romacs-page-item "elm" "elm" :tone 'accent))))
-    (cl-flet ((edge (name) (goto-char (point-min)) (search-forward name) (plist-get (cdr (get-text-property (1- (point)) 'romacs-block)) :edge)))
+    (cl-flet ((edge (name)
+                (goto-char (point-min)) (search-forward name)
+                ;; The chip's own box is the innermost.
+                (let ((box (get-text-property (1- (point)) 'romacs-block)))
+                  (plist-get (cdr (if (eq (car box) 'romacs-block) box (car (last box)))) :edge))))
       (should-not (edge "ash"))
       (should (edge "elm")))))
 
