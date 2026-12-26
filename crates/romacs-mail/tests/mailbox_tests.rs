@@ -30,7 +30,7 @@ fn postings(conn: &Connection) -> Vec<String> {
 fn upgrade(db: &Path, conn: Connection) -> Connection {
     conn.execute_batch(
         "DROP TRIGGER queue_mailboxes; DROP TRIGGER forget_mailboxes; DROP TRIGGER queue_removed_copy;
-         DROP TABLE mailboxes; DROP TABLE mailbox_pending;",
+         DROP TABLE mailboxes; DROP TABLE mailbox_pending; DROP TABLE removed_copies;",
     ).expect("old index");
     drop(conn);
     let mut upgrading = false;
@@ -286,22 +286,30 @@ fn the_next_delivery_can_have_the_same_directory_timestamp() {
 
 #[test]
 fn an_older_writer_can_mistake_another_copy_for_a_rename() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nred";
-    let (db, first, config, mut conn) = indexed(tmp.path(), raw);
-    let other = tmp.path().join("Mail/Other/cur/two:2,S");
-    std::fs::create_dir_all(other.parent().expect("cur")).expect("maildir");
-    std::fs::write(&other, raw.replace("bob", "ann").replace("red", "tan")).expect("copy");
-    let mtime = first.metadata().expect("stat").modified().expect("mtime");
-    std::fs::File::open(&other).expect("copy").set_modified(mtime).expect("mtime");
-    index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
-    assert_eq!(count(&conn, "to:bob@host.org red"), 1);
-    // The old writer deletes the file row alone for a same-size, same-time survivor.
-    remove(&first);
-    conn.execute("DELETE FROM files WHERE path = ?1", [first.to_string_lossy()]).expect("old scan");
-    drop(conn);
-    let conn = open_writer(&db).expect("reopen");
-    assert_eq!(count(&conn, "to:ann@host.org tan"), 1);
-    assert_eq!(count(&conn, "not to:ann@host.org"), 0);
-    assert_eq!(count(&conn, "to:bob@host.org or red"), 0);
+    for first_indexed_by_old_writer in [false, true] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nred";
+        let (db, first, config, mut conn) = indexed(tmp.path(), raw);
+        let other = tmp.path().join("Mail/Other/cur/two:2,S");
+        std::fs::create_dir_all(other.parent().expect("cur")).expect("maildir");
+        std::fs::write(&other, raw.replace("bob", "ann").replace("red", "tan")).expect("copy");
+        let mtime = first.metadata().expect("stat").modified().expect("mtime");
+        std::fs::File::open(&other).expect("copy").set_modified(mtime).expect("mtime");
+        index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
+        assert_eq!(count(&conn, "to:bob@host.org red"), 1);
+        if first_indexed_by_old_writer {
+            conn.execute_batch(
+                "CREATE TEMP TABLE saved AS SELECT * FROM messages;
+                 DELETE FROM messages; INSERT INTO messages SELECT * FROM saved;",
+            ).expect("older build adds original");
+        }
+        // The old writer deletes the file row alone for a same-size, same-time survivor.
+        remove(&first);
+        conn.execute("DELETE FROM files WHERE path = ?1", [first.to_string_lossy()]).expect("old scan");
+        drop(conn);
+        let conn = open_writer(&db).expect("reopen");
+        assert_eq!(count(&conn, "to:ann@host.org tan"), 1);
+        assert_eq!(count(&conn, "not to:ann@host.org"), 0);
+        assert_eq!(count(&conn, "to:bob@host.org or red"), 0);
+    }
 }

@@ -31,6 +31,7 @@ CREATE TABLE mailboxes (
 ) WITHOUT ROWID;
 CREATE INDEX idx_mailboxes_message ON mailboxes (message_id);
 
+CREATE TABLE removed_copies (message_id INTEGER PRIMARY KEY);
 CREATE TABLE mailbox_pending (
     message_id INTEGER PRIMARY KEY,
     unreadable INTEGER NOT NULL DEFAULT 0
@@ -45,11 +46,12 @@ CREATE TRIGGER queue_removed_copy AFTER DELETE ON files
 WHEN EXISTS (SELECT 1 FROM files WHERE message_id = OLD.message_id)
  AND OLD.size = (SELECT size FROM messages WHERE id = OLD.message_id)
 BEGIN
-    INSERT OR IGNORE INTO mailbox_pending (message_id, unreadable) VALUES (OLD.message_id, 3);
+    INSERT OR IGNORE INTO removed_copies (message_id) VALUES (OLD.message_id);
 END;
 CREATE TRIGGER forget_mailboxes AFTER DELETE ON messages BEGIN
     DELETE FROM mailboxes WHERE message_id = OLD.id;
     DELETE FROM mailbox_pending WHERE message_id = OLD.id;
+    DELETE FROM removed_copies WHERE message_id = OLD.id;
 END;
 INSERT INTO mailbox_pending (message_id) SELECT id FROM messages;
 ";
@@ -58,8 +60,7 @@ INSERT INTO mailbox_pending (message_id) SELECT id FROM messages;
 /// Only an earlier writer leaves the trigger's mark for the next open.
 pub(super) fn remove_file(tx: &Connection, path: &str, id: Option<i64>) -> Result<(), MailError> {
     tx.prepare_cached("DELETE FROM files WHERE path = ?1")?.execute([path])?;
-    tx.prepare_cached("DELETE FROM mailbox_pending WHERE message_id = ?1 AND unreadable = ?2")?
-        .execute(params![id, REMOVED_COPY])?;
+    tx.prepare_cached("DELETE FROM removed_copies WHERE message_id = ?1")?.execute([id])?;
     Ok(())
 }
 
@@ -254,10 +255,15 @@ fn batch(conn: &Connection, after: i64) -> Result<Vec<Indexed>, MailError> {
 /// Retry on writer open even without a configured root. Only a running
 /// client's explicit scan needs the threads that became searchable.
 pub(super) fn backfill(conn: &mut Connection, report_threads: bool) -> Result<Vec<i64>, MailError> {
-    if !conn.prepare("SELECT 1 FROM mailbox_pending")?.exists([])? {
+    if !conn.prepare("SELECT 1 FROM mailbox_pending UNION ALL SELECT 1 FROM removed_copies")?.exists([])? {
         return Ok(Vec::new());
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Only a legacy removal survives its transaction. A full reread
+    // supersedes any queued header repair, even on mail the old writer added.
+    tx.execute("INSERT OR REPLACE INTO mailbox_pending (message_id, unreadable)
+                SELECT message_id, ?1 FROM removed_copies", [REMOVED_COPY])?;
+    tx.execute("DELETE FROM removed_copies", [])?;
     let mut changed = Vec::new();
     let mut after = 0;
     loop {
