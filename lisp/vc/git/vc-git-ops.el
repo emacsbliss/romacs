@@ -28,17 +28,24 @@
 pathspecs as git reads them.")
 
 (defun vc-git--ops-run (root args callback &optional environment output)
-  "Run git ARGS in ROOT, its input closed; return a stopper.
+  "Run git ARGS in ROOT, its input closed; return a stopper, which lets git
+end by itself, its lock files gone, and kills it two seconds later.
 CALLBACK gets nil, or git's output, both streams, when it fails.
 ENVIRONMENT, variables as `process-environment' has them, comes first.
 OUTPUT, when non-nil, receives each chunk as it arrives."
-  (vc-git--async root args (lambda (_out error) (funcall callback error))
-                 :input "" :joined t :environment (append environment vc-git--ops-environment)
-                 :filter (when output
-                           (lambda (process text)
-                             (when (buffer-live-p (process-buffer process))
-                               (with-current-buffer (process-buffer process) (goto-char (point-max)) (insert text)))
-                             (funcall output text)))))
+  (let ((git (vc-git--async-process
+              root args (lambda (_out error) (funcall callback error))
+              :input "" :joined t :environment (append environment vc-git--ops-environment)
+              :filter (when output
+                        (lambda (process text)
+                          (when (buffer-live-p (process-buffer process))
+                            (with-current-buffer (process-buffer process) (goto-char (point-max)) (insert text)))
+                          (funcall output text))))))
+    (lambda ()
+      (when (process-live-p git)
+        ;; Its group: a pull's rebase and its checkout are gits of their own.
+        (signal-process (- (process-id git)) 'SIGTERM)
+        (run-at-time 2 nil (lambda () (when (process-live-p git) (delete-process git))))))))
 
 (defun vc-git--ops-then (fail then)
   "A git callback of (OUT ERROR) for a step of an operation: ERROR goes to

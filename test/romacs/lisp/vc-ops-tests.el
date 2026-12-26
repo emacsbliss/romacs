@@ -592,6 +592,22 @@ come from the backend as the prompt shows, hold it."
         (vc-ops-tests--wait root))
       (should failed))))
 
+;; Git killed in a checkout leaves index.lock, and every later command fails.
+(ert-deftest vc-ops-cancel-leaves-the-repository-unlocked ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--git root "checkout" "-q" "-b" "other")
+    (vc-ops-tests--commit root ".gitattributes" "a.txt filter=slow\n" "attributes")
+    (vc-ops-tests--commit root "a.txt" "other\n" "other")
+    (vc-ops-tests--git root "checkout" "-q" "main")
+    (vc-ops-tests--git root "config" "filter.slow.smudge" "sleep 20")
+    (let ((lock (expand-file-name ".git/index.lock" root)) (deadline (+ (float-time) 10)))
+      (vc-ops-checkout "other")
+      (while (and (not (file-exists-p lock)) (< (float-time) deadline)) (accept-process-output nil 0.02))
+      (should (file-exists-p lock))
+      (vc-ops-cancel)
+      (vc-ops-tests--wait root)
+      (should-not (file-exists-p lock)))))
+
 ;;;; Remotes
 
 (ert-deftest vc-ops-fetch-prune-and-pull ()
