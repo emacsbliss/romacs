@@ -61,16 +61,18 @@ impl QuitSignal {
         word & (FIRST | HOST_LISP) == FIRST | HOST_LISP && self.waited()
     }
 
-    /// Whether the first press has waited its time. One whose key was read is
-    /// forgotten, under the lock, or a new one could be.
     #[cold]
-    fn waited(&self) -> bool {
+    fn waited(&self) -> bool { self.waited_by(clock()) }
+
+    /// Whether the first press has waited its time at NOW. One whose key was
+    /// read is forgotten, under the lock, or a new one could be.
+    fn waited_by(&self, now: u64) -> bool {
         let first = self.first();
         let Some(waits) = first.as_ref().filter(|first| !first.key.taken()) else {
             self.word.fetch_and(!FIRST, Ordering::AcqRel);
             return false;
         };
-        clock().saturating_sub(waits.at) >= PATIENCE
+        now.saturating_sub(waits.at) >= PATIENCE
     }
 
     /// Whether a press ends a loop that no `inhibit-quit` holds.
