@@ -81,10 +81,11 @@ read when the list is shown again.")
 
 (defun romacs-mail-search--wrap-source (sql-source &optional query terms hits)
   "Wrap `romacs-rows-sql' SQL-SOURCE to yield formatted mail thread rows for QUERY.
-HITS keeps why each row matched the TERMS of QUERY.  While another query may
-have its rows in their place none is read, and what is drawn stays: once that
-is over the list draws again."
-  (let* ((key-fn (romacs-rows-source-key sql-source))
+HITS keeps why each row matched the TERMS of QUERY.  The rows are those the
+daemon is said to have now.  While others may be in their place none is read,
+and what is drawn stays: once that is over the list draws again."
+  (let* ((rows (romacs-mail-search-state-kept romacs-mail-search--state))
+         (key-fn (romacs-rows-source-key sql-source))
          (buf (current-buffer))
          (hidden (romacs-mail-search--hidden-tags query))
          (format (lambda (p)
@@ -93,7 +94,9 @@ is over the list draws again."
                      page))))
     (romacs-rows-source
      (lambda (view anchor n land)
-       (if (not (romacs-mail-search-state-readable-p (buffer-local-value 'romacs-mail-search--state buf) query)) 'later
+       (if (not (romacs-mail-search-state-readable-p (buffer-local-value 'romacs-mail-search--state buf)
+                                                     rows (and (romacs-mail-connected-p) romacs-mail--conn)))
+           'later
          (let ((page (romacs-rows-ask sql-source view anchor n
                                       (lambda (p) (funcall land (funcall format p))))))
            (if (romacs-rows-page-p page)
@@ -213,11 +216,12 @@ Shown again a moment ago, the list may have been drawn from these rows."
 The same query's rows again, as after changed mail or a whole search
 replacing a live one, are drawn in place: the row at point and the
 list's filter stay.  The list is QUERY's once its rows show."
-  (setq romacs-mail-search--state (romacs-mail-search-state-landed romacs-mail-search--state))
+  (let ((slot (gethash "search" result)))
+    (setq romacs-mail-search--slot (and (integerp slot) (cons romacs-mail--conn slot))
+          romacs-mail-search--state (romacs-mail-search-state-landed romacs-mail-search--state romacs-mail--conn (cdr romacs-mail-search--slot))))
   (let* ((db (or (romacs-mail-index-db) (error "Mail SQLite index is not open")))
          (where (gethash "where" result)) (args (gethash "args" result))
          (terms (gethash "terms" result)) (total (gethash "total" result))
-         (slot (gethash "search" result)) (conn romacs-mail--conn)
          (shown (list db query (gethash "from" result) (list (gethash "mail" result) (gethash "mails" result))
                       (and (stringp where) (not (string-empty-p where)) where)
                       (and (vectorp args) (append args nil)) (gethash "thread" result)))
@@ -230,8 +234,7 @@ list's filter stay.  The list is QUERY's once its rows show."
                    (romacs-mail-search--show-source shown terms hits (romacs-mail-search--left query)))))
     (let ((inhibit-quit t))
       (setq romacs-mail-search--source source romacs-mail-search--shown shown romacs-mail-search--seen (gethash "seen" result)
-            romacs-mail-search--terms terms romacs-mail-search--hits hits
-            romacs-mail-search--slot (and (integerp slot) (cons conn slot)))
+            romacs-mail-search--terms terms romacs-mail-search--hits hits)
       (romacs-mail-point-drawn)
       (romacs-mail-search--become
        (romacs-mail-search-state-answered
@@ -304,8 +307,7 @@ FILTER is the part of it that narrows this list.  LIVE, for a query being
 typed, asks only the newest threads and keeps quiet about one not yet whole."
   (let ((slot (and (eq (car romacs-mail-search--slot) romacs-mail--conn) (cdr romacs-mail-search--slot))))
     (romacs-mail-search--become
-     (romacs-mail-search-state-asking romacs-mail-search--state (list query filter live)
-                                      (cond (slot t) (romacs-mail-search--slot 'lost))))
+     (romacs-mail-search-state-asking romacs-mail-search--state (list query filter live) romacs-mail--conn))
     (romacs-mail-view-request
      "search" (apply #'romacs-agent-rpc-object
                      "query" query "utc_offset" (romacs-mail-utc-offset)
