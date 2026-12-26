@@ -216,6 +216,7 @@ impl KeptRow {
 
 #[derive(Default)]
 pub(crate) struct FaceTransitions {
+    observed_layout: u64,
     /// The last observed frame's text cells, sorted by key (loose / fallback path).
     cells: Vec<(CellKey, Cell)>,
     /// The last observed frame's lasting placed text rows (fast path).
@@ -231,12 +232,11 @@ impl FaceTransitions {
     /// Compare FRAME, committed at NOW, with the last frame, and start a
     /// transition over DURATION for each cell that changed face in place.
     pub(crate) fn observe(&mut self, frame: &FrameGlyphBuffer, now: Instant, duration: Duration) {
-        if duration.is_zero() {
-            self.settle();
-            return;
-        }
-        // Finished ones neither go on nor count towards the cap.
+        if duration.is_zero() { self.settle(); return; }
         self.prune(now);
+        // Equal nonzero identities promise the same glyphs, faces and fonts.
+        if frame.layout_identity != 0 && frame.layout_identity == self.observed_layout { return; }
+        self.observed_layout = frame.layout_identity;
         let new_rows = match collect_placed_rows(frame) {
             Some(new_rows) if self.cells.is_empty() => {
                 self.observe_placed(new_rows, now, duration);
@@ -422,6 +422,7 @@ impl FaceTransitions {
     /// transitions were turned off or the window stopped showing motion.  A
     /// redraw owed by one that ran still comes, and shows the settled colours.
     pub(crate) fn settle(&mut self) {
+        self.observed_layout = 0;
         self.active.clear();
         self.cells.clear();
         self.rows.clear();
@@ -706,7 +707,6 @@ mod placed_row_tests {
     pub(super) fn make_frame(window: i64, rows: &[(Arc<DisplayRow>, u32)], fg1: Color, fg2: Color) -> Arc<FrameGlyphBuffer> {
         let mut frame = FrameGlyphBuffer::new();
         frame.char_width = 8.0;
-        frame.layout_identity = 11;
         for (id, fg) in [(1u32, fg1), (2u32, fg2)] {
             let mut f = Face::new(FaceId::new(id));
             f.foreground = fg;
