@@ -427,7 +427,9 @@ format.  See `ibuffer-update-saved-filters-format' and
     (dolist (buf ibuffer--auto-views)
       (when (buffer-live-p buf)
         (with-current-buffer buf
-          (when ibuffer-auto-mode (ibuffer-update nil t)))))))
+          (when ibuffer-auto-mode
+            (with-demoted-errors "Ibuffer auto-update: %S"
+              (ibuffer-update nil t))))))))
 
 (defun ibuffer-auto-update-changed ()
   "Check for changed buffers once when the command stream goes idle."
