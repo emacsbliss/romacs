@@ -58,6 +58,11 @@ def subsystem(relative: Path | PurePosixPath | str) -> str:
     return parts[0] if parts else ''
 
 
+def changes_subsystem(data, old, new):
+    """Whether a move to NEW needs fresh module boundary checks."""
+    return subsystem(old) != subsystem(new) and is_own_lisp(data, new)
+
+
 # A manifest read once: the sets each rule below asks about.
 View = namedtuple('View', 'dirs off packages files runtime owned legacy own_tops')
 
