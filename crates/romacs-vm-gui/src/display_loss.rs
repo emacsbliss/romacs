@@ -123,7 +123,15 @@ pub fn save(vm: &mut romacs_vm::Vm) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-static X11: OnceLock<(End, String)> = OnceLock::new();
+struct X11Session {
+    end: End,
+    report: String,
+    main: ThreadId,
+    socket: Option<std::os::fd::OwnedFd>,
+}
+
+#[cfg(target_os = "linux")]
+static X11: OnceLock<X11Session> = OnceLock::new();
 
 /// Save and exit when the X11 connection is lost. Xlib says so only to a
 /// thread that uses the connection, and none may: when the server goes,
@@ -134,26 +142,47 @@ pub fn watch_x11(end: End, connection: std::io::Result<Option<std::os::fd::Owned
     let xlib = x11_dl::xlib::Xlib::open().map_err(|error| error.to_string())?;
     let mut report = crate::exit::Exit::new("display-lost", "X11 connection lost", 1).line();
     report.push('\n');
-    X11.set((end, report)).map_err(|_| "X11 exit handler already installed")?;
+    let main = std::thread::current().id();
+    let socket = connection.unwrap_or_else(|error| { unwatched(&error); None });
+    X11.set(X11Session { end, report, main, socket }).map_err(|_| "X11 exit handler already installed")?;
     // SAFETY: Xlib was initialized by winit. The process owns one session,
     // the callback and its state live until exit and never dereference the
     // display. UNSAFE(XSetIOErrorHandler): winit exposes protocol errors
     // only, not the fatal I/O callback that precedes Xlib's exit.
     unsafe { (xlib.XSetIOErrorHandler)(Some(x11_lost)); }
     // Xlib's callback still sees most losses without the watcher.
-    if let Err(error) = connection.and_then(watch_connection) { unwatched(&error); }
+    if let Err(error) = watch_connection() { unwatched(&error); }
     Ok(())
 }
 
-/// Handle CONNECTION's loss on a thread of its own, never joined: its poll
+/// A window operation can panic on a closed X11 connection before the
+/// watcher runs. Give the evaluator its save before panic reporting or
+/// unwinding can block in the native window system. Never wait on ourselves.
+#[cfg(target_os = "linux")]
+pub fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
+    use std::os::fd::AsFd;
+    let Some(session) = X11.get() else { return };
+    if std::thread::current().id() != session.main { return; }
+    match EXIT.0.get() {
+        Some((ExitClaim::Lost, owner)) if *owner != session.main => {}
+        None if session.socket.as_ref().is_some_and(|socket| closed_now(socket.as_fd())) => {}
+        _ => return,
+    }
+    if let Some(site) = info.location() {
+        romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: main thread panic during X11 loss at {site}"));
+    }
+    handle_x11_loss();
+}
+
+/// Handle the connection's loss on a thread of its own, never joined. Poll
 /// ends only with the connection or the process. Winit keeps its connection
 /// for the process's life, so an ordinary end does not look like a loss.
 #[cfg(target_os = "linux")]
-fn watch_connection(connection: Option<std::os::fd::OwnedFd>) -> std::io::Result<()> {
+fn watch_connection() -> std::io::Result<()> {
     use std::os::fd::AsFd;
-    let Some(connection) = connection else { return Ok(()) };
+    let Some(connection) = X11.get().and_then(|session| session.socket.as_ref()) else { return Ok(()) };
     std::thread::Builder::new().name("romacs-x11-loss".into()).spawn(move || {
-        match wait_for_peer_close(connection.as_fd()) {
+        match peer_closed(connection.as_fd(), None) {
             Ok(true) => handle_x11_loss(),
             Ok(false) => unwatched(&"not open"),
             Err(error) => unwatched(&error),
@@ -173,15 +202,20 @@ fn unwatched(why: &dyn std::fmt::Display) {
 #[cfg(target_os = "linux")]
 const PEER_CLOSE: rustix::event::PollFlags = rustix::event::PollFlags::RDHUP;
 
-/// Wait until SOCKET's peer closes it, reading nothing and sleeping through
-/// its traffic. False if SOCKET is no open descriptor.
+/// A poll error alone cannot turn a panic into display loss.
 #[cfg(target_os = "linux")]
-fn wait_for_peer_close(socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<bool> {
+fn closed_now(socket: std::os::fd::BorrowedFd<'_>) -> bool {
+    peer_closed(socket, Some(&rustix::event::Timespec::default())).unwrap_or(false)
+}
+
+/// Check for peer closure without reading any events. Only the watcher waits.
+#[cfg(target_os = "linux")]
+fn peer_closed(socket: std::os::fd::BorrowedFd<'_>, timeout: Option<&rustix::event::Timespec>) -> std::io::Result<bool> {
     use rustix::event::{PollFd, PollFlags, poll};
     let mut fds = [PollFd::new(&socket, PEER_CLOSE)];
     loop {
         // HOST(block): waits for the X server on the watcher's own thread.
-        match poll(&mut fds, None) {
+        match poll(&mut fds, timeout) {
             Ok(_) => return Ok(fds[0].revents().intersects(PEER_CLOSE | PollFlags::HUP | PollFlags::ERR)),
             Err(rustix::io::Errno::INTR) => {}
             Err(error) => return Err(error.into()),
@@ -205,9 +239,9 @@ fn handle_x11_loss() {
     match EXIT.claim(ExitClaim::Lost) {
         Ok(()) => {
             let _exit = ExitOnDrop;
-            if let Some((end, report)) = X11.get() {
-                wait(end);
-                romacs_vm_gui::stderr::diagnostic(report.as_bytes());
+            if let Some(session) = X11.get() {
+                wait(&session.end);
+                romacs_vm_gui::stderr::diagnostic(session.report.as_bytes());
             }
         }
         Err((ExitClaim::Lost, _)) => await_exit(),
@@ -278,13 +312,15 @@ mod tests {
         assert_eq!(poll(&mut [PollFd::new(&client, PollFlags::IN)], Some(&timeout)), Ok(1));
         let now = Timespec { tv_sec: 0, tv_nsec: 0 };
         assert_eq!(poll(&mut [PollFd::new(&client, PEER_CLOSE)], Some(&now)), Ok(0), "unread events are no loss");
+        assert!(!closed_now(client.as_fd()), "traffic alone must leave a panic visible");
         let watched = client.as_fd().try_clone_to_owned().unwrap();
         let (closed_tx, closed) = crossbeam_channel::bounded(1);
         // Detached, so that a watch that never ends fails the test.
-        std::thread::spawn(move || closed_tx.send(wait_for_peer_close(watched.as_fd()).unwrap()));
+        std::thread::spawn(move || closed_tx.send(peer_closed(watched.as_fd(), None).unwrap()));
         assert!(closed.recv_timeout(Duration::from_millis(200)).is_err(), "the watch waits for the close");
         drop(server);
         assert_eq!(closed.recv_timeout(limit), Ok(true));
+        assert!(closed_now(client.as_fd()), "the main thread must see the close behind unread events");
         let mut unread = Vec::new();
         client.read_to_end(&mut unread).unwrap();
         assert_eq!(unread, b"event");

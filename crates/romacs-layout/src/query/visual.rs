@@ -10,7 +10,7 @@ impl Pass<'_, '_> {
         let head = line_start(self.view, from);
         let start = if head < anchor && anchor <= from { anchor } else { head };
         let zv = self.view.bounds().end;
-        let mut line = self.read_line(kept, start, zv, false, None)?;
+        let mut line = self.read_rows(kept, start, zv)?;
         let index = line.row_holding(from - line.start, kept)?;
         let Some(row) = line.row(index, kept)? else { return Ok(from) };
         if !row.continued {

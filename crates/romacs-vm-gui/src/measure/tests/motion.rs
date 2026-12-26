@@ -32,6 +32,21 @@ fn goal_past_continued_or_word_wrapped_row_stays_on_that_row() {
                h.eval("(- (point-max) 1)"));
 }
 
+/// A tab at the start of a row its line goes on in is as wide as it is drawn:
+/// moving to a column there finds what a click at that column does.
+#[test]
+fn a_column_after_a_tab_in_a_continued_row_is_the_one_clicked() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (kill-all-local-variables) (setq truncate-lines nil truncate-partial-width-windows nil)
+          (insert (make-string (+ 3 (window-body-width)) ?x) "\tabcdefghijkl\n") (goto-char 1)
+          (while (progn (vertical-motion 1) (not (eq (char-after) ?\t))) (goto-char 1) (delete-char 1))
+          (goto-char 1) (set-window-start nil 1))"#);
+    h.paint();
+    let mut columns = |find: &str| h.eval(&format!("(mapcar (lambda (column) {find}) (number-sequence 0 20))"));
+    assert_eq!(columns("(progn (goto-char 1) (vertical-motion (cons column 1)) (point))"),
+        columns("(nth 1 (posn-at-x-y (+ 2 (* column (frame-char-width))) (+ 2 (frame-char-height))))"));
+}
+
 /// Goal past a truncated row's right edge stops at the first truncated
 /// character, never jumping to the end of the line.
 #[test]
