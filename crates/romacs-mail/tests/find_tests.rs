@@ -92,8 +92,7 @@ fn partial_names_and_composite_queries() {
     assert_eq!((full.total, full.terms.clone()), (None, vec!["dash".to_owned(), "pizza".to_owned()]));
 }
 
-#[test]
-fn completed_mailboxes_select_only_their_own_mail() {
+fn mailbox_fixture() -> (TempDir, Connection, Vec<i64>) {
     let people = [
         ("Alice <Alice@Example.org>", "bob@example.org"),
         ("Alice Example Org <john@unrelated.test>", "someone@alice.example\r\nCc: org@other.test"),
@@ -107,31 +106,43 @@ fn completed_mailboxes_select_only_their_own_mail() {
         ("\"ann@example.org,\" <\"a b\"@evil.example>", "bob@example.org"),
         ("a-b@evil.example", "bob@example.org"),
         ("Someone <\"a@b\"@evil.example>", "bob@example.org"),
+        ("John <john@unrelated.test>", "bob@example.org"),
+        ("Alice Example Org <john@unrelated.test.uk>", "bob@example.org"),
+        ("Alice Example Org <john-unrelated@test.test>", "bob@example.org"),
     ];
-    let (_dir, mut conn) = indexed(people.into_iter().enumerate().map(|(i, (from, to))| {
+    let (dir, conn) = indexed(people.into_iter().enumerate().map(|(i, (from, to))| {
         let id = format!("m{i}@test.org");
         message(from, to, &id, None, "Mon, 01 Dec 2025 10:00:00 +0000", &id, "hello")
     }));
+    let ids = (0..people.len()).map(|i| id_of(&conn, &format!("m{i}@test.org"))).collect::<Vec<_>>();
+    (dir, conn, ids)
+}
+
+#[test]
+fn completed_mailboxes_select_only_their_own_mail() {
+    let (_dir, mut conn, ids) = mailbox_fixture();
     let fi = FastIndex::load(&conn).unwrap();
     let count = |q: &str| execute_count(&conn, &fi, q, NOW).unwrap();
     let query = "from:alice@example.org";
     assert_eq!(count(query), 1);
     assert_eq!(count("from:\"ALICE@EXAMPLE.ORG\""), 1);
-    assert_eq!(count("from:alice@examp"), 4);
-    assert_eq!(count("from:alice@example.org*"), 4);
+    assert_eq!(count("from:alice@examp"), 6);
+    assert_eq!(count("from:alice@example.org*"), 6);
     assert_eq!(count("from:al+ice@example.org"), 1);
     assert_eq!(count("from:sales*vip@example.org"), 1);
     assert_eq!(count(r#"from:"<a b@evil.example>""#), 0);
     assert_eq!(count(r#"from:"<\"a b\"@evil.example>""#), 1);
     assert_eq!(count(r#"from:"\"a b\"@evil.example""#), 1);
     assert_eq!(count(r#"from:"\"a@b\"@evil.example""#), 1);
-    assert_eq!(count(r#"from:"Alice Example Org <john@unrelated.test>""#), 1);
+    let named = r#"from:"Alice Example Org <john@unrelated.test>""#;
+    assert_eq!(count(named), 2);
+    assert_eq!(thread_matches(&fi, &conn, &parse_query(named).unwrap(), NOW, &ids).unwrap(), [ids[1], ids[12]]);
+    assert_eq!(count(r#"from:"Alice Example Org""#), 6);
     assert_eq!(count("to:alice@example.org"), 2);
     assert_eq!(count("from:<alice@host>"), 1);
     assert_eq!(count("to:<alice@host>"), 0);
     assert_eq!(count("(from:alice@example.org or to:alice@example.org) hello -from:alice@example.org.uk"), 2);
 
-    let ids = (0..people.len()).map(|i| id_of(&conn, &format!("m{i}@test.org"))).collect::<Vec<_>>();
     let scoped = parse_query("from:alice@example.org or to:alice@example.org").unwrap();
     assert_eq!(thread_matches(&fi, &conn, &scoped, NOW, &ids).unwrap(), [ids[0], ids[2], ids[3]]);
     let tagged = apply_tags(&mut conn, query, &["work".into()], &[], NOW.now, 0, true).unwrap();
