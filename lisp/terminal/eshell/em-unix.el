@@ -230,10 +230,6 @@ For example:
 
 (put 'eshell/info 'eshell-filename-arguments t)
 
-;; Romacs's own commands that are typed with a file name.
-(dolist (command '(find-file find-file-other-window find-file-other-frame find-file-read-only view-file dired dired-other-window))
-  (put command 'eshell-filename-arguments t))
-
 (defun eshell-remove-entries (files &optional toplevel)
   "Remove all of the given FILES, perhaps interactively."
   (while files

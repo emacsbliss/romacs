@@ -445,33 +445,59 @@ Programs run on that host do not know its name."
         (substring name (length host))
       name)))
 
+;; Romacs's own functions that are typed with file names, by the arguments
+;; that are one: all, or those at these places.  No other string typed for a
+;; Lisp function is known to name a file, so it stays as it is.
+(pcase-dolist (`(,places . ,functions)
+               '((t find-file find-file-other-window find-file-other-frame find-file-other-tab
+                    find-file-read-only find-file-read-only-other-window find-file-read-only-other-frame
+                    find-file-literally find-file-existing find-file-noselect
+                    find-alternate-file find-alternate-file-other-window recover-file
+                    view-file view-file-other-window view-file-other-frame
+                    dired dired-other-window dired-other-frame
+                    insert-file insert-file-literally insert-file-contents insert-file-contents-literally
+                    load load-file byte-compile-file
+                    write-file set-visited-file-name rename-visited-file make-empty-file
+                    copy-file copy-directory rename-file add-name-to-file
+                    make-directory delete-file delete-directory move-file-to-trash
+                    set-file-modes set-file-times
+                    file-exists-p file-readable-p file-writable-p file-directory-p file-attributes)
+                 ((1) make-symbolic-link) ; The link holds its target as typed.
+                 ((2) write-region append-to-file)))
+  (dolist (function functions)
+    (put function 'eshell-filename-arguments places)))
+
 (defun eshell-convert-args (args function)
   "Convert ARGS to their preferred forms when calling FUNCTION.
 This consults the properties `eshell-no-numeric-conversions' and
 `eshell-filename-arguments' on FUNCTION to determine the appropriate
-conversions to apply to each string argument in ARGS."
+conversions to apply to each string argument in ARGS.  The latter is t,
+or the places of the file names among ARGS, counted from 0."
   (or (when (symbolp function)
         (let ((numeric (not (get function 'eshell-no-numeric-conversions)))
               (fname-args (get function 'eshell-filename-arguments)))
           (when (or numeric fname-args)
-            (mapcar (lambda (arg)
-                      (cond
-                       ((and numeric (eshell--numeric-string-p arg))
-                        ;; If any of the arguments are flagged as numbers
-                        ;; waiting for conversion, convert them now.
-                        (string-to-number arg))
-                       ((and fname-args (stringp arg)
-                             (string-equal arg "~"))
-                        ;; If any of the arguments match "~", prepend "./"
-                        ;; to treat it as a regular file name.
-                        (concat "./" arg))
-                       ((and fname-args (proper-list-p arg))
-                        ;; The files of a glob.
-                        (mapcar #'eshell-host-file-name arg))
-                       (fname-args (eshell-host-file-name arg))
-                       (t
-                        arg)))
-                    args))))
+            (seq-map-indexed
+             (lambda (arg place)
+               (cond
+                ((and numeric (eshell--numeric-string-p arg))
+                 ;; If any of the arguments are flagged as numbers
+                 ;; waiting for conversion, convert them now.
+                 (string-to-number arg))
+                ((and (consp fname-args) (not (memq place fname-args)))
+                 (eshell-typed-file-name arg))
+                ((and fname-args (stringp arg)
+                      (string-equal arg "~"))
+                 ;; If any of the arguments match "~", prepend "./"
+                 ;; to treat it as a regular file name.
+                 (concat "./" arg))
+                ((and fname-args (proper-list-p arg))
+                 ;; The files of a glob.
+                 (mapcar #'eshell-host-file-name arg))
+                (fname-args (eshell-host-file-name arg))
+                (t
+                 arg)))
+             args))))
       args))
 
 (defvar-local eshell-path-env (getenv "PATH")

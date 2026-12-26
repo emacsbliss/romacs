@@ -13,6 +13,7 @@
 (defvar eshell-rm-interactive-query)
 (defvar eshell-cp-interactive-query)
 (defvar eshell-last-output-end)
+(defvar eshell-history-file-name)
 
 (defconst eshell-remote-command-tests--marker-script
   "printf '%s|%s' \"$INSIDE_EMACS\" \"$ESHELL_REMOTE_TEST_LOCAL\""
@@ -133,6 +134,41 @@
       (cl-letf (((symbol-function 'cd) (lambda (dir) (push (substring-no-properties dir) names) dir)))
         (dolist (command '("cd /usr" "cd" "cd /:/usr")) (eshell-command-result command)))
       (should (equal names '("/:/usr" "/mock:local:~" "/mock:local:/usr"))))))
+
+;; Each function is replaced while its command runs: only its arguments matter.
+(defun eshell-remote-command-tests--arguments (function command)
+  "Return the arguments that the Eshell COMMAND calls FUNCTION with."
+  (let ((given nil))
+    (cl-letf (((symbol-function function) (lambda (&rest args) (setq given args) nil)))
+      (eshell-command-result command))
+    (mapcar (lambda (arg) (if (stringp arg) (substring-no-properties arg) arg)) given)))
+
+(ert-deftest eshell-remote-command-lisp-functions-take-the-hosts-names ()
+  "A Lisp function typed as a command acts on the host's files, not on this machine's."
+  (eshell-remote-command-tests--with-mock-dir
+    (eshell-command-result "echo")
+    (dolist (case '((delete-file "delete-file /tmp/x" "/mock:local:/tmp/x")
+                    (delete-file "funcall delete-file /tmp/x" "/mock:local:/tmp/x")
+                    (delete-directory "delete-directory /tmp/x t" "/mock:local:/tmp/x" "t")
+                    (make-directory "make-directory /tmp/x" "/mock:local:/tmp/x")
+                    (copy-file "copy-file /tmp/x /mock:other:/y" "/mock:local:/tmp/x" "/mock:other:/y")
+                    (rename-file "rename-file x /tmp/y" "x" "/mock:local:/tmp/y")
+                    (add-name-to-file "add-name-to-file /tmp/x /tmp/y" "/mock:local:/tmp/x" "/mock:local:/tmp/y")
+                    (set-file-modes "set-file-modes /tmp/x 420" "/mock:local:/tmp/x" 420)
+                    (insert-file-contents "insert-file-contents /tmp/x" "/mock:local:/tmp/x")
+                    (load "load /tmp/x" "/mock:local:/tmp/x")
+                    (write-file "write-file /tmp/x" "/mock:local:/tmp/x")
+                    ;; Only some arguments are files; the rest is text, and stays as typed.
+                    (write-region "write-region /text nil /tmp/x" "/text" "nil" "/mock:local:/tmp/x")
+                    (append-to-file "append-to-file 1 2 /tmp/x" 1 2 "/mock:local:/tmp/x")
+                    (make-symbolic-link "make-symbolic-link /tmp/x /tmp/link" "/tmp/x" "/mock:local:/tmp/link")
+                    (message "message /tmp/x" "/tmp/x")))
+      (should (equal (cons (cadr case) (eshell-remote-command-tests--arguments (car case) (cadr case))) (cdr case))))
+    (let ((home (file-local-name (expand-file-name "/mock:local:~/x"))))
+      (should (equal (eshell-remote-command-tests--arguments 'make-symbolic-link "make-symbolic-link ~/x link") (list home "link"))))
+    (let ((eshell-history-file-name (concat tmp "/history")))
+      (write-region "ls\n" nil eshell-history-file-name nil 'silent)
+      (should (equal (eshell-remote-command-tests--arguments 'eshell-write-history "history -w /tmp/h") '("/mock:local:/tmp/h"))))))
 
 (defun eshell-remote-command-tests--complete (&rest commands)
   "Complete COMMANDS in an Eshell; return them and the names looked up."
