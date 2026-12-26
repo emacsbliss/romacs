@@ -28,6 +28,10 @@ impl Drop for Host {
 
 impl Host {
     fn start(name: &str) -> Self {
+        Self::with_args(name, &["--ring", "--", "cat"])
+    }
+
+    fn with_args(name: &str, args: &[&str]) -> Self {
         let root = std::env::temp_dir().join(format!("rh-{name}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let (errors, stderr) = UnixStream::pair().unwrap();
@@ -37,7 +41,8 @@ impl Host {
             .arg(root.join("session"))
             .arg("--socket")
             .arg(root.join("s"))
-            .args(["--ring", "--", "cat"])
+            .args(args)
+            .current_dir(&root)
             .stderr(Stdio::from(OwnedFd::from(stderr)))
             .spawn()
             .unwrap();
@@ -49,6 +54,12 @@ impl Host {
     }
 
     fn attach(&mut self) -> BufReader<UnixStream> {
+        let mut peer = self.connect();
+        assert_eq!(receive(&mut peer)["ring"], true);
+        peer
+    }
+
+    fn connect(&mut self) -> BufReader<UnixStream> {
         let until = Instant::now() + DEADLINE;
         let mut socket = loop {
             match UnixStream::connect(self.root.join("s")) {
@@ -64,9 +75,7 @@ impl Host {
         };
         socket.set_read_timeout(Some(DEADLINE)).unwrap();
         writeln!(socket, "{}", json!({"attach":{"from":0}})).unwrap();
-        let mut peer = BufReader::new(socket);
-        assert_eq!(receive(&mut peer)["ring"], true);
-        peer
+        BufReader::new(socket)
     }
 
     fn expect_shutdown(&mut self, mut peer: BufReader<UnixStream>) {
@@ -173,4 +182,33 @@ fn reattach_replays_steer_rejected_after_completion() {
         .collect();
     assert!(records.iter().any(|r| r["in"] == steer));
     assert!(records.iter().any(|r| r["out"] == refusal));
+}
+
+#[test]
+fn exit_drains_the_reply_behind_a_stalled_attachment() {
+    // The first output fills the editor socket. Send the last batch only once
+    // the editor sees the first bytes, then exit without waiting for it.
+    let script = r#"
+import socket
+gate = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+gate.bind("gate")
+gate.settimeout(8)
+input()
+print('"' + 'x' * 2097152 + '"', flush=True)
+gate.recv(1)
+print('{}\n' * 2000 + '{"type":"result","result":"finished"}', flush=True)
+"#;
+    let mut host = Host::with_args("drain", &["--", "python3", "-c", script]);
+    let mut peer = host.connect();
+    assert!(receive(&mut peer)["attached"].is_number());
+    writeln!(peer.get_mut(), "{}", json!({"write":"{}"})).unwrap();
+    assert!(receive(&mut peer).get("in").is_some());
+    assert!(receive(&mut peer).get("written").is_some());
+    assert!(!peer.fill_buf().unwrap().is_empty());
+    let signal = std::os::unix::net::UnixDatagram::unbound().unwrap();
+    signal.send_to(b"x", host.root.join("gate")).unwrap();
+    assert!(host.child.wait().unwrap().success());
+    let journal = fs::read_to_string(host.root.join("session/journal.jsonl")).unwrap();
+    assert!(journal.lines().next_back().unwrap().contains("\"exit\":0"));
+    assert!(journal.contains("\"result\":\"finished\""));
 }
