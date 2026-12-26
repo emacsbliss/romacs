@@ -375,11 +375,11 @@ it does at the right, where a tool that comes and goes moves nothing."
      (romacs-agent-board--cell #'romacs-agent-board-doing row columns) width t)))
 
 (defun romacs-agent-board--thread-line (row width)
-  "Thread or transcript ROW, WIDTH columns wide, on a card when it needs the user."
-  (let ((text (concat (romacs-agent-board--title-line row width) "\n" (romacs-agent-board--note-line row width))))
-    (if-let* ((tone (romacs-agent-board--tone row)))
-        (romacs-ui-on-block text (romacs-agent-board--box row (romacs-ui-surface-face tone)))
-      text)))
+  "Thread or transcript ROW, WIDTH columns wide, on its card.
+That shows only when it needs the user, but is what light on the row fills."
+  (let ((tone (romacs-agent-board--tone row)))
+    (romacs-ui-on-block (concat (romacs-agent-board--title-line row width) "\n" (romacs-agent-board--note-line row width))
+                        (romacs-agent-board--box row (if tone (romacs-ui-surface-face tone) 'default)))))
 
 (defconst romacs-agent-board--count-words
   '((:counts ("working" romacs-agent-running) ("limited" romacs-agent-limited) ("done" romacs-ui-card-note))

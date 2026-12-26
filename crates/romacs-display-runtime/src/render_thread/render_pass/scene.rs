@@ -87,6 +87,7 @@ pub(super) fn render_frame_content_overlays(
                 atlas.set_current_frame_fonts(child_frame.font_bindings());
             }
             renderer.afterglow = if ghost { vec![] } else { render.compositor.afterglow.of(child_id, sample.frame_time()) };
+            renderer.draw_leaving(ghost);
             draw_child(
                 renderer,
                 surface_view,

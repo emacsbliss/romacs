@@ -15,6 +15,7 @@ use crate::faces::Faces;
 use crate::wrap::{Ask, Clip, Context, Pointed, Restart, Row as Wrapped, Started, Walk, Walked};
 use crate::{CursorRect, Metrics, add_cursor, frozen, ink, px};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
+use romacs_display_protocol::frame_glyphs::BoxLight;
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
@@ -383,7 +384,11 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
     let area = Rect::new(ox, oy, px::of(snapshot.width), body_height);
     frame.set_draw_context(window, GlyphRowRole::Text, Some(area));
     let placing = frozen::Window { id: window, area, room: ink::Room::of(&snapshot.chrome, padding), ids };
-    if !snapshot.blocks.is_empty() { std::sync::Arc::make_mut(&mut frame.blocks).extend(blocks(snapshot, &layout, (window, area), &view.placed, &mut pass, kept)?); }
+    if !snapshot.blocks.is_empty() {
+        let (boxes, lights) = blocks(snapshot, &layout, (window, area), &view.placed, &mut pass, kept)?;
+        if !boxes.is_empty() { std::sync::Arc::make_mut(&mut frame.blocks).extend(boxes); }
+        frame.glows.lights.extend(lights);
+    }
     for placed in view.placed {
         let rtl = placed.seen.rtl;
         let origin = (if rtl { ox + placed.shift } else { ox - placed.shift }, oy + placed.y);
@@ -406,11 +411,11 @@ pub(crate) fn spaced(spacing: Spacing, (ascent, height, cell, space): Metrics) -
     (ascent, height, cell, space)
 }
 
-/// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, on the rows PLACED
+/// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, and the light on them, on the rows PLACED
 /// there. Only a byte inside a row is looked for by walking it.
-fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<Vec<TextBlock>, String> {
+fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
     let beside = |placed: &Placed| frame.geom.beside(snapshot.line_numbers.as_ref(), placed.seen.start, pass.rooms.at(placed.seen.start));
-    let Some(gutter) = placed.first().map(|first| beside(first).0) else { return Ok(vec![]) };
+    let Some(gutter) = placed.first().map(|first| beside(first).0) else { return Ok((vec![], vec![])) };
     let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), (beside(placed).1, pass.rooms.inline(placed.seen.start)))).collect();
     let outside: Vec<_> = (0..snapshot.blocks.len()).map(|at| pass.rooms.outside(at)).collect();
     crate::blocks::boxes(snapshot, &outside, (window, area, gutter), &lines, &mut |at, byte| {
