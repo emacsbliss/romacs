@@ -664,6 +664,7 @@ followed by `romacs-term--mode-line-cue-function''s text."
         buffer-file-name nil
         buffer-read-only t
         truncate-lines t)
+  (setq-local switch-to-buffer-preserve-window-point nil)
   (use-local-map romacs-term-mode-map)
   (run-hooks 'after-change-major-mode-hook))
 

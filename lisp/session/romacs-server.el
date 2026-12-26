@@ -266,9 +266,9 @@ here, with server.el's save question; otherwise ORIG runs (its
    ((romacs-server-native-waiting-p)
     (pcase-let ((`(,next ,_killed) (server-done)))
       (if (buffer-live-p next)
-          (switch-to-buffer next)
+          (romacs-select-buffer next)
         (message "No server editing buffers exist"))))
-   ((romacs-server--next-buffer) (switch-to-buffer (romacs-server--next-buffer)))
+   ((romacs-server--next-buffer) (romacs-select-buffer (romacs-server--next-buffer)))
    (t (funcall orig arg))))
 
 ;;; Client methods
@@ -297,7 +297,8 @@ their buffers' names, or with `wait' once every one is done."
          (buffers (let ((default-directory cwd))
                     (nreverse (server-visit-files files nil t)))))
     (if buffers
-        (switch-to-buffer (car (last buffers)))
+        ;; At the line the client named, not where the window last was.
+        (romacs-select-buffer (car (last buffers)))
       (romacs-server--landing))
     (if (and buffers (eq (gethash "wait" params) t))
         (progn
@@ -422,6 +423,7 @@ bound while a request is read, and the window frame is the server's."
 
 (defvar romacs-layer-toast-timeout)
 (declare-function romacs-layer-toast "romacs-layer")
+(declare-function romacs-select-buffer "romacs-buffer-switch" (buffer &optional norecord))
 (declare-function romacs-agent--route-attached "romacs-agent-relay")
 
 (defvar romacs-server--build nil
