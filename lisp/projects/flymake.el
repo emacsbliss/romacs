@@ -121,7 +121,7 @@
 ;; when-let*, if-let*, hash-table-keys, hash-table-values:
 (eval-when-compile (require 'subr-x))
 (require 'project)
-(require 'romacs-problems)
+(require 'romacs-problems-check)
 
 (defgroup flymake nil
   "Universal on-the-fly syntax checker."
@@ -316,31 +316,6 @@ If set to nil, don't suppress any zero counters."
           #b00000000
           #b00000000
           #b00000000))
-
-(defvar-local flymake-timer nil
-  "Timer for starting syntax check.")
-
-(defvar-local flymake-check-start-time nil
-  "Time at which syntax check was started.")
-
-(defun flymake--log-1 (level sublog msg &rest args)
-  "Do actual work for `flymake-log'."
-  (let (;; never popup the log buffer
-        (warning-minimum-level :emergency)
-        (warning-type-format
-         (format " [%s %s]"
-                 (or sublog 'flymake)
-                 ;; Handle file names with "%" correctly.  (Bug#51549)
-                 (replace-regexp-in-string "%" "%%"
-                                           (buffer-name (current-buffer))))))
-    (display-warning (list 'flymake sublog)
-                     (apply #'format-message msg args)
-                     (if (numberp level)
-                         (or (nth level
-                                  '(:emergency :error :warning :debug :debug) )
-                             :error)
-                       level)
-                     "*Flymake log*")))
 
 (defun flymake-switch-to-log-buffer ()
   "Go to the *Flymake log* buffer."
@@ -701,81 +676,6 @@ region is invalid.  This function saves match data."
     (error (flymake-log :warning "Invalid region line=%s col=%s" line col)
            nil)))
 
-(defvar flymake-diagnostic-functions nil
-  "Special hook of Flymake backends that check a buffer.
-
-The functions in this hook diagnose problems in a buffer's contents and
-provide information to the Flymake user interface about where and how to
-annotate problems diagnosed in a buffer.
-
-Each backend function must be prepared to accept an arbitrary number of
-arguments:
-
-* the first argument is always REPORT-FN, a callback function
-  detailed below;
-
-* the remaining arguments are keyword-value pairs in the
-  form (:KEY VALUE :KEY2 VALUE2...).
-
-The keywords `:recent-changes', `:changes-start' and `:changes-end',
-which say what changed since the last call, are never passed, so a
-backend checks the whole buffer each time.
-
-Whenever Flymake or the user decides to re-check the buffer, backend
-functions are called as detailed above and are expected to initiate this
-check, but aren't required to complete it before exiting: if the
-computation involved is expensive, especially for large buffers, that
-task can be scheduled for the future using asynchronous processes or
-other asynchronous mechanisms.
-
-In any case, backend functions are expected to return quickly or signal
-an error, in which case the backend is disabled.  Flymake will not try
-disabled backends again for any future checks of this buffer.  To reset
-the list of disabled backends, turn `flymake-mode' off and on again, or
-interactively call `flymake-start' with a prefix argument.
-
-If the function returns, Flymake considers the backend to be
-\"running\".  If it has not done so already, the backend is expected to
-call the function REPORT-FN with a single argument REPORT-ACTION also
-followed by an optional list of keyword-value pairs in the
-form (:REPORT-KEY VALUE :REPORT-KEY2 VALUE2...).
-
-Currently accepted values for REPORT-ACTION are:
-
-* A (possibly empty) list of diagnostic objects created with
-  `flymake-make-diagnostic', causing Flymake to delete all previous
-  diagnostic annotations in the buffer and create new ones from this
-  list.
-
-  A backend may call REPORT-FN repeatedly in this manner, but only until
-  Flymake considers that the most recently requested buffer check is now
-  obsolete because, say, buffer contents have changed in the meantime.
-  The backend is only given notice of this via a renewed call to the
-  backend function.  Thus, to prevent making obsolete reports and
-  wasting resources, backend functions should first cancel any ongoing
-  processing from previous calls.
-
-* The symbol `:panic', signaling that the backend has encountered an
-  exceptional situation and should be disabled.
-
-Currently accepted REPORT-KEY arguments are:
-
-* `:explanation' value should give user-readable details of the
-  situation encountered, if any.
-
-* `:force': value should be a boolean suggesting that Flymake consider
-  the report even if it was somehow unexpected.
-
-* `:region': a cons (BEG . END) of buffer positions specifying that
-  Flymake should only delete diagnostic annotations of past reports if
-  they intersect the region by at least one character.  The list of
-  diagnostics objects in the report need not be contained in the region.
-  This makes it allows backends to choose between accumulating or
-  completely replacing diagnostics across different invocations of
-  REPORT-FN, by specifying a either 0-length region or the full buffer.")
-
-(put 'flymake-diagnostic-functions 'safe-local-variable #'null)
-
 (put :error 'flymake-category 'flymake-error)
 (put :warning 'flymake-category 'flymake-warning)
 (put :note 'flymake-category 'flymake-note)
@@ -902,334 +802,54 @@ Of two values for one property the last holds, as when each is put."
         (setf (flymake--diag-level diag) (car look)
               (flymake--diag-properties diag) (cdr look))))))
 
-(defvar-local flymake--state nil
-  "State of a buffer's multiple Flymake backends.
-The keys to this hash table are functions as found in
-`flymake-diagnostic-functions'.  The values are structures
-of the type `flymake--state', with these slots:
-
-`running', a symbol to keep track of a backend's replies via its
-REPORT-FN argument.  A backend is running if this key is
-present.  If nil, Flymake isn't expecting any replies from the
-backend.
-
-`reported-p', a boolean indicating if the backend has replied
-since it last was contacted.
-
-`disabled', a string with the explanation for a previous
-exceptional situation reported by the backend, nil if the
-backend is operating normally.
-
-What the backend reported is `romacs-problems-found' of it.")
-
-(cl-defstruct (flymake--state
-               (:constructor flymake--make-backend-state))
-  running reported-p disabled backend)
-
-(defun flymake--state-diags (state)
-  "The diagnostics of this buffer that STATE's backend reported."
-  (cl-remove-if-not (lambda (diag) (eq (flymake--diag-locus diag) (current-buffer)))
-                    (romacs-problems-found (flymake--state-backend state))))
+(defvar-local flymake--eol-current-overlay nil
+  "Eol overlay, if any, currently styled for the diagnostic at point.")
 
 (defvar-local flymake--annotations nil
   "The overlays that show diagnostics after this buffer's lines.")
 
-(defvar-local flymake--state-buffer nil
-  "The buffer `flymake--state' is of.
-An indirect clone starts with its base's, and copies of the base's marks.")
-
-(defun flymake--own-state ()
-  "Give this buffer a state of its own, without its base's if a clone."
-  (unless (eq flymake--state-buffer (current-buffer))
-    (when flymake--state-buffer
-      (mapc #'delete-overlay (flymake--really-all-overlays))
-      (setq flymake--state nil flymake-timer nil flymake--annotations nil))
-    (setq flymake--state-buffer (current-buffer)))
-  (unless flymake--state (setq flymake--state (make-hash-table))))
-
-(defmacro flymake--with-backend-state (backend state-var &rest body)
-  "Bind BACKEND's STATE-VAR to its state, run BODY."
-  (declare (indent 2) (debug (sexp sexp &rest form)))
-  (let ((b (make-symbol "b")))
-    `(let* ((,b ,backend)
-            (,state-var
-             (or (gethash ,b flymake--state)
-                 (puthash ,b (flymake--make-backend-state :backend ,b)
-                          flymake--state))))
-       ,@body)))
-
-(defun flymake-is-running ()
-  "Tell if Flymake has running backends in this buffer."
-  (flymake-running-backends))
-
-;; FIXME: clone of `isearch-intersects-p'! Make this an util.
-(defun flymake--intersects-p (start0 end0 start1 end1)
-  "Return t if regions START0..END0 and START1..END1 intersect."
-  (or (and (>= start0 start1) (<  start0 end1))
-      (and (>  end0 start1)   (<= end0 end1))
-      (and (>= start1 start0) (<  start1 end0))
-      (and (>  end1 start0)   (<= end1 end0))))
-
-(cl-defun flymake--handle-report
-    (backend token report-action
-             &key explanation force region
-             &allow-other-keys)
-  "Handle reports from BACKEND identified by TOKEN.
-BACKEND, REPORT-ACTION and EXPLANATION, and FORCE conform to the
-calling convention described in
-`flymake-diagnostic-functions' (which see).  Optional FORCE says
-to handle a report even if TOKEN was not expected.  REGION is
-a (BEG . END) pair of buffer positions indicating that this
-report applies to that region."
-  (let ((state (or (gethash backend flymake--state)
-                   (error "Can't find state for %s in `flymake--state'"
-                          backend)))
-        expected-token)
-    (cond
-     ((null state)
-      (flymake-error
-       "Unexpected report from unknown backend %s" backend))
-     ((flymake--state-disabled state)
-      (flymake-error
-       "Unexpected report from disabled backend %s" backend))
-     ((progn
-        (setq expected-token (flymake--state-running state))
-        (null expected-token))
-      ;; should never happen
-      (flymake-error "Unexpected report from stopped backend %s" backend))
-     ((not (or (eq expected-token token)
-               force))
-      (flymake-error "Obsolete report from backend %s with explanation %s"
-                     backend explanation))
-     ((eq :panic report-action)
-      (flymake--disable-backend backend explanation))
-     ((not (listp report-action))
-      (flymake--disable-backend backend
-                                (format "Unknown action %S" report-action))
-      (flymake-error "Expected report, but got unknown key %s" report-action))
-     (t
-      ;; What is shown after a line goes stale as the text moves, marks
-      ;; aside: `flymake--problems-changed' did it if any changed here.
-      (unless (or (memq (current-buffer) (flymake--publish report-action backend state region))
-                  (not flymake-mode))
-        (flymake--annotate-lines))
-      (when flymake-check-start-time
-        (flymake-log :debug "backend %s reported %d diagnostics in %.2f second(s)"
-                     backend
-                     (length report-action)
-                     (float-time
-                      (time-since flymake-check-start-time))))))
-    (setf (flymake--state-reported-p state) t)
-    (flymake--update-diagnostics-listings (current-buffer))))
-
-(defvar-local flymake-mode nil)
-
 (defvar-local flymake--mode-line-counter-cache nil
   "A cache used in `flymake-mode-line-counters'.")
 
-(defun flymake--publish (diags backend state region)
-  "Publish DIAGS, BACKEND's report in the run STATE is of.
-A run's first report replaces the last run's and a later one adds to it.
-One about REGION replaces the marks it touches, and none in other files.
-Return the buffers whose marks changed."
-  (flymake--settle-looks diags)
-  (romacs-problems-publish
-   backend diags
-   (cond ((null region) (flymake--state-reported-p state))
-         ;; An empty one touches nothing, as Eglot means by it, unless it
-         ;; is all there is.
-         ((and (= (car region) (cdr region)) (cl-plusp (buffer-size))) t)
-         (t (lambda (diag mark) (not (flymake--in-region-p diag mark region)))))))
+(defun flymake--prepare-display ()
+  "Prepare margins for diagnostics in the displaying window."
+  (when-let* (((and (eq flymake-indicator-type 'auto) flymake-autoresize-margins))
+              (window (romacs-problems--window))
+              ((not (flymake--suitably-fringed-p window))))
+    (flymake--resize-margins)))
 
-(defun flymake--in-region-p (diag mark region)
-  "Whether DIAG, whose overlay is MARK, is one of this buffer that REGION touches."
-  (and (eq (flymake--diag-locus diag) (current-buffer))
-       (or (null mark) (null (overlay-buffer mark))
-           (flymake--intersects-p (overlay-start mark) (overlay-end mark) (car region) (cdr region)))))
+(defun flymake--refresh-display (changed)
+  "Refresh listings and lines whose text moved without changing marks.
+Buffers in CHANGED already refreshed their lines on the mark change."
+  (when (and flymake-mode (not (memq (current-buffer) changed)))
+    (flymake--annotate-lines))
+  (flymake--update-diagnostics-listings (current-buffer)))
 
 (defun flymake--problems-changed ()
   "Count and annotate this buffer's diagnostics anew."
   (setq flymake--mode-line-counter-cache nil)
   (when flymake-mode (flymake--annotate-lines)))
+(add-hook 'romacs-problems-before-check-hook #'flymake--prepare-display)
+(add-hook 'romacs-problems-prepare-functions #'flymake--settle-looks)
+(add-hook 'romacs-problems-reported-functions #'flymake--refresh-display)
 (add-hook 'romacs-problems-changed-hook #'flymake--problems-changed)
 
-(defun flymake-make-report-fn (backend &optional token)
-  "Make a suitable anonymous report function for BACKEND.
-BACKEND is used to help Flymake distinguish different diagnostic
-sources.  If provided, TOKEN helps Flymake distinguish between
-different runs of the same backend."
-  (let ((buffer (current-buffer))
-        (point (point)))
-    (lambda (&rest args)
-      (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (save-excursion
-            ;; A report touches the eol overlays whose style could be
-            ;; influenced by current-ish position.
-            (goto-char point)
-            (apply #'flymake--handle-report backend token args)))))))
+(defalias 'flymake-start #'romacs-problems-start)
+(defalias 'flymake-make-report-fn #'romacs-problems-make-report-fn)
 
-(defun flymake--collect (fn &optional message-prefix)
-  "Collect Flymake backends matching FN.
-If MESSAGE-PREFIX, echo a message using that prefix."
-  (unless flymake--state
-    (user-error "Flymake is not initialized"))
-  (let (retval)
-    (maphash (lambda (backend state)
-               (when (funcall fn state) (push backend retval)))
-             flymake--state)
-    (when message-prefix
-      (message "%s%s"
-               message-prefix
-               (mapconcat (lambda (s) (format "%s" s))
-                          retval ", ")))
-    retval))
+(defun flymake-is-running ()
+  "Tell if Flymake has running backends in this buffer."
+  (romacs-problems-running))
 
-(defun flymake-running-backends ()
-  "Compute running Flymake backends in current buffer."
-  (interactive)
-  (flymake--collect #'flymake--state-running
-                    (and (called-interactively-p 'interactive)
-                         "Running backends: ")))
+(defalias 'flymake-running-backends #'romacs-problems-running)
+(defalias 'flymake-disabled-backends #'romacs-problems-disabled)
+(defalias 'flymake-reporting-backends #'romacs-problems-reporting)
 
-(defun flymake-disabled-backends ()
-  "Compute disabled Flymake backends in current buffer."
-  (interactive)
-  (flymake--collect #'flymake--state-disabled
-                    (and (called-interactively-p 'interactive)
-                         "Disabled backends: ")))
-
-(defun flymake-reporting-backends ()
-  "Compute reporting Flymake backends in current buffer."
-  (interactive)
-  (flymake--collect #'flymake--state-reported-p
-                    (and (called-interactively-p 'interactive)
-                         "Reporting backends: ")))
-
-(defun flymake--disable-backend (backend &optional explanation)
-  "Disable BACKEND because EXPLANATION.
-If it is running also stop it."
-  (flymake-log :warning "Disabling backend %s because %S" backend explanation)
-  (flymake--with-backend-state backend state
-    (setf (flymake--state-running state) nil
-          (flymake--state-disabled state) explanation
-          (flymake--state-reported-p state) t)))
-
-(defun flymake--run-backend (backend)
-  "Run the backend BACKEND, re-enabling if necessary."
-  (flymake-log :debug "Running backend %s" backend)
-  (let ((run-token (gensym "backend-token")))
-    (flymake--with-backend-state backend state
-      (setf (flymake--state-running state) run-token
-            (flymake--state-disabled state) nil
-            (flymake--state-reported-p state) nil))
-    (condition-case-unless-debug err
-        (if (or (trusted-content-p) (function-get backend 'flymake-always-safe))
-            (funcall backend (flymake-make-report-fn backend run-token))
-          ;; FIXME: Use `bwrap' for untrusted content.
-          ;; FIXME: We emit a message *and* signal an error, because by default
-          ;; Flymake doesn't display the warning it puts into "*flymake log*".
-          (message "Disabling %S in %s (untrusted content)"
-                   backend (buffer-name))
-          (user-error "Disabling %S in %s (untrusted content)"
-                      backend (buffer-name)))
-      (error
-       (flymake--disable-backend backend err)))))
-
-(defvar flymake-mode)
-
-(defun flymake-start (&optional deferred force)
-  "Start a syntax check for the current buffer.
-DEFERRED is a list of symbols designating conditions to wait for
-before actually starting the check.  If it is nil (the list is
-empty), start it immediately, else defer the check to when those
-conditions are met.  Currently recognized conditions are
-`post-command', for waiting until the current command is over,
-`on-display', for waiting until the buffer is actually displayed
-in a window.  If DEFERRED is t, wait for all known conditions.
-
-With optional FORCE run even disabled backends.
-
-Interactively, with a prefix arg, FORCE is t."
-  (interactive (list nil current-prefix-arg))
-  (let ((deferred (if (eq t deferred)
-                      '(post-command on-display)
-                    deferred))
-        (buffer (current-buffer)))
-    (cl-labels
-        ((visible-buffer-window ()
-           ;; This can use `frame-initial-p' once
-           ;; we can assume Emacs 31 or later.
-           (and (or (not (daemonp))
-                    (not (eq (selected-frame) terminal-frame)))
-                (get-buffer-window (current-buffer))))
-         (start-post-command ()
-          (remove-hook 'post-command-hook #'start-post-command
-                       nil)
-          ;; The buffer may have disappeared already, e.g. because of
-          ;; code like `(with-temp-buffer (python-mode) ...)'.
-          (when (buffer-live-p buffer)
-            (with-current-buffer buffer
-              (flymake-start (remove 'post-command deferred) force))))
-         (start-on-display ()
-          (remove-hook 'window-configuration-change-hook #'start-on-display
-                       'local)
-          ;; Double check that buffer is actually visible (bug#77313)
-          (if (visible-buffer-window)
-              (setq deferred (remove 'on-display deferred)))
-          (flymake-start deferred force)))
-      (cond ((and (memq 'post-command deferred)
-                  this-command)
-             (add-hook 'post-command-hook
-                       #'start-post-command
-                       'append nil))
-            ((and (memq 'on-display deferred)
-                  (not (visible-buffer-window)))
-             (add-hook 'window-configuration-change-hook
-                       #'start-on-display
-                       'append 'local))
-            (flymake-mode
-             (flymake--own-state)
-             ;; Whatever became of the timer or the hook since.
-             (flymake--await-change)
-             (romacs-problems-show)
-             ;; The buffer about to be annotated is visible.  Check
-             ;; necessary conditions to auto-set margins here (bug#77313)
-             (when-let* ((w (and (eq flymake-indicator-type 'auto)
-                                 flymake-autoresize-margins
-                                 (visible-buffer-window))))
-               (unless (flymake--suitably-fringed-p w)
-                 (flymake--resize-margins)))
-             (setq flymake-check-start-time (float-time))
-             ;; Delete all overlays that didn't come from one of the
-             ;; current diagnostic functions.
-             ;; Sometimes diagnostic functions are removed from
-             ;; `flymake-diagnostic-functions' (e.g. by eglot).  This
-             ;; leaves overlays in the buffer which otherwise won't be
-             ;; cleaned up until `flymake-mode' is restarted.
-             ;; See bug#78862
-             (dolist (backend (romacs-problems-sources))
-               (unless (memq backend flymake-diagnostic-functions)
-                 (romacs-problems-publish backend nil)))
-             (run-hook-wrapped
-              'flymake-diagnostic-functions
-              (lambda (backend)
-                (flymake--with-backend-state backend state
-                  (setf (flymake--state-reported-p state) nil))))
-             (run-hook-wrapped
-              'flymake-diagnostic-functions
-              (lambda (backend)
-                (cond
-                 ((and (not force)
-                       (flymake--with-backend-state backend state
-                         (flymake--state-disabled state)))
-                  (flymake-log :debug "Backend %s is disabled, not starting: %S"
-                               backend
-                               (flymake--with-backend-state backend state
-                                 (flymake--state-disabled state))))
-                 (t
-                  (flymake--run-backend backend)))
-                nil)))))))
+(defun flymake--check-clone ()
+  "Have this buffer, a clone, ask for checks apart from the one it is of.
+The timer it has is that one's.  What was marked stays until a check."
+  (setq flymake-timer nil flymake--annotations nil flymake--eol-current-overlay nil)
+  (romacs-problems--await-change))
 
 (defvar flymake-mode-map
   (let ((map (make-sparse-keymap)))
@@ -1283,11 +903,10 @@ suitable for the current buffer.  The commands
 `flymake-reporting-backends' summarize the situation, as does the
 special *Flymake log* buffer."  :group 'flymake :lighter
   flymake-mode-line-format :keymap flymake-mode-map
-  (flymake--own-state)
   (cond
    ;; Turning the mode ON.
    (flymake-mode
-    (flymake--await-change)
+    (romacs-problems--await-change)
     (add-hook 'after-save-hook 'flymake-after-save-hook nil t)
     (add-hook 'kill-buffer-hook 'flymake-kill-buffer-hook nil t)
     ;; A new major mode, as after a revert, forgets the marks but leaves them.
@@ -1301,10 +920,6 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (when (and (eq flymake-indicator-type 'margins) flymake-autoresize-margins)
       (flymake--resize-margins))
 
-    ;; We can't just `clrhash' `flymake--state': there may be in
-    ;; in-transit requests from other backends if `flymake-mode' was
-    ;; already active.  I.e. `flymake-mode' function should be as
-    ;; idempotent as possible.  See bug#69809.
     (romacs-problems-show)
     (when flymake-start-on-flymake-mode (flymake-start t)))
 
@@ -1331,27 +946,6 @@ special *Flymake log* buffer."  :group 'flymake :lighter
    ;; turning Flymake on or off has consequences for listings
    (flymake--update-diagnostics-listings (current-buffer)))
 
-(defun flymake--await-change ()
-  "Have this buffer's next change ask for a check."
-  (add-hook 'after-change-functions 'flymake-after-change-function nil t))
-
-(defun flymake--check-idle (buffer)
-  "Check BUFFER, whose editing paused, and wait for its next change."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (setq flymake-timer nil)
-      (when flymake-mode
-        (flymake--await-change)
-        (when flymake-no-changes-timeout
-          (flymake-log :debug "starting syntax check after idle for %s seconds" flymake-no-changes-timeout)
-          (flymake-start t))))))
-
-(defun flymake--check-clone ()
-  "Have this buffer, a clone, ask for checks apart from the one it is of.
-The timer it has is that one's.  What was marked stays until a check."
-  (setq flymake-timer nil)
-  (flymake--await-change))
-
 ;;;###autoload
 (defun flymake-mode-on ()
   "Turn Flymake mode on."
@@ -1364,22 +958,6 @@ The timer it has is that one's.  What was marked stays until a check."
 
 (make-obsolete 'flymake-mode-on 'flymake-mode "26.1")
 (make-obsolete 'flymake-mode-off 'flymake-mode "26.1")
-
-(defun flymake-after-change-function (&rest _)
-  "Check this buffer once editing pauses for `flymake-no-changes-timeout'.
-The first change asks for the check, which covers all that follow until
-it starts: the later ones call nothing."
-  (when flymake-no-changes-timeout
-    (remove-hook 'after-change-functions 'flymake-after-change-function t)
-    ;; Another may have cancelled the one it had.
-    (unless (memq flymake-timer timer-idle-list)
-      (setq flymake-timer (run-with-idle-timer flymake-no-changes-timeout nil
-                                               #'flymake--check-idle (current-buffer))))))
-
-(defun flymake-after-save-hook ()
-  (when flymake-start-on-save-buffer
-    (flymake-log :debug "starting syntax check as buffer was saved")
-    (flymake-start t)))
 
 (defun flymake-kill-buffer-hook ()
   ;; Explicitly set flymake off, because that does a lot of useful
@@ -1557,13 +1135,10 @@ correctly.")
     help-echo
     ,(lambda (w &rest _)
        (with-current-buffer (window-buffer w)
-         ;; Mouse can activate tool-tip without window being active.
-         ;; `flymake--state' is buffer local and is null when line
-         ;; lighter appears in *Help* `describe-mode'.
          (concat
-          (unless (null flymake--state)
+          (when-let* ((runs (romacs-problems--runs)))
             (concat
-             (format "%s known backends\n"  (hash-table-count flymake--state))
+             (format "%s known backends\n"  (hash-table-count runs))
              (format "%s running\n" (length (flymake-running-backends)))
              (format "%s disabled\n" (length (flymake-disabled-backends)))))
           "mouse-1: Display minor mode menu\n"
@@ -1582,9 +1157,9 @@ correctly.")
 
 (defun flymake--mode-line-exception ()
   "Helper for `flymake-mode-line-exception'."
-  (pcase-let* ((running) (reported)
+  (pcase-let* ((runs (romacs-problems--runs)) (running) (reported)
                (`(,ind ,face ,explain)
-                (cond ((zerop (hash-table-count flymake--state))
+                (cond ((or (null runs) (zerop (hash-table-count runs)))
                        '("?" nil "No known backends"))
                       ((cl-set-difference
                         (setq running (flymake-running-backends))
@@ -2093,9 +1668,6 @@ some of this variable's contents the diagnostic listings.")
 
 ;;; Eol overlay helpers
 ;;;
-(defvar-local flymake--eol-current-overlay nil
-  "Eol overlay, if any, currently styled for the diagnostic at point.")
-
 (cl-defun flymake--update-current-eol-overlay
     (&aux style-entry (fid flymake-inline-diagnostics)
           (old-o flymake--eol-current-overlay))
