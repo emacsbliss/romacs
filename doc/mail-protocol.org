@@ -131,10 +131,11 @@ on the full index.  Per-query list path (measured in the slice 0 spike on
 - A single non-excluded =tag:T= (=tag:inbox=, =tag:unread=, =tag:sent=,
   ...) reads directly from =thread_tag_rows= (backed by a covering
   =thread_tags= index, zero writes, compile ~0.4-0.8 ms, ~0.28 ms/page).
-- FTS5 (=from:=, =to:=, =subject:=, free text) and composite queries
+- Full-text, mailbox and composite queries
   materialize matching thread ids into =search_results= off the main loop
   and Lisp pages =search_result_rows= (=_search_id = ?=, ~0.15-0.28
-  ms/page).  Only full text reads SQLite: the daemon keeps every
+  ms/page).  Full text uses FTS5 and complete addresses use the mailbox
+  index in SQLite.  The daemon keeps every
   message's thread, date, tags and folders in memory, so the rest of a
   query is set operations (=from:X to:Y tag:Z= 32 ms, =from:eli= 27 ms,
   =emacs= 81K threads 126-155 ms of which most is writing the rows, 50 ms
@@ -208,10 +209,25 @@ starts, or text without a letter or digit (=from:"@"=, ="---"=).  =folder:= alon
 an error where that has none.  A thread matches when one of its
 messages does.  As in notmuch, messages tagged =spam=, =deleted= or =muted=
 match nothing unless the query names that tag: a thread shows when one of
-its other messages matches.  =from:= and =to:= match the name or the
-address, word by word, and a value of three letters or more is a prefix:
-=from:kamen= finds Kamensky as it is typed (shorter ones would read most
-of the index).
+its other messages matches.
+
+A message must satisfy every adjacent term.  Group names with =or= to accept
+either.  For example, =tag:inbox from:(ann or bob) to:(dev or users)= finds
+inbox messages from either person addressed to either list.  The group
+=from:(ann or bob)= means =(from:ann or from:bob)=.  Inside a group use names,
+addresses, quotes, parentheses and the usual Boolean operators.  Write
+=to:ann to:bob= to require both recipients on one message.  =to:= includes Cc.
+
+A full mailbox such as =from:ann@example.org= matches that address exactly,
+ignoring case.  Display names, punctuation variants and other domains do
+not qualify.  Quoting the value has the same effect.  Use angle brackets
+for an exact address on a single-label domain, as in =to:<ann@local>=.
+This rule also applies to saved searches and negations.  For example,
+=-from:ann@example.org= now admits mail from ann@example.org.uk.
+Append =*= to keep the previous prefix search, as in =from:ann@example.org*=.
+Partial names and addresses still match word by word, with an implicit
+prefix starting at three letters or digits.  Thus =from:kamen= finds
+Kamensky.  A name in quotes can include spaces.
 
 ** count ={query, utc_offset?}=
 → ={"count":N}=, threads.  =utc_offset= as in =search=.
@@ -239,13 +255,16 @@ thread's words are read once (after its =tree= reply, ahead of the first
 keystroke) and kept for its next ones: a keystroke costs 3-9 ms on a
 784-message thread.
 
-** addresses ={text, limit?}=
+** addresses ={text, limit?, field?}=
 → ={"addresses":[{"name":S,"address":S,"count":N}...]}=, at most =limit=
 (default and most 50): the people whose name or address holds =text=
 (case and accents folded), most messages first.  People are every
-sender and everyone written to from a =sent= message, each address once
-with the name it goes by most (a list's =Ann via List= relay name is
-dropped).  The daemon reads them at start and again after new mail.
+sender and everyone written to from a =sent= message when =field= is
+omitted, as in Compose.  With =field= set to =from= only senders qualify.
+With =to= only To and Cc recipients qualify, with known contacts ahead
+of recipients seen only on incoming mail.  Each address appears once.
+A list's =Ann via List= relay name is dropped.  The daemon reads the
+address book at startup and again after new mail.
 
 ** tags ={}=
 → ={"tags":[{"tag":T,"threads":N}...],"folders":[F...]}=, sorted by name:
@@ -350,9 +369,11 @@ http:= with =allow_remote_media=; =script-src 'none'=, or ='unsafe-inline'
 data:= (plus remote) with =allow_scripts=; and =form-action 'none'= with
 =block_forms=.
 
-** tag ={query, add:[...], remove:[...], seen?}=
+** tag ={query, add:[...], remove:[...], shown?, seen?}=
 → ={"messages":N}=, how many messages changed.  The query is the language
-above, without the spam/deleted/muted exclusion; Lisp sends
+above.  Pass =shown: true= with a search's =seen= to apply the same
+spam, deleted and muted exclusions.  Tagging by query otherwise includes
+those messages.  Lisp sends
 =id:"NAME"= for each message a row or thread shows, as =change=.  A blank or missing query is an error, and
 all mail is =*=.  =change= in place of =query=, here and in =search=, is a
 query with no =*= anywhere and no name that no mail has (=not_found=, and
