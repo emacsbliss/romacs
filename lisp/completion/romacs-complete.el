@@ -450,17 +450,27 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 
 (defun romacs-complete-directory-enter (&optional arg)
   "Enter directory or exit completion with current candidate.
-Exit with current input if prefix ARG is given."
+Before a later field, accept a valid path as typed unless a candidate
+was explicitly selected.  Exit with current input if prefix ARG is given."
   (interactive "P")
   ;; Romacs: RET runs this in every minibuffer, and `romacs-complete--prepare'
   ;; leaves directory commands to the state the last key left; keys typed
   ;; faster than candidates compute leave that state behind the input.
   (romacs-complete--update)
-  (if-let* (((not arg))
-            ((>= romacs-complete--index 0))
-            ((eq 'file (romacs-complete--metadata-get 'category)))
-            ;; Check romacs-complete--base for stepwise file path completion
-            ((not (equal romacs-complete--base "")))
+  (cond
+   ((or arg (< romacs-complete--index 0) (not (eq 'file (romacs-complete--metadata-get 'category))))
+    (romacs-complete-exit arg))
+   ((and (not (eobp)) (not (string-empty-p (romacs-complete--suffix))))
+    ;; An earlier component's default candidate can change an already valid path.
+    (romacs-complete-exit
+     (and (not romacs-complete--lock-candidate)
+          (test-completion (minibuffer-contents-no-properties)
+                           minibuffer-completion-table minibuffer-completion-predicate))))
+   (t (romacs-complete--accept-final-field))))
+
+(defun romacs-complete--accept-final-field ()
+  "Enter a directory in the final field, or accept the selected file."
+  (if-let* (((not (equal romacs-complete--base "")))
             (cand (romacs-complete--candidate))
             ((or (string-suffix-p "/" cand)
                  (and (romacs-complete--remote-p cand)
@@ -476,7 +486,7 @@ Exit with current input if prefix ARG is given."
       (progn
         (delete-minibuffer-contents)
         (insert cand))
-    (romacs-complete-exit arg)))
+    (romacs-complete-exit)))
 
 (defun romacs-complete-directory-up (&optional n)
   "Delete N names before point."

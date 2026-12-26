@@ -33,6 +33,38 @@
                   (should (member (buffer-string) '("lib/file" "libraries/file"))))))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-complete-ret-inside-a-file-name ()
+  (let* ((dir (file-name-as-directory (make-temp-file "complete-ret" t)))
+         (default-directory dir)
+         (file-name-history nil)
+         (insert-default-directory nil)
+         (completion-styles '(fzf))
+         (completion-category-defaults nil)
+         (completion-category-overrides nil)
+         (file (expand-file-name "proj/src/main.rs"))
+         (was-on romacs-complete-mode))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (make-directory "proj/src" t)
+          (write-region "" nil file nil 'quiet)
+          (let ((read-path
+                 (lambda (path motion)
+                   ;; A trailing ! exposes RET leaving the prompt open.
+                   (let ((executing-kbd-macro t)
+                         (unread-command-events
+                          (listify-key-sequence (vconcat dir path (kbd motion) [?! ?\M-\r]))))
+                     (read-file-name "File: " dir)))))
+            (should (equal (list (funcall read-path "proj/src/main.rs" "M-b M-b M-b RET")
+                                 (funcall read-path "proj/src/main.rs" "C-a RET")
+                                 (funcall read-path "proj/sr/main.rs" "M-b M-b M-b RET"))
+                           (list file file file)))
+            (make-directory "proj/src2")
+            (should (equal (funcall read-path "proj/src/main.rs" "M-b M-b M-b C-n RET")
+                           (expand-file-name "proj/src2/main.rs")))))
+      (unless was-on (romacs-complete-mode -1))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-complete-retries-an-unreadable-directory ()
   (let* ((dir (make-temp-file "complete-mode" t))
          (default-directory (file-name-as-directory dir))
