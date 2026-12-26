@@ -120,6 +120,26 @@
       (should (buffer-live-p other))
       (should (string-search "somebody's" (warm-restart-destination-tests--in other))))))
 
+(ert-deftest warm-restart-destination-saving-a-rescue-asks-before-overwriting ()
+  (warm-restart-destination-tests--with
+    (let* ((file (expand-file-name "wrd-conflict.txt" dir))
+           (visit (warm-restart-destination-tests--visit file "original\n"))
+           image asked)
+      (with-current-buffer visit (insert "typed "))
+      (setq image (warm-restart-write))
+      (warm-restart-destination-tests--gone visit)
+      (write-region "newer on disk\n" nil file nil 'silent)
+      (let ((find-file-hook (list (lambda () (error "Hook failed")))))
+        (should (plist-get (warm-restart-restore-image image) :problems)))
+      (with-current-buffer (get-file-buffer file)
+        (should (equal (buffer-string) "typed original\n"))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) (setq asked t) nil)))
+          (should-error (save-buffer) :type 'user-error))
+        (should asked))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (should (equal (buffer-string) "newer on disk\n"))))))
+
 (ert-deftest warm-restart-destination-a-failed-text-leaves-only-its-rescue ()
   (warm-restart-destination-tests--with
     (cl-letf (((symbol-function 'warm-restart--apply-common) (lambda (_) (error "Late failure"))))
