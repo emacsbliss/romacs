@@ -2114,13 +2114,6 @@ none when dropped.")
 
 ;;; A command's output
 
-(ert-deftest romacs-agent-log-output-lines-are-one-row-each ()
-  ;; A long line is cut to the width with an ellipsis, never wrapped.
-  (let* ((romacs-measure 26)
-         (shown (car (romacs-agent-log--lines (concat (make-string 50 ?x) "\nshort") 5))))
-    (should (equal (split-string shown "\n")
-                   (list (truncate-string-to-width (make-string 50 ?x) 20 nil nil (truncate-string-ellipsis)) "short")))))
-
 (ert-deftest romacs-agent-log-output-faces-a-diagnostic-whole ()
   ;; All of a diagnostic line, from its first character; a plain line none.
   (let ((text (romacs-agent-log-faces-output "sed: can't read x.el: No such file or directory\nrg: a: IO error (os error 2)\nplain")))

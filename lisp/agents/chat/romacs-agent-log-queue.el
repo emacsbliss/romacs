@@ -169,13 +169,21 @@ anew when the messages are others, even ones that read the same."
     (unless (and (= (length items) (length romacs-agent-log-queue--drawn))
                  (cl-every #'eq items romacs-agent-log-queue--drawn))
       (setq romacs-agent-log--rows nil romacs-agent-log-queue--drawn (copy-sequence items)))
-    (concat (romacs-agent-log-queue-held-rows (romacs-agent--held-messages romacs-agent-log--session)
-                                              (romacs-agent-log--page-width))
-            (romacs-agent-log-queue-rows items (romacs-agent-log--page-width) romacs-agent-log-queue--editing)
+    ;; One column stays free: a row as wide as its window wraps.
+    (concat (when-let* ((held (romacs-agent--held-messages romacs-agent-log--session)))
+              (romacs-agent-log-queue-held-rows held (1- (romacs-agent-log-fit-known-width))))
+            (when items
+              (romacs-agent-log-queue-rows items (1- (romacs-agent-log-fit-known-width)) romacs-agent-log-queue--editing))
             (romacs-agent-log-queue--resume-line
              (and items (romacs-agent-loaded (romacs-agent-id romacs-agent-log--session)))))))
 
 (setq romacs-agent-log-separator-rows-function #'romacs-agent-log-queue--shown)
+
+(defun romacs-agent-log-queue--fit ()
+  "Cut the rows of what waits, if any does, to the chat's new width."
+  (unless (member romacs-agent-log--rows '(nil "")) (romacs-agent-log--separator)))
+
+(setq romacs-agent-log-fit-rows-function #'romacs-agent-log-queue--fit)
 
 ;;; Moving among them
 

@@ -112,6 +112,32 @@ they show."
         (romacs-agent-log-test-unfold)
         (should (equal (cdr (seen)) live))))))
 
+;; Defect: a tool's output, a request's input and what waits to be sent
+;; stopped at the page beside another window, or stayed as they were drawn.
+(ert-deftest romacs-agent-log-fit-output-and-what-waits-follow-the-width ()
+  (romacs-agent-log-fit-tests--with 60
+    (let ((long (lambda (char) (make-string 300 char))) (romacs-agent-approval-policy 'ask)
+          (romacs-agent--sessions (make-hash-table :test #'equal)))
+      (puthash "F" session romacs-agent--sessions)
+      (setf (romacs-agent-queue session) (list (romacs-agent-item (funcall long ?q) :kind 'next)))
+      (romacs-agent-log--separator t)
+      (romacs-agent-log-fit)
+      (draw :type 'tool :state 'started :name "Bash" :id "a" :input (romacs-agent-log-fit-tests--input "make"))
+      (draw :type 'tool :state 'failed :id "a" :output (concat (funcall long ?f) "\nshort"))
+      (draw :type 'tool :state 'started :name "Bash" :id "b" :input (romacs-agent-log-fit-tests--input "make"))
+      (draw :type 'tool-output :id "b" :text (concat "so far\n" (funcall long ?r)))
+      (draw :type 'approval :request-id "r" :tool "Other" :input (romacs-agent-log-fit-tests--input (funcall long ?i)))
+      (romacs-agent-log-test-unfold)
+      (dolist (columns '(60 160 45))
+        (setq width columns)
+        (romacs-agent-log-fit)
+        (let ((lines (append (seen) (split-string (buffer-substring-no-properties romacs-agent-log--end (point-max)) "\n"))))
+          (pcase-dolist (`(,text ,least) '(("fff" 1) ("rrr" 1) ("iii" 5) ("qqq" 1)))
+            (let ((line (seq-find (lambda (line) (string-search text line)) lines)))
+              (should (equal (list text columns (string-width line)) (list text columns (- columns least))))
+              (should (string-suffix-p "…" line))))
+          (should (seq-find (lambda (line) (string-suffix-p "short" line)) lines)))))))
+
 ;; Defect: a plan's steps were cut once, to the width they were drawn at.
 (ert-deftest romacs-agent-log-fit-a-plan-s-steps-follow-the-width ()
   (romacs-agent-log-fit-tests--with 40
@@ -147,6 +173,17 @@ they show."
       (should (equal (length (seen)) 2))
       (should (string-suffix-p " a reflink…" (cadr (seen)))))))
 
+;; Defect: titles too long for the width they were thought at stayed apart
+;; in a wider window, which showed the first alone.
+(ert-deftest romacs-agent-log-fit-titles-of-thoughts-are-joined-at-any-width ()
+  (romacs-agent-log-fit-tests--with 27
+    (draw :type 'thinking :text "**Checking the index**\n\n**Reading the library**")
+    (draw :type 'message-end)
+    (should (string-suffix-p " Checking the index…" (cadr (seen))))
+    (setq width 80)
+    (romacs-agent-log-fit)
+    (should (string-suffix-p " Checking the index → Reading the library" (cadr (seen))))))
+
 ;; Defect: four options had to change together for a wider page.
 (ert-deftest romacs-agent-log-fit-one-option-widens-the-page ()
   (let ((old romacs-agent-log-width))
@@ -163,8 +200,7 @@ they show."
                 (should (= romacs-measure columns))
                 (let ((widths (mapcar #'string-width (cdr (seen)))))
                   (should (< (- columns 6) (nth 0 widths) columns))
-                  (should (< (- columns 6) (car (last widths)) columns)))
-                (should (= (string-width (romacs-agent-log--live-line (make-string 300 ?x))) (- columns 6)))))
+                  (should (< (- columns 6) (car (last widths)) columns)))))
           (setopt romacs-agent-log-width old))))))
 
 (provide 'romacs-agent-log-fit-tests)

@@ -136,14 +136,14 @@ call's input, or nil for a plan, shown above it."
         (start (copy-marker romacs-agent-log--end)))
     (romacs-agent-log--put (if (romacs-agent-log--blank-p) "" "\n"))
     (set-marker start romacs-agent-log--end)
-    (romacs-agent-log--put (propertize (romacs-agent-log--entry
-                                        (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning :below 12) 'ask event)
-                                       'romacs-agent-log-request id
-                                       'romacs-agent-log-full (list (plist-get event :input))
-                                       'romacs-agent-log-questions (plist-get event :questions)
-                                       'romacs-agent-log-once-only (plist-get event :once-only)
-                                       'romacs-agent-log-plan (plist-get event :plan)
-                                       'keymap romacs-agent-log-ask-map))
+    (romacs-agent-log--put-row (propertize (romacs-agent-log--entry
+                                            (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning :below 12) 'ask event)
+                                           'romacs-agent-log-request id
+                                           'romacs-agent-log-full (list (plist-get event :input))
+                                           'romacs-agent-log-questions (plist-get event :questions)
+                                           'romacs-agent-log-once-only (plist-get event :once-only)
+                                           'romacs-agent-log-plan (plist-get event :plan)
+                                           'keymap romacs-agent-log-ask-map))
     (push (romacs-agent-log-ask--make :id id :start start :end (copy-marker romacs-agent-log--end))
           romacs-agent-log--asks)
     (romacs-agent-log--put "\n")))

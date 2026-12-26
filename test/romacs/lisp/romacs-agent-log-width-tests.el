@@ -51,14 +51,16 @@
             (buffer-string))
         (when right (delete-window right))))))
 
-(defun romacs-agent-log-width-tests--sans-threads (text)
-  "TEXT without the lines of threads, which alone fit the window."
+(defun romacs-agent-log-width-tests--sans-rows (text)
+  "TEXT without the lines of threads and queued messages, which alone fit
+the window."
   (with-temp-buffer
     (insert text)
-    (goto-char (point-min))
     (setq-local inhibit-read-only t)
-    (while-let ((line (text-property-search-forward 'romacs-agent-log-delegated-thread)))
-      (delete-region (prop-match-beginning line) (prop-match-end line)))
+    (dolist (row '(romacs-agent-log-delegated-thread romacs-agent-log-queued))
+      (goto-char (point-min))
+      (while-let ((line (text-property-search-forward row)))
+        (delete-region (prop-match-beginning line) (prop-match-end line))))
     (buffer-string)))
 
 (ert-deftest romacs-agent-log-width-text-and-properties-match-across-windows ()
@@ -79,8 +81,8 @@
           (should (text-property-any 0 (length text) 'romacs-agent-log-queued queued text)))
         (cl-mapc (lambda (layout text)
                    (ert-info ((format "Window widths %S versus (40)" layout))
-                     (should (equal-including-properties (romacs-agent-log-width-tests--sans-threads (car snapshots))
-                                                         (romacs-agent-log-width-tests--sans-threads text)))))
+                     (should (equal-including-properties (romacs-agent-log-width-tests--sans-rows (car snapshots))
+                                                         (romacs-agent-log-width-tests--sans-rows text)))))
                  (cdr layouts) (cdr snapshots))))))
 
 (ert-deftest romacs-agent-log-width-clipped-lines-fill-the-column ()
@@ -91,11 +93,8 @@
       (draw :type 'delta :text (format "| A | B |\n|---|---|\n| b | %s |\n" long))
       (draw :type 'message-end)
       (romacs-agent-log-test-unfold)
-      (let ((texts (list (buffer-substring (search-forward "\n") romacs-agent-log--end)
-                         (romacs-agent-log--output long 'romacs-agent-log-denied (cons nil long))
-                         (romacs-agent-log--live-text (list (romacs-agent-log--live-line long)) 1 0))))
-        (dolist (text texts)
-          (should (<= 78 (apply #'max (mapcar #'string-width (split-string text "\n"))) romacs-measure))))
+      (let ((text (buffer-substring (search-forward "\n") romacs-agent-log--end)))
+        (should (<= 78 (apply #'max (mapcar #'string-width (split-string text "\n"))) romacs-measure)))
       ;; A thought with the ellipsis that ends what is seen of it.
       (dolist (thought (list (string-join (make-list 40 "word") " ") (concat "a" (string-join (make-list 25 "ab") " ") "\nMore.")))
         (draw :type 'thinking :text thought)

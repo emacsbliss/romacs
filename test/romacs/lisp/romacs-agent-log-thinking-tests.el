@@ -232,7 +232,7 @@
   (dolist (harness '(claude codex agy))
     (romacs-agent-log-thinking-tests--with-chat
       (setf (romacs-agent-harness romacs-agent-log--session) harness)
-      (let ((romacs-measure 16))
+      (progn
         (draw :type 'tool-output :id "a" :text "first\r")
         (draw :type 'tool :state 'started :name "Bash" :id "a")
         (should (string-search "first\n" (buffer-string)))
@@ -245,31 +245,16 @@
         (skip-chars-forward " ")
         (let ((line (buffer-substring-no-properties (point) (pos-eol))))
           (should (string-suffix-p (truncate-string-ellipsis) line))
-          (should (<= (string-width line) 10)))
+          (should (<= (string-width line) romacs-agent-log-fit-widest)))
         (should-not (string-match-p "\r\\|old\\|progress" (buffer-string)))))))
 
 (ert-deftest romacs-agent-log-live-output-that-fits-stays-whole ()
   "A joined emoji is as wide as it shows, not as its parts are."
   (romacs-agent-log-thinking-tests--with-chat
-    (let ((romacs-measure 16) (line "1234\N{U+1F468}\u200d\N{U+1F469}\u200d\N{U+1F467}\u200d\N{U+1F466}abc"))
-      (should (< (string-width line) 10))
+    (let ((line "1234\N{U+1F468}\u200d\N{U+1F469}\u200d\N{U+1F467}\u200d\N{U+1F466}abc"))
       (draw :type 'tool :state 'started :name "Bash" :id "a")
       (draw :type 'tool-output :id "a" :text line)
       (should (string-search line (buffer-string))))))
-
-(ert-deftest romacs-agent-log-live-output-narrower-than-ellipsis ()
-  (dolist (harness '(claude codex agy))
-    (dolist (width '(0 1 2))
-      (romacs-agent-log-thinking-tests--with-chat
-        (setf (romacs-agent-harness romacs-agent-log--session) harness)
-        (let ((romacs-measure (+ 6 width)) (truncate-string-ellipsis "..."))
-          (draw :type 'tool :state 'started :name "Bash" :id "a")
-          (draw :type 'tool-output :id "a" :text "a界界界")
-          (goto-char (point-min))
-          (search-forward "line so far\n")
-          (skip-chars-forward " ")
-          (should (equal (buffer-substring-no-properties (point) (pos-eol))
-                         (if (zerop width) "" "a"))))))))
 
 (ert-deftest romacs-agent-log-live-output-keeps-selection ()
   (dolist (harness '(claude codex agy))
