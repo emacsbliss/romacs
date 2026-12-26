@@ -1728,14 +1728,14 @@ If nil, \".tar.gz\" will be used."
   :version "28.1")
 
 (defvar dired-compress-files-alist
-  '(("\\.tar\\.gz\\'" . "tar -cf - %i | gzip -c9 > %o")
-    ("\\.tar\\.bz2\\'" . "tar -cf - %i | bzip2 -c9 > %o")
-    ("\\.tar\\.xz\\'" . "tar -cf - %i | xz -c9 > %o")
-    ("\\.tar\\.zst\\'" . "tar -cf - %i | zstd -19 -o %o")
-    ("\\.tar\\.lz\\'" . "tar -cf - %i | lzip -c9 > %o")
-    ("\\.tar\\.lzo\\'" . "tar -cf - %i | lzop -c9 > %o")
-    ("\\.zip\\'" . "zip %o -r --filesync %i")
-    ("\\.pax\\'" . "pax -wf %o %i"))
+  '(("\\.tar\\.gz\\'" . "tar -cf - -- %i | gzip -c9 > %o")
+    ("\\.tar\\.bz2\\'" . "tar -cf - -- %i | bzip2 -c9 > %o")
+    ("\\.tar\\.xz\\'" . "tar -cf - -- %i | xz -c9 > %o")
+    ("\\.tar\\.zst\\'" . "tar -cf - -- %i | zstd -19 -o %o")
+    ("\\.tar\\.lz\\'" . "tar -cf - -- %i | lzip -c9 > %o")
+    ("\\.tar\\.lzo\\'" . "tar -cf - -- %i | lzop -c9 > %o")
+    ("\\.zip\\'" . "zip %o -r --filesync -- %i")
+    ("\\.pax\\'" . "pax -wf %o -- %i"))
   "Controls the compression shell command for `dired-do-compress-to'.
 
 Each element is (REGEXP . CMD), where REGEXP is the name of the
@@ -1785,6 +1785,12 @@ and `dired-compress-files-alist'."
                       (file-name-nondirectory out-file))))))
   (dired-post-do-command))
 
+(defun dired--compress-command (command in out)
+  "COMMAND with the quoted file names IN for %i and OUT for %o.
+Both at once: a name may hold a \"%o\" of its own."
+  (format-spec command `((?i . ,(shell-quote-argument in)) (?o . ,(shell-quote-argument out)))
+               'ignore))
+
 (defun dired--compress-over-p (file)
   "Whether a compressed file may go to FILE: it is new, or the user says so."
   (or (not (file-exists-p file))
@@ -1818,13 +1824,7 @@ Return nil if no change in files."
                (let ((directory (file-name-as-directory newname)))
                  (when (zerop
                         (dired-shell-command
-                         (replace-regexp-in-string
-                          "%o" (shell-quote-argument (file-local-name directory))
-                          (replace-regexp-in-string
-                           "%i" (shell-quote-argument (file-local-name file))
-                           command
-                           nil t)
-                          nil t)))
+                         (dired--compress-command command (file-local-name file) (file-local-name directory))))
                    directory))
              ;; We found an uncompression rule.
              (let ((match (string-search " " command))
@@ -1855,15 +1855,8 @@ Return nil if no change in files."
                            (and (dired--compress-over-p out-name)
                                 (zerop
                                  (dired-shell-command
-                                  (replace-regexp-in-string
-                                   "%o" (shell-quote-argument
-                                         (file-local-name out-name))
-                                   (replace-regexp-in-string
-                                    "%i" (shell-quote-argument
-                                          (file-name-nondirectory file))
-                                    (cdr rule)
-                                    nil t)
-                                   nil t)))
+                                  (dired--compress-command (cdr rule) (file-name-nondirectory file)
+                                                           (file-local-name out-name))))
                                 out-name))
                        (user-error
                         "No compression rule found for \
@@ -1885,14 +1878,8 @@ see `dired-compress-file-alist' for the supported suffixes list"
                               (dired--compress-over-p newname))
                           (zerop
                            (dired-shell-command
-                            (replace-regexp-in-string
-                             "%o" (shell-quote-argument
-                                   (file-local-name out-name))
-                             (replace-regexp-in-string
-                              "%i" (shell-quote-argument (file-local-name file))
-                              (cdr rule)
-                              nil t)
-                             nil t)))
+                            (dired--compress-command (cdr rule) (file-local-name file)
+                                                     (file-local-name out-name))))
                           (or (file-exists-p out-name)
                               (setq out-name (concat file ".z")))
                           ;; Rename the compressed file to NEWNAME

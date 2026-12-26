@@ -44,4 +44,15 @@
       (should-not (dired-compress-file (concat dir file)))
       (should (equal (with-temp-buffer (insert-file-contents-literally archive) (buffer-string)) "old")))))
 
+(ert-deftest dired-compress-takes-any-name ()
+  "A name that looks like an option, or holds a %o, made an empty archive."
+  (dired-compress-tests--with-dir dir
+    (dolist (name '("-docs" "50%off"))
+      (make-directory name)
+      (write-region "text" nil (concat name "/f") nil 'silent)
+      (let ((archive (dired-compress-file (concat dir name))))
+        (should (equal (process-lines "tar" "-tzf" archive) (list (concat name "/") (concat name "/f"))))))
+    (write-region "text" nil "5%of" nil 'silent)
+    (should (equal (dired-compress-file (concat dir "5%of")) (concat dir "5%of.gz")))))
+
 ;;; dired-compress-tests.el ends here
