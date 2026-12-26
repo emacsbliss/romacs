@@ -68,6 +68,17 @@ class CompareTest(unittest.TestCase):
         self.assertFalse((out / 'world-store').exists())
         self.assertEqual(json.loads((out / 'run.json').read_text()), data)
 
+    def test_a_late_repeat_changes_the_verdict_and_the_summary(self):
+        data = run_record()
+        base = self.record(data)
+        data['journeys']['wayland:type-text']['runs'].append(dict(STATE, kill='z'))
+        cand = self.record(data)
+        result = self.compat('compare', base, cand)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("flaky on the candidate: .kill: 'x' -> 'z'", result.stdout)
+        self.assertIn("flaky wayland:type-text: .kill: 'x' -> 'z'", self.compat('summary', cand).stdout)
+        self.assertEqual(self.compat('compare', cand, base).returncode, 0)
+
     def test_base_against_itself_misses_nothing(self):
         base = run_record()
         result = compat_compare.compare(base, copy.deepcopy(base))
