@@ -60,7 +60,7 @@ pub struct ParsedFile {
     pub(super) path: String,
     pub(super) folder: String,
     mtime: i64,
-    size: i64,
+    pub(super) size: i64,
     pub(super) flag_tags: Vec<&'static str>,
     pub(super) parsed: ParsedForIndex,
 }
@@ -516,10 +516,9 @@ fn apply_incremental_changes(
     }
     let mut regroup = Vec::new();
     for path in removed_paths {
-        affected_threads.extend(remove_file_entry(&tx, path, &arrived, &mut regroup)?);
+        affected_threads.extend(remove_file_entry(&tx, path, &arrived, &mut regroup, stats)?);
         stats.files_removed += 1;
     }
-    stats.existing_contacts_changed |= !regroup.is_empty();
     affected_threads.extend(regroup_threads(&tx, regroup)?);
 
     let mut changed: Vec<i64> = affected_threads.into_iter().collect();
@@ -538,7 +537,9 @@ fn maildir_file(path: &str) -> Option<(&Path, &str)> {
 
 /// Forget the file at `path`.  Returns the thread of its message; one to group
 /// again, its message being gone, is added to `regroup`.
-fn remove_file_entry(tx: &Connection, path: &str, arrived: &FxHashSet<String>, regroup: &mut Vec<i64>) -> Result<Option<i64>, MailError> {
+fn remove_file_entry(
+    tx: &Connection, path: &str, arrived: &FxHashSet<String>, regroup: &mut Vec<i64>, stats: &mut IndexStats,
+) -> Result<Option<i64>, MailError> {
     let gone: Option<(i64, i64, i64, bool)> = tx
         .query_row(
             "SELECT m.id, m.thread_id, f.mtime, f.size = m.size FROM files f JOIN messages m ON m.id = f.message_id WHERE f.path = ?1",
@@ -554,31 +555,30 @@ fn remove_file_entry(tx: &Connection, path: &str, arrived: &FxHashSet<String>, r
         .collect::<Result<Vec<(String, String, bool)>, _>>()?;
     if left.is_empty() {
         forget_message(tx, msg_id)?;
+        stats.existing_contacts_changed = true;
         // Kept for what a build from before drops: see `split`.
         tx.execute("DELETE FROM left_tags", [])?;
         regroup.push(thread_id);
     } else if made_row && !left.iter().any(|(_, file, same)| {
         *same && arrived.contains(file) && maildir_file(file) == maildir_file(path)
-    }) && !crate::db::mailbox::original_survives(tx, msg_id)? {
-        regroup.push(thread_id);
-        regroup.extend(read_again(tx, msg_id, &left)?);
+    }) {
+        let copies = left.iter().filter_map(|(folder, path, _)| parse_one_file(folder, Path::new(path)));
+        if let Some((mut file, changed)) = crate::db::mailbox::survivor(tx, msg_id, copies)? {
+            stats.existing_contacts_changed |= changed;
+            regroup.push(thread_id);
+            regroup.extend(read_again(tx, msg_id, &mut file)?);
+        }
     }
     Ok(Some(thread_id))
 }
 
-/// Make the row of message `id` from one of the files `left` that is its mail,
-/// the one it was made from being gone.  Returns the threads it links.
-fn read_again(tx: &Connection, id: i64, left: &[(String, String, bool)]) -> Result<Vec<i64>, MailError> {
-    let name: String = tx.query_row("SELECT name FROM messages WHERE id = ?1", [id], |r| r.get(0))?;
-    let mut read = left.iter().filter_map(|(folder, path, _)| parse_one_file(folder, Path::new(path)));
-    let Some(mut item) = read.find(|item| item.name == name) else {
-        return Ok(Vec::new());
-    };
+/// Refresh message `id` and its full text from a surviving copy.
+fn read_again(tx: &Connection, id: i64, item: &mut ParsedFile) -> Result<Vec<i64>, MailError> {
     drop_authors(tx, &mut item.parsed)?;
     delete_from(tx, id, &OF_FILE)?;
-    insert_message_with_tags(tx, id, &item, &[])?;
+    insert_message_with_tags(tx, id, item, &[])?;
     update_message_excluded_mask(tx, id)?;
-    link(tx, id, &item)
+    link(tx, id, item)
 }
 
 /// What is known of a message from its file: tables and their column of its number.

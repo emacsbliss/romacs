@@ -185,3 +185,27 @@ fn an_existing_copy_with_the_same_size_and_mtime_is_not_a_rename() {
         assert_eq!(postings(&conn), fresh.iter().map(|value| value.replace("bob", "ann")).collect::<Vec<_>>());
     }
 }
+
+#[test]
+fn the_surviving_copy_supplies_the_searchable_body() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nred";
+    let (_, first, config, mut conn) = indexed(tmp.path(), raw);
+    let second = tmp.path().join("Mail/Other/cur/two:2,S");
+    std::fs::create_dir_all(second.parent().expect("cur")).expect("maildir");
+    std::fs::write(&second, raw.replace("red", "tan")).expect("other body");
+    std::fs::File::open(&second).expect("open copy").set_modified(std::time::SystemTime::UNIX_EPOCH).expect("different mtime");
+    let added = index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
+    assert_eq!((added.files_scanned, added.messages_added), (1, 0));
+
+    let count = |conn: &Connection, query: &str| {
+        let clock = romacs_mail::db::eval::Clock { now: 0, utc_offset: 0 };
+        romacs_mail::db::search::execute_count(conn, &crate::support::loaded(conn), query, clock).expect("count")
+    };
+    assert_eq!(count(&conn, "to:bob@host.org red"), 1);
+    remove(&first);
+    let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("remove original");
+    assert_eq!(stats.files_removed, 1);
+    assert_eq!(count(&conn, "to:bob@host.org red"), 0);
+    assert_eq!(count(&conn, "to:bob@host.org tan"), 1);
+}
