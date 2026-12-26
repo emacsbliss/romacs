@@ -270,6 +270,51 @@ fn a_filtered_remapping_follows_the_window() {
     assert_eq!(height(&|_, _| false), Datum::Int(100));
 }
 
+/// Naming `default` means the default as shown, wherever it stands in a
+/// list: a remapping's relative height counts once, so a region or a mark,
+/// over the text's face or under it, moves no glyph.
+#[test]
+fn a_remapped_default_counts_its_height_once_wherever_it_is_named() {
+    let faces = [
+        ("bold", "(:weight bold)"),
+        ("region", r#"(:background "grey")"#),
+        ("larger", "(:height 1.5)"),
+        ("over-default", "(:height 1.5 :inherit default)"),
+    ];
+    for map in [
+        "((default (:height 1.5)))",
+        "((default (:height 1.5) default))",
+        "((default larger))",
+        "((default over-default))",
+        "((default (:filtered (:window wide t) (:height 1.5))))",
+    ] {
+        let mut view = live(100, &faces);
+        let map = Remap::from_alist(&d(map)).unwrap();
+        view.bind(&map.for_window(&|_, _| true)).unwrap();
+        for (face, height) in [
+            ("default", 150),
+            ("bold", 150),
+            ("(bold default)", 150),
+            ("(bold default region)", 150),
+            ("(bold default (:height 3.0))", 150),
+            ("(:inherit default :weight bold)", 150),
+            ("((:height 2.0) default)", 300),
+            ("((:height 2.0) default region)", 300),
+            ("((:height 90) default)", 90),
+            ("(bold (:height 2.0))", 300),
+        ] {
+            let shown = view.realize_ref(&parse_face_ref(&d(face)).unwrap());
+            assert_eq!(attrs_get(&shown, A::Height), Datum::Int(height), "{face} under {map:?}");
+        }
+        assert_eq!(attrs_get(&view.realize_over("default", "larger"), A::Height), Datum::Int(150));
+    }
+    // One that sets no height leaves it to what is under `default`.
+    let mut view = live(100, &faces);
+    remap(&mut view, "((default region))").unwrap();
+    let shown = view.realize_ref(&parse_face_ref(&d("(default larger)")).unwrap());
+    assert_eq!(attrs_get(&shown, A::Height), Datum::Int(150));
+}
+
 /// `default` and `mode-line` remapped onto faces that inherit them, as
 /// solaire-mode does: the inheritance leads back to the remapped face, which
 /// is no loop.
