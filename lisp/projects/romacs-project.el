@@ -101,8 +101,10 @@ enumeration alone, which sets the rate per index byte."
         (romacs-project--record root (- (float-time) start) t)))))
 
 (defun romacs-project--isolate-available-p (project)
-  "Whether PROJECT's enumeration and search may run in a worker."
+  "Whether PROJECT's enumeration and search may run in a worker, which
+knows the project types of project.el only."
   (and romacs-project-isolate
+       (memq (car-safe project) '(vc transient))
        (fboundp 'isolate-spawn)
        (or (and (eq isolate-boot 'world) isolate-world)
            (and (eq isolate-boot 'source) (eq romacs-project-isolate 'source)))
@@ -117,8 +119,11 @@ loaded while finding the project and the worker has not."
                (list (intern (format "vc-%s" (downcase (symbol-name (nth 1 project)))))))))
 
 (defun romacs-project--worker (project)
-  "The idle worker prepared for PROJECT's commands, or nil."
+  "The idle worker prepared for PROJECT's commands, or nil.
+None for a command asked to show its buffer elsewhere (`C-x 4 p'): that
+holds only until the command returns, before the worker answers."
   (and (romacs-project--isolate-available-p project)
+       (null (car display-buffer-overriding-action))
        (isolate-idle-worker (romacs-project--features project))))
 
 (defun romacs-project--warm (project)
@@ -140,25 +145,45 @@ search that follows the prompt finds it ready."
   (let ((project (condition-case nil (project-current nil) (error nil))))
     (when project (romacs-project--warm project))))
 
+(defun romacs-project--settings ()
+  "The options the jobs go by, as this session has them, for `isolate-spawn'.
+Directory-local values the worker reads itself."
+  (cons (cons 'case-fold-search case-fold-search)
+        (mapcar (lambda (option) (cons option (default-value option)))
+                (seq-filter #'default-boundp
+                            '(project-vc-ignores project-vc-include-untracked project-vc-merge-submodules
+                              vc-directory-exclusion-list grep-find-ignored-files xref-search-program xref-search-program-alist
+                              enable-local-variables enable-dir-local-variables)))))
+
 (defun romacs-project--spawn (project worker function &rest args)
   "Spawn FUNCTION with ARGS on WORKER, prepared for PROJECT: its future, or
 nil when WORKER will not take the job after all (its queue is full, its
-process is gone since it was found ready); the command then runs without
-the worker."
+process is gone since it was found ready, a setting cannot be sent); the
+command then runs without the worker."
   (condition-case nil
       (let ((future (apply #'isolate-spawn function
-                           (append args (list :isolate worker :require (romacs-project--features project))))))
+                           (append args (list :isolate worker :require (romacs-project--features project)
+                                                    :bindings (romacs-project--settings))))))
         ;; A worker takes one job: once this one is done (its worker gone),
         ;; the next command's is warmed.
         (isolate-on-done future (lambda (_) (run-at-time 0 nil #'romacs-project--warm project)))
         future)
-    (isolate-error nil)))
+    (error nil)))
 
 (defun romacs-project--note (format &rest args)
   "Show FORMAT with ARGS in the echo area while a worker runs the job, and
 return it.  The message is not logged."
   (let ((message-log-max nil))
     (apply #'message format args)))
+
+(defun romacs-project--after-prompt (function)
+  "Call FUNCTION, or once the prompt open now ended: it selects a window,
+and the keys typed at the prompt would go there."
+  (if (not (active-minibuffer-window)) (funcall function)
+    (letrec ((ended (lambda ()
+                      (remove-hook 'minibuffer-exit-hook ended)
+                      (run-at-time 0 nil #'romacs-project--after-prompt function))))
+      (add-hook 'minibuffer-exit-hook ended))))
 
 (defun romacs-project--resume (note window buffer function)
   "Continue a command by calling FUNCTION in its WINDOW and BUFFER.
@@ -224,7 +249,9 @@ ready worker, which is then warmed for the next time."
                            ;; A failed job measured nothing.
                            (when (eq (aref future 3) 'done)
                              (romacs-project--record (project-root project) (- (float-time) start)))
-                           (romacs-project--find-file-continue future project suggested note buffer window))))
+                           (romacs-project--after-prompt
+                            (lambda ()
+                              (romacs-project--find-file-continue future project suggested note buffer window))))))
       nil)))
 
 (defun romacs-project--find-file-continue (future project suggested note buffer window)
@@ -250,7 +277,9 @@ and BUFFER it was invoked from, as the prompt and the visit would be."
 xrefs.  ORIGINAL runs unchanged with a prefix argument, or without a
 ready worker, which is then warmed for the next time."
   (let* ((project (project-current t))
-         (worker (and (not current-prefix-arg) (romacs-project--worker project)))
+         ;; Its default, which xref's buffers have, cannot be sent.
+         (worker (and (not current-prefix-arg) (default-value 'case-fold-search)
+                      (romacs-project--worker project)))
          (root (project-root project))
          (buffer (current-buffer))
          (window (selected-window))
@@ -263,7 +292,9 @@ ready worker, which is then warmed for the next time."
       (let ((note (romacs-project--note "Searching %s for %s..." root regexp)))
         (isolate-on-done future
                          (lambda (future)
-                           (romacs-project--show-matches future regexp project root note buffer window))))
+                           (romacs-project--after-prompt
+                            (lambda ()
+                              (romacs-project--show-matches future regexp project root note buffer window))))))
       nil)))
 
 (defun romacs-project--show-matches (future regexp project root note buffer window)
