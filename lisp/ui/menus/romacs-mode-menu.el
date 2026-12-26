@@ -638,17 +638,14 @@ live replacements for any curated entry shadowed by a different command."
          (rows (max 6 (cdr room)))
          (result (romacs-mode-menu--prefix-pages prefix rows cols)))
     (when result
-      (let ((title (car result)) (pages (cdr result)))
-        (romacs-popup-prefix-page
-         page pages
-         (lambda (index)
-           (let* ((text (romacs-mode-menu--format-prefix-page prefix title pages index))
-                  (lines (split-string text "\n"))
-                  (width (1+ (seq-reduce
-                              (lambda (w l) (max w (romacs-layer--toast-width l)))
-                              lines 1))))
-             (romacs-popup-show-prefix 'panel prefix index pages text
-                                       :columns (min width cols) :lines (length lines)))))))))
+      (pcase-let* ((`(,title . ,pages) result)
+                   (idx (mod page (length pages)))
+                   (text (romacs-mode-menu--format-prefix-page prefix title pages idx))
+                   (lines (split-string text "\n"))
+                   (width (1+ (seq-reduce (lambda (w l) (max w (romacs-layer--toast-width l))) lines 1)))
+                   (height (length lines)))
+        (romacs-popup-show-prefix 'panel prefix idx pages text
+                                  :columns (min width cols) :lines height)))))
 
 ;;; Global minor mode
 
