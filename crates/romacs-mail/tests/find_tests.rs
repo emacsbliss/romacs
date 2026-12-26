@@ -127,7 +127,13 @@ fn completed_mailboxes_select_only_their_own_mail() {
     assert_eq!(count(query), 1);
     assert_eq!(count("from:\"ALICE@EXAMPLE.ORG\""), 1);
     assert_eq!(count("from:alice@examp"), 6);
-    assert_eq!(count("from:alice@example.org*"), 6);
+    let prefix = "from:alice@example.org*";
+    let quoted = r#"from:("alice@example.org"*)"#;
+    assert_eq!(count(prefix), 6);
+    assert_eq!(count(quoted), 6);
+    assert_eq!(count(r#"-from:"alice@example.org"*"#), count("-from:alice@example.org*"));
+    let matches = |q| thread_matches(&fi, &conn, &parse_query(q).unwrap(), NOW, &ids).unwrap();
+    assert_eq!(matches(quoted), matches(prefix));
     assert_eq!(count("from:al+ice@example.org"), 1);
     assert_eq!(count("from:sales*vip@example.org"), 1);
     assert_eq!(count(r#"from:"<a b@evil.example>""#), 0);
@@ -148,6 +154,8 @@ fn completed_mailboxes_select_only_their_own_mail() {
     let tagged = apply_tags(&mut conn, query, &["work".into()], &[], NOW.now, 0, true).unwrap();
     assert_eq!(tagged.messages_changed, 1);
     assert_eq!(tagged.changed_threads, [thread_of(&conn, "m0@test.org")]);
+    let tagged = apply_tags(&mut conn, quoted, &["prefix".into()], &[], NOW.now, 0, true).unwrap();
+    assert_eq!(tagged.messages_changed, 6);
 }
 
 #[test]
