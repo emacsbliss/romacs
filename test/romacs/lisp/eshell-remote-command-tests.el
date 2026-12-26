@@ -119,6 +119,19 @@
             (should (equal (eshell-command-result (format "*echo %s ~/x %s/x*" x tmp)) (concat (string-join (list x home x) " ") "\n")))
             (should (equal (eshell-command-result (format "cat %s | cat" x)) "x"))))))))
 
+(ert-deftest eshell-remote-command-output-file-is-the-hosts ()
+  "The file of $<COMMAND> is made, read and deleted on the host."
+  (eshell-remote-command-tests--with-mock-dir
+    (eshell-command-result "echo")
+    (let ((made nil) (make (symbol-function 'make-temp-file)) (deleted nil) (delete (symbol-function 'delete-file)))
+      (cl-letf (((symbol-function 'make-temp-file) (lambda (&rest args) (car (push (apply make args) made))))
+                ((symbol-function 'delete-file) (lambda (file &rest args) (push (substring-no-properties file) deleted) (apply delete file args))))
+        (should (equal (eshell-command-result "cat $<echo text>") "text"))
+        (let ((name (string-trim (eshell-command-result "*echo $<echo text>"))))
+          (should (equal (car deleted) (concat "/mock:local:" name)))
+          (should (equal made deleted))
+          (should-not (seq-filter #'file-exists-p deleted)))))))
+
 (ert-deftest eshell-remote-command-writes-goes-and-links-on-the-host ()
   "A redirection, `cd' and `ln -s' mean the host's names too."
   (eshell-remote-command-tests--with-mock-dir
