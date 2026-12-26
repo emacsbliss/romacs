@@ -182,8 +182,8 @@ tree has not read it, or found it gone."
     (romacs-mail-tree--take-matches result))
   (romacs-mail-tree--apply (gethash "rows" result) first)
   ;; Replace even a pending request: it can miss a newly arrived reply.
-  (when (and romacs-mail-tree--thread-id (or (romacs-mail-tree--found) (romacs-mail-view-asked-p "filter")))
-    (romacs-mail-tree--ask-filter (romacs-mail-tree--text-terms (romacs-mail-tree--filter)))))
+  (let ((words (romacs-mail-tree--text-terms (romacs-mail-tree--filter))))
+    (when (and words romacs-mail-tree--thread-id) (romacs-mail-tree--ask-filter words))))
 
 (defun romacs-mail-tree--take-matches (result)
   "Keep the search's matches and terms a `tree' RESULT gives."
@@ -549,7 +549,7 @@ Its words go to the daemon, the tree following its answer."
                                 (with-current-buffer tree (romacs-mail-tree--set-filter text))))
                             nil t))
               (romacs-mail-find-over-window
-               (lambda () (completing-read "Filter: " cands nil nil old 'romacs-mail-tree--filter-history))))
+               (lambda () (completing-read "Words or tag: " cands nil nil old 'romacs-mail-tree--filter-history))))
           (quit (with-current-buffer tree (romacs-mail-tree--set-filter old) (romacs-mail-view-await "filter"))
                 (signal 'quit nil)))
       (when (buffer-live-p tree)
