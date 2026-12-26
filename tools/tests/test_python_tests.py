@@ -38,6 +38,21 @@ class Runner(unittest.TestCase):
         (self.root / 'tools/test_added.py').unlink()
         self.assertEqual(python_tests.test_files(self.root), [])
 
+    def test_the_inventory_loads_from_outside_the_checkout(self):
+        """A caller loading the runner by path has no tools/lib on its import path."""
+        self.write('tools/test_owned.py', 'import unittest')
+        self.write('runner.rs', 'Command::new("python3").args(["-m", "unittest", "test_owned"])')
+        script = """
+import runpy, sys
+from pathlib import Path
+api = runpy.run_path(sys.argv[1])
+api['ELSEWHERE'].clear()
+api['ELSEWHERE']['tools/test_owned.py'] = 'runner.rs'
+root = Path.cwd()
+assert api['unowned'](root, api['test_files'](root)) == []
+"""
+        subprocess.run([sys.executable, '-IB', '-c', script, python_tests.__file__], cwd=self.root, check=True)
+
     def test_an_owner_that_does_not_name_its_file_is_refused(self):
         self.write('runner.rs', 'Command::new("python3").args(["-m", "unittest", "test_owned"])')
         with mock.patch.dict(python_tests.ELSEWHERE, {'tools/test_owned.py': 'runner.rs'}, clear=True):

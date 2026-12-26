@@ -18,10 +18,12 @@ usage: python_tests.py [--root DIR] [--jobs N] [--report FILE] [FILE ...]
 """
 import argparse
 import concurrent.futures
+from functools import cache
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -89,11 +91,17 @@ def test_files(root, edits=()):
                   and 'unittest' in (root / path).read_text(errors='replace'))
 
 
+@cache
+def rust_lexer():
+    """Load this checkout's lexer even when an external caller loads this file by path."""
+    return runpy.run_path(str(Path(__file__).with_name('unsafe_census.py')))
+
+
 def runs_module(source, module):
     """Match the Rust runners' literal .args arrays, never a comment or diagnostic."""
-    import unsafe_census
-    code, comments, _ = unsafe_census.lex(source)
-    text = unsafe_census.blanked(source, ((a, b) for a, b, _ in comments))
+    lexer = rust_lexer()
+    code, comments, _ = lexer['lex'](source)
+    text = lexer['blanked'](source, ((a, b) for a, b, _ in comments))
     for call in re.finditer(r'\.args\s*\(\s*\[([\s,]*)\]\s*\)', code):
         args = [arg.strip() for arg in text[slice(*call.span(1))].split(',')]
         if '"-m"' in args:
