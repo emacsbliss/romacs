@@ -146,24 +146,42 @@ fn a_flag_rename_changes_the_thread_without_reloading_contacts() {
     assert!(postings(&conn).is_empty());
 }
 
+fn remove(path: &Path) {
+    std::fs::remove_file(path).expect("remove copy");
+    let dir = std::fs::File::open(path.parent().expect("cur")).expect("open cur");
+    dir.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("distinct directory mtime");
+}
+
 #[test]
 fn an_existing_copy_with_the_same_size_and_mtime_is_not_a_rename() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nBody";
-    let (_, first, config, mut conn) = indexed(tmp.path(), raw);
-    let second = tmp.path().join("Mail/Other/cur/one:2,S");
-    std::fs::create_dir_all(second.parent().expect("cur")).expect("maildir");
-    std::fs::write(&second, raw.replace("bob", "ann")).expect("copy");
-    let time = first.metadata().expect("metadata").modified().expect("mtime");
-    std::fs::File::open(&second).expect("open copy").set_modified(time).expect("same mtime");
-    let copy = index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
-    assert_eq!((copy.files_scanned, copy.messages_added), (1, 0));
-    assert!(!copy.contacts_changed());
+    for extra in ["", "To: team@host.org\n"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let raw = format!("Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n{extra}\nBody");
+        let (_, first, config, mut conn) = indexed(tmp.path(), &raw);
+        let fresh = postings(&conn);
+        let time = first.metadata().expect("metadata").modified().expect("mtime");
+        let copy = |folder: &str, to: &str| {
+            let path = tmp.path().join(format!("Mail/{folder}/cur/one:2,S"));
+            std::fs::create_dir_all(path.parent().expect("cur")).expect("maildir");
+            std::fs::write(&path, raw.replace("bob", to)).expect("copy");
+            std::fs::File::open(&path).expect("open copy").set_modified(time).expect("same mtime");
+            path
+        };
+        copy("A", "ann");
+        let third = copy("Z", "bob");
+        let added = index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
+        assert_eq!((added.files_scanned, added.messages_added), (2, 0));
+        assert!(!added.contacts_changed());
 
-    std::fs::remove_file(&first).expect("remove original");
-    let dir = std::fs::File::open(first.parent().expect("cur")).expect("open cur");
-    dir.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("distinct directory mtime");
-    let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("reread");
-    assert!(stats.contacts_changed());
-    assert_eq!(postings(&conn), ["0 a@x a@x ", "1 ann@host.org ann@host.org "]);
+        remove(&third);
+        let kept = index_maildir(&mut conn, &config, |_, _| {}).expect("remove duplicate");
+        assert_eq!(kept.files_removed, 1);
+        assert_eq!(postings(&conn), fresh);
+        assert!(!kept.contacts_changed());
+
+        remove(&first);
+        let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("reread");
+        assert!(stats.contacts_changed());
+        assert_eq!(postings(&conn), fresh.iter().map(|value| value.replace("bob", "ann")).collect::<Vec<_>>());
+    }
 }

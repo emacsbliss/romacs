@@ -4,9 +4,10 @@
 use crate::db::files::{par_map, paths, read_headers};
 use crate::db::index::parse_one_file;
 use crate::db::name::name;
-use crate::mime::{Mailboxes, headers_for_index};
+use crate::mime::{Mailboxes, ParsedForIndex, headers_for_index};
 use crate::model::MailError;
 use rusqlite::{Connection, TransactionBehavior, params};
+use rustc_hash::FxHashMap;
 use std::path::Path;
 
 pub(crate) const FROM: i64 = 0;
@@ -56,16 +57,22 @@ pub(super) fn install(conn: &mut Connection) -> Result<(), MailError> {
     Ok(())
 }
 
+fn entries(boxes: &Mailboxes) -> impl Iterator<Item = (i64, &str, &str)> {
+    [(FROM, &boxes.from), (TO, &boxes.to)].into_iter().flat_map(|(role, list)| {
+        list.iter().filter_map(move |entry| {
+            let original = entry.address()?.trim();
+            original.contains('@').then(|| (role, original, entry.name().unwrap_or_default().trim()))
+        })
+    })
+}
+
 pub(super) fn store(conn: &Connection, id: i64, boxes: &Mailboxes) -> Result<(), MailError> {
     let mut insert = conn.prepare_cached(
         "INSERT INTO mailboxes (address, role, message_id, name, original) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(address, role, message_id) DO UPDATE SET name = excluded.name WHERE mailboxes.name = ''",
     )?;
-    for (role, entries) in [(FROM, &boxes.from), (TO, &boxes.to)] {
-        for entry in entries {
-            let Some(original) = entry.address().map(str::trim).filter(|a| a.contains('@')) else { continue };
-            insert.execute(params![original.to_lowercase(), role, id, entry.name().unwrap_or_default().trim(), original])?;
-        }
+    for (role, original, name) in entries(boxes) {
+        insert.execute(params![original.to_lowercase(), role, id, name, original])?;
     }
     conn.prepare_cached("DELETE FROM mailbox_pending WHERE message_id = ?1")?.execute([id])?;
     Ok(())
@@ -77,37 +84,55 @@ pub(super) fn needs_upgrade(conn: &Connection) -> Result<bool, MailError> {
     Ok(!installed(conn)? || conn.prepare("SELECT 1 FROM mailbox_pending WHERE unreadable = 0")?.exists([])?)
 }
 
-struct Pending {
+struct Indexed {
     id: i64,
     thread: i64,
     name: String,
     from: String,
     to: String,
     cc: String,
-    size: u64,
+    subject: String,
+    size: i64,
     paths: Vec<String>,
 }
 
-impl Pending {
+const COLUMNS: &str = "m.id, m.thread_id, m.name, m.from_addr, m.to_addr, m.cc_addr, m.subject, m.size,
+    (SELECT json_group_array(f.path) FROM files f WHERE f.message_id = m.id AND f.size = m.size)";
+
+impl Indexed {
+    fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?, thread: r.get(1)?, name: r.get(2)?, from: r.get(3)?,
+            to: r.get(4)?, cc: r.get(5)?, subject: r.get(6)?, size: r.get(7)?, paths: paths(&r.get::<_, String>(8)?),
+        })
+    }
+
+    fn header(&self, path: &str) -> Option<(String, ParsedForIndex)> {
+        if i64::try_from(std::fs::metadata(path).ok()?.len()).ok()? != self.size {
+            return None;
+        }
+        let parsed = headers_for_index(&read_headers(path)?);
+        if parsed.message_id.is_empty() {
+            // A message without an ID is identified by its complete file.
+            let file = parse_one_file("", Path::new(path))?;
+            return Some((file.name, file.parsed));
+        }
+        Some((name(&parsed.message_id, &parsed.senders, parsed.date), parsed))
+    }
+
+    fn matches(&self, identity: &str, parsed: &ParsedForIndex) -> bool {
+        identity == self.name && parsed.subject == self.subject && parsed.from_addr == self.from
+            && parsed.to_addr == self.to && parsed.cc_addr == self.cc
+    }
+
     /// The indexed size narrows down which copy made the row. Display text
     /// alone can hide a repeated header or a quoted name that looks like a
     /// mailbox. Where possible originals disagree, leave the row pending.
     fn read(&self) -> Option<Mailboxes> {
         let mut matched = None;
         for path in &self.paths {
-            if std::fs::metadata(path).ok()?.len() != self.size {
-                return None;
-            }
-            let mut parsed = headers_for_index(&read_headers(path)?);
-            let identity = if parsed.message_id.is_empty() {
-                // A message without an ID is identified by its complete file.
-                let file = parse_one_file("", Path::new(path))?;
-                parsed = file.parsed;
-                file.name
-            } else {
-                name(&parsed.message_id, &parsed.senders, parsed.date)
-            };
-            if identity != self.name || parsed.from_addr != self.from || parsed.to_addr != self.to || parsed.cc_addr != self.cc {
+            let (identity, parsed) = self.header(path)?;
+            if !self.matches(&identity, &parsed) {
                 continue;
             }
             if matched.as_ref().is_some_and(|boxes| boxes != &parsed.mailboxes) {
@@ -119,22 +144,53 @@ impl Pending {
     }
 }
 
+/// A message can have several files of one size. Only replace its row if
+/// every possible original was readable and none still accounts for it.
+pub(super) fn original_survives(conn: &Connection, id: i64) -> Result<bool, MailError> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT {COLUMNS} FROM messages m WHERE m.id = ?1"))?;
+    let row = stmt.query_row([id], Indexed::row)?;
+    for path in &row.paths {
+        let Some((identity, parsed)) = row.header(path) else { return Ok(true) };
+        if row.matches(&identity, &parsed) && same_mailboxes(conn, id, &parsed.mailboxes)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Compare the first spelling and first nonempty name for each address,
+/// including addresses hidden by the single displayed To or Cc field.
+fn same_mailboxes(conn: &Connection, id: i64, boxes: &Mailboxes) -> Result<bool, MailError> {
+    if conn.prepare_cached("SELECT 1 FROM mailbox_pending WHERE message_id = ?1")?.exists([id])? {
+        return Ok(true);
+    }
+    let mut expected = FxHashMap::default();
+    for (role, original, name) in entries(boxes) {
+        let slot = expected.entry((role, original.to_lowercase())).or_insert((original, name));
+        if slot.1.is_empty() {
+            slot.1 = name;
+        }
+    }
+    let mut stmt = conn.prepare_cached("SELECT role, address, original, name FROM mailboxes WHERE message_id = ?1")?;
+    let mut rows = stmt.query([id])?;
+    while let Some(row) = rows.next()? {
+        let key: (i64, String) = (row.get(0)?, row.get(1)?);
+        let original: String = row.get(2)?;
+        let name: String = row.get(3)?;
+        if expected.remove(&key) != Some((original.as_str(), name.as_str())) {
+            return Ok(false);
+        }
+    }
+    Ok(expected.is_empty())
+}
+
 /// A bounded set of messages and paths. Never hold the entire Maildir in memory.
-fn batch(conn: &Connection, after: i64) -> Result<Vec<Pending>, MailError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT m.id, m.thread_id, m.name, m.from_addr, m.to_addr, m.cc_addr, m.size,
-                (SELECT json_group_array(f.path) FROM files f WHERE f.message_id = m.id AND f.size = m.size)
-         FROM mailbox_pending p JOIN messages m ON m.id = p.message_id
-         WHERE p.message_id > ?1
-         ORDER BY p.message_id LIMIT 4096",
-    )?;
-    let rows = stmt.query_map([after], |r| {
-        Ok(Pending {
-            id: r.get(0)?, thread: r.get(1)?, name: r.get(2)?, from: r.get(3)?,
-            to: r.get(4)?, cc: r.get(5)?, size: r.get(6)?, paths: paths(&r.get::<_, String>(7)?),
-        })
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+fn batch(conn: &Connection, after: i64) -> Result<Vec<Indexed>, MailError> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM mailbox_pending p JOIN messages m ON m.id = p.message_id
+         WHERE p.message_id > ?1 ORDER BY p.message_id LIMIT 4096"
+    ))?;
+    Ok(stmt.query_map([after], Indexed::row)?.collect::<Result<_, _>>()?)
 }
 
 /// Retry on writer open even without a configured root. Only a running
@@ -150,7 +206,7 @@ pub(super) fn backfill(conn: &mut Connection, report_threads: bool) -> Result<Ve
         let rows = batch(&tx, after)?;
         let Some(last) = rows.last() else { break };
         after = last.id;
-        for (row, boxes) in rows.iter().zip(par_map(&rows, Pending::read)) {
+        for (row, boxes) in rows.iter().zip(par_map(&rows, Indexed::read)) {
             if let Some(boxes) = boxes {
                 store(&tx, row.id, &boxes)?;
                 if report_threads {
