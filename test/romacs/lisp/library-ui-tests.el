@@ -1413,15 +1413,16 @@ plays nothing."
         (library-ui-tests--playing id "/demo/show/" one time
           (library-save-all)
           (library-ui-tests--keys "RET")
-          (setq time 44)
+          ;; Far on since it was last saved.
+          (setq time 144)
           (library-ui-tests--keys "M->" "p" "d")
           (should (equal (next) "S1 E2 Two"))
-          (setq time 47)
+          (setq time 147)
           (library-save-all)
           (should (equal (next) "S1 E2 Two"))
-          (setq time 200)
+          (setq time 300)
           (library-save-all)
-          (should (equal (next) "S1 E1 One 3:20 of 16:40"))
+          (should (equal (next) "S1 E1 One 5:00 of 16:40"))
           ;; The player goes on by itself: a save shows that, and what is
           ;; pressed finds it without one.
           (library-part-done id (list one))

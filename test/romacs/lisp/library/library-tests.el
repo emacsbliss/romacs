@@ -808,12 +808,16 @@ Also when the finished one is still open."
           (library-part-done film '("Film.mkv"))
           (should (equal (opened film) (list "Film.mkv" 95 1)))
           (with-temp-buffer
-            (let ((part last))
-              (setq-local bookmark-make-record-function (lambda () `("x" (filename . ,(concat path part)) (time . 98) (duration . 100))))
+            (let ((part last) (time 98))
+              (setq-local bookmark-make-record-function (lambda () `("x" (filename . ,(concat path part)) (time . ,time) (duration . 100))))
               (setq library--item (cons id path))
               (should (equal (opened id) (list special 0 4)))
               ;; What is open and not finished is where it is.
               (setq part special)
+              (should-not (opened id))
+              ;; Nor is one that was finished and begun again, though not saved yet.
+              (library-part-done id (list one))
+              (setq part one time 85)
               (should-not (opened id))))))))))
 
 (ert-deftest library-open-goes-back-to-the-place ()
