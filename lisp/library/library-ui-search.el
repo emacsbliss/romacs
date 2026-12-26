@@ -18,6 +18,7 @@
 (defvar romacs-complete-preselect)
 (defvar romacs-complete-count-format)
 (defvar romacs-complete-position)
+(declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 (defvar library-ui-search-history nil "The searches typed.")
 
 ;;;; What may be typed
@@ -257,6 +258,12 @@ AT is where the cursor is in it while it is typed.  WIDTH and UNEVEN are
 (defvar-local library-ui-search-reading nil
   "Where this screen's search is typed: (WINDOW . MINIBUFFER), WINDOW being
 the one whose search line that is over; or nil.")
+
+(defun library-ui-search-renew ()
+  "Suggest from what the Library has now in the search typed over this screen."
+  (when-let* ((minibuffer (cdr library-ui-search-reading)))
+    (setq library-ui-search--asked nil library-ui-search--sources nil)
+    (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh minibuffer))))
 
 (defun library-ui-search--read-at (screen reading)
   "Have SCREEN, a buffer, show that its search is typed at READING, or no more."
