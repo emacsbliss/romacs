@@ -301,5 +301,12 @@ and verify exact face equivalence with scratch after every chunk."
   (should (equal (romacs-treesit-fontify-string 'rust "") ""))
   (should (equal (romacs-treesit-fontify-string 'no-such-language "abc") "abc")))
 
+(ert-deftest treesit-rust-function-name-before-wide-array ()
+  (with-temp-buffer
+    (insert "fn make() -> [u8; 2100] { [" (apply #'concat (make-list 2100 "0, ")) "] }")
+    (rust-ts-mode)
+    (treesit-font-lock-fontify-region 1 27)
+    (should (memq 'font-lock-function-name-face (ensure-list (get-text-property 4 'face))))))
+
 (provide 'romacs-treesit-code-tests)
 ;;; romacs-treesit-code-tests.el ends here
