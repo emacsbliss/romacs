@@ -759,3 +759,30 @@ fn a_capture_asked_on_a_full_channel_is_queued_before_a_quit() {
     app.process_commands();
     assert_eq!(captures_heard(&emacs), [(failed("the window is not focused"), 2)]);
 }
+
+#[test]
+fn multi_frame_uncaptured_escapes_are_scoped_to_their_own_window() {
+    let secondary = WindowId::from_raw(2);
+    let (mut app, emacs) = app_with_surface();
+    app.frame_windows.prepare_window(2, 800, 600, "second".into());
+    app.frame_windows.winit_to_emacs.insert(secondary, 2);
+    // The primary is unfocused, the secondary is focused.
+    app.frame_windows.primary_window_mut().unwrap().render.cursor.set_focused(false);
+    app.frame_windows.get_mut(2).unwrap().render.cursor.set_focused(true);
+    // The primary cannot refuse the secondary's capture.
+    ask(&emacs, 1);
+    app.pointer_window_event(WINDOW, &WindowEvent::Occluded(true));
+    assert!(pointer_events(&emacs).is_empty());
+    app.process_commands();
+    assert_eq!(captures_heard(&emacs), [(failed("the window is not focused"), 1)]);
+    app.surface_pointers.button(secondary, Some((9, 0.5, 0.5)), 1, true, 0);
+    app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
+    assert!(pointer_events(&emacs).is_empty());
+    ask(&emacs, 2);
+    app.pointer_window_event(secondary, &WindowEvent::Focused(false));
+    app.process_commands();
+    assert_eq!(captures_heard(&emacs), [
+        (SurfacePointerKind::Reset(PointerResetReason::FocusLost), 0),
+        (failed("the window lost focus before the capture was taken"), 2),
+    ]);
+}

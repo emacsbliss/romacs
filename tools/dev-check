@@ -248,19 +248,19 @@ def functions(root, trunk):
 
 # The lint.
 
-def lisp_files(names, root, moved=()):
-    """The runtime Lisp among the changed paths NAMES that ROOT still has: every .el under
-    lisp/ but the bundled packages' and the MOVED ones, renamed with their text unchanged
-    (the lint reports only what the change adds, and a move adds none)."""
-    packages = 'lisp/' + lisp_layout.layout(root)['packages'] + '/'
+def lisp_files(names, root, moved=None):
+    """Runtime Lisp to lint. Exact moves only add findings across owned subsystem boundaries."""
+    layout = lisp_layout.layout(root)
+    packages = 'lisp/' + layout['packages'] + '/'
     return sorted(name for name in names if name.startswith('lisp/') and name.endswith('.el')
-                  and not name.startswith(packages) and name not in moved and (root / name).is_file())
+                  and not name.startswith(packages) and (root / name).is_file()
+                  and (not moved or name not in moved or lisp_layout.changes_subsystem(layout, moved[name], name)))
 
 
 def moved_unchanged(root, base):
-    """The paths ROOT's working tree has from BASE by an exact rename."""
-    done = git(root, 'diff', '-z', '--name-only', '--diff-filter=R', '-M100%', base)
-    return set(filter(None, done.stdout.split('\0')))
+    """The exact renames from BASE, keyed by new path."""
+    done = git(root, 'diff', '-z', '--name-status', '--diff-filter=R', '-M100%', base)
+    return git_changes.renames(done.stdout)
 
 
 def lint_stage(status, output, errors):

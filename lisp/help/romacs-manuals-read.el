@@ -93,20 +93,27 @@ NAMES are in SECTION, and MORE, or nil, are each with its own."
                             collect (cons (romacs-manuals-read--man-group section)
                                           (romacs-manuals-read-row 'man (concat name "(" section ")") name section text))))))
 
-(defun romacs-manuals-read (directories program &optional stamp)
+(defun romacs-manuals-read (directories program &optional stamp failed)
   "The manuals in the Info DIRECTORIES and those the man PROGRAM lists.
 Returns (STAMP . GROUPS), each group with any manual (GROUP . ROWS), ROWS
-a vector; or nil when they are as they were at STAMP."
+a vector; or nil when they are as they were at STAMP.
+If FAILED is given, call it with `info' when no directory can be read
+and with `man' when PROGRAM fails, discarding any partial output."
   (with-temp-buffer
-    (dolist (file (mapcar (lambda (dir) (expand-file-name "dir" dir)) directories))
-      (when (file-readable-p file)
+    (let ((files (seq-filter #'file-readable-p
+                             (mapcar (lambda (dir) (expand-file-name "dir" dir)) directories))))
+      (when (and failed (null files)) (funcall failed 'info))
+      (dolist (file files)
         (goto-char (point-max))
         (insert-file-contents file)))
     (let ((entries nil) (pages (copy-marker (point-max))))
       (goto-char pages)
       ;; A system may have no man, and one's cuts lines to the terminal.
       (let ((process-environment (cons "COLUMNS=1000" process-environment)))
-        (ignore-errors (call-process program nil '(t nil) nil "-k" ".")))
+        (unless (eql 0 (ignore-errors (call-process program nil '(t nil) nil "-k" ".")))
+          (when failed
+            (delete-region pages (point-max))
+            (funcall failed 'man))))
       (let ((now (buffer-hash)))
         (unless (equal now stamp)
           (save-restriction (narrow-to-region (point-min) pages) (setq entries (romacs-manuals-read--directory)))

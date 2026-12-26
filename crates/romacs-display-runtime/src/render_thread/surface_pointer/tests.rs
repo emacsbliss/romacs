@@ -182,15 +182,15 @@ fn each_button_releases_to_the_surface_it_pressed() {
     let button = |button, pressed, place: Option<f32>| SurfacePointerKind::Button { button, pressed, u: place, v: place };
     let mut pointers = SurfacePointers::default();
     let events = [
-        pointers.button(Some((1, 0.5, 0.5)), 1, true, 0),
-        pointers.button(Some((2, 0.5, 0.5)), 3, true, 0),
-        pointers.button(None, 1, false, 0),
-        pointers.button(None, 3, false, 0),
+        pointers.button(WINDOW, Some((1, 0.5, 0.5)), 1, true, 0),
+        pointers.button(WINDOW, Some((2, 0.5, 0.5)), 3, true, 0),
+        pointers.button(WINDOW, None, 1, false, 0),
+        pointers.button(WINDOW, None, 3, false, 0),
     ].concat();
     assert_eq!(events.iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(),
                [(1, button(1, true, Some(0.5))), (2, button(3, true, Some(0.5))), (1, button(1, false, None)), (2, button(3, false, None))]);
-    pointers.button(Some((1, 0.5, 0.5)), 1, true, 0);
-    pointers.button(Some((2, 0.5, 0.5)), 3, true, 0);
+    pointers.button(WINDOW, Some((1, 0.5, 0.5)), 1, true, 0);
+    pointers.button(WINDOW, Some((2, 0.5, 0.5)), 3, true, 0);
     let (_, events) = pointers.let_go(PointerResetReason::FocusLost);
     let reset = SurfacePointerKind::Reset(PointerResetReason::FocusLost);
     assert_eq!(events.iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(), [(1, reset), (2, reset)]);

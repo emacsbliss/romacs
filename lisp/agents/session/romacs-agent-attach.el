@@ -263,14 +263,12 @@ the lines after it waiting."
 
 (defun romacs-agent--connection-closed (session &optional refused)
   "Handle SESSION's attachment ending, delaying held notes if REFUSED."
-  ;; A run so short its supervisor left before answering: its journal has the rest.
   (with-demoted-errors "romacs-agent: after a run cut short: %S"
     (when (if (romacs-agent--per-turn-p session) (not (eq (romacs-agent-state session) 'idle))
             (and (not refused) (romacs-agent--launch-ended-p session)))
       (romacs-agent--caught-up-p session)))
   (remhash (romacs-agent-id session) romacs-agent--launched)
   (setf (romacs-agent-connection session) nil)
-  ;; What fails there never keeps it attached nor from attaching again.
   (unless (romacs-agent-caught-up session)
     (with-demoted-errors "romacs-agent: after a replay cut short: %S"
       (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session)))
@@ -284,10 +282,12 @@ the lines after it waiting."
                                                                   (t "detached"))))
     (romacs-agent--resume-promised session)
     (romacs-agent--reattach-later session)
-    ;; The harness gone (a turn cut, a restart asked for): a selection
-    ;; waiting for it takes effect.
+    ;; A selection waiting for this harness takes effect.
     (when (and romacs-agent--settle-function (romacs-agent-pending-selection session))
       (funcall romacs-agent--settle-function session)))
+  (when (and (eq (romacs-agent-state session) 'ended) (null (romacs-agent-connection session))
+             romacs-agent--recover-writes-function)
+    (funcall romacs-agent--recover-writes-function session))
   (if refused (romacs-agent--notes-again session t) (romacs-agent--held-host session)))
 
 (defun romacs-agent--resume-promised (session &optional tries refused)

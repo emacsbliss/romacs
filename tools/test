@@ -8,6 +8,9 @@
                                 -p PACKAGE, once for each, builds that package's Rust tests, not all, and every program
     tools/test compile          build every test and program, run nothing
 
+By default each stage uses one worker per available CPU. On a shared host set ROMACS_TEST_JOBS
+to a positive worker count. CARGO_BUILD_JOBS overrides that count for Cargo alone.
+
 --result DIR (target/test) gets the logs, Nextest's report (rust.xml) and result.json: the verdict, each
 stage's time and failures and what the job's cgroup used. Exit 0: passed. 1: a test, a linter or the build
 failed. 2: incomplete, for the reason it gives: it was stopped, a test ran out of time, the job of memory, a
@@ -47,7 +50,7 @@ import tool_env  # noqa: E402
 LINUX = sys.platform == 'linux'
 HOME = Path.home()
 CACHE = Path(os.environ.get('XDG_CACHE_HOME') or HOME / '.cache')
-SLOTS = max(1, min(12, (os.cpu_count() or 1) * 3 // 8))
+SLOTS = getattr(os, 'process_cpu_count', os.cpu_count)() or 1
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 SUITES = ('rust', 'ert', 'python')  # The stages that run tests.
 MEMORY = '14G'  # Clippy of the workspace alone takes 8.7 GiB.
@@ -99,7 +102,7 @@ def programs(wanted, missing):
     return env
 
 
-def prepared(scratch, compile_only):
+def prepared(scratch, compile_only, jobs=SLOTS):
     """The environment of every stage, private to this run. RuntimeError names all that is missing."""
     missing = []
     env = {name: value for name, value in os.environ.items() if KEPT.fullmatch(name)} | programs(BUILDERS, missing)
@@ -121,7 +124,8 @@ def prepared(scratch, compile_only):
     env.update(HOME=f'{scratch}/home', MAIL=f'{scratch}/home/mail', XDG_RUNTIME_DIR=f'{scratch}/run', TMPDIR=f'{scratch}/tmp',
                CARGO_HOME=os.environ.get('CARGO_HOME') or f'{HOME}/.cargo',
                RUSTUP_HOME=os.environ.get('RUSTUP_HOME') or f'{HOME}/.rustup',
-               CARGO_NET_OFFLINE='true', CARGO_INCREMENTAL='0', CARGO_BUILD_JOBS=str(SLOTS), ROMACS_NO_OWN_PAGES='1',
+               CARGO_NET_OFFLINE='true', CARGO_INCREMENTAL='0', ROMACS_NO_OWN_PAGES='1',
+               CARGO_BUILD_JOBS=os.environ.get('CARGO_BUILD_JOBS') or str(jobs),
                RUSTC_WRAPPER=env['ROMACS_SCCACHE'], SCCACHE_CLIENT_SIDE='1',
                SCCACHE_DIR=os.environ.get('SCCACHE_DIR') or f'{CACHE}/sccache',
                SCCACHE_MAX_FRAME_LENGTH=str(1 << 30),  # The default loses the largest crates.
@@ -203,7 +207,8 @@ def claimed(directory):
 class Run:
     """One run. Its result.json says `incomplete' until the last stage ended."""
 
-    def __init__(self, mode, out, memory):
+    def __init__(self, mode, out, memory, jobs=SLOTS):
+        self.jobs = jobs
         self.mode, self.out, self.memory, self.process, self.cancelled = mode, out, memory, None, None
         self.result = dict(mode=mode, verdict='incomplete', exit=2, reason='killed', memory_limit=memory, notes=[], stages=[])
         self.write()
@@ -319,7 +324,7 @@ class Run:
 
     def rust(self, expression):
         with self.report() as report:
-            code = self.call([*self.nextest, f'--test-threads={SLOTS}', '--retries=0', '--no-fail-fast', '--no-tests=fail',
+            code = self.call([*self.nextest, f'--test-threads={self.jobs}', '--retries=0', '--no-fail-fast', '--no-tests=fail',
                               '--status-level=fail', '--final-status-level=fail', '-E', expression])
             if code not in (0, 100) or not report.is_file():
                 raise RuntimeError(f'no Rust test matches {expression}' if code == 4 else
@@ -333,14 +338,14 @@ class Run:
         return len(cases), failed, [name for name in failed if name.endswith(': test timeout')]
 
     def ert(self, files):
-        return ert_files.run(ROOT, files, self.host, self.host.parent.parent / 'ert-worlds', self.out, SLOTS,
+        return ert_files.run(ROOT, files, self.host, self.host.parent.parent / 'ert-worlds', self.out, self.jobs,
                              lambda: self.cancelled)
 
     def python(self, files):
         """The outcome of the unittest FILES, a file at a time, each in a process and HOME of its own."""
         log, report = self.out / 'python.log', self.out / 'python.json'
         report.unlink(missing_ok=True)
-        code = self.call([sys.executable, '-B', 'tools/lib/python_tests.py', f'--jobs={SLOTS}', f'--report={report}', *files], log=log)
+        code = self.call([sys.executable, '-B', 'tools/lib/python_tests.py', f'--jobs={self.jobs}', f'--report={report}', *files], log=log)
         print(log.read_text(errors='replace'), end='', flush=True)
         rows = [python_tests.Row(**row) for row in json.loads(report.read_text())] if report.is_file() else []
         if [row.path for row in rows] != files or code != python_tests.verdict(rows):
@@ -411,7 +416,7 @@ def execute(run, scratch, args, found):
     run.result.update(identity)
     if run.result['dirty'] and run.mode in ('full', 'changed'):
         raise RuntimeError(f"{run.mode} judges a commit: commit the changes, or use `quick'")
-    environment = prepared(scratch, run.mode == 'compile')
+    environment = prepared(scratch, run.mode == 'compile', run.jobs)
     os.environ.clear()  # So no stage, nor what it starts, can see the caller's.
     os.environ.update(environment, ROMACS_BASE=trunk)
     tempfile.tempdir = None  # Read TMPDIR again.
@@ -444,6 +449,10 @@ def arguments():
         parser.error(f'wrong arguments for {args.mode}')
     if not re.fullmatch(r'[1-9][0-9]*[KMGT]?', args.mem):
         parser.error('--mem takes a count of bytes, or of K, M, G or T')
+    jobs = os.environ.get('ROMACS_TEST_JOBS')
+    if jobs and not re.fullmatch(r'[1-9][0-9]*', jobs):
+        parser.error('ROMACS_TEST_JOBS must be a positive integer')
+    args.jobs = int(jobs) if jobs else SLOTS
     return args
 
 
@@ -460,8 +469,8 @@ def main():
         found = checkout(args.mode, args.what)  # Before this run writes a file, which may be in the checkout.
     except Exception as error:
         found = error
-    run, reason, scratch = Run(args.mode, out, memory), None, None
-    print(f'test: {args.mode}, {SLOTS} tests at once, memory limit {run.memory}', flush=True)
+    run, reason, scratch = Run(args.mode, out, memory, args.jobs), None, None
+    print(f'test: {args.mode}, {run.jobs} tests at once, memory limit {run.memory}', flush=True)
     try:
         tool_env.prepare_shell(ROOT)
         for number in STOPS:

@@ -38,6 +38,11 @@ def test_misses(base, cand, files):
     return misses
 
 
+def instability(runs):
+    """The first repeat differing from the first run, if any."""
+    return next((first_difference(runs[0], run) for run in runs[1:] if run != runs[0]), None)
+
+
 def journey_verdict(base, cand, key):
     """('pass' | 'miss' | 'base-flaky' | 'missing', reason) for journey KEY."""
     b, c = base.get('journeys', {}).get(key), cand.get('journeys', {}).get(key)
@@ -45,14 +50,14 @@ def journey_verdict(base, cand, key):
         return 'missing', 'not in the baseline run'
     if b.get('error') or len(b.get('runs', [])) < 2:
         return 'base-flaky', f"baseline could not run it: {b.get('error')}"
-    if b['runs'][0] != b['runs'][1]:
-        return 'base-flaky', 'its two baseline runs differ: ' + first_difference(b['runs'][0], b['runs'][1])
+    if difference := instability(b['runs']):
+        return 'base-flaky', 'baseline runs differ: ' + difference
     if c is None:
         return 'miss', 'not in the candidate run'
     if c.get('error') or len(c.get('runs', [])) < 2:
         return 'miss', f"candidate could not run it: {c.get('error')}"
-    if c['runs'][0] != c['runs'][1]:
-        return 'miss', 'flaky on the candidate: ' + first_difference(c['runs'][0], c['runs'][1])
+    if difference := instability(c['runs']):
+        return 'miss', 'flaky on the candidate: ' + difference
     if c['runs'][0] != b['runs'][0]:
         return 'miss', first_difference(b['runs'][0], c['runs'][0])
     return 'pass', None
@@ -102,7 +107,10 @@ def compare(base, cand):
     empty = dict(units={}, files={}, loads={})
     base, cand = dict(base, ert=base.get('ert') or empty), dict(cand, ert=cand.get('ert') or empty)
     packages, interface = [], []
-    for name, unit in sorted(base['ert']['units'].items()):
+    units = base['ert']['units']
+    packages_run = {entry['package'] for entry in base.get('journeys', {}).values() if entry.get('package')}
+    for name in sorted(units.keys() | packages_run):
+        unit = units.get(name, {'files': []})
         passed, reasons, vacuous = unit_verdict(base, cand, name, unit)
         packages.append(dict(unit=name, passed=passed, reasons=reasons, vacuous=vacuous))
     for key, entry in sorted(base.get('journeys', {}).items()):
@@ -167,18 +175,19 @@ def run_summary(run):
     loads = ert.get('loads', {})
     lines.append(f"load checks: {len(loads)}, loaded {sum(v['loaded'] for v in loads.values())}")
     journeys = run.get('journeys', {})
+    differences = {k: instability(j['runs']) for k, j in journeys.items() if not j.get('error')}
     for display in sorted({k.split(':', 1)[0] for k in journeys}):
         for part, member in (('packages', True), ('interface', False)):
             keys = [k for k in journeys if k.startswith(display + ':')
                     and bool(journeys[k].get('package')) == member]
             ran = [k for k in keys if not journeys[k].get('error')]
-            stable = [k for k in ran if all(r == journeys[k]['runs'][0] for r in journeys[k]['runs'])]
+            stable = [k for k in ran if differences[k] is None]
             lines.append(f'{display} {part} journeys: selected={len(keys)} ran={len(ran)} stable={len(stable)} '
                          f'flaky={len(ran) - len(stable)} errors={len(keys) - len(ran)}')
     for key in sorted(journeys):
         entry = journeys[key]
         if entry.get('error'):
             lines.append(f"  couldn't run {key}: {entry['error'][:300]}")
-        elif any(r != entry['runs'][0] for r in entry['runs']):
-            lines.append(f"  flaky {key}: {first_difference(entry['runs'][0], entry['runs'][1])[:300]}")
+        elif differences[key]:
+            lines.append(f"  flaky {key}: {differences[key][:300]}")
     return '\n'.join(lines)

@@ -28,6 +28,8 @@
     (process-put (romacs-agent-connection session) 'romacs-agent-session id)
     session))
 
+(defalias 'romacs-agent-contact-tests--line (symbol-function 'romacs-agent--line))
+
 (defmacro romacs-agent-contact-tests--with (&rest body)
   "Run BODY with independent chats and echo their harness writes as inputs."
   (declare (indent 0))
@@ -324,7 +326,8 @@
       (should-error (romacs-agent-contact-tests--send peer) :type 'user-error)
       (romacs-agent-send sender "Another turn")
       (should-error (romacs-agent-contact-tests--send peer) :type 'user-error)
-      (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (signal 'quit nil))))
+      (cl-letf (((symbol-function 'romacs-agent--line) #'romacs-agent-contact-tests--line)
+                ((symbol-function 'process-send-string) (lambda (&rest _) (signal 'quit nil))))
         (should (eq (plist-get (romacs-agent-contact-tests--submit sender line) :status) 'unconfirmed)))
       (should-error (romacs-agent-contact-tests--send peer) :type 'user-error))))
 

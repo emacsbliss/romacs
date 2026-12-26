@@ -145,8 +145,11 @@ fn a_box_on_part_of_a_line_holds_its_letters_alone() {
             let on = window.blocks[at].bytes.clone();
             let Ok((frame, ends)) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), seed, None) else { panic!("the window is refused") };
             for glyph in frame.rows.glyphs() {
-                let (FrameGlyph::Char { x, y, width, height, byte: Some(byte), .. } | FrameGlyph::Shaped { x, y, width, height, byte: Some(byte), .. }) = glyph else { continue };
-                let middle = (x + width / 2.0, y + height / 2.0);
+                let (FrameGlyph::Char { x, y, width, height, byte: Some(byte), clip_rect: Some(area), .. } | FrameGlyph::Shaped { x, y, width, height, byte: Some(byte), clip_rect: Some(area), .. }) = glyph else { continue };
+                // What shows of the letter: a scrolled line has some left of the text area.
+                let (left, right) = (x.max(area.x), (x + width).min(area.right()));
+                if left >= right { continue; }
+                let middle = (f32::midpoint(left, right), y + height / 2.0);
                 // A header line may hide half of the first row.
                 if middle.1 < ends[0].origin_y { continue; }
                 let Some(row) = ends[0].rows.iter().find(|row| row.y + ends[0].origin_y <= middle.1 && middle.1 < row.y + ends[0].origin_y + row.height) else { continue };
