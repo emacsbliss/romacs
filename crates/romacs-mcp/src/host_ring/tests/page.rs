@@ -232,3 +232,12 @@ fn turn_end_anchors_only_accepted_steers_and_preserves_a_late_refusal() {
     cut(&mut store, 6, 7, &[2, 4, 7]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_late_success_needs_the_turn_end_to_show_an_unconfirmed_steer() {
+    let (dir, mut store) = steering("steer-late-success");
+    keep_one(&mut store, 6, "out", &completed());
+    keep_one(&mut store, 7, "out", &json!({"id":"turn/steer:4","result":{}}));
+    cut(&mut store, 6, 7, &[2, 4, 6, 7]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

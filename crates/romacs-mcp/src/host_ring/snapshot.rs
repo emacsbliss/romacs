@@ -101,14 +101,19 @@ impl TurnAnchors {
         };
         let Some((request, state)) = self.open_steers.get_mut(id) else { return false };
         insert_sorted_pair(&mut self.item_deps, seq, *request);
-        if matches!(state, Steer::Pending) && payload["error"].is_null() {
-            *state = Steer::Accepted(seq);
-        } else {
-            if let Steer::Shown(shown) = *state {
-                insert_sorted_pair(&mut self.item_deps, seq, shown);
+        match *state {
+            Steer::Pending if payload["error"].is_null() => {
+                let Some(end) = self.turn_end else {
+                    *state = Steer::Accepted(seq);
+                    return true;
+                };
+                // The decoder reports an unconfirmed prompt only after turn end.
+                insert_sorted_pair(&mut self.item_deps, seq, end);
             }
-            self.open_steers.remove(id);
+            Steer::Shown(shown) => insert_sorted_pair(&mut self.item_deps, seq, shown),
+            _ => {}
         }
+        self.open_steers.remove(id);
         true
     }
 
