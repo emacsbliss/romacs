@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'replace)
 (load "romacs-editing" nil t)
 
 (defvar interprogram-paste-function nil)
@@ -76,16 +77,26 @@
       (should (equal kill-ring '("AB" "external" "older"))))))
 
 (ert-deftest clipboard-quit-during-import-still-finishes-kill ()
-  (with-temp-buffer
-    (let* ((kill-ring nil) (kill-ring-yank-pointer nil)
-           (last-command nil) (published nil)
-           (save-interprogram-paste-before-kill t)
-           (interprogram-paste-function (lambda () (signal 'quit nil)))
-           (interprogram-cut-function (lambda (text) (setq published text))))
-      (insert "line\n")
-      (goto-char (point-min))
-      (condition-case nil (kill-line) (quit nil))
-      (should (equal (list (buffer-string) kill-ring published)
-                     '("\n" ("line") "line"))))))
+  (dolist (bulk '(t nil))
+    (with-temp-buffer
+      (let* ((kill-ring nil) (kill-ring-yank-pointer nil)
+             (last-command nil) (published nil) (reads 0)
+             (save-interprogram-paste-before-kill t)
+             (interprogram-paste-function
+              (lambda ()
+                (setq reads (1+ reads))
+                (when (= reads 3) (signal 'quit nil))))
+             (interprogram-cut-function (lambda (text) (setq published text))))
+        (insert "a\nb\nc\nd\n")
+        (goto-char (point-min))
+        (should (eq (condition-case nil
+                        (if bulk (kill-matching-lines ".")
+                          (while (not (eobp))
+                            (kill-region (point) (line-beginning-position 2))))
+                      (quit 'stopped))
+                    'stopped))
+        (should (equal (buffer-string) "d\n"))
+        (should (equal (car kill-ring) (if bulk "a\nb\nc\n" "c\n")))
+        (should (equal published (car kill-ring)))))))
 
 ;;; romacs-editing-clipboard-tests.el ends here
