@@ -164,12 +164,23 @@ fn the_press_after_one_that_ended_something_counts_at_once() {
 #[test]
 fn inhibit_quit_holds_the_first_press_off() {
     let (mut vm, mut keys) = host();
-    assert!(!call(&mut vm, &mut keys, 1, "(let ((inhibit-quit t)) (run 0.6))"));
-    assert!(keys.queue.len() == 1 && !vm.quit_input_pending(), "still that one key");
+    // It is on before a C-g is typed, however late that comes.
+    let (outcome, ended) = vm.host_lisp(|vm| {
+        vm.set_quit_variable("inhibit-quit", Value::TRUE);
+        assert!(!keys.press());
+        vm.eval_source_raw("(run 0.6)").expect("which ends nothing");
+        assert!(keys.queue.len() == 1 && !vm.quit_input_pending(), "still that one key");
+        vm.set_quit_variable("inhibit-quit", Value::NIL);
+        vm.eval_source_raw("(run 10)")
+    });
+    assert!(outcome.is_err() && ended.quit, "until it is let go");
     keys.read(1);
-    assert!(call(&mut vm, &mut keys, 2, "(let ((inhibit-quit t)) (run 10))"));
-    keys.read(1);
-    assert!(call(&mut vm, &mut keys, 1, "(progn (let ((inhibit-quit t)) (run 0.6)) (run 10))"), "until it is let go");
+    let (outcome, ended) = vm.host_lisp(|vm| {
+        vm.set_quit_variable("inhibit-quit", Value::TRUE);
+        assert!(!keys.press() && keys.press());
+        vm.eval_source_raw("(run 10)")
+    });
+    assert!(outcome.is_err() && ended.quit, "or a second one");
 }
 
 /// A wait looks at the press too, and one under `inhibit-quit` sleeps on.
@@ -177,9 +188,9 @@ fn inhibit_quit_holds_the_first_press_off() {
 fn a_wait_ends_for_the_first_press_unless_it_is_protected() {
     let (mut vm, mut keys) = host();
     for (inhibited, limit) in [(false, 10_000), (true, 900)] {
-        assert!(!keys.press());
         let held = vm.host_lisp_begins();
         vm.set_quit_variable("inhibit-quit", Value::from_bool(inhibited));
+        assert!(!keys.press());
         let began = Instant::now();
         vm.block(&WaitRecord::input(Vec::new(), Some(Duration::from_millis(limit)))).unwrap();
         let waited = began.elapsed();
