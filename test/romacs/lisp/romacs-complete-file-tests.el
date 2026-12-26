@@ -33,4 +33,21 @@
                   (should (member (buffer-string) '("lib/file" "libraries/file"))))))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-complete-retries-an-unreadable-directory ()
+  (let* ((dir (make-temp-file "complete-mode" t))
+         (default-directory (file-name-as-directory dir))
+         (completion-styles '(fzf)) (completion-category-defaults nil) (completion-category-overrides nil)
+         (list-files (lambda () (completion-all-completions "found" #'read-file-name-internal #'file-exists-p 5))))
+    (unwind-protect
+        (progn
+          (with-temp-file "found" (insert "here"))
+          (set-file-modes dir #o100)
+          (should-not (funcall list-files))
+          (set-file-modes dir #o700)
+          (should (equal (car (funcall list-files)) "found"))
+          (set-file-modes dir #o100)
+          (should-not (funcall list-files)))
+      (set-file-modes dir #o700)
+      (delete-directory dir t))))
+
 ;;; romacs-complete-file-tests.el ends here
