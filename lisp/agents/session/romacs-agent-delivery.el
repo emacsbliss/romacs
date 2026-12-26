@@ -153,7 +153,7 @@ When ATTACHED, let the replay finish before deciding."
 
 (defun romacs-agent--ended-p (session)
   "Whether SESSION's harness has ended, so no message goes until it is
-resumed (`romacs-agent--open' refuses one): its records say so, or it
+resumed (a new user message resumes it): its records say so, or it
 is neither attached, starting, nor has a supervisor's socket to attach
 to.  A per-turn harness's or a stopped one's never has: a message starts
 or resumes it.  A socket nothing listens on is found only by attaching."

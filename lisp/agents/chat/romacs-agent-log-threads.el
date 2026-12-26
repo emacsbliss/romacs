@@ -13,8 +13,8 @@
 ;; `romacs-agent-log-threads-of' reads worker rows once.  From then on
 ;; `romacs-agent-log-threads-change' takes one row at a time: what a thread
 ;; does replaces its row in place, however many there are.  Their lines make
-;; one card, each line a card of its own that joins the one above it: the
-;; view (romacs-agent-log-activity.el) writes only those that changed.
+;; a section, and the view (romacs-agent-log-activity.el) writes only those
+;; that changed.
 
 ;;; Code:
 
@@ -24,7 +24,7 @@
 (require 'romacs-agent-selection)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)
-(require 'romacs-ui-card)
+(require 'romacs-ui)
 (require 'romacs-working)
 
 (defconst romacs-agent-log-threads-cap 8
@@ -125,13 +125,10 @@ something."
               ((not (string-empty-p model))))
     (romacs-agent-ui--instance nil harness model nil)))
 
-;;; The card's lines
+;;; The section's lines
 
-(defconst romacs-agent-log-threads--state-columns 8
-  "The columns a title leaves for a state at least: what one at work says
-changes as it falls quiet, and its title stays.")
-(defconst romacs-agent-log-threads--title-column 5
-  "Where titles start: after the card's edge, a mark and a space.")
+(defconst romacs-agent-log-threads--title-column 3
+  "Where titles start, a heading's too: after a mark and a space.")
 
 (defun romacs-agent-log-threads-clip (text width)
   "A single line of TEXT that fits WIDTH."
@@ -147,44 +144,46 @@ changes as it falls quiet, and its title stays.")
   (or (plist-get row :title) "Delegated thread"))
 
 (defun romacs-agent-log-threads--line-room (width)
-  "The columns a title and a state share on a card WIDTH columns wide: two
-are free between them and two at the edge."
-  (max 2 (- width romacs-agent-log-threads--title-column 4)))
+  "The columns a title and a state share on a line WIDTH columns wide: two
+are free between them."
+  (max 2 (- width romacs-agent-log-threads--title-column 2)))
+
+(defun romacs-agent-log-threads--stand-in ()
+  "The room before a line's words that has no mark."
+  (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column)))
+
+(defun romacs-agent-log-threads-heading (title count &optional meta)
+  "The heading of the section TITLE of COUNT rows, META at its right edge."
+  (concat (romacs-agent-log-threads--stand-in) (propertize title 'face 'romacs-ui-muted)
+          " " (romacs-ui-tag (number-to-string count) :look 'muted) " " (romacs-ui-rule :align-to 'right :meta meta) "\n"))
 
 (defun romacs-agent-log-threads-row (mark title state kept width)
-  "A worker's line on a card WIDTH columns wide: MARK, two columns, TITLE,
-and STATE at the card's right edge.  TITLE leaves KEPT columns for STATE,
-which has all that TITLE does not take."
-  (let* ((room (romacs-agent-log-threads--line-room width))
+  "A worker's line WIDTH columns wide: MARK, two columns, TITLE, and STATE
+at the right edge.  TITLE leaves KEPT columns for STATE, which has all that
+TITLE does not take."
+  (let* ((room (if (string-empty-p state) (- width romacs-agent-log-threads--title-column) (romacs-agent-log-threads--line-room width)))
          ;; A title keeps eight columns.
-         (title (romacs-agent-log-threads-clip title (max 1 (- room (max 1 (min kept (- room 8)))))))
+         (title (romacs-agent-log-threads-clip title (max 1 (- room (max 0 (min kept (- room 8)))))))
          (state (romacs-agent-log-threads-clip state (- room (string-width title)))))
-    (concat mark (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column))
-            (propertize title 'romacs-agent-log-thread-title t)
-            (propertize " " 'display `(space :align-to (- right ,(+ 2 (string-width state))))) state)))
-
-(defun romacs-agent-log-threads--card (&rest parts)
-  "One line of the threads' card, of `romacs-ui-card's PARTS."
-  (apply #'romacs-ui-card nil :id 'romacs-agent-log-threads parts))
+    (concat mark (romacs-agent-log-threads--stand-in) (propertize title 'romacs-agent-log-thread-title t)
+            (unless (string-empty-p state)
+              (concat (propertize " " 'display `(space :align-to (- right ,(string-width state)))) state))
+            "\n")))
 
 (defun romacs-agent-log-threads--face (row)
   "The face of thread ROW's mark and state: a colour when it needs the user
 or failed."
   (cond ((romacs-agent-log-threads-asks-p row) 'romacs-agent-approval)
         ((romacs-agent-log-threads-failed-p row) 'romacs-agent-error)
-        (t 'romacs-ui-card-note)))
-
-(defun romacs-agent-log-threads-doing (words quiet)
-  "WORDS for what a worker at work does, dim once it is QUIET."
-  (if quiet (propertize words 'face 'romacs-ui-card-note) words))
+        (t 'romacs-ui-muted)))
 
 (defun romacs-agent-log-threads--state (row mark columns)
-  "What thread ROW, marked with MARK, does.  At its limit it says until when
-if that fits COLUMNS."
-  (let* ((key (romacs-agent-log-threads-key row))
+  "What thread ROW, marked with MARK, does; nothing when it works, which its
+mark says.  At its limit it says until when if that fits COLUMNS."
+  (let* ((key (romacs-agent-log-threads-key row)) (quiet (and mark (romacs-working-mark-silent-p mark)))
          (label (if (eq key 'watching) "Waits for a job" (romacs-agent-log-threads-label row mark)))
          (label (if (and (eq key 'limited) (> (length label) columns)) "Limit" label)))
-    (if (eq key 'working) (romacs-agent-log-threads-doing label (and mark (romacs-working-mark-silent-p mark)))
+    (if (and (eq key 'working) (not quiet)) ""
       (propertize label 'face (romacs-agent-log-threads--face row)))))
 
 (defun romacs-agent-log-threads--mark (row)
@@ -194,12 +193,10 @@ if that fits COLUMNS."
                 'face face)))
 
 (defun romacs-agent-log-threads-line (row mark width)
-  "Thread ROW's line on a card WIDTH columns wide, after MARK if it is at work."
+  "Thread ROW's line WIDTH columns wide, after MARK if it is at work."
   (let* ((title (romacs-agent-log-threads--title row))
          (state (romacs-agent-log-threads--state row mark (- (romacs-agent-log-threads--line-room width) (string-width title)))))
-    (romacs-agent-log-threads--card
-     :head (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state
-                                         (max romacs-agent-log-threads--state-columns (string-width state)) width))))
+    (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width)))
 
 ;;; The round
 
@@ -282,20 +279,18 @@ a new one.  `moved' when that changes which rows there are or their order,
   "The rows THREADS show."
   (take (romacs-agent-log-threads--room threads) (romacs-agent-log-threads-listed threads)))
 
-;;; What the card says of all of them
+;;; What is said of all of them
 
 (defun romacs-agent-log-threads-head (threads)
-  "The first line of THREADS' card: how many, and who waits or how they ended."
+  "The heading of THREADS: how many, and who waits or how they ended."
   (let ((total (romacs-agent-log-threads-total threads)) (asking (romacs-agent-log-threads-count threads 'asks))
         (done (romacs-agent-log-threads-count threads 'done)))
-    (romacs-agent-log-threads--card
-     :airy (and (romacs-agent-log-threads-listed threads) t)
-     :head (romacs-ui-card-head
-            (if (= total 1) "1 thread" (format "%d threads" total))
-            :meta (cond ((> asking 0) (propertize (format "%d waiting on you" asking) 'face 'romacs-working-waiting))
-                        ((not (romacs-agent-log-threads-over-p threads)) nil)
-                        ((= done total) "all done")
-                        ((> done 0) (format "%d done" done)))))))
+    (romacs-agent-log-threads-heading
+     "Threads" total
+     (cond ((> asking 0) (propertize (format "%d waiting on you" asking) 'face 'romacs-working-waiting))
+           ((not (romacs-agent-log-threads-over-p threads)) nil)
+           ((= done total) "all done")
+           ((> done 0) (format "%d done" done))))))
 
 (defun romacs-agent-log-threads--hidden (threads)
   "How many of THREADS without a row there are of each kind, as (KIND . N).
@@ -307,20 +302,19 @@ Once all ended the first line counts those that are done."
              when (> n 0) collect (cons kind n))))
 
 (defun romacs-agent-log-threads-more (threads width)
-  "The last line of THREADS' card, WIDTH columns wide, for those without a
-row: how many of each kind.  Nil for none.  Those that wait for something
-else are held up: the first line has who waits for the user."
+  "The last line of THREADS, WIDTH columns wide, for those without a row:
+how many of each kind, nil for none.  Those that wait for something else
+are held up: the first line has who waits for the user."
   (when-let* ((hidden (romacs-agent-log-threads--hidden threads)))
-    (romacs-agent-log-threads--card
-     :airy t
-     :footer (concat (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column))
-                     (romacs-agent-log-threads-clip
-                      (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
-                              (mapconcat (pcase-lambda (`(,kind . ,n))
-                                           (let ((words (format "%d %s" n (if (eq kind 'waiting) "held up" kind))))
-                                             (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
-                                         hidden ", "))
-                      (max 1 (- width romacs-agent-log-threads--title-column 2)))))))
+    (let ((line (romacs-agent-log-threads-clip
+                 (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
+                         (mapconcat (pcase-lambda (`(,kind . ,n))
+                                      (let ((words (format "%d %s" n (if (eq kind 'waiting) "held up" kind))))
+                                        (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
+                                    hidden ", "))
+                 (max 1 (- width romacs-agent-log-threads--title-column)))))
+      (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
+      (concat (romacs-agent-log-threads--stand-in) line "\n"))))
 
 (provide 'romacs-agent-log-threads)
 ;;; romacs-agent-log-threads.el ends here

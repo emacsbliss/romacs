@@ -548,7 +548,7 @@ a search leaves out what it does not list."
             (should-not (romacs-mail-identity-tests--tagged tag))
             (should (member "The list has changed; press g and look again" said))
             (call-interactively (key-binding "g"))
-            (should (romacs-mail-e2e--wait (lambda () (not romacs-mail-search--pending))))
+            (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-search-state-asked romacs-mail-search--state)))))
             (should (romacs-list-rows-grow))
             (romacs-mail-tag-all (list (list tag)))
             (should (member (concat "late-" (substring query 0 3)) (romacs-mail-identity-tests--tagged tag)))))))))
@@ -606,15 +606,15 @@ a search leaves out what it does not list."
     (index (cl-loop for n from 0 to romacs-mail-search-live-limit
                     collect (let ((n (number-to-string n))) (list (concat "9" n) (concat "more" n) (concat "More " n)))))
     (with-current-buffer (romacs-mail-identity-tests--search "subject:private" 1)
-      (romacs-mail-search--run "subject:more" t)
-      (should (romacs-mail-e2e--wait (lambda () romacs-mail-search--partial)))
+      (romacs-mail-search--run "subject:more" nil t)
+      (should (romacs-mail-e2e--wait (lambda () (romacs-mail-search-state-partial romacs-mail-search--state))))
       (goto-char (point-min))
       (romacs-mail-point-seen)
       (should (string-search "Not all of this shows" (cadr (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error))))
       (should-not (romacs-mail-identity-tests--tagged "all"))
       ;; What it says to do does it: a list read again has them all.
       (romacs-mail-search-refresh)
-      (should (romacs-mail-e2e--wait (lambda () (not (or romacs-mail-search--pending romacs-mail-search--partial)))))
+      (should (romacs-mail-e2e--wait (lambda () (not (or (romacs-mail-search-state-asked romacs-mail-search--state) (romacs-mail-search-state-partial romacs-mail-search--state))))))
       (should (romacs-list-rows-grow))
       (goto-char (point-min))
       (romacs-mail-point-seen)
@@ -821,7 +821,7 @@ The editor has asked for its mail, by `romacs-mail-connect'."
     (should (equal 0 (apply #'call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
                             (append (mapcan (lambda (dir) (list "-L" dir)) (copy-sequence load-path))
                                     '("-l" "romacs-mail-search" "--eval"
-                                      "(or (and (fboundp 'romacs-mail-desktop-show-rows) (fboundp 'romacs-mail-desktop-refused-p)) (kill-emacs 1))")))))))
+                                      "(or (and (fboundp 'romacs-mail-desktop-show-rows) (fboundp 'romacs-mail-desktop-refused)) (kill-emacs 1))")))))))
 
 (ert-deftest romacs-mail-identity-an-upgrade-that-ends-early-is-told ()
   "At once, and it is not begun again and again."

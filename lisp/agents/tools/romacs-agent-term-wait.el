@@ -324,15 +324,17 @@ Returns a JSON object when finished, or nil to keep waiting."
           (t (romacs-agent-term-wait--check-output-or-timeout watch now)))))
 
 (defun romacs-agent-term-wait--check-output-or-timeout (watch now)
-  "Check text match conditions and deadline for WATCH at NOW."
+  "Check text match conditions, the program's end and deadline for WATCH at NOW."
   (let* ((buf (plist-get watch :buffer))
-         (snap (and (or (plist-get watch :match) (plist-get watch :regex) (>= now (plist-get watch :deadline)))
+         ;; Not whether it runs: that can turn before its last text is here.
+         (end (cond ((or (plist-get watch :closed) (romacs-term-ended-p buf)) "exit")
+                    ((>= now (plist-get watch :deadline)) "timeout")))
+         (snap (and (or (plist-get watch :match) (plist-get watch :regex) end)
                     (romacs-agent-term-read-snapshot buf (plist-get watch :source) (plist-get watch :lines))))
          (text (and snap (plist-get snap :text)))
          (hit (and text (romacs-agent-term-wait--text-matches-p watch text))))
     (cond (hit (romacs-agent-term-wait--build-answer watch t hit (list "text" text)))
-          ((>= now (plist-get watch :deadline))
-           (romacs-agent-term-wait--build-answer watch nil "timeout" (list "text" (or text "")))))))
+          (end (romacs-agent-term-wait--build-answer watch nil end (list "text" (or text "")))))))
 
 (defun romacs-agent-term-wait--poll (watch)
   "Check WATCH; return `(RESULT)' and clean up when done, else nil."

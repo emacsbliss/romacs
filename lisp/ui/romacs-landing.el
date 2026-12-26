@@ -4,251 +4,320 @@
 
 ;;; Commentary:
 
-;; The Romacs mark, its red R and blue crescent, over the wordmark, at the
-;; top of the *Romacs* startup screen, drawn in braille cells (renderer in
-;; crates/romacs-logo).  Lisp draws a still frame into the buffer
-;; (`romacs--logo-frame') and registers it with lisp/ui/romacs-animate.el as
-;; a display element in every window of the frame that shows it.  On a GPU
-;; the display draws the element as a scene over those cells
-;; (render_thread/page_scenes in romacs-display-runtime): sparks spiral
-;; into the R, the crescent sends a wave through the ribbons and the
-;; letters rise in succession.  It plays once and then stands as its still
-;; frame, costing no more frames; the mark still tilts toward the pointer.
-;; Elsewhere braille dots spiral into place and a ring lights the
-;; letters.  Either way no Lisp runs per frame.  Where motion is off
-;; (`romacs-animation', `romacs-animate-motion-p') it stands still, on a
-;; GPU in its posed, lit still frame.  The launcher's buttons and the floating
-;; keys menu run the same commands. Style choices apply immediately.
+;; The startup page is shared by the panes showing *Romacs*.  Lay it out
+;; for the narrowest pane.  The page owns selection and navigation, and
+;; the user's landing hook owns the text after it.
 
 ;;; Code:
 
 (require 'keymap-popup)
-(require 'romacs-animate)
-(require 'romacs-glow)
-(require 'romacs-ui-motion)
+(require 'romacs-page)
 (require 'romacs-key-hint)
-(require 'button)
 (require 'romacs-editing-style)
+(require 'romacs-input)
+(require 'romacs-floater)
 
+(declare-function romacs-agent-show "romacs-agent-log" (session &optional action source))
+(declare-function romacs-browser "romacs-browser-mode" (url))
 (declare-function romacs-agent-start "romacs-agent-session" (cwd &optional prompt title provider options known))
 (declare-function evil-local-mode "evil-core" (&optional arg))
 (defvar evil-buffer-regexps)
 (defvar romacs-pane-header)
-(defvar romacs-floater-show-functions)
-(defvar romacs-floater-hide-functions)
 
 (defvar romacs-landing-hook nil
-  "Run in *Romacs* once its logo and controls are in place, with point
-after them, where further landing content goes.")
+  "Run once in *Romacs* with point after the page, for further content.")
 
-(defvar-local romacs-landing--drawn nil
-  "The last rendered (COLS ROWS ASPECT ACTIVE-STYLE START WINDOWS).")
+(defvar-local romacs-landing--end nil "End of the page, before any user content.")
+(defvar-local romacs-landing--drawn nil "Last layout, editing style and key revision.")
+(defvar-local romacs-landing--parent nil)
+(defvar-local romacs-landing--pins nil)
+(defvar-local romacs-landing--drafts nil)
 
-(defvar-local romacs-landing--epoch 0
-  "How many times the logo was restarted; the display restarts its motion
-at each.")
+(defface romacs-landing-headline '((t :family "Iosevka" :weight bold :height 1.55)) "The opening line.")
+(defface romacs-landing-body '((t :family "Iosevka" :height 1.06)) "A line of introduction.")
+(defface romacs-landing-label '((t :inherit romacs-ui-accent :weight bold :height 1.07)) "Section labels.")
+(defface romacs-landing-key '((t :inherit romacs-ui-muted :height 1.0)) "Local shortcuts.")
+(defface romacs-landing-name '((t :weight medium :height 1.0)) "An application.")
+(defface romacs-landing-question '((t :inherit romacs-landing-body :height 1.0)) "An example request.")
 
-(defvar-local romacs-landing--end nil
-  "End of the logo and controls, before content added by hooks.")
+(defconst romacs-landing--apps
+  '(("a" romacs-agent-start "New agent" agent romacs-ui-hue-1)
+    ("b" romacs-browser "Browser" web romacs-ui-hue-5)
+    ("m" romacs-mail "Mail" mail romacs-ui-hue-3)
+    ("l" library-ui "Library" library romacs-ui-hue-6)
+    ("g" gnosis-dashboard "Study" gnosis romacs-ui-hue-1)
+    ("s" romacs-term "Terminal" term romacs-ui-hue-4)
+    ("o" project-switch-project "Open project" worktree romacs-ui-hue-2)
+    ("f" find-file "Open file" text romacs-ui-hue-5)))
 
-(defface romacs-landing-emacs '((t :inherit romacs-landing-mark))
-  "Light and selection for Emacs-style editing." :group 'romacs-faces)
-(defface romacs-landing-vim '((t :inherit romacs-ui-hue-4))
-  "Light and selection for Vim editing." :group 'romacs-faces)
-(defface romacs-landing-hybrid '((t :inherit font-lock-keyword-face))
-  "Light and selection for hybrid editing." :group 'romacs-faces)
-(defface romacs-landing-choice '((t :weight bold))
-  "Active editing style in the launcher." :group 'romacs-faces)
-(defface romacs-landing-experimental '((t :inherit romacs-ui-muted :weight normal))
-  "Status of the modal editing styles." :group 'romacs-faces)
+(defconst romacs-landing--checkout
+  (concat "Clone https://github.com/romacs-org/romacs.git into a fresh directory, "
+          "or reuse a local clone without changing it. "))
 
-(defface romacs-landing-key '((t :inherit (keymap-popup-key help-key-binding)))
-  "Keys in the welcome launcher." :group 'romacs-faces)
+(defconst romacs-landing--prompts
+  (list
+   (list 'galaxies 'python "Build me two spiral galaxies I can crash into each other." "Python + Elisp"
+         (concat romacs-landing--checkout
+                 "Read doc/external-surfaces.org. Build a Python extension that draws two spiral "
+                 "galaxies in a Romacs buffer. Give them bright cores and long blue and amber tails. "
+                 "Let me drag, pause and replay the collision. Wire the controls together in Elisp. "
+                 "Test it, open it and show me the keys. Leave my init alone."))
+   (list 'city 'javascript "Turn my Git history into a city I can fly over." "JavaScript + Elisp"
+         (concat romacs-landing--checkout
+                 "Use the Romacs repository as the first example. Make a local 3D city in JavaScript "
+                 "with a district for each directory and a tower for each file. Height shows how often "
+                 "a file changed. Light the windows as I scrub through commits. Let me fly down to a "
+                 "building and see its path. Write an Elisp command called git-city that opens it in "
+                 "the Romacs browser for any local repo. Test it and show me the city. Keep all data local."))
+   (list 'trace 'rust "Clone Romacs and show me how a key turns into pixels." "Rust + Elisp"
+         (concat romacs-landing--checkout
+                 "Read ARCHITECTURE.md and trace one letter from my keyboard to the screen. "
+                 "Make me a short, illustrated tour in an Org buffer with links to the actual "
+                 "Elisp and Rust functions. Open it beside the code. Show me one place I can "
+                 "change the behavior live and one change that would need a rebuild."))
+   (list 'study 'study "Quiz me on the chapter I just read." "Library + Gnosis"
+         (concat "Help me pick a book from my Library. Quiz me on the chapter I just read, "
+                 "one question at a time. Draft Gnosis cards for what I miss."))))
+
+(defun romacs-landing--key (command)
+  "Return the current key for COMMAND."
+  (when-let* ((key (romacs-key-hint-key command)))
+    (propertize (romacs-key-hint-description key) 'face 'romacs-landing-key)))
+
+(defun romacs-landing--columns (room)
+  "Number of applications across ROOM pixels."
+  (let ((cols (/ room (max 1 (string-pixel-width "M")))))
+    (cond ((>= cols 80) 4) ((>= cols 40) 2) (t 1))))
+
+(defun romacs-landing--launcher (entry width)
+  "Draw ENTRY as a shortcut WIDTH pixels wide."
+  (pcase-let* ((`(,_ ,command ,name ,icon ,face) entry)
+               (glyph (romacs-icon icon face))
+               (key (romacs-landing--key command))
+               (label (propertize name 'face 'romacs-landing-name))
+               (gap (- width (string-pixel-width (concat " " glyph " " label " " key " "))))
+               (space (propertize " " 'display (list 'space :width (list (max 1 gap))))))
+    (romacs-page-item command (concat label space) :icon glyph :note key :help (symbol-name command))))
+
+(defun romacs-landing--grid (room entries)
+  "Group ENTRIES into rows fitting ROOM pixels."
+  (let* ((n (romacs-landing--columns room))
+         (width (- (/ (- room (* (1- n) (string-pixel-width "M"))) n) (if (= n 4) 0 5)))
+         (rows nil))
+    (while entries
+      (push (romacs-page-section (cadar entries) nil 'chips
+              (mapcar (lambda (item) (romacs-landing--launcher item width)) (seq-take entries n))) rows)
+      (setq entries (nthcdr n entries)))
+    (nreverse rows)))
+
+(defconst romacs-landing--tools
+  '(("v" romacs-landing-source "This screen" data romacs-ui-hue-5)
+    ("d" romacs-landing-game "Doom in C" model romacs-ui-hue-1)
+    ("e" romacs-landing-chat "Chat in Elixir" chat romacs-ui-hue-3)
+    ("r" romacs-landing-core "Rust core" rust romacs-ui-hue-1)))
+
+(defun romacs-landing-pin ()
+  "Add a shortcut for the lifetime of this welcome buffer."
+  (interactive)
+  (let* ((command (read-command "Add a command to Home: "))
+         (label (capitalize (subst-char-in-string ?- ?\s (symbol-name command)))))
+    (when (seq-find (lambda (entry) (eq (cadr entry) command)) (append romacs-landing--apps romacs-landing--tools romacs-landing--pins))
+      (user-error "That command is already on this page"))
+    (push (list nil command label 'live 'romacs-ui-hue-3) romacs-landing--pins)
+    (romacs-landing--draw)
+    (romacs-page-goto command command)))
+
+(defun romacs-landing-unpin ()
+  "Remove the selected custom shortcut."
+  (interactive)
+  (let* ((command (cadr (romacs-page-selected-name)))
+         (entry (seq-find (lambda (item) (eq (cadr item) command)) romacs-landing--pins)))
+    (unless entry (user-error "Select a shortcut you added first"))
+    (setq romacs-landing--pins (delq entry romacs-landing--pins))
+    (romacs-landing--draw)
+    (romacs-page-first)))
+
+(defun romacs-landing-source ()
+  "Read the Lisp that builds this page."
+  (interactive)
+  (find-function 'romacs-landing--sections))
+
+(defun romacs-landing-game ()
+  "See how the C extension draws its frames."
+  (interactive)
+  (romacs-browser "https://github.com/romacs-org/romacs-doom/blob/main/src/frames.c"))
+
+(defun romacs-landing-chat ()
+  "See how Jabber starts its Elixir application."
+  (interactive)
+  (romacs-browser "https://github.com/romacs-org/romacs-jabber/blob/main/daemon/lib/romacs_jabber/application.ex"))
+
+(defun romacs-landing-core ()
+  "See the garbage collector in the Rust core."
+  (interactive)
+  (romacs-browser "https://github.com/romacs-org/romacs/blob/master/crates/romacs-vm/src/gc.rs"))
+
+(defun romacs-landing--draft (example)
+  "Open an editable, unsent draft of EXAMPLE."
+  (let* ((id (car example))
+         (buffer (alist-get id romacs-landing--drafts)))
+    (unless (buffer-live-p buffer)
+      (setq buffer (generate-new-buffer (format " *Romacs draft %s*" id)))
+      (setf (alist-get id romacs-landing--drafts) buffer)
+      (with-current-buffer buffer
+        (romacs-landing-draft-mode)
+        (insert (nth 4 example))
+        (buffer-enable-undo)
+        (set-buffer-modified-p nil))
+      (romacs-input-create :owner (current-buffer) :buffer buffer :min-lines 6 :max-lines 9
+                           :side-inset 15 :bottom-inset 20 :foot-fn #'romacs-landing--draft-foot))
+    (pcase-dolist (`(,_ . ,other) romacs-landing--drafts)
+      (when-let* (((not (eq other buffer)))
+                  (session (romacs-input-buffer-session other))
+                  ((eq (romacs-input-session-window session) (selected-window))))
+        (romacs-input-hide session)))
+    (romacs-input-open (romacs-input-buffer-session buffer) (selected-window))))
+
+(defun romacs-landing--draft-foot (width)
+  "Describe draft keys within WIDTH columns."
+  (concat (when (>= width 48) (propertize "  Agent draft      " 'face 'romacs-ui-muted))
+          (romacs-key-hints '((romacs-landing-send . "Send") (romacs-input-session-quit . "Back")) nil width "     ")))
+
+(defun romacs-landing-send ()
+  "Start an agent with this draft after confirmation."
+  (interactive nil romacs-landing-draft-mode)
+  (let ((prompt (buffer-substring-no-properties (point-min) (point-max)))
+        (directory default-directory))
+    (when (string-blank-p prompt) (user-error "Write a request first"))
+    (when (yes-or-no-p "Send this request to a new agent? ")
+      (let ((session (romacs-agent-start directory prompt)))
+        (romacs-input-session-dismiss)
+        (romacs-agent-show session)))))
+
+(defvar-keymap romacs-landing-draft-mode-map
+  :parent romacs-floater-text-mouse-map
+  "C-c C-c" #'romacs-landing-send
+  "C-c C-k" #'romacs-input-session-dismiss)
+
+(define-derived-mode romacs-landing-draft-mode text-mode "Agent draft"
+  "Prepare a request without contacting a provider."
+  (visual-line-mode 1))
+
+(defun romacs-landing--open (action)
+  "Run ACTION in the current window or open its prompt for editing."
+  (if (consp action) (romacs-landing--draft action)
+    (call-interactively (or (command-remapping action) action))))
+
+(defun romacs-landing--line (key text &optional face)
+  "Show TEXT as a quiet line in FACE."
+  (romacs-page-section key nil 'chips
+    (list (romacs-page-item key (if face (propertize text 'face face) text) :action nil))))
+
+(defun romacs-landing--illustration (room)
+  "The static panorama for ROOM pixels, or a text title without images."
+  (let ((file (expand-file-name "images/romacs-landing.png" data-directory)))
+    (if-let* (((display-images-p)) ((file-readable-p file))
+              (image (create-image file 'png nil :scale 1 :width room
+                                   :height (max 1 (round (* room 17) 54)) :ascent 'center)))
+        (romacs-landing--line 'art (propertize " " 'display image))
+      (romacs-landing--line 'art "ROMACS" 'romacs-landing-headline))))
+
+(defun romacs-landing--request (example wide)
+  "One EXAMPLE with its language, using the full title on a WIDE page."
+  (pcase-let ((`(,id ,role ,text ,path ,_draft) example))
+    (romacs-page-item id (propertize (if wide text
+                                      (pcase id
+                                        ('galaxies "Crash two spiral galaxies.")
+                                        ('city "Fly over my Git history.")
+                                        ('trace "Trace a key to the screen.")
+                                        ('study "Quiz me on a chapter.")))
+                                    'face 'romacs-landing-question)
+                      :action example :icon (romacs-icon role 'romacs-ui-accent)
+                      :note path :help "Open an editable draft")))
+
+(defvar-local romacs-landing--show-styles nil)
 
 (defconst romacs-landing--styles
-  '((emacs "Emacs" romacs-landing-emacs romacs-landing-use-emacs)
-    (vim "Vim" romacs-landing-vim romacs-landing-use-vim)
-    (hybrid "Hybrid" romacs-landing-hybrid romacs-landing-use-hybrid))
-  "Style, compact label, ribbon face and command.")
+  '((emacs "Emacs" romacs-landing-use-emacs)
+    (vim "Vim" romacs-landing-use-vim)
+    (hybrid "Hybrid" romacs-landing-use-hybrid)))
 
-(defvar-local romacs-landing--showing-keys nil)
-(defvar-local romacs-landing--parent nil)
-(defvar-local romacs-landing--key-generation nil)
+(defun romacs-landing-key-style ()
+  "Show or hide the editing styles on the welcome page."
+  (interactive)
+  (setq romacs-landing--show-styles (not romacs-landing--show-styles))
+  (romacs-landing--draw)
+  (if romacs-landing--show-styles
+      (romacs-page-goto 'styles (nth 2 (assq romacs-editing-style romacs-landing--styles)))
+    (romacs-page-first)))
 
-(defun romacs-landing--style ()
-  (assq romacs-editing-style romacs-landing--styles))
+(defun romacs-landing--heading (id title)
+  "The heading TITLE of ID."
+  (romacs-landing--line id
+    (concat "\n" (propertize title 'face 'romacs-landing-label)
+            (when (eq id 'ask)
+              (concat "    " (romacs-key-hints '((romacs-page-open . "Edit prompt")) 'romacs-ui-caption))))))
 
-(defun romacs-landing--pad (text width &optional face)
-  (let ((line (truncate-string-to-width text width nil ?\s)))
-    (when face (add-face-text-property 0 (length line) face t line))
-    line))
+(defun romacs-landing--sections (room height)
+  "The sections of the page for ROOM by HEIGHT pixels."
+  (let ((gap (and (>= height 1140) "\n"))
+        (wide (>= room (* 83 (max 1 (string-pixel-width "M"))))))
+    (append
+     (list (romacs-landing--line 'space "")
+           (romacs-landing--illustration room)
+           (romacs-landing--line 'title "\nThink of Romacs as the computer."
+                                 'romacs-landing-headline)
+           (romacs-landing--line 'intro
+                       (if wide "Your browser, mail client and agents run here. You can change Romacs while it runs."
+                         "You and your agents can change Romacs while it runs.") 'romacs-landing-body)
+           (romacs-landing--line 'extend
+                       (concat (propertize (if wide "Write extensions in " "Extend it in ") 'face 'romacs-landing-body)
+                               (propertize "any language" 'face '(bold romacs-landing-body))
+                               (propertize (if wide " and glue them together with Elisp." ", with Elisp as the glue.")
+                                           'face 'romacs-landing-body)))
+           (romacs-landing--line 'core
+                       (if wide
+                           (concat gap "Even the Rust core is yours to change. Halfway through writing an email, "
+                                   "you can have an agent rewrite the garbage collector, rebuild Romacs and restart it. "
+                                   "You’re still halfway through the same email, undo history and all.")
+                         (concat gap "Change the Rust core mid-email. Rebuild, restart and "
+                                 "finish the same email, undo history and all."))
+                       'romacs-landing-body)
+           (romacs-landing--heading 'launch "Open"))
+     (romacs-landing--grid room romacs-landing--apps)
+     (romacs-landing--grid room romacs-landing--pins)
+     (list (romacs-landing--heading 'ask "Ask an agent")
+           (romacs-page-section 'prompts nil 'rows
+             (mapcar (lambda (item) (romacs-landing--request item wide)) romacs-landing--prompts))
+           (romacs-landing--heading 'custom "Look inside"))
+     (romacs-landing--grid room romacs-landing--tools)
+     (list (romacs-landing--line 'hint (concat "\n" (romacs-landing--hints (if wide "    " "  "))))
+           (when romacs-landing--show-styles
+             (romacs-page-section 'styles nil 'chips (mapcar #'romacs-landing--style-item romacs-landing--styles)))))))
 
-(defun romacs-landing--invoke (command)
-  "Run COMMAND in the pane where its button was activated."
-  (let ((window (and (mouse-event-p last-command-event)
-                     (posn-window (event-start last-command-event)))))
-    (cond ((and (window-live-p window) (eq (window-buffer window) (current-buffer)))
-           (select-window window))
-          ((not (eq (window-buffer) (current-buffer)))
-           (select-window (get-buffer-window (current-buffer))))))
-  (call-interactively (or (command-remapping command) command)))
+(defun romacs-landing--style-item (style)
+  "Show STYLE and mark the active choice."
+  (pcase-let ((`(,value ,name ,command) style))
+    (romacs-page-item command (if (eq value romacs-editing-style) (concat "✓ " name) name)
+                      :tone (when (eq value romacs-editing-style) 'accent)
+                      :note (unless (eq value 'emacs) "Experimental"))))
 
-(defun romacs-landing--button (command label)
-  "Make LABEL invoke COMMAND immediately, preserving its key hint."
-  (add-face-text-property 0 (length label) 'romacs-landing-word t label)
-  (make-text-button label nil 'follow-link t 'mouse-face 'highlight
-                    'romacs-landing-command command
-                    'action (lambda (_) (romacs-landing--invoke command))))
-
-(defun romacs-landing--entry (command label width &optional active)
-  "A key and LABEL, highlighting the ACTIVE choice."
-  (let* ((key (romacs-key-hint-key command))
-         (cap (if key (propertize (romacs-key-hint-description key) 'face 'romacs-landing-key) ""))
-         (text (concat "  " cap (if active
-                                   (propertize " • " 'face (nth 2 (romacs-landing--style)))
-                                 "   ")
-                       label))
-         (line (romacs-landing--pad text width 'romacs-layer-glass)))
-    (when active (put-text-property 0 (length line) 'romacs-landing-active t line))
-    (romacs-landing--button command line)))
-
-(defun romacs-landing--option (style width)
-  (pcase-let* ((`(,value ,short ,face ,command) style)
-               (active (eq value romacs-editing-style))
-               (name (if (< width 37) short (car (rassq value romacs-editing-style-names))))
-               (text (if active
-                         (propertize name 'face (list 'romacs-landing-choice face))
-                       (propertize name 'face 'romacs-landing-word)))
-               (label (if (or (eq value 'emacs) (< width 31)) text
-                        (concat (romacs-landing--pad text (- width 20))
-                                (propertize "Experimental" 'face 'romacs-landing-experimental)))))
-    (romacs-landing--entry command label width active)))
-
-(defun romacs-landing--section (icon title width entries &optional accent)
-  (let* ((face (or accent 'romacs-ui-rule-accent))
-         (glyph (romacs-icon icon face))
-         (heading (concat "  " (when glyph (concat glyph "  "))
-                          (propertize title 'face 'romacs-ui-section-heading))))
-    (append (list (romacs-landing--pad heading width)
-                  (romacs-ui-rule :width width :face face))
-            entries)))
-
-(defun romacs-landing--workspace (width)
-  (romacs-landing--section
-   'worktree "Workspace" width
-   (list (romacs-landing--entry 'romacs-agent-start "Start agent" width)
-         (romacs-landing--entry 'find-file "Open file" width)
-         (romacs-landing--entry 'project-switch-project "Open project" width))))
-
-(defun romacs-landing--editing (width)
-  (romacs-landing--section
-   'keyboard "Editing style" width
-   (mapcar (lambda (s) (romacs-landing--option s width)) romacs-landing--styles)
-   (nth 2 (romacs-landing--style))))
-
-(defun romacs-landing--hint (command label)
-  "Prefer the active global menu shortcut to a sequence under the leader."
-  (let ((key (and (eq command 'romacs-mode-menu)
-                  (seq-find (lambda (k) (eq (key-binding k) command))
-                            (where-is-internal command (current-global-map))))))
-    (when-let* ((binding (or key (romacs-key-hint-key command))))
-      (let ((hint (concat (propertize (romacs-key-hint-description binding) 'face 'romacs-landing-key)
-                          " " (propertize label 'face 'romacs-ui-muted))))
-        (if (eq command 'romacs-evil-leader) hint
-          (romacs-landing--button command hint))))))
-
-(defun romacs-landing--footer (width)
-  (let ((specs (list '(romacs-mode-menu "all keys") '(romacs-startup-screen-close "close")
-                     (if (eq romacs-editing-style 'emacs)
-                         (list 'romacs-landing-pause (romacs-key-hint-label 'romacs-landing-pause))
-                       '(romacs-evil-leader "leader"))
-                     '(romacs-tutorial "tutorial")))
-        (line ""))
-    (pcase-dolist (`(,command ,label) specs)
-      (when-let* ((hint (romacs-landing--hint command label)))
-        (let ((next (concat line (unless (string-empty-p line) "    ") hint)))
-          (when (<= (string-width next) width)
-            (setq line next)))))
-    line))
-
-(defun romacs-landing--controls (cols height)
-  "Render the launcher's two sections, stacked in a narrow pane."
-  (let* ((wide (>= cols 55))
-         (width (min cols (if wide 72 40)))
-         (right (if wide (min 40 (- width 23)) width))
-         (styles (romacs-landing--editing right))
-         (lines (cond (wide
-                       (cl-mapcar (lambda (a b) (concat a "   " b))
-                                  (romacs-landing--workspace (- width right 3)) styles))
-                      ((< height 19) styles)
-                      (t (append (romacs-landing--workspace width) (list "") styles))))
-         (tail (romacs-landing--footer cols)))
-    (mapconcat (lambda (line)
-                 (concat (make-string (max 0 (/ (- cols (string-width line)) 2)) ?\s) line))
-               (append lines (when (< width 31)
-                               (list (propertize "Vim/Hybrid · Experimental"
-                                                 'face 'romacs-landing-experimental)))
-                       (when (>= height 21) (list ""))
-                       (list tail))
-               "\n")))
-
-(defun romacs-landing--focus (windows)
-  "Remember the button focused in each of WINDOWS before replacing the launcher."
-  (cl-loop for window in windows
-           for command = (get-text-property (window-point window) 'romacs-landing-command)
-           when command collect (cons window command)))
-
-(defun romacs-landing--restore-focus (focus)
-  (pcase-dolist (`(,window . ,command) focus)
-    (when-let* ((pos (text-property-any (point-min) romacs-landing--end
-                                        'romacs-landing-command command)))
-      (set-window-point window pos))))
-
-(defun romacs-landing--replace (text windows)
-  "Make TEXT the logo's, keeping point and the window's start where they
-were relative to the text after it."
-  (let* ((inhibit-read-only t)
-         (inhibit-modification-hooks t)
-         (window (get-buffer-window (current-buffer) (selected-frame)))
-         (end (marker-position romacs-landing--end))
-         (delta (- (length text) (- end (point-min))))
-         (point (point))
-         (focus (romacs-landing--focus windows))
-         (start (and window (window-start window))))
-    (save-excursion
-      (goto-char (point-min))
-      (delete-region (point-min) end)
-      (insert text)
-      (set-marker romacs-landing--end (point)))
-    (goto-char (if (> point end) (+ point delta) (point-min)))
-    (romacs-landing--restore-focus focus)
-    (when (and start (> start end))
-      (set-window-start window (+ start delta) t))
-    (set-buffer-modified-p nil)))
-
-(defun romacs-landing--logo-rows (budget windows)
-  "Keep the mark above the floating menu in each of WINDOWS."
-  (let ((limit (min 31 budget)))
-    (when (and romacs-landing--showing-keys (frame-live-p romacs-landing--showing-keys))
-      (let ((top (cdr (frame-position romacs-landing--showing-keys))))
-        (dolist (window windows)
-          (let ((space (- top (nth 1 (window-pixel-edges window)))))
-            (setq limit (min limit (1- (/ space (default-line-height)))))))))
-    (max 1 limit)))
-
-(defun romacs-landing--layout (height controls windows)
-  "Return (TOP ROWS) to centre the mark and CONTROLS in HEIGHT lines."
-  (let* ((body (+ 2 (cl-count ?\n controls)))
-         (budget (- height body))
-         (margin (cond ((< height 21) 0) ((< height 32) 1) (t 3)))
-         (rows (romacs-landing--logo-rows (- budget margin) windows))
-         (top (max 0 (/ (- budget rows) 2))))
-    (list (if romacs-landing--showing-keys 0 top) rows)))
-
-(defun romacs-landing--margin (top)
-  "Give each of TOP rows a blank braille glyph.
-The renderer measures the animation offset from the first text glyph."
-  (apply #'concat (make-list top "⠀\n")))
+(defun romacs-landing--hints (separator)
+  "Welcome shortcuts in the active keymaps joined by SEPARATOR."
+  (let ((menu (seq-find (lambda (k) (eq (key-binding k) 'romacs-mode-menu))
+                        (where-is-internal 'romacs-mode-menu (current-global-map)))))
+    (string-join
+     (delq nil
+           (list (romacs-key-hints
+                  (append '((romacs-landing-pin . "Add shortcut"))
+                          (when romacs-landing--pins '((romacs-landing-unpin . "Remove")))
+                          '((romacs-tutorial . "Tutorial") (romacs-landing-key-style . "Key style")))
+                  'romacs-ui-caption nil separator)
+                 (when menu
+                   (concat (propertize (romacs-key-hint-description menu) 'face 'help-key-binding)
+                           (propertize " All keys" 'face 'romacs-ui-caption)))
+                 (romacs-key-hints '((romacs-startup-screen-close . "Close")) 'romacs-ui-caption)))
+     separator)))
 
 (defun romacs-landing--panes ()
   "Return the visible top-level panes that share this launcher."
@@ -258,30 +327,30 @@ The renderer measures the animation offset from the first text glyph."
 (defvar-local romacs-landing--margins nil
   "Entries (WINDOW ORIGINAL APPLIED EDGES) for panes padded by this launcher.")
 
-(defun romacs-landing--inherited-margin (window left)
-  "Find the padded pane split to create WINDOW with left margin LEFT."
-  (when (and (> left 0) (not (memq window (nth 5 romacs-landing--drawn))))
+(defun romacs-landing--inherited-margin (window margins)
+  "Find the padded pane split to create WINDOW with MARGINS."
+  (when (and (car margins) (not (memq window (car romacs-landing--drawn))))
     (pcase-let ((`(,x ,y ,right ,bottom) (window-pixel-edges window)))
       (cl-loop for entry in romacs-landing--margins
                for (source _ applied (x0 y0 x1 y1)) = entry
-               when (and (= applied left) (window-live-p source)
+               when (and (equal applied margins) (window-live-p source)
                          (eq (window-frame source) (window-frame window))
                          (<= x0 x right x1) (<= y0 y bottom y1))
                return entry))))
 
 (defun romacs-landing--pane (window)
-  "Return WINDOW, its unpadded width and its original left margin.
-An externally changed margin becomes the new baseline."
-  (let* ((left (or (car (window-margins window)) 0))
+  "Return WINDOW, its unpadded width and its original margins."
+  (let* ((margins (window-margins window))
          (saved (or (assq window romacs-landing--margins)
-                    (romacs-landing--inherited-margin window left)))
-         (base (if (eql left (nth 2 saved)) (cadr saved) left)))
-    (list window (+ (window-body-width window) (- left base)) base)))
+                    (romacs-landing--inherited-margin window margins)))
+         (base (if (equal margins (nth 2 saved)) (cadr saved) margins))
+         (pad (- (or (car margins) 0) (or (car base) 0))))
+    (list window (+ (window-body-width window) (* 2 pad)) base)))
 
 (defun romacs-landing--centre (windows)
-  "Centre the shared launcher in WINDOWS and return its column count."
+  "Centre the shared launcher in WINDOWS."
   (let* ((panes (mapcar #'romacs-landing--pane windows))
-         (width (min 401 (apply #'min (mapcar #'cadr panes)))))
+         (width (min 100 (apply #'min (mapcar #'cadr panes)))))
     (setq romacs-landing--margins
           (seq-filter (lambda (entry)
                         (let ((w (car entry)))
@@ -289,107 +358,59 @@ An externally changed margin becomes the new baseline."
                                (eq (window-buffer w) (current-buffer)))))
                       romacs-landing--margins))
     (pcase-dolist (`(,window ,available ,base) panes)
-      (let ((margins (window-margins window))
-            (left (+ base (/ (- available width) 2))))
-        (unless (= left (or (car margins) 0))
-          (set-window-margins window left (cdr margins)))
-        (when (> left base)
-          (push (list window base left (window-pixel-edges window))
-                romacs-landing--margins))))
-    (max 1 (1- width))))
+      (let* ((pad (/ (- available width) 2))
+             (desired (if (zerop pad) base
+                        (cons (+ pad (or (car base) 0)) (+ pad (or (cdr base) 0))))))
+        (unless (equal desired (window-margins window))
+          (set-window-margins window (car desired) (cdr desired)))
+        (when (> pad 0)
+          (push (list window base desired (window-pixel-edges window))
+                romacs-landing--margins))))))
 
-(defun romacs-landing--frame (_dt)
-  "Draw the still frame to fit every pane displaying the launcher."
-  (unless (eq (nth 3 romacs-landing--drawn) romacs-editing-style)
-    (romacs-landing--bind-style))
-  (let ((windows (romacs-landing--panes)))
-    (when windows
-      (let* ((cols (romacs-landing--centre windows))
-             (height (floor (apply #'min (mapcar (lambda (w) (window-body-height w t)) windows))
-                            (default-line-height)))
-             (controls (romacs-landing--controls cols height))
-             (layout (romacs-landing--layout height controls windows))
-             (margin (romacs-landing--margin (car layout)))
-             (rows (cadr layout))
-             (aspect (max 0.05 (min 2.0 (/ (float (frame-char-width)) (frame-char-height))))))
-        (setq romacs-landing--key-generation (romacs-key-hint-generation)
-              romacs-landing--drawn (list cols rows aspect romacs-editing-style
-                                           (+ (point-min) (length margin)) windows))
-        (romacs-landing--replace
-         (concat margin (romacs--logo-frame cols rows aspect) "\n\n"
-                 (unless romacs-landing--showing-keys controls)) windows)))))
-
-(defun romacs-landing--open-keys (frame _)
-  "Leave the space below the logo clear under a floating keys menu."
-  (when (eq (frame-parameter frame 'romacs-popup-kind) 'panel)
-    (when-let* ((owner (romacs-animate-buffer 'romacs-landing)))
-      (when (eq (window-buffer (selected-window)) owner)
-        (with-current-buffer owner
-          (setq romacs-landing--showing-keys frame)
-          (romacs-animate-redraw 'romacs-landing))))))
-
-(defun romacs-landing--close-keys (frame &optional _)
-  "Restore the landing controls when their panel is hidden or deleted."
-  (when-let* ((owner (romacs-animate-buffer 'romacs-landing)))
-    (with-current-buffer owner
-      (when (eq romacs-landing--showing-keys frame)
-        (setq romacs-landing--showing-keys nil)
-        (romacs-animate-redraw 'romacs-landing)))))
-
-(defun romacs-landing--cleanup ()
-  (remove-hook 'post-command-hook #'romacs-landing--refresh-style)
-  (remove-hook 'romacs-floater-show-functions #'romacs-landing--open-keys)
-  (remove-hook 'romacs-floater-hide-functions #'romacs-landing--close-keys)
-  (remove-hook 'after-delete-frame-functions #'romacs-landing--close-keys))
+(defun romacs-landing--draw ()
+  "Lay out the page once for all visible panes."
+  (when-let* ((windows (romacs-landing--panes)))
+    (with-selected-window (car windows)
+      (unless (eq (cadr romacs-landing--drawn) romacs-editing-style) (romacs-landing--bind-style))
+      (romacs-landing--centre windows)
+      (let* ((width (apply #'min (mapcar (lambda (w) (window-body-width w t)) windows)))
+             (height (apply #'min (mapcar (lambda (w) (window-body-height w t)) windows)))
+             (room (max 1 (- width (* 2 (romacs-ui-space 'l)))))
+             (focus (mapcar (lambda (w) (cons w (get-text-property (window-point w) 'romacs-page-action))) windows)))
+        (setq-local line-spacing (if (> height 1140) 0.22 0.05))
+        (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
+        (unless romacs-landing--end (romacs-landing--run-hook))
+        (pcase-dolist (`(,window . ,command) focus)
+          (when-let* (((and command (symbolp command)))
+                      (position (text-property-any (point-min) (point-max) 'romacs-page-action command)))
+            (set-window-point window position)))
+        (setq romacs-landing--drawn (list windows romacs-editing-style (romacs-key-hint-generation)))))))
 
 (defun romacs-landing--refresh-style (&rest _)
-  "Refresh the launcher when its visible panes, style or shortcuts change."
-  (when-let* ((owner (romacs-animate-buffer 'romacs-landing))
-              ;; After every command, the launcher shown or not.
-              ((get-buffer-window owner 'visible)))
-    (with-current-buffer owner
-      (when-let* ((drawn romacs-landing--drawn)
-                  (panes (romacs-landing--panes)))
-        (when (or (not (eq (nth 3 drawn) romacs-editing-style))
-                  (not (eql romacs-landing--key-generation (romacs-key-hint-generation)))
-                  (not (= (length panes) (length (nth 5 drawn))))
-                  (not (cl-subsetp panes (nth 5 drawn) :test #'eq)))
-          (with-selected-window (car panes)
-            (romacs-animate-redraw 'romacs-landing)))))))
+  "Update the visible launcher after a key, pane or editing style change."
+  (when-let* ((window (get-buffer-window "*Romacs*" 'visible)))
+    (with-current-buffer (window-buffer window)
+      (when (and romacs-landing--parent
+                 (or (not (eq (cadr romacs-landing--drawn) romacs-editing-style))
+                     (not (eql (nth 2 romacs-landing--drawn) (romacs-key-hint-generation)))
+                     (not (seq-set-equal-p (car romacs-landing--drawn) (romacs-landing--panes) #'eq))))
+        (romacs-landing--draw)))))
 
-(defun romacs-landing--element (_window)
-  "What the display draws in a window that shows the landing
-\(romacs-animate): the still frame's block below the top margin, and
-the logo's motion.  The display places it wherever the window scrolls."
-  (when romacs-landing--drawn
-    (list :start (nth 4 romacs-landing--drawn)
-          :cols (nth 0 romacs-landing--drawn) :rows (nth 1 romacs-landing--drawn)
-          :kind (list 'logo (nth 2 romacs-landing--drawn) romacs-landing--epoch
-                      (nth 2 (romacs-landing--style))))))
+(defun romacs-landing--resize (window)
+  "Reflow the page when WINDOW changes dimensions."
+  (when (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
+    (romacs-landing--draw)))
 
-(defun romacs-landing-pause ()
-  "Stop or restart the logo's motion."
-  (interactive)
-  (if (romacs-animate-paused-p 'romacs-landing)
-      (romacs-animate-resume 'romacs-landing)
-    (romacs-animate-pause 'romacs-landing))
-  (romacs-animate-redraw 'romacs-landing))
-
-(defun romacs-landing-restart ()
-  "Start the logo's motion over."
-  (interactive)
-  (setq romacs-landing--epoch (1+ romacs-landing--epoch))
-  (romacs-animate-resume 'romacs-landing)
-  (romacs-animate-redraw 'romacs-landing))
+(defun romacs-landing--cleanup ()
+  "Release the welcome page's hooks and draft buffers."
+  (remove-hook 'post-command-hook #'romacs-landing--refresh-style)
+  (dolist (entry romacs-landing--drafts)
+    (when (buffer-live-p (cdr entry)) (kill-buffer (cdr entry)))))
 
 (defun romacs-landing--choose (value)
   (romacs-save-editing-style value)
-  (romacs-landing--refresh-style)
-  (when-let* (((not (romacs-animate-paused-p 'romacs-landing)))
-              (hit (text-property-any (point-min) romacs-landing--end 'romacs-landing-active t)))
-    (romacs-ui-glow hit (next-single-property-change hit 'romacs-landing-active nil
-                                                     (marker-position romacs-landing--end))
-                    'romacs-flash :face (nth 2 (romacs-landing--style)) :ms 360)))
+  (if romacs-landing--show-styles (romacs-landing-key-style)
+    (romacs-landing--refresh-style)))
 
 (defun romacs-landing-use-emacs ()
   "Switch to Emacs bindings now and remember them."
@@ -408,33 +429,33 @@ the logo's motion.  The display places it wherever the window scrolls."
 
 (defvar-keymap romacs-landing-map
   :doc "Welcome commands in *Romacs*."
-  "SPC" #'romacs-landing-pause
-  "r" #'romacs-landing-restart
+  "+" #'romacs-landing-pin
+  "-" #'romacs-landing-unpin
+  "k" #'romacs-landing-key-style
   "t" #'romacs-tutorial
-  "f" #'find-file
-  "o" #'project-switch-project
-  "a" #'romacs-agent-start
+  "<mouse-1>" #'romacs-page-open-clicked
+  "<down-mouse-1>" #'ignore
+  "<home>" #'romacs-page-first
+  "<end>" #'romacs-page-last
   "E" #'romacs-landing-use-emacs
   "V" #'romacs-landing-use-vim
   "H" #'romacs-landing-use-hybrid)
 
-(defvar-keymap romacs-landing-modal-map
-  :doc "Keep the workspace leader available while the landing screen has focus."
-  :parent romacs-evil-prefix-map
-  "p" #'romacs-landing-pause)
+(dolist (app (append romacs-landing--apps romacs-landing--tools))
+  (keymap-set romacs-landing-map (car app) (cadr app)))
 
 (defun romacs-landing--bind-style ()
   "Keep local overrides while changing the landing screen's Space binding."
   (set-keymap-parent (current-local-map)
                      (make-composed-keymap
                       (if (eq romacs-editing-style 'emacs) romacs-landing-map
-                        (list romacs-landing-modal-map romacs-landing-map))
+                        (list romacs-evil-prefix-map romacs-landing-map))
                       romacs-landing--parent)))
 
 (defun romacs-landing--home-keymap ()
   (let ((map (make-sparse-keymap)))
     (keymap-popup-annotate map
-      :description (lambda () (concat "Romacs · " (cadr (romacs-landing--style))))
+      :description (lambda () (concat "Romacs · " (cadr (assq romacs-editing-style romacs-landing--styles))))
       :exit-key "C-g" :persistent nil
       :group "Workspace"
       romacs-agent-start "Start agent"
@@ -447,48 +468,44 @@ the logo's motion.  The display places it wherever the window scrolls."
       romacs-landing-use-hybrid "Hybrid · Experimental"
       :group "Welcome"
       romacs-tutorial "Tutorial"
-      romacs-landing-pause (lambda () (if (romacs-animate-paused-p 'romacs-landing)
-                                         "Resume" "Pause"))
-      romacs-landing-restart "Restart"
+      romacs-landing-pin "Add shortcut"
+      romacs-landing-unpin "Remove shortcut"
       romacs-startup-screen-close "Close")
     map))
 
 (defun romacs-landing--command-p (_symbol buffer)
-  "Whether BUFFER shows the logo these commands act on."
-  (buffer-local-value 'romacs-landing--end buffer))
+  "Whether BUFFER shows the welcome page."
+  (buffer-local-value 'romacs-landing--parent buffer))
 
-(dolist (command '(romacs-landing-pause romacs-landing-restart
-                   romacs-landing-use-emacs romacs-landing-use-vim romacs-landing-use-hybrid))
+(dolist (command '(romacs-landing-key-style romacs-landing-pin romacs-landing-unpin romacs-landing-game romacs-landing-chat
+                   romacs-landing-core romacs-landing-source romacs-landing-use-emacs romacs-landing-use-vim romacs-landing-use-hybrid))
   (put command 'completion-predicate #'romacs-landing--command-p))
 
 (defun romacs-landing ()
-  "Put the logo and its controls at the top of the current buffer, the
-startup screen, whose keymap becomes the parent of `romacs-landing-map';
-then run `romacs-landing-hook'."
+  "Set up the startup page, retaining the startup keymap as its parent."
   (setq-local evil-buffer-regexps '(("")))
   (when (bound-and-true-p evil-local-mode) (evil-local-mode -1))
-  (buffer-disable-undo)
   (setq romacs-landing--parent (current-local-map))
   (use-local-map (romacs-landing--home-keymap))
   (romacs-landing--bind-style)
-  (let ((inhibit-read-only t))
-    (goto-char (point-min))
-    (setq romacs-landing--end (copy-marker (point)))
-    (insert "\n\n")
-    (set-buffer-modified-p nil))
-  (setq cursor-type nil)
-  (when (and (display-graphic-p) (not noninteractive))
-    (setq-local romacs-pane-header nil)
-    (add-hook 'romacs-floater-show-functions #'romacs-landing--open-keys)
-    (add-hook 'romacs-floater-hide-functions #'romacs-landing--close-keys)
-    (add-hook 'after-delete-frame-functions #'romacs-landing--close-keys))
+  (romacs-page-mode 1)
+  (setq-local romacs-pane-header nil mode-line-format nil
+              romacs-page-open-function #'romacs-landing--open)
   (add-hook 'kill-buffer-hook #'romacs-landing--cleanup nil t)
   (add-hook 'post-command-hook #'romacs-landing--refresh-style)
-  (dolist (hook '(window-selection-change-functions window-buffer-change-functions))
-    (add-hook hook #'romacs-landing--refresh-style nil t))
-  (romacs-animate-start 'romacs-landing (current-buffer) 25 #'romacs-landing--frame
-                        #'romacs-landing--element)
-  (run-hooks 'romacs-landing-hook))
+  (add-hook 'window-size-change-functions #'romacs-landing--resize nil t)
+  (add-hook 'window-buffer-change-functions #'romacs-landing--resize nil t)
+  (when (romacs-landing--panes) (romacs-landing--draw)))
+
+(defun romacs-landing--run-hook ()
+  "Give user hooks the area after the first drawing of the page."
+  (let ((inhibit-read-only t))
+    (save-excursion
+      (goto-char (point-max))
+      (setq romacs-landing--end (copy-marker (point)))
+      (run-hooks 'romacs-landing-hook)
+      (set-marker-insertion-type romacs-landing--end t))
+    (set-buffer-modified-p nil)))
 
 (declare-function romacs-gui-loadup-startup-buffer "romacs-gui-command-line")
 (declare-function romacs-gui-loadup-startup-screen "romacs-gui-command-line")

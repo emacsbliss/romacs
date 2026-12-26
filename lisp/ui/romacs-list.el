@@ -164,13 +164,13 @@ the one before: point and the window's start are on what the row says."
 
 (defun romacs-list--back (spot &optional snap-row)
   "Where SPOT (`romacs-list--spot') is in the list drawn anew: its row,
-else the start of its line.  When SNAP-ROW is non-nil in a multi-line
-list, snap to the start of a row motion stops on."
+else the start of its line.  With SNAP-ROW, snap to a stop in a
+multi-line list or when a lost row would leave point past the last row."
   (or (romacs-list--find (car spot))
       (save-excursion
         (goto-char (point-min))
         (forward-line (1- (cdr spot)))
-        (if (not (and snap-row romacs-list-multiline))
+        (if (not (and snap-row (or romacs-list-multiline (and (car spot) (eobp)))))
             (point)
           (if-let* ((bounds (romacs-list-row-bounds)))
               (progn (goto-char (car bounds)) (romacs-list--to-text) (romacs-list--to-stop) (point))

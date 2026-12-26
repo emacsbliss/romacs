@@ -932,13 +932,14 @@ Theme settings apply immediately if:
       (and (eq custom--inhibit-theme-enable 'apply-only-user)
            (eq theme 'user))))
 
-(defun custom-push-theme (prop symbol theme mode &optional value)
+(defun custom-push-theme (prop symbol theme mode &optional value previous)
   "Record VALUE for face or variable SYMBOL in custom theme THEME.
 PROP is `theme-face' for a face, `theme-value' for a variable.
 
 MODE can be either the symbol `set' or the symbol `reset'.  If it is the
 symbol `set', then VALUE is the value to use.  If it is the symbol
 `reset', then SYMBOL will be removed from THEME (VALUE is ignored).
+PREVIOUS, if given, holds the variable's value before setting it, in a list.
 
 See `custom-known-themes' for a list of known themes."
   (unless (memq prop '(theme-value theme-face theme-icon))
@@ -967,15 +968,13 @@ See `custom-known-themes' for a list of known themes."
      (t
       (when (custom--should-apply-setting theme)
 	(unless old
-	  ;; If the user changed a variable outside of Customize, save
-	  ;; the value to a fake theme, `changed'.  If the theme is
-	  ;; later disabled, we use this to bring back the old value.
+          ;; Preserve an outside change for when the theme is disabled.
 	  ;;
 	  ;; For faces, we just use `face--new-frame-defaults' to
 	  ;; recompute when the theme is disabled.
 	  (when (and (eq prop 'theme-value)
 		     (boundp symbol))
-	    (let ((val (symbol-value symbol)))
+            (let ((val (if previous (car previous) (symbol-value symbol))))
 	      (unless (or
                        ;; We only do this trick if the current value
                        ;; is different from the standard value.

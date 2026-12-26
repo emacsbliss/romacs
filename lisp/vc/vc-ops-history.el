@@ -138,10 +138,15 @@ of each commit after BASE up to REVISION."
   (interactive (list (vc-ops-read-revision "Reset to: ")))
   (vc-ops--reset revision 'mixed))
 
-(defun vc-ops--tracked-changes (status)
-  "How many tracked files STATUS (the backend's `status') has changed."
-  (length (seq-uniq (mapcar (lambda (f) (plist-get f :file))
-                            (seq-remove (lambda (f) (eq (plist-get f :section) 'untracked)) (plist-get status :files))))))
+(defun vc-ops--tracked-changes (root status)
+  "The tracked files of ROOT that STATUS (the backend's `status') has
+changed, each with its changes as they are: its index entries' ids, and
+the file on disk."
+  (mapcar (lambda (entries)
+            (cons (vc-ops--on-disk root (car entries))
+                  (mapcar (lambda (f) (list (plist-get f :section) (plist-get f :old-oid) (plist-get f :new-oid))) (cdr entries))))
+          (seq-group-by (lambda (f) (plist-get f :file))
+                        (seq-remove (lambda (f) (eq (plist-get f :section) 'untracked)) (plist-get status :files)))))
 
 (defun vc-ops--hard-question (id lost overwritten)
   "The question before a hard reset to ID losing the changes of LOST files
@@ -153,6 +158,33 @@ and overwriting OVERWRITTEN untracked ones."
                                           (format ", overwriting %s in its way" (romacs-counted overwritten "untracked path")))))
                      "")))
 
+(defun vc-ops--hard-losses (root id finish then)
+  "Give THEN what a hard reset of ROOT to ID takes now, as (HEAD BRANCH
+CHANGED OVERWRITTEN): the tracked files with changes, as
+`vc-ops--tracked-changes' has them, and the untracked ones in the way."
+  (vc-ops-step
+   finish root 'status nil
+   (vc-ops-then
+    finish
+    (lambda (status)
+      (vc-ops-step
+       finish root 'ops-overwritten id
+       (vc-ops-then
+        finish
+        (lambda (overwritten)
+          (funcall then (list (plist-get status :oid) (plist-get status :branch)
+                              (vc-ops--tracked-changes root status)
+                              (mapcar (lambda (file) (vc-ops--on-disk root file)) overwritten))))))))))
+
+(defun vc-ops--reset-hard-as-asked (root id losses finish)
+  "Reset ROOT hard to ID, taking no more than LOSSES (`vc-ops--hard-losses'),
+what the question was about: refused if they changed.  Then FINISH."
+  (vc-ops--hard-losses
+   root id finish
+   (lambda (now)
+     (if (equal now losses) (vc-ops-step finish root 'ops-reset id 'hard finish)
+       (funcall finish "the files, HEAD or its branch changed meanwhile; left alone")))))
+
 (defun vc-ops--reset-hard-step (root revision finish)
   "Name REVISION once by its id, count what a hard reset of ROOT to it
 loses and overwrites, ask, and reset to that id; then FINISH."
@@ -162,18 +194,11 @@ loses and overwrites, ask, and reset to that id; then FINISH."
     finish
     (lambda (ids)
       (if-let* ((id (car ids)))
-          (vc-ops-step
-           finish root 'status nil
-           (vc-ops-then
-            finish
-            (lambda (status)
-              (vc-ops-step
-               finish root 'ops-overwritten id
-               (vc-ops-then
-                finish
-                (lambda (overwritten)
-                  (vc-ops-ask finish (vc-ops--hard-question id (vc-ops--tracked-changes status) (length overwritten))
-                              (lambda () (vc-ops-step finish root 'ops-reset id 'hard finish)))))))))
+          (vc-ops--hard-losses
+           root id finish
+           (lambda (losses)
+             (vc-ops-ask finish (vc-ops--hard-question id (length (nth 2 losses)) (length (nth 3 losses)))
+                         (lambda () (vc-ops--reset-hard-as-asked root id losses finish)))))
         (funcall finish (format "No revision %s" revision)))))))
 
 (defun vc-ops-reset-hard (revision)

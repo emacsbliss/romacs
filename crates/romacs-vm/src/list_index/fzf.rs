@@ -1,7 +1,8 @@
 //! One decoded source. Watch its spines and matched strings, never the
-//! result list Lisp may sort or splice. The prompt that last used it keeps it
-//! across collections, which then hold its lists alive: nothing the index
-//! names is freed, and no slot of it is reused.
+//! result list Lisp may sort or splice. It lasts as long as its lists do: a
+//! collection that finds them dead drops it, before their slots are reused.
+//! The prompt that last used it holds them alive, as a completion table can
+//! give each key a fresh list that nothing else holds.
 use super::{Kind, Stamp, Watch};
 use crate::{Value, Vm};
 use romacs_core::fzf::{CANCEL_STRIDE, Search};
@@ -22,10 +23,19 @@ pub(crate) struct Index {
     /// The stores into what it watches when it was read.
     stamp: Stamp,
     case: Option<(Value, bool, u64)>,
-    /// The minibuffer that last used it, if one did (`Vm::open_prompt`).
+    /// The minibuffer that last used it (`Vm::open_prompt`), until a
+    /// collection finds another or none.
     prompt: Option<[i64; 2]>,
     pub(crate) source: Source,
     pub(crate) search: Search,
+}
+
+impl Index {
+    /// Its unbroken lists, which reach every string it names, and its case
+    /// table.
+    fn holders(&self) -> impl Iterator<Item = Value> {
+        self.source.heads.into_iter().chain(self.case.map(|(table, ..)| table))
+    }
 }
 
 impl Vm {
@@ -46,25 +56,33 @@ impl Vm {
         true
     }
 
-    /// A collection starts: keep the corpus for the innermost prompt while
-    /// it is current, and hand its lists to the mark (`fzf_roots`). Else, or
+    /// A collection starts: a prompt that is no longer the innermost lets go
+    /// of the corpus. If that is out of date, or
     /// when objects are to move, drop it without walking its watches. The
     /// next search clears those bits in cancellable chunks before setting
     /// any new ones. Only slot numbers are used, never the objects. Reuse
     /// and compaction already clear the old bits.
     pub(crate) fn settle_fzf(&mut self) {
         let prompt = self.open_prompt();
-        let kept = self.list_indexes.fzf.as_ref().is_some_and(|index| {
-            prompt.is_some() && index.prompt == prompt && self.fzf_current(index) && !self.will_compact()
-        });
-        if !kept { self.list_indexes.fzf = None; }
+        let kept = self.list_indexes.fzf.take().filter(|index| self.fzf_current(index) && !self.will_compact());
+        self.list_indexes.fzf = kept.map(|index| Index { prompt: index.prompt.filter(|_| index.prompt == prompt), ..index });
     }
 
-    /// The unbroken lists the kept corpus was read from, which reach every
-    /// string it names, and its case table.
+    /// What the mark holds alive for the prompt.
     pub(crate) fn fzf_roots(&self) -> impl Iterator<Item = Value> {
-        self.list_indexes.fzf.iter().flat_map(|index| index.source.heads.into_iter().chain(index.case.map(|(table, ..)| table)))
+        self.list_indexes.fzf.iter().filter(|index| index.prompt.is_some()).flat_map(Index::holders)
     }
+
+    /// The mark is over and nothing is freed yet: drop the corpus unless its
+    /// lists and case table SURVIVE.
+    pub(crate) fn drop_dead_fzf(&mut self, survives: impl Fn(&Self, Value) -> bool) {
+        if self.list_indexes.fzf.as_ref().is_some_and(|index| !index.holders().all(|v| survives(self, v))) {
+            self.list_indexes.fzf = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_fzf(&self) -> bool { self.list_indexes.fzf.is_some() }
 
     /// Whether nothing was stored into what INDEX watches or a case table.
     fn fzf_current(&self, index: &Index) -> bool {

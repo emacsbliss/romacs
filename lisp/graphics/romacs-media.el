@@ -260,8 +260,9 @@ Going on while PAUSED is no playing."
 (defun romacs-media-quit ()
   "Stop playback and kill the media buffer."
   (interactive nil romacs-media-mode)
-  (romacs-surface-view--unwind)
-  (quit-window t))
+  (let ((player (current-buffer)))
+    (romacs-surface-view--unwind)
+    (if (eq player (window-buffer)) (quit-window t) (kill-buffer player))))
 
 (defvar-keymap romacs-media-mode-map
   :doc "Playback controls for `romacs-media-mode'."

@@ -57,7 +57,8 @@ pub fn upgrade(conn: &mut Connection) -> Result<(), MailError> {
 
 /// Whether the index has mail as a build from before left it.
 pub(super) fn is_old(conn: &Connection) -> Result<bool, MailError> {
-    let old = version(conn)? < THREAD_IDS_VERSION || !has_column(conn, "messages", "name")?;
+    let old = version(conn)? < THREAD_IDS_VERSION || !has_column(conn, "messages", "name")?
+        || crate::db::mailbox::needs_upgrade(conn)?;
     Ok(conn.prepare(if old { "SELECT 1 FROM messages" } else { "SELECT 1 FROM messages WHERE name IS NULL" })?.exists([])?)
 }
 

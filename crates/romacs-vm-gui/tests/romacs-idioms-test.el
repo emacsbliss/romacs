@@ -40,6 +40,8 @@
 
 (defconst romacs-idioms-test--anywhere
   '((romacs-mode-menu "universal mode menu; bound globally only while `romacs-mode-menu-mode' is enabled")
+    (romacs-mail "Open the mail dashboard from any buffer, including the welcome page")
+    (romacs-term "Open a terminal in the current directory from any buffer")
     (romacs-pass "password-store menu; global command bound in `romacs-pass-command-map'")
     (romacs-pass-copy "copy a password entry; global command bound in `romacs-pass-command-map'")
     (romacs-pass-otp "copy a TOTP code; global command bound in `romacs-pass-command-map'")

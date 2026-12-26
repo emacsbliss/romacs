@@ -220,8 +220,14 @@ function there is called only when the pointer comes to its stretch.  It may
 wait but not ask (=inhibit-interaction=), and what it returns after a command
 ran or its text or window changed is not shown.  A help that fails to show is
 told once in =*Messages*= and tried again when the text or the handler changes.
-A pane under a focused layer of its own, as a chat under its composer, is lit as
-the selected one is.
+A pane under a focused layer anchored to it (=romacs-layer-anchor=), as a chat
+under its composer or a page under the panel of its search, is the active one:
+it has the focus edge, the focused header and undimmed text.  A layer of the
+whole frame, as =M-x='s, takes the focus from every pane.
+
+A layer that hosts the minibuffer has it as tall as its rows are drawn, zoomed
+text included, and keeps the pixels =romacs-input-room=, a frame parameter
+=(ABOVE . BELOW)=, free around it.
 
 ** Unified pane headers (=romacs-pane-header=)
 
@@ -1192,8 +1198,11 @@ list's banner and the mail home.
   and small at the right what it does and since when.  What needs you is on
   top whatever its project: what asks and what failed or never started, on
   the only cards there are (the warning and the error surface), then what
-  ended and is still unread.  The header says when nothing does.  Below,
-  each project has a bold heading and folds; its counts show once it is
+  finished and awaits a new prompt or settlement.  Reading a result dims
+  it and leaves it in =Needs you=.  A thread finishing on the board stays
+  in =Working= for two seconds in case it resumes automatically.  Questions,
+  approvals and failures show at once.  The header says when nothing needs
+  you.  Below, each project has a bold heading and folds; its counts show once it is
   folded, as its rows say them while it is open.  Titles are in
   the text's own weight, dim at rest.  The selected row has an outline, the
   only outline there is, so a fill always means state.  Rows change in
