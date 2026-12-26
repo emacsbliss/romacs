@@ -343,12 +343,12 @@ stay where they were in their own message while it is there."
                                        (romacs-mail-author-palette msgs))))))
 
 (defun romacs-mail-show--mark-read (msgs)
-  "Mark those of MSGS, now shown, read that are not: no other of their
-thread, which can have come since."
-  (when-let* ((unread (seq-filter (lambda (m) (member "unread" (romacs-mail-message-tags m))) msgs)))
-    (romacs-mail-tag-query (romacs-mail-names-terms (mapcar #'romacs-mail-name unread)) nil '("unread"))
-    (when-let* ((on-read (and romacs-mail-show--message-id (romacs-mail-show--tree-op :read))))
-      (funcall on-read romacs-mail-show--message-id))))
+  "Mark only the unread mail in MSGS read, leaving later arrivals alone."
+  (when-let* ((unread (seq-filter (lambda (m) (member "unread" (romacs-mail-message-tags m))) msgs))
+              (names (mapcar #'romacs-mail-name unread)))
+    (let ((on-read (and (member romacs-mail-show--message-id names) (romacs-mail-show--tree-op :read))))
+      (romacs-mail-tag-query (romacs-mail-names-terms names) nil '("unread") nil
+                             (and on-read (funcall on-read romacs-mail-show--message-id))))))
 
 (defun romacs-mail-show--auto-open (msgs)
   "Open the HTML of MSGS when that is asked for, unless another mail is chosen."

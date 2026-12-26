@@ -26,11 +26,12 @@ command, says also that all of it was so already."
   (romacs-mail--tag (list "change" terms) add remove
                     (and told (lambda (count) (when (eql count 0) (romacs-mail--notify "No tag changed"))))))
 
-(defun romacs-mail-tag-query (query add remove &optional seen)
+(defun romacs-mail-tag-query (query add remove &optional seen failed)
   "Apply ADD and REMOVE tag lists to the messages QUERY matches, if any.
 With SEEN, which messages a search for it said it showed, to those: when
-others match by now, nothing changes and that is said."
-  (romacs-mail--tag (append (list "query" query) (and seen (list "shown" t "seen" seen))) add remove))
+others match by now, nothing changes and that is said.
+Call FAILED with no arguments on error."
+  (romacs-mail--tag (append (list "query" query) (and seen (list "shown" t "seen" seen))) add remove nil failed))
 
 (defun romacs-mail--look-again ()
   "What to say when the mail this view shows has changed."
@@ -38,9 +39,9 @@ others match by now, nothing changes and that is said."
     (if (commandp refresh) (substitute-command-keys (format "The list has changed; press \\[%s] and look again" refresh))
       "This mail has changed: look at it again")))
 
-(defun romacs-mail--tag (which add remove &optional done)
+(defun romacs-mail--tag (which add remove &optional done failed)
   "Apply ADD and REMOVE tag lists to the mail WHICH says, `tag' parameters.
-DONE is called with how many messages changed."
+Call DONE with how many messages changed, or FAILED with no arguments on error."
   (let ((again (romacs-mail--look-again)))
     (romacs-mail-request
      "tag" (apply #'romacs-agent-rpc-object
@@ -48,7 +49,8 @@ DONE is called with how many messages changed."
      (lambda (result err)
        (cond ((member (romacs-mail-error-kind err) '("changed" "not_found")) (romacs-mail--notify again 'error))
              (err (romacs-mail--notify (format "Tag failed: %s" (romacs-mail-error-text err)) 'error))
-             (done (funcall done (gethash "messages" result))))))))
+             (done (funcall done (gethash "messages" result))))
+       (when (and err failed) (funcall failed))))))
 
 (provide 'romacs-mail-tag)
 ;;; romacs-mail-tag.el ends here

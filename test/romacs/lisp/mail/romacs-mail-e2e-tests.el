@@ -598,6 +598,28 @@ FILE starts with a number, the minute it is from: later ones come later."
             (should (equal "later@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))))
       (delete-directory root t))))
 
+(ert-deftest romacs-mail-e2e-tree-failed-read-stays-unread ()
+  "Opening the first message fails to mark it read.  Back from its reply finds it."
+  (let ((root (make-temp-file "rmail-e2e-root-" t)))
+    (unwind-protect
+        (save-window-excursion
+          (romacs-mail-e2e--seed-maildir root)
+          ;; Block the Maildir rename without adding another message to the index.
+          (make-directory (expand-file-name "Work/Inbox/cur/1000.1:2,S" root))
+          (romacs-mail-e2e--with-daemon root "allowed@example.org"
+            (romacs-mail-e2e--indexed 3)
+            (set-buffer (romacs-mail-tree "e2e-root-1@example.org"))
+            (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+            (romacs-mail-point-seen)
+            (save-window-excursion (romacs-mail-tree-show-message))
+            (romacs-mail-tree-next-matching)
+            (should (romacs-mail-e2e--wait (lambda () (and (rassq 'error e2e-toasts)
+                                                           (not (romacs-mail-view-asked-p "tree"))))))
+            (should (equal "e2e-reply-1@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))
+            (romacs-mail-tree-previous-unread)
+            (should (equal "e2e-root-1@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-mail-e2e-tree-navigation-after-last-unread ()
   "Reading the last unread message removes search dimming and frees navigation."
   (let ((root (make-temp-file "rmail-e2e-root-" t)))
