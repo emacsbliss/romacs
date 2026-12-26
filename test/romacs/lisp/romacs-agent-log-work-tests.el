@@ -413,6 +413,64 @@
       (unless ends (draw :type 'done :duration 9))
       (should (romacs-agent-log-work-tests--says "Fix it\n\n▸ Work .*1.*9s\n\nDo not deploy\\. ?\nTests finished\\.")))))
 
+(defun romacs-agent-log-work-tests--codex (offset phase text)
+  "Draw a Codex reply at OFFSET with PHASE and TEXT in the current chat."
+  (let* ((body (romacs-agent-log-tests--input "type" "output_text" "text" text))
+         (payload (romacs-agent-log-tests--input "type" "message" "role" "assistant" "phase" phase "content" (vector body)))
+         (line (json-serialize (romacs-agent-log-tests--input "type" "response_item" "payload" payload))))
+    (dolist (event (romacs-agent-codex-history--page-events (list (list 'line 0 offset line)) t t))
+      (romacs-agent-log-draw romacs-agent-log--session event))))
+
+(ert-deftest romacs-agent-log-work-keeps-short-finals-around-a-steer ()
+  (romacs-agent-log-work-tests--with
+    (setf (romacs-agent-harness session) 'codex)
+    (draw :type 'input :text "Count")
+    (romacs-agent-log-work-tests--codex 100 "commentary" "Checking.")
+    (romacs-agent-log-work-tests--codex 300 "final_answer" "One.")
+    (draw :type 'input :text "Next" :steer t)
+    (romacs-agent-log-work-tests--codex 600 "final_answer" "Two.")
+    (draw :type 'done)
+    (goto-char (point-min))
+    (should (invisible-p (1- (search-forward "Checking."))))
+    (dolist (text '("One." "Next" "Two."))
+      (should-not (invisible-p (1- (search-forward text)))))))
+
+(ert-deftest romacs-agent-log-work-keeps-codex-page-replies-distinct ()
+  (romacs-agent-log-work-tests--with
+    (setf (romacs-agent-harness session) 'codex)
+    (setq romacs-agent-log--from 'transcript)
+    (romacs-agent-log-work-tests--codex 300 "final_answer" "Fixed.")
+    (draw :type 'done)
+    (romacs-agent-log--draw-above
+     session nil
+     (lambda ()
+       (romacs-agent-log-draw session '(:type input :text "Fix it"))
+       (romacs-agent-log-work-tests--codex 100 "commentary" "Checking.")))
+    (goto-char (point-min))
+    (should (invisible-p (1- (search-forward "Checking."))))
+    (should-not (invisible-p (1- (search-forward "Fixed."))))))
+
+(ert-deftest romacs-agent-log-work-keeps-claude-root-across-child-output ()
+  (romacs-agent-log-work-tests--with
+    (setq romacs-agent-log--from 'transcript)
+    (draw :type 'delta :message "root" :text "Tests finished.")
+    (draw :type 'message-end :message "root")
+    (draw :type 'done)
+    (romacs-agent-log--draw-above
+     session nil
+     (lambda ()
+       (romacs-agent-log-draw session '(:type input :text "Check release"))
+       (romacs-agent-log-draw session '(:type tool :state started :id "a" :name "Agent"))
+       (romacs-agent-log-draw session '(:type delta :message "root" :text "Do not deploy."))
+       (let* ((block (romacs-agent-log-tests--input "type" "text" "text" "Child result."))
+              (child (romacs-agent-log-tests--input "id" "child" "content" (vector block))))
+         (dolist (event (romacs-agent--claude-message-events child "a" nil))
+           (romacs-agent-log-draw session event)))))
+    (goto-char (point-min))
+    (should (invisible-p (1- (search-forward "Child result."))))
+    (should-not (invisible-p (1- (search-forward "Do not deploy."))))
+    (should-not (invisible-p (1- (search-forward "Tests finished."))))))
+
 ;; Defect: a call that says its input again as it ends is counted twice when
 ;; a page ends in it.
 (ert-deftest romacs-agent-log-work-counts-a-call-cut-by-a-page-once ()
