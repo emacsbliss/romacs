@@ -8,7 +8,8 @@
 ;; of the mail that was at its point when a command last finished in it, or
 ;; when the view was first drawn.  With another there, `romacs-mail-point'
 ;; signals an error that names it, and has it seen: the next command acts.
-;; How point moved does not matter, nor who drew the view.
+;; How point moved does not matter, nor who drew the view.  A command given up as
+;; it reads ends here too, and has nothing seen (`romacs-mail-point-keep').
 ;;
 ;; A command that rids a view of its mail goes to the next one itself.  Only
 ;; what a filter's own answer shows may take the seen mail's place unasked.
@@ -17,6 +18,8 @@
 ;; point may have worked the menu alone: it has nothing seen.
 
 ;;; Code:
+
+(declare-function romacs-list-rows-keep-place "romacs-list-rows" (window &optional now))
 
 (defvar-local romacs-mail-point-function nil
   "Function of no argument returning the mail at point, or nil:
@@ -29,6 +32,13 @@
   "What each window's user saw at its point: (NAME REQUEST NEW), by window.
 The answer to REQUEST may take its place; NEW while the command that asked
 runs.  That of t is for windows with none.")
+
+(defvar-local romacs-mail-point-keep-function #'romacs-list-rows-keep-place
+  "Function of a window that shows this view: a function that has it there again,
+on its mail, however the view was drawn meanwhile.")
+(defvar-local romacs-mail-point--kept nil
+  "Whether a window was put back here (`romacs-mail-point-keep') and no command
+has begun since.")
 
 (defvar-local romacs-mail-point--menu nil
   "What a menu opened here has under it, until the command that closes it ends:
@@ -85,7 +95,8 @@ the one that was seen in this window: then it is from now on."
   (when romacs-mail-point--menu (setcdr romacs-mail-point--menu nil)))
 
 (defun romacs-mail-point--begins ()
-  "Under a menu, note the mail at point as a command begins."
+  "Note that a command begins, and under a menu the mail at point then."
+  (setq romacs-mail-point--kept nil)
   (when romacs-mail-point--menu (setcar romacs-mail-point--menu (romacs-mail-point-name))))
 
 (defun romacs-mail-point--menu-only-p ()
@@ -102,11 +113,25 @@ the one that was seen in this window: then it is from now on."
   (clrhash romacs-mail-point--seen)
   (when name (romacs-mail-point--see t name)))
 
-(defun romacs-mail-point-saved ()
-  "The name of the mail a restart is to come back to: the one seen here."
-  (or (car (gethash (get-buffer-window nil t) romacs-mail-point--seen))
+(defun romacs-mail-point-keep (window)
+  "A function that has WINDOW, which shows this view, there again, once what is
+to be typed over it is given up.  That shows its user no other mail: they still
+saw the one they did, and are told if point cannot be on that."
+  (let ((view (current-buffer)) (back (funcall romacs-mail-point-keep-function window))
+        (saw (romacs-mail-point-saved window)))
+    (lambda ()
+      (funcall back)
+      (when (and saw (buffer-live-p view) (window-live-p window))
+        (with-current-buffer view
+          (romacs-mail-point--see window saw)
+          (setq romacs-mail-point--kept t))))))
+
+(defun romacs-mail-point-saved (&optional window)
+  "The name of the mail a restart is to come back to: the one seen here, in
+WINDOW or one that shows this view."
+  (or (car (gethash (or window (get-buffer-window nil t)) romacs-mail-point--seen))
       (car (gethash t romacs-mail-point--seen))
-      (romacs-mail-point-name)))
+      (romacs-mail-point-name window)))
 
 (defun romacs-mail-point-drawn (&optional request)
   "Note what each window of this view, just drawn, has at point.
@@ -130,6 +155,7 @@ Each command ends with this; Lisp that moves point and then acts calls it."
     (when-let* ((window (romacs-mail-point--window))
                 ;; The command an argument is for is still to come.
                 ((null prefix-arg))
+                ((not romacs-mail-point--kept))
                 ;; A macro that starts runs this hook before its first key.
                 ((not (and executing-kbd-macro (eql executing-kbd-macro-index 0)))))
       (pcase-let ((`(,was ,request ,new) (gethash window romacs-mail-point--seen)))

@@ -367,7 +367,11 @@ rest of KEYS would go, and the prompt wait for ever."
          (romacs-mail-home--draw)
          (let ((window (selected-window)) (home (current-buffer)) (dos nil) (wrong nil))
            (cl-labels ((preview () (get-buffer "*romacs-mail-search*"))
-                       (found () (and (preview) (with-current-buffer (preview) (romacs-list-shown-rows))))
+                       (found () (let ((typed (minibuffer-contents-no-properties)))
+                                  (and (preview)
+                                       (with-current-buffer (preview)
+                                         (and (equal typed (romacs-mail-search--query))
+                                              (romacs-mail-search-state-settled-p romacs-mail-search--state) (romacs-list-shown-rows))))))
                        (key (do) (lambda () (interactive) (condition-case err (funcall do) (error (push err wrong)))))
                        (search (keys &rest does)
                          ;; One within another has its keys in the same map.

@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-identity-tests)
+  (require 'romacs-mail-place-tests)
   (require 'romacs-mail-home-tests))
 
 (defvar romacs-mail-search-field-tests--wrong nil "What went wrong under a key of `--type'.")
@@ -52,8 +53,7 @@ follows it, in the window asked from, shows all that the text finds there."
 
 (defun romacs-mail-search-field-tests--type (keys &rest does)
   "Type KEYS, where each <f6> does the next of DOES, a function, and <f5>
-waits until what is typed has its answer.  Then end as the command loop
-does: a macro that quits runs no hook after it."
+waits until what is typed has its answer."
   (setq romacs-mail-search-field-tests--wrong nil)
   (cl-flet ((key (do) (lambda () (interactive)
                         (condition-case err (funcall do) ((error quit) (push err romacs-mail-search-field-tests--wrong))))))
@@ -62,8 +62,7 @@ does: a macro that quits runs no hook after it."
           (local-set-key [f5] (key (lambda () (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--asked-p)))))
           (local-set-key [f6] (key (lambda () (funcall (pop does))))))
       (condition-case nil (execute-kbd-macro (kbd keys)) (quit nil))))
-  (should-not romacs-mail-search-field-tests--wrong)
-  (with-current-buffer (window-buffer) (run-hooks 'post-command-hook)))
+  (should-not romacs-mail-search-field-tests--wrong))
 
 (defun romacs-mail-search-field-tests--subjects ()
   "The first words of the subjects this list shows, each once."
@@ -207,6 +206,72 @@ rows and columns: rows read again may have less text before them."
         (romacs-mail-search-field-tests--same keys))
       (with-selected-window other
         (romacs-mail-search-field-tests--same "/ boats <f5> C-g")))))
+
+(defun romacs-mail-search-field-tests--deletes (keys said &rest does)
+  "With m109 seen at row 10 of 30, type KEYS with DOES and check that `d' then
+deletes that mail or, with SAID, first says that it is another's turn."
+  (let ((list (current-buffer)))
+    (romacs-mail-search-field-tests--scroll-to 4)
+    (romacs-mail-place-tests--go "m109")
+    (romacs-mail-point-seen)
+    (apply #'romacs-mail-search-field-tests--type keys does)
+    (should (eq (window-buffer) list))
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (romacs-list-rows--freshen t)
+    (should (equal (list keys said) (list keys (and (romacs-mail-place-tests--deletes-only "m109") t))))))
+
+;; Red when a reader has the place it came from by a number of the index before:
+;; `d' then deletes the mail that has that number now.
+(ert-deftest romacs-mail-search-field-given-up-over-a-new-index-is-on-its-mail ()
+  (dolist (late '(nil t))
+    (dolist (keys (if late '("s boats <f5> <f6> C-g" "/ <f6> C-g" "/ boats <f5> <f6> C-g")
+                    '("s boats <f5> <f6> C-g" "E C-a C-k boats <f5> <f6> C-g" "s <f6> C-g" "E <f6> C-g" "/ <f6> C-g" "l <f6> C-g")))
+      (romacs-mail-search-field-tests--with 30
+        (let ((other (split-window)))
+          (with-selected-window other (romacs-mail-place-tests--go "m123"))
+          (romacs-mail-search-field-tests--deletes
+           keys nil
+           (lambda ()
+             ;; The list hears of the new index before the search is given up, or after.
+             (let ((romacs-mail-reconnect-functions (unless late romacs-mail-reconnect-functions)))
+               (rebuild (cl-loop for n below 30 collect (list (number-to-string (+ 300 n)) (format "new%d" n) "New"))
+                        (romacs-mail-search-field-tests--mails 30))
+               (when late (run-at-time 0 nil #'romacs-mail-search--on-reconnect)))))
+          (should (equal (list keys "m123") (list keys (romacs-mail-place-tests--id other)))))))))
+
+;; Red when a mail that went while something was typed leaves another selected,
+;; and the next command acts on that.
+(ert-deftest romacs-mail-search-field-given-up-selects-no-other-mail ()
+  (dolist (keys '("s boats <f5> <f6> C-g" "/ <f6> C-g" "/ boats <f5> <f6> C-g"))
+    (romacs-mail-search-field-tests--with 30
+      (romacs-mail-search-field-tests--deletes
+       keys t (lambda () (rebuild (cl-remove "m109" (romacs-mail-search-field-tests--mails 30) :key #'cadr :test #'equal)))))
+    ;; It is in the index still, and not in the list.
+    (romacs-mail-search-field-tests--with 30
+      (romacs-mail-search-field-tests--list "tag:inbox")
+      (let ((list (current-buffer)))
+        (romacs-mail-search-field-tests--deletes
+         keys t
+         (lambda ()
+           (let* ((heard nil) (romacs-mail-changed-functions `(,@romacs-mail-changed-functions ,(lambda (_) (setq heard t)))))
+             (romacs-mail-tag-named (romacs-mail-term 'thread (romacs-mail-identity-tests--name "m109")) nil '("inbox"))
+             (should (romacs-mail-e2e--wait
+                      (lambda () (and heard (with-current-buffer list (romacs-mail-search-field-tests--settled-p)))))))))))))
+
+;; Red when emptying the field has the rows under it back where they were, and
+;; the field one types in off the window.
+(ert-deftest romacs-mail-search-field-stays-in-view-while-it-is-typed-in ()
+  (romacs-mail-search-field-tests--with 60
+    (romacs-mail-search-field-tests--scroll-to 25)
+    (let* ((list (current-buffer)) (window (selected-window)) (looked 0)
+           (look (lambda ()
+                   (should (romacs-mail-e2e--wait (lambda () (eq (window-buffer window) list))))
+                   (should (= (window-start window) (point-min)))
+                   (should (romacs-ui-field-typed-p window))
+                   (cl-incf looked))))
+      (dolist (keys '("s boats <f5> C-a C-k <f6> lamps <f5> C-a C-k <f6> C-g" "E C-a C-k <f6> boats <f5> C-a C-k <f6> C-g"))
+        (romacs-mail-search-field-tests--same keys (lambda () (with-current-buffer list (funcall look))) (lambda () (with-current-buffer list (funcall look)))))
+      (should (= looked 4)))))
 
 ;;; Over every list
 

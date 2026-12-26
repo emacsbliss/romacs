@@ -40,6 +40,11 @@ window, or for the mark a marker where the mark was left, SPOT as
   "Where the windows and the mark were when the list was asked for: what
 moves until it is drawn stays on the row it moved to.")
 
+(defmacro romacs-list-rows--drawing (&rest body)
+  "Change the list's text in BODY."
+  (declare (indent 0) (debug t))
+  `(let ((inhibit-read-only t)) (with-silent-modifications ,@body)))
+
 ;;; The head and the foot
 
 (defun romacs-list-rows--from ()
@@ -164,6 +169,25 @@ POSITION; return where."
   "Beginning of WINDOW's current row in this buffer."
   (save-excursion (goto-char (window-point window)) (pos-bol)))
 
+(defun romacs-list-rows--rewrite (at page)
+  "Write the line at AT anew as PAGE's row, each window, the mark and point at
+its column."
+  (let* ((windows (seq-filter (lambda (window) (= (romacs-list-rows--bol window) at)) (romacs-list-windows (current-buffer))))
+         (columns (mapcar (lambda (window) (save-excursion (goto-char (window-point window)) (current-column))) windows))
+         (column (and (= (pos-bol) at) (current-column)))
+         (mark (and (mark t) (save-excursion (goto-char (mark t)) (and (= (pos-bol) at) (current-column))))))
+    (save-excursion
+      (goto-char at)
+      (romacs-list-rows--drawing
+        ;; Its newline last: what is on the next line's start stays there.
+        (delete-region at (pos-eol))
+        (romacs-list-rows--insert page)
+        (delete-char 1)))
+    (when mark (set-marker (mark-marker) (save-excursion (goto-char at) (move-to-column mark) (point))))
+    (when column (goto-char at) (move-to-column column))
+    (cl-loop for window in windows for column in columns
+             do (set-window-point window (save-excursion (goto-char at) (move-to-column column) (point))))))
+
 ;;; What waits for its row
 
 (defvar romacs-list-rows--settling nil "Non-nil during synchronous redraw growth so fallback runs before drop.")
@@ -245,21 +269,6 @@ some sources give none, it is found as rows come."
   "The row at point as plain data, for `romacs-list-rows-show' to find it
 again in another session, or nil."
   (romacs-list-rows--spot (get-buffer-window nil t)))
-
-(defun romacs-list-rows-keep-place (window)
-  "A function that has WINDOW, if it shows this list, show what it does now
-again: the same row as far from its top, however the list changed meanwhile,
-or without that row the same text."
-  (let ((list (current-buffer)) (spot (romacs-list-rows--spot window)) (scrolled (window-vscroll window t))
-        (start (copy-marker (window-start window))) (at (copy-marker (window-point window))))
-    (lambda ()
-      (when (and (buffer-live-p list) (window-live-p window) (eq (window-buffer window) list))
-        (with-current-buffer list
-          (if-let* ((row (and spot (romacs-list-rows--find (car spot) (point-min) (point-max)))))
-              (romacs-list-rows--put window spot row)
-            (set-window-start window start t)
-            (set-window-point window at))
-          (set-window-vscroll window scrolled t))))))
 
 (defun romacs-list-rows--key (row)
   "The KEY of ROW, point's, where the source gives one for any row."

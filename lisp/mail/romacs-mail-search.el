@@ -72,7 +72,9 @@ a list while asked, that ask's own, or `none'.")
 (defvar-local romacs-mail-search--follower nil
   "While a query is typed (MINIBUFFER . FUNCTION): where, and what is called as
 `romacs-mail-search--state' changes.")
-(defvar-local romacs-mail-search--before nil "How the list was before a filter that was given up, as a recipe has it.")
+(defvar-local romacs-mail-search--before nil
+  "While the list is drawn for a filter given up, (HOW . BACK): how it was, as a
+recipe has it, and what puts back the window that was typed in.")
 
 ;;; Rows read, and why they matched
 
@@ -249,9 +251,9 @@ there are."
 (defun romacs-mail-search--left (query)
   "How the list was left that QUERY's new one replaces: before a filter given
 up, a restored one, or the same search as the index was before; else nil."
-  (or romacs-mail-search--before
-      (when (or (romacs-desktop-view-recipe) (equal query (romacs-mail-search--query)))
-        (cdr (romacs-desktop-view-current)))))
+  (cond ((car romacs-mail-search--before))
+        ((romacs-desktop-view-recipe) (cdr (romacs-desktop-view-current)))
+        ((equal query (romacs-mail-search--query)) (romacs-mail-desktop-windows))))
 
 (defun romacs-mail-search--show-source (shown terms hits how)
   "Show the rows SHOWN says, with TERMS and HITS, left as HOW; return their source.
@@ -298,7 +300,9 @@ list was asked."
       ;; Stopped, or the index could not be read.
       (when (romacs-mail-search-state-asked romacs-mail-search--state)
         (romacs-mail-search--become (romacs-mail-search-state-interrupted romacs-mail-search--state))))
-    (setq romacs-mail-search--before nil)
+    (when-let* ((before romacs-mail-search--before))
+      (setq romacs-mail-search--before nil)
+      (when (cdr before) (funcall (cdr before))))
     (when-let* ((next (romacs-mail-search-state-next romacs-mail-search--state)))
       (apply #'romacs-mail-search--run next))))
 
@@ -377,6 +381,15 @@ An older mail that comes gives a thread another name."
               (page (romacs-rows-ask romacs-mail-search--source nil `(at ,number) 1 #'ignore))
               ((romacs-rows-page-p page)) (rows (plist-get page :rows)))
     (and (length> rows 0) (eql number (aref (elt rows 0) 0)) number)))
+
+(defun romacs-mail-search--keep-place (window)
+  "Keep WINDOW's place here (`romacs-mail-point-keep-function') by the mail there:
+an index that replaces this one gives its thread's number to another."
+  (let ((name (romacs-mail-point-name window)))
+    (romacs-list-rows-keep-place
+     window (lambda (spot)
+              (pcase-let ((`(,db ,_ ,_ ,_ ,_ ,_ ,thread) romacs-mail-search--shown))
+                (romacs-mail-desktop-spot spot (romacs-mail-search--number db thread name)))))))
 
 (defun romacs-mail-search--all ()
   "The query of all the list shows and which mail that was, for `*', or a refusal."
@@ -460,16 +473,16 @@ the first of its threads be selected, once SHOWN, a function, is called."
       (romacs-mail-search--run (romacs-mail-find-combine-query base text)
                                (and text (not (string-blank-p text)) (string-trim text)) t))))
 
-(defun romacs-mail-search--as-it-is ()
+(defun romacs-mail-search--as-it-is (back)
   "How this list is now, for `romacs-mail-search--before': where each window is,
-or what a restored one is still to become."
-  (if (romacs-desktop-view-recipe) (cdr (romacs-desktop-view-current)) (romacs-mail-desktop-windows)))
+with BACK, or what a restored one is still to become."
+  (if (romacs-desktop-view-recipe) (list (cdr (romacs-desktop-view-current))) (cons (romacs-mail-desktop-windows) back)))
 
 (defun romacs-mail-search--read-filter ()
   "Read an in-place filter in this list's field, previewing as typed.  Given up,
 it leaves the list as it was."
-  (let* ((buf (current-buffer)) (base (romacs-mail-search--base)) (before (romacs-mail-search--as-it-is))
-         (back (romacs-list-rows-keep-place (selected-window)))
+  (let* ((buf (current-buffer)) (base (romacs-mail-search--base))
+         (back (romacs-mail-point-keep (selected-window))) (before (romacs-mail-search--as-it-is back))
          (old (romacs-mail-search-state-filter romacs-mail-search--state)) (previewed nil) (done nil))
     (unwind-protect
         (prog1 (romacs-mail-search-typing-claim
@@ -484,11 +497,10 @@ it leaves the list as it was."
       (when (buffer-live-p buf)
         (with-current-buffer buf
           (when previewed (setq romacs-mail-search--follower nil))
-          (unless done
-            (funcall back)
-            (when previewed
-              (setq romacs-mail-search--before before)
-              (romacs-mail-search--set-filter old))))))))
+          (cond (done)
+                (previewed (setq romacs-mail-search--before before)
+                           (romacs-mail-search--set-filter old))
+                (t (funcall back))))))))
 
 (defun romacs-mail-search-filter (filter)
   "Filter this search buffer in place by FILTER; empty input clears the filter."
@@ -640,7 +652,7 @@ persists in the image, as `romacs-option-save' does."
               romacs-mail-next-function #'romacs-list-next
               header-line-format '(:eval (romacs-mail-search--header-line))
               romacs-list-empty-function (lambda () (propertize "No matching threads." 'face 'romacs-mail-muted))
-              romacs-mail-point-row-function #'romacs-mail-search--row
+              romacs-mail-point-row-function #'romacs-mail-search--row romacs-mail-point-keep-function #'romacs-mail-search--keep-place
               romacs-mail-point-refuses-function (lambda () (romacs-mail-search-state-refuses romacs-mail-search--state))
               revert-buffer-function (lambda (&rest _) (romacs-mail-search-refresh)))
   (romacs-mail-point-guard #'romacs-mail-search--at-point)
@@ -712,7 +724,7 @@ until there are threads."
            (romacs-mail-search--show-preview typing))))
       (if (not (string-empty-p query)) (romacs-mail-search--run query nil t)
         (romacs-mail-search--become (romacs-mail-search-state-dropped romacs-mail-search--state))
-        (romacs-mail-search-typing-back typing)))))
+        (romacs-mail-search-typing-back typing t)))))
 
 (defun romacs-mail-search-read (prompt &optional initial)
   "Read a query with PROMPT (INITIAL its start), showing its threads as it

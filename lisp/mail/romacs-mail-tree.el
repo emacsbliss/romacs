@@ -533,7 +533,7 @@ Its words go to the daemon, the tree following its answer."
 (defun romacs-mail-tree--read-filter ()
   "Read a filter over the tree's header line, completing tags and authors."
   (romacs-mail-tree--thread)
-  (let ((tree (current-buffer))
+  (let ((tree (current-buffer)) (back (romacs-mail-point-keep (selected-window)))
         (old (romacs-mail-tree--filter))
         (cands (romacs-mail-tree--filter-candidates romacs-mail-tree--rows)))
     (unwind-protect
@@ -550,7 +550,7 @@ Its words go to the daemon, the tree following its answer."
                             nil t))
               (romacs-mail-find-over-window
                (lambda () (completing-read "Words or tag: " cands nil nil old 'romacs-mail-tree--filter-history))))
-          (quit (with-current-buffer tree (romacs-mail-tree--set-filter old) (romacs-mail-view-await "filter"))
+          (quit (with-current-buffer tree (romacs-mail-tree--set-filter old) (funcall back))
                 (signal 'quit nil)))
       (when (buffer-live-p tree)
         (with-current-buffer tree (setq romacs-mail-tree--reader nil))))))

@@ -66,7 +66,7 @@ index to read."
    (if err (format "Mail could not be searched: %s" (romacs-mail-error-text err))
      "The mail index cannot be opened: it is missing or unreadable.")))
 
-(defun romacs-mail-desktop--spot (spot now)
+(defun romacs-mail-desktop-spot (spot now)
   "SPOT (`romacs-list-rows-spot') of a thread that has the number NOW, or that
 is gone if nil: point goes where its date puts it."
   (pcase spot
@@ -76,8 +76,11 @@ is gone if nil: point goes where its date puts it."
   "Where each window that shows this list is, for `romacs-mail-desktop-show-rows':
 the spot there and the name of its thread."
   (list :windows (mapcar (pcase-lambda (`(,where . ,spot))
-                           (list where spot (if (windowp where) (romacs-mail-point-name where)
-                                              (save-excursion (when (eq where 'mark) (goto-char (mark t))) (romacs-mail-point-name)))))
+                           (save-excursion
+                             (cond ((windowp where) (goto-char (window-point where))) ((eq where 'mark) (goto-char (mark t))))
+                             ;; One that waits for its row is not on it yet.
+                             (list where spot (if (eql (car spot) (get-text-property (pos-bol) 'romacs-list-id)) (romacs-mail-point-name)
+                                                (romacs-mail-point-saved where)))))
                          (cdr (romacs-list-rows-spots)))))
 
 (defun romacs-mail-desktop-show-rows (source how number)
@@ -92,9 +95,9 @@ puts it."
      source nil
      (if-let* ((windows (plist-get how :windows)))
          (cons :windows (cl-loop for (where spot name) in windows
-                                 for now = (romacs-mail-desktop--spot spot (and name (funcall number name)))
+                                 for now = (romacs-mail-desktop-spot spot (and name (funcall number name)))
                                  when now collect (cons where now)))
-       (romacs-mail-desktop--spot (plist-get how :spot) now)))))
+       (romacs-mail-desktop-spot (plist-get how :spot) now)))))
 
 ;;; Messages in a buffer that shows several
 
@@ -125,6 +128,23 @@ message, or nil when its own is gone."
         (forward-line line)
         (when (and (>= (point) end) (< end (point-max))) (goto-char (1- end)))
         (min (pos-eol) (+ (point) column))))))
+
+(defun romacs-mail-desktop-keep-place (window)
+  "A function that has WINDOW, if it shows this buffer, show what it does now
+again (`romacs-mail-point-keep-function'): the same lines of the same messages.
+Where one of these is gone, it stays where it is then."
+  (let ((view (current-buffer)) (scrolled (window-vscroll window t))
+        (start (romacs-mail-desktop--where (window-start window))) (at (romacs-mail-desktop--where (window-point window))))
+    (lambda ()
+      (when (and (window-live-p window) (eq (window-buffer window) view))
+        (with-current-buffer view
+          (when-let* ((start (funcall start))) (set-window-start window start t))
+          (when-let* ((at (funcall at))) (set-window-point window at))
+          (set-window-vscroll window scrolled t))))))
+
+(defun romacs-mail-desktop--where (position)
+  "A function that says where POSITION is by then, nil once its message is gone."
+  (if-let* ((at (romacs-mail-desktop-at position))) (lambda () (romacs-mail-desktop-find at)) (lambda () position)))
 
 (defun romacs-mail-desktop-place (messages expanded)
   "How MESSAGES show here: (:open NAMES :row NAME :line N), those

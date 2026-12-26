@@ -256,9 +256,9 @@ both ways round."
 ;; Coming back to a view is a command of the user's, and shows where point is.
 
 (ert-deftest romacs-mail-place-a-command-that-comes-back-shows-its-mail ()
-  "What is at point as a search given up, a buffer shown again or a window
-configuration ends is what goes, unasked, also when it is another mail."
-  (dolist (back '("s a n n <f8> C-g" "C-x b * o t h e r * RET <f8> C-x b RET" "C-x r w q <f8> C-x r j q"))
+  "What is at point as a buffer shown again or a window configuration ends is
+what goes, unasked, also when it is another mail."
+  (dolist (back '("C-x b * o t h e r * RET <f8> C-x b RET" "C-x r w q <f8> C-x r j q"))
     (romacs-mail-place-tests--each (buffer id other)
       (ignore other)
       (romacs-mail-place-tests--go id)
@@ -271,6 +271,34 @@ configuration ends is what goes, unasked, also when it is another mail."
         (should shown)
         (should-not (romacs-mail-place-tests--type "d"))
         (should (equal (list shown) (romacs-mail-identity-tests--tagged "deleted")))))))
+
+;; Red when a search given up over a view leaves another mail to act on, that one
+;; drawn again or gone meanwhile.
+(ert-deftest romacs-mail-place-a-search-given-up-shows-no-other-mail ()
+  (dolist (what '(redraw lose))
+    (romacs-mail-place-tests--each (buffer id other)
+      (romacs-mail-place-tests--go id)
+      (let ((romacs-mail-place-tests--do (if (eq what 'redraw) #'redraw (lambda () (lose id)))))
+        (romacs-mail-place-tests--type "s a n n <f8> C-g"))
+      (should (eq buffer (window-buffer)))
+      (set-buffer buffer)
+      (when list (romacs-list-rows--freshen t))
+      (should (equal (list view what (if (eq what 'redraw) id other)) (list view what (romacs-mail-place-tests--here))))
+      (should (eq (eq what 'lose) (and (romacs-mail-place-tests--deletes-only id) t))))))
+
+;; Red when a tree's filter given up leaves the message it had found selected.
+(ert-deftest romacs-mail-place-a-tree-filter-given-up-shows-no-other-mail ()
+  (dolist (gone '(nil t))
+    (romacs-mail-place-tests--with-view 'tree
+      (romacs-mail-tag-message (concat one "@example.org") '("held") nil)
+      (romacs-mail-place-tests--shows buffer "held")
+      (romacs-mail-place-tests--go two)
+      (let ((romacs-mail-place-tests--do (lambda ()
+                                           (should (equal one (romacs-mail-place-tests--id (minibuffer-selected-window))))
+                                           (when gone (lose two)))))
+        (romacs-mail-place-tests--type "/ t a g : h e l d <f8> C-g"))
+      (should (equal (if gone one two) (romacs-mail-place-tests--here)))
+      (should (eq gone (and (romacs-mail-place-tests--deletes-only two) t))))))
 
 (ert-deftest romacs-mail-place-a-far-window-deletes-no-other-mail ()
   "Its row is far below what a new index has drawn."
@@ -289,7 +317,9 @@ configuration ends is what goes, unasked, also when it is another mail."
           (romacs-mail-place-tests--type "C-x o M-<")
           (rebuild (reverse threads))
           (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (and romacs-mail-search--shown (not (romacs-mail-search-state-asked romacs-mail-search--state)))))))
-          (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(asked (,far)))))))))
+          (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(nil (,far))))
+          (romacs-mail-place-tests--drawn (lambda () (romacs-list-rows-grow) (equal far (romacs-mail-place-tests--id (next-window)))))
+          (should (equal (list far) (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)))))))))
 
 (ert-deftest romacs-mail-place-a-far-window-of-a-tree-deletes-no-other-mail ()
   "Its row is far below what a tree drawn again has."

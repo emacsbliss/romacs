@@ -19,6 +19,10 @@
 ;; in the window, whether or not a preview was shown.  Typed in a prompt, or
 ;; opened by anything else, a list keeps the size it has.
 ;;
+;; Where the window comes back: on the same mail, by its name, as far from its top;
+;; a mail that is gone leaves no other for a command unasked (`romacs-mail-point-keep').
+;; Until the search ends its field is in view, whatever was before.
+;;
 ;; What the list shows is not known here (romacs-mail-search.el).
 
 ;;; Code:
@@ -26,6 +30,7 @@
 (require 'cl-lib)
 (require 'romacs-desktop-view)
 (require 'romacs-list-rows)
+(require 'romacs-mail-point)
 (require 'romacs-page)
 (require 'romacs-ui-field-read)
 
@@ -71,14 +76,15 @@ it was typed, or nil or a killed one, and the size of the field or nil.")
 
 (defun romacs-mail-search-typing--place (window)
   "A function that has WINDOW, showing its buffer, this one, again, where it is."
-  (if romacs-page-mode
-      (let ((view (romacs-page-view window)))
-        (lambda () (with-current-buffer (window-buffer window) (romacs-page-view-back window view))))
-    (if (derived-mode-p 'romacs-list-rows-mode) (romacs-list-rows-keep-place window)
-      (let ((start (window-start window)) (at (window-point window)))
-        (lambda ()
-          (set-window-start window start t)
-          (set-window-point window at))))))
+  (cond (romacs-page-mode
+         (let ((view (romacs-page-view window)))
+           (lambda () (with-current-buffer (window-buffer window) (romacs-page-view-back window view)))))
+        (romacs-mail-point-function (romacs-mail-point-keep window))
+        ((derived-mode-p 'romacs-list-rows-mode) (romacs-list-rows-keep-place window))
+        (t (let ((start (window-start window)) (at (window-point window)))
+             (lambda ()
+               (set-window-start window start t)
+               (set-window-point window at))))))
 
 (defun romacs-mail-search-typing--ours-p (typing)
   "Whether the window of TYPING shows its page or its preview, and not a buffer
@@ -111,12 +117,14 @@ was, however that was changed since."
           (set-window-dedicated-p window dedicated)
           t)))))
 
-(defun romacs-mail-search-typing-back (typing)
-  "Show the page of TYPING where it was, if its window is still for that."
+(defun romacs-mail-search-typing-back (typing &optional on)
+  "Show the page of TYPING where it was, if its window is still for that.  With
+ON, as while it is typed in a field, have that in view."
   (let ((window (romacs-mail-search-typing-window typing)) (page (romacs-mail-search-typing-page typing)))
     (romacs-mail-search-typing-show typing page)
     (when (and (window-live-p window) (eq (window-buffer window) page))
-      (funcall (romacs-mail-search-typing-place typing)))))
+      (funcall (romacs-mail-search-typing-place typing))
+      (when (and on (romacs-mail-search-typing-field typing)) (with-selected-window window (romacs-ui-field-reach))))))
 
 (defun romacs-mail-search-typing-resize (list size)
   "Have LIST, a buffer, in text SIZE steps larger, unless nil, as what it takes
