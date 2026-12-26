@@ -34,5 +34,19 @@
       (romacs-agent--connection-closed session)
       (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages session)) '("unknown"))))))
 
+(ert-deftest romacs-agent-queue-explicit-delay-allows-later-steering-after-restart ()
+  (romacs-agent-test-with-store
+    (let* ((id (romacs-agent--uuid))
+           (dir (expand-file-name id (romacs-agent--state-root)))
+           (session (romacs-agent-test-attach (romacs-agent--make :id id :dir dir :harness 'claude :state 'running) t))
+           (message (romacs-agent-make-message "m" "parent" '(:session "p" :name "parent"))))
+      (make-directory dir t)
+      (romacs-agent-send-later session "later" nil nil nil (list (plist-put (copy-sequence message) :explicit-queue t)))
+      (romacs-agent--rebuild-queue session (romacs-agent-store-queued id))
+      (should-not (romacs-agent-tools--same-sender-waiting-p session "p"))
+      (romacs-agent-send-later session "auto" nil nil nil (list message))
+      (romacs-agent--rebuild-queue session (romacs-agent-store-queued id))
+      (should (romacs-agent-tools--same-sender-waiting-p session "p")))))
+
 (provide 'romacs-agent-queue-recovery-tests)
 ;;; romacs-agent-queue-recovery-tests.el ends here
