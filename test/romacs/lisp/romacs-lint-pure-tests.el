@@ -69,6 +69,16 @@ Return its file."
     (should (seq-some (lambda (item) (string-search "in trial-sequence-effects-2:" item)) found))
     (should (= (length found) 3))))
 
+(ert-deftest romacs-lint-pure-tests-match-source ()
+  (let ((found (romacs-lint-pure-tests--core
+                "(require 'seq)" "(require 'cl-seq)"
+                "(defun trial-match-source-0 (x n) (save-match-data (and (string-match \"a\" x) (match-string 0))))"
+                "(defun trial-match-source-1 (x n) (save-match-data (match-string-no-properties 0)))"
+                "(defun trial-match-source-2 (x n) (save-match-data (and (string-match \"a\" x) (match-string 0 x))))")))
+    (should (seq-some (lambda (item) (string-search "in trial-match-source-0:" item)) found))
+    (should (seq-some (lambda (item) (string-search "in trial-match-source-1:" item)) found))
+    (should (= (length found) 2))))
+
 (ert-deftest romacs-lint-pure-tests-chain ()
   "An effect is said once, where it is, with the calls that lead down to it."
   (should (equal (romacs-lint-pure-tests--core

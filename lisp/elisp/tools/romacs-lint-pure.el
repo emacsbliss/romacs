@@ -107,7 +107,8 @@ whose class is `mutates-args': their positions, or a word for which.")
     (next-single-property-change . 2) (previous-single-property-change . 2) (next-single-char-property-change . 2)
     (previous-single-char-property-change . 2) (text-property-any . 4) (text-property-not-all . 4) (object-intervals . 0)
     (put-text-property 4) (add-text-properties 3) (set-text-properties 3) (remove-text-properties 3)
-    (remove-list-of-text-properties 3) (add-face-text-property 4) (replace-match . 3))
+    (remove-list-of-text-properties 3) (add-face-text-property 4) (replace-match . 3)
+    (match-string . 1) (match-string-no-properties . 1))
   "The argument that a function works on instead of the current buffer.
 In a list, it is changed.")
 
