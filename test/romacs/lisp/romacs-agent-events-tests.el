@@ -645,6 +645,21 @@ text as it was written; END and FROM are bytes."
           (should (equal (funcall read nil (string-bytes first)) '("/tmp/γ"))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-agent-events-codex-success-is-not-a-failed-start ()
+  (require 'romacs-agent-tools)
+  (let ((romacs-agent-store--db nil))
+    (romacs-agent-events-tests--with-session
+     0
+     (lambda (session journal)
+       (write-region
+        (concat "{\"out\":{\"id\":\"turn/start:1\",\"result\":{\"turn\":{\"error\":null}}},\"seq\":2,\"t\":2}\n"
+                "{\"out\":{\"method\":\"turn/completed\",\"params\":{}},\"seq\":3,\"t\":3}\n"
+                "{\"out\":{\"id\":\"turn/start:2\",\"error\":{\"message\":\"refused\"}},\"seq\":4,\"t\":4}\n")
+        nil journal t 'silent)
+       (let ((native (romacs-agent-tools--turns-kept session 4)))
+         (should (romacs-agent-test-import session))
+         (should (equal (list native (romacs-agent-events-turns session)) '(2 2))))))))
+
 (ert-deftest romacs-agent-events-cold-codex-task-retains-last-answer ()
   (require 'romacs-agent-codex)
   (romacs-agent-events-tests--with-session
