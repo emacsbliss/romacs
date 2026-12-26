@@ -50,15 +50,6 @@
   "Extended directory editing (dired-x)."
   :group 'dired)
 
-(defvar dired-bind-jump t)
-(make-obsolete-variable 'dired-bind-jump "not used." "28.1")
-
-(defvar dired-bind-man t)
-(make-obsolete-variable 'dired-bind-man "not used." "29.1")
-
-(defvar dired-bind-info t)
-(make-obsolete-variable 'dired-bind-info "not used." "29.1")
-
 (defcustom dired-vm-read-only-folders nil
   "If non-nil, \\[dired-vm] will visit all folders read-only.
 If neither nil nor t, e.g. the symbol `if-file-read-only', only

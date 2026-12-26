@@ -247,12 +247,15 @@ For the meaning of the rest of the parameters, see `gnutls-boot-parameters'."
                   :verify-flags verify-flags
                   :verify-error verify-error
                   :verify-hostname-error verify-hostname-error))
-         ret)
-    (gnutls-message-maybe
-     (setq ret (gnutls-boot process type
-                            (append (list :complete-negotiation t)
-                                    params)))
-     "boot: %S" params)
+         booted ret)
+    ;; A quit leaves half a handshake, which nothing can go on with.
+    (unwind-protect
+        (setq ret (gnutls-boot process type
+                               (append (list :complete-negotiation t)
+                                       params))
+              booted t)
+      (unless (or booted (not (processp process))) (delete-process process)))
+    (gnutls-message-maybe ret "boot: %S" params)
 
     (when (gnutls-errorp ret)
       ;; This is an error from the underlying C code.

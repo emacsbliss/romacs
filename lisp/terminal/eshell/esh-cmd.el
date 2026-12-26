@@ -1147,7 +1147,7 @@ the form (:eshell-background . PROCESSES)."
 
 (defsubst eshell--eval (form)
   "Evaluate FORM, respecting `eshell-lexical-binding'."
-  (eval form eshell-lexical-binding))
+  (eshell--apply #'eval form eshell-lexical-binding))
 
 (defun eshell-do-eval (form &optional synchronous-p)
   "Evaluate FORM, simplifying it as we go.

@@ -10,7 +10,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::BorrowedFd;
 use std::sync::{Arc, Mutex};
 
 /// `GNUTLS_STAGE_*`: how far `gnutls-boot` got (gnutls.h's `gnutls_initstage_t`).
@@ -251,23 +251,6 @@ impl Session {
         self.stage = if done { stage::READY } else { stage::HANDSHAKE_TRIED };
         if done { self.take_peer(); }
         Ok(done)
-    }
-
-    /// `gnutls_try_handshake` for a blocking client: rounds until done,
-    /// waiting on FD between them; an interrupt ends it with
-    /// `GNUTLS_E_INTERRUPTED` for the engine's safepoint to signal, when
-    /// INTERRUPTS (the caller is its process's own mutator).
-    pub(crate) fn handshake(&mut self, fd: BorrowedFd<'_>, interrupts: bool) -> Result<(), i32> {
-        loop {
-            if self.handshake_step(fd)? {
-                return Ok(());
-            }
-            if interrupts && crate::host::interrupt_pending() {
-                return Err(code::INTERRUPTED);
-            }
-            let events = libc::POLLIN | if self.conn.wants_write() { libc::POLLOUT } else { 0 };
-            crate::subprocess::poll(&[(fd.as_raw_fd(), events)], Some(std::time::Duration::from_millis(100))).map_err(|_| code::PULL_ERROR)?;
-        }
     }
 
     fn take_peer(&mut self) {

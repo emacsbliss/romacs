@@ -18,6 +18,23 @@ fn locking_a_file_another_buffer_visits_checks_supersession() {
     let locked = format!("(let ((create-lockfiles nil)) (set-visited-file-modtime -1) (set-buffer (get-buffer-create \"elsewhere\")) (lock-file {q}) (list buffer-file-name (equal fl-threat {q})))");
     assert_eq!(eval(&mut vm, &locked), "(nil t)");
 }
+/// `buffer-file-truename`, which a first change locks, is abbreviated under
+/// the home directory: `~/target` is still the file the buffer visits.
+#[test]
+fn an_abbreviated_name_finds_a_changed_file() {
+    let p = dir("supersession-home").join("target"); let q = quoted(&p); let lock = p.with_file_name(".#target");
+    let mut vm = Vm::new(); prepare(&mut vm, &lock);
+    assert_eq!(eval(&mut vm, &format!("(write-region \"\" nil {q} nil t)")), "nil");
+    eval(&mut vm, "(defun userlock--ask-user-about-supersession-threat (f) (setq fl-threat f))");
+    let home = quoted(Path::new(&format!("HOME={}", p.parent().unwrap().display())));
+    let mut threat = |locks: &str| eval(&mut vm, &format!("(let ((create-lockfiles {locks}) (process-environment (list {home})))
+        (setq fl-threat nil) (lock-file \"~/target\") (unlock-file \"~/target\") fl-threat)"));
+    assert_eq!(threat("nil"), "nil", "the file is as it was visited");
+    std::fs::write(&p, "changed").unwrap();
+    assert_eq!([threat("nil"), threat("t")], [q.clone(), q]);
+    std::fs::remove_file(&p).unwrap();
+    assert_eq!(threat("nil"), "nil", "a deleted file holds nobody's work");
+}
 #[test]
 fn nil_lockname_and_unlock_error_callback() {
     let p = dir("unlock-error").join("target"); let q = quoted(&p); let lock = p.with_file_name(".#target");

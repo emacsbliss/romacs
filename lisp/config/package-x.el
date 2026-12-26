@@ -298,6 +298,7 @@ is created.  The directory need not have any initial contents
 \(i.e., you can use this command to populate an initially empty
 archive)."
   (interactive "fPackage file name: ")
+  (setq file (expand-file-name file))
   (with-temp-buffer
     (insert-file-contents file)
     (let ((pkg-desc

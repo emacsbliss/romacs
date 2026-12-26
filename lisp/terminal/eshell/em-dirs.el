@@ -253,7 +253,7 @@ Thus, this does not include the current directory.")
   "Expand a user reference in FILE to its real directory name."
   (replace-regexp-in-string
    (rx bos (group "~" (*? anychar)) (or "/" eos))
-   #'expand-file-name file))
+   (lambda (user) (file-local-name (expand-file-name user))) file))
 
 (defun eshell-parse-user-reference ()
   "An argument beginning with ~ is a filename to be expanded."
@@ -557,7 +557,8 @@ in the minibuffer:
 
 (defun eshell-write-last-dir-ring ()
   "Write the buffer's `eshell-last-dir-ring' to a history file."
-  (let* ((file eshell-last-dir-ring-file-name)
+  (let* ((absolute-file-names-on-host nil) ; `exit' runs this.
+         (file eshell-last-dir-ring-file-name)
 	 (resolved-file (if (stringp file) (file-truename file))))
     (cond
      ((or (null file)

@@ -219,7 +219,7 @@ pub fn rebuild_thread_rollups(conn: &mut Connection) -> Result<(), MailError> {
     Ok(())
 }
 
-fn rebuild_thread_rollups_in(tx: &Connection) -> Result<(), MailError> {
+pub(super) fn rebuild_thread_rollups_in(tx: &Connection) -> Result<(), MailError> {
     let tags_by_msg = load_all_tags(tx)?;
     let msgs = load_all_summaries(tx)?;
     tx.execute("DELETE FROM threads", [])?;

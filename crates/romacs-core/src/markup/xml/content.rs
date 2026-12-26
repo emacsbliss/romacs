@@ -33,19 +33,19 @@ impl Reader<'_, '_> {
     pub(super) fn note_consumed(&mut self) {
         if self.top {
             let at = self.at as u64;
-            self.doc().consumed = at;
+            self.doc.consumed = at;
         }
     }
 
     /// Charge a reference to SIZE bytes of text at this point of the input.
     pub(super) fn charge(&mut self, size: u64) -> Step<()> {
         self.note_consumed();
-        self.doc().charge(size)
+        self.doc.charge(size)
     }
 
     /// Enter entity NAME, one level deeper; it must not be open already.
     pub(super) fn open_entity(&mut self, name: &str) -> Step<()> {
-        let doc = self.doc();
+        let doc = &mut self.doc;
         if doc.checking.len() >= MAX_ENTITY_DEPTH || doc.checking.iter().any(|open| open == name) {
             return Err(Stop::Declined);
         }
@@ -55,7 +55,7 @@ impl Reader<'_, '_> {
 
     /// Charge a reference to the checked entity NAME.
     fn charge_entity(&mut self, name: &str) -> Step<()> {
-        let size = self.doc().expanded.get(name).copied().unwrap_or(0);
+        let size = self.doc.expanded.get(name).copied().unwrap_or(0);
         self.charge(size)
     }
 
@@ -66,18 +66,18 @@ impl Reader<'_, '_> {
         if predefined(name).is_some() {
             return Ok(true);
         }
-        if self.doc().attribute_ok.contains(name) {
+        if self.doc.attribute_ok.contains(name) {
             self.charge_entity(name)?;
             return Ok(true);
         }
-        let value = match self.doc().entities.get(name).cloned() {
+        let value = match self.doc.entities.get(name).cloned() {
             Some(Entity::Internal(value)) => value,
             Some(_) => return Err(Stop::Declined),
-            None if self.doc().undefined_is_fatal() => return Err(Stop::Declined),
+            None if self.doc.undefined_is_fatal() => return Err(Stop::Declined),
             None => return Ok(false),
         };
         self.open_entity(name)?;
-        let before = self.doc().cost;
+        let before = self.doc.cost;
         let checked = self.nested(&value, |sub| {
             while !sub.at_end() {
                 match sub.peek()? {
@@ -95,9 +95,9 @@ impl Reader<'_, '_> {
             }
             Ok(())
         });
-        self.doc().checking.pop();
+        self.doc.checking.pop();
         checked?;
-        let doc = self.doc();
+        let doc = &mut self.doc;
         let size = (doc.cost - before).saturating_add(value.len() as u64);
         doc.expanded.insert(name.to_string(), size);
         doc.attribute_ok.insert(name.to_string());
@@ -126,7 +126,7 @@ impl Reader<'_, '_> {
                         } else {
                             let defined = self.attribute_entity(&name)?;
                             if !ended && value.is_empty() && defined
-                                && let Some(Entity::Internal(text)) = self.doc().entities.get(&name) {
+                                && let Some(Entity::Internal(text)) = self.doc.entities.get(&name) {
                                 value.clone_from(text);
                             }
                             ended = true;
@@ -152,7 +152,7 @@ impl Reader<'_, '_> {
                 }
             }
         }
-        let tokenized = &self.doc().tokenized;
+        let tokenized = &self.doc.tokenized;
         if !tokenized.is_empty() && tokenized.contains(&format!("{element}\0{attribute}")) {
             value = value.split(' ').filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
         }
@@ -160,11 +160,11 @@ impl Reader<'_, '_> {
     }
 
     /// The name and attributes of the element whose start tag ended, once
-    /// its attributes declare what they do: in a document, namespace
+    /// its attributes declare what they do: namespace
     /// declarations go, as does each prefix bound in scope, and xml:space
     /// takes effect.
     pub(super) fn resolve(&mut self, name: String, attrs: Vec<(String, String)>) -> (String, Vec<(String, String)>) {
-        let Some(doc) = &mut self.doc else { return (name, attrs) };
+        let doc = &mut self.doc;
         let declaration = |attr: &str| attr == "xmlns" || attr.starts_with("xmlns:");
         for (attr, value) in &attrs {
             if let Some(prefix) = attr.strip_prefix("xmlns:") {
@@ -239,21 +239,21 @@ impl Reader<'_, '_> {
     /// Check that NAME, referred to from content, is well-balanced: its
     /// node stays a reference, as without NOENT.
     fn content_entity(&mut self, name: &str) -> Step<()> {
-        if self.doc().content_ok.contains(name) {
+        if self.doc.content_ok.contains(name) {
             return self.charge_entity(name);
         }
-        let value = match self.doc().entities.get(name).cloned() {
+        let value = match self.doc.entities.get(name).cloned() {
             Some(Entity::Internal(value)) => value,
             Some(Entity::Unparsed) => return Err(Stop::Declined),
-            None if self.doc().undefined_is_fatal() => return Err(Stop::Declined),
+            None if self.doc.undefined_is_fatal() => return Err(Stop::Declined),
             Some(Entity::External) | None => return Ok(()),
         };
         self.open_entity(name)?;
-        let before = self.doc().cost;
+        let before = self.doc.cost;
         let checked = self.nested(&value, |sub| sub.content(None).map(|_| ()));
-        self.doc().checking.pop();
+        self.doc.checking.pop();
         checked?;
-        let doc = self.doc();
+        let doc = &mut self.doc;
         let size = (doc.cost - before).saturating_add(value.len() as u64);
         doc.expanded.insert(name.to_string(), size);
         doc.content_ok.insert(name.to_string());
@@ -274,18 +274,18 @@ impl Reader<'_, '_> {
         let dropped = element.is_some_and(|name| self.are_blanks(raw, name, children));
         if !dropped {
             push_text(children, &line_ends(raw));
-            if let Some(top) = self.doc().space.last_mut().filter(|top| **top == Space::Unset) {
+            if let Some(top) = self.doc.space.last_mut().filter(|top| **top == Space::Unset) {
                 *top = Space::Text;
             }
         }
         Ok(())
     }
 
-    fn are_blanks(&mut self, raw: &str, element: &str, children: &[Node]) -> bool {
+    fn are_blanks(&self, raw: &str, element: &str, children: &[Node]) -> bool {
         let is_text = |node: Option<&Node>| matches!(node, Some(Node::Text(_)));
         let next_is_tag = self.starts("<");
         let next_is_end = self.starts("</");
-        let doc = self.doc();
+        let doc = &self.doc;
         if matches!(doc.space.last(), None | Some(Space::Preserve | Space::Text)) || !raw.bytes().all(space) {
             return false;
         }

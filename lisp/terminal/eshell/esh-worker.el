@@ -164,7 +164,7 @@ closing the handles when done, and calling
 
 (defun eshell--apply-print (function args)
   "Call FUNCTION with Eshell-converted ARGS and print the result."
-  (when-let* ((result (apply function (eshell-convert-args args function))))
+  (when-let* ((result (apply #'eshell--apply function (eshell-convert-args args function))))
     (eshell-print-maybe-n result)
     result))
 

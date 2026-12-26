@@ -2015,6 +2015,7 @@ return START."
 (defun lua-send-file (file)
   "Send contents of FILE to Lua process."
   (interactive "f")
+  (setq file (expand-file-name file))
   (with-temp-buffer
     (insert-file-contents-literally file)
     (lua-send-buffer)))

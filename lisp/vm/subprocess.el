@@ -177,9 +177,13 @@ that is done (`romacs--tls-finished')."
 (defun romacs--boot-tls-parameters (proc)
   "connect_network_socket's boot of PROC's :tls-parameters (TYPE . PLIST):
 a blocking client's handshake is done here and its connection finished
-\(`romacs--finish-tls-connection'); a :nowait one's goes on in the wait."
+\(`romacs--finish-tls-connection'); a :nowait one's goes on in the wait.
+A quit in the handshake deletes PROC."
   (let* ((params (plist-get (romacs--proc-get proc 'childp) :tls-parameters))
-         (boot (gnutls-boot proc (car params) (cdr params)))
+         (booted nil)
+         (boot (unwind-protect
+                   (prog1 (gnutls-boot proc (car params) (cdr params)) (setq booted t))
+                 (if (not booted) (delete-process proc))))
          (stage (gnutls-get-initstage proc)))
     (cond
      ((= stage 9) (romacs--finish-tls-connection proc))
@@ -237,12 +241,18 @@ more, reading output and running filters and timers as any wait
 does, returning right after the last write, so a peer's answer reaches
 no filter before the send returns.  As in a write queue, what the
 channel holds is written only by a send (`romacs--proc-send'): a send
-that quits leaves the rest for the next send to PROC, and the send's own
-wait, given PROC as SEND-PROC, ends once PROC can take more."
+that quits leaves the rest for the next send to PROC, or for the end of
+input to drop, and the send's own wait, given PROC as SEND-PROC, ends
+once PROC can take more."
   (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
   (if (not (romacs--proc-send proc (romacs--process-encode proc string)))
-      (while (not (romacs--proc-send proc nil))
-        (romacs--wait-reading-process-output 0.02 nil 0 nil proc))))
+      (let ((sent nil))
+        (unwind-protect
+            (progn
+              (while (not (romacs--proc-send proc nil))
+                (romacs--wait-reading-process-output 0.02 nil 0 nil proc))
+              (setq sent t))
+          (if (not sent) (romacs--proc-send-quit proc))))))
 
 ;; GNU process.c `Fprocess_send_string'.
 (defun process-send-string (process string)
@@ -408,6 +418,15 @@ again, so a wait inside a filter or a sentinel is bounded by nothing.")
   "Whether no filter or sentinel call is left (`romacs--process-dispatches')."
   (and romacs--process-dispatches (<= romacs--process-dispatches 0)))
 
+(defvar absolute-file-names-on-host nil
+  "Non-nil if an absolute file name without a host is on `default-directory's.
+`expand-file-name' then takes it for one, where it is a local one
+otherwise.  Eshell binds this in its own buffer while it runs a command,
+whose names mean what they mean to a program run there.  What runs
+while that command waits (a timer, a process or worker callback, a
+special event) binds it to nil.")
+(make-variable-buffer-local 'absolute-file-names-on-host)
+
 (defun romacs--process-callback (proc function argument context)
   "Call FUNCTION, PROC's filter or sentinel, on PROC and ARGUMENT, with the
 caller's match data preserved, as one of `romacs--process-dispatches',
@@ -419,6 +438,7 @@ with no bound inside it.  An error is reported with CONTEXT
   (let ((match-data (match-data)))
     (unwind-protect
         (let ((inhibit-quit t)
+              (absolute-file-names-on-host nil) ; It may run while a command waits.
               (inhibit-message (if romacs--message-hold (car romacs--message-hold) inhibit-message))
               (message-log-max (if romacs--message-hold (cdr romacs--message-hold) message-log-max))
               (romacs--message-hold nil)
@@ -522,14 +542,20 @@ network stream queues one per stanza) then holds the key behind it.  Past
 this budget, with input pending, the ripe timers left run on the next pass,
 in order, after the key.  Nil runs them all.")
 
-(defun romacs--timer-run (timer)
+(defvar romacs--timer-borrows nil
+  "Non-nil in a timer run by a command's wait.
+Its edits claim no buffer for the command.")
+
+(defun romacs--timer-run (timer &optional borrows)
   "Run the ripe TIMER for `romacs--timer-check', as keyboard.c
 timer_check_2 does: triggered first, in case its Lisp fails to reschedule
-it, with quits held and `deactivate-mark' kept."
+it, with quits held and `deactivate-mark' kept.  BORROWS non-nil says it
+runs in the wait of another turn (`romacs--timer-borrows')."
   (let ((buffer (current-buffer)) (old-deactivate-mark deactivate-mark))
     (romacs--timer-aset timer 0 t)
     (unwind-protect
         (let ((inhibit-quit t)
+              (romacs--timer-borrows borrows)
               (inhibit-message (if romacs--message-hold (car romacs--message-hold) inhibit-message))
               (message-log-max (if romacs--message-hold (cdr romacs--message-hold) message-log-max))
               (romacs--message-hold nil))
@@ -628,9 +654,10 @@ Raise a quit with this wait's TOKEN (VM2-CALLPROC-QUIT-OUTPUT)."
   (let ((status (romacs--wait-status (car result))))
     (if (eq (car status) 'signal) (romacs--signal-description (cdr status)) (cdr status))))
 
-(defun romacs--call-process (program infile destination display args all-args)
+(defun romacs--call-process (program infile destination display args all-args &optional ran)
   "callproc.c call_process: PROGRAM with ARGS reading INFILE.  ALL-ARGS is
-what `find-operation-coding-system' sees after the operation."
+what `find-operation-coding-system' sees after the operation.  RAN, if
+non-nil, is called once PROGRAM has started, before its output is inserted."
   (or (stringp program) (signal 'wrong-type-argument (list 'stringp program)))
   (let* ((coding (romacs--call-process-argument-coding args all-args))
          (dest (romacs--call-process-destination destination))
@@ -650,6 +677,7 @@ what `find-operation-coding-system' sees after the operation."
         (let ((result (romacs--call-process-run argv (romacs--environment-block current-dir)
                                                 (romacs--encode-file current-dir) infile
                                                 output stderr (not (integerp buffer)) token)))
+          (if ran (funcall ran))
           (unless (integerp buffer)
             (save-current-buffer
               (when (bufferp buffer) (set-buffer buffer))
@@ -687,6 +715,19 @@ CODING-SYSTEMS is the lookup for ALL-ARGS, or t if still needed."
                   bytes
                 (romacs--decode-output bytes coding)))))
 
+(defun romacs--region-deleter (start end barf)
+  "A function that deletes START to END, or everything if START is nil.
+It is for once a program runs: the text stays if none can start.  With
+BARF signal now if the buffer is read-only."
+  (if barf (barf-if-buffer-read-only))
+  (if (null start)
+      (lambda () (widen) (delete-region (point-min) (point-max)))
+    (let ((from (copy-marker start)) (to (copy-marker end)))
+      (lambda ()
+        (delete-region from to)
+        (set-marker from nil)
+        (set-marker to nil)))))
+
 ;; GNU callproc.c `Fcall_process_region'.
 (defun call-process-region (start end program &optional delete buffer display &rest args)
   "Send text from START to END to a synchronous process running PROGRAM."
@@ -717,13 +758,10 @@ CODING-SYSTEMS is the lookup for ALL-ARGS, or t if still needed."
                       (file-name-handler-alist nil))
                   (write-region start end tempfile nil 'silent))
                 (setq infile tempfile)))
-          (if delete
-              (if (null start)
-                  (progn (widen) (delete-region (point-min) (point-max)))
-                (delete-region start end)))
           (romacs--call-process program (romacs--encode-file (or infile "/dev/null"))
                                 buffer display args
-                                (cons program (cons infile (cons buffer (cons display args))))))
+                                (cons program (cons infile (cons buffer (cons display args))))
+                                (if delete (romacs--region-deleter start end (not empty-input)))))
       (if tempfile (delete-file tempfile)))))
 
 ;;;; Features
