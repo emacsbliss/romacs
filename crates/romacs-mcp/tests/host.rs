@@ -152,18 +152,28 @@ fn transient_status_failure_publishes_the_turn_once() {
 
 #[test]
 fn reattach_replays_steer_rejected_after_completion() {
+    check_rejected_steer(false);
+    check_rejected_steer(true);
+}
+
+fn check_rejected_steer(completed_first: bool) {
     let mut host = Host::start("steer");
     let mut peer = host.attach();
     let steer = json!({"method":"turn/steer","id":"turn/steer:2","params":{"input":[]}});
     let refusal = json!({"id":"turn/steer:2","error":{"message":"turn ended"}});
     // cat returns the wire line. Journal the corresponding Codex request.
+    let (before, after) = if completed_first {
+        (json!({}), steer.clone())
+    } else {
+        (steer.clone(), json!({}))
+    };
     for (input, output) in [
         (
             json!({"method":"turn/start","id":"turn/start:1"}),
             json!({"method":"turn/started"}),
         ),
-        (steer.clone(), json!({"method":"turn/completed"})),
-        (json!({}), refusal.clone()),
+        (before, json!({"method":"turn/completed"})),
+        (after, refusal.clone()),
     ] {
         writeln!(
             peer.get_mut(),

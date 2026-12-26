@@ -40,6 +40,27 @@
           (should-not (romacs-agent-queue session))
           (should-not (gethash id romacs-agent-watch--watches)))))))
 
+(ert-deftest romacs-agent-queue-quit-during-save-leaves-one-retry ()
+  (dolist (first '(nil t))
+    (romacs-agent-test-with-store
+      (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+             (id (romacs-agent--uuid))
+             (session (romacs-agent--create :id id :harness 'claude :state 'running :config-dir store-root :cwd store-root))
+             (mark (symbol-function 'romacs-agent-mark))
+             (send (lambda () (romacs-agent-send-later session "retry" first))))
+        (romacs-agent-test-attach session t)
+        (romacs-agent-send-later session "waiting")
+        ;; The durable row exists, but keep-item hasn't returned to admission.
+        (cl-letf (((symbol-function 'romacs-agent-mark)
+                   (lambda (key kind value)
+                     (funcall mark key kind value)
+                     (when (and (eq kind 'queued) value) (signal 'quit nil)))))
+          (should (condition-case nil (progn (funcall send) nil) (quit t))))
+        (funcall send)
+        (let ((expected (if first '("retry" "waiting") '("waiting" "retry"))))
+          (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) expected))
+          (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-store-queued id)) expected)))))))
+
 (ert-deftest romacs-agent-queue-refuses-unsaved-task-message ()
   (romacs-agent-test-with-store
     (let* ((id (romacs-agent--uuid))
