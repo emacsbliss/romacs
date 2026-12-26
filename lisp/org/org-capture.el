@@ -730,15 +730,15 @@ agenda will use the date at point as the default date.  Then, a
 `C-1' prefix will tell the capture process to use the HH:MM time
 of the day at point (if any) or the current HH:MM time."
   (interactive "P")
-  (when (and org-capture-use-agenda-date
-	     (eq major-mode 'org-agenda-mode))
-    (setq org-overriding-default-time
-	  (org-get-cursor-date (equal goto 1))))
   (cond
    ((equal goto '(4))  (org-capture-goto-target keys))
    ((equal goto '(16)) (org-capture-goto-last-stored))
    (t
-    (let* ((orig-buf (current-buffer))
+    (let* ((org-overriding-default-time
+            (if (and org-capture-use-agenda-date (eq major-mode 'org-agenda-mode))
+                (org-get-cursor-date (equal goto 1))
+              org-overriding-default-time))
+           (orig-buf (current-buffer))
 	   (annotation (if (and (boundp 'org-capture-link-is-already-stored)
 				org-capture-link-is-already-stored)
 			   (plist-get org-store-link-plist :annotation)

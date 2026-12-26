@@ -89,3 +89,14 @@
       (org-delete-char (length opener))
       (run-hooks 'post-command-hook)
       (should-not (invisible-p 2)))))
+
+(ert-deftest romacs-org-cancel-agenda-capture ()
+  (with-temp-buffer
+    (insert (propertize "Tomorrow" 'day (1+ (org-today))))
+    (goto-char (point-min))
+    (org-agenda-mode)
+    (let ((org-capture-use-agenda-date t)
+          (org-overriding-default-time nil)
+          (org-capture-entry "q"))
+      (should-error (org-capture) :type 'user-error)
+      (should-not org-overriding-default-time))))
