@@ -782,8 +782,7 @@ fontified."
   (let* ((cursor node)
          (face (catch 'break
                  (while t
-                   (let ((parent (treesit-node-parent cursor))
-                         (cursor-idx (treesit-node-index cursor)))
+                   (let ((parent (treesit-node-parent cursor)))
                      (when (null parent)
                        (throw 'break 'font-lock-doc-face))
 
@@ -791,17 +790,16 @@ fontified."
                                         '("function_definition"
                                           "class_definition"))
                                 (equal (treesit-node-field-name-for-child
-                                        parent cursor-idx)
+                                        parent (treesit-node-index cursor))
                                        "body"))
                        (throw 'break 'font-lock-doc-face))
 
                      ;; If there's any non-comment sibling before
                      ;; cursor, the string isn't a docstring.
-                     (dotimes (idx cursor-idx)
-                       (unless (equal (treesit-node-type
-                                       (treesit-node-child parent idx))
-                                      "comment")
-                         (throw 'break 'font-lock-string-face)))
+                     (let ((prev cursor))
+                       (while (setq prev (treesit-node-prev-sibling prev))
+                         (unless (equal (treesit-node-type prev) "comment")
+                           (throw 'break 'font-lock-string-face))))
                      (setq cursor parent)))))
          (ignore-interpolation
           (not (seq-some
