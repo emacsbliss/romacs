@@ -181,7 +181,7 @@
 (custom--add-custom-loads 'find-dired '(find-dired))
 (custom--add-custom-loads 'find-file '(find-file))
 (custom--add-custom-loads 'find-function '(find-func))
-(custom--add-custom-loads 'flymake '(flymake))
+(custom--add-custom-loads 'flymake '(romacs-problems-display romacs-problems-mode))
 (custom--add-custom-loads 'flymake-cc '(flymake-cc))
 (custom--add-custom-loads 'flyspell '(flyspell))
 (custom--add-custom-loads 'follow '(follow))

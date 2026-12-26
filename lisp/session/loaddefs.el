@@ -10053,30 +10053,13 @@ generated it.
 
 (fn LEVEL MSG &rest ARGS)" nil t)
 (autoload 'flymake-make-diagnostic "flymake"
-"Make a Flymake diagnostic for LOCUS's region from BEG to END.
-LOCUS is a buffer object or a string designating a file name.
-
-TYPE is a diagnostic symbol (see Info Node `(Flymake)Flymake error
-types')
-
-INFO is a description of the problem detected.  It may be a string, or
-list (ORIGIN CODE MESSAGE) appropriately categorizing and describing the
-diagnostic.  ORIGIN may be a string or nil.  CODE maybe be a string, a
-number or nil.  MESSAGE must be a string.
-
-DATA is any object that the caller wishes to attach to the created
-diagnostic for later retrieval with `flymake-diagnostic-data'.
-
-If LOCUS is a buffer, BEG and END should be buffer positions inside it.
-If LOCUS designates a file, BEG and END should be a cons (LINE . COL)
-indicating a file position.  In this second case, END may be omitted in
-which case the region is computed using `flymake-diag-region' if the
-diagnostic is appended to an actual buffer.
-
-OVERLAY-PROPERTIES is an alist of properties attached to the created
-diagnostic, overriding the default properties and any properties listed
-in the `flymake-overlay-control' property of the diagnostic's type
-symbol.
+"Make a diagnostic of TYPE for LOCUS from BEG to END.
+For a buffer use positions.  For a file name use (LINE . COLUMN)
+pairs and optionally nil for END to infer the region on visit.
+INFO is a message or (ORIGIN CODE MESSAGE).  ORIGIN and CODE can be
+nil, and CODE may be numeric.  DATA is returned unchanged by
+`flymake-diagnostic-data'.  OVERLAY-PROPERTIES overrides the mark
+properties of TYPE, including `flymake-overlay-control'.
 
 (fn LOCUS BEG END TYPE INFO &optional DATA OVERLAY-PROPERTIES)")
 (autoload 'flymake-diagnostics "flymake"
@@ -10094,44 +10077,18 @@ region is invalid.  This function saves match data.
 
 (fn BUFFER LINE &optional COL)")
 (autoload 'flymake-mode "flymake"
-"Toggle Flymake mode on or off.
+"Toggle automatic checks and display the problems they find.
 
-Flymake is a minor mode for on-the-fly syntax checking.
-Flymake collects diagnostic information from multiple sources,
-called backends, and visually annotates the buffer with the
-results.
+Checkers in `flymake-diagnostic-functions' report to Problems.  See
+`flymake-start-on-flymake-mode', `flymake-no-changes-timeout' and
+`flymake-start-on-save-buffer' for when checks run.
 
-Flymake performs these checks while the user is editing.
-The customization variables `flymake-start-on-flymake-mode',
-`flymake-no-changes-timeout' determine the exact circumstances
-whereupon Flymake decides to initiate a check of the buffer.
+Visit marks with `flymake-goto-next-error' and `flymake-goto-prev-error'.
+Use `flymake-show-buffer-diagnostics' or `flymake-show-project-diagnostics'
+to list them.  See `flymake-inline-diagnostics' for display options.
 
-The commands `flymake-goto-next-error' and
-`flymake-goto-prev-error' can be used to navigate among Flymake
-diagnostics annotated in the buffer.
-
-By default, `flymake-mode' doesn't override the \\[next-error] command, but
-if you're using Flymake a lot (and don't use the regular compilation
-mechanisms that often), it can be useful to put something like
-the following in your init file:
-
-  (setq next-error-function \\='flymake-goto-next-error)
-
-The visual appearance of each type of diagnostic can be changed
-by setting properties `flymake-overlay-control', `flymake-bitmap'
-and `flymake-severity' on the symbols of diagnostic types (like
-`:error', `:warning' and `:note').
-
-Activation or deactivation of backends used by Flymake in each
-buffer happens via the special hook
-`flymake-diagnostic-functions'.
-
-Some backends may take longer than others to respond or complete,
-and some may decide to disable themselves if they are not
-suitable for the current buffer.  The commands
-`flymake-running-backends', `flymake-disabled-backends' and
-`flymake-reporting-backends' summarize the situation, as does the
-special *Flymake log* buffer.
+Inspect `flymake-running-backends', `flymake-disabled-backends',
+`flymake-reporting-backends' and the *Flymake log* buffer for status.
 
 This is a minor mode.  If called interactively, toggle the `Flymake
 mode' mode.  If the prefix argument is positive, enable the mode, and if
