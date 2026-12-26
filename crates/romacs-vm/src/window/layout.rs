@@ -553,14 +553,36 @@ impl Vm {
         column_width: u32,
     ) -> Result<()> {
         let cell = CellSize { line: line_height, column: column_width };
-        let (native_width, native_height) = (width, height);
-        let (width, height) = self.host_inner(root_frame, width, height).unwrap_or((0, 0));
-        if !cell.is_safe_frame(width, height) {
+        let (inner, planned) = self.plan_top_frame(root_frame, (width, height), cell)?;
+        self.apply_top_frame_layout(root_frame, (width, height), inner, cell, planned)
+    }
+
+    /// Lay every top-level frame out in canonical characters CELL, each at
+    /// its own native size: all of them, or none where the windows of one
+    /// that shows do not fit. Runs no Lisp.
+    pub(crate) fn set_canonical_cell(&mut self, cell: CellSize) -> Result<()> {
+        let mut planned = vec![];
+        for root in self.top_frames() {
+            let native = self.top_geometry(root)?;
+            let size = (native.width, native.height);
+            match self.plan_top_frame(root, size, cell) {
+                Ok(plan) => planned.push((root, size, plan)),
+                Err(error) => if self.frame(root)?.visible { return Err(error) },
+            }
+        }
+        for (root, size, (inner, plan)) in planned { self.apply_top_frame_layout(root, size, inner, cell, plan)?; }
+        Ok(())
+    }
+
+    /// Plan top-level frame ROOT at native SIZE in canonical characters
+    /// CELL, changing nothing: the size inside its border, and its layout.
+    fn plan_top_frame(&self, root: Value, size: (u32, u32), cell: CellSize) -> Result<((u32, u32), TopFrameLayout)> {
+        let inner = self.host_inner(root, size.0, size.1).unwrap_or((0, 0));
+        if !cell.is_safe_frame(inner.0, inner.1) {
             return Err("frame geometry is below safe window minimum".into());
         }
-        let chrome = self.top_frame_chrome(root_frame, width, height, cell)?;
-        let planned = self.plan_top_frame_layout(root_frame, chrome)?;
-        self.apply_top_frame_layout(root_frame, (native_width, native_height), (width, height), cell, planned)
+        let chrome = self.top_frame_chrome(root, inner.0, inner.1, cell)?;
+        Ok((inner, self.plan_top_frame_layout(root, chrome)?))
     }
 
     fn top_frame_chrome(&self, root_frame: Value, width: u32, height: u32, cell: CellSize) -> Result<TopFrameChrome> {

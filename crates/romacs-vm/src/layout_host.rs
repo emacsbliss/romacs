@@ -26,6 +26,13 @@ pub trait LayoutHost {
     fn measure_band(&mut self, input: &MeasureInput, columns: &dyn Columns) -> Result<Vec<f32>, String> {
         Ok(self.measure(input, columns)?.glyphs.iter().map(|g| romacs_display_protocol::px::of(g.0)).collect())
     }
+    /// The frame's character cell in FACE, its default face: its line height
+    /// and column width. None from a host whose cell no face changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if font resolution or layout fails.
+    fn frame_cell(&mut self, _face: &romacs_layout_input::Face) -> Result<Option<(u32, u32)>, String> { Ok(None) }
     /// What painting FRAME would report, presenting nothing.
     ///
     /// # Errors
@@ -64,6 +71,24 @@ impl Vm {
         } else {
             run()
         }
+    }
+
+    /// Measure the canonical character again where faces changed since the
+    /// last redisplay: a default face of another size makes every column
+    /// another width, a page's among them, with no resize of the window.
+    pub(crate) fn follow_default_face(&mut self) -> crate::Result<()> {
+        let (revision, last) = (self.display_state.face_revision, self.window_state.measured);
+        if !self.ui.has_layout() || last.is_some_and(|(at, _)| at == revision) { return Ok(()); }
+        let face = self.display_default_face()?;
+        // Unmeasured, its cell stays until the next redisplay asks again.
+        let Ok(Some(Some(cell))) = self.layout_call(|host| host.frame_cell(&face)) else { return Ok(()) };
+        self.window_state.measured = Some((revision, cell));
+        // Too large for the windows there are, it leaves them as they stand.
+        if last.is_some_and(|(_, last)| last != cell) {
+            let (line, column) = cell;
+            let _ = self.set_canonical_cell(romacs_core::window_geometry::CellSize { line, column });
+        }
+        Ok(())
     }
 
     /// Convert a stop to the caller's Lisp escape after the host and the
