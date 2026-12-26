@@ -6451,11 +6451,13 @@ scheduled items with an hour specification like [h]h:mm."
 	 (today (org-today))
 	 (todayp (org-agenda-today-p date)) ; DATE bound by calendar.
 	 (current (calendar-absolute-from-gregorian date))
-	 (deadline-pos
-	  (mapcar (lambda (d)
-		    (let ((m (get-text-property 0 'org-hd-marker d)))
-		      (and m (marker-position m))))
-		  deadlines))
+         (deadline-pos
+          (when (and deadlines (memq org-agenda-skip-scheduled-if-deadline-is-shown
+                                     '(t not-today)))
+            (let ((positions (make-hash-table :test 'eq)))
+              (dolist (item deadlines positions)
+                (when-let* ((marker (get-text-property 0 'org-hd-marker item)))
+                  (puthash (marker-position marker) t positions))))))
          (org-romacs-engine--read-only-cache-map
           (org-agenda--planning-window t current todayp))
          scheduled-items)
@@ -6588,14 +6590,9 @@ scheduled items with an hour specification like [h]h:mm."
                                 (/= schedule current))
                             (> current deadline))
                    (throw :skip nil))))
-	     (when (pcase org-agenda-skip-scheduled-if-deadline-is-shown
-		     ((guard
-		       (or (not (memq (line-beginning-position 0) deadline-pos))
-			   habitp))
-		      nil)
-		     (`not-today pastschedp)
-		     (`t t)
-		     (_ nil))
+             (when (and deadline-pos (not habitp)
+                        (or pastschedp (eq org-agenda-skip-scheduled-if-deadline-is-shown t))
+                        (gethash (line-beginning-position 0) deadline-pos))
 	       (throw :skip nil))
 	     ;; Skip habits if `org-habit-show-habits' is nil, or if we
 	     ;; only show them for today.  Also skip done habits.
