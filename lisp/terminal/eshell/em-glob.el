@@ -382,7 +382,10 @@ forms.  If you want to use an ordinary string as a glob, use
      ((and eshell-error-if-no-glob (cadr globs))
       (error "No matches found: %s" glob))
      (t
-      (let ((result (substring-no-properties glob)))
+      (let ((result (substring-no-properties glob))
+            (host (get-text-property 0 'eshell-host glob)))
+        ;; For programs, which are given the name without it.
+        (when host (put-text-property 0 (length host) 'eshell-host host result))
         (if eshell-glob-splice-results (list result) result))))))
 
 (defun eshell-extended-glob (glob)

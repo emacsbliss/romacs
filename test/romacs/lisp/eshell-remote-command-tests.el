@@ -117,6 +117,7 @@
           ;; What programs are given has no host, whether typed, from ~ or a glob.
           (let ((default-directory (concat host local)))
             (should (equal (eshell-command-result (format "*echo %s ~/x %s/x*" x tmp)) (concat (string-join (list x home x) " ") "\n")))
+            (should (equal (eshell-command-result "*echo ~/none*") (concat (file-name-directory home) "none*\n")))
             (should (equal (eshell-command-result (format "cat %s | cat" x)) "x"))))))))
 
 (ert-deftest eshell-remote-command-output-file-is-the-hosts ()
@@ -175,7 +176,8 @@
                     (write-region "write-region /text nil /tmp/x" "/text" "nil" "/mock:local:/tmp/x")
                     (append-to-file "append-to-file 1 2 /tmp/x" 1 2 "/mock:local:/tmp/x")
                     (make-symbolic-link "make-symbolic-link /tmp/x /tmp/link" "/tmp/x" "/mock:local:/tmp/link")
-                    (message "message /tmp/x" "/tmp/x")))
+                    (message "message /tmp/x" "/tmp/x")
+                    (message "message /tmp/no-such*" "/tmp/no-such*")))
       (should (equal (cons (cadr case) (eshell-remote-command-tests--arguments (car case) (cadr case))) (cdr case))))
     (let ((home (file-local-name (expand-file-name "/mock:local:~/x"))))
       (should (equal (eshell-remote-command-tests--arguments 'make-symbolic-link "make-symbolic-link ~/x link") (list home "link"))))
