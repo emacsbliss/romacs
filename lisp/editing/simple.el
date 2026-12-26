@@ -593,6 +593,8 @@ Other major modes are defined by comparison with this one."
 
 A special major mode is intended to view specially formatted data
 rather than files.  These modes usually use read-only buffers."
+  ;; Written again while no window shows it, it has no old place to return to.
+  (setq-local switch-to-buffer-preserve-window-point nil)
   (setq buffer-read-only t))
 
 ;; Making and deleting lines.
@@ -7918,8 +7920,9 @@ for it.")
 	    (widen)
 	  (error "Global mark position is outside accessible part of buffer %s"
                  (buffer-name buffer))))
-    (goto-char position)
-    (switch-to-buffer buffer)))
+    (switch-to-buffer buffer)
+    ;; Last: the window shows BUFFER where it last was in it.
+    (goto-char position)))
 
 (defcustom next-line-add-newlines nil
   "If non-nil, `next-line' inserts newline to avoid `end of buffer' error."
