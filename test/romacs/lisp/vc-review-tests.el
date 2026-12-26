@@ -396,13 +396,23 @@ once and starts no other."
               (with-current-buffer disk (should (equal (plist-get (car vc-change--files) :file) "a.txt"))))
           (mapc #'kill-buffer (delq nil (list disk committed buffer))))))))
 
+(defun vc-review-tests--log-text (log)
+  "Wait for LOG to finish displaying and return its text."
+  (with-current-buffer log
+    (let ((end (+ (float-time) 20)))
+      (while (and (or (not (vc-log-graph--feed-done vc-log-graph--feed)) romacs-list-rows--ticket)
+                  (< (float-time) end))
+        (accept-process-output nil 0.05)))
+    (buffer-string)))
+
 (ert-deftest vc-review-opens-on-a-repository-and-logs-a-branch ()
   (vc-review-tests--with-repo
     (let ((tree (expand-file-name "tree" scratch)))
       (vc-review-tests--git repo "worktree" "add" "-q" "-b" "feat" tree)
       (vc-review-tests--commit tree "b.txt" "feature work")
       (vc-review-tests--commit repo "a.txt" "trunk work")
-      (let* ((default-directory repo)
+      (let* ((listed (vc-review-tests--git tree "rev-parse" "HEAD"))
+             (default-directory repo)
              (buffer (progn (vc-review) (current-buffer)))
              (end (+ (float-time) 20)))
         (unwind-protect
@@ -414,15 +424,16 @@ once and starts no other."
                 (unwind-protect
                     (save-window-excursion
                       (set-window-buffer (selected-window) log)
-                      (with-current-buffer log
-                        (should (equal vc-log-graph--scope
-                                       (list :revisions (list (vc-review-tests--git tree "rev-parse" "HEAD"))
-                                             :exclude (list (vc-review-tests--git repo "rev-parse" "HEAD")))))
-                        (while (and (or (not (vc-log-graph--feed-done vc-log-graph--feed)) romacs-list-rows--ticket)
-                                    (< (float-time) end))
-                          (accept-process-output nil 0.05))
-                        (should (string-match-p "feature work" (buffer-string)))
-                        (should-not (string-match-p "trunk work" (buffer-string)))))
+                      (should (equal (buffer-local-value 'vc-log-graph--scope log)
+                                     '(:revisions ("feat") :exclude ("main"))))
+                      (should (string-match-p "feature work" (vc-review-tests--log-text log)))
+                      (should-not (string-match-p "trunk work" (vc-review-tests--log-text log)))
+                      (vc-review-tests--commit tree "c.txt" "second change")
+                      (with-current-buffer log (vc-log-graph-refresh))
+                      (should (string-match-p "second change" (vc-review-tests--log-text log)))
+                      (vc-review-tests--git tree "revert" "--no-edit" "HEAD")
+                      (should (eq log (with-current-buffer buffer (vc-review-log))))
+                      (should (string-match-p "Revert" (vc-review-tests--log-text log))))
                   (kill-buffer log)))
               ;; RET through the real backend reaches the change view.
               (let (shown)
@@ -432,7 +443,7 @@ once and starts no other."
                     (should (romacs-list-goto (list 'worktree (directory-file-name (file-truename tree)))))
                     (vc-review-show))
                   (while (and (not shown) (< (float-time) end)) (accept-process-output nil 0.05)))
-                (should (equal (nth 2 shown) (vc-review-tests--git tree "rev-parse" "HEAD")))
+                (should (equal (nth 2 shown) listed))
                 (should (stringp (nth 1 shown)))))
           (kill-buffer buffer))))))
 

@@ -378,10 +378,9 @@ land, drop and next actions in the change view."
   (vc-status--show-change (vc-review--worktree-of (vc-review--row)) "HEAD" :worktree nil))
 
 (defun vc-review-log-row (root trunk row)
-  "Show the log of ROW in ROOT against the listed TRUNK."
-  (vc-log-graph-show root (list :revisions (list (vc-review--row-commit row))
-                                :exclude (list (or (plist-get row :trunk-id) trunk)))
-                     (vc-review--title trunk row)))
+  "Follow ROW's branch against TRUNK in ROOT, or its commit if detached."
+  (vc-log-graph--show nil root (list :revisions (list (plist-get row :target)) :exclude (list trunk))
+                      (vc-review--title trunk row) t))
 
 (defun vc-review-log ()
   "Show the log graph of the row's branch since it left the trunk."

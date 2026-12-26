@@ -667,16 +667,18 @@ history it follows through renames.  A log of the same scope is shown
 as it is; `vc-log-graph-refresh' lists it anew."
   (vc-log-graph--show nil root scope title))
 
-(defun vc-log-graph--show (backend root scope title)
-  "Display SCOPE in ROOT under TITLE, detecting BACKEND if nil."
+(defun vc-log-graph--show (backend root scope title &optional refresh)
+  "Display SCOPE in ROOT under TITLE, detecting BACKEND if nil.
+With REFRESH, list commits anew even when reusing the same log."
   (let* ((root (file-name-as-directory (expand-file-name root)))
          (backend (or backend (vc-responsible-backend root t)
                       (user-error "%s is under no version control" root)))
          (title (or title "log"))
          (buffer (get-buffer-create (vc-log-graph--buffer-name root title))))
     (with-current-buffer buffer
-      (unless (and (derived-mode-p 'vc-log-graph-mode) (eq vc-log-graph--backend backend)
-                   (equal vc-log-graph--scope scope))
+      (if (and (derived-mode-p 'vc-log-graph-mode) (eq vc-log-graph--backend backend)
+               (equal vc-log-graph--scope scope))
+          (when refresh (vc-log-graph-refresh))
         (vc-log-graph-mode)
         (setq default-directory root vc-log-graph--root root vc-log-graph--backend backend
               vc-log-graph--scope scope vc-log-graph--base-scope scope vc-log-graph--title title)
