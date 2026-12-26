@@ -14,9 +14,10 @@
          (prefix (pcase type ('entry "* ") ('item "- ") (_ "")))
          (org-capture-templates
           (mapcar (lambda (key)
-                    (list key key type (list 'file file)
-                          (concat prefix (if (equal key "a") "%?" "B%?"))
-                          :empty-lines lines :prepend prepend))
+                    (append (list key key type (list 'file file)
+                                  (concat prefix (if (equal key "a") "%?" "B%?"))
+                                  :prepend prepend)
+                            (if (listp lines) lines (list :empty-lines lines))))
                   '("a" "b")))
          a b)
     (unwind-protect
@@ -30,6 +31,7 @@
                     (insert prefix "A\n")))
               ('b (switch-to-buffer base) (org-capture nil "b")
                   (setq b (current-buffer)))
+              ('type-end (goto-char (point-max)) (insert "abody"))
               ('abort-a (switch-to-buffer a) (org-capture-kill))
               ('abort-b (switch-to-buffer b) (org-capture-kill))
               ('save-a (switch-to-buffer a) (org-capture-finalize))
@@ -56,6 +58,20 @@
                     (should (equal only-b (run 'a 'b 'abort-a 'save-b)))
                     (should (equal only-a (run 'a 'b 'save-a 'abort-b)))
                     (should (equal only-a (run 'a 'b 'abort-b 'save-a)))))))))))))
+
+(ert-deftest romacs-org-entry-capture-edit-at-end ()
+  (save-window-excursion
+    (let ((original "* H\n* T\n"))
+      (pcase-dolist (`(,prepend ,spacing ,saved)
+                     '((nil (:empty-lines 1) "* H\n* T\n\n* abody\n\n")
+                       (nil (:empty-lines-after 1) "* H\n* T\n* abody\n\n")
+                       (nil (:empty-lines 2) "* H\n* T\n\n\n* abody\n\n\n")
+                       (t (:empty-lines-after 2) "* abody\n\n\n* H\n* T\n")))
+        (cl-flet ((run (action)
+                    (romacs-org-test--capture original 'entry prepend spacing nil
+                                              (list 'a 'type-end action))))
+          (should (equal original (run 'abort-a)))
+          (should (equal saved (run 'save-a))))))))
 
 (ert-deftest romacs-org-source-save-interrupted ()
   (save-window-excursion

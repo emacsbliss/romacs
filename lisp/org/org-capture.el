@@ -1349,8 +1349,7 @@ may have been stored before."
 	(org-capture-position-for-last-stored beg)
 	(org-capture-empty-lines-after)
 	(org-capture-mark-kill-region origin (point))
-	(unless (org-at-heading-p) (outline-next-heading))
-	(org-capture-narrow beg (if (eobp) (point) (1- (point))))
+	(org-capture-narrow beg (max beg (1- (point))))
 	(org-capture--position-cursor beg (point))))))
 
 (defun org-capture-place-item ()
