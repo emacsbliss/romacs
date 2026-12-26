@@ -157,17 +157,17 @@ are free between them."
   (concat (romacs-agent-log-threads--stand-in) (propertize title 'face 'romacs-ui-muted)
           " " (romacs-ui-tag (number-to-string count) :look 'muted) " " (romacs-ui-rule :align-to 'right :meta meta) "\n"))
 
-(defun romacs-agent-log-threads-row (mark title state kept width)
+(defun romacs-agent-log-threads-row (mark title state kept width &optional inset)
   "A worker's line WIDTH columns wide: MARK, two columns, TITLE, and STATE
 at the right edge.  TITLE leaves KEPT columns for STATE, which has all that
-TITLE does not take."
+TITLE does not take.  Leave INSET columns at the right of a layer."
   (let* ((room (if (string-empty-p state) (- width romacs-agent-log-threads--title-column) (romacs-agent-log-threads--line-room width)))
          ;; A title keeps eight columns.
          (title (romacs-agent-log-threads-clip title (max 1 (- room (max 0 (min kept (- room 8)))))))
          (state (romacs-agent-log-threads-clip state (- room (string-width title)))))
     (concat mark (romacs-agent-log-threads--stand-in) (propertize title 'romacs-agent-log-thread-title t)
             (unless (string-empty-p state)
-              (concat (propertize " " 'display `(space :align-to (- right ,(string-width state)))) state))
+              (concat (propertize " " 'display `(space :align-to (- right ,(+ (or inset 0) (string-width state))))) state))
             "\n")))
 
 (defun romacs-agent-log-threads--face (row)

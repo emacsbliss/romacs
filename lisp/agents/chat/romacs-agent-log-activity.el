@@ -238,6 +238,24 @@ the TITLE of one without any.")
   "The active view's (START . END) markers, or nil."
   (cdr romacs-agent-log-activity--view))
 
+(defun romacs-agent-log-activity-subagents ()
+  "The running subagents in display order, with their current titles."
+  (cl-loop for row in (alist-get 'Subagents romacs-agent-log-activity--groups)
+           for node = (gethash (romacs-agent-log-activity--id row) romacs-agent-log-activity--nodes)
+           when node collect (nth 3 (ewoc-data node))))
+
+(defun romacs-agent-log-activity-worker-bounds ()
+  "The rows replaceable by the side, leaving commands and summaries inline."
+  (when-let* ((bounds (romacs-agent-log-activity-bounds)))
+    (let ((commands (gethash '(gap . Commands) romacs-agent-log-activity--nodes))
+          (agents (gethash '(gap . Subagents) romacs-agent-log-activity--nodes))
+          (threads romacs-agent-log-activity--threads))
+      (when-let* ((start (if (and (> (romacs-agent-log-threads-total threads) 0)
+                                  (romacs-agent-log-threads-over-p threads))
+                             (and agents (ewoc-location agents))
+                           (1- (car bounds)))))
+        (cons start (if commands (ewoc-location commands) (1- (cdr bounds))))))))
+
 ;;; The thread at point
 
 (defun romacs-agent-log-activity--at-point ()
@@ -685,7 +703,8 @@ when EWOC deletes and reinserts that row."
           (romacs-agent-log-activity--part))
         (when saved (romacs-agent-log-activity--restore saved)))
       (romacs-agent-log-activity--show-cursor)
-      (setq romacs-agent-log-activity--version version romacs-agent-log-activity--format style))))
+      (setq romacs-agent-log-activity--version version romacs-agent-log-activity--format style)
+      (funcall romacs-agent-log-places-changed-function))))
 
 (defun romacs-agent-log-activity--stale-p (data)
   "Whether the mark in node DATA moves while its worker is silent, or stands."

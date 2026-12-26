@@ -332,6 +332,9 @@ where its ask ended once the source lets the ask go
   "While a replay draws, the copy of the session its records are read
 into: what the session waited on then, not now.")
 (defvar-local romacs-agent-log--state nil "What the separator last said.")
+(defvar-local romacs-agent-log-places-changed-function #'ignore
+  "Function told when the chat's places change, with t for prompts.")
+
 (defvar-local romacs-agent-log--prompts nil
   "The user's prompts this chat has drawn, the newest first: what M-p recalls.")
 (defvar-local romacs-agent-log--draft-id nil
@@ -579,6 +582,7 @@ end before TEXT."
         ;; at the top level.
         (unless block
           (when-let* ((kind (and (> (length text) 0) (get-text-property 0 'romacs-agent-log-entry text))))
+            (when (eq kind 'prompt) (funcall romacs-agent-log-places-changed-function t))
             (romacs-agent-log--ended-in kind)
             (funcall romacs-agent-log--entry-function kind (- (point) (length text)))))
         (while block

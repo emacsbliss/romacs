@@ -90,7 +90,8 @@ which are to be put back."
             (romacs-agent-log--writing (delete-and-extract-region start end))
             romacs-agent-log--prompts (cl-remove (romacs-agent-log-ahead-text ahead) romacs-agent-log--prompts
                                                  :test #'equal :count 1))
-      (romacs-agent-log-ahead--detach ahead))))
+      (romacs-agent-log-ahead--detach ahead)
+      (funcall romacs-agent-log-places-changed-function t))))
 
 (defun romacs-agent-log-ahead-put ()
   "Put the prompts lifted back at the end, in the order they were sent, but
