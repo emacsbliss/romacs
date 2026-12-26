@@ -7,6 +7,18 @@ use romacs_json::scanner::{EventKind, NumberKind, Scanner};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
+
+/// Only LF commits a reply. EOF may be a restart midway through one.
+pub(super) fn read_frames(input: impl Read, mut receive: impl FnMut(&str)) {
+    let mut reader = BufReader::new(input);
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok() {
+        let Some(frame) = line.strip_suffix('\n') else { break };
+        receive(frame.strip_suffix('\r').unwrap_or(frame));
+        line.clear();
+    }
+}
 
 /// The editor reads TEXT as JSON: its scan (romacs-vm's JSON parser, at
 /// its depth) takes every token, a duplicate key's value included, and
