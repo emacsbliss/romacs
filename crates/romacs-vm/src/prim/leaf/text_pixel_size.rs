@@ -168,7 +168,8 @@ impl Leaf<'_> {
     }
 
     /// Lay out BUFFER's bytes FROM..TO in WINDOW via `Query::RowsBetween`,
-    /// polling quit across chunks on plain buffers. None without a layout host.
+    /// polling quit across chunks. No more of them than fills `Y_LIMIT` is
+    /// converted. None without a layout host.
     fn measure_span_rows(
         &mut self,
         window: Value,
@@ -253,6 +254,9 @@ impl Leaf<'_> {
     pub(crate) fn scroll_window(&mut self, whole: bool, n: i64) -> super::super::Out {
         self.vm.scroll_window(whole, n)?;
         Ok(Value::NIL)
+    }
+    pub(crate) fn scroll_window_pixels(&mut self, window: Value, pixels: i64, noforce: bool) -> std::result::Result<i64, Fault> {
+        self.vm.scroll_window_pixels(window, pixels, noforce)
     }
     pub(crate) fn move_to_window_line(&mut self, target: Option<i64>) -> super::super::Out {
         let moved = self.vm.move_to_window_line(target).map_err(|e| self.vm.rows_fault(e))?;
@@ -603,12 +607,9 @@ fn measure_shown_span(vm: &mut Vm, window: Value, buffer: Value, span: std::ops:
         let q = Query::RowsBetween { row_start: false, from: shown.display_byte(span.start), to: end, y_limit };
         let Some(Reply::RowsBetween(found)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
         vm.native_poll_text()?;
-        // The empty row after the last line converted stands for the next one,
-        // whose own may be taller.
-        let reached = y_limit.is_some_and(|limit| found.height >= limit) && found.rows.last().is_none_or(|row| row.start < end);
-        if to >= span.end || reached {
+        if to >= span.end || y_limit.is_some_and(|limit| found.reach(&shown.text.utf8[..end], limit)) {
             let rows = found.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
-            return Ok(Some((rows, found.widest, shown.has_line_prefix(end))));
+            return Ok(Some((rows, found.widest, to >= span.end && shown.has_line_prefix(end))));
         }
         lines = lines.saturating_mul(2);
     }

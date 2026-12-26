@@ -307,7 +307,7 @@ impl Vm {
                 let to = shown.range.end;
                 let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
-                if to >= zv || span.height >= limit {
+                if to >= zv || span.reach(&shown.text.utf8, limit) {
                     // Hidden text at the end is in the window where the row
                     // it is on is: the last one, or an empty one after it.
                     let last = shown.text.utf8.len();
@@ -687,7 +687,8 @@ impl Vm {
 /// Map display byte AT in SHOWN back to its buffer row start.
 pub(crate) fn shown_row_start(shown: &ShownText, b: &crate::text::Text, from: usize, at: usize) -> usize {
     let bytes = shown.text.utf8.as_bytes();
-    let own = |newline: usize| !shown.has_segments() || b.newline_at(newline);
+    // A string's newline can stand at one of the buffer's.
+    let own = |newline: usize| !shown.has_segments() || at.checked_sub(1).is_some_and(|i| !shown.of_string(i)) && b.newline_at(newline);
     match at.checked_sub(1).filter(|&i| bytes.get(i) == Some(&b'\n')).map(|i| shown.buffer_byte(i)) {
         Some(newline) if own(newline) => newline + 1,
         None if at == 0 => from,

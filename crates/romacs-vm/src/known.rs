@@ -240,6 +240,9 @@ known! {
     RomacsCommandLoopPrologue = "romacs--command-loop-prologue",
     // What a host runs outside a command, and its idle round.
     RomacsHostTurn = "romacs--host-turn",
+    RomacsSetAside = "romacs-set-aside",
+    RomacsSetAsideAfter = "romacs--set-aside-after",
+    RomacsSetAsideBuffers = "romacs--set-aside-buffers",
     RomacsIdleRound = "romacs--idle-round",
     // The step's own parts, each its own activation (command_loop/step.rs).
     RomacsCommandLoopRead = "romacs--command-loop-read",
@@ -602,6 +605,9 @@ known! {
     ChangeMajorModeHook = "change-major-mode-hook",
     // Where escapes deferred to a reach wait (`Vm::defer_escape`).
     DeferredEscapes = "romacs--deferred-escapes",
+    // The room of a box (display/blocks/room.rs).
+    KeyPad = ":pad",
+    KeyGap = ":gap",
     // JSON's default null and false objects (prim/leaf/json.rs), resolved as
     // the VM starts, so an `unintern' leaves them the original symbols.
     KeyNull = ":null",

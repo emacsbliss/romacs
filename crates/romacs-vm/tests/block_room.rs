@@ -194,6 +194,26 @@ fn a_long_truncated_line_with_a_pad_is_converted_where_it_shows() {
     assert!((end.rows[0].height - end.rows[1].height - 6.0).abs() < 0.01, "{end:?}");
 }
 
+/// Defect: chips on a long scrolled line, whose room its plain text does not
+/// have, showing point beside the window or a gap at the end of the row.
+#[test]
+fn a_long_scrolled_line_of_chips_shows_point_and_fills_the_window() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (setq truncate-lines t) (dotimes (i 9000) (insert (room (format "chip%d" i) :face 'room-card :extent 'inline :pad '(20 . 2) :gap '(6 . 0)) " ")) (goto-char 1))"#);
+    drawn(&mut vm);
+    for at in [400, 30_000, 60_000, 200] {
+        eval(&mut vm, &format!("(goto-char {at})"));
+        drawn(&mut vm);
+        let (window, end) = drawn(&mut vm);
+        assert!(window.text.utf8.len() < 20_000, "{}", window.text.utf8.len());
+        let x = end.point.unwrap().x;
+        assert!((0.0..1200.0).contains(&x), "{x} at {at}");
+        assert_eq!(eval(&mut vm, "(car (posn-x-y (posn-at-point)))"), format!("{x}"), "at {at}");
+        let last = eval(&mut vm, "(posn-point (posn-at-x-y 1190 10))").parse::<usize>().unwrap();
+        assert!(last > at && last < at + 200, "{last} at the end of the row of {at}");
+    }
+}
+
 /// Defect: a pad on one line making a measure of a few lines of a long text
 /// convert all of it.
 #[test]
@@ -216,6 +236,25 @@ fn a_measure_up_to_a_height_converts_the_lines_it_measures() {
     }
     let widths = "(mapcar (lambda (limit) (car (window-text-pixel-size nil 1 (point-max) nil limit))) '(33 58 83 108 133))";
     assert_eq!(eval(&mut vm, widths), "(26 26 26 90 90)");
+}
+
+/// Defect: the window's end found in the middle of its last row, where a
+/// string joins the lines on it (a newline shown as a space).
+#[test]
+fn a_window_ends_where_a_row_of_joined_lines_does() {
+    let mut vm = session();
+    for joined in 0..6 {
+        for above in 0..3 {
+            eval(&mut vm, &format!(r#"(progn (erase-buffer) (dotimes (_ (- (window-body-height) {above})) (insert "x\n"))
+                (dotimes (_ {joined}) (insert "joined" (propertize "\n" 'display " "))) (dotimes (_ 99) (insert "end\n"))
+                (goto-char 1) (set-window-start nil 1))"#));
+            // An edit, after which the window as drawn answers nothing.
+            eval(&mut vm, "(save-excursion (goto-char (point-max)) (insert \"x\") (delete-char -1))");
+            let ends = "(list (window-end nil t) (progn (goto-char 1) (vertical-motion (ceiling (window-body-height nil t) 25.0)) (point)))";
+            let ends = eval(&mut vm, &format!("(let ((ends {ends})) (goto-char 1) (or (= (car ends) (cadr ends)) ends))"));
+            assert_eq!(ends, "t", "{joined} joined, {above} above");
+        }
+    }
 }
 
 /// Lines in boxes, nested and side by side, of a text and of overlays.

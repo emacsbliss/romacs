@@ -86,6 +86,10 @@ impl Context {
     /// The boxes that keep room on parts of the line.
     pub(crate) fn inline(&self) -> Option<&Inline> { self.rare.as_ref()?.inline.as_deref() }
 
+    /// How much of what ends at X, from the text area's left edge, is over the
+    /// room right of the line.
+    fn over(&self, x: f32) -> f32 { if self.room.sides.right > 0 { (x - self.width).max(0.0) } else { 0.0 } }
+
     /// What a row that ends at X takes of its line: all but the room before it.
     fn taken(&self, x: f32) -> f32 { x - f32::from(self.room.sides.left) }
 
