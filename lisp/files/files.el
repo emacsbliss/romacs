@@ -948,7 +948,9 @@ The path separator is colon on Unix-like systems."
    (or
     ;; locate-file doesn't support remote file names, so detect them
     ;; and support them here by hand.
-    (and (file-remote-p (expand-file-name dir))
+    ;; Nor does it keep the quote that takes one back from a remote directory.
+    (and (or (file-remote-p (expand-file-name dir))
+             (and (file-remote-p default-directory) (file-name-quoted-p dir)))
          (file-accessible-directory-p (expand-file-name dir))
          (expand-file-name dir))
     (locate-file dir cd-path nil

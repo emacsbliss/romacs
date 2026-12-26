@@ -303,6 +303,10 @@ Do so for commands evaluated by a program, then for typed ones."
         (cancel-timer timer))
       (should (equal there '("/x"))))))
 
+(ert-deftest eshell-remote-command-quoted-directory-is-local ()
+  (eshell-remote-command-tests--with-mock-dir
+    (should (equal (eshell-remote-command-tests--result "cd /:/usr; *pwd; expand-file-name x") "/usr\n/:/usr/x"))))
+
 (ert-deftest eshell-remote-command-lisp-grep-searches-the-host ()
   (eshell-remote-command-tests--with-mock-dir
     (write-region "text\n" nil (concat tmp "/file") nil 'silent)
