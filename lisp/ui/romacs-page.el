@@ -49,14 +49,16 @@ dash is in the place of NOTE, the last that was known, then."
   id text action icon note tone state key help)
 
 (cl-defstruct (romacs-page-section
-               (:constructor romacs-page-section (key title kind items &key count more empty))
+               (:constructor romacs-page-section (key title kind items &key count more empty note main))
                (:copier nil))
   "ITEMS under TITLE, or none if nil, drawn as KIND: `field', `chips' or `rows'.
 KEY, a symbol, names it on its page.  Of COUNT items, more than there are
 here, a last one says how many are left, and its action is MORE.  EMPTY is
 what it says without items, by default that there are none, or t when they are
-not known yet: it is always drawn, so that it has a place to be written in."
-  key title kind items count more empty)
+not known yet: it is always drawn, so that it has a place to be written in.
+NOTE is a quiet text after TITLE, which is larger if it is MAIN, what the page
+is of."
+  key title kind items count more empty note main)
 
 ;;;; How it is drawn
 
@@ -146,6 +148,12 @@ Each row has a box of its own, for a selection to lie in the card."
                 'romacs-block (romacs-ui-inner-row (list key (romacs-page-item-id item))) 'line-prefix stand 'wrap-prefix stand
                 'romacs-page-stop (and (romacs-page-item-action item) 'row))))
 
+(defun romacs-page-row-columns ()
+  "The columns the text of a row has in the narrowest window of this buffer."
+  (let ((sides (+ (romacs-ui-space 'l) (romacs-ui-space 'xs) (car romacs-ui-row-room) (or (car-safe romacs-page--growth) 0)))
+        (windows (or (romacs-list-windows (current-buffer)) (list (selected-window)))))
+    (/ (- (apply #'min (mapcar (lambda (window) (window-body-width window t)) windows)) (* 2 sides)) (default-font-width))))
+
 (defun romacs-page--rows (items key)
   "ITEMS as the rows of one card, the section KEY's.
 Their keys are in one column, after the longest name."
@@ -167,7 +175,8 @@ Their keys are in one column, after the longest name."
     (if (not (or (romacs-page-item-action item) (eq (romacs-page-item-state item) 'pending))) text
       ;; In a multibyte text: else it would put a byte there.
       (propertize (romacs-page--unbroken (concat "\N{NO-BREAK SPACE}" text "\N{NO-BREAK SPACE}"))
-                  'romacs-block (romacs-ui-item-chip (romacs-page-item-id item) 'romacs-ui-surface)
+                  'romacs-block (romacs-ui-item-chip (romacs-page-item-id item)
+                                                     (romacs-ui-surface-face (car (memq (romacs-page-item-tone item) '(accent)))))
                   'romacs-page-stop (and (romacs-page-item-action item) 'chip)))))
 
 (defun romacs-page--chip-bytes (item chip)
@@ -216,7 +225,9 @@ lines under it."
 (defun romacs-page--heading (section)
   "The heading of SECTION, a list of its line, or nil when it has no title."
   (when-let* ((title (romacs-page-section-title section)))
-    (list (romacs-ui-block (concat (propertize title 'face 'romacs-ui-heading) "\n")
+    (list (romacs-ui-block (concat (propertize title 'face (if (romacs-page-section-main section) 'romacs-ui-title 'romacs-ui-heading))
+                                   (if-let* ((note (romacs-page-section-note section))) (concat "  " (propertize note 'face 'romacs-ui-muted)) "")
+                                   "\n")
                            :id (list 'heading (romacs-page-section-key section))
                            :pad (mapcar #'romacs-ui-space '(l xl l s))))))
 

@@ -427,8 +427,8 @@ that for an overlay: it keeps none, so nothing moves."
 
 (defun romacs-ui-item-chip (id face &optional edge)
   "The `romacs-block' of the chip ID, something to open, in FACE and outlined
-with EDGE."
-  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3)))
+with EDGE.  It keeps clear of those on the rows over and under it."
+  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3) :gap '(0 . 4)))
 
 ;;;; Rows
 
