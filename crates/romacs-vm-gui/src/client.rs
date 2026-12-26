@@ -98,7 +98,7 @@ fn parse(argv: &[String], cwd: &Path) -> Result<Request, String> {
                 request.stop = Some(save.into());
             }
             "--world-preload" => return Err("--world-preload needs --batch, which starts no server".into()),
-            option if VALUED.contains(&option) => {
+            option if VALUED.contains(&option) || crate::startup::StartupOption::takes_operand(option) => {
                 let given = value()?;
                 request.launch.extend([option.to_owned(), given]);
             }
@@ -667,6 +667,13 @@ mod tests {
         // `--wayland`'s, no file to visit.
         let request = parse(&args(&["--server", "work", "-n", "--wayland", "wayland-1", "--live"]), Path::new("/home/u")).unwrap();
         assert_eq!((request.files, request.launch), (vec![], args(&["--wayland", "wayland-1", "--live"])));
+    }
+
+    #[test]
+    fn startup_options_with_operands_stay_with_their_values() {
+        let request = parse(&args(&["--server", "work", "-l", "setup.el", "-L", "/tmp/lisp", "a.txt"]), Path::new("/home/u")).unwrap();
+        assert_eq!(request.launch, args(&["-l", "setup.el", "-L", "/tmp/lisp"]));
+        assert_eq!(request.files, vec![(PathBuf::from("/home/u/a.txt"), None)]);
     }
 
     /// Only a client with nothing to visit has the server land before its
