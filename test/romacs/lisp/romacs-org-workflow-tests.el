@@ -297,12 +297,14 @@
 (ert-deftest romacs-org-quoted-plain-link ()
   (with-temp-buffer
     (insert "{'url': 'https://x.org/a'}\n'https://x.org/O'Brien'.\n'https://x.org/b'}next\n"
-            "https://fr.wikipedia.org/wiki/L'%C3%89tranger\nhttps://x.org/getbytitle('Docs')/items")
+            "https://fr.wikipedia.org/wiki/L'%C3%89tranger\nhttps://x.org/getbytitle('Docs')/items\n"
+            "(https://x.org/a')\nhttps://x.org/O'Brien';")
     (org-mode)
     (goto-char (point-min))
     (dolist (url '("https://x.org/a" "https://x.org/O'Brien" "https://x.org/b"
                    "https://fr.wikipedia.org/wiki/L'%C3%89tranger"
-                   "https://x.org/getbytitle('Docs')/items"))
+                   "https://x.org/getbytitle('Docs')/items"
+                   "https://x.org/a" "https://x.org/O'Brien"))
       (search-forward "https:")
       (should (equal (org-element-property :raw-link (org-element-context)) url)))))
 

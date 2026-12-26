@@ -459,3 +459,16 @@ fn org_fontify_preserves_unquoted_url_apostrophes() {
         assert_eq!(eval(&mut vm, &code), format!("LINK: {url}"));
     }
 }
+
+#[test]
+fn org_fontify_trims_trailing_quotes_from_plain_links() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-trailing-quote*"))
+        (insert "(https://x.org/a')\nhttps://x.org/O'Brien';\n")
+        (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+          (romacs-org--fontify-region (point-min) (point-max) nil))
+        (list (get-text-property 3 'help-echo)
+              (get-text-property 22 'help-echo)))"#;
+    assert_eq!(eval(&mut vm, code), r#"("LINK: https://x.org/a" "LINK: https://x.org/O'Brien")"#);
+}
