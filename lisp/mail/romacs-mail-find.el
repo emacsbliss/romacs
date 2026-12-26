@@ -315,20 +315,31 @@ that asks it."
   "Leave STRING as typed, point at POINT."
   (cons string point))
 
+(defun romacs-mail-find--keep-suffix (candidate offset suffix)
+  "Keep SUFFIX intact when inserting CANDIDATE at OFFSET within a member.
+If insertion would merge text, try separating the terms by a space.
+Offer no replacement when even that would lose text."
+  (condition-case nil
+      (if (equal suffix (completion--merge-suffix candidate offset suffix))
+          candidate
+        (let ((spaced (concat candidate " ")))
+          (and (equal suffix (completion--merge-suffix spaced offset suffix)) spaced)))
+    ;; A long typed name can put OFFSET past the merge's entire input.
+    (args-out-of-range nil)))
+
 (defun romacs-mail-find--style-all (string table pred point)
   "Every completion TABLE gives for STRING's last term before POINT."
   (let* ((before (substring string 0 point))
          (bounds (completion-boundaries before table pred (substring string point)))
-         (end (+ point (cdr bounds)))
-         (all (all-completions before table pred)))
-    ;; Separate a new member from the word after point.  Also keep
-    ;; completion--merge-suffix from merging two adjacent quotes.
-    (when (and all (< end (length string))
-               (or (= point (car bounds)) (eq (aref string end) ?\"))
-               (= end (car (romacs-mail-find--term-at string (1+ end))))
-               (car (romacs-mail-find--field before)))
-      (setq all (mapcar (lambda (cand) (concat cand " ")) all)))
-    (when all (nconc all (car bounds)))))
+         (start (car bounds)) (end (+ point (cdr bounds)))
+         (group (and (< end (length string)) (car (romacs-mail-find--field before)))))
+    ;; An empty cut immediately before a member has no room to insert.
+    (unless (and group (= start point) (= end (car (romacs-mail-find--term-at string (1+ end)))))
+      (let ((all (all-completions before table pred)))
+        (when group
+          (let ((suffix (substring string end)) (offset (- point start)))
+            (setq all (delq nil (mapcar (lambda (cand) (romacs-mail-find--keep-suffix cand offset suffix)) all)))))
+        (when all (nconc all start))))))
 
 (add-to-list 'completion-styles-alist
              '(romacs-mail-find--style romacs-mail-find--style-try romacs-mail-find--style-all
