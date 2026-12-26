@@ -562,13 +562,13 @@ class Transport(unittest.TestCase):
         self.assertEqual(reply["result"]["content"][0]["text"], "here")
 
     def test_reconnect_holds_a_call_across_a_restart(self):
-        # The Romacs a relay reached goes away (a restart): a call made before
-        # its successor listens is held, and answered by the successor.
+        # Restart mid-reply. No prefix should reach the harness before
+        # the successor answers the next call.
         child, peer = self.relay()
-        # Gone first: no connection can be made to it meanwhile.
         self.listener.close()
         os.unlink(self.path)
-        peer.close()
+        peer.sendall(b'{"jsonrpc":"2.0","id":7,"result":')
+        peer.shutdown(socket.SHUT_WR)
         time.sleep(.3)
         self.say(child, {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "romacs_identity"}})
         # Long enough for the relay to know the connection is gone (it may

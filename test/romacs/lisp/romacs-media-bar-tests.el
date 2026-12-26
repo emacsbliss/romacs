@@ -32,7 +32,7 @@
           (place '(root 10 100 30 10 40 8)) (bounds '(0 0 400 180))
           (paused '((pause . t) (time . 10))) (noninteractive nil))
       (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
-                ((symbol-function 'mouse-pixel-position) (lambda () '(frame 10 . 10)))
+                ((symbol-function 'mouse-pixel-position) (lambda () (cons (selected-frame) '(10 . 10))))
                 ((symbol-function 'float-time) (lambda (&rest _) now))
                 ((symbol-function 'run-at-time) (lambda (&rest _) nil))
                 ((symbol-function 'romacs-media-bar--draw)
@@ -120,6 +120,24 @@
       (romacs-media-bar--tick (current-buffer) bar)
       (should-not romacs-media-bar--current))))
 
+(ert-deftest romacs-media-bar-tracks-the-pointer-in-video-window-pixels ()
+  (with-temp-buffer
+    (let ((panel (romacs--create-frame `((parent-frame . ,(selected-frame)) (left . 80) (top . 50))))
+          (noninteractive nil) (romacs-media-bar-visibility 'always) seen)
+      (unwind-protect
+          (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                    ((symbol-function 'run-at-time) #'ignore)
+                    ((symbol-function 'romacs--pointer-over) (lambda () (cons panel '(10 . 12))))
+                    ((symbol-function 'romacs-media-bar--refresh)
+                     (lambda (_ root pointer) (setq seen (cons root pointer)))))
+            (romacs-media-bar-status '((time . 8)))
+            (let ((bar romacs-media-bar--current))
+              (should (equal (romacs-media-bar--pointer bar) '(90 . 62)))
+              (set-frame-position panel 90 60)
+              (romacs-media-bar--tick (current-buffer) bar)
+              (should (equal seen (cons (selected-frame) '(100 . 72))))))
+        (delete-frame panel t)))))
+
 (ert-deftest romacs-media-bar-always-follows-visible-frame ()
   (save-window-excursion
     (with-temp-buffer
@@ -162,7 +180,7 @@
   (with-temp-buffer
     (let ((noninteractive nil) (now 10) (romacs-media-bar-delay 3))
       (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
-                ((symbol-function 'mouse-pixel-position) (lambda () '(frame nil)))
+                ((symbol-function 'mouse-pixel-position) (lambda () (list (selected-frame) nil)))
                 ((symbol-function 'float-time) (lambda (&rest _) now))
                 ((symbol-function 'run-at-time) (lambda (&rest _) nil)))
         (romacs-media-bar-status '((width . 640)))

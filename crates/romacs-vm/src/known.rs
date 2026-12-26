@@ -607,6 +607,7 @@ known! {
     DeferredEscapes = "romacs--deferred-escapes",
     // The room of a box (display/blocks/room.rs).
     KeyPad = ":pad",
+    KeyGap = ":gap",
     // JSON's default null and false objects (prim/leaf/json.rs), resolved as
     // the VM starts, so an `unintern' leaves them the original symbols.
     KeyNull = ":null",

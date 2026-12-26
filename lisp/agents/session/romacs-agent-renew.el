@@ -223,26 +223,27 @@ this conversation."
     (run-at-time
      0 nil #'romacs-agent-renew--read
      session
-     (lambda (summary items)
+     (lambda (summary items &optional renewed)
        (when (eq (romacs-agent-renew--holder session) token)
          (romacs-agent-renew--with-note
           session token (if target (or summary 'none) summary)
           (lambda (note source)
             (condition-case err
-                (romacs-agent-renew--journal session token items note source)
+                (romacs-agent-renew--journal session token items note source renewed)
               (error (funcall fail (error-message-string err))))))))
      fail)))
 
-(defun romacs-agent-renew--journal (session token items note source)
+(defun romacs-agent-renew--journal (session token items note source renewed)
   "Journal SESSION's renewal from ITEMS and NOTE, whose origin is SOURCE.
-Tell TOKEN the outcome while it still owns the handoff."
+RENEWED means the turns counted may all precede the last renewal."
   (when (eq (romacs-agent-renew--holder session) token)
     (let* ((target (romacs-agent-renewal-target token))
            (switch (plist-get target :harness))
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
-           ;; Cleared, the new conversation starts with nothing of this one.
            (brief (if (plist-get target :clear) ""
+                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0))
+                      (user-error "No transcript or summary for renewal. The conversation is unchanged"))
                     (romacs-agent-handoff-brief
                      (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
                        items)
@@ -373,11 +374,9 @@ message waits; THEN is told the outcome as `romacs-agent-renew' says."
                               :model model :effort effort))))
 
 (defun romacs-agent-renew--read (session then fail)
-  "Call THEN with what SESSION's renewal takes of its conversation: its
-harness's compaction summary since its last turn, or nil, and its brief's
-items (`romacs-agent-renew--items'); FAIL with why, should reading fail.
-Its records are read and replayed in a worker VM, to where they end now:
-however long its journal, the editor reads none of them."
+  "Call THEN with SESSION's compaction summary, brief items and whether a
+prior renewal was found.  Call FAIL with why if the read failed.
+A worker VM reads the records to where they end now."
   (let ((future (condition-case err
                     (isolate-spawn 'romacs-agent-renew--thread (romacs-agent-dir session) (romacs-agent--journal-end session)
                                    :name "romacs-agent renew"
@@ -397,22 +396,22 @@ however long its journal, the editor reads none of them."
          (when-let* ((worker (ignore-errors (isolate-future-isolate done)))) (ignore-errors (isolate-retire worker)))
          (pcase (condition-case err (cons 'read (isolate-await done))
                   (error (cons 'failed (error-message-string err))))
-           (`(read ,summary ,items) (funcall then summary items))
+           (`(read ,summary ,items ,renewed) (funcall then summary items renewed))
            (`(failed . ,why) (funcall fail why))
            (other (funcall fail (format "the worker answered %S" other)))))))))
 
 (defun romacs-agent-renew--thread (dir end)
-  "In a worker VM: what a renewal takes of the conversation of the session
-recorded in DIR, its records to place END: (SUMMARY ITEMS), as
-`romacs-agent-renew--read' gives them, from its records since its last
-renewal."
+  "In a worker VM, return (SUMMARY ITEMS RENEWED) through DIR's END."
   (let* ((load-path load-path)
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (_ (romacs-agent--load-driver-sources romacs-agent--fold-drivers))
          (session (romacs-agent--of-manifest dir (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
          (note (romacs-agent-renew--last-note session))
          (events (romacs-agent-events session end (and note (romacs-agent-renew--place-of session (gethash "seq" note))))))
-    (list (romacs-agent-renew--compaction events) (romacs-agent-renew--items session events))))
+    (list (romacs-agent-renew--compaction events)
+          (or (romacs-agent-renew--items session events)
+              (and (not note) (romacs-agent-handoff-native-items session)))
+          (and note t))))
 
 (defun romacs-agent-renew--last-note (session)
   "The record of SESSION's last renewal note, or nil.  Only a record that
@@ -520,11 +519,11 @@ says so, and its harness runs anew on it.  Once: its new run's note ends it."
                  (when (and target (not (equal (symbol-name (plist-get target :harness))
                                                (gethash "harness" (romacs-agent--manifest-of session)))))
                    (romacs-agent-renew--commit-switch session target)))
-               ;; What its harness was owed as turns of their own goes to
-               ;; the new conversation first: its next run would lose it.
+               ;; Keep missed steers ahead of queued messages across the new run.
                (when-let* ((owed (or (romacs-agent-renew--owed-now session) (gethash session romacs-agent-renew--owed))))
                  (dolist (turn (reverse owed))
-                   (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn) :kind 'next))))
+                   (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn)
+                                                                           :messages (nth 2 turn) :kind 'next))))
                (remhash session romacs-agent-renew--owed)
                (let ((token (romacs-agent-renew--holder session)))
                  ;; A queued message promises a resume.  An explicit renewal

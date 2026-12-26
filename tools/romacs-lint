@@ -314,27 +314,15 @@ def name(path, root=ROOT):
         return str(path)
 
 
-def renames(status):
-    """{NEW: OLD} of `git diff -z --name-status -M` STATUS: the paths a change moved."""
-    fields, moved, i = status.split('\0'), {}, 0
-    while i < len(fields) and fields[i]:
-        if fields[i].startswith(('R', 'C')):
-            if fields[i].startswith('R'):
-                moved[fields[i + 2]] = fields[i + 1]
-            i += 3
-        else:
-            i += 2
-    return moved
-
-
 def base_files(root, base, files, into):
-    """Write each of FILES that BASE has as it is there: [(NAME, HOME)], its path from ROOT and
-    the directory of its own under INTO that has it at that path. Beside another of FILES it
+    """Write each of FILES that BASE has as it is there: [(NAME, HOME, PATH)], its path from ROOT and
+    the directory of its own under INTO and its path there. Beside another of FILES it
     would load that one's old text, where the machine may have the new one already.
-    A file the change moved is BASE's file at its old path, so its findings compare as one file's."""
+    Keep the old subsystem for an owned move so the base gets its own boundary checks."""
     status = subprocess.run(['git', '-C', str(root), 'diff', '-z', '--name-status', '-M', base],
                             capture_output=True, text=True, errors='replace').stdout
-    moved = renames(status)
+    moved = git_changes.renames(status)
+    layout = lisp_layout.layout(root) if moved else None
     written = []
     for path in files:
         try:
@@ -345,9 +333,11 @@ def base_files(root, base, files, into):
         shown = subprocess.run(['git', '-C', str(root), 'show', f'{base}:{source}'], capture_output=True)
         if shown.returncode == 0:
             home = into / str(len(written))
-            (home / relative).parent.mkdir(parents=True)
-            (home / relative).write_bytes(shown.stdout)
-            written.append((str(relative), home))
+            logical = source if lisp_layout.changes_subsystem(layout, source, relative) else relative
+            copy = home / logical
+            copy.parent.mkdir(parents=True)
+            copy.write_bytes(shown.stdout)
+            written.append((str(relative), home, copy))
     return written
 
 
@@ -367,9 +357,15 @@ def lint_run(binary, files, base, compare, timeout):
         if not base or not compare or all(failed(found) for found in results):
             return results, errors, None, ''
         had = base_files(ROOT, base, files, Path(directory))
-        before, base_errors = lint_each(binary, [*shared, '--root', str(ROOT)], [home / n for n, home in had],
-                                        timeout, [home for _, home in had], worlds=worlds)
-        return results, errors, dict(zip((n for n, _ in had), before)), base_errors
+        before, base_errors = lint_each(binary, [*shared, '--root', str(ROOT)], [copy for _, _, copy in had],
+                                        timeout, [home for _, home, _ in had], worlds=worlds)
+        based = {}
+        for (current, home, copy), found in zip(had, before):
+            old = name(copy, home)
+            if old != current and not failed(found):
+                found = [current + line[len(old):] if line.startswith(old + ':') else line for line in found]
+            based[current] = found
+        return results, errors, based, base_errors
 
 
 def style_only(files):
@@ -407,6 +403,8 @@ def main():
         if args.base or args.all:
             parser.error('--style-only checks snapshots without comparing a base')
         return style_only(dict.fromkeys(path.resolve() for path in args.files))
+    for variable in git_changes.REDIRECTORS:
+        os.environ.pop(variable, None)
     binary = host(args.binary)
     if not os.access(binary, os.X_OK):
         parser.error(f'no host at {binary}: pass --binary, or build one with cargo build --profile gate -p romacs-vm-gui')

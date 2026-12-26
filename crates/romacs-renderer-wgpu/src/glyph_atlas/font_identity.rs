@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use romacs_display_protocol::face::Face;
+use romacs_display_protocol::face::{Face, FaceAttributes};
 use romacs_display_protocol::types::FaceId;
 use rustc_hash::FxHashMap;
 
@@ -17,20 +17,20 @@ pub fn glyph_font_identity(face: Option<&Face>) -> u64 {
 
     let mut hasher = DefaultHasher::new();
     face.font_family.hash(&mut hasher);
-    face.font_weight.hash(&mut hasher);
-    face.font_size.to_bits().hash(&mut hasher);
-    face.attributes.bits().hash(&mut hasher);
-    // Layout-resolved font identity: two faces with identical request
-    // fields but different realized fonts must not share cached glyphs.
-    face.default_resolved_font_id.hash(&mut hasher);
+    request(face).hash(&mut hasher);
     hasher.finish()
 }
 
 /// What of a face its font identity is made of, the family apart.
-type Request = (u16, u32, u32, Option<romacs_display_protocol::font::ResolvedFontId>);
+type Request = (u16, u32, bool, Option<romacs_display_protocol::font::ResolvedFontId>);
 
 fn request(face: &Face) -> Request {
-    (face.font_weight, face.font_size.to_bits(), face.attributes.bits(), face.default_resolved_font_id)
+    (
+        face.font_weight,
+        face.font_size.to_bits(),
+        face.attributes.contains(FaceAttributes::ITALIC),
+        face.default_resolved_font_id,
+    )
 }
 
 /// One face's identity, and the fields it was hashed from.

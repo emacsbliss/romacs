@@ -1,8 +1,8 @@
 //! How wide a line of a window is, and what marks where it is cut.
 use super::{Kept, gutter};
-use crate::wrap::{Context, Mode};
+use crate::wrap::{Context, Mode, Rare};
 use crate::{faces, px};
-use romacs_layout_input::{Hscroll, LineNumbers, LineWrap, Room, Sides, Spacing};
+use romacs_layout_input::{Hscroll, LineNumbers, LineWrap, Room, Rooms, Sides, Spacing};
 
 /// The line-wrapping geometry of a window, for its layout and its questions.
 pub(crate) struct WrapGeom {
@@ -58,11 +58,11 @@ impl WrapGeom {
         (gutter, sides.within(self.width - gutter - self.cell))
     }
 
-    /// The context of the line at `LINE_START`, with SIDES free around it, as
-    /// far as they fit: as in a window that much narrower.
+    /// The context of the line at `LINE_START`, with what ROOMS keep free
+    /// around it, as far as it fits: as in a window that much narrower.
     #[inline]
-    pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, (line_start, sides): (usize, Sides), shift: f32, ghosts: Option<std::rc::Rc<[u64]>>) -> Context {
-        let (gutter, sides) = self.beside(line_numbers, line_start, sides);
+    pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, (line_start, rooms): (usize, &Rooms), shift: f32, ghosts: Option<Box<[u64]>>) -> Context {
+        let (gutter, sides) = self.beside(line_numbers, line_start, rooms.at(line_start));
         let (x0, width) = (gutter + f32::from(sides.left), self.width - f32::from(sides.right));
         self.directed(Context {
             width,
@@ -70,7 +70,8 @@ impl WrapGeom {
             last_x: width, glyphs_mark: false, special: self.special,
             left_glyph: self.left_glyph, dollar: 0.0, tab_width: self.tab_width,
             x0,
-            number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, room: Room { spacing: self.spacing, sides }, ghosts,
+            number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, room: Room { spacing: self.spacing, sides },
+            rare: Rare::of(rooms.inline(line_start).map(|line| line.boxes.clone()), ghosts),
         }, false)
     }
 }

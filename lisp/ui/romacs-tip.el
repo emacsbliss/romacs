@@ -48,15 +48,6 @@
          (height (cdr (buffer-text-pixel-size buffer window (* columns cw)))))
     (cons columns (max 1 (min (cdr most) (ceiling height (float ch)))))))
 
-(defun romacs-tip--pointer ()
-  "The pointer on the top-level frame it is over, (FRAME X . Y), or nil."
-  (when-let* ((over (romacs--pointer-over)))
-    (pcase-let ((`(,frame ,x . ,y) over))
-      (while (frame-parent frame)
-        (pcase-let ((`(,left . ,top) (frame-position frame)))
-          (setq x (+ x left) y (+ y top) frame (frame-parent frame))))
-      `(,frame ,x . ,y))))
-
 (defun romacs-tip--place (at width height dx dy)
   "Where a tip of WIDTH by HEIGHT pixels goes for the pointer AT (FRAME X . Y).
 It is DX right of the pointer, or less to keep its margin at the frame's
@@ -74,7 +65,7 @@ PARAMETERS may give its `left' and `top' in pixels; its look is the
 \(default 5).  DX and DY are its distance from the pointer, 5 right and
 10 up by default."
   (require 'romacs-layer)
-  (let* ((at (or (romacs-tip--pointer) `(,(romacs-chrome-root-frame frame) 0 . 0)))
+  (let* ((at (or (frame-root-pixel-position (romacs--pointer-over)) `(,(romacs-chrome-root-frame frame) 0 . 0)))
          (root (car at)) (buffer (romacs-tip--buffer string))
          (tip (romacs-layer--frame buffer root))
          (left (alist-get 'left parameters)) (top (alist-get 'top parameters)))

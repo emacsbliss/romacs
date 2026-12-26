@@ -42,9 +42,10 @@ pub(super) fn coding_utf8_tokens(tokens: &[CodingToken], bom: bool, dos: bool, p
 }
 
 // GNU consume_chars validates internal byte8 forms even in unibyte input.
-pub(super) fn coding_encode_unibyte(mut bytes: &[u8]) -> Vec<CodingToken> {
+pub(super) fn coding_encode_unibyte(mut bytes: &[u8], pass: &mut Pass) -> Vec<CodingToken> {
     let mut tokens = Vec::new();
-    while !bytes.is_empty() {
+    let mut next = CHUNK;
+    while !bytes.is_empty() && pass.goes_on(tokens.len(), &mut next) {
         let (code, width) = crate::lstring::decode_char(bytes).unwrap_or((u32::from(bytes[0]), 1));
         tokens.push(CodingToken::source(code, width > 1));
         bytes = &bytes[width..];
@@ -202,4 +203,15 @@ fn external_utf8_byte8_forms_preserve_internal_canonical_validation() {
         assert_eq!(coding_external_utf8(&bytes), Some(code));
         assert_eq!(crate::lstring::decode_char(&bytes), None);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unibyte_tokenization_stops_at_the_first_press() {
+    use crate::quit::query_polls;
+    let bytes = [192, 160].repeat(4 * CHUNK);
+    let mut pass = Pass::new(crate::quit::NativeStop::never());
+    let (tokens, polls) = query_polls::count(Some(1), || coding_encode_unibyte(&bytes, &mut pass));
+    assert!(pass.stopped);
+    assert_eq!((tokens.len(), polls), (CHUNK, 1));
 }

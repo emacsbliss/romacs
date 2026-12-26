@@ -170,5 +170,15 @@ JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
                       (car read))))
           journal-events))
 
+(defun romacs-agent-handoff-native-items (session)
+  "Read SESSION's native transcript when a ring has no journal to hand off."
+  (when-let* ((harness (romacs-agent-harness session))
+              ((memq harness '(claude codex)))
+              ((not (romacs-agent-imported session)))
+              (find (romacs-agent--harness-get session :log-path))
+              (path (funcall find session)))
+    (require 'romacs-agent-history-read)
+    (romacs-agent-handoff-items (car (romacs-agent-history-events harness (list :path path))))))
+
 (provide 'romacs-agent-handoff)
 ;;; romacs-agent-handoff.el ends here

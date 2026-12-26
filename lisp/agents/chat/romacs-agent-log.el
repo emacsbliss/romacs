@@ -31,6 +31,7 @@
 (require 'romacs-agent-rows)
 (require 'romacs-agent-store)
 (require 'romacs-agent-log-activity)
+(require 'romacs-agent-log-sides)
 (require 'romacs-agent-workers)
 (require 'romacs-agent-log-attach)
 (require 'romacs-agent-composer)
@@ -424,29 +425,15 @@ the session."
   (interactive "p" romacs-agent-log-mode)
   (romacs-agent-log--move (- n)))
 
-(defun romacs-agent-log--move-kind (kind n)
-  "Move to the Nth entry of KIND from point (back when N is negative)."
-  (let ((pos (point)) (forward (> n 0)))
-    (dotimes (_ (abs n))
-      (let ((found nil))
-        (while (and (not found)
-                    (let ((next (if forward
-                                    (next-single-property-change pos 'romacs-agent-log-entry nil romacs-agent-log--end)
-                                  (previous-single-property-change pos 'romacs-agent-log-entry nil (point-min)))))
-                      (and (/= next pos) (setq pos next))))
-          (setq found (eq (get-text-property pos 'romacs-agent-log-entry) kind)))
-        (unless found (user-error "No more prompts"))))
-    (goto-char pos)))
-
 (defun romacs-agent-log-next-prompt (n)
   "Move to the next prompt; with N, the Nth."
   (interactive "p" romacs-agent-log-mode)
-  (romacs-agent-log--move-kind 'prompt n))
+  (romacs-agent-log-sides-move n))
 
 (defun romacs-agent-log-previous-prompt (n)
   "Move to the previous prompt; with N, the Nth."
   (interactive "p" romacs-agent-log-mode)
-  (romacs-agent-log--move-kind 'prompt (- n)))
+  (romacs-agent-log-sides-move (- n)))
 
 (defun romacs-agent-log--open-delegated-thread (id)
   "Open the delegated thread with ID in this window."
@@ -538,8 +525,8 @@ When MODE is one of those symbols, set it directly."
   "Open the work, thread, earlier turns, journal, reasoning, tool or link at point."
   (interactive nil romacs-agent-log-mode)
   (cond ((romacs-agent-log-work-toggle (point)))
-        ((get-text-property (point) 'romacs-agent-log-delegated-thread)
-         (romacs-agent-log--open-delegated-thread (get-text-property (point) 'romacs-agent-log-delegated-thread)))
+        ((romacs-agent-log-activity--at-point)
+         (romacs-agent-log--open-delegated-thread (romacs-agent-log-activity--at-point)))
         ((get-text-property (point) 'romacs-agent-log-earlier) (romacs-agent-log-earlier))
         ((get-text-property (point) 'romacs-agent-log-journal)
          (romacs-agent-log-open-journal romacs-agent-log--session))
@@ -781,6 +768,7 @@ On the transcript's text:
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)
   (romacs-agent-log-foot-setup)
   (romacs-agent-log-fit-setup)
+  (romacs-agent-log-sides-setup #'romacs-agent-log--open-delegated-thread)
   (romacs-agent-log-attach-setup)
   (add-hook 'after-change-functions #'romacs-agent-log--composer-plain nil t)
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))

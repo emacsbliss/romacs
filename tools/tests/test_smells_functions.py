@@ -77,6 +77,16 @@ class RepoTest(unittest.TestCase):
 
 
 class CheckFunctionsTest(RepoTest):
+    def test_only_test_routes_exempt_a_nested_module(self):
+        root = 'crates/layout/src/'
+        entry = '#[cfg(test)] mod differential_tests;\n'
+        self.write(root + 'lib.rs', entry)
+        self.write(root + 'differential_tests.rs', 'mod retained;\n')
+        self.write(root + 'differential_tests/retained.rs', 'fn retained() { x.unwrap(); }\n')
+        self.assertEqual(self.check()[0], [])
+        self.write(root + 'lib.rs', entry + '#[path = "differential_tests/retained.rs"] mod live;\n')
+        self.assertIn('unwrap', self.check()[0][0])
+
     def test_an_unchanged_tree_measures_nothing(self):
         self.assertEqual(self.check(), ([], []))
 
