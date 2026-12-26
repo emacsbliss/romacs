@@ -315,8 +315,10 @@ what goes, unasked, also when it is another mail."
         (romacs-mail-place-tests--type "C-u 8 <up>")
         (let ((far (romacs-mail-place-tests--here)))
           (romacs-mail-place-tests--type "C-x o M-<")
-          (rebuild (reverse threads))
-          (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (and romacs-mail-search--shown (not (romacs-mail-search-state-asked romacs-mail-search--state)))))))
+          ;; The second comes while that window waits for its row.
+          (dolist (order (list (reverse threads) threads))
+            (rebuild order)
+            (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (and romacs-mail-search--shown (not (romacs-mail-search-state-asked romacs-mail-search--state))))))))
           (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(nil (,far))))
           (romacs-mail-place-tests--drawn (lambda () (romacs-list-rows-grow) (equal far (romacs-mail-place-tests--id (next-window)))))
           (should (equal (list far) (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)))))))))
