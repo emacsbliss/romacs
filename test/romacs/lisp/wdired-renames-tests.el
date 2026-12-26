@@ -184,3 +184,22 @@ moves the file there."
           (should (equal (directory-files dir nil "link") '("link")))
           (should (equal (file-symlink-p (concat dir "link")) "target")))
       (delete-directory dir t))))
+
+(ert-deftest wdired-renames-ask-before-a-versioned-file-is-replaced ()
+  "With `dired-vc-rename-file' the file that had the name was deleted."
+  (skip-unless (executable-find "git"))
+  (let* ((dir (file-name-as-directory (make-temp-file "wdired-vc-" t))) (default-directory dir)
+         (dired-vc-rename-file t) (answer nil) (asked 0))
+    (unwind-protect
+        (cl-flet ((rename ()
+                    (wdired-do-renames (list (cons (concat dir "a") (concat dir "b"))))
+                    (list asked (file-exists-p "a") (with-temp-buffer (insert-file-contents "b") (buffer-string)))))
+          (call-process "git" nil nil nil "init" "-q")
+          (dolist (name '("a" "b")) (write-region name nil name nil 'silent))
+          (call-process "git" nil nil nil "add" "a" "b")
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (cl-incf asked) answer))
+                    ((symbol-function 'dired-log) #'ignore))
+            (should (equal (rename) '(1 t "b")))
+            (setq answer t)
+            (should (equal (rename) '(2 nil "a")))))
+      (delete-directory dir t))))
