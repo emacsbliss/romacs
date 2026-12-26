@@ -60,11 +60,6 @@ Nil always scores on one thread.  The order is the same either way."
   "How the fzf primitives fold case: `smart', t (ignore it) or nil."
   (cond (romacs-fzf-smart-case 'smart) (completion-ignore-case t)))
 
-(defun romacs-fzf--split (string table pred)
-  "STRING as (PREFIX . QUERY), PREFIX what precedes TABLE's boundary."
-  (let ((limit (car (completion-boundaries string table pred ""))))
-    (cons (substring string 0 limit) (substring string limit))))
-
 (defun romacs-fzf--query (query table)
   "QUERY as TABLE's entries match it.
 A file name table's entries match by name, unquoted, so the query is
@@ -95,12 +90,12 @@ QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
                          (romacs-completion-names strings table)))
 
 ;;;###autoload
-(defun romacs-fzf-all-completions (string table pred _point)
+(defun romacs-fzf-all-completions (string table pred point)
   "TABLE's entries satisfying PRED that the fzf query in STRING matches.
 They come best first, with a nonzero base size in the last cdr; the matched
 characters are highlighted, lazily where `completion-lazy-hilit-p'.
 This function is part of the `fzf' completion style."
-  (pcase-let* ((`(,prefix . ,query) (romacs-fzf--split string table pred))
+  (pcase-let* ((`(,prefix . ,query) (romacs-completion--split string table pred point))
                (query (romacs-fzf--query query table))
                (case (romacs-fzf--case))
                (completions (romacs-fzf--filter prefix query case table pred)))
@@ -121,7 +116,7 @@ default; otherwise one match completes to it, several leave STRING
 and POINT as they are, and none is nil.
 This function is part of the `fzf' completion style."
   (or (completion-emacs21-try-completion string table pred point)
-      (pcase-let* ((`(,prefix . ,query) (romacs-fzf--split string table pred))
+      (pcase-let* ((`(,prefix . ,query) (romacs-completion--split string table pred))
                    (matches (romacs-fzf--filter prefix (romacs-fzf--query query table)
                                                 (romacs-fzf--case) table pred))
                    (one (car matches)))

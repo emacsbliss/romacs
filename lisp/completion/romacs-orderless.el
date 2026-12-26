@@ -553,12 +553,10 @@ normalized string as argument."
   "Combine two predicate functions P and Q with `and'."
   (or (and p q (lambda (x) (and (funcall p x) (funcall q x)))) p q))
 
-(defun orderless--compile (string table pred)
-  "Compile STRING to a prefix and a list of regular expressions.
+(defun orderless--compile (string table pred &optional point)
+  "Compile STRING around POINT to a prefix and a list of regular expressions.
 The predicate PRED is used to constrain the entries in TABLE."
-  (pcase-let* ((limit (car (completion-boundaries string table pred "")))
-               (prefix (substring string 0 limit))
-               (pattern (substring string limit))
+  (pcase-let* ((`(,prefix . ,pattern) (romacs-completion--split string table pred point))
                (`(,fun ,_ ,matchers) (orderless--compile-pattern pattern)))
     ;; Romacs: the matchers stand for the regexps.
     (list prefix matchers (orderless--ignore-case-p pattern)
@@ -623,13 +621,13 @@ The predicate PRED is used to constrain the entries in TABLE."
     (orderless--filter prefix regexps ignore-case table pred)))
 
 ;;;###autoload
-(defun orderless-all-completions (string table pred _point)
+(defun orderless-all-completions (string table pred point)
   "Split STRING into components and find entries TABLE matching all.
 The predicate PRED is used to constrain the entries in TABLE.  The
 matching portions of each candidate are highlighted.
 This function is part of the `orderless' completion style."
   (pcase-let ((`(,prefix ,regexps ,ignore-case ,pred)
-               (orderless--compile string table pred)))
+               (orderless--compile string table pred point)))
     (when-let* ((completions (orderless--filter prefix regexps ignore-case table pred)))
       ;; Romacs: GNU's protocol, `completion-lazy-hilit-p', which also
       ;; reads `completion-frontend-properties'; eagerly, all at once.

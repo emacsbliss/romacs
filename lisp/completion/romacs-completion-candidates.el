@@ -20,6 +20,17 @@
 \(KEY CANDIDATES . NAMES), KEY as `romacs-completion--file-key' makes it
 and NAMES as `romacs-completion--file-names'.")
 
+(defun romacs-completion--split (string table pred &optional point)
+  "Split STRING into the prefix and field around POINT for TABLE and PRED.
+POINT defaults to the end.  Leave later fields for insertion to preserve."
+  (let* ((middle (and point (< point (length string))))
+         (before (if middle (substring string 0 point) string))
+         (after (if middle (substring string point) ""))
+         (bounds (completion-boundaries before table pred after))
+         (start (car bounds)))
+    (cons (substring string 0 start)
+          (substring string start (and middle (+ point (cdr bounds)))))))
+
 (defun romacs-completion--file-key (prefix table pred)
   "What decides TABLE's candidates for PREFIX, when TABLE lists a directory.
 It includes the directory's modification time, link count and inode,
