@@ -1171,8 +1171,8 @@ The player goes on by itself, and nothing is saved between."
 
 (ert-deftest library-manuals-failed-scan-keeps-rows-while-empty-drops-them ()
   "A manuals scan that fails keeps old rows; a real empty one drops them.
-The two are told apart by whether any Info `dir' file is readable or
-`man -k .' exits 0."
+A readable Info `dir' and a zero exit from `man -k .' independently
+authorize removal of absent rows of their own kind."
   (require 'library-manuals)
   (let* ((bin (make-temp-file "library-manuals-bin-" t))
          (no-info (list (expand-file-name "no-info" bin)))
@@ -1183,7 +1183,7 @@ The two are told apart by whether any Info `dir' file is readable or
         (progn
           (write-region "#!/bin/sh\necho 'demo (1) - a tool'\n" nil good nil 'silent)
           (write-region "#!/bin/sh\nexit 0\n" nil empty nil 'silent)
-          (write-region "#!/bin/sh\nexit 16\n" nil broken nil 'silent)
+          (write-region "#!/bin/sh\necho 'partial (1) - unfinished'\nexit 16\n" nil broken nil 'silent)
           (dolist (script (list good empty broken)) (set-file-modes script #o755))
           (library-tests--here
             (library-tests--with nil `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,good))
@@ -1192,10 +1192,18 @@ The two are told apart by whether any Info `dir' file is readable or
               (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,broken)))
               (library-tests--refresh)
               (should (library-item "man:demo(1)"))
+              ;; Successful Info must refresh without deleting failed man rows.
+              (write-region "* Demo: (demo).  A guide.\n" nil (expand-file-name "dir" bin) nil 'silent)
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories (,bin) :program ,broken)))
+              (library-tests--refresh)
+              (should (library-item "info:(demo)Top"))
+              (should-not (library-item "man:partial(1)"))
+              (should (library-item "man:demo(1)"))
               ;; Real empty result (man exits 0 with no output) drops unkept rows.
               (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,empty)))
               (library-tests--refresh)
-              (should-not (library-item "man:demo(1)")))))
+              (should-not (library-item "man:demo(1)"))
+              (should (library-item "info:(demo)Top")))))
       (delete-directory bin t))))
 
 (defun library-tests--scan-raw-title (_plist)

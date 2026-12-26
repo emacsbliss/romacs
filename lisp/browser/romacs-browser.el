@@ -31,6 +31,7 @@
 (declare-function romacs-browser--open "prims/browser.rs" (url width height scale hidden plist))
 (declare-function romacs-browser--navigate "prims/browser.rs" (id url))
 (declare-function romacs-browser--close "prims/browser.rs" (id))
+(declare-function romacs-browser-page-state "prims/browser.rs" (id))
 (declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--wait "prims/browser.rs" (id &optional timeout))
 (declare-function romacs-browser--take-events "prims/browser.rs" ())
@@ -350,7 +351,9 @@ with no live buffer only runs `romacs-browser-page-functions'."
     ;; never assigned a buffer has no entry and stays available to its caller.
     (when (and (memq type '(dead start-failed))
                (not (buffer-live-p buffer))
-               (or buffer (null (gethash page romacs-browser--buffers t))))
+               (or buffer (null (gethash page romacs-browser--buffers t)))
+               ;; Killing the view after death already removed the page.
+               (ignore-errors (romacs-browser-page-state page)))
       (romacs-browser-close-page page))
     (when (memq type '(closed dead crashed)) (romacs-browser-world-forget page))
     (when handler (funcall handler page plist))
