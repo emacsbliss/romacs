@@ -488,7 +488,7 @@ impl Client {
             "tree" => return self.tree(&req),
             "hits" => return self.background(req, find::handle_hits),
             "filter" => return self.background(req, find::handle_filter),
-            "addresses" => Ok(find::handle_addresses(params, shared)),
+            "addresses" => return find::handle_addresses(req, self),
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),
