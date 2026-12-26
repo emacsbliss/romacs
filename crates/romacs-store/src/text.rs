@@ -60,6 +60,12 @@ impl Text {
         Self { tree, multibyte }
     }
 
+    /// Append PIECE without coalescing its first chunk with the last one here.
+    /// The caller bounds the complete text as for [`Self::new`].
+    pub fn append_piece(&mut self, piece: &Piece) {
+        self.tree.append(Self::new(piece, self.multibyte).tree);
+    }
+
     pub(crate) fn from_tree(tree: Tree<Chunk>, multibyte: bool) -> Self {
         Self { tree, multibyte }
     }

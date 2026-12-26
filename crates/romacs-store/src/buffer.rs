@@ -93,7 +93,12 @@ impl<V: Value> Buffer<V> {
     /// the VM refuses a longer file before it makes one.
     #[must_use]
     pub fn new(piece: &Piece, multibyte: bool) -> Self {
-        let text = Text::new(piece, multibyte);
+        Self::from_text(Text::new(piece, multibyte))
+    }
+
+    /// An unmodified buffer of TEXT, at most [`MAX_LEN`] bytes.
+    #[must_use]
+    pub fn from_text(text: Text) -> Self {
         let len = text.len_bytes();
         Self {
             text,
