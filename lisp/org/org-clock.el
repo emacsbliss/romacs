@@ -35,7 +35,7 @@
 (require 'org)
 
 (declare-function calendar-iso-to-absolute "cal-iso" (date))
-(declare-function notifications-notify "notifications" (&rest params))
+(autoload 'romacs-notify "romacs-notify")
 (declare-function org-element-property "org-element-ast" (property node))
 (declare-function org-element-contents-end "org-element" (node))
 (declare-function org-element-end "org-element" (node))
@@ -50,9 +50,6 @@
 (declare-function org-link-heading-search-string "ol" (&optional string))
 (declare-function org-link-make-string "ol" (link &optional description))
 (declare-function org-table-goto-line "org-table" (n))
-(declare-function dbus-list-activatable-names "dbus" (&optional bus))
-(declare-function dbus-call-method "dbus" (bus service path interface method &rest args))
-(declare-function dbus-get-property "dbus" (bus service path interface property))
 
 (defvar org-frame-title-format-backup nil)
 (defvar org-state)
@@ -286,7 +283,7 @@ also using the face `org-mode-line-clock-overrun'."
 
 (defcustom org-show-notification-timeout 3
   "Number of seconds to wait before closing Org notifications.
-This is applied to notifications sent with `notifications-notify' only,
+This is applied to notifications sent with `notify-send' only,
 not other mechanisms possibly set through `org-show-notification-handler'."
   :group 'org-clock
   :package-version '(Org . "9.4")
@@ -923,30 +920,17 @@ If PLAY-SOUND is non-nil, it overrides `org-clock-sound'."
   "Show notification.
 Use `org-show-notification-handler' if defined,
 use libnotify if available, or fall back on a message."
-  (ignore-errors (require 'notifications))
   (cond ((functionp org-show-notification-handler)
 	 (funcall org-show-notification-handler notification))
 	((stringp org-show-notification-handler)
 	 (start-process "emacs-timer-notification" nil
 			org-show-notification-handler notification))
-        ((fboundp 'ns-do-applescript)
-         (ns-do-applescript
-          (format "display notification \"%s\" with title \"Org mode notification\""
-                  (replace-regexp-in-string "\"" "#" notification))))
-	((fboundp 'notifications-notify)
-	 (notifications-notify
-	  :title "Org mode message"
-	  :body notification
-	  :timeout (* org-show-notification-timeout 1000)
-	  ;; FIXME how to link to the Org icon?
-	  ;; :app-icon "~/.emacs.d/icons/mail.png"
-	  :urgency 'low))
-	((executable-find "notify-send")
-	 (start-process "emacs-timer-notification" nil
-			"notify-send" notification))
-	;; Maybe the handler will send a message, so only use message as
-	;; a fall back option
-	(t (message "%s" notification))))
+        (t
+         (condition-case nil
+             (romacs-notify "Org mode message" notification
+                            (* org-show-notification-timeout 1000) 'low
+                            (lambda (_) (message "%s" notification)))
+           (error (message "%s" notification))))))
 
 (defun org-clock-play-sound (&optional clock-sound)
   "Play sound as configured by `org-clock-sound'.
@@ -1274,27 +1258,6 @@ If `only-dangling-p' is non-nil, only ask to resolve dangling
   "Return the current X11 idle time in seconds."
   (/ (string-to-number (shell-command-to-string org-clock-x11idle-program-name)) 1000))
 
-(defvar org-logind-dbus-session-path
-  (when (and (boundp 'dbus-runtime-version)
-             (require 'dbus nil t)
-             (member "org.freedesktop.login1" (dbus-list-activatable-names)))
-    (ignore-errors
-      (dbus-call-method
-       :system "org.freedesktop.login1"
-       "/org/freedesktop/login1"
-       "org.freedesktop.login1.Manager"
-       "GetSessionByPID" (emacs-pid))))
-  "D-Bus session path for the elogind interface.")
-
-(defun org-logind-user-idle-seconds ()
-  "Return the number of idle seconds for the user according to logind."
-  (- (float-time)
-     (/ (dbus-get-property
-         :system "org.freedesktop.login1"
-         org-logind-dbus-session-path
-         "org.freedesktop.login1.Session" "IdleSinceHint")
-        1e6)))
-
 (defun org-user-idle-seconds ()
   "Return the number of seconds the user has been idle for.
 This routine returns a floating point number."
@@ -1303,13 +1266,6 @@ This routine returns a floating point number."
     (org-mac-idle-seconds))
    ((and (eq window-system 'x) org-x11idle-exists-p)
     (org-x11-idle-seconds))
-   ((and
-     org-logind-dbus-session-path
-     (dbus-get-property
-      :system "org.freedesktop.login1"
-      org-logind-dbus-session-path
-      "org.freedesktop.login1.Session" "IdleHint"))
-    (org-logind-user-idle-seconds))
    (t
     (org-emacs-idle-seconds))))
 
