@@ -2,8 +2,9 @@
 //! A writer from before mailboxes leaves its new messages queued for the next upgrade.
 
 use crate::db::files::{par_map, paths, read_headers};
-use crate::db::index::{ParsedFile, parse_one_file};
+use crate::db::index::{ParsedFile, parse_one_file, read_again};
 use crate::db::name::name;
+use crate::db::threads::{refresh_one_thread, regroup_threads};
 use crate::mime::{Mailboxes, ParsedForIndex, headers_for_index};
 use crate::model::MailError;
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -12,6 +13,10 @@ use std::path::Path;
 
 pub(crate) const FROM: i64 = 0;
 pub(crate) const TO: i64 = 1;
+
+/// Pending states 0 and 1 need only headers. Losing a copy can also
+/// change full text and thread links, so it requires the complete file.
+const REREAD: i64 = 2;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE mailboxes (
@@ -94,16 +99,18 @@ struct Indexed {
     subject: String,
     size: i64,
     paths: Vec<String>,
+    pending: Option<i64>,
 }
 
 const COLUMNS: &str = "m.id, m.thread_id, m.name, m.from_addr, m.to_addr, m.cc_addr, m.subject, m.size,
-    (SELECT json_group_array(f.path) FROM files f WHERE f.message_id = m.id AND f.size = m.size)";
+    (SELECT json_group_array(f.path) FROM files f WHERE f.message_id = m.id AND f.size = m.size), p.unreadable";
 
 impl Indexed {
     fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: r.get(0)?, thread: r.get(1)?, name: r.get(2)?, from: r.get(3)?,
             to: r.get(4)?, cc: r.get(5)?, subject: r.get(6)?, size: r.get(7)?, paths: paths(&r.get::<_, String>(8)?),
+            pending: r.get(9)?,
         })
     }
 
@@ -129,6 +136,9 @@ impl Indexed {
     /// alone can hide a repeated header or a quoted name that looks like a
     /// mailbox. Where possible originals disagree, leave the row pending.
     fn read(&self) -> Option<Mailboxes> {
+        if self.pending == Some(REREAD) {
+            return None;
+        }
         let mut matched = None;
         for path in &self.paths {
             let (identity, parsed) = self.header(path)?;
@@ -142,31 +152,54 @@ impl Indexed {
         }
         matched
     }
+
+    /// Prefer the indexed envelope and mailboxes even if another copy
+    /// sorts first. A matching copy can still have a different body.
+    fn survivor(&self, conn: &Connection) -> Result<Option<(ParsedFile, bool)>, MailError> {
+        let mut stmt = conn.prepare_cached("SELECT folder, path FROM files WHERE message_id = ?1 ORDER BY path")?;
+        let mut files = stmt.query([self.id])?;
+        let mut fallback = None;
+        while let Some(row) = files.next()? {
+            let folder: String = row.get(0)?;
+            let path: String = row.get(1)?;
+            let Some(file) = parse_one_file(&folder, Path::new(&path)) else { continue };
+            if file.name != self.name {
+                continue;
+            }
+            if file.size == self.size && self.matches(&file.name, &file.parsed)
+                && (self.pending.is_some() || same_mailboxes(conn, self.id, &file.parsed.mailboxes)?) {
+                return Ok(Some((file, self.pending.is_some())));
+            }
+            fallback.get_or_insert((file, true));
+        }
+        Ok(fallback)
+    }
+
+    /// Keep the id and user tags when no copy can be read. Until one can,
+    /// neither the old body nor the presence or absence of an address is known.
+    fn replace(&self, tx: &Connection, regroup: &mut Vec<i64>) -> Result<bool, MailError> {
+        if let Some((mut file, changed)) = self.survivor(tx)? {
+            regroup.push(self.thread);
+            regroup.extend(read_again(tx, self.id, &mut file)?);
+            return Ok(changed);
+        }
+        if self.pending == Some(REREAD) {
+            return Ok(false);
+        }
+        tx.prepare_cached("DELETE FROM fts WHERE rowid = ?1")?.execute([self.id])?;
+        tx.prepare_cached("DELETE FROM mailboxes WHERE message_id = ?1")?.execute([self.id])?;
+        tx.prepare_cached("INSERT OR REPLACE INTO mailbox_pending (message_id, unreadable) VALUES (?1, ?2)")?
+            .execute([self.id, REREAD])?;
+        Ok(true)
+    }
 }
 
-/// Prefer a surviving copy with the indexed envelope and mailboxes. Even
-/// that copy may have a different body. Return it ready to reindex, along
-/// with whether the address book needs refreshing.
-pub(super) fn survivor(
-    conn: &Connection,
-    id: i64,
-    copies: impl Iterator<Item = ParsedFile>,
-) -> Result<Option<(ParsedFile, bool)>, MailError> {
-    let mut stmt = conn.prepare_cached(&format!("SELECT {COLUMNS} FROM messages m WHERE m.id = ?1"))?;
-    let row = stmt.query_row([id], Indexed::row)?;
-    let pending = conn.prepare_cached("SELECT 1 FROM mailbox_pending WHERE message_id = ?1")?.exists([id])?;
-    let mut fallback = None;
-    for file in copies {
-        if file.name != row.name {
-            continue;
-        }
-        if file.size == row.size && row.matches(&file.name, &file.parsed)
-            && (pending || same_mailboxes(conn, id, &file.parsed.mailboxes)?) {
-            return Ok(Some((file, pending)));
-        }
-        fallback.get_or_insert((file, true));
-    }
-    Ok(fallback)
+/// Read the best remaining copy after all missing paths have been removed.
+pub(super) fn replace_copy(tx: &Connection, id: i64, regroup: &mut Vec<i64>) -> Result<bool, MailError> {
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM messages m LEFT JOIN mailbox_pending p ON p.message_id = m.id WHERE m.id = ?1"
+    ))?;
+    stmt.query_row([id], Indexed::row)?.replace(tx, regroup)
 }
 
 /// Compare the first spelling and first nonempty name for each address,
@@ -214,12 +247,21 @@ pub(super) fn backfill(conn: &mut Connection, report_threads: bool) -> Result<Ve
         let rows = batch(&tx, after)?;
         let Some(last) = rows.last() else { break };
         after = last.id;
+        let mut regroup = Vec::new();
         for (row, boxes) in rows.iter().zip(par_map(&rows, Indexed::read)) {
-            if let Some(boxes) = boxes {
+            if row.pending == Some(REREAD) {
+                row.replace(&tx, &mut regroup)?;
+            } else if let Some(boxes) = boxes {
                 store(&tx, row.id, &boxes)?;
                 if report_threads {
                     changed.push(row.thread);
                 }
+            }
+        }
+        for thread in regroup_threads(&tx, regroup)? {
+            refresh_one_thread(&tx, thread)?;
+            if report_threads {
+                changed.push(thread);
             }
         }
     }

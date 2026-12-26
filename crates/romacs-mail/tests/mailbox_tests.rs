@@ -198,14 +198,70 @@ fn the_surviving_copy_supplies_the_searchable_body() {
     let added = index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
     assert_eq!((added.files_scanned, added.messages_added), (1, 0));
 
-    let count = |conn: &Connection, query: &str| {
-        let clock = romacs_mail::db::eval::Clock { now: 0, utc_offset: 0 };
-        romacs_mail::db::search::execute_count(conn, &crate::support::loaded(conn), query, clock).expect("count")
-    };
     assert_eq!(count(&conn, "to:bob@host.org red"), 1);
     remove(&first);
     let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("remove original");
     assert_eq!(stats.files_removed, 1);
     assert_eq!(count(&conn, "to:bob@host.org red"), 0);
     assert_eq!(count(&conn, "to:bob@host.org tan"), 1);
+}
+
+fn count(conn: &Connection, query: &str) -> i64 {
+    let clock = romacs_mail::db::eval::Clock { now: 0, utc_offset: 0 };
+    romacs_mail::db::search::execute_count(conn, &crate::support::loaded(conn), query, clock).expect("count")
+}
+
+#[test]
+fn an_unavailable_survivor_waits_for_a_full_reread() {
+    for reopen in [false, true] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nred";
+        let (db, first, config, mut conn) = indexed(tmp.path(), raw);
+        let other = tmp.path().join("Mail/Other");
+        let offline = tmp.path().join("Offline");
+        std::fs::create_dir_all(other.join("cur")).expect("maildir");
+        let copy = raw.replace("bob", "anne").replace("red", "tan");
+        std::fs::write(other.join("cur/two:2,S"), copy).expect("copy");
+        index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
+        crate::support::apply_tags(&mut conn, "to:bob@host.org", &["mine".into()], &[], 0, 0, true).expect("tag");
+        let id = |conn: &Connection| conn.query_row("SELECT id FROM messages", [], |r| r.get::<_, i64>(0)).expect("id");
+        let before = id(&conn);
+
+        std::fs::rename(&other, &offline).expect("offline");
+        remove(&first);
+        let gone = index_maildir(&mut conn, &config, |_, _| {}).expect("unreadable");
+        assert!(gone.contacts_changed());
+        assert_eq!(count(&conn, "to:bob@host.org"), 0);
+        assert_eq!(count(&conn, "not to:anne@host.org"), 0);
+        assert_eq!(count(&conn, "red"), 0);
+
+        std::fs::rename(&offline, &other).expect("restore unchanged directory");
+        if reopen {
+            drop(conn);
+            conn = open_writer_telling(&db, || panic!("upgrade again")).expect("reopen");
+        } else {
+            let retry = index_maildir(&mut conn, &config, |_, _| {}).expect("retry");
+            assert!(retry.contacts_changed());
+            assert!(!retry.changed_threads.is_empty());
+        }
+        assert_eq!(id(&conn), before);
+        assert_eq!(count(&conn, "tag:mine to:anne@host.org tan"), 1);
+        assert_eq!(count(&conn, "not to:bob@host.org"), 1);
+    }
+}
+
+#[test]
+fn deleting_all_copies_in_one_scan_leaves_no_retry() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nred";
+    let (_, first, config, mut conn) = indexed(tmp.path(), raw);
+    let second = tmp.path().join("Mail/Other/cur/two:2,S");
+    std::fs::create_dir_all(second.parent().expect("cur")).expect("maildir");
+    std::fs::write(&second, raw).expect("copy");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
+    remove(&first);
+    remove(&second);
+    let gone = index_maildir(&mut conn, &config, |_, _| {}).expect("remove all");
+    assert_eq!(gone.files_removed, 2);
+    assert!(!conn.prepare("SELECT 1 FROM messages UNION ALL SELECT 1 FROM mailbox_pending").expect("rows").exists([]).expect("query"));
 }
