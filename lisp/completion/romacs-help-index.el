@@ -167,7 +167,7 @@ modification time, and this file's, which reads them, digested."
     (let ((coding-system-for-write 'utf-8-unix)
           (print-length nil) (print-level nil) (print-circle nil))
       (romacs-replace-file-private
-       file (lambda () (set-buffer-multibyte t) (prin1 (cons key index) (current-buffer))) t))))
+       file (lambda () (set-buffer-multibyte t) (prin1 (cons key index) (current-buffer)))))))
 
 (defun romacs-help-index-build (libraries path cache)
   "The index of LIBRARIES' definitions, their sources found on PATH (a

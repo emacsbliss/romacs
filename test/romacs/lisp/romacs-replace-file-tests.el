@@ -31,10 +31,56 @@
         (should (eq 'quit (condition-case nil (romacs-replace-file file #'ignore) (quit 'quit)))))
       (should-not (directory-files dir nil "tmp"))
       (cl-letf (((symbol-function 'random) (lambda (&rest _) 1)))
-        (let ((there (format "%s.%d-1.tmp" file (emacs-pid))))
+        (let ((there (format "%s.romacs-%d-1.tmp" dir (emacs-pid))))
           (funcall write "mine" nil there nil 'silent)
           (should-error (romacs-replace-file file #'ignore) :type 'file-already-exists)
           (should (equal "mine" (with-temp-buffer (insert-file-contents there) (buffer-string)))))))))
+
+(ert-deftest romacs-replace-file-preserves-foreign-owner-or-group ()
+  (romacs-replace-file-tests--with
+    (let ((stat (symbol-function 'file-attributes)))
+      (dolist (field '(2 3))
+        (write-region "old" nil file nil 'silent)
+        (let ((inode (file-attribute-inode-number (file-attributes file))))
+          (cl-letf (((symbol-function 'file-attributes)
+                     (lambda (path &rest args)
+                       (let ((attrs (apply stat path args)))
+                         (when (equal path file) (cl-incf (nth field attrs)))
+                         attrs))))
+            (romacs-replace-file file (lambda () (insert "new"))))
+          (should (equal inode (file-attribute-inode-number (file-attributes file))))
+          (should (equal "new" (with-temp-buffer (insert-file-contents file) (buffer-string)))))))
+    (should (equal (directory-files dir nil directory-files-no-dot-files-regexp) '("f")))))
+
+(ert-deftest romacs-replace-file-writable-in-a-read-only-directory ()
+  (romacs-replace-file-tests--with
+    (write-region "old" nil file nil 'silent)
+    (unwind-protect
+        (progn
+          (set-file-modes dir #o500)
+          (romacs-replace-file file (lambda () (insert "new")))
+          (should (equal "new" (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+      (set-file-modes dir #o700))))
+
+(ert-deftest romacs-replace-file-mounted-file-keeps-the-serialized-bytes ()
+  (romacs-replace-file-tests--with
+    (write-region "old" nil file nil 'silent)
+    (let ((calls 0))
+      (cl-letf (((symbol-function 'rename-file)
+                 (lambda (from to &rest _)
+                   (signal 'file-error (list "Renaming" "Device or resource busy" from to)))))
+        (romacs-replace-file file (lambda () (cl-incf calls) (insert "νέο")) #o600))
+      (should (= calls 1))
+      (should (= #o600 (file-modes file)))
+      (should (equal "νέο" (with-temp-buffer (insert-file-contents file) (buffer-string))))
+      (should (equal (directory-files dir nil directory-files-no-dot-files-regexp) '("f"))))))
+
+(ert-deftest romacs-replace-file-long-name ()
+  (romacs-replace-file-tests--with
+    (setq file (expand-file-name (make-string 250 ?a) dir))
+    (romacs-replace-file file (lambda () (insert "old")))
+    (romacs-replace-file-private file "new")
+    (should (equal "new" (with-temp-buffer (insert-file-contents file) (buffer-string))))))
 
 (ert-deftest romacs-replace-file-history-retries-after-a-short-write ()
   (romacs-replace-file-tests--with
