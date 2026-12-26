@@ -555,7 +555,7 @@ fn remove_file_entry(
             |r| r.try_into(),
         )
         .optional()?;
-    tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
+    crate::db::mailbox::remove_file(tx, path, gone.map(|row| row.0))?;
     let Some((msg_id, thread_id, mtime, made_row)) = gone else { return Ok(None) };
     let left = tx
         .prepare_cached("SELECT path, mtime = ?2 AND size = (SELECT size FROM messages WHERE id = ?1) FROM files WHERE message_id = ?1")?

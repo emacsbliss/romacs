@@ -17,6 +17,8 @@ pub(crate) const TO: i64 = 1;
 /// Pending states 0 and 1 need only headers. Losing a copy can also
 /// change full text and thread links, so it requires the complete file.
 const REREAD: i64 = 2;
+/// A pre-mailbox writer can remove a copy without touching the message.
+const REMOVED_COPY: i64 = 3;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE mailboxes (
@@ -39,12 +41,27 @@ const TRACK: &str = "
 CREATE TRIGGER queue_mailboxes AFTER INSERT ON messages BEGIN
     INSERT INTO mailbox_pending (message_id) VALUES (NEW.id);
 END;
+CREATE TRIGGER queue_removed_copy AFTER DELETE ON files
+WHEN EXISTS (SELECT 1 FROM files WHERE message_id = OLD.message_id)
+ AND OLD.size = (SELECT size FROM messages WHERE id = OLD.message_id)
+BEGIN
+    INSERT OR IGNORE INTO mailbox_pending (message_id, unreadable) VALUES (OLD.message_id, 3);
+END;
 CREATE TRIGGER forget_mailboxes AFTER DELETE ON messages BEGIN
     DELETE FROM mailboxes WHERE message_id = OLD.id;
     DELETE FROM mailbox_pending WHERE message_id = OLD.id;
 END;
 INSERT INTO mailbox_pending (message_id) SELECT id FROM messages;
 ";
+
+/// This writer already checks the remaining copies in the removal transaction.
+/// Only an earlier writer leaves the trigger's mark for the next open.
+pub(super) fn remove_file(tx: &Connection, path: &str, id: Option<i64>) -> Result<(), MailError> {
+    tx.prepare_cached("DELETE FROM files WHERE path = ?1")?.execute([path])?;
+    tx.prepare_cached("DELETE FROM mailbox_pending WHERE message_id = ?1 AND unreadable = ?2")?
+        .execute(params![id, REMOVED_COPY])?;
+    Ok(())
+}
 
 fn installed(conn: &Connection) -> Result<bool, MailError> {
     Ok(conn.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mailboxes'")?.exists([])?)
@@ -136,7 +153,7 @@ impl Indexed {
     /// alone can hide a repeated header or a quoted name that looks like a
     /// mailbox. Where possible originals disagree, leave the row pending.
     fn read(&self) -> Option<Mailboxes> {
-        if self.pending == Some(REREAD) {
+        if matches!(self.pending, Some(REREAD | REMOVED_COPY)) {
             return None;
         }
         let mut matched = None;
@@ -167,7 +184,7 @@ impl Indexed {
                 continue;
             }
             if file.size == self.size && self.matches(&file.name, &file.parsed)
-                && (self.pending.is_some() || same_mailboxes(conn, self.id, &file.parsed.mailboxes)?) {
+                && (self.pending.is_some_and(|state| state != REMOVED_COPY) || same_mailboxes(conn, self.id, &file.parsed.mailboxes)?) {
                 return Ok(Some((file, self.pending.is_some())));
             }
             fallback.get_or_insert((file, true));
@@ -249,7 +266,7 @@ pub(super) fn backfill(conn: &mut Connection, report_threads: bool) -> Result<Ve
         after = last.id;
         let mut regroup = Vec::new();
         for (row, boxes) in rows.iter().zip(par_map(&rows, Indexed::read)) {
-            if row.pending == Some(REREAD) {
+            if matches!(row.pending, Some(REREAD | REMOVED_COPY)) {
                 row.replace(&tx, &mut regroup)?;
             } else if let Some(boxes) = boxes {
                 store(&tx, row.id, &boxes)?;
