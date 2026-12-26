@@ -102,7 +102,10 @@ def compare(base, cand):
     empty = dict(units={}, files={}, loads={})
     base, cand = dict(base, ert=base.get('ert') or empty), dict(cand, ert=cand.get('ert') or empty)
     packages, interface = [], []
-    for name, unit in sorted(base['ert']['units'].items()):
+    units = base['ert']['units']
+    packages_run = {entry['package'] for entry in base.get('journeys', {}).values() if entry.get('package')}
+    for name in sorted(units.keys() | packages_run):
+        unit = units.get(name, {'files': []})
         passed, reasons, vacuous = unit_verdict(base, cand, name, unit)
         packages.append(dict(unit=name, passed=passed, reasons=reasons, vacuous=vacuous))
     for key, entry in sorted(base.get('journeys', {}).items()):
