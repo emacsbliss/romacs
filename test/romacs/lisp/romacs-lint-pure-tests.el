@@ -47,6 +47,50 @@ Return its file."
   (romacs-lint-pure-tests--with-tree
     (romacs-lint-pure-tests--lint (apply #'romacs-lint-pure-tests--write "romacs-trial-core" ";; Purity: core" forms))))
 
+(ert-deftest romacs-lint-pure-tests-conditional-copies ()
+  (let ((found (romacs-lint-pure-tests--core
+                "(require 'seq)" "(require 'cl-seq)"
+                "(defun trial-conditional-copies-0 (x n) (aset (remove nil x) 0 42))"
+                "(defun trial-conditional-copies-1 (x n) (setcar (butlast x n) 42))"
+                "(defun trial-conditional-copies-2 (x n) (setcar (butlast x) 42))")))
+    (should (seq-some (lambda (item) (string-search "in trial-conditional-copies-0:" item)) found))
+    (should (seq-some (lambda (item) (string-search "in trial-conditional-copies-1:" item)) found))
+    (should (= (length found) 2))))
+
+(ert-deftest romacs-lint-pure-tests-remove-copies-the-list-spine ()
+  (let ((found (romacs-lint-pure-tests--core
+                "(defun trial-sort (x xs) (sort (remove x xs) #'<))"
+                "(defun trial-reverse (x xs) (nreverse (remove x xs)))"
+                "(defun trial-concat (x xs ys) (nconc (remove x xs) ys))"
+                "(defun trial-head (x xs) (setcar (remove x xs) 1))"
+                "(defun trial-copy (x xs) (remove x xs))"
+                "(defun trial-first (x xs) (setcar (trial-copy x xs) 1))"
+                "(defun trial-array (x xs) (let ((a (trial-copy x xs))) (aset a 0 1)))")))
+    (should (= (length found) 1))
+    (should (string-search "in trial-array:" (car found)))))
+
+(ert-deftest romacs-lint-pure-tests-sequence-effects ()
+  (let ((found (romacs-lint-pure-tests--core
+                "(require 'seq)" "(require 'cl-seq)"
+                "(defun trial-sequence-effects-0 (x n) (seq-random-elt x))"
+                "(defun trial-sequence-effects-1 (x n) (seq-position x n #'string-match))"
+                "(defun trial-sequence-effects-2 (x n) (cl-nsubstitute-if 0 #'null x))"
+                "(defun trial-sequence-effects-3 (x n) (seq-position x n #'equal))")))
+    (should (seq-some (lambda (item) (string-search "in trial-sequence-effects-0:" item)) found))
+    (should (seq-some (lambda (item) (string-search "in trial-sequence-effects-1:" item)) found))
+    (should (seq-some (lambda (item) (string-search "in trial-sequence-effects-2:" item)) found))
+    (should (= (length found) 3))))
+
+(ert-deftest romacs-lint-pure-tests-match-source ()
+  (let ((found (romacs-lint-pure-tests--core
+                "(require 'seq)" "(require 'cl-seq)"
+                "(defun trial-match-source-0 (x n) (save-match-data (and (string-match \"a\" x) (match-string 0))))"
+                "(defun trial-match-source-1 (x n) (save-match-data (match-string-no-properties 0)))"
+                "(defun trial-match-source-2 (x n) (save-match-data (and (string-match \"a\" x) (match-string 0 x))))")))
+    (should (seq-some (lambda (item) (string-search "in trial-match-source-0:" item)) found))
+    (should (seq-some (lambda (item) (string-search "in trial-match-source-1:" item)) found))
+    (should (= (length found) 2))))
+
 (ert-deftest romacs-lint-pure-tests-chain ()
   "An effect is said once, where it is, with the calls that lead down to it."
   (should (equal (romacs-lint-pure-tests--core

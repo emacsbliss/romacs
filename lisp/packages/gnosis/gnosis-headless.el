@@ -353,9 +353,7 @@ TOLERANCE), or a string for invalid input, which consumes nothing."
                  (success t) inputs)
              (dolist (input parts)
                (let* ((remaining (mapcar (lambda (i) (nth i answers)) indices))
-                      (position (cl-position input remaining
-                                             :test (lambda (in answer)
-                                                     (gnosis-headless--match answer in)))))
+                      (position (gnosis-answer-cloze-position input remaining #'gnosis-headless--match)))
                  (push (list :text input :remaining-blank-indices (vconcat indices)
                              :matched-blank-index (and position (nth position indices)))
                        inputs)
