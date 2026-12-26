@@ -332,7 +332,7 @@ from the build's tree, once its copy's directory is gone."
          (loaded-p (gethash path loaded))
          (action (if (and (eq (plist-get record :action) 'revert) (not loaded-p)) 'unstage (plist-get record :action)))
          (name (romacs-live--load-name path roots))
-         (store (and (memq action '(load stage)) (romacs-live--store-put (plist-get record :new) name (plist-get record :bytes))))
+         (store (and (memq action '(load stage)) (plist-get record :exact)))
          (fields (and store (romacs-live--entry-fields record store label)))
          (record (if (eq action 'dependent) (romacs-live--read-dependent record) record))
          (row (romacs-live--report-row record action)))
@@ -405,21 +405,29 @@ their list, or t)."
   (let* ((roots (romacs-live--roots))
          (loaded (romacs-live--loaded roots))
          (defaults (plist-get plan :keymap-defaults)))
-    (romacs-live--apply-records plan loaded defaults roots (float-time) unbind-gone)))
+    ;; A caller supplying its own plan may still have copies to write.
+    (let* ((history load-history)
+           (records (romacs-live--store-files (plist-get plan :records) roots)))
+      (unless (eq history load-history) (error "Files loaded while storing copies, plan the update again"))
+      (romacs-live--apply-records (append (list :records records) plan) loaded defaults roots (float-time) unbind-gone))))
 
-(defun romacs-live--store-records (records roots)
-  "Keep the copies RECORDS load or stage in the store, by their names under
-ROOTS.  Before the first load: writing one can let another turn run, which
-must not find one file new and the next one old."
-  (dolist (record records)
-    (when (memq (plist-get record :action) '(load stage))
-      (romacs-live--store-put (plist-get record :new) (romacs-live--load-name (plist-get record :path) roots) (plist-get record :bytes)))))
+(defun romacs-live--store-files (files roots)
+  "FILES with each new copy written under ROOTS and named by `:exact'.
+Writing can let another turn run.  Decide which copies need loading only
+once all are written."
+  (mapcar (lambda (file)
+            (let ((blob (plist-get file :new)) (action (plist-get file :action)))
+              (if (or (not blob) (plist-get file :exact)
+                      (if action (not (memq action '(load stage))) (equal blob (plist-get file :build-blob))))
+                  file
+                (let ((name (romacs-live--load-name (plist-get file :path) roots)))
+                  (append (list :exact (romacs-live--store-put blob name (plist-get file :bytes))) file)))))
+          files))
 
 (defun romacs-live--apply-records (plan loaded defaults roots start unbind-gone)
   "Load PLAN's records with LOADED, DEFAULTS and ROOTS, begun at START,
 and UNBIND-GONE; the report (`romacs-live-apply')."
   (let ((rows nil) (failed nil))
-    (romacs-live--store-records (plist-get plan :records) roots)
     (romacs-live--set-owed (plist-get plan :owed))
     (cl-loop for record in (plist-get plan :records)
              until failed
@@ -545,13 +553,18 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
                    (funcall finish (list :refusals (list (plist-get survey :error))))
                  (if (plist-get options :plan-only)
                      (funcall finish (romacs-live--plan-report (romacs-live--plan-now survey)))
-                   (romacs-live--plan-then
-                    survey (lambda (plan)
-                             (funcall finish (if (plist-get plan :refusals) (romacs-live--plan-report plan)
-                                               (condition-case err
-                                                   (append (romacs-live-apply plan (plist-get options :unbind-gone))
-                                                           (list :dropped (plist-get plan :dropped)))
-                                                 ((error quit) (list :stopped (romacs-live--stopped err))))))))))
+                   (condition-case err
+                       (let ((files (romacs-live--store-files (plist-get survey :files) (romacs-live--roots))))
+                         (setq survey (append (list :files files) survey)))
+                     ((error quit) (setq survey nil) (funcall finish (list :stopped (romacs-live--stopped err)))))
+                   (when survey
+                     (romacs-live--plan-then
+                      survey (lambda (plan)
+                               (funcall finish (if (plist-get plan :refusals) (romacs-live--plan-report plan)
+                                                 (condition-case err
+                                                     (append (romacs-live-apply plan (plist-get options :unbind-gone))
+                                                             (list :dropped (plist-get plan :dropped)))
+                                                   ((error quit) (list :stopped (romacs-live--stopped err)))))))))))
              ((error quit) (funcall finish (list :refusals (list (romacs-live--stopped err))))))))
       ((error quit) (setq romacs-live--running nil) (signal (car err) (cdr err))))))
 
