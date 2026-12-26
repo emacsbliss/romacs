@@ -12,6 +12,8 @@
 //!   declare no global mutable state and leak nothing.
 //! - Minting a permission: one `Key` in the crate, and the `unchecked` mints
 //!   and deferred runs in converted modules are counted, so they only go down.
+#[path = "support/brackets.rs"]
+mod brackets;
 #[path = "support/source_files.rs"]
 mod source_files;
 #[path = "support/vm_root.rs"]
@@ -101,24 +103,6 @@ fn production(source: &str) -> Vec<Token> {
         i += 1;
     }
     toks.into_iter().zip(keep).filter_map(|(t, k)| k.then_some(t)).collect()
-}
-
-/// The matching close of each bracket opened at an index.
-fn matches(toks: &[Token]) -> Vec<Option<usize>> {
-    let mut close = vec![None; toks.len()];
-    let mut open = vec![];
-    for (i, t) in toks.iter().enumerate() {
-        match t {
-            Token::Punct('(' | '[' | '{') => open.push(i),
-            Token::Punct(')' | ']' | '}') => {
-                if let Some(o) = open.pop() {
-                    close[o] = Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    close
 }
 
 /// The innermost brace around index AT that encloses it.
@@ -323,7 +307,7 @@ fn non_tail_handoffs(files: &[(String, Vec<Token>)]) -> (Vec<String>, usize) {
     let mut problems = vec![];
     let mut handoffs = 0;
     for (file, toks) in files {
-        let close = matches(toks);
+        let close = brackets::matches(toks);
         let closures = closures(toks, &close);
         for i in 0..toks.len() {
             if toks[i] != Ident("fn".into()) {
