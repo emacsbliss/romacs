@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-agent-source)
 
 (cl-defstruct (romacs-agent-summary (:type list) :named
                                     (:constructor romacs-agent-summary--make)
@@ -77,6 +78,16 @@ known of its parent.  Dropped when a fact of
 the session changes (`romacs-agent--summary-stale'), and made again when
 next read.")
 
+(defvar romacs-agent-summary--remote (make-hash-table :test #'eq :weakness 'key)
+  "Summary tables by remote source.  Session ids are local to a machine.")
+
+(defun romacs-agent-summary--cache (source)
+  "Return the summary table for SOURCE, nil for this machine."
+  (if (or (null source) (romacs-agent-log-local-source-p source))
+      romacs-agent--summaries
+    (with-memoization (gethash source romacs-agent-summary--remote)
+      (make-hash-table :test #'equal))))
+
 (defvar romacs-agent-summary--crews (make-hash-table :test #'eq :weakness 'key)
   "What the workers of each summary with some are read from, by summary:
 \(CREW RANKED . ROWS), its session's crew, and ROWS last read of the list
@@ -95,6 +106,7 @@ approval policy.")
   (unless (and romacs-agent-summary--made-under
                (eq (car romacs-agent-summary--made-under) romacs-agent-approval-policy))
     (clrhash romacs-agent--summaries)
+    (clrhash romacs-agent-summary--remote)
     (setq romacs-agent-summary--made-under (list romacs-agent-approval-policy))))
 
 (defun romacs-agent-summary--retime (session)
@@ -115,12 +127,12 @@ replay's copy, a store row) is dropped instead, as any other event does."
                (puthash summary crew romacs-agent-summary--crews))
              (puthash id (cl-list* session (cadr kept) summary) romacs-agent--summaries))))))
 
-(defun romacs-agent-summary-kept (id)
-  "Session ID's summary as kept, not checked against what it was made
+(defun romacs-agent-summary-kept (id &optional source)
+  "SOURCE session ID's summary as kept, not checked against what it was made
 from, or nil when none is: for a view asked again between its draws (the
 board's tick).  A loaded session's is dropped as it changes; one known by
 a row alone changes only by that row, which a view draws again for."
-  (cddr (gethash id romacs-agent--summaries)))
+  (cddr (gethash id (romacs-agent-summary--cache source))))
 
 (provide 'romacs-agent-summary-cache)
 ;;; romacs-agent-summary-cache.el ends here

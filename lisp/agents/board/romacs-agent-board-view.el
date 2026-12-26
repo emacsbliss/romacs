@@ -281,23 +281,30 @@ WORDS are VIEW's, by `romacs-agent-board--search-words'."
             (and (> (length items) (length shown))
                  (list (list :kind 'more :id 'more :count (- (length items) (length shown))))))))
 
-(defun romacs-agent-board--prepare (sessions history)
-  "Index SESSIONS, sort roots across all projects, and compute project labels."
+(defun romacs-agent-board--prepare (sessions history &optional remote)
+  "Index SESSIONS and HISTORY, sorting only visible candidates for REMOTE.
+Keep all descendants for worker requests, including across state groups."
   (let ((children (romacs-agent-board--children-of sessions))
         (priorities (make-hash-table :test #'eq))
         (keys (make-hash-table :test #'eq))
-        cwds)
+        (children-p (and remote (romacs-agent-board--parent-filter-p
+                                 (romacs-agent-board--search-words romacs-agent-board--words))))
+        candidates cwds)
     (dolist (session sessions)
       (puthash session (romacs-agent-summary-state-key session) keys)
-      (push (romacs-agent-summary-cwd session) cwds))
+      (when (or (not remote)
+                (and (eq (eq (gethash session keys) 'settled) (and romacs-agent-board--settled t))
+                     (or children-p (null (romacs-agent-summary-parent session)))))
+        (push session candidates)
+        (push (romacs-agent-summary-cwd session) cwds)))
     (dolist (item history)
       (push (plist-get item :cwd) cwds))
     (let ((asks (romacs-agent-board--worker-asks sessions keys)))
-      (dolist (session sessions)
+      (dolist (session candidates)
         (puthash session (romacs-agent-board--priority (gethash session keys)
                                                       (gethash (romacs-agent-summary-id session) asks))
                  priorities))
-      (let* ((sorted (romacs-agent-board--sorted sessions priorities))
+      (let* ((sorted (romacs-agent-board--sorted (nreverse candidates) priorities))
              (roots (seq-filter (lambda (session) (null (romacs-agent-summary-parent session))) sorted)))
         (list sorted children asks roots history (romacs-agent-board--projects cwds) keys)))))
 
@@ -439,7 +446,7 @@ machine's, or this one's when the user asked for no window."
 (defun romacs-agent-board--list (source scope)
   "SOURCE's sessions of SCOPE, prepared (`romacs-agent-board--prepare').
 Transcripts come after the last settled thread, or once all are asked for;
-another machine's, listed for every view at once, always do."
+another machine's, only in the settled view."
   (let* ((romacs-agent-index-held (romacs-agent-board--now-p))
          (listed (if scope (apply #'romacs-agent-summary-window scope)
                    (list :summaries (romacs-agent-summary nil source) :more 0))))
@@ -449,10 +456,10 @@ another machine's, listed for every view at once, always do."
       (setq romacs-agent-board--listing nil))
     (romacs-agent-board--prepare
      (plist-get listed :summaries)
-     (and (or (null scope)
-              (and romacs-agent-board--settled
-                   (or romacs-agent-board--all-history (zerop romacs-agent-board--more-sessions))))
-          (romacs-agent-board--history source)))))
+     (and romacs-agent-board--settled
+          (or (null scope) romacs-agent-board--all-history (zerop romacs-agent-board--more-sessions))
+          (romacs-agent-board--history source))
+     (not (romacs-agent-log-local-source-p source)))))
 
 (defun romacs-agent-board--history (source)
   "SOURCE's transcripts, those of the listing before when only the view changed."
@@ -461,9 +468,11 @@ another machine's, listed for every view at once, always do."
 
 (defun romacs-agent-board--listing (source)
   "Return the current listing from SOURCE, made once after a change."
-  (let ((scope (romacs-agent-board--scope source)) (cached romacs-agent-board--listing))
-    (unless (and cached (eq (car cached) source) (equal (cadr cached) scope))
-      (setq romacs-agent-board--listing (cl-list* source scope (romacs-agent-board--list source scope))))
+  (let* ((scope (romacs-agent-board--scope source))
+         (key (or scope (list romacs-agent-board--settled romacs-agent-board--words)))
+         (cached romacs-agent-board--listing))
+    (unless (and cached (eq (car cached) source) (equal (cadr cached) key))
+      (setq romacs-agent-board--listing (cl-list* source key (romacs-agent-board--list source scope))))
     (cddr romacs-agent-board--listing)))
 
 (defun romacs-agent-board--draw-soon ()
@@ -634,7 +643,7 @@ way to its row."
 
 (defun romacs-agent-board--fresh (row)
   "ROW of its session's summary read again, for its live cells."
-  (let ((summary (or (romacs-agent-summary-kept (plist-get row :id))
+  (let ((summary (or (romacs-agent-summary-kept (plist-get row :id) romacs-agent-board-source)
                      (romacs-agent-summary (plist-get row :id) romacs-agent-board-source))))
     (if (or (null summary) (eq summary (plist-get row :summary))) row
       (plist-put (copy-sequence row) :summary summary))))

@@ -304,6 +304,7 @@ the next start."
   "SOURCE connected through CLIENT: each chat it shows followed through it.
 A CLIENT ended already, or whose service stops answering
 \(`romacs-agent-remote--check'), is one that ended."
+  (remhash source romacs-agent-summary--remote)
   (setf (romacs-agent-remote-client source) client)
   (if (not (romacs-agent-client-live-p client))
       (romacs-agent-remote--ended client)
@@ -348,11 +349,15 @@ one attempt waits at a time."
                                    (when (romacs-agent-remote--kept-p source)
                                      (romacs-agent-remote--open source)))))))
 
-(defun romacs-agent-remote--rows-changed (client _changed _removed)
+(defun romacs-agent-remote--rows-changed (client changed removed)
   "CLIENT's list changed: the board shows it when it shows that machine.
 Once the list is whole its machine answers, and a connection that ends is
 tried again soon."
   (when-let* ((source (romacs-agent-remote--of client)))
+    ;; Rebuild changed mirrors on demand through the usual summary reader.
+    (when-let* ((cache (gethash source romacs-agent-summary--remote)))
+      (dolist (id changed) (remhash id cache))
+      (dolist (id removed) (remhash id cache)))
     (when-let* ((welcome (romacs-agent-client-server client))
                 (server (gethash "server" welcome)) ((hash-table-p server))
                 (failure (gethash "init_failure" server)) ((stringp failure))
