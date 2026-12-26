@@ -3710,8 +3710,7 @@ there for compatibility with CEDET.")
     (with-temp-file temp-file-name
       (if (bufferp string)
           (insert-buffer-substring string)
-        (insert string))
-      (delete-trailing-whitespace))
+        (insert string)))
     temp-file-name))
 
 (defalias 'python-shell--encode-string
