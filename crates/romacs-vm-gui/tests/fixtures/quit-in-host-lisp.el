@@ -234,21 +234,20 @@ F7 then says what the echo area last showed, and splits the window onto it."
 
 (defun quit-test-terminal ()
   "Show a terminal that takes C-g itself.
-Once it has one, have a header line that runs for a second."
+Its header line runs for a second once the terminal has shown one, begun too
+soon after the key for other Lisp on screen to be ended by it instead."
   (require 'romacs-term)
   (setq romacs-keeper-enabled nil)
   (setopt romacs-term-keymap-exceptions (remove "C-g" romacs-term-keymap-exceptions))
-  (let* ((shell (make-temp-file "quit-test-cat" nil nil "#!/bin/sh\nexec cat\n"))
-         (buffer (progn (set-file-modes shell #o700) (romacs-term shell)))
-         timer)
-    (run-with-timer 1 nil #'quit-test-say "waits")
-    (setq timer (run-with-timer
-                 1 0.5
-                 (lambda ()
-                   (with-current-buffer buffer
-                     (when (save-excursion (goto-char (point-min)) (search-forward "^G" nil t))
-                       (cancel-timer timer)
-                       (setq header-line-format '((:eval (quit-test-for-a-second)))))))))))
+  (let ((shell (make-temp-file "quit-test-cat" nil nil "#!/bin/sh\nexec cat\n")))
+    (set-file-modes shell #o700)
+    (with-current-buffer (romacs-term shell)
+      (setq header-line-format '((:eval (quit-test-after-c-g))))))
+  (run-with-timer 1 nil #'quit-test-say "waits"))
+
+(defun quit-test-after-c-g ()
+  "Run for a second if the buffer shows a C-g."
+  (if (save-excursion (goto-char (point-min)) (search-forward "^G" nil t)) (quit-test-for-a-second) ""))
 
 (defun quit-test-start ()
   "Run the case QUIT_CASE names, counting C-g keys if that starts with one-."

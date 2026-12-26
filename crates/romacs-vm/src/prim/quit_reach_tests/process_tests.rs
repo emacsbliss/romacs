@@ -289,8 +289,8 @@ fn a_press_kills_the_child_the_displays_lisp_cleans_up() {
         crate::prim::leaf::call_process_stop(&mut Leaf::new(&mut vm), i32::try_from(child.id()).unwrap(), None, None);
         let (waited, cpu) = (began.elapsed(), crate::host::thread_cpu_time().saturating_sub(cpu));
         vm.host_lisp_ends(held, false);
-        assert!(user.is_none_or(|user| user.join().unwrap()), "the second is no key");
         assert!(waited < Duration::from_secs(5) && cpu < Duration::from_millis(125), "used {used_before}: waited {waited:?}, ran {cpu:?}");
+        assert!(user.is_none_or(|user| user.join().unwrap()), "the second is no key");
         let _ = child.wait();
     }
 }
