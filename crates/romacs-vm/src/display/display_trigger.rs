@@ -12,10 +12,8 @@
 //! its last snapshot left (`Shown`: its `ShownKey`, point and owner
 //! picture) and compares it with the window now, as reuse does
 //! (`Vm::reuse_shown`): scalars and ids, no text, no glyphs. The trigger
-//! expands no band: a window that wants one of its own (a mode line, a
-//! header line) is stale and cycles, as before K2, unless it is a header
-//! line that is a plain string (`OwnBand::Plain`), as a floating input's is:
-//! that one stands while the string and its stamp do. With pane headers,
+//! expands no band. A live header or mode line needs a cycle. Literal
+//! bands stand while their inputs and update stamps do. With pane headers,
 //! which hold the mode line, an ordinary window has none. A
 //! window that wants none is current only while its last publication
 //! painted none either. The frame's own state (its explicit
@@ -68,10 +66,10 @@ impl Staleness {
     pub fn is_stale(self) -> bool { self != Staleness::Current }
 }
 
-/// The band a window wants of its own (`Vm::window_band`): none, a header
-/// line that is a string with nothing to expand, or any other.
+/// The band a window wants of its own (`Vm::window_band`): none, only literal
+/// text, or at least one format that may change without an edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OwnBand { None, Plain, Live }
+pub(super) enum OwnBand { None, Plain { mode: bool, header: bool }, Live }
 
 /// The first of CHECKS that finds a change, in order.
 fn first_stale(found: Option<&'static str>) -> Staleness {
@@ -224,7 +222,7 @@ impl Vm {
     }
     /// What window LEAF now shows differently from its last snapshot, which
     /// the published frame painted: its record (`ShownKey`), point and
-    /// cursor; and any band but a plain header line, which the cycle
+    /// cursor; and any band with something to expand, which the cycle
     /// expands, as before K2, as the trigger expands none.
     fn stale_window(&mut self, leaf: Leaf) -> Result<Option<&'static str>> {
         let Leaf { id, window, width, height } = leaf;
@@ -235,9 +233,13 @@ impl Vm {
         }
         if forced { return Ok(Some("forced start")); }
         let band = if mini { OwnBand::None } else { self.window_band(window)? };
-        let stood = band == OwnBand::None || self.display_state.shown[&id].band == self.band_stamp(buffer);
-        if band == OwnBand::Live || !stood { return Ok(Some("bands")); }
+        let wanted = match band {
+            OwnBand::None => (false, false),
+            OwnBand::Plain { mode, header } if self.display_state.shown[&id].band.stamp == self.band_stamp(buffer) => (mode, header),
+            _ => return Ok(Some("bands")),
+        };
         let published = &self.display_state.previous[&id];
+        if wanted != (published.mode_line.is_some(), published.header_line.is_some()) { return Ok(Some("bands")); }
         if cursor_off != published.cursor_off { return Ok(Some("cursor")); }
         let point = self.display_state.shown[&id].point;
         if self.window_point_value(window)?.as_integer()? != point { return Ok(Some("point")); }
@@ -245,9 +247,7 @@ impl Vm {
         if self.display_state.shown.get(&id).is_none_or(|shown| shown.key != key) || !self.read_as_published(id) { return Ok(Some("window")); }
         let cursor = self.window_cursor_kinds(window, buffer)?;
         if self.display_state.previous.get(&id).is_none_or(|published| published.cursor != cursor) { return Ok(Some("cursor")); }
-        // A band the frame painted and the window no longer wants must go.
-        let painted = self.display_state.previous.get(&id).map(|p| (p.mode_line.is_some(), p.header_line.is_some()));
-        Ok((painted != Some((false, band == OwnBand::Plain))).then_some("bands"))
+        Ok(None)
     }
     /// The band WINDOW wants of its own, a header line or a mode line,
     /// as the window functions decide them. They intern the formats' names,
@@ -255,12 +255,41 @@ impl Vm {
     /// (`DISPLAY_VARIABLES`), so the check adds no observable effect. A tab
     /// line is a pane header, which `stale_bars` checks.
     pub(super) fn window_band(&mut self, window: Value) -> Result<OwnBand> {
-        if self.window_wants_mode_line(window)? { return Ok(OwnBand::Live); }
-        let header = crate::window::Windows::new(self).header_line_format_beside(window, false).map_err(crate::forwarded::fault_text)?;
-        if header == Value::NIL { return Ok(OwnBand::None); }
-        // `%%` is a percent sign; any other `%` reads the buffer.
-        let plain = self.string_bytes(header).is_ok_and(|text| !String::from_utf8_lossy(&text).replace("%%", "").contains('%'));
-        Ok(if plain { OwnBand::Plain } else { OwnBand::Live })
+        let mode = self.window_wants_mode_line(window)?;
+        if mode {
+            let id = self.window(window)?.id;
+            let literal = self.display_state.shown.get(&id).and_then(|shown| shown.band.literal_mode);
+            if literal.is_none() || literal != self.window_mode_line_format(window)? { return Ok(OwnBand::Live); }
+        }
+        let header = crate::window::Windows::new(self).header_line_format_beside(window, mode).map_err(crate::forwarded::fault_text)?;
+        if header == Value::NIL && !mode { return Ok(OwnBand::None); }
+        if header != Value::NIL && !self.literal_string(header) { return Ok(OwnBand::Live); }
+        Ok(OwnBand::Plain { mode, header: header != Value::NIL })
+    }
+    // Only %% is independent of the window's state.
+    fn literal_string(&self, value: Value) -> bool {
+        self.str_view(value).is_some_and(|s| {
+            let mut bytes = s.bytes().iter();
+            while let Some(&c) = bytes.next() {
+                if c == b'%' && bytes.next() != Some(&b'%') { return false; }
+            }
+            true
+        })
+    }
+    /// At conversion, before Lisp can replace the format. Record only a
+    /// string or a proper list of strings. The usual window reads
+    /// guard the list, text properties and the stretch parser's inputs.
+    pub(super) fn note_literal_mode(&mut self, value: Value) {
+        if self.display_state.conversion.is_none() { return; }
+        if self.literal_string(value) {
+            self.note_string(value);
+        } else {
+            let Some(items) = self.conses().proper_list(value) else { return };
+            if items.is_empty() || !items.iter().all(|&item| self.literal_string(item)) { return; }
+            self.note_read(value);
+            for item in items { self.note_string(item); }
+        }
+        if let Some(conversion) = &mut self.display_state.conversion { conversion.literal_mode = Some(value); }
     }
     /// Whether the frame's pane headers or tab bar would paint differently
     /// from SHOWN's: a pane header stands while its window's key is the one
@@ -400,6 +429,32 @@ mod tests {
         assert_eq!(after(&mut vm, &shown, &accepted, "(set-window-parameter nil 'mode-line-format 'none)"), Staleness::Outdated("bands"));
     }
 
+    #[test]
+    fn a_literal_footer_stands_until_its_text_or_properties_change() {
+        let setup = format!(r#"{TEXT}
+            (setq pad (list 'space :align-to (list '- 'right 9))
+                  key (propertize "RET" 'face 'bold)
+                  mode-line-format (list (propertize " " 'display pad) key " steer"))"#);
+        let (mut vm, mut shown, mut accepted) = published(&setup);
+        for (change, text) in [
+            ("(setcar (cdr (cdr (nth 2 pad))) 7)", " RET steer"),
+            ("(put-text-property 0 3 'face 'italic key)", " RET steer"),
+            (r#"(setcar (cdr (cdr mode-line-format)) " send")"#, " RET send"),
+            (r#"(setq mode-line-format (copy-sequence "Wait"))"#, "Wait"),
+            ("(aset mode-line-format 0 ?w)", "wait"),
+            (r#"(set-window-parameter nil 'mode-line-format "Go")"#, "Go"),
+        ] {
+            assert_eq!(after(&mut vm, &shown, &accepted, "(setq timer-ran t)"), Staleness::Current, "before {change}");
+            assert!(after(&mut vm, &shown, &accepted, change).is_stale(), "{change}");
+            (shown, accepted) = publish(&mut vm);
+            assert_eq!(shown.windows[0].snapshot.mode_line.as_ref().unwrap().utf8, text);
+        }
+        // A band-only refresh recorded no new dependencies. Even returning
+        // to the original format must evict the override now on screen.
+        assert!(after(&mut vm, &shown, &accepted, "(set-window-parameter nil 'mode-line-format nil)").is_stale());
+        assert_eq!(publish(&mut vm).0.windows[0].snapshot.mode_line.as_ref().unwrap().utf8, "wait");
+    }
+
     /// The alternative families' alist edited in place, past its setter,
     /// as a snapshot would observe it.
     #[test]
@@ -419,12 +474,12 @@ mod tests {
         assert_eq!(after(&mut vm, &shown, &accepted, form), Staleness::Outdated("window"));
     }
 
-    /// A window that wants a band of its own, a mode line or a header line,
+    /// A window that wants a live mode or header line,
     /// is stale, and the trigger expands neither: the band expansions and
     /// the evaluator entries they make do not move.
     #[test]
-    fn a_window_with_a_band_is_stale_and_none_is_expanded() {
-        for band in ["(setq mode-line-format \"plain\")", "(setq header-line-format \"line %l\")", "(setq header-line-format '(\"head\"))"] {
+    fn a_window_with_a_live_band_is_stale_and_none_is_expanded() {
+        for band in ["(setq mode-line-format \"%l\")", "(setq mode-line-format '(:eval \"live\"))", "(setq mode-line-format '(\"text\" mode-name))", "(setq header-line-format \"line %l\")", "(setq header-line-format '(\"head\"))"] {
             let (mut vm, shown, accepted) = published(&format!("{TEXT} {band}"));
             let expansions = |vm: &mut Vm| vm.eval_source("(cdr (assq 'band-expansions (romacs--display-stats)))").unwrap().display().unwrap();
             let (before, evals) = (expansions(&mut vm), vm.mode_line_evals());

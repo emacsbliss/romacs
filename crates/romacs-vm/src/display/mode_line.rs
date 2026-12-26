@@ -250,15 +250,22 @@ impl Vm {
         let raw: Vec<(Range<usize>, crate::properties::PropList)> = s.properties.runs().iter(0..s.bytes().len())
             .map(|(r, set)| (r, set.props().iter().map(|p| (crate::store_val::key_from_store(p.key), self.store_pool.resolve(&p.value))).collect()))
             .collect();
+        let literal = names == BAND && self.display_state.conversion.as_ref().is_some_and(|c| c.literal_mode.is_some());
         let face_sym = self.intern("face");
         let keys: Vec<_> = names.iter().map(|&n| (n, self.intern(n))).collect();
         let mut out = Vec::new();
         for (r, vals) in raw {
             let face_v = self.annotation_resolve(&vals, face_sym)?;
+            if literal {
+                // A category symbol can acquire new properties independently.
+                if vals.iter().any(|(key, _)| *key == crate::properties::Key::CATEGORY) { self.note_unknown(); }
+                self.note_read(face_v);
+            }
             let face = (face_v != Value::NIL).then(|| self.ml_face_name(face_v)).flatten();
             let mut proj = Vec::new();
             for &(name, key) in &keys {
                 let v = self.annotation_resolve(&vals, key)?;
+                if literal { self.note_read(v); }
                 if v != Value::NIL { proj.push((name, Arc::new(Form::Object(crate::handle::FormObject::new(self, v))))); }
             }
             if face.is_some() || !proj.is_empty() { out.push((r, face, (!proj.is_empty()).then(|| Arc::new(proj)))); }

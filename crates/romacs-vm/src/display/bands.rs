@@ -70,8 +70,16 @@ pub(super) fn shown_band<T>(text: &str, runs: Ranged<T>, spaces: &[(std::ops::Ra
     (shown, runs, stretches)
 }
 
+/// The format whose mutable inputs the window conversion recorded,
+/// and the update and string-write counts at the last band expansion.
+#[derive(romacs_snapshot::Snapshot)]
+pub(super) struct PublishedBands {
+    pub(super) literal_mode: Option<Value>,
+    pub(super) stamp: (u64, u64),
+}
+
 impl Vm {
-    /// What a plain header line in a window of BUFFER rests on beside its
+    /// What a literal band in a window of BUFFER rests on beside its
     /// `ShownKey`: the updates asked of it (`mode_line_stamp`) and the
     /// in-place writes to strings: its own, and those its properties hold.
     pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
@@ -82,6 +90,7 @@ impl Vm {
     pub(super) fn window_band_format(&mut self, window: Value) -> Result<Option<Form>> {
         if !self.window_wants_mode_line(window)? { return Ok(None); }
         let value = self.window_mode_line_format(window)?.unwrap_or(Value::NIL);
+        self.note_literal_mode(value);
         Ok(Some(self.mode_line_form(value)))
     }
     /// The mode line, or with HEADER the header line, WINDOW paints now
