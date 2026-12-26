@@ -408,7 +408,8 @@ text was given here.  With KILL, a prefix, this page goes."
    " " `(,@(unless (romacs-desktop-view-recipe) '((romacs-page-open . "play")))
          ,@(and (cdr library-ui-parts--groups)
                 `(((library-ui-parts-previous-group library-ui-parts-next-group) . ,(car (library-ui-parts--words library-ui-parts--known)))))
-         (library-ui-parts-quit . "back") (library-ui-parts-done . "done") (library-ui-parts-done-to-here . "to here"))
+         ;; The last, as the one to do without in half a frame.
+         (library-ui-parts-done . "done") (library-ui-parts-done-to-here . "to here") (library-ui-parts-quit . "back"))
    'library-ui-muted))
 
 (define-derived-mode library-ui-parts-mode special-mode "Parts"
