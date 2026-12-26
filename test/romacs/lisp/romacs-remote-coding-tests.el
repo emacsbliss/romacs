@@ -66,4 +66,28 @@ and text its coding system cannot hold is asked about, not dropped."
           (kill-buffer))
       (delete-file file))))
 
+;; Comparing the two texts in full takes seconds at this size, and grows
+;; with its square.
+(ert-deftest romacs-remote-coding-revert-of-a-changed-file-is-as-a-local-one ()
+  "A file that changed throughout reverts at once, and leaves point where a local one does."
+  (let* ((file (make-temp-file "remote-revert-"))
+         (text (lambda (word) (concat "top\n" (mapconcat (lambda (n) (format "%s %d é\n" word (* n 7))) (number-sequence 1 4000)) "end\n")))
+         (reverted
+          (lambda (name)
+            (write-region (funcall text "old") nil file nil 'silent)
+            (with-current-buffer (find-file-noselect name)
+              (let ((end (copy-marker (- (point-max) 4))) (start (float-time (get-internal-run-time))))
+                (goto-char 5000)
+                (write-region (funcall text "changed") nil file nil 'silent)
+                (set-file-times file 1000)
+                (revert-buffer t t)
+                (should (< (- (float-time (get-internal-run-time)) start) 1))
+                (prog1 (list (buffer-string) (point) (marker-position end))
+                  (kill-buffer)))))))
+    (unwind-protect
+        (let ((local (funcall reverted file)))
+          (should (equal (car local) (funcall text "changed")))
+          (should (equal (funcall reverted (concat "/mock:h:" file)) local)))
+      (delete-file file))))
+
 ;;; romacs-remote-coding-tests.el ends here
