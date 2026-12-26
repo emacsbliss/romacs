@@ -410,8 +410,9 @@ why it cannot be read, leaves none of it."
      (set-marker end nil)
      (setq romacs-page--torn nil))))
 
-(defun romacs-page--change (texts &optional key)
+(defun romacs-page--change (texts &optional key end)
   "Have the section KEY, or the whole page without one, say TEXTS.
+END limits the page when the buffer has other content after it.
 Where no page is shown a section waits for all of it.  A page that is narrowed
 is written all the same, and stays so."
   (unwind-protect
@@ -419,17 +420,18 @@ is written all the same, and stays so."
         (widen)
         (romacs-page--mend)
         (when (or (not key) (romacs-page-shown-p))
-          (let ((at (if key (romacs-page--section key) (cons (point-min) (point-max)))))
+          (let ((at (if key (romacs-page--section key) (cons (point-min) (or end (point-max))))))
             (unless at (error "The page has no section %S" key))
             (romacs-page--change-at (car at) (cdr at) texts))))
     (romacs-list-highlight)))
 
-(defun romacs-page-show (sections)
+(defun romacs-page-show (sections &optional end)
   "Have the current buffer show the page of SECTIONS, those that are not nil.
+Leave any text at END and beyond untouched.
 A page shown for the first time has its first item selected."
   (let ((texts (mapcan #'romacs-page--drawn (remq nil sections)))
         (fresh (save-restriction (widen) (not (text-property-not-all (point-min) (point-max) 'romacs-page-section nil)))))
-    (romacs-page--change texts)
+    (romacs-page--change texts nil end)
     (when fresh
       (goto-char (or (romacs-page--stop-after (point-min)) (point-min)))
       (dolist (window (get-buffer-window-list nil nil t))

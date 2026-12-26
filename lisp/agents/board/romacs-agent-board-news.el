@@ -20,18 +20,18 @@
   :group 'romacs-agent)
 
 (defvar-local romacs-agent-board--states nil
-  "The state each thread of the last draw was in, by its id.")
+  "The last drawn thread rows by id, including any pending return.")
 
 (defun romacs-agent-board--states-of (rows)
-  "The state of each thread of ROWS, by its id."
+  "Index the threads of ROWS by id."
   (let ((states (make-hash-table :test #'equal)))
     (dolist (row rows states)
-      (when-let* ((key (plist-get row :key))) (puthash (plist-get row :id) key states)))))
+      (when (plist-get row :key) (puthash (plist-get row :id) row states)))))
 
 (defun romacs-agent-board--news (rows states)
   "The first of ROWS that came to need the user, fail or end since STATES."
   (cl-find-if (lambda (row)
-                (let ((before (gethash (plist-get row :id) states)) (key (plist-get row :key)))
+                (let ((before (plist-get (gethash (plist-get row :id) states) :key)) (key (plist-get row :key)))
                   (and before
                        (memq (romacs-agent-ui--chip-kind key) '(you failed limited done))
                        (not (eq (romacs-agent-ui--chip-kind before) (romacs-agent-ui--chip-kind key))))))

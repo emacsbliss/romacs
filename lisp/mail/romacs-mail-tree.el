@@ -2,23 +2,13 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; A thread as a tree, one row per message in reply order (the daemon's
-;; `tree' request, doc/mail-protocol.org): state glyphs, a compact date,
-;; the author in a colour that stays with them, the reply graph, the
-;; subject where it changes, tags and a one-line snippet.  Pressing RET
-;; opens the selected message alone in a buffer (`romacs-mail-show-mode'
-;; over `show {message}') and marks it read; moving in the tree never
-;; fetches or opens messages.
+;; One row per message in reply order (`tree', doc/mail-protocol.org).
+;; RET opens and marks it read.  Moving in the tree never fetches messages.
 ;;
-;; The tree filters itself (`l', `/', `t', `O'): matches show with their
-;; ancestors as dim context rows, and the graph is drawn for the rows
-;; that show, so it never points at a row that is gone.  A filter's words
-;; go to the daemon (`filter'), which matches them in each message's
-;; author, subject and own lines as they are typed and gives the line a
-;; word is in, shown in place of the row's snippet.  Opened from a search,
-;; every row shows, those the query does not match dim, point on the
-;; newest match.  Opened messages mark the words of both.  Keys follow
-;; notmuch-tree's (lisp/mail/AGENTS.md).
+;; Filters (`l', `/', `t', `O') retain ancestors as dim context.  The
+;; daemon matches author, subject and own lines as words are typed,
+;; replacing snippets with matching lines.  Searches show every row,
+;; dim nonmatches and select the newest hit.  See lisp/mail/AGENTS.md.
 
 ;;; Code:
 
@@ -64,8 +54,8 @@
 
 (defun romacs-mail-tree--filter-ready-p ()
   "Return non-nil when the rows shown are what matches the filter."
-  (and (romacs-mail-tree--filter) (not (memq (romacs-mail-tree--answer) '(asked failed)))
-       romacs-mail-tree--rows (hash-table-p romacs-mail-tree--context)))
+  (and (romacs-mail-tree--filter) (not (romacs-mail-view-asked-p "filter"))
+       (not (eq (romacs-mail-tree--answer) 'failed)) romacs-mail-tree--rows (hash-table-p romacs-mail-tree--context)))
 
 (defun romacs-mail-tree--header-filter (&optional budget)
   "What narrows this tree, for its header line, fitting within BUDGET columns."
@@ -180,7 +170,10 @@ tree has not read it, or found it gone."
         romacs-mail-tree--truncated (eq (gethash "truncated" result) t))
   (when (equal query romacs-mail-tree--query)
     (romacs-mail-tree--take-matches result))
-  (romacs-mail-tree--apply (gethash "rows" result) first))
+  (romacs-mail-tree--apply (gethash "rows" result) first)
+  ;; Replace even a pending request: it can miss a newly arrived reply.
+  (let ((words (romacs-mail-tree--text-terms (romacs-mail-tree--filter))))
+    (when (and words romacs-mail-tree--thread-id) (romacs-mail-tree--ask-filter words))))
 
 (defun romacs-mail-tree--take-matches (result)
   "Keep the search's matches and terms a `tree' RESULT gives."
@@ -193,22 +186,15 @@ tree has not read it, or found it gone."
                  (seq-doseq (id matches) (puthash id t table))
                  table)))))
 
-(defun romacs-mail-tree--same-shape-p (old new)
-  "Return non-nil when row vectors OLD and NEW hold the same ids in order."
-  (and (= (length old) (length new))
-       (cl-every (lambda (a b) (equal (gethash "id" a) (gethash "id" b))) old new)))
-
 (defun romacs-mail-tree--apply (rows first)
   "Take ROWS (a vector) as this tree's; FIRST selects the opening row."
   (let ((rows (if (vectorp rows) rows []))
         (by-id (make-hash-table :test #'equal)))
     (seq-doseq (row rows) (puthash (gethash "id" row) row by-id))
     (romacs-mail-tree--fill-snippets by-id)
-    ;; Under a filter, a changed tag can change what matches: what shows
-    ;; is worked out again, not only drawn again.
-    (let ((in-place (and (not first) romacs-mail-tree--source (eq romacs-mail-tree--cut romacs-mail-tree--truncated)
-                         (not (romacs-mail-tree--searching-p))
-                         (romacs-mail-tree--same-shape-p romacs-mail-tree--rows rows))))
+    ;; Even the last search hit disappearing needs a new context and formatter.
+    (let ((in-place (and (not (or first romacs-mail-tree--query romacs-mail-tree--narrowing))
+                         (romacs-mail-tree--same-shape-p rows))))
       (unless in-place (setq romacs-mail-tree--source nil))
       (unless (gethash romacs-mail-tree--thread-id by-id)
         (setq romacs-mail-tree--thread-id (and (> (length rows) 0) (gethash "id" (aref rows 0)))))
@@ -284,11 +270,12 @@ tree has not read it, or found it gone."
           (get-buffer-create (format "*romacs-mail-message: %s*" romacs-mail-tree--thread-id))))
   romacs-mail-tree--viewer)
 
-(defun romacs-mail-tree--mark-read-locally (row)
-  "Show ROW read immediately, before the daemon answers."
-  (when (romacs-mail-tree--unread-p row)
-    (puthash "tags" (vconcat (remove "unread" (romacs-mail-message-tags row))) row)
-    (setq romacs-mail-tree--summary-cache nil)
+(defun romacs-mail-tree--mark-read-locally (row &optional restore)
+  "Show ROW read immediately, or RESTORE its previous tags on failure."
+  (puthash "tags" (or restore (vconcat (remove "unread" (romacs-mail-message-tags row)))) row)
+  (setq romacs-mail-tree--summary-cache nil)
+  (if (and restore (member "tag:unread" (romacs-mail-tree--terms (romacs-mail-tree--filter))))
+      (romacs-mail-tree--refresh-filter)
     (romacs-mail-tree--refresh-in-place (list (gethash "id" row)))))
 
 (defun romacs-mail-tree--mark-viewer ()
@@ -298,11 +285,17 @@ tree has not read it, or found it gone."
       (with-current-buffer romacs-mail-tree--viewer (romacs-mail-show-mark-terms terms)))))
 
 (defun romacs-mail-tree-message-read (tree id)
-  "Show message ID read in TREE: its viewer has just asked the daemon to."
-  (when (buffer-live-p tree)
-    (with-current-buffer tree
-      (when-let* ((row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
-        (romacs-mail-tree--mark-read-locally row)))))
+  "Show ID read in TREE and return a function to recover on failure."
+  (cl-flet ((lookup () (when-let* ((rows (and (buffer-live-p tree) (buffer-local-value 'romacs-mail-tree--by-id tree))))
+                         (gethash id rows))))
+    (when-let* ((row (lookup)) ((romacs-mail-tree--unread-p row)) (tags (gethash "tags" row)))
+      (with-current-buffer tree (romacs-mail-tree--mark-read-locally row))
+      (lambda ()
+        (when (eq row (lookup))
+          (with-current-buffer tree
+            (romacs-mail-tree--mark-read-locally row tags)
+            (when (and (romacs-mail-connected-p) (not (romacs-mail-view-asked-p "tree")))
+              (romacs-mail-tree-refresh))))))))
 
 (defun romacs-mail-tree-last-matching-p (tree &optional id)
   "Return non-nil when no matching message follows ID in TREE."
@@ -486,27 +479,34 @@ Falls back to TREE's row at point when ID is nil."
 Its words go to the daemon, the tree following its answer."
   (let ((text (and text (not (string-blank-p text)) (string-trim text))))
     (unless (and (equal text (romacs-mail-tree--filter)) (not (eq (romacs-mail-tree--answer) 'failed)))
-      (let* ((words (romacs-mail-tree--text-terms text)) (ask (and words (romacs-mail-connected-p))))
-        (romacs-mail-tree--narrow text (romacs-mail-tree--only) (and ask 'asked))
-        (if ask
+      (let ((words (romacs-mail-tree--text-terms text)))
+        (romacs-mail-tree--narrow text (romacs-mail-tree--only))
+        (if (and words (romacs-mail-connected-p))
             (romacs-mail-tree--ask-filter words)
           (romacs-mail-view-forget "filter")
           (romacs-mail-tree--refilter)
           (romacs-mail-tree--mark-viewer))))))
 
-(defun romacs-mail-tree--ask-filter (words)
-  "Ask the daemon which messages hold WORDS; filter by its answer."
+(defun romacs-mail-tree--refresh-filter ()
+  "Recompute filter matches, keeping each window on its row."
+  (romacs-mail-tree--redisplay t)
   (romacs-mail-tree--tell-reader)
-  (force-mode-line-update)
+  (force-mode-line-update))
+
+(defun romacs-mail-tree--ask-filter (words)
+  "Ask which messages hold WORDS, keeping each window on its row on refresh."
   (romacs-mail-view-request
    "filter" (romacs-agent-rpc-object "thread" (romacs-mail-tree--names) "words" (vconcat words))
    (lambda (result err)
-     (let ((found (make-hash-table :test #'equal)))
+     (let ((keep (romacs-mail-tree--found)) (found (make-hash-table :test #'equal)))
        (if err (romacs-mail--notify (format "Filter failed: %s" (romacs-mail-error-text err)) 'error)
          (seq-doseq (m (gethash "matches" result)) (puthash (romacs-mail-name m) m found)))
-       (romacs-mail-tree--narrow (romacs-mail-tree--filter) (romacs-mail-tree--only) (if err 'failed found)))
-     (romacs-mail-tree--refilter)
-     (romacs-mail-tree--mark-viewer))))
+       (romacs-mail-tree--narrow (romacs-mail-tree--filter) (romacs-mail-tree--only) (if err 'failed found))
+       (if keep (romacs-mail-tree--refresh-filter)
+         (romacs-mail-tree--refilter)
+         (romacs-mail-tree--mark-viewer)))))
+  (romacs-mail-tree--tell-reader)
+  (force-mode-line-update))
 
 (defvar-local romacs-mail-tree--reader nil
   "The minibuffer reading this tree's filter, told how many messages match.")
@@ -549,7 +549,7 @@ Its words go to the daemon, the tree following its answer."
                                 (with-current-buffer tree (romacs-mail-tree--set-filter text))))
                             nil t))
               (romacs-mail-find-over-window
-               (lambda () (completing-read "Filter: " cands nil nil old 'romacs-mail-tree--filter-history))))
+               (lambda () (completing-read "Words or tag: " cands nil nil old 'romacs-mail-tree--filter-history))))
           (quit (with-current-buffer tree (romacs-mail-tree--set-filter old) (romacs-mail-view-await "filter"))
                 (signal 'quit nil)))
       (when (buffer-live-p tree)

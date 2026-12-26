@@ -980,7 +980,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (setf (romacs-agent-state worker) 'running)
       (romacs-agent-ui--on-event worker '(:type run))
       (romacs-agent-board-tests--flush-worker-rows)
-      (should (string-match-p "Worker[^\n]*Working"
+      (should (string-match-p "⠤⠤ Worker"
                               (romacs-agent-board-tests--activity writer)))
       (should (string-match-p "Writer[^\n]*Waits for a job"
                               (romacs-agent-board-tests--activity lane))))))
@@ -1019,7 +1019,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
              (done (seq-find (lambda (row) (equal (plist-get row :id) "done")) menu))
              (failure (seq-find (lambda (row) (equal (plist-get row :id) "failure")) menu)))
         (should (equal (mapcar #'car rows) '("busy")))
-        (should (string-match-p "\\_<Working\\_>" busy))
+        (should (string-prefix-p "⠤⠤ Check" busy))
         (should (text-property-not-all 0 (length busy) 'romacs-agent-worker nil busy))
         (should (equal (romacs-agent-board-tests--thread-states menu)
                        '(("failure" failed) ("busy" working) ("idle" idle) ("done" completed))))
@@ -1038,7 +1038,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "busy" "Check" 'running 10 :options '(:parent "lead"))
       (romacs-agent-ui--summarize-children lead)
       (let ((text (romacs-agent-board-tests--activity lead)))
-        (should (equal (string-trim (car (split-string text "\n" t))) "1 thread"))
+        (should (equal (string-trim (car (split-string text "\n" t))) "Threads  1"))
         (should (equal (mapcar #'car (romacs-agent-board-tests--activity-rows text)) '("busy")))
         (should (= (length (split-string text "\n" t)) 2))
         (should-not (string-match-p "\\+[0-9]+ more\\_>" text))))))

@@ -411,7 +411,7 @@ of the row there; nil when it is neither."
 
 (defun romacs-agent-log-work-click (event)
   "Open or close what the line EVENT clicked stands for."
-  (interactive "e")
+  (interactive "e" romacs-agent-log-mode)
   (let ((at (event-start event)))
     (select-window (posn-window at))
     (goto-char (posn-point at))
@@ -589,8 +589,8 @@ it took.  Why it went wrong is said where it did."
 
 (defun romacs-agent-log-work--fell (work)
   "WORK was folded: keep the end down in the windows that follow it."
-  (when-let* (((not romacs-agent-log-work--at-once)) (last (car (romacs-agent-log-work-hides work))))
-    (romacs-agent-log-foot-shrank (overlay-end last))))
+  (when (and (not romacs-agent-log-work--at-once) (romacs-agent-log-work-hides work))
+    (romacs-agent-log-foot-keep-down)))
 
 (defun romacs-agent-log-work--fold-left ()
   "Fold the turns that ended under a reader who is no longer there."

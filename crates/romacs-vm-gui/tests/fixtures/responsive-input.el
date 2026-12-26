@@ -580,10 +580,20 @@ Nothing else is scheduled, so the editor is idle until the output arrives."
   (interactive)
   (kill-emacs 0))
 
+(defun resp-awaits-focus-p ()
+  "Whether this is a Wayland window that no key can reach yet.
+A Wayland window has no keyboard focus until its first frame is shown.
+An X11 window takes keys from the moment it is mapped, before the GPU
+has started, and must lose none: its tests never wait here."
+  (and (equal (pgtk-backend-display-class) "GdkWaylandDisplay")
+       (not (eq (frame-focus-state) t))))
+
 (defun resp-ready ()
-  ;; Source boot belongs to setup.  The journey must exercise editing
-  ;; during the computation, even when starting a worker takes longer.
-  (if (and (resp-worker-mode-p) (not (isolate-idle-worker nil)))
+  "Write `ready' once keys can arrive and a worker mode has its worker."
+  ;; A worker's boot, from the world or from source, belongs to setup:
+  ;; the journey must exercise editing during the computation.
+  (if (or (resp-awaits-focus-p)
+          (and (resp-worker-mode-p) (not (isolate-idle-worker nil))))
       (run-at-time 0.02 nil #'resp-ready)
     (resp-write-whole "ready" (format "%d\n" (frame-pixel-width)))))
 

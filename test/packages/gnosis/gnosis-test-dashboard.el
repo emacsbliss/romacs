@@ -419,6 +419,21 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
                        '("alpha" "alpine")))
         (should (equal (tabulated-list-get-id) "alpine"))))))
 
+(ert-deftest gnosis-test-dashboard-tags-whatever-accents ()
+  "Text finds a tag whatever case and accents either has; a regexp still does."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "Q1" "A1" '("Αντώνης" "καφες"))
+    (gnosis-test--add-basic-thema "Q2" "A2" '("beta" "other"))
+    (gnosis-test-with-dashboard-buffer
+      (pcase-dolist (`(,pattern ,tag) '(("αντωνης" "Αντώνης") ("ΑΝΤΏΝΗΣ" "Αντώνης") ("καφές" "καφες") ("^b.t" "beta")))
+        (gnosis-dashboard-output-tags)
+        (with-current-buffer gnosis-dashboard-buffer-name
+          (gnosis-dashboard-filter-tags pattern)
+          (should (equal gnosis-dashboard-tags-current (list tag)))
+          (gnosis-dashboard-output-tags '("other"))
+          (gnosis-dashboard-search-tags pattern)
+          (should (equal gnosis-dashboard-tags-current (list tag))))))))
+
 (ert-deftest gnosis-test-dashboard-view-by-tags-back-restores-all-tags ()
   "Back from main tag filtering restores the complete tags view."
   (gnosis-test-with-db

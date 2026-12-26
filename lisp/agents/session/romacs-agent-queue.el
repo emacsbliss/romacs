@@ -491,10 +491,9 @@ one's starts a turn."
                          (romacs-agent--matching-skills session (romacs-agent-item-skills item)))))
 
 (defun romacs-agent--open (session)
-  "Start what lets SESSION's waiting messages go: a supervisor still
-running is attached; a stopped harness is resumed once it has gone
-\(`romacs-agent--sentinel' resumes it otherwise).  An ended harness is
-not resumed by a message: `user-error' says to resume it."
+  "Attach or resume SESSION for a newly submitted user message.
+A stopped harness resumes once gone.  Internal messages alone never
+restart an ended harness."
   (cond ((romacs-agent--per-turn-p session))
         ((romacs-agent-stopped session)
          (cond ((process-live-p (romacs-agent-connection session)) (romacs-agent--finish-reap session t))
@@ -502,6 +501,9 @@ not resumed by a message: `user-error' says to resume it."
                     (eq (romacs-agent--session-host-tracking session) 'supervisor))
                 (romacs-agent--resume-promised session))
                (t (romacs-agent-resume session t))))
+        ((and romacs-agent--admitting-item (romacs-agent-item-user romacs-agent--admitting-item)
+              (not (romacs-agent-cancelled session)) (not (eq (romacs-agent-state session) 'starting)))
+         (romacs-agent--continue session t))
         ((romacs-agent--ended-p session) (romacs-agent--message-ended session))
         ;; Its socket there: attached, else nothing listens on it.
         ((not (or (process-live-p (romacs-agent-connection session)) (eq (romacs-agent-state session) 'starting)
@@ -541,10 +543,8 @@ Settled, it no longer goes on from a usage limit: that message goes."
 
 (defun romacs-agent--admit (session item &optional first keep)
   "Put ITEM in SESSION's queue (FIRST: ahead of what waits), start what
-lets it go, and dispatch.  Refused (`user-error', ITEM not kept) when
-SESSION's harness ended: nothing sends it.  KEEP, for a message no sender
-keeps (a tool's delivery): kept for the resume instead, the refusal said
-on SESSION."
+lets it go, and dispatch.  On failure the sender keeps ITEM unless
+KEEP requests queuing it for a later resume."
   (romacs-agent--check-item-input session item)
   (when (romacs-agent-item-user item)
     (setf (romacs-agent-item-skills item)
@@ -593,7 +593,7 @@ into the turn under way when its harness takes that, else once it may.
 VALID, when given, is asked as it goes: nil drops it.  IMAGES are the
 files the user attached to it.  MESSAGES: it comes from other sessions
 \(`romacs-agent--input').  USER: its user wrote it, theirs to change
-while it waits.  `user-error' when its harness ended: resume it."
+while it waits.  A user message resumes an ended harness."
   (romacs-agent--admit session (romacs-agent-item text :images images :messages messages
                                                   :delivered delivered :valid valid :user user)))
 

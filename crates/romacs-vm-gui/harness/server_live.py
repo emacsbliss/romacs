@@ -30,7 +30,7 @@ headless labwc, HOME, XDG and TMPDIR (parity_live.py).
              with many pending buffers, at 1, 10 and 100 in each dimension
              (the costs must not grow with the other dimension).
   landing    the landing comes back from real keys: q kills *Romacs*, M-x
-             `romacs-landing-show' builds it again with its keys and motion,
+             `romacs-landing-show' builds it again with its keys and actions,
              and shows the live one without rebuilding it; a client with no
              files lands on an empty session, by `romacs' and `emacsclient
              -c', and not with `initial-buffer-choice' or
@@ -285,7 +285,7 @@ def landing(args, base):
         typed_show()
         state = s.eval('''(with-current-buffer "*Romacs*"
                             (list buffer-read-only cursor-type (key-binding " ") (key-binding "q")
-                                  (and (romacs-animate--get 'romacs-landing) t)
+                                  (and (romacs-page-shown-p) (eq (key-binding (kbd "RET")) 'romacs-page-open))
                                   (equal default-directory command-line-default-directory)))''')
         # Shown again, the live buffer is reused.
         s.eval('(progn (setq ld-buffer (get-buffer "*Romacs*")) (switch-to-buffer "*scratch*"))')
@@ -339,7 +339,7 @@ def landing(args, base):
         result = {'started': started, 'buffers': buffers, 'state': state, 'reused': reused, 'native': native,
                   'emacsclient': client, 'chosen': chosen, 'inhibited': inhibited, 'cleared': cleared, 'prompt': prompt,
                   'search': search, 'beside_native': beside_native, 'beside_client': beside_client}
-        result['ok'] = (started == '"*Romacs*"' and state == '(t nil romacs-landing-pause romacs-startup-screen-close t t)'
+        result['ok'] = (started == '"*Romacs*"' and state == '(t nil scroll-up-command romacs-startup-screen-close t t)'
                         and reused == 't' and native == client == '"*Romacs*"' and chosen == inhibited == ['"*scratch*"'] * 2
                         and cleared == '"*scratch*"' and prompt == '(t t)' and search == ['t', '"*scratch*"']
                         and beside_native == '"a.txt"' and beside_client == '"*scratch*"')

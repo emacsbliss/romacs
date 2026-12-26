@@ -94,13 +94,22 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
       (and (>= (- (float-time) moved-at) romacs-agent-board-still-seconds)
            (not (romacs-agent-board--picking-p)))))
 
+(defun romacs-agent-board--handoff (row)
+  "Why ROW needs the user, independent of whether the reply was read.
+A delegated thread hands its result to its parent."
+  (let ((summary (plist-get row :summary)))
+    (pcase (romacs-agent-board--row-priority row)
+      ((and key (or 'approval 'question 'failed 'unstarted)) key)
+      ('completed (unless (and summary (romacs-agent-summary-parent summary)) 'completed))
+      ('idle
+       (when (and summary (not (romacs-agent-summary-parent summary))
+                  (>= (or (romacs-agent-summary-done-seq summary) 0)
+                      (max 1 (or (romacs-agent-summary-input-seq summary) 0))))
+         (if (romacs-agent-summary-failed summary) 'failed 'completed))))))
+
 (defun romacs-agent-board--needs-you-p (row)
-  "Whether ROW waits for the user: it asks, failed, or ended unread.
-What a delegated thread ended with is its parent's to read."
-  (pcase (romacs-agent-board--row-priority row)
-    ((or 'approval 'question 'failed 'unstarted) t)
-    ('completed (let ((summary (plist-get row :summary)))
-                  (not (and summary (romacs-agent-summary-parent summary)))))))
+  "Whether ROW waits for the user's next decision."
+  (and (romacs-agent-board--handoff row) t))
 
 (defun romacs-agent-board--own-section (row)
   "The section ROW belongs in: what needs the user first, else its project's."
@@ -152,6 +161,40 @@ it follows in ROWS; what needs the user is always first."
                                           (set variable nil)
                                           (when (romacs-list-windows buffer) (funcall function))))))))))
 
+(defvar romacs-agent-board--return-seconds 2
+  "Seconds an ordinary finish may resume before it returns to Needs you.")
+
+(defvar-local romacs-agent-board--return-timer nil
+  "Redraw when the first thread waiting to return is due.")
+
+(defun romacs-agent-board--return-at (row before now)
+  "When ROW, drawn as BEFORE, can return after an ordinary finish at NOW."
+  (when (and (memq (plist-get before :key) '(working waiting watching queued))
+             (eq (romacs-agent-board--handoff row) 'completed))
+    (if (and (plist-get before :return-at)
+             (eql (romacs-agent-summary-done-seq (plist-get before :summary))
+                  (romacs-agent-summary-done-seq (plist-get row :summary))))
+        (plist-get before :return-at)
+      (+ now romacs-agent-board--return-seconds))))
+
+(defun romacs-agent-board--returns (rows previous)
+  "Keep newly finished threads in ROWS at work across short automatic wakes.
+PREVIOUS indexes the last draw.  Only the displayed rows carry deadlines:
+resuming, asking or failing clears one on the next draw."
+  (when (and previous (> romacs-agent-board--return-seconds 0))
+    (let ((now (float-time)) first)
+      (dolist (row rows)
+        (when-let* ((before (gethash (plist-get row :id) previous))
+                    (at (romacs-agent-board--return-at row before now))
+                    ((> at now)))
+          (setq first (if first (min first at) at))
+          (setf (plist-get row :key) 'working
+                (plist-get row :age) nil
+                (plist-get row :return-at) at)))
+      (when first
+        (romacs-agent-board--timer 'romacs-agent-board--return-timer (- first now) romacs-list-redraw-function))))
+  rows)
+
 (defun romacs-agent-board--move-later ()
   "Draw this board again once its rows may have stayed long enough."
   (let ((draw romacs-list-redraw-function))
@@ -169,7 +212,7 @@ it follows in ROWS; what needs the user is always first."
 
 (defun romacs-agent-board--order-stop ()
   "Cancel this board's held draws: its buffer goes or changes mode."
-  (dolist (variable '(romacs-agent-board--order-timer romacs-agent-board--draw-timer))
+  (dolist (variable '(romacs-agent-board--order-timer romacs-agent-board--draw-timer romacs-agent-board--return-timer))
     (when (timerp (symbol-value variable)) (cancel-timer (symbol-value variable)))
     (set variable nil)))
 

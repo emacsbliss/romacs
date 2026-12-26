@@ -1880,16 +1880,15 @@ fn check_stale_siblings(mail_root: &Path) {
         "Message-ID: <ignored-new@example.org>\r\nFrom: A <a@example.org>\r\nSubject: N1\r\n\r\nNew.\r\n",
     );
     // S5: nested dirs inside `cur/` must never be descended into; S6: ignore rules apply to `new`/`cur`.
-    std::fs::create_dir_all(mail_root.join("local-list/cur/nested/cur")).expect("nested");
+    let cur = mail_root.join("local-list/cur");
+    std::fs::create_dir_all(cur.join("nested/cur")).expect("nested");
+    // Make the pre-move snapshot older even on a coarse directory clock.
+    std::fs::File::open(&cur).expect("cur").set_modified(std::time::UNIX_EPOCH).expect("timestamp");
     let discovered = discover_maildir_dirs(mail_root, &IgnoreSet::new(&["new".into()]));
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].dir_path, mail_root.join("local-list/cur"));
     // S8: moving a file into `cur/` makes `cur/` stale relative to the pre-move snapshot.
-    std::fs::rename(
-        mail_root.join("local-list/new/1.9:2,"),
-        mail_root.join("local-list/cur/1.9:2,S"),
-    )
-    .expect("move new->cur");
+    std::fs::rename(mail_root.join("local-list/new/1.9:2,"), cur.join("1.9:2,S")).expect("move new->cur");
     let stale = stale_sibling_dirs(
         &[mail_root.join("local-list/new/1.9:2,").to_string_lossy().into_owned()],
         &discovered,

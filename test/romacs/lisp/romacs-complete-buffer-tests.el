@@ -61,6 +61,11 @@
             (should (equal-including-properties (car pair) (cdr pair)))))
       (mapc #'kill-buffer buffers))))
 
+(ert-deftest romacs-complete-shorter-field-retains-suffix ()
+  "A short mailbox can replace a long name without losing the closing group."
+  (should (equal ")" (completion--merge-suffix "to:(a@b.c" (length "to:(Alexandra Example") ")")))
+  (should (equal "calc" (completion--merge-suffix "~/a/lisp/" (length "~/a/li") "/calc"))))
+
 (ert-deftest romacs-complete-insert-replaces-only-the-field-at-point ()
   "A term completed amid the input keeps the input after it."
   (with-temp-buffer

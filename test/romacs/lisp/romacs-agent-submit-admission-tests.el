@@ -664,16 +664,19 @@ over a CLIENT, METHOD and PARAMS, that returns its (RESULT ERROR)."
          (should (eq (plist-get (caar answers) :status) 'accepted))
          (should (= (romacs-agent-queue-length session) 1)))))))
 
-(ert-deftest romacs-agent-submit-admission-ended-harness-is-closed-whatever-its-state ()
-  ;; A session whose harness is gone, though its records still say idle,
-  ;; refuses a draft as closed: said where the refusal is made.
+(ert-deftest romacs-agent-submit-admission-gone-idle-harness-resumes ()
   (romacs-agent-submit-admission-tests--with
    (lambda (session)
      (delete-process (romacs-agent-connection session))
-     (should (eq (romacs-agent-state session) 'idle))
-     (let ((answers (romacs-agent-submit-admission-tests--submit session (romacs-agent-submit-admission-tests--intent))))
-       (romacs-agent-submit-admission-tests--await (lambda () (car answers)))
-       (should (eq (plist-get (car (car answers)) :reason) 'closed))))))
+     (let ((romacs-agent--note-hosts (make-hash-table :test #'equal)) resumed)
+       (puthash (romacs-agent-id session) t romacs-agent--note-hosts)
+       (setf (romacs-agent-host-socket session) (romacs-agent-dir session))
+       (cl-letf (((symbol-function 'romacs-agent--attach) (lambda (&rest _) (ert-fail "Attached to a notes host")))
+                 ((symbol-function 'romacs-agent-resume) (lambda (_ &optional message) (setq resumed message))))
+         (let ((answers (romacs-agent-submit-admission-tests--submit session (romacs-agent-submit-admission-tests--intent))))
+           (romacs-agent-submit-admission-tests--await (lambda () (car answers)))
+           (should (eq (plist-get (caar answers) :status) 'accepted))
+           (should resumed)))))))
 
 (ert-deftest romacs-agent-submit-admission-uuid-is-strict ()
   (should (romacs-agent--uuid-p (romacs-agent--uuid)))
@@ -983,24 +986,20 @@ newest first."
            (romacs-agent-submit-admission-tests--answered)
            (should (equal (car (funcall ids)) (cadr (funcall ids)))))))))))
 
-;;; The reshaped admission: one index, one hold, one predicate
-
-(ert-deftest romacs-agent-submit-admission-ended-is-closed-before-dispatch ()
-  ;; A session whose harness ended is answered closed before anything is
-  ;; dispatched: nothing queued, nothing written.
+(ert-deftest romacs-agent-submit-admission-ended-attachment-relaunches-for-draft ()
   (romacs-agent-submit-admission-tests--with
    (lambda (session)
      (setf (romacs-agent-state session) 'ended)
-     (let ((admitted 0))
-       (cl-letf* ((admit (symbol-function 'romacs-agent--admit))
-                  ((symbol-function 'romacs-agent--admit)
-                   (lambda (&rest args) (cl-incf admitted) (apply admit args))))
+     (let (resume)
+       (cl-letf (((symbol-function 'romacs-agent--stop-then) (lambda (_ then) (setq resume then)))
+                 ((symbol-function 'romacs-agent-resume) (lambda (_ &optional message) (setq resume message))))
          (let ((answers (romacs-agent-submit-admission-tests--submit session (romacs-agent-submit-admission-tests--intent))))
            (romacs-agent-submit-admission-tests--await (lambda () (car answers)))
-           (should (eq (plist-get (car (car answers)) :reason) 'closed))))
-       (should (= admitted 0))
-       (should-not (romacs-agent-queue session))
-       (should-not (romacs-agent-submit-admission-tests--inputs session))))))
+           (should (eql (plist-get (caar answers) :queued) 1)))
+         (should-not (romacs-agent-submit-admission-tests--inputs session))
+         (delete-process (romacs-agent-connection session))
+         (funcall resume)
+         (should (eq resume t)))))))
 
 ;;; One critical section, one exit, no observer inside
 

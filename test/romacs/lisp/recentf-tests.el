@@ -88,8 +88,11 @@
       (should-not opened))))
 
 (ert-deftest recentf-list-filter-keeps-each-digit-with-its-file ()
-  (recentf-tests--with-list recentf-tests--files
-    (setq recentf--filter "TXT 3")
+  (recentf-tests--with-list (append recentf-tests--files '("/tmp/doc/Σημειώσεις.org"))
+    (setq recentf--filter "σημειωσεις")
+    (recentf-tests--key "g")
+    (should (equal (recentf-tests--shown) '("/tmp/doc/Σημειώσεις.org")))
+    (setq recentf--filter "txt 3")
     (recentf-tests--key "g")
     (should (equal (recentf-tests--shown) '("/tmp/first/3.txt")))
     (should (string-match-p "\\`  3 " (buffer-string)))

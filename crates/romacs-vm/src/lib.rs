@@ -365,7 +365,7 @@ pub struct Vm {
     // GC_CLASS(Free)
     loader: loader::Loader,
     #[snapshot(at_rest)]
-    // All caches but the completion lists kept for a prompt (`fzf_roots`).
+    // All caches but the completion lists held for a prompt (`fzf_roots`).
     // GC_CLASS(Root)
     list_indexes: list_index::ListIndexes,
     // GC_CLASS(Free)

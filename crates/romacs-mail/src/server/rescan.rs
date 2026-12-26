@@ -3,7 +3,7 @@
 
 use super::{SharedState, WriteCmd};
 use crate::db::fast_index::{FastIndex, ThreadFacts};
-use crate::db::index::index_maildir;
+use crate::db::index::index_maildir_pass;
 use crate::db::schema::open_reader;
 use crate::lock;
 use crate::model::{IndexStatus, IndexingProgress, MailConfig, MailError};
@@ -33,6 +33,7 @@ impl SharedState {
             Some(threads) => self.refresh_index(conn, threads, all)?,
             None => self.reload_index(conn)?,
         }
+        self.find.invalidate_words(threads);
         *self.index_status() = IndexStatus { messages, threads: all, indexing: None };
         Ok(messages)
     }
@@ -79,7 +80,7 @@ pub(super) fn run_index_pass(
     failure: &mut Option<String>,
 ) {
     let emitted_progress = AtomicBool::new(false);
-    let res = index_maildir(conn, cfg, |done, total| {
+    let res = index_maildir_pass(conn, cfg, quiet, |done, total| {
         if quiet && total == 0 {
             return;
         }
@@ -114,6 +115,7 @@ fn index_pass_failed(conn: &Connection, why: String, shared: &SharedState, quiet
     };
     // It can have committed mail before it failed.
     if read_counts(conn).is_ok_and(|counts| counts != shown) && shared.publish_index(conn, None).is_ok() {
+        shared.find.refresh_book(&shared.paths.index_path);
         shared.emit_changed(&[]);
     }
     shared.emit_status(true);
@@ -129,7 +131,7 @@ fn publish_index_outcome(
     msgs: i64,
     shared: &SharedState,
 ) {
-    if stats.messages_added > 0 {
+    if stats.contacts_changed() {
         shared.find.refresh_book(&shared.paths.index_path);
     }
     if stats.rebuilt {
