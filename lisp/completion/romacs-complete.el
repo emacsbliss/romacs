@@ -450,8 +450,9 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 
 (defun romacs-complete-directory-enter (&optional arg)
   "Enter directory or exit completion with current candidate.
-Before a later field, accept a valid path as typed unless a candidate
-was explicitly selected.  Exit with current input if prefix ARG is given."
+Before a later field, accept a valid path or a new file in a valid
+directory as typed unless a candidate was explicitly selected.
+Exit with current input if prefix ARG is given."
   (interactive "P")
   ;; Romacs: RET runs this in every minibuffer, and `romacs-complete--prepare'
   ;; leaves directory commands to the state the last key left; keys typed
@@ -464,8 +465,12 @@ was explicitly selected.  Exit with current input if prefix ARG is given."
     ;; An earlier component's default candidate can change an already valid path.
     (romacs-complete-exit
      (and (not romacs-complete--lock-candidate)
-          (test-completion (minibuffer-contents-no-properties)
-                           minibuffer-completion-table minibuffer-completion-predicate))))
+          (let ((input (minibuffer-contents-no-properties))
+                (table minibuffer-completion-table)
+                (pred minibuffer-completion-predicate))
+            (or (test-completion input table pred)
+                (when-let* ((dir (file-name-directory input)))
+                  (test-completion dir table pred)))))))
    (t (romacs-complete--accept-final-field))))
 
 (defun romacs-complete--accept-final-field ()

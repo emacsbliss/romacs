@@ -49,16 +49,21 @@
           (make-directory "proj/src" t)
           (write-region "" nil file nil 'quiet)
           (let ((read-path
-                 (lambda (path motion)
+                 (lambda (path motion &optional prefix)
                    ;; A trailing ! exposes RET leaving the prompt open.
                    (let ((executing-kbd-macro t)
                          (unread-command-events
-                          (listify-key-sequence (vconcat dir path (kbd motion) [?! ?\M-\r]))))
+                          (listify-key-sequence (vconcat (or prefix dir) path (kbd motion) [?! ?\M-\r]))))
                      (read-file-name "File: " dir)))))
             (should (equal (list (funcall read-path "proj/src/main.rs" "M-b M-b M-b RET")
                                  (funcall read-path "proj/src/main.rs" "C-a RET")
                                  (funcall read-path "proj/sr/main.rs" "M-b M-b M-b RET"))
                            (list file file file)))
+            (with-environment-variables (("HOME" dir))
+              (should (equal (list (funcall read-path "proj/src/new.rs" "C-a RET")
+                                   (let ((completion-styles '(orderless)))
+                                     (funcall read-path "proj/src/new.rs" "C-a RET" "~/")))
+                             (list (expand-file-name "proj/src/new.rs") "~/proj/src/new.rs"))))
             (make-directory "proj/src2")
             (should (equal (funcall read-path "proj/src/main.rs" "M-b M-b M-b C-n RET")
                            (expand-file-name "proj/src2/main.rs")))))
