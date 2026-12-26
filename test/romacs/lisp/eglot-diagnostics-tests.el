@@ -63,13 +63,13 @@
         :uri bar-uri :diagnostics (vector (eglot-diagnostics-tests--make-diag "unvisited bar")))
        (should (assoc foo flymake-list-only-diagnostics))
        (should (assoc bar flymake-list-only-diagnostics))
-       (should (= (length (flymake--project-diagnostics project)) 2))
+       (should (= (length (romacs-problems-project-diagnostics project)) 2))
        (let ((buf (funcall visit-file foo)))
          (with-current-buffer buf
            (setq eglot--flymake-report-fn
                  (lambda (&rest _)
                    (setq seen-project-diags-during-report
-                         (flymake--project-diagnostics project)))))
+                         (romacs-problems-project-diagnostics project)))))
          (eglot-handle-notification
           server 'textDocument/publishDiagnostics
           :uri foo-uri :diagnostics []))
@@ -77,8 +77,8 @@
        (should (assoc bar flymake-list-only-diagnostics))
        (should (= (length seen-project-diags-during-report) 1))
        (should (equal (flymake-diagnostic-buffer (car seen-project-diags-during-report)) bar))
-       (should (= (length (flymake--project-diagnostics project)) 1))
-       (should (equal (flymake-diagnostic-buffer (car (flymake--project-diagnostics project)))
+       (should (= (length (romacs-problems-project-diagnostics project)) 1))
+       (should (equal (flymake-diagnostic-buffer (car (romacs-problems-project-diagnostics project)))
                       bar))))))
 
 (ert-deftest eglot-publish-diagnostics-keeps-list-only-entry-on-stale-version ()
@@ -120,7 +120,7 @@
           server '$/streamDiagnostics
           :uri foo-uri :diagnostics [] :token "tok" :kind "full"))
        (should-not (assoc foo flymake-list-only-diagnostics))
-       (should (null (flymake--project-diagnostics project)))))))
+       (should (null (romacs-problems-project-diagnostics project)))))))
 
 (ert-deftest eglot-publish-diagnostics-handles-symlink-temp-dir ()
   "Pushed diagnostics round-trip cleanly under a symlinked temp dir and nil timeout."
@@ -152,7 +152,7 @@
                     :uri foo-uri :diagnostics []))
                  (should reported)
                  (should-not (assoc foo flymake-list-only-diagnostics))
-                 (should (null (flymake--project-diagnostics project))))))))
+                 (should (null (romacs-problems-project-diagnostics project))))))))
       (delete-directory base t))))
 
 (ert-deftest eglot-pulled-and-pushed-diagnostics-are-marked-together ()

@@ -312,5 +312,19 @@
     (should-not (flymake-report-tests--annotations))
     (should-not (memq 'flymake--keep-annotations after-change-functions))))
 
+(ert-deftest flymake-report-navigation-counts-backwards-with-filter ()
+  "A count on previous must skip notes and wrap by the requested number."
+  (flymake-report-tests--with "one two three four"
+    (flymake-report-tests--say '((1 4 :error "a") (5 8 :note "b")
+                                 (9 14 :warning "c") (15 19 :error "d")))
+    (let ((flymake-wrap-around t))
+      (goto-char 15)
+      (flymake-goto-prev-error 2 '(:error :warning))
+      (should (= (point) 1))
+      (flymake-goto-prev-error 2 '(:error :warning))
+      (should (= (point) 9))
+      (flymake-goto-next-error 2)
+      (should (= (point) 1)))))
+
 (provide 'flymake-report-tests)
 ;;; flymake-report-tests.el ends here

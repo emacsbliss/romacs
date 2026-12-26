@@ -25,6 +25,7 @@
 
 (require 'cl-lib)
 (require 'thingatpt)
+(require 'warnings)
 
 (cl-defstruct romacs-problem
   "Something wrong from BEG to END of LOCUS, a buffer or a file's name.
@@ -33,8 +34,70 @@ the source gave them, (BEG . END), and BEG and END become those of the
 mark.  LEVEL is `error', `warning' or `note'.  SOURCE found it and names
 it by ORIGIN and CODE, strings or nil, with a MESSAGE and DATA of its own.
 PROPERTIES is an alist of its mark's overlay properties.  OVERLAY is the
-mark it had last, or nil."
-  locus beg end given level origin code message data source properties overlay)
+mark it had last, or nil.  TYPE and OVERLAY-PROPERTIES are the original
+checker type and any overrides, before deriving LEVEL and PROPERTIES."
+  locus beg end given level origin code message data source properties overlay type overlay-properties)
+
+(defun romacs-problems-diagnostic (locus beg end type info &optional data overlay-properties)
+  "Make a problem at LOCUS from BEG to END of TYPE with INFO and DATA.
+INFO is a message or (ORIGIN CODE MESSAGE).  OVERLAY-PROPERTIES override
+the properties of TYPE."
+  (pcase-let ((`(,origin ,code ,message) (if (stringp info) (list nil nil info) info)))
+    (make-romacs-problem :locus (if (stringp locus) (expand-file-name locus) locus)
+                         :beg beg :end end :given (cons beg end) :type type
+                         :origin origin :code (if (numberp code) (number-to-string code) code)
+                         :message message :data data :overlay-properties overlay-properties)))
+
+(cl-defun romacs-problems-diagnostic-text (diag &optional (parts '(origin code message)))
+  "Describe DIAG using PARTS from `flymake-diagnostic-format-alist' in order."
+  (cl-loop
+   with headline-seen
+   for prev-part = nil then part
+   for part in parts
+   while part
+   for text = (pcase part
+                ('origin (romacs-problem-origin diag))
+                ('code (when-let* ((code (romacs-problem-code diag)))
+                         (concat "[" code "]")))
+                ('message (romacs-problem-message diag))
+                ('oneliner
+                 (let ((msg (romacs-problem-message diag)))
+                   (substring msg 0 (cl-loop for i from 0 for a across msg
+                                             when (eq a ?\n) return i)))))
+   when (and (memq part '(origin code)) text) do (setq headline-seen t)
+   when (and (memq part '(message oneliner)) headline-seen) concat ":"
+   when prev-part concat " "
+   when text concat it))
+
+(defvar flymake-diagnostic-types-alist '())
+(make-obsolete-variable
+ 'flymake-diagnostic-types-alist
+ "Set properties on the diagnostic symbols instead.  See Info
+Node `(Flymake)Flymake error types'"
+ "27.1")
+
+(defun romacs-problems--type-property (type prop &optional default)
+  "Look up PROP for diagnostic TYPE.
+If TYPE doesn't declare PROP in its plist or in the symbol of its
+associated `flymake-category' return DEFAULT."
+  ;; An explicit nil on the type suppresses the fallback.
+  (if (plist-member (symbol-plist type) prop)
+      (get type prop)
+    (let* ((legacy (alist-get type flymake-diagnostic-types-alist))
+           (category (or (get type 'flymake-category) (alist-get 'flymake-category legacy))))
+      (or (alist-get prop legacy) (and (symbolp category) (get category prop)) default))))
+
+(defun romacs-problems--severity (type)
+  "Get the severity for diagnostic TYPE."
+  (romacs-problems--type-property type 'severity
+                                 (warning-numeric-level :error)))
+
+(defun romacs-problems--level (type)
+  "The `romacs-problem-level' of diagnostic TYPE."
+  (let ((severity (romacs-problems--severity type)))
+    (cond ((>= severity (romacs-problems--severity :error)) 'error)
+          ((>= severity (romacs-problems--severity :warning)) 'warning)
+          (t 'note))))
 
 (cl-defstruct romacs-problems--item
   "A PROBLEM found from the buffer HOME, with its MARK or nil.

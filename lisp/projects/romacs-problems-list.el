@@ -1,0 +1,354 @@
+;;; romacs-problems-list.el --- Navigate problems and list them by buffer or project  -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2003-2026 Free Software Foundation, Inc.
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'romacs-problems-check)
+(require 'project)
+(require 'tabulated-list)
+
+(defvar flymake-wrap-around)
+
+(defun romacs-problems--target (n filter)
+  "The Nth mark matching FILTER from point, counting backwards for negative N."
+  (let* ((order (if (< n 0) #'> #'<))
+         (levels (mapcar #'romacs-problems--severity filter))
+         (marks (cl-loop for mark in (overlays-in (point-min) (point-max))
+                         for problem = (overlay-get mark 'flymake-diagnostic)
+                         when (and problem
+                                   (or (null levels)
+                                       (memq (romacs-problems--severity (romacs-problem-type problem)) levels)))
+                         collect mark)))
+    (when marks
+      (setq marks (cl-sort marks order :key #'overlay-start))
+      (let* ((skip (cl-loop for mark in marks
+                            until (funcall order (point) (overlay-start mark)) count t))
+             (index (+ skip (max 0 (1- (abs n))))))
+        (nth (if flymake-wrap-around (% index (length marks)) index) marks)))))
+
+(defun romacs-problems-goto-next-error (&optional n filter interactive)
+  "Visit the Nth next problem of a severity in FILTER, or any if nil.
+With a prefix, limit to errors and warnings.  See `flymake-wrap-around'."
+  (interactive (list 1 (and current-prefix-arg '(:error :warning)) t))
+  (let ((target (romacs-problems--target (or n 1) filter)))
+    (cond (target
+           (goto-char (overlay-start target))
+           (when interactive
+             (message "%s" (funcall (overlay-get target 'help-echo) (selected-window) target (point)))))
+          (interactive
+           (user-error "No more Flymake diagnostics%s"
+                       (if filter (format " of %s severity" (mapconcat #'symbol-name filter ", ")) ""))))))
+
+(defun romacs-problems-goto-prev-error (&optional n filter interactive)
+  "Visit the Nth previous problem of a severity in FILTER, or any if nil.
+With a prefix, limit to errors and warnings.  See `flymake-wrap-around'."
+  (interactive (list 1 (and current-prefix-arg '(:error :warning)) t))
+  (romacs-problems-goto-next-error (- (or n 1)) filter interactive))
+
+(defvar-local flymake-current-diagnostic-line 0
+  "The line of the most recently focused diagnostic in a diagnostics buffer.")
+
+(defvar-local romacs-problems--source-buffer nil)
+
+(defvar-local romacs-problems--listed nil
+  "What a listing's rows are of: from their ids, plists of `:diagnostic',
+`:line', `:col' and `:severity'.")
+
+(defun romacs-problems--listed (id property)
+  "PROPERTY of the diagnostic whose row in this listing is named ID."
+  (and romacs-problems--listed (plist-get (gethash id romacs-problems--listed) property)))
+
+(defvar flymake-diagnostics-buffer-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'flymake-goto-diagnostic)
+    (define-key map (kbd "SPC") #'flymake-show-diagnostic)
+    (define-key map (kbd "C-o") #'flymake-show-diagnostic)
+    (define-key map (kbd "C-m") #'flymake-goto-diagnostic)
+    (when (fboundp 'next-error-this-buffer-no-select)
+      (define-key map (kbd "n") #'next-error-this-buffer-no-select))
+    (when (fboundp 'previous-error-this-buffer-no-select)
+     (define-key map (kbd "p") #'previous-error-this-buffer-no-select))
+    map))
+
+(defun romacs-problems-show-diagnostic (pos &optional other-window)
+  "Preview the source of the problem listed at POS."
+  (interactive (list (point) t))
+  (let* ((listing (current-buffer))
+         (problem (or (romacs-problems--listed (tabulated-list-get-id pos) :diagnostic)
+                      (user-error "Nothing at point")))
+         (mark (romacs-problem-overlay problem))
+         (live (and mark (overlay-buffer mark)))
+         (locus (romacs-problem-locus problem))
+         (source (or live (if (bufferp locus) locus (find-file-noselect locus))))
+         (start (romacs-problem-beg problem)))
+    (unless (buffer-live-p source) (user-error "Source buffer is gone"))
+    (setq flymake-current-diagnostic-line (line-number-at-pos pos))
+    (with-selected-window (display-buffer source other-window)
+      (pcase-let ((`(,beg . ,end)
+                   (cond (live (cons (overlay-start mark) (overlay-end mark)))
+                         ((consp start) (romacs-problems-region source (car start) (cdr start)))
+                         (t (cons start (romacs-problem-end problem))))))
+        (unless beg (user-error "No location for this problem"))
+        (goto-char beg)
+        (pulse-momentary-highlight-region beg (or end (line-end-position)))))
+    (setq next-error-last-buffer listing)
+    source))
+
+(defun romacs-problems-goto-diagnostic (pos)
+  "From Flymake diagnostics buffer, goto source of diagnostic at POS.
+POS can be a buffer position or a button"
+  (interactive "d")
+  (pop-to-buffer
+   (romacs-problems-show-diagnostic (if (button-type pos) (button-start pos) pos))))
+
+(defun romacs-problems--listed-before (property)
+  "The order of a listing's entries by PROPERTY, a number.
+One whose place is not known has none, and comes last."
+  (lambda (a b)
+    (< (or (romacs-problems--listed (car a) property) most-positive-fixnum)
+       (or (romacs-problems--listed (car b) property) most-positive-fixnum))))
+
+(defvar romacs-problems--columns
+  `[("File" 15)
+    ("Line" 4 ,(romacs-problems--listed-before :line)
+     :right-align t)
+    ("Col" 3 nil :right-align t)
+    ("Type" 4 ,(romacs-problems--listed-before :severity))
+    ("Origin" 6 t)
+    ("Code" 4 t)
+    ("Message" 0 t)])
+
+(defun romacs-problems--listing-place (diag)
+  "Where DIAG is now, (LINE . COL), or nil when that is not known."
+  (let ((overlay (romacs-problem-overlay diag)))
+    (cond ((and overlay (overlay-buffer overlay))
+           (with-current-buffer (overlay-buffer overlay)
+             (save-excursion
+               (goto-char (overlay-start overlay))
+               (cons (line-number-at-pos) (- (point) (line-beginning-position))))))
+          ;; Not annotated, maybe foreign.
+          ((car-safe (romacs-problem-beg diag)) (romacs-problem-beg diag))
+          ((car-safe (car (romacs-problem-given diag))) (car (romacs-problem-given diag))))))
+
+(defun romacs-problems--name-listed (entries)
+  "Name each of ENTRIES, (PLIST CELLS), by what its diagnostic says.
+An id is the file, origin, code, message and which of those alike it is
+from the top: it stays as lines come and go above.  Return `romacs-problems--listed'."
+  (let ((seen (make-hash-table :test #'equal)) (listed (make-hash-table :test #'equal)))
+    ;; One whose place is not known has no name.
+    (dolist (entry (sort (seq-filter #'car entries)
+                         :key (lambda (entry) (list (plist-get (car entry) :line) (plist-get (car entry) :col))))
+                   listed)
+      (let* ((diag (plist-get (car entry) :diagnostic))
+             (locus (romacs-problem-locus diag))
+             (says (list (or (and (bufferp locus) (buffer-file-name locus)) locus) (romacs-problem-origin diag)
+                         (romacs-problem-code diag) (romacs-problem-message diag)))
+             (id (cons (cl-incf (gethash says seen 0)) says)))
+        (puthash id (car entry) listed)
+        (setcar entry id)))))
+
+(defun romacs-problems--row (diag root)
+  "Return (METADATA CELLS) for DIAG, including its file under ROOT if given."
+  (let* ((place (romacs-problems--listing-place diag))
+         (type (romacs-problem-type diag))
+         (locus (romacs-problem-locus diag))
+         (file (if (bufferp locus) (buffer-file-name locus) locus))
+         (button (lambda (text help)
+                   (list text 'help-echo help 'face nil 'mouse-face 'highlight
+                         'action 'flymake-goto-diagnostic 'mouse-action 'flymake-goto-diagnostic))))
+    (list (and place (list :diagnostic diag :line (car place) :col (cdr place)
+                           :severity (romacs-problems--severity type)))
+          (vector (and root file (funcall button (file-name-nondirectory file) (file-relative-name file root)))
+                  (format "%s" (car place)) (format "%s" (cdr place))
+                  (propertize (format "%s" (romacs-problems--type-property type 'flymake-type-name type))
+                              'face (romacs-problems--type-property type 'mode-line-face 'flymake-error))
+                  (romacs-problem-origin diag) (romacs-problem-code diag)
+                  (funcall button (romacs-problems-diagnostic-text diag '(oneliner))
+                           "mouse-2: visit this diagnostic")))))
+
+(defun romacs-problems--rows (diags root)
+  "Set up rows for DIAGS under ROOT, dropping empty columns."
+  (let ((fields (copy-tree romacs-problems--columns t))
+        (rows (mapcar (lambda (diag) (romacs-problems--row diag root)) diags)))
+    (cl-loop for field across fields do (setf (cadr field) nil))
+    (dolist (row rows)
+      (when (car row)
+        (cl-loop for cell across (cadr row) for field across fields for base across romacs-problems--columns
+                 for width = (length (if (stringp cell) cell (car cell)))
+                 when (> width 0) do (setf (cadr field) (max width (or (cadr field) (cadr base)))))))
+    (dolist (row rows)
+      (setf (cadr row) (cl-loop for cell across (cadr row) for field across fields
+                                when (cadr field) vconcat (vector (or cell "-")))))
+    (setq romacs-problems--listed (romacs-problems--name-listed rows)
+          tabulated-list-entries rows
+          tabulated-list-format (cl-loop for field across fields when (cadr field) vconcat (vector field)))))
+
+(defvar-local romacs-problems--project nil)
+
+(defun romacs-problems--setup-list ()
+  "Rebuild the rows on revert, even if an early mode hook asks before setup."
+  (setq-local next-error-function #'romacs-problems--next-row)
+  (add-hook 'tabulated-list-revert-hook #'romacs-problems--read-list nil t))
+
+(defun romacs-problems--read-list ()
+  "List the saved project or source buffer."
+  (if romacs-problems--project
+      (romacs-problems--rows (romacs-problems-project-diagnostics romacs-problems--project)
+                             (project-root romacs-problems--project))
+    (romacs-problems--rows (and (buffer-live-p romacs-problems--source-buffer)
+                                (with-current-buffer romacs-problems--source-buffer
+                                  (and flymake-mode (romacs-problems))))
+                           nil))
+  (tabulated-list-init-header))
+
+(defun romacs-problems--next-row (n &optional reset)
+  "`next-error-function' for flymake diagnostics buffers.
+N is an integer representing how many errors to move.
+If RESET is non-nil, return to the beginning of the errors before
+moving."
+  (let ((line (if reset 0 flymake-current-diagnostic-line))
+        (total-lines (count-lines (point-min) (point-max))))
+    (goto-char (point-min))
+    (unless (zerop total-lines)
+      (let ((target-line (+ line n)))
+        (setq target-line (max 1 target-line))
+        (setq target-line (min target-line total-lines))
+        (forward-line (1- target-line))))
+    (when-let* ((win (get-buffer-window nil t)))
+      (set-window-point win (point)))
+    (romacs-problems-goto-diagnostic (point))))
+
+(define-derived-mode flymake-diagnostics-buffer-mode tabulated-list-mode
+  "Flymake diagnostics"
+  "A mode for listing Flymake diagnostics."
+  :interactive nil
+  (romacs-problems--setup-list))
+
+(defun romacs-problems--list-name ()
+  (format "*Flymake diagnostics for `%s'*" (current-buffer)))
+
+(defun romacs-problems--fit-window (window)
+  (fit-window-to-buffer window 15 8))
+
+(defun romacs-problems--at-event ()
+  "The problem at point, or at a click on the mark or its indicator."
+  (or (car (if (mouse-event-p last-command-event)
+               (let ((pos (event-end last-command-event)))
+                 (with-selected-window (posn-window pos)
+                   (save-excursion
+                     (goto-char (posn-point pos))
+                     (or (romacs-problems (point)) (romacs-problems (pos-bol) (pos-eol))))))
+             (romacs-problems (point))))
+      (user-error "No diagnostics here")))
+
+(defun romacs-problems-show-buffer-diagnostics (&optional diagnostic)
+  "List this buffer's problems, highlighting DIAGNOSTIC when given."
+  (interactive (list (romacs-problems--at-event)))
+  (unless flymake-mode
+    (user-error "Flymake mode is not enabled in the current buffer"))
+  (let* ((name (romacs-problems--list-name))
+         (source (current-buffer))
+         (target (or (get-buffer name)
+                     (with-current-buffer (get-buffer-create name)
+                       (flymake-diagnostics-buffer-mode)
+                       (current-buffer))))
+         window)
+    (with-current-buffer target
+      (setq romacs-problems--source-buffer source)
+      (setq next-error-last-buffer (current-buffer))
+      (revert-buffer)
+      (setq window
+            (display-buffer (current-buffer)
+                            `((display-buffer-reuse-window
+                               display-buffer-below-selected)
+                              (window-height . romacs-problems--fit-window))))
+      (when (and window diagnostic)
+        (with-selected-window window
+          (cl-loop initially (goto-char (point-min))
+                   until (eobp)
+                   until (eq (romacs-problems--listed (tabulated-list-get-id) :diagnostic) diagnostic)
+                   do (forward-line)
+                   finally
+                   (recenter)
+                   (pulse-momentary-highlight-one-line
+                    (point) 'highlight)))))))
+
+(defvar romacs-problems-list-only nil
+  "Alist of (ABSOLUTE-FILE . PROBLEMS) for project lists only.
+These placeholders never paint a buffer.  Marks and foreign reports
+take precedence over them.")
+
+(defvar flymake-project-diagnostics-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map flymake-diagnostics-buffer-mode-map)
+    map))
+
+(define-derived-mode flymake-project-diagnostics-mode tabulated-list-mode
+  "Flymake diagnostics"
+  "A mode for listing Flymake diagnostics in a project."
+  :interactive nil
+  (romacs-problems--setup-list))
+
+(cl-defun romacs-problems-project-diagnostics (&optional (project (project-current)))
+  "Get all known relevant diagnostics for PROJECT."
+  (let ((root (expand-file-name (project-root project)))
+        (visited-buffers (cl-remove-if-not #'buffer-file-name (project-buffers project)))
+        (annotated-diag-files (make-hash-table :test #'equal))
+        groups)
+    (dolist (buf visited-buffers)
+      (let ((diags (with-current-buffer buf (romacs-problems))))
+        (when diags
+          (puthash (buffer-file-name buf) t annotated-diag-files)
+          (push (cl-sort diags #'< :key #'romacs-problem-beg) groups))))
+    (cl-loop
+     for buf in visited-buffers
+     do (with-current-buffer buf
+          (when flymake-mode
+            ;; FIXME: This is not right if more than one visited
+            ;; source targets the same foreign file.
+            (pcase-dolist (`(,file . ,diags) (romacs-problems-elsewhere))
+              (unless (gethash file annotated-diag-files)
+                (puthash file t annotated-diag-files)
+                (push diags groups))))))
+    (pcase-dolist (`(,file-name . ,diags) romacs-problems-list-only)
+      (when (and (string-prefix-p root file-name)
+                 (not (gethash file-name annotated-diag-files)))
+        (push diags groups)))
+    (apply #'append (nreverse (cons nil groups)))))
+
+(defun romacs-problems--project-list-buffer (root)
+  (get-buffer-create (format "*Flymake diagnostics for `%s'*" root)))
+
+(defun romacs-problems-show-project-diagnostics ()
+  "Show a list of Flymake diagnostics for the current project."
+  (interactive)
+  (let* ((prj (project-current t))
+         (default-directory (project-root prj))
+         (buffer (romacs-problems--project-list-buffer default-directory)))
+    (with-current-buffer buffer
+      (flymake-project-diagnostics-mode)
+      (setq-local romacs-problems--project prj)
+      (setq next-error-last-buffer (current-buffer))
+      (revert-buffer)
+      (display-buffer (current-buffer)
+                      `((display-buffer-reuse-window
+                         display-buffer-at-bottom)
+                        (window-height . romacs-problems--fit-window))))))
+
+(defun romacs-problems--refresh-lists (buffer)
+  "Update diagnostics listings somehow relevant to BUFFER."
+  (dolist (probe (buffer-list))
+    (with-current-buffer probe
+      (when (or (and (eq major-mode 'flymake-project-diagnostics-mode)
+                     romacs-problems--project
+                     (buffer-file-name buffer)
+                     (memq buffer
+                      (project-buffers romacs-problems--project)))
+                (and (eq major-mode 'flymake-diagnostics-buffer-mode)
+                     (eq romacs-problems--source-buffer buffer)))
+        (revert-buffer)))))
+
+(provide 'romacs-problems-list)
+;;; romacs-problems-list.el ends here

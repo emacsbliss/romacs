@@ -24,10 +24,10 @@
                   (list (propertize other 'eglot--server t) last)
                   (list (expand-file-name "../outside.c") second)
                   (list extra last))))
-      (flymake--settle-looks (list local first second))
+      (romacs-problems--settle-looks (list local first second))
       (romacs-problems-publish 'backend (list local first second))
       (dotimes (_ 2)
-        (should (equal (flymake--project-diagnostics project)
+        (should (equal (romacs-problems-project-diagnostics project)
                        (list local first second last)))))))
 
 (provide 'flymake-project-tests)

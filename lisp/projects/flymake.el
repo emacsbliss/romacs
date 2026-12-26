@@ -345,16 +345,6 @@ generated it."
     (flymake-log :error "%s" msg)
     (error (concat "[Flymake] " msg))))
 
-(cl-defstruct (flymake--diag
-               (:include romacs-problem)
-               (:constructor flymake--diag-make))
-  "A problem as a Flymake backend reports it, of a diagnostic TYPE."
-  type overlay-properties)
-
-(defun flymake--diag-orig-beg (diag)
-  "Where DIAG's backend said that it begins."
-  (car (flymake--diag-given diag)))
-
 ;;;###autoload
 (defun flymake-make-diagnostic (locus
                                 beg
@@ -387,17 +377,7 @@ OVERLAY-PROPERTIES is an alist of properties attached to the created
 diagnostic, overriding the default properties and any properties listed
 in the `flymake-overlay-control' property of the diagnostic's type
 symbol."
-  (when (stringp locus)
-    (setq locus (expand-file-name locus)))
-  (cond ((stringp info)
-         (setq info (list nil nil info)))
-        ((numberp (cadr info))
-         (setf (cadr info) (number-to-string (cadr info)))))
-  (flymake--diag-make :locus locus :beg beg :end end
-                      :type type :origin (car info) :code (cadr info)
-                      :message (caddr info) :data data
-                      :overlay-properties overlay-properties
-                      :given (cons beg end)))
+  (romacs-problems-diagnostic locus beg end type info data overlay-properties))
 
 ;;;###autoload
 (defun flymake-diagnostics (&optional beg end)
@@ -408,21 +388,16 @@ otherwise if BEG is non-nil and END is nil, consider only
 diagnostics at BEG."
   (romacs-problems beg end))
 
-(defmacro flymake--diag-accessor (public internal thing)
-  "Make PUBLIC an alias for INTERNAL, add doc using THING."
-  `(defsubst ,public (diag)
-     ,(format "Get Flymake diagnostic DIAG's %s." (symbol-name thing))
-     (,internal diag)))
-
-(flymake--diag-accessor flymake-diagnostic-type flymake--diag-type type)
-(flymake--diag-accessor flymake-diagnostic-backend flymake--diag-source backend)
-(flymake--diag-accessor flymake-diagnostic-origin flymake--diag-origin backend)
-(flymake--diag-accessor flymake-diagnostic-code flymake--diag-code backend)
-(flymake--diag-accessor flymake-diagnostic-message flymake--diag-message backend)
-(flymake--diag-accessor flymake-diagnostic-data flymake--diag-data data)
-(flymake--diag-accessor flymake-diagnostic-beg flymake--diag-beg beg)
-(flymake--diag-accessor flymake-diagnostic-end flymake--diag-end end)
-(flymake--diag-accessor flymake-diagnostic-buffer flymake--diag-locus locus)
+(defalias 'flymake-diagnostic-type #'romacs-problem-type)
+(defalias 'flymake-diagnostic-backend #'romacs-problem-source)
+(defalias 'flymake-diagnostic-origin #'romacs-problem-origin)
+(defalias 'flymake-diagnostic-code #'romacs-problem-code)
+(defalias 'flymake-diagnostic-message #'romacs-problem-message)
+(defalias 'flymake-diagnostic-data #'romacs-problem-data)
+(defalias 'flymake-diagnostic-beg #'romacs-problem-beg)
+(defalias 'flymake-diagnostic-end #'romacs-problem-end)
+(defalias 'flymake-diagnostic-buffer #'romacs-problem-locus)
+(defalias 'flymake-diagnostic-text #'romacs-problems-diagnostic-text)
 
 (defcustom flymake-diagnostic-format-alist
   '((:help-echo . (origin code oneliner))
@@ -469,42 +444,16 @@ symbols where the following values are meaningful:
                                  (const message)
                                  (const oneliner))))
 
-(cl-defun flymake-diagnostic-text (diag
-                                   &optional (parts '(origin code message)))
-  "Describe diagnostic DIAG's as a string.
-PARTS says which parts of the diagnostic to include, and in which
-order to concatenate them.  It is a list of symbols as described in
-`flymake-diagnostic-format-alist' (which see).  PARTS defaults to
-`(origin code message)'."
-  (cl-loop
-   with headline-seen
-   for prev-part = nil then part
-   for part in parts
-   while part
-   for text = (pcase part
-                ('origin (flymake--diag-origin diag))
-                ('code (when-let* ((code (flymake--diag-code diag)))
-                         (concat "[" code "]")))
-                ('message (flymake--diag-message diag))
-                ('oneliner
-                 (let ((msg (flymake--diag-message diag)))
-                   (substring msg 0 (cl-loop for i from 0 for a across msg
-                                             when (eq a ?\n) return i)))))
-   when (and (memq part '(origin code)) text) do (setq headline-seen t)
-   when (and (memq part '(message oneliner)) headline-seen) concat ":"
-   when prev-part concat " "
-   when text concat it))
-
 (defun flymake--format-diagnostic (diag destination face-prop)
   (when (eq destination :eol) (setq destination :inline-eol)) ;; backward compat
-  (let ((txt (flymake-diagnostic-text
+  (let ((txt (romacs-problems-diagnostic-text
               diag (alist-get destination flymake-diagnostic-format-alist
                               (alist-get t flymake-diagnostic-format-alist
                                          '(origin code message))))))
     (if face-prop
         (propertize txt 'face
-                    (flymake--lookup-type-property
-                     (flymake-diagnostic-type diag) face-prop
+                    (romacs-problems--type-property
+                     (romacs-problem-type diag) face-prop
                      'flymake-error))
       txt)))
 
@@ -517,7 +466,7 @@ type."
   (let* ((txt (flymake-diagnostic-text diag '(origin code oneliner))))
     (if nopaintp txt
       (propertize txt 'face
-                  (flymake--lookup-type-property
+                  (romacs-problems--type-property
                    (flymake-diagnostic-type diag) 'echo-face 'flymake-error)))))
 (make-obsolete 'flymake-diagnostic-oneliner
                "use `flymake-diagnostic-text' instead."
@@ -680,13 +629,6 @@ region is invalid.  This function saves match data."
 (put :warning 'flymake-category 'flymake-warning)
 (put :note 'flymake-category 'flymake-note)
 
-(defvar flymake-diagnostic-types-alist '())
-(make-obsolete-variable
- 'flymake-diagnostic-types-alist
- "Set properties on the diagnostic symbols instead.  See Info
-Node `(Flymake)Flymake error types'"
- "27.1")
-
 (put 'flymake-error 'face 'flymake-error)
 (put 'flymake-error 'flymake-bitmap 'flymake-error-bitmap)
 (put 'flymake-error 'flymake-margin-string (alist-get 'error flymake-margin-indicators-string))
@@ -714,48 +656,11 @@ Node `(Flymake)Flymake error types'"
 (put 'flymake-note 'eol-face 'flymake-note-echo-at-eol)
 (put 'flymake-note 'flymake-type-name "note")
 
-(defun flymake--lookup-type-property (type prop &optional default)
-  "Look up PROP for diagnostic TYPE.
-If TYPE doesn't declare PROP in its plist or in the symbol of its
-associated `flymake-category' return DEFAULT."
-  ;; This function also consults `flymake-diagnostic-types-alist' for
-  ;; backward compatibility.
-  ;;
-  (if (plist-member (symbol-plist type) prop)
-      ;; allow nil values to survive
-      (get type prop)
-    (let (alist)
-      (or
-       (alist-get
-        prop (setq
-              alist
-              (alist-get type flymake-diagnostic-types-alist)))
-       (when-let* ((cat (or
-                         (get type 'flymake-category)
-                         (alist-get 'flymake-category alist)))
-                   (plist (and (symbolp cat)
-                               (symbol-plist cat)))
-                   (cat-probe (plist-member plist prop)))
-         (cadr cat-probe))
-       default))))
-
-(defun flymake--severity (type)
-  "Get the severity for diagnostic TYPE."
-  (flymake--lookup-type-property type 'severity
-                                 (warning-numeric-level :error)))
-
-(defun flymake--level (type)
-  "The `romacs-problem-level' of diagnostic TYPE."
-  (let ((severity (flymake--severity type)))
-    (cond ((>= severity (flymake--severity :error)) 'error)
-          ((>= severity (flymake--severity :warning)) 'warning)
-          (t 'note))))
-
 (defun flymake--help-echo (window _overlay position)
   "What the diagnostics at POSITION in WINDOW say, for the mouse."
   (with-selected-window window
     (mapconcat (lambda (diag) (flymake--format-diagnostic diag :help-echo 'echo-face))
-               (flymake-diagnostics position)
+               (romacs-problems position)
                "\n")))
 
 (defun flymake--indicator (type)
@@ -772,35 +677,35 @@ associated `flymake-category' return DEFAULT."
 Of two values for one property the last holds, as when each is put."
   (let* ((given (append (reverse own)
                         ;; Of these the first of two holds.
-                        (reverse (flymake--lookup-type-property type 'flymake-overlay-control))
+                        (reverse (romacs-problems--type-property type 'flymake-overlay-control))
                         (alist-get type flymake-diagnostic-types-alist)))
          (default (lambda (property value)
                     (unless (assq property given)
-                      (list (cons property (flymake--lookup-type-property type property value))))))
+                      (list (cons property (romacs-problems--type-property type property value))))))
          (severity (or (cdr (assq 'severity (reverse given)))
-                       (flymake--lookup-type-property type 'severity (warning-numeric-level :error)))))
-    (append `((category . ,(flymake--lookup-type-property type 'flymake-category)))
+                       (romacs-problems--type-property type 'severity (warning-numeric-level :error)))))
+    (append `((category . ,(romacs-problems--type-property type 'flymake-category)))
             given
             (funcall default 'face 'flymake-error)
             (unless (assq 'before-string given)
               (list (cons 'before-string
-                          (flymake--lookup-type-property type 'before-string (flymake--indicator type)))))
+                          (romacs-problems--type-property type 'before-string (flymake--indicator type)))))
             (funcall default 'help-echo #'flymake--help-echo)
             (funcall default 'severity (warning-numeric-level :error))
             ;; (PRIMARY . SECONDARY), not to clash with the `region' face (bug#34022).
             (funcall default 'priority (cons nil (+ 40 severity)))
             '((flymake-overlay . t)))))
 
-(defun flymake--settle-looks (diags)
+(defun romacs-problems--settle-looks (diags)
   "Give each of DIAGS its level and overlay properties, from its type now."
   (let ((looks (make-hash-table :test #'equal)))
     (dolist (diag diags)
-      (let* ((type (or (flymake--diag-type diag) :error))
-             (own (flymake--diag-overlay-properties diag))
+      (let* ((type (or (romacs-problem-type diag) :error))
+             (own (romacs-problem-overlay-properties diag))
              (look (with-memoization (gethash (if own (cons type own) type) looks)
-                     (cons (flymake--level type) (flymake--overlay-properties type own)))))
-        (setf (flymake--diag-level diag) (car look)
-              (flymake--diag-properties diag) (cdr look))))))
+                     (cons (romacs-problems--level type) (flymake--overlay-properties type own)))))
+        (setf (romacs-problem-level diag) (car look)
+              (romacs-problem-properties diag) (cdr look))))))
 
 (defvar-local flymake--eol-current-overlay nil
   "Eol overlay, if any, currently styled for the diagnostic at point.")
@@ -823,14 +728,14 @@ Of two values for one property the last holds, as when each is put."
 Buffers in CHANGED already refreshed their lines on the mark change."
   (when (and flymake-mode (not (memq (current-buffer) changed)))
     (flymake--annotate-lines))
-  (flymake--update-diagnostics-listings (current-buffer)))
+  (romacs-problems--refresh-lists (current-buffer)))
 
 (defun flymake--problems-changed ()
   "Count and annotate this buffer's diagnostics anew."
   (setq flymake--mode-line-counter-cache nil)
   (when flymake-mode (flymake--annotate-lines)))
 (add-hook 'romacs-problems-before-check-hook #'flymake--prepare-display)
-(add-hook 'romacs-problems-prepare-functions #'flymake--settle-looks)
+(add-hook 'romacs-problems-prepare-functions #'romacs-problems--settle-looks)
 (add-hook 'romacs-problems-reported-functions #'flymake--refresh-display)
 (add-hook 'romacs-problems-changed-hook #'flymake--problems-changed)
 
@@ -859,9 +764,6 @@ The timer it has is that one's.  What was marked stays until a check."
     map)
   "Keymap for `flymake-mode'")
 
-(defvar-local flymake-current-diagnostic-line 0
-  "The line of the most recently focused diagnostic in a diagnostics buffer.")
-
 ;;;###autoload
 (define-minor-mode flymake-mode
   "Toggle Flymake mode on or off.
@@ -876,8 +778,8 @@ The customization variables `flymake-start-on-flymake-mode',
 `flymake-no-changes-timeout' determine the exact circumstances
 whereupon Flymake decides to initiate a check of the buffer.
 
-The commands `flymake-goto-next-error' and
-`flymake-goto-prev-error' can be used to navigate among Flymake
+The commands `romacs-problems-goto-next-error' and
+`romacs-problems-goto-prev-error' can be used to navigate among Flymake
 diagnostics annotated in the buffer.
 
 By default, `flymake-mode' doesn't override the \\[next-error] command, but
@@ -885,7 +787,7 @@ if you're using Flymake a lot (and don't use the regular compilation
 mechanisms that often), it can be useful to put something like
 the following in your init file:
 
-  (setq next-error-function \\='flymake-goto-next-error)
+  (setq next-error-function \\='romacs-problems-goto-next-error)
 
 The visual appearance of each type of diagnostic can be changed
 by setting properties `flymake-overlay-control', `flymake-bitmap'
@@ -944,7 +846,7 @@ special *Flymake log* buffer."  :group 'flymake :lighter
     (flymake--follow-annotations nil)
     (mapc #'delete-overlay (flymake--really-all-overlays))))
    ;; turning Flymake on or off has consequences for listings
-   (flymake--update-diagnostics-listings (current-buffer)))
+   (romacs-problems--refresh-lists (current-buffer)))
 
 ;;;###autoload
 (defun flymake-mode-on ()
@@ -974,11 +876,11 @@ special *Flymake log* buffer."  :group 'flymake :lighter
   "What DIAGS say at DESTINATION, a line each, after a glyph of its severity."
   (mapconcat
    (lambda (diag)
-     (let* ((name (pcase (flymake--severity (flymake-diagnostic-type diag))
-                    ((pred (<= (flymake--severity :error))) 'error)
-                    ((pred (<= (flymake--severity :warning))) 'warning)
+     (let* ((name (pcase (romacs-problems--severity (romacs-problem-type diag))
+                    ((pred (<= (romacs-problems--severity :error))) 'error)
+                    ((pred (<= (romacs-problems--severity :warning))) 'warning)
                     (_ 'note)))
-            (face (flymake--lookup-type-property (flymake-diagnostic-type diag) 'echo-face 'flymake-error-echo))
+            (face (romacs-problems--type-property (romacs-problem-type diag) 'echo-face 'flymake-error-echo))
             (glyph (and (fboundp 'romacs-icon) (romacs-icon name face))))
        (propertize (concat glyph (and glyph " ") (string-trim-left (flymake--format-diagnostic diag destination nil)))
                    'wrap-prefix (and glyph (make-string (1+ (string-width glyph)) ?\s)))))
@@ -987,84 +889,22 @@ special *Flymake log* buffer."  :group 'flymake :lighter
 (defun flymake-eldoc-function (report-doc &rest _)
   "Document diagnostics at point.
 Intended for `eldoc-documentation-functions' (which see)."
-  (when-let* ((diags (flymake-diagnostics (point))))
+  (when-let* ((diags (romacs-problems (point))))
     (funcall report-doc
              (flymake--eldoc-texts diags :eldoc)
              :echo (flymake--eldoc-texts diags :eldoc-echo))))
 
-(defun flymake-goto-next-error (&optional n filter interactive)
-  "Go to Nth next Flymake diagnostic that matches FILTER.
-Interactively, always move to the next diagnostic.  With a prefix
-arg, skip any diagnostics with a severity less than `:warning'.
+(defvaralias 'flymake-list-only-diagnostics 'romacs-problems-list-only)
+(require 'romacs-problems-list)
 
-If `flymake-wrap-around' is non-nil and no more next diagnostics,
-resumes search from top.
-
-FILTER is a list of diagnostic types.  Only diagnostics with
-matching severities matching are considered.  If nil (the
-default) no filter is applied."
-  ;; TODO: let filter be a number, a severity below which diags are
-  ;; skipped.
-  (interactive (list 1
-                     (if current-prefix-arg
-                         '(:error :warning))
-                     t))
-  (let* ((n (or n 1))
-         (ovs (cl-loop
-               for o in (overlays-in (point-min) (point-max))
-               for diag = (overlay-get o 'flymake-diagnostic)
-               when (and diag (or (not filter) (cl-find
-                                                (flymake--severity
-                                                 (flymake-diagnostic-type diag))
-                                                filter :key #'flymake--severity)))
-               collect o into retval
-               finally (cl-return
-                        (cl-sort retval (if (cl-plusp n) #'< #'>)
-                                 :key #'overlay-start))))
-         (tail ;; For compatibility with older Emacs.
-               (with-no-warnings
-                 (cl-member-if (lambda (ov)
-                                 (if (cl-plusp n)
-                                     (> (overlay-start ov)
-                                        (point))
-                                   (< (overlay-start ov)
-                                      (point))))
-                               ovs)))
-         (chain (if flymake-wrap-around
-                    (if tail
-                        (progn (setcdr (last tail) ovs) tail)
-                      (and ovs (setcdr (last ovs) ovs)))
-                  tail))
-         (target (nth (1- n) chain)))
-    (cond (target
-           (goto-char (overlay-start target))
-           (when interactive
-             (message
-              "%s"
-              (funcall (overlay-get target 'help-echo)
-                       (selected-window) target (point)))))
-          (interactive
-           (user-error "No more Flymake diagnostics%s"
-                       (if filter
-                           (format " of %s severity"
-                                   (mapconcat #'symbol-name filter ", ")) ""))))))
-
-(defun flymake-goto-prev-error (&optional n filter interactive)
-  "Go to Nth previous Flymake diagnostic that matches FILTER.
-Interactively, always move to the previous diagnostic.  With a
-prefix arg, skip any diagnostics with a severity less than
-`:warning'.
-
-If `flymake-wrap-around' is non-nil and no more previous
-diagnostics, resumes search from bottom.
-
-FILTER is a list of diagnostic types.  Only diagnostics with
-matching severities matching are considered.  If nil (the
-default) no filter is applied."
-  (interactive (list 1 (if current-prefix-arg
-                           '(:error :warning))
-                     t))
-  (flymake-goto-next-error (- (or n 1)) filter interactive))
+(defalias 'flymake-goto-next-error #'romacs-problems-goto-next-error)
+(defalias 'flymake-goto-prev-error #'romacs-problems-goto-prev-error)
+(defalias 'flymake-show-diagnostic #'romacs-problems-show-diagnostic)
+(defalias 'flymake-goto-diagnostic #'romacs-problems-goto-diagnostic)
+(defalias 'flymake-show-buffer-diagnostics #'romacs-problems-show-buffer-diagnostics)
+(defalias 'flymake-show-project-diagnostics #'romacs-problems-show-project-diagnostics)
+(define-obsolete-function-alias 'flymake-show-diagnostics-buffer
+  'flymake-show-buffer-diagnostics "1.2.1")
 
 
 ;;; Mode-line and menu
@@ -1222,18 +1062,18 @@ correctly.")
 (defun flymake--mode-line-counter-1 (type)
   "Helper for `flymake--mode-line-counter'."
   (let ((count 0)
-        (face (flymake--lookup-type-property type
+        (face (romacs-problems--type-property type
                                              'mode-line-face
                                              'compilation-error)))
     (dolist (d (flymake-diagnostics))
-      (when (= (flymake--severity type)
-               (flymake--severity (flymake-diagnostic-type d)))
+      (when (= (romacs-problems--severity type)
+               (romacs-problems--severity (flymake-diagnostic-type d)))
         (cl-incf count)))
     (when (or (cl-plusp count)
               (cond ((eq flymake-suppress-zero-counters t)
                      nil)
                     (flymake-suppress-zero-counters
-                     (>= (flymake--severity type)
+                     (>= (romacs-problems--severity type)
                          (warning-numeric-level
                           flymake-suppress-zero-counters)))
                     (t t)))
@@ -1259,411 +1099,6 @@ TYPE is usually keyword `:error', `:warning' or `:note'."
         (setf (alist-get type flymake--mode-line-counter-cache)
             (flymake--mode-line-counter-1 type))
       probe)))
-
-
-;;; Per-buffer diagnostic listings
-;;;
-(defvar-local flymake--diagnostics-buffer-source nil)
-
-(defvar-local flymake--listed nil
-  "What a listing's rows are of: from their ids, plists of `:diagnostic',
-`:line', `:col' and `:severity'.")
-
-(defun flymake--listed (id property)
-  "PROPERTY of the diagnostic whose row in this listing is named ID."
-  (and flymake--listed (plist-get (gethash id flymake--listed) property)))
-
-(defvar flymake-diagnostics-buffer-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'flymake-goto-diagnostic)
-    (define-key map (kbd "SPC") #'flymake-show-diagnostic)
-    (define-key map (kbd "C-o") #'flymake-show-diagnostic)
-    (define-key map (kbd "C-m") #'flymake-goto-diagnostic)
-    (when (fboundp 'next-error-this-buffer-no-select)
-      (define-key map (kbd "n") #'next-error-this-buffer-no-select))
-    (when (fboundp 'previous-error-this-buffer-no-select)
-     (define-key map (kbd "p") #'previous-error-this-buffer-no-select))
-    map))
-
-(defun flymake-show-diagnostic (pos &optional other-window)
-  "From Flymake diagnostics buffer, show source of diagnostic at POS."
-  (interactive (list (point) t))
-  (let* ((diagnostics-buffer (current-buffer))
-         (diag (or (flymake--listed (tabulated-list-get-id pos) :diagnostic)
-                   (user-error "Nothing at point")))
-         (locus (flymake--diag-locus diag))
-         (beg (flymake--diag-beg diag))
-         (end (flymake--diag-end diag))
-         (visit (lambda (b e)
-                  (goto-char b)
-                  (pulse-momentary-highlight-region
-                   b (or e (line-end-position))))))
-    (setq flymake-current-diagnostic-line (line-number-at-pos pos))
-    (with-current-buffer (cond ((bufferp locus) locus)
-                               (t (find-file-noselect locus)))
-      (with-selected-window
-          (display-buffer (current-buffer) other-window)
-        (cond (;; an annotated diagnostic (most common case), or a
-               ;; non-annotated buffer diag
-               (number-or-marker-p beg)
-               (funcall visit beg end))
-              (;; a non-annotated file diag (TODO: could use `end'
-               ;; here, too)
-               (pcase-let ((`(,bbeg . ,bend)
-                            (flymake-diag-region (current-buffer)
-                                                 (car beg)
-                                                 (cdr beg))))
-                 (funcall visit bbeg bend)))))
-      ;; Emacs < 27
-      (setq next-error-last-buffer diagnostics-buffer)
-      (current-buffer))))
-
-(defun flymake-goto-diagnostic (pos)
-  "From Flymake diagnostics buffer, goto source of diagnostic at POS.
-POS can be a buffer position or a button"
-  (interactive "d")
-  (pop-to-buffer
-   (flymake-show-diagnostic (if (button-type pos) (button-start pos) pos))))
-
-(defun flymake--listed-before (property)
-  "The order of a listing's entries by PROPERTY, a number.
-One whose place is not known has none, and comes last."
-  (lambda (a b)
-    (< (or (flymake--listed (car a) property) most-positive-fixnum)
-       (or (flymake--listed (car b) property) most-positive-fixnum))))
-
-(defvar flymake--tabulated-list-format-base
-  `[("File" 15)
-    ("Line" 4 ,(flymake--listed-before :line)
-     :right-align t)
-    ("Col" 3 nil :right-align t)
-    ("Type" 4 ,(flymake--listed-before :severity))
-    ("Origin" 6 t)
-    ("Code" 4 t)
-    ("Message" 0 t)])
-
-(defun flymake--listing-place (diag)
-  "Where DIAG is now, (LINE . COL), or nil when that is not known."
-  (let ((overlay (flymake--diag-overlay diag)))
-    (cond ((and overlay (overlay-buffer overlay))
-           (with-current-buffer (overlay-buffer overlay)
-             (save-excursion
-               (goto-char (overlay-start overlay))
-               (cons (line-number-at-pos) (- (point) (line-beginning-position))))))
-          ;; Not annotated, maybe foreign.
-          ((car-safe (flymake--diag-beg diag)) (flymake--diag-beg diag))
-          ((car-safe (flymake--diag-orig-beg diag)) (flymake--diag-orig-beg diag)))))
-
-(defun flymake--name-listed (entries)
-  "Name each of ENTRIES, (PLIST CELLS), by what its diagnostic says.
-An id is the file, origin, code, message and which of those alike it is
-from the top: it stays as lines come and go above.  Return `flymake--listed'."
-  (let ((seen (make-hash-table :test #'equal)) (listed (make-hash-table :test #'equal)))
-    ;; One whose place is not known has no name.
-    (dolist (entry (sort (seq-filter #'car entries)
-                         :key (lambda (entry) (list (plist-get (car entry) :line) (plist-get (car entry) :col))))
-                   listed)
-      (let* ((diag (plist-get (car entry) :diagnostic))
-             (locus (flymake-diagnostic-buffer diag))
-             (says (list (or (and (bufferp locus) (buffer-file-name locus)) locus) (flymake-diagnostic-origin diag)
-                         (flymake-diagnostic-code diag) (flymake-diagnostic-message diag)))
-             (id (cons (cl-incf (gethash says seen 0)) says)))
-        (puthash id (car entry) listed)
-        (setcar entry id)))))
-
-(defun flymake--tabulated-setup-1 (diags project-root)
-  "Helper for `flymake--tabulated-setup'.
-Sets `tabulated-list-format' and `tabulated-list-entries', dynamically
-resizing columns and omitting redundant columns."
-  (cl-loop
-   with fields = (copy-tree flymake--tabulated-list-format-base t)
-   initially (cl-loop for y across fields do (setf (cadr y) nil))
-   for diag in diags
-   for locus = (flymake-diagnostic-buffer diag)
-   for file = (if (bufferp locus)
-                  (buffer-file-name locus)
-                locus)
-   for (line . col) = (flymake--listing-place diag)
-   for type = (flymake-diagnostic-type diag)
-   for data-line = `[,(and project-root
-                           `(,(file-name-nondirectory file)
-                             help-echo ,(file-relative-name file project-root)
-                             face nil
-                             mouse-face highlight
-                             action flymake-goto-diagnostic
-                             mouse-action flymake-goto-diagnostic ))
-                     ,(format "%s" line)
-                     ,(format "%s" col)
-                     ,(propertize (format "%s"
-                                          (flymake--lookup-type-property
-                                           type 'flymake-type-name type))
-                                  'face (flymake--lookup-type-property
-                                         type 'mode-line-face 'flymake-error))
-                     ,(flymake-diagnostic-origin diag)
-                     ,(flymake-diagnostic-code diag)
-                     (,(flymake-diagnostic-text diag '(oneliner))
-                      mouse-face highlight
-                      help-echo "mouse-2: visit this diagnostic"
-                      face nil
-                      action flymake-goto-diagnostic
-                      mouse-action flymake-goto-diagnostic)]
-   for meta = (and line col
-                   (list :diagnostic diag
-                         :line line :col col
-                         :severity (flymake--lookup-type-property
-                                    type
-                                    'severity (warning-numeric-level :error))))
-   when meta
-   do (cl-loop for x across data-line
-               for y across fields
-               for z across flymake--tabulated-list-format-base
-               for xlen = (cond ((stringp x) (length x))
-                                (t (length (car x))))
-               when (cl-plusp xlen)
-               do (setf (cadr y)
-                        (max xlen
-                             (or (cadr y) (cadr z)))))
-   collect (list meta data-line) into data
-   finally
-   ;; `data' and `fields' now hold more or less suitable values for
-   ;; `tabulated-list-entries' and `tabulated-list-format' respectively,
-   ;; but we need to trim them, first removing the columns of data where
-   ;; the corresponding field is known to be nil for every line, and
-   ;; then removing the field description itself.
-   (cl-loop
-    for entry in data
-    do (setf (cadr entry) (cl-loop for x across (cadr entry)
-                                   for y across fields
-                                   when (cadr y)
-                                   vconcat (vector (or x "-")))))
-   (setq flymake--listed (flymake--name-listed data)
-         tabulated-list-entries data
-         tabulated-list-format
-         (cl-loop for y across fields
-                  when (cadr y) vconcat (vector y)))))
-
-(defun flymake--tabulated-setup (use-project)
-  "Helper for `flymake-diagnostics-buffer-mode'.
-And also `flymake-project-diagnostics-mode'."
-  (setq-local next-error-function #'flymake--diagnostics-next-error)
-  (let ((saved-r-b-f revert-buffer-function)
-        (refresh
-         (lambda ()
-           (cond
-            (use-project
-             (let ((p (project-current)))
-               (flymake--tabulated-setup-1
-                (flymake--project-diagnostics p)
-                (project-root p))))
-            (t
-             ;; Do nothing if 'flymake--diagnostics-buffer-source' has
-             ;; not yet been set to a valid buffer.  This could happen
-             ;; when this function is called too early.  For example
-             ;; 'global-display-line-numbers-mode' calls us from its
-             ;; mode hook, when the diagnostic buffer has just been
-             ;; created by 'flymake-show-buffer-diagnostics', but is not
-             ;; yet set up properly (Bug#40529).
-             (flymake--tabulated-setup-1
-              (and (bufferp flymake--diagnostics-buffer-source)
-                   (with-current-buffer flymake--diagnostics-buffer-source
-                     (and flymake-mode
-                          (flymake-diagnostics))))
-               nil)))
-           (tabulated-list-init-header))))
-    (setq revert-buffer-function
-          (lambda (&rest args)
-            (funcall refresh)
-            (apply saved-r-b-f args)))))
-
-(defun flymake--diagnostics-next-error (n &optional reset)
-  "`next-error-function' for flymake diagnostics buffers.
-N is an integer representing how many errors to move.
-If RESET is non-nil, return to the beginning of the errors before
-moving."
-  (let ((line (if reset 1 flymake-current-diagnostic-line))
-        (total-lines (count-lines (point-min) (point-max))))
-    (goto-char (point-min))
-    (unless (zerop total-lines)
-      (let ((target-line (+ line n)))
-        (setq target-line (max 1 target-line))
-        (setq target-line (min target-line total-lines))
-        (forward-line (1- target-line))))
-    (when-let* ((win (get-buffer-window nil t)))
-      (set-window-point win (point)))
-    (flymake-goto-diagnostic (point))))
-
-(define-derived-mode flymake-diagnostics-buffer-mode tabulated-list-mode
-  "Flymake diagnostics"
-  "A mode for listing Flymake diagnostics."
-  :interactive nil
-  (flymake--tabulated-setup nil))
-
-(defun flymake--diagnostics-buffer-name ()
-  (format "*Flymake diagnostics for `%s'*" (current-buffer)))
-
-(define-obsolete-function-alias 'flymake-show-diagnostics-buffer
-  'flymake-show-buffer-diagnostics "1.2.1")
-
-(defun flymake--fit-diagnostics-window (window)
-  (fit-window-to-buffer window 15 8))
-
-(defun flymake-show-buffer-diagnostics (&optional diagnostic)
-  "Show listing of Flymake diagnostics for current buffer.
-With optional DIAGNOSTIC, find and highlight this diagnostic in the
-listing.
-
-Interactively, grab DIAGNOSTIC from context.  For mouse events in
-margins and fringes, use the first diagnostic in the corresponding line,
-else look in the click position.  For non-mouse events, look for
-diagnostics at point.
-
-This function doesn't move point"
-  (interactive
-   (let* ((diags
-           (if (mouse-event-p last-command-event)
-               (with-selected-window
-                   (posn-window (event-end last-command-event))
-                 (with-current-buffer (window-buffer)
-                   (let ((event-point (posn-point
-                                       (event-end last-command-event))))
-                     (or (flymake-diagnostics event-point)
-                         (let (event-lbp event-lep)
-                           (save-excursion
-                             (goto-char event-point)
-                             (setq event-lbp (line-beginning-position)
-                                   event-lep (line-end-position)))
-                           (flymake-diagnostics event-lbp
-                                                event-lep))))))
-             (flymake-diagnostics (point))))
-          (diag (car diags)))
-     (unless diag
-       (error "No diagnostics here"))
-     (list diag)))
-  (unless flymake-mode
-    (user-error "Flymake mode is not enabled in the current buffer"))
-  (let* ((name (flymake--diagnostics-buffer-name))
-         (source (current-buffer))
-         (target (or (get-buffer name)
-                     (with-current-buffer (get-buffer-create name)
-                       (flymake-diagnostics-buffer-mode)
-                       (current-buffer))))
-         window)
-    (with-current-buffer target
-      (setq flymake--diagnostics-buffer-source source)
-      (setq next-error-last-buffer (current-buffer))
-      (revert-buffer)
-      (setq window
-            (display-buffer (current-buffer)
-                            `((display-buffer-reuse-window
-                               display-buffer-below-selected)
-                              (window-height . flymake--fit-diagnostics-window))))
-      (when (and window diagnostic)
-        (with-selected-window window
-          (cl-loop initially (goto-char (point-min))
-                   until (eobp)
-                   until (eq (flymake--listed (tabulated-list-get-id) :diagnostic) diagnostic)
-                   do (forward-line)
-                   finally
-                   (recenter)
-                   (pulse-momentary-highlight-one-line
-                    (point) 'highlight)))))))
-
-
-;;; Per-project diagnostic listing
-;;;
-
-(defvar flymake-list-only-diagnostics nil
-  "Diagnostics list meant for listing, not highlighting.
-This variable holds an alist ((FILE-NAME . DIAGS) ...) where
-FILE-NAME is a string holding an absolute file name and DIAGS is
-a list of diagnostic objects created with
-`flymake-make-diagnostic'.  These diagnostics are never annotated
-as overlays in actual buffers: they merely serve as temporary
-stand-ins for more accurate diagnostics that are produced once
-the file they refer to is visited and `flymake-mode' is turned on
-in the resulting buffer.
-
-Flymake backends that somehow gain sporadic information about
-diagnostics in neighboring files may freely modify this variable
-by adding or removing entries to for those files.  If the
-information about those neighboring files is acquired repeatedly
-and reliably, it may be more sensible to report them as
-\"foreign\" diagnostics instead.
-
-Commands such as `flymake-show-project-diagnostics' will include
-some of this variable's contents the diagnostic listings.")
-
-(defvar-local flymake--project-diagnostic-list-project nil)
-
-(defvar flymake-project-diagnostics-mode-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map flymake-diagnostics-buffer-mode-map)
-    map))
-
-(define-derived-mode flymake-project-diagnostics-mode tabulated-list-mode
-  "Flymake diagnostics"
-  "A mode for listing Flymake diagnostics in a project."
-  :interactive nil
-  (flymake--tabulated-setup t))
-
-(cl-defun flymake--project-diagnostics (&optional (project (project-current)))
-  "Get all known relevant diagnostics for PROJECT."
-  (let ((root (expand-file-name (project-root project)))
-        (visited-buffers (cl-remove-if-not #'buffer-file-name (project-buffers project)))
-        (annotated-diag-files (make-hash-table :test #'equal))
-        groups)
-    (dolist (buf visited-buffers)
-      (let ((diags (with-current-buffer buf (flymake-diagnostics))))
-        (when diags
-          (puthash (buffer-file-name buf) t annotated-diag-files)
-          (push (cl-sort diags #'< :key #'flymake-diagnostic-beg) groups))))
-    (cl-loop
-     for buf in visited-buffers
-     do (with-current-buffer buf
-          (when flymake-mode
-            ;; FIXME: This is not right if more than one visited
-            ;; source targets the same foreign file.
-            (pcase-dolist (`(,file . ,diags) (romacs-problems-elsewhere))
-              (unless (gethash file annotated-diag-files)
-                (puthash file t annotated-diag-files)
-                (push diags groups))))))
-    (pcase-dolist (`(,file-name . ,diags) flymake-list-only-diagnostics)
-      (when (and (string-prefix-p root file-name)
-                 (not (gethash file-name annotated-diag-files)))
-        (push diags groups)))
-    (apply #'append (nreverse (cons nil groups)))))
-
-(defun flymake--project-diagnostics-buffer (root)
-  (get-buffer-create (format "*Flymake diagnostics for `%s'*" root)))
-
-(defun flymake-show-project-diagnostics ()
-  "Show a list of Flymake diagnostics for the current project."
-  (interactive)
-  (let* ((prj (project-current t))
-         (default-directory (project-root prj))
-         (buffer (flymake--project-diagnostics-buffer default-directory)))
-    (with-current-buffer buffer
-      (flymake-project-diagnostics-mode)
-      (setq-local flymake--project-diagnostic-list-project prj)
-      (setq next-error-last-buffer (current-buffer))
-      (revert-buffer)
-      (display-buffer (current-buffer)
-                      `((display-buffer-reuse-window
-                         display-buffer-at-bottom)
-                        (window-height . flymake--fit-diagnostics-window))))))
-
-(defun flymake--update-diagnostics-listings (buffer)
-  "Update diagnostics listings somehow relevant to BUFFER."
-  (dolist (probe (buffer-list))
-    (with-current-buffer probe
-      (when (or (and (eq major-mode 'flymake-project-diagnostics-mode)
-                     flymake--project-diagnostic-list-project
-                     (buffer-file-name buffer)
-                     (memq buffer
-                      (project-buffers flymake--project-diagnostic-list-project)))
-                (and (eq major-mode 'flymake-diagnostics-buffer-mode)
-                     (eq flymake--diagnostics-buffer-source buffer)))
-        (revert-buffer)))))
 
 
 ;;; Eol overlay helpers
@@ -1714,7 +1149,7 @@ some of this variable's contents the diagnostic listings.")
       (widen)
       (let ((lines (make-hash-table)))
         (dolist (diag (flymake-diagnostics))
-          (let ((mark (flymake--diag-overlay diag)))
+          (let ((mark (romacs-problem-overlay diag)))
             (push mark (gethash (save-excursion (goto-char (overlay-start mark)) (line-end-position)) lines))))
         (maphash #'flymake--annotate-line lines))
       (flymake--update-current-eol-overlay))))
@@ -1775,7 +1210,7 @@ START, STOP and LENGTH are as in `after-change-functions'."
             (cl-sort
              (mapcar (lambda (o) (overlay-get o 'flymake-diagnostic)) src-ovs)
              #'>
-             :key (lambda (d) (flymake--severity (flymake-diagnostic-type d)))))
+             :key (lambda (d) (romacs-problems--severity (flymake-diagnostic-type d)))))
            (summary
             (and diags
                  (cl-case style
@@ -1899,7 +1334,7 @@ when flymake is turned off.")
   "Return a `display' spec for an overlay's `before-string'.
 The overlay will represent a diagnostic of type TYPE.  WHERE is the
 symbol `fringes' or the symbol `margins'."
-  (let* ((indicator (flymake--lookup-type-property
+  (let* ((indicator (romacs-problems--type-property
                      type
                      (cl-case where
                        (fringes 'flymake-bitmap)
