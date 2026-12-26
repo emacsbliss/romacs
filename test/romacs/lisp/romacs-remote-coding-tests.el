@@ -50,4 +50,20 @@ and text its coding system cannot hold is asked about, not dropped."
             (should (equal (cons name (car results)) (cons name (cadr results))))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-remote-coding-revert-keeps-point-and-markers ()
+  "A revert touches only the text that changed on the host."
+  (let ((file (make-temp-file "remote-revert-")))
+    (unwind-protect
+        (with-current-buffer (progn (write-region "one\ntwo\nthrée\n" nil file nil 'silent)
+                                    (find-file-noselect (concat "/mock:h:" file)))
+          (search-forward "tw")
+          (let ((marker (copy-marker (1+ (point)))))
+            (write-region "zero\none\ntwo\nthrée\n" nil file nil 'silent)
+            (set-file-times file 1000)
+            (revert-buffer t t)
+            (should (equal (buffer-string) "zero\none\ntwo\nthrée\n"))
+            (should (equal (buffer-substring (- marker 3) marker) "two")))
+          (kill-buffer))
+      (delete-file file))))
+
 ;;; romacs-remote-coding-tests.el ends here

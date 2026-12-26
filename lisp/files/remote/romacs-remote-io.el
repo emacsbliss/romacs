@@ -103,8 +103,8 @@ missing, before the error.  Any other keeps its state: it may hold edits."
          (inserted 0))
     (if replace
         (progn
-          (delete-region (point-min) (point-max))
-          (insert text)
+          ;; Point, markers and overlays stay with the text that does.
+          (replace-region-contents (point-min) (point-max) text)
           (setq inserted (length text)))
       (let ((start (point)))
         (insert text)
@@ -294,7 +294,8 @@ directory name and COPY-CONTENTS is nil, when the copy goes inside it."
         (set-file-times dst (file-attribute-modification-time (file-attributes src)))))))
 
 (defun romacs-remote--move-between (from to ok-if-already-exists)
-  "Move FROM to TO on another host or file system: copy it, then delete it once that is whole."
+  "Move FROM to TO on another host or file system.
+Copy it, then delete it once the copy is whole."
   (let ((type (file-attribute-type (file-attributes from))))
     (cond ((stringp type) (make-symbolic-link type to ok-if-already-exists))
           ((not type) (romacs-remote--copy-file from to ok-if-already-exists t nil t))
