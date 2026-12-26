@@ -7,6 +7,7 @@ mod find_tests;
 mod identity_tests;
 mod index_recovery_tests;
 mod mail_tests;
+mod mailbox_tests;
 mod names_tests;
 mod refusal_tests;
 mod retire_tests;
