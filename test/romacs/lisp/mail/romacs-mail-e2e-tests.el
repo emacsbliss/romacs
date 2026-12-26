@@ -554,14 +554,15 @@ FILE starts with a number, the minute it is from: later ones come later."
            (format "\r\nDate: Fri, 04 Dec 2026 12:%02d:00 +0000\r\n\r\nText.\r\n" (mod (truncate (string-to-number file)) 60)))))
 
 (defun romacs-mail-e2e--hold-filter-refresh ()
-  "Refresh this tree and return a function delivering its filter reply."
+  "Refresh this tree and return a function delivering its filter reply or an error."
   (let ((request (symbol-function 'romacs-mail-request)) reply)
     (cl-letf (((symbol-function 'romacs-mail-request)
                (lambda (method params &optional callback admit)
                  (if (equal method "filter")
                      (funcall request method params
                               (lambda (result err)
-                                (setq reply (lambda () (funcall callback result err))))
+                                (setq reply (lambda (&optional failure)
+                                              (funcall callback (unless failure result) (or failure err)))))
                               admit)
                    (funcall request method params callback admit)))))
       (romacs-mail-tree-refresh)
@@ -596,6 +597,31 @@ FILE starts with a number, the minute it is from: later ones come later."
             (funcall stale)
             (romacs-mail-tree-next-matching)
             (should (equal "later@example.org" (romacs-mail-message-id (romacs-mail-tree--id-at-point))))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-mail-e2e-tree-filter-retries-after-failure ()
+  "A failed refresh guards bulk actions and the next refresh restores the filter."
+  (let ((root (make-temp-file "rmail-e2e-root-" t)))
+    (unwind-protect
+        (save-window-excursion
+          (romacs-mail-e2e--seed-maildir root)
+          (romacs-mail-e2e--with-daemon root "allowed@example.org"
+            (romacs-mail-e2e--indexed 3)
+            (set-buffer (romacs-mail-tree "e2e-root-1@example.org"))
+            (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+            (romacs-mail-tree-filter "alice")
+            (should (romacs-mail-e2e--wait #'romacs-mail-tree--filter-ready-p))
+            (should (= 1 (length romacs-mail-tree--visible)))
+            (funcall (romacs-mail-e2e--hold-filter-refresh) (romacs-mail--error "unavailable" "Disconnected"))
+            (should (= 2 (length romacs-mail-tree--visible)))
+            (romacs-mail-point-seen)
+            (should-error (romacs-mail-tag-all '(("failed"))) :type 'user-error)
+            (romacs-mail-tree-refresh)
+            (should (romacs-mail-e2e--wait
+                     (lambda () (not (or (romacs-mail-view-asked-p "tree")
+                                         (romacs-mail-view-asked-p "filter"))))))
+            (should (romacs-mail-tree--filter-ready-p))
+            (should (= 1 (length romacs-mail-tree--visible)))))
       (delete-directory root t))))
 
 (ert-deftest romacs-mail-e2e-tree-navigation-after-last-unread ()
