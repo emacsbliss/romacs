@@ -509,6 +509,10 @@ copy its destination)."
       (when (and link (or (< (nth 0 link) (point-min)) (> (nth 1 link) (point-max))))
         (user-error "Link extends outside narrowed region"))
       (let* ((region (and (not link) (use-region-p) (cons (region-beginning) (region-end))))
+             (beg (or (car link) (car region) (point)))
+             (end (or (cadr link) (cdr region) beg))
+             (source (current-buffer))
+             (tick (buffer-chars-modified-tick))
              (init-dest (if link (nth 3 link) ""))
              (init-label (cond (link (nth 2 link))
                                (region (buffer-substring-no-properties (car region) (cdr region)))
@@ -519,14 +523,13 @@ copy its destination)."
           (when (string-empty-p dest)
             (user-error "Link destination is empty"))
           (let ((replacement (romacs-markdown--format-inline-link dest label)))
-            (cond
-             (link
-              (delete-region (nth 0 link) (nth 1 link))
-              (insert replacement))
-             (region
-              (delete-region (car region) (cdr region))
-              (insert replacement))
-             (t (insert replacement)))))))))
+            (unless (and (eq source (current-buffer))
+                         (= tick (buffer-chars-modified-tick))
+                         (<= (point-min) beg end (point-max)))
+              (user-error "Source changed while editing the link"))
+            (goto-char beg)
+            (delete-region beg end)
+            (insert replacement)))))))
 
 (put 'romacs-markdown-insert-link 'completion-predicate
      #'romacs-markdown--link-display-managed-p)
