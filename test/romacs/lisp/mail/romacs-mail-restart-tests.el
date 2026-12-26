@@ -441,4 +441,17 @@ Each time it is back as it was left: unmodified, under its name, sent."
                          '("send" "status"))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-mail-wide-reply-quotes-list-name ()
+  (romacs-mail-restart-tests--roundtrip
+   (lambda (&rest _)
+     (ert-with-temp-file original
+       :suffix ".eml"
+       :text "Message-ID: <list@example.invalid>\nFrom: 'foo@example.org' via List <list@example.org>\nTo: bar@example.net <bar@example.net>\nSubject: Example\n\n"
+       (romacs-mail-reply
+        (romacs-agent-rpc-object "mail" "list@example.invalid" "path" original
+                                 "body" "Original text") t)))
+   (lambda ()
+     (should (equal (message-fetch-field "to") "\"'foo@example.org' via List\" <list@example.org>"))
+     (should (string-match-p "bar@example\\.net" (message-fetch-field "cc"))))))
+
 ;;; romacs-mail-restart-tests.el ends here

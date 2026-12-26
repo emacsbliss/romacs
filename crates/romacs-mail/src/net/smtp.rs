@@ -521,8 +521,14 @@ mod tests {
         let err = send(quoted);
         assert_eq!(err.kind, ErrorKind::Refused, "{err}");
         assert!(err.message.contains(quoted));
-        let bad = send("missing domain");
-        assert!(bad.message.contains("missing domain"), "{bad}");
+        let reply = send(r#"bar@example.net <bar@example.net>, "'foo@example.org' via List" <list@example.org>"#);
+        assert_eq!(reply.kind, ErrorKind::Refused, "{reply}");
+        assert!(reply.message.contains("bar@example.net") && reply.message.contains("list@example.org"));
+        for bad in ["missing domain", "a@x.org b@y.org", "a@x.org <b@y.org>"] {
+            let err = send(bad);
+            assert_eq!(err.kind, ErrorKind::Config);
+            assert!(err.message.contains(bad), "{err}");
+        }
     }
 
     #[test]

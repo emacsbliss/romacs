@@ -524,6 +524,8 @@ When ALL is non-nil, compose a wide reply."
          (user-mail-address (or (and acc (plist-get (cdr acc) :address)) user-mail-address))
          (user-full-name (or (and acc (plist-get (cdr acc) :name)) user-full-name))
          (message-dont-reply-to-names (romacs-mail-send--dont-reply-regexp romacs-mail-accounts))
+         (message-alter-recipients-function
+          (apply-partially #'romacs-mail-address-reply message-alter-recipients-function))
          (reply-buf nil))
     (unwind-protect
         (progn
