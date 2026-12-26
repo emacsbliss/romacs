@@ -110,8 +110,10 @@ impl Vm {
         self.run_window_change_functions()
     }
     /// `run_pre_redisplay`, telling the hooks what changed so far, unless
-    /// this frame shows an edit before its parse (`defer_parse`).
+    /// this frame shows an edit before its parse (`defer_parse`). They find
+    /// the frame in its default face's cell.
     pub(crate) fn run_undeferred_pre_redisplay(&mut self) -> Result<()> {
+        self.follow_default_face()?;
         if self.display_state.parses.deferred() { return Ok(()); }
         self.run_pre_redisplay()?;
         self.display_state.hooked = None;
