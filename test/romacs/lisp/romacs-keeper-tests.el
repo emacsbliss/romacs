@@ -382,6 +382,30 @@
             (sleep-for 0.05)))
         (should-not (romacs-keeper-test--row handle))))))
 
+(ert-deftest keeper-failed-reattachment-survives-the-orphan-sweep ()
+  (require 'romacs-term)
+  (require 'romacs-term-keep)
+  (romacs-keeper-test--with
+    (let* ((romacs-term-keep--protected nil)
+           (row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/cat")
+                                     :descriptors '((0 . reads))))
+           (handle (plist-get row :handle)))
+      (unwind-protect
+          (with-temp-buffer
+            (romacs-keeper-release handle)
+            (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) (error "Reader unavailable"))))
+              (should-error (romacs-term--claim-and-adopt handle nil)))
+            (should-not (plist-get (romacs-keeper-test--row handle) :owner))
+            (should (zerop (romacs-keeper-close-orphans)))
+            (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) 42))
+                      ((symbol-function 'romacs-term--bound) #'ignore))
+              (romacs-term--claim-and-adopt handle nil))
+            (should-not (plist-get (romacs-keeper-test--row handle) :kept))
+            (setq romacs-term-session nil)
+            (romacs-term-keep--on-attach-failed "handshake failed")
+            (should (zerop (romacs-keeper-close-orphans))))
+        (ignore-errors (romacs-keeper-close handle 9))))))
+
 (ert-deftest keeper-old-protocol-blocks-reattach-claim ()
   (require 'romacs-term)
   (require 'romacs-term-keep)

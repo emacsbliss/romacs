@@ -147,6 +147,12 @@ Attempts an in-place keeper upgrade when attached to an older keeper."
       (setq ver (or (romacs-keeper-protocol-version) 0)))
     (>= ver 2)))
 
+(defun romacs-term-keep--release-for-retry (handle)
+  "Protect HANDLE from the orphan sweep before giving up its claim."
+  (when-let* ((row (romacs-term-keep--row handle)))
+    (romacs-term-keep--protect row))
+  (romacs-keeper-release handle))
+
 (defun romacs-term-keep--on-attach-failed (error-message)
   "Clean up keeper state in the current buffer after a failed async handshake.
 The buffer lets go of its handle even when the keeper refuses: killing it
@@ -157,12 +163,8 @@ must not close a shell that still runs."
     (when handle
       (romacs-term-keep--hold nil)
       (condition-case err
-          (if spawned (romacs-keeper-close handle) (romacs-keeper-release handle))
-        (error
-         (setq cleanup-err (error-message-string err))
-         (unless spawned
-           (when-let* ((row (ignore-errors (romacs-term-keep--row handle))))
-             (romacs-term-keep--protect row))))))
+          (if spawned (romacs-keeper-close handle) (romacs-term-keep--release-for-retry handle))
+        (error (setq cleanup-err (error-message-string err)))))
     (when romacs-term-session
       (ignore-errors (romacs--term-close romacs-term-session))
       (setq romacs-term-session nil))
@@ -249,10 +251,10 @@ or tell the user the keeper is `unreachable'."
   "Keep ROW's handle, which cannot be claimed yet, from the sweep of orphans."
   (let* ((handle (plist-get row :handle))
          (key (romacs-term-keep--protect-key handle)))
-    (when (and (not (plist-get row :kept))
-               (ignore-errors (romacs-keeper-set-kept handle t) t)
-               (not (member key romacs-term-keep--protected)))
-      (push key romacs-term-keep--protected))))
+    (unless (plist-get row :kept)
+      (romacs-keeper-set-kept handle t)
+      (unless (member key romacs-term-keep--protected)
+        (push key romacs-term-keep--protected)))))
 
 (defun romacs-term--reattach-1 (misc)
   "Perform keeper lookup and adoption for MISC in an unbound buffer."
@@ -271,7 +273,7 @@ or tell the user the keeper is `unreachable'."
           (romacs-term--say-error (format "Terminal %s did not come back: %s" (buffer-name) why))))
        ((romacs-term-keep--ensure-release-support) (romacs-term--claim-and-adopt handle misc))
        (t
-        (romacs-term-keep--protect row)
+        (ignore-errors (romacs-term-keep--protect row))
         (romacs-term--ended
          (format "its keeper speaks protocol version %s and cannot release failed claims; upgrade keeper first"
                  (or (romacs-keeper-protocol-version) 0))))))))
@@ -294,7 +296,7 @@ or tell the user the keeper is `unreachable'."
           (romacs-term-keep--ensure-watch)
           (romacs-term--bound))
       (unless bound
-        (ignore-errors (romacs-keeper-release handle))))))
+        (ignore-errors (romacs-term-keep--release-for-retry handle))))))
 
 (defvar romacs-term--successor-versions nil
   "Cached successor build helper protocol versions: (PROGRAM MODIFIED LOW . HIGH).")
