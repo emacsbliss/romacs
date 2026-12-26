@@ -524,6 +524,9 @@ mod tests {
         let reply = send(r#"bar@example.net <bar@example.net>, "'foo@example.org' via List" <list@example.org>"#);
         assert_eq!(reply.kind, ErrorKind::Refused, "{reply}");
         assert!(reply.message.contains("bar@example.net") && reply.message.contains("list@example.org"));
+        let repeated = send("'foo@example.org' <foo@example.org>");
+        assert_eq!(repeated.kind, ErrorKind::Refused, "{repeated}");
+        assert!(repeated.message.contains("foo@example.org"));
         for bad in ["missing domain", "a@x.org b@y.org", "a@x.org <b@y.org>"] {
             let err = send(bad);
             assert_eq!(err.kind, ErrorKind::Config);

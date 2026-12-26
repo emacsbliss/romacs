@@ -269,6 +269,7 @@ fn extract_single_address(segment: &str) -> Option<String> {
     let candidate = match segment.rsplit_once('<') {
         Some((display, rest)) => {
             let name = display.trim();
+            let name = name.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).unwrap_or(name);
             let mailbox = rest.strip_suffix('>')?.trim();
             // An unquoted different address may be a missing comma.
             if name.contains(['<', '>', '@']) && !name.eq_ignore_ascii_case(mailbox)
