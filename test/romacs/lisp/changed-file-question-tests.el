@@ -61,5 +61,21 @@ Undo that was off stays off."
                     ?y))
                  '("alpha  gamma\n" t))))
 
+(ert-deftest changed-file-question-holds-back-the-base-buffer ()
+  "Asked in an indirect buffer, the text both show does not change either."
+  (should (equal (changed-file-question--edit
+                  (lambda ()
+                    (let ((clone (make-indirect-buffer (current-buffer) " *clone*")))
+                      (unwind-protect
+                          (with-current-buffer clone (goto-char 7) (kill-word 1))
+                        (kill-buffer clone))))
+                  (lambda ()
+                    (with-current-buffer (buffer-base-buffer)
+                      (auto-revert-mode 1)
+                      (setq auto-revert-notify-modified-p t)
+                      (auto-revert-buffer (current-buffer)))
+                    ?y))
+                 '("alpha  gamma\n" t))))
+
 (provide 'changed-file-question-tests)
 ;;; changed-file-question-tests.el ends here
