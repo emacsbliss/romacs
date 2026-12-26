@@ -16,6 +16,8 @@ use mail_parser::{
 };
 
 /// Minimal parsed fields needed during Maildir indexing.
+// SMELL(wide-struct): Keep one parse result for the index. Exact mailboxes
+// cannot be recovered from the public, formatted address fields.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedForIndex {
     /// Normalized `Message-ID` (empty if absent; caller synthesizes fallback).
