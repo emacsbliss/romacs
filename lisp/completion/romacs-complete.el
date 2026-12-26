@@ -249,17 +249,16 @@ The stack trace of an error is shown in the *Messages* buffer."
        ;; input as it wraps at the panel's width.
        (romacs--resize-mini-window)
        (romacs-complete--lay-out)
-       (romacs-complete--preview)))))
+       (romacs-complete--preview romacs-complete--layer)))))
 
 (defun romacs-complete-refresh (minibuffer)
   "Compute MINIBUFFER's candidates anew and show them, when this UI shows
-them: for a table whose candidates change while it is open."
-  (when-let* (((buffer-live-p minibuffer))
-              ((buffer-local-value 'romacs-complete--count-ov minibuffer))
-              (window (get-buffer-window minibuffer t)))
-    (with-selected-window window
-      (setq romacs-complete--input t)
-      (romacs-complete--exhibit))))
+them: for a table whose candidates change while it is open.  Under another
+prompt it does so once that is left."
+  (when (and (buffer-live-p minibuffer) (buffer-local-value 'romacs-complete--count-ov minibuffer))
+    (with-current-buffer minibuffer (setq romacs-complete--input t))
+    (when-let* ((window (get-buffer-window minibuffer t)))
+      (with-selected-window window (romacs-complete--exhibit)))))
 
 (defun romacs-complete--prepare ()
   "Ensure that the state is prepared before running the next command."
@@ -630,7 +629,7 @@ Restore the outer panel before its minibuffer becomes current again."
              (romacs-complete--prompt-record romacs-complete--layer mini))
            (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
                                   (romacs-complete--marked-line))
-           (romacs-complete--preview)))
+           (romacs-complete--preview romacs-complete--layer)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 
 ;;;; Messages (Romacs): toasts (romacs-layer.el)
