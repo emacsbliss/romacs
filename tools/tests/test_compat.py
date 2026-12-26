@@ -56,6 +56,18 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('MISS unit pkg', result.stdout)
 
+    def test_resume_rejects_relabelled_evidence_before_a_journey(self):
+        data = run_record()
+        data['binary'] = str(Path(sys.executable).resolve())
+        data['tree'] = str(ROOT)
+        data['tree_commit'] = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+        out = self.record(data)
+        result = self.compat('run', '--resume', '--parts', 'journeys', '--journey', 'type-text',
+                             '--out', out, '--binary', sys.executable)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((out / 'world-store').exists())
+        self.assertEqual(json.loads((out / 'run.json').read_text()), data)
+
     def test_base_against_itself_misses_nothing(self):
         base = run_record()
         result = compat_compare.compare(base, copy.deepcopy(base))
