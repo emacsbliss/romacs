@@ -37,6 +37,7 @@
 (require 'romacs-faces)
 (require 'romacs-layer)
 (require 'romacs-popup)
+(require 'romacs-input-core)
 (require 'romacs-icons)
 (require 'romacs-complete-state)
 (require 'romacs-complete-mouse)
@@ -231,12 +232,13 @@ is a field, where such text would look marked."
 
 (defun romacs-complete--derive-offered (&rest _)
   "Derive the ground of `romacs-complete-offered' from those it is between."
-  (when-let* ((panel (romacs-color-hex (face-background 'romacs-layer-glass nil t)))
+  (when-let* ((panel (romacs-color-hex (face-background 'romacs-input-surface nil t)))
               (selected (romacs-color-hex (face-background 'romacs-complete-current nil t))))
     (romacs-faces-derive 'romacs-complete-offered
                          (list :background (romacs-color-mix panel selected 0.5) :extend t))))
 
-(add-hook 'romacs-chrome-faces-functions #'romacs-complete--derive-offered)
+;; After the panel's own ground is derived.
+(add-hook 'romacs-chrome-faces-functions #'romacs-complete--derive-offered 50)
 (romacs-complete--derive-offered)
 
 (defun romacs-complete--key-mark (row width)
@@ -629,7 +631,8 @@ upward from the mode line."
   "Make FRAME glass (`romacs-layer-glass'), else the plain square border,
 when the setting changed.  Over a box it is given it has that one's look with
 either, as round, with the same room around a line, and an edge in the accent:
-glass is then its ground and shadow.  It is anchored to the window it was
+glass is then its ground, a floating input's, which parts it from the cards
+under it, and its shadow.  It is anchored to the window it was
 entered from, which so stays the active one."
   (let* ((given (romacs-complete--given))
          (room (and given (nth 1 romacs-complete--given)))
@@ -642,7 +645,7 @@ entered from, which so stays the active one."
        frame `((romacs-layer-shadow . ,(and romacs-layer-glass t)) (romacs-layer-anchor . ,anchor)
                ,@(assq-delete-all 'romacs-layer-shadow
                                   (romacs-layer-glass-parameters (or given romacs-layer-glass)
-                                                                 (unless romacs-layer-glass 'default)
+                                                                 (cond ((not romacs-layer-glass) 'default) (given 'romacs-input-surface))
                                                                  room (nth 4 given)))
                ,@(romacs-layer-rim-parameters (and given 'romacs-layer-glow)))))))
 
