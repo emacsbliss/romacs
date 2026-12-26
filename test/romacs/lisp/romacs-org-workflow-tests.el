@@ -100,3 +100,15 @@
           (org-capture-entry "q"))
       (should-error (org-capture) :type 'user-error)
       (should-not org-overriding-default-time))))
+
+(ert-deftest romacs-org-return-in-wrapped-angle-link ()
+  (with-temp-buffer
+    (insert "See <https://example.org/a/\nmiddle\n/end>\n")
+    (org-mode)
+    (goto-char (point-min))
+    (search-forward "mid")
+    (let* ((org-return-follows-link t)
+           (opened nil)
+           (org-open-at-point-functions (list (lambda () (setq opened t)))))
+      (org-return)
+      (should opened))))

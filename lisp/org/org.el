@@ -18259,15 +18259,17 @@ inserts its newline, skipping the parse."
                          (org--return-in-open-bracket-p))))))))
 
 (defun org--return-in-open-bracket-p ()
-  "Non-nil when a bracket link or citation opened earlier in point's
-paragraph is still open."
+  "Non-nil when a link or citation opened earlier in the paragraph is still open."
   (save-excursion
     (let ((limit (save-excursion
                    (if (re-search-backward "^[ \t]*$" nil t) (match-end 0) (point-min))))
           (depth 0))
-      (while (and (>= depth 0) (re-search-backward "[][]" limit t))
-        (setq depth (+ depth (if (eq (char-after) ?\]) 1 -1))))
-      (< depth 0))))
+      (or (save-excursion
+            (and (re-search-backward "[<>]" limit t) (eq (char-after) ?<)))
+          (progn
+            (while (and (>= depth 0) (re-search-backward "[][]" limit t))
+              (setq depth (+ depth (if (eq (char-after) ?\]) 1 -1))))
+            (< depth 0))))))
 
 (defun org--return-newline (indent arg interactive)
   "Insert `org-return''s plain newline with INDENT, ARG and INTERACTIVE.
