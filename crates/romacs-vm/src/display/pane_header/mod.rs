@@ -57,19 +57,17 @@ impl Vm {
     }
 
     /// The window of top-level frame ROOT whose pane is the active one, and
-    /// whether it holds the input focus: the real selected window while it
-    /// is one of ROOT's ordinary windows; else ROOT's own selected window,
-    /// or, when that is its mini-window, its ordinary window used last.
+    /// whether that has the look of the input focus: the window the layer
+    /// with the focus is anchored to (`anchored_pane`), or without a layer
+    /// the real selected window, while it is one of ROOT's ordinary windows;
+    /// else ROOT's own selected window, or, when that is its mini-window,
+    /// its ordinary window used last.
     pub(super) fn active_pane_window(&mut self, root: Value) -> Result<(Value, bool)> {
         let real = self.real_selected_window()?;
+        let layer = self.focused_layer(root, real)?;
+        if let Some(layer) = layer && let Some(pane) = self.anchored_pane(root, layer)? { return Ok((pane, true)); }
         let w = self.window(real)?;
-        if w.frame == root && !w.mini {
-            // A child frame hosting the minibuffer takes the focus edge.
-            // Passive layers, such as toasts, leave it in place.
-            let selected = self.selected_window_value()?;
-            let hosted = self.window(selected)?.mini && self.minibuffer_host(root).is_some_and(|host| self.frame_shown(host));
-            return Ok((real, !hosted));
-        }
+        if w.frame == root && !w.mini { return Ok((real, layer.is_none())); }
         let selected = self.frame(root)?.selected;
         if self.window(selected).is_ok_and(|w| w.live() && !w.mini) { return Ok((selected, false)); }
         let mut leaves = vec![];
@@ -78,23 +76,40 @@ impl Vm {
         Ok((last.unwrap_or(selected), false))
     }
 
-    /// The window of top-level frame ROOT a focused layer belongs to, by
-    /// id: its `romacs-layer-anchor`, or that of the layer it is itself
-    /// anchored in; 0, no window's id, for a layer of the whole frame.
-    pub(super) fn layer_pane(&mut self, root: Value) -> Result<u64> {
-        let mut window = self.real_selected_window()?;
-        let mut frame = self.window(window)?.frame;
+    /// The frame other than ROOT with the input focus while REAL is the real
+    /// selected window: the shown layer hosting the minibuffer that is typed
+    /// in, or REAL's own. A passive layer, such as a toast, is never one.
+    fn focused_layer(&mut self, root: Value, real: Value) -> Result<Option<Value>> {
+        let selected = self.selected_window_value()?;
+        let host = if self.window(selected)?.mini { self.minibuffer_host(root) } else { None };
+        if let Some(host) = host.filter(|&host| self.frame_shown(host)) { return Ok(Some(host)); }
+        let frame = self.window(real)?.frame;
+        Ok((frame != root).then_some(frame))
+    }
+
+    /// The window of top-level frame ROOT that FRAME, a layer, belongs to:
+    /// its `romacs-layer-anchor`, or that of the layer it is itself anchored
+    /// in; none for a layer of the whole frame.
+    fn anchored_pane(&mut self, root: Value, mut frame: Value) -> Result<Option<Value>> {
         // Layers go a few deep; a cycle of anchors ends here too.
         for _ in 0..8 {
-            if frame == root { break; }
             let anchor = self.frame_parameter_of(frame, "romacs-layer-anchor")?;
-            let Some(anchor) = anchor.filter(|&w| self.window(w).is_ok_and(crate::window::Window::live)) else { return Ok(0) };
-            window = anchor;
-            let w = self.window(window)?;
-            if w.frame == root && !w.mini { return Ok(w.id); }
+            let Some(anchor) = anchor.filter(|&w| self.window(w).is_ok_and(crate::window::Window::live)) else { break };
+            let w = self.window(anchor)?;
+            if w.frame == root { return Ok((!w.mini).then_some(anchor)); }
             frame = w.frame;
         }
-        Ok(0)
+        Ok(None)
+    }
+
+    /// The id of the pane of ROOT that keeps its colours though none has the
+    /// focus: the one whose layer a prompt of the whole frame was entered
+    /// from; 0, no window's id, without one.
+    pub(super) fn layer_pane(&mut self, root: Value) -> Result<u64> {
+        let real = self.real_selected_window()?;
+        let frame = self.window(real)?.frame;
+        if frame == root { return Ok(0); }
+        self.anchored_pane(root, frame)?.map_or(Ok(0), |pane| Ok(self.window(pane)?.id))
     }
 
     /// Structural hash of VALUE, a format (up to BUDGET nodes), invariant

@@ -220,8 +220,10 @@ function there is called only when the pointer comes to its stretch.  It may
 wait but not ask (=inhibit-interaction=), and what it returns after a command
 ran or its text or window changed is not shown.  A help that fails to show is
 told once in =*Messages*= and tried again when the text or the handler changes.
-A pane under a focused layer of its own, as a chat under its composer, is lit as
-the selected one is.
+A pane under a focused layer anchored to it (=romacs-layer-anchor=), as a chat
+under its composer or a page under the panel of its search, is the active one:
+it has the focus edge, the focused header and undimmed text.  A layer of the
+whole frame, as =M-x='s, takes the focus from every pane.
 
 ** Unified pane headers (=romacs-pane-header=)
 
