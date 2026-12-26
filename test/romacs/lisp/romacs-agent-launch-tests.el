@@ -335,6 +335,28 @@ ENDED: it has ended before the first look for its supervisor."
           (should (equal (gethash "a" (romacs-agent--read-json file)) 2)))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-launch-adopting-again-releases-a-waiting-sibling ()
+  (romacs-agent-launch-tests--with
+    (let* ((pid (romacs-agent-id parent))
+           (other (romacs-agent--make :id (romacs-agent--uuid) :harness 'claude :state 'running
+                                      :dir root :options (list :parent pid :wake "all")))
+           (romacs-agent-tools--waking (make-hash-table :test #'equal)) timer)
+      (puthash (romacs-agent-id other) other romacs-agent--sessions)
+      (romacs-agent--index other)
+      (romacs-agent-adopt-session (romacs-agent-id child) pid "all")
+      (romacs-agent--attach child 0)
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_delay _repeat fn &rest args) (setq timer (lambda () (apply fn args))))))
+        (remhash (romacs-agent-id child) romacs-agent-tools--scheduled)
+        (romacs-agent-tools--wake child)
+        (funcall timer)
+        (should-not delivered)
+        (setq timer nil)
+        (romacs-agent-adopt-session (romacs-agent-id other) pid "end")
+        (should timer)
+        (funcall timer)
+        (should delivered)))))
+
 (provide 'romacs-agent-launch-tests)
 ;;; romacs-agent-launch-tests.el ends here
 
