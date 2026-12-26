@@ -6,10 +6,7 @@
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
-use romacs_vm_gui::startup;
-use romacs_vm::Vm;
-#[path = "support/home.rs"]
-mod home;
+use crate::test_world::editor;
 
 const FORM: &str = r#"(let* ((a (get-buffer-create "kl-a")))
   (set-window-buffer (selected-window) a)
@@ -26,14 +23,9 @@ const FORM: &str = r#"(let* ((a (get-buffer-create "kl-a")))
 fn kill_buffer_replaces_windows_and_keeps_a_sole_scratch_as_gnu() {
     let expected = r#"(t nil "*scratch*" nil "*scratch*")"#;
     let mine = on_evaluator(|| {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        home::private_home(&mut vm, "kill-buffer");
-        let started = startup::initialize_loadup(&mut vm, None).unwrap();
         // GNU's batch shows no startup screen (command-line-1 under
         // `noninteractive'); a shown one is recorded first in `buffer-list'.
-        vm.eval_source("(setq inhibit-startup-screen t)").unwrap();
-        startup::finish_loadup(&mut vm, &started).unwrap();
+        let mut vm = editor((1200, 800, 20, 10), "kill-buffer");
         vm.eval_source(&format!("(prin1-to-string {FORM})")).unwrap().display().unwrap()
     });
     assert_eq!(mine, format!("{expected:?}"));

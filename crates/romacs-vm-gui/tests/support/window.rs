@@ -1,12 +1,11 @@
 //! Exercise popup sequences in a loaded GUI with measured window positions.
 
-#[path = "home.rs"]
-mod home;
 #[path = "output.rs"]
 mod output;
 
 use romacs_vm::{CommandEvent, Vm};
-use romacs_vm_gui::{command, fonts, measure, presentation, startup};
+use romacs_vm_gui::{command, measure, presentation};
+use crate::test_world::displayed;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -18,11 +17,7 @@ pub(super) struct Window {
 
 impl Window {
     pub(super) fn exercise(name: &str, steps: &[fn(&mut Self)]) -> Vec<String> {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        home::private_home(&mut vm, name);
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed(name);
         let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
         vm.set_layout_host(Some(Box::new(measure::Host { engine: engine.clone() })));
         vm.set_echo_area_host(true);

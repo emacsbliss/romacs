@@ -234,7 +234,8 @@ fn top(cx: &mut Leaf<'_>, mut wait: Wait) -> Faulty<Flow> {
         _ => 0,
     };
     if wait.just >= 0 {
-        match super::timer::next_deadline(cx)? {
+        let idle = super::timer::wait_runs_idle(cx);
+        match super::timer::next_deadline(cx, idle)? {
             Some(0) => return call(cx, Known::RomacsTimerCheck, &[], timers_checked, &wait),
             deadline => wait.timer_delay = deadline.map(|nanos| nanos / 1000),
         }

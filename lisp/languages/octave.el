@@ -970,10 +970,11 @@ Use \\[inferior-octave-resync-dirs] to resync if Romacs gets confused."
         (setq inferior-octave-directory-tracker-resync nil)))
   (cond
    ((string-match "^[ \t]*cd[ \t;]*$" string)
-    (cd "~"))
+    (cd (concat (file-remote-p default-directory) "~")))
    ((string-match "^[ \t]*cd[ \t]+\\([^ \t\n;]*\\)[ \t\n;]*" string)
     (condition-case err
-        (cd (match-string 1 string))
+        (cd (let ((dir (match-string 1 string)))
+              (concat (and (file-name-absolute-p dir) (file-remote-p default-directory)) dir)))
       (error (setq inferior-octave-directory-tracker-resync t)
              (message "%s: `%s'"
                       (error-message-string err)

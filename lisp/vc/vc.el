@@ -5939,8 +5939,9 @@ BACKEND is the VC backend."
     (vc-call-backend backend 'move-working-tree from to))
 
   ;; Update visited file names for buffers visiting files under FROM.
-  (let ((from (expand-file-name from)))
-    (dired-rename-subdir from (expand-file-name to))
+  (let ((from (expand-file-name from))
+        (to (expand-file-name to)))
+    (dired-rename-subdir from to)
     (dolist (buf vc-dir-buffers)
       (when (buffer-live-p buf)
         (with-current-buffer buf

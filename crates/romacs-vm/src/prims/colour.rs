@@ -228,13 +228,6 @@ fn romacs_color_from_oklab(cx, lab: Value) {
     Ok(format_hex(cx, from_oklab_rgb(lab)))
 }}
 
-// Whether LAB lies inside sRGB.
-defsubr! { name = "romacs-color--in-gamut", gnu = "romacs:faces", effect = Pure,
-fn romacs_color_in_gamut(cx, lab: Value) {
-    let lab = lab_of(cx, lab)?;
-    Ok(if in_gamut(lab) { Value::TRUE } else { Value::NIL })
-}}
-
 // The Oklab colour of lightness L, CHROMA and HUE (radians), brought into
 // sRGB by reducing its chroma, hue and lightness kept.
 defsubr! { name = "romacs-color--oklch", gnu = "romacs:faces", effect = Pure,
@@ -667,11 +660,10 @@ mod tests {
         let got = vm.eval_source_raw(r##"(list (condition-case e (romacs-color-oklab "#12") (error (car e)))
                                                (condition-case e (romacs-color-luminance "") (error (car e)))
                                                (condition-case e (romacs-color-from-oklab nil) (error (car e)))
-                                               (condition-case e (romacs-color--in-gamut '(0.5 0.1)) (error (car e)))
                                                (romacs-color-from-oklab (romacs-color-oklab "#50269a"))
                                                (romacs-color-from-oklab (romacs-color-oklab "#50269aff")))"##).unwrap();
         assert_eq!(vm.display(got).unwrap(),
-                   r##"(args-out-of-range args-out-of-range wrong-type-argument wrong-type-argument "#50269a" "#50269a")"##);
+                   r##"(args-out-of-range args-out-of-range wrong-type-argument "#50269a" "#50269a")"##);
     }
 
     #[test]

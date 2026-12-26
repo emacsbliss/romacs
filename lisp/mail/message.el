@@ -4035,7 +4035,7 @@ prefix, and don't delete any headers."
   "Return a list of active message buffers."
   (let (buffers)
     (save-current-buffer
-      (dolist (buffer (buffer-list t))
+      (dolist (buffer (buffer-list))
 	(set-buffer buffer)
 	(when (and (derived-mode-p 'message-mode)
 		   (null message-sent-message-via))

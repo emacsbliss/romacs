@@ -944,18 +944,23 @@ The path separator is colon on Unix-like systems."
   (unless cd-path
     (setq cd-path (or (parse-colon-path (getenv "CDPATH"))
                       (list "./"))))
-  (cd-absolute
-   (or
-    ;; locate-file doesn't support remote file names, so detect them
-    ;; and support them here by hand.
-    (and (file-remote-p (expand-file-name dir))
-         (file-accessible-directory-p (expand-file-name dir))
-         (expand-file-name dir))
-    (locate-file dir cd-path nil
-                 (lambda (f) (and (file-directory-p f) 'dir-ok)))
-    (if (getenv "CDPATH")
-        (error "No such directory found via CDPATH environment variable: %s" dir)
-      (error "No such directory: %s" dir)))))
+  (if (and (file-remote-p default-directory) (file-name-quoted-p dir t))
+      ;; A quoted name is this machine's, and `locate-file' drops the quote.
+      (let ((absolute-file-names-on-host nil))
+        (unless (file-directory-p dir) (error "No such directory: %s" dir))
+        (cd-absolute dir))
+    (cd-absolute
+     (or
+      ;; locate-file doesn't support remote file names, so detect them
+      ;; and support them here by hand.
+      (and (file-remote-p (expand-file-name dir))
+           (file-accessible-directory-p (expand-file-name dir))
+           (expand-file-name dir))
+      (locate-file dir cd-path nil
+                   (lambda (f) (and (file-directory-p f) 'dir-ok)))
+      (if (getenv "CDPATH")
+          (error "No such directory found via CDPATH environment variable: %s" dir)
+        (error "No such directory: %s" dir))))))
 
 (defun directory-files-recursively--collect (dir regexp include-directories
                                                  predicate follow-symlinks acc)
@@ -1438,6 +1443,13 @@ identifies FILE locally on the remote system.
 The returned file name can be used directly as argument of
 `process-file', `start-file-process', or `shell-command'."
   (or (file-remote-p file 'localname) file))
+
+(defun file-name-on-host (name directory)
+  "Expand NAME, which a program run in DIRECTORY gave, on DIRECTORY's host.
+Such a program does not name its host, and `expand-file-name' takes an
+absolute name without one for a local file."
+  (expand-file-name (if (file-name-absolute-p name) (concat (file-remote-p directory) name) name)
+                    directory))
 
 (defun file-local-copy (file)
   "Copy the file FILE into a temporary file on this machine.
@@ -5433,12 +5445,15 @@ BACKUPNAME is the backup file name, which is the old file renamed."
 	;; rms says "I think there is also a possible race
 	;; condition for making backup files" (emacs-devel 20070821).
 	nil)))
-  ;; If set-file-extended-attributes fails, fall back on set-file-modes.
-  (unless (and extended-attributes
-	       (with-demoted-errors "Error setting attributes: %S"
-		 (set-file-extended-attributes to-name extended-attributes)))
-    (and modes
-	 (set-file-modes to-name (logand modes #o1777) nofollow-flag)))))
+  ;; A group that is not the original's gets nothing, by access list or modes.
+  (let* ((group (lambda (file) (file-attribute-group-id (file-attributes (file-truename file) 'integer))))
+         (same-group (eql (funcall group from-name) (funcall group to-name))))
+    ;; If set-file-extended-attributes fails, fall back on set-file-modes.
+    (unless (and extended-attributes same-group
+                 (with-demoted-errors "Error setting attributes: %S"
+                   (set-file-extended-attributes to-name extended-attributes)))
+      (and modes
+           (set-file-modes to-name (logand modes (if same-group #o1777 #o1707)) nofollow-flag))))))
 
 (defvar file-name-version-regexp
   "\\(?:~\\|\\.~[-[:alnum:]:#@^._]+\\(?:~[[:digit:]]+\\)?~\\)"
@@ -5974,6 +5989,37 @@ in such cases.")
 
 (put 'save-buffer-coding-system 'permanent-local t)
 
+(defvar files--agreed-stamp nil
+  "The `files--stamp' of the version being saved over, as the user agreed.")
+
+(defun files--stamp (file)
+  "Return what tells the version of FILE on disk from its other ones."
+  (let ((attributes (file-attributes (file-truename file))))
+    (list (file-attribute-modification-time attributes)
+          (file-attribute-size attributes)
+          (file-attribute-file-identifier attributes))))
+
+(declare-function userlock--signal-changed "userlock" (filename action))
+
+(defun files--agree-to-save-over (&optional agreed)
+  "Have the user agree to save over the visited file, if it changed.
+Return the `files--stamp' of the version agreed to, or nil if there is no
+change.  The version AGREED is not asked about again."
+  (unless (or (null buffer-file-name)
+              (verify-visited-file-modtime (current-buffer))
+              (not (file-exists-p buffer-file-name)))
+    (let ((stamp (files--stamp buffer-file-name)))
+      (unless (equal stamp agreed)
+        (when (bound-and-true-p userlock-inhibit-questions)
+          (userlock--signal-changed buffer-file-name "save"))
+        (unless (yes-or-no-p
+                 (format "%s has changed since visited or saved.  Save anyway? "
+                         (file-name-nondirectory buffer-file-name)))
+          (user-error "Save not confirmed"))
+        ;; What is there now has no backup, whatever had one before.
+        (setq buffer-backed-up nil))
+      stamp)))
+
 (defun basic-save-buffer (&optional called-interactively)
   "Save the current buffer in its visited file, if it has been modified.
 
@@ -5995,15 +6041,8 @@ Before and after saving the buffer, this function runs
 	    (and buffer-file-name
 		 (not (file-exists-p buffer-file-name))))
 	(let ((recent-save (recent-auto-save-p))
+	      (agreed (files--agree-to-save-over))
 	      setmodes)
-	  (or (null buffer-file-name)
-              (verify-visited-file-modtime (current-buffer))
-	      (not (file-exists-p buffer-file-name))
-	      (yes-or-no-p
-	       (format
-		"%s has changed since visited or saved.  Save anyway? "
-		(file-name-nondirectory buffer-file-name)))
-	      (user-error "Save not confirmed"))
 	  (save-restriction
 	    (widen)
 	    (save-excursion
@@ -6063,7 +6102,8 @@ Before and after saving the buffer, this function runs
                             "Directory `%s' does not exist; create? " dir))
 		          (make-directory dir t)
 		        (error "Canceled")))
-		    (setq setmodes (basic-save-buffer-1)))))
+		    (let ((files--agreed-stamp (files--agree-to-save-over agreed)))
+		      (setq setmodes (basic-save-buffer-1))))))
 	    ;; Now we have saved the current buffer.  Let's make sure
 	    ;; that buffer-file-coding-system is fixed to what
 	    ;; actually used for saving by binding it locally.
@@ -6601,6 +6641,11 @@ non-nil and if FN fails due to a missing file or directory."
       (apply fn args)
     (file-missing (or no-such (signal err)))))
 
+(defun file-goes-to-trash-p (filename trash)
+  "Whether deleting FILENAME with TRASH moves it to the trash.
+A remote host has none: its files are deleted."
+  (and trash delete-by-moving-to-trash (not (file-remote-p filename))))
+
 (defun delete-file (filename &optional trash)
   "Delete file named FILENAME.  If it is a symlink, remove the symlink.
 If file has multiple names, it continues to exist with the other names.
@@ -6610,7 +6655,7 @@ TRASH non-nil means to trash the file instead of deleting, provided
 When called interactively, TRASH is t if no prefix argument is given.
 With a prefix argument, TRASH is nil."
   (interactive (list (read-file-name
-                      (if (and delete-by-moving-to-trash (null current-prefix-arg))
+                      (if (file-goes-to-trash-p default-directory (null current-prefix-arg))
                           "Move file to trash: " "Delete file: ")
                       nil default-directory (confirm-nonexistent-file-or-buffer))
                      (null current-prefix-arg)))
@@ -6619,7 +6664,7 @@ With a prefix argument, TRASH is nil."
   (let* ((filename (expand-file-name filename))
          (handler (find-file-name-handler filename 'delete-file)))
     (cond (handler (funcall handler 'delete-file filename trash))
-          ((and delete-by-moving-to-trash trash) (move-file-to-trash filename))
+          ((file-goes-to-trash-p filename trash) (move-file-to-trash filename))
           (t (delete-file-internal filename)))))
 
 (defun delete-directory (directory &optional recursive trash)
@@ -6633,8 +6678,7 @@ When called interactively, TRASH is nil if and only if a prefix
 argument is given, and a further prompt asks the user for
 RECURSIVE if DIRECTORY is nonempty."
   (interactive
-   (let* ((trashing (and delete-by-moving-to-trash
-			 (null current-prefix-arg)))
+   (let* ((trashing (file-goes-to-trash-p default-directory (null current-prefix-arg)))
 	  (dir (expand-file-name
 		(read-directory-name
 		 (if trashing
@@ -6645,7 +6689,7 @@ RECURSIVE if DIRECTORY is nonempty."
 	   (if (directory-files	dir nil directory-files-no-dot-files-regexp)
 	       (y-or-n-p
 		(format-message "Directory `%s' is not empty, really %s? "
-                                dir (if trashing "trash" "delete")))
+                                dir (if (file-goes-to-trash-p dir (null current-prefix-arg)) "trash" "delete")))
 	     nil)
 	   (null current-prefix-arg))))
   ;; If default-directory is a remote directory, make sure we find its
@@ -6655,7 +6699,7 @@ RECURSIVE if DIRECTORY is nonempty."
     (cond
      (handler
       (funcall handler 'delete-directory directory recursive trash))
-     ((and delete-by-moving-to-trash trash)
+     ((file-goes-to-trash-p directory trash)
       ;; Move non-empty dir to trash only if recursive deletion was
       ;; requested.  This mimics the non-`delete-by-moving-to-trash'
       ;; case, where the operation fails in delete-directory-internal.
@@ -6682,14 +6726,6 @@ RECURSIVE if DIRECTORY is nonempty."
 			  files))
 		  directory-exists))
 	(files--force recursive #'delete-directory-internal directory))))))
-
-(defcustom remote-file-name-inhibit-delete-by-moving-to-trash nil
-  "Whether remote files shall be moved to the Trash.
-This overrules any setting of `delete-by-moving-to-trash'."
-  :version "30.1"
-  :group 'files
-  :group 'tramp
-  :type 'boolean)
 
 (defun file-equal-p (file1 file2)
   "Return non-nil if files FILE1 and FILE2 name the same file.
@@ -7076,7 +7112,8 @@ Non-file buffers need a custom `revert-buffer-function'; see
 Revert from auto-save file? ")))
            (file-name (if auto-save-p
                           buffer-auto-save-file-name
-                        buffer-file-name)))
+                        buffer-file-name))
+           old-time)
       (cond ((null file-name)
              (error "Buffer does not seem to be associated with any file"))
             ((or noconfirm
@@ -7095,7 +7132,8 @@ Revert from auto-save file? ")))
              ;; we should make another backup.
              (and (not auto-save-p)
                   (not (verify-visited-file-modtime (current-buffer)))
-                  (setq buffer-backed-up nil))
+                  (setq buffer-backed-up nil
+                        old-time (visited-file-modtime)))
              ;; Effectively copy the after-revert-hook status,
              ;; since after-find-file will clobber it.
              (let ((global-hook (default-value 'after-revert-hook))
@@ -7107,6 +7145,13 @@ Revert from auto-save file? ")))
                 (or revert-buffer-insert-file-contents-function
                     #'revert-buffer-insert-file-contents--default-function)
                 file-name auto-save-p)
+               ;; Undo knows the unmodified text by the file's time alone.
+               ;; If the new version has the old one's, no text before it
+               ;; is the file's: nil is the time of no version.
+               (when (and old-time (listp buffer-undo-list)
+                          (time-equal-p old-time (visited-file-modtime)))
+                 (dolist (entry buffer-undo-list)
+                   (when (eq (car-safe entry) t) (setcdr entry nil))))
                ;; Recompute the truename in case changes in symlinks
                ;; have changed the truename.
                (setq buffer-file-truename
@@ -8501,6 +8546,7 @@ only these files will be asked to be saved."
                (and (eq inhibit-file-name-operation operation)
                     inhibit-file-name-handlers)))
         (inhibit-file-name-operation operation)
+        (absolute-file-names-on-host nil) ; A quoted name is local.
         ;; Some operations respect file name handlers in
         ;; `default-directory'.  Because core function like
         ;; `call-process' don't care about file name handlers in

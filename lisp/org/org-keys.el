@@ -530,11 +530,11 @@ COMMANDS is a list of alternating OLDDEF NEWDEF command names."
 (org-defkey org-mode-map (kbd "C-x n s") #'org-narrow-to-subtree)
 (org-defkey org-mode-map (kbd "C-x n b") #'org-narrow-to-block)
 (org-defkey org-mode-map (kbd "C-x n e") #'org-narrow-to-element)
-
 ;;;; Remap usual Emacs bindings
 (org-remap org-mode-map
 	   'self-insert-command    'org-self-insert-command
 	   'delete-char            'org-delete-char
+	   'delete-forward-char    'org-delete-char
 	   'delete-backward-char   'org-delete-backward-char
 	   'kill-line              'org-kill-line
 	   'open-line              'org-open-line

@@ -634,6 +634,7 @@ instead of just updating them with the new/changed autoloads."
     ;; found, that at least a file will have been generated containing
     ;; the contents of EXTRA-DATA:
     (when (and extra-data (not (file-exists-p output-file)))
+      (setq output-file (expand-file-name output-file))
       (with-temp-buffer
         (insert (loaddefs-generate--rubric output-file nil t))
         (search-backward "\f")

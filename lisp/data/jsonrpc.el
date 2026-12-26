@@ -467,6 +467,11 @@ to the original request (normal or error) are ignored."
          id-and-timer
          canceled
          (throw-on-input nil)
+         (process (and (jsonrpc-process-connection-p connection)
+                       (jsonrpc--process connection)))
+         ;; Another turn's wait may run a timer of this request, out of
+         ;; TAG's reach: the wait below then finds RETVAL.
+         (leave (lambda () (condition-case nil (throw tag nil) (no-catch nil))))
          retval)
     (unwind-protect
         (catch tag
@@ -479,7 +484,7 @@ to the original request (normal or error) are ignored."
             :success-fn (lambda (result)
                           (unless canceled
                             (setq retval `(done ,result))
-                            (throw tag nil)))
+                            (funcall leave)))
             :error-fn
             (jsonrpc-lambda
                 (&key code message data)
@@ -487,12 +492,12 @@ to the original request (normal or error) are ignored."
                 (setq retval `(error (jsonrpc-error-code . ,code)
                                      (jsonrpc-error-message . ,message)
                                      (jsonrpc-error-data . ,data)))
-                (throw tag nil)))
+                (funcall leave)))
             :timeout-fn
             (lambda ()
               (unless canceled
                 (setq retval '(error (jsonrpc-error-message . "Timed out")))
-                (throw tag nil)))
+                (funcall leave)))
             `(,@(when (plist-member args :deferred) `(:deferred ,deferred))
               ,@(when (plist-member args :timeout) `(:timeout  ,timeout)))))
           (cond (cancel-on-input
@@ -504,7 +509,13 @@ to the original request (normal or error) are ignored."
                    (funcall cancel-on-input (car id-and-timer)))
                  (setq retval `(canceled ,cancel-on-input-retval)))
                 (t (let ((inhibit-quit nil))
-                     (while t (accept-process-output nil 30))))))
+                     ;; Named, PROCESS keeps its output for this turn: a
+                     ;; peer that read the answer would wait for the
+                     ;; events buffer, which this turn holds.
+                     (while (not retval)
+                       (accept-process-output
+                        (and process (process-live-p process) process)
+                        0.05))))))
       ;; In normal operation, continuations for error/success is
       ;; handled by `jsonrpc--continue'.  Timeouts also remove
       ;; the continuation...
@@ -936,11 +947,14 @@ TIMEOUT is nil)."
                           timeout nil
                           (lambda ()
                             (jsonrpc--remove connection id (list deferred buf))
-                            (jsonrpc--event
-                             connection 'internal
-                             :log-text (format "timed-out request '%s'" method)
-                             :id id)
-                            (when timeout-fn (funcall timeout-fn))))))))))
+                            ;; Logged last: in another turn the log waits for
+                            ;; a request that waits for TIMEOUT-FN.
+                            (unwind-protect
+                                (when timeout-fn (funcall timeout-fn))
+                              (jsonrpc--event
+                               connection 'internal
+                               :log-text (format "timed-out request '%s'" method)
+                               :id id))))))))))
     (when deferred
       (if (jsonrpc-connection-ready-p connection deferred)
           ;; Server is ready, we jump below and send it immediately.
