@@ -114,6 +114,14 @@ no longer than the light lasts, and not one that shows no more."
         (should (equal (funcall draw "c" "b" "a") "b\nsub"))
         (should (= (overlay-get (car romacs-agent-board--washed) 'romacs-glow-end) 2200))
         (should (= (length (seq-filter (lambda (o) (overlay-get o 'romacs-glow-end)) (overlays-in 1 (point-max)))) 1))
+        ;; A clone's draw must not put this board's light out.
+        (let ((light (car romacs-agent-board--washed)) (clone (clone-indirect-buffer " board-clone" nil)))
+          (unwind-protect
+              (progn (with-current-buffer clone
+                       (let ((inhibit-read-only t)) (romacs-agent-board--show-news nil))
+                       (should-not romacs-agent-board--washed))
+                     (should (overlay-buffer light)))
+            (kill-buffer clone)))
         (setq now 2300)
         (should-not (funcall draw "b" "a"))
         (romacs-agent-board--wash "b" 'romacs-ui-flash now)

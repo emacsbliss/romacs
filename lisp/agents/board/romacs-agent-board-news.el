@@ -60,6 +60,13 @@
                     (light (romacs-ui-glow (car bounds) (1- (cdr bounds)) 'romacs-flash :ms 1200 :face face :start start)))
           (list light id face start))))
 
+(defun romacs-agent-board--cloned ()
+  "Leave the wash under way to the board this one was cloned from."
+  (setq romacs-agent-board--washed nil))
+
+(add-hook 'clone-indirect-buffer-hook #'romacs-agent-board--cloned)
+(add-hook 'clone-buffer-hook #'romacs-agent-board--cloned)
+
 (defun romacs-agent-board--show-news (rows)
   "Wash the card of what is new in ROWS, drawn, since this board's last draw.
 A wash under way stays on its thread, wherever the draw put it."
