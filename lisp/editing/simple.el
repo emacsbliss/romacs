@@ -5944,6 +5944,17 @@ the latter, the string is not put on the kill ring."
   :group 'killing
   :version "28.1")
 
+(defun kill--interprogram-paste ()
+  "Read clipboard entries to save before a kill, oldest first."
+  (when (and save-interprogram-paste-before-kill interprogram-paste-function)
+    ;; Quitting a slow read must still record and publish the kill.
+    (let* ((paste (ignore-error quit (funcall interprogram-paste-function)))
+           (entries (if (listp paste) (reverse paste) (list paste))))
+      (when (or (not (numberp save-interprogram-paste-before-kill))
+                (< (seq-reduce #'+ (mapcar #'length entries) 0)
+                   save-interprogram-paste-before-kill))
+        entries))))
+
 (defun kill-new (string &optional replace)
   "Make STRING the latest kill in the kill ring.
 Set `kill-ring-yank-pointer' to point to it.
@@ -5969,28 +5980,10 @@ argument should still be a \"useful\" string for such uses."
 	         (equal-including-properties string (car kill-ring)))
       (if (fboundp 'menu-bar-update-yank-menu)
 	  (menu-bar-update-yank-menu string (and replace (car kill-ring)))))
-    (when save-interprogram-paste-before-kill
-      (let ((interprogram-paste
-             (and interprogram-paste-function
-                  ;; On X, the selection owner might be slow, so the user might
-                  ;; interrupt this. If they interrupt it, we want to continue
-                  ;; so we become selection owner, so this doesn't stay slow.
-                  (if (eq (window-system) 'x)
-                      (ignore-error quit (funcall interprogram-paste-function))
-                    (funcall interprogram-paste-function)))))
-        (when interprogram-paste
-          (setq interprogram-paste
-                (if (listp interprogram-paste)
-                    ;; Use `reverse' to avoid modifying external data.
-                    (reverse interprogram-paste)
-		  (list interprogram-paste)))
-          (when (or (not (numberp save-interprogram-paste-before-kill))
-                    (< (seq-reduce #'+ (mapcar #'length interprogram-paste) 0)
-                       save-interprogram-paste-before-kill))
-            (dolist (s interprogram-paste)
-	      (unless (and kill-do-not-save-duplicates
-                           (equal-including-properties s (car kill-ring)))
-	        (push s kill-ring)))))))
+    (dolist (s (kill--interprogram-paste))
+      (unless (and kill-do-not-save-duplicates
+                   (equal-including-properties s (car kill-ring)))
+        (push s kill-ring)))
     (unless (and kill-do-not-save-duplicates
 	         (equal-including-properties string (car kill-ring)))
       (if (and replace kill-ring)

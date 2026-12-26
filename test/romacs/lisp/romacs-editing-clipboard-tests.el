@@ -60,4 +60,17 @@
         (fset 'romacs--clipboard-text read-function)
         (fset 'romacs--clipboard-set write-function)))))
 
+(ert-deftest clipboard-quit-during-import-still-finishes-kill ()
+  (with-temp-buffer
+    (let* ((kill-ring nil) (kill-ring-yank-pointer nil)
+           (last-command nil) (published nil)
+           (save-interprogram-paste-before-kill t)
+           (interprogram-paste-function (lambda () (signal 'quit nil)))
+           (interprogram-cut-function (lambda (text) (setq published text))))
+      (insert "line\n")
+      (goto-char (point-min))
+      (condition-case nil (kill-line) (quit nil))
+      (should (equal (list (buffer-string) kill-ring published)
+                     '("\n" ("line") "line"))))))
+
 ;;; romacs-editing-clipboard-tests.el ends here
