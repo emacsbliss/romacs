@@ -79,6 +79,14 @@ Return the text, or the error and the text."
                (expected (concat (buffer-substring 1 z) (buffer-substring (1+ z) (point-max)))))
           (should (equal (undo-group-region--undo z (1+ z) 2) expected)))))))
 
+(ert-deftest undo-group-region-replays-after-prefix-deletion ()
+  (undo-group-region--in "x\nabc\nx\ndef\n"
+    (flush-lines "^x")
+    (undo-boundary)
+    (goto-char (point-min))
+    (delete-char 1)
+    (should (equal (undo-group-region--undo 3 5) "bc\nx\ndef\n"))))
+
 (ert-deftest undo-group-region-covering-the-group ()
   (undo-group-region--in undo-group-region--text
     (flush-lines "^x")

@@ -4,6 +4,16 @@
 (require 'cl-lib)
 (require 'replace)
 
+(ert-deftest replace-regexp-adjacent-match-respects-region ()
+  (dolist (case '((".." "abcd" "XX" 4 "XXcd")
+                  ("..\\|." "abcd" "XX" 4 "XXXXd")
+                  ("\\(ab\\)*" "ababab" "X" 6 "Xab")))
+    (pcase-let ((`(,regexp ,text ,replacement ,limit ,expected) case))
+      (with-temp-buffer
+        (insert text)
+        (perform-replace regexp replacement nil t nil nil nil 1 limit)
+        (should (equal (buffer-string) expected))))))
+
 (ert-deftest replace-kill-matching-lines-modification-hooks ()
   "A hook attached to a later span must not transform earlier kills."
   (dolist (kind '(overlay property))

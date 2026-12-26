@@ -162,7 +162,8 @@ the loop's own wait counts as idle."
 
 (defun omarchy--note-theme (theme)
   "From `enable-theme-functions': a colour scheme THEME loaded by hand pauses following."
-  (when (and (not omarchy--following) (not (eq theme 'user)) (romacs-theme--colour-scheme-p theme))
+  (when (and (not omarchy--following) (not (bound-and-true-p romacs-theme-preview--faces))
+             (not (eq theme 'user)) (romacs-theme--colour-scheme-p theme))
     (setq omarchy-mode-paused t)
     (unless omarchy--pause-told
       (setq omarchy--pause-told t)

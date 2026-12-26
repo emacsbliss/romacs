@@ -110,6 +110,15 @@ Nor does a `set' of a computed name write what a list beside it names."
                    ("romacs-owntest-asks" "8 warning: in romacs-owntest-both-p: a predicate writes `romacs-owntest--seen'")
                    ("romacs-owntest-asks" "9 warning: in romacs-owntest-argument-p: a predicate writes `x'")))))
 
+(ert-deftest romacs-lint-own-tests-reversing-an-argument ()
+  (let ((hits (romacs-lint-own-tests--said
+               "a predicate writes"
+               '("lisp/ui/romacs-owntest-flip.el"
+                 "(defun romacs-owntest-reversed-p (x y) (equal (nreverse x) y))"
+                 "(defun romacs-owntest-copy-p (x y) (equal (nreverse (copy-sequence x)) y))"))))
+    (should (= (length hits) 1))
+    (should (string-search "romacs-owntest-reversed-p" (cadar hits)))))
+
 (ert-deftest romacs-lint-own-tests-guard-of-host ()
   "A guard is settled once the generation of hosts began with its primitive.
 A younger one may be missing from a host that runs this Lisp."

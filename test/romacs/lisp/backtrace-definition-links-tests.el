@@ -12,6 +12,15 @@
 ;; buffer links each frame's function to the file a fresh search finds.
 ;; The string `backtrace-to-string' makes drops the links, and searches none.
 
+(ert-deftest backtrace-eval-region-after-source-death ()
+  (with-temp-buffer
+    (insert "(progn (kill-buffer (current-buffer)) (throw 'captured (condition-case err (backtrace-get-frames) (error err))))")
+    (let* ((frames (catch 'captured (eval-region (point-min) (point-max))))
+           (frame (and (backtrace-frame-p (car frames)) (cl-find 'eval-region frames :key #'backtrace-frame-fun))))
+      (should (backtrace-frame-p (car frames)))
+      (should frame)
+      (should-not (backtrace-frame-buffer frame)))))
+
 (defvar backtrace-links-tests--searches nil
   "The objects `symbol-file' was asked about, newest first.")
 

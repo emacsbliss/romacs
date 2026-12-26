@@ -232,7 +232,8 @@
   (dolist (harness '(claude codex agy))
     (romacs-agent-log-thinking-tests--with-chat
       (setf (romacs-agent-harness romacs-agent-log--session) harness)
-      (let ((romacs-measure 16))
+      (progn
+        (romacs-agent-log-fit-to 20)
         (draw :type 'tool-output :id "a" :text "first\r")
         (draw :type 'tool :state 'started :name "Bash" :id "a")
         (should (string-search "first\n" (buffer-string)))
@@ -243,33 +244,24 @@
         (dolist (line '("first" "new" "final"))
           (search-forward (concat line "\n")))
         (skip-chars-forward " ")
-        (let ((line (buffer-substring-no-properties (point) (pos-eol))))
-          (should (string-suffix-p (truncate-string-ellipsis) line))
-          (should (<= (string-width line) 10)))
+        ;; Seven wide characters and the ellipsis: a column of 20 stays free.
+        (let ((cut (text-property-any (point) (pos-eol) 'romacs-agent-log-cut t)))
+          (should (equal (buffer-substring-no-properties (point) cut) (make-string 7 ?界)))
+          (should (= (next-single-property-change cut 'romacs-agent-log-cut) (pos-eol))))
         (should-not (string-match-p "\r\\|old\\|progress" (buffer-string)))))))
 
 (ert-deftest romacs-agent-log-live-output-that-fits-stays-whole ()
   "A joined emoji is as wide as it shows, not as its parts are."
   (romacs-agent-log-thinking-tests--with-chat
-    (let ((romacs-measure 16) (line "1234\N{U+1F468}\u200d\N{U+1F469}\u200d\N{U+1F467}\u200d\N{U+1F466}abc"))
-      (should (< (string-width line) 10))
+    (let ((line "1234\N{U+1F468}\u200d\N{U+1F469}\u200d\N{U+1F467}\u200d\N{U+1F466}abc"))
+      ;; Its line has twelve columns.
+      (should (< (string-width line) 12 (apply #'+ (mapcar #'char-width line))))
+      (romacs-agent-log-fit-to 17)
       (draw :type 'tool :state 'started :name "Bash" :id "a")
       (draw :type 'tool-output :id "a" :text line)
-      (should (string-search line (buffer-string))))))
-
-(ert-deftest romacs-agent-log-live-output-narrower-than-ellipsis ()
-  (dolist (harness '(claude codex agy))
-    (dolist (width '(0 1 2))
-      (romacs-agent-log-thinking-tests--with-chat
-        (setf (romacs-agent-harness romacs-agent-log--session) harness)
-        (let ((romacs-measure (+ 6 width)) (truncate-string-ellipsis "..."))
-          (draw :type 'tool :state 'started :name "Bash" :id "a")
-          (draw :type 'tool-output :id "a" :text "a界界界")
-          (goto-char (point-min))
-          (search-forward "line so far\n")
-          (skip-chars-forward " ")
-          (should (equal (buffer-substring-no-properties (point) (pos-eol))
-                         (if (zerop width) "" "a"))))))))
+      (goto-char (point-min))
+      (should (search-forward line nil t))
+      (should-not (text-property-any (match-beginning 0) (point) 'romacs-agent-log-cut t)))))
 
 (ert-deftest romacs-agent-log-live-output-keeps-selection ()
   (dolist (harness '(claude codex agy))

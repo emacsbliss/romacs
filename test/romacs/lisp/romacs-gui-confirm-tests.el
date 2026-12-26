@@ -108,6 +108,18 @@
       (romacs-gui-confirm-tests--time-up)
       (should-not (romacs-gui-confirm-tests--shown)))))
 
+(ert-deftest romacs-gui-confirm-protects-a-recovered-non-file-buffer ()
+  (romacs-gui-confirm-tests--with-toasts
+    (let ((romacs-gui-quit-requested nil) cleared)
+      (insert "unsaved recovery")
+      (setq-local buffer-offer-save t)
+      (cl-letf (((symbol-function 'romacs-checkpoint--clear) (lambda () (setq cleared t))))
+        (romacs-gui-quit)
+        (should romacs-gui-pending)
+        (romacs-gui-answer-no)
+        (should-not cleared)
+        (should-not romacs-gui-quit-requested)))))
+
 (ert-deftest romacs-gui-confirm-asks-one-question-at-a-time ()
   (romacs-gui-confirm-tests--with-toasts
     (let ((romacs-layer-toast-max 3))

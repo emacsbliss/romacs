@@ -214,6 +214,8 @@ pub(crate) struct CaseFold {
     /// `UNREAD` until one is asked for.
     two_bytes: Vec<u32>,
     other: std::collections::HashMap<u32, u32>,
+    /// What characters are without accents too.
+    accentless: fzf::Folded,
 }
 
 /// No character's code.
@@ -225,6 +227,9 @@ impl CaseFold {
         (0..).zip(self.ascii).all(|(c, folded): (u8, u32)| folded == u32::from(c.to_ascii_lowercase()))
     }
 }
+
+/// What `fzf::Corpus` reads accentless text folded with.
+type AccentlessFold<'a> = (&'a mut fzf::Folded, &'a mut dyn FnMut(u32) -> std::result::Result<u32, Fault>);
 
 struct OrderlessRegexps {
     matcher: Option<crate::regexp::StringMatcher>,
@@ -274,7 +279,8 @@ impl Leaf<'_> {
         let canon = self.completion_case_canon()?;
         let native = self.native_case_mapping(canon, 2);
         let mut fold = CaseFold { canon, native, ascii: [0; 128],
-                                  two_bytes: vec![UNREAD; 0x800], other: std::collections::HashMap::new() };
+                                  two_bytes: vec![UNREAD; 0x800], other: std::collections::HashMap::new(),
+                                  accentless: fzf::Folded::default() };
         for c in 0_u32..128 { fold.ascii[c as usize] = self.canon_code(&fold, c)?; }
         Ok(fold)
     }
@@ -359,23 +365,15 @@ impl Leaf<'_> {
 }
 
 impl Leaf<'_> {
-    /// QUERY compiled to fzf terms (`fzf`).  CASE is `smart` (a
+    /// QUERY compiled to fzf terms (`fzf`) without their accents, for
+    /// candidates decoded without theirs.  CASE is `smart` (a
     /// term with an upper-case letter respects case, others ignore it),
     /// nil (all respect it) or anything else (all ignore it).  The
     /// folding, when a term ignores case, comes back to decode the
     /// candidates with.
     pub(crate) fn fzf_query(&mut self, query: Value, case: Value, mode: fzf::Mode)
         -> std::result::Result<(fzf::Query, Option<CaseFold>), Fault> {
-        let mut query = self.fzf_terms(query, case, mode)?;
-        let mut fold = None;
-        self.fzf_fold(&mut query, &mut fold)?;
-        Ok((query, fold))
-    }
-
-    /// `fzf_query` for candidates decoded without their accents.
-    pub(crate) fn fzf_accentless_query(&mut self, query: Value, case: Value)
-        -> std::result::Result<(fzf::Query, Option<CaseFold>), Fault> {
-        let mut typed = self.fzf_terms(query, case, fzf::Mode::Fuzzy)?;
+        let mut typed = self.fzf_terms(query, case, mode)?;
         let (mut query, mut fold) = (typed.accentless(), None);
         self.fzf_fold(&mut typed, &mut fold)?;
         self.fzf_fold(&mut query, &mut fold)?;
@@ -403,25 +401,10 @@ impl Leaf<'_> {
         fold.map(|case| (case.canon, case.native))
     }
 
-    /// Add STRING's characters to CORPUS, folded too when FOLD, and without
-    /// their accents where it has any.
+    /// Add STRING to CORPUS as a candidate, folded too when FOLD, and once
+    /// more without its accents where it has any.
     pub(crate) fn fzf_decode(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
         -> std::result::Result<(), Fault> {
-        let ascii = self.fzf_extend(corpus, fold, string)?;
-        if !ascii && let Some(texts) = corpus.strip() && fold.is_some() {
-            for i in texts.folded.len()..texts.original.len() {
-                let folded = self.fold_code(fold.as_mut(), texts.original[i])?;
-                texts.folded.push(folded);
-            }
-        }
-        corpus.end();
-        Ok(())
-    }
-
-    /// `fzf_decode` of STRING as more of the candidate CORPUS is at, accents
-    /// and all; whether it is ASCII.
-    pub(super) fn fzf_extend(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
-        -> std::result::Result<bool, Fault> {
         let start = corpus.original.len();
         let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
         let ascii = view.bytes().is_ascii();
@@ -430,15 +413,37 @@ impl Leaf<'_> {
         } else {
             corpus.original.extend(view.chars());
         }
-        if let Some(case) = fold.as_mut() {
+        if let Some(case) = fold {
             for i in start..corpus.original.len() {
                 let c = corpus.original[i];
                 let folded = match case.ascii.get(c as usize) { Some(&f) => f, None => self.fold_code(Some(&mut *case), c)? };
                 corpus.folded.push(folded);
             }
         }
-        Ok(ascii)
+        if !ascii {
+            self.fzf_accentless(fold, |fold| corpus.strip(fold))?;
+        }
+        corpus.end();
+        Ok(())
     }
+
+    /// Add STRING, without its accents only, to the candidate CORPUS is at.
+    pub(super) fn fzf_extend(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
+        -> std::result::Result<(), Fault> {
+        let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
+        self.fzf_accentless(fold, |fold| corpus.extend_accentless(view.chars(), fold))
+    }
+
+    /// READ text without its accents, given what folds it when FOLD.
+    fn fzf_accentless(&self, fold: &mut Option<CaseFold>, read: impl FnOnce(Option<AccentlessFold<'_>>) -> std::result::Result<(), Fault>)
+        -> std::result::Result<(), Fault> {
+        let Some(case) = fold else { return read(None) };
+        let mut kept = std::mem::take(&mut case.accentless);
+        let done = read(Some((&mut kept, &mut |code| self.fold_code(Some(&mut *case), code))));
+        case.accentless = kept;
+        done
+    }
+
     /// A completion walk's INPUT, read once for the walk: what each
     /// candidate's prefix is compared with.
     pub(crate) fn completion_input(&self, input: Value, compares: bool) -> std::result::Result<CompletionInput, Fault> {

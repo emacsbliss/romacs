@@ -125,7 +125,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (let ((window (split-window-right)))
           (set-window-buffer window (current-buffer))
           (romacs--run-window-change-functions)
-          (should (= (funcall drawn) (window-body-width window))))))))
+          (should (= (funcall drawn) (window-max-chars-per-line window))))))))
 
 (ert-deftest romacs-agent-log-tables-refits-when-the-narrower-window-switches-away ()
   (romacs-agent-log-tables-tests--with nil
@@ -138,13 +138,13 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
               (switch-to-buffer chat)
               (let* ((wide (selected-window))
                      (narrow (split-window-right (- (window-total-width) 25)))
-                     (width (window-body-width wide))
+                     (width (window-max-chars-per-line wide))
                      (source (concat "| A | B |\n|---|---|\n| one | " (make-string 90 ?b) " |\n"))
                      (grid (lambda (columns)
                              (substring-no-properties (romacs-agent-log-tables--grid source columns)))))
                 (reply source)
                 (romacs--run-window-change-functions)
-                (should (string-search (funcall grid (window-body-width narrow)) (transcript)))
+                (should (string-search (funcall grid (window-max-chars-per-line narrow)) (transcript)))
                 (set-window-buffer narrow other)
                 (romacs--run-window-change-functions)
                 (should (string-search (funcall grid width) (transcript)))))
@@ -609,7 +609,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
           (with-temp-buffer
             (let ((control (current-buffer)))
               (with-current-buffer chat
-                (cl-letf (((symbol-function 'window-body-width)
+                (cl-letf (((symbol-function 'window-max-chars-per-line)
                            (lambda (&rest _) body-width)))
                   (set-window-buffer (selected-window) chat)
                   (romacs-agent-log-fit)

@@ -56,7 +56,7 @@
                                                 beg end)))
             (should expected)
             (should (= 1 (romacs-c-ts-range-tests--calls beg end)))
-            (should (equal expected c-ts-mode--for-each-tail-ranges))))))))
+            (should (equal expected (c-ts-mode--for-each-tail-positions)))))))))
 
 (ert-deftest romacs-c-ts-range-wide-query-respects-parser-views ()
   (skip-unless (treesit-language-available-p 'c))
@@ -74,3 +74,18 @@
             (should (= 1 (romacs-c-ts-range-tests--calls (point-min) (point-max))))
             (should c-ts-mode--for-each-tail-ranges))
         (kill-buffer indirect)))))
+
+(ert-deftest romacs-c-ts-indent-keeps-distant-macro-excluded ()
+  (let ((c-ts-mode-emacs-sources-support t))
+    (with-temp-buffer
+      (insert "int x;\n" (make-string 2000 ?\n) "FOR_EACH_TAIL(int) outside;\n")
+      (c-ts-mode)
+      (treesit-update-ranges)
+      (goto-char (point-min))
+      (search-forward "x")
+      (insert "yz")
+      (treesit-indent)
+      (let ((partial (treesit-parser-included-ranges (treesit-parser-create 'c))))
+        (treesit-update-ranges)
+        (should partial)
+        (should (equal partial (treesit-parser-included-ranges (treesit-parser-create 'c))))))))
