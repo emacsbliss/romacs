@@ -225,12 +225,42 @@ fn line_numbers_stay_as_a_measured_window_grows() {
     let mut widths = vec![];
     for step in 0..12 {
         widen(&mut h, 190 + step);
-        shown(&mut h);
-        widths.push(h.eval("(list (window-body-width nil t) (line-number-display-width))"));
+        let paint = h.paint();
+        assert!(paint.glyphs.iter().any(|g| g.5 == GlyphRowRole::LineNumber));
+        widths.push((paint.window_width, h.eval("(list (window-body-width nil t) (line-number-display-width))")));
     }
     widths.dedup();
-    assert_eq!(widths.len(), 1, "{widths:?}");
-    assert!(!widths[0].ends_with(" 0)"), "{widths:?}");
+    let width = 10 * h.vm.canonical_cell().1;
+    assert_eq!(widths, [(width, format!("({width} 0)"))]);
+}
+
+/// A split gives up the page, but keeps its numbers without a ground.
+/// Both widths follow a filtered change of the window's default face.
+#[test]
+fn the_page_and_its_numbers_follow_the_windows_font() {
+    let mut h = beside();
+    h.eval("(setq-local romacs-measure 30 display-line-numbers t
+            face-remapping-alist '((default (:filtered (:window zoom-me t) (:height 1.5)) default)))");
+    let measure = |h: &mut Hosted| {
+        let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
+        let window = &frame.windows[0];
+        let numbers = window.snapshot.line_numbers.as_ref().unwrap();
+        (window.x, window.snapshot.width, numbers.width)
+    };
+    let (left, width, ground) = measure(&mut h);
+    let column = h.vm.canonical_cell().1;
+    assert_eq!((left, ground), (8 + 4 * column, 0));
+    h.eval("(set-window-parameter nil 'zoom-me t)");
+    let zoom = h.eval("(window-font-width)").parse::<u32>().unwrap();
+    assert!(zoom > column);
+    let narrow = width - 4 * (zoom - column);
+    assert_eq!(measure(&mut h), (8 + 4 * zoom, narrow, 0));
+    h.eval("(setq romacs-measure nil)");
+    assert_eq!(measure(&mut h), (8 + 4 * zoom, narrow, 4 * zoom));
+    h.eval("(progn (delete-other-windows) (setq romacs-measure 30))");
+    assert_eq!(measure(&mut h).1, 30 * zoom);
+    h.eval("(set-window-parameter nil 'zoom-me nil)");
+    assert_eq!(measure(&mut h).1, 30 * column);
 }
 
 /// What divides and resizes windows counts the room a measure leaves:

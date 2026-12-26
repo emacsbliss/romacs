@@ -51,20 +51,23 @@ fn a_column_after_a_tab_in_a_continued_row_is_the_one_clicked() {
 /// character, never jumping to the end of the line.
 #[test]
 fn goal_past_truncated_row_stops_at_first_truncated_char() {
-    let mut h = hosted();
+    let mut h = windowed();
     h.eval(r#"(progn (erase-buffer) (kill-all-local-variables)
-          (setq truncate-lines t auto-hscroll-mode nil)
+          (setq truncate-lines t auto-hscroll-mode nil display-line-numbers t)
           (insert (make-string 200 ?a) "\n") (goto-char 1) (set-window-start nil 1))"#);
-    h.paint();
-    // `window-body-width' counts usable text columns (leaving one column for '$'),
-    // so positions 1..=cols fit and pos (cols + 1) is the first truncated char.
-    let edge = h.eval("(window-body-width)").parse::<i64>().unwrap() + 1;
+    // With no fringe the truncation mark uses the last column of text.
+    let first_hidden = |h: &mut Hosted| {
+        let paint = h.paint();
+        assert!(paint.glyphs.iter().any(|g| g.5 == GlyphRowRole::LineNumber));
+        paint.glyphs.iter().filter(|g| g.0 == 'a' && g.5 == GlyphRowRole::Text).count() + 1
+    };
+    let edge = first_hidden(&mut h);
+    assert_eq!(edge.to_string(), h.eval("(window-body-width)"));
     assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion '(200 . 0)) (point))"), format!("{edge}"));
-    // With a right fringe, clicking on the right fringe stops at the first truncated char
-    // (and returns a valid posn with positive cursor dimensions, not EOL with 0x0).
+    // The fringe carries the mark instead. A click there also finds the first hidden character.
     h.eval("(set-window-fringes nil 10 10)");
-    h.paint();
-    let fringe_edge = h.eval("(window-body-width)").parse::<i64>().unwrap() + 1;
+    let fringe_edge = first_hidden(&mut h);
+    assert_eq!(fringe_edge.to_string(), h.eval("(1+ (window-body-width))"));
     let fringe_x = h.eval("(window-body-width nil t)");
     assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion '(200 . 0)) (point))"), format!("{fringe_edge}"));
     let fringe_posn = h.eval(&format!("(let ((p (posn-at-x-y {fringe_x} 0))) (list (nth 5 p) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))"));
@@ -76,29 +79,30 @@ fn goal_past_truncated_row_stops_at_first_truncated_char() {
 /// digit-count boundary.
 #[test]
 fn display_line_numbers_motion_never_errors_or_shifts_across_digits() {
-    let mut h = hosted();
+    let mut h = windowed();
     h.eval(r#"(progn (erase-buffer) (kill-all-local-variables) (setq truncate-lines t)
           (dotimes (_ 120) (insert "0123456789\n")) (goto-char 1) (set-window-start nil 1))"#);
     h.paint();
-    // Unsupported line-number settings must not error in line-number-display-width or vertical-motion.
+    // The width of a digit on the current line cannot shift the text.
     for setup in [
         "(setq display-line-numbers 'visual)",
-        "(setq display-line-numbers t display-line-numbers-offset 5)",
-        "(setq display-line-numbers t display-line-numbers-widen t)",
+        "(setq display-line-numbers 'relative)",
+        "(setq display-line-numbers t display-line-numbers-width 5)",
         "(setq display-line-numbers t) (internal-set-lisp-face-attribute 'line-number :height 200 nil)",
     ] {
         h.eval(&format!("(progn (kill-all-local-variables) (setq truncate-lines t) (internal-set-lisp-face-attribute 'line-number :height 'unspecified nil) {setup})"));
-        h.paint();
+        assert!(h.paint().glyphs.iter().any(|g| g.5 == GlyphRowRole::LineNumber));
         assert_eq!(h.eval("(progn (goto-char 1) (list (line-number-display-width t) (vertical-motion '(5 . 1)) (- (point) (line-beginning-position))))"),
                    "(0 1 5)", "{setup}");
     }
-    // Across the 2-digit / 3-digit boundary: window-start at line 70 (2 digits in a 20-line window),
-    // target at line 85 (where Span::Lines from line 85 sizes 3 digits).
-    h.eval(r"(progn (kill-all-local-variables) (setq truncate-lines t display-line-numbers t)
+    // The same column before and after the first three-digit line.
+    h.eval(r"(progn (kill-all-local-variables) (setq truncate-lines t display-line-numbers t display-line-numbers-width 1)
           (internal-set-lisp-face-attribute 'line-number :height 'unspecified nil)
-          (goto-char (+ 1 (* 69 11))) (set-window-start nil (point)))");
-    h.paint();
-    assert_eq!(h.eval("(progn (goto-char (+ 1 (* 69 11) 5)) (vertical-motion '(5.0 . 15)) (- (point) (line-beginning-position)))"), "5");
+          (goto-char 1) (set-window-start nil 1))");
+    let width = h.paint().window_width;
+    h.eval("(progn (goto-char (+ 1 (* 89 11))) (set-window-start nil (point)))");
+    assert_eq!(h.paint().window_width, width);
+    assert_eq!(h.eval("(progn (goto-char (+ 1 (* 89 11) 5)) (vertical-motion '(5.0 . 15)) (- (point) (line-beginning-position)))"), "5");
     assert_eq!(h.eval("(progn (vertical-motion '(5.0 . -15)) (- (point) (line-beginning-position)))"), "5");
 }
 
@@ -144,11 +148,11 @@ fn posn_at_x_y_on_short_line_under_hscroll_keeps_row_and_size() {
     }
 }
 
-/// Clicking the line-number gutter or left fringe of a horizontally
+/// Clicking a line number or left fringe of a horizontally
 /// scrolled window lands on the row's first visible character with real
 /// row, col and dimensions, never off-screen to the left.
 #[test]
-fn posn_at_x_y_on_gutter_or_left_fringe_under_hscroll_lands_on_first_visible_char() {
+fn posn_at_x_y_on_number_or_left_fringe_under_hscroll_lands_on_first_visible_char() {
     let mut h = hosted();
     h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
     assert!(h.vm.open_display());
@@ -157,12 +161,14 @@ fn posn_at_x_y_on_gutter_or_left_fringe_under_hscroll_lands_on_first_visible_cha
           (dotimes (_ 10) (insert (make-string 200 ?a) "\n"))
           (set-window-fringes nil 10 10)
           (goto-char 60) (set-window-start nil 1) (set-window-hscroll nil 50))"#);
-    h.paint();
+    let paint = h.paint();
+    let digit = paint.glyphs.iter().find(|g| g.5 == GlyphRowRole::LineNumber && g.0 == '6').unwrap();
+    let x = px::truncate(digit.1 + digit.3 / 2.0);
     // Row 5 (line 6) starts at 1 + 5 * 201 = 1006; hscroll 50 puts col 50 at 1056.
     let expected = 1 + 5 * 201 + 50;
-    let gutter = h.eval("(let ((p (posn-at-x-y 10 (+ 2 (* 5 (frame-char-height)))))) (list (nth 1 p) (nth 6 p) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))");
-    assert_eq!(gutter, format!("({expected} (50 . 5) t t)"), "line-number gutter click");
-    let fringe = h.eval("(let ((p (posn-at-x-y 2 (+ 2 (* 5 (frame-char-height))) nil t))) (list (nth 1 p) (nth 5 p) (cdr (nth 6 p)) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))");
+    let number = h.eval(&format!("(let ((p (posn-at-x-y {x} (+ 2 (* 5 (frame-char-height))) nil t))) (list (nth 1 p) (nth 6 p) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))"));
+    assert_eq!(number, format!("({expected} (50 . 5) t t)"), "line-number click");
+    let fringe = h.eval("(let ((p (posn-at-x-y (- (car (window-edges nil t nil t)) 2) (+ 2 (* 5 (frame-char-height))) nil t))) (list (nth 1 p) (nth 5 p) (cdr (nth 6 p)) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))");
     assert_eq!(fringe, format!("(left-fringe {expected} 5 t t)"), "left-fringe click");
 }
 
@@ -414,11 +420,11 @@ fn just_visible_keeps_start_across_invisible_fold_taller_than_window() {
 
 #[test]
 fn scroll_preserve_utf8_line_numbers_and_offscreen() {
-    let mut h = hosted();
+    let mut h = windowed();
     h.eval(r#"(progn (erase-buffer) (kill-all-local-variables) (setq scroll-preserve-screen-position t display-line-numbers t)
           (dotimes (i 160) (insert (propertize (format "L%03d café naïve résumé αβγδ 0123456789\n" i) 'face 'bold)))
           (goto-char 1) (forward-line 4) (forward-char 8) (set-window-start nil 1))"#);
-    h.paint();
+    assert!(h.paint().glyphs.iter().any(|g| g.5 == GlyphRowRole::LineNumber));
     assert_eq!(h.eval("(let ((c0 (- (point) (line-beginning-position)))) (scroll-up) (let ((c1 (- (point) (line-beginning-position)))) (scroll-down) (list c0 c1 (- (point) (line-beginning-position)))))"), "(8 8 8)");
     h.eval("(progn (goto-char 1) (set-window-start nil 5000 t))");
     assert_eq!(h.eval("(progn (scroll-up) (> (window-start) 1))"), "t");

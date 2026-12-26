@@ -446,28 +446,53 @@ pub const fn window_dividers(
 pub struct Sides {
     pub margins: [u32; 2],
     /// How much of each margin, on the far side of the rest of it, is only
-    /// what centring the text leaves empty.
+    /// for its numbers and centring the text.
     pub room: [u32; 2],
+    /// Pixels of left room reserved for line numbers, zero if they did not fit.
+    pub numbers: u32,
     pub fringes: [u32; 2],
     /// The fringes stand outside the margins, not between them and the text.
     pub fringes_outside_margins: bool,
     pub divider: u32,
 }
 
+/// What a window's buffer asks to have beside its text, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Asks {
+    /// The most its lines take; none for all there is.
+    pub page: Option<u32>,
+    /// What its line numbers take, left of its margin and fringe.
+    pub numbers: u32,
+    /// The least its text takes before it gives up its numbers.
+    pub least: u32,
+}
+
 impl Sides {
+    /// Leave a column after the digits where no fringe separates them from the text.
+    #[must_use]
+    pub const fn number_gap(self, column: u32) -> u32 {
+        if self.fringes[0] == 0 || self.fringes_outside_margins { column } else { 0 }
+    }
+
     /// MARGINS, in columns COLUMN wide, as pixels.
     #[must_use]
     pub fn margin_pixels(margins: [u32; 2], column: u32) -> [u32; 2] { margins.map(|columns| columns.saturating_mul(column)) }
 
-    /// The sides of a window WIDTH wide whose text takes MEASURE pixels at
-    /// most: what it leaves over widens the margins alike, an odd pixel on
-    /// the right.
+    /// The sides of a window WIDTH wide with what it ASKS beside its text.
+    /// What the text leaves over is shared alike, an odd pixel on the right,
+    /// until the left has only room for its numbers. A window too narrow for
+    /// both gives up its numbers.
     #[must_use]
-    pub fn centred(self, width: u32, measure: Option<u32>) -> Self {
-        let Some(measure) = measure else { return self };
-        let (rest, [left, right]) = (self.shown_width(width).saturating_sub(measure), self.margins);
-        let room = [rest / 2, rest.div_ceil(2)];
-        Self { margins: [left + room[0], right + room[1]], room, ..self }
+    pub fn beside(self, width: u32, asks: Asks) -> Self {
+        let Asks { page, numbers, least } = asks;
+        if page.is_none() && numbers == 0 { return self; }
+        let shown = self.shown_width(width);
+        let numbers = if numbers <= shown.saturating_sub(least) { numbers } else { 0 };
+        let text = page.map_or(shown, |page| page.min(shown)).min(shown - numbers);
+        let before = ((shown - text) / 2).max(numbers);
+        let room = [before, shown - text - before];
+        let [left, right] = self.margins;
+        Self { margins: [left + room[0], right + room[1]], room, numbers, ..self }
     }
 
     /// Where the text starts, from the window's left edge.
@@ -905,13 +930,14 @@ mod tests {
     fn a_measure_centres_the_text_and_leaves_what_the_sides_already_take() {
         use Part::{LeftFringe, LeftMargin, RightFringe, RightMargin, Text};
         let bare = Sides::default();
-        assert_eq!(bare.centred(961, Some(720)).margins, [120, 121]);
-        assert_eq!([719, 720, 721, 722].map(|width| bare.centred(width, Some(720)).margins), [[0, 0], [0, 0], [0, 1], [1, 1]]);
-        assert_eq!(bare.centred(961, None), bare);
+        let page = |page| Asks { page: Some(page), ..Asks::default() };
+        assert_eq!(bare.beside(961, page(720)).margins, [120, 121]);
+        assert_eq!([719, 720, 721, 722].map(|width| bare.beside(width, page(720)).margins), [[0, 0], [0, 0], [0, 1], [1, 1]]);
+        assert_eq!(bare.beside(961, Asks::default()), bare);
         let sides = Sides { margins: [30, 50], fringes: [8, 8], divider: 5, ..bare };
-        let wide = sides.centred(961, Some(720));
+        let wide = sides.beside(961, page(720));
         assert_eq!((wide.margins, wide.start(), wide.body_width(961)), ([100, 120], 108, 720));
-        assert_eq!(sides.centred(40, Some(720)), sides, "a window its sides already fill");
+        assert_eq!(sides.beside(40, page(720)), sides, "a window its sides already fill");
         // The room past the margins it was given is the text's.
         assert_eq!([0, 69, 70, 99, 100, 108, 828, 836, 885, 886, 955].map(|x| wide.part(720, x)),
                    [Text, Text, LeftMargin, LeftMargin, LeftFringe, Text, RightFringe, RightMargin, RightMargin, Text, Text]);
@@ -919,6 +945,22 @@ mod tests {
         let outside = Sides { fringes_outside_margins: true, ..wide };
         assert_eq!([7, 8, 77, 78, 107, 108, 828, 877, 878, 947, 948].map(|x| outside.part(720, x)),
                    [LeftFringe, Text, Text, LeftMargin, LeftMargin, Text, RightMargin, RightMargin, Text, Text, RightFringe]);
+    }
+
+    #[test]
+    fn the_text_stands_still_until_what_is_beside_it_is_spent() {
+        let sides = Sides { fringes: [8, 8], ..Sides::default() };
+        let asks = Asks { page: Some(800), numbers: 40, least: 120 };
+        // Every width has its text as wide as it can be, and one pixel of
+        // window moves neither edge of it by more than one.
+        let at = |width: u32| { let s = sides.beside(width, asks); (s.start(), s.shown_width(width)) };
+        for width in 200..2000 {
+            let ((x, text), (next_x, next)) = (at(width), at(width + 1));
+            assert_eq!(text, (width - 40 - 16).min(800), "{width}");
+            assert!(x >= 48 && next_x - x <= 1 && next - text <= 1, "{width}");
+        }
+        assert_eq!(sides.beside(175, asks).room, [0, 0], "too narrow for numbers");
+        assert_eq!(sides.beside(1000, Asks { page: None, ..asks }).room, [40, 0], "code takes the rest");
     }
 
     #[test]

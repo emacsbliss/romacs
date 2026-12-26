@@ -178,7 +178,7 @@ fn a_collection_while_fontifying_ahead_leaves_the_window_current() {
 /// the text afresh even if checking point already walked these rows.
 #[test]
 fn each_window_paints_font_lock_faces_with_its_own_buffers_aliases() {
-    let mut h = hosted();
+    let mut h = windowed();
     h.eval(r##"(progn
           (defface hosted-ink '((t :foreground "#a01020" :height 280)) "Tall and red.")
           (let ((half (/ (window-pixel-height) 2)))
@@ -199,6 +199,7 @@ fn each_window_paints_font_lock_faces_with_its_own_buffers_aliases() {
               (set-window-start lower 1))"#));
         let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
         let lower_window = snapshot.windows.iter().find(|w| w.snapshot.text.utf8.starts_with("ABC")).unwrap();
+        assert_eq!(lower_window.snapshot.line_numbers.is_some(), numbers == "t");
         let id = lower_window.snapshot.id.cast_signed();
         let (frame, ends) = h.engine.borrow_mut().layout_frame(&Rc::new(snapshot), 1, None).unwrap();
         h.vm.display_apply_layout(&ends).unwrap();

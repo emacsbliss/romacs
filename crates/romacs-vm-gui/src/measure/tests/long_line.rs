@@ -527,7 +527,7 @@ fn compare_truncated(h: &mut Hosted, twin: &mut Twin, edit: &str) -> Option<(usi
     let (paint, bytes, positions) = truncated_view(h, edit);
     assert_finite_paint(&paint);
     if let Some(place) = &positions.1 {
-        assert!(place.x.is_finite() && place.line_x.is_finite() && place.gutter.is_finite()
+        assert!(place.x.is_finite() && place.line_x.is_finite() && place.left.is_finite()
                 && place.rtl_width.is_none_or(f32::is_finite), "non-finite placement: {place:?}");
     }
     twin.agrees(&format!("{positions:?}\n{:?}\n{:?}", paint.cursor, paint.glyphs), edit);

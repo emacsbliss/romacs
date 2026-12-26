@@ -26,7 +26,7 @@ impl crate::Shown {
     }
 }
 
-/// A numbered row shares its clip with the gutter, and a row in a box with
+/// A row in a box shares its clip with
 /// the room beside it. Crop the image source and its background together, by
 /// LEFT and RIGHT, leaving the full advance for point motion.
 pub(crate) fn crop_image(mut image: InlineImage, (left, right): (f32, f32)) -> InlineImage {

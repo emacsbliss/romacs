@@ -11,7 +11,6 @@ use crate::{Value, coordinates::{CharOffset, text_count}, data::Object, prim::Fa
 pub(crate) struct TextArea {
     pub window: Value,
     pub buffer: Value,
-    pub columns: i64,
     /// What stands beside its text, in pixels.
     pub sides: Sides,
     /// The columns `init_iterator` hides at each line's left
@@ -222,7 +221,6 @@ impl Windows<'_> {
         Ok(TextArea {
             window: w,
             buffer: x.buffer,
-            columns: i64::from(x.width) / column,
             sides,
             first_visible,
             mode_line,

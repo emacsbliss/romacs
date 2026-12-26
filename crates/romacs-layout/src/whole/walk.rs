@@ -22,7 +22,7 @@ use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, Color, FaceId
 use romacs_font::FontResolver;
 use romacs_layout_input::{Face, InlineImage, LineWrap, PointPlace, Row, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 
-/// Position on the row under construction. X includes the gutter X0 and
+/// Position on the row under construction. X includes the inset X0 and
 /// excludes CONTINUED, the width of earlier rows of this line. CUT is
 /// the unscrolled position of the right truncation glyph when present.
 struct Pen {
@@ -40,8 +40,8 @@ struct Pen {
 }
 
 impl Pen {
-    fn reset(&mut self, gutter: f32, top: f32, height: f32) {
-        (self.x0, self.x, self.y, self.height, self.hpos) = (gutter, gutter, top, height, 0);
+    fn reset(&mut self, left: f32, top: f32, height: f32) {
+        (self.x0, self.x, self.y, self.height, self.hpos) = (left, left, top, height, 0);
     }
 
     /// The cursor sits on the leftmost glyph if its position is hidden.
@@ -52,7 +52,7 @@ impl Pen {
     }
 
     fn place(&self, x: f32, right: u16, (left, eol): (bool, bool)) -> PointPlace {
-        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: self.cursor_x(x), line_x: x + self.continued, gutter: self.x0, right: right.into(),
+        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: self.cursor_x(x), line_x: x + self.continued, left: self.x0, right: right.into(),
                      truncated_left: left, truncated_right: self.cut.is_some(), at_eol: eol }
     }
 }
@@ -432,7 +432,7 @@ impl Walk<'_> {
         Character { byte, ch, index, id, shown, span: None, stretch, ascent, height, step, opening, free: (0.0, 0.0) }
     }
 
-    /// The position of a TAB counts from after the gutter at the start
+    /// The position of a TAB counts from after the inset at the start
     /// of the line, even on a continuation.
     fn width(&self, frame: &FrameGlyphBuffer, item: &Character<'_>) -> f32 {
         let pen = &self.pen;
@@ -520,18 +520,17 @@ impl Walk<'_> {
     /// The top of the row, whose first has the line's room over it.
     fn top(&self) -> f32 { self.pen.y - self.ends.over(self.pen.continuation) }
 
-    /// Whether a line number or a box's edge stands before the text.
-    fn guarded(&self) -> bool { self.chrome.snapshot.line_numbers.is_some() || self.sides.left > 0 }
+
 
     fn left_mark(&self) -> f32 {
         if self.pen.shift > 0.0 { self.ends.dollar } else { 0.0 }
     }
 
     /// Clipped glyphs may show their right half, but cannot overlap a
-    /// line number or the left truncation glyph.
+    /// box edge or the left truncation glyph.
     fn in_from_left(&self, x: f32, advance: f32) -> bool {
         let left = self.pen.x0 + self.pen.shift;
-        x + advance > left && (x >= left + self.left_mark() || (!self.guarded() && self.left_mark() == 0.0))
+        x + advance > left && (x >= left + self.left_mark() || (self.sides.left == 0 && self.left_mark() == 0.0))
     }
 
     fn end_of_line(&mut self, empty: bool) {
@@ -601,7 +600,7 @@ impl Walk<'_> {
             }
             Shown::Image(image) => {
                 if visible {
-                    let cut = if self.guarded() { (pen.x0 + pen.shift - pen.x).max(0.0) } else { 0.0 };
+                    let cut = if self.sides.left > 0 { (pen.x0 + pen.shift - pen.x).max(0.0) } else { 0.0 };
                     // What is over the room right of the line.
                     let over = if self.sides.right > 0 { (pen.x - pen.shift + width - self.ends.inner).max(0.0) } else { 0.0 };
                     let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x + cut, self.chrome.area.y + pen.y, width - cut - over, item.height);

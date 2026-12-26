@@ -66,12 +66,6 @@ pub(super) struct Elem {
     pub face: Option<crate::Value>,
 }
 
-/// One delivery: the element (None at the end), and the buffer position
-/// the iterator reads from before loading it, when that is the buffer
-/// (`GET_FROM_BUFFER` at a character or at a stop position).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Slot { pub pre: Option<i64>, pub elem: Option<Elem> }
-
 /// What a window shows of its buffer, fixed for one measurement.
 pub(super) struct View {
     pub window: Value,
@@ -84,8 +78,6 @@ pub(super) struct View {
     pub box_width: i64,
     pub left_margin: i64,
     pub right_margin: i64,
-    /// The x a row's line number takes (`lnum_pixel_width`), in pixels.
-    pub lnum: i64,
 }
 
 /// How `nobreak-char-display` and `nobreak-char-ascii-display` combine.
@@ -113,15 +105,13 @@ pub(super) struct Source<'l, 'a> {
     view: View,
     look: Look,
     syms: Syms,
-    slots: Vec<Slot>,
+    slots: Vec<Elem>,
     /// Next buffer position to deliver, and its byte.
     next: i64,
     byte: usize,
     /// Characters before here need no stop handling.
     run_end: i64,
     stop_due: bool,
-    /// The buffer position the iterator read from before the next element.
-    pre: Option<i64>,
     ended: bool,
     /// How many columns a character takes (`width_rule.rs`), read once.
     rule: crate::width_rule::WidthRule,
@@ -179,7 +169,7 @@ impl<'l, 'a> Source<'l, 'a> {
         let byte = leaf.buffer_byte(view.buffer, start)?;
         let rule = leaf.vm.width_rule().map_err(Fault::Error)?;
         Ok(Source { leaf, view, look, syms, slots: vec![], next: start, byte, run_end: start, stop_due: true,
-            pre: None, ended: false, rule, images: vec![], trees: vec![], polls: 0, plain: None, bidi_enabled: None, word_wrap: None })
+            ended: false, rule, images: vec![], trees: vec![], polls: 0, plain: None, bidi_enabled: None, word_wrap: None })
     }
 
     /// Between steps of generating elements, which can walk far inside one
@@ -256,8 +246,7 @@ impl<'l, 'a> Source<'l, 'a> {
     }
 
     fn emit(&mut self, elem: Elem) {
-        let pre = self.pre.take();
-        self.slots.push(Slot { pre, elem: Some(elem) });
+        self.slots.push(elem);
     }
 
     /// Generate until at least one more slot exists, or the text ends.
@@ -280,7 +269,6 @@ impl<'l, 'a> Source<'l, 'a> {
         let c = self.char_at(byte);
         self.next += 1;
         self.byte += crate::lstring::char_string(c, &mut [0; 5]);
-        if self.pre.is_none() { self.pre = Some(pos); }
         let origin = Origin { charpos: pos, string: Value::NIL, strpos: None, from_display: false, text_area: true,
             whitespace_under: matches!(c, 0x20 | 0x09) };
         self.character(c, origin)
@@ -296,7 +284,6 @@ impl<'l, 'a> Source<'l, 'a> {
     fn handle_stop(&mut self) -> R<()> {
         let p = self.next;
         self.stop_due = false;
-        if self.pre.is_none() { self.pre = Some(p); }
         if p < self.view.zv {
             let (spec, overlay) = self.property(p, self.syms.display)?;
             if spec != Value::NIL && let Some(replacement) = self.display_spec(spec, false, false)? {
@@ -576,28 +563,10 @@ fn unibyte_char(b: u8) -> u32 {
 }
 
 impl Source<'_, '_> {
-    /// The index of the accessible text's line holding POS.
-    pub(super) fn line_of(&mut self, pos: i64) -> R<i64> {
-        let begv = self.leaf.buffer_byte(self.view.buffer, self.view.begv)?;
-        let at = self.leaf.buffer_byte(self.view.buffer, pos.clamp(self.view.begv, self.view.zv))?;
-        let line = |byte| self.text().line_of_byte(crate::coordinates::ByteOffset(byte)).map_err(Fault::Error);
-        Ok(text_count(line(at)? - line(begv)?))
-    }
-}
-
-impl Source<'_, '_> {
-    /// The index of the buffer line element INDEX shows, among the
-    /// accessible text's (`display_count_lines_logically`).
-    pub(super) fn line_at(&mut self, index: usize) -> R<i64> {
-        let slot = self.slot(index)?;
-        // Where the element shows, past text the row start skips.
-        let pos = slot.elem.map(|e| e.charpos).or(slot.pre).unwrap_or(self.view.zv);
-        self.line_of(pos)
-    }
     /// Element INDEX, generating up to it (None past the end).
-    pub(super) fn slot(&mut self, index: usize) -> R<Slot> {
+    pub(super) fn slot(&mut self, index: usize) -> R<Option<Elem>> {
         while self.slots.len() <= index && !self.ended { self.generate()?; }
-        Ok(self.slots.get(index).copied().unwrap_or(Slot { pre: Some(self.next), elem: None }))
+        Ok(self.slots.get(index).copied())
     }
 }
 

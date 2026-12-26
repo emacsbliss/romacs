@@ -482,8 +482,9 @@ Anything less might crash Romacs.")
 
 (defcustom romacs-measure nil
   "The most columns a window as wide as its frame gives this buffer's lines.
-A wider one centres the text and leaves the rest empty beside its
-margins, which keep the widths they were given.  A window with another
+The buffer’s font sets the column width.  A wider window centres the
+text and uses the space beside it for line numbers, keeping the
+margins at the widths they were given.  A window with another
 beside it gives its lines all the room it has.  `window-width' and
 `window-body-width' count the text's columns, `window-total-width' the
 whole window's.  Nil gives lines the whole window.  A mode sets it in
@@ -494,18 +495,17 @@ its buffer, `(setq-local romacs-measure 72)'."
   :group 'windows)
 
 (defun window-measure-room (&optional window)
-  "Return the pixels `romacs-measure' leaves empty beside WINDOW's text.
-WINDOW must be a live window and defaults to the selected one.  Zero
-when its buffer has no measure, or the window is no wider than that or
-has another beside it.
+  "Return the pixels WINDOW keeps beside its text, past fringes and margins.
+This includes line numbers and what `romacs-measure' leaves over.
+WINDOW must be a live window and defaults to the selected one.
 Code that divides or resizes windows adds it to `window-body-width',
 which counts only the text."
   (setq window (window-normalize-window window t))
-  (with-current-buffer (window-buffer window)
-    (if romacs-measure
-        (- (let ((romacs-measure nil)) (window-body-width window t))
-           (window-body-width window t))
-      0)))
+  (let ((fringes (window-fringes window)) (margins (window-margins window)))
+    (max 0 (- (window-pixel-width window) (window-body-width window t)
+              (car fringes) (cadr fringes) (window-right-divider-width window)
+              (* (+ (or (car margins) 0) (or (cdr margins) 0))
+                 (frame-char-width (window-frame window)))))))
 
 (defcustom window-min-width 10
   "The minimum total width, in columns, of any window.
@@ -2135,8 +2135,7 @@ the font."
   (with-selected-window (window-normalize-window window t)
     (let* ((window-width (window-body-width window t))
 	   (font-width (window-font-width window face))
-	   ;; Line numbers may be in another font: they take pixels.
-	   (ncols (/ (- window-width (line-number-display-width t)) font-width))
+	   (ncols (/ window-width font-width))
            (fringes (window-fringes window))
            (lfringe (car fringes))
            (rfringe (nth 1 fringes)))

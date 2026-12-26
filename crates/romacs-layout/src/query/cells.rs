@@ -59,7 +59,7 @@ impl Pass<'_, '_> {
     /// Use the walker's f32 pen and overflow test. Even a window
     /// narrower than the first glyph still draws that glyph.
     fn columns(&self, len: usize, context: &Context, kept: &mut Kept) -> Option<(usize, f32, f32)> {
-        if self.ctx.line_numbers.is_some() || self.default.boxed().is_some()
+        if self.default.boxed().is_some()
             || context.mode != Mode::Window || context.shift != 0.0 || context.x0 != 0.0 || !context.unboxed()
         { return None; }
         let cell = self.default.uniform_ascii(kept.faces, kept.fonts)?;
@@ -76,7 +76,7 @@ impl Pass<'_, '_> {
     /// Preserve real newlines across omitted tails. A mid-line start
     /// restarts the walker at a different origin, so keep its full line.
     pub(super) fn truncated_rows(&mut self, start: usize, limit: usize, rows: usize, kept: &mut Kept) -> Result<Reply, String> {
-        if start >= limit || self.ctx.width == 0 || self.ctx.line_numbers.is_some() || start != super::line_start(self.view, start)
+        if start >= limit || self.ctx.width == 0 || start != super::line_start(self.view, start)
             || self.point_line.is_some_and(|head| !(start..=limit).contains(&head))
         {
             return Ok(Reply::Projection(None));

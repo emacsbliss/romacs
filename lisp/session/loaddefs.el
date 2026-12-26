@@ -6143,52 +6143,14 @@ Display-Line-Numbers mode.
 
 (fn &optional ARG)" t)
 (defvar header-line-indent ""
-"String of spaces to indent the beginning of header-line due to line numbers.
-This is intended to be used in `header-line-format', and requires
-the `header-line-indent-mode' to be turned on, in order for the width
-of this string to be kept updated when the line-number width changes
-on display.  An example of a `header-line-format' that uses this
-variable might look like this:
-
-  (\"\" header-line-indent THE-REST...)
-
-where THE-REST is the format string which produces the actual text
-of the header-line.
-Also see `header-line-indent-width'.")
+"Empty string for header lines that allow for numbers inside the text.")
 (defvar header-line-indent-width 0
-"The width of the current line number display in the window.
-This is measured in units of the frame's canonical columns.
-This is updated when `header-line-indent-mode' is switched on,
-and is intended for use in `:align-to' display specifications
-that are part of `header-line-format', when portions of header-line
-text should be aligned to respective parts of buffer text.
-Also see `header-line-indent'.")
+"Columns occupied by numbers inside the text, always zero.")
 (autoload 'header-line-indent-mode "display-line-numbers"
-"Minor mode to help with alignment of header line when line numbers are shown.
+"Keep header alignment variables for callers of this mode.
 
-This minor mode should be turned on in buffers which display header-line
-that needs to be aligned with buffer text when `display-line-numbers-mode'
-is turned on in the buffer.
-
-Buffers that have this switched on should have a `header-line-format'
-that uses the `header-line-indent' or the `header-line-indent-width'
-variables, which this mode will keep up-to-date with the current
-display of line numbers.  For example, a `header-line-format' that
-looks like this:
-
-  (\"\" header-line-indent THE-REST...)
-
-will make sure the text produced by THE-REST (which should be
-a header-line format string) is always indented to be aligned on
-display with the first column of buffer text.
-
-The `header-line-indent-width' variable is also kept updated,
-and can be used, for instance, in `:align-to' specs as part
-of `header-line-format', like this:
-
-  (space :align-to (+ header-line-indent-width 10))
-
-See also `line-number-display-width'.
+Line numbers stand beside the text, so alignment from its edge
+needs no extra columns.  See also `line-number-display-width'.
 
 This is a minor mode.  If called interactively, toggle the
 `Header-Line-Indent mode' mode.  If the prefix argument is positive,

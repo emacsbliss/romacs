@@ -52,14 +52,15 @@ impl super::DisplayState {
 
 /// The buffer-local variables a window's text, faces, start or mode line
 /// read, besides its buffer's text and the window itself.
-pub(super) const DISPLAY_VARIABLES: [&str; 47] = [
+pub(super) const DISPLAY_VARIABLES: [&str; 50] = [
     "mode-line-format", "header-line-format", "truncate-lines", "word-wrap", "tab-width",
     // HOST(delayed-variable): the window record's display variables, read through variable_value,
     // which checks the fence
     "truncate-partial-width-windows", "mark-active", "transient-mark-mode", "line-spacing",
     "buffer-invisibility-spec", "selective-display", "scroll-margin", "face-remapping-alist",
     "cursor-type", "show-trailing-whitespace", "buffer-display-table", "fontification-functions",
-    "display-line-numbers", "display-line-numbers-width", "display-line-numbers-current-absolute",
+    "display-line-numbers", "display-line-numbers-width", "display-line-numbers-current-absolute", "romacs-measure",
+    "line-move-visual", "goal-column",
     "fringe-indicator-alist", "indicate-empty-lines", "indicate-buffer-boundaries", "auto-hscroll-mode",
     "hscroll-margin",
     // Where underlines go (`buffer_underline_rules').
@@ -374,12 +375,13 @@ impl Vm {
         let w = self.window(window)?;
         let (id, buffer) = (w.id, w.buffer);
         let bidi = self.shown_bidi(window, buffer, &shown)?;
+        let line_numbers = self.line_numbers(window, &shown)?;
         self.display_state.bases.insert(id, shown.base);
         match shown.segments.take() {
             Some(segments) => { self.display_state.segments.insert(id, segments); }
             None => { self.display_state.segments.remove(&id); }
         }
-        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, blocks, films, line_numbers, marks } = shown;
+        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, blocks, films, marks } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
@@ -646,7 +648,9 @@ impl Vm {
         }
         if point != shown_point {
             let Some(offset) = self.reused_point(window, &key, &snapshot, point)? else { return Ok(None) };
-            Arc::make_mut(&mut snapshot).point_byte = offset;
+            let changed = Arc::make_mut(&mut snapshot);
+            changed.point_byte = offset;
+            if let Some(from) = changed.line_numbers.as_mut().and_then(|numbers| numbers.count.from_mut()) { *from = self.point_number(window, key.buffer)?; }
         }
         let Some(bands) = self.fresh_bands(root, slot, width, height, &key)? else { return Ok(None) };
         bands.apply(&mut snapshot);
@@ -665,10 +669,7 @@ impl Vm {
     fn reused_point(&mut self, window: Value, key: &ShownKey, snapshot: &WindowSnapshot, point: i64) -> Result<Option<usize>> {
         let id = snapshot.id;
         let region = key.variables[MARK_ACTIVE] != Value::NIL && key.variables[TRANSIENT_MARK_MODE] != Value::NIL;
-        // Line numbers count by what they show there.
-        if region || snapshot.line_numbers.is_some() {
-            return Ok(None);
-        }
+        if region { return Ok(None); }
         // Point's row must be one the last paint showed whole, and its
         // cursor in the text area: the point-visibility step's checks.
         let Ok(b) = self.shown_text(key.buffer) else { return Ok(None) };

@@ -145,16 +145,12 @@ impl<'a, 'v> Pass<'a, 'v> {
         let mut table = Table::new(ctx.faces);
         let default = table.get(0, kept.faces, kept.fonts)?;
         let metrics0 = crate::window::spaced(ctx.spacing, default.metrics);
-        let fixed = ctx.line_numbers.is_none() && !default.binds_ascii() && default.boxed().is_none() && metrics0.2 > 0.0;
+        let fixed = !default.binds_ascii() && default.boxed().is_none() && metrics0.2 > 0.0;
         let read = if !fast_rows || ctx.vscroll_px != 0 { Read::Glyphs }
             else if fixed { Read::FixedRows } else { Read::Rows };
-        let numbers_cell = match ctx.line_numbers {
-            Some(numbers) => table.get(numbers.face.0 as usize, kept.faces, kept.fonts)?.metrics.2,
-            None => 0.0,
-        };
         let geom = WrapGeom::new(
             ctx.width, ctx.wrap, ctx.hscroll, (ctx.tab_width, ctx.spacing),
-            [ctx.left_fringe, ctx.right_fringe], ctx.line_glyphs, numbers_cell, &default, kept,
+            [ctx.left_fringe, ctx.right_fringe], ctx.line_glyphs, &default, kept,
         );
         let point_line = (ctx.hscroll.point_row != ctx.hscroll.rows)
             .then(|| ctx.point_byte.map(|pt| line_start(view, pt)))
@@ -171,7 +167,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         } else {
             px::of(self.ctx.hscroll.rows)
         };
-        self.geom.context(self.ctx.line_numbers, (line_start, self.view.rooms()), shift, None)
+        self.geom.context((line_start, self.view.rooms()), shift, None)
     }
 
     fn direction(&self, at: usize) -> Direction {
@@ -199,7 +195,7 @@ impl<'a, 'v> Pass<'a, 'v> {
             if !indexed {
                 let context = self.context(head, force_point_shift);
                 let span = ViewSpan { start: head, end, has_newline: nl.is_some_and(|at| at < limit),
-                    line_numbers: self.ctx.line_numbers, direction, objects: self.ctx.bidi.objects() };
+                    direction, objects: self.ctx.bidi.objects() };
                 if partial { return self.partial(kept, span, context, start, limit); }
                 return self.make_line(kept, span, context);
             }
@@ -263,7 +259,7 @@ impl<'a, 'v> Pass<'a, 'v> {
             }
             let nl = self.view.newline_after(start, probe);
             let end = nl.unwrap_or(probe);
-            let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers, direction, objects: self.ctx.bidi.objects() };
+            let span = ViewSpan { start, end, has_newline: nl.is_some(), direction, objects: self.ctx.bidi.objects() };
             if nl.is_some() || probe >= limit {
                 return self.make_line(kept, span, context);
             }

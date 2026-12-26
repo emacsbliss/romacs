@@ -433,7 +433,7 @@ impl Vm {
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             spacing: self.window_spacing(window, buffer)?, cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
-            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
+            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: None, chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
         };
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,
@@ -564,7 +564,7 @@ impl Vm {
     /// are, as the host paints them: the frame's own cell, whose column may
     /// be rounded otherwise, where that is the frame's font and the row as
     /// tall as its line. Kept per table and face revision.
-    pub(super) fn default_cell(&mut self, table: &TableRef) -> [u32; 2] {
+    pub(crate) fn default_cell(&mut self, table: &TableRef) -> [u32; 2] {
         let frame = [self.window_state.line.max(1), self.window_state.column.max(1)];
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;

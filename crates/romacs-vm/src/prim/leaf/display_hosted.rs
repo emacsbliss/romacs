@@ -191,7 +191,7 @@ impl Leaf<'_> {
                 if end < to { break; }
                 continue;
             }
-            let Some(e) = source.slot(index)?.elem else { break };
+            let Some(e) = source.slot(index)? else { break };
             index += 1;
             if e.charpos > to || e.charpos == to && (to < zv || e.method == Method::Buffer) { break; }
             let Some(c) = host_char(&e) else { continue };

@@ -5,7 +5,7 @@
 use crate::support;
 use romacs_display_protocol::{Color, FrameGlyph, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::{Block, BoxRoom, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Count, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -229,7 +229,7 @@ fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
 /// The number is beside its line's text, not at the top of the room over it.
 #[test]
 fn a_line_s_number_stands_beside_its_first_row_of_text() {
-    let numbers = LineNumbers { columns: 1, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, "7".into(), false), (3, "8".into(), false)] };
+    let numbers = LineNumbers { beside: 4, width: 32, face: FaceHandle(0), current: FaceHandle(0), count: Count::Lines { starts: vec![(0, 7), (3, 8)], from: None } };
     let pad = Sides { left: 5, top: 9, right: 0, bottom: 4 };
     let padded = Block { room: BoxRoom { pad, ..BoxRoom::default() }, ..block(0..3, Extent::Full) };
     let shown = WindowSnapshot { line_numbers: Some(numbers), ..window("ab\ncd\n", 4, vec![padded]) };

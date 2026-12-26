@@ -16,7 +16,7 @@ mod scroll;
 use crate::{LayoutEngine, test_fonts::face};
 use romacs_display_protocol::Color;
 use romacs_layout_input::{AlignEdge, BandStretches, BoxLine, CursorKinds, Decor, Extend, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
-    FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Prefix, PrefixRun, RuleStyle, Spacing, Stretch, StretchWidth, TextSlice,
+    Count, FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Prefix, PrefixRun, RuleStyle, Spacing, Stretch, StretchWidth, TextSlice,
     TreeConnector, TreeNodeKind, UnderlineRules, WindowChrome, WindowSnapshot};
 
 /// N, a test's small count or byte, as `u32`.
@@ -152,21 +152,26 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     let mut extends: Vec<Extend> = newlines.iter().filter(|_| rng.chance(25)).map(|&byte| Extend { byte, face: FaceHandle(1) }).collect();
     if rng.chance(20) { extends.push(Extend { byte: utf8.len(), face: FaceHandle(2) }); }
     let starts: Vec<usize> = std::iter::once(0).chain(newlines.iter().map(|&n| n + 1)).collect();
-    let line_numbers = rng.chance(25).then(|| LineNumbers { columns: 4, face: FaceHandle(0), current: FaceHandle(1),
-        labels: {
-            // Some labels inside a line: a buffer line a hidden newline
-            // joined to the one before, its label wider.
-            let mut labels: Vec<(usize, String, bool)> = starts.iter().enumerate().map(|(i, &byte)| (byte, format!("{:>3} ", i + 1), i == 2)).collect();
-            for _ in 0..rng.below(4) { let byte = pick_char(rng); if byte > 0 { labels.push((byte, format!("{:>4} ", 1000 + byte), false)); } }
-            labels.sort_by_key(|label| label.0);
-            labels.dedup_by_key(|label| label.0);
-            labels
-        } });
+    let line_numbers = rng.chance(25).then(|| {
+        // Keep the generated windows reproducible. Hidden newlines at
+        // these positions now advance the next line's number only.
+        let hidden: Vec<_> = (0..rng.below(4)).map(|_| pick_char(rng)).collect();
+        let count = if hidden.is_empty() { Count::Rows(7) } else {
+            let from = (hidden.len() == 1).then_some(7);
+            let starts = starts.iter().enumerate().map(|(i, &byte)| {
+                let skipped = hidden.iter().filter(|&&at| at < byte).count();
+                (byte, i64::from(small(i + skipped + 1)))
+            }).collect();
+            Count::Lines { starts, from }
+        };
+        LineNumbers { beside: 4, width: 32, face: FaceHandle(0), current: FaceHandle(1), count }
+    });
     let start_byte = match rng.below(4) { 0 => pick_char(rng), 1 => *rng.pick(&starts), _ => 0 };
     let point_byte = if rng.chance(10) { utf8.len() } else { pick_char(rng) };
     let wrap = *rng.pick(&[LineWrap::Window, LineWrap::Window, LineWrap::Word, LineWrap::Truncate]);
     let hscroll = if rng.chance(15) { Hscroll { rows: 24, point_row: *rng.pick(&[24, 48]) } } else { Hscroll::default() };
-    let chrome = if rng.chance(40) { WindowChrome { left_fringe: 8, right_fringe: 8, ..WindowChrome::default() } } else { WindowChrome::default() };
+    let mut chrome = if rng.chance(40) { WindowChrome { left_fringe: 8, right_fringe: 8, ..WindowChrome::default() } } else { WindowChrome::default() };
+    if line_numbers.is_some() { chrome.left_margin = 36; }
     let band = |rng: &mut Rng| rng.chance(30).then(|| TextSlice { utf8: "-:--  band  (Mode)".into(), face_runs: vec![], raw: vec![], extends: vec![] });
     let (mode_line, header_line) = (band(rng), band(rng));
     let spacing = *rng.pick(&[(0, 0), (2, 1), (9, 8), (0, 5)]);
@@ -178,10 +183,10 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
 }
 
 pub(super) fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
-    let width = windows.iter().map(|w| w.width + w.chrome.left_fringe + w.chrome.right_fringe).max().unwrap_or(1);
+    let width = windows.iter().map(|w| w.width + w.chrome.insets().0 + w.chrome.insets().1).max().unwrap_or(1);
     let mut y = 0;
     let windows = windows.into_iter().map(|snapshot| {
-        let placed = PlacedWindowSnapshot { buffer_id: None, x: snapshot.chrome.left_fringe, y, snapshot: snapshot.into() };
+        let placed = PlacedWindowSnapshot { buffer_id: None, x: snapshot.chrome.insets().0, y, snapshot: snapshot.into() };
         y += placed.snapshot.height;
         placed
     }).collect::<Vec<_>>();
@@ -396,15 +401,13 @@ fn faces_of_new_colours_stay_bounded() {
     assert!(engine.store.faces.len() <= crate::MAX_FACES + 1, "{}", engine.store.faces.len());
 }
 
-/// Edits to a long line holding a line number's label (a buffer line a
-/// hidden newline joined to it) whose width changes from one version to
-/// the next: rows after the label take its gutter, which a resumed line
-/// must not take from the earlier version.
+/// Changing relative numbers during edits must preserve a long line’s resumed rows.
 #[test]
-fn edits_under_a_label_inside_a_line_lay_out_as_whole() {
+fn edits_beside_numbers_lay_out_as_whole() {
     let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(37);
     let mut window = snapshot(&mut rng, 1);
+    window.chrome.left_margin = 40;
     (window.wrap, window.hscroll, window.height, window.width, window.start_byte, window.vscroll_px) = (LineWrap::Word, Hscroll::default(), 700, 600, 0, 0);
     (window.stretches, window.images, window.wrap_flips, window.mode_line, window.header_line) = (vec![], vec![], vec![], None, None);
     window.faces.truncate(1);
@@ -415,11 +418,7 @@ fn edits_under_a_label_inside_a_line_lay_out_as_whole() {
         let at = 5 + (step * 37) % 400;
         let at = (at..=text.len()).find(|&at| text.is_char_boundary(at)).unwrap_or(text.len());
         if step % 2 == 0 { text.insert_str(at, "more "); } else { text.replace_range(at..=at, ""); }
-        let inside = (900..=window.text.utf8.len()).find(|&at| window.text.utf8.is_char_boundary(at)).unwrap();
-        let tail = window.text.utf8.rfind('\n').unwrap() + 1;
-        let width = 3 + step % 3;
-        window.line_numbers = Some(LineNumbers { columns: 4, face: FaceHandle(0), current: FaceHandle(0),
-            labels: vec![(0, "  1 ".into(), false), (5, "  2 ".into(), true), (inside, format!("{:>width$} ", 7), false), (tail, "  9 ".into(), false)] });
+        window.line_numbers = Some(LineNumbers { beside: 8, width: 32, face: FaceHandle(0), current: FaceHandle(0), count: Count::Rows(i64::try_from(step).unwrap() + 1) });
         window.point_byte = at;
         both(&mut engine, &frame(vec![window.clone()]), step as u64 + 1);
     }

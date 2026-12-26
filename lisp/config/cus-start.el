@@ -783,7 +783,7 @@ since it could result in memory overflow and make Romacs crash."
               (choice
                (const :tag "Dynamically computed"
                       :value nil)
-               (integer :menu-tag "Fixed number of columns"
+               (integer :menu-tag "Minimum number of digits"
                         :value 2
                         :format "%v"))
               "26.1")
@@ -795,28 +795,6 @@ since it could result in memory overflow and make Romacs crash."
                (const :tag "Display zero as number of current line"
                       :value nil))
               "26.1")
-             (display-line-numbers-widen
-              display-line-numbers
-              (choice
-               (const :tag "Disregard narrowing when calculating line numbers"
-                      :value t)
-               (const :tag "Count lines from beginning of narrowed region"
-                      :value nil))
-              "26.1")
-             (display-line-numbers-major-tick
-              display-line-numbers
-              (choice
-               (const :tag "No line" 0)
-               (integer :tag "Multiples of"
-                        :value 10))
-              "27.1")
-             (display-line-numbers-minor-tick
-              display-line-numbers
-              (choice
-               (const :tag "No line" 0)
-               (integer :tag "Multiples of"
-                        :value 5))
-              "27.1")
 
              (display-fill-column-indicator
               display-fill-column-indicator
