@@ -315,6 +315,40 @@ fn glyph_font_identity_discriminates_resolved_font_id() {
     assert_ne!(glyph_font_identity(Some(&a)), glyph_font_identity(Some(&b)));
 }
 
+#[test]
+fn glyph_font_identity_ignores_draw_time_decorations_and_keeps_italic() {
+    use romacs_display_protocol::face::FaceAttributes;
+    use std::collections::HashSet;
+
+    let make = |id, attrs| {
+        let mut face = Face::new(FaceId::new(id));
+        face.font_family = "Mono".to_string();
+        face.font_weight = 400;
+        face.font_size = 14.0;
+        face.attributes = attrs;
+        face
+    };
+    let faces = [
+        make(1, FaceAttributes::empty()),
+        make(2, FaceAttributes::UNDERLINE),
+        make(3, FaceAttributes::STRIKE_THROUGH | FaceAttributes::BOX),
+        make(4, FaceAttributes::INVERSE | FaceAttributes::OVERLINE | FaceAttributes::BOLD),
+    ];
+    let counts = ["hello", "hello-text"].map(|text| {
+        let masks: HashSet<_> = faces.iter().flat_map(|face| {
+            let id = glyph_font_identity(Some(face));
+            text.chars().map(move |ch| GlyphKey {
+                charcode: u32::from(ch), face_id: face.id, font_size_bits: face.font_size.to_bits(), cell_box: None,
+            }.identity(id))
+        }).collect();
+        masks.len()
+    });
+    assert_eq!(counts, [4, 7]);
+
+    let italic = make(5, FaceAttributes::ITALIC);
+    assert_ne!(glyph_font_identity(Some(&faces[0])), glyph_font_identity(Some(&italic)));
+}
+
 fn try_test_device_and_atlas() -> Option<(wgpu::Device, wgpu::Queue, WgpuGlyphAtlas)> {
     let (device, queue) = crate::gpu_policy::test_gpu::device(&wgpu::DeviceDescriptor {
         label: Some("glyph-atlas-font-boundary-test"),
