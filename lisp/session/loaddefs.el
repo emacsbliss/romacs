@@ -4717,6 +4717,10 @@ See also `dabbrev-abbrev-char-regexp' and \\[dabbrev-completion].
 
 ;;; Generated autoloads from ../network/dbus.el
 
+(autoload 'dbus-ignore-errors "dbus"
+"Run BODY, suppressing only D-Bus errors unless `dbus-debug' is set.
+
+(fn &rest BODY)" nil t)
 (register-definition-prefixes "dbus" '("dbus-"))
 
 
@@ -16948,6 +16952,11 @@ gnutls-boot (as returned by `gnutls-boot-parameters').
 ;;; Generated autoloads from ../mail/nnheader.el
 
 (register-definition-prefixes "nnheader" '("gnus-" "mail-header-" "make-mail-header" "nnheader-" "nntp-"))
+
+
+;;; Generated autoloads from ../system/notifications.el
+
+(register-definition-prefixes "notifications" '("notifications-"))
 
 
 ;;; Generated autoloads from ../help/novice.el

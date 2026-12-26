@@ -241,6 +241,7 @@
   (multisession . [nil nil "Multisession storage for variables"])
   (nadvice . [(1 0) nil "Light-weight advice primitives for Elisp functions"])
   (network-stream . [nil nil "open network processes, possibly with encryption"])
+  (notifications . [nil nil "Desktop notifications for packages"])
   (novice . [nil nil "handling of disabled commands (\"novice mode\")"])
   (nroff-mode . [nil nil "Major mode for editing nroff source"])
   (nsm . [nil nil "Network Security Manager"])
