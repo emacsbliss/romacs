@@ -46,7 +46,7 @@ Call `romacs-sides-refresh' when either side changes.")
         (if (<= (cdr (aref index mid)) pos) (setq lo mid) (setq hi mid))))
     lo))
 
-(defun romacs-sides--jump (position)
+(defun romacs-sides-jump (position)
   "Show POSITION near the top of the page."
   (push-mark nil t)
   (deactivate-mark)
@@ -91,7 +91,7 @@ Call `romacs-sides-refresh' when either side changes.")
        (concat (if lit (romacs-ui-rail 'romacs-layer-glow) " ") " "
                (propertize (truncate-string-to-width (romacs-truncate-words title (- width 2)) (- width 2) nil ?\s)
                            'face (if lit 'default 'romacs-ui-muted))))
-     (string-trim-left title) #'romacs-sides--jump position)))
+     (string-trim-left title) #'romacs-sides-jump position)))
 
 (defun romacs-sides--outline (index current width rows)
   "At most ROWS of INDEX around CURRENT, each WIDTH columns wide."
@@ -183,7 +183,7 @@ Centre TICKS vertically."
       (romacs-sides--uncover view)
     (let* ((window (romacs-sides--view-window view))
            (cover (romacs-sides--view-cover view))
-           (inside (and (<= start (window-point window)) (< (window-point window) end))))
+           (inside (< start (window-point window) end)))
       (unless (and cover (= start (overlay-start cover)) (= end (overlay-end cover)) (not inside))
         (if cover (move-overlay cover start end)
           (setq cover (make-overlay start end nil t nil))

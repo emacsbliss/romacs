@@ -85,8 +85,7 @@
         (progn
           (unless (= start (romacs-agent-log-work-at start))
             (romacs-agent-log-work-toggle (romacs-agent-log-work-at start)))
-          (goto-char start)
-          (recenter 1))
+          (romacs-sides-jump start))
       (user-error "This subagent has no open call in the transcript"))))
 
 (defun romacs-agent-log-sides--visit-item (_name _pos worker)
