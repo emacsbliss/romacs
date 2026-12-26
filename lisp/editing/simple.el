@@ -5955,6 +5955,11 @@ the latter, the string is not put on the kill ring."
                    save-interprogram-paste-before-kill))
         entries))))
 
+(defun kill--duplicate-p (string)
+  "Whether STRING repeats the latest kill, including its yank handler."
+  (and kill-do-not-save-duplicates
+       (equal-including-properties string (car kill-ring))))
+
 (defun kill-new (string &optional replace)
   "Make STRING the latest kill in the kill ring.
 Set `kill-ring-yank-pointer' to point to it.
@@ -5970,29 +5975,29 @@ When the yank handler has a non-nil PARAM element, the original STRING
 argument is not used by `insert-for-yank'.  However, since Lisp code
 may access and use elements from the kill ring directly, the STRING
 argument should still be a \"useful\" string for such uses."
-  ;; Allow the user to transform or ignore the string.
-  (when (or (not kill-transform-function)
-            (setq string (funcall kill-transform-function string)))
-    (unless (and kill-do-not-save-duplicates
-	         ;; Due to text properties such as 'yank-handler that
-	         ;; can alter the contents to yank, comparison using
-	         ;; `equal' is unsafe.
-	         (equal-including-properties string (car kill-ring)))
-      (if (fboundp 'menu-bar-update-yank-menu)
-	  (menu-bar-update-yank-menu string (and replace (car kill-ring)))))
-    (dolist (s (kill--interprogram-paste))
-      (unless (and kill-do-not-save-duplicates
-                   (equal-including-properties s (car kill-ring)))
-        (push s kill-ring)))
-    (unless (and kill-do-not-save-duplicates
-	         (equal-including-properties string (car kill-ring)))
-      (if (and replace kill-ring)
-	  (setcar kill-ring string)
-        (let ((history-delete-duplicates nil))
-          (add-to-history 'kill-ring string kill-ring-max t))))
-    (setq kill-ring-yank-pointer kill-ring)
-    (if interprogram-cut-function
-        (funcall interprogram-cut-function string))))
+  (let* ((head (and replace kill-ring))
+         (old (car head)))
+    (when (or (not kill-transform-function)
+              (setq string (funcall kill-transform-function string)))
+      (let* ((paste (kill--interprogram-paste))
+             ;; A clipboard wait can admit another kill, even an append.
+             (replace (and head (eq head kill-ring) (eq old (car head))))
+             (history-delete-duplicates nil))
+        (when (and (fboundp 'menu-bar-update-yank-menu)
+                   (not (kill--duplicate-p string)))
+          (menu-bar-update-yank-menu string (and replace old)))
+        (when (and replace paste)
+          (pop kill-ring)
+          (setq replace nil))
+        (dolist (entry paste)
+          (unless (kill--duplicate-p entry)
+            (add-to-history 'kill-ring entry kill-ring-max t)))
+        (unless (kill--duplicate-p string)
+          (if replace (setcar kill-ring string)
+            (add-to-history 'kill-ring string kill-ring-max t))))
+      (setq kill-ring-yank-pointer kill-ring)
+      (when interprogram-cut-function
+        (funcall interprogram-cut-function string)))))
 
 ;; It has been argued that this should work like `self-insert-command'
 ;; which merges insertions in `buffer-undo-list' in groups of 20

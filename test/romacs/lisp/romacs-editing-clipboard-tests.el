@@ -60,6 +60,21 @@
         (fset 'romacs--clipboard-text read-function)
         (fset 'romacs--clipboard-set write-function)))))
 
+(ert-deftest clipboard-append-preserves-intervening-copy ()
+  (with-temp-buffer
+    (let* ((kill-ring (list "A" "older"))
+           (kill-ring-yank-pointer kill-ring)
+           (last-command nil)
+           (kill-do-not-save-duplicates t)
+           (save-interprogram-paste-before-kill t)
+           (interprogram-paste-function (lambda () "external"))
+           (interprogram-cut-function nil))
+      (insert "B\n")
+      (goto-char (point-min))
+      (append-next-kill)
+      (kill-line)
+      (should (equal kill-ring '("AB" "external" "older"))))))
+
 (ert-deftest clipboard-quit-during-import-still-finishes-kill ()
   (with-temp-buffer
     (let* ((kill-ring nil) (kill-ring-yank-pointer nil)
