@@ -553,7 +553,7 @@ on SESSION."
   (when (and (eq (romacs-agent-item-kind item) 'now) (romacs-agent--turn-under-way-p session))
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))
   (let ((kept (if first (romacs-agent--enqueue-first session item) (romacs-agent--enqueue session item))))
-    (when (and (eq (car-safe kept) 'error) (romacs-agent-item-user item))
+    (when (eq (car-safe kept) 'error)
       (romacs-agent--dequeue session item t)
       (if (consp (cadr kept))
           (signal (caadr kept) (cdadr kept))
