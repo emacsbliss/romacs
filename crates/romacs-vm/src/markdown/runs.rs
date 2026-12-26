@@ -70,6 +70,13 @@ pub(crate) fn runs_in(spans: &[Span], range: Range<usize>) -> RunSet {
         let end = span.end.min(range.end);
         if start < end {
             edges.push((start, true, i));
+            // Keep paired spans (task marker and state) in order so a
+            // plain list still takes the sort's linear path.
+            if let [.., close, open] = edges.as_mut_slice()
+                && close.0 > start
+            {
+                std::mem::swap(close, open);
+            }
             edges.push((end, false, i));
         }
     }

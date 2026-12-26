@@ -26,8 +26,10 @@
 
 (require 'romacs-markdown)
 (require 'romacs-markdown-code)
+(require 'romacs-markdown-display)
 (require 'romacs-markdown-links)
 (require 'outline)
+(require 'romacs-sides)
 (require 'seq)
 
 (declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
@@ -46,15 +48,19 @@ BEG..END, text just faced, on their boxes, and the rest of it on none."
   (let ((at (min beg (max (point-min) (car (romacs-markdown--block-at beg))))))
     (pcase-dolist (`(,from ,to ,left ,marked) (romacs-markdown--code-places codes end))
       (let ((to (romacs-markdown--box-text-end from to)))
-        (when (< at from) (romacs-ui-unbox-code at from))
+        (when (< at from) (romacs-markdown-display-prose at from))
         (romacs-ui-box-code from to left nil marked)
         (setq at to)))
-    (when (< at end) (romacs-ui-unbox-code at end))))
+    (when (< at end) (romacs-markdown-display-prose at end))))
 
 (defun romacs-markdown--font-lock-region (beg end &optional _loudly)
   "Font Lock's region function: face the blocks that hold BEG..END."
   (with-silent-modifications
-    (pcase-let ((`(,start ,stop . ,codes) (romacs-markdown--fontify-buffer beg end romacs-markdown-faces)))
+    (pcase-let* ((faces (append romacs-markdown-faces
+                               ;; Whoever gave tasks a face, or none, has said how they look.
+                               (when (eq (alist-get 'task romacs-markdown-faces) 'romacs-markdown-task)
+                                 romacs-markdown--task-faces)))
+                 (`(,start ,stop . ,codes) (romacs-markdown--fontify-buffer beg end faces)))
       (romacs-markdown--colour-codes codes)
       (romacs-markdown--box-written start stop codes)
       `(jit-lock-bounds ,start . ,stop))))
@@ -64,6 +70,7 @@ BEG..END, text just faced, on their boxes, and the rest of it on none."
 Markdown link invisibility."
   (font-lock-default-unfontify-region beg end)
   (romacs-ui-unbox-code beg end)
+  (romacs-markdown-display-clear beg end)
   (romacs-markdown-clear-link-invisibility beg end))
 
 ;;; Outline
@@ -96,8 +103,8 @@ BACKWARD and LOOKING-AT say."
   "The heading at point's level: its `#'s."
   (save-excursion
     (beginning-of-line)
-    (skip-chars-forward "#")
-    (- (point) (line-beginning-position))))
+    (skip-chars-forward " ")
+    (skip-chars-forward "#")))
 
 (defun romacs-markdown--imenu ()
   "The buffer's headings, for imenu: each title with its position."
@@ -224,6 +231,36 @@ Markdown faces come from `romacs-markdown-faces'.
   (setq-local romacs-markdown-link-at-point-function #'romacs-markdown-link-at)
   (romacs-markdown-setup-link-display))
 
+(defcustom romacs-markdown-view-sides t
+  "Show headings beside a centred Markdown view."
+  :type 'boolean :group 'romacs-markdown :set #'romacs-sides-set-option)
+
+(defvar-local romacs-markdown--places nil "The view's indented Imenu index.")
+
+(defun romacs-markdown--changed (&rest _)
+  "Discard positions from before the view changed."
+  (setq romacs-markdown--places nil)
+  (romacs-sides-refresh))
+
+(defun romacs-markdown--place (heading)
+  "Indent Imenu HEADING by its outline level, including Setext headings."
+  (goto-char (cdr heading))
+  (skip-chars-forward " ")
+  (let ((level (if (looking-at "#") (funcall outline-level)
+                 (forward-line 1)
+                 (if (looking-at " *-") 2 1))))
+    (cons (concat (make-string (* 2 (max 0 (1- level))) ?\s) (car heading)) (cdr heading))))
+
+(defun romacs-markdown--sides (_window _room)
+  "Return the headings in this view, in document order."
+  (when romacs-markdown-view-sides
+    (list (or romacs-markdown--places
+              (setq romacs-markdown--places
+                    (save-excursion
+                      (save-restriction
+                        (widen)
+                        (vconcat (mapcar #'romacs-markdown--place (funcall imenu-create-index-function))))))))))
+
 (defvar-keymap romacs-markdown-view-mode-map
   :doc "Keys of `romacs-markdown-view-mode'."
   :parent romacs-markdown-mode-map
@@ -239,7 +276,9 @@ by hand mostly keeps to.
 
 \\{romacs-markdown-view-mode-map}"
   (setq-local buffer-read-only t
-              romacs-measure 100))
+              romacs-measure 100)
+  (add-hook 'after-change-functions #'romacs-markdown--changed nil t)
+  (romacs-sides-setup #'romacs-markdown--sides))
 
 ;;;###autoload
 (dolist (pattern '("\\.md\\'" "\\.markdown\\'" "\\.mdx\\'" "\\.mkd\\'" "\\.mdown\\'"))

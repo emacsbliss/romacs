@@ -118,7 +118,8 @@ impl Tables {
     /// shows, and that it shows none of any other table's
     /// (`FaceTable::shown`).
     pub(in crate::display) fn note_shown(&self, window: u64, shown: &ShownText) {
-        let faces: std::collections::HashSet<u32> = shown.text.face_runs.iter().map(|run| run.face.0).collect();
+        let faces: std::collections::HashSet<u32> = shown.text.face_runs.iter().map(|run| run.face)
+            .chain(shown.region.iter().flat_map(super::super::region::Region::faces)).map(|face| face.0).collect();
         for (own, table) in &self.live {
             table.showing(window, (own.id() == shown.table.id()).then_some(faces.len()));
         }

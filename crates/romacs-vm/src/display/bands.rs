@@ -71,6 +71,12 @@ pub(super) fn shown_band<T>(text: &str, runs: Ranged<T>, spaces: &[(std::ops::Ra
 }
 
 impl Vm {
+    /// What a plain header line in a window of BUFFER rests on beside its
+    /// `ShownKey`: the updates asked of it (`mode_line_stamp`) and the
+    /// in-place writes to strings: its own, and those its properties hold.
+    pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
+        (self.mode_line_stamp(buffer), self.display_state.any_string_writes)
+    }
     /// The format WINDOW's mode-line band expands, converted: GNU's
     /// (`window_mode_line_format`) for a window that wants one.
     pub(super) fn window_band_format(&mut self, window: Value) -> Result<Option<Form>> {

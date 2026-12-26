@@ -50,7 +50,7 @@ pub(super) fn plain_row(restart: Restart, end: usize, x0: f32, pen: f32, continu
     let height = restart.cluster_rise.1;
     Wrapped {
         restart, end, horizon: usize::MAX, min_height: height, raw_height: height, height, settled: None,
-        continued, truncated: false, mixed: false, pen, x0, stops: None, spans: None, ops: None,
+        continued, truncated: false, mixed: false, pen, x0, stops: None, lie: None, ops: None,
     }
 }
 
@@ -60,7 +60,7 @@ impl Pass<'_, '_> {
     /// narrower than the first glyph still draws that glyph.
     fn columns(&self, len: usize, context: &Context, kept: &mut Kept) -> Option<(usize, f32, f32)> {
         if self.ctx.line_numbers.is_some() || self.default.boxed().is_some()
-            || context.mode != Mode::Window || context.shift != 0.0 || context.x0 != 0.0 || !context.room.sides.is_none()
+            || context.mode != Mode::Window || context.shift != 0.0 || context.x0 != 0.0 || !context.unboxed()
         { return None; }
         let cell = self.default.uniform_ascii(kept.faces, kept.fonts)?;
         let mut pen = cell;

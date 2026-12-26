@@ -6,8 +6,9 @@ use super::Value;
 // of the current buffer fontified as one Markdown document, each kind's face
 // from FACES, an alist of kind symbols (`markup', `heading-1' .. `heading-6',
 // `emphasis', `strong', `strike', `code', `code-block', `language', `link',
-// `url', `image', `list-marker', `task', `quote', `table', `table-header',
-// `rule', `html') to faces. With FROM, only the blocks from the one before
+// `url', `image', `list-marker', `task', `task-checked', `task-unchecked',
+// `task-done-text', `quote', `table', `table-header', `rule', `html') to
+// faces. With FROM, only the blocks from the one before
 // FROM's are written again: the text before FROM has not changed since the
 // last call. With HIDE-LINKS non-nil, also mark labelled link syntax with
 // `invisible' `romacs-markdown-link'. Runs inside `with-silent-modifications',

@@ -175,7 +175,6 @@ fn data_intrinsic_extent(data: &[u8]) -> Option<ImageIntrinsicExtent> {
 /// signature, as GNU's loaders check their own: a Lisp image type name.
 #[must_use]
 pub fn sniff_format(bytes: &[u8]) -> Option<&'static str> {
-    let text = String::from_utf8_lossy(bytes);
     Some(match bytes {
         [0x89, b'P', b'N', b'G', ..] => "png",
         [0xff, 0xd8, 0xff, ..] => "jpeg",
@@ -185,10 +184,13 @@ pub fn sniff_format(bytes: &[u8]) -> Option<&'static str> {
         [b'P', b'1'..=b'6', ..] => "pbm",
         // Not one of GNU's types; the attach helper converts it.
         [b'B', b'M', _, _, _, _, 0, 0, 0, 0, ..] => "bmp",
-        _ if text.contains("/* XPM */") => "xpm",
-        _ if text.contains("<svg") => "svg",
-        _ if text.contains("#define") => "xbm",
-        _ => return None,
+        _ => {
+            let text = String::from_utf8_lossy(bytes);
+            if text.contains("/* XPM */") { "xpm" }
+            else if text.contains("<svg") { "svg" }
+            else if text.contains("#define") { "xbm" }
+            else { return None; }
+        }
     })
 }
 

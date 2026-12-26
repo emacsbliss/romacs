@@ -56,6 +56,13 @@ struct LispPress {
     farthest: f32,
 }
 
+/// A button held over a surface in a specific native window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldPress {
+    window_id: WindowId,
+    surface_id: u32,
+}
+
 /// The render thread's surface pointer state.
 #[derive(Debug, Default)]
 pub(super) struct SurfacePointers {
@@ -71,9 +78,9 @@ pub(super) struct SurfacePointers {
     last_flush: Option<EventTime>,
     /// The surface the pointer is over, of those Lisp gets.
     hovered: Option<u32>,
-    /// The surface holding each button's press, buttons 1 to 5: its
+    /// The surface and window holding each button's press, buttons 1 to 5: its
     /// release goes there wherever the pointer is.
-    pressed: [Option<u32>; 5],
+    pressed: [Option<HeldPress>; 5],
     pub capture: Option<ActiveCapture>,
     /// While the capture's grab is X11's confining one: whose raw motion
     /// is the capture's, and the twins to drop.
@@ -112,15 +119,15 @@ impl SurfacePointers {
         out
     }
 
-    /// BUTTON went down or up (PRESSED) over HIT: a press goes to the
-    /// surface under it, which then holds it; its release goes there too,
+    /// BUTTON went down or up (PRESSED) in WINDOW over HIT: a press goes to
+    /// the surface under it, which then holds it; its release goes there too,
     /// with no place once the pointer has left it.
-    pub fn button(&mut self, hit: Option<LispHit>, button: u8, pressed: bool, modifiers: u32) -> Vec<SurfacePointerEvent> {
+    pub fn button(&mut self, window_id: WindowId, hit: Option<LispHit>, button: u8, pressed: bool, modifiers: u32) -> Vec<SurfacePointerEvent> {
         let Some(held) = usize::from(button).checked_sub(1).and_then(|index| self.pressed.get_mut(index)) else { return Vec::new() };
-        let holder = if pressed { None } else { held.take() };
+        let holder = if pressed { None } else { held.take().map(|press| press.surface_id) };
         let Some(surface) = holder.or(hit.map(|(id, ..)| id)) else { return Vec::new() };
         if pressed {
-            *held = Some(surface);
+            *held = Some(HeldPress { window_id, surface_id: surface });
         }
         let place = hit.filter(|&(id, ..)| id == surface);
         let kind = SurfacePointerKind::Button { button, pressed, u: place.map(|(_, u, _)| u), v: place.map(|(.., v)| v) };
@@ -157,23 +164,32 @@ impl SurfacePointers {
     pub fn let_go(&mut self, reason: PointerResetReason) -> (Option<ActiveCapture>, Vec<SurfacePointerEvent>) {
         let capture = self.capture.take();
         self.confined = None;
+        let Some(capture) = capture else {
+            return (None, self.reset_presses(None, reason));
+        };
+        let _ = self.pending.take();
+        let ends = [
+            of_capture(capture, SurfacePointerKind::Reset(reason), 0),
+            of_capture(capture, SurfacePointerKind::Capture(PointerCaptureState::Released), 0),
+        ];
+        (Some(capture), ends.into_iter().flat_map(|end| self.pending.push(end)).collect())
+    }
+
+    /// Reset each holder once, in WINDOW or everywhere on quit.
+    pub fn reset_presses(&mut self, window: Option<WindowId>, reason: PointerResetReason) -> Vec<SurfacePointerEvent> {
         let mut holders = Vec::new();
-        for id in std::mem::take(&mut self.pressed).into_iter().flatten() {
-            if !holders.contains(&id) {
-                holders.push(id);
+        for slot in &mut self.pressed {
+            if let Some(press) = slot.take_if(|press| window.is_none_or(|id| id == press.window_id))
+                && !holders.contains(&press.surface_id)
+            {
+                holders.push(press.surface_id);
             }
         }
-        let reset = SurfacePointerKind::Reset(reason);
-        let ends: Vec<_> = match capture {
-            Some(capture) => vec![of_capture(capture, reset, 0), of_capture(capture, SurfacePointerKind::Capture(PointerCaptureState::Released), 0)],
-            None => holders.into_iter().map(|surface| event(surface, reset, 0)).collect(),
-        };
-        if !ends.is_empty() {
-            // The motion waiting is the reset's past.
+        if !holders.is_empty() && (window.is_none() || self.hovered.is_some_and(|id| holders.contains(&id))) {
             let _ = self.pending.take();
         }
-        let out = ends.into_iter().flat_map(|end| self.pending.push(end)).collect();
-        (capture, out)
+        let reset = SurfacePointerKind::Reset(reason);
+        holders.into_iter().flat_map(|surface| self.pending.push(event(surface, reset, 0))).collect()
     }
 
     /// The capture's grab confines (X11): its raw motion goes as MOTION

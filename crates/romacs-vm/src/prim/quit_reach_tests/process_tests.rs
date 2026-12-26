@@ -261,6 +261,40 @@ fn call_process_s_stop_without_a_pidfd_hears_the_second_press() {
     }
 }
 
+/// In Lisp the display runs, where the first C-g is a key and counts late
+/// (`quit/first.rs`), the cleanup waits for the one that kills a child which
+/// ignores SIGINT: the next, after one typed before the call ended the call's
+/// own wait, or that one itself, if its time has come only by then.
+#[test]
+fn a_press_kills_the_child_the_displays_lisp_cleans_up() {
+    use romacs_display_protocol::input_progress::InputDelivery;
+    use std::{os::unix::process::CommandExt, time::{Duration, Instant}};
+    for used_before in [true, false] {
+        let (mut vm, signal) = busy_vm();
+        vm.leave_busy();
+        let room = tempfile::tempdir().unwrap();
+        let ready = room.path().join("ready");
+        let mut child = std::process::Command::new("sh").process_group(0)
+            .args(["-c", "trap '' INT; : > \"$1\"; exec sleep 20", "sh"]).arg(&ready).spawn().unwrap();
+        while !ready.exists() { std::thread::sleep(Duration::from_millis(5)); }
+        let keys = [InputDelivery::new(), InputDelivery::new()];
+        assert!(!signal.interrupt_from(None, Some(&keys[0].receipt())), "a key");
+        let held = vm.host_lisp_begins();
+        let user = used_before.then(|| {
+            vm.eval_source_raw("(let ((end (+ (float-time) 10))) (condition-case nil (while (< (float-time) end)) (quit nil)))").unwrap();
+            let (signal, key) = (signal.clone(), keys[1].receipt());
+            std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(500)); signal.interrupt_from(None, Some(&key)) })
+        });
+        let (began, cpu) = (Instant::now(), crate::host::thread_cpu_time());
+        crate::prim::leaf::call_process_stop(&mut Leaf::new(&mut vm), i32::try_from(child.id()).unwrap(), None, None);
+        let (waited, cpu) = (began.elapsed(), crate::host::thread_cpu_time().saturating_sub(cpu));
+        vm.host_lisp_ends(held, false);
+        assert!(waited < Duration::from_secs(5) && cpu < Duration::from_millis(125), "used {used_before}: waited {waited:?}, ran {cpu:?}");
+        assert!(user.is_none_or(|user| user.join().unwrap()), "the second is no key");
+        let _ = child.wait();
+    }
+}
+
 /// call-process's reap after its quit's SIGKILL hands a child still alive at
 /// the deadline to the reaper of deleted children, with no status made up
 /// for it (`ChildEnd::HandedOff` carries none). The reaper then owns it

@@ -47,8 +47,10 @@ pub(super) struct FrameParams<'a> {
 /// The active render pass plus the per-frame params, handed to each draw
 /// phase in z-order.
 pub(super) struct FramePassCtx<'e, 'a> {
-    pub(super) pass: wgpu::RenderPass<'e>,
+    pub(super) pass: wgpu::RenderPass<'static>,
     pub(super) params: &'e FrameParams<'a>,
+    /// Clear backgrounds drawn over the parent must leave its pixels alone.
+    pub(super) ink_only: bool,
     /// The pipelines every layer of the pass draws with.
     pub(super) pipes: super::PassPipelines,
 }

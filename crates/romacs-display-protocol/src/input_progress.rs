@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the render thread keeps of a queued event.
-#[derive(Clone)]
+#[derive(Clone, romacs_snapshot::Snapshot)]
 pub struct InputReceipt(Arc<AtomicBool>);
 
 /// The queued event's half: dropping its last copy marks the receipt taken.

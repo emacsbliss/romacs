@@ -10,9 +10,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 include!("support/eval_ok.rs");
 
-/// What the fake worker does with a decode a query waits for.
+/// What the fake worker does with a decode a query waits for: `Slow` takes
+/// 600 ms, asking for a quit as it goes.
 #[derive(Clone, Copy, PartialEq)]
-enum Wait { Finish, Fail, Hang(u32) }
+enum Wait { Finish, Fail, Hang(u32), Slow }
 
 #[derive(Default)]
 struct Log { begun: u32, waited: u32, decoded: u32, finished: Vec<(u64, Result<romacs_vm::ImageFacts, String>)> }
@@ -48,6 +49,13 @@ impl romacs_vm::DisplayHost for AsyncDisplay {
         match wait {
             Wait::Finish => Ok(facts(id, false)),
             Wait::Fail => Err("corrupt after its header".into()),
+            Wait::Slow => {
+                for _ in 0..60 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    if quit() { return Err(romacs_vm::DECODE_QUIT.into()); }
+                }
+                Ok(facts(id, false))
+            }
             Wait::Hang(presses) => {
                 // The user's C-g, typed PRESSES times while the query waits,
                 // once each time it looks; once none is pending the decode
@@ -166,6 +174,19 @@ fn c_g_quits_a_waiting_query() {
     assert_eq!(eval(&mut vm, "(let ((inhibit-quit t)) (list (image-size im-spec t) (prog1 quit-flag (setq quit-flag nil))))"),
                "((40 . 24) t)");
     assert_eq!(log.borrow().waited, 3);
+}
+
+/// In Lisp the display runs a first C-g is a key, and ends the wait too once
+/// it has waited its time (`quit/first.rs`), but not under `inhibit-quit`.
+#[test]
+fn one_c_g_quits_a_query_of_the_displays_lisp() {
+    for (inhibit, answer) in [("nil", "quitted"), ("t", "(40 . 24)")] {
+        let (mut vm, _) = session(Wait::Slow);
+        let (signal, key) = (vm.quit_signal(), romacs_display_protocol::input_progress::InputDelivery::new());
+        signal.set_busy(false);
+        assert!(!signal.interrupt_from(None, Some(&key.receipt())), "a key");
+        assert_eq!(eval(&mut vm, &format!("(romacs--host-lisp (lambda () (let ((inhibit-quit {inhibit})) (condition-case nil (image-size im-spec t) (quit 'quitted)))))")), answer);
+    }
 }
 
 // A host that parks turns (`Vm::set_host_parking`): a query's turn parks

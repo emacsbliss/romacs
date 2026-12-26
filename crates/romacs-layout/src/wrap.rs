@@ -8,6 +8,7 @@
 //! glyphs as `Op`s relative to the row's own origin. Both run this one
 //! loop, so a row's geometry is the same number whoever asks.
 mod draw;
+pub(crate) mod inline;
 mod prefix;
 mod row;
 mod stops;
@@ -18,8 +19,9 @@ use crate::window::spaced;
 use crate::{BoxStep, Px, Shown, px, shown};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, frame_glyphs::{RuleStyle, TreeConnector}};
 use romacs_font::cluster::representative_char_for_cluster;
-use romacs_layout_input::{PointPlace, Room, Spacing, cluster::cluster_end, stretch_advance, tab_advance};
+use romacs_layout_input::{Inline, PointPlace, Room, Spacing, cluster::cluster_end, stretch_advance, tab_advance};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// How a line wider than its window shows: GNU's `it->line_wrap`, a
 /// horizontally scrolled window truncating its lines (`init_iterator`).
@@ -33,7 +35,8 @@ pub(crate) enum Mode { Truncate, Window, Word }
 /// the glyph a scrolled row shows on its left without a left fringe and
 /// its advance (`LEFT_GLYPH`, DOLLAR; 0 with a fringe); the tab width; the
 /// line's gutter X0 and whether the window numbers its lines; the line's
-/// horizontal scroll SHIFT; the ROOM its glyphs and its rows have; and GHOSTS, the slots
+/// horizontal scroll SHIFT; the ROOM its glyphs and its rows have; the boxes
+/// on parts of it when one keeps room (INLINE); and GHOSTS, the slots
 /// whose face no character
 /// of the window's text shows in (a bit each, slot N bit N % 64 of word
 /// N / 64), which answer no metrics: none for a line every slot of which
@@ -55,7 +58,19 @@ pub(crate) struct Context {
     pub(crate) numbered: bool,
     pub(crate) shift: f32,
     pub(crate) room: Room,
-    pub(crate) ghosts: Option<Rc<[u64]>>,
+    pub(crate) rare: Option<Rc<Rare>>,
+}
+
+/// What few lines have, apart so that a context is quick to copy: the boxes
+/// that keep room on parts of the line, and a bit for each of its faces that
+/// no character of the window shows in.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rare { pub(crate) inline: Option<Arc<Inline>>, pub(crate) ghosts: Option<Box<[u64]>> }
+
+impl Rare {
+    pub(crate) fn of(inline: Option<Arc<Inline>>, ghosts: Option<Box<[u64]>>) -> Option<Rc<Self>> {
+        (inline.is_some() || ghosts.is_some()).then(|| Rc::new(Self { inline, ghosts }))
+    }
 }
 
 impl Context {
@@ -68,6 +83,9 @@ impl Context {
         if shown.own_height() { Spacing::default() } else { self.room.spacing }
     }
 
+    /// The boxes that keep room on parts of the line.
+    pub(crate) fn inline(&self) -> Option<&Inline> { self.rare.as_ref()?.inline.as_deref() }
+
     /// How much of what ends at X, from the text area's left edge, is over the
     /// room right of the line.
     fn over(&self, x: f32) -> f32 { if self.room.sides.right > 0 { (x - self.width).max(0.0) } else { 0.0 } }
@@ -77,7 +95,18 @@ impl Context {
 
     /// How much of ROW's height is over its glyphs, and how much under them:
     /// the line's room, on its first row and on its last.
-    pub(crate) fn ends(&self, row: &Row) -> (f32, f32) { self.room.sides.ends(row.restart.at == 0, !row.continued) }
+    pub(crate) fn ends(&self, row: &Row) -> (f32, f32) { self.free(row.restart.at == 0, !row.continued) }
+
+    /// How much a row has free over its glyphs and under them, the line's FIRST
+    /// or not, and its LAST or not.
+    pub(crate) fn free(&self, first: bool, last: bool) -> (f32, f32) {
+        let (over, under) = self.room.sides.ends(first, last);
+        let (more_over, more_under) = self.inline().map_or((0.0, 0.0), |inline| inline.ends(first));
+        (over + more_over, under + more_under)
+    }
+
+    /// Whether no box keeps room in the line.
+    pub(crate) fn unboxed(&self) -> bool { self.room.sides.is_none() && self.inline().is_none() }
 
     /// Whether something of the window's stands before the line's rows, which
     /// a glyph half scrolled out would show over.
@@ -258,8 +287,7 @@ pub(crate) struct Row {
     pub(crate) x0: f32,
     /// Physical cursor order and logical lookup shared by row clones.
     pub(crate) stops: Option<Rc<stops::Stops>>,
-    /// Visible logical runs relative to this row's start.
-    pub(crate) spans: Option<Rc<[std::ops::Range<usize>]>>,
+    pub(crate) lie: Option<Rc<Lie>>,
     /// Its glyphs, frozen once something painted it (`crate::frozen`).
     pub(crate) ops: Option<std::sync::Arc<romacs_display_protocol::display_rows::DisplayRow>>,
 }
@@ -267,8 +295,24 @@ pub(crate) struct Row {
 impl Row {
     pub(crate) fn bytes(&self) -> usize {
         std::mem::size_of::<Row>() + self.ops.as_ref().map_or(0, |row| row.bytes())
-            + self.spans.as_deref().map_or(0, |runs| std::mem::size_of_val(runs) + 2 * std::mem::size_of::<usize>())
+            + self.lie.as_ref().map_or(0, |lie| lie.bytes())
             + self.stops.as_ref().map_or(0, |stops| stops.bytes())
+    }
+}
+
+/// Where the text of a row lies on it, when that takes more than its glyphs in
+/// the order of their bytes.
+#[derive(Debug)]
+pub(crate) struct Lie {
+    /// The visible logical runs of a reordered row, relative to its start.
+    pub(crate) spans: Option<Box<[std::ops::Range<usize>]>>,
+    /// The boxes that keep room on parts of it.
+    pub(crate) boxes: Box<[inline::Covered]>,
+}
+
+impl Lie {
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.spans.as_deref().map_or(0, std::mem::size_of_val) + std::mem::size_of_val(&*self.boxes)
     }
 }
 
@@ -377,6 +421,11 @@ struct Character {
 }
 
 impl Character {
+    /// The bytes its glyph shows.
+    fn bytes(&self) -> std::ops::Range<usize> {
+        self.byte..if let Shown::Composed { end, .. } = self.shown { end } else { self.byte + self.ch.len_utf8() }
+    }
+
     /// Its ascent for `Baseline::meet`.
     fn baseline(&self) -> Option<f32> {
         (!matches!(self.shown, Shown::Image(_))).then_some(self.ascent)
@@ -399,22 +448,21 @@ impl Walk<'_> {
                    row_height: self.default_metrics().1, baseline: Baseline { ascent: None, mixed } }
     }
 
-    /// The gutter of a row of the line that starts at BYTE: the line's,
-    /// or a label's inside it at or before BYTE.
+    /// Where a row of the line that starts at BYTE has its text: after the
+    /// line's gutter, or a label's inside it at or before BYTE. A wider one
+    /// still leaves a cell.
     pub(crate) fn x0_at(&self, byte: usize) -> f32 {
-        let labels = &self.line.labels;
-        if labels.is_empty() { return self.context.x0; }
-        match labels.partition_point(|label| label.0 <= byte).checked_sub(1) {
-            Some(at) => f32::from(labels[at].1) * self.context.number_cell + f32::from(self.context.room.sides.left),
-            None => self.context.x0,
-        }
+        let (labels, context) = (&self.line.labels, self.context);
+        let Some(at) = labels.partition_point(|label| label.0 <= byte).checked_sub(1) else { return context.x0 };
+        let gutter = f32::from(labels[at].1) * context.number_cell;
+        gutter + f32::from(context.room.sides.left).min((context.width - gutter - self.line.faces[0].metrics.2).max(0.0))
     }
 
     /// The metrics of the face in SLOT: none of a face no character of
     /// the window's text shows in.
     fn metrics(&self, slot: u16) -> crate::Metrics {
         let slot = usize::from(slot);
-        let ghost = self.context.ghosts.as_ref().and_then(|bits| bits.get(slot / 64)).is_some_and(|word| word >> (slot % 64) & 1 == 1);
+        let ghost = self.context.rare.as_ref().and_then(|rare| rare.ghosts.as_ref()?.get(slot / 64)).is_some_and(|word| word >> (slot % 64) & 1 == 1);
         if ghost { (0.0, 0.0, 0.0, 0.0) } else { self.line.faces[slot].metrics }
     }
 
@@ -516,7 +564,8 @@ impl Walk<'_> {
     fn row_break(&mut self, ahead: &mut Ahead, horizon: &mut usize) -> Option<usize> {
         let (line, context) = (self.line, self.context);
         let (row, x0) = (ahead.row, self.x0_at(ahead.row));
-        let (mut x, mut has_glyph, mut may_wrap, mut wrap_at) = (x0, false, false, None::<(usize, f32, bool)>);
+        // Where it may end, and where the last box starts that it may not end in.
+        let (mut x, mut has_glyph, mut may_wrap, mut wrap_at, mut start) = (x0, false, false, None::<(usize, f32, bool)>, None::<(usize, f32, bool)>);
         if !line.prefixes.is_empty() { x = self.prefix(row, row > 0, x0, |_, _, _, _, _| {}); }
         let mut inside = 0;
         for (byte, ch) in line.text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
@@ -524,7 +573,17 @@ impl Walk<'_> {
             let whitespace = (ch == ' ' || ch == '\t') != line.flipped(byte);
             // The box state before BYTE, where the row may restart.
             let before = ahead.box_open;
-            if may_wrap && !whitespace { wrap_at = Some((byte, x, before)); }
+            let good = may_wrap && !whitespace;
+            let may_end = match context.inline() {
+                None => good,
+                Some(inline) => {
+                    if inline.fits(row, byte) { wrap_at = None; }
+                    let apart = byte >= inside;
+                    if apart && inline.held(row, byte + 1) == Some(byte) { start = Some((byte, x, before)); }
+                    apart && inline.parts(row, byte, good, may_wrap)
+                }
+            };
+            if may_end && context.mode == Mode::Word { wrap_at = Some((byte, x, before)); }
             may_wrap = whitespace;
             let slot = line.slot_at(byte);
             let (_, _, cell, space) = self.metrics(slot);
@@ -533,10 +592,14 @@ impl Walk<'_> {
             // A box run's sides count as painting counts them.
             let step = self.box_step(slot, byte + ch.len_utf8(), crate::shows_glyphs(&shown), ahead.box_open, horizon);
             ahead.box_open = step.open;
-            let advance = self.shown_advance(&shown, slot, space, (x, x + ahead.continued, x0)) + step.lead + step.trail;
+            let end = if let Shown::Composed { end, .. } = shown { end } else { byte + ch.len_utf8() };
+            let (free, after) = self.beside(&shown, &(byte..end), (x, !has_glyph));
+            let at = x + free;
+            let advance = free + self.shown_advance(&shown, slot, space, (at, at + ahead.continued, x0)) + step.lead + step.trail + after;
             // No row breaks inside a composed sequence.
             if has_glyph && x + advance > context.last_x && !matches!(shown, Shown::Inside) {
-                let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { context.last_x } else { x }, before));
+                let held = start.filter(|&(at, ..)| context.inline().and_then(|inline| inline.held(row, byte)) == Some(at));
+                let (at, x, open) = wrap_at.or(held).unwrap_or((byte, if matches!(shown, Shown::Tab) { context.last_x } else { x }, before));
                 ahead.box_open = open;
                 (ahead.row, ahead.continued) = (at, ahead.continued + context.taken(x));
                 return Some(at);

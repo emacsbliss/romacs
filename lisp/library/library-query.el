@@ -165,9 +165,10 @@ Of WHOLE names alone, unless nil.  KNOWN is `library-query-parse''s."
 (defun library-query--word (token)
   "The term TOKEN, a word or phrase, is, or nil when it says nothing."
   (pcase-let* ((`(,_ ,_ ,text) (car (plist-get token :pieces)))
-               (text (if (plist-get token :phrase) (string-trim text) (string-trim text "[,:]+" "[,:]+"))))
-    (unless (or (plist-get token :foreign) (member text '("" "-")))
-      (list :field nil :not (plist-get token :not) :values (list (library-query-fold text))
+               (text (if (plist-get token :phrase) (string-trim text) (string-trim text "[,:]+" "[,:]+")))
+               (folded (library-query-fold text)))
+    (unless (or (plist-get token :foreign) (member text '("" "-")) (equal folded ""))
+      (list :field nil :not (plist-get token :not) :values (list folded)
             :beg (plist-get token :beg) :end (plist-get token :end)))))
 
 (defun library-query--term (token known)
@@ -224,6 +225,13 @@ Tags that begin with TEXT may be one value, (begins . TEXT), however many.
                        " OR ")
           (append names (mapcan (lambda (start) (list start start)) starts)))))
 
+(defun library-query--state (state)
+  "SQL for the reading STATE of an item."
+  (pcase state
+    ("reading" "(opened IS NOT NULL AND done IS NULL)")
+    ("done" "done IS NOT NULL")
+    (_ "(opened IS NULL AND done IS NULL)")))
+
 (defun library-query--condition (term)
   "What an item TERM finds meets, its :not aside: (SQL . VALUES)."
   (let ((values (plist-get term :values)))
@@ -238,10 +246,7 @@ Tags that begin with TEXT may be one value, (begins . TEXT), however many.
                                  " OR ")
                     names)))
       ("year" (library-query--years values))
-      ("is" (list (mapconcat (lambda (state)
-                               (pcase state ("reading" "(opened IS NOT NULL AND done IS NULL)") ("done" "done IS NOT NULL")
-                                      (_ "(opened IS NULL AND done IS NULL)")))
-                             values " OR ")))
+      ("is" (list (mapconcat #'library-query--state values " OR ")))
       ("tag" (pcase-let ((`(,sql . ,values) (library-query--tags values)))
                (cons (format "EXISTS (SELECT 1 FROM tags WHERE tags.path = items.path AND (%s))" sql) values))))))
 
@@ -262,11 +267,15 @@ the rest of QUERY needs to look only at them."
   (cl-loop for term in (plist-get query :terms) for field = (plist-get term :field)
            unless (or (null field) (plist-get term :not)
                       (and (equal field "is") (member "new" (plist-get term :values))))
-           collect (if (equal field "tag")
-                       (let ((condition (library-query--tags (plist-get term :values))))
-                         (cons (concat "SELECT path FROM tags WHERE " (car condition)) (cdr condition)))
-                     (let ((condition (library-query--condition term)))
-                       (cons (concat "SELECT path FROM items WHERE " (car condition)) (cdr condition))))))
+           collect
+           (pcase field
+             ("tag" (let ((condition (library-query--tags (plist-get term :values))))
+                      (cons (concat "SELECT path FROM tags WHERE " (car condition)) (cdr condition))))
+             ;; States are disjoint.  OR would scan every item instead of the two partial indexes.
+             ("is" (list (mapconcat (lambda (state) (concat "SELECT path FROM items WHERE " (library-query--state state)))
+                                    (plist-get term :values) " UNION ALL ")))
+             (_ (let ((condition (library-query--condition term)))
+                  (cons (concat "SELECT path FROM items WHERE " (car condition)) (cdr condition)))))))
 
 ;;;; Completion
 

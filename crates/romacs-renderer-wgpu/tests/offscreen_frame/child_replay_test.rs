@@ -3,7 +3,7 @@
 //! draw's. Whatever its instances depend on that changed walks it again.
 use super::*;
 use romacs_display_protocol::{RootSurfaceRect, call_count};
-use romacs_display_protocol::frame_glyphs::{RuleStyle, StretchLook, TreeConnector, TreeNodeKind};
+use romacs_display_protocol::frame_glyphs::{RuleStyle, StretchLook, TextBlock, TreeConnector, TreeNodeKind};
 use romacs_renderer_wgpu::renderer::PreparedChildFrame;
 use romacs_renderer_wgpu::{GlyphPicture, SnapshotSize, cost};
 
@@ -158,5 +158,54 @@ fn a_child_replayed_and_walked_in_one_submission_draws_each_its_own() {
         let clip = RootSurfaceRect::new(0.0, 0.0, 60.0, 40.0).unwrap();
         h.renderer.render_child_frame(&view, frame, 0.0, 0.0, clip, &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).unwrap();
         assert!(drawn == read_tex(&h.renderer, &alone), "child {at} of the submission draws its own text");
+    }
+}
+
+/// A second frame redraws the root and N still children. Narrow,
+/// disjoint clips exercise resetting the shared pass's scissor each time.
+fn stack(h: &mut Harness, pictures: &mut [GlyphPicture], together: bool) -> (Vec<u8>, [u64; 3]) {
+    let root = frame_with_cursor(Color::GREEN);
+    let mut panel = child(&["Coast"], 7);
+    panel.window_cursors.clear();
+    // The thread count in a clear side still has an outlined tag.
+    let bounds = romacs_display_protocol::types::Rect::new(0.0, 0.0, 44.0, 20.0);
+    panel.blocks = std::sync::Arc::new(vec![TextBlock {
+        window: DisplayWindowId::new(1), depth: 0, bounds, clip: bounds, radius: 3.0,
+        fill: Some(Color::BLUE), edge: Some(Color::WHITE), rail: None,
+        base: panel.background, within: None, selected: None,
+    }]);
+    let size = SnapshotSize::new(W, H).unwrap();
+    let before = call_count::of(cost::COLOR_PASSES);
+    if together { h.renderer.begin_frame_submission(); }
+    h.renderer.render_frame_glyphs(&h.view, &root, &mut h.atlas, mapping_for(&root, W, H), true);
+    let walked = call_count::of(cost::GLYPHS_WALKED);
+    let replayed = call_count::of(cost::CHILD_REPLAYS);
+    for (i, picture) in pictures.iter_mut().enumerate() {
+        panel.background_alpha = if i % 2 == 0 { 0.0 } else { 1.0 };
+        let x = px::of(u32::try_from(i).unwrap() * 11);
+        let clip = RootSurfaceRect::new(x, 0.0, 11.0, 40.0).unwrap();
+        let prepared = PreparedChildFrame::new(&panel, 1.0, size, None).unwrap();
+        h.renderer.render_child_frame_prepared(&h.view, prepared, x, 0.0, clip,
+            (&mut h.atlas, Some(picture)), false, 0.0, false, 0, 0.0, 0.0);
+    }
+    if together { h.renderer.finish_frame_submission(); }
+    let counts = [
+        call_count::of(cost::COLOR_PASSES) - before,
+        call_count::of(cost::GLYPHS_WALKED) - walked,
+        call_count::of(cost::CHILD_REPLAYS) - replayed,
+    ];
+    (read_back(h), counts)
+}
+
+#[test]
+fn still_children_replay_in_one_pass_and_keep_their_own_clips() {
+    let mut h = try_harness().expect("GPU required for frame submission");
+    for n in [0_u32, 1, 8] {
+        let mut pictures: Vec<_> = (0..n).map(|_| GlyphPicture::default()).collect();
+        let (reference, _) = stack(&mut h, &mut pictures, false);
+        let (pixels, counts) = stack(&mut h, &mut pictures, true);
+        assert!(pixels.chunks_exact(4).all(|p| p[3] == 255), "a clear tag punched through the root");
+        assert!(pixels == reference, "{n} children differ from separate passes");
+        assert_eq!(counts, [1, 0, u64::from(n)], "passes, glyphs walked and children replayed");
     }
 }

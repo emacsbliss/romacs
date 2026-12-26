@@ -237,11 +237,18 @@ fn coalesce_exempt(queue: &mut VecDeque<RenderCommand>) {
     queue.retain(|_| keep.next().unwrap_or(true));
 }
 
+impl WindowCommand {
+    pub(crate) fn during_startup(&self, daemon: bool) -> bool {
+        daemon || matches!(self, Self::RealizeFrame { .. } | Self::AdoptPrimaryFrame { .. })
+    }
+}
+
 fn startup_command(command: &RenderCommand, daemon: bool) -> bool {
-    matches!(command, RenderCommand::Window(super::WindowCommand::RealizeFrame { .. }))
-        || (daemon && matches!(command,
-            RenderCommand::Window(_) | RenderCommand::Config(_) | RenderCommand::Clipboard(_)
-        ))
+    match command {
+        RenderCommand::Window(window) => window.during_startup(daemon),
+        RenderCommand::Config(_) | RenderCommand::Clipboard(_) => daemon,
+        _ => false,
+    }
 }
 
 impl CommandReceiver {

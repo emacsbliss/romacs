@@ -18,6 +18,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'subr-x)
+(require 'vc-git-environment)
 
 (defconst romacs-lint-guard--generation "etc/romacs-runtime-epoch.d"
   "Where a tree names the generation of hosts that may run it.")
@@ -62,8 +63,9 @@ A head that OWN defines asks something else."
 (defun romacs-lint-guard--git (root &rest arguments)
   "What git prints for ARGUMENTS in the tree at ROOT, or nil when it fails."
   (with-temp-buffer
-    (and (eql 0 (ignore-errors (apply #'call-process "git" nil '(t nil) nil "-C" root arguments)))
-         (string-trim (buffer-string)))))
+    (let ((process-environment (append vc-git-redirecting-variables process-environment)))
+      (and (eql 0 (ignore-errors (apply #'call-process "git" nil '(t nil) nil "-C" root arguments)))
+           (string-trim (buffer-string))))))
 
 (defun romacs-lint-guard-tested (form)
   "The primitive only Romacs has that FORM tests for, or nil."
