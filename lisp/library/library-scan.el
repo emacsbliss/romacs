@@ -12,8 +12,9 @@
 ;; with PLIST and :name, :extensions, :tag-names, :subjects and :folders,
 ;; those of all sources, returns every row the
 ;; source has, each (PATH TITLE . PLIST) with :type, :year, :author, :tags
-;; and :place as it knows them, or signals when it cannot tell.  A plain
-;; folder has `library-scan-folder'.
+;; and :place as it knows them, or signals when it cannot tell.  A source
+;; that failed only for some paths calls :failed-prefix with their prefix
+;; and the reason.  A plain folder has `library-scan-folder'.
 ;;
 ;; What the session writes is an entry,
 ;; (PATH TITLE WORDS TYPE YEAR SOURCE TAGS PLACE).
@@ -441,7 +442,9 @@ An item is gone if its source was seen and no source has its path."
              entries)
     (maphash (lambda (path item)
                (pcase-let ((`(,source ,_ ,digest) (nthcdr 4 item)))
-                 (unless (or (null source) (assoc source failed) (gethash path entries))
+                 (unless (or (null source) (gethash path entries)
+                             (cl-loop for (name _ prefix) in failed
+                                      thereis (and (equal name source) (string-prefix-p prefix path))))
                    (cond ((null digest) (push path dropped))
                          ((and (member source names) (not (equal digest ""))) (push (cons path digest) gone))))))
              known)
@@ -452,18 +455,30 @@ An item is gone if its source was seen and no source has its path."
                    (mapcar (lambda (path) (cons 'gone path)) dropped))
             moves))))
 
+(defun library-scan--raw-p (value)
+  "Whether VALUE holds raw-byte characters that JSON cannot encode."
+  (cond ((stringp value)
+         (or (and (not (multibyte-string-p value)) (string-match-p "[^\0-\177]" value))
+             (string-match-p "[\x3fff80-\x3fffff]" value)))
+        ((consp value) (cl-some #'library-scan--raw-p value))))
+
 (defun library-scan--entries (sources)
-  "What SOURCES have and why some failed: (ENTRIES . ((NAME . WHY)...)).
+  "What SOURCES have and why some failed: (ENTRIES . ((NAME WHY PREFIX)...)).
 ENTRIES are by path.  What two sources have is the first's."
   (let ((entries (make-hash-table :test #'equal)) (failed nil))
     (dolist (source sources)
       (condition-case err
-          (dolist (row (if (member (car source) '(nil "")) (error "A source needs a name")
-                         (funcall (or (plist-get (cdr source) :scan) #'library-scan-folder) (cdr source))))
-            ;; A name with bytes that are no text cannot be written, or found.
-            (unless (or (gethash (car row) entries) (string-match-p "[\x3fff80-\x3fffff]" (car row)))
-              (puthash (car row) (library-scan-entry row source) entries)))
-        (error (push (cons (car source) (error-message-string err)) failed))))
+          (let ((scan (plist-get (cdr source) :scan))
+                (report (lambda (prefix why) (push (list (car source) why prefix) failed))))
+            (when (member (car source) '(nil "")) (error "A source needs a name"))
+            (dolist (row (if scan (funcall scan `(:failed-prefix ,report ,@(cdr source)))
+                           (library-scan-folder (cdr source))))
+              ;; Text with raw bytes cannot be encoded as JSON for SQLite.
+              (unless (or (gethash (car row) entries) (library-scan--raw-p (car row)))
+                (let ((entry (library-scan-entry row source)))
+                  (unless (library-scan--raw-p entry)
+                    (puthash (car row) entry entries))))))
+        (error (push (list (car source) (error-message-string err) "") failed))))
     (cons entries (nreverse failed))))
 
 (defun library-scan--retag (entries known subjects)
@@ -505,14 +520,15 @@ FOLDERS are true names, so that a link hides none."
 
 (defun library-scan-sources (file sources)
   "Scan SOURCES and compare what they have with the database FILE.
-Returns ((STEPS . MOVES) . FAILED), as `library-scan--plan' and
-`library-scan--entries' have them."
+Returns ((STEPS . MOVES) . FAILED), as `library-scan--plan' has them,
+with each failure reported as (NAME . WHY)."
   (pcase-let* ((reads (library-scan--reads-of sources)) (sources (and sources (library-scan--told sources))) (shared (cdar sources))
                (`(,entries . ,failed) (library-scan--entries sources))
                (database (sqlite-open file t)) (known (unwind-protect (library-scan--known database) (sqlite-close database))))
     ;; Without a source nobody told what the subjects are.
     (when sources (library-scan--retag entries known (plist-get shared :subjects)))
-    (cons (library-scan--plan entries known failed (mapcar #'car sources) reads) failed)))
+    (cons (library-scan--plan entries known failed (mapcar #'car sources) reads)
+          (mapcar (lambda (failure) (cons (car failure) (cadr failure))) failed))))
 
 ;;;; Handing it over
 
