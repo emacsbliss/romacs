@@ -282,6 +282,27 @@ fn filesave_faults_and_handler_reentry() {
     );
 }
 
+/// As a command each gives an integer: a name that is taken is a question,
+/// and no leaves both files alone.
+#[test]
+fn a_taken_name_is_asked_about() {
+    let f = Fixture::new("ask");
+    let mut vm = Vm::new();
+    eval(&mut vm, "(progn (setq answer nil asked nil) (fset 'yes-or-no-p (lambda (question) (setq asked question) answer)))");
+    for operation in ["copy-file", "rename-file"] {
+        let (from, to) = (f.path("from"), f.path("to"));
+        std::fs::write(&from, "new").unwrap();
+        std::fs::write(&to, "old").unwrap();
+        let call = format!("(condition-case e ({operation} {} {} 1) (error (car e)))", q(&from), q(&to));
+        assert_eq!(eval(&mut vm, &format!("(progn (setq answer nil) {call})")), "file-already-exists", "{operation}");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "new");
+        assert_eq!(eval(&mut vm, &format!("(progn (setq answer t) {call})")), "nil", "{operation}");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        assert!(eval(&mut vm, "asked").contains("already exists"), "{operation}");
+    }
+}
+
 /// `backup-buffer` makes its other backup on a file-error only.
 #[cfg(target_os = "linux")]
 #[test]
