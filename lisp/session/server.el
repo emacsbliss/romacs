@@ -1454,17 +1454,17 @@ so don't mark these buffers specially, just visit them normally."
             (unless server-buffer-clients
               (setq server-existing-buffer t)))
           (server-goto-line-column (cdr file))
-          (run-hooks 'server-visit-hook)
-	  ;; hooks may be specific to current buffer:
-	  (run-hooks 'post-command-hook))
-	(unless nowait
-	  ;; When the buffer is killed, inform the clients.
-	  (add-hook 'kill-buffer-hook #'server-kill-buffer nil t)
-	  (push proc server-buffer-clients))
-	(push (current-buffer) client-record)))
+          ;; A hook can kill this visit or an earlier one.
+          (let ((visited (current-buffer)))
+            (run-hooks 'server-visit-hook 'post-command-hook)
+            (when (buffer-live-p visited)
+              (unless nowait
+                (add-hook 'kill-buffer-hook #'server-kill-buffer nil t)
+                (push proc server-buffer-clients))
+              (push (current-buffer) client-record))))))
+    (setq client-record (cl-delete-if-not #'buffer-live-p client-record))
     (unless nowait
-      (process-put proc 'buffers
-                   (nconc (process-get proc 'buffers) client-record)))
+      (process-put proc 'buffers (nconc (process-get proc 'buffers) client-record)))
     client-record))
 
 (defvar server-kill-buffer-running nil

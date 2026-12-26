@@ -211,15 +211,18 @@ KIND defaults to `frame'.  An `ask' waits only for OPENING."
       (setf (romacs-server--client-opening client) opening)
       (puthash client (or kind 'frame) (cdr opening)))
     (dolist (buffer buffers)
-      (puthash buffer t (romacs-server--client-pending client))
-      (let ((waiters (or (gethash buffer romacs-server--waiters)
-                         (puthash buffer (make-hash-table :test #'eq) romacs-server--waiters))))
-        (puthash client t waiters))
-      (romacs-server--link buffer)
-      (with-current-buffer buffer
-        (add-hook 'kill-buffer-hook #'romacs-server--kill-buffer nil t)))
+      (when (buffer-live-p buffer)
+        (puthash buffer t (romacs-server--client-pending client))
+        (let ((waiters (or (gethash buffer romacs-server--waiters)
+                           (puthash buffer (make-hash-table :test #'eq) romacs-server--waiters))))
+          (puthash client t waiters))
+        (romacs-server--link buffer)
+        (with-current-buffer buffer
+          (add-hook 'kill-buffer-hook #'romacs-server--kill-buffer nil t))))
     (puthash client t (or (gethash peer romacs-server--peers)
                           (puthash peer (make-hash-table :test #'eq) romacs-server--peers)))
+    ;; Selection may have killed the last buffer after the visit.
+    (romacs-server--finish client nil kind)
     client))
 
 (defun romacs-server--peer-closed (peer)
