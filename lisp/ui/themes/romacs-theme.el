@@ -257,9 +257,10 @@ derived by `romacs-theme-rules'."
     ;; semibold, the rest Modus's bold), on outline and Org headings alike;
     ;; their sizes are the typography's, not a theme's.
     (outline-1 :foreground (text red) :weight ultrabold)
-    (org-level-1 :foreground (text red) :weight ultrabold)
+    (org-document-title :foreground (text orange) :weight bold :inherit org-document-title-size)
+    (org-level-1 :foreground (text red) :weight ultrabold :inherit org-level-1-size)
     (outline-2 :foreground (text yellow) :weight semibold)
-    (org-level-2 :foreground (text yellow) :weight semibold)
+    (org-level-2 :foreground (text yellow) :weight semibold :inherit org-level-2-size)
     (outline-3 :foreground (text blue) :weight bold)
     (org-level-3 :foreground (text blue) :weight bold)
     (outline-4 :foreground (text magenta) :weight bold)
@@ -392,11 +393,14 @@ own faces, the fringes and dividers a pane is separated without,
 `font-lock-comment-delimiter-face', which keeps its defface relation
 (it inherits `font-lock-comment-face', as tests and every
 change to the comment face expect) where Modus gives it the comment's
-colour directly, and `flyspell-incorrect', the spell marks it paints, in
+colour directly, the Org document faces, whose sizes come from Org
+instead of the shared Outline scale, and `flyspell-incorrect', in
 the warning colour where Modus gives the error one."
   (let ((name (symbol-name face)))
     (or (and (>= (length name) 7) (equal (substring name 0 7) "romacs-"))
         (memq face '(fringe window-divider window-divider-first-pixel window-divider-last-pixel vertical-border
+                     org-document-title org-level-1 org-level-2 org-level-3 org-level-4
+                     org-level-5 org-level-6 org-level-7 org-level-8
                      font-lock-comment-delimiter-face flyspell-incorrect)))))
 
 (defconst romacs-theme--romacs-face-table

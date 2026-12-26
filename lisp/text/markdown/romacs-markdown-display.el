@@ -82,8 +82,7 @@
   (save-excursion
     (save-match-data
       (goto-char beg)
-      (while (and (progn (skip-chars-forward "^#>|[" end) (< (point) end))
-                  (re-search-forward romacs-markdown-display--marks end t))
+      (while (re-search-forward romacs-markdown-display--marks end t)
         (when-let* ((box (romacs-markdown-display--mark end))
                     (start (max beg (pos-bol)))
                     (stop (min end (if (eq box romacs-ui-quotation-box) (pos-bol 2) (pos-eol)))))

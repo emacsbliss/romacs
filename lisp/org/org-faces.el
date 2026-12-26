@@ -63,11 +63,25 @@ color of the frame."
   "Face for highlighted keys in the dispatcher."
   :group 'org-faces)
 
-(defface org-level-1 '((t :inherit outline-1 :height 1.2))
+;; A theme row replaces the entire face spec.  The built-in rows
+;; inherit these sizes without taking a second scale from Outline.
+(defface org-document-title-size '((t :height 1.6))
+  "Default size of a document title."
+  :group 'org-faces)
+
+(defface org-level-1-size '((t :height 1.2))
+  "Default size of a top-level entry."
+  :group 'org-faces)
+
+(defface org-level-2-size '((t :height 1.1))
+  "Default size of a second-level entry."
+  :group 'org-faces)
+
+(defface org-level-1 '((t :inherit (org-level-1-size font-lock-function-name-face) :weight bold))
   "Face used for level 1 headlines."
   :group 'org-faces)
 
-(defface org-level-2 '((t :inherit outline-2 :height 1.1))
+(defface org-level-2 '((t :inherit (org-level-2-size font-lock-variable-name-face) :weight bold))
   "Face used for level 2 headlines."
   :group 'org-faces)
 
@@ -423,9 +437,9 @@ changes."
   :version "22.1")
 
 (defface org-document-title
-  '((((class color) (background light)) (:foreground "midnight blue" :weight bold :height 1.6))
-    (((class color) (background dark)) (:foreground "pale turquoise" :weight bold :height 1.6))
-    (t (:weight bold :height 1.6)))
+  '((((class color) (background light)) (:foreground "midnight blue" :weight bold :inherit org-document-title-size))
+    (((class color) (background dark)) (:foreground "pale turquoise" :weight bold :inherit org-document-title-size))
+    (t (:weight bold :inherit org-document-title-size)))
   "Face for document title, i.e. that which follows the #+TITLE: keyword."
   :group 'org-faces)
 
