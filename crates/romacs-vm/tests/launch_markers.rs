@@ -6,7 +6,7 @@
 //! undefined behaviour in the C library, and the VM's threads read it.
 //! What a child inherits is held at run time by romacs-vm-gui's
 //! `tests/launch_markers.rs`.
-#[path = "support/source_files.rs"]
+#[path = "../../romacs-vm-test-build/tests/support/source_files.rs"]
 mod source_files;
 #[path = "support/own_test.rs"]
 mod own_test;
