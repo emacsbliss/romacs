@@ -262,9 +262,10 @@ Return how many there were."
     runs))
 
 (defconst library-places--starts
-  '(nil ((row 0) (play) (play)) ((row 0) (play) (play) (next) (play) (play)) ((row 0) (play) (end) (leave)))
+  '(nil ((row 0) (play) (play)) ((row 0) (play) (play) (next) (play) (play)) ((row 0) (play) (end) (leave))
+    ((row 0) (play) (end)))
   "What happened first: nothing, one part plays, the second after it, and one
-was played to its end.")
+was played to its end, its player closed or not.")
 
 (defun library-places--check (start)
   "Check what may come after START, one of `library-places--starts'."
@@ -277,12 +278,13 @@ was played to its end.")
 
 ;; Defects: a file that is visited, or a link without its file, sets the time
 ;; of an episode that did not play; RET on what plays takes it back; a player
-;; that was replaced plays on.
+;; that was replaced plays on; one started again at its end is never done again.
 (ert-deftest library-places-any-order-from-nothing () (library-places--check (nth 0 library-places--starts)))
 (ert-deftest library-places-any-order-as-one-plays () (library-places--check (nth 1 library-places--starts)))
 ;; Defect: what happens in one tick of the clock counts in no order.
 (ert-deftest library-places-any-order-at-one-time ()
   (library-places--at-one-time (library-places--check (nth 2 library-places--starts))))
+(ert-deftest library-places-any-order-at-the-end () (library-places--check (nth 4 library-places--starts)))
 (ert-deftest library-places-any-order-after-the-end ()
   (library-places--at-one-time (library-places--check (nth 3 library-places--starts))))
 
