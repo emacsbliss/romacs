@@ -108,8 +108,6 @@ in Oklch lightness so bands stay visible on pure-black backgrounds."
   '(("\\[\\[\\([^][]+\\)\\]\\[\\([^][]+\\)\\]\\]" 2 org-link "[[")
     ("\\(?:^\\|[[:space:]({\"'/-]\\)\\(\\*\\([^ \t\n*]\\(?:[^\n*]*?[^ \t\n*]\\)?\\)\\*\\)\\(?:$\\|[[:space:])},.;:!?\"'/-]\\)" 2 bold "*")
     ("\\(?:^\\|[[:space:]({\"'*]\\)\\(/\\([^ \t\n/]\\(?:[^\n/]*?[^ \t\n/]\\)?\\)/\\)\\(?:$\\|[[:space:])},.;:!?\"'*]\\)" 2 italic "/")
-    ("\\(?:^\\|[[:space:]({\"']\\)\\(=\\([^ \t\n=]\\(?:[^\n=]*?[^ \t\n=]\\)?\\)=\\)\\(?:$\\|[[:space:])},.;:!?\"']\\)" 2 org-code "=")
-    ("\\(?:^\\|[[:space:]({\"']\\)\\(~\\([^ \t\n~]\\(?:[^\n~]*?[^ \t\n~]\\)?\\)~\\)\\(?:$\\|[[:space:])},.;:!?\"']\\)" 2 org-verbatim "~")
     ("\\(?:^\\|[[:space:]({\"']\\)\\(_\\([^ \t\n_]\\(?:[^\n_]*?[^ \t\n_]\\)?\\)_\\)\\(?:$\\|[[:space:])},.;:!?\"']\\)" 2 underline "_")
     ("\\(?:^\\|[[:space:]({\"']\\)\\(\\+\\([^ \t\n+]\\(?:[^\n+]*?[^ \t\n+]\\)?\\)\\+\\)\\(?:$\\|[[:space:])},.;:!?\"']\\)" 2 (:strike-through t) "+"))
   "Inline Org markup rules (REGEXP CONTENT-GROUP FACE MARKER) for table cells.")
@@ -144,13 +142,32 @@ in Oklch lightness so bands stay visible on pure-black backgrounds."
         (setq pos (match-end 0)))
       (apply #'concat (nreverse (cons (substring text pos) parts))))))
 
-(defun romacs-org-table-format-cell (text)
-  "Format raw Org cell TEXT with inline faces, hidden markers, and arrows."
+(defun romacs-org-table--format-prose (text)
+  "Format markup and arrows in the non-literal part of a cell TEXT."
   (let ((out (copy-sequence text)))
     (pcase-dolist (`(,regexp ,group ,face ,marker) romacs-org-table--inline-rules)
       (when (string-search marker out)
         (setq out (romacs-org-table--apply-inline-rule out regexp group face))))
     (romacs-org-table--prettify-arrows out)))
+
+(defconst romacs-org-table--literal
+  (rx (or bol (any space "({\"'"))
+      (group (or (seq "~" (group (not (any " \t\n~")) (? (*? (not (any "\n~"))) (not (any " \t\n~")))) "~")
+                 (seq "=" (group (not (any " \t\n=")) (? (*? (not (any "\n="))) (not (any " \t\n=")))) "=")))
+      (or eol (any space ")},.;:!?\"'"))))
+
+(defun romacs-org-table-format-cell (text)
+  "Format cell TEXT, keeping code and verbatim contents literal."
+  (let ((start 0) parts)
+    (while (string-match romacs-org-table--literal text start)
+      (let ((beg (match-beginning 1))
+            (end (match-end 1))
+            (face (if (match-beginning 2) 'org-code 'org-verbatim)))
+        (push (romacs-org-table--format-prose (substring text start beg)) parts)
+        (push (propertize (substring text (1+ beg) (1- end)) 'face face) parts)
+        (setq start end)))
+    (push (romacs-org-table--format-prose (substring text start)) parts)
+    (apply #'concat (nreverse parts))))
 
 ;;;; Pure layout and wrapping
 

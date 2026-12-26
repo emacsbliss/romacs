@@ -152,3 +152,11 @@
     (goto-char (point-min))
     (org-table-align)
     (should (equal org-table-last-column-widths '(1 8)))))
+
+(require 'org-table-display-render)
+
+(ert-deftest romacs-org-table-literal-markup ()
+  (let ((cell (romacs-org-table-format-cell "~find . -name '*foo*'~ -> =a -> b=")))
+    (should (equal cell "find . -name '*foo*' → a -> b"))
+    (should (eq (get-text-property 0 'face cell) 'org-code))
+    (should (eq (get-text-property (1- (length cell)) 'face cell) 'org-verbatim))))
