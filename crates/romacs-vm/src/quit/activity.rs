@@ -27,7 +27,7 @@ impl QuitSignal {
     /// the usual second-press escape for stuck background work. KEY is the
     /// receipt of the key it stays if it is not taken (`first.rs`).
     pub fn interrupt_from(&self, frame: Option<u64>, key: Option<&romacs_display_protocol::input_progress::InputReceipt>) -> bool {
-        let taken = self.try_interrupt(frame, key) == super::Interrupt::Taken;
+        let taken = self.try_interrupt(frame, key, clock()) == super::Interrupt::Taken;
         self.presses.fetch_add(1, Ordering::Release);
         super::wake::wake_if_taken(self, taken)
     }
