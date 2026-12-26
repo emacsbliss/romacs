@@ -30,14 +30,33 @@
 (declare-function romacs--remote-invalidate "remote.rs" (filename))
 (declare-function ls-lisp--insert-directory "ls-lisp" (file switches wildcard full-directory-p))
 
-(defun romacs-remote--decode-bytes (bytes filename)
-  "Decode unibyte BYTES for FILENAME using coding settings."
-  (let ((coding (or coding-system-for-read
-                    (car (find-operation-coding-system 'insert-file-contents filename))
-                    'utf-8-unix)))
-    (if (or (eq coding 'no-conversion) (eq coding 'raw-text) (not enable-multibyte-characters))
-        (cons bytes coding)
-      (cons (decode-coding-string bytes coding) coding))))
+(defun romacs-remote--auto-coding (filename contents)
+  "The coding system FILENAME or its CONTENTS name, nil when neither does.
+CONTENTS are bytes, or text that was UTF-8."
+  (when set-auto-coding-function
+    ;; It wants the first 1k and the last 3k of the bytes.
+    (let* ((size (length contents))
+           (sample (if (<= size 4096) contents
+                     (concat (substring contents 0 1024) (substring contents (- size 3072))))))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert (if (multibyte-string-p sample) (encode-coding-string sample 'utf-8-unix) sample))
+        (goto-char (point-min))
+        (save-excursion (funcall set-auto-coding-function filename (buffer-size)))))))
+
+(defun romacs-remote--decode (contents utf-8 coding)
+  "CONTENTS as text, and the coding system they were in, as a cons.
+CONTENTS are bytes, or with UTF-8 the text of UTF-8 ones, which is right
+as it is unless CODING, the coding system asked for or nil, or a byte
+that takes part in detection says otherwise."
+  (cond ((and utf-8 (or (eq coding 'utf-8-unix)
+                        (and (memq coding '(nil undecided prefer-utf-8 utf-8))
+                             (not (string-search "\r" contents)) (not (string-search "\0" contents)))))
+         (cons contents 'utf-8-unix))
+        (t (let ((bytes (if (multibyte-string-p contents) (encode-coding-string contents 'utf-8-unix) contents)))
+             (if (or (eq coding 'no-conversion) (not enable-multibyte-characters)) (cons bytes coding)
+               (let ((text (decode-coding-string bytes (or coding 'undecided))))
+                 (cons text last-coding-system-used)))))))
 
 (defun romacs-remote--visited-attributes (file)
   "Read fresh target attributes for FILE even when its link is cached."
@@ -74,8 +93,11 @@ missing, before the error.  Any other keeps its state: it may hold edits."
          (res (romacs-remote--read-text expanded offset max-bytes want-utf8 visit))
          (raw (nth 0 res))
          (mtime (nth 2 res))
-         (is-utf8 (nth 3 res))
-         (decoded-pair (if is-utf8 (cons raw 'utf-8-unix) (romacs-remote--decode-bytes raw expanded)))
+         (named (or coding-system-for-read (romacs-remote--auto-coding expanded raw)
+                    (car (find-operation-coding-system 'insert-file-contents expanded))))
+         (_ (when (and visit named (zerop (buffer-size)) (coding-system-get named :for-unibyte))
+              (set-buffer-multibyte nil)))
+         (decoded-pair (romacs-remote--decode raw (nth 3 res) named))
          (text (car decoded-pair))
          (coding (cdr decoded-pair))
          (inserted 0))
@@ -91,8 +113,18 @@ missing, before the error.  Any other keeps its state: it may hold edits."
     (setq last-coding-system-used coding)
     (when visit
       (romacs-remote--set-visited expanded mtime)
-      (setq buffer-file-coding-system coding))
+      (unless (zerop inserted) (after-insert-file-set-coding inserted visit)))
     (list expanded inserted)))
+
+(defun romacs-remote--safe-coding (start end filename)
+  "A coding system that can encode START to END for FILENAME, asking if need be."
+  (let ((coding (or (and (local-variable-p 'buffer-file-coding-system) buffer-file-coding-system)
+                    (cdr (find-operation-coding-system 'write-region start end filename))
+                    buffer-file-coding-system
+                    'utf-8-unix)))
+    (if (not (fboundp select-safe-coding-system-function)) coding
+      (funcall select-safe-coding-system-function
+               (or start (point-min)) (if start end (point-max)) coding nil filename))))
 
 (defun romacs-remote--encode-region (start end filename)
   "Encode region START..END (or string START) for remote FILENAME."
@@ -100,13 +132,11 @@ missing, before the error.  Any other keeps its state: it may hold edits."
                     ((null start) (buffer-substring-no-properties (point-min) (point-max)))
                     (t (buffer-substring-no-properties start end))))
          (coding (or coding-system-for-write
-                     buffer-file-coding-system
-                     (cdr (find-operation-coding-system 'write-region filename))
-                     'utf-8-unix)))
-    (setq last-coding-system-used coding)
-    (if (multibyte-string-p raw)
-        (encode-coding-string raw coding)
-      raw)))
+                     (romacs-remote--safe-coding start end filename))))
+    (prog1 (if (or (multibyte-string-p raw) (and (not (stringp start)) enable-multibyte-characters))
+               (encode-coding-string raw coding)
+             raw)
+      (setq last-coding-system-used coding))))
 
 (defun romacs-remote--write-region (start end filename &optional append visit _lockname mustbenew)
   "Stream buffer region START..END directly to remote FILENAME."

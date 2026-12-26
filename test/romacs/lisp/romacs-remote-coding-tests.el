@@ -1,0 +1,53 @@
+;;; romacs-remote-coding-tests.el --- A remote file keeps its coding system -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'ert)
+(require 'romacs-remote)
+
+(defconst romacs-remote-coding--files
+  '(("dos" . "a\r\nb\r\n") ("mixed" . "a\r\nb\n") ("latin" . "caf\351 na\357ve\n")
+    ("cookie" . ";; -*- coding: latin-1 -*-\ncaf\351\n") ("utf-8" . "\316\261\n") ("bom" . "\357\273\277abc\r\n")
+    ("utf-16" . "\377\376a\0b\0\n\0") ("binary" . "\0\1\377\376\r\n") ("x.tar" . "abc\r\n\351") ("y.tar" . "\316\261\r\n")
+    ("raw" . ";; -*- coding: raw-text -*-\n\316\261\n"))
+  "Names and bytes.")
+
+(defvar romacs-remote-coding--asked nil)
+
+(defun romacs-remote-coding--choose (from to &rest args)
+  "Answer UTF-8 for text with an alpha Latin-1 cannot hold; else choose as usual."
+  (if (and (integerp from) (eq (coding-system-base buffer-file-coding-system) 'iso-latin-1)
+           (string-search "α" (buffer-substring from to)))
+      (progn (setq romacs-remote-coding--asked t) 'utf-8-unix)
+    (apply #'select-safe-coding-system from to args)))
+
+(defun romacs-remote-coding--edit (name text)
+  "Visit NAME, add TEXT, save, and return the bytes and whether it asked."
+  (let* ((romacs-remote-coding--asked nil)
+         (select-safe-coding-system-function 'romacs-remote-coding--choose)
+         (buffer (let ((auto-mode-alist nil)) (find-file-noselect name))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert text)
+          (let ((make-backup-files nil)) (save-buffer))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally (file-local-name name))
+            (list (buffer-string) romacs-remote-coding--asked)))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer))))
+
+(ert-deftest romacs-remote-coding-saves-the-bytes-a-local-file-would ()
+  "Visiting, changing and saving a remote file converts nothing else in it,
+and text its coding system cannot hold is asked about, not dropped."
+  (let ((dir (file-name-as-directory (make-temp-file "remote-coding-" t))))
+    (unwind-protect
+        (pcase-dolist (`(,name . ,bytes) (append romacs-remote-coding--files '(("other-latin" . "caf\351\n"))))
+          (let ((text (if (equal name "other-latin") "α\n" "x\n")) (results nil))
+            (dolist (host '("" "/mock:h:"))
+              (let ((coding-system-for-write 'no-conversion)) (write-region bytes nil (concat dir name) nil 'silent))
+              (push (romacs-remote-coding--edit (concat host dir name) text) results))
+            (should (equal (cons name (car results)) (cons name (cadr results))))))
+      (delete-directory dir t))))
+
+;;; romacs-remote-coding-tests.el ends here
