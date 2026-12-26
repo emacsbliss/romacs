@@ -59,14 +59,12 @@ gone, or it has none SHOWN."
 
 ;;; Threads in a list
 
-(defun romacs-mail-desktop-refused-p (err index new)
-  "Explain why this restored or NEW list has no rows, if so.
-That is ERR, or that there is no INDEX to read."
-  (when-let* (((or new (romacs-desktop-view-recipe)))
-              (why (cond (err (format "Mail could not be searched: %s" (romacs-mail-error-text err)))
-                         ((not index) "The mail index cannot be opened: it is missing or unreadable."))))
-    (romacs-desktop-view-explain why)
-    t))
+(defun romacs-mail-desktop-refused (err)
+  "Explain why this list has no rows: by ERR, or without one that there is no
+index to read."
+  (romacs-desktop-view-explain
+   (if err (format "Mail could not be searched: %s" (romacs-mail-error-text err))
+     "The mail index cannot be opened: it is missing or unreadable.")))
 
 (defun romacs-mail-desktop-show-rows (source how number)
   "Show SOURCE's threads with point where HOW, nil for a new list, has it.

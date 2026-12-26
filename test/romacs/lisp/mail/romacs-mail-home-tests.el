@@ -268,7 +268,7 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
               (should (string-search "No saved searches: S in a search saves it" (buffer-string)))
               (cl-letf (((symbol-function 'romacs-mail-search-read) (lambda (&rest _) "tag:inbox")))
                 (press "s"))
-              (should (romacs-mail-tests--wait (lambda () (equal (bound-and-true-p romacs-mail-search--query) "tag:inbox"))))
+              (should (romacs-mail-tests--wait (lambda () (and (fboundp 'romacs-mail-search--query) (equal (romacs-mail-search--query) "tag:inbox")))))
               (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
                 (press "S"))
               (press "q")
