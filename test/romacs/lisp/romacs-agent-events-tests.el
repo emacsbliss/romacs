@@ -645,5 +645,30 @@ text as it was written; END and FROM are bytes."
           (should (equal (funcall read nil (string-bytes first)) '("/tmp/γ"))))
       (delete-directory dir t))))
 
-;;; romacs-agent-events-tests.el ends here
+(ert-deftest romacs-agent-events-cold-codex-task-retains-last-answer ()
+  (require 'romacs-agent-codex)
+  (romacs-agent-events-tests--with-session
+   0
+   (lambda (session journal)
+     (let* ((dir (romacs-agent-dir session))
+            (manifest (expand-file-name "manifest.json" dir))
+            (seq 0)
+            (turn (romacs-mcp--object "id" "main" "status" "completed")))
+       (romacs-agent--write-json manifest (romacs-mcp--object "id" (romacs-agent-id session)
+                                                             "harness" "codex" "provider" "codex" "cwd" dir))
+       (cl-flet ((line (method params)
+                   (romacs-agent-events-tests--line (cl-incf seq) "out" (romacs-mcp--object "method" method "params" params))))
+         (write-region
+          (concat (line "turn/started" (romacs-mcp--object "turn" turn))
+                  (line "item/commandExecution/outputDelta" (romacs-mcp--object "delta" (make-string 270000 ?x)))
+                  (line "item/completed" (romacs-mcp--object "turnId" "main" "item"
+                                                            (romacs-mcp--object "id" "a" "type" "agentMessage" "text" "done")))
+                  (line "account/rateLimits/updated" (romacs-mcp--object))
+                  (line "thread/readState/updated" (romacs-mcp--object))
+                  (line "thread/status/changed" (romacs-mcp--object))
+                  (line "turn/completed" (romacs-mcp--object "turn" turn)))
+          nil journal nil 'silent))
+       (clrhash romacs-agent--sessions)
+       (should (equal (romacs-agent-reply (romacs-agent--load dir)) "done"))))))
 
+;;; romacs-agent-events-tests.el ends here
