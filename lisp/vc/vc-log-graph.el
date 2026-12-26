@@ -164,7 +164,7 @@ cost: the age ends where the list's text does."
 (cl-defstruct (vc-log-graph--feed (:constructor vc-log-graph--feed-make) (:copier nil))
   "The lines of one log, as they stream in; each made a row once asked for."
   (lines (make-vector 1024 nil)) (count 0) done error parse (now (float-time)) pending
-  (width #'ignore))
+  (width #'ignore) (positions (make-hash-table :test 'equal)))
 
 (defun vc-log-graph--feed-add (feed lines)
   "Add LINES, a list of strings, to FEED's."
@@ -189,16 +189,20 @@ WIDTH function gives now: those not made yet, or for another width."
     (cl-loop for i from start below end
              for line = (aref lines i)
              unless (and (vectorp line) (eql (aref line 7) width))
-             do (aset lines i (vc-log-graph-row i (if (stringp line) (funcall parse line) (aref line 6)) now width)))))
+             do (let* ((record (if (stringp line) (funcall parse line) (aref line 6)))
+                       (row (vc-log-graph-row i record now width)))
+                  (when (and (stringp line) (plist-get record :id))
+                    (puthash (aref row 0) i (vc-log-graph--feed-positions feed)))
+                  (aset lines i row)))))
 
-(defun vc-log-graph--find (feed id key)
-  "Where FEED's row named ID is: at KEY when it is there, else where it is,
-else KEY."
-  (let ((lines (vc-log-graph--feed-lines feed)) (count (vc-log-graph--feed-count feed)))
-    (cond ((null id) key)
-          ((and (< -1 key count) (vectorp (aref lines key)) (equal id (aref (aref lines key) 0))) key)
-          ((cl-position id lines :end count :test #'equal :key (lambda (row) (and (vectorp row) (aref row 0)))))
-          (t key))))
+(defun vc-log-graph--find (feed id)
+  "The index of ID among FEED's decoded rows, or nil.
+Graph-only lines have their own line number as ID."
+  (if (integerp id)
+      (when (< -1 id (vc-log-graph--feed-count feed))
+        (let ((row (aref (vc-log-graph--feed-lines feed) id)))
+          (and (vectorp row) (eql (aref row 0) id) id)))
+    (gethash id (vc-log-graph--feed-positions feed))))
 
 (defun vc-log-graph--near (feed id key n)
   "Where FEED's row named ID is, looked for within N lines of KEY, where it
@@ -206,7 +210,7 @@ was, those lines read first; or nil.  A new listing moves a row by the
 commits added or gone above it: a page's worth, its cost."
   (let ((from (max 0 (- key n))) (to (min (vc-log-graph--feed-count feed) (+ key n))))
     (when (< from to) (vc-log-graph--feed-read feed from to))
-    (let ((at (vc-log-graph--find feed id -1))) (and (>= at 0) at))))
+    (vc-log-graph--find feed id)))
 
 (defun vc-log-graph--span (feed anchor n)
   "The lines of FEED a page of N rows at ANCHOR has, as (START . END)."
@@ -477,8 +481,8 @@ further down the log, the older, whatever a filter shows; or a
 `user-error'."
   (let* ((row (vc-log-graph--commit))
          (mark (or vc-log-graph--mark (user-error "No commit is marked")))
-         (line (vc-log-graph--find vc-log-graph--feed mark -1))
-         (older-mark (if (< line 0) (user-error "The marked commit is not in this log")
+         (line (vc-log-graph--find vc-log-graph--feed mark))
+         (older-mark (if (null line) (user-error "The marked commit is not in this log")
                        (> line (aref row 5)))))
     (if older-mark (cons mark (aref row 0)) (cons (aref row 0) mark))))
 
@@ -504,7 +508,7 @@ the older to the other (`vc-log-graph--marked-range')."
 
 (defun vc-log-graph--shows-p (id)
   "Whether this log, as listed so far, has commit ID."
-  (and vc-log-graph--feed (>= (vc-log-graph--find vc-log-graph--feed id -1) 0)))
+  (and vc-log-graph--feed (not (null (vc-log-graph--find vc-log-graph--feed id)))))
 
 (defun vc-log-graph--range-at-point ()
   "The marked range around point's commit (`vc-log-graph--marked-range'),
