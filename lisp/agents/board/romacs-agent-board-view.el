@@ -248,7 +248,7 @@ label.  Another machine's are not looked for here."
         (key (gethash session keys)))
     (list :kind 'thread :id (romacs-agent-summary-id session) :summary session
           :worker-asks (gethash (romacs-agent-summary-id session) asks)
-          :key key :cwd (car project) :project (cdr project)
+          :key key :return-at nil :cwd (car project) :project (cdr project)
           :age (unless (eq key 'working) (romacs-agent-board--age (romacs-agent-summary-last-time session) now))
           :children (romacs-agent-board--child-keys session children keys))))
 
@@ -573,7 +573,9 @@ On REFRESH keep unchanged rows of the same source and layout."
            (listing (romacs-agent-board--listing source))
            (view (romacs-agent-board--view))
            (rows (romacs-agent-board--in-order
-                  (romacs-agent-board--listing-rows listing view)
+                  (romacs-agent-board--returns
+                   (romacs-agent-board--listing-rows listing view)
+                   (and romacs-agent-board--order (eq source romacs-agent-board--drawn-source) romacs-agent-board--states))
                   (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project)))
            (width (or columns (romacs-list-columns buffer)))
            (at (romacs-agent-board--row-id)) (on-row (romacs-list-row))

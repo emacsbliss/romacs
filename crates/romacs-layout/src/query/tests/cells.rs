@@ -260,6 +260,11 @@ fn every_partial_row_of_a_fractional_grid_matches_the_walker() {
                 let expected = full.query(&view.inner, &ctx, &OneColumn, q).unwrap();
                 assert_eq!(actual, expected, "{tail} cells, ending {ending:?} {q:?}");
             }
+            // From a window's start inside a row, too.
+            let mut forced = ctx.clone();
+            forced.start_byte = Some(start - 10);
+            let x = |engine: &mut LayoutEngine, view: &dyn TextView| crate::Px(super::q_x(engine, view, &forced, n - 1).x);
+            assert_eq!(x(&mut indexed, &view), x(&mut full, &view.inner), "{tail} cells, ending {ending:?}");
         }
     }
 }

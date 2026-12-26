@@ -75,10 +75,13 @@ by, and the end that killing the buffer brings."
    (lambda (buffer) (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore #'ignore))
    (lambda (_) (romacs-animate-stop 'romacs-animate-tests))))
 
-(ert-deftest romacs-animate-holds-no-hook-for-a-hidden-logo ()
-  (romacs-animate-tests--hidden-then-shown
-   (lambda (buffer) (with-current-buffer buffer (romacs-landing)))
-   (lambda (_) (romacs-animate-stop 'romacs-landing))))
+(ert-deftest romacs-animate-keeps-the-static-landing-asleep ()
+  (romacs-animate-tests--with buffer
+    (with-current-buffer buffer (romacs-landing))
+    (romacs-animate-tests--shown buffer)
+    (should (with-current-buffer buffer (romacs-page-shown-p)))
+    (should-not romacs-animate--animations)
+    (should (equal (romacs-animate-tests--woken) romacs-animate-tests--none))))
 
 ;; A command that hides a buffer and one that shows it again before the
 ;; redisplay that would tell of either: no window change is recorded.

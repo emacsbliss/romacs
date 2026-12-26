@@ -734,17 +734,21 @@ mini-window, terminals and batch have no room.
 ** Reading width (=romacs-measure=)
 
 A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
-with more room keeps its lines within that many columns and centres them, to
-the pixel.  A click in the room left over at either side places point or
-selects on the row beside it and does nothing else: the row's links, buttons
-and keymaps do not reach there.  =window-margins= still answers the widths the
-window was given.
+as wide as its frame, alone or in a stack, keeps its lines within that many
+columns and centres them, to the pixel.  With another window beside it, a side
+window too, its text takes all the room it has.  This holds for every mode:
+=window-full-width-p= tells which windows centre.  A click in the room left
+over at either side places point or selects on the row beside it and does
+nothing else: the row's links, buttons and keymaps do not reach there.
+=window-margins= still answers the widths the window was given.
 =window-width= counts the text's columns, =window-total-width= the whole
 window's.  Code that divides or resizes windows adds =window-measure-room=,
 the pixels left over, to the text's width.  Mode line and pane header span
 the window.  Splits and resizes need no code: each window works its place out
 from its own width.  Batch has no reader and no measure.
-=romacs-markdown-view-mode= reads in 80 columns.
+A column is the frame's: another size of the default face changes the page's
+width with it, at the next redisplay.
+=romacs-markdown-view-mode= and an agent's chat read in 100 columns.
 
 ** Rules
 
@@ -1177,8 +1181,11 @@ list's banner and the mail home.
   and small at the right what it does and since when.  What needs you is on
   top whatever its project: what asks and what failed or never started, on
   the only cards there are (the warning and the error surface), then what
-  ended and is still unread.  The header says when nothing does.  Below,
-  each project has a bold heading and folds; its counts show once it is
+  finished and awaits a new prompt or settlement.  Reading a result dims
+  it and leaves it in =Needs you=.  A thread finishing on the board stays
+  in =Working= for two seconds in case it resumes automatically.  Questions,
+  approvals and failures show at once.  The header says when nothing needs
+  you.  Below, each project has a bold heading and folds; its counts show once it is
   folded, as its rows say them while it is open.  Titles are in
   the text's own weight, dim at rest.  The selected row has an outline, the
   only outline there is, so a fill always means state.  Rows change in
