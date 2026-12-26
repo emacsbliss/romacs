@@ -237,6 +237,43 @@ def _check_agent(path, cancel_ev):
             raise OSError(f"Agent did not send RMTR: {detail}")
 
 
+def _replace_file(path, data, mode, group, cancel_ev):
+    """Write DATA beside PATH, then put it there. A GROUP it must have comes
+    before the bits of MODE for a group."""
+    parent = os.path.dirname(path) or "."
+    tmp = os.path.join(parent, f".{os.path.basename(path)}.romacs-tmp-{os.getpid()}-{time.time_ns()}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644 if mode is None else mode & 0o700)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            if group is not None and os.fstat(fd).st_gid != group:
+                os.fchown(fd, -1, group)
+            if mode is not None:
+                os.fchmod(fd, mode)
+        if DEPLOYING:
+            _check_agent(tmp, cancel_ev)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _keep_group(path, meta):
+    """Give the copy at PATH the group of META's file, or that group's bits to nobody."""
+    if os.stat(path).st_gid == meta.st_gid:
+        return
+    mode = stat.S_IMODE(meta.st_mode)
+    try:
+        os.chown(path, -1, meta.st_gid)
+    except OSError:
+        mode &= ~0o070
+    os.chmod(path, mode)
+
+
 def _handle_write_file(path, data_b64, offset, append, atomic, mode, cancel_ev):
     data = base64.b64decode(data_b64)
     replace = atomic and not append and offset is None
@@ -252,26 +289,15 @@ def _handle_write_file(path, data_b64, offset, append, atomic, mode, cancel_ev):
                 raise
         replace = meta is None or (meta.st_nlink == 1 and meta.st_uid == os.geteuid())
     if replace:
-        existing_mode = stat.S_IMODE(meta.st_mode) if meta else 0o644
-        parent = os.path.dirname(path) or "."
-        tmp = os.path.join(parent, f".{os.path.basename(path)}.romacs-tmp-{os.getpid()}-{time.time_ns()}")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else existing_mode)
+        kept = stat.S_IMODE(meta.st_mode) if meta and mode is None else mode
         try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-                stream.flush()
-                if mode is not None or meta:
-                    os.fchmod(fd, mode if mode is not None else existing_mode)
-            if DEPLOYING:
-                _check_agent(tmp, cancel_ev)
-            os.replace(tmp, path)
-        except Exception:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    else:
+            _replace_file(path, data, kept, meta.st_gid if meta else None, cancel_ev)
+        except OSError as e:
+            # The directory takes no new file, or a new file not the group.
+            if meta is None or e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+                raise
+            replace = False
+    if not replace:
         flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else (0 if offset is not None else os.O_TRUNC))
         fd = os.open(path, flags, mode if mode is not None else 0o644)
         with os.fdopen(fd, "wb") as stream:
@@ -577,6 +603,7 @@ def _dispatch(out, rid, op, cancel_ev):
                 return _error("AlreadyExists", "File already exists", errno.EEXIST)
             if p["preserve_time"]:
                 shutil.copy2(p["from"], p["to"])
+                _keep_group(p["to"], os.stat(p["from"]))
             else:
                 shutil.copyfile(p["from"], p["to"])
             return "Ok"

@@ -5440,12 +5440,15 @@ BACKUPNAME is the backup file name, which is the old file renamed."
 	;; rms says "I think there is also a possible race
 	;; condition for making backup files" (emacs-devel 20070821).
 	nil)))
-  ;; If set-file-extended-attributes fails, fall back on set-file-modes.
-  (unless (and extended-attributes
-	       (with-demoted-errors "Error setting attributes: %S"
-		 (set-file-extended-attributes to-name extended-attributes)))
-    (and modes
-	 (set-file-modes to-name (logand modes #o1777) nofollow-flag)))))
+  ;; A group that is not the original's gets nothing, by access list or modes.
+  (let* ((group (lambda (file) (file-attribute-group-id (file-attributes (file-truename file) 'integer))))
+         (same-group (eql (funcall group from-name) (funcall group to-name))))
+    ;; If set-file-extended-attributes fails, fall back on set-file-modes.
+    (unless (and extended-attributes same-group
+                 (with-demoted-errors "Error setting attributes: %S"
+                   (set-file-extended-attributes to-name extended-attributes)))
+      (and modes
+           (set-file-modes to-name (logand modes (if same-group #o1777 #o1707)) nofollow-flag))))))
 
 (defvar file-name-version-regexp
   "\\(?:~\\|\\.~[-[:alnum:]:#@^._]+\\(?:~[[:digit:]]+\\)?~\\)"

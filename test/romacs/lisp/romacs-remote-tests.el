@@ -735,6 +735,12 @@ An `ssh' of the test's own runs what it is given here, with the same home."
                                  (file-name-directory (symbol-file 'romacs-remote-test--script)))))
     (romacs-remote-test--script file (concat "exec python3 -u " (shell-quote-argument agent)))))
 
+(defun romacs-remote-test--groups ()
+  "The ids of this account's groups."
+  (with-temp-buffer
+    (call-process "id" nil t nil "-G")
+    (mapcar #'string-to-number (split-string (buffer-string)))))
+
 (defun romacs-remote-test--on-python-host (form)
   "Return the value FORM has in a Romacs of its own, read back from its output.
 Its host \"box\" is this machine, served by the Python agent, which tells of
@@ -795,6 +801,29 @@ nor deleted with a directory that moves away."
                            (text (concat dir "to"))
                            (progn (rename-file (concat far "d") (concat dir "e")) (directory-files (concat dir "e") nil "x")))))
                  '(nil nil nil refused "theirs" ("x")))))
+(ert-deftest romacs-remote-test-saving-keeps-the-group-and-needs-no-directory ()
+  "A save keeps the file's group, its backup too, and works where only the
+file may be written to.  It takes an account with a second group."
+  (skip-unless (cdr (delete-dups (cons (group-gid) (romacs-remote-test--groups)))))
+  (let ((group (car (remq (group-gid) (romacs-remote-test--groups)))))
+    (should (equal (romacs-remote-test--on-python-host
+                    `(let* ((local (concat dir "d/f")) (file (concat "/ssh:box:" local)) (inhibit-message t))
+                       (cl-flet ((save (text)
+                                   (with-current-buffer (find-file-noselect file)
+                                     (insert text)
+                                     (save-buffer)))
+                                 (state (name)
+                                   (let ((attr (file-attributes (concat dir name))))
+                                     (list (file-attribute-group-id attr) (file-attribute-modes attr) (text (concat dir name))))))
+                         (make-directory (concat dir "d"))
+                         (write local "old")
+                         (call-process "chgrp" nil nil nil ,(number-to-string group) local)
+                         (set-file-modes local #o660)
+                         (save "a")
+                         (set-file-modes (concat dir "d") #o555)
+                         (unwind-protect (save "b") (set-file-modes (concat dir "d") #o755))
+                         (list (state "d/f") (state "d/f~")))))
+                   `((,group "-rw-rw----" "abold") (,group "-rw-rw----" "old"))))))
 
 (ert-deftest romacs-remote-test-deploying-replaces-an-agent-that-refuses ()
   "The command reads a host and upgrades it, though its agent speaks version 1."
