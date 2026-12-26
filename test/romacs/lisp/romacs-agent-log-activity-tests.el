@@ -90,7 +90,7 @@
       (deliver '(:type tool :state started :id "scan" :parent "a" :name "Read" :time 5))
       (deliver '(:type task :state started :id "c" :title "Compilation" :time 2))
       (deliver '(:type task :state backgrounded :id "c"))
-      ;; The last subagent, over a card of commands.
+      ;; The last subagent, over a section of commands.
       (deliver '(:type task :state started :background t :subagent t :id "d" :title "Delta" :time 6))
       (deliver '(:type task-end :state completed :id "d" :time 6))
       (deliver '(:type task :state progress :task "alpha" :time 6 :activity "Inspecting  two\nfiles"))
@@ -189,7 +189,7 @@ and a list handed out stays as it was.  None is made for who does not ask."
       (should-not (romacs-agent-log-activity-tests--mark "first")))))
 
 (ert-deftest romacs-agent-log-activity-hears-a-thread-through-its-turn ()
-  "What a thread's own events say reaches the card, and one leaves it done."
+  "What a thread's own events say reaches its line, and one leaves it done."
   (romacs-agent-log-activity-tests--chat
     (let ((romacs-agent--sessions (make-hash-table :test #'equal))
           (romacs-agent--children (make-hash-table :test #'equal)))
@@ -238,8 +238,8 @@ and a list handed out stays as it was.  None is made for who does not ask."
       (cl-labels ((line () (save-excursion
                              (goto-char (point-min))
                              (search-forward "aaa")
-                             ;; The model is for whoever points at it.
-                             (should (looking-at-p " Working$"))
+                             ;; The rest is for whoever points at it.
+                             (should (eolp))
                              (substring-no-properties (get-text-property (point) 'help-echo))))
                   (hear (&rest event)
                     (romacs-agent--apply-event a event)
@@ -313,13 +313,13 @@ and a list handed out stays as it was.  None is made for who does not ask."
     (cl-flet ((at (id) (save-excursion
                          (goto-char (point-min))
                          (prop-match-beginning (text-property-search-forward 'romacs-agent-log-delegated-thread id #'equal))))
-              ;; The first word of the title in each box, and whether it has an edge.
+              ;; The first word of the title in each box, and whether it is the focused one's.
               (boxes () (cl-loop for overlay in (sort (overlays-in (point-min) (point-max)) :key #'overlay-start)
                                  for block = (cdr (overlay-get overlay 'romacs-block))
                                  when (eq (plist-get block :motion) 'selection)
                                  collect (list (overlay-get overlay 'window)
                                                (cadr (split-string (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))))
-                                               (plist-get block :edge))))
+                                               (eq (plist-get block :face) (romacs-ui-selected-face)))))
               (title (child title) (setf (romacs-agent-title-auto child) t)
                      (romacs-agent--raise child (list :type 'title :title title :time 3))))
       (delete-other-windows)
@@ -436,8 +436,8 @@ Their marks take the first step as their words change."
 
 (ert-deftest romacs-agent-log-activity-works-until-its-end-is-told ()
   "Most workers of a harness never tell what they do: their marks turn and
-their words say so for as long as they run.  Only one that told and then
-fell silent is quiet."
+say so for as long as they run.  Only one that told and then fell silent
+is quiet."
   (let ((now 100.0))
     (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now))))
       (romacs-agent-log-activity-tests--siblings
@@ -451,7 +451,7 @@ fell silent is quiet."
           (deliver '(:type task :state progress :subagent t :id "told" :time 101))
           (setq now 131.0)
           (romacs-agent-log--tick)
-          (should (equal (mapcar #'says '("command" "still" "told")) '((4 "Build Working") (4 "Sub Working") (0 "Told Quiet"))))
+          (should (equal (mapcar #'says '("command" "still" "told")) '((4 "Build") (4 "Sub") (0 "Told Quiet"))))
           ;; A message sent to it says nothing of what it does.
           (deliver '(:type task :state progress :subagent t :sent t :id "still" :activity "Message sent" :time 131))
           (setq now 1000.0)
@@ -459,8 +459,9 @@ fell silent is quiet."
           (should (equal (says "still") '(4 "Sub Message sent"))))))))
 
 (ert-deftest romacs-agent-log-activity-menu-says-what-the-chat-says ()
-  "A thread that fell silent, or was heard since, has one word and one mark in
-the chat's card and in its actions menu, whose rows are its summary's data."
+  "A thread that fell silent, or was heard since, has one mark in the chat
+and in its actions menu, whose rows are its summary's data; at work only the
+menu has a word for it too."
   (let ((now 3.0))
     (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now)))
               ((symbol-function 'romacs-animate-motion-p) #'ignore))
@@ -469,15 +470,15 @@ the chat's card and in its actions menu, whose rows are its summary's data."
         (cl-flet ((says ()
                     (romacs-agent-log--tick)
                     (cl-loop for child in '("aaa" "bbb") for nth from 0
-                             for card = (save-excursion (goto-char (romacs-agent-log-activity-tests--mark (cons 'session child)))
+                             for line = (save-excursion (goto-char (romacs-agent-log-activity-tests--mark (cons 'session child)))
                                                         (buffer-substring (point) (pos-eol)))
                              collect (mapcar (lambda (line) (list (romacs-working-mark-silent-p line)
                                                                   (and (string-match "Quiet\\|Working" line) (match-string 0 line))))
-                                             (list card (romacs-agent-menu--worker-label nth))))))
-          (should (equal (says) '(((nil "Working") (nil "Working")) ((nil "Working") (nil "Working")))))
+                                             (list line (romacs-agent-menu--worker-label nth))))))
+          (should (equal (says) '(((nil nil) (nil "Working")) ((nil nil) (nil "Working")))))
           (setq now 90.0)
           (romacs-agent--raise b '(:type delta :message "m" :text "more" :time 89.0))
-          (should (equal (says) '(((t "Quiet") (t "Quiet")) ((nil "Working") (nil "Working")))))
+          (should (equal (says) '(((t "Quiet") (t "Quiet")) ((nil nil) (nil "Working")))))
           ;; Of one this process has not loaded, its row says when.
           (remhash "aaa" romacs-agent--sessions)
           (should (equal (car (says)) '((t "Quiet") (t "Quiet")))))))))
@@ -557,8 +558,7 @@ not at once again; nothing heard, or heard long ago, leaves it as it is."
                                      (moving (not (romacs-working-mark-silent-p (buffer-substring at (point-max))))))
                                 ;; A thread's word says what its mark does.
                                 (when (consp worker)
-                                  (should (string-search (if moving "Working" "Quiet")
-                                                         (buffer-substring at (save-excursion (goto-char at) (pos-eol))))))
+                                  (should (eq moving (not (string-search "Quiet" (buffer-substring at (save-excursion (goto-char at) (pos-eol))))))))
                                 moving))
                             '("s" (session . "aaa") (session . "bbb"))))
                   (tick (at)

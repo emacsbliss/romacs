@@ -98,6 +98,44 @@
       (set-window-configuration config)
       (kill-buffer chat))))
 
+;; Defect: the subagents under a chat were done, and their rows left a gap
+;; as high between the composer and the window's bottom.
+(ert-deftest romacs-agent-log-foot-stays-down-as-rows-under-the-page-go ()
+  (romacs-agent-log-cards-tests--with
+    (let ((waits "first\nsecond\n") (romacs-agent-ui--children-timer 'coalesced))
+      (let ((romacs-agent-log-separator-rows-function (lambda () waits)) (inhibit-read-only t))
+        (save-window-excursion
+          (delete-other-windows)
+          (switch-to-buffer (current-buffer))
+          (setq romacs-agent-log--floating t)
+          (goto-char (point-min))
+          (dotimes (_ 200) (insert "said\n"))
+          (romacs-agent-log--separator t)
+          (goto-char (point-max))
+          (cl-flet ((worker (id state &rest more)
+                      (romacs-agent-ui-track-workers session `(:type ,(if (eq state 'started) 'task 'task-end) :state ,state :id ,id :title ,id :time 3 ,@more))
+                      (romacs-agent-ui--children-flush)
+                      (setq romacs-agent-ui--children-timer 'coalesced)
+                      (romacs-agent-log--activity-refresh))
+                    (below () (romacs-agent-log-foot--below (selected-window))))
+            (dolist (id '("a" "b" "c")) (worker id 'started :background t :subagent t))
+            (should (= (romacs-agent-log-activity-rows) 4))
+            (romacs-agent-log-foot-show-end (selected-window))
+            (let ((reader (split-window)))
+              (romacs-agent-log-foot-show-end (selected-window))
+              (set-window-start reader 101)
+              (set-window-point reader 111)
+              (should (= (below) 0))
+              ;; One of them ends, then the others and their heading go, then what waited is sent.
+              (dolist (go (list (lambda () (worker "a" 'completed))
+                                (lambda () (worker "b" 'completed) (worker "c" 'completed))
+                                (lambda () (setq waits nil) (romacs-agent-log--separator))))
+                (funcall go)
+                (should (= (below) 0)))
+              (should-not (romacs-agent-log-activity-bounds))
+              (should (= (window-start reader) 101))
+              (should (= (window-point reader) 111)))))))))
+
 ;; What a scroll does, all of it.  Neither a region nor a search loses its
 ;; point, up is never back, and a window nobody scrolled is left alone.
 (ert-deftest romacs-agent-log-foot-after-a-scroll ()

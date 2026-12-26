@@ -679,36 +679,48 @@ The line itself has the state's colour only where light moves on it."
       (romacs-agent-log-foot-place)
       (romacs-agent-composer-refresh-foot (current-buffer)))))
 
+(defun romacs-agent-log--under-rows ()
+  "How many rows stand under the transcript beside the divider."
+  (+ (romacs-agent-log-activity-rows) (cl-count ?\n (or romacs-agent-log--rows "")) (if romacs-agent-log--jobs 1 0)))
+
+(defun romacs-agent-log--fell-from (rows)
+  "There were ROWS under the transcript: where they are fewer now, the
+windows that follow the chat's end keep it down."
+  (when (< (romacs-agent-log--under-rows) rows) (romacs-agent-log-foot-shrank (point-max))))
+
 (defun romacs-agent-log--activity-refresh (&optional _window)
   "Show the round's threads and the active subagents above the divider."
   (when romacs-agent-log--input
     (save-restriction
       (widen)
       (let ((prior (romacs-agent-log-activity-bounds))
+            (rows (romacs-agent-log--under-rows))
             (end (marker-position romacs-agent-log--end)))
         (romacs-agent-log--writing
-          (romacs-agent-log-activity-set romacs-agent-log--session (romacs-agent-log--page-width) end)
+          (romacs-agent-log-activity-set romacs-agent-log--session end)
           (set-marker romacs-agent-log--end end))
         (when (romacs-agent-log-activity-bounds)
           (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
           (romacs-agent-log--tick-start))
         (unless (eq (null prior) (null (romacs-agent-log-activity-bounds)))
-          (romacs-agent-log--separator t))))))
+          (romacs-agent-log--separator t))
+        (romacs-agent-log--fell-from rows)))))
 
 (defun romacs-agent-log--separator (&optional force)
   "Write the separator again when what the session does, or what waits to
 be sent, changed; a plan row its session no longer offers takes y no
 more (`romacs-agent-log--offer-moved')."
   (romacs-agent-log--offer-moved)
-  (let* ((jobs (romacs-agent-log--job-label romacs-agent-log--session))
+  (let* ((before (romacs-agent-log--under-rows))
+         (jobs (romacs-agent-log--job-label romacs-agent-log--session))
          (doing (romacs-agent-log--doing romacs-agent-log--session))
          (doing (if (and jobs (equal doing '(idle))) (cons 'background jobs) doing))
          (rows (and romacs-agent-log-separator-rows-function (funcall romacs-agent-log-separator-rows-function))))
     (when (or force (not (equal-including-properties jobs romacs-agent-log--jobs))
               (not (equal doing romacs-agent-log--state))
               (not (equal-including-properties rows romacs-agent-log--rows)))
-      (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
       (let ((on (romacs-agent-log-queue--item-at)))
+        (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
         (romacs-agent-log--writing
           (save-restriction
             (widen)
@@ -717,6 +729,7 @@ more (`romacs-agent-log--offer-moved')."
               ;; composer stays there, one at the transcript's end stays there.
               (romacs-agent-log--write-separator (romacs-agent-log--divider-text doing) rows)))
           (romacs-agent-log-attach-place))
+        (romacs-agent-log--fell-from before)
         (when on (romacs-agent-log-queue--goto on))))))
 
 (defun romacs-agent-log--marks-changed ()
