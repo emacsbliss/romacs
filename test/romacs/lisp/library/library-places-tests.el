@@ -48,7 +48,15 @@
 
 (defun library-places--command (command &rest arguments)
   "Do what a player asks with COMMAND and its ARGUMENTS."
-  (when (equal command "seek") (setf (nth 5 library-places--engine) (string-to-number (car arguments)))))
+  (pcase command
+    ("seek" (setf (nth 5 library-places--engine) (string-to-number (car arguments))))
+    ("playlist-prev" (library-places--turns -1))))
+
+(defun library-places--turns (step)
+  "Have what plays go STEP on in its playlist, and say so."
+  (pcase-let ((`(,buffer ,status . ,_) library-places--engine))
+    (setf (nth 3 library-places--engine) (+ step (nth 3 library-places--engine)) (nth 4 library-places--engine) nil)
+    (with-current-buffer buffer (funcall status `((index . ,(nth 3 library-places--engine)))))))
 
 ;;;; What is to come of it
 
@@ -76,6 +84,17 @@ whether it is LOADED and has TOLD that it ended."
       (setf (library-places--world-left world) part)
       (when loaded (setf (nth part (library-places--world-time world)) at)))))
 
+(defun library-places--begun (world part)
+  "Have the player of WORLD have begun PART: that is what was left, done or not."
+  (setf (library-places--world-told world) nil (library-places--world-left world) part
+        (nth part (library-places--world-again world)) (nth part (library-places--world-done world))))
+
+(defun library-places--turned (world part)
+  "Have the player of WORLD come to PART from the other, by itself or by its keys."
+  (library-places--saved world)
+  (setf (library-places--world-part world) part (library-places--world-at world) 0 (library-places--world-loaded world) nil)
+  (library-places--begun world part))
+
 (defun library-places--started (world part &optional at)
   "Have the user of WORLD start PART, from AT if a link says so."
   (library-places--saved world)
@@ -83,8 +102,7 @@ whether it is LOADED and has TOLD that it ended."
     (unless (eql part (library-places--world-part world)) (setf (library-places--world-loaded world) nil))
     ;; Sent elsewhere before it has loaded it is opened anew.
     (setf (library-places--world-part world) part (library-places--world-at world) (or at (library-places--offered world part))))
-  (setf (library-places--world-told world) nil (library-places--world-left world) part
-        (nth part (library-places--world-again world)) (nth part (library-places--world-done world))))
+  (library-places--begun world part))
 
 (defun library-places--marked (world part done)
   "Have PART of WORLD be DONE, or not."
@@ -132,7 +150,7 @@ whether it is LOADED and has TOLD that it ended."
     (sqlite-execute library-places--locked "BEGIN IMMEDIATE")))
 
 (defconst library-places--events
-  '((row 0) (row 1) (link 0 nil) (link 1 40) (gone) (copy) (visit 0) (visit 1) (open) (next) (play) (end) (save) (lock) (unlock)
+  '((row 0) (row 1) (link 0 nil) (link 1 40) (gone) (copy) (visit 0) (visit 1) (open) (next) (previous) (play) (end) (save) (lock) (unlock)
     (mark (0) t) (mark (0) nil) (mark (0 1) t) (leave))
   "What may happen, in any order.")
 
@@ -143,6 +161,7 @@ whether it is LOADED and has TOLD that it ended."
       ('next (and (eql part 0) (library-places--world-loaded world)
                   ;; One visited is alone.
                   (buffer-local-value 'romacs-media--playlist (car library-places--engine))))
+      ('previous (and (eql part 1) (buffer-local-value 'romacs-media--playlist (car library-places--engine))))
       ((or 'save 'leave 'play) part)
       ('end (and part (library-places--world-loaded world)))
       ('unlock library-places--locked)
@@ -169,12 +188,9 @@ whether it is LOADED and has TOLD that it ended."
     (`(visit ,part)
      (library-places--saved world) (setf (library-places--world-part world) nil) (library-places--started world part)
      (library-places--leave) (library-places--visit part))
-    ('(next)
-     (library-places--saved world)
-     (setf (library-places--world-part world) 1 (library-places--world-at world) 0 (library-places--world-loaded world) nil (library-places--world-told world) nil)
-     (pcase-let ((`(,buffer ,status . ,_) library-places--engine))
-       (setf (nth 3 library-places--engine) (1+ (nth 3 library-places--engine)) (nth 4 library-places--engine) nil)
-       (with-current-buffer buffer (funcall status `((index . ,(nth 3 library-places--engine)))))))
+    ('(next) (library-places--turned world 1) (library-places--turns 1))
+    ('(previous) (library-places--turned world 0)
+     (with-current-buffer (car library-places--engine) (romacs-media-previous)))
     ('(play)
      (if (not (library-places--world-loaded world)) (setf (library-places--world-loaded world) t)
        (let ((at (library-places--world-at world))) (library-places--plays world (if (>= at 90) (min 97 (1+ at)) (+ at 7)))))
@@ -280,7 +296,8 @@ Romacs has the database.")
 
 ;; Defects: a file that is visited, or a link without its file, sets the time
 ;; of an episode that did not play; RET on what plays takes it back; a player
-;; that was replaced plays on; one started again at its end is never done again.
+;; that was replaced plays on; one started again at its end is never done again;
+;; a done one that a player went on to by itself is not what one goes on with.
 (ert-deftest library-places-any-order-from-nothing () (library-places--check (nth 0 library-places--starts)))
 (ert-deftest library-places-any-order-as-one-plays () (library-places--check (nth 1 library-places--starts)))
 ;; Defect: what happens in one tick of the clock counts in no order.

@@ -103,10 +103,10 @@ files in it keep their names. While the folder is being read =D= says so and mar
 nothing.
 
 Where you left a part is what its player told last, whatever you open, link to
-or mark. One left in its last tenth starts from its beginning. Start one that is
-done again, from its page, a link or its file, and it stays done, but Continue
-offers it until it has played or you mark it once more. One that a player comes to
-by itself, or by its keys for the next and the previous part, is not offered.
+or mark. One left in its last tenth starts from its beginning. One that is done
+stays done when it plays again, but Continue offers it until it has played or you
+mark it once more. It doesn't matter how it began: from its page, a link or its
+file, or as a player went on to it by itself or by its keys.
 
 =RET= on the part that plays lets it play on. A player of something else in that
 window is closed, its place saved.

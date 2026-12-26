@@ -87,11 +87,9 @@ Return nil if it cannot be saved."
   (library--save-left))
 
 (defun library-save ()
-  "Save the place of the item the current buffer shows, if it moved.
-A player that has not loaded says of a folder which file it is in."
+  "Save the place of the item the current buffer shows, if it moved."
   (pcase-let ((`(,id . ,path) library--item))
-    (when-let* ((id) (place (library--place path)) ((not (equal place library--saved)))
-                ((or (directory-name-p path) (not (library--loading-p place)))))
+    (when-let* ((id) (place (library--place path)) ((not (equal place library--saved))) ((not (library--loading-p place))))
       (when (library--save-in-turn #'library--write-place place (library--now) id) (setq library--saved place)))))
 
 (defun library--leave ()
@@ -118,6 +116,7 @@ A player that has not loaded says of a folder which file it is in."
   (add-hook 'kill-buffer-hook #'library--leave -90 t)
   (add-hook 'romacs-media-played-functions #'library--played nil t)
   (add-hook 'romacs-media-leave-hook #'library--leave nil t)
+  (add-hook 'romacs-media-next-functions #'library--went-on nil t)
   (add-hook 'kill-emacs-hook #'library-save-all)
   (unless library--timer
     (setq library--timer (run-with-timer library-save-interval library-save-interval #'library-save-all))))
@@ -126,6 +125,12 @@ A player that has not loaded says of a folder which file it is in."
   "Note that the part FILE of the item this buffer plays is done."
   (pcase-let* ((`(,id . ,path) library--item) (part (library-part-named file path)))
     (when part (library--save-in-turn #'library-part-done id (list part) nil (library--now)))))
+
+(defun library--went-on (file files)
+  "Note that the player here began to play FILE, one of FILES, by itself or by
+its keys."
+  (pcase-let ((`(,id . ,path) library--item))
+    (when (library-part-named file path) (library--begin id path file files))))
 
 (defun library--clock (seconds)
   "SECONDS as 14:30 or 1:02:03."
@@ -275,19 +280,19 @@ or its start."
     ;; A viewer may wait, and another item be asked for.
     (when (library--awaited-p request)
       (library--track id path)
-      (when parts (library--begin id path place))
+      (when parts (library--begin id path (alist-get 'filename place) (alist-get 'parts place)))
       (library--close-replaced before)
       (library--finish request (current-buffer)))))
 
-(defun library--begin (id path place)
-  "Note that the user started the part PLACE is in, of the item ID at PATH,
-which the current buffer plays.  It is done again once it has played again."
-  (let-alist place
-    (library--save-in-turn #'library--write-place
-                           `((filename . ,(concat library-scan-mark (library-part-named .filename path))) (time . 0)
-                             ,@(and .parts `((part . ,(seq-position .parts .filename)) (parts-count . ,(length .parts))))
-                             (handler . romacs-media-bookmark-jump))
-                           (library--now) id 'begun))
+(defun library--begin (id path file files)
+  "Note that the current buffer began to play FILE, a part of the item ID at
+PATH, one of FILES if it is to play more.  It is done again once it has played
+again."
+  (library--save-in-turn #'library--write-place
+                         `((filename . ,(concat library-scan-mark (library-part-named file path))) (time . 0)
+                           ,@(and files `((part . ,(seq-position files file)) (parts-count . ,(length files))))
+                           (handler . romacs-media-bookmark-jump))
+                         (library--now) id 'begun)
   (when (derived-mode-p 'romacs-media-mode) (romacs-media-tell-again)))
 
 (defun library--close-replaced (buffer)
@@ -393,7 +398,7 @@ was left."
   (let* ((item (library-item id)) (part (library-part-named buffer-file-name path)) (time (or (cadr (gethash part (library-parts-kept item))) 0))
          (place (assq-delete-all 'parts (library--part-place item part time nil))))
     (library--resume id path (and (> time 0) place))
-    (library--begin id path place)))
+    (library--begin id path (alist-get 'filename place) nil)))
 
 ;;;###autoload
 (defun library-track-visit ()

@@ -139,12 +139,12 @@ One of no season is, as \"E4\", in a SERIES alone."
 ;;;; What is kept of them, pure
 
 ;; A player alone tells a time, and of what it plays alone.  What is done, and
-;; that the user started a part, says nothing of one, nor a time of those.
+;; that a player began a part, says nothing of one, nor a time of those.
 (defun library-part-after (facts event at)
   "What is kept of a part, FACTS, after EVENT AT a time.
 FACTS are (DONE TIME DURATION SAVED BEGUN): when it was last done, where a
-player left it, and of how much, when that was, and when the user started it.
-EVENT is `begin' when the user starts it, (left TIME DURATION) when a player
+player left it, and of how much, when that was, and when one last began it.
+EVENT is `begin' when a player begins it, (left TIME DURATION) when a player
 tells where in it it is, `done' or `undone'.  What comes late undoes nothing
 that is newer."
   (pcase-let ((`(,done ,time ,duration ,saved ,begun) facts))
@@ -157,7 +157,7 @@ that is newer."
 (defun library-part-told (facts goes-on)
   "What FACTS (`library-part-after') tell of a part: (DONE TIME DURATION AGAIN).
 TIME is where it goes on.  In an item that GOES-ON after a part that is the
-start of one left in its last tenth.  AGAIN is whether it was started again
+start of one left in its last tenth.  AGAIN is whether it was begun again
 since it was done."
   (pcase-let ((`(,done ,time ,duration ,_ ,begun) facts))
     (list done (and time (not (and goes-on duration (>= time (* 0.9 duration)))) time) duration
@@ -165,7 +165,7 @@ since it was done."
 
 (defun library-parts-finished-p (told)
   "Whether the part of which TOLD (`library-part-told') is over: done, and not
-started again since."
+begun again since."
   (and (car told) (not (nth 3 told))))
 
 ;;;; What is kept of them
@@ -282,13 +282,11 @@ Of a part it is at the time that FACTS, those of its parts, have of that."
 
 (defun library--write-place (place at id &optional begun)
   "Save that a buffer had the item ID at PLACE AT a time, or, with BEGUN, that
-the user started it there then, which says no time (`library-part-after')."
+a player began it then, which says no time (`library-part-after')."
   (with-sqlite-transaction (library--database)
     (when-let* ((item (library-item id)))
       (let ((facts (library--parts-facts item)) (part (library--player-part place)))
-        (cond ((null part)) (begun (library--note-part id facts part 'begin at))
-              ((not (library--loading-p place))
-               (library--note-part id facts part (let-alist place (list 'left .time .duration)) at)))
+        (when part (library--note-part id facts part (if begun 'begin (let-alist place (list 'left .time .duration))) at))
         (library--write-left item facts place at))))
   (library--tell-left id))
 

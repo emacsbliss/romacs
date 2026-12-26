@@ -39,6 +39,9 @@ tenths of it.")
 (defvar romacs-media-leave-hook nil
   "Run in the player's buffer before it leaves an item of a playlist.
 A bookmark made here still is of the item that is left.")
+(defvar romacs-media-next-functions nil
+  "Functions told, in the player's buffer, that it came to another item of its
+playlist, whichever way it did: of that file, and of all in the playlist.")
 (defvar-local romacs-media--played nil "Whether `romacs-media-played-functions' were told of what plays.")
 
 (defun romacs-media--track (id)
@@ -160,7 +163,8 @@ Going on while PAUSED is no playing."
   (setq romacs-media--index index romacs-media--time 0 romacs-media--duration nil romacs-media--begin nil
         romacs-media--played nil romacs-media--source (aref romacs-media--playlist index))
   (rename-buffer (format "*Media %d/%d · %s*" (1+ index) (length romacs-media--playlist)
-                         (file-name-nondirectory romacs-media--source)) t))
+                         (file-name-nondirectory romacs-media--source)) t)
+  (run-hook-with-args 'romacs-media-next-functions romacs-media--source romacs-media--playlist))
 
 (defun romacs-media-next ()
   "Play the next item in this playlist."
