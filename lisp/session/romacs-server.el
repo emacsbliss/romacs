@@ -200,9 +200,12 @@ A waiter whose last buffer this was is answered."
              waiters)
     t))
 
-(defun romacs-server--wait (handle peer buffers &optional opening kind)
+(cl-defun romacs-server--wait (handle peer buffers &optional opening kind)
   "Make HANDLE from PEER wait for OPENING and for BUFFERS to be done.
 KIND defaults to `frame'.  An `ask' waits only for OPENING."
+  ;; A visit can wait for input while the peer goes away.
+  (unless (funcall (romacs-mcp-call-wanted-function))
+    (cl-return-from romacs-server--wait nil))
   (let ((client (romacs-server--client-make :handle handle :peer peer)))
     (when (eq (car opening) 'pending)
       (setf (romacs-server--client-opening client) opening)

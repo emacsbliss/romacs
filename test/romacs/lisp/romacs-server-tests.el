@@ -87,6 +87,25 @@
       (romacs-server--peer-closed 'peer)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest romacs-server-disconnect-during-visit-leaves-no-waiter ()
+  (let* ((file (make-temp-file "server-visit-"))
+         (peer (make-pipe-process :name "visiting" :noquery t))
+         (romacs-mcp--peers (list peer))
+         (romacs-mcp-serving t)
+         (romacs-mcp--active (list :peer peer :generation romacs-mcp--generation))
+         (romacs-mcp-peer-close-functions '(romacs-server--peer-closed))
+         (server-visit-hook (list (lambda () (romacs-mcp--close peer)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--native-window) (lambda (action) (eq action 'show))))
+          (save-window-excursion
+            (romacs-server--frame peer (romacs-agent-rpc-object "wait" t "files" (vector (romacs-agent-rpc-object "path" file))))
+            (should (plist-get romacs-mcp--active :cancelled))
+            (should-not (romacs-server-native-waiting-p (get-file-buffer file)))))
+      (romacs-server--peer-closed peer)
+      (when (process-live-p peer) (delete-process peer))
+      (when (get-file-buffer file) (kill-buffer (get-file-buffer file)))
+      (delete-file file))))
+
 (ert-deftest romacs-server-window-failure-is-scoped-to-its-show ()
   (with-temp-buffer
     (let ((id 1) (buffers (list (current-buffer))) replies)
