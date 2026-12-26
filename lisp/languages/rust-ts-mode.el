@@ -491,43 +491,16 @@ See `prettify-symbols-compose-predicate'."
 
 (defvar-local rust-ts--flymake-proc nil)
 
-(defun rust-ts-flymake--helper (process-name command parser-fn)
-  (when (process-live-p rust-ts--flymake-proc)
-    (kill-process rust-ts--flymake-proc))
-
-  (let ((source (current-buffer)))
-    (save-restriction
-      (widen)
-      (setq
-       rust-ts--flymake-proc
-       (make-process
-        :name process-name :noquery t :connection-type 'pipe
-        :buffer (generate-new-buffer (format " *%s*" process-name))
-        :command command
-        :sentinel
-        (lambda (proc _event)
-          (when (memq (process-status proc) '(exit signal))
-            (let ((output (process-buffer proc)))
-              (unwind-protect
-                  (when (and (eq 'exit (process-status proc))
-                             (buffer-live-p source) (buffer-live-p output)
-                             (eq proc (buffer-local-value 'rust-ts--flymake-proc source)))
-                    (with-current-buffer output
-                      (funcall parser-fn proc source)))
-                (when (buffer-live-p output) (kill-buffer output))))))))
-      (process-send-region rust-ts--flymake-proc (point-min) (point-max))
-      (process-send-eof rust-ts--flymake-proc))))
-
 (defun rust-ts-flymake (report-fn &rest _args)
   "Rust backend for Flymake."
   (unless (executable-find (car rust-ts-flymake-command))
     (error "Cannot find the rust flymake program: %s" (car rust-ts-flymake-command)))
 
-  (rust-ts-flymake--helper
-   "rust-ts-flymake"
+  (require 'romacs-problems-process)
+  (romacs-problems-run-process
+   'rust-ts--flymake-proc "rust-ts-flymake"
    rust-ts-flymake-command
    (lambda (_proc source)
-     (goto-char (point-min))
      (cl-loop
       while (search-forward-regexp
              (concat

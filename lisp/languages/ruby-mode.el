@@ -2517,7 +2517,6 @@ A slash character after any of these should begin a regexp."))
    "ruby-flymake"
    '("ruby" "-w" "-c")
    (lambda (_proc source)
-     (goto-char (point-min))
      (cl-loop
       while (search-forward-regexp
              "^\\(?:[^:|]+: \\)?\\(?:.*\\.rb\\|-\\):\\([0-9]+\\): \\(.*\\)$"
@@ -2538,30 +2537,8 @@ A slash character after any of these should begin a regexp."))
       finally (funcall report-fn diags)))))
 
 (defun ruby-flymake--helper (process-name command parser-fn)
-  (when (process-live-p ruby--flymake-proc)
-    (kill-process ruby--flymake-proc))
-
-  (let ((source (current-buffer)))
-    (save-restriction
-      (widen)
-      (setq
-       ruby--flymake-proc
-       (make-process
-        :name process-name :noquery t :connection-type 'pipe
-        :buffer (generate-new-buffer (format " *%s*" process-name))
-        :command command
-        :sentinel
-        (lambda (proc _event)
-          (when (and (eq 'exit (process-status proc)) (buffer-live-p source))
-            (unwind-protect
-                (if (with-current-buffer source (eq proc ruby--flymake-proc))
-                    (with-current-buffer (process-buffer proc)
-                      (funcall parser-fn proc source))
-                  (flymake-log :debug "Canceling obsolete check %s"
-                               proc))
-              (kill-buffer (process-buffer proc)))))))
-      (process-send-region ruby--flymake-proc (point-min) (point-max))
-      (process-send-eof ruby--flymake-proc))))
+  (require 'romacs-problems-process)
+  (romacs-problems-run-process 'ruby--flymake-proc process-name command parser-fn))
 
 (defcustom ruby-flymake-use-rubocop-if-available t
   "Non-nil to use the RuboCop Flymake backend.
@@ -2626,7 +2603,6 @@ the gem \"rubocop\".  When t, it is used unconditionally."
            ;; switch back to ruby-flymake-simple.
            (flymake-log :warning "RuboCop returned status 127: %s"
                         (buffer-string)))
-         (goto-char (point-min))
          (cl-loop
           while (search-forward-regexp
                  "^\\(?:.*\\.rb\\|-\\):\\([0-9]+\\):\\([0-9]+\\): \\(.*\\)$"
