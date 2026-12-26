@@ -82,9 +82,14 @@
       (delete-file err))))
 
 (ert-deftest subprocess-region-keeps-the-text-of-a-program-that-cannot-start ()
-  "Hexl mode without its program emptied the buffer; so did a deleted directory."
+  "Hexl mode without its program emptied the buffer; so did a deleted
+directory, and a script without its interpreter."
   (with-temp-buffer
     (insert "input")
+    (let ((script (make-temp-file "script-" nil nil "#!/no/such/interpreter\n")))
+      (set-file-modes script #o700)
+      (unwind-protect (should-error (call-process-region (point-min) (point-max) script t t) :type 'file-error)
+        (delete-file script)))
     (should-error (call-process-region (point-min) (point-max) "/no/such/program" t t) :type 'file-missing)
     (let ((default-directory "/no/such/directory/"))
       (should-error (call-process-region (point-min) (point-max) "cat" t t) :type 'file-missing))

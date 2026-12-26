@@ -628,9 +628,10 @@ Raise a quit with this wait's TOKEN (VM2-CALLPROC-QUIT-OUTPUT)."
   (let ((status (romacs--wait-status (car result))))
     (if (eq (car status) 'signal) (romacs--signal-description (cdr status)) (cdr status))))
 
-(defun romacs--call-process (program infile destination display args all-args)
+(defun romacs--call-process (program infile destination display args all-args &optional ran)
   "callproc.c call_process: PROGRAM with ARGS reading INFILE.  ALL-ARGS is
-what `find-operation-coding-system' sees after the operation."
+what `find-operation-coding-system' sees after the operation.  RAN, if
+non-nil, is called once PROGRAM has started, before its output is inserted."
   (or (stringp program) (signal 'wrong-type-argument (list 'stringp program)))
   (let* ((coding (romacs--call-process-argument-coding args all-args))
          (dest (romacs--call-process-destination destination))
@@ -650,6 +651,7 @@ what `find-operation-coding-system' sees after the operation."
         (let ((result (romacs--call-process-run argv (romacs--environment-block current-dir)
                                                 (romacs--encode-file current-dir) infile
                                                 output stderr (not (integerp buffer)) token)))
+          (if ran (funcall ran))
           (unless (integerp buffer)
             (save-current-buffer
               (when (bufferp buffer) (set-buffer buffer))
@@ -687,6 +689,19 @@ CODING-SYSTEMS is the lookup for ALL-ARGS, or t if still needed."
                   bytes
                 (romacs--decode-output bytes coding)))))
 
+(defun romacs--region-deleter (start end barf)
+  "A function that deletes START to END, or everything if START is nil.
+It is for once a program runs: the text stays if none can start.  With
+BARF signal now if the buffer is read-only."
+  (if barf (barf-if-buffer-read-only))
+  (if (null start)
+      (lambda () (widen) (delete-region (point-min) (point-max)))
+    (let ((from (copy-marker start)) (to (copy-marker end)))
+      (lambda ()
+        (delete-region from to)
+        (set-marker from nil)
+        (set-marker to nil)))))
+
 ;; GNU callproc.c `Fcall_process_region'.
 (defun call-process-region (start end program &optional delete buffer display &rest args)
   "Send text from START to END to a synchronous process running PROGRAM."
@@ -717,19 +732,10 @@ CODING-SYSTEMS is the lookup for ALL-ARGS, or t if still needed."
                       (file-name-handler-alist nil))
                   (write-region start end tempfile nil 'silent))
                 (setq infile tempfile)))
-          ;; Text is not deleted for a program that cannot start.
-          (if delete
-              (let ((dir (romacs--current-directory)))
-                (romacs--find-program program)
-                (or (file-accessible-directory-p dir)
-                    (access-file dir "Setting current directory"))))
-          (if delete
-              (if (null start)
-                  (progn (widen) (delete-region (point-min) (point-max)))
-                (delete-region start end)))
           (romacs--call-process program (romacs--encode-file (or infile "/dev/null"))
                                 buffer display args
-                                (cons program (cons infile (cons buffer (cons display args))))))
+                                (cons program (cons infile (cons buffer (cons display args))))
+                                (if delete (romacs--region-deleter start end (not empty-input)))))
       (if tempfile (delete-file tempfile)))))
 
 ;;;; Features
