@@ -26,12 +26,16 @@ pub(crate) struct Laid {
 
 /// Which of the rows laid out from a window's start show whole: how many
 /// stand CUT above the first, how many do, and where the last row ends.
-/// In a window smaller than its row, that row counts as one.
+/// In a window smaller than its row, that row counts as one. HEAD is
+/// whether the first is taller than the window and begins above it, FOOT
+/// which row is taller and goes on below it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, romacs_snapshot::Snapshot)]
 pub(crate) struct Filled {
     pub cut: usize,
     pub whole: usize,
     pub bottom: f32,
+    pub head: bool,
+    pub foot: Option<usize>,
 }
 
 impl Filled {
@@ -39,7 +43,9 @@ impl Filled {
         let cut = rows.iter().take_while(|row| row.y < 0.0).count();
         let whole = rows[cut..].iter().take_while(|row| row.y + row.height <= body).count();
         let bottom = rows.last().map_or(0.0, |row| row.y + row.height);
-        if whole > 0 { Self { cut, whole, bottom } } else { Self { cut: cut.min(rows.len().saturating_sub(1)), whole: 1, bottom } }
+        let head = rows.first().is_some_and(|row| row.y < 0.0 && row.height > body);
+        let foot = rows.iter().position(|row| row.y + row.height > body).filter(|&i| rows[i].height > body);
+        if whole > 0 { Self { cut, whole, bottom, head, foot } } else { Self { cut: cut.min(rows.len().saturating_sub(1)), whole: 1, bottom, head, foot } }
     }
 }
 
@@ -68,7 +74,7 @@ pub(crate) struct ShownText {
     /// The characters shown as images, in byte order.
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
     pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
-    pub(super) blocks: Vec<romacs_layout_input::Block>,
+    pub(crate) blocks: Vec<romacs_layout_input::Block>,
     pub(super) films: Vec<romacs_layout_input::FilmRun>,
     pub(super) wrap_flips: Vec<usize>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
@@ -121,6 +127,10 @@ impl ShownText {
     pub(crate) fn line_numbers(&self) -> Option<&romacs_layout_input::LineNumbers> { self.line_numbers.as_ref() }
     pub(crate) fn published_faces(&self, vm: &Vm) -> romacs_layout_input::Faces { self.faces.published(vm.face_table(&self.table)) }
     pub(crate) fn has_segments(&self) -> bool { self.segments.is_some() }
+    /// Whether display byte DISPLAY is a string's, not the buffer's own.
+    pub(crate) fn of_string(&self, display: usize) -> bool {
+        self.segments.as_deref().is_some_and(|segs| segs.get(segs.partition_point(|s| s.display + s.len <= display)).is_some_and(|s| s.string))
+    }
 }
 
 /// The display byte SEGMENTS show buffer byte BUFFER at, a string shown
@@ -465,9 +475,11 @@ impl Vm {
         let labels = question.labels;
         let mut shown = self.shown_from(window, &walk, question)?;
         self.row_prefixes(window, buffer, labels, width, &mut shown)?;
-        // A span asks where text is, and blocks move none.
-        if asked.is_none() { self.row_blocks(window, buffer, &mut shown)?; }
-        if asked.is_none() { self.display_state.faces.note_shown(self.window(window)?.id, &shown); }
+        // A span asks where text is, and only a box with room moves any.
+        if asked.is_some() { self.row_rooms(window, buffer, &mut shown)?; } else {
+            self.row_blocks(window, buffer, &mut shown)?;
+            self.display_state.faces.note_shown(self.window(window)?.id, &shown);
+        }
         self.keep_walk(window, walk)?;
         if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), at, width, &shown)?; }
         Ok(shown)

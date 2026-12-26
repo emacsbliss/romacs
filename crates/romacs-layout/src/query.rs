@@ -4,6 +4,7 @@
 mod affinity;
 mod cells;
 mod motion;
+mod place;
 mod viewport;
 mod visual;
 #[cfg(test)]
@@ -37,7 +38,7 @@ impl LayoutEngine {
         store.rules(ctx.font_selection, ctx.font_alternatives, ctx.fontsets, ctx.no_font);
         store.pass(|store| store.kept(columns, |kept| {
             let fast_rows = matches!(q, Query::Rows { .. } | Query::RowEnd { .. } | Query::RowsBetween { .. } |
-                Query::Centre { .. } | Query::JustVisible { .. });
+                Query::Centre { .. } | Query::JustVisible { .. } | Query::Scrolled { .. } | Query::Within { .. });
             let mut pass = Pass::new(ctx, view, kept, fast_rows)?;
             let bounds = view.bounds();
             let clamp = |at: usize| at.clamp(bounds.start, bounds.end);
@@ -59,7 +60,9 @@ impl LayoutEngine {
                 Query::XOf { pos } => Reply::XOf(pass.x_of(kept, clamp(pos))?),
                 Query::Split { win_start, pos, before } => pass.split(kept, clamp(win_start), clamp(pos), before)?,
                 Query::Visual { pos, right, anchor } => pass.visual(kept, clamp(pos), right, anchor)?,
+                Query::Scrolled { start, y, travel } => Reply::Scrolled(pass.scrolled(kept, clamp(start), y, travel)?),
                 Query::Visible { start, pos } => Reply::Visible(pass.visible(kept, clamp(start), pos)?),
+                Query::Within { start, pos, margin } => Reply::PositionAt(pass.within(kept, clamp(start), clamp(pos), margin)?),
                 Query::Centre { pos, row, margin } => Reply::Centre(pass.centre(kept, clamp(pos), row, margin)?),
                 Query::JustVisible { start, pos, margin, force_start, never_centre } => {
                     Reply::JustVisible(pass.just_visible(kept, clamp(start), clamp(pos), margin, force_start, never_centre)?)
@@ -168,7 +171,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         } else {
             px::of(self.ctx.hscroll.rows)
         };
-        self.geom.context(self.ctx.line_numbers, line_start, shift, None)
+        self.geom.context(self.ctx.line_numbers, (line_start, self.view.rooms().at(line_start)), shift, None)
     }
 
     fn direction(&self, at: usize) -> Direction {
@@ -180,7 +183,8 @@ impl<'a, 'v> Pass<'a, 'v> {
     fn read_line(&mut self, kept: &mut Kept, start: usize, limit: usize, force_point_shift: bool, must_reach: Option<usize>) -> Result<LineHandle, String> {
         romacs_layout_input::cancel::check()?;
         let direction = self.direction(start);
-        let prefixed = !self.view.prefixes().is_empty() && line_start(self.view, start) < start;
+        // A box's room is over a line's first row and under its last alone.
+        let prefixed = (!self.view.prefixes().is_empty() || !self.view.rooms().at(start).is_none()) && line_start(self.view, start) < start;
         let certified = !prefixed && (direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start));
         if !certified {
             // A cold proof can be interrupted before the fallback reads the line.
@@ -218,7 +222,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         let mut handle = if end < span.end {
             let text = self.line_view.read_from_view(self.view, span, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
             let line = Rc::new(self.line_view.measured(&text, end - span.start)?);
-            let context = self.geom.directed(context, line.rtl());
+            let context = unended(self.geom.directed(context, line.rtl()));
             LineHandle { start: span.start, end, after: After::Limit, context, kind: LineKind::Direct { line, rows: vec![] } }
         } else {
             self.make_line(kept, span, context)?
@@ -267,7 +271,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         let len = span.end - span.start;
         let cell = self.metrics0.2;
         let bound = context.last_x.min(self.geom.width);
-        if !self.view.prefixes().is_empty() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
+        if !self.view.prefixes().is_empty() || !context.room.sides.is_none() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
             return None;
         }
         let range = span.start..span.end;
@@ -313,12 +317,20 @@ impl<'a, 'v> Pass<'a, 'v> {
             } else {
                 let line = Rc::new(self.line_view.own(&text)?);
                 context = self.geom.directed(context, line.rtl());
+                // A cut before the line's end shows no last row.
+                if self.view.newline_after(end, end + 1).is_none() { context = unended(context); }
                 LineKind::Direct { line, rows: Vec::new() }
             }
         };
         let after = if has_newline { After::Newline } else { After::Limit };
         Ok(LineHandle { start, end, after, context, kind })
     }
+}
+
+/// CONTEXT for a part of its line that stops before the line's end.
+fn unended(mut context: Context) -> Context {
+    context.room.sides.bottom = 0;
+    context
 }
 
 /// A truncated prefix leaves its newline search until a caller actually

@@ -65,6 +65,8 @@ pub trait TextView {
     /// Append inline images inside `range`.
     fn images(&self, _range: Range<usize>, _out: &mut Vec<InlineImage>) {}
     fn prefixes(&self) -> &[crate::PrefixRun] { &[] }
+    /// The room boxes keep free in the lines.
+    fn rooms(&self) -> &crate::Rooms { &crate::NO_ROOMS }
     /// Append wrap-flip byte offsets inside `range`.
     fn wrap_flips(&self, _range: Range<usize>, _out: &mut Vec<usize>) {}
 }
@@ -89,13 +91,14 @@ pub struct SliceView<'a> {
     pub images: &'a [InlineImage],
     pub prefixes: &'a [crate::PrefixRun],
     pub wrap_flips: &'a [usize],
+    pub rooms: &'a crate::Rooms,
 }
 
 impl<'a> SliceView<'a> {
     /// A view over `text` with no stretches, images or wrap flips.
     #[must_use]
     pub const fn new(text: &'a TextSlice) -> Self {
-        Self { prefixes: &[], text, stretches: &[], images: &[], wrap_flips: &[] }
+        Self { prefixes: &[], text, stretches: &[], images: &[], wrap_flips: &[], rooms: &crate::NO_ROOMS }
     }
 
     /// A view over `text` with display elements from a snapshot or `ShownText`.
@@ -106,12 +109,13 @@ impl<'a> SliceView<'a> {
         images: &'a [InlineImage],
         wrap_flips: &'a [usize],
     ) -> Self {
-        Self { prefixes: &[], text, stretches, images, wrap_flips }
+        Self { prefixes: &[], text, stretches, images, wrap_flips, rooms: &crate::NO_ROOMS }
     }
 }
 
 impl TextView for SliceView<'_> {
     fn prefixes(&self) -> &[crate::PrefixRun] { self.prefixes }
+    fn rooms(&self) -> &crate::Rooms { self.rooms }
     fn bounds(&self) -> Range<usize> { 0..self.text.utf8.len() }
 
     fn slices<'a>(&'a self, range: Range<usize>, out: &mut Vec<Slice<'a>>) {
@@ -258,10 +262,16 @@ pub enum Query {
     /// Visibility and cursor rectangle of `pos` (or the last visible row if
     /// `None`) in a window starting at `start`.
     Visible { start: usize, pos: Option<usize> },
+    /// Where a window that starts Y pixels below the top of the row START
+    /// begins is after TRAVEL.
+    Scrolled { start: usize, y: f32, travel: Travel },
     /// Window start putting `pos` on visual row `row` (0-based from top,
     /// negative from bottom, or `None` for the middle), respecting `margin` px.
     /// Returns `None` when a negative `row` asks for more below `pos` than fits.
     Centre { pos: usize, row: Option<i64>, margin: f32 },
+    /// `pos` where its row shows whole, `margin` px from the edges, in a
+    /// window that starts with START, or else the nearest row that does.
+    Within { start: usize, pos: usize, margin: f32 },
     /// Point visibility rule: keep `start` when `pos` is fully shown inside
     /// `margin` px; else scroll just enough when within a window's height (or
     /// `never_centre`) and centre otherwise; when `force_start` is true, keep
@@ -288,6 +298,7 @@ pub enum Reply {
     /// No stop in this direction within the accessible text.
     VisualBoundary { end: bool },
     Visible(Option<PlacedPos>),
+    Scrolled(Scrolled),
     Centre(Option<usize>),
     JustVisible(Visibility),
 }
@@ -300,6 +311,29 @@ pub struct Split {
     pub point: usize,
     pub cell_rtl: bool,
     pub row_rtl: bool,
+}
+
+/// How far a window's text goes up, down when negative: by pixels, or by
+/// N rows, each UNIT pixels of a row taller than the window counting as one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Travel { Pixels(f32), Lines { n: i64, unit: f32 } }
+
+/// Result of `Query::Scrolled`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scrolled {
+    /// Byte offset of the row's start.
+    pub start: usize,
+    /// How much of that row is above the window's edge.
+    pub y: f32,
+    /// The pixels it moved from the nearest place the text has to the one
+    /// asked for.
+    pub moved: f32,
+    /// How far past the text's end the place asked for was.
+    pub past: f32,
+    /// Whether it looked at the text's beginning, and at its end.
+    pub met: [bool; 2],
+    /// Whether some of its lines were parts of a row taller than the window.
+    pub tall: bool,
 }
 
 /// Result of `Query::JustVisible`.
@@ -337,6 +371,17 @@ pub struct SpanRows {
     pub height: f32,
     /// Byte offset after the last laid-out row (next row's start, or `to`).
     pub end: usize,
+}
+
+impl SpanRows {
+    /// Whether the rows of TEXT, the first lines of a longer one, reach LIMIT
+    /// as they do in all of it. The empty row after its last line stands for
+    /// the next one, whose own may be taller. A string for a newline joins two
+    /// lines, so TEXT may also end inside a row.
+    #[must_use]
+    pub fn reach(&self, text: &str, limit: f32) -> bool {
+        self.height >= limit && text.ends_with('\n') && self.rows.last().is_none_or(|row| row.start < text.len())
+    }
 }
 
 /// Result of `Query::Visible` and `Query::PositionAtXy`.
