@@ -90,6 +90,20 @@ def test_files(root, edits=()):
                   and 'unittest' in (root / path).read_text(errors='replace'))
 
 
+def runs_module(source, module):
+    """Match the Rust runners' literal .args arrays, never a comment or diagnostic."""
+    import unsafe_census
+    code, comments, _ = unsafe_census.lex(source)
+    text = unsafe_census.blanked(source, ((a, b) for a, b, _ in comments))
+    for call in re.finditer(r'\.args\s*\(\s*\[([\s,]*)\]\s*\)', code):
+        args = [arg.strip() for arg in text[slice(*call.span(1))].split(',')]
+        if '"-m"' in args:
+            tail = args[args.index('"-m"') + 1:]
+            if tail[:1] == ['"unittest"'] and f'"{module}"' in tail:
+                return True
+    return False
+
+
 def unowned(root, files, *, focused=False):
     """FILES no other runner owns; an ELSEWHERE entry whose file or runner
     is gone, or whose runner does not name it, is an error. For a focused
@@ -98,7 +112,7 @@ def unowned(root, files, *, focused=False):
         if focused and path not in files:
             continue
         runner_text = (root / runner).read_text() if (root / runner).is_file() else ''
-        if (path not in files or Path(path).stem not in runner_text
+        if (path not in files or not runs_module(runner_text, Path(path).stem)
                 or focused and 'unittest' not in (root / path).read_text(errors='replace')):
             raise ValueError(f'{path}: listed as run by {runner}, which does not run it')
     return [path for path in files if path not in ELSEWHERE]

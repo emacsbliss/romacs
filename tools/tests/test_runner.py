@@ -122,7 +122,7 @@ def populate(root):
     write(root, 'tools/tests/test_plant.py', PYTHON_TEST % True)
     for path, runner in python_tests.ELSEWHERE.items():
         write(root, path, 'import unittest\n')
-        write(root, runner, f'// {Path(path).stem}\n' + ((root / runner).read_text() if (root / runner).is_file() else ''))
+        write(root, runner, (ROOT / runner).read_text())
     for name in ('test', 'test-ert'):
         shutil.copy(ROOT / 'tools' / name, root / 'tools' / name)
     write(root, 'tools/fetch-test-fixtures', '')
@@ -280,8 +280,9 @@ class Runner(unittest.TestCase):
 
     def test_only_rejects_an_owner_that_dropped_its_named_suite(self):
         """A renamed Rust host silently leaves the requested Python tests out."""
-        name = 'tools/tests/test_module_ert.py'
-        write(self.root, python_tests.ELSEWHERE[name], '// no suite\n')
+        name = 'crates/romacs-vm-gui/harness/test_perkey_ab.py'
+        owner = self.root / python_tests.ELSEWHERE[name]
+        owner.write_text(owner.read_text().replace(', "test_perkey_ab"', ''))
         result = self.run_test(2, 'only', name)
         self.assertIn(name, result['reason'])
 

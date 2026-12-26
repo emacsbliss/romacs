@@ -34,7 +34,7 @@ class Runner(unittest.TestCase):
                          ['scripts/b_test.py', 'scripts/test-c.py', 'tools/test_a.py'])
 
     def test_an_owner_that_does_not_name_its_file_is_refused(self):
-        self.write('runner.rs', 'python3 -m unittest test_owned')
+        self.write('runner.rs', 'Command::new("python3").args(["-m", "unittest", "test_owned"])')
         with mock.patch.dict(python_tests.ELSEWHERE, {'tools/test_owned.py': 'runner.rs'}, clear=True):
             self.assertEqual(python_tests.unowned(self.root, ['tools/test_owned.py', 'tools/test_b.py']),
                              ['tools/test_b.py'])
