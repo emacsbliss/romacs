@@ -611,8 +611,8 @@ request's method, or says too which of several of one method it is.")
   (and (assoc method romacs-mail-view--asked) t))
 
 (defun romacs-mail--cancel (conn id)
-  "Have the daemon at CONN stop work on request ID, unless that is answered."
-  (when (and id (eq conn romacs-mail--conn) (gethash id (romacs-mail--conn-pending conn))
+  "Have the daemon at CONN stop work on request ID, if one is known."
+  (when (and id (eq conn romacs-mail--conn)
              (seq-contains-p (gethash "capabilities" (romacs-mail--conn-hello conn)) "cancel" #'equal))
     (romacs-mail-request "cancel" (romacs-agent-rpc-object "id" id))))
 
