@@ -70,6 +70,7 @@ return what it does.  A list is the reader's alone meanwhile."
   (field nil :documentation "Whether it is typed in the field at the top of PAGE.")
   (preview nil :documentation "The list of what is found, or nil.")
   (size nil :documentation "How many steps larger than the frame's the text of the field is, or nil.")
+  (first nil :documentation "What is typed at first of the list it is over, a text, or nil for none of it.")
   (reading nil :documentation "Where it is typed, as `romacs-ui-field-readings' has it, or nil."))
 
 (defvar romacs-mail-search-typing--left nil
@@ -167,11 +168,25 @@ with KEEP, left with the size of the field for who shows the search."
   (prog1 romacs-mail-search-typing--left
     (setq romacs-mail-search-typing--left nil)))
 
+(defun romacs-mail-search-typing-over-list (list mode)
+  "LIST, or this buffer if nil: the one that what was just typed is for.  When
+that is gone, or no more in MODE, none has it: signal that, with the preview
+ended, whose window may show it still."
+  (let ((list (or list (current-buffer))))
+    (unless (and (buffer-live-p list) (provided-mode-derived-p (buffer-local-value 'major-mode list) mode))
+      (romacs-mail-search-typing--end-left)
+      (user-error "The list that was to be filtered is gone: nothing was changed"))
+    list))
+
+(defun romacs-mail-search-typing--end-left ()
+  "End the preview that the last search left, if nobody took it."
+  (when-let* ((left (car (romacs-mail-search-typing-take))) ((buffer-live-p left))) (kill-buffer left)))
+
 (defun romacs-mail-search-typing-read (read)
   "Call READ, which reads a search over the selected window, with that as a
 value of this file, and return what it does.  The preview is then kept for
 `romacs-mail-search-typing-take', unless READ is quit."
-  (when-let* ((left (car (romacs-mail-search-typing-take))) ((buffer-live-p left))) (kill-buffer left))
+  (romacs-mail-search-typing--end-left)
   (let* ((window (selected-window)) (recipe (and romacs-ui-field-reach-function (romacs-desktop-view-current)))
          (typing (romacs-mail-search-typing--new
                   :window window :page (window-buffer window) :place (romacs-mail-search-typing--place window)))

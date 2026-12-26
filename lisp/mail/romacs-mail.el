@@ -607,17 +607,18 @@ request's method, or says too which of several of one method it is.")
   "Whether this view waits for the answer to what it last asked by METHOD."
   (and (assoc method romacs-mail-view--asked) t))
 
-(defun romacs-mail-view-request (method params callback &optional key)
+(defun romacs-mail-view-request (method params callback &optional key dropped)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
 A reply to a request before the last by KEY, METHOD unless given, or to a
-mode before this, is dropped."
+mode before this, is not for it: DROPPED, unless nil, gets that RESULT."
   (let* ((view (current-buffer)) (key (or key method)) (request (list key)))
     (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
     (romacs-mail-request
      method params
      (lambda (result err)
-       (when (and (buffer-live-p view)
-                  (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
+       (if (not (and (buffer-live-p view)
+                     (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal))))
+           (when dropped (funcall dropped result))
          (with-current-buffer view
            (romacs-mail-view-forget key)
            (funcall callback result err)

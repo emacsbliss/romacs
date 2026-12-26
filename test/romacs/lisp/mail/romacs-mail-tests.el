@@ -2416,11 +2416,12 @@ restore on \\[keyboard-quit]."
                  "tag:emacs-devel vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "vibe") "vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "") "*"))
-  ;; In brackets only where what is narrowed would be something else without.
-  (pcase-dolist (`(,part . ,bracketed)
-                 '(("a or b" . t) ("a OR b" . t) ("a or" . t) ("a and" . t) ("a not" . t) ("or a" . t) ("(a" . t) ("a)" . t) (")a(" . t)
-                   ("a b") ("a and b") ("not a") ("-a") ("(a or b) c") ("from:(ann or bob)") ("\"a or b\"") ("subject:\"a or\"") ("oregon order")))
-    (let ((whole (if bracketed (concat "(" part ")") part)))
+  ;; In brackets, but for plain terms.  What would end these has one too many.
+  (pcase-dolist (`(,part . ,after)
+                 '(("a or b" . ")") ("a OR b" . ")") ("a or" . ")") ("a not" . ")") ("or a" . ")") ("not a" . ")") ("(a" . ")") ("a)" . "))") (")a(" . "))")
+                   ("a) or (b" . "))") ("\"a)\" or b" . ")") ("(a or b) c" . ")") ("from:(ann or bob)" . ")") ("\"a or b\"" . ")") ("from:\"a\"*or b" . ")")
+                   ("a b") ("-a") ("oregon order") ("bud* -tag:a/b") ("from:ann@example.org date:2w..") ("φάρος")))
+    (let ((whole (if after (concat "(" part after) part)))
       (should (equal (romacs-mail-find-combine-query part "vibe") (concat whole " vibe")))
       (should (equal (romacs-mail-find-combine-query "vibe" part) (concat "vibe " whole)))))
   (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure"]))
@@ -2852,7 +2853,7 @@ what that says without its quotes."
       (save-window-excursion
         (romacs-mail-search "tag:inbox")
         (romacs-mail-search-filter-by-tag "team(dev)")
-        (should (equal (romacs-mail-search-state-query romacs-mail-search--state) (concat "tag:inbox " term)))
+        (should (equal (romacs-mail-search-state-query romacs-mail-search--state) (format "tag:inbox (%s)" term)))
         (cl-letf (((symbol-function 'romacs-mail-search) (lambda (query) (setq searched query))))
           (romacs-mail-search-by-tag "team(dev)"))
         (should (equal searched term))

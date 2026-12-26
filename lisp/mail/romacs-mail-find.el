@@ -492,20 +492,30 @@ be long, is said after the input, which stays where it was."
      ((or (string-empty-p base) (equal base "*")) filter)
      (t (concat (romacs-mail-find--in-brackets base) " " (romacs-mail-find--in-brackets filter))))))
 
+(defconst romacs-mail-find--plain
+  (format "\\`-?\\(?:%s:\\)?[[:alnum:]][[:alnum:]._@+/-]*\\*?\\'" (regexp-opt romacs-mail-find--fields t))
+  "What matches a word, or a key with one, that is a term of its own whatever is
+beside it.")
+
+(defun romacs-mail-find--plain-p (query)
+  "Whether QUERY is nothing but plain terms, blanks between them."
+  (let ((case-fold-search t))
+    (seq-every-p (lambda (term) (and (string-match-p romacs-mail-find--plain term) (not (member (downcase term) '("and" "or" "not")))))
+                 (split-string query " " t))))
+
+(defun romacs-mail-find--torn-p (query)
+  "Whether a bracket in QUERY, out of quotes, closes none that it opened."
+  (let ((depth 0))
+    (seq-some (lambda (char) (pcase char (?\( (cl-incf depth) nil) (?\) (< (cl-decf depth) 0))))
+              (replace-regexp-in-string "\"\\(?:[^\"\\]\\|\\\\\\(?:.\\|\n\\)\\)*\"" "" query))))
+
 (defun romacs-mail-find--in-brackets (query)
-  "QUERY as a part of one that all of its parts narrow: in brackets if it would
-mean something else without, having an `or' or being half typed."
-  (let ((depth 0) (at 0) (words nil) (torn nil))
-    (while (setq at (string-match "[^ \t\n\f\r]" query at))
-      (pcase (aref query at)
-        (?\( (push "" words) (cl-incf depth) (cl-incf at))
-        (?\) (when (< (cl-decf depth) 0) (setq torn t)) (cl-incf at))
-        (_ (let ((end (romacs-mail-find--term-end query at)))
-             (when (= depth 0) (push (downcase (substring query at end)) words))
-             (setq at end)))))
-    (if (or torn (/= depth 0) (member "or" words) (member (car (last words)) '("and" "or")) (member (car words) '("and" "or" "not")))
-        (concat "(" query ")")
-      query)))
+  "QUERY as a part of one that all of its parts narrow: in brackets, but for
+plain terms, which mean the same without.  One that would end these brackets
+itself gets one too many, for the daemon to refuse: `a) or (b' is no part."
+  (cond ((romacs-mail-find--plain-p query) query)
+        ((romacs-mail-find--torn-p query) (concat "(" query "))"))
+        ((concat "(" query ")"))))
 
 (defun romacs-mail-find-escape-header (text)
   "Escape literal `%' in header-line TEXT so `format-mode-line' keeps it literal."

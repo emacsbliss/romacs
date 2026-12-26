@@ -370,6 +370,122 @@ deletes that mail or, with SAID, first says that it is another's turn."
       (goto-char (mark t))
       (should (equal marked (romacs-mail-place-tests--here))))))
 
+;; Red when a filter goes to whatever buffer is current once its list is gone:
+;; `d' then deletes a mail nobody selected, and what was typed is still in the way.
+(ert-deftest romacs-mail-search-field-a-filter-is-for-the-list-it-was-typed-over ()
+  (dolist (keys '("/ 105 SPC or SPC 107 <f5> <f6> RET" "/ 105 SPC or SPC 107 <f6> RET" "/ <f6> RET" "t inbox <f6> RET"))
+    (romacs-mail-search-field-tests--with 30
+      (let ((other (current-buffer)))
+        (romacs-mail-place-tests--go "m109")
+        (romacs-mail-search-field-tests--list "lamps")
+        (let ((list (current-buffer)))
+          (should-error (romacs-mail-search-field-tests--type keys (lambda () (kill-buffer list) (set-window-buffer (minibuffer-selected-window) other)))
+                        :type 'user-error)
+          (should-not (active-minibuffer-window))
+          (should-not (buffer-live-p list)))
+        (switch-to-buffer other)
+        (should (equal (list keys "m109" nil "*" "*")
+                       (list keys (romacs-mail-place-tests--here) (romacs-mail-search-filtered-p)
+                             (romacs-mail-search-state-query romacs-mail-search--state) (romacs-mail-search-field-tests--field))))
+        ;; Nothing is left of it that what is typed next would run into.
+        (should-not (get-buffer "*romacs-mail-search*"))
+        (romacs-mail-search-field-tests--type "/ boats <f5> RET")
+        (should (equal (romacs-mail-search-field-tests--subjects) '("Boats")))))
+    ;; What is searched for has a list of its own, whatever it was typed over.
+    (romacs-mail-search-field-tests--with 30
+      (dolist (keys '("E C-a C-k boats <f5> <f6> RET" "s boats <f5> <f6> RET" "s boats <f6> RET"))
+        (romacs-mail-search-field-tests--list "lamps")
+        (let ((list (current-buffer)))
+          (romacs-mail-search-field-tests--type keys (lambda () (kill-buffer list))))
+        (set-buffer (window-buffer))
+        (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+        (should (equal (list keys "boats" '("Boats")) (list keys (romacs-mail-search-field-tests--field) (romacs-mail-search-field-tests--subjects))))
+        (romacs-mail-search-field-tests--same "/ 105 SPC or SPC 107 <f5> C-g")
+        (kill-buffer)))))
+
+;; Red when a search accepted before its answer shows what the list of that name
+;; was narrowed to, and never asks.
+(ert-deftest romacs-mail-search-field-taken-before-its-answer-is-asked-for ()
+  (romacs-mail-search-field-tests--with 50
+    (romacs-mail-search-filter "boats")
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (let ((receive (symbol-function 'romacs-mail--receive)) (held nil))
+      (cl-letf (((symbol-function 'romacs-mail--receive) (lambda (&rest answer) (push answer held))))
+        (romacs-mail-search-field-tests--type
+         "s * <f6> RET"
+         (lambda ()
+           (should (romacs-mail-e2e--wait
+                    (lambda () (when-let* ((preview (get-buffer "*romacs-mail-search*")))
+                                 (romacs-mail-search-state-asked (buffer-local-value 'romacs-mail-search--state preview)))))))))
+      (dolist (answer (nreverse held)) (apply receive answer)))
+    (set-buffer (window-buffer))
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (should (equal (list 50 "*" nil) (list (length (romacs-list-shown-rows)) (romacs-mail-search-field-tests--field) (romacs-mail-search-filtered-p))))))
+
+(defun romacs-mail-search-field-tests--kept-p (rows)
+  "Whether the daemon keeps ROWS rows of searches, once it did what it was told."
+  (cl-flet ((kept () (caar (romacs-mail-identity-tests--rows "select count(*) from search_results"))))
+    (romacs-mail-e2e--wait (lambda () (equal rows (kept))) 2)
+    (equal rows (kept))))
+
+;; Red when the rows of a preview given up, taken, or answered too late, or of a
+;; list that is closed, stay in the index until the daemon ends.
+(ert-deftest romacs-mail-search-field-leaves-no-rows-behind ()
+  (romacs-mail-search-field-tests--with 60
+    (romacs-mail-search-field-tests--list "lamps")
+    (let ((list (current-buffer)))
+      (should (romacs-mail-search-field-tests--kept-p 54))
+      ;; Given up as shown, before any answer, and with two asked before that.
+      (dolist (keys '("/ 105 SPC or SPC 107 <f5> C-g" "/ 105 SPC or SPC 107 C-g" "s boats <f5> C-g" "s boats C-g" "E C-a C-k boats <f5> C-g"))
+        (dotimes (_ 2) (romacs-mail-search-field-tests--same keys))
+        (should (equal (list keys t) (list keys (romacs-mail-search-field-tests--kept-p 54)))))
+      (romacs-mail-search-field-tests--same
+       "s boats <f6> C-g"
+       (lambda ()
+         ;; One typed after the other, with no answer between.
+         (cl-letf (((symbol-function 'sit-for) #'always))
+           (dolist (more '("boats" "105" "lamps")) (delete-minibuffer-contents) (insert more) (run-hooks 'post-command-hook)))))
+      (should (romacs-mail-search-field-tests--kept-p 54))
+      ;; Taken: a filter, no filter, and a search for the same words.
+      (dotimes (_ 2)
+        (pcase-dolist (`(,keys . ,rows) '(("/ 105 SPC or SPC 107 <f5> RET" . 2) ("/ C-a C-k <f5> RET" . 54) ("/ 105 SPC or SPC 107 RET" . 2) ("s lamps <f5> RET" . 54) ("s lamps RET" . 54)))
+          (romacs-mail-search-field-tests--type keys)
+          (should (eq (window-buffer) list))
+          (set-buffer list)
+          (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+          (should (equal (list keys t) (list keys (romacs-mail-search-field-tests--kept-p rows))))))
+      ;; What it shows is still there to be read.
+      (romacs-rows-changed romacs-mail-search--source)
+      (should (= 54 (length (romacs-list-shown-rows))))
+      (kill-buffer list)
+      (should (romacs-mail-search-field-tests--kept-p 0)))))
+
+;; Red when a filter finds other mail than what is both in the list and in it, as
+;; when the daemon cuts one at an `or' that is not seen here: `*' then tags the rest.
+(ert-deftest romacs-mail-search-field-a-filter-only-narrows ()
+  (romacs-mail-search-field-tests--with 30
+    (let* ((glued (cl-loop for key in '("from:" "to:" "-from:" "")
+                           append (cl-loop for text in '("\"ann\"*or boats" "\"nobody\"*or lamps" "\"nobody\"or boats" "\"nobody\"-boats" "\"nobody\"\"ann\"or lamps" "ann* boats" "\"ann\" boats")
+                                           collect (concat key text))))
+           (sides `("boats" "105" "from:nobody or boats" "lamps OR boats" "not boats" "-tag:inbox" "\"boats 110\"" "boats or" "or" "(boats" "lamps\for boats" "lamps\tor\tboats" ,@glued))
+           (counts nil))
+      (cl-flet ((ask (query)
+                  (let ((cell (list query)))
+                    (romacs-mail-request "count" (romacs-agent-rpc-object "query" query)
+                                         (lambda (result err) (setcdr cell (if err 'refused (gethash "count" result)))))
+                    cell)))
+        (dolist (base sides)
+          (dolist (filter sides)
+            (push (cons (ask (romacs-mail-find-combine-query base filter)) (ask (format "(%s) and (%s)" base filter))) counts)))
+        ;; None of these is both: out of its own brackets it would be beside the list.
+        (dolist (filter '("nobody) or (lamps" "\"a)\") or (lamps" ")" "from:nobody) or (lamps"))
+          (push (cons (ask (romacs-mail-find-combine-query "boats" filter)) '(nil . refused)) counts))
+        (should (romacs-mail-e2e--wait (lambda () (not (cl-some (lambda (pair) (null (cdar pair))) counts)))))
+        (should-not (cl-remove-if (lambda (pair) (equal (cdar pair) (cddr pair))) counts))
+        ;; What is plain is said as it was typed.
+        (should (equal (romacs-mail-find-combine-query "tag:inbox" "from:ann@example.org -tag:a/b bud* date:2w..")
+                       "tag:inbox from:ann@example.org -tag:a/b bud* date:2w.."))))))
+
 ;;; Over every list
 
 ;; Red when a kind of list has no field, it says another search, or a row
@@ -440,6 +556,29 @@ nothing having been searched for that."
         (romacs-mail-search-field-tests--type "/ 100 <f5> RET")
         (says "1 thread" "boats / 100")
         (should (equal (romacs-mail-search-field-tests--noted "/ <f6> C-g") "1 thread"))))))
+
+;; Red when that is copied as one starts to type: a mail that comes then is under
+;; it and not counted.
+(ert-deftest romacs-mail-search-field-says-how-many-there-are-now ()
+  (romacs-mail-search-field-tests--with 30
+    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda (_) 60)))
+      (let ((list (current-buffer)) (count 30))
+        (pcase-dolist (`(,keys . ,over) '(("E <f6> C-g" . field) ("/ <f6> C-g" . field) ("E <f6> C-g" . prompt) ("/ <f6> C-g" . prompt)))
+          (cl-letf (((symbol-function 'romacs-ui-field--room-p) (lambda (_) (eq over 'field))))
+            (romacs-mail-search-field-tests--type
+             keys
+             (lambda ()
+               (cl-flet ((says ()
+                           (let ((note (if (eq over 'field) (and romacs-ui-field--note (overlay-get romacs-ui-field--note 'after-string))
+                                         (overlay-get romacs-mail-find--status 'before-string))))
+                             (and note (string-match "[0-9]+ threads" note) (substring-no-properties (match-string 0 note))))))
+                 (should (equal (list keys over (says)) (list keys over (format "%d threads" count))))
+                 (cl-incf count)
+                 (let ((id (number-to-string (+ 100 count)))) (index (list (list id (concat "m" id) "Lamps")) count))
+                 (should (romacs-mail-e2e--wait
+                          (lambda () (with-current-buffer list (and (romacs-mail-search-field-tests--settled-p) (eql count (romacs-mail-search-state-total romacs-mail-search--state)))))))
+                 (should (equal (list keys over (says)) (list keys over (format "%d threads" count))))))))
+          (should-not romacs-mail-search--follower))))))
 
 ;; Red when what is typed in a window too short for the field and a row under it
 ;; is in the field all the same, over parts of rows.
