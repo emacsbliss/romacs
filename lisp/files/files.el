@@ -7115,7 +7115,8 @@ Non-file buffers need a custom `revert-buffer-function'; see
 Revert from auto-save file? ")))
            (file-name (if auto-save-p
                           buffer-auto-save-file-name
-                        buffer-file-name)))
+                        buffer-file-name))
+           old-time)
       (cond ((null file-name)
              (error "Buffer does not seem to be associated with any file"))
             ((or noconfirm
@@ -7134,7 +7135,8 @@ Revert from auto-save file? ")))
              ;; we should make another backup.
              (and (not auto-save-p)
                   (not (verify-visited-file-modtime (current-buffer)))
-                  (setq buffer-backed-up nil))
+                  (setq buffer-backed-up nil
+                        old-time (visited-file-modtime)))
              ;; Effectively copy the after-revert-hook status,
              ;; since after-find-file will clobber it.
              (let ((global-hook (default-value 'after-revert-hook))
@@ -7146,6 +7148,13 @@ Revert from auto-save file? ")))
                 (or revert-buffer-insert-file-contents-function
                     #'revert-buffer-insert-file-contents--default-function)
                 file-name auto-save-p)
+               ;; Undo knows the unmodified text by the file's time alone.
+               ;; If the new version has the old one's, no text before it
+               ;; is the file's: 0 is the time of no version.
+               (when (and old-time (listp buffer-undo-list)
+                          (time-equal-p old-time (visited-file-modtime)))
+                 (dolist (entry buffer-undo-list)
+                   (when (eq (car-safe entry) t) (setcdr entry 0))))
                ;; Recompute the truename in case changes in symlinks
                ;; have changed the truename.
                (setq buffer-file-truename

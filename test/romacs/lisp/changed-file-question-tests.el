@@ -248,5 +248,17 @@ Return what ACT does."
      (save-buffer)
      (should (equal changed-file-question--asked '(save save))))))
 
+(ert-deftest changed-file-question-undo-of-a-revert-is-a-change ()
+  "The text from before a revert is not the file's, though its time is the same."
+  (changed-file-question--visiting
+   (lambda (file)
+     (undo-boundary)
+     (changed-file-question--put file changed-file-question--new)
+     (revert-buffer t t t)
+     (undo-boundary)
+     (let ((last-command nil)) (undo-only))
+     (should (equal (buffer-string) "alpha beta gamma\n"))
+     (should (buffer-modified-p)))))
+
 (provide 'changed-file-question-tests)
 ;;; changed-file-question-tests.el ends here
