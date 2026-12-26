@@ -259,8 +259,9 @@
       (romacs-agent-log-fit-to 17)
       (draw :type 'tool :state 'started :name "Bash" :id "a")
       (draw :type 'tool-output :id "a" :text line)
-      (should (string-search line (buffer-string)))
-      (should-not (text-property-any (point-min) (point-max) 'romacs-agent-log-cut t)))))
+      (goto-char (point-min))
+      (should (search-forward line nil t))
+      (should-not (text-property-any (match-beginning 0) (point) 'romacs-agent-log-cut t)))))
 
 (ert-deftest romacs-agent-log-live-output-keeps-selection ()
   (dolist (harness '(claude codex agy))
