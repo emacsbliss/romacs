@@ -435,6 +435,7 @@ With a prefix (or a FILL) argument, also fill too short lines."
 
 (defvar-local rectangle--string-preview-state nil)
 (defvar-local rectangle--string-preview-window nil)
+(defvar-local rectangle--preview-source nil)
 
 (defun rectangle--string-flush-preview ()
   (remove-hook 'window-scroll-functions #'rectangle--preview-scroll t)
@@ -443,8 +444,8 @@ With a prefix (or a FILL) argument, also fill too short lines."
   (setf (nthcdr 3 rectangle--string-preview-state) nil))
 
 (defun rectangle--string-erase-preview ()
-  (when (window-live-p rectangle--string-preview-window)
-    (with-selected-window rectangle--string-preview-window
+  (when (buffer-live-p rectangle--preview-source)
+    (with-current-buffer rectangle--preview-source
       (rectangle--string-flush-preview))))
 
 (defun rectangle--space-to (col)
@@ -472,7 +473,7 @@ With a prefix (or a FILL) argument, also fill too short lines."
       (forward-line (1- (window-body-height window)))
       (cons first (min (max start end) (line-end-position))))))
 
-(defun rectangle--preview-line (left right str old)
+(defun rectangle--preview-line (left right str)
   (let* ((sc (move-to-column left))
          (start (if (<= sc left) (point)
                   (forward-char -1)
@@ -481,8 +482,7 @@ With a prefix (or a FILL) argument, also fill too short lines."
          (ec (move-to-column right))
          (end (point))
          (padding (when (< right ec) (spaces-string (- ec right))))
-         (ol (or old (make-overlay start end))))
-    (when old (move-overlay ol start end))
+         (ol (make-overlay start end)))
     (overlay-put ol 'before-string (when (< sc left) (rectangle--space-to left)))
     (overlay-put ol 'display (unless (= start end) str))
     (overlay-put ol 'after-string (if (= start end) (concat str padding) padding))
@@ -492,22 +492,24 @@ With a prefix (or a FILL) argument, also fill too short lines."
   (let* ((state rectangle--string-preview-state)
          (start (nth 1 state)) (end (nth 2 state))
          (bounds (rectangle--visible-lines start end window))
-         (key (list str (buffer-chars-modified-tick) bounds window)))
+         (key (list str (buffer-modified-tick) bounds window tab-width
+                    buffer-display-table (window-display-table window)
+                    rectangle--mark-crutches (window-parameter window 'rectangle--point-crutches))))
     (unless (equal key (car state))
+      ;; Display strings change the columns measured for both corners and rows.
+      (mapc #'delete-overlay (nthcdr 3 state))
       (save-excursion
         (let* ((cols (rectangle--pos-cols start end window))
                (left (min (car cols) (cdr cols)))
                (right (max (car cols) (cdr cols)))
-               (old (nthcdr 3 state))
                (text (propertize str 'face 'rectangle-preview))
                rows)
           (goto-char (car bounds))
           (when (<= (point) (cdr bounds))
             (beginning-of-line)
             (while (progn
-                     (push (rectangle--preview-line left right text (pop old)) rows)
+                     (push (rectangle--preview-line left right text) rows)
                      (and (zerop (forward-line 1)) (bolp) (<= (point) (cdr bounds))))))
-          (mapc #'delete-overlay old)
           (setf (nthcdr 3 state) (nreverse rows))
           (setcar state key))))))
 
@@ -518,9 +520,9 @@ With a prefix (or a FILL) argument, also fill too short lines."
 
 (defun rectangle--string-preview ()
   (when (and rectangle-preview (window-live-p rectangle--string-preview-window))
-    (let ((str (minibuffer-contents)))
+    (let ((str (minibuffer-contents)) (source rectangle--preview-source))
       (with-selected-window rectangle--string-preview-window
-        (when rectangle--string-preview-state
+        (when (and (eq source (current-buffer)) rectangle--string-preview-state)
           (add-hook 'window-scroll-functions #'rectangle--preview-scroll nil t)
           (rectangle--update-preview (selected-window) str))))))
 
@@ -555,7 +557,8 @@ Called from a program, takes three args; START, END and STRING."
        (list start end
              (minibuffer-with-setup-hook
                  (lambda ()
-                   (setq rectangle--string-preview-window win)
+                   (setq rectangle--string-preview-window win
+                         rectangle--preview-source buf)
                    (add-hook 'minibuffer-exit-hook
                              #'rectangle--string-erase-preview nil t)
                    (add-hook 'post-command-hook
