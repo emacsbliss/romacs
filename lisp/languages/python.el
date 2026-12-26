@@ -3885,26 +3885,22 @@ the python shell:
                         (line-beginning-position)
                       start))))
          (substring (buffer-substring-no-properties start end))
-         (starts-at-first-line-p (save-excursion
-                                   (save-restriction
-                                     (widen)
-                                     (goto-char start)
-                                     (= (line-number-at-pos) 1))))
+         (start-line (line-number-at-pos start t))
          (encoding (python-info-encoding))
          (toplevel-p (zerop (save-excursion
                               (goto-char start)
                               (python-util-forward-comment 1)
                               (current-indentation))))
-         (fillstr (cond (starts-at-first-line-p
+         (fillstr (cond ((= start-line 1)
                          nil)
                         ((not no-cookie)
                          (concat
                           (format "# -*- coding: %s -*-\n" encoding)
                           (make-string
                            ;; Subtract 2 because of the coding cookie.
-                           (- (line-number-at-pos start) 2) ?\n)))
+                           (- start-line 2) ?\n)))
                         (t
-                         (make-string (- (line-number-at-pos start) 1) ?\n)))))
+                         (make-string (- start-line 1) ?\n)))))
     (with-temp-buffer
       (python-mode)
       (when fillstr
