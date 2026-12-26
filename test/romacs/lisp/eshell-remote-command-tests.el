@@ -379,7 +379,8 @@ Do so for commands evaluated by a program, then for typed ones."
       (make-directory (concat tmp "/src"))
       (write-region "text" nil (concat tmp "/src/file") nil 'silent)
       (with-current-buffer (setq ediffed (get-buffer-create "ediffed")) (insert "text"))
-      (dolist (command '("profiler-write-profile (profiler-make-profile :log (make-hash-table)) %s" "faceup-write-file %s" "bookmark-write-file %s"
+      (dolist (command '("(with-temp-file \"%s\" (insert \"text\"))"
+                         "profiler-write-profile (profiler-make-profile :log (make-hash-table)) %s" "faceup-write-file %s" "bookmark-write-file %s"
                          "(loaddefs-generate (list default-directory) \"%s\" nil \"text\")" "gdb-save-window-configuration %s"
                          "ediff-save-buffer-in-file (get-buffer \"ediffed\") %s")) ; Last: its buffer goes on to visit the file.
         (ignore-errors (delete-file out))
