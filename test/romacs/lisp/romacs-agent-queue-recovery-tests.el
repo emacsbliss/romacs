@@ -48,5 +48,22 @@
       (romacs-agent--rebuild-queue session (romacs-agent-store-queued id))
       (should (romacs-agent-tools--same-sender-waiting-p session "p")))))
 
+(ert-deftest romacs-agent-ask-rejects-a-supervisor-that-never-attaches ()
+  (let ((session (romacs-agent--make :id (romacs-agent--uuid) :harness 'claude :state 'starting))
+        (romacs-agent--asks (make-hash-table :test #'equal)) failures)
+    (cl-letf (((symbol-function 'romacs-agent-start)
+               (lambda (cwd _prompt _title _provider _options known)
+                 (setf (romacs-agent-cwd session) cwd)
+                 (funcall known session)))
+              ((symbol-function 'romacs-agent-stop) #'ignore))
+      (let ((cancel (romacs-agent-ask "grade" #'ert-fail (lambda (why) (push why failures)))))
+        (unwind-protect
+            (progn
+              (romacs-agent--ask-event session '(:type unstarted :text "never attached"))
+              (should (equal failures '("never attached")))
+              (should-not (file-directory-p (romacs-agent-cwd session)))
+              (should-not (gethash (romacs-agent-id session) romacs-agent--asks)))
+          (funcall cancel))))))
+
 (provide 'romacs-agent-queue-recovery-tests)
 ;;; romacs-agent-queue-recovery-tests.el ends here
