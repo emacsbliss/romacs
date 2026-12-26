@@ -130,7 +130,7 @@ fn publish_index_outcome(
     msgs: i64,
     shared: &SharedState,
 ) {
-    if stats.rebuilt || !stats.changed_threads.is_empty() {
+    if stats.contacts_changed() {
         shared.find.refresh_book(&shared.paths.index_path);
     }
     if stats.rebuilt {

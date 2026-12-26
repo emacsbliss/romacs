@@ -108,6 +108,7 @@ fn older_writer_and_an_unavailable_header_are_repaired() {
     std::fs::write(&path, raw).expect("restored");
     let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("retry");
     assert!(!stats.changed_threads.is_empty());
+    assert!(stats.contacts_changed());
     assert_eq!(postings(&conn), fresh);
 }
 
@@ -124,4 +125,23 @@ fn an_index_without_a_saved_root_recovers_on_reopen() {
     std::fs::write(&path, raw).expect("restored");
     let conn = open_writer_telling(&db, || panic!("upgrade again")).expect("reopen");
     assert_eq!(postings(&conn), fresh);
+}
+
+#[test]
+fn a_flag_rename_changes_the_thread_without_reloading_contacts() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: b@x\n\nBody";
+    let (_, path, config, mut conn) = indexed(tmp.path(), raw);
+    let renamed = path.with_file_name("one:2,");
+    std::fs::rename(&path, &renamed).expect("mark unread");
+    let dir = std::fs::File::open(path.parent().expect("cur")).expect("open cur");
+    dir.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("distinct directory mtime");
+    let flags = index_maildir(&mut conn, &config, |_, _| {}).expect("flags");
+    assert!(!flags.changed_threads.is_empty());
+    assert!(!flags.contacts_changed());
+
+    std::fs::remove_file(renamed).expect("remove last copy");
+    let removed = index_maildir(&mut conn, &config, |_, _| {}).expect("remove");
+    assert!(removed.contacts_changed());
+    assert!(postings(&conn).is_empty());
 }

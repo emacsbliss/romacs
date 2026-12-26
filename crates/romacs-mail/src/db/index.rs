@@ -42,6 +42,16 @@ pub struct IndexStats {
     pub changed_threads: Vec<i64>,
     /// Every thread was made anew, whatever `changed_threads` names.
     pub rebuilt: bool,
+    /// Mailboxes or sent status changed for previously indexed mail.
+    pub existing_contacts_changed: bool,
+}
+
+impl IndexStats {
+    /// Whether this pass could have changed the address book.
+    #[must_use]
+    pub fn contacts_changed(&self) -> bool {
+        self.rebuilt || self.messages_added > 0 || self.existing_contacts_changed
+    }
 }
 
 /// A message file as it was read, once, for all the index asks of it.
@@ -102,6 +112,7 @@ pub(crate) fn index_maildir_pass<F: Fn(u64, u64) + Sync>(
         if !quiet {
             let repaired = crate::db::mailbox::backfill(conn, true)?;
             if !repaired.is_empty() {
+                stats.existing_contacts_changed = true;
                 stats.changed_threads.extend(repaired);
                 stats.changed_threads.sort_unstable();
                 stats.changed_threads.dedup();
@@ -517,6 +528,7 @@ fn apply_incremental_changes(
         affected_threads.extend(remove_file_entry(&tx, path, &mut regroup)?);
         stats.files_removed += 1;
     }
+    stats.existing_contacts_changed |= !regroup.is_empty();
     affected_threads.extend(regroup_threads(&tx, regroup)?);
 
     let mut changed: Vec<i64> = affected_threads.into_iter().collect();
@@ -608,6 +620,8 @@ pub(super) fn insert_incremental_file(
         }
         if was_archive_only {
             let tags = arrival_tags(tx, item, tagger)?;
+            stats.existing_contacts_changed |= tags.contains(&"sent")
+                && !tx.prepare_cached("SELECT 1 FROM tags WHERE message_id = ?1 AND tag = 'sent'")?.exists([msg_id])?;
             add_tags_and_flags(tx, msg_id, &tags, &item.flag_tags)?;
             if tags.contains(&"sent") {
                 crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
