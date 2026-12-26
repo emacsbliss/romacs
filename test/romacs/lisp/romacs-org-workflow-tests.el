@@ -275,10 +275,9 @@
 
 (ert-deftest romacs-org-bad-diary-entry-reported-once ()
   (let* ((file (make-temp-file "diary" nil ".org"
-                               "* Diary\n%%(unless calendar-holidays (error \"broken diary\"))\n"))
+                               "* Diary\n%%(when (= (cadr date) 25) (error \"broken diary\"))\n"))
          (org-agenda-files (list file))
          (calendar-debug-sexp nil)
-         (calendar-holidays nil)
          (warnings 0))
     (unwind-protect
         (save-window-excursion
@@ -286,8 +285,11 @@
                     ((symbol-function 'sleep-for) #'ignore))
             (dotimes (_ 2) (org-agenda-list nil "2027-12-25" 2))
             (should (= warnings 1))
-            (let ((calendar-holidays '((holiday-fixed 12 25 "New holiday"))))
-              (org-agenda-list nil "2027-12-25" 1))
+            (with-current-buffer (find-file-noselect file)
+              (goto-char (point-min))
+              (search-forward "broken diary")
+              (replace-match "edited diary")
+              (save-buffer))
             (org-agenda-list nil "2027-12-25" 2)
             (should (= warnings 2))))
       (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
