@@ -2968,7 +2968,8 @@ remembered past the text it was the answer for, people found are."
                            '("from:sx@example.org"))))
         (should (equal (mapcar (lambda (r) (mapcar #'substring-no-properties r)) rows)
                        '(("from:sx@example.org" "Stefan Ex  " ""))))
-        (should (memq 'romacs-mail-match (ensure-list (get-text-property 0 'face (nth 1 (car rows))))))
+        ;; Not in one with a background: the row's bar takes that of its start.
+        (should (memq 'romacs-complete-match (ensure-list (get-text-property 0 'face (nth 1 (car rows))))))
         (should (memq 'completions-annotations (ensure-list (get-text-property 0 'face (caar rows))))))))
   (let ((hit (romacs-agent-rpc-object "snippet" "use dash here" "spans" [[4 8]])))
     (let ((text (romacs-mail-find-hit-text hit 'romacs-mail-snippet)))

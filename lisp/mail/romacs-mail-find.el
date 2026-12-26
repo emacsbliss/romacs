@@ -254,15 +254,16 @@ it has read its address book: it is asked again once what is typed changes."
 (defun romacs-mail-find--people-rows (cands names typed)
   "CANDS as (CANDIDATE PREFIX SUFFIX) rows: a person's name first, in the
 text's face, padded so their addresses line up, then the candidate
-dimmed; TYPED marked in both.  NAMES maps a candidate to its name."
+dimmed; TYPED marked in both, as any completion has it.  NAMES maps a
+candidate to its name."
   (let* ((labels (mapcar (lambda (c) (gethash (string-remove-suffix " " c) names "")) cands))
          (width (apply #'max 0 (mapcar #'string-width labels)))
          (terms (and (not (string-empty-p typed)) (list typed))))
     (cl-mapcar (lambda (cand name)
                  (if (= width 0)
                      (list cand "" "")
-                   (list (romacs-mail-highlight (propertize cand 'face 'completions-annotations) terms)
-                         (concat (romacs-mail-highlight name terms)
+                   (list (romacs-mail-highlight (propertize cand 'face 'completions-annotations) terms 'romacs-complete-match)
+                         (concat (romacs-mail-highlight name terms 'romacs-complete-match)
                                  (make-string (+ 2 (- width (string-width name))) ?\s))
                          "")))
                cands labels)))
