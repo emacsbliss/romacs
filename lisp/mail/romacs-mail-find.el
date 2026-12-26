@@ -44,9 +44,6 @@
   '("today" "yesterday" "7d.." "30d.." "1y.." "2y..1y")
   "`date:' values offered.")
 
-(defconst romacs-mail-find--tag-field "\\`\\(-?\\(?:tag\\|is\\):\\)\\(.*\\)"
-  "A query term that takes a tag: its key, then the text typed for one.")
-
 ;;; Daemon capabilities
 
 (defun romacs-mail-find-capable-p (method)
@@ -100,28 +97,67 @@ error or nil."
 
 ;;; Terms (pure)
 
-(defconst romacs-mail-find--breaks '(?\s ?\t ?\( ?\))
-  "The characters no term has outside double quotes, as the daemon reads one.")
+;; The text of a query is cut here alone, and as the daemon cuts it: `tokenize'
+;; in crates/romacs-mail/src/query/parser.rs.
 
-(defun romacs-mail-find--field-start (string)
-  "Index in STRING where its last term starts: after the last of
-`romacs-mail-find--breaks' outside double quotes."
-  (let ((start 0) (quoted nil))
-    (dotimes (i (length string))
-      (cond ((eq (aref string i) ?\") (setq quoted (not quoted)))
-            ((and (not quoted) (memq (aref string i) romacs-mail-find--breaks)) (setq start (1+ i)))))
-    start))
+(defconst romacs-mail-find--fields '("tag" "is" "from" "to" "subject" "date" "folder" "id" "thread")
+  "The keys a term can have, each with a colon after it.")
 
-(defun romacs-mail-find--field-end (string suffix)
-  "Index in SUFFIX, the text after STRING, where STRING's last term ends:
-at the first of `romacs-mail-find--breaks' outside double quotes."
-  (let ((quoted (cl-oddp (cl-count ?\" string :start (romacs-mail-find--field-start string))))
-        (end nil))
-    (dotimes (i (length suffix))
-      (cond (end nil)
-            ((eq (aref suffix i) ?\") (setq quoted (not quoted)))
-            ((and (not quoted) (memq (aref suffix i) romacs-mail-find--breaks)) (setq end i))))
-    (or end (length suffix))))
+(defconst romacs-mail-find--word-end "[ \t\n\r()\"]" "What ends a word: a blank, a parenthesis or a quote.")
+
+(defun romacs-mail-find--quote-end (string start)
+  "Index after the quoted text of STRING that starts at START, or nil when
+that has no end: a backslash takes what is after it as it is."
+  (let ((at (1+ start)) (end (length string)))
+    (while (and (< at end) (/= (aref string at) ?\"))
+      (setq at (+ at (if (eq (aref string at) ?\\) 2 1))))
+    (and (< at end) (1+ at))))
+
+(defun romacs-mail-find--parts (term)
+  "TERM as (KEY . VALUE), KEY with its colon and any `-' before it, or
+\(nil . TERM) when it has none."
+  (let ((colon (string-search ":" term)))
+    (if (and colon (member (downcase (string-remove-prefix "-" (substring term 0 colon))) romacs-mail-find--fields))
+        (cons (substring term 0 (1+ colon)) (substring term (1+ colon)))
+      (cons nil term))))
+
+(defun romacs-mail-find--key (term)
+  "The key of TERM alone, as `romacs-mail-find--fields' has it, or nil."
+  (when-let* ((key (car (romacs-mail-find--parts term)))) (downcase (string-trim key "-" ":"))))
+
+(defun romacs-mail-find--term-end (string start)
+  "Index in STRING after its term that starts at START: a word, a quoted
+text, or a key with either."
+  (let ((end (if (eq (aref string start) ?\") start
+               (or (string-match romacs-mail-find--word-end string start) (length string)))))
+    (if (and (< end (length string)) (eq (aref string end) ?\")
+             (or (= end start)
+                 (pcase (romacs-mail-find--parts (substring string start end)) (`(,(pred stringp) . "") t))))
+        (or (romacs-mail-find--quote-end string end) (length string))
+      end)))
+
+(defun romacs-mail-find--terms (string)
+  "Where the terms of the query STRING are, each as (START . END)."
+  (let ((at 0) (terms nil))
+    (while (setq at (string-match "[^ \t\n\f\r()]" string at))
+      (push (cons at (setq at (romacs-mail-find--term-end string at))) terms))
+    (nreverse terms)))
+
+(defun romacs-mail-find--term-at (string point)
+  "Where the term of STRING that is typed at POINT is, as (START . END):
+nothing yet, where only a term after POINT starts."
+  (or (seq-find (pcase-lambda (`(,start . ,end)) (< start point (1+ end))) (romacs-mail-find--terms string))
+      (cons point point)))
+
+(defun romacs-mail-find--unquoted (value)
+  "What VALUE, a term's as typed, says: without quotes, the last not typed yet too."
+  (if (not (string-prefix-p "\"" value)) value
+    (let ((end (romacs-mail-find--quote-end value 0)))
+      (replace-regexp-in-string "\\\\\\(\\(?:.\\|\n\\)?\\)" "\\1" (substring value 1 (and end (1- end)))))))
+
+(defun romacs-mail-find--term (key value)
+  "The term of KEY, with its colon, for VALUE: quoted where it would be cut."
+  (concat key (if (string-match-p romacs-mail-find--word-end value) (romacs-mail-quote value) value)))
 
 (defun romacs-mail-find--matching (text candidates)
   "CANDIDATES holding TEXT anywhere, whatever its case or accents, in their order."
@@ -133,68 +169,58 @@ TAGS and FOLDERS are all those of the index.
 A `from:'/`to:' term completes to an address of PEOPLE (hash tables
 with \"name\" and \"address\"); `tag:', `folder:' and `date:' to their
 values; anything else to the prefixes it is part of."
-  (cond
-   ((string-match "\\`\\(-?\\(?:from\\|to\\):\\)" field)
-    (let ((key (match-string 1 field)))
-      (mapcar (lambda (p) (concat key (gethash "address" p))) people)))
-   ((string-match romacs-mail-find--tag-field field)
-    (let ((key (match-string 1 field)))
-      (mapcar (lambda (tag) (concat key tag))
-              (romacs-mail-find--matching (match-string 2 field) tags))))
-   ((string-match "\\`\\(-?folder:\\)\\(.*\\)" field)
-    (let ((key (match-string 1 field)))
-      (mapcar (lambda (f) (concat key (if (string-match-p "[[:space:]\"()]" f) (format "%S" f) f)))
-              (romacs-mail-find--matching (match-string 2 field) folders))))
-   ((string-match "\\`\\(-?date:\\)\\(.*\\)" field)
-    (let ((key (match-string 1 field)))
-      (mapcar (lambda (d) (concat key d))
-              (seq-filter (lambda (d) (string-prefix-p (match-string 2 field) d)) romacs-mail-find--dates))))
-   ((string-match-p ":" field) nil)
-   (t (seq-filter (lambda (k) (and (not (equal k field)) (string-prefix-p field k)))
-                  romacs-mail-find--keywords))))
+  (pcase-let* ((`(,key . ,value) (romacs-mail-find--parts field)) (text (romacs-mail-find--unquoted value)))
+    (if (null key)
+        (and (not (string-search ":" field))
+             (seq-filter (lambda (k) (and (not (equal k field)) (string-prefix-p field k))) romacs-mail-find--keywords))
+      (mapcar (lambda (value) (romacs-mail-find--term key value))
+              (pcase (romacs-mail-find--key field)
+                ((or "from" "to") (mapcar (lambda (p) (gethash "address" p)) people))
+                ((or "tag" "is") (romacs-mail-find--matching text tags))
+                ("folder" (romacs-mail-find--matching text folders))
+                ("date" (seq-filter (lambda (d) (string-prefix-p text d)) romacs-mail-find--dates)))))))
 
 (defun romacs-mail-find--people-text (field)
   "The text a `from:'/`to:' FIELD asks people for, or nil.  Those asked for
 by none are the ones with the most mail."
-  (and (string-match "\\`-?\\(?:from\\|to\\):\\(.*\\)" field)
-       (match-string 1 field)))
+  (and (member (romacs-mail-find--key field) '("from" "to"))
+       (romacs-mail-find--unquoted (cdr (romacs-mail-find--parts field)))))
 
 (defun romacs-mail-find-query-tags (query)
   "Return positive `tag:NAME' values searched by QUERY."
-  (let ((tags nil)
-        (pos 0)
-        (q (or query "")))
-    (while (string-match "\\(?:\\`\\|[[:space:](\"]\\)tag:\\([^[:space:])\"]+\\)" q pos)
-      (let ((tag (match-string 1 q)))
-        (unless (member tag tags) (push tag tags)))
-      (setq pos (match-end 0)))
-    (nreverse tags)))
+  (let ((query (or query "")))
+    (seq-uniq (cl-loop for (start . end) in (romacs-mail-find--terms query)
+                       for (key . value) = (romacs-mail-find--parts (substring query start end))
+                       when (and key (equal (downcase key) "tag:") (not (string-empty-p value)))
+                       collect (romacs-mail-find--unquoted value)))))
 
 ;;; People, fetched as they are typed
 
 (defvar-local romacs-mail-find--people nil
-  "In a query minibuffer: hash table from typed text to the people found
-for it, or `wait' while asked.")
+  "In a query minibuffer: hash table from typed text to the people found for
+it, `wait' while asked, or, with none found, the buffer's modified tick then.")
 
 (defun romacs-mail-find--people (text minibuffer)
   "The people for TEXT, as hash tables, or nil until the daemon answers;
-then MINIBUFFER's completions are shown again."
-  (let* ((table (with-current-buffer minibuffer
-                  (or romacs-mail-find--people
-                      (setq romacs-mail-find--people (make-hash-table :test #'equal)))))
-         (found (gethash text table)))
-    (cond
-     ((eq found 'wait) nil)
-     (found (append found nil))
-     (t
-      (puthash text 'wait table)
-      (romacs-mail-request
-       "addresses" (romacs-agent-rpc-object "text" text "limit" 30)
-       (lambda (result err)
-         (puthash text (or (and (not err) (hash-table-p result) (gethash "addresses" result)) []) table)
-         (when (and (fboundp 'romacs-complete-refresh) (buffer-live-p minibuffer))
-           (romacs-complete-refresh minibuffer))))
-      nil))))
+then MINIBUFFER's completions are shown again.  It also finds none before
+it has read its address book: it is asked again once what is typed changes."
+  (with-current-buffer minibuffer
+    (let* ((table (or romacs-mail-find--people
+                      (setq romacs-mail-find--people (make-hash-table :test #'equal))))
+           (found (gethash text table)))
+      (cond
+       ((vectorp found) (append found nil))
+       ((or (eq found 'wait) (eql found (buffer-chars-modified-tick))) nil)
+       (t
+        (puthash text 'wait table)
+        (romacs-mail-request
+         "addresses" (romacs-agent-rpc-object "text" text "limit" 30)
+         (lambda (result err)
+           (when (buffer-live-p minibuffer)
+             (let ((people (and (not err) (hash-table-p result) (gethash "addresses" result))))
+               (puthash text (if (length> people 0) people (buffer-chars-modified-tick minibuffer)) table))
+             (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh minibuffer)))))
+        nil)))))
 
 ;;; The completion table
 
@@ -220,7 +246,7 @@ that asks it."
   (let ((names (make-hash-table :test #'equal)) (typed ""))
     (lambda (string pred action)
       (let* ((minibuffer (current-buffer))
-             (start (romacs-mail-find--field-start string))
+             (start (car (romacs-mail-find--term-at string (length string))))
              (field (substring string start)))
         (pcase action
           ('metadata
@@ -228,15 +254,15 @@ that asks it."
                       (display-sort-function . identity)
                       (affixation-function . ,(lambda (cands) (romacs-mail-find--people-rows cands names typed)))))
           (`(boundaries . ,suffix)
-           `(boundaries ,start . ,(romacs-mail-find--field-end string suffix)))
+           `(boundaries ,start . ,(- (cdr (romacs-mail-find--term-at (concat string suffix) (length string))) (length string))))
           (_
            (let* ((text (romacs-mail-find--people-text field))
                   (people (and text (romacs-mail-find--people text minibuffer)))
-                  (tags (and (string-match-p romacs-mail-find--tag-field field) (romacs-mail-known-tags)))
+                  (tags (and (member (romacs-mail-find--key field) '("tag" "is")) (romacs-mail-known-tags)))
                   (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
              (setq typed (or text ""))
              (dolist (p people)
-               (puthash (concat (substring field 0 (1+ (string-search ":" field))) (gethash "address" p))
+               (puthash (romacs-mail-find--term (car (romacs-mail-find--parts field)) (gethash "address" p))
                         (gethash "name" p) names))
              (pcase action
                ('nil (if (member field all) t field))

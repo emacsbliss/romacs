@@ -248,10 +248,14 @@ goes in brackets."
   (let ((case-fold-search nil))
     (if (string-match-p "\\`<.*>\\'\\|~[0-9a-f]\\{32\\}\\'" text) text (format "<%s>" text))))
 
+(defun romacs-mail-quote (text)
+  "TEXT quoted for a query, where it is one word whatever is in it."
+  (concat "\"" (replace-regexp-in-string "[\\\"]" "\\\\\\&" text t) "\""))
+
 (defun romacs-mail-term (field name)
   "The query term FIELD, `id' or `thread', of exactly the mail NAME.
 Strangers write Message-IDs: only so do names go into a query."
-  (format "%s:\"%s\"" field (replace-regexp-in-string "[\\\"]" "\\\\\\&" (romacs-mail-reference name) t)))
+  (format "%s:%s" field (romacs-mail-quote (romacs-mail-reference name))))
 
 ;;; Daemon connection and RPC
 

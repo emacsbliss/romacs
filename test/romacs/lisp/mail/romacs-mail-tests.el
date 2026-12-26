@@ -2828,9 +2828,67 @@ refresh, and legacy row-view clearing."
 
 ;;; Finding mail
 
+;; Cut otherwise than the daemon cuts it, a query loses its next term to a
+;; completion, or has people put inside a subject.
+(ert-deftest romacs-mail-find-cuts-a-query-as-the-daemon-does ()
+  "A completion replaces the whole term at point and no more, and is asked
+what that says without its quotes."
+  (pcase-dolist (`(,query ,term ,asks)
+                 '(("from:an|n\nto:bob" "from:ann" "an")
+                   ("from:an|n\r\nto:bob" "from:ann" "an")
+                   ("(x\n-From:an|n) or to:bob" "-From:ann" "an")
+                   ("from:\"Ann Ex|ample\" tag:inbox" "from:\"Ann Example\"" "Ann Ex")
+                   ("to:|\"Ann Example\" tag:inbox" "to:\"Ann Example\"" "")
+                   ("to:\"Ann \\\"An|n\\\" (x)\" to:bob" "to:\"Ann \\\"Ann\\\" (x)\"" "Ann \"An")
+                   ("subject:\"Ann's \\\"(from:an|n)\\\" update\" x" "subject:\"Ann's \\\"(from:ann)\\\" update\"" nil)
+                   ;; No field of the daemon's: a word, then a phrase.
+                   ("note:\"a from:an|n\" x" "\"a from:ann\"" nil)
+                   ;; Before a term, nothing of it is replaced.
+                   ("tag:inbox |to:bob" "" nil)))
+    (with-temp-buffer
+      (let* ((at (string-search "|" query)) (before (substring query 0 at)) (after (substring query (1+ at)))
+             (table (romacs-mail-find--table)) (asked nil)
+             (cut (completion-boundaries before table nil after)))
+        (cl-letf (((symbol-function 'romacs-mail-request)
+                   (lambda (_ params &rest _) (setq asked (gethash "text" params)))))
+          (all-completions before table))
+        (should (equal (list query (concat (substring before (car cut)) (substring after 0 (cdr cut))) asked)
+                       (list query term asks))))))
+  ;; What is offered reads back as one term.
+  (should (equal (romacs-mail-find--candidates "tag:\"team" nil '("team(dev)" "teams") nil) '("tag:\"team(dev)\"" "tag:teams")))
+  (should (equal (romacs-mail-find--candidates "folder:\"proj" nil nil '("Client \"Projects\""))
+                 '("folder:\"Client \\\"Projects\\\"\"")))
+  (should (equal (romacs-mail-find-query-tags "tag:\"team(dev)\" subject:\"a tag:x\" -tag:y\ntag:z") '("team(dev)" "z"))))
+
+(ert-deftest romacs-mail-find-asks-again-for-people-not-found ()
+  "The daemon finds nobody until it has read its address book: that is not
+remembered past the text it was the answer for, people found are."
+  (with-temp-buffer
+    (let ((table (romacs-mail-find--table)) (asked nil) (book nil))
+      (cl-letf (((symbol-function 'romacs-mail-request)
+                 (lambda (_ params answer)
+                   (push (gethash "text" params) asked)
+                   (if (eq book 'failed) (funcall answer nil (romacs-agent-rpc-object "message" "gone"))
+                     (funcall answer (romacs-agent-rpc-object "addresses" (vconcat book)) nil)))))
+        (cl-flet ((typed (query)
+                    (erase-buffer) (insert query)
+                    ;; Drawn more than once, it asks no more than once.
+                    (dotimes (_ 3) (all-completions query table))
+                    (prog1 (nreverse asked) (setq asked nil))))
+          (should (equal (typed "from:ali") '("ali")))
+          (setq book (list (romacs-agent-rpc-object "name" "Ann" "address" "ali@example.org")))
+          (should (equal (typed "from:alic") '("alic")))
+          (should (equal (typed "from:ali") '("ali")))
+          (should (equal (all-completions "from:ali" table) '("from:ali@example.org")))
+          (should (equal (typed "to:ali") nil))
+          (setq book 'failed)
+          (should (equal (typed "to:bob") '("bob")))
+          (should (equal (typed "to:bob ") nil))
+          (should (equal (typed "to:bob") '("bob"))))))))
+
 (ert-deftest romacs-mail-find-completes-the-last-term ()
-  (should (= (romacs-mail-find--field-start "from:ann tag:in") 9))
-  (should (= (romacs-mail-find--field-start "subject:\"a b") 0))
+  (should (equal (romacs-mail-find--term-at "from:ann tag:in" 15) '(9 . 15)))
+  (should (equal (romacs-mail-find--term-at "subject:\"a b" 12) '(0 . 12)))
   ;; A quoted value ends at its closing quote, blanks inside it kept.
   (let ((table (romacs-mail-find--table)))
     (should (equal (completion-boundaries "is:unread folder:" table nil "\"Client Projects\" tag:inbox")
