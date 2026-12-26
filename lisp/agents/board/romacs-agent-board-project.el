@@ -16,6 +16,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-status)
+(require 'romacs-agent-board-order)
 (require 'romacs-agent-index)
 (require 'romacs-agent-project)
 
@@ -68,7 +69,7 @@ recorded, which the abbreviation may not expand back to.")
 
 (defun romacs-agent-board--asks (rows)
   "How many of ROWS wait for the user, failed and ended, as (WAITING FAILED DONE)."
-  (let ((keys (mapcar #'romacs-agent-board--row-priority rows)))
+  (let ((keys (mapcar #'romacs-agent-board--handoff rows)))
     (mapcar (lambda (group) (cl-count-if (lambda (key) (memq key group)) keys))
             '((approval question) (failed unstarted) (completed)))))
 
