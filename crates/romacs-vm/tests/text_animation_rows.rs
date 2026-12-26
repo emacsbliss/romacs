@@ -76,15 +76,14 @@ fn overlaid_kinds_are_read_with_their_faces_and_anchored_on_their_text() {
     vm.set_frame_geometry(width, height, line, column).unwrap();
     cells::attach(&mut vm);
     vm.eval_source(
-        r##"(progn (set-buffer (get-buffer-create "marks")) (insert "R mark\n── rule\n● beacon\nflash\n")
+        r##"(progn (set-buffer (get-buffer-create "marks")) (insert "R mark\n── rule\n● beacon\n")
                  (set-window-buffer nil (current-buffer)) (setq mode-line-format nil)
                  (defface marks-ink '((t :foreground "#102030")) "Ink.")
                  (defface marks-accent '((t :foreground "#d48a20")) "Accent.")
                  (setq romacs-animate--elements
                        (list (list 1 (selected-window) (current-buffer) 1 1 1 60 t '(mark spin 3 marks-ink marks-accent))
                              (list 2 (selected-window) (current-buffer) 8 2 1 60 t '(rule-sweep 1 marks-ink marks-accent nil))
-                             (list 3 (selected-window) (current-buffer) 16 1 1 60 t '(beacon 1 marks-accent))
-                             (list 4 (selected-window) (current-buffer) 25 5 1 60 t '(flash 2 marks-accent nil)))))"##,
+                             (list 3 (selected-window) (current-buffer) 16 1 1 60 t '(beacon 1 marks-accent)))))"##,
     )
     .unwrap();
     vm.frame_snapshot(width, height).unwrap();
@@ -95,7 +94,6 @@ fn overlaid_kinds_are_read_with_their_faces_and_anchored_on_their_text() {
         TextAnimationKind::Mark { style: MarkStyle::Spin, epoch: 3, colour: ink, accent },
         TextAnimationKind::RuleSweep { epoch: 1, colour: ink, accent, looping: false },
         TextAnimationKind::Beacon { epoch: 1, colour: accent },
-        TextAnimationKind::Flash { epoch: 2, colour: accent, duration_ms: 240 },
     ]);
     assert!(animations.iter().all(|(_, a)| a.anchor.is_some() && a.moving), "each anchored on its shown text");
     let bad = vm.eval_source(

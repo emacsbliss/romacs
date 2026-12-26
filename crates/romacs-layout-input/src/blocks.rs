@@ -2,6 +2,7 @@
 //! property). The room they keep free (`rooms.rs`) is all that a row knows
 //! of them.
 use crate::{BoxRoom, FaceHandle};
+use romacs_motion::Lit;
 use std::ops::Range;
 
 /// How wide a block's box is.
@@ -16,9 +17,19 @@ pub enum Extent {
     Inline,
 }
 
+/// What a block does that keeps still text as it is.
+#[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
+pub enum Moves {
+    /// It marks this row or tile as selected (`TextBlock::selected`).
+    Selected(u64),
+    /// It is light, in its face's foreground, and no box: on the box its
+    /// text has in the window, else on the text alone, with its `radius`.
+    Lit(Lit),
+}
+
 /// One box behind the text of BYTES, display bytes of the window's text. A
 /// window lists its outer blocks before the ones nested in them, whose
-/// ranges need no other order.
+/// ranges need no other order, and its lights last.
 #[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
 pub struct Block {
     pub bytes: Range<usize>,
@@ -50,8 +61,14 @@ pub struct Block {
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
-    /// Which row or tile it marks as selected (`TextBlock::selected`).
-    pub selected: Option<u64>,
+    pub moves: Option<Moves>,
+}
+
+impl Block {
+    #[must_use]
+    pub fn selected(&self) -> Option<u64> { if let Some(Moves::Selected(row)) = self.moves { Some(row) } else { None } }
+    #[must_use]
+    pub fn lit(&self) -> Option<&Lit> { if let Some(Moves::Lit(lit)) = &self.moves { Some(lit) } else { None } }
 }
 
 /// Whether every block of BLOCKS lies on TEXT and names faces a table of

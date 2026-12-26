@@ -25,10 +25,10 @@
 ;; Besides (logo CELL-ASPECT EPOCH [RIBBON-FACE]), a :kind a GPU draws over
 ;; the block from :start's character on:
 ;; (mark STYLE EPOCH FACE ACCENT-FACE), STYLE `glitch', `fade' or `spin';
-;; (rule-sweep EPOCH FACE ACCENT-FACE LOOPING); (flash EPOCH FACE
-;; DURATION-MS); (beacon EPOCH FACE).  A new EPOCH starts one over; the
-;; logo and a one-shot sweep or flash settle and cost no more frames.  The
-;; block's text is what shows without a GPU: write its still frame there.
+;; (rule-sweep EPOCH FACE ACCENT-FACE LOOPING); (beacon EPOCH FACE).  A new
+;; EPOCH starts one over; the logo and a one-shot sweep settle and cost no
+;; more frames.  The block's text is what shows without a GPU: write its
+;; still frame there.
 ;;
 ;; An animation moves only while its buffer is shown in the selected
 ;; frame's top-level frame, or in a visible child frame of it (a floating
@@ -137,7 +137,7 @@ animation (`romacs-animate--display-p')."
       (setq frame parent parent (frame-parent frame)))
     frame))
 
-(defconst romacs-animate--overlaid '(mark rule-sweep flash beacon)
+(defconst romacs-animate--overlaid '(mark rule-sweep beacon)
   "The kinds the display draws over a block in any frame, a child
 frame's too; the others it draws in top-level frames only.")
 

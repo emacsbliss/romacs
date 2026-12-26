@@ -498,8 +498,8 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
   "Flash the heading title text (before trailing tags) on the line at POS."
   (save-excursion
     (goto-char pos)
-    (when (looking-at "^\\*+ +\\(.*?\\)\\(?:[ \t]+:[[:alnum:]_@#%:]+:\\)?[ \t]*$")
-      (romacs-org-motion-flash-range (match-beginning 1) (match-end 1) romacs-org-chrome-motion 'romacs-ui-flash 520))))
+    (when (and romacs-org-chrome-motion (looking-at "^\\*+ +\\(.*?\\)\\(?:[ \t]+:[[:alnum:]_@#%:]+:\\)?[ \t]*$"))
+      (romacs-ui-glow (match-beginning 1) (match-end 1) 'romacs-flash :ms 520))))
 
 (defun romacs-org-chrome--flush-transition ()
   "Run any queued newline commit transition immediately in `post-command-hook'."
@@ -534,18 +534,18 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
       (setq romacs-org-chrome--beacon-settled nil)
       (romacs-org-chrome-refresh-headings)))
   (when (and (org-display-headings--active-p) (memq state '(children subtree)))
-    (romacs-org-motion-flash-line romacs-org-chrome-motion 'romacs-ui-flash 260)))
+    (romacs-org-motion-flash-line romacs-org-chrome-motion 260)))
 
 (defun romacs-org-chrome--on-todo-change ()
   "Give a subtle success flash when a heading transitions to DONE."
   (when (and (org-display-headings--active-p) (fboundp 'org-entry-is-done-p) (org-entry-is-done-p))
-    (romacs-org-motion-flash-line romacs-org-chrome-motion 'romacs-ui-success 280)))
+    (romacs-org-motion-flash-line romacs-org-chrome-motion 280 'romacs-ui-success)))
 
 (defun romacs-org-chrome--on-checkbox ()
   "Give a subtle success flash when a checkbox on the current line is checked."
   (when (and (org-display-headings--active-p)
              (save-excursion (beginning-of-line) (looking-at-p "^[ \t]*[-+*0-9.)]+[ \t]+\\[X\\]")))
-    (romacs-org-motion-flash-line romacs-org-chrome-motion 'romacs-ui-success 240)))
+    (romacs-org-motion-flash-line romacs-org-chrome-motion 240 'romacs-ui-success)))
 
 (defun romacs-org-chrome--post-command ()
   "Flush newline transitions, sync active beacon, and reveal markers at point."

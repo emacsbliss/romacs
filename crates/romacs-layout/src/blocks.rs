@@ -2,13 +2,16 @@
 //! from the rows it placed: a box takes its rows' tops and bottoms, and as
 //! much of their width as its extent says. The rows know nothing of it.
 use crate::color;
+use lights::Made;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
-use romacs_display_protocol::frame_glyphs::Selected;
+use romacs_display_protocol::frame_glyphs::{BoxLight, Selected};
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
 use crate::wrap::{Lie, inline::Covered};
 use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Inline, Inlined, Sides, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
+
+mod lights;
 
 /// A placed row as a box needs it, in the frame's pixels.
 pub(crate) struct Line {
@@ -90,19 +93,18 @@ const COLUMN_DEPTH: u8 = 8;
 type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 
 /// The boxes SNAPSHOT's blocks make in WINDOW, whose LINES show in AREA
-/// after a line number GUTTER wide, each inside its rows by its OUTSIDE.
-/// EDGE says where a byte inside a line is.
-pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<TextBlock>, String> {
+/// after a line number GUTTER wide, each inside its rows by its OUTSIDE, and
+/// the light on them. EDGE says where a byte inside a line is.
+pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
     let mut out = vec![];
-    let mut round: Vec<(&Block, RoundBox)> = vec![];
-    for (number, (block, &outside)) in snapshot.blocks.iter().zip(outside).enumerate() {
-        let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
-        let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
-        if first >= end { continue; }
+    let mut found: Vec<Made<'_>> = vec![];
+    for (number, (block, &outside)) in snapshot.blocks.iter().zip(outside).enumerate().filter(|(_, (block, _))| block.lit().is_none()) {
+        let Some(Range { start: first, end }) = covered(lines, &block.bytes) else { continue };
         let mut add = |bounds: Rect, open: [bool; 2], railed: bool| {
             let (bounds, clip) = cut(bounds, open, block.radius, area);
             let mut made = text_block(snapshot, block, window, bounds, clip);
             if !railed { made.rail = None; }
+            found.push(Made { block, shape: made, rows: first..end });
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
         if block.extent == Extent::Inline {
@@ -129,16 +131,26 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         };
         if width.0 >= width.1 { continue; }
         let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, first..end)), width, rows), area);
-        if whole.radius > 0.0 { round.push((block, RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() })); } else {
-            whole.within = round.iter().rev().find(|(outer, _)| outer.depth < block.depth && holds(&outer.bytes, &block.bytes)).map(|(_, round)| *round);
+        if whole.radius <= 0.0 {
+            whole.within = found.iter().rev().filter(|made| made.shape.radius > 0.0 && made.block.extent != Extent::Inline)
+                .find(|made| made.block.depth < block.depth && holds(&made.block.bytes, &block.bytes)).and_then(Made::round);
         }
+        found.push(Made { block, shape: whole, rows: first..end });
         // A row's line alone paints no box.
         if whole.shown().is_some() && paints(&whole) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
         out.extend(columns(snapshot, block, start + gutter + f32::from(lines[first].room.sides.left), &whole));
     }
+    let lights = lights::all(snapshot, &found, area, lines, edge)?;
     join_tiles(&mut out);
-    Ok(out)
+    Ok((out, lights))
+}
+
+/// Which of LINES show some of BYTES, if any do.
+fn covered(lines: &[Line], bytes: &Range<usize>) -> Option<Range<usize>> {
+    let first = lines.partition_point(|line| line.bytes.end <= bytes.start);
+    let end = lines.partition_point(|line| line.bytes.start < bytes.end);
+    (first < end).then_some(first..end)
 }
 
 fn paints(block: &TextBlock) -> bool { block.fill.is_some() || block.edge.is_some() || block.rail.is_some() }
@@ -310,6 +322,6 @@ fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId,
         rail: block.rail.map(|rail| color(faces[rail.0 as usize].foreground)),
         base: color(base),
         within: None,
-        selected: block.selected.map(|row| Selected { row, buffer: None }),
+        selected: block.selected().map(|row| Selected { row, buffer: None }),
     }
 }

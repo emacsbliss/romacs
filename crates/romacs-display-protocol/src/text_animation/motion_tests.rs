@@ -18,8 +18,8 @@ fn sweep(looping: bool) -> TextAnimationKind {
     TextAnimationKind::RuleSweep { epoch: 1, colour: INK, accent: ACCENT, looping }
 }
 
-fn flash(duration_ms: u32) -> TextAnimationKind {
-    TextAnimationKind::Flash { epoch: 1, colour: ACCENT, duration_ms }
+fn beacon() -> TextAnimationKind {
+    TextAnimationKind::Beacon { epoch: 1, colour: ACCENT }
 }
 
 /// Window 1's text "ab R cd" on a row at Y 100, eight pixels a cell,
@@ -41,19 +41,7 @@ fn one_shot_kinds_settle_and_loops_do_not() {
     assert_eq!(sweep(false).settles_after(), Some(SWEEP));
     assert_eq!(sweep_head(SWEEP + 0.1, false), None, "settled: a still rule");
     assert_eq!(sweep(true).settles_after(), None, "a looping sweep goes on");
-    assert_eq!(flash(240).settles_after(), Some(0.24));
-    assert!((flash_alpha(0.0, 240) - FLASH_ALPHA).abs() < 1e-6);
-    assert!(flash_alpha(0.24, 240) <= 0.0);
-    let mut last = f32::MAX;
-    for step in 0..=24 {
-        let alpha = flash_alpha(f64::from(step) * 0.01, 240);
-        assert!(alpha <= last, "fades monotonically");
-        last = alpha;
-    }
-    let beacon = TextAnimationKind::Beacon { epoch: 1, colour: ACCENT };
-    assert_eq!(beacon.settles_after(), None);
-    assert!(!beacon.covers() || beacon.overlaid());
-    assert!(!flash(240).covers() && flash(240).overlaid() && mark(MarkStyle::Spin, 1).covers());
+    assert_eq!(beacon().settles_after(), None);
 }
 
 #[test]
@@ -102,7 +90,7 @@ fn a_new_epoch_restarts_and_the_same_epoch_continues() {
     let a = animation(mark(MarkStyle::Fade, 1), 2, 1);
     assert!(a.continues(&animation(mark(MarkStyle::Fade, 1), 4, 2)));
     assert!(!a.continues(&animation(mark(MarkStyle::Fade, 2), 2, 1)));
-    assert!(!a.continues(&animation(flash(240), 2, 1)));
+    assert!(!a.continues(&animation(beacon(), 2, 1)));
     let s = animation(sweep(false), 20, 1);
     assert!(s.continues(&animation(sweep(false), 30, 1)));
 }
@@ -141,14 +129,14 @@ fn a_block_is_as_wide_as_its_own_windows_cells() {
         frame_b.add_char(ch, (200.0 + f32::from(c) * 12.0, 100.0, 3), (12.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
         frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
     }
-    let at = |window: u64, cols: u32, byte: u32| TextAnimation { window, rise: Some((100.0, 16.0)), row_byte: Some(byte), ..animation(flash(240), cols, 1) };
+    let at = |window: u64, cols: u32, byte: u32| TextAnimation { window, rise: Some((100.0, 16.0)), row_byte: Some(byte), ..animation(beacon(), cols, 1) };
     assert_eq!(at(1, 2, 3).anchored_block(&frame).map(|b| b.0), Some(Rect::new(24.0, 100.0, 16.0, 16.0)), "window 1: 8 px cells");
     assert_eq!(at(2, 2, 2).anchored_block(&frame).map(|b| b.0), Some(Rect::new(224.0, 100.0, 24.0, 16.0)), "window 2: 12 px cells");
     // Past its row's last glyph, a column is one of its anchor's cells.
     assert_eq!(at(2, 4, 3).anchored_block(&frame).map(|b| b.0.width), Some(48.0));
 }
 
-/// A flash over `a\tbcdefgh`: Lisp counts the tab as the columns it
+/// An overlay over `a\tbcdefgh`: Lisp counts the tab as the columns it
 /// spans (to column 8), the row lays it as one stretch, and the block ends
 /// at `h`'s right edge, not 6 cells past it.
 #[test]
@@ -163,7 +151,7 @@ fn a_block_over_a_tab_ends_where_its_last_character_does() {
     for (c, ch) in (0u16..).zip("bcdefgh".chars()) {
         frame_b.add_char(ch, (64.0 + f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
     }
-    let at = |cols: u32| TextAnimation { rise: Some((100.0, 16.0)), row_byte: Some(0), ..animation(flash(240), cols, 1) };
+    let at = |cols: u32| TextAnimation { rise: Some((100.0, 16.0)), row_byte: Some(0), ..animation(beacon(), cols, 1) };
     // `a', the tab's 7 columns, `bcdefgh': 15 columns, 120 px.
     assert_eq!(at(15).anchored_block(&frame).map(|b| b.0), Some(Rect::new(0.0, 100.0, 120.0, 16.0)));
     // A block ending inside the tab ends inside its stretch.
