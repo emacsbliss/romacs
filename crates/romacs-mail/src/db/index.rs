@@ -559,7 +559,7 @@ fn remove_file_entry(tx: &Connection, path: &str, arrived: &FxHashSet<String>, r
         regroup.push(thread_id);
     } else if made_row && !left.iter().any(|(_, file, same)| {
         *same && arrived.contains(file) && maildir_file(file) == maildir_file(path)
-    }) {
+    }) && !crate::db::mailbox::original_survives(tx, msg_id)? {
         regroup.push(thread_id);
         regroup.extend(read_again(tx, msg_id, &left)?);
     }
