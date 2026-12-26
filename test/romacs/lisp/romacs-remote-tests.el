@@ -781,6 +781,21 @@ of a local name hold a text unseen by the client."
                            '(excl ask)))
                  '((nil refused nil "theirs") (nil refused t "theirs")))))
 
+(ert-deftest romacs-remote-test-a-copy-to-another-host-looks-afresh ()
+  "A file made there since the client last looked is neither written over,
+nor deleted with a directory that moves away."
+  (should (equal (romacs-remote-test--on-python-host
+                  '(let ((far (concat "/ssh:box:" dir)))
+                     (write (concat dir "from") "mine")
+                     (make-directory (concat dir "d"))
+                     (list (file-exists-p (concat far "to")) (directory-files far nil "\\`to") (directory-files (concat far "d") nil "x")
+                           (progn (write (concat dir "to") "theirs") (write (concat dir "d/x") "new")
+                                  (condition-case nil (copy-file (concat dir "from") (concat far "to"))
+                                    (file-already-exists 'refused)))
+                           (text (concat dir "to"))
+                           (progn (rename-file (concat far "d") (concat dir "e")) (directory-files (concat dir "e") nil "x")))))
+                 '(nil nil nil refused "theirs" ("x")))))
+
 (ert-deftest romacs-remote-test-deploying-replaces-an-agent-that-refuses ()
   "The command reads a host and upgrades it, though its agent speaks version 1."
   (let* ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t)))
