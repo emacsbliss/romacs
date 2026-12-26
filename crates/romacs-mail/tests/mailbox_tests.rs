@@ -265,3 +265,21 @@ fn deleting_all_copies_in_one_scan_leaves_no_retry() {
     assert_eq!(gone.files_removed, 2);
     assert!(!conn.prepare("SELECT 1 FROM messages UNION ALL SELECT 1 FROM mailbox_pending").expect("rows").exists([]).expect("query"));
 }
+
+#[test]
+fn the_next_delivery_can_have_the_same_directory_timestamp() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nred";
+    let (_, first, config, mut conn) = indexed(tmp.path(), raw);
+    let cur = first.parent().expect("cur");
+    let dir = std::fs::File::open(cur).expect("open directory");
+    let tick = dir.metadata().expect("stat").modified().expect("timestamp");
+    std::fs::write(cur.join("two:2,S"), raw.replace("one", "two")).expect("deliver");
+    dir.set_modified(tick).expect("same tick");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("delivery");
+    assert_eq!(count(&conn, "to:bob@host.org"), 2);
+    std::fs::remove_file(first).expect("remove original");
+    dir.set_modified(tick).expect("same tick");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("removal");
+    assert_eq!(count(&conn, "to:bob@host.org"), 1);
+}

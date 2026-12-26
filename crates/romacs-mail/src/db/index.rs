@@ -151,6 +151,7 @@ fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
     config: &MailConfig,
     on_progress: &F,
 ) -> Result<IndexStats, MailError> {
+    let started = crate::now_unix();
     let ignores = IgnoreSet::new(&config.ignore);
     let subdirs = discover_maildir_dirs(root, &ignores);
     let tagger = Tagger::new(config, indexer_tags);
@@ -193,7 +194,7 @@ fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
         Ok((result?, unread))
     })?;
 
-    ok_subdirs.retain(|dir| !unread.contains(&dir.dir_path));
+    ok_subdirs.retain(|dir| !unread.contains(&dir.dir_path) && !crate::maildir::recent_mtime(dir.mtime_sec, started));
     save_dir_mtimes(conn, &ok_subdirs)?;
     finish_bulk(conn)?;
     stats.rebuilt = true;
@@ -369,6 +370,7 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     config: &MailConfig,
     on_progress: &F,
 ) -> Result<IndexStats, MailError> {
+    let started = crate::now_unix();
     let ignores = IgnoreSet::new(&config.ignore);
     let saved_dirs = load_dir_mtimes(conn)?;
     let Some((subdirs, mut diff)) = collect_stable_diff(conn, root, &ignores, &saved_dirs)? else {
@@ -389,7 +391,7 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     let affected =
         apply_incremental_changes(conn, parsed, &diff.removed_paths, &tagger, false, &mut stats)?;
     let ok_subdirs: Vec<MaildirSubdir> =
-        subdirs.into_iter().filter(|d| !diff.failed_dirs.contains(&d.dir_path)).collect();
+        subdirs.into_iter().filter(|d| !diff.failed_dirs.contains(&d.dir_path) && !crate::maildir::recent_mtime(d.mtime_sec, started)).collect();
     save_dir_mtimes(conn, &ok_subdirs)?;
     stats.changed_threads = affected;
     on_progress(total, total);
