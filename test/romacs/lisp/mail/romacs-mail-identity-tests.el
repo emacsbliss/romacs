@@ -775,6 +775,8 @@ The editor has asked for its mail, by `romacs-mail-connect'."
        (romacs-mail-disconnect)
        (delete-process daemon-proc)
        (delete-file sock)
+       ;; The daemon may be writing still as it ends.
+       (sqlite-pragma writer "busy_timeout = 5000")
        (sqlite-execute writer "update messages set name = null")
        (sqlite-execute writer "begin immediate")
        (setq e2e-toasts nil)

@@ -406,8 +406,7 @@ What NARROWS another, which is before it, needs fewer."
     (cl-loop for part in (if narrows '("filter by words" "from:ann") romacs-mail-find--hints)
              for longer = (if (string-empty-p hint) part (concat hint ", " part))
              while (<= (string-width longer) room) do (setq hint longer))
-    ;; `romacs-ui-muted' is nearly as dark as what is typed on a light ground.
-    (propertize hint 'face 'romacs-ui-row-muted)))
+    (propertize hint 'face 'romacs-ui-muted)))
 
 (defun romacs-mail-find--hint-while-empty ()
   "Say after this prompt what may be typed, while nothing is."
@@ -456,7 +455,7 @@ taken with the completion UI's insert."
     (string-trim
      (if field
          (romacs-ui-field-read (romacs-mail-find--table) 'romacs-mail-query-history initial
-                               :lead (and (stringp field) field) :hint (lambda () (romacs-mail-find--hint (stringp field)))
+                               :lead (and (stringp field) field) :hint (lambda () (romacs-ui-field-hint (romacs-mail-find--hint (stringp field))))
                                :rows t :draw #'romacs-mail-find--draw :keys (lambda () romacs-mail-find--keys)
                                ;; With nothing typed there is only what that narrows.
                                :note (lambda () (when (and romacs-mail-find--note

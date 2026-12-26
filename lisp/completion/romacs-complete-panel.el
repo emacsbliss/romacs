@@ -317,7 +317,7 @@ While a button is down on a row no row moves."
   "Show LINES in the minibuffer's layer."
   (setq romacs-complete--lines lines)
   (let ((buffer (romacs-complete--candidates-buffer)) (candidates romacs-complete--candidates)
-        (over (car (romacs-complete--row-air (romacs-complete--frame)))))
+        (over (if (romacs-complete--given) (car (romacs-complete--row-air (romacs-complete--frame))) 0)))
     (with-current-buffer buffer
       (setq romacs-complete--shown candidates)
       (let ((inhibit-read-only t) (inhibit-modification-hooks t))

@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-input-core)
 (require 'romacs-key-hint)
 (require 'romacs-ui-card)
 
@@ -137,6 +138,12 @@ one was, and what then wraps leaves it a line too high."
     ;; Its edges take less than three.
     (- (min (romacs-ui-field--window-columns) (- (/ over (default-font-width)) 3))
        (string-width (minibuffer-prompt)) 1)))
+
+(defun romacs-ui-field-hint (text)
+  "TEXT as what is said where nothing is typed, in a colour for the ground here.
+`romacs-ui-muted' reads on any, so on a light one it is nearly as dark as input."
+  (let ((colour (face-foreground 'romacs-input-placeholder nil t)))
+    (propertize text 'face (if colour (list :foreground colour) 'romacs-ui-muted))))
 
 (defun romacs-ui-field--draw-hint (hint)
   "Draw HINT, a text, where nothing is typed, and return the columns it takes."
@@ -349,7 +356,7 @@ and :rows:
 
 :lead     a text that stands before what is typed, muted where it has no face,
           a symbol, of its own: what that is of
-:hint     returns what is said while nothing is typed, muted: it is not typed
+:hint     returns what is said while nothing is typed (`romacs-ui-field-hint')
 :draw     given the text, draws it with `romacs-ui-field-overlay' and
           returns the columns that adds to it
 :note     returns (NOTE . END), what is said at the right, ending at the
