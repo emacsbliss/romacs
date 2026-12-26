@@ -317,12 +317,15 @@ boundaries end it; the input after that field stays."
     (let* ((romacs-complete--index (max 0 romacs-complete--index))
            (cand (romacs-complete--candidate))
            (pt (max 0 (- (point) (minibuffer-prompt-end))))
-           (suffix (romacs-complete--suffix)))
+           (suffix (romacs-complete--suffix))
+           ;; A directory supplies the slash even when "li sp" shrinks to "lisp".
+           (tail (if (and (string-prefix-p "/" suffix) (string-suffix-p "/" cand)
+                          (eq 'file (romacs-complete--metadata-get 'category)))
+                     (substring suffix 1)
+                   (completion--merge-suffix cand pt suffix))))
       (delete-minibuffer-contents)
       (insert cand)
-      ;; "~/a/li|/calc" to "~/a/lisp/" keeps "calc", as `completion-basic' does.
-      (save-excursion
-        (insert (completion--merge-suffix cand pt suffix))))))
+      (save-excursion (insert tail)))))
 
 (provide 'romacs-complete-state)
 ;;; romacs-complete-state.el ends here
