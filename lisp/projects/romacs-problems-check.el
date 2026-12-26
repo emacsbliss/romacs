@@ -7,6 +7,8 @@
 (require 'romacs-problems)
 (require 'warnings)
 
+(declare-function flymake-start "flymake" (&optional deferred force))
+
 (defvar-local flymake-mode nil)
 (defvar flymake-no-changes-timeout)
 (defvar flymake-start-on-save-buffer)
@@ -136,12 +138,17 @@ A disabled checker keeps its findings and has no token."
        (when-let* ((runs (romacs-problems--runs)))
          (eq checker (gethash backend runs)))))
 
+(defun romacs-problems--late (backend)
+  "Identify the checker whose reply can no longer be accepted."
+  (flymake--log-1 :debug 'flymake "Ignoring late reply from %s" backend))
+
 (defun romacs-problems--report (backend checker token problems region)
   "Publish PROBLEMS from CHECKER for REGION while BACKEND still owns TOKEN."
   (run-hook-with-args 'romacs-problems-prepare-functions problems)
   ;; Finding a file's buffer can admit another run or another reply.
   (let ((groups (romacs-problems--by-buffer problems backend)))
-    (when (romacs-problems--current-p backend checker token)
+    (if (not (romacs-problems--current-p backend checker token))
+        (romacs-problems--late backend)
       (let ((keep (romacs-problems--keep region (romacs-problems--checker-reported checker))))
         (setf (romacs-problems--checker-reported checker) t)
         (run-hook-with-args 'romacs-problems-reported-functions
@@ -156,10 +163,12 @@ A forced reply can override the token only within the same registration."
   (let ((buffer (current-buffer)) (position (point))
         (checker (when-let* ((runs (romacs-problems--runs))) (gethash backend runs))))
     (lambda (action &rest options)
-      (when (and checker (buffer-live-p buffer))
+      (if (not (and checker (buffer-live-p buffer)))
+          (romacs-problems--late backend)
         (with-current-buffer buffer
           (let ((run (if (plist-get options :force) (romacs-problems--checker-token checker) token)))
-            (when (romacs-problems--current-p backend checker run)
+            (if (not (romacs-problems--current-p backend checker run))
+                (romacs-problems--late backend)
               (save-excursion
                 (goto-char position)
                 (cond ((listp action)
@@ -268,7 +277,7 @@ Interactively, with a prefix arg, FORCE is t."
         (romacs-problems--await-change)
         (when flymake-no-changes-timeout
           (flymake--log-1 :debug 'flymake "starting syntax check after idle for %s seconds" flymake-no-changes-timeout)
-          (romacs-problems-start t))))))
+          (flymake-start t))))))
 
 (defun flymake-after-change-function (&rest _)
   "Check this buffer once editing pauses for `flymake-no-changes-timeout'.
@@ -285,7 +294,7 @@ it starts: the later ones call nothing."
   "Request a check after saving if enabled."
   (when flymake-start-on-save-buffer
     (flymake--log-1 :debug 'flymake "starting syntax check as buffer was saved")
-    (romacs-problems-start t)))
+    (flymake-start t)))
 
 (provide 'romacs-problems-check)
 ;;; romacs-problems-check.el ends here

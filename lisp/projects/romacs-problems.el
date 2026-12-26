@@ -398,7 +398,7 @@ Return the buffers whose marks changed."
   (romacs-problems--replace source (romacs-problems--by-buffer problems source) keep))
 
 (defun romacs-problems--replace (source groups keep)
-  "Apply SOURCE's resolved GROUPS with the KEEP policy of `romacs-problems-publish'."
+  "Apply SOURCE's GROUPS using KEEP as in `romacs-problems-publish'."
   (let* ((store (romacs-problems--here))
          (found (romacs-problems--store-found store))
          (before (gethash source found))
