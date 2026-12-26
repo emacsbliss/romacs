@@ -1540,7 +1540,7 @@ plays nothing."
     (library-ui-tests--keys "RET")
     (cl-letf (((symbol-function 'library--database) (lambda () (error "Asked"))))
       (let ((header (library-ui-parts--header)))
-        (should (string-match-p "RET play · \\[ \\] season · q back" header))))))
+        (should (string-match-p "RET play · \\[ \\] season · d done" header))))))
 
 ;; Defect: a screen or a card that says a finished episode is where one goes on.
 (ert-deftest library-ui-a-finished-part-has-a-mark-and-no-time ()
