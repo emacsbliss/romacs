@@ -110,7 +110,7 @@ wants to be shown as WHERE says (romacs-browser-popup.el); a `mailto'
 \(PLIST (:url URL)) is a link the user followed in PAGE.")
 
 (defvar romacs-browser--buffers (make-hash-table)
-  "The buffer that owns each page, by page id.")
+  "The buffer that owns each page by id, or nil while its view closes.")
 
 (defvar-local romacs-browser-page nil
   "The page this buffer shows, or nil.")
@@ -150,9 +150,10 @@ page is dead and its `start-failed' event says what to do."
     page))
 
 (defun romacs-browser-own-page (page buffer)
-  "Make BUFFER the owner of PAGE: it gets the page's state as it changes."
+  "Make BUFFER the owner of PAGE so it gets the page's state as it changes.
+A nil BUFFER releases the owner while its view closes."
   (puthash page buffer romacs-browser--buffers)
-  (with-current-buffer buffer (setq romacs-browser-page page)))
+  (when buffer (with-current-buffer buffer (setq romacs-browser-page page))))
 
 (defun romacs-browser-page-buffer (page)
   "The live buffer that owns PAGE, or nil."
@@ -345,6 +346,12 @@ with no live buffer only runs `romacs-browser-page-functions'."
   (let ((buffer (gethash page romacs-browser--buffers))
         (handler (alist-get type romacs-browser-event-handlers)))
     (when (eq type 'closed) (remhash page romacs-browser--buffers))
+    ;; The helper can die with the close still in its queue.  A page
+    ;; never assigned a buffer has no entry and stays available to its caller.
+    (when (and (memq type '(dead start-failed))
+               (not (buffer-live-p buffer))
+               (or buffer (null (gethash page romacs-browser--buffers t))))
+      (romacs-browser-close-page page))
     (when (memq type '(closed dead crashed)) (romacs-browser-world-forget page))
     (when handler (funcall handler page plist))
     (if (buffer-live-p buffer)

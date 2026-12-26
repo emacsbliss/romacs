@@ -313,6 +313,20 @@ carry it whole."
     (should (equal json "{\"find\":\"caf\u00e9\u00a0\U0001F600\"}"))
     (should (json-serialize (list :expression json)))))
 
+(ert-deftest romacs-browser-killed-tab-loses-no-close-on-shutdown ()
+  (require 'romacs-browser-mode)
+  (romacs-browser-tests--with 'stub
+    (let ((romacs-browser-cef-path (list (romacs-browser-tests--fake-cef (expand-file-name "slow" dir) "STUB-SLOW")))
+          page)
+      (with-temp-buffer
+        (romacs-browser-mode)
+        (setq page (romacs-browser-open-page "about:blank" (current-buffer))))
+      (romacs-browser-shutdown)
+      (romacs--browser-dispatch)
+      (romacs--browser-dispatch)
+      (should-not (gethash page romacs-browser--buffers))
+      (should-error (romacs-browser-page-state page)))))
+
 (ert-deftest romacs-browser-no-cef-says-what-to-do ()
   "With no CEF runtime on the path, opening a page gives it a
 `start-failed' event with the plain message, and `romacs-browser-status'
