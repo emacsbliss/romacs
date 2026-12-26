@@ -208,6 +208,17 @@ impl<'a, 'v> Pass<'a, 'v> {
         self.read_simple(kept, start, limit, context, direction, must_reach)
     }
 
+    /// The rows from START on, the first byte of one, as their line has them.
+    /// Text that is not plain depends on what stands before it: a tab reaches
+    /// as far as that leaves it, and a face's box may be open.
+    fn read_rows(&mut self, kept: &mut Kept, start: usize, limit: usize) -> Result<LineHandle, String> {
+        let head = if self.geom.truncate { start } else { line_start(self.view, start) };
+        let alone = head == start || self.view.plain_ascii(start..self.view.newline_after(start, limit).unwrap_or(limit))?;
+        let mut handle = self.read_line(kept, if alone { start } else { head }, limit, false, None)?;
+        if !alone { handle.restart_at(start - head, kept)?; }
+        Ok(handle)
+    }
+
     fn can_clip(&mut self, range: std::ops::Range<usize>) -> Result<bool, String> {
         if self.view.plain_ascii(range.clone())? { return Ok(true); }
         self.slices.clear();

@@ -1,5 +1,5 @@
 //! Hit testing and point visibility on the rows inside one viewport.
-use super::{After, Clip, Goal, Kept, LineHandle, Pass, Visibility, Wrapped, line_start, px};
+use super::{After, Clip, Goal, Kept, LineHandle, LineKind, Pass, Visibility, Wrapped, line_start, px};
 use romacs_layout_input::{PlacedPos, PointPlace, TextView};
 use std::ops::ControlFlow;
 
@@ -41,7 +41,7 @@ impl LineHandle {
 impl Pass<'_, '_> {
     pub(super) fn position_at(&mut self, kept: &mut Kept, start: usize, goal: Goal) -> Result<usize, String> {
         if self.ctx.width == 0 { return Ok(start); }
-        let mut handle = self.read_line(kept, start, self.view.bounds().end, false, None)?;
+        let mut handle = self.read_rows(kept, start, self.view.bounds().end)?;
         let Some(row) = handle.row(0, kept)? else { return Ok(start) };
         Ok(handle.start + handle.goal(&row, goal, kept)?)
     }
@@ -53,10 +53,12 @@ impl Pass<'_, '_> {
         if self.ctx.start_byte.is_some_and(|at| at <= pos)
             && let Some(at) = self.forced_start(&mut handle, kept)?
         {
-            if handle.sample(0, kept).0.levels.is_some() {
-                handle.restart_at(at, kept)?;
-            } else {
+            // Text all of one width, or cut at the window's edge, is read from there alone.
+            let alone = self.geom.truncate || matches!(handle.kind, LineKind::Cells(_));
+            if alone && handle.sample(0, kept).0.levels.is_none() {
                 handle = self.read_line(kept, start + at, self.view.bounds().end, true, Some(pos))?;
+            } else {
+                handle.restart_at(at, kept)?;
             }
         }
         let local = pos - handle.start;
@@ -88,7 +90,7 @@ impl Pass<'_, '_> {
         }
         let mut handle = self.read_line(kept, line, zv, false, None)?;
         if let Some(i) = handle.row_starting(start - line, kept)? { return Ok((handle, i)); }
-        Ok((self.read_line(kept, start, zv, false, None)?, 0))
+        Ok((self.read_rows(kept, start, zv)?, 0))
     }
 
     /// Walk visible window rows from `start`, invoking `visit` on each row until
