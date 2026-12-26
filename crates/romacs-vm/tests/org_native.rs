@@ -405,3 +405,16 @@ fn org_r2_nested_links_inline_src_call_and_heading_nav_next() {
     );
     assert_eq!(eval(&mut vm, &code), "(org-data link t t)");
 }
+
+#[test]
+fn org_headlines_only_archive_on_valid_tags() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-unicode-tags*"))
+        (insert "* Release :ARCHIVE:🚀:\n* Done :ARCHIVE:ετικέτα:\n")
+        (let* ((cfg (vector nil nil nil 0 nil nil "ARCHIVE" nil nil))
+               (nodes (romacs-org--headlines nil nil nil nil 'nodes cfg)))
+          (list (plist-get (nth 1 (car nodes)) :archivedp)
+                (plist-get (nth 1 (nth 1 nodes)) :archivedp))))"#;
+    assert_eq!(eval(&mut vm, code), "(nil t)");
+}

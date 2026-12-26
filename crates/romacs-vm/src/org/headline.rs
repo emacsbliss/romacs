@@ -136,7 +136,7 @@ fn parse_headline_tags(line: &[u8], title_start: usize, base: usize) -> (usize, 
         if b == b':' {
             colon_positions.push(i);
             if i > 0 && matches!(trimmed[i - 1], b' ' | b'\t') {
-                if i + 2 < end {
+                if i + 2 < end && valid_tag_unicode(&trimmed[i..end]) {
                     colon_positions.reverse();
                     let mut ranges = Vec::with_capacity(colon_positions.len() - 1);
                     for pair in colon_positions.windows(2) {
@@ -146,14 +146,19 @@ fn parse_headline_tags(line: &[u8], title_start: usize, base: usize) -> (usize, 
                 }
                 break;
             }
-        } else if !is_tag_byte(b) {
+        } else if b.is_ascii() && !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'@' | b'#' | b'%') {
             break;
         }
     }
     (end, None, Vec::new())
 }
 
-#[inline]
-fn is_tag_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'#' | b'%') || !b.is_ascii()
+// The backward scan has already checked ASCII punctuation. Use the same
+// [:alnum:] class as org-tag--valid-char-set for the remaining characters.
+fn valid_tag_unicode(tags: &[u8]) -> bool {
+    if tags.is_ascii() { return true; }
+    let Some(alnum) = romacs_regex::char_class_bit("alnum") else { return false };
+    str::from_utf8(tags).is_ok_and(|text| text.chars().all(|c| {
+        c.is_ascii() || romacs_regex::char_in_classes(u32::from(c), alnum, || romacs_regex::SyntaxClass::Word)
+    }))
 }
