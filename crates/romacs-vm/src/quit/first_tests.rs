@@ -39,7 +39,7 @@ fn one_c_g_ends_a_call_that_still_runs_a_moment_later() {
     let (quit, ran) = call(&mut vm, &[50], "(run 10)");
     assert!(quit && ran >= MOMENT && ran < Duration::from_secs(3), "{ran:?}");
     assert_eq!(vm.quit_variables()[0], Value::NIL, "and leaves no second one behind");
-    assert_eq!(call(&mut vm, &[], "(run 0.6)").0, false, "nor for the next call");
+    assert!(!call(&mut vm, &[], "(run 0.6)").0, "nor for the next call");
 }
 
 /// The moment runs from the press, whichever call it finds: one that began
@@ -51,7 +51,7 @@ fn a_press_counts_from_when_it_was_typed() {
     std::thread::sleep(MOMENT.mul_f32(0.6));
     let (quit, ran) = call(&mut vm, &[], "(run 10)");
     assert!(quit && ran < MOMENT, "{ran:?} after a press before it");
-    assert_eq!(call(&mut vm, &[], "(run 0.6)").0, false, "one press, one quit");
+    assert!(!call(&mut vm, &[], "(run 0.6)").0, "one press, one quit");
 
     // A key held down does not put it off.
     let pressed = Instant::now();
@@ -61,7 +61,7 @@ fn a_press_counts_from_when_it_was_typed() {
     assert!(call(&mut vm, &[], "(run 10)").0);
     assert!(pressed.elapsed() < MOMENT.mul_f32(1.5), "{:?}", pressed.elapsed());
 
-    assert_eq!(call(&mut vm, &[10], "(run 0.1)").0, false, "over before the moment");
+    assert!(!call(&mut vm, &[10], "(run 0.1)").0, "over before the moment");
     let (quit, ran) = call(&mut vm, &[], "(run 10)");
     assert!(quit && ran < MOMENT, "{ran:?} after a press in the call before");
 }
@@ -93,7 +93,7 @@ fn a_press_that_was_read_ends_nothing() {
     for read in reads {
         assert!(!signal.interrupt());
         read(&mut vm);
-        assert_eq!(call(&mut vm, &[], "(run 0.6)").0, false);
+        assert!(!call(&mut vm, &[], "(run 0.6)").0);
     }
 }
 
@@ -102,7 +102,7 @@ fn two_presses_end_a_call_at_once_and_no_other() {
     let (mut vm, _) = host();
     let (quit, ran) = call(&mut vm, &[20, 60], "(run 10)");
     assert!(quit && ran < MOMENT, "{ran:?}");
-    assert_eq!(call(&mut vm, &[], "(run 0.6)").0, false);
+    assert!(!call(&mut vm, &[], "(run 0.6)").0);
 }
 
 /// `inhibit-quit` keeps the press a key, for a wait as for a loop, and only
