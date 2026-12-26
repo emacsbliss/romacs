@@ -300,20 +300,21 @@ so it does not work when `delete-selection-save-to-register' is nil."
      ;; skip the deletion when inserting text is forbidden there.
      (message "Text is read-only") (ding))))
 
+(defun delete-selection--eligible-p ()
+  "Whether Delete Selection should act on the current region."
+  (and delete-selection-mode (use-region-p) (not buffer-read-only)
+       (or (null delete-selection-temporary-region)
+           (eq (car-safe transient-mark-mode) 'only)
+           (and (not (eq delete-selection-temporary-region 'selection))
+                (eq transient-mark-mode 'lambda)))))
+
 (defun delete-selection-pre-hook ()
   "Function run before commands that delete selections are executed.
 Commands which will delete the selection need a `delete-selection'
 property on their symbol; commands which insert text but don't
 have this property won't delete the selection.
 See `delete-selection-helper'."
-  (when (and delete-selection-mode (use-region-p)
-	     (not buffer-read-only)
-             (or (null delete-selection-temporary-region)
-                 (and delete-selection-temporary-region
-                      (consp transient-mark-mode)
-                      (eq (car transient-mark-mode) 'only))
-                 (and (not (eq delete-selection-temporary-region 'selection))
-                      (eq transient-mark-mode 'lambda))))
+  (when (delete-selection--eligible-p)
     (delete-selection-helper (and (symbolp this-command)
                                   (function-get this-command
                                                 'delete-selection 'autoload)))))
