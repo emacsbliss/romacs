@@ -165,9 +165,10 @@ Of WHOLE names alone, unless nil.  KNOWN is `library-query-parse''s."
 (defun library-query--word (token)
   "The term TOKEN, a word or phrase, is, or nil when it says nothing."
   (pcase-let* ((`(,_ ,_ ,text) (car (plist-get token :pieces)))
-               (text (if (plist-get token :phrase) (string-trim text) (string-trim text "[,:]+" "[,:]+"))))
-    (unless (or (plist-get token :foreign) (member text '("" "-")))
-      (list :field nil :not (plist-get token :not) :values (list (library-query-fold text))
+               (text (if (plist-get token :phrase) (string-trim text) (string-trim text "[,:]+" "[,:]+")))
+               (folded (library-query-fold text)))
+    (unless (or (plist-get token :foreign) (member text '("" "-")) (equal folded ""))
+      (list :field nil :not (plist-get token :not) :values (list folded)
             :beg (plist-get token :beg) :end (plist-get token :end)))))
 
 (defun library-query--term (token known)

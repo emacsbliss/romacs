@@ -28,7 +28,8 @@ before, or nil: they show where titles have 30 columns beside them."
   (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width 3)))))
          (year (and (>= width 44) (- width 8 (or tags 0))))
          (place (and (>= width 60) (>= (- year 16) 36) (- year 3))))
-    (list :width width :words (and words (regexp-opt words)) :tags tags :year year :place place
+    (list :width width :words (let ((words (seq-remove #'string-empty-p words))) (and words (regexp-opt words)))
+          :tags tags :year year :place place
           :end (cond (place (- place 13)) (year (- year 2)) (t (- width 2)))
           :icons (make-hash-table :test #'eq))))
 
@@ -39,9 +40,11 @@ before, or nil: they show where titles have 30 columns beside them."
   (let ((title (copy-sequence title)) (at 0) (folded (and regexp (library-query-fold title))))
     ;; Folded otherwise, as decomposed accents are, no place in it is one here.
     (when (and folded (= (length folded) (length title)))
-      (while (string-match regexp folded at)
-        (add-face-text-property (match-beginning 0) (match-end 0) 'library-ui-match nil title)
-        (setq at (match-end 0))))
+      (while (and (< at (length folded)) (string-match regexp folded at))
+        (let ((beg (match-beginning 0)) (end (match-end 0)))
+          (when (> end beg)
+            (add-face-text-property beg end 'library-ui-match nil title))
+          (setq at (max (1+ at) end)))))
     title))
 
 (defun library-ui-results--start (title room)
