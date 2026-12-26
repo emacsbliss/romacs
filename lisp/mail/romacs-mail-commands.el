@@ -364,7 +364,7 @@ has a number, `a.png (2)', when one before it is named so too."
   "Search the threads tagged TAG, read with completion."
   (interactive (list (completing-read "Search tag: " (romacs-mail-known-tags) nil nil nil
                                       'romacs-mail-tag-history)))
-  (romacs-mail-search (concat "tag:" tag)))
+  (romacs-mail-search (romacs-mail-find-term "tag:" tag)))
 
 (defun romacs-mail-saved-search-key (entry)
   "Saved search ENTRY's jump key, when it is one a keyboard can type, else nil."

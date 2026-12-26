@@ -2855,14 +2855,30 @@ what that says without its quotes."
                  '("folder:\"Client \\\"Projects\\\"\"")))
   (should (equal (romacs-mail-find-query-tags "tag:\"team(dev)\" subject:\"a tag:x\" -tag:y\ntag:z") '("team(dev)" "z"))))
 
+;; Red when a tag with a parenthesis is asked for as two terms.
+(ert-deftest romacs-mail-tag-of-any-name-is-one-term ()
+  "Wherever a tag is chosen: in a list, by command and on Mail's home."
+  (let ((term "tag:\"team(dev)\"") (romacs-mail--tag-counts '(("team(dev)" . 2) ("plain" . 1))) (searched nil))
+    (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+      (save-window-excursion
+        (romacs-mail-search "tag:inbox")
+        (romacs-mail-search-filter-by-tag "team(dev)")
+        (should (equal (romacs-mail-search-state-query romacs-mail-search--state) (concat "(tag:inbox) and (" term ")")))
+        (cl-letf (((symbol-function 'romacs-mail-search) (lambda (query) (setq searched query))))
+          (romacs-mail-search-by-tag "team(dev)"))
+        (should (equal searched term))
+        (should (equal (mapcar #'romacs-page-item-action (romacs-page-section-items (romacs-mail-home--tags)))
+                       (list term "tag:plain")))))))
+
 (ert-deftest romacs-mail-find-asks-again-for-people-not-found ()
   "The daemon finds nobody until it has read its address book: that is not
 remembered past the text it was the answer for, people found are."
   (with-temp-buffer
-    (let ((table (romacs-mail-find--table)) (asked nil) (book nil))
+    (let ((table (romacs-mail-find--table)) (asked nil) (fields nil) (book nil))
       (cl-letf (((symbol-function 'romacs-mail-request)
                  (lambda (_ params answer)
                    (push (gethash "text" params) asked)
+                   (push (gethash "field" params) fields)
                    (if (eq book 'failed) (funcall answer nil (romacs-agent-rpc-object "message" "gone"))
                      (funcall answer (romacs-agent-rpc-object "addresses" (vconcat book)) nil)))))
         (cl-flet ((typed (query)
@@ -2875,7 +2891,10 @@ remembered past the text it was the answer for, people found are."
           (should (equal (typed "from:alic") '("alic")))
           (should (equal (typed "from:ali") '("ali")))
           (should (equal (all-completions "from:ali" table) '("from:ali@example.org")))
+          ;; Whom one had mail from is not whom one wrote to.
+          (should (equal (typed "-To:ali") '("ali")))
           (should (equal (typed "to:ali") nil))
+          (should (equal fields '("to" "from" "from" "from")))
           (setq book 'failed)
           (should (equal (typed "to:bob") '("bob")))
           (should (equal (typed "to:bob ") nil))
@@ -2900,6 +2919,12 @@ remembered past the text it was the answer for, people found are."
   (should-not (romacs-mail-find--people-text "tag:"))
   (let ((people (list (romacs-agent-rpc-object "name" "Ann Example" "address" "ann@example.org"))))
     (should (equal (romacs-mail-find--candidates "-to:ann" people nil nil) '("-to:ann@example.org"))))
+  ;; An address that does not read as a whole one says that it is; typed, that is no part of its text.
+  (pcase-dolist (`(,address ,term) '(("root@localhost" "from:<root@localhost>")
+                                     ("\"a b\"@example.org" "from:\"<\\\"a b\\\"@example.org>\"")
+                                     ("a.b@mail.example.org" "from:a.b@mail.example.org")))
+    (should (equal (romacs-mail-find--candidates "from:" (list (romacs-agent-rpc-object "address" address)) nil nil) (list term)))
+    (should (equal (romacs-mail-find--people-text term) address)))
   (should (equal (romacs-mail-find--candidates "tag:bug" nil '("inbox" "emacs-bugs" "unread") nil)
                  '("tag:emacs-bugs")))
   (should (equal (romacs-mail-find--candidates "folder:εργα" nil nil '("INBOX" "Έργα/Νέα")) '("folder:Έργα/Νέα")))
@@ -2911,7 +2936,7 @@ remembered past the text it was the answer for, people found are."
   (with-temp-buffer
     (let ((table (romacs-mail-find--table)))
       (setq romacs-mail-find--people (make-hash-table :test #'equal))
-      (puthash "stef" (vector (romacs-agent-rpc-object "name" "Stefan Ex" "address" "sx@example.org"))
+      (puthash '("from" . "stef") (vector (romacs-agent-rpc-object "name" "Stefan Ex" "address" "sx@example.org"))
                romacs-mail-find--people)
       (let ((completion-styles '(romacs-mail-find--style)))
         (should (equal (completion-all-completions "tag:inbox from:stef" table nil 19)

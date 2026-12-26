@@ -488,7 +488,7 @@ the first of its threads be selected, once SHOWN, a function, is called."
                                       'romacs-mail-tag-history))
                romacs-mail-search-mode)
   (let ((tag (string-trim (or tag ""))))
-    (romacs-mail-search--set-filter (and (not (string-empty-p tag)) (concat "tag:" tag)))))
+    (romacs-mail-search--set-filter (and (not (string-empty-p tag)) (romacs-mail-find-term "tag:" tag)))))
 
 (defun romacs-mail-search-edit (query)
   "Search QUERY, read starting from this one."

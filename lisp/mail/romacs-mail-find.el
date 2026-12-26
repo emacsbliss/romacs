@@ -155,9 +155,14 @@ nothing yet, where only a term after POINT starts."
     (let ((end (romacs-mail-find--quote-end value 0)))
       (replace-regexp-in-string "\\\\\\(\\(?:.\\|\n\\)?\\)" "\\1" (substring value 1 (and end (1- end)))))))
 
-(defun romacs-mail-find--term (key value)
-  "The term of KEY, with its colon, for VALUE: quoted where it would be cut."
-  (concat key (if (string-match-p romacs-mail-find--word-end value) (romacs-mail-quote value) value)))
+(defun romacs-mail-find-term (key value)
+  "The term of KEY, with its colon, that finds VALUE: quoted where it would be
+cut.  An address that does not read as a whole one, its domain without a dot
+or a blank or a quote in it, is put in angle brackets."
+  (let ((value (if (and (member (romacs-mail-find--key key) '("from" "to")) (string-match-p "[ \t\n\r\"]\\|@[^.@]*\\'" value))
+                   (concat "<" value ">")
+                 value)))
+    (concat key (if (string-match-p romacs-mail-find--word-end value) (romacs-mail-quote value) value))))
 
 (defun romacs-mail-find--matching (text candidates)
   "CANDIDATES holding TEXT anywhere, whatever its case or accents, in their order."
@@ -173,7 +178,7 @@ values; anything else to the prefixes it is part of."
     (if (null key)
         (and (not (string-search ":" field))
              (seq-filter (lambda (k) (and (not (equal k field)) (string-prefix-p field k))) romacs-mail-find--keywords))
-      (mapcar (lambda (value) (romacs-mail-find--term key value))
+      (mapcar (lambda (value) (romacs-mail-find-term key value))
               (pcase (romacs-mail-find--key field)
                 ((or "from" "to") (mapcar (lambda (p) (gethash "address" p)) people))
                 ((or "tag" "is") (romacs-mail-find--matching text tags))
@@ -184,7 +189,8 @@ values; anything else to the prefixes it is part of."
   "The text a `from:'/`to:' FIELD asks people for, or nil.  Those asked for
 by none are the ones with the most mail."
   (and (member (romacs-mail-find--key field) '("from" "to"))
-       (romacs-mail-find--unquoted (cdr (romacs-mail-find--parts field)))))
+       ;; The brackets of `romacs-mail-find-term' are no part of it.
+       (string-trim (romacs-mail-find--unquoted (cdr (romacs-mail-find--parts field))) "<" ">")))
 
 (defun romacs-mail-find-query-tags (query)
   "Return positive `tag:NAME' values searched by QUERY."
@@ -197,28 +203,30 @@ by none are the ones with the most mail."
 ;;; People, fetched as they are typed
 
 (defvar-local romacs-mail-find--people nil
-  "In a query minibuffer: hash table from typed text to the people found for
-it, `wait' while asked, or, with none found, the buffer's modified tick then.")
+  "In a query minibuffer: hash table from (FIELD . TEXT), as typed, to the
+people found for it, `wait' while asked, or, with none found, the buffer's
+modified tick then.")
 
-(defun romacs-mail-find--people (text minibuffer)
+(defun romacs-mail-find--people (field text minibuffer)
   "The people for TEXT, as hash tables, or nil until the daemon answers;
-then MINIBUFFER's completions are shown again.  It also finds none before
+then MINIBUFFER's completions are shown again.  FIELD, \"from\" or \"to\", says
+where they are to be, or nil for anywhere.  The daemon also finds none before
 it has read its address book: it is asked again once what is typed changes."
   (with-current-buffer minibuffer
     (let* ((table (or romacs-mail-find--people
                       (setq romacs-mail-find--people (make-hash-table :test #'equal))))
-           (found (gethash text table)))
+           (asked (cons field text)) (found (gethash asked table)))
       (cond
        ((vectorp found) (append found nil))
        ((or (eq found 'wait) (eql found (buffer-chars-modified-tick))) nil)
        (t
-        (puthash text 'wait table)
+        (puthash asked 'wait table)
         (romacs-mail-request
-         "addresses" (romacs-agent-rpc-object "text" text "limit" 30)
+         "addresses" (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))
          (lambda (result err)
            (when (buffer-live-p minibuffer)
              (let ((people (and (not err) (hash-table-p result) (gethash "addresses" result))))
-               (puthash text (if (length> people 0) people (buffer-chars-modified-tick minibuffer)) table))
+               (puthash asked (if (length> people 0) people (buffer-chars-modified-tick minibuffer)) table))
              (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh minibuffer)))))
         nil)))))
 
@@ -257,12 +265,12 @@ that asks it."
            `(boundaries ,start . ,(- (cdr (romacs-mail-find--term-at (concat string suffix) (length string))) (length string))))
           (_
            (let* ((text (romacs-mail-find--people-text field))
-                  (people (and text (romacs-mail-find--people text minibuffer)))
+                  (people (and text (romacs-mail-find--people (romacs-mail-find--key field) text minibuffer)))
                   (tags (and (member (romacs-mail-find--key field) '("tag" "is")) (romacs-mail-known-tags)))
                   (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
              (setq typed (or text ""))
              (dolist (p people)
-               (puthash (romacs-mail-find--term (car (romacs-mail-find--parts field)) (gethash "address" p))
+               (puthash (romacs-mail-find-term (car (romacs-mail-find--parts field)) (gethash "address" p))
                         (gethash "name" p) names))
              (pcase action
                ('nil (if (member field all) t field))
@@ -288,7 +296,7 @@ that asks it."
                                        "Mail query terms as their table found them."))
 (add-to-list 'completion-category-defaults '(romacs-mail-query (styles romacs-mail-find--style)))
 
-(defconst romacs-mail-find--hints '("ann budget: same message" "ann or bob: either" "bud*: budget")
+(defconst romacs-mail-find--hints '("ann budget: same message" "from:ann or from:bob" "bud*: budget")
   "What is said where a query is asked for and nothing is typed, first things
 first.")
 
