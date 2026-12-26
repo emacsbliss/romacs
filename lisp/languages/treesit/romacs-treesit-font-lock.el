@@ -82,10 +82,14 @@ An error when the primary parser has none; another one is left out."
       (list root)
     ;; Splitting a large definition into its children loses patterns
     ;; matching the definition itself.  The query still ends near END.
-    (let ((first (treesit-node-first-child-for-pos root start)))
-      (if (and first (<= start (treesit-node-start first) end)
-               (treesit-node-match-p first (or treesit-defun-type-regexp 'defun) t))
-          (list root)
+    (let ((node (treesit-node-first-child-for-pos root start))
+          (defun-type (or treesit-defun-type-regexp 'defun)))
+      (catch 'header
+        (while (and node (<= (treesit-node-start node) end))
+          (when (and (<= start (treesit-node-start node))
+                     (treesit-node-match-p node defun-type t))
+            (throw 'header (list root)))
+          (setq node (treesit-node-next-sibling node)))
         (treesit--children-covering-range-recurse root start end (* 4 jit-lock-chunk-size))))))
 
 (defun treesit-font-lock-fontify-region (start end &optional loudly)

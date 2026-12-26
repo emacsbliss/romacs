@@ -301,12 +301,22 @@ and verify exact face equivalence with scratch after every chunk."
   (should (equal (romacs-treesit-fontify-string 'rust "") ""))
   (should (equal (romacs-treesit-fontify-string 'no-such-language "abc") "abc")))
 
-(ert-deftest treesit-rust-function-name-before-wide-array ()
-  (with-temp-buffer
-    (insert "fn make() -> [u8; 2100] { [" (apply #'concat (make-list 2100 "0, ")) "] }")
-    (rust-ts-mode)
-    (treesit-font-lock-fontify-region 1 27)
-    (should (memq 'font-lock-function-name-face (ensure-list (get-text-property 4 'face))))))
+(ert-deftest treesit-function-name-after-import-before-wide-array ()
+  (let ((items (apply #'concat (make-list 2100 "0, ")))
+        missing)
+    (pcase-dolist (`(,mode ,header ,tail)
+                   '((rust-ts-mode "use a::b;\nfn make() -> [u8; 2100] { [" "] }")
+                     (python-ts-mode "import x\ndef make():\n    return [" "]")))
+      (with-temp-buffer
+        (insert header items tail)
+        (funcall mode)
+        (treesit-font-lock-fontify-region (point-min) (1+ (length header)))
+        (goto-char (point-min))
+        (search-forward "make")
+        (unless (memq 'font-lock-function-name-face
+                      (ensure-list (get-text-property (match-beginning 0) 'face)))
+          (push mode missing))))
+    (should-not missing)))
 
 (provide 'romacs-treesit-code-tests)
 ;;; romacs-treesit-code-tests.el ends here
