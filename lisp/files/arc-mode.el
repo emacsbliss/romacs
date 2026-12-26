@@ -990,7 +990,7 @@ An archive can hold names such as \"../x\" and \"/x\"."
   "Return the file for member NAME below DIR, or signal an error."
   (if (archive--inside-p name dir)
       (expand-file-name name dir)
-    (error "Member name leads out of the temporary directory: %s" name)))
+    (error "Member name leads out of %s: %s" (abbreviate-file-name dir) name)))
 
 (defun archive-delete-local (name)
   "Delete file NAME, if it is in `archive-tmpdir', and that directory."
@@ -1136,7 +1136,7 @@ NEW-NAME."
   (save-excursion
     (dolist (file files)
       (let* ((write-to (if (file-directory-p new-name)
-                           (expand-file-name file new-name)
+                           (archive--member-file file new-name)
                          new-name))
              (write-to-dir (file-name-directory write-to)))
         (when (and (file-exists-p write-to)
