@@ -218,11 +218,15 @@ fn account_loop(
     let mut reader = None;
     let mut failures = 0u32;
     let mut wake = Wake::All;
+    let mut poll = Instant::now() + POLL;
     let mut last = None;
     while wake != Wake::Stop && !stop.is_set() {
         set_status(account_status(&ctx.name, SyncState::Syncing, None, last));
         let error = match pass(&mut client, &mut reader, ctx, &wake, host, stop, listed) {
             Ok(errors) => {
+                if wake == Wake::All {
+                    poll = Instant::now() + POLL;
+                }
                 failures = 0;
                 last = Some(now_unix());
                 (!errors.is_empty()).then(|| errors.join("; "))
@@ -238,20 +242,23 @@ fn account_loop(
         if idle.is_none() && client.as_ref().is_some_and(|c| c.has_capability("IDLE")) {
             idle = ctx.start_idle(tx, stop);
         }
-        wake = next_wake(rx, failures);
+        wake = next_wake(rx, failures, poll);
     }
     idle
 }
 
-fn next_wake(rx: &Receiver<Wake>, failures: u32) -> Wake {
+fn next_wake(rx: &Receiver<Wake>, failures: u32, poll: Instant) -> Wake {
     let wait = if failures == 0 {
-        POLL
+        poll.saturating_duration_since(Instant::now())
     } else {
         backoff(failures)
     };
     match rx.recv_timeout(wait) {
         Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => Wake::Stop,
-        Ok(wake) => rx.try_iter().fold(wake, Wake::merge),
+        Ok(wake) => {
+            let queued = rx.try_iter().fold(wake, Wake::merge);
+            if Instant::now() >= poll { queued.merge(Wake::All) } else { queued }
+        }
         Err(RecvTimeoutError::Timeout) => Wake::All,
     }
 }
@@ -351,7 +358,14 @@ fn backoff(failures: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{FolderJob, Wake, backoff, next_wake, pass_order};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn busy_inbox_does_not_postpone_full_poll() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Wake::Folder("INBOX".into())).expect("folder");
+        assert_eq!(next_wake(&rx, 0, Instant::now()), Wake::All);
+    }
 
     #[test]
     fn inbox_syncs_first() {
@@ -382,9 +396,9 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         tx.send(Wake::Folder("Sent".into())).expect("folder");
         tx.send(Wake::Stop).expect("stop");
-        assert_eq!(next_wake(&rx, 4), Wake::Stop);
+        assert_eq!(next_wake(&rx, 4, Instant::now()), Wake::Stop);
         drop(tx);
-        assert_eq!(next_wake(&rx, 4), Wake::Stop);
+        assert_eq!(next_wake(&rx, 4, Instant::now()), Wake::Stop);
     }
 
     #[test]
