@@ -178,8 +178,8 @@ programs do not take turns.  =retire= true asks in any case.
 pass =from=, =where= and =args= to =romacs-rows-sql=.  =thread= is SQL
 for the =id= of the thread that the mail named by its one =?= is in now: a
 list keeps its place by it.  With =limit=,
-a materialized result holds only the newest =limit= threads and =total=
-says how many match: a search shown as it is typed.  =terms= are the
+=total= says how many match, and a materialized result holds only the
+newest =limit= threads: a search shown as it is typed.  =terms= are the
 query's text terms (free words, phrases, =subject:= values, outside
 =not=, lowercased, a trailing =*= a prefix), for showing why rows
 matched (=hits=).  =utc_offset= (seconds east of

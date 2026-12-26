@@ -244,7 +244,7 @@ list's filter stay.  The list is QUERY's once its rows show."
       (romacs-mail-search--become
        (romacs-mail-search-state-answered
         romacs-mail-search--state (or total (if (romacs-mail-search--none-p) 0))
-        (and (integerp total) (> total romacs-mail-search-live-limit)))))
+        (and romacs-mail-search--slot (integerp total) (> total romacs-mail-search-live-limit)))))
     (romacs-desktop-view-settle)))
 
 (defun romacs-mail-search--none-p ()

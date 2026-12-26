@@ -61,8 +61,8 @@ pub fn json_args_to_values(args: &[serde_json::Value]) -> Vec<Value> {
 }
 
 /// Compile `query`, materializing into `search_results` when needed, and return `{from, where, args}`.
-/// With `limit`, only the newest `limit` threads are materialized and
-/// `total` says how many match: a live search's list as one types.
+/// With `limit`, `total` says how many threads match and only the newest
+/// `limit` are materialized: a live search's list as one types.
 ///
 /// # Errors
 /// Returns `MailError::Query` or `MailError::Db` on failure.
@@ -75,7 +75,8 @@ pub fn execute_search(
     limit: Option<usize>,
 ) -> Result<SearchReply, MailError> {
     let expr = parse_for(conn, query, clock)?;
-    if let Some(reply) = direct_search(&expr) {
+    if let Some(mut reply) = direct_search(&expr) {
+        reply.total = limit.map(|_| count_direct(conn, &reply)).transpose()?;
         return Ok(reply);
     }
     let messages = eval::matching(fast, conn, &expr, clock, true)?;

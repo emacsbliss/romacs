@@ -33,7 +33,7 @@ one asked next, and whether `*' or RET may take those rows for the wanted ones."
       (`(,steps ,said ,shown ,next ,settled)
        '((("a") "..." nil nil nil)
          (("a" (answered 1 nil)) "1 thread" "a" nil t)
-         ;; Some, not how many: `tag:' and `*' are answered so.
+         ;; Some, not how many: asked without a limit, `tag:' and `*' are answered so.
          (("*" (answered nil nil)) "" "*" nil t)
          (("a" (answered 1 nil) "ab") "..." "a" nil nil)
          (("a" (answered 1 nil) "ab" (answered 2 nil)) "2 threads" "ab" nil t)

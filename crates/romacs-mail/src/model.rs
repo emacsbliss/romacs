@@ -241,7 +241,7 @@ pub struct SearchReply {
     /// Materialized `search_results` slot id, or `None` for direct queries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<i64>,
-    /// Threads the query matches, when only the newest `limit` were materialized.
+    /// Threads the query matches, when it was asked with a `limit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
     /// Which messages the query matched (`FastIndex::seen`), for `tag` to change just
