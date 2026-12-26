@@ -1904,9 +1904,9 @@ table."
            (end-lines-forward (if first-line
                                   2
                                 (+ 3 old-pos))))
-      ;; When transposing the first two macros, we don't use
-      ;; `kmacro-swap-ring' here because it is possible for the user to
-      ;; choose to not refresh the table when it is out of date.
+      (unless (cdr tabulated-list-entries)
+        (user-error "Need two macros to transpose"))
+      ;; Use the displayed macros even if the user declined to refresh.
       (kmacro-menu--replace-all
        (let ((res))
          (kmacro-menu--map-ids
