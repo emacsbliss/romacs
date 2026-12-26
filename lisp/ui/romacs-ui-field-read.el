@@ -50,6 +50,28 @@ the one whose field that is over; or nil.")
     (with-current-buffer (window-buffer window)
       (and (< (point-min) (point-max)) (romacs-ui-box-place (point-min) window)))))
 
+(defvar-local romacs-ui-field-reach-function nil
+  "Brings the field this buffer has into the selected window's view, and
+returns nil when there is none now; nil in a buffer without fields.")
+
+(defun romacs-ui-field-reach ()
+  "Bring the field at the top of the selected window's buffer in view, if it
+has one to type in, and return whether it does."
+  (and romacs-ui-field-reach-function (funcall romacs-ui-field-reach-function)))
+
+(defun romacs-ui-field-again (place window)
+  "A field, as the first line of the buffer WINDOW shows now, where PLACE, as
+`romacs-ui-field-place' had it, says that one was of another buffer: what is
+typed stays where it is.  Of no PLACE it is one across the window."
+  (let ((line (concat (romacs-ui-field-mark) "\n")) (l (romacs-ui-space 'l)))
+    (pcase-let ((`(,left ,top ,right ,_) (window-edges window t nil t)))
+      (pcase place
+        (`(,at ,over ,width ,height . ,_)
+         (let ((room (max 0 (- height (window-default-line-height window)))))
+           (romacs-ui-field line 'field (list (max 0 (- at left)) (max 0 (- over top)) (max 0 (- right at width)) l) nil
+                            (cons (/ room 2) (- room (/ room 2))))))
+        (_ (romacs-ui-field line 'field l))))))
+
 ;;;; Who types
 
 (defvar-local romacs-ui-field--how nil

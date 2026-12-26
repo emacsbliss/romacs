@@ -278,6 +278,39 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
               (should (romacs-mail-tests--wait
                        (lambda () (equal (alist-get 'saved (romacs-page-items)) '((:name "Trips" :query "tag:inbox" :key "t") "Trips" "2"))))))))))))
 
+;; Defect: the list takes the page's place before there is an answer, or by one
+;; that is late, with nothing typed any more; or the field is gone from it, or the
+;; page comes back elsewhere, or with the search's keys.
+(ert-deftest romacs-mail-home-is-searched-in-its-field ()
+  "By its keys: typed over the page, then over what is found, and back."
+  (let ((held nil) (seen nil) (romacs-mail-find-live-delay 0))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (if (equal method "search") (progn (push id held) nil) (romacs-mail-tests--default-handler method params id)))
+      (save-window-excursion
+        (delete-other-windows)
+        (romacs-mail)
+        (execute-kbd-macro (kbd "n n"))
+        (let ((window (selected-window)) (home (current-buffer)) (selected (romacs-page-selected-name)))
+          (cl-flet* ((shown () (with-current-buffer (window-buffer window)
+                                 (list (if (eq (current-buffer) home) 'home (if (eq (get-text-property (point-min) 'romacs-list-rows-side) 'head) 'list-in-field 'list))
+                                       (and (string-search "cancel" (or (with-selected-window window (romacs-ui-field-keys nil)) "")) t))))
+                     (look () (interactive) (push (shown) seen))
+                     (answer () (interactive)
+                             (romacs-mail-tests--wait (lambda () held))
+                             (let ((reply (romacs-mail-tests--default-handler "search" (romacs-agent-rpc-object "query" "*") (pop held))))
+                               (puthash "total" 3 (gethash "result" reply))
+                               (romacs-agent-rpc-send fake-peer reply))
+                             (romacs-mail-tests--wait #'ignore 0.2)
+                             (push (shown) seen)))
+            (minibuffer-with-setup-hook
+                (lambda () (local-set-key [f5] #'look) (local-set-key [f6] #'answer))
+              (condition-case nil (execute-kbd-macro (kbd "s <f5> x <f5> <f6> DEL <f5> y <f5> DEL <f6> z <f6> C-g")) (quit nil)))
+            (should (equal (nreverse seen) '((home t) (home t) (list-in-field t) (home t) (home t) (home t) (list-in-field t))))
+            (should (equal (shown) '(home nil)))
+            (should (equal (with-selected-window window (romacs-page-selected-name)) selected))
+            (should-not (get-buffer "*romacs-mail-search*"))))))))
+
 (defun romacs-mail-home-tests--show (buffer)
   "Show BUFFER in the selected window, as redisplay notices it."
   (set-window-buffer (selected-window) buffer)

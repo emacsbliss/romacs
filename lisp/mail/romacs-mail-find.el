@@ -21,6 +21,7 @@
 (require 'subr-x)
 (require 'romacs-mail)
 (require 'romacs-quantity)
+(require 'romacs-ui-field-read)
 
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 (declare-function romacs-list-columns "romacs-list" (buffer))
@@ -261,32 +262,59 @@ that asks it."
                                        "Mail query terms as their table found them."))
 (add-to-list 'completion-category-defaults '(romacs-mail-query (styles romacs-mail-find--style)))
 
-(defun romacs-mail-find-read-query (prompt &optional initial on-change allow-empty)
-  "Read a mail query with PROMPT, completing its last term; INITIAL is its
-start.  ON-CHANGE, when given, is called with the query typed so far
-each time typing rests (`romacs-mail-find-live-delay'), including empty
-input when ALLOW-EMPTY is non-nil.  RET takes the query as typed; a
-completion is taken with the completion UI's insert."
-  (let ((sent (if initial (string-trim initial) (and allow-empty ""))))
-    (minibuffer-with-setup-hook
-        (lambda ()
-          (setq-local romacs-complete-preselect 'prompt)
-          (romacs-mail-find-status "")
-          (when on-change
-            ;; As icomplete does: wait out the delay after each command,
-            ;; given up at the next key, so no timer is involved.
-            (add-hook 'post-command-hook
-                      (lambda ()
-                        (let ((query (string-trim (minibuffer-contents-no-properties))))
-                          (unless (or (and (not allow-empty) (string-empty-p query))
-                                      (equal query sent))
-                            (when (sit-for romacs-mail-find-live-delay)
-                              (setq sent query)
-                              (funcall on-change query)))))
-                      90 t)))
-      (romacs-mail-find-over-window
-       (lambda () (string-trim (completing-read prompt (romacs-mail-find--table)
-                                                nil nil initial 'romacs-mail-query-history)))))))
+(defconst romacs-mail-find--hint "ann budget: both in one message · ann or bob: either"
+  "What is said where a query is asked for and nothing is typed.")
+
+(defun romacs-mail-find--hint ()
+  "How the terms of a query go together, muted."
+  (propertize romacs-mail-find--hint 'face 'romacs-ui-muted))
+
+(defun romacs-mail-find--hint-while-empty ()
+  "Say after this prompt how terms go together, while nothing is typed."
+  (let ((overlay (make-overlay (point-max) (point-max) nil t t)) (hint (romacs-mail-find--hint)))
+    (put-text-property 0 1 'cursor t hint)
+    (cl-flet ((draw () (overlay-put overlay 'after-string (and (= (minibuffer-prompt-end) (point-max)) hint))))
+      (draw)
+      (add-hook 'post-command-hook #'draw nil t))))
+
+(defun romacs-mail-find--when-typed (function sent allow-empty)
+  "Have this minibuffer call FUNCTION with its query each time typing rests,
+unless that is SENT, the last one, or empty and not ALLOW-EMPTY."
+  ;; As icomplete does: wait out the delay after each command, given up at the
+  ;; next key, so no timer is involved.
+  (add-hook 'post-command-hook
+            (lambda ()
+              (let ((query (string-trim (minibuffer-contents-no-properties))))
+                (unless (or (and (not allow-empty) (string-empty-p query)) (equal query sent))
+                  (when (sit-for romacs-mail-find-live-delay)
+                    (setq sent query)
+                    (funcall function query)))))
+            90 t))
+
+(defun romacs-mail-find-read-query (prompt &optional initial on-change allow-empty field)
+  "Read a mail query, completing the term at point; INITIAL is its start.
+It is read with PROMPT over the header line of the selected window or, with
+FIELD, in the field at that one's top (`romacs-ui-field-reach').
+ON-CHANGE, when given, is called with the query typed so far each time
+typing rests (`romacs-mail-find-live-delay'), including empty input when
+ALLOW-EMPTY is non-nil.  RET takes the query as typed; a completion is
+taken with the completion UI's insert."
+  (minibuffer-with-setup-hook
+      (lambda ()
+        (setq-local romacs-complete-preselect 'prompt)
+        (setq romacs-mail-find--note (and field ""))
+        (romacs-mail-find-status "")
+        (unless field (romacs-mail-find--hint-while-empty))
+        (when on-change
+          (romacs-mail-find--when-typed on-change (if initial (string-trim initial) (and allow-empty "")) allow-empty)))
+    (string-trim
+     (if field
+         (romacs-ui-field-read (romacs-mail-find--table) 'romacs-mail-query-history initial
+                               :hint #'romacs-mail-find--hint :keys (lambda () romacs-mail-find--keys)
+                               :note (lambda () (unless (string-empty-p (minibuffer-contents-no-properties))
+                                               (list romacs-mail-find--note))))
+       (romacs-mail-find-over-window
+        (lambda () (completing-read prompt (romacs-mail-find--table) nil nil initial 'romacs-mail-query-history)))))))
 
 (defun romacs-mail-find-over-window (read)
   "Call READ, a minibuffer read, with its prompt over the header line of
@@ -298,22 +326,33 @@ the window it filters, none of its rows covered, and no candidate count:
 
 ;;; What the text typed finds
 
+(defconst romacs-mail-find--keys
+  '((romacs-complete-insert . "complete") (exit-minibuffer . "search") (abort-minibuffers . "cancel")
+    (minibuffer-keyboard-quit . "cancel") (next-line . "next") (previous-line . "previous"))
+  "What the header line says while a query is typed in a field.")
+
 (defvar-local romacs-mail-find--status nil
   "In a mail reader's minibuffer: the overlay telling what its text finds.")
 
+(defvar-local romacs-mail-find--note nil
+  "In one over a field, what its text finds, said at its right; else nil.")
+
 (defun romacs-mail-find-status (text &optional minibuffer)
-  "Show TEXT before MINIBUFFER's prompt (the current buffer's by default):
-what the query typed so far finds, as `romacs-counted' says it,
-or \"...\" while that is asked."
+  "Show TEXT before MINIBUFFER's prompt (the current buffer's by default), or
+at the right of the field it is over: what the query typed so far finds, as
+`romacs-counted' says it, or \"...\" while that is asked."
   (let ((minibuffer (or minibuffer (current-buffer))))
     (when (buffer-live-p minibuffer)
       (with-current-buffer minibuffer
-        (unless (overlayp romacs-mail-find--status)
-          (setq romacs-mail-find--status (make-overlay (point-min) (point-min)))
-          (overlay-put romacs-mail-find--status 'priority 10))
-        (overlay-put romacs-mail-find--status 'before-string
-                     (if (string-empty-p text) ""
-                       (concat (propertize text 'face 'romacs-mail-count) "  ")))))))
+        (if romacs-mail-find--note
+            (progn (setq romacs-mail-find--note (propertize text 'face 'romacs-ui-muted))
+                   (romacs-ui-field-draw-note))
+          (unless (overlayp romacs-mail-find--status)
+            (setq romacs-mail-find--status (make-overlay (point-min) (point-min)))
+            (overlay-put romacs-mail-find--status 'priority 10))
+          (overlay-put romacs-mail-find--status 'before-string
+                       (if (string-empty-p text) ""
+                         (concat (propertize text 'face 'romacs-mail-count) "  "))))))))
 
 (defun romacs-mail-find-combine-query (base filter)
   "Combine BASE query and optional FILTER into the effective mail query."

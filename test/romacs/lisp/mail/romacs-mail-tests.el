@@ -2953,8 +2953,10 @@ refresh, and legacy row-view clearing."
           (cl-letf (((symbol-function 'romacs-mail-read-query)
                      (lambda (_prompt _initial on-change)
                        (funcall on-change "alpha")
-                       (setq preview (window-buffer (selected-window)))
-                       (should (romacs-mail-tests--wait (lambda () (assoc "search" fake-requests))))
+                       ;; What was there stays until there is an answer.
+                       (should (eq (window-buffer) before))
+                       (should (romacs-mail-tests--wait (lambda () (not (eq (window-buffer) before)))))
+                       (setq preview (window-buffer))
                        (signal 'quit nil))))
             (should (condition-case nil (progn (romacs-mail-search-read "Mail search: ") nil) (quit t))))
           (should (eq (window-buffer (selected-window)) before))

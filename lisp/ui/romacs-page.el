@@ -32,6 +32,7 @@
 (require 'romacs-list-select)
 (require 'romacs-ui-card)
 (require 'romacs-ui-faces)
+(require 'romacs-ui-field-read)
 (require 'romacs-working)
 
 ;;;; What an author writes
@@ -209,7 +210,7 @@ lines under it."
                                   (romacs-page--with-note (romacs-page--styled (romacs-page--title item) 'romacs-ui-muted)
                                                           (concat (romacs-page--note item) "\n")))
                           item)
-                         'keymap romacs-page-field-map)
+                         'keymap romacs-page-field-map 'romacs-page-field t)
              (list 'field key) (list l l l 0))
             (mapcar #'quiet (cdr items))))))
 
@@ -468,11 +469,12 @@ else the last, or nil on a page without any.  It is stored nowhere."
     (when window (goto-char (window-point window)))
     (when-let* ((at (romacs-page-selected))) (get-text-property at 'romacs-page-item))))
 
-(defun romacs-page--selection (focused &optional _window)
+(defun romacs-page--selection (focused &optional window)
   "The selected item as `romacs-list-select-setup' asks for it, a row outlined
 when FOCUSED.  A chip always is, else by a quiet line: it lies on the page
-itself, whose colour its fill has in a light theme."
-  (when-let* ((at (romacs-page-selected)))
+itself, whose colour its fill has in a light theme.  None is where the field
+is typed in: the keys are that one's."
+  (when-let* (((not (romacs-ui-field-typed-p window))) (at (romacs-page-selected)))
     (let ((row (eq (get-text-property at 'romacs-page-stop) 'row)) (end (romacs-page--end at)))
       ;; What parts a chip from the next is no part of it.
       (list at (if (get-text-property (1- end) 'romacs-page-stop) end (previous-single-property-change end 'romacs-page-stop))
@@ -558,6 +560,13 @@ From the first one show the start of the page."
   (interactive nil romacs-page-mode)
   (goto-char (or (romacs-page--stop-after (point-min)) (point-min)))
   (set-window-start nil (point-min) t))
+
+(defun romacs-page--reach-field ()
+  "Show the start of the page if its field is there and out of sight, which
+moves point.  Return nil without a field."
+  (when (and (romacs-page-shown-p) (get-text-property (point-min) 'romacs-page-field))
+    (unless (romacs-ui-field-place (selected-window)) (romacs-page-first))
+    t))
 
 (defun romacs-page-last ()
   "Move to the last item."
@@ -659,8 +668,13 @@ tells of, if its state is `running'."
 
 (defconst romacs-page--settings
   '((truncate-lines . nil) (truncate-partial-width-windows . nil) (word-wrap . t) (nobreak-char-display . nil)
-    (line-spacing . 0.2) (cursor-type . nil) (buffer-undo-list . t))
+    (line-spacing . 0.2) (cursor-type . nil) (buffer-undo-list . t)
+    (romacs-ui-field-reach-function . romacs-page--reach-field))
   "How a page's buffer shows its text: (VARIABLE . VALUE).")
+
+(defconst romacs-page--hooks
+  '((text-scale-mode-hook . romacs-page--zoomed) (romacs-ui-field-reading-hook . romacs-list-highlight))
+  "What a page's buffer keeps up with: (HOOK . FUNCTION).")
 
 (define-minor-mode romacs-page-mode
   "Show a page (romacs-page.el) in this buffer and move over its items.
@@ -668,8 +682,8 @@ tells of, if its state is `running'."
   :interactive nil
   (pcase-dolist (`(,variable . ,value) romacs-page--settings)
     (if romacs-page-mode (set (make-local-variable variable) value) (kill-local-variable variable)))
-  (if romacs-page-mode (add-hook 'text-scale-mode-hook #'romacs-page--zoomed nil t)
-    (remove-hook 'text-scale-mode-hook #'romacs-page--zoomed t))
+  (pcase-dolist (`(,hook . ,function) romacs-page--hooks)
+    (if romacs-page-mode (add-hook hook function nil t) (remove-hook hook function t)))
   (romacs-page--zoomed)
   (romacs-list-select-setup (and romacs-page-mode #'romacs-page--selection)))
 

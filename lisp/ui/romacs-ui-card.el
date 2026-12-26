@@ -389,13 +389,14 @@ ID is as `romacs-ui-card's.  Ends in a newline."
   "The pixels of the space NAME, of `romacs-ui-spaces'."
   (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name)))
 
-(defun romacs-ui-field (line id around &optional columns)
+(defun romacs-ui-field (line id around &optional columns ends)
   "LINE, a whole one, as a field to type in, a box that ID names.
 AROUND is the room round it, as `:pad' in `romacs-ui-box', and COLUMNS what
-the box stands in from the sides besides."
+the box stands in from the sides besides.  ENDS is the room over and under
+the line in it, (TOP . BOTTOM), where that is not the usual."
   (romacs-ui-block
    (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
-          :pad (cons (romacs-ui-space 'l) (romacs-ui-space 'm))
+          :pad (let ((l (romacs-ui-space 'l)) (m (romacs-ui-space 'm))) (list l (or (car ends) m) l (or (cdr ends) m)))
           (and columns (list :left columns :inset-right columns)))
    :id (list 'around id) :pad around))
 

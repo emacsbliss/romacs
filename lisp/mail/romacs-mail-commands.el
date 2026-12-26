@@ -49,11 +49,12 @@ point, if there is one.  A view that still shows such mail has none.")
 (defvar romacs-mail-query-history nil "Mail queries read.")
 (defvar romacs-mail-tag-history nil "Mail tags read.")
 
-(defun romacs-mail-read-query (prompt &optional initial on-change allow-empty)
+(defun romacs-mail-read-query (prompt &optional initial on-change allow-empty field)
   "Read a mail query with PROMPT, completing each term; INITIAL is its start.
 ON-CHANGE hears the query as it is typed (`romacs-mail-find-read-query'),
-including empty input when ALLOW-EMPTY is non-nil."
-  (romacs-mail-find-read-query prompt initial on-change allow-empty))
+including empty input when ALLOW-EMPTY is non-nil.  FIELD has it typed in
+the field at the top of the selected window."
+  (romacs-mail-find-read-query prompt initial on-change allow-empty field))
 
 (defun romacs-mail-read-tags (prompt candidates)
   "Read tags with PROMPT, completing over CANDIDATES; a leading +/- is dropped."

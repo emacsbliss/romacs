@@ -164,7 +164,9 @@ on, else `built', or nil when it is unknown."
 why there is none."
   (let ((failure romacs-mail-home--failure))
     (romacs-page-section 'search nil 'field
-                         (list (romacs-page-item '(search) "Search mail" :help "Search mail")
+                         (list (romacs-page-item '(search) "Search mail" :help "Search mail"
+                                                 :note (when-let* ((key (romacs-key-hint-key 'romacs-mail-search)))
+                                                         (propertize (key-description key) 'face 'help-key-binding)))
                                (romacs-page-item 'summary (or failure (romacs-mail-home--format-summary status)) :action nil
                                                  :state (cond (failure 'failed) ((romacs-mail-indexing-p status) 'running)))))))
 
@@ -331,7 +333,8 @@ Then call DONE, if given, with the error or nil."
               romacs-mail-home--counts (make-hash-table :test #'equal)
               romacs-measure 96
               romacs-page-open-function #'romacs-mail-home--open
-              header-line-format '((:eval (romacs-key-hints-after " " romacs-mail-home--hints 'romacs-ui-muted)))
+              header-line-format '((:eval (or (romacs-ui-field-keys 'romacs-ui-muted)
+                                               (romacs-key-hints-after " " romacs-mail-home--hints 'romacs-ui-muted))))
               romacs-mail-context-function (lambda () (list :kind "home" :buffer (buffer-name)))
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (romacs-page-mode)
