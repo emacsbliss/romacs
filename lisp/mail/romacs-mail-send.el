@@ -504,8 +504,9 @@ YANK-ACTION, SEND-ACTIONS and RETURN-ACTION follow `compose-mail'."
         (push (cons "From" from) headers)))
     (message-mail to subject headers continue switch-function
                   yank-action send-actions return-action)
-    (romacs-mail-send--setup-buffer 'compose)
-    (set-buffer-modified-p nil)))
+    (let ((modified (and continue (buffer-modified-p))))
+      (romacs-mail-send--setup-buffer 'compose)
+      (set-buffer-modified-p modified))))
 
 (defun romacs-mail-send--set-from (acc)
   "Set the compose buffer's `From' header from account entry ACC."

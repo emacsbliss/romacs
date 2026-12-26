@@ -388,4 +388,12 @@ Each time it is back as it was left: unmodified, under its name, sent."
           (should (zerop (hash-table-count pending))))
       (delete-process process))))
 
+(ert-deftest romacs-mail-continued-draft-stays-modified ()
+  (romacs-mail-restart-tests--with-drafts
+    (let ((draft (romacs-mail-restart-tests--compose "reader@example.org")))
+      (should (buffer-modified-p))
+      (romacs-mail-compose nil nil nil t)
+      (should (eq (current-buffer) draft))
+      (should (buffer-modified-p)))))
+
 ;;; romacs-mail-restart-tests.el ends here
