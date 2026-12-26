@@ -2413,9 +2413,16 @@ restore on \\[keyboard-quit]."
   (should (equal (romacs-mail-find-combine-query "tag:emacs-devel" "") "tag:emacs-devel"))
   (should (equal (romacs-mail-find-combine-query "tag:emacs-devel" "   ") "tag:emacs-devel"))
   (should (equal (romacs-mail-find-combine-query "tag:emacs-devel" "vibe")
-                 "(tag:emacs-devel) and (vibe)"))
+                 "tag:emacs-devel vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "vibe") "vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "") "*"))
+  ;; In brackets only where what is narrowed would be something else without.
+  (pcase-dolist (`(,part . ,bracketed)
+                 '(("a or b" . t) ("a OR b" . t) ("a or" . t) ("a and" . t) ("a not" . t) ("or a" . t) ("(a" . t) ("a)" . t) (")a(" . t)
+                   ("a b") ("a and b") ("not a") ("-a") ("(a or b) c") ("from:(ann or bob)") ("\"a or b\"") ("subject:\"a or\"") ("oregon order")))
+    (let ((whole (if bracketed (concat "(" part ")") part)))
+      (should (equal (romacs-mail-find-combine-query part "vibe") (concat whole " vibe")))
+      (should (equal (romacs-mail-find-combine-query "vibe" part) (concat "vibe " whole)))))
   (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
@@ -2439,28 +2446,29 @@ restore on \\[keyboard-quit]."
           (romacs-mail-search-filter "vibe")
           (should (eq (current-buffer) buf))
           (should (romacs-mail-tests--wait
-                   (lambda () (equal (romacs-mail-search--query) "(tag:emacs-devel) and (vibe)"))))
+                   (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel vibe"))))
           (should (romacs-mail-search-filtered-p))
-          (should (equal (romacs-mail--all-shown (romacs-mail-search--target)) '("(tag:emacs-devel) and (vibe)" . "1.0000000000000001")))
+          (should (equal (romacs-mail--all-shown (romacs-mail-search--target)) '("tag:emacs-devel vibe" . "1.0000000000000001")))
           (let ((hdr (romacs-mail-tests--list-header)))
-            (should (string-match-p "tag:emacs-devel  / vibe" hdr))
+            ;; The buffer's name beside it has the query.
+            (should (string-prefix-p (concat (string-trim-right (romacs-mail-icon 'search 'romacs-mail-section)) " / vibe · L ") (string-trim-left hdr)))
             (should (string-match-p "L clear filter" hdr)))
           ;; Re-filtering replaces the filter over the base query (never stacks parentheses).
           (romacs-mail-search-filter "local")
           (should (eq (current-buffer) buf))
           (should (romacs-mail-tests--wait
-                   (lambda () (equal (romacs-mail-search--query) "(tag:emacs-devel) and (local)"))))
+                   (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel local"))))
           ;; Filter by tag in place; empty tag clears cleanly without broken `tag:' or `and ()'.
           (romacs-mail-search-filter-by-tag "patch")
           (should (romacs-mail-tests--wait
-                   (lambda () (equal (romacs-mail-search--query) "(tag:emacs-devel) and (tag:patch)"))))
+                   (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel tag:patch"))))
           (romacs-mail-search-filter-by-tag "")
           (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel"))))
           (should-not (romacs-mail-search-filtered-p))
           ;; A filter typed and given up leaves the filter and selected thread there were (S23), and asks nothing.
           (romacs-mail-search-filter "vibe")
           (should (romacs-mail-tests--wait
-                   (lambda () (equal (romacs-mail-search--query) "(tag:emacs-devel) and (vibe)"))))
+                   (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel vibe"))))
           (romacs-list-next 1)
           (romacs-mail-point-seen)
           (should (equal (plist-get (romacs-mail-search--current-meta) :thread) "m2@example.org"))
@@ -2470,7 +2478,7 @@ restore on \\[keyboard-quit]."
                        (should allow-empty)
                        (funcall on-change "temp")
                        (should (romacs-mail-tests--wait (lambda () (romacs-mail-tests--shown-p "temp"))))
-                       (should (equal (with-current-buffer (window-buffer) (romacs-mail-search--query)) "(tag:emacs-devel) and (temp)"))
+                       (should (equal (with-current-buffer (window-buffer) (romacs-mail-search--query)) "tag:emacs-devel temp"))
                        (setq fake-requests nil)
                        (signal 'quit nil))))
             (should (condition-case nil (progn (call-interactively #'romacs-mail-search-filter) nil) (quit t))))
@@ -2478,7 +2486,7 @@ restore on \\[keyboard-quit]."
           (should (romacs-mail-search-state-settled-p romacs-mail-search--state))
           (accept-process-output nil 0.05)
           (should-not (assoc "search" fake-requests))
-          (should (equal (romacs-mail-search--query) "(tag:emacs-devel) and (vibe)"))
+          (should (equal (romacs-mail-search--query) "tag:emacs-devel vibe"))
           (should (equal (plist-get (romacs-mail-search--current-meta) :thread) "m2@example.org"))
           ;; S22: `*` refuses bulk tagging while a legacy row-view filter is active.
           (setq romacs-list-rows--view (list :filter "stray" :cells '(1)))
@@ -2488,7 +2496,7 @@ restore on \\[keyboard-quit]."
           (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel"))))
           (should-not (romacs-mail-search-filtered-p))
           (should-not romacs-list-rows--view)
-          (should-not (string-match-p "/ " (romacs-mail-tests--list-header))))))))
+          (should-not (string-match-p "clear filter" (romacs-mail-tests--list-header))))))))
 
 (ert-deftest romacs-mail-filter-races-errors-and-narrow-headers ()
   "Filter edge cases: `L' supersedes a pending filter, `g' refreshes a pending clear, narrow headers
@@ -2717,7 +2725,7 @@ refresh, and legacy row-view clearing."
                      (should (romacs-mail-tests--wait (lambda () (romacs-mail-tests--shown-p "temp"))))
                      (signal 'quit nil))))
           (should (condition-case nil (progn (call-interactively #'romacs-mail-search-filter) nil) (quit t))))
-        (should (equal (car (romacs-mail-search-state-asked romacs-mail-search--state)) "(tag:fresh-fail) and (tag:patch)"))
+        (should (equal (car (romacs-mail-search-state-asked romacs-mail-search--state)) "tag:fresh-fail tag:patch"))
         (dolist (r (nreverse held-replies)) (romacs-agent-rpc-send fake-peer r))
         (should (romacs-mail-tests--wait
                  (lambda () (and (null (romacs-mail-search-state-asked romacs-mail-search--state))
@@ -2845,7 +2853,7 @@ what that says without its quotes."
       (save-window-excursion
         (romacs-mail-search "tag:inbox")
         (romacs-mail-search-filter-by-tag "team(dev)")
-        (should (equal (romacs-mail-search-state-query romacs-mail-search--state) (concat "(tag:inbox) and (" term ")")))
+        (should (equal (romacs-mail-search-state-query romacs-mail-search--state) (concat "tag:inbox " term)))
         (cl-letf (((symbol-function 'romacs-mail-search) (lambda (query) (setq searched query))))
           (romacs-mail-search-by-tag "team(dev)"))
         (should (equal searched term))
@@ -3241,13 +3249,13 @@ Why a row matched before its thread changed is not why it does now."
             ;; Narrowed by what is not whole: the list says so and stays, all of it.
             (romacs-mail-search--run "one m" nil t)
             (idle)
-            (romacs-mail-search--run "(one m) and (()" "(" t)
+            (romacs-mail-search--run "one m (()" "(" t)
             (idle)
             (setq asked nil)
             (romacs-mail-search-filter "(")
             (should (romacs-mail-tests--wait (lambda () (cdr asked))))
             (idle)
-            (should (equal (nreverse asked) '(("(one m) and (()" nil) ("one m" nil))))
+            (should (equal (nreverse asked) '(("one m (()" nil) ("one m" nil))))
             (should (equal said '("Search error: nothing after it")))
             (should (equal (rows) '("one m" (1))))
             (should-not (romacs-mail-search-filtered-p)))
@@ -3260,7 +3268,7 @@ Why a row matched before its thread changed is not why it does now."
             (should (equal (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)) '(1)))
             (should-error (romacs-mail-point) :type 'user-error)
             (if data (fake-send-event "changed" (romacs-agent-rpc-object "threads" [1])) (revert-buffer))
-            (should (romacs-mail-tests--wait (lambda () (equal (rows) '("(one m) and (two)" (2))))))
+            (should (romacs-mail-tests--wait (lambda () (equal (rows) '("one m two" (2))))))
             (romacs-mail-search-clear-filter)
             (should (romacs-mail-tests--wait (lambda () (equal (rows) '("one m" (1))))))))))))
 

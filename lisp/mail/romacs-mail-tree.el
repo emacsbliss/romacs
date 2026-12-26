@@ -562,6 +562,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (romacs-mail-tree--thread)
   (romacs-mail-tree--set-filter text)
   (romacs-mail-view-await "filter"))
+(put 'romacs-mail-tree-filter :advertised-binding [?/])
 
 (defun romacs-mail-tree-filter-by-tag (tag)
   "Show the messages tagged TAG, read from this thread's tags; empty clears."
@@ -600,8 +601,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
          (terms (romacs-mail-tree--marked-terms))
          (buf (romacs-mail-tree--viewer-buffer)))
     (pop-to-buffer-same-window buf)
-    (romacs-mail-show-message-in buf id tree terms
-                                 (romacs-mail-tree--viewer-ops tree))))
+    (romacs-mail-show-message-in buf id tree terms (romacs-mail-tree--viewer-ops tree))))
 
 (defun romacs-mail-tree-reply ()
   "Reply to all recipients of the message at point."
@@ -785,8 +785,7 @@ QUERY, the search it was found by, marks the messages it matches."
       ;; Opened anew, a buried tree forgets how it was narrowed.
       (romacs-mail-tree--narrow nil nil)
       ;; No fold hides what a search found.
-      (when romacs-mail-tree--query
-        (setq romacs-mail-tree--collapsed nil))
+      (when romacs-mail-tree--query (setq romacs-mail-tree--collapsed nil))
       (romacs-mail-view-forget "filter"))
     (pop-to-buffer-same-window buf)
     (with-current-buffer buf

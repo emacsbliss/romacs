@@ -125,7 +125,14 @@ query while that is typed in its field."
 typed in a prompt over the header line, which says so, nor before a restored
 list is shown."
   (unless (or (eq romacs-mail-search-typing-over 'prompt) (romacs-desktop-view-unseen-p))
-    (romacs-mail-search-field-draw (romacs-mail-search--says-base) (romacs-mail-search-filtered-p) romacs-mail-search--field-map)))
+    (romacs-mail-search-field-draw (romacs-mail-search--says-base) (romacs-mail-search-filtered-p)
+                                   (romacs-mail-search-state-count romacs-mail-search--state) romacs-mail-search--field-map)))
+
+(defun romacs-mail-search--fit ()
+  "Draw what is as wide as this list's windows are, or as large: its field, and
+what is said without rows."
+  (romacs-mail-search--draw-field)
+  (when (romacs-mail-search--none-p) (romacs-list-rows-redraw)))
 
 (defun romacs-mail-search--reach-field ()
   "Have the selected window show this list's field, and return that it does."
@@ -151,7 +158,7 @@ list's filter stay.  The list is QUERY's once its rows show."
           romacs-mail-search--state (romacs-mail-search-state-landed romacs-mail-search--state romacs-mail--conn (cdr romacs-mail-search--slot))))
   (let* ((db (or (romacs-mail-index-db) (error "Mail SQLite index is not open")))
          (where (gethash "where" result)) (args (gethash "args" result))
-         (terms (gethash "terms" result)) (total (gethash "total" result))
+         (terms (gethash "terms" result)) (total (gethash "total" result)) (total (and (integerp total) total))
          (shown (list db query (gethash "from" result) (list (gethash "mail" result) (gethash "mails" result))
                       (and (stringp where) (not (string-empty-p where)) where)
                       (and (vectorp args) (append args nil)) (gethash "thread" result)))
@@ -165,7 +172,8 @@ list's filter stay.  The list is QUERY's once its rows show."
      source shown (gethash "seen" result) terms hits
      (romacs-mail-search-state-answered
       romacs-mail-search--state (or total (if (romacs-mail-search--none-p) 0))
-      (and romacs-mail-search--slot (integerp total) (> total romacs-mail-search-live-limit))))
+      (and romacs-mail-search--slot total (nth 2 (romacs-mail-search-state-asked romacs-mail-search--state))
+           (> total romacs-mail-search-live-limit))))
     (romacs-desktop-view-settle)))
 
 (defun romacs-mail-search--shows (source shown seen terms hits state)
@@ -415,6 +423,8 @@ list is as it was."
       (romacs-mail-search--set-filter filter))
     (romacs-mail-search--taken size new)))
 
+(put 'romacs-mail-search-filter :advertised-binding [?/]) ; `l' looks like a 1.
+
 (defun romacs-mail-search-clear-filter ()
   "Clear any active filter and restore the unfiltered base search."
   (interactive nil romacs-mail-search-mode)
@@ -559,14 +569,14 @@ persists in the image, as `romacs-option-save' does."
               romacs-mail-context-function #'romacs-mail-search--view-context
               romacs-mail-next-function #'romacs-list-next
               header-line-format '(:eval (romacs-mail-search--header-line))
-              romacs-list-empty-function (lambda () (propertize "No matching threads." 'face 'romacs-mail-muted))
+              romacs-list-empty-function #'romacs-mail-search-field-none
               romacs-mail-point-row-function #'romacs-mail-search--row romacs-mail-point-keep-function #'romacs-mail-search--keep-place
               romacs-mail-point-refuses-function (lambda () (romacs-mail-search-state-refuses romacs-mail-search--state))
               revert-buffer-function (lambda (&rest _) (romacs-mail-search-refresh)))
   (romacs-mail-point-guard #'romacs-mail-search--at-point)
   (add-hook 'romacs-list-highlight-hook (lambda () (when romacs-mail-search--shown (romacs-mail-point-drawn))) nil t)
   (add-hook 'window-size-change-functions #'romacs-mail-search--resized nil t)
-  (add-hook 'text-scale-mode-hook #'romacs-mail-search--draw-field nil t)
+  (add-hook 'text-scale-mode-hook #'romacs-mail-search--fit nil t)
   (romacs-mail-find-track-row))
 
 (put 'romacs-mail-search-mode 'romacs-mail-keep-index-open t)
@@ -581,7 +591,7 @@ persists in the image, as `romacs-option-save' does."
   "Lay the list in WINDOW out again when its width crosses into narrow or out,
 and its field for any width."
   (with-current-buffer (window-buffer window)
-    (when romacs-mail-search--state (romacs-mail-search--draw-field))
+    (when romacs-mail-search--state (romacs-mail-search--fit))
     (when (and romacs-mail-search--source (romacs-mail-search--fit-columns))
       (romacs-list-rows-redraw))))
 
@@ -637,7 +647,14 @@ there are threads."
       (if (or filter (and base (buffer-live-p page) (romacs-mail-search-state-filter (buffer-local-value 'romacs-mail-search--state page))))
           (romacs-mail-search--run query (and base filter) t)
         (romacs-mail-search--become (romacs-mail-search-state-dropped romacs-mail-search--state))
+        (when base (romacs-mail-search--say-count minibuffer page))
         (romacs-mail-search-typing-back typing t)))))
+
+(defun romacs-mail-search--say-count (minibuffer list)
+  "Say beside what is typed in MINIBUFFER how many threads LIST has, which shows
+under it."
+  (when (buffer-live-p list)
+    (romacs-mail-find-status (romacs-mail-search-state-count (buffer-local-value 'romacs-mail-search--state list)) minibuffer)))
 
 (defun romacs-mail-search-read (prompt &optional initial base)
   "Read a query with PROMPT (INITIAL its start), or with BASE, the query of this
@@ -651,9 +668,12 @@ nothing was changed."
    (lambda ()
      (romacs-mail-search-typing-read
       (lambda (typing)
-        (let ((field (romacs-mail-search-typing-field typing)))
-          (romacs-mail-read-query prompt initial (apply-partially #'romacs-mail-search--typed typing base) t
-                                  (if (and field base) (romacs-mail-search-field-lead base) field))))))))
+        (let ((field (romacs-mail-search-typing-field typing)) (list (current-buffer)))
+          (minibuffer-with-setup-hook
+              ;; It starts with what this list has.
+              (:append (lambda () (when (or base initial) (romacs-mail-search--say-count (current-buffer) list))))
+            (romacs-mail-read-query prompt initial (apply-partially #'romacs-mail-search--typed typing base) t
+                                    (if (and field base) (romacs-mail-search-field-lead base) field)))))))))
 
 (defun romacs-mail-search--take-typed (preview base filter)
   "Have this list show what PREVIEW, a buffer or nil, does if that is the threads
@@ -712,7 +732,7 @@ until that is answered, what the answer will have there."
   (romacs-mail-search-typing-resize (current-buffer) size)
   (when (eq (window-buffer) (current-buffer))
     ;; As wide as this window has it, which the list may be new to.
-    (romacs-mail-search--draw-field)
+    (romacs-mail-search--fit)
     (when (and size new) (romacs-list-rows-show-first)))
   (if (romacs-mail-search-state-own-p romacs-mail-search--state) (romacs-mail-point-chosen)
     (romacs-mail-view-await "search")))

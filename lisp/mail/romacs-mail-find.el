@@ -433,7 +433,8 @@ taken with the completion UI's insert."
      (if field
          (romacs-ui-field-read (romacs-mail-find--table) 'romacs-mail-query-history initial
                                :lead (and (stringp field) field) :hint #'romacs-mail-find--hint :keys (lambda () romacs-mail-find--keys)
-                               :note (lambda () (unless (string-empty-p (minibuffer-contents-no-properties))
+                               ;; With nothing typed there is only what that narrows.
+                               :note (lambda () (unless (and (not (stringp field)) (string-empty-p (minibuffer-contents-no-properties)))
                                                (list romacs-mail-find--note))))
        (romacs-mail-find-over-window
         (lambda () (completing-read prompt (romacs-mail-find--table) nil nil initial 'romacs-mail-query-history)))))))
@@ -489,7 +490,22 @@ be long, is said after the input, which stays where it was."
     (cond
      ((or (null filter) (string-empty-p filter)) (if (string-empty-p base) "*" base))
      ((or (string-empty-p base) (equal base "*")) filter)
-     (t (format "(%s) and (%s)" base filter)))))
+     (t (concat (romacs-mail-find--in-brackets base) " " (romacs-mail-find--in-brackets filter))))))
+
+(defun romacs-mail-find--in-brackets (query)
+  "QUERY as a part of one that all of its parts narrow: in brackets if it would
+mean something else without, having an `or' or being half typed."
+  (let ((depth 0) (at 0) (words nil) (torn nil))
+    (while (setq at (string-match "[^ \t\n\f\r]" query at))
+      (pcase (aref query at)
+        (?\( (push "" words) (cl-incf depth) (cl-incf at))
+        (?\) (when (< (cl-decf depth) 0) (setq torn t)) (cl-incf at))
+        (_ (let ((end (romacs-mail-find--term-end query at)))
+             (when (= depth 0) (push (downcase (substring query at end)) words))
+             (setq at end)))))
+    (if (or torn (/= depth 0) (member "or" words) (member (car (last words)) '("and" "or")) (member (car words) '("and" "or" "not")))
+        (concat "(" query ")")
+      query)))
 
 (defun romacs-mail-find-escape-header (text)
   "Escape literal `%' in header-line TEXT so `format-mode-line' keeps it literal."
@@ -525,8 +541,9 @@ be long, is said after the input, which stays where it was."
 (defun romacs-mail-find-search-lead (icon base filter badge-face p-str b-str avail)
   "Build search header-line lead (ICON, BASE, FILTER, P-STR, B-STR) in AVAIL.
 It is no larger than the keys beside it: it comes and goes as the list
-scrolls, and a header line that grew with it would move the rows."
-  (let* ((face '(bold romacs-mail-subject))
+scrolls, and a header line that grew with it would move the rows.
+Nothing is said without BASE and FILTER."
+  (let* ((face '(bold romacs-mail-subject)) (icon (if (or filter (not (string-empty-p base))) icon ""))
          (icon-str (if (or (string-empty-p icon) (and filter (< avail 9))) " " (concat " " icon " ")))
          (lead-avail (max 0 (- avail (string-width icon-str))))
          (min-badge (if filter (min lead-avail 8) 0))
@@ -538,7 +555,8 @@ scrolls, and a header line that grew with it would move the rows."
          (base-room (if filter (max 0 (min (/ rem 2) (- rem min-badge))) rem))
          (base-fit (if (> base-room 0) (romacs-mail-truncate-width base base-room) ""))
          (badge (if filter (romacs-mail-find-compact-filter filter (- rem (string-width base-fit)) (or badge-face face)) "")))
-    (concat icon-str (propertize base-fit 'face face) badge suffix)))
+    (concat icon-str (propertize base-fit 'face face)
+            (replace-regexp-in-string "\\` +" (if (string-empty-p base-fit) "" " ") badge) suffix)))
 
 (defun romacs-mail-find-min-badge-width (filter only query avail)
   "Minimum columns to reserve for active FILTER, ONLY, or QUERY within AVAIL."

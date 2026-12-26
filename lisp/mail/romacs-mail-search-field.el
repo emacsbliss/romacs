@@ -28,22 +28,39 @@ muted and cut to a third of the list."
   (propertize (concat (romacs-mail-truncate-width base (max 8 (/ (romacs-list-columns (current-buffer)) 3))) " / ")
               'face 'romacs-ui-muted))
 
-(defun romacs-mail-search-field-draw (base filter keymap)
+(defun romacs-mail-search-field-draw (base filter count keymap)
   "Have the field over this list say BASE, its query, and FILTER, what that is
-narrowed by, or nil.  KEYMAP has what the mouse does there."
-  (romacs-list-rows-frame
-   'head (propertize (romacs-page-field-over (concat (romacs-ui-field-mark) (and filter (romacs-mail-search-field-lead base)) (or filter base) "\n")
-                                             romacs-mail-find-measure)
-                     'keymap keymap 'pointer 'hand 'help-echo "Edit this search")))
+narrowed by, or nil, and COUNT, how many threads it has, where there is room for
+it: at the right, as while it is typed in.  KEYMAP has what the mouse does
+there."
+  (let* ((line (concat (romacs-ui-field-mark) (and filter (romacs-mail-search-field-lead base)) (or filter base)))
+         (left (- (romacs-page-field-columns romacs-mail-find-measure) (string-width line) (string-width count))))
+    (romacs-list-rows-frame
+     'head (propertize (romacs-page-field-over
+                        (concat line (and (not (string-empty-p count)) (> left 3)
+                                          (romacs-ui-field-at-right (propertize count 'face 'romacs-ui-muted) 0))
+                                "\n")
+                        romacs-mail-find-measure)
+                       'keymap keymap 'pointer 'hand 'help-echo "Edit this search"))))
+
+(defun romacs-mail-search-field-none ()
+  "What a list without rows says, from its field's left edge on."
+  (romacs-ui-block (propertize "No matching threads." 'face 'romacs-mail-muted)
+                   :id 'none :pad (list (romacs-page-field-edge romacs-mail-find-measure) 0 0 0)))
 
 (defun romacs-mail-search-field-header (base filter pending asked busy commands)
   "The header line of a list of BASE's threads: the keys of COMMANDS, first
-things first, and, where its field is out of sight, what that says.  FILTER is
+things first, and, where its field is out of sight, what that says, less a BASE
+the buffer's name has.  FILTER is
 what narrows them, or nil, PENDING if it does not yet; the first command is
 then to clear it.  ASKED says that threads are still to come, and
 BUSY that the daemon works."
   (let* ((window (if (eq (window-buffer) (current-buffer)) (selected-window) (get-buffer-window)))
-         (width (if window (window-body-width window) (frame-width)))
+         (width (cond ((not window) (frame-width))
+                      ;; Drawn as large as the list.
+                      ((= 0 (romacs-ui-zoom)) (window-body-width window))
+                      ((/ (window-body-width window t) (default-font-width)))))
+         (base (if (string-search (concat ": " base "*") (buffer-name)) "" base))
          (clear (if filter (string-width (romacs-key-hints (take 1 commands) 'romacs-mail-muted width)) 0))
          (more (if asked (propertize " ..." 'face 'romacs-mail-count) "")) (mark (if busy (concat " " (romacs-working-mark 4)) ""))
          (lead (if (and window (romacs-list-rows-headed-p window)) (concat more mark)
@@ -52,7 +69,8 @@ BUSY that the daemon works."
          (room (- width (string-width lead) 4))
          (hints (if (> room 6) (romacs-key-hints commands 'romacs-mail-muted room) "")))
     (romacs-mail-find-escape-header
-     (cond ((string-empty-p hints) lead) ((string-empty-p lead) (concat " " hints)) (t (concat lead "   " hints))))))
+     (cond ((string-empty-p hints) lead) ((string-blank-p lead) (concat " " hints))
+           (t (concat lead (propertize " · " 'face 'romacs-mail-muted) hints))))))
 
 (provide 'romacs-mail-search-field)
 ;;; romacs-mail-search-field.el ends here

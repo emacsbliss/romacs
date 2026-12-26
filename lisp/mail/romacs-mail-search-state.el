@@ -109,6 +109,10 @@ can be found, or that this is not known yet."
         ((romacs-mail-search-state-total state) (romacs-counted (romacs-mail-search-state-total state) "thread"))
         ("")))
 
+(defun romacs-mail-search-state-count (state)
+  "How many threads STATE's list has, as `romacs-mail-search-state-says' has it."
+  (if (romacs-mail-search-state-error state) "" (romacs-mail-search-state-says state)))
+
 (defun romacs-mail-search-state-next (state)
   "The ask to make now that STATE's has its answer, or nil."
   (and (romacs-mail-search-state-stale state)
