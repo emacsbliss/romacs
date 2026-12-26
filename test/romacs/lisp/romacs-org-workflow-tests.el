@@ -160,3 +160,19 @@
     (should (equal cell "find . -name '*foo*' → a -> b"))
     (should (eq (get-text-property 0 'face cell) 'org-code))
     (should (eq (get-text-property (1- (length cell)) 'face cell) 'org-verbatim))))
+
+(ert-deftest romacs-org-refresh-diary-holidays ()
+  (let* ((file (make-temp-file "holiday" nil ".org" "* Holidays\n%%(org-calendar-holiday)\n"))
+         (org-agenda-files (list file))
+         (org-agenda-start-on-weekday nil)
+         (calendar-holidays nil))
+    (unwind-protect
+        (save-window-excursion
+          (org-agenda-list nil "2027-12-25" 1)
+          (should-not (string-search "New holiday" (buffer-string)))
+          (setq calendar-holidays '((holiday-fixed 12 25 "New holiday")))
+          (org-agenda-list nil "2027-12-25" 1)
+          (should (string-search "New holiday" (buffer-string))))
+      (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
+      (when (get-buffer "*Org Agenda*") (kill-buffer "*Org Agenda*"))
+      (delete-file file))))
