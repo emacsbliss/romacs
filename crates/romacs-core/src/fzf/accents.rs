@@ -35,10 +35,66 @@ fn strip_code(code: u32, emit: &mut impl FnMut(u32)) {
     }
 }
 
+/// Whether CODE is the same without its accents.
+#[inline]
+fn stays(code: u32) -> bool {
+    match NEAR.get(code as usize) {
+        Some(&one) => one == code,
+        None => {
+            let (mut same, mut count) = (true, 0);
+            read_code(code, &mut |one| {
+                same &= one == code;
+                count += 1;
+            });
+            same && count == 1
+        }
+    }
+}
+
 fn read_code(code: u32, emit: &mut impl FnMut(u32)) {
     match char::from_u32(code) {
         Some(c) => strip_char(c, &mut |c| emit(u32::from(c))),
         None => emit(code),
+    }
+}
+
+/// What characters of one or two bytes are without their accents and case, by
+/// code, in one lookup.  What folds case is the caller's, so it is the
+/// caller's to keep as long as that stays the same.
+#[derive(Default)]
+pub struct Folded(Vec<Option<[u32; 2]>>);
+
+impl Folded {
+    /// Add CODES without their accents to ORIGINAL, and those as FOLD has
+    /// them to FOLDED.
+    fn read<E>(&mut self, codes: impl Iterator<Item = u32>, [original, folded]: [&mut Vec<u32>; 2],
+               mut fold: impl FnMut(u32) -> Result<u32, E>) -> Result<(), E> {
+        for code in codes {
+            if let Some(&Some([plain, lower])) = self.0.get(code as usize) {
+                original.push(plain);
+                folded.push(lower);
+                continue;
+            }
+            let start = original.len();
+            strip_code(code, &mut |code| original.push(code));
+            for &plain in &original[start..] {
+                folded.push(fold(plain)?);
+            }
+            if let ([plain], Some(&lower)) = (&original[start..], folded.last()) {
+                self.keep(code, [*plain, lower]);
+            }
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn keep(&mut self, code: u32, read: [u32; 2]) {
+        if self.0.is_empty() {
+            self.0.resize(NEAR.len(), None);
+        }
+        if let Some(place) = self.0.get_mut(code as usize) {
+            *place = Some(read);
+        }
     }
 }
 
@@ -113,30 +169,40 @@ impl Accentless {
 }
 
 impl Corpus {
-    /// Add CODES without their accents to the candidate being appended.
-    pub fn extend_accentless(&mut self, codes: impl Iterator<Item = u32>) {
+    /// Add CODES without their accents to the candidate being appended, and
+    /// folded too when there is a FOLD, whose answers are kept in its table.
+    ///
+    /// # Errors
+    /// What FOLD returns.
+    pub fn extend_accentless<E>(&mut self, codes: impl Iterator<Item = u32>,
+                                fold: Option<(&mut Folded, impl FnMut(u32) -> Result<u32, E>)>) -> Result<(), E> {
+        if let Some((kept, fold)) = fold {
+            return kept.read(codes, [&mut self.original, &mut self.folded], fold);
+        }
         for code in codes {
             strip_code(code, &mut |code| self.original.push(code));
         }
+        Ok(())
     }
 
     /// Keep the candidate being appended, whose codes are in ORIGINAL, without
-    /// its accents too, before [`Self::end`].  The corpus those are in, for
-    /// the caller to fold what it has just been given; None when there are none.
-    pub fn strip(&mut self) -> Option<&mut Self> {
+    /// its accents too when it has any, before [`Self::end`].  FOLD is as
+    /// [`Self::extend_accentless`] has it.
+    ///
+    /// # Errors
+    /// What FOLD returns.
+    pub fn strip<E>(&mut self, fold: Option<(&mut Folded, impl FnMut(u32) -> Result<u32, E>)>) -> Result<(), E> {
         let start = self.bounds.last().map_or(0, |&(_, end)| end);
         let written = &self.original[start..];
-        let texts = self.accentless.texts.get_or_insert_default();
-        let from = texts.original.len();
-        texts.extend_accentless(written.iter().copied());
-        if texts.original[from..] == *written {
-            texts.original.truncate(from);
-            return None;
+        if written.iter().all(|&code| stays(code)) {
+            return Ok(());
         }
+        let texts = self.accentless.texts.get_or_insert_default();
         self.accentless.places.resize(self.bounds.len(), AS_WRITTEN);
-        self.accentless.places.push(u32::try_from(texts.bounds.len()).ok()?);
+        self.accentless.places.push(u32::try_from(texts.bounds.len()).unwrap_or(AS_WRITTEN));
+        texts.extend_accentless(written.iter().copied(), fold)?;
         texts.end();
-        Some(texts)
+        Ok(())
     }
 
     /// Whether QUERY, which candidate I matches, matches it as typed.
