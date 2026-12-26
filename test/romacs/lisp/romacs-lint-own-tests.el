@@ -33,6 +33,21 @@ They are the Lisp of a tree of their own, each below a first line."
                                                 (format "%d %s: %s" line level (car (split-string text "; fix: ")))))))
       (delete-directory root t))))
 
+(ert-deftest romacs-lint-own-tests-git-repository ()
+  (let* ((bad "(defun git-test--bad (root) (process-lines \"git\" \"-C\" root \"status\"))")
+         (found (romacs-lint-own-tests--said
+                 "Git hook"
+                 (list "lisp/ui/romacs-git-test.el" bad
+                       "(defun git-test--apply (root args) (let ((default-directory root)) (apply #'call-process \"git\" nil t nil args)))"
+                       "(defun git-test--safe (root) (let ((process-environment (append vc-git-redirecting-variables process-environment))) (process-lines \"git\" \"-C\" root \"status\")))"
+                       "(defun git-test--plain () (process-lines \"git\" \"--version\"))"
+                       "(defun git-test--quoted () '(process-lines \"git\" \"-C\" root \"status\"))")
+                 (list "lisp/ui/inherited.el" bad))))
+    (should (= (length found) 2))
+    (dolist (item found)
+      (should (equal (car item) "romacs-git-test"))
+      (should (string-match-p "hint: .*git-test--\\(bad\\|apply\\)" (cadr item))))))
+
 (ert-deftest romacs-lint-own-tests-declared-library ()
   "A library the file loads needs no declaration, one that may be missing does."
   (should (equal (romacs-lint-own-tests--said
