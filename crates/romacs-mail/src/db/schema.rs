@@ -157,6 +157,7 @@ pub fn open_writer_telling(path: &Path, upgrading: impl FnOnce()) -> Result<Conn
     crate::db::split::name_mails(&mut conn)?;
     conn.execute_batch(crate::db::split::UNSORTED_INDEX)?;
     crate::db::migrate::upgrade(&mut conn)?;
+    crate::db::mailbox::backfill(&mut conn, false)?;
     Ok(conn)
 }
 

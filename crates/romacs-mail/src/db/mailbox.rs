@@ -1,9 +1,13 @@
 //! An address occurs once per role and message, independent of how it is displayed.
 //! A writer from before mailboxes leaves its new messages queued for the next upgrade.
 
-use crate::mime::Mailboxes;
+use crate::db::files::{PATHS, par_map, paths, read_headers};
+use crate::db::index::parse_one_file;
+use crate::db::name::name;
+use crate::mime::{Mailboxes, headers_for_index};
 use crate::model::MailError;
 use rusqlite::{Connection, TransactionBehavior, params};
+use std::path::Path;
 
 pub(crate) const FROM: i64 = 0;
 pub(crate) const TO: i64 = 1;
@@ -36,7 +40,7 @@ END;
 INSERT INTO mailbox_pending (message_id) SELECT id FROM messages;
 ";
 
-pub(super) fn installed(conn: &Connection) -> Result<bool, MailError> {
+fn installed(conn: &Connection) -> Result<bool, MailError> {
     Ok(conn.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mailboxes'")?.exists([])?)
 }
 
@@ -65,4 +69,85 @@ pub(super) fn store(conn: &Connection, id: i64, boxes: &Mailboxes) -> Result<(),
     }
     conn.prepare_cached("DELETE FROM mailbox_pending WHERE message_id = ?1")?.execute([id])?;
     Ok(())
+}
+
+/// Only rows left by an older writer need upgrading. Missing files get another
+/// chance at a rescan, without announcing an upgrade on every start.
+pub(super) fn needs_upgrade(conn: &Connection) -> Result<bool, MailError> {
+    Ok(!installed(conn)? || conn.prepare("SELECT 1 FROM mailbox_pending WHERE unreadable = 0")?.exists([])?)
+}
+
+struct Pending {
+    id: i64,
+    thread: i64,
+    name: String,
+    from: String,
+    to: String,
+    cc: String,
+    paths: Vec<String>,
+}
+
+impl Pending {
+    /// Display text cannot tell a bare address from a quoted name alone. Look
+    /// for the file that supplied the indexed headers, even among copies of
+    /// one mail that differ in their recipients.
+    fn read(&self) -> Option<Mailboxes> {
+        self.paths.iter().find_map(|path| {
+            let parsed = headers_for_index(&read_headers(path)?);
+            if parsed.from_addr != self.from || parsed.to_addr != self.to || parsed.cc_addr != self.cc {
+                return None;
+            }
+            if parsed.message_id.is_empty() {
+                // A message without an ID is identified by its complete file.
+                let file = parse_one_file("", Path::new(path))?;
+                return (file.name == self.name).then_some(file.parsed.mailboxes);
+            }
+            (name(&parsed.message_id, &parsed.senders, parsed.date) == self.name).then_some(parsed.mailboxes)
+        })
+    }
+}
+
+/// A bounded set of messages and paths. Never hold the entire Maildir in memory.
+fn batch(conn: &Connection, after: i64, retry: bool) -> Result<Vec<Pending>, MailError> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT m.id, m.thread_id, m.name, m.from_addr, m.to_addr, m.cc_addr, {PATHS}
+         FROM mailbox_pending p JOIN messages m ON m.id = p.message_id
+         WHERE p.message_id > ?1 AND (p.unreadable = 0 OR ?2)
+         ORDER BY p.message_id LIMIT 4096"
+    ))?;
+    let rows = stmt.query_map(params![after, retry], |r| {
+        Ok(Pending {
+            id: r.get(0)?, thread: r.get(1)?, name: r.get(2)?, from: r.get(3)?,
+            to: r.get(4)?, cc: r.get(5)?, paths: paths(&r.get::<_, String>(6)?),
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// At startup, index what older builds wrote. A rescan also retries unreadable
+/// files and reports the threads whose mailboxes have become searchable.
+pub(super) fn backfill(conn: &mut Connection, retry: bool) -> Result<Vec<i64>, MailError> {
+    if !conn.prepare("SELECT 1 FROM mailbox_pending WHERE unreadable = 0 OR ?1")?.exists([retry])? {
+        return Ok(Vec::new());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut changed = Vec::new();
+    let mut after = 0;
+    loop {
+        let rows = batch(&tx, after, retry)?;
+        let Some(last) = rows.last() else { break };
+        after = last.id;
+        for (row, boxes) in rows.iter().zip(par_map(&rows, Pending::read)) {
+            if let Some(boxes) = boxes {
+                store(&tx, row.id, &boxes)?;
+                if retry {
+                    changed.push(row.thread);
+                }
+            } else if !retry {
+                tx.prepare_cached("UPDATE mailbox_pending SET unreadable = 1 WHERE message_id = ?1")?.execute([row.id])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(changed)
 }
