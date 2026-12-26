@@ -672,7 +672,7 @@ when EWOC deletes and reinserts that row."
   "Show SESSION's active workers at AT, inside a chat write."
   (let* ((crew (romacs-agent-crew session)) (version (if crew (romacs-agent-crew-version crew) 0))
          (since (romacs-agent-round-at session))
-         (width (romacs-agent-log-fit-width))
+         (width (romacs-agent-log-fit-known-width))
          (style (list width truncate-string-ellipsis (romacs--keymap-generation) since))
          (same (equal style romacs-agent-log-activity--format))
          (changes (and same (romacs-agent-ui-worker-change session romacs-agent-log-activity--version))))

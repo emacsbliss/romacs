@@ -681,7 +681,7 @@ The line itself has the state's colour only where light moves on it."
       (romacs-agent-log-foot-place)
       (romacs-agent-composer-refresh-foot (current-buffer)))))
 
-(defun romacs-agent-log--activity-refresh (&optional _window)
+(defun romacs-agent-log--activity-refresh ()
   "Show the round's threads and the active subagents above the divider."
   (when romacs-agent-log--input
     (save-restriction
@@ -692,9 +692,7 @@ The line itself has the state's colour only where light moves on it."
         (romacs-agent-log--writing
           (romacs-agent-log-activity-set romacs-agent-log--session end)
           (set-marker romacs-agent-log--end end))
-        (when (romacs-agent-log-activity-bounds)
-          (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
-          (romacs-agent-log--tick-start))
+        (when (romacs-agent-log-activity-bounds) (romacs-agent-log--tick-start))
         (cond ((not (eq (null prior) (null (romacs-agent-log-activity-bounds)))) (romacs-agent-log--separator t))
               ((/= text (buffer-chars-modified-tick)) (romacs-agent-log-foot-keep-down)))))))
 
@@ -710,7 +708,7 @@ more (`romacs-agent-log--offer-moved')."
     (when (or force (not (equal-including-properties jobs romacs-agent-log--jobs))
               (not (equal doing romacs-agent-log--state))
               (not (equal-including-properties rows romacs-agent-log--rows)))
-      (let ((on (romacs-agent-log-queue--item-at)))
+      (let ((on (romacs-agent-log-queue--item-at)) (others (romacs-agent-log-queue--on)))
         (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
         (romacs-agent-log--writing
           (save-restriction
@@ -720,8 +718,10 @@ more (`romacs-agent-log--offer-moved')."
               ;; composer stays there, one at the transcript's end stays there.
               (romacs-agent-log--write-separator (romacs-agent-log--divider-text doing) rows)))
           (romacs-agent-log-attach-place))
-        (romacs-agent-log-foot-keep-down)
-        (when on (romacs-agent-log-queue--goto on))))))
+        (romacs-agent-log-queue--goto on)
+        (pcase-dolist (`(,window . ,item) others)
+          (when-let* ((at (romacs-agent-log-queue--at item))) (set-window-point window at)))
+        (romacs-agent-log-foot-keep-down)))))
 
 (defun romacs-agent-log--marks-changed ()
   "A mark of `romacs-agent-glyph-alist' changed: every chat's separator,

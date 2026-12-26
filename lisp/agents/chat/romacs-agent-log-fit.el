@@ -50,10 +50,11 @@ it has (`romacs-measure')."
   :type 'natnum :group 'romacs-agent :set #'romacs-agent-log-fit--set-page)
 
 (defun romacs-agent-log-fit--window-width ()
-  "The narrowest window body width, or the last layout width when hidden,
-the page's for a chat no window showed yet."
+  "The columns the narrowest window gives the text, beside its line numbers,
+or the last layout width when hidden, the page's for a chat no window
+showed yet."
   (if-let* ((windows (get-buffer-window-list nil nil t)))
-      (apply #'min (mapcar #'window-body-width windows))
+      (apply #'min (mapcar #'window-max-chars-per-line windows))
     (or romacs-agent-log-fit--target romacs-measure romacs-agent-log-width)))
 
 (defun romacs-agent-log-fit-to (width)
@@ -161,6 +162,24 @@ it never was: what streams asks often."
           (romacs-agent-log-fit--schedule)
           (setq romacs-agent-log-fit--target width))
         (funcall romacs-agent-log-fit-rows-function)))))
+
+(defun romacs-agent-log-fit--beside-numbers (window &rest _)
+  "Fit the chat where WINDOW's line numbers may take other columns: they
+were switched on or off, or it starts at another line."
+  (let ((start (and display-line-numbers (window-start window))))
+    (unless (eql start (window-parameter window 'romacs-agent-log-fit-start))
+      (set-window-parameter window 'romacs-agent-log-fit-start start)
+      (romacs-agent-log-fit))))
+
+(defun romacs-agent-log-fit-setup ()
+  "Keep the current chat fitted to the columns its windows give it."
+  (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
+  ;; A narrower pane can leave the chat without resizing any pane still in it.
+  (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)
+  (add-hook 'pre-redisplay-functions #'romacs-agent-log-fit--beside-numbers nil t)
+  (add-hook 'window-scroll-functions #'romacs-agent-log-fit--beside-numbers nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-log-fit--cancel nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-log-fit--cancel nil t))
 
 (defun romacs-agent-log-fit-again ()
   "Fit all of the current chat anew, whatever its width was."

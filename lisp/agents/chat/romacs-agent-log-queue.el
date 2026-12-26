@@ -150,7 +150,7 @@ harness's now: no key changes one."
   (mapconcat
    (lambda (text)
      (let* ((mark (concat "  " (romacs-agent-glyph 'steer) " ")) (end " · queued")
-            (room (max 8 (- width (string-width mark) (string-width end)))))
+            (room (max 1 (- width (string-width mark) (string-width end)))))
        (propertize (concat (propertize mark 'face 'romacs-agent-log-queued-mark)
                            (propertize (romacs-first-line text room)
                                        'face 'romacs-agent-log-queued)
@@ -180,7 +180,9 @@ anew when the messages are others, even ones that read the same."
 (setq romacs-agent-log-separator-rows-function #'romacs-agent-log-queue--shown)
 
 (defun romacs-agent-log-queue--fit ()
-  "Cut the rows of what waits, if any does, to the chat's new width."
+  "Cut the rows under the transcript, the threads' and those of what waits,
+to the chat's new width."
+  (romacs-agent-log--activity-refresh)
   (unless (member romacs-agent-log--rows '(nil "")) (romacs-agent-log--separator)))
 
 (setq romacs-agent-log-fit-rows-function #'romacs-agent-log-queue--fit)
