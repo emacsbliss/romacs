@@ -57,3 +57,11 @@
               (should (eq source (overlay-buffer org-src--overlay)))
               (should (buffer-modified-p)))
           (org-edit-src-abort))))))
+
+(ert-deftest romacs-org-formula-currency-is-data ()
+  (with-temp-buffer
+    (insert "| $9.50 |   |\n#+TBLFM: $2='(identity $1)\n")
+    (org-mode)
+    (goto-char (point-min))
+    (org-table-recalculate 'all)
+    (should (equal "$9.50" (string-trim (org-table-get-field 2))))))

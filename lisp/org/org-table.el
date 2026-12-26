@@ -2612,20 +2612,18 @@ location of point."
 		    keep-empty numbers lispp))
 		 t t form)))
 	(setq form0 form)
-	;; Insert the references to fields in same row
-	(while (string-match "\\$\\(\\([-+]\\)?[0-9]+\\)" form)
-	  (let* ((n (+ (string-to-number (match-string 1 form))
-		       (if (match-end 2) n0 0)))
-		 (x (nth (1- (if (= n 0) n0 (max n 1))) fields)))
-	    (setq formrpl (save-match-data
-			    (org-table-make-reference
-			     x keep-empty numbers lispp)))
-	    (when (or (not x)
-		      (save-match-data
-			(string-match (regexp-quote formula) formrpl)))
-	      (user-error "Invalid field specifier \"%s\""
-			  (match-string 0 form))))
-	  (setq form (replace-match formrpl t t form)))
+	;; Never interpret dollar amounts in inserted cell text as references.
+	(let ((start 0))
+	  (while (string-match "\\$\\(\\([-+]\\)?[0-9]+\\)" form start)
+	    (let* ((n (+ (string-to-number (match-string 1 form))
+			 (if (match-end 2) n0 0)))
+		   (x (nth (1- (if (= n 0) n0 (max n 1))) fields)))
+	      (unless x
+		(user-error "Invalid field specifier \"%s\"" (match-string 0 form)))
+	      (setq formrpl (save-match-data
+			      (org-table-make-reference x keep-empty numbers lispp))
+		    start (+ (match-beginning 0) (length formrpl))
+		    form (replace-match formrpl t t form)))))
 
 	(if lispp
 	    (setq ev (condition-case nil
