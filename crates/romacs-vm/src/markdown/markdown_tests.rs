@@ -90,6 +90,15 @@ fn lists_tasks_and_quotes() {
 }
 
 #[test]
+fn task_state_under_inline_faces_stops_before_the_line_break() {
+    let text = "- [X] κόσμος **read**\r\n  continued\r\n- [ ] next\n- [x] last";
+    assert_eq!(kinds_at(text, "[X]"), [Kind::TaskChecked, Kind::Task]);
+    assert_eq!(kinds_at(text, "[ ]"), [Kind::TaskUnchecked, Kind::Task]);
+    assert_eq!(covered(text, Kind::TaskDoneText), [" κόσμος **read**", " last"]);
+    assert_eq!(kinds_at(text, "read"), [Kind::Strong, Kind::TaskDoneText]);
+}
+
+#[test]
 fn tables() {
     // GFM splits cells at every unescaped pipe, code spans included.
     let text = "| a | `b\\|c` |\n|---|:-:|\n| d | e |\n";

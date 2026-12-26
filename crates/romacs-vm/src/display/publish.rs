@@ -265,6 +265,8 @@ pub(super) struct Shown {
     pub(super) band: (u64, u64),
     /// The last `window-start` reported to `window-scroll-functions` (or painted).
     pub(super) reported_start: i64,
+    /// What lays the region over its text again when point moves.
+    pub(super) region: Option<super::region::Region>,
 }
 
 /// A reused window's bands as painted (`Vm::fresh_bands`): their text,
@@ -338,7 +340,7 @@ impl Vm {
         let (id, buffer, mini, view_generation) = (w.id, w.buffer, w.mini, w.shows);
         self.set_var(slot, buffer);
         let mut shown = self.window_text(window, width, height)?;
-        let source_end = shown.range.end;
+        let (source_end, region) = (shown.range.end, shown.region.take());
         if mini && !shown.has_segments() { shown.segments = self.splice_mini_window(window, buffer, &mut shown)?; }
         // No version bump here: this runs once per WINDOW, and
         // `display_state.width/height` is frame-wide, so each window's own
@@ -356,7 +358,7 @@ impl Vm {
         // The frame on screen names what it named until a frame built with
         // this snapshot is submitted.
         let band = self.band_stamp(key.buffer);
-        self.display_state.shown.insert(id, Shown { band, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
+        self.display_state.shown.insert(id, Shown { band, region, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
     }
@@ -379,7 +381,7 @@ impl Vm {
             Some(segments) => { self.display_state.segments.insert(id, segments); }
             None => { self.display_state.segments.remove(&id); }
         }
-        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, blocks, films, line_numbers, marks } = shown;
+        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, blocks, films, line_numbers, marks, region: _ } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
@@ -646,7 +648,9 @@ impl Vm {
         }
         if point != shown_point {
             let Some(offset) = self.reused_point(window, &key, &snapshot, point)? else { return Ok(None) };
-            Arc::make_mut(&mut snapshot).point_byte = offset;
+            let moved = Arc::make_mut(&mut snapshot);
+            moved.point_byte = offset;
+            self.lay_region(window, key.buffer, point, moved)?;
         }
         let Some(bands) = self.fresh_bands(root, slot, width, height, &key)? else { return Ok(None) };
         bands.apply(&mut snapshot);
@@ -655,18 +659,13 @@ impl Vm {
         (shown.point, shown.band) = (point, band);
         Ok(Some(snapshot))
     }
-    /// What a plain header line in a window of BUFFER rests on beside its
-    /// `ShownKey`: the updates asked of it (`mode_line_stamp`) and the
-    /// in-place writes to strings: its own, and those its properties hold.
-    pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
-        (self.mode_line_stamp(buffer), self.display_state.any_string_writes)
-    }
     /// The new cursor offset when point can move on the published rows.
     fn reused_point(&mut self, window: Value, key: &ShownKey, snapshot: &WindowSnapshot, point: i64) -> Result<Option<usize>> {
         let id = snapshot.id;
         let region = key.variables[MARK_ACTIVE] != Value::NIL && key.variables[TRANSIENT_MARK_MODE] != Value::NIL;
+        let laid = self.display_state.shown.get(&id).is_some_and(|shown| shown.region.is_some());
         // Line numbers count by what they show there.
-        if region || snapshot.line_numbers.is_some() {
+        if (region && !laid) || snapshot.line_numbers.is_some() {
             return Ok(None);
         }
         // Point's row must be one the last paint showed whole, and its
@@ -677,8 +676,9 @@ impl Vm {
         let (start_byte, offset) = if self.display_state.segments(id).is_some() {
             // A clipped row has segments but no element marks.
             // Rebuild on point motion so XOf sees the true line.
-            let shown = self.display_state.shown.get(&id).and_then(|shown| shown.elements.as_ref());
-            let Some(offset) = shown.and_then(|elements| elements.at_point(point)) else { return Ok(None) };
+            let Some(shown) = self.display_state.shown.get(&id) else { return Ok(None) };
+            let end = (shown.at_zv && shown.source_end == point_byte).then_some(snapshot.text.utf8.len());
+            let Some(offset) = shown.elements.as_ref().and_then(|elements| elements.at_point(point, end)) else { return Ok(None) };
             (byte_of(key.start)?, offset)
         } else {
             let base = self.display_state.base(id);

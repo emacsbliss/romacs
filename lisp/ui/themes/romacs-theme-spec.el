@@ -67,6 +67,32 @@ derives the others.")
                (nth 2 (romacs-color--lch (funcall get 'blue))))))
     (if (< (abs (atan (sin da) (cos da))) (* 40 (/ 3.141592653589793 180))) (funcall get 'magenta) (funcall get 'blue))))
 
+(defun romacs-theme--document-hue (ink &optional chroma)
+  "Oklch hue of INK in degrees, nil at or below CHROMA."
+  (let ((lch (romacs-color--lch ink)))
+    (when (> (nth 1 lch) (or chroma 0.035))
+      (mod (* (nth 2 lch) (/ 180 3.141592653589793)) 360))))
+
+(defun romacs-theme--document-text (get)
+  "Body ink, quieting a strongly coloured foreground like Manegarm's green."
+  (let* ((fg (funcall get 'fg)) (hue (romacs-theme--document-hue fg 0.06)))
+    (if (and hue (not (<= 190 hue 310)))
+        (romacs-color-chroma fg 0.2)
+      fg)))
+
+(defun romacs-theme--document-accent (get)
+  "Use the cool accent, or turn the accent towards blue.
+Even blue can signal an error, as in Omarchy Lumon."
+  (let ((alarm (romacs-theme--document-hue (funcall get 'error)))
+        (accent (funcall get 'accent)) found)
+    (dolist (slot '(accent accent-alt blue cyan))
+      (unless found
+        (let* ((ink (funcall get slot)) (hue (romacs-theme--document-hue ink)))
+          (when (or (null hue)
+                    (and (<= 190 hue 310) (or (null alarm) (> (abs (- hue alarm)) 40))))
+            (setq found ink)))))
+    (or found (romacs-color-rotate accent (if (and alarm (<= 240 alarm 320)) 200 280) 180))))
+
 (defun romacs-theme--shared-aa-p (a b)
   "Whether one colour reads at WCAG AA's 4.5:1 on both A and B: black
 or white does, if any colour does."
@@ -108,6 +134,9 @@ tint leaves one.  GET reads a slot."
     (accent-alt call romacs-theme--accent-alt)
     (orange mix yellow red 0.5)
     (brown mix fg-dim red 0.5)
+    (document-text call romacs-theme--document-text)
+    (document-title lift-away document-text 0.06)
+    (document-accent call romacs-theme--document-accent)
     ;; Chrome.
     (border mix bg fg 0.15)
     ;; Glass: the background lifted the same Oklab lightness on every

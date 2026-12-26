@@ -232,7 +232,9 @@ impl BoxUploads {
         ctx.pass.set_blend_constant(wgpu::Color { r: share, g: share, b: share, a: share });
         for depth in &self.depths {
             let glow = glows.depths.iter().find(|glow| glow.level == depth.level);
-            for part in 0..depth.parts.len() {
+            // Zero-alpha fills replace the destination. On a shared
+            // attachment draw only the edges and rails, like other ink.
+            for part in usize::from(ctx.ink_only)..depth.parts.len() {
                 let Some(glow) = glow else { self.draw_part(ctx, depth, part, depth.boxes.clone()); continue };
                 self.draw_part(ctx, depth, part, depth.boxes.start..depth.selected);
                 glows.draw_part(ctx, glow, part, glow.boxes.clone());

@@ -63,6 +63,26 @@ pub(crate) fn compare_overlays(a: &SortItem, b: &SortItem) -> std::cmp::Ordering
     else { a.overlay.index(0).unwrap_or(0).cmp(&b.overlay.index(0).unwrap_or(0)) }
 }
 
+/// The secondary priority of simple.el's region overlay, its primary none.
+pub(crate) const REGION: i64 = 100;
+
+/// Whether ITEMS, overlays over one stretch of text, keep their order
+/// whatever region is among them. `compare_overlays` puts a covered overlay
+/// first, and of two that cross the higher secondary priority or the later
+/// start: a region that covers the one and crosses the other can close a
+/// circle, and the sort then settles by where each stands. Where no two of
+/// one priority cross and none of the region's ranks as high, there is none.
+pub(crate) fn region_keeps_order(mut items: Vec<SortItem>) -> bool {
+    items.sort_unstable_by_key(|item| (item.priority, item.start, std::cmp::Reverse(item.end)));
+    let mut around: Vec<SortItem> = vec![];
+    items.into_iter().all(|item| {
+        while around.last().is_some_and(|last| last.priority != item.priority || last.end <= item.start) { around.pop(); }
+        let nested = around.last().is_none_or(|last| item.end <= last.end);
+        around.push(item);
+        nested && (item.priority != 0 || item.secondary < REGION)
+    })
+}
+
 /// An overlay string recorded by `load_overlay_strings`.
 #[derive(Clone, Copy)]
 pub(crate) struct OverlayEntry {

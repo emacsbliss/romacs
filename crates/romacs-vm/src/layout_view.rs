@@ -277,8 +277,8 @@ impl<'a> ViewFaces<'a> {
         let key = layers_hash(layers);
         let known = self.seen.borrow().get(&key).and_then(|bucket| bucket.iter().find(|(seen, _)| seen.as_slice() == layers).map(|&(_, face)| face));
         if let Some(face) = known { return face; }
-        // As in Vm::face_handle, strings and t only name faces inside lists.
-        if let [one] = layers && (*one == Value::TRUE || self.vm.str_view(*one).is_some()) { return FaceHandle(0); }
+        // As in Vm::face_handle, t only names a face inside a list.
+        if layers == [Value::TRUE] { return FaceHandle(0); }
         // A missing face is realized only between queries. Remember its
         // provisional handle too, so one query asks for it just once.
         let face = self.vm.known_face(self.table, layers).unwrap_or_else(|| {

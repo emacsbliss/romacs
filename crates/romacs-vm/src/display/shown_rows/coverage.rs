@@ -1,6 +1,6 @@
 //! A lower bound on the height of the text already converted. Only
 //! a newline delivered as itself is a safe place to stop the iterator.
-use super::{Question, Result, Value, Vm, Walk};
+use super::{Highlight, Question, Result, Value, Vm, Walk};
 use romacs_layout_input::{InlineImage, LineWrap};
 use std::ops::Range;
 
@@ -100,7 +100,7 @@ impl Vm {
     /// Pause only for images. When a retained walk already contains
     /// images, check those before requesting another line.
     pub(super) fn convert_screen(&mut self, window: Value, question: &mut Question,
-        region: Option<&Range<usize>>, kept: Option<Walk>) -> Result<Option<Walk>> {
+        highlight: &Highlight, kept: Option<Walk>) -> Result<Option<Walk>> {
         // Layout accumulates y in f32. Above the exact integer range
         // an addition can round down by whole pixels.
         let screen = question.screen.filter(|s| self.ui.has_layout() && (1..=1 << 24).contains(&s.pixels));
@@ -111,7 +111,7 @@ impl Vm {
             to = w.to.min(limit);
         }
         let input = Input::Elements(screen.map(|s| s.pixels));
-        let Some(mut walk) = self.walk_over(window, start..to, input, region, kept)? else { return Ok(None) };
+        let Some(mut walk) = self.walk_over(window, start..to, input, highlight, kept)? else { return Ok(None) };
         let Some(screen) = screen.filter(|_| !walk.images.is_empty()) else { return Ok(Some(walk)) };
         let buffer = self.window(window)?.buffer;
         let truncate = self.window_line_wrap(window, buffer)? == LineWrap::Truncate;
@@ -126,7 +126,7 @@ impl Vm {
             if walk.to >= limit { return Ok(Some(walk)); }
             self.native_poll_text()?;
             let input = Input::Elements(Some(coverage.screen.pixels));
-            let Some(next) = self.walk_over(window, start..limit, input, region, Some(walk))? else { return Ok(None) };
+            let Some(next) = self.walk_over(window, start..limit, input, highlight, Some(walk))? else { return Ok(None) };
             walk = next;
         }
     }

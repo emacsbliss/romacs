@@ -21,14 +21,6 @@ use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::types::Rect;
 
-/// How a glyph pass meets its target.
-pub(super) struct GlyphPassOptions {
-    /// What the target holds when the pass begins: kept, or cleared.
-    pub(super) load: wgpu::LoadOp<wgpu::Color>,
-    /// The device-pixel rect the pass may touch; the rest of the target stays.
-    pub(super) scissor: Option<SurfaceScissor>,
-}
-
 /// A box with round corners a child frame's content is cut to, in the
 /// target's logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +46,8 @@ pub(super) struct ChildContent {
     pub(crate) offset: (f32, f32),
     /// The opacity every colour the content draws is scaled by.
     pub(crate) alpha: f32,
+    /// Omit zero-alpha replacement fills on a shared destination.
+    pub(super) ink_only: bool,
     /// The device-pixel rect the content may touch.
     pub(super) scissor: Option<SurfaceScissor>,
     /// The rounded box the content is cut to, if any.
@@ -110,25 +104,6 @@ impl GlyphLayers {
     pub(super) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
         self.text.iter().flat_map(TextStreams::entries)
     }
-}
-
-/// Begin a glyph pass on VIEW in ENCODER as OPTIONS say, with DRAW's
-/// uniforms bound for every layer it draws.
-pub(super) fn begin_glyph_pass<'e>(
-    encoder: &'e mut wgpu::CommandEncoder,
-    view: &wgpu::TextureView,
-    options: &GlyphPassOptions,
-    draw: &super::draw::DrawParameters,
-    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
-) -> wgpu::RenderPass<'e> {
-    let mut pass = super::paint::color_pass(encoder, view, "Frame Glyphs Pass", options.load, timestamp_writes);
-    // Group 0 belongs to this pass's destination. Layer painters inherit
-    // it and must not replace it with a renderer-global projection.
-    pass.set_bind_group(0, draw.binding(), &[]);
-    if let Some(scissor) = options.scissor {
-        scissor.apply(&mut pass);
-    }
-    pass
 }
 
 impl WgpuRenderer {
@@ -218,14 +193,13 @@ impl WgpuRenderer {
             (&whole, None)
         };
         self.play_films(&layers.0.films, atlas);
-        let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
-        let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
-        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
+        let mut drawing = self.color_drawing(view, wgpu::LoadOp::Load, None);
+        drawing.bind(&draw, scissor);
+        let mut ctx = FramePassCtx { pass: drawing.pass, ink_only: content.ink_only, params: &params, pipes: PassPipelines::new(&self.pipelines) };
         let stats = self.draw_glyph_layers(&mut ctx, layers, atlas);
-        drop(ctx);
+        drawing.pass = ctx.pass;
         stats.log_if_enabled();
-        self.submit_commands([encoder.finish()]);
+        self.record_drawing(drawing);
     }
 
     /// Render FRAME's glyphs onto VIEW, a target of the given device-pixel
@@ -258,6 +232,7 @@ impl WgpuRenderer {
             surface: (surface_width, surface_height),
             offset: (offset_x, offset_y),
             alpha: content_alpha,
+            ink_only: false,
             scissor,
             clip: (clip_corner_radius > 0.0).then(|| RoundedClip {
                 rect: Rect::new(offset_x, offset_y, frame.width, frame.height),
