@@ -608,6 +608,26 @@ come from the backend as the prompt shows, hold it."
       (vc-ops-tests--wait root)
       (should-not (file-exists-p lock)))))
 
+;; A bisect's test can ignore TERM: git ends, and the test would run on.
+(ert-deftest vc-ops-cancel-ends-what-git-ran-too ()
+  (vc-ops-tests--with-repo
+    (let ((pid-file (expand-file-name "pid" scratch)) (deadline (+ (float-time) 10)) (pid nil))
+      (vc-ops-tests--git root "checkout" "-q" "-b" "other")
+      (vc-ops-tests--commit root ".gitattributes" "a.txt filter=slow\n" "attributes")
+      (vc-ops-tests--commit root "a.txt" "other\n" "other")
+      (vc-ops-tests--git root "checkout" "-q" "main")
+      (vc-ops-tests--git root "config" "filter.slow.smudge"
+                         (format "trap '' TERM; echo $$ > %s; sleep 15" (shell-quote-argument pid-file)))
+      (vc-ops-checkout "other")
+      (while (and (not (and (file-exists-p pid-file) (setq pid (string-to-number (vc-ops-tests--read scratch "pid"))) (> pid 0)))
+                  (< (float-time) deadline))
+        (accept-process-output nil 0.02))
+      (vc-ops-cancel)
+      (vc-ops-tests--wait root)
+      (setq deadline (+ (float-time) 5))
+      (while (and (eql (signal-process pid 0) 0) (< (float-time) deadline)) (accept-process-output nil 0.05))
+      (should-not (eql (signal-process pid 0) 0)))))
+
 ;;;; Remotes
 
 (ert-deftest vc-ops-fetch-prune-and-pull ()

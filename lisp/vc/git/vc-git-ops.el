@@ -29,7 +29,8 @@ pathspecs as git reads them.")
 
 (defun vc-git--ops-run (root args callback &optional environment output)
   "Run git ARGS in ROOT, its input closed; return a stopper, which lets git
-end by itself, its lock files gone, and kills it two seconds later.
+end by itself, its lock files gone, and two seconds later kills what is
+left of it and of what it ran.
 CALLBACK gets nil, or git's output, both streams, when it fails.
 ENVIRONMENT, variables as `process-environment' has them, comes first.
 OUTPUT, when non-nil, receives each chunk as it arrives."
@@ -43,9 +44,11 @@ OUTPUT, when non-nil, receives each chunk as it arrives."
                           (funcall output text))))))
     (lambda ()
       (when (process-live-p git)
-        ;; Its group: a pull's rebase and its checkout are gits of their own.
-        (signal-process (- (process-id git)) 'SIGTERM)
-        (run-at-time 2 nil (lambda () (when (process-live-p git) (delete-process git))))))))
+        ;; Its group: a pull's rebase and its checkout are gits of their own,
+        ;; and a bisect's test can outlive its git.
+        (let ((group (- (process-id git))))
+          (signal-process group 'SIGTERM)
+          (run-at-time 2 nil #'signal-process group 'SIGKILL))))))
 
 (defun vc-git--ops-then (fail then)
   "A git callback of (OUT ERROR) for a step of an operation: ERROR goes to
