@@ -241,7 +241,7 @@ them inherits."
           (deliver (list :type 'tool :state 'started :id "cmd" :name "Bash"
                          :input (romacs-agent-log-tests--input "command" "cargo build --release")))
           (deliver '(:type task :id "cmd" :state started :background t :title "Build the release binary"))
-          (should (string-match-p "1 command *\n.*Build the release binary" (chrome)))
+          (should (string-match-p "Commands +1 *\n.*Build the release binary" (chrome)))
           ;; It ends between two parts of a reply: its row goes, the reply
           ;; stays one, and no note of its end comes between.
           (deliver '(:type delta :text "Waiting on the" :message "m"))
