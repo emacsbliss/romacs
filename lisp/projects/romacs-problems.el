@@ -69,7 +69,8 @@ the properties of TYPE."
    when prev-part concat " "
    when text concat it))
 
-(defvar flymake-diagnostic-types-alist '())
+(defvar flymake-diagnostic-types-alist nil
+  "Legacy alist of diagnostic types and their display properties.")
 (make-obsolete-variable
  'flymake-diagnostic-types-alist
  "Set properties on the diagnostic symbols instead.  See Info

@@ -135,7 +135,8 @@ One whose place is not known has none, and comes last."
 (defun romacs-problems--name-listed (entries)
   "Name each of ENTRIES, (PLIST CELLS), by what its diagnostic says.
 An id is the file, origin, code, message and which of those alike it is
-from the top: it stays as lines come and go above.  Return `romacs-problems--listed'."
+from the top.  It stays as lines come and go above.
+Return `romacs-problems--listed'."
   (let ((seen (make-hash-table :test #'equal)) (listed (make-hash-table :test #'equal)))
     ;; One whose place is not known has no name.
     (dolist (entry (sort (seq-filter #'car entries)

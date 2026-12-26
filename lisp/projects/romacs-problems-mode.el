@@ -88,7 +88,8 @@ Buffers in CHANGED already refreshed their lines on the mark change."
 (defun romacs-problems--check-clone ()
   "Have this buffer, a clone, ask for checks apart from the one it is of.
 The timer it has is that one's.  What was marked stays until a check."
-  (setq flymake-timer nil romacs-problems--annotations nil romacs-problems--eol-current-overlay nil)
+  (setq flymake-timer nil)
+  (romacs-problems-clear-annotations t)
   (romacs-problems--await-change))
 
 (defvar flymake-mode-map
@@ -122,8 +123,7 @@ The timer it has is that one's.  What was marked stays until a check."
     (when flymake-timer (cancel-timer flymake-timer) (setq flymake-timer nil))
     (romacs-problems-hide)
     (romacs-problems--follow-annotations nil)
-    (mapc #'delete-overlay romacs-problems--annotations)
-    (setq romacs-problems--annotations nil romacs-problems--eol-current-overlay nil))
+    (romacs-problems-clear-annotations))
   (romacs-problems--refresh-lists (current-buffer)))
 
 (easy-menu-define flymake-menu flymake-mode-map "Flymake menu."
@@ -174,11 +174,14 @@ The counters are only placed if some Flymake backend initialized
 correctly.")
 
 (defvar flymake-mode-line-error-counter
-  `(:eval (romacs-problems--mode-line-counter :error)))
+  '(:eval (romacs-problems--mode-line-counter :error))
+  "Mode line count of errors in this buffer.")
 (defvar flymake-mode-line-warning-counter
-  `(:eval (romacs-problems--mode-line-counter :warning)))
+  '(:eval (romacs-problems--mode-line-counter :warning))
+  "Mode line count of warnings in this buffer.")
 (defvar flymake-mode-line-note-counter
-  `(:eval (romacs-problems--mode-line-counter :note)))
+  '(:eval (romacs-problems--mode-line-counter :note))
+  "Mode line count of notes in this buffer.")
 
 (put 'flymake-mode-line-format 'risky-local-variable t)
 (put 'flymake-mode-line-title 'risky-local-variable t)
@@ -246,10 +249,12 @@ correctly.")
       (romacs-problems-goto-next-error step (list type) t))))
 
 (defun romacs-problems--scroll-prev (event)
+  "Visit the previous problem matching the counter under EVENT."
   (interactive "e")
   (romacs-problems--scroll event -1))
 
 (defun romacs-problems--scroll-next (event)
+  "Visit the next problem matching the counter under EVENT."
   (interactive "e")
   (romacs-problems--scroll event 1))
 

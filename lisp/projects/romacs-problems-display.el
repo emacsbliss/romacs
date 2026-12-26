@@ -415,11 +415,16 @@ Intended for `eldoc-documentation-functions' (which see)."
       (overlay-put old-o 'display (romacs-problems--eol-overlay-summary old-o))
       (setq romacs-problems--eol-current-overlay nil))))
 
+(defun romacs-problems-clear-annotations (&optional clone)
+  "Forget this buffer's inline text.
+In a CLONE leave the original buffer's overlays alone."
+  (unless clone (mapc #'delete-overlay romacs-problems--annotations))
+  (setq romacs-problems--annotations nil romacs-problems--eol-current-overlay nil))
+
 (defun romacs-problems--annotate-lines ()
   "Show this buffer's diagnostics after their lines anew.
 `flymake-inline-diagnostics' says whether and how."
-  (mapc #'delete-overlay romacs-problems--annotations)
-  (setq romacs-problems--annotations nil romacs-problems--eol-current-overlay nil)
+  (romacs-problems-clear-annotations)
   (romacs-problems--follow-annotations flymake-inline-diagnostics)
   (when flymake-inline-diagnostics
     (save-restriction
