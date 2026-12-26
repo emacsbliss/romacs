@@ -977,25 +977,28 @@ It can be quoted, or be inside a quoted form."
             0))
      ((facep sym) (find-definition-noselect sym 'defface)))))
 
+(defvar elisp--completion-symbols nil
+  "Last shorthand completion table and the symbol state it describes.")
+
 (defun elisp--completion-local-symbols ()
   "Complete live obarray symbols and their local shorthand spellings."
   (if (null read-symbol-shorthands)
       obarray
-    (let ((mappings read-symbol-shorthands))
-      (completion-table-dynamic
-       (lambda (prefix)
-         (let ((symbols (mapcar #'intern-soft (all-completions prefix obarray)))
-               (completion-regexp-list nil))
-           (pcase-dolist (`(,short . ,long) mappings)
-             (when (or (string-prefix-p short prefix completion-ignore-case)
-                       (string-prefix-p prefix short completion-ignore-case))
-               (let ((search (concat long (substring prefix (min (length short) (length prefix))))))
-                 (dolist (name (all-completions search obarray))
-                   (when (string-prefix-p long name)
-                     (let ((alias (make-symbol (concat short (substring name (length long))))))
-                       (put alias 'elisp--longhand (intern-soft name))
-                       (push alias symbols)))))))
-           symbols))))))
+    ;; The printed size tracks removals.  Allocation also changes if
+    ;; another symbol was interned in place of one that was removed.
+    (let ((key (lambda () (list obarray (format "%s" obarray)
+                                (nth 3 (memory-use-counts)) (copy-tree read-symbol-shorthands)))))
+      (unless (equal (funcall key) (car elisp--completion-symbols))
+        (let* ((completion-regexp-list nil)
+               (completion-ignore-case nil)
+               (symbols (mapcar #'intern-soft (all-completions "" obarray))))
+          (pcase-dolist (`(,short . ,long) read-symbol-shorthands)
+            (dolist (name (all-completions long obarray))
+              (let ((alias (make-symbol (concat short (substring name (length long))))))
+                (put alias 'elisp--longhand (intern-soft name))
+                (push alias symbols))))
+          (setq elisp--completion-symbols (cons (funcall key) symbols))))
+      (cdr elisp--completion-symbols))))
 
 (defun elisp--shorthand-aware-fboundp (sym)
   (fboundp (or (get sym 'elisp--longhand) sym)))
