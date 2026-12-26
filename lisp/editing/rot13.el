@@ -96,6 +96,16 @@ will be printed instead."
        (let ((dec (rot13-string (buffer-substring start end))))
          (message "Buffer is read-only:\n%s" (string-trim dec)))))))
 
+;; A major mode resets both this and `buffer-display-table'.
+(defvar-local rot13--own-table nil
+  "The buffer's `buffer-display-table' from before it was shown in ROT13.")
+
+(defun rot13--show ()
+  "Show the current buffer in ROT13, keeping its own display table."
+  (unless (eq buffer-display-table rot13-display-table)
+    (setq rot13--own-table buffer-display-table
+          buffer-display-table rot13-display-table)))
+
 ;;;###autoload
 (defun rot13-other-window ()
   "Display current buffer in ROT13, in another window too.
@@ -104,7 +114,7 @@ in every window that shows the buffer.
 
 To terminate the ROT13 display, use `toggle-rot13-mode'."
   (interactive)
-  (setq buffer-display-table rot13-display-table)
+  (rot13--show)
   (display-buffer (current-buffer) t))
 
 ;;;###autoload
@@ -112,9 +122,8 @@ To terminate the ROT13 display, use `toggle-rot13-mode'."
   "Toggle the display of the current buffer in ROT13."
   (interactive)
   (if (eq buffer-display-table rot13-display-table)
-      (setq buffer-display-table nil)
-    (if (null buffer-display-table)
-	(setq buffer-display-table rot13-display-table))))
+      (setq buffer-display-table rot13--own-table)
+    (rot13--show)))
 
 (provide 'rot13)
 
