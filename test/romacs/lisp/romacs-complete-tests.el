@@ -346,6 +346,32 @@ it leaves that be, and none comes once the picker is over."
             (should-not (late)))
         (romacs-complete-mode -1)))))
 
+(ert-deftest romacs-complete-a-hidden-reader-is-refreshed-once-it-is-back ()
+  "What it offers changed under another prompt, which was then left."
+  (let* ((romacs-complete-map (copy-keymap romacs-complete-map))
+         (executing-kbd-macro t) (enable-recursive-minibuffers t)
+         (unread-command-events (append [f7 ?\C-g f8 ?\C-g] nil))
+         (names '("ab")) before after)
+    (define-key romacs-complete-map [f7]
+      (lambda () (interactive)
+        (romacs-complete--update)
+        (setq before (append romacs-complete--candidates nil))
+        (let ((outer (current-buffer)))
+          (minibuffer-with-setup-hook (lambda () (setq names '("ab" "bc")) (romacs-complete-refresh outer))
+            (condition-case nil (read-from-minibuffer "Inner: ") (quit nil))))))
+    (define-key romacs-complete-map [f8]
+      (lambda () (interactive)
+        (romacs-complete--update)
+        (setq after (append romacs-complete--candidates nil))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (condition-case nil
+              (completing-read "Outer: " (lambda (text predicate action) (complete-with-action action names text predicate)))
+            (quit nil)))
+      (romacs-complete-mode -1))
+    (should (equal (list before after) '(("ab") ("ab" "bc"))))))
+
 (defun romacs-complete-tests--nested-read (setup)
   "Run SETUP at each depth and return from the inner and outer prompts."
   (let ((executing-kbd-macro t)
