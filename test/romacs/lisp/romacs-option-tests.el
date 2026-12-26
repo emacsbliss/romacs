@@ -64,6 +64,15 @@ types, choices and hooks.")
       (should (equal calls '(4)))
       (should (equal (plist-get outcome :value) "8")))))
 
+(ert-deftest romacs-option-rejected-setter-keeps-user-theme ()
+  (romacs-option-test--with-option option 'integer
+    (romacs-option-set option 2)
+    (put option 'custom-set (lambda (_object _value) (user-error "Rejected")))
+    (let ((theme (copy-tree (get 'user 'theme-settings))))
+      (should-error (romacs-option-set option 3) :type 'user-error)
+      (should (equal (get option 'theme-value) '((user 2))))
+      (should (equal (get 'user 'theme-settings) theme)))))
+
 (ert-deftest romacs-option-a-refused-value-changes-nothing ()
   (romacs-option-test--with-option option 'integer
     (let ((before (copy-sequence (symbol-plist option))))
