@@ -1,0 +1,101 @@
+//! Full text finds a word however its accents were typed, and what it found
+//! as typed stays found.
+
+use crate::support::loaded;
+use romacs_core::search_fold::fold;
+use romacs_mail::db::eval::{Clock, matching};
+use romacs_mail::db::hits::thread_matches;
+use romacs_mail::db::schema::open_writer;
+use romacs_mail::query::parser::parse_query;
+use rusqlite::Connection;
+
+const NOW: Clock = Clock { now: 1_800_000_000, utc_offset: 0 };
+
+/// An index of mails 1, 2, ..., each a (sender, body).
+fn index<'a>(mails: impl IntoIterator<Item = (&'a str, &'a str)>) -> (tempfile::TempDir, Connection) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = open_writer(&dir.path().join("index.sqlite")).unwrap();
+    let tx = conn.transaction().unwrap();
+    for (id, (from, body)) in (1..).zip(mails) {
+        tx.execute(
+            "INSERT INTO messages (id, message_id, name, thread_id, date, from_addr, from_name, to_addr, cc_addr, subject)
+             VALUES (?1, 'm' || ?1, 'm' || ?1, 1, 0, ?2, '', '', '', '')",
+            (id, from),
+        )
+        .unwrap();
+        tx.execute("INSERT INTO fts (rowid, subject, from_addr, to_addr, body) VALUES (?1, '', ?2, '', ?3)", (id, from, body)).unwrap();
+    }
+    tx.commit().unwrap();
+    (dir, conn)
+}
+
+/// The mails `query` finds: as a list, and as a thread opened from it marks them.
+fn found(conn: &Connection, query: &str) -> Vec<i64> {
+    let (fast, expr) = (loaded(conn), parse_query(query).unwrap());
+    let list: Vec<i64> = matching(&fast, conn, &expr, NOW, true).unwrap().iter().map(|id| i64::try_from(id).unwrap()).collect();
+    let all: Vec<i64> = conn.prepare("SELECT id FROM messages ORDER BY id").unwrap().query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(thread_matches(&fast, conn, &expr, NOW, &all).unwrap(), list, "{query}");
+    list
+}
+
+#[test]
+fn accents_need_not_be_typed() {
+    let (_dir, conn) = index([
+        ("Μαρία Παππά <m@example.org>", "Καλημέρα, ο καφές είναι έτοιμος."),
+        ("ΜΑΡΙΑ <n@example.org>", "ΚΑΛΗΜΕΡΑ ο καφες"),
+        ("Ann <ann@example.org>", "ὁ καφὲς της Straße 한국어 がく"),
+        ("Bo <bo@example.org>", "tea"),
+    ]);
+    for (query, mails) in [
+        ("καλημερα", &[1, 2][..]),
+        ("καλημέρα", &[1, 2]),
+        ("ΚΑΦΕΣ", &[1, 2, 3]),
+        ("\"ο καφες\"", &[1, 2, 3]),
+        ("\"ο καφες ειναι\"", &[1]),
+        ("\"καφες ο\"", &[]),
+        ("ετοι*", &[1]),
+        ("from:μαρ", &[1, 2]),
+        ("from:\"μαρια παπ\"", &[1]),
+        ("subject:καφες", &[]),
+        // An accented word leaves out what it finds.
+        ("not καφες", &[4]),
+        ("not from:μαρια tea", &[4]),
+        ("strasse", &[3]),
+        // As one types: within a letter that is two when folded, and a syllable.
+        ("stras*", &[3]),
+        ("하*", &[3]),
+        // The index splits a word at a mark: found as written.
+        ("がく", &[3]),
+    ] {
+        assert_eq!(found(&conn, query), mails, "{query}");
+    }
+}
+
+/// A generator of numbers below `n`, the same every time.
+fn numbers() -> impl FnMut(usize) -> usize {
+    let mut state = 7_u64;
+    move |n| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(state >> 33).unwrap() % n
+    }
+}
+
+/// Every mail whose text has the phrase, letters folded, and no other; also
+/// where the phrase has more spellings than are asked for unseen.
+#[test]
+fn phrases_are_found_as_a_plain_reading_does() {
+    let spelled = [["ανω", "άνω", "ἄνω", "ἀνω"], ["οσα", "όσα", "ὅσα", "ὁσα"], ["cafe", "café", "cafè", "CAFÉ"]];
+    let mut below = numbers();
+    let mut text = |words: usize| (0..words).map(|_| spelled[below(3)][below(4)]).collect::<Vec<_>>().join(" ");
+    let bodies: Vec<String> = (0..60).map(|_| text(7)).collect();
+    let (_dir, conn) = index(bodies.iter().map(|body| ("a@example.org", body.as_str())));
+    let plain = |text: &str| format!(" {} ", fold(text).into_iter().collect::<String>());
+    let mut most = 0;
+    for length in (1..=5).cycle().take(100) {
+        let phrase = text(length);
+        let mails: Vec<i64> = (1..).zip(&bodies).filter(|(_, body)| plain(body).contains(&plain(&phrase))).map(|(id, _)| id).collect();
+        assert_eq!(found(&conn, &format!("\"{phrase}\"")), mails, "{phrase}");
+        most = most.max(if length > 2 { mails.len() } else { 0 });
+    }
+    assert!(most > 1, "no long phrase was in several mails");
+}

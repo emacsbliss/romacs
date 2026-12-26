@@ -4,7 +4,7 @@ use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_gone;
 use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
-use crate::db::search::{clear_search_results, execute_count, seen_by};
+use crate::db::search::{clear_search_results, execute_count};
 use crate::db::tags::{folders, tag_counts};
 use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
@@ -17,14 +17,13 @@ use crate::proto::{
     ReadLineResult, RpcRequest, format_arrived_event, format_error_line, format_event_line,
     format_result_line, make_hello, read_bounded_line,
 };
-use crate::query::compiler::direct_search;
 use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
 use crate::sync::{SentFolder, SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
-use given_up::{GivenUp, Searches};
 pub use retire::lock_offline;
 use retire::{Retirement, Session};
+use search::{GivenUp, Searches};
 use waiting::Waiting;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -39,11 +38,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 mod find;
-mod given_up;
 mod identity;
 mod parts;
 mod rescan;
 mod retire;
+mod search;
 mod waiting;
 #[cfg(test)]
 mod tests;
@@ -574,45 +573,6 @@ impl Client {
             self.with_reader(|conn| refuse_gone(conn, &expr))?;
         }
         Ok(change)
-    }
-
-    /// The writer has the search before the next request is read, which can
-    /// be to `cancel` it: only the wait is in the background.
-    fn search(&self, req: &RpcRequest) -> bool {
-        let params = &req.params;
-        let asked = self.query(&req.method, params).and_then(|query| match direct_search(&parse_query(query)?) {
-            Some(reply) => self.list(reply, query, params).map(Err),
-            None => self.materialize(&req.id, query, params).map(Ok),
-        });
-        match asked {
-            Ok(Ok(wait)) => self.answer_later(req.id.clone(), move || Ok(serde_json::to_value(answer(&wait)?)?)),
-            Ok(Err(list)) => reply(&self.out, &req.id, Ok(list)),
-            Err(err) => reply(&self.out, &req.id, Err(err)),
-        }
-    }
-
-    /// `reply`, a list the index has of its own.
-    fn list(&self, mut reply: SearchReply, query: &str, params: &Value) -> Result<Value, MailError> {
-        if let Some(old) = params["replace"].as_i64() {
-            let _ = self.shared.writer_tx.send(WriteCmd::DropSearch(old));
-        }
-        let index = lock::read(&self.shared.fast_index)?;
-        reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock(params)))?);
-        Ok(serde_json::to_value(reply)?)
-    }
-
-    fn materialize(&self, id: &Value, query: &str, params: &Value) -> Result<Answer<SearchReply>, MailError> {
-        let given_up = self.searches.borrow_mut().begin(id);
-        self.shared.queue(|reply| {
-            WriteCmd::MaterializeSearch(SearchCmd {
-                query: query.to_owned(),
-                clock: clock(params),
-                replace: params["replace"].as_i64(),
-                limit: limit(params),
-                given_up,
-                reply,
-            })
-        })
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {

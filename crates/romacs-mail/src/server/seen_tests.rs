@@ -171,3 +171,44 @@ fn a_row_changes_its_own_messages_when_threads_join() {
     assert_eq!(mail.count("tag:row and (subject:two or subject:late)"), 0);
     mail.handle.stop();
 }
+
+/// What an accented word finds is one set for the list, the count and the change.
+#[test]
+fn all_shown_by_a_word_without_its_accents_is_changed() {
+    let mut mail = Mail::new();
+    mail.write("καφές", "");
+    mail.write("καφες", "");
+    mail.rescan();
+    let seen = mail.seen("subject:καφες");
+    let reply = mail.tag(json!({"query": "subject:καφες", "shown": true, "seen": seen}), "listed");
+    assert_eq!(reply["result"], json!({"messages": 2}), "{reply}");
+    mail.write("ΚΑΦΈΣ", "");
+    mail.rescan();
+    mail.refuses("subject:καφες", &seen);
+    assert_eq!(mail.count("tag:listed"), 2);
+    mail.handle.stop();
+}
+
+/// The next key is read while a search waits, and `cancel`s that one alone.
+#[test]
+fn a_search_is_given_up_before_it_is_answered() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let shared = std::sync::Arc::clone(&mail.handle.shared);
+    let busy = shared.fast_index.write().unwrap();
+    let mut send = |request: Value| std::io::Write::write_all(mail.socket.get_mut(), format!("{request}\n").as_bytes()).unwrap();
+    for id in ["typed", "whole"] {
+        send(json!({"id": id, "method": "search", "params": {"query": "blue"}}));
+    }
+    assert_eq!(mail.ask("cancel", &json!({"id": "typed"}))["result"], json!({}));
+    drop(busy);
+    let mut kinds = std::collections::BTreeMap::new();
+    while kinds.len() < 2 {
+        let reply: Value = serde_json::from_str(&super::tests::line(&mut mail.socket)).unwrap();
+        if let Some(id) = reply["id"].as_str() {
+            kinds.insert(id.to_owned(), reply["error"]["data"]["kind"].clone());
+        }
+    }
+    assert_eq!(json!(kinds), json!({"typed": "given_up", "whole": null}));
+    mail.handle.stop();
+}

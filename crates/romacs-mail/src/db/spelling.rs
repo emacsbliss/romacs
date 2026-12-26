@@ -21,6 +21,10 @@ pub(crate) const WORDS: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS temp.words US
 /// those that some mail has.
 const UNSEEN: usize = 32;
 
+/// And of those this many. A phrase of many words that mails have in more
+/// spellings than that, all at one place of it, is not found in every one.
+const MOST: usize = 64;
+
 /// `expr` with each full-text term as the `MATCH` for all its spellings, so
 /// that evaluation, which may ask per message, looks none up again.
 pub(crate) fn spelled(conn: &Connection, expr: &Expr) -> Result<Expr, MailError> {
@@ -67,6 +71,9 @@ fn some_mail_has(conn: &Connection, column: Option<&str>, phrases: Vec<String>, 
     for phrase in phrases {
         if stmt.exists([in_column(column, &quoted(&phrase, prefix))])? {
             had.push(phrase);
+            if had.len() == MOST {
+                break;
+            }
         }
     }
     Ok(had)
@@ -100,10 +107,14 @@ fn in_word(c: char) -> bool {
         || c.general_category() == GeneralCategory::PrivateUse
 }
 
-/// Every letter that folds to others, with those, by the first of them.
-static LETTERS: LazyLock<FxHashMap<char, Vec<(char, Vec<char>)>>> = LazyLock::new(|| {
-    let mut letters: FxHashMap<char, Vec<_>> = FxHashMap::default();
-    for c in ('\u{80}'..=char::MAX).filter(|&c| in_word(c)) {
+/// A letter and what it folds to.
+type Letter = (char, Vec<char>);
+
+/// Every letter that folds to others, by the first of them. The planes from
+/// U+30000 on have none.
+static LETTERS: LazyLock<FxHashMap<char, Vec<Letter>>> = LazyLock::new(|| {
+    let mut letters: FxHashMap<char, Vec<Letter>> = FxHashMap::default();
+    for c in ('\u{80}'..'\u{30000}').filter(|&c| in_word(c)) {
         if let Some(folded) = folded(c)
             && let Some(&first) = folded.first()
             && folded != [c]
