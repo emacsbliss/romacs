@@ -21,19 +21,19 @@ pub(super) struct FrameLights {
     pub(super) leaving: bool,
 }
 
-/// The box of LIGHT in PARAMS' target, LEVEL of its colour: none where no
-/// pixel of it is drawn.
-fn instance(light: &BoxLight, level: f32, params: &FrameParams<'_>) -> Option<BoxInstance> {
+/// The box of LIGHT in PARAMS' target, without its colour: none where no
+/// pixel of it is drawn, but for what the round corners of its box take.
+fn instance(light: &BoxLight, params: &FrameParams<'_>) -> Option<BoxInstance> {
     let (dx, dy) = params.offset;
     let bounds = snapped(light.bounds, params);
     let clip = Rect { x: light.clip.x + dx, y: light.clip.y + dy, ..light.clip };
     let scale = params.device_scale.get();
     let device = Rect::new(bounds.x * scale, bounds.y * scale, bounds.width * scale, bounds.height * scale);
-    if !bounds.intersects(&clip) || !device.intersects(&params.drawable) { return None; }
-    let (within, inner) = light.within.map_or((Rect::new(0.0, 0.0, 0.0, 0.0), -1.0), |outer| inside(&outer, params));
-    let [r, g, b] = [light.colour.r, light.colour.g, light.colour.b].map(Color::linear_component_to_srgb_u8);
-    let fill = [r, g, b, Color::round_byte(level * 255.0)];
-    Some(BoxInstance { bounds: sides(bounds), clip: sides(clip), within: sides(within), radii: [light.radius, inner], fill, edge: [0; 4], rail: [0; 4] })
+    let (within, inner) = light.within.map_or((bounds, -1.0), |outer| inside(&outer, params));
+    // Upright boxes that overlap two by two all do.
+    let seen = bounds.intersects(&clip) && bounds.intersects(&within) && within.intersects(&clip);
+    if !seen || !device.intersects(&params.drawable) { return None; }
+    Some(BoxInstance { bounds: sides(bounds), clip: sides(clip), within: sides(within), radii: [light.radius, inner], fill: [0; 4], edge: [0; 4], rail: [0; 4] })
 }
 
 impl WgpuRenderer {
@@ -46,10 +46,12 @@ impl WgpuRenderer {
         if frame.glows.lights.is_empty() { return; }
         let mut boxes = vec![];
         for light in &frame.glows.lights {
+            let Some(shown) = instance(light, ctx.params) else { continue };
             let (level, ask) = self.lights.time.map_or_else(|| (light.lit.still(), Ask::default()), |time| light.lit.at(time));
-            let Some(shown) = instance(light, level, ctx.params) else { continue };
             if !self.lights.leaving { self.lights.ask = self.lights.ask.and(ask); }
-            if shown.fill[3] > 0 { boxes.push(shown); }
+            let [r, g, b] = [light.colour.r, light.colour.g, light.colour.b].map(Color::linear_component_to_srgb_u8);
+            let level = Color::round_byte(level * 255.0);
+            if level > 0 { boxes.push(BoxInstance { fill: [r, g, b, level], ..shown }); }
         }
         let Some(upload) = self.arenas.boxes.upload(&self.device, &self.queue, &boxes) else { return };
         let share = f64::from(frame.background_alpha);

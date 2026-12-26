@@ -3,7 +3,7 @@
 use super::blocks_test::{BAND, BASE, RAIL, TEXT, block, frame};
 use super::films_test::grid;
 use super::*;
-use romacs_display_protocol::call_count;
+use romacs_display_protocol::{RoundBox, call_count};
 use romacs_display_protocol::frame_glyphs::BoxLight;
 use romacs_display_protocol::types::Rect;
 use romacs_motion::{Ask, Glow, Lit, Once};
@@ -74,7 +74,14 @@ fn light_out_of_sight_asks_for_nothing() {
     let (seen, above) = (Rect::new(10.0, 10.0, 30.0, 10.0), Rect::new(10.0, -20.0, 30.0, 10.0));
     for once in [None, Some(Duration::ZERO)] {
         let under_another_window = BoxLight { clip: Rect::new(60.0, 0.0, 20.0, 40.0), ..light(seen, once) };
+        let round = |x| Some(RoundBox { bounds: Rect::new(x, 5.0, 30.0, 20.0), radius: 4.0, edge: false });
+        let [in_its_box, beside_its_box] = [5.0, 50.0].map(|x| BoxLight { within: round(x), ..light(seen, once) });
+        let around = Some(RoundBox { bounds: Rect::new(5.0, 5.0, 70.0, 20.0), radius: 4.0, edge: false });
+        let scrolled_away = BoxLight { within: around, ..under_another_window.clone() };
         assert_ne!(asked(light(seen, once), false), Ask::default());
+        assert_ne!(asked(in_its_box, false), Ask::default());
+        assert_eq!(asked(beside_its_box, false), Ask::default(), "cut away by the box it is in");
+        assert_eq!(asked(scrolled_away, false), Ask::default(), "out of sight in a box that shows in part");
         assert_eq!(asked(light(above, once), false), Ask::default(), "off the frame");
         assert_eq!(asked(under_another_window, false), Ask::default(), "out of its window, on the frame");
         assert_eq!(asked(light(seen, once), true), Ask::default(), "on a frame that is leaving");
