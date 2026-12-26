@@ -27,10 +27,16 @@ const MAX_ADDRESSES: usize = 50;
 /// Limit background work per client while the first book loads.
 const MAX_COLD_JOBS: usize = 32;
 
+#[derive(Default)]
+struct ThreadCache {
+    revision: u64,
+    entries: Vec<Arc<ThreadText>>,
+}
+
 /// What the find requests keep.
 #[derive(Default)]
 pub(super) struct FindState {
-    texts: Mutex<Vec<Arc<ThreadText>>>,
+    texts: Mutex<ThreadCache>,
     book: Arc<BookSlot>,
 }
 
@@ -131,18 +137,34 @@ impl FindState {
         });
     }
 
+    /// Replacing a copy can change the body without changing any mail names.
+    /// A load in progress must not put the old body back.
+    pub(super) fn invalidate_words(&self, changed: Option<&[i64]>) {
+        if changed == Some(&[]) {
+            return;
+        }
+        let mut cache = hold(&self.texts);
+        cache.revision = cache.revision.wrapping_add(1);
+        cache.entries.retain(|t| changed.is_some_and(|ids| !ids.contains(&t.thread)));
+    }
+
     /// `thread`'s words, read now unless kept and its messages unchanged.
     pub(super) fn thread_words(&self, conn: &Connection, thread: i64) -> Result<Arc<ThreadText>, MailError> {
         let mails = thread_text::mails(conn, thread)?;
-        let kept = hold(&self.texts).iter().find(|t| t.thread == thread && t.mails == mails).cloned();
-        if let Some(text) = kept {
-            return Ok(text);
-        }
+        let revision = {
+            let cache = hold(&self.texts);
+            if let Some(text) = cache.entries.iter().find(|t| t.thread == thread && t.mails == mails) {
+                return Ok(Arc::clone(text));
+            }
+            cache.revision
+        };
         let text = Arc::new(thread_text::load(conn, thread)?);
         let mut texts = hold(&self.texts);
-        texts.retain(|t| t.thread != thread);
-        texts.insert(0, Arc::clone(&text));
-        texts.truncate(KEPT_THREADS);
+        if texts.revision == revision {
+            texts.entries.retain(|t| t.thread != thread);
+            texts.entries.insert(0, Arc::clone(&text));
+            texts.entries.truncate(KEPT_THREADS);
+        }
         drop(texts);
         Ok(text)
     }

@@ -33,6 +33,7 @@ impl SharedState {
             Some(threads) => self.refresh_index(conn, threads, all)?,
             None => self.reload_index(conn)?,
         }
+        self.find.invalidate_words(threads);
         *self.index_status() = IndexStatus { messages, threads: all, indexing: None };
         Ok(messages)
     }

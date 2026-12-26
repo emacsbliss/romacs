@@ -206,3 +206,27 @@ fn accepted_mail_without_its_sent_copy_is_sent_and_kept() {
     assert_eq!(std::fs::read_dir(folder.join("cur")).unwrap().count(), 1);
     handle.stop();
 }
+
+#[test]
+fn a_warm_thread_filter_follows_the_surviving_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = serve(dir.path());
+    let mut conn = open_writer(&handle.shared.paths.index_path).unwrap();
+    let thread: i64 = conn.query_row("SELECT thread_id FROM messages", [], |row| row.get(0)).unwrap();
+    let matches = |word: &str| {
+        let params = json!({"thread": thread, "words": [word]});
+        let answer = super::find::handle_filter(&params, &handle.shared).unwrap();
+        answer["matches"].as_array().unwrap().len()
+    };
+    let config = MailConfig { root: dir.path().to_string_lossy().into_owned(), ..MailConfig::default() };
+    let original = dir.path().join("Inbox/cur/1:2,");
+    let other = dir.path().join("Other/cur/2:2,");
+    let body = std::fs::read_to_string(&original).unwrap();
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, body.replace("blue", "jade")).unwrap();
+    super::rescan::run_index_pass(&mut conn, &config, &handle.shared, false, &mut None);
+    assert_eq!((matches("blue"), matches("jade")), (1, 0));
+    std::fs::remove_file(original).unwrap();
+    super::rescan::run_index_pass(&mut conn, &config, &handle.shared, false, &mut None);
+    assert_eq!((matches("blue"), matches("jade")), (0, 1));
+}
