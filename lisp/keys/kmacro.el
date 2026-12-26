@@ -841,9 +841,9 @@ With \\[universal-argument], call second macro in macro ring."
   (interactive "P")
   (cond
    (defining-kbd-macro
-     (if kmacro-call-repeat-key
-	 (kmacro-call-macro arg no-repeat t)
-       (kmacro-end-macro arg)))
+    (let ((count (prefix-numeric-value arg)))
+      (if kmacro-call-repeat-key (kmacro-call-macro count no-repeat t)
+        (kmacro-end-macro count))))
    ((and (eq this-command #'kmacro-view-macro)  ;; We are in repeat mode!
 	 kmacro-view-last-item)
     (funcall (car kmacro-view-last-item) arg))
