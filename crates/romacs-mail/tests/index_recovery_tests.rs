@@ -155,7 +155,7 @@ fn same_tick_delivery_cannot_hide_a_move_from_new_to_cur() {
     std::fs::create_dir(&new).expect("mkdir");
     std::fs::rename(cur.join("0:2,"), new.join("0")).expect("new");
     // A tick no wall-clock boundary in this test can end.
-    let tick = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let tick = std::time::SystemTime::now() + std::time::Duration::from_mins(1);
     let stamp = |dir: &Path| std::fs::File::open(dir).expect("directory").set_modified(tick).expect("stamp");
     stamp(&cur);
     index_maildir(&mut conn, &config, |_, _| {}).expect("index");
