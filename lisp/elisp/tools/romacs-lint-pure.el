@@ -532,7 +532,7 @@ SCOPE is that of the call, for RUN."
 (defun romacs-lint-pure--value-causes (name value place scope function run)
   "The causes in that NAME changes what is at PLACE in VALUE in SCOPE.
 FUNCTION, of RUN, is the one that calls it."
-  (cl-loop for origin in (romacs-lint-fresh-origins value scope place (romacs-lint-pure--run-code run))
+  (cl-loop for origin in (romacs-lint-fresh-origins value scope place (romacs-lint-pure--run-code run) nil (eq name 'aset))
            for parameter = (car-safe origin)
            ;; Nobody changes a function's name.
            unless (or (consp (cdr-safe origin)) (and (eq name 'puthash) (eq origin (romacs-lint-pure--function-memo function))))

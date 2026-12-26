@@ -39,7 +39,7 @@ A scope is an alist from names to cells."
   "What following a value needs to know of code: the inner scope of each `let'
 form in SCOPES, and DEFINITION, a function from a name to that function's
 \(PARAMETERS SCOPE . BODY), or nil.  RETURNED has the origins of what each
-function returns by (NAME . PLACE), and OPEN those still being found."
+function returns by (NAME PLACE ARRAY-WRITE), and OPEN those still being found."
   (scopes (make-hash-table :test #'eq)) definition (returned (make-hash-table :test #'equal)) open)
 
 (defconst romacs-lint-fresh--makers
@@ -50,13 +50,13 @@ function returns by (NAME . PLACE), and OPEN those still being found."
 
 (defconst romacs-lint-fresh--copies
   '((copy-sequence . 0) (reverse . 0) (copy-hash-table . 0) (copy-alist . 0) (cl-copy-list . 0)
-    (take . 1) (hash-table-values . 0) (seq-filter . 1) (seq-remove . 1)
+    (take . 1) (remove . 1) (hash-table-values . 0) (seq-filter . 1) (seq-remove . 1)
     (seq-uniq . 0))
   "Functions whose value is new and holds what that argument does.")
 
 (defconst romacs-lint-fresh--tails
   '((cdr . 0) (cdr-safe . 0) (cddr . 0) (nthcdr . 1) (last . 0) (memq . 1) (member . 1) (memql . 1)
-    (nreverse . 0) (delq . 1) (delete . 1) (remq . 1) (remove . 1) (ntake . 1) (cl-remove . 1)
+    (nreverse . 0) (delq . 1) (delete . 1) (remq . 1) (ntake . 1) (cl-remove . 1)
     (cl-remove-if . 1) (cl-remove-if-not . 1) (cl-remove-duplicates . 0) (identity . 0))
   "Functions whose value is that argument, or a tail of it.")
 
@@ -108,10 +108,11 @@ gives more to follow."
   (cl-loop for (at . items) in (romacs-lint-fresh-cell-stored cell)
            when (<= at place) nconc (cl-loop for (form . scope) in items collect (vector form scope (- place (logand at -2))))))
 
-(defun romacs-lint-fresh-origins (form scope place code &optional item)
+(defun romacs-lint-fresh-origins (form scope place code &optional item array-write)
   "Where what is at PLACE in the value of FORM in SCOPE of CODE comes from.
 Each variable that holds it is given ITEM too, an (AT FORM . SCOPE) stored at AT
-from there: then no other function is looked into, which may not be walked yet."
+from there: then no other function is looked into, which may not be walked yet.
+ARRAY-WRITE follows unchanged arrays that `remove' may return."
   (let ((pending (list (vector form scope place))) (seen (make-vector (1+ romacs-lint-fresh--deepest) nil))
         (origins (make-hash-table :test #'equal))
         (code (if item (romacs-lint-fresh-code-make :scopes (romacs-lint-fresh-code-scopes code) :definition #'ignore) code)))
@@ -129,24 +130,24 @@ from there: then no other function is looked into, which may not be walked yet."
                               nil)))
               (unless (gethash leaf seen)
                 (puthash leaf t seen)
-                (dolist (step (romacs-lint-fresh--leaf leaf scope place code))
+                (dolist (step (romacs-lint-fresh--leaf leaf scope place code array-write))
                   (if (vectorp step) (push step pending) (puthash step t origins)))))))))
     (hash-table-keys origins)))
 
-(defun romacs-lint-fresh--leaf (form scope place code)
+(defun romacs-lint-fresh--leaf (form scope place code array-write)
   "One step from FORM, a parameter, a constant or a call.
-SCOPE, PLACE and CODE are as in `romacs-lint-fresh-origins'."
+SCOPE, PLACE, CODE and ARRAY-WRITE are as in `romacs-lint-fresh-origins'."
   (pcase form
     ((or 'nil ''nil 't (pred numberp) (pred keywordp) `(function (lambda . ,_))) nil)
     ((or `(,(or 'function 'quote) ,(pred symbolp)) (pred stringp)) (and (< place 2) (list form)))
     ((pred symbolp) (list (if (assq form scope) (cons form place) form)))
     (`(,(and head (pred symbolp)) . ,arguments)
-     (romacs-lint-fresh--call head arguments place (lambda (form place) (list (vector form scope place))) code))
+     (romacs-lint-fresh--call head arguments place (lambda (form place) (list (vector form scope place))) code array-write))
     (_ (list t))))
 
-(defun romacs-lint-fresh--call (head arguments place of code)
+(defun romacs-lint-fresh--call (head arguments place of code array-write)
   "One step from what is at PLACE in the value of calling HEAD on ARGUMENTS.
-OF gives the step to an argument at a place.  CODE is as in
+OF gives the step to an argument at a place.  CODE and ARRAY-WRITE are as in
 `romacs-lint-fresh-origins'."
   (cl-flet ((all (forms place) (mapcan (lambda (form) (funcall of form place)) forms))
             (argument (table) (nth (alist-get head table) arguments)))
@@ -172,6 +173,7 @@ OF gives the step to an argument at a place.  CODE is as in
         (let ((count (cadr arguments)))
           (when (or held (and count (not (and (integerp count) (> count 0)))))
             (funcall of (car arguments) place))))
+       ((and array-write (eq head 'remove) (zerop place)) (funcall of (cadr arguments) place))
        ((assq head romacs-lint-fresh--copies) (and held (funcall of (argument romacs-lint-fresh--copies) place)))
        ((assq head romacs-lint-fresh--tails) (funcall of (argument romacs-lint-fresh--tails) (max 1 place)))
        ((eq head 'plist-put) (append (funcall of (car arguments) (max 1 place)) (and held (funcall of (nth 2 arguments) held))))
@@ -179,29 +181,29 @@ OF gives the step to an argument at a place.  CODE is as in
         (append (funcall of (argument romacs-lint-fresh--parts) (+ place 2))
                 ;; Or the default, or what is stored.
                 (pcase head ('gethash (funcall of (nth 2 arguments) place)) ('puthash (funcall of (nth 1 arguments) place)))))
-       ((memq head '(mapcar cl-mapcar seq-map)) (and held (romacs-lint-fresh--mapped arguments held of code)))
-       ((memq head '(mapcan cl-mapcan)) (romacs-lint-fresh--mapped arguments (max 1 place) of code))
+       ((memq head '(mapcar cl-mapcar seq-map)) (and held (romacs-lint-fresh--mapped arguments held of code array-write)))
+       ((memq head '(mapcan cl-mapcan)) (romacs-lint-fresh--mapped arguments (max 1 place) of code array-write))
        (t (pcase (cons head arguments)
             (`(apply (function ,(and named (pred symbolp))) . ,rest)
              ;; `append' may give any of its arguments, when the last is nil.
              (romacs-lint-fresh--call (if (eq named 'append) 'nconc named)
-                                      (append (butlast rest) `((car ,(car (last rest))))) place of code))
-            (_ (romacs-lint-fresh--returned head arguments place of code))))))))
+                                      (append (butlast rest) `((car ,(car (last rest))))) place of code array-write))
+            (_ (romacs-lint-fresh--returned head arguments place of code array-write))))))))
 
-(defun romacs-lint-fresh--mapped (arguments place of code)
+(defun romacs-lint-fresh--mapped (arguments place of code array-write)
   "One step from what is at PLACE in a value that `mapcar' gets on ARGUMENTS.
-OF and CODE are as in `romacs-lint-fresh--call'."
+OF, CODE and ARRAY-WRITE are as in `romacs-lint-fresh--call'."
   (pcase arguments
     (`((function (lambda ,_ . ,body)) . ,_)
      (list (vector (car (last body)) (gethash (car arguments) (romacs-lint-fresh-code-scopes code)) place)))
     (`((function ,name) . ,lists)
-     (romacs-lint-fresh--call name (mapcar (lambda (list) `(car ,list)) lists) place of code))
+     (romacs-lint-fresh--call name (mapcar (lambda (list) `(car ,list)) lists) place of code array-write))
     (_ (list t))))
 
-(defun romacs-lint-fresh--returned (name arguments place of code)
+(defun romacs-lint-fresh--returned (name arguments place of code array-write)
   "One step from what is at PLACE in the value of function NAME on ARGUMENTS.
 A parameter of NAME comes from where OF says that its argument does.  CODE
-is as in `romacs-lint-fresh-origins'."
+and ARRAY-WRITE are as in `romacs-lint-fresh-origins'."
   (pcase (funcall (romacs-lint-fresh-code-definition code) name)
     (`(,parameters . ,_)
      (mapcan (lambda (origin)
@@ -209,12 +211,13 @@ is as in `romacs-lint-fresh-origins'."
                  (`(,parameter . ,(and place (pred numberp)))
                   (if-let* ((at (cl-position parameter parameters))) (funcall of (nth at arguments) place) (list t)))
                  (_ (list origin))))
-             (romacs-lint-fresh--result name place code)))
+             (romacs-lint-fresh--result name place code array-write)))
     (_ (list t))))
 
-(defun romacs-lint-fresh--result (name place code)
-  "The origins of what is at PLACE in what the function NAME of CODE returns."
-  (let* ((key (cons name place)) (table (romacs-lint-fresh-code-returned code)) (known (gethash key table 'none))
+(defun romacs-lint-fresh--result (name place code array-write)
+  "The origins of what is at PLACE in what the function NAME of CODE returns.
+ARRAY-WRITE is as in `romacs-lint-fresh-origins'."
+  (let* ((key (list name place array-write)) (table (romacs-lint-fresh-code-returned code)) (known (gethash key table 'none))
          (open (romacs-lint-fresh-code-open code)))
     (cond
      ;; A function that returns its own value adds what is known of it so far.
@@ -224,7 +227,7 @@ is as in `romacs-lint-fresh-origins'."
           (setf (romacs-lint-fresh-code-open code) (cons key open))
           (while (not (equal origins (gethash key table 'none)))
             (puthash key origins table)
-            (setq origins (cl-union origins (romacs-lint-fresh-origins (car (last body)) scope place code) :test #'equal)))
+            (setq origins (cl-union origins (romacs-lint-fresh-origins (car (last body)) scope place code nil array-write) :test #'equal)))
           (setf (romacs-lint-fresh-code-open code) open)
           origins)))))
 

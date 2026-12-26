@@ -57,6 +57,18 @@ Return its file."
     (should (seq-some (lambda (item) (string-search "in trial-conditional-copies-1:" item)) found))
     (should (= (length found) 2))))
 
+(ert-deftest romacs-lint-pure-tests-remove-copies-the-list-spine ()
+  (let ((found (romacs-lint-pure-tests--core
+                "(defun trial-sort (x xs) (sort (remove x xs) #'<))"
+                "(defun trial-reverse (x xs) (nreverse (remove x xs)))"
+                "(defun trial-concat (x xs ys) (nconc (remove x xs) ys))"
+                "(defun trial-head (x xs) (setcar (remove x xs) 1))"
+                "(defun trial-copy (x xs) (remove x xs))"
+                "(defun trial-first (x xs) (setcar (trial-copy x xs) 1))"
+                "(defun trial-array (x xs) (let ((a (trial-copy x xs))) (aset a 0 1)))")))
+    (should (= (length found) 1))
+    (should (string-search "in trial-array:" (car found)))))
+
 (ert-deftest romacs-lint-pure-tests-sequence-effects ()
   (let ((found (romacs-lint-pure-tests--core
                 "(require 'seq)" "(require 'cl-seq)"
