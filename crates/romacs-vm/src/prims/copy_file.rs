@@ -122,7 +122,9 @@ pub(super) fn copy_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> N
     let preserve_mode = preserve_permissions != Value::NIL;
     #[cfg(target_os = "linux")]
     if preserve_mode && input.has_acl() {
-        return Err(Fault::unsupported("copy-file ACL preservation"));
+        // A file-error, which has `backup-buffer' copy the file another way.
+        let unkept = std::io::Error::from_raw_os_error(libc::EOPNOTSUPP);
+        return Err(errno(cx, "Copying access control list to", &[newname], &unkept));
     }
     let new_mask = status.mode() & if preserve_owner { 0o700 } else { 0o777 };
     let (mut output, existed) = open_target(cx, &target, (file, newname), ok_if_already_exists, &status, new_mask)?;

@@ -281,3 +281,27 @@ fn filesave_faults_and_handler_reentry() {
         "HANDLER_REENTRY_INHIBITED"
     );
 }
+
+/// `backup-buffer` makes its other backup on a file-error only.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_access_list_is_not_copied_is_a_file_error() {
+    let f = Fixture::new("acl");
+    let (from, to) = (f.path("from"), f.path("to"));
+    std::fs::write(&from, "text").unwrap();
+    // Version 2, then tag, permissions and id of: owner, user 65534, group, mask, others.
+    let mut acl = 2u32.to_le_bytes().to_vec();
+    for (tag, bits, id) in [(1u16, 6u16, u32::MAX), (2, 4, 65534), (4, 4, u32::MAX), (16, 4, u32::MAX), (32, 0, u32::MAX)] {
+        acl.extend(tag.to_le_bytes());
+        acl.extend(bits.to_le_bytes());
+        acl.extend(id.to_le_bytes());
+    }
+    let set = rustix::fs::setxattr(&from, "system.posix_acl_access", &acl, rustix::fs::XattrFlags::empty());
+    // Not every file system has access lists.
+    if set == Err(rustix::io::Errno::OPNOTSUPP) { return; }
+    set.unwrap();
+    let mut vm = Vm::new();
+    let call = format!("(condition-case e (copy-file {} {} nil t t t) (error (car e)))", q(&from), q(&to));
+    assert_eq!(eval(&mut vm, &call), "file-error");
+    assert!(!to.exists());
+}
