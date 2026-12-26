@@ -951,6 +951,13 @@ as rows come above."
           (romacs-list-rows-grow)
           (should (= (length (romacs-list-rows-tests--ids)) 900)))))))
 
+(ert-deftest romacs-list-rows-a-filter-ignores-case ()
+  "A capital, accented too, finds the rows that have it in any case."
+  (romacs-list-rows-tests--with (romacs-rows-sequence [(0 "Καρδιά" nil) (1 "ΚΑΡΔΙΑ" nil) (2 "other" nil)])
+    (dolist (filter '("καρδια" "ΚΑΡΔΙΆ" "Καρδιά"))
+      (romacs-list-rows--filter filter nil)
+      (should (equal (romacs-list-rows-tests--ids) '(0 1))))))
+
 (ert-deftest romacs-list-rows-filters-from-the-end-too ()
   (let ((rows (romacs-list-rows-tests--rows 900)))
     (dolist (romacs-rows--budget '(0 1))

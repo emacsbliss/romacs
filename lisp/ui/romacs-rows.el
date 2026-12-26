@@ -78,7 +78,7 @@ called with the page later.  A page of filtered rows may have more."
 (defun romacs-rows--kept (page view)
   "PAGE's rows that match VIEW's filter."
   (romacs-match-rows (plist-get page :rows) (plist-get view :filter) (plist-get view :cells)
-                     (plist-get page :start) (plist-get page :n)))
+                     (plist-get page :start) (plist-get page :n) t))
 
 (defun romacs-rows--ask-filtered (source view anchor n land)
   "`romacs-rows-ask' of SOURCE, which does not filter: its rows' matches,
