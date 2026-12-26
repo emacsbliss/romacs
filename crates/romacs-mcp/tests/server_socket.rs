@@ -51,3 +51,13 @@ fn a_server_is_found_without_a_runtime_dir() {
     assert_eq!(asked, "inspect\n");
     assert_eq!(output.stdout, b"the stack\n");
 }
+
+#[test]
+fn an_oversized_reply_timeout_is_a_usage_error() {
+    let output = Command::new(env!("CARGO_BIN_EXE_romacs-mcp"))
+        .args(["--reconnect", "--session", "s", "--socket", "/unused", "--reply-timeout", "1e30"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.starts_with(b"usage:"));
+}

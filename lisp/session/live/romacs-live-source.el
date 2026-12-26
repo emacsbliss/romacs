@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'vc-git-environment)
 (require 'romacs-build)
 (require 'romacs-live-forms)
 (require 'romacs-live-plan)
@@ -162,6 +163,7 @@ copy of the ledger's, or a file by its own name."
     (set-buffer-multibyte nil)
     (let* ((coding-system-for-read 'no-conversion)
            (default-directory (file-name-as-directory directory))
+           (process-environment (append vc-git-redirecting-variables process-environment))
            (status (apply #'call-process "git" nil (list t nil) nil args)))
       (unless (eql status 0)
         (error "git %s failed in %s" (string-join args " ") directory))
