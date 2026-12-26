@@ -394,7 +394,7 @@ variable names (a key rebound to a command or a named map is not)."
 (declare-function which-key--popup-showing-p "which-key" ())
 
 (defvar romacs-popup--card nil
-  "Last card's (PREFIX PAGE PAGES), with PREFIX a vector and PAGE zero-based.")
+  "Last card's (PREFIX PAGE PAGES PAINT RENDERER), with PREFIX a vector and PAGE zero-based.")
 
 (defvar romacs-popup--card-place nil
   "Where the shown card was placed for: the selected window and its edges.")
@@ -596,19 +596,24 @@ Reserve two lines for the title and one column for continuation."
 
 (defvar romacs-popup-prefix-renderer nil "Optional `(PREFIX PAGE)' override for pending prefix hints.")
 
+(defvar romacs-popup--paint-page nil)
+
 (defun romacs-popup-show-prefix (kind prefix page pages text &rest show-args)
   "Show TEXT as PREFIX's PAGE of PAGES in a KIND popup, hooking auto-hide."
-  (let ((window (romacs-layer--toast-window))
-        (buffer (if (and (boundp 'which-key--buffer) (buffer-live-p which-key--buffer)) which-key--buffer
+  (let ((buffer (if (and (boundp 'which-key--buffer) (buffer-live-p which-key--buffer)) which-key--buffer
                   (setq which-key--buffer (get-buffer-create " *which-key*")))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t)
         (erase-buffer) (insert text) (goto-char (point-min))))
-    (setq romacs-popup--card (list (vconcat prefix) page pages)
-          romacs-popup--card-place (list window (window-edges window t nil t)))
+    (setq romacs-popup--card (list (vconcat prefix) page pages romacs-popup--paint-page romacs-popup-prefix-renderer)
+          romacs-popup--card-place (romacs-popup--hints-place))
     (apply #'romacs-popup-show kind buffer show-args)
     (romacs-popup--card-hooks t) t))
+
+(defun romacs-popup-prefix-page (page pages paint)
+  "Show PAGE of prepared PAGES using PAINT on its wrapped index."
+  (let ((romacs-popup--paint-page paint)) (funcall paint (mod page (length pages)))))
 
 (defun romacs-popup--card-render (prefix page)
   "Show PREFIX's card at PAGE (wrapping), or return nil when no card fits."
@@ -616,9 +621,7 @@ Reserve two lines for the title and one column for continuation."
       (funcall romacs-popup-prefix-renderer prefix page)
     (when-let* ((layout (romacs-popup--card-layout prefix)))
       (pcase-let* ((`(,pages ,window ,bounds) layout)
-                   (page (mod page (length pages)))
                    (title (propertize (key-description prefix) 'face 'romacs-popup-key))
-                   (text (concat title "\n\n" (nth page pages)))
                    (rows (mapcar (lambda (p) (split-string p "\n")) pages))
                    (root (romacs-chrome-root-frame))
                    (cw (frame-char-width root)) (ch (frame-char-height root))
@@ -628,7 +631,12 @@ Reserve two lines for the title and one column for continuation."
                                             (cons title (mapcan #'identity rows)) 1)))
                    (anchor (romacs-popup--card-place window bounds
                                                      (+ (* columns cw) inset) (+ (* lines ch) inset))))
-        (romacs-popup-show-prefix 'card prefix page pages text :anchor anchor :columns columns :lines lines)))))
+        (romacs-popup-prefix-page
+         page pages
+         (lambda (index)
+           (romacs-popup-show-prefix
+            'card prefix index pages (concat title "\n\n" (nth index pages))
+            :anchor anchor :columns columns :lines lines)))))))
 
 (defun romacs-popup--card-hide (&rest _)
   "Hide the card or grouped prefix panel, keeping its state."
@@ -648,8 +656,7 @@ showing the card itself changes nothing it was placed for."
     (romacs-popup--card-hide)))
 
 (defun romacs-popup--card-hooks (on)
-  "Hide the card on the next key, a focus change or a window change while
-it shows (ON), else not."
+  "Install card dismissal hooks when ON, otherwise remove them."
   (if on
       (progn (add-hook 'romacs--key-read-functions #'romacs-popup--card-hide)
              (add-hook 'window-selection-change-functions #'romacs-popup--card-follow)
@@ -661,8 +668,7 @@ it shows (ON), else not."
     (remove-function after-focus-change-function #'romacs-popup--card-hide)))
 
 (defun romacs-popup--card-record (prefix title)
-  "Give which-key a one-page pages object for PREFIX, so its timer sees
-the prefix as shown."
+  "Record PREFIX and TITLE as shown for the which-key timer."
   (setq romacs-popup--card-pages
         (make-which-key--pages :pages (list "") :height 1 :widths (list 1) :keys/page (list 0)
                                :page-nums (list 1) :num-pages 1 :total-keys 0
@@ -686,8 +692,13 @@ macro plays, or one of which-key's explicit panels shows."
              (not (and (fboundp 'which-key--popup-showing-p) (which-key--popup-showing-p)
                        (not (eq which-key--pages-obj romacs-popup--card-pages)))))
     ;; Taken only when a card shows: where none fits, GNU's fallback runs.
-    (let ((page (if (equal (car romacs-popup--card) (vconcat prefix)) (1+ (nth 1 romacs-popup--card)) 0)))
-      (when (romacs-popup--card-render prefix page)
+    (let* ((card romacs-popup--card)
+           (page (if (equal (car card) (vconcat prefix)) (1+ (nth 1 card)) 0)))
+      (when (if (and (> page 0) (nth 3 card)
+                     (eq (nth 4 card) romacs-popup-prefix-renderer)
+                     (equal romacs-popup--card-place (romacs-popup--hints-place)))
+                (romacs-popup-prefix-page page (nth 2 card) (nth 3 card))
+              (romacs-popup--card-render prefix page))
         (romacs-popup--card-record prefix nil)
         t))))
 
