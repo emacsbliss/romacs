@@ -346,28 +346,3 @@ pub fn cursor_colour(snapshot: &romacs_layout_input::FrameSnapshot) -> romacs_di
     let [r, g, b] = snapshot.chrome.cursor.unwrap_or_default();
     romacs_display_protocol::Color::from_pixel(u32::from_be_bytes([0, r, g, b]))
 }
-
-/// Only animations of windows laid out in this scene.
-#[must_use]
-pub fn placed_animations(
-    animations: &[(u64, romacs_display_protocol::text_animation::TextAnimation)],
-    ends: &[romacs_layout_input::WindowEnd],
-) -> Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)> {
-    animations.iter().filter(|(_, animation)| ends.iter().any(|end| end.id == animation.window)).cloned().collect()
-}
-
-#[test]
-fn a_logo_belongs_only_to_the_scene_that_laid_out_its_window() {
-    use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind};
-    let logo = TextAnimation {
-        window: 7, top: 0, cols: 80, rows: 24,
-        fps: 25, moving: true, still: false,
-        kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch: 1, colours: LogoColours::default() },
-    };
-    let end = |id| romacs_layout_input::WindowEnd {
-        id, end: 0, visible_end: 0, body_height: 400.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
-    };
-    let animations = vec![(1, logo)];
-    assert!(placed_animations(&animations, &[end(8)]).is_empty());
-    assert_eq!(placed_animations(&animations, &[end(6), end(7)]), animations);
-}

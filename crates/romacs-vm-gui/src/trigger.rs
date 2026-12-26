@@ -56,7 +56,7 @@ impl Trigger {
                       sender: &PaintSender, host: &std::cell::RefCell<prompt::Shared>) -> Result<(), String> {
         // Lisp ran since a verification was asked for: no longer one.
         self.verifying = None;
-        if explicit || self.stale(vm, live, previous, sender, host)? || crate::roots::peers_changed(vm, host) { live.changed(); }
+        if explicit || self.stale(vm, live, previous, sender, host) || crate::roots::peers_changed(vm, host) { live.changed(); }
         if self.verifying.is_some() { self.verifying = Some(live.changes()); }
         Ok(())
     }
@@ -65,32 +65,32 @@ impl Trigger {
     /// before any was accepted, else when the frame on screen is stale
     /// (`Vm::display_stale`), or, under `romacs-display-check`, to verify
     /// one found current. The whole decision is counted
-    /// (`Vm::trigger_open`): the check, the text animations, the title.
+    /// (`Vm::trigger_open`): the check and the title.
     fn stale(&mut self, vm: &mut Vm, live: &Presentation, previous: &Shown, sender: &PaintSender,
-             host: &std::cell::RefCell<prompt::Shared>) -> Result<bool, String> {
-        if live.pending() { return Ok(false); }
-        let Some(accepted) = &self.accepted else { return Ok(true) };
+             host: &std::cell::RefCell<prompt::Shared>) -> bool {
+        if live.pending() { return false; }
+        let Some(accepted) = &self.accepted else { return true };
         let (bracket, start) = (vm.trigger_open(), Instant::now());
-        let stale = current(vm, previous, accepted).map(|current| !current);
-        if let Ok(false) = stale {
+        let stale = outdated(vm, previous, accepted);
+        if !stale {
             title::consider(vm, sender, host);
             vm.redisplay_found_current(start.elapsed());
         }
-        vm.trigger_close(bracket, !matches!(stale, Ok(false)));
-        let verify = matches!(stale, Ok(false)) && vm.trigger_verified();
+        vm.trigger_close(bracket, stale);
+        let verify = !stale && vm.trigger_verified();
         self.verifying = verify.then_some(0);
-        Ok(stale? || verify)
+        stale || verify
     }
 }
 
-/// Whether PREVIOUS, the frame on screen accepted as ACCEPTED, is current:
-/// its windows and frame (`Vm::display_stale`) and its text animations. A
-/// check that fails reads as stale, so the cycle meets the failure as before.
-fn current(vm: &mut Vm, previous: &Shown, accepted: &DisplayAcceptance) -> Result<bool, String> {
+/// Whether PREVIOUS, the frame on screen accepted as ACCEPTED, is no longer
+/// current (`Vm::display_stale`). A check that fails says so, so the cycle
+/// meets the failure.
+fn outdated(vm: &mut Vm, previous: &Shown, accepted: &DisplayAcceptance) -> bool {
     let staleness = vm.display_stale(&previous.frame.snapshot, accepted).unwrap_or(Staleness::Outdated("check failed"));
     if tracing() {
         let why = match staleness { Staleness::Outdated(why) => Some(why), Staleness::Current => None };
         crate::diagnostic_line(&json!({"diagnostic":"display-trigger","stale":staleness.is_stale(),"why":why}));
     }
-    Ok(!staleness.is_stale() && vm.text_animations()? == previous.frame.animations)
+    staleness.is_stale()
 }

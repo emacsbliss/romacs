@@ -106,8 +106,8 @@ impl<'a> PreparedChildFrame<'a> {
             // Panes and busy marks belong to the root.
             panes: _, busy_logo_text_area: _, busy_logo_owner_areas: _,
             busy_logo_foreground: _, busy_caption: _, busy_plate: _,
-            // Cursors blend over, and wordmarks belong to the root.
-            window_cursors: _, cursor_blinked_off: _, wordmarks: _,
+            // Cursors blend over, and the wordmark belongs to the root.
+            window_cursors: _, cursor_blinked_off: _, wordmark: _,
         } = child;
         // Light blends over. What a selection leaves glowing is drawn beside
         // a selected box alone, and that box needs a picture itself.

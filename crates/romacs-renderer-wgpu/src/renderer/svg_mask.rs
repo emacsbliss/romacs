@@ -2,7 +2,7 @@
 //! rasterized once per device size into a small white mask that any colour
 //! tints, the glitch drawing that splits and shifts it, and the pass that
 //! draws it over a target.  The busy mark (`busy_logo.rs`) draws through
-//! here.  The landing's wordmark (wordmark.rs) keeps masks of its own and
+//! here.  The logo's wordmark (wordmark.rs) keeps a mask of its own and
 //! draws through the same pass.
 
 use romacs_display_protocol::image::{AxisSize, ImageSizeSpec};

@@ -23,9 +23,8 @@ mod blocked;
 mod discard;
 pub(crate) use discard::Discard;
 
-/// A painted frame: snapshot, selected window, presentation, window ends, text animations.
-pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Rc<[romacs_vm::WindowEnd]>,
-                    Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>);
+/// A painted frame: snapshot, selected window, presentation, window ends.
+pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Rc<[romacs_vm::WindowEnd]>);
 
 pub(super) struct Launch {
     focus: Box<dyn Fn() -> Option<u64>>,
@@ -64,8 +63,8 @@ pub struct Shared {
     /// as keys settle (latency.rs).
     pub trace: Option<crate::latency::Trace>,
     /// The frame either loop last painted, its selected window (none when
-    /// no window it shows is selected), presentation, window ends and text
-    /// animations: an unchanged redisplay answers these again
+    /// no window it shows is selected), presentation and window ends:
+    /// an unchanged redisplay answers these again
     /// (`Shared::unchanged`), and pointer input is routed over the frame.
     pub painted: Option<Painted>,
     /// A server session's window (`romacs--native-window`), None in a
@@ -217,15 +216,14 @@ impl Shared {
         if let Some(loading) = self.loading.take() { self.presentation = self.presentation.max(loading.finish()); }
     }
 
-    /// The window ends of the paint on screen when FRAME, its SELECTED
-    /// window and ANIMATIONS show just what it shows, with nothing presented
+    /// The window ends of the paint on screen when FRAME and
+    /// its SELECTED window show just what it shows, with nothing presented
     /// since: such a redisplay submits no frame. The paint is either loop's,
     /// so the read after a prefix key repaints nothing.
-    pub fn unchanged(&self, frame: &romacs_layout_input::FrameSnapshot, selected: u64,
-                     animations: &[(u64, romacs_display_protocol::text_animation::TextAnimation)]) -> Option<Vec<romacs_vm::WindowEnd>> {
-        let (painted, shown, presentation, ends, drawn_over) = self.painted.as_ref()?;
+    pub fn unchanged(&self, frame: &romacs_layout_input::FrameSnapshot, selected: u64) -> Option<Vec<romacs_vm::WindowEnd>> {
+        let (painted, shown, presentation, ends) = self.painted.as_ref()?;
         (*presentation == self.presentation && self.in_flight.is_none_or(|(p, _)| p == *presentation)
-            && *shown == Some(selected) && crate::render::frames_alike(painted, frame) && drawn_over == animations).then(|| ends.to_vec())
+            && *shown == Some(selected) && crate::render::frames_alike(painted, frame)).then(|| ends.to_vec())
     }
 
     /// The frame either loop last painted, if it is still on screen.
@@ -703,7 +701,7 @@ impl HostInput for GuiHost {
         if !self.show_prompt(&frame)? { return Ok(Vec::new()); }
         self.shared.borrow_mut().end_loading();
         if frame.asks_for_input { self.shared.borrow_mut().prompt_painted(); }
-        let unchanged = self.shared.borrow().unchanged(&frame.frame, frame.selected, &frame.text_animations);
+        let unchanged = self.shared.borrow().unchanged(&frame.frame, frame.selected);
         if let Some(ends) = unchanged && !self.images.borrow().must_repaint(self.sender.as_ref(), frame.frame.id) {
             self.shared.borrow_mut().roots.clear_peer(frame.frame.id);
             return Ok(ends);
@@ -731,7 +729,7 @@ impl HostInput for GuiHost {
             if drawn { shared.settled = Some(presentation); shared.first_paint(); }
             shared.roots.clear_peer(frame.frame.id);
             shared.roots.panels.painted(&snapshot, presentation);
-            shared.painted = Some((snapshot, Some(frame.selected), presentation, Rc::from(ends.as_slice()), frame.text_animations.clone()));
+            shared.painted = Some((snapshot, Some(frame.selected), presentation, Rc::from(ends.as_slice())));
             drawn
         };
         if crate::diagnostics() { crate::diagnostic_line(&serde_json::json!({"diagnostic":"prompt-paint","presentation":presentation,

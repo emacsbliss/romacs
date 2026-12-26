@@ -77,7 +77,7 @@ impl RenderApp {
             self.release_window_presses(window.id(), romacs_display_protocol::surface_pointer::PointerResetReason::Destroyed);
         }
         if let Some(window) = self.frame_windows.get_mut(frame) {
-            window.render.compositor.text_animations.install(Vec::new(), self.renderer.as_mut());
+            window.render.compositor.logo.install(None, self.renderer.as_mut());
         }
         if !self.frame_windows.retire(frame) { return; }
         // As `send_input` has it: an unnamed primary is the initial frame's.

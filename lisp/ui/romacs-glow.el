@@ -26,7 +26,7 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'romacs-animate)
+(require 'romacs-film)
 (require 'romacs-ui-faces)
 
 ;;;###autoload

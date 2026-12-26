@@ -837,8 +837,8 @@ class Select(unittest.TestCase):
         self.assertIn('agent', self.select('lisp/ui/romacs-list.el')['harnesses'])
         # A rule naming one library holds wherever the tree keeps it, and for that library alone.
         self.assertIn('gui_keys', self.select('lisp/text/romacs-editing.el')['harnesses'])
-        self.assertIn('working', self.select('lisp/editing/romacs-animate.el')['harnesses'])
-        self.assertNotIn('working', self.select('lisp/ui/romacs-animate-extra.el')['harnesses'])
+        self.assertIn('working', self.select('lisp/editing/romacs-film.el')['harnesses'])
+        self.assertNotIn('working', self.select('lisp/ui/romacs-film-extra.el')['harnesses'])
         self.assertNotIn('agent', self.select('lisp/ui/romacs-listing.el')['harnesses'])
         headless = self.select('tools/lib/headless.py')
         self.assertFalse(headless['everything'])

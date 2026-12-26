@@ -72,7 +72,7 @@ pub(super) fn render_frame_content_overlays(
     let (shown, unseen) = shown_children(render, frame, sample, |clip| renderer.child_clip_shows(clip, target));
     let mut drawn = Vec::with_capacity(shown.len());
     let result = (|| {
-        renderer.render_wordmarks(surface_view, content_size, &frame.wordmarks);
+        if let Some(word) = &frame.wordmark { renderer.render_wordmark(surface_view, content_size, word); }
         for (item, (alpha, dy, clip_in_root)) in shown {
             let Some((child_entry, _)) = render.compositor.child_frames.drawn(item, sample) else { continue };
             let child_id = item.id();

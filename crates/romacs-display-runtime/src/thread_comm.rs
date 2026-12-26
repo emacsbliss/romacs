@@ -404,13 +404,13 @@ impl ClipboardCommand {
 }
 
 /// One paint: the primary frame, the child frames shown over it, lowest
-/// first, and the text animations drawn over the primary frame, each by
-/// its key. A child or an animation absent from the next paint is removed.
+/// first, and the logo drawn over the primary frame of the loading screen.
+/// A child or a logo absent from the next paint is removed.
 #[derive(Debug)]
 pub(crate) struct PaintScene {
     pub root: romacs_display_protocol::FrameGlyphBuffer,
     pub children: Vec<romacs_display_protocol::FrameGlyphBuffer>,
-    pub text_animations: Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>,
+    pub logo: Option<romacs_display_protocol::launch_logo::LaunchLogo>,
     /// The scene is the first to show a native key's effect: it draws as
     /// soon as it arrives (`FrameCoordinator::scene_slot_open`).
     pub input: bool,
@@ -418,7 +418,7 @@ pub(crate) struct PaintScene {
 
 impl From<romacs_display_protocol::FrameGlyphBuffer> for PaintScene {
     fn from(root: romacs_display_protocol::FrameGlyphBuffer) -> Self {
-        Self { root, children: Vec::new(), text_animations: Vec::new(), input: false }
+        Self { root, children: Vec::new(), logo: None, input: false }
     }
 }
 

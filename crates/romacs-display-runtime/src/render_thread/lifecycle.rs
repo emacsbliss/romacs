@@ -629,19 +629,14 @@ mod tests {
     fn a_pending_window_paces_no_motion() {
         use crate::render_thread::frame_sched::{FrameTick, SubmissionResult};
         use romacs_display_protocol::{DeviceScale, SurfaceState, frame_glyphs::FrameGlyphBuffer};
-        use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind};
         let mut app = crate::render_thread::tests::make_test_app();
         let id = NativeWindowId(0);
         let now = romacs_display_protocol::frame_time::observe_platform_now();
-        let logo = TextAnimation {
-            window: 1, top: 0, cols: 10, rows: 4, fps: 25, moving: true, still: false,
-            kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch: 0, colours: LogoColours::default() },
-        };
         let window = app.frame_windows.get_mut(0).unwrap();
         window.render.set_surface_state(SurfaceState::from_device_size(800, 600, DeviceScale::new(1.0).unwrap()).unwrap());
         window.render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 600.0)));
         window.render.set_dirty(false);
-        window.render.compositor.text_animations.replace(vec![(1, logo)]);
+        window.render.compositor.logo = crate::render_thread::launch_logo::LogoView::moving();
         assert_ne!(window.render.motion(true, &std::collections::HashSet::new()), crate::render_thread::motion_clock::Motion::default());
         let tick = FrameTick { frame_time: now, estimated_interval: Duration::from_millis(6) };
         let plan = app.frame_coordinator.platform_redraw_plan(id, tick, true);

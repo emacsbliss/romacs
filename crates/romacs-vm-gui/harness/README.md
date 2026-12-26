@@ -548,7 +548,7 @@ What the render thread draws, and why, while nothing on screen changes.
 Under `ROMACS_DIAGNOSTICS=1` it writes its frame counters as `frame-stats`
 lines on stderr (`render_thread/frame_stats.rs`): frames planned and
 presented per demand reason (`redisplay` for dirty content, `motion` for the
-window's motion clock, which paces text animations and face transitions,
+window's motion clock, which paces films, lights and face transitions,
 `platform_redraw` for a redraw nothing of ours asked for, an effect's own
 name beside `redisplay` while it animates), redraw requests and events, the
 scenes the evaluator sent (`scene_commits`) and loop wakeups; one line a
@@ -564,7 +564,7 @@ a clock or a sweep that draws too little for the time it was held. `motion`
 is allowed in the two chat states on a real GPU alone.
 `ROMACS_HARNESS_WLR_ENV` (`KEY=VALUE ...`) is added to the session's
 environment to run the private compositor on a real GPU; the software
-renderer draws no text animation, so a run on it says nothing of motion.
+renderer plays no film or light, so a run on it says nothing of motion.
 
 ```sh
 python3 -B crates/romacs-vm-gui/harness/rest_live.py --binary BIN --output DIR \

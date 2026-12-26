@@ -331,18 +331,6 @@ impl Leaf<'_> {
         let object = self.vm.string_object(copy);
         Ok(self.vm.allocate_object(object))
     }
-    /// A string of TEXT whose `face` is each run's value over its byte
-    /// range (UTF-8 offsets), as `propertize` would give each piece.
-    pub fn faced_text(&mut self, text: String, runs: &[(std::ops::Range<usize>, Value)]) -> Value {
-        let multibyte = !text.is_ascii();
-        let mut string = data::LispString::from_bytes(text.into_bytes(), multibyte);
-        let len = string.bytes().len();
-        for (range, face) in runs {
-            string.properties.put_value(len, range.clone(), crate::properties::Key::FACE, *face, false, &mut self.vm.store_pool);
-        }
-        let object = self.vm.string_object(string);
-        self.vm.allocate_object(object)
-    }
 
     /// A copy of STRING's characters before TO, already validated.
     pub(crate) fn string_prefix(&mut self, string: Value, to: usize) -> Out {

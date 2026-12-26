@@ -1098,7 +1098,7 @@ strokes take too long to draw at the text's size shows its text instead.
 
 To see what moves, call =M-x romacs-motion-report=.  It lists the films in the
 visible text of the frame, how many columns show each and whether it plays or
-rests.  It then counts for a second in how many frames films, text animations,
+rests.  It then counts for a second in how many frames films, lights,
 layers and the rest moved, in all windows.  Press =g= to look again.  Lisp and
 agents get the same from =romacs-motion-facts=.  To make a film of your own,
 use =define-film= as above.

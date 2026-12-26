@@ -1,8 +1,8 @@
-//! A window that shows nothing but the landing, drawn offscreen the way the
+//! A window that shows nothing but the logo, drawn offscreen the way the
 //! render thread draws one, and its pixels.
 
-use super::super::super::{PageScene, block, tests::frame};
-use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind};
+use super::super::super::scene::{Scene, tests::frame};
+use romacs_display_protocol::launch_logo::{LaunchLogo, LogoColours};
 use romacs_display_protocol::types::FaceId;
 use romacs_display_protocol::{
     Color, DeviceScale, FrameGlyphBuffer, GeometrySize, LogicalPixels, PresentMapping, PresentationExtent, SurfaceState, px,
@@ -28,7 +28,7 @@ pub(super) fn device(software: bool) -> Option<Device> {
     }
     let adapter = if software { test_gpu::software_adapter() } else { test_gpu::adapter() };
     let made = adapter.map(|adapter| {
-        eprintln!("landing GPU adapter: {}", adapter.get_info().name);
+        eprintln!("logo GPU adapter: {}", adapter.get_info().name);
         open(adapter)
     });
     devices.push((software, made.clone()));
@@ -36,15 +36,15 @@ pub(super) fn device(software: bool) -> Option<Device> {
 }
 
 fn open(adapter: &wgpu::Adapter) -> Device {
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("landing"), ..Default::default() }))
-        .expect("landing device")
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("logo"), ..Default::default() }))
+        .expect("logo device")
 }
 
 fn renderer((device, queue): &Device, scale: f32) -> WgpuRenderer {
     WgpuRenderer::with_device(Arc::new(device.clone()), Arc::new(queue.clone()), FORMAT, scale)
 }
 
-/// What a page looks like: the landing's cells, the page behind it and its
+/// What a page looks like: the logo's cells, the page behind it and its
 /// opacity, the logo's colours and the display's scale.
 #[derive(Clone, Copy)]
 pub(super) struct Look {
@@ -66,13 +66,13 @@ pub(super) struct Page {
     renderer: WgpuRenderer,
     atlas: WgpuGlyphAtlas,
     frame: FrameGlyphBuffer,
-    animation: TextAnimation,
-    scene: PageScene,
+    logo: LaunchLogo,
+    scene: Scene,
     scale: f32,
 }
 
 impl Page {
-    /// LOOK's page, its landing at the start of its motion.
+    /// LOOK's page, its logo at the start of its motion.
     pub fn new(device: Device, look: Look) -> Self {
         let (cols, rows) = look.cells;
         let mut frame = frame(1, rows, cols);
@@ -81,11 +81,9 @@ impl Page {
         frame.background = Color::from_pixel(u32::from_be_bytes([255, r, g, b]));
         frame.background_alpha = look.alpha;
         frame.set_face_with_font(FaceId::new(3), Color::WHITE, Some(frame.background), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
-        let kind = TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: look.colours };
-        let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, 
-                                        fps: 25, moving: true, still: false, kind };
+        let logo = LaunchLogo { window: 1, cols: cols.into(), rows, still: false, colours: look.colours };
         let renderer = renderer(&device, look.scale);
-        let mut page = Self { atlas: WgpuGlyphAtlas::new(&device.0), scene: PageScene::new(), device, renderer, frame, animation, scale: look.scale };
+        let mut page = Self { atlas: WgpuGlyphAtlas::new(&device.0), scene: Scene::new(), device, renderer, frame, logo, scale: look.scale };
         // Its motion begins with the first frame.
         page.draw(0.0);
         page
@@ -94,7 +92,7 @@ impl Page {
     /// LOOK's page with motion off.
     pub fn still(device: Device, look: Look) -> Self {
         let mut page = Self::new(device, look);
-        (page.animation.still, page.animation.moving) = (true, false);
+        page.logo.still = true;
         page
     }
 
@@ -108,32 +106,30 @@ impl Page {
 
     /// The page MOVED seconds into the motion.
     pub fn draw(&mut self, moved: f64) -> Picture {
-        self.scene.prepare(&self.frame, &self.animation, moved, None, self.scale, &mut self.renderer);
+        self.scene.prepare(&self.frame, &self.logo, moved, None, self.scale, &mut self.renderer);
         self.renderer.process_shader_surfaces();
-        let at = block(&self.frame, &self.animation).expect("a block");
         let mut frame = self.frame.clone();
-        let scene = self.scene.picture(&frame, &self.animation, moved, &at).expect("the landing draws as a scene");
-        frame.rows.push(scene.mark);
-        frame.wordmarks.push(scene.word);
+        let (mark, word) = self.scene.picture(&frame, &self.logo).expect("the logo draws as a scene");
+        frame.rows.push(mark);
+        frame.wordmark = Some(word);
         self.render(&frame)
     }
 
-    /// The landing alone MOVED seconds into the motion.
-    pub fn landing(&mut self, moved: f64) -> Picture {
+    /// The logo alone MOVED seconds into the motion.
+    pub fn logo(&mut self, moved: f64) -> Picture {
         self.draw(moved).crop(self.placed())
     }
 
-    /// Where the landing draws in the page, in device pixels.
+    /// Where the logo draws in the page, in device pixels.
     pub fn placed(&self) -> kurbo::Rect {
-        let at = block(&self.frame, &self.animation).expect("a block");
-        (self.scene.shown.expect("a placement").placement + at.origin.to_vec2()).scale_from_origin(f64::from(self.scale))
+        self.scene.placement(&self.frame, &self.logo).expect("a placement").scale_from_origin(f64::from(self.scale))
     }
 
     fn render(&mut self, frame: &FrameGlyphBuffer) -> Picture {
         let (device, queue) = &self.device;
         let size = [frame.width, frame.height].map(|edge| px::extent((edge * self.scale).round()));
         let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("landing frame"),
+            label: Some("logo frame"),
             size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
@@ -150,7 +146,7 @@ impl Page {
         let extent = GeometrySize::<LogicalPixels>::from_px(frame.width, frame.height).expect("size");
         let mapping = PresentMapping::top_left_clip(surface, PresentationExtent::new(frame.presentation_id, extent));
         self.renderer.render_frame_glyphs(&view, frame, &mut self.atlas, mapping, false);
-        self.renderer.render_wordmarks(&view, size.into(), &frame.wordmarks);
+        if let Some(word) = &frame.wordmark { self.renderer.render_wordmark(&view, size.into(), word); }
         let rgba = test_gpu::read_texture(device, queue, &target, Duration::from_mins(2));
         Picture { width: size[0], height: size[1], rgba }
     }
@@ -222,28 +218,25 @@ const THEMES: [Theme; 2] = [
     ("light", [0xfa, 0xfa, 0xfa], [0x32, 0x64, 0xeb], [0x00, 0x00, 0x00]),
 ];
 
-/// Seconds into the motion: the assembly, the letters coming in, the turn
-/// and its end.
-const TIMES: [f64; 8] = [0.5, 1.0, 1.7, 2.0, 2.3, 5.0, 9.0, 13.0];
+/// Seconds into the motion: along the turn, and back.
+const TIMES: [f64; 5] = [0.0, 1.0, 5.0, 9.0, 13.0];
 
-/// The landing as PNG files in the directory `ROMACS_LANDING_FRAMES` names,
-/// to look at and to compare two revisions by; on the software adapter when
-/// `ROMACS_LANDING_SOFTWARE` is set.
+/// The logo as PNG files in the directory `ROMACS_LOGO_FRAMES` names, to look
+/// at and to compare two revisions by; on the software adapter when
+/// `ROMACS_LOGO_SOFTWARE` is set.
 #[test]
 #[ignore = "writes pictures for review; run explicitly"]
-fn landing_pictures() {
-    let dir = PathBuf::from(std::env::var_os("ROMACS_LANDING_FRAMES").expect("ROMACS_LANDING_FRAMES names a directory"));
-    let device = device(std::env::var_os("ROMACS_LANDING_SOFTWARE").is_some()).expect("an adapter to draw on");
+fn logo_pictures() {
+    let dir = PathBuf::from(std::env::var_os("ROMACS_LOGO_FRAMES").expect("ROMACS_LOGO_FRAMES names a directory"));
+    let device = device(std::env::var_os("ROMACS_LOGO_SOFTWARE").is_some()).expect("an adapter to draw on");
     for (theme, page, mark, word) in THEMES {
-        for (scale, ribbons) in [(1.0, true), (1.25, true), (2.0, true), (1.0, false)] {
-            let colours = LogoColours { mark, word, ribbon: ribbons.then_some(mark) };
-            let look = Look { cells: (150, 45), page, colours, scale, ..Look::default() };
-            let name = format!("{theme}-{scale}x-{}", if ribbons { "ribbons" } else { "plain" });
+        for scale in [1.0, 1.25, 2.0] {
+            let look = Look { cells: (150, 45), page, colours: LogoColours { mark, word }, scale, ..Look::default() };
             let mut moving = Page::new(device.clone(), look);
             for at in TIMES {
-                moving.draw(at).write(&dir.join(format!("{name}-{at:04.1}s.png")));
+                moving.draw(at).write(&dir.join(format!("{theme}-{scale}x-{at:04.1}s.png")));
             }
-            Page::still(device.clone(), look).draw(0.0).write(&dir.join(format!("{name}-still.png")));
+            Page::still(device.clone(), look).draw(0.0).write(&dir.join(format!("{theme}-{scale}x-still.png")));
         }
     }
 }

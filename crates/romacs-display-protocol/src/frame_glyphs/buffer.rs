@@ -49,7 +49,7 @@ impl FrameGlyphBuffer {
             busy_logo_foreground: None,
             busy_caption: None,
             busy_plate: None,
-            wordmarks: Vec::new(),
+            wordmark: None,
             rounded_fills: Vec::new(),
             blocks: std::sync::Arc::default(),
             glows: super::Glows::default(),

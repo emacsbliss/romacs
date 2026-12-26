@@ -27,8 +27,9 @@ fn display_stats(cx; optional reset: Value) {
 }}
 
 // ((MOVER . FRAMES)...): the frames, in all windows since the start, in which
-// each thing that moves moved: `text' animations, `films', `lights'
-// on boxes, `faces' easing into another, the `glow' a selection left, `layers' fading, the `busy' mark and
-// `documents' that scroll. Nil without a display.
+// each thing that moves moved: the loading screen's `logo', `films',
+// `lights' on boxes, `faces' easing into another, the `glow' a selection
+// left, `layers' fading, the `busy' mark and `documents' that scroll. Nil
+// without a display.
 defsubr! { name = "romacs--moved-frames", gnu = "romacs:display", effect = Reads,
 fn moved_frames(cx) { cx.moved_frames() }}

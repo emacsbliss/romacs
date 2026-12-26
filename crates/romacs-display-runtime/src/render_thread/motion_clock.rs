@@ -33,9 +33,9 @@ pub(crate) struct Motion {
 }
 
 impl Motion {
-    /// A loop registered at FPS, 0 for none.
-    pub(super) fn looping(fps: u32) -> Self {
-        Self { rate: NonZeroU32::new(fps.min(LOOP_RATE)), ..Self::default() }
+    /// Frames at the loops' rate, for what moves without end.
+    pub(super) fn looping() -> Self {
+        Self { rate: NonZeroU32::new(LOOP_RATE), ..Self::default() }
     }
 
     /// A frame at every refresh, whatever the display: for what ends.

@@ -1,7 +1,6 @@
 use super::*;
 use crate::render_thread::frame_compositor::FrameCompositor;
 use crate::render_thread::frame_sched::{FrameCoordinator, FrameTick, LoopWake, PacingAction, SubmissionResult, frame_interval};
-use crate::render_thread::motion_clock::LOOP_RATE;
 use romacs_display_protocol::frame_time::observe_platform_now;
 use romacs_motion::{Cast, Cell, Film, Frame};
 use std::num::NonZeroU16;
@@ -57,7 +56,7 @@ impl Window {
         let (end, before) = (self.now.plus(span), self.drawn.len());
         loop {
             assert!(self.drawn.len() - before < 1000, "it draws without end");
-            let motion = self.compositor.motion(None, self.allows).and(self.beside);
+            let motion = self.compositor.motion(self.allows).and(self.beside);
             let asked = self.coordinator.pace_motion(ID, motion, false, || self.hz, self.now) == PacingAction::RequestRedraw;
             let service = self.coordinator.service_deadlines(self.now);
             match service.wake {
@@ -104,7 +103,7 @@ fn films_draw_in_the_frames_of_what_moves_beside_them() {
     for hz in [60, 75, 144, 165] {
         let frames = |holds: &[&[u64]]| {
             let mut window = Window::new(hz, holds);
-            window.beside = Motion::looping(LOOP_RATE);
+            window.beside = Motion::looping();
             window.run(SECOND * 2).len()
         };
         assert_eq!(frames(&[&[60, 130, 400], &[90, 90]]), frames(&[]), "{hz} Hz");
@@ -194,7 +193,7 @@ fn loops_ask_for_half_the_frames_where_frames_come_late() {
         window.late = LATE;
         window.run(SECOND).len()
     };
-    let looping = Motion::looping(LOOP_RATE);
+    let looping = Motion::looping();
     assert_eq!(run(looping, &[], 0), 30);
     assert_eq!(run(looping, &[], 3), 30, "never four in a row");
     assert_eq!(run(looping, &[], 4), 15);

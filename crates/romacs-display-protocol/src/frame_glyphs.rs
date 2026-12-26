@@ -74,8 +74,8 @@ pub struct FrameGlyphBuffer {
     pub busy_caption: Option<(Color, FaceId)>,
     /// The floating echo area's opaque backing ink and radius.
     pub busy_plate: Option<(Color, f32)>,
-    /// The landing's wordmarks, which the render thread puts in this copy.
-    pub wordmarks: Vec<crate::text_animation::Wordmark>,
+    /// The loading screen's wordmark, which the render thread puts in this copy.
+    pub wordmark: Option<crate::launch_logo::Wordmark>,
 
     /// Rounded backgrounds behind chrome rows' text (`RoundedFill`).
     pub rounded_fills: Vec<RoundedFill>,
@@ -174,7 +174,7 @@ impl FrameGlyphBuffer {
             busy_logo_owner_areas: _, busy_plate: _,
             // Drawn beside the frame's own glyphs, or over them after.
             glows: _,
-            wordmarks: _,
+            wordmark: _,
             layer: _,
             border_width: _,
             border_color: _,

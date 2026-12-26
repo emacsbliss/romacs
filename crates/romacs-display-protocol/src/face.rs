@@ -295,9 +295,6 @@ impl From<i32> for BoxLineWidth {
     }
 }
 
-/// One past the last GNU basic face id; dynamic face ids start here.
-pub(crate) const FIRST_DYNAMIC_FACE_ID: u32 = 20;
-
 impl FaceId {
     /// The default face's slot in every frame's face table.
     #[must_use]
