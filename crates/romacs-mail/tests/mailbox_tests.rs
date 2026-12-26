@@ -110,3 +110,18 @@ fn older_writer_and_an_unavailable_header_are_repaired() {
     assert!(!stats.changed_threads.is_empty());
     assert_eq!(postings(&conn), fresh);
 }
+
+#[test]
+fn an_index_without_a_saved_root_recovers_on_reopen() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: b@x\n\nBody";
+    let (db, path, _, conn) = indexed(tmp.path(), raw);
+    let fresh = postings(&conn);
+    std::fs::remove_file(&path).expect("temporarily absent");
+    let conn = upgrade(&db, conn);
+    assert!(postings(&conn).is_empty());
+    drop(conn);
+    std::fs::write(&path, raw).expect("restored");
+    let conn = open_writer_telling(&db, || panic!("upgrade again")).expect("reopen");
+    assert_eq!(postings(&conn), fresh);
+}

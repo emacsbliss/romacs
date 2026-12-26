@@ -79,6 +79,16 @@ pub fn index_maildir<F: Fn(u64, u64) + Sync>(
     config: &MailConfig,
     on_progress: F,
 ) -> Result<IndexStats, MailError> {
+    index_maildir_pass(conn, config, false, on_progress)
+}
+
+/// The periodic poll leaves unavailable files for an explicit scan or restart.
+pub(crate) fn index_maildir_pass<F: Fn(u64, u64) + Sync>(
+    conn: &mut Connection,
+    config: &MailConfig,
+    quiet: bool,
+    on_progress: F,
+) -> Result<IndexStats, MailError> {
     let recovered = is_bulk_unfinished(conn)?;
     if recovered {
         finish_bulk(conn)?;
@@ -89,11 +99,13 @@ pub fn index_maildir<F: Fn(u64, u64) + Sync>(
         IndexStats::default()
     } else if has_msgs {
         let mut stats = incremental_rescan(conn, &root, config, &on_progress)?;
-        let repaired = crate::db::mailbox::backfill(conn, true)?;
-        if !repaired.is_empty() {
-            stats.changed_threads.extend(repaired);
-            stats.changed_threads.sort_unstable();
-            stats.changed_threads.dedup();
+        if !quiet {
+            let repaired = crate::db::mailbox::backfill(conn, true)?;
+            if !repaired.is_empty() {
+                stats.changed_threads.extend(repaired);
+                stats.changed_threads.sort_unstable();
+                stats.changed_threads.dedup();
+            }
         }
         stats
     } else {

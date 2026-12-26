@@ -71,8 +71,8 @@ pub(super) fn store(conn: &Connection, id: i64, boxes: &Mailboxes) -> Result<(),
     Ok(())
 }
 
-/// Only rows left by an older writer need upgrading. Missing files get another
-/// chance at a rescan, without announcing an upgrade on every start.
+/// Only announce upgrades for new rows from an older writer. A retry of
+/// previously missing files does not mean another upgrade.
 pub(super) fn needs_upgrade(conn: &Connection) -> Result<bool, MailError> {
     Ok(!installed(conn)? || conn.prepare("SELECT 1 FROM mailbox_pending WHERE unreadable = 0")?.exists([])?)
 }
@@ -120,15 +120,15 @@ impl Pending {
 }
 
 /// A bounded set of messages and paths. Never hold the entire Maildir in memory.
-fn batch(conn: &Connection, after: i64, retry: bool) -> Result<Vec<Pending>, MailError> {
+fn batch(conn: &Connection, after: i64) -> Result<Vec<Pending>, MailError> {
     let mut stmt = conn.prepare_cached(
         "SELECT m.id, m.thread_id, m.name, m.from_addr, m.to_addr, m.cc_addr, m.size,
                 (SELECT json_group_array(f.path) FROM files f WHERE f.message_id = m.id AND f.size = m.size)
          FROM mailbox_pending p JOIN messages m ON m.id = p.message_id
-         WHERE p.message_id > ?1 AND (p.unreadable = 0 OR ?2)
+         WHERE p.message_id > ?1
          ORDER BY p.message_id LIMIT 4096",
     )?;
-    let rows = stmt.query_map(params![after, retry], |r| {
+    let rows = stmt.query_map([after], |r| {
         Ok(Pending {
             id: r.get(0)?, thread: r.get(1)?, name: r.get(2)?, from: r.get(3)?,
             to: r.get(4)?, cc: r.get(5)?, size: r.get(6)?, paths: paths(&r.get::<_, String>(7)?),
@@ -137,30 +137,29 @@ fn batch(conn: &Connection, after: i64, retry: bool) -> Result<Vec<Pending>, Mai
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// At startup, index what older builds wrote. A rescan also retries unreadable
-/// files and reports the threads whose mailboxes have become searchable.
-pub(super) fn backfill(conn: &mut Connection, retry: bool) -> Result<Vec<i64>, MailError> {
-    if !conn.prepare("SELECT 1 FROM mailbox_pending WHERE unreadable = 0 OR ?1")?.exists([retry])? {
+/// Retry on writer open even without a configured root. Only a running
+/// client's explicit scan needs the threads that became searchable.
+pub(super) fn backfill(conn: &mut Connection, report_threads: bool) -> Result<Vec<i64>, MailError> {
+    if !conn.prepare("SELECT 1 FROM mailbox_pending")?.exists([])? {
         return Ok(Vec::new());
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut changed = Vec::new();
     let mut after = 0;
     loop {
-        let rows = batch(&tx, after, retry)?;
+        let rows = batch(&tx, after)?;
         let Some(last) = rows.last() else { break };
         after = last.id;
         for (row, boxes) in rows.iter().zip(par_map(&rows, Pending::read)) {
             if let Some(boxes) = boxes {
                 store(&tx, row.id, &boxes)?;
-                if retry {
+                if report_threads {
                     changed.push(row.thread);
                 }
-            } else if !retry {
-                tx.prepare_cached("UPDATE mailbox_pending SET unreadable = 1 WHERE message_id = ?1")?.execute([row.id])?;
             }
         }
     }
+    tx.execute("UPDATE mailbox_pending SET unreadable = 1 WHERE unreadable = 0", [])?;
     tx.commit()?;
     Ok(changed)
 }
