@@ -1238,7 +1238,7 @@ the one that took its number has its own.")
           (puthash 1 'none romacs-mail-search--hits)
           (puthash 2 'none romacs-mail-search--hits)
           ;; A search typed and not yet answered is not asked again.
-          (romacs-mail-search--become (romacs-mail-search-state-asking romacs-mail-search--state '("from:alice and" nil t) t))
+          (romacs-mail-search--become (romacs-mail-search-state-asking romacs-mail-search--state '("from:alice and" nil t) romacs-mail--conn))
           (romacs-mail-search--on-changed (romacs-agent-rpc-object "threads" [1]))
           (should-not (gethash 1 romacs-mail-search--hits))
           (should (eq (gethash 2 romacs-mail-search--hits) 'none))
@@ -3122,18 +3122,21 @@ Why a row matched before its thread changed is not why it does now."
 ;; list that only looks for changes refuses the next one.
 (ert-deftest romacs-mail-search-deletes-only-what-its-query-finds ()
   "By keys, whatever comes when.  The daemon has one place for a list's rows."
-  (let ((hold nil) (held nil) (tagged nil) (id-of (lambda (query) (cond ((string-search "two" query) 2) ((string-search "one" query) 1)))))
+  (let ((hold nil) (held nil) (tagged nil) (id-of (lambda (query) (cond ((string-search "two" query) 2) ((string-search "one" query) 1))))
+        (place (lambda (file one)
+                 (let ((db (sqlite-open file)))
+                   (unwind-protect
+                       (progn (sqlite-execute db "create table if not exists place (thread integer)")
+                              (sqlite-execute db "delete from place")
+                              (sqlite-execute db (if one "insert into place values (?)" "insert into place select id from threads") (and one (list one))))
+                     (sqlite-close db))))))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
             ("tag" (push (gethash "change" params) tagged) (romacs-mail-tests--default-handler method params id))
             ("search"
-             (let ((db (sqlite-open fake-db)) (one (funcall id-of (gethash "query" params))))
-               (unwind-protect
-                   (progn (sqlite-execute db "create table if not exists place (thread integer)")
-                          (sqlite-execute db "delete from place")
-                          (sqlite-execute db (if one "insert into place values (?)" "insert into place select id from threads") (and one (list one))))
-                 (sqlite-close db))
+             (progn
+               (funcall place fake-db (funcall id-of (gethash "query" params)))
                (let ((reply (romacs-agent-rpc-result
                              id (romacs-agent-rpc-object
                                  "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column
@@ -3186,6 +3189,28 @@ Why a row matched before its thread changed is not why it does now."
           (romacs-list-rows--freshen t)
           (takes "d" 1)
           (let-in)
+          ;; Another daemon: in its place of that number may be another list's.
+          (cl-flet ((others (&optional one) (funcall place fake-db (or one 2)) (romacs-list-rows-redraw) (romacs-list-rows--freshen t)))
+            (setq hold t)
+            (romacs-agent-rpc-close fake-peer)
+            (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-connected-p)))))
+            (others)
+            (should (equal (plist-get (romacs-mail-point) :thread) "m1@example.org"))
+            (asked)
+            (others)
+            (takes "d" 1)
+            ;; Asked and answered, but stopped before the list is drawn for it.
+            (cl-letf (((symbol-function 'romacs-mail-desktop-show-rows) (lambda (&rest _) (signal 'sqlite-error '("disk I/O error")))))
+              (condition-case nil (let-in) (sqlite-error nil)))
+            (others)
+            (takes "d" 1)
+            ;; Then it is, and has its rows from there again.
+            (revert-buffer)
+            (idle)
+            (takes "d" 1)
+            (others)
+            (should (equal (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)) '(2)))
+            (others 1))
           ;; The same again after each change, while that is asked.
           (romacs-mail-search "*")
           (idle)
