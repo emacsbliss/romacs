@@ -65,5 +65,28 @@
         (romacs-complete-insert)
         (should (equal (buffer-string) expected))))))
 
+;; Red when a term typed whole is offered still: the box with it is over the
+;; first thread found, and taking it changes nothing.
+(ert-deftest romacs-mail-find-offers-nothing-for-a-finished-term ()
+  (cl-letf (((symbol-function 'romacs-mail-known-tags) (lambda () '("inbox" "sent" "sent-old"))))
+    (pcase-dolist (`(,query . ,offered)
+                   '(("tag:inbo|" "tag:inbox") ("tag:inbox|") ("-tag:in|box") ("tag:inbox| or tag:x")
+                     ("tag:sent|" "tag:sent" "tag:sent-old") ("tag:sent-old|")
+                     ("from:ax@example.org|") ("from:(ax@example.org| or bob)") ("from:Ann|" "from:ax@example.org")))
+      (with-temp-buffer
+        (let ((minibuffer-completion-table (romacs-mail-find--table)) (minibuffer-completion-predicate nil)
+              (completion-styles '(romacs-mail-find--style)))
+          (cl-letf (((symbol-function 'romacs-mail-request)
+                     (lambda (_ _ answer)
+                       (funcall answer (romacs-agent-rpc-object
+                                        "addresses" (vector (romacs-agent-rpc-object "name" "Ann" "address" "ax@example.org")))
+                                nil))))
+            (insert query)
+            (search-backward "|")
+            (delete-char 1)
+            ;; The second time people are there.
+            (dotimes (_ 2) (romacs-complete--update) (setq romacs-complete--input nil))
+            (should (equal (cons query (append romacs-complete--candidates nil)) (cons query offered)))))))))
+
 (provide 'romacs-mail-find-tests)
 ;;; romacs-mail-find-tests.el ends here

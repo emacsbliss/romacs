@@ -328,7 +328,8 @@ Offer no replacement when even that would lose text."
     (args-out-of-range nil)))
 
 (defun romacs-mail-find--style-all (string table pred point)
-  "Every completion TABLE gives for STRING's last term before POINT."
+  "Every completion TABLE gives for STRING's last term before POINT, but for
+that term itself where it is the only one: it is typed already."
   (let* ((before (substring string 0 point))
          (bounds (completion-boundaries before table pred (substring string point)))
          (start (car bounds)) (end (+ point (cdr bounds)))
@@ -339,6 +340,7 @@ Offer no replacement when even that would lose text."
     (unless (or (null input)
                 (and group (= start point) (= end (car (romacs-mail-find--term-at string (1+ end))))))
       (let ((all (all-completions before table pred)))
+        (when (equal all (list (substring string start end))) (setq all nil))
         (when group
           (let ((suffix (substring string end)) (offset (- point start)))
             (setq all (delq nil (mapcar (lambda (cand) (romacs-mail-find--keep-suffix cand offset suffix)) all)))))
