@@ -22,7 +22,7 @@ fn paths(dir: &Path) -> ServerPaths {
     }
 }
 
-pub(super) fn serve(dir: &Path) -> ServerHandle {
+fn indexed(dir: &Path) -> (ServerPaths, MailConfig) {
     let paths = paths(dir);
     let cur = dir.join("Inbox/cur");
     std::fs::create_dir_all(&cur).unwrap();
@@ -37,7 +37,11 @@ pub(super) fn serve(dir: &Path) -> ServerHandle {
         ..MailConfig::default()
     };
     index_maildir(&mut conn, &config, |_, _| {}).unwrap();
-    drop(conn);
+    (paths, config)
+}
+
+pub(super) fn serve(dir: &Path) -> ServerHandle {
+    let (paths, _) = indexed(dir);
     start_server(paths).unwrap().unwrap()
 }
 
@@ -210,23 +214,30 @@ fn accepted_mail_without_its_sent_copy_is_sent_and_kept() {
 #[test]
 fn a_warm_thread_filter_follows_the_surviving_copy() {
     let dir = tempfile::tempdir().unwrap();
-    let handle = serve(dir.path());
-    let mut conn = open_writer(&handle.shared.paths.index_path).unwrap();
+    let (paths, config) = indexed(dir.path());
+    let (mut conn, _, index, counts) = super::open_index(&paths.index_path, || {}).unwrap();
+    // A live daemon could commit a training result during our rescan. Keep one writer.
+    let (writer, _pending) = crossbeam_channel::unbounded();
+    let shared = super::SharedState::new(paths, writer, config.clone(), counts, index);
     let thread: i64 = conn.query_row("SELECT thread_id FROM messages", [], |row| row.get(0)).unwrap();
     let matches = |word: &str| {
         let params = json!({"thread": thread, "words": [word]});
-        let answer = super::find::handle_filter(&params, &handle.shared).unwrap();
+        let answer = super::find::handle_filter(&params, &shared).unwrap();
         answer["matches"].as_array().unwrap().len()
     };
-    let config = MailConfig { root: dir.path().to_string_lossy().into_owned(), ..MailConfig::default() };
+    let mut rescan = || {
+        let mut failure = None;
+        super::rescan::run_index_pass(&mut conn, &config, &shared, false, &mut failure);
+        assert_eq!(failure, None);
+    };
     let original = dir.path().join("Inbox/cur/1:2,");
     let other = dir.path().join("Other/cur/2:2,");
     let body = std::fs::read_to_string(&original).unwrap();
     std::fs::create_dir_all(other.parent().unwrap()).unwrap();
     std::fs::write(&other, body.replace("blue", "jade")).unwrap();
-    super::rescan::run_index_pass(&mut conn, &config, &handle.shared, false, &mut None);
+    rescan();
     assert_eq!((matches("blue"), matches("jade")), (1, 0));
     std::fs::remove_file(original).unwrap();
-    super::rescan::run_index_pass(&mut conn, &config, &handle.shared, false, &mut None);
+    rescan();
     assert_eq!((matches("blue"), matches("jade")), (0, 1));
 }
