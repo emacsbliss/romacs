@@ -147,6 +147,14 @@ impl RingStore {
             {
                 self.set_log_path(PathBuf::from(path));
             }
+        } else if !self.status.in_turn
+            && let Some(id) = payload.get("id").and_then(Json::as_str)
+            && id.starts_with("turn/steer:")
+            && let Some(turn) = self.turns.back_mut().or(self.last_finished.as_mut())
+            && turn.finished && turn.anchors.note_steer_reply(id, rec.seq)
+        {
+            // Completion can race a steer. Its refusal owes the next turn a retry.
+            push_entry(&mut turn.records, rec.into());
         } else if !self.status.in_turn && is_claude_task_event(kind, payload) {
             push_pending(&mut self.pending_tasks, rec);
         } else {

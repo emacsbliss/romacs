@@ -140,3 +140,37 @@ fn transient_status_failure_publishes_the_turn_once() {
     fs::remove_dir_all(host.root.join("session")).unwrap();
     host.expect_shutdown(peer);
 }
+
+#[test]
+fn reattach_replays_steer_rejected_after_completion() {
+    let mut host = Host::start("steer");
+    let mut peer = host.attach();
+    let steer = json!({"method":"turn/steer","id":"turn/steer:2","params":{"input":[]}});
+    let refusal = json!({"id":"turn/steer:2","error":{"message":"turn ended"}});
+    // cat returns the wire line. Journal the corresponding Codex request.
+    for (input, output) in [
+        (
+            json!({"method":"turn/start","id":"turn/start:1"}),
+            json!({"method":"turn/started"}),
+        ),
+        (steer.clone(), json!({"method":"turn/completed"})),
+        (json!({}), refusal.clone()),
+    ] {
+        writeln!(
+            peer.get_mut(),
+            "{}",
+            json!({"write":output.to_string(),"journal":input.to_string()})
+        )
+        .unwrap();
+        while receive(&mut peer)["out"] != output {}
+    }
+    let mut socket = UnixStream::connect(host.root.join("s")).unwrap();
+    socket.set_read_timeout(Some(DEADLINE)).unwrap();
+    writeln!(socket, "{}", json!({"attach":{"from":0,"steal":true}})).unwrap();
+    let mut replay = BufReader::new(socket);
+    let records: Vec<_> = std::iter::from_fn(|| Some(receive(&mut replay)))
+        .take_while(|r| r.get("attached").is_none())
+        .collect();
+    assert!(records.iter().any(|r| r["in"] == steer));
+    assert!(records.iter().any(|r| r["out"] == refusal));
+}
