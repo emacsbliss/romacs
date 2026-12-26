@@ -273,6 +273,40 @@ deletes that mail or, with SAID, first says that it is another's turn."
         (romacs-mail-search-field-tests--same keys (lambda () (with-current-buffer list (funcall look))) (lambda () (with-current-buffer list (funcall look)))))
       (should (= looked 4)))))
 
+;;; Taken
+
+;; Red when RET shows what a list of that name was narrowed to, or nothing,
+;; until the daemon has answered again.
+(ert-deftest romacs-mail-search-field-taken-shows-what-it-showed ()
+  (romacs-mail-search-field-tests--with 50
+    (let ((list (current-buffer)) (window (selected-window)) (other (split-window)))
+      (dolist (from '("*scratch*" nil))
+        (with-current-buffer list (romacs-mail-search-filter "boats"))
+        (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (romacs-mail-search-field-tests--settled-p)))))
+        (when from
+          (switch-to-buffer (get-buffer-create from))
+          (use-local-map (define-keymap "s" #'romacs-mail-search)))
+        (romacs-mail-search-field-tests--type "s * <f5> RET")
+        (cl-flet ((check ()
+                    (should (eq (window-buffer) list))
+                    (should (eq (window-buffer other) list))
+                    (with-current-buffer list
+                      (should (equal (list 50 "*" '("Lamps" "Boats"))
+                                     (list (length (romacs-list-shown-rows)) (romacs-mail-search-field-tests--field) (romacs-mail-search-field-tests--subjects))))
+                      (should-not (romacs-mail-search-state-refuses romacs-mail-search--state))
+                      (should (= (window-start window) (point-min)))
+                      (should (= (window-point window) (romacs-list-rows--from))))))
+          ;; No answer can have come yet.
+          (check)
+          (should-not (get-buffer "*romacs-mail-search*"))
+          (set-buffer list)
+          (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+          (check)))
+      ;; It is a list like any.
+      (romacs-mail-place-tests--go "m149")
+      (should-not (romacs-mail-place-tests--type "d"))
+      (should (equal '("m149") (romacs-mail-identity-tests--tagged "deleted"))))))
+
 ;;; Over every list
 
 ;; Red when a kind of list has no field, it says another search, or a row

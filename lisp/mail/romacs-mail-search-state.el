@@ -206,5 +206,11 @@ show that query's rows, settled."
   (let ((state (romacs-mail-search-state-of (romacs-mail-search-state-wanting state (list query nil nil)) query)))
     (and (romacs-mail-search-state-settled-p state) (romacs-mail-search-state-taken state))))
 
+;; A list that is given what another shows draws that first, too.
+(defun romacs-mail-search-state-taking (state)
+  "STATE, another list's, while its rows are drawn in this one: they can be read,
+and those that show are nobody's."
+  (romacs-mail-search-state--with state 'asked (romacs-mail-search-state-wanted state) 'shown nil 'drawn nil))
+
 (provide 'romacs-mail-search-state)
 ;;; romacs-mail-search-state.el ends here
