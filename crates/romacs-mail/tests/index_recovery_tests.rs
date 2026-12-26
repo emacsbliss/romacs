@@ -182,3 +182,28 @@ fn same_tick_delivery_cannot_hide_a_move_from_new_to_cur() {
     assert_eq!(pass.files_removed, 1);
     assert!(threaded(&conn).is_empty());
 }
+
+#[test]
+fn an_old_unreadable_directory_does_not_hold_up_a_later_deletion() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("Mail");
+    let config = write_mail(&root, 1);
+    let mut conn = index(tmp.path(), "index.sqlite");
+    let blocked = root.join("Blocked/cur");
+    std::fs::create_dir_all(&blocked).expect("mkdir");
+    let stamp = |path: &Path, secs| {
+        std::fs::File::open(path).unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+    };
+    stamp(&blocked, 10);
+    let cur = root.join("Inbox/cur");
+    stamp(&cur, 20);
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o111)).unwrap();
+    assert!(std::fs::read_dir(&blocked).is_err());
+    index_maildir(&mut conn, &config, |_, _| {}).expect("index");
+    std::fs::remove_file(cur.join("0:2,")).unwrap();
+    let pass = index_maildir(&mut conn, &config, |_, _| {}).expect("rescan");
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(pass.files_removed, 1);
+    assert!(threaded(&conn).is_empty());
+}

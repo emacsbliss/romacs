@@ -396,13 +396,11 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     on_progress(0, total);
     let (parsed, parse_failed) = parse_files(&diff.new_files);
     diff.failed_dirs.extend(parse_failed);
-    if !diff.removed_paths.is_empty()
-        && (!diff.failed_dirs.is_empty() || missed_move(conn, root, &ignores, started, &subdirs, &diff)?)
-    {
-        // Keep the tags and retry the source directories too.
-        for path in diff.removed_paths.drain(..) {
-            diff.failed_dirs.extend(Path::new(&path).parent().map(Path::to_owned));
-        }
+    if !diff.removed_paths.is_empty() {
+        let unstable = missed_move(conn, root, &ignores, started, &subdirs, &diff)?;
+        crate::db::files::defer_possible_moves(
+            &mut diff.removed_paths, &mut diff.failed_dirs, &saved_dirs, started, unstable,
+        );
     }
     let mut stats = IndexStats::default();
     let affected =
