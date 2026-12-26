@@ -261,6 +261,23 @@ of its own that quitting kills."
     (vc-blame-quit)
     (should (buffer-modified-p))))
 
+;; Git compares bytes: sent as LF UTF-8, every such line looks new.
+(ert-deftest vc-blame-blames-a-modified-buffer-in-its-coding ()
+  (vc-blame-tests--with-file
+    (dolist (coding '(utf-8-dos latin-1-unix utf-8-with-signature-unix))
+      (let ((file (expand-file-name (format "%s.txt" coding) root)) (coding-system-for-write coding))
+        (write-region "\u00e9\nb\n" nil file nil 'silent)
+        (vc-ops-tests--git root "add" file)
+        (vc-ops-tests--git root "commit" "-q" "-m" "coded")
+        (with-current-buffer (let ((coding-system-for-read coding)) (find-file-noselect file))
+          (goto-char (point-max))
+          (insert "new\n")
+          (vc-blame)
+          (vc-blame-tests--wait)
+          (should (equal (mapcar (lambda (heading) (and (string-match-p "not committed yet" heading) t))
+                                 (vc-blame-tests--headings))
+                         '(nil t))))))))
+
 (ert-deftest vc-blame-annotates-where-nothing-blames ()
   "A file of a backend without blame is annotated instead."
   (vc-blame-tests--with-file

@@ -72,6 +72,11 @@ standard error's buffer, whole once PIPE, its standard error, is read."
     (process-send-string process input))
   (process-send-eof process))
 
+(defun vc-git--buffer-coding (buffer)
+  "The `:coding' that sends BUFFER's text to git as its file is saved, for
+git to compare with that file's; git's output is UTF-8."
+  (cons 'utf-8-unix (or (buffer-local-value 'buffer-file-coding-system buffer) 'utf-8-unix)))
+
 (cl-defun vc-git--async-process (root args callback &key input okstatus (coding 'utf-8-unix) filter joined
                                       (environment vc-git--query-environment))
   "Start git as `vc-git--async' does, with its arguments; return its process."
