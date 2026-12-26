@@ -535,6 +535,20 @@ mod tests {
     }
 
     #[test]
+    fn mixed_display_name_reaches_the_recipient_allowlist() {
+        let account: AccountConfig = serde_json::from_str(r#"{"name":"test"}"#).unwrap();
+        let raw = b"To: =?utf-8?Q?Ren=C3=A9?= \"B @ Work\" <b@example.org>\n\nhi\n";
+        let err = send_raw_message(&account, raw, Some("alice@example.org"), NetTimeouts::default()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Refused, "{err}");
+        assert!(err.message.contains("b@example.org"));
+
+        let missing_comma = b"To: \"A\" a@x.org \"B\" <b@y.org>\n\nhi\n";
+        let err = send_raw_message(&account, missing_comma, Some("alice@example.org"), NetTimeouts::default()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Config);
+        assert!(err.message.contains("a@x.org") && err.message.contains("b@y.org"));
+    }
+
+    #[test]
     fn send_raw_refuses_disallowed_recipient_before_connecting() {
         let account = AccountConfig {
             name: "test".to_string(),

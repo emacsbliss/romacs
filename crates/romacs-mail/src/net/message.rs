@@ -265,6 +265,20 @@ fn push_non_empty(segments: &mut Vec<String>, cur: &mut String) {
     cur.clear();
 }
 
+fn has_unquoted_address(display: &str) -> bool {
+    let mut quoted = false;
+    let mut chars = display.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => quoted = !quoted,
+            '\\' if quoted => { let _ = chars.next(); }
+            '@' | '<' | '>' if !quoted => return true,
+            _ => {}
+        }
+    }
+    quoted
+}
+
 fn extract_single_address(segment: &str) -> Option<String> {
     let candidate = match segment.rsplit_once('<') {
         Some((display, rest)) => {
@@ -272,9 +286,7 @@ fn extract_single_address(segment: &str) -> Option<String> {
             let name = name.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).unwrap_or(name);
             let mailbox = rest.strip_suffix('>')?.trim();
             // An unquoted different address may be a missing comma.
-            if name.contains(['<', '>', '@']) && !name.eq_ignore_ascii_case(mailbox)
-                && !(name.starts_with('"') && name.ends_with('"'))
-            {
+            if !name.eq_ignore_ascii_case(mailbox) && has_unquoted_address(name) {
                 return None;
             }
             mailbox
