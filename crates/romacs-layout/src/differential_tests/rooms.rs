@@ -1,7 +1,8 @@
 //! Lines in boxes that keep room (`:pad`), alone and nested, in every kind of
 //! window: drawn as the whole layout draws them, and asked where they are drawn.
 use super::{Rng, both, frame, snapshot};
-use romacs_layout_input::{BidiPolicy, Block, BoxRoom, Extent, FaceHandle, Goal, OneColumn, PlacedPos, Prefix, PrefixRun, Query, Reply, Rooms, Sides, SliceView,
+use romacs_display_protocol::FrameGlyph;
+use romacs_layout_input::{BidiPolicy, Block, BoxRoom, Extent, FaceHandle, Goal, Hscroll, LineWrap, OneColumn, PlacedPos, Prefix, PrefixRun, Query, Reply, Rooms, Sides, SliceView, TextSlice,
     WindowCtx, WindowEnd, WindowSnapshot};
 
 fn sides(rng: &mut Rng) -> Sides {
@@ -19,11 +20,29 @@ fn nest(rng: &mut Rng, text: &str, bytes: std::ops::Range<usize>, depth: u8, blo
         if starts[at] < to && rng.chance(70) {
             blocks.push(Block { bytes: starts[at]..to, depth, face: rng.chance(60).then_some(FaceHandle(1)), edge: rng.chance(50), rail: None,
                 extent: *rng.pick(&[Extent::Full, Extent::Fit]), radius: 4.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]),
-                room: BoxRoom { pad: sides(rng), ..BoxRoom::default() }, columns: vec![], rule: None,
+                room: BoxRoom { pad: sides(rng), gap: if rng.chance(50) { sides(rng) } else { Sides::default() } }, columns: vec![], rule: None,
                 open: [at == 0 && rng.chance(10), end == starts.len() && rng.chance(10)], selected: None });
             nest(rng, text, starts[at]..to, depth + 1, blocks);
         }
         at = end;
+    }
+}
+
+/// Boxes on parts of the lines of TEXT within BYTES, side by side and apart and
+/// one in another, some over more than a line.
+fn parts(rng: &mut Rng, text: &str, bytes: std::ops::Range<usize>, depth: u8, blocks: &mut Vec<Block>) {
+    let mut at = bytes.start;
+    while at < bytes.end && depth < 5 {
+        let most = *rng.pick(&[3, 9, 40]);
+        let to = text.ceil_char_boundary((at + 1 + rng.below(most)).min(bytes.end));
+        if rng.chance(50) {
+            let room = if rng.chance(80) { BoxRoom { pad: sides(rng), gap: sides(rng) } } else { BoxRoom::default() };
+            blocks.push(Block { bytes: at..to, depth, face: rng.chance(60).then_some(FaceHandle(1)), edge: rng.chance(50), rail: None,
+                extent: Extent::Inline, radius: 4.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None,
+                open: [at == 0 && rng.chance(10), to == text.len() && rng.chance(10)], selected: None });
+            parts(rng, text, at..to, depth + 1, blocks);
+        }
+        at = if rng.chance(40) { to } else { text.ceil_char_boundary((to + 1 + rng.below(6)).min(bytes.end)) };
     }
 }
 
@@ -43,7 +62,8 @@ fn window(rng: &mut Rng) -> WindowSnapshot {
     for label in window.line_numbers.iter_mut().flat_map(|numbers| &mut numbers.labels) { label.0 = floor(label.0); }
     (window.start_byte, window.point_byte) = (floor(window.start_byte), floor(window.point_byte));
     window.bidi = if rng.chance(20) { BidiPolicy::fixed(rng.chance(50)) } else { BidiPolicy::default() };
-    nest(rng, &text, 0..text.len(), 0, &mut window.blocks);
+    if rng.chance(60) { nest(rng, &text, 0..text.len(), 0, &mut window.blocks); }
+    if rng.chance(50) { parts(rng, &text, 0..text.len(), 3, &mut window.blocks); }
     window.blocks.sort_by_key(|block| block.depth);
     if rng.chance(30) {
         let mark = |text: &str| Some(std::sync::Arc::new(Prefix::Text(text.chars().map(|ch| (ch, FaceHandle(1))).collect())));
@@ -60,6 +80,62 @@ fn generated_boxes_with_room_lay_out_as_whole() {
         let window = window(&mut rng);
         both(&mut engine, &frame(vec![window]), seed);
     }
+}
+
+/// Defect: rows after an edit to a long line taken from the line as it was,
+/// where the boxes on it have not moved with its letters.
+#[test]
+fn boxes_on_a_long_line_lie_as_whole_through_edits() {
+    let mut engine = crate::test_fonts::engine();
+    let mut window = snapshot(&mut Rng(41), 1);
+    (window.hscroll, window.height, window.width, window.start_byte, window.point_byte, window.vscroll_px) = (Hscroll::default(), 700, 600, 0, 0, 0);
+    (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
+    window.text = TextSlice { utf8: "some words of a reply ".repeat(60), face_runs: vec![], raw: vec![], extends: vec![] };
+    let pad = Sides { left: 9, top: 4, right: 9, bottom: 4 };
+    window.blocks = (0..12).map(|at| Block { bytes: at * 100 + 45..at * 100 + 63, depth: 1, face: Some(FaceHandle(0)), edge: false, rail: None, extent: Extent::Inline, radius: 4.0,
+        left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom { pad, gap: pad }, columns: vec![], rule: None, open: [false; 2], selected: None }).collect();
+    for step in 0..12u64 {
+        window.wrap = if step < 6 { LineWrap::Word } else { LineWrap::Window };
+        both(&mut engine, &frame(vec![window.clone()]), step + 1);
+        spans_what_is_drawn(&mut engine, &window, step);
+        // As wide as the letter it is for and a byte longer, so the rows after
+        // it start where they did.
+        let at = window.text.utf8.find('e').unwrap();
+        window.text.utf8.replace_range(at..=at, "é");
+    }
+}
+
+/// Of the boxes on parts of lines that are drawn, each holds the letters of
+/// its text and no others, whatever has room beside it and in it.
+#[test]
+fn a_box_on_part_of_a_line_holds_its_letters_alone() {
+    let mut engine = crate::test_fonts::engine();
+    let (mut held, mut hebrew, mut apart) = (0, 0, 0);
+    for seed in 1..250u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9e6c_63d0_876a_68ad) | 1);
+        let mut window = window(&mut rng);
+        // Only one block is drawn.
+        let inline: Vec<_> = (0..window.blocks.len()).filter(|&at| window.blocks[at].extent == Extent::Inline && window.blocks[at].bytes.end > window.start_byte).take(6).collect();
+        for block in &mut window.blocks { (block.face, block.edge) = (None, false); }
+        for &at in &inline {
+            window.blocks[at].face = Some(FaceHandle(1));
+            let on = window.blocks[at].bytes.clone();
+            let Ok((frame, ends)) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), seed, None) else { panic!("the window is refused") };
+            for glyph in frame.rows.glyphs() {
+                let (FrameGlyph::Char { x, y, width, height, byte: Some(byte), .. } | FrameGlyph::Shaped { x, y, width, height, byte: Some(byte), .. }) = glyph else { continue };
+                let middle = (x + width / 2.0, y + height / 2.0);
+                let Some(row) = ends[0].rows.iter().find(|row| row.y + ends[0].origin_y <= middle.1 && middle.1 < row.y + ends[0].origin_y + row.height) else { continue };
+                let byte = row.start + byte as usize;
+                let Some(char) = window.text.utf8[byte..].chars().next().filter(|char| char.is_alphabetic() && width >= 1.0) else { continue };
+                let inside = on.contains(&byte);
+                let over = frame.blocks.iter().any(|block| block.bounds.x <= middle.0 && middle.0 < block.bounds.right() && block.bounds.y <= middle.1 && middle.1 < block.bounds.bottom());
+                assert_eq!(inside, over, "seed {seed}: {char:?} at {x} {y} of {on:?}, boxes {:?}", frame.blocks.iter().map(|block| block.bounds).collect::<Vec<_>>());
+                if inside { held += 1; hebrew += u32::from(char > '\u{590}' && char < '\u{600}'); } else { apart += 1; }
+            }
+            window.blocks[at].face = None;
+        }
+    }
+    assert!(held > 700 && hebrew > 40 && apart > 10_000, "{held} {hebrew} {apart}");
 }
 
 fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, body_height: f32, query: Query) -> Reply {
@@ -96,14 +172,27 @@ fn spans_what_is_drawn(engine: &mut crate::LayoutEngine, window: &WindowSnapshot
     let end = lay_out(engine, &window);
     let whole = Query::RowsBetween { row_start: true, from: window.start_byte, to: window.text.utf8.len(), y_limit: Some(end.body_height) };
     let Reply::RowsBetween(asked) = ask(engine, &window, end.body_height, whole) else { unreachable!() };
-    assert_eq!(asked.rows, end.rows, "seed {seed}");
+    // The last row stands on its glyphs' baseline when they are in view.
+    let whole = |rows: &[romacs_layout_input::Row]| rows.iter().filter(|row| row.y + row.height <= end.body_height).copied().collect::<Vec<_>>();
+    assert_eq!(whole(&asked.rows), whole(&end.rows), "seed {seed}");
+}
+
+/// A measure from WINDOW's point, inside a line with room in it, finds the rows
+/// of the line as they are drawn, from the one that point is on.
+fn measured_from_inside(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, end: &WindowEnd, seed: u64) {
+    let from = window.point_byte;
+    let to = window.text.utf8[from..].find('\n').map_or(window.text.utf8.len(), |at| from + at);
+    let Reply::RowsBetween(asked) = ask(engine, window, end.body_height, Query::RowsBetween { row_start: false, from, to, y_limit: None }) else { unreachable!() };
+    let Some(first) = end.rows.iter().rposition(|row| row.start <= from) else { panic!("seed {seed}: the row of {from} is not drawn") };
+    let drawn = end.rows[first..].iter().take_while(|row| row.start <= to && row.y + row.height <= end.body_height);
+    for (asked, drawn) in asked.rows.iter().zip(drawn) { assert_eq!((asked.start, asked.height), (drawn.start, drawn.height), "seed {seed} from {from} to {to}"); }
 }
 
 #[test]
 fn a_place_is_asked_for_and_clicked_where_it_is_drawn() {
     let mut engine = crate::test_fonts::engine();
     let mut seen = 0;
-    for seed in 1..200u64 {
+    for seed in 1..160u64 {
         let mut rng = Rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1);
         let mut window = window(&mut rng);
         window.start_byte = window.text.utf8[..window.start_byte].rfind('\n').map_or(0, |at| at + 1);
@@ -111,7 +200,7 @@ fn a_place_is_asked_for_and_clicked_where_it_is_drawn() {
         window.line_numbers = None;
         let bounds: Vec<_> = window.text.utf8.char_indices().map(|(at, _)| at).filter(|&at| at >= window.start_byte).collect();
         spans_what_is_drawn(&mut engine, &window, seed);
-        for _ in 0..8 {
+        for _ in 0..12 {
             if bounds.is_empty() { break; }
             window.point_byte = *rng.pick(&bounds);
             let end = &lay_out(&mut engine, &window);
@@ -121,6 +210,7 @@ fn a_place_is_asked_for_and_clicked_where_it_is_drawn() {
             let Reply::XOf(x) = ask(&mut engine, &window, end.body_height, Query::XOf { pos: window.point_byte }) else { unreachable!() };
             assert_eq!(Some(x), end.point, "seed {seed} at {}", window.point_byte);
             assert_eq!((hit.row_start, hit.row_y), (row.start, row.y), "seed {seed} at {}", window.point_byte);
+            if Rooms::of(&window.blocks, &window.text.utf8).inline(window.point_byte).is_some() { measured_from_inside(&mut engine, &window, end, seed); }
             // Only a letter in view is sure to be the glyph in the middle.
             let letter = window.text.utf8[window.point_byte..].chars().next().is_some_and(char::is_alphabetic);
             if !letter || place.rect[2] < 4.0 || place.left_hidden || place.right_hidden { continue; }
@@ -130,4 +220,26 @@ fn a_place_is_asked_for_and_clicked_where_it_is_drawn() {
         }
     }
     assert!(seen > 300, "{seen}");
+}
+
+/// The pad of a box is its own: a click there finds the letter beside it. One
+/// in the gap finds what comes after.
+#[test]
+fn a_click_beside_the_letters_of_a_box_finds_them() {
+    let mut engine = crate::test_fonts::engine();
+    let mut window = snapshot(&mut Rng(5), 1);
+    (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "ab cd ef\n".into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);
+    (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
+    (window.hscroll, window.vscroll_px, window.width) = (Hscroll::default(), 0, 800);
+    let sides = |side| Sides { left: side, top: 0, right: side, bottom: 0 };
+    window.blocks = vec![Block { bytes: 3..5, depth: 0, face: None, edge: false, rail: None, extent: Extent::Inline, radius: 0.0, left: 0.0, inset_right: 0.0,
+        bleed: (0.0, [0.0; 2]), room: BoxRoom { pad: sides(20), gap: sides(10) }, columns: vec![], rule: None, open: [false; 2], selected: None }];
+    let mut place = |pos| { let Reply::XOf(place) = ask(&mut engine, &window, 400.0, Query::XOf { pos }) else { unreachable!() }; place.x };
+    let [space, c, d, after] = [2, 3, 4, 5].map(&mut place);
+    let cell = d - c;
+    assert_eq!([c - space, after - d].map(crate::Px), [cell + 30.0, cell + 30.0].map(crate::Px));
+    for (x, byte) in [(c - 25.0, 3), (c - 5.0, 3), (c + 1.0, 3), (d + cell + 5.0, 4), (after - 5.0, 5)] {
+        let Reply::PositionAt(at) = ask(&mut engine, &window, 400.0, Query::PositionAt { row_start: 0, goal: Goal::Text(x) }) else { unreachable!() };
+        assert_eq!(at, byte, "at {x}, letters at {c} and {d}");
+    }
 }

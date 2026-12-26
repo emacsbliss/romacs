@@ -1,4 +1,4 @@
-//! The room a box keeps free around its lines (`:pad`): what its plist
+//! The room a box keeps free around its text (`:pad`, `:gap`): what its plist
 //! says, and whether text has any.
 use super::{Key, MEMBERS, NESTED, Result, ShownText, Value, Vm};
 use romacs_display_protocol::px;
@@ -46,7 +46,7 @@ impl Vm {
         Ok(asked || self.asks_room(self.conses().find_plist_value(self.textget_variables_in(buffer).1, |name| name == key)?))
     }
 
-    /// Whether a box VALUE lists gives a `:pad`. Nothing is copied: a
+    /// Whether a box VALUE lists gives a `:pad` or a `:gap`. Nothing is copied: a
     /// question asks this of every box in its text.
     pub(super) fn asks_room(&self, value: Value) -> bool {
         let gives = |spec| {
@@ -54,7 +54,7 @@ impl Vm {
             for _ in 0..2 * MEMBERS.len() {
                 let Some((name, rest)) = self.cons_pair_if(plist) else { return false };
                 let Some((value, rest)) = self.cons_pair_if(rest) else { return false };
-                if value != Value::NIL && self.block_symbol(name) == Some(":pad") { return true; }
+                if value != Value::NIL && matches!(self.block_symbol(name), Some(":pad" | ":gap")) { return true; }
                 plist = rest;
             }
             false

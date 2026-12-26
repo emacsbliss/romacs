@@ -5,8 +5,10 @@ use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
 use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
-use romacs_layout_input::{Block, Extent, FaceHandle, Sides, WindowSnapshot};
+use crate::wrap::Lie;
+use romacs_layout_input::{Block, Extent, FaceHandle, Inline, Sides, WindowSnapshot};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A placed row as a box needs it, in the frame's pixels.
@@ -28,6 +30,24 @@ pub(crate) struct Line {
     /// Its glyphs, and whether they are not in the order of their bytes.
     pub(crate) row: Option<Arc<DisplayRow>>,
     pub(crate) reordered: bool,
+    /// The boxes that keep room on parts of its line, as they lie on it.
+    pub(crate) parts: Option<Parts>,
+}
+
+/// The boxes on parts of a line, and those of them on one row.
+pub(crate) struct Parts { pub(crate) line: Arc<Inline>, pub(crate) blocks: Arc<[usize]>, pub(crate) on: Rc<Lie> }
+
+impl Line {
+    /// Where the part of block AT is on it, from its left to its right and its
+    /// top to its bottom, when it is known from the row.
+    fn part(&self, at: usize) -> Option<impl Iterator<Item = ((f32, f32), (f32, f32))>> {
+        let parts = self.parts.as_ref()?;
+        let (top, bottom) = (self.top + self.room.over, self.bottom - self.room.under);
+        Some(parts.on.boxes.iter().filter(move |on| parts.blocks[on.at] == at).map(move |on| {
+            let [over, under] = parts.line.boxes()[on.at].reach.map(f32::from);
+            ((self.origin + on.left, self.origin + on.right), (top - over, bottom + under))
+        }))
+    }
 }
 
 /// Pixels free beside a row's glyphs, over them and under them.
@@ -56,16 +76,20 @@ type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<TextBlock>, String> {
     let mut out = vec![];
     let mut round: Vec<(&Block, RoundBox)> = vec![];
-    for (block, &outside) in snapshot.blocks.iter().zip(outside) {
+    for (number, (block, &outside)) in snapshot.blocks.iter().zip(outside).enumerate() {
         let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
         let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
         if first >= end { continue; }
         let mut add = |bounds: Rect| {
             let made = text_block(snapshot, block, window, bounds, area);
-            if made.shown().is_some() { out.push(made); }
+            if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
         if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
+                if let Some(parts) = line.part(number) {
+                    for (across, down) in parts { add(grown(block.bleed, across, down)); }
+                    continue;
+                }
                 for (left, right) in runs(line, at, &block.bytes, edge)? {
                     add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)));
                 }
@@ -83,13 +107,15 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
             whole.within = round.iter().rev().find(|(outer, _)| outer.depth < block.depth && holds(&outer.bytes, &block.bytes)).map(|(_, round)| *round);
         }
         // A row's line alone paints no box.
-        if whole.shown().is_some() && (whole.fill.is_some() || whole.edge.is_some() || whole.rail.is_some()) { out.push(whole); }
+        if whole.shown().is_some() && paints(&whole) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
         out.extend(columns(snapshot, block, start + gutter + lines[first].room.left, &whole));
     }
     join_tiles(&mut out);
     Ok(out)
 }
+
+fn paints(block: &TextBlock) -> bool { block.fill.is_some() || block.edge.is_some() || block.rail.is_some() }
 
 /// Make one box of the pieces of each selected tile among BLOCKS, where its
 /// first is: text of many tiles has a stretch of each on every line, as wide

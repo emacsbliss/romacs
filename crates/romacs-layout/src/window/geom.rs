@@ -1,8 +1,8 @@
 //! How wide a line of a window is, and what marks where it is cut.
 use super::{Kept, gutter};
-use crate::wrap::{Context, Mode};
+use crate::wrap::{Context, Mode, Rare};
 use crate::{faces, px};
-use romacs_layout_input::{Hscroll, LineNumbers, LineWrap, Room, Sides, Spacing};
+use romacs_layout_input::{Hscroll, LineNumbers, LineWrap, Room, Rooms, Spacing};
 
 /// The line-wrapping geometry of a window, for its layout and its questions.
 pub(crate) struct WrapGeom {
@@ -49,9 +49,10 @@ impl WrapGeom {
         context
     }
 
-    /// The context of the line at `LINE_START`, with SIDES free around it: as
-    /// in a window that much narrower, a cell wide at least.
-    pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, (line_start, sides): (usize, Sides), shift: f32, ghosts: Option<std::rc::Rc<[u64]>>) -> Context {
+    /// The context of the line at `LINE_START`, with what ROOMS keep free
+    /// around it: as in a window that much narrower, a cell wide at least.
+    pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, (line_start, rooms): (usize, &Rooms), shift: f32, ghosts: Option<Box<[u64]>>) -> Context {
+        let sides = rooms.at(line_start);
         let x0 = gutter(line_numbers, self.numbers_cell, line_start).0 + f32::from(sides.left);
         let width = if sides.is_none() { self.width } else { (self.width - f32::from(sides.right)).max(x0 + self.cell) };
         self.directed(Context {
@@ -60,7 +61,8 @@ impl WrapGeom {
             last_x: width, glyphs_mark: false, special: self.special,
             left_glyph: self.left_glyph, dollar: 0.0, tab_width: self.tab_width,
             x0,
-            number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, room: Room { spacing: self.spacing, sides }, ghosts,
+            number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, room: Room { spacing: self.spacing, sides },
+            rare: Rare::of(rooms.inline(line_start).map(|line| line.boxes.clone()), ghosts),
         }, false)
     }
 }

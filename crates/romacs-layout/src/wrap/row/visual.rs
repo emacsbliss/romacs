@@ -2,15 +2,19 @@
 //! are measured before horizontal scrolling, including on right-aligned rows.
 mod affinity;
 mod fit;
+mod room;
 pub(super) mod paint;
 
 use super::{Ask, Character, Context, Goal, Mode, Progress, Restart, Shown, Standing, Started, Walk, Walked};
-use crate::{bidi::Levels, shaping::ShapedLine, wrap::stops::Stops};
+use crate::{bidi::Levels, shaping::ShapedLine, wrap::{Lie, inline::Covered, stops::Stops}};
 use std::rc::Rc;
 
 struct Cell {
     at: usize,
     width: f32,
+    /// The room before it and after it: as the line is read until the row is
+    /// arranged, then on its left and on its right.
+    beside: (f32, f32),
     height: f32,
     ascent: Option<f32>,
     mixed: bool,
@@ -26,6 +30,11 @@ struct Visual {
     right: f32,
     rtl: bool,
     shift: f32,
+    boxes: Box<[Covered]>,
+}
+
+impl Cell {
+    fn total(&self) -> f32 { self.beside.0 + self.width + self.beside.1 }
 }
 
 impl Walk<'_> {
@@ -62,10 +71,10 @@ impl Walk<'_> {
         }
         let keep_stops = ask.keep_stops;
         let coverage = self.paint_visual(&visual, &mut row, &mut ask, next.is_some())?;
-        let mut result = row.finish((self.line, self.context.room), next, ask);
+        let mut result = row.finish((self.line, self.context), next, ask);
         if let Walked::Row { row, unsettled: false, .. } = &mut result {
-            row.spans = Some(coverage.spans().into());
             if keep_stops { row.stops = Some(Rc::new(visual.stops(row.continued)?)); }
+            row.lie = Some(Rc::new(Lie { spans: Some(coverage.spans().into()), boxes: visual.boxes }));
         }
         Ok(result)
     }
@@ -81,7 +90,7 @@ impl Walk<'_> {
         romacs_display_protocol::call_count::count("layout.visual-arrangements");
         let start = pen.state.at;
         let origin = pen.x;
-        let cells = self.measure_cells(pen, limit)?;
+        let mut cells = self.measure_cells(pen, limit)?;
         let end = pen.state.at;
         let starts: Vec<_> = cells.iter().map(|c| c.at).collect();
         let order = levels.order(&self.line.text, start..end, &starts)?;
@@ -89,7 +98,8 @@ impl Walk<'_> {
         let left = if rtl { self.context.width - (pen.x - pen.x0) } else { origin };
         let right = if rtl { self.context.width - (origin - pen.x0) } else { pen.x };
         let shift = if rtl { -self.context.shift } else { self.context.shift };
-        Ok(Visual { cells, order, end, left, right, rtl, shift })
+        let boxes = self.context.inline().map_or(vec![], |inline| room::arrange(inline, &mut cells, &order.indices, (start..end, rtl), left)).into();
+        Ok(Visual { cells, order, end, left, right, rtl, shift, boxes })
     }
 }
 
@@ -102,13 +112,13 @@ impl Visual {
         Stops::new(self.cells.len(), cells, (!continued).then_some(self.end), self.rtl)
     }
 
-    /// Each cell's physical origin, logical start and exclusive end.
+    /// Where each cell's glyph is, its logical start and exclusive end.
     fn placed(&self) -> impl Iterator<Item = (f32, &Cell, usize, bool)> {
         self.order.indices.iter().scan(self.left, |x, &i| {
             let cell = &self.cells[i];
             let end = self.cells.get(i + 1).map_or(self.end, |next| next.at);
-            let at = *x;
-            *x += cell.width;
+            let at = *x + cell.beside.0;
+            *x += cell.total();
             Some((at, cell, end, self.order.levels[i].is_rtl()))
         })
     }
@@ -121,7 +131,7 @@ impl Visual {
         for (i, (x, cell, _, _)) in self.placed().enumerate() {
             crate::poll(i)?;
             if cell.width <= 0.0 { continue; }
-            if goal < x + cell.width { return Ok(cell.at); }
+            if goal < x + cell.width + cell.beside.1 { return Ok(cell.at); }
             last = Some(cell.at);
         }
         Ok(if self.rtl || continued { last.unwrap_or(self.end) } else { self.end })

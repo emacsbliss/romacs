@@ -168,7 +168,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         } else {
             px::of(self.ctx.hscroll.rows)
         };
-        self.geom.context(self.ctx.line_numbers, (line_start, self.view.rooms().at(line_start)), shift, None)
+        self.geom.context(self.ctx.line_numbers, (line_start, self.view.rooms()), shift, None)
     }
 
     fn direction(&self, at: usize) -> Direction {
@@ -181,7 +181,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         romacs_layout_input::cancel::check()?;
         let direction = self.direction(start);
         // A box's room is over a line's first row and under its last alone.
-        let prefixed = (!self.view.prefixes().is_empty() || !self.view.rooms().at(start).is_none()) && line_start(self.view, start) < start;
+        let prefixed = (!self.view.prefixes().is_empty() || !self.view.rooms().none_at(start)) && line_start(self.view, start) < start;
         let certified = !prefixed && (direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start));
         if !certified {
             // A cold proof can be interrupted before the fallback reads the line.
@@ -268,7 +268,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         let len = span.end - span.start;
         let cell = self.metrics0.2;
         let bound = context.last_x.min(self.geom.width);
-        if !self.view.prefixes().is_empty() || !context.room.sides.is_none() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
+        if !self.view.prefixes().is_empty() || !context.unboxed() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
             return None;
         }
         let range = span.start..span.end;

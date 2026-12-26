@@ -32,7 +32,7 @@ pub(super) fn items<'a>(scripts: &'a Prefixes, chrome: &Chrome<'_>, frame: &Fram
             _ => roomy(chrome.snapshot, font_rise(frame, id, ch, face)),
         };
         result.push((Character { byte: at, ch, index, id, shown, span: shape.map(|s| &s.span), stretch: None, ascent, height,
-                                step: BoxStep::NONE, opening: false }, width));
+                                step: BoxStep::NONE, opening: false, free: (0.0, 0.0) }, width));
         true
     };
     match if wrap { run.wrap.as_deref() } else { run.line.as_deref() } {
