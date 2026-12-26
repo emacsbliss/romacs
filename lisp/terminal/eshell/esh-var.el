@@ -500,6 +500,18 @@ process any indices that come after the variable reference."
       (setq value `(eshell-splice-args ,value)))
     value))
 
+(defun eshell--make-output-file ()
+  "Make a file near `default-directory' that is deleted after this command."
+  (let ((file (make-nearby-temp-file "eshell-"))
+        (directory default-directory))
+    (nconc eshell-this-command-hook
+           (list (lambda ()
+                   (let ((default-directory directory))
+                     (delete-file file)
+                     (when-let* ((buffer (get-file-buffer file)))
+                       (kill-buffer buffer))))))
+    file))
+
 (defun eshell-parse-variable-ref (&optional modifier-p)
   "Eval a variable reference.
 Returns a Lisp form which, if evaluated, will return the value of the
@@ -549,26 +561,15 @@ Possible variable references are:
       (unless end
         (throw 'eshell-incomplete "$<"))
       (forward-char)
-      (let* ((temp (eshell-host-file-name (file-local-name (make-nearby-temp-file "eshell-"))))
-             (subcmd (or (eshell-unescape-inner-double-quote end)
-                         (cons (point) end))))
+      (let ((subcmd (or (eshell-unescape-inner-double-quote end)
+                        (cons (point) end))))
         (prog1
-            `(eshell-with-handles (,temp 'overwrite)
-               (eshell-as-subcommand
-                ,(let ((eshell-current-quoted nil))
-                   (eshell-parse-command subcmd)))
-               (ignore
-                (nconc eshell-this-command-hook
-                       ;; Quote this lambda; it will be evaluated by
-                       ;; `eshell-do-eval', which requires very
-                       ;; particular forms in order to work
-                       ;; properly.  See bug#54190.
-                       (list (function
-                              (lambda ()
-                                (delete-file ,temp)
-                                (when-let* ((buffer (get-file-buffer ,temp)))
-                                  (kill-buffer buffer)))))))
-               (eshell-apply-indices ,temp indices ,eshell-current-quoted))
+            `(let ((temp (eshell--make-output-file)))
+               (eshell-with-handles (temp 'overwrite)
+                 (eshell-as-subcommand
+                  ,(let ((eshell-current-quoted nil))
+                     (eshell-parse-command subcmd)))
+                 (eshell-apply-indices (file-local-name temp) indices ,eshell-current-quoted)))
           (goto-char (1+ end))))))
    ((eq (char-after) ?\()
     (condition-case nil

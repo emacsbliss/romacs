@@ -382,7 +382,7 @@ resultant list of strings."
   (when follow
     (setq pred (let ((pred pred))
                  (lambda (file) (funcall pred (file-truename file))))))
-  (cons (lambda (file) (funcall pred (eshell-host-file-name file))) funcs))
+  (cons pred funcs))
 
 (defun eshell-get-comparison-modifier-argument (&optional functions)
   "Starting at point, get the comparison modifier argument, if any.
@@ -471,6 +471,7 @@ before the closing delimiter.  This allows modifiers like
       (let* ((file (or (eshell-get-delimited-modifier-argument)
                        (error "Malformed %s time modifier `%c'"
                               mod-type mod-char)))
+             (absolute-file-names-on-host t) ; This runs as the command is read.
              (attrs (or (file-attributes file)
                         (error "Cannot stat file `%s'" file))))
         (setq when (nth attr-index attrs))))

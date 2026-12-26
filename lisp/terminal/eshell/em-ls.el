@@ -922,7 +922,7 @@ Fill each column downwards.  If no layout fits, keep FILES unchanged."
 	    (add-text-properties 0 (length (car file))
 				 (list 'font-lock-face face)
 				 (car file)))))
-  (eshell-typed-file-name (car file)))
+  (car file))
 
 (defun em-ls-unload-function ()
   (eshell-ls-disable-in-dired))
