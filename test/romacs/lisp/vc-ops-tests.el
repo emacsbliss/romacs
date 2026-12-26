@@ -1257,6 +1257,26 @@ READ is the backend function reading it."
         (should-not (member "other" (vc-ops-tests--branches root)))
         (should (member "feat" (vc-ops-tests--branches root)))))))
 
+;; Its reflog goes with it: nothing names a detached worktree's own commits after.
+(ert-deftest vc-ops-drop-and-remove-name-the-commits-no-branch-has ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (let ((name (abbreviate-file-name tree)))
+        (vc-ops-tests--do nil #'vc-ops-worktree-remove tree)
+        (should (equal vc-ops-tests--questions
+                       (list (format "Remove worktree %s with every ignored file (build outputs)? " name))))
+        (vc-ops-tests--commit tree "b.txt" "b\n" "alone")
+        (vc-ops-tests--do nil #'vc-ops-worktree-remove tree)
+        (should (equal vc-ops-tests--questions
+                       (list (format "Remove worktree %s with 1 commit no branch has and every ignored file (build outputs)? "
+                                     name))))
+        (vc-ops-tests--write tree "c.txt" "c\n")
+        (vc-ops-tests--do nil #'vc-ops-drop root tree nil (vc-ops-tests--head tree) nil)
+        (should (equal vc-ops-tests--questions
+                       (list (format "Drop worktree %s with 1 commit no branch has, 1 changed or untracked files and every ignored file (build outputs)? "
+                                     name))))))))
+
 (ert-deftest vc-ops-drop-deletes-a-branch-only-from-the-commit-chosen ()
   (vc-ops-tests--with-repo
     (let ((first (vc-ops-tests--head root)))

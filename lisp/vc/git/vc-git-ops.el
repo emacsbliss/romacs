@@ -179,6 +179,13 @@ and nil, or nil and an error.  Return a stopper."
                                                      (plist-get (vc-git-status-parse text) :files)))
                                    #'string<)))))
 
+(defun vc-git-ops-loose-commits (root revision callback)
+  "Start counting the commits of REVISION in ROOT that no branch, tag or
+remote branch has.  CALLBACK gets the count and nil, or nil and an
+error.  Return a stopper."
+  (vc-git--async root (list "rev-list" "--count" revision "--not" "--branches" "--tags" "--remotes" "--")
+                 (vc-git--change-output callback #'string-to-number)))
+
 (cl-defun vc-git-ops-worktree-remove (root path callback &key force)
   "Start removing the worktree at PATH of ROOT's repository, even with
 changes with FORCE; CALLBACK gets nil or git's error.  Return a stopper."
