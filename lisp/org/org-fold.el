@@ -779,7 +779,7 @@ This function is intended to be used as :fragile property of
      (goto-char (car region))
      ;; The line before beginning of the fold should be either a
      ;; headline or a list item.
-     (backward-char)
+     (unless (bobp) (backward-char))
      (forward-line 0)
      ;; Make sure that headline is not partially hidden.
      (unless (org-fold-folded-p nil 'headline)
@@ -798,7 +798,7 @@ This function is intended to be used as :fragile property of
          (org-fold--reveal-headline-at-point-delayed)))
      ;; Check the validity of headline
      (goto-char (car region))
-     (backward-char)
+     (unless (bobp) (backward-char))
      (forward-line 0)
      (unless (let ((case-fold-search t))
 	       (looking-at (rx-to-string
@@ -832,6 +832,7 @@ This function is intended to be used as :fragile property of
 	    ;; the drawer/block.
 	    (save-excursion
 	      (goto-char fold-begin)
+              (when (bobp) (throw :exit (setq unfold? t)))
 	      ;; The line before beginning of the fold should be the
 	      ;; first line of the drawer/block.
 	      (backward-char)

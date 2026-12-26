@@ -2595,37 +2595,27 @@ location of point."
 		     (string-match (regexp-quote form) formrpl)))
 	      (setq form (replace-match formrpl t t form))
 	    (user-error "Spreadsheet error: invalid reference \"%s\"" form)))
-	;; Insert simple ranges, i.e. included in the current row.
-	(while (string-match
-		"\\$\\(\\([-+]\\)?[0-9]+\\)\\.\\.\\$\\(\\([-+]\\)?[0-9]+\\)"
-		form)
-	  (setq form
-		(replace-match
-		 (save-match-data
-		   (org-table-make-reference
-		    (cl-subseq fields
-			       (+ (if (match-end 2) n0 0)
-				  (string-to-number (match-string 1 form))
-				  -1)
-			       (+ (if (match-end 4) n0 0)
-				  (string-to-number (match-string 3 form))))
-		    keep-empty numbers lispp))
-		 t t form)))
 	(setq form0 form)
-	;; Insert the references to fields in same row
-	(while (string-match "\\$\\(\\([-+]\\)?[0-9]+\\)" form)
-	  (let* ((n (+ (string-to-number (match-string 1 form))
-		       (if (match-end 2) n0 0)))
-		 (x (nth (1- (if (= n 0) n0 (max n 1))) fields)))
-	    (setq formrpl (save-match-data
-			    (org-table-make-reference
-			     x keep-empty numbers lispp)))
-	    (when (or (not x)
-		      (save-match-data
-			(string-match (regexp-quote formula) formrpl)))
-	      (user-error "Invalid field specifier \"%s\""
-			  (match-string 0 form))))
-	  (setq form (replace-match formrpl t t form)))
+	;; Expand current-row references in one pass so values such as
+	;; $9.50 are never scanned again as field references.
+	(let* ((ref "\\$\\(\\([-+]\\)?[0-9]+\\)")
+	       (pattern (concat ref "\\(?:\\.\\." ref "\\)?"))
+	       (start 0))
+	  (while (string-match pattern form start)
+	    (let* ((n (+ (string-to-number (match-string 1 form))
+			 (if (match-end 2) n0 0)))
+		   (range (match-end 3))
+		   (x (if range
+			  (cl-subseq fields (1- n)
+				     (+ (string-to-number (match-string 3 form))
+					(if (match-end 4) n0 0)))
+			(nth (1- (if (= n 0) n0 (max n 1))) fields))))
+	      (unless (or range x)
+		(user-error "Invalid field specifier \"%s\"" (match-string 0 form)))
+	      (setq formrpl (save-match-data
+			      (org-table-make-reference x keep-empty numbers lispp))
+		    start (+ (match-beginning 0) (length formrpl))
+		    form (replace-match formrpl t t form)))))
 
 	(if lispp
 	    (setq ev (condition-case nil
