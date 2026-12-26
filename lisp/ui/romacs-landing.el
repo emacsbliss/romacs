@@ -15,6 +15,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-editing-style)
 (require 'romacs-input)
+(require 'romacs-floater)
 
 (declare-function romacs-agent-show "romacs-agent-log" (session &optional action source))
 (declare-function romacs-browser "romacs-browser-mode" (url))
@@ -166,9 +167,15 @@
       (with-current-buffer buffer
         (romacs-landing-draft-mode)
         (insert (nth 4 example))
+        (buffer-enable-undo)
         (set-buffer-modified-p nil))
       (romacs-input-create :owner (current-buffer) :buffer buffer :min-lines 6 :max-lines 9
                            :side-inset 15 :bottom-inset 20 :foot-fn #'romacs-landing--draft-foot))
+    (pcase-dolist (`(,_ . ,other) romacs-landing--drafts)
+      (when-let* (((not (eq other buffer)))
+                  (session (romacs-input-buffer-session other))
+                  ((eq (romacs-input-session-window session) (selected-window))))
+        (romacs-input-hide session)))
     (romacs-input-open (romacs-input-buffer-session buffer) (selected-window))))
 
 (defun romacs-landing--draft-foot (width)
@@ -187,12 +194,14 @@
         (romacs-input-session-dismiss)
         (romacs-agent-show session)))))
 
+(defvar-keymap romacs-landing-draft-mode-map
+  :parent romacs-floater-text-mouse-map
+  "C-c C-c" #'romacs-landing-send
+  "C-c C-k" #'romacs-input-session-dismiss)
+
 (define-derived-mode romacs-landing-draft-mode text-mode "Agent draft"
   "Prepare a request without contacting a provider."
   (visual-line-mode 1))
-(keymap-set romacs-landing-draft-mode-map "C-c C-c" #'romacs-landing-send)
-(keymap-set romacs-landing-draft-mode-map "<escape>" #'romacs-input-session-dismiss)
-(keymap-set romacs-landing-draft-mode-map "C-c C-k" #'romacs-input-session-dismiss)
 
 (defun romacs-landing--open (action)
   "Run ACTION in the current window or open its prompt for editing."
@@ -282,7 +291,7 @@
              (mapcar (lambda (item) (romacs-landing--request item wide)) romacs-landing--prompts))
            (romacs-landing--heading 'custom "Look inside"))
      (romacs-landing--grid room romacs-landing--tools)
-     (list (romacs-landing--line 'hint (concat gap (romacs-landing--hints (if wide "    " "  "))))
+     (list (romacs-landing--line 'hint (concat "\n" (romacs-landing--hints (if wide "    " "  "))))
            (when romacs-landing--show-styles
              (romacs-page-section 'styles nil 'chips (mapcar #'romacs-landing--style-item romacs-landing--styles)))))))
 
@@ -368,7 +377,7 @@
              (height (apply #'min (mapcar (lambda (w) (window-body-height w t)) windows)))
              (room (max 1 (- width (* 2 (romacs-ui-space 'l)))))
              (focus (mapcar (lambda (w) (cons w (get-text-property (window-point w) 'romacs-page-action))) windows)))
-        (setq-local line-spacing (if (> height 1140) 0.22 0.08))
+        (setq-local line-spacing (if (> height 1140) 0.22 0.05))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
         (unless romacs-landing--end (romacs-landing--run-hook))
         (pcase-dolist (`(,window . ,command) focus)
