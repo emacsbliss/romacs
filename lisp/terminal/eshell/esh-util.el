@@ -464,10 +464,23 @@ that holds such a name anywhere, as an option and its file."
                     write-file set-visited-file-name rename-visited-file make-empty-file
                     copy-file copy-directory rename-file add-name-to-file
                     make-directory delete-file delete-directory move-file-to-trash
-                    set-file-modes set-file-times
+                    make-directory-internal delete-file-internal delete-directory-internal
+                    set-file-modes set-file-times set-file-acl set-file-selinux-context set-file-extended-attributes
+                    dired-create-directory dired-create-empty-file dired-delete-file dired-compress-file
+                    dired-copy-file dired-rename-file dired-hardlink dired-make-relative-symlink
+                    vc-delete-file vc-rename-file vc-revert-file vc-checkout vc-dir
+                    vc-switch-working-tree vc-apply-to-other-working-tree vc-apply-root-to-other-working-tree
+                    byte-recompile-file byte-recompile-directory loaddefs-generate
+                    package-install-file package-upload-file
+                    epa-encrypt-file epa-decrypt-file epa-sign-file
                     file-exists-p file-readable-p file-writable-p file-directory-p file-attributes)
-                 ((1) make-symbolic-link) ; The link holds its target as typed.
-                 ((2) write-region append-to-file)))
+                 ((0) make-temp-file make-nearby-temp-file format-write-file recode-file-name
+                      package-vc-install-from-checkout vc-ops-worktree-add vc-ops-worktree-remove)
+                 ((0 1) romacs-file-replace-if-unchanged)
+                 ((1) vc-add-working-tree vc-delete-working-tree
+                      make-symbolic-link) ; The link holds its target as typed.
+                 ((1 2) vc-move-working-tree)
+                 ((2) write-region append-to-file vc-clone)))
   (dolist (function functions)
     (put function 'eshell-filename-arguments places)))
 

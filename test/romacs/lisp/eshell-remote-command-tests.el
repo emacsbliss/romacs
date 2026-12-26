@@ -178,6 +178,10 @@
                     (insert-file-contents "insert-file-contents /tmp/x" "/mock:local:/tmp/x")
                     (load "load /tmp/x" "/mock:local:/tmp/x")
                     (write-file "write-file /tmp/x" "/mock:local:/tmp/x")
+                    (vc-delete-file "vc-delete-file /tmp/x" "/mock:local:/tmp/x")
+                    (vc-rename-file "vc-rename-file /tmp/x /tmp/y" "/mock:local:/tmp/x" "/mock:local:/tmp/y")
+                    (dired-create-directory "dired-create-directory /tmp/x" "/mock:local:/tmp/x")
+                    (dired-create-empty-file "dired-create-empty-file /tmp/x" "/mock:local:/tmp/x")
                     ;; Only some arguments are files; the rest is text, and stays as typed.
                     (write-region "write-region /text nil /tmp/x" "/text" "nil" "/mock:local:/tmp/x")
                     (append-to-file "append-to-file 1 2 /tmp/x" 1 2 "/mock:local:/tmp/x")
