@@ -22860,8 +22860,8 @@ If PROPS-C, PROPS-R and PROPS-A are non-nil, put PROPS-C on changed characters,
 PROPS-A on added characters, and PROPS-R on removed characters.
 
 If non-nil, PREPROC is called with no argument in a buffer that contains
-a copy of a region, just before preparing it to for `diff'.  It can be
-used to replace chars to try and eliminate some spurious differences.
+a copy of a region.  It may replace characters without changing the
+length to eliminate spurious differences.
 The two regions can be in different buffers (in which case, BEG1 and BEG2
 need to be markers to indicate the corresponding buffers).
 
