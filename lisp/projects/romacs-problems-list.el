@@ -156,7 +156,7 @@ from the top: it stays as lines come and go above.  Return `romacs-problems--lis
          (locus (romacs-problem-locus diag))
          (file (if (bufferp locus) (buffer-file-name locus) locus))
          (button (lambda (text help)
-                   (list text 'help-echo help 'face nil 'mouse-face 'highlight
+                   (list text 'mouse-face 'highlight 'help-echo help 'face nil
                          'action 'flymake-goto-diagnostic 'mouse-action 'flymake-goto-diagnostic))))
     (list (and place (list :diagnostic diag :line (car place) :col (cdr place)
                            :severity (romacs-problems--severity type)))
