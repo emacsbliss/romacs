@@ -6,15 +6,12 @@
 mod evaluator;
 use evaluator::on_evaluator;
 use romacs_vm_gui::startup;
-use romacs_vm::Vm;
-#[path = "support/home.rs"]
-mod home;
+use crate::test_world::session;
 
-fn size_calls_after_an_early_resize(start: fn(&mut Vm)) -> String {
-    on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        start(&mut vm);
+fn size_calls_after_an_early_resize() -> String {
+    on_evaluator(|| {
+        let (mut vm, started) = session((1200, 800, 20, 10), "resize-loadup");
+        startup::finish_loadup(&mut vm, &started).unwrap();
         vm.frame_snapshot(1200, 800).unwrap();
         vm.eval_source("(progn (defvar resize-log nil) \
                         (set-default 'window-size-change-functions (list (lambda (f) (setq resize-log (cons (framep f) resize-log))))))").unwrap();
@@ -27,10 +24,5 @@ fn size_calls_after_an_early_resize(start: fn(&mut Vm)) -> String {
 
 #[test]
 fn a_resize_before_the_first_key_runs_the_size_functions_once() {
-    let loadup = size_calls_after_an_early_resize(|vm| {
-        home::private_home(vm, "resize-loadup");
-        let started = startup::initialize_loadup(vm, None).unwrap();
-        startup::finish_loadup(vm, &started).unwrap();
-    });
-    assert_eq!(loadup, "\"(t)\"", "--loadup");
+    assert_eq!(size_calls_after_an_early_resize(), "\"(t)\"", "--loadup");
 }

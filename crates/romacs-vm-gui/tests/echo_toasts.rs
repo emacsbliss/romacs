@@ -12,13 +12,11 @@ use output::printed;
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
-use romacs_vm_gui::{echo, fonts, measure, presentation, startup};
+use romacs_vm_gui::{echo, measure, presentation};
+use crate::test_world::displayed;
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
-#[path = "support/home.rs"]
-mod home;
 
-const LINE: u32 = 20;
 const META: i64 = 1 << 27;
 
 /// Keys a test queues as it goes.
@@ -84,11 +82,7 @@ const STATE: &str = "(let* ((toast (car romacs-layer--toasts)) (buffer (car toas
 const TICK: &str = "(buffer-modified-tick (car (car romacs-layer--toasts)))";
 
 fn session() -> Session {
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-    vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-    home::private_home(&mut vm, "echo-toasts");
-    startup::initialize_loadup(&mut vm, None).unwrap();
+    let mut vm = displayed("echo-toasts");
     let engine: Engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
     vm.set_layout_host(Some(Box::new(measure::Host { engine: engine.clone() })));
     vm.set_echo_area_host(true);
