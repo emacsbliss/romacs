@@ -138,10 +138,6 @@ of each commit after BASE up to REVISION."
   (interactive (list (vc-ops-read-revision "Reset to: ")))
   (vc-ops--reset revision 'mixed))
 
-(defun vc-ops--on-disk (root file)
-  "ROOT's FILE and which very file it is on disk now: another after any write."
-  (cons file (vc-change--file-identity (file-attributes (vc-change-path file root)))))
-
 (defun vc-ops--tracked-changes (root status)
   "The tracked files of ROOT that STATUS (the backend's `status') has
 changed, each with its changes as they are: its index entries' ids, and

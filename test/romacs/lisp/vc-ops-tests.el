@@ -1305,7 +1305,7 @@ READ is the backend function reading it."
       (vc-ops-tests--write tree "d/one.txt" "1\n")
       (dolist (shown '("normal" "no"))
         (vc-ops-tests--git root "config" "status.showUntrackedFiles" shown)
-        (should (string-match-p "other files of it are changed now"
+        (should (string-match-p "its changed files are not as they were"
                                 (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree (concat "d/" shown) "2\n") t)
                                                   #'vc-ops-worktree-remove tree)))
         (should (file-exists-p (expand-file-name (concat "d/" shown) tree))))
@@ -1321,7 +1321,7 @@ READ is the backend function reading it."
     (let ((tree (expand-file-name "tree" scratch)))
       (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
       (vc-ops-tests--write tree "one.txt" "1\n")
-      (should (string-match-p "other files of it are changed now"
+      (should (string-match-p "its changed files are not as they were"
                               (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree "second.txt" "2\n") t)
                                                 #'vc-ops-worktree-remove tree)))
       (should (equal (vc-ops-tests--read tree "second.txt") "2\n"))
@@ -1375,6 +1375,20 @@ READ is the backend function reading it."
         (should (equal vc-ops-tests--questions
                        (list (format "Drop worktree %s with 1 commit no branch has, 1 changed or untracked files and every ignored file (build outputs)? "
                                      name))))))))
+
+(ert-deftest vc-ops-worktree-remove-loses-no-later-edit-of-a-changed-file ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (vc-ops-tests--write tree "a.txt" "work\n")
+      (should (string-match-p "left alone"
+                              (or (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree "a.txt" "more\n") t)
+                                                    #'vc-ops-worktree-remove tree)
+                                  "")))
+      (should (equal (vc-ops-tests--read tree "a.txt") "more\n"))
+      ;; Asked again, about what is there now.
+      (should-not (vc-ops-tests--do t #'vc-ops-worktree-remove tree))
+      (should-not (file-exists-p tree)))))
 
 (ert-deftest vc-ops-worktree-remove-refused-once-it-would-lose-commits ()
   (vc-ops-tests--with-repo

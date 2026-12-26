@@ -163,15 +163,16 @@ since the reflog that names them goes too."
 
 (defun vc-ops--remove-as-asked (root path entry files loose here finish then)
   "Remove the worktree at PATH of ROOT's repository if FILES are still the
-changed ones, it is as ENTRY says (`vc-ops--worktree-entry', HERE too)
-and, looked at last, LOOSE commits still go with it; then THEN."
+changed ones, each as it was (`vc-ops--on-disk'), it is as ENTRY says
+\(`vc-ops--worktree-entry', HERE too) and, looked at last, LOOSE commits
+still go with it; then THEN."
   (vc-ops-step
    finish path 'ops-worktree-changes
    (vc-ops-then
     finish
     (lambda (now)
-      (if (not (equal now files))
-          (funcall finish (format "%s changed: other files of it are changed now; left alone"
+      (if (not (equal (mapcar (lambda (file) (vc-ops--on-disk path file)) now) files))
+          (funcall finish (format "%s changed: its changed files are not as they were; left alone"
                                   (abbreviate-file-name path)))
         (vc-ops--worktree-entry
          root path entry here finish
@@ -197,12 +198,13 @@ meanwhile.  Then THEN."
       finish path 'ops-worktree-changes
       (vc-ops-then
        finish
-       (lambda (files)
-         (vc-ops--loose-commits
-          root entry finish
-          (lambda (loose)
-            (vc-ops-ask finish (funcall question (length files) loose)
-                        (lambda () (vc-ops--remove-as-asked root path entry files loose here finish then)))))))))))
+       (lambda (changed)
+         (let ((files (mapcar (lambda (file) (vc-ops--on-disk path file)) changed)))
+           (vc-ops--loose-commits
+            root entry finish
+            (lambda (loose)
+              (vc-ops-ask finish (funcall question (length files) loose)
+                          (lambda () (vc-ops--remove-as-asked root path entry files loose here finish then))))))))))))
 
 (defun vc-ops-worktree-remove (path &optional expect)
   "Remove the worktree at PATH after asking, with every file in it: the
