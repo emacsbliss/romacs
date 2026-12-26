@@ -149,13 +149,17 @@ impl Rooms {
 
     /// The boxes on parts of the line that holds BYTE, when one keeps room.
     #[must_use]
-    pub fn inline(&self, byte: usize) -> Option<&Inlined> {
+    #[inline]
+    pub fn inline(&self, byte: usize) -> Option<&Inlined> { if self.inline.is_empty() { None } else { self.found_inline(byte) } }
+
+    fn found_inline(&self, byte: usize) -> Option<&Inlined> {
         let at = self.inline.partition_point(|line| line.bytes.start <= byte).checked_sub(1)?;
         Some(&self.inline[at]).filter(|line| byte <= line.bytes.end)
     }
 
     /// Whether the line that holds BYTE has no room for any box.
     #[must_use]
+    #[inline]
     pub fn none_at(&self, byte: usize) -> bool { self.at(byte).is_none() && self.inline(byte).is_none() }
 
     #[must_use]

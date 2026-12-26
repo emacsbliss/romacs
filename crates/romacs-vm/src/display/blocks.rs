@@ -11,6 +11,7 @@ use romacs_display_protocol::px;
 use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Sides};
 use romacs_store::Dir::Forward;
 use rustc_hash::FxHashMap;
+use std::cell::Cell;
 use std::ops::Range;
 
 mod room;
@@ -209,7 +210,7 @@ impl Vm {
     /// The value the character at AT has for the part READER reads, but for a
     /// selection over it (`selections`).
     fn block_value(&self, reader: &Reader, at: usize) -> Result<Value> {
-        let counts = |value| if reader.part == Part::Room { self.asks_room(value) } else { !self.selects(value) };
+        let counts = |value| if reader.part == Part::Room { self.asks_room(value, &Cell::new([Value::NIL; 2])) } else { !self.selects(value) };
         Ok(self.char_property_at_byte_from(reader.buffer, at, Key::ROMACS_BLOCK.symbol(), Some(reader.window), Some(reader.mask), counts)?.0)
     }
 
