@@ -97,8 +97,36 @@ impl StopSignal {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SentFolder {
+    NotListed,
+    NoMatch,
+    Mapped(SyncMode),
+    Uncertain,
+}
+
+impl SentFolder {
+    fn before_list(account: &AccountConfig) -> Self {
+        // The delimiter is unknown until LIST. A server rule for INBOX.Sent
+        // can require a local copy even when INBOX/Sent matches only '*'.
+        if !account.saves_local_sent()
+            && let Some(imap) = &account.imap
+            && let Some((top, _)) = account.sent_folder().split_once('/')
+            && imap.folders.iter().any(|(pattern, mode)| {
+                let Some(rest) = pattern.strip_prefix(top) else { return false };
+                let Some(delimiter) = rest.chars().next() else { return false };
+                mode.unwrap_or(imap.sync) == SyncMode::PullPush
+                    && imap.folder_mode(&account.sent_folder().replace('/', &delimiter.to_string())) == Some(SyncMode::PullPush)
+            })
+        {
+            return Self::Uncertain;
+        }
+        Self::NotListed
+    }
+}
+
 struct Running {
-    sent: Arc<Mutex<Option<SyncMode>>>,
+    sent: Arc<Mutex<SentFolder>>,
     account: AccountConfig,
     tx: Sender<Wake>,
     stop: Arc<StopSignal>,
@@ -208,7 +236,7 @@ impl SyncManager {
         let stop = Arc::new(StopSignal::default());
         let host = Arc::clone(&self.host);
         let status = Arc::clone(&self.status);
-        let sent = Arc::new(Mutex::new(None));
+        let sent = Arc::new(Mutex::new(SentFolder::before_list(&account)));
         let thread = {
             let mode = Arc::clone(&sent);
             let (dir, _) = crate::maildir::resolve_sent_folder(&ctx.root, &account.maildir, account.sent_folder());
@@ -221,8 +249,9 @@ impl SyncManager {
                 run_with_folders(&ctx, &rx, &tx, &stop, host.as_ref(), &status, |jobs| {
                     let mut matches = jobs.iter().filter(|j| j.dir == dir);
                     *hold(&mode) = match (matches.next(), matches.next()) {
-                        (Some(job), None) => Some(job.mode),
-                        _ => None,
+                        (None, _) => SentFolder::NoMatch,
+                        (Some(job), None) => SentFolder::Mapped(job.mode),
+                        _ => SentFolder::Uncertain,
                     };
                 });
             })
@@ -237,13 +266,12 @@ impl SyncManager {
     }
 
     /// Only the LIST for the same configuration can resolve a local hierarchy.
-    pub(crate) fn sent_mode(&self, root: &str, account: &AccountConfig) -> Option<SyncMode> {
+    pub(crate) fn sent_folder(&self, root: &str, account: &AccountConfig) -> SentFolder {
         let threads = hold(&self.threads);
-        let running = threads.running.get(&account.name)?;
-        if threads.root != root || &running.account != account {
-            return None;
+        match threads.running.get(&account.name) {
+            Some(r) if threads.root == root && &r.account == account => *hold(&r.sent),
+            _ => SentFolder::before_list(account),
         }
-        *hold(&running.sent)
     }
 
     /// Sync an account (all when `None`) now.

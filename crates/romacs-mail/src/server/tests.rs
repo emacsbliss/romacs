@@ -251,3 +251,23 @@ fn ambiguous_sent_folder_keeps_the_accepted_spool() {
     assert_eq!(std::fs::read(&spool).unwrap(), raw);
     handle.stop();
 }
+
+#[test]
+fn sent_copy_before_first_list_follows_the_configured_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let handle = serve(tmp.path());
+    let config = MailConfig { root: tmp.path().to_string_lossy().into_owned(), ..MailConfig::default() };
+    let raw = b"Message-ID: <local@example.test>\nSubject: S\n\nbody\n";
+    for mode in ["pull-push", "two-way"] {
+        let account = serde_json::from_value(json!({
+            "name": "Work", "address": "a@example.test", "maildir": "Work", "sent": "Sent",
+            "imap": {"host":"imap.example.test","user":"a","port":993,"sync":mode}
+        })).unwrap();
+        super::keep_sent_copy(&config, &account, raw, &handle.shared).expect("known copy policy");
+    }
+    let sent = tmp.path().join("Work/Sent/cur");
+    let copies: Vec<_> = std::fs::read_dir(sent).unwrap().collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(std::fs::read(copies[0].as_ref().unwrap().path()).unwrap(), raw);
+    handle.stop();
+}

@@ -168,17 +168,6 @@ fn run_job(
 
 /// Run the account until told to stop: a pass at start, then one per wake-up
 /// or poll, with backoff after failures.
-pub fn run_account(
-    ctx: &AccountCtx,
-    rx: &Receiver<Wake>,
-    tx: &Sender<Wake>,
-    stop: &Arc<StopSignal>,
-    host: &dyn SyncHost,
-    statuses: &Statuses,
-) {
-    run_with_folders(ctx, rx, tx, stop, host, statuses, |_| {});
-}
-
 pub(super) fn run_with_folders(
     ctx: &AccountCtx,
     rx: &Receiver<Wake>,

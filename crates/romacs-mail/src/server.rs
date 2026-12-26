@@ -20,7 +20,7 @@ use crate::proto::{
 use crate::query::compiler::direct_search;
 use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
-use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
+use crate::sync::{SentFolder, SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
 pub use retire::lock_offline;
 use retire::{Retirement, Session};
@@ -660,15 +660,17 @@ fn keep_sent_copy(
     if cfg.readonly {
         return Ok(());
     }
-    if account.imap.is_some() {
-        let mode = shared.sync.sent_mode(&cfg.root, account);
-        if mode != Some(crate::net::SyncMode::PullPush) {
+    let local = match shared.sync.sent_folder(&cfg.root, account) {
+        SentFolder::NotListed | SentFolder::NoMatch => account.saves_local_sent(),
+        SentFolder::Mapped(mode) => mode == crate::net::SyncMode::PullPush,
+        SentFolder::Uncertain => {
             let _ = shared.sync.request(Some(&account.name));
-            if mode.is_none() {
-                return Err(MailError::Invalid(format!("cannot confirm the Sent folder for {}", account.name)));
-            }
-            return Ok(());
+            return Err(MailError::Invalid(format!("cannot confirm the Sent folder for {}", account.name)));
         }
+    };
+    if !local {
+        let _ = shared.sync.request(Some(&account.name));
+        return Ok(());
     }
     if cfg.root.is_empty() {
         return Err(MailError::Invalid("no mail root for the Sent copy".into()));
