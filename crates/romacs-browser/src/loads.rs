@@ -77,8 +77,8 @@ struct Request {
 #[derive(Debug, PartialEq, Eq)]
 enum Start {
     /// The blank document stands while PENDING script registrations are
-    /// unanswered; then URL loads.
-    Waiting { url: String, pending: u32 },
+    /// unanswered. A stop keeps URL for a later reload.
+    Waiting { url: String, pending: u32, stopped: bool },
     /// The blank document stands until another starts.
     Blank,
     /// The page is at a document of its own, or was never at a blank one.
@@ -133,7 +133,7 @@ impl Loads {
     /// scripts ([`Loads::launch`]).
     #[must_use]
     pub fn behind_blank(url: &str, load: u32) -> Self {
-        Self { start: Start::Waiting { url: url.to_owned(), pending: 0 }, ..Self::new(url, load) }
+        Self { start: Start::Waiting { url: url.to_owned(), pending: 0, stopped: false }, ..Self::new(url, load) }
     }
 
     /// The serial of the load the main frame started last, or of a request
@@ -151,7 +151,7 @@ impl Loads {
 
     /// Whether the page's URL waits for its scripts.
     #[must_use]
-    pub fn waits(&self) -> bool { matches!(self.start, Start::Waiting { .. }) }
+    pub fn waits(&self) -> bool { matches!(self.start, Start::Waiting { stopped: false, .. }) }
 
     /// A script registration the URL waits for was sent.
     pub fn script_sent(&mut self) {
@@ -162,16 +162,19 @@ impl Loads {
     pub fn script_done(&mut self) -> bool {
         let Start::Waiting { pending, .. } = &mut self.start else { return false };
         *pending = pending.saturating_sub(1);
-        *pending == 0
+        self.ready()
     }
 
     /// Whether the URL waits, for no registration.
     #[must_use]
-    pub fn ready(&self) -> bool { matches!(self.start, Start::Waiting { pending: 0, .. }) }
+    pub fn ready(&self) -> bool { matches!(self.start, Start::Waiting { pending: 0, stopped: false, .. }) }
 
     /// The URL that waited, to be loaded now.
     pub fn launch(&mut self) -> Option<String> {
-        let Start::Waiting { url, .. } = &mut self.start else { return None };
+        let Start::Waiting { url, pending, stopped } = &mut self.start else { return None };
+        // The script timeout may have elapsed while stopped.
+        *pending = 0;
+        if *stopped { return None }
         let url = std::mem::take(url);
         // A blank document the session asked for is the page's own.
         self.start = if url == "about:blank" { Start::Own } else { Start::Blank };
@@ -180,7 +183,7 @@ impl Loads {
 
     /// The page closes: a URL that waits is never loaded.
     pub fn close(&mut self) {
-        if self.waits() { self.start = Start::Blank; }
+        if matches!(self.start, Start::Waiting { .. }) { self.start = Start::Blank; }
     }
 
     /// CEF is about to load URL in the main frame, by a server's REDIRECT or
@@ -294,9 +297,12 @@ impl Loads {
     /// page's scripts, in place of the URL that did.
     pub fn navigate(&mut self, load: u32, url: &str) -> bool {
         let new = self.request(load, Target::of(url));
-        if let Start::Waiting { url: waiting, .. } = &mut self.start {
-            url.clone_into(waiting);
-            return true;
+        if let Start::Waiting { url: waiting, stopped, .. } = &mut self.start {
+            if !*stopped {
+                url.clone_into(waiting);
+                return true;
+            }
+            self.start = Start::Blank;
         }
         if new && url == "about:blank" { self.start = Start::Own; }
         false
@@ -306,16 +312,17 @@ impl Loads {
     /// that starts no load (a stop) keeps the latest's. Whether CEF is to
     /// carry it out, and the end it makes, if any: while the page's URL
     /// waits, CEF, still at the blank document, hears of no reload, which is
-    /// of that URL, nor of a stop, which gives it up.
+    /// of that URL, nor of a stop. A reload launches when [`Loads::ready`].
     pub fn go(&mut self, go: Go, load: u32) -> (bool, Option<End>) {
-        match (&self.start, go) {
-            (Start::Waiting { url, .. }, Go::Reload) => {
+        match (&mut self.start, go) {
+            (Start::Waiting { url, stopped, .. }, Go::Reload) => {
+                *stopped = false;
                 let target = Target::of(url);
                 self.request(load, target);
                 (false, None)
             }
-            (Start::Waiting { .. }, Go::Stop) => {
-                self.start = Start::Blank;
+            (Start::Waiting { stopped, .. }, Go::Stop) => {
+                *stopped = true;
                 (false, self.give_up())
             }
             (_, Go::Stop) => {
@@ -609,6 +616,21 @@ mod tests {
         assert_eq!(loads.launch().as_deref(), Some("about:blank"));
         loads.started("about:blank");
         assert_eq!(loads.finished("about:blank", 200), Some(finished(200, 2, true)));
+    }
+
+    #[test]
+    fn queued_url_reloads_after_stop_during_bootstrap() {
+        let mut loads = Loads::behind_blank(A, 1);
+        loads.script_sent();
+        assert!(loads.navigate(2, B));
+        assert_eq!(loads.go(Go::Stop, 2), (false, Some(failed(ABORTED, 2, true))));
+        loads.script_done();
+        assert_eq!(loads.launch(), None);
+        assert_eq!(loads.go(Go::Reload, 3), (false, None));
+        assert!(loads.ready());
+        assert_eq!(loads.launch().as_deref(), Some(B));
+        loads.started(B);
+        assert_eq!(loads.finished(B, 200), Some(finished(200, 3, true)));
     }
 
     #[test]
