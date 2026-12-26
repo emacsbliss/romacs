@@ -38,22 +38,32 @@
   (set-buffer (window-buffer))
   (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p)))
 
+(defun romacs-mail-search-field-tests--asked-p ()
+  "Whether what is typed in this minibuffer has its answer: the list that
+follows it, in the window asked from, shows all that the text finds there."
+  (let ((minibuffer (current-buffer)) (text (string-trim (minibuffer-contents-no-properties))))
+    (with-current-buffer (window-buffer (minibuffer-selected-window))
+      (and (eq minibuffer (car romacs-mail-search--follower))
+           (romacs-mail-search-field-tests--settled-p)
+           ;; A list with a base is being filtered; a preview has none.
+           (equal (romacs-mail-search--query)
+                  (if-let* ((base (romacs-mail-search-state-base romacs-mail-search--state))) (romacs-mail-find-combine-query base text)
+                    text))))))
+
 (defun romacs-mail-search-field-tests--type (keys &rest does)
   "Type KEYS, where each <f6> does the next of DOES, a function, and <f5>
-waits until the list in the window asked from shows what is typed."
+waits until what is typed has its answer.  Then end as the command loop
+does: a macro that quits runs no hook after it."
   (setq romacs-mail-search-field-tests--wrong nil)
   (cl-flet ((key (do) (lambda () (interactive)
                         (condition-case err (funcall do) ((error quit) (push err romacs-mail-search-field-tests--wrong))))))
     (minibuffer-with-setup-hook
         (lambda ()
-          (local-set-key [f5] (key (lambda ()
-                                     (let ((window (minibuffer-selected-window)))
-                                       (should (romacs-mail-e2e--wait
-                                                (lambda () (with-current-buffer (window-buffer window)
-                                                             (romacs-mail-search-field-tests--settled-p)))))))))
+          (local-set-key [f5] (key (lambda () (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--asked-p)))))
           (local-set-key [f6] (key (lambda () (funcall (pop does))))))
       (condition-case nil (execute-kbd-macro (kbd keys)) (quit nil))))
-  (should-not romacs-mail-search-field-tests--wrong))
+  (should-not romacs-mail-search-field-tests--wrong)
+  (with-current-buffer (window-buffer) (run-hooks 'post-command-hook)))
 
 (defun romacs-mail-search-field-tests--subjects ()
   "The first words of the subjects this list shows, each once."
