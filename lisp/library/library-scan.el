@@ -452,6 +452,13 @@ An item is gone if its source was seen and no source has its path."
                    (mapcar (lambda (path) (cons 'gone path)) dropped))
             moves))))
 
+(defun library-scan--raw-p (value)
+  "Whether VALUE holds raw-byte characters that JSON cannot encode."
+  (cond ((stringp value)
+         (or (and (not (multibyte-string-p value)) (string-match-p "[^\0-\177]" value))
+             (string-match-p "[\x3fff80-\x3fffff]" value)))
+        ((consp value) (cl-some #'library-scan--raw-p value))))
+
 (defun library-scan--entries (sources)
   "What SOURCES have and why some failed: (ENTRIES . ((NAME . WHY)...)).
 ENTRIES are by path.  What two sources have is the first's."
@@ -460,9 +467,11 @@ ENTRIES are by path.  What two sources have is the first's."
       (condition-case err
           (dolist (row (if (member (car source) '(nil "")) (error "A source needs a name")
                          (funcall (or (plist-get (cdr source) :scan) #'library-scan-folder) (cdr source))))
-            ;; A name with bytes that are no text cannot be written, or found.
-            (unless (or (gethash (car row) entries) (string-match-p "[\x3fff80-\x3fffff]" (car row)))
-              (puthash (car row) (library-scan-entry row source) entries)))
+            ;; Text with raw bytes cannot be encoded as JSON for SQLite.
+            (unless (or (gethash (car row) entries) (library-scan--raw-p (car row)))
+              (let ((entry (library-scan-entry row source)))
+                (unless (library-scan--raw-p entry)
+                  (puthash (car row) entry entries)))))
         (error (push (cons (car source) (error-message-string err)) failed))))
     (cons entries (nreverse failed))))
 

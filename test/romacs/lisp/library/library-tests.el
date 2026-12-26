@@ -1198,6 +1198,21 @@ The two are told apart by whether any Info `dir' file is readable or
               (should-not (library-item "man:demo(1)")))))
       (delete-directory bin t))))
 
+(defun library-tests--scan-raw-title (_plist)
+  "A scan source returning one row with a raw byte in its title and one clean row."
+  (list (list "man:bad(1)" (decode-coding-string "Bad \351 page" 'utf-8) :type 'manual)
+        (list "man:good(1)" "Good page" :type 'manual)))
+
+(ert-deftest library-scan-skips-row-with-raw-bytes-in-title-without-aborting ()
+  "A row with a raw byte in its title is skipped without failing other sources."
+  (library-tests--here
+    (library-tests--with '("Books/Clean.pdf")
+        (list (library-tests--source "Books")
+              '("Manuals" :scan library-tests--scan-raw-title))
+      (should (library-tests--at "Books/Clean.pdf"))
+      (should (library-item "man:good(1)"))
+      (should-not (library-item "man:bad(1)")))))
+
 (ert-deftest library-scan-runs-in-a-worker ()
   "What a scan needs is there in a worker, which finds and tells files."
   (library-tests--with '("B/Anat/2015-Bones--Ann_Smith.pdf") (list (library-tests--source "B"))
