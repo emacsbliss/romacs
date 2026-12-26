@@ -293,9 +293,9 @@ tree has not read it, or found it gone."
       (lambda ()
         (when (eq row (lookup))
           (with-current-buffer tree
-            (if (and (romacs-mail-connected-p) (not (romacs-mail-view-asked-p "tree")))
-                (romacs-mail-tree-refresh)
-              (romacs-mail-tree--mark-read-locally row tags))))))))
+            (romacs-mail-tree--mark-read-locally row tags)
+            (when (and (romacs-mail-connected-p) (not (romacs-mail-view-asked-p "tree")))
+              (romacs-mail-tree-refresh))))))))
 
 (defun romacs-mail-tree-last-matching-p (tree &optional id)
   "Return non-nil when no matching message follows ID in TREE."
