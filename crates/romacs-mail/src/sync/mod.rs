@@ -123,6 +123,16 @@ impl SentFolder {
         }
         Self::NotListed
     }
+
+    pub(crate) fn after_list(self, dir: &std::path::Path, jobs: &[folder::FolderJob]) -> Self {
+        let mut matches = jobs.iter().filter(|j| j.dir == dir);
+        match (matches.next(), matches.next()) {
+            // An absent folder tells us nothing about its hierarchy delimiter.
+            (None, _) if !matches!(self, Self::Uncertain) => Self::NoMatch,
+            (Some(job), None) => Self::Mapped(job.mode),
+            _ => Self::Uncertain,
+        }
+    }
 }
 
 struct Running {
@@ -236,7 +246,8 @@ impl SyncManager {
         let stop = Arc::new(StopSignal::default());
         let host = Arc::clone(&self.host);
         let status = Arc::clone(&self.status);
-        let sent = Arc::new(Mutex::new(SentFolder::before_list(&account)));
+        let initial = SentFolder::before_list(&account);
+        let sent = Arc::new(Mutex::new(initial));
         let thread = {
             let mode = Arc::clone(&sent);
             let (dir, _) = crate::maildir::resolve_sent_folder(&ctx.root, &account.maildir, account.sent_folder());
@@ -247,12 +258,7 @@ impl SyncManager {
                     let _ = before.join();
                 }
                 run_with_folders(&ctx, &rx, &tx, &stop, host.as_ref(), &status, |jobs| {
-                    let mut matches = jobs.iter().filter(|j| j.dir == dir);
-                    *hold(&mode) = match (matches.next(), matches.next()) {
-                        (None, _) => SentFolder::NoMatch,
-                        (Some(job), None) => SentFolder::Mapped(job.mode),
-                        _ => SentFolder::Uncertain,
-                    };
+                    *hold(&mode) = initial.after_list(&dir, jobs);
                 });
             })
         };

@@ -189,7 +189,8 @@ fn accepted_mail_without_its_sent_copy_is_sent_and_kept() {
     let folder = tmp.path().join("Work/Sent");
     std::fs::write(&folder, "").unwrap();
     let send = || {
-        let copied = super::keep_sent_copy(&config, &account, raw, &handle.shared);
+        let sent = handle.shared.sync.sent_folder(&config.root, &account);
+        let copied = super::keep_sent_copy(&config, &account, sent, raw, &handle.shared);
         super::accepted(Some("sent@example.test".into()), copied, &spool)
     };
 
@@ -243,17 +244,39 @@ fn ambiguous_sent_folder_keeps_the_accepted_spool() {
     let config = MailConfig { root: tmp.path().to_string_lossy().into_owned(), ..MailConfig::default() };
     let raw = b"Subject: S\n\nbody\n";
     let spool = tmp.path().join("spool.eml");
-    std::fs::write(&spool, raw).unwrap();
-    let copied = super::keep_sent_copy(&config, &account, raw, &handle.shared);
-    let reply = super::accepted(Some("sent@example.test".into()), copied, &spool);
-    assert_eq!(reply["message_id"], "sent@example.test");
-    assert!(reply["sent_copy_error"].is_string(), "{reply}");
-    assert_eq!(std::fs::read(&spool).unwrap(), raw);
+    let before = handle.shared.sync.sent_folder(&config.root, &account);
+    let ctx = crate::sync::account::AccountCtx::new(&account, tmp.path().into(), paths(tmp.path()).index_path).unwrap();
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    peer.write_all(b"* OK ready\r\n* LIST () \".\" INBOX\r\nA0001 OK listed\r\n").unwrap();
+    peer.write_all(b"* LIST () \".\" INBOX.Sent\r\nA0002 OK listed\r\n").unwrap();
+    peer.shutdown(std::net::Shutdown::Write).unwrap();
+    let (mut client, _) = crate::net::ImapClient::from_connected_stream(stream, Duration::from_secs(5)).unwrap();
+    let jobs = crate::sync::account::list_jobs(&mut client, &ctx).unwrap();
+    assert_eq!(jobs.len(), 1);
+    let dir = tmp.path().join("Work/INBOX/Sent");
+    let after = before.after_list(&dir, &jobs);
+    for sent in [before, after] {
+        std::fs::write(&spool, raw).unwrap();
+        let copied = super::keep_sent_copy(&config, &account, sent, raw, &handle.shared);
+        let reply = super::accepted(Some("sent@example.test".into()), copied, &spool);
+        assert_eq!(reply["message_id"], "sent@example.test");
+        assert!(reply["sent_copy_error"].is_string(), "{reply}");
+        assert_eq!(std::fs::read(&spool).unwrap(), raw);
+    }
+    let jobs = crate::sync::account::list_jobs(&mut client, &ctx).unwrap();
+    let mapped = before.after_list(&dir, &jobs);
+    let copied = super::keep_sent_copy(&config, &account, mapped, raw, &handle.shared);
+    let reply = super::accepted(None, copied, &spool);
+    assert!(reply.get("sent_copy_error").is_none());
+    assert!(!spool.exists());
+    assert_eq!(std::fs::read_dir(dir.join("cur")).unwrap().count(), 1);
     handle.stop();
 }
 
 #[test]
 fn sent_copy_before_first_list_follows_the_configured_mode() {
+    use crate::net::SyncMode;
+    use crate::sync::SentFolder::{Mapped, Uncertain};
     let tmp = tempfile::tempdir().unwrap();
     let handle = serve(tmp.path());
     let config = MailConfig { root: tmp.path().to_string_lossy().into_owned(), ..MailConfig::default() };
@@ -263,11 +286,32 @@ fn sent_copy_before_first_list_follows_the_configured_mode() {
             "name": "Work", "address": "a@example.test", "maildir": "Work", "sent": "Sent",
             "imap": {"host":"imap.example.test","user":"a","port":993,"sync":mode}
         })).unwrap();
-        super::keep_sent_copy(&config, &account, raw, &handle.shared).expect("known copy policy");
+        let before = handle.shared.sync.sent_folder(&config.root, &account);
+        let sent = tmp.path().join("Work/Sent");
+        std::fs::create_dir_all(sent.join("cur")).unwrap();
+        let spool = tmp.path().join("spool.eml");
+        let local = mode == "pull-push";
+        for (folder, copy, retain) in [
+            (before, local, false),
+            (before.after_list(&sent, &[]), local, false),
+            (Mapped(SyncMode::PullPush), true, false),
+            (Mapped(SyncMode::TwoWay), false, false),
+            (Mapped(SyncMode::Pull), false, false),
+            (Uncertain, false, true),
+        ] {
+            std::fs::write(&spool, raw).unwrap();
+            let copied = super::keep_sent_copy(&config, &account, folder, raw, &handle.shared);
+            let reply = super::accepted(None, copied, &spool);
+            assert_eq!(reply["sent_copy_error"].is_string(), retain);
+            assert_eq!(spool.exists(), retain);
+            let files = std::fs::read_dir(sent.join("cur")).unwrap().collect::<Vec<_>>();
+            assert_eq!(files.len(), usize::from(copy));
+            for file in files {
+                let path = file.unwrap().path();
+                assert_eq!(std::fs::read(&path).unwrap(), raw);
+                std::fs::remove_file(path).unwrap();
+            }
+        }
     }
-    let sent = tmp.path().join("Work/Sent/cur");
-    let copies: Vec<_> = std::fs::read_dir(sent).unwrap().collect();
-    assert_eq!(copies.len(), 1);
-    assert_eq!(std::fs::read(copies[0].as_ref().unwrap().path()).unwrap(), raw);
     handle.stop();
 }

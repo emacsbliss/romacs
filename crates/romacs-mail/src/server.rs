@@ -634,12 +634,14 @@ fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError>
     let raw = std::fs::read(spool)
         .map_err(|e| MailError::Invalid(format!("cannot read message {}: {e}", spool.display())))?;
     let receipt = send_message(&account, &raw)?;
-    let copied = keep_sent_copy(&cfg, &account, &raw, shared);
+    let sent = shared.sync.sent_folder(&cfg.root, &account);
+    let copied = keep_sent_copy(&cfg, &account, sent, &raw, shared);
     Ok(accepted(receipt.message_id, copied, spool))
 }
 
-/// The reply once the server took the message: never an error, whose
-/// remedy is to send again.  Mail without its Sent copy stays at `spool`.
+/// Once accepted, never invite a resend. Release the spool only after a
+/// local copy was saved, settings require none, or the server keeps its own.
+/// Otherwise report the copy failure and leave the accepted bytes in place.
 fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &Path) -> Value {
     let mut reply = json!({ "message_id": message_id.unwrap_or_default() });
     match copied {
@@ -654,13 +656,14 @@ fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &P
 fn keep_sent_copy(
     cfg: &MailConfig,
     account: &AccountConfig,
+    sent: SentFolder,
     raw: &[u8],
     shared: &SharedState,
 ) -> Result<(), MailError> {
     if cfg.readonly {
         return Ok(());
     }
-    let local = match shared.sync.sent_folder(&cfg.root, account) {
+    let local = match sent {
         SentFolder::NotListed | SentFolder::NoMatch => account.saves_local_sent(),
         SentFolder::Mapped(mode) => mode == crate::net::SyncMode::PullPush,
         SentFolder::Uncertain => {
