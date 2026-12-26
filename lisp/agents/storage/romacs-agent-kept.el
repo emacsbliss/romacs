@@ -302,12 +302,14 @@ Keep SESSION's own results for any sequence it already has."
                 :key #'car :lessp #'>))))
 
 (defun romacs-agent--tail-answer (session records)
-  "Find a Codex reply outside RECORDS for the first turn they close.
+  "Find a Codex reply outside RECORDS for the first main turn they close.
 Stop at that turn's start.  Another turn's reply must never stand in."
   (when-let* ((id (cl-loop for rec in records for out = (gethash "out" rec)
                            when (and (hash-table-p out) (equal (gethash "method" out) "turn/completed"))
-                           return (map-nested-elt out '("params" "turn" "id"))))
-              ((stringp id))
+                           thereis (let* ((turn (map-nested-elt out '("params" "turn")))
+                                          (id (and (hash-table-p turn) (gethash "id" turn)))
+                                          (root (and id (gethash "rootTurnId" turn))))
+                                     (and (stringp id) (or (not (stringp root)) (equal root id)) id))))
               (record (romacs-agent--journal-last
                        session '("\"type\":\"agentMessage\"" "\"method\":\"turn/started\"")
                        (lambda (rec)

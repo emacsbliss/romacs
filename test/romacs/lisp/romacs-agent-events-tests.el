@@ -679,7 +679,9 @@ text as it was written; END and FROM are bytes."
                   (line "item/completed" (romacs-mcp--object "turnId" "main" "item"
                                                             (romacs-mcp--object "id" "a" "type" "agentMessage" "text" "done")))
                   (line "account/rateLimits/updated" (romacs-mcp--object))
-                  (line "thread/readState/updated" (romacs-mcp--object))
+                  (line "turn/completed" (romacs-mcp--object "threadId" "worker" "turn"
+                                                            (romacs-mcp--object "id" "sub" "rootTurnId" "main"
+                                                                                "status" "completed")))
                   (line "thread/status/changed" (romacs-mcp--object))
                   (line "turn/completed" (romacs-mcp--object "turn" turn)))
           nil journal nil 'silent))
