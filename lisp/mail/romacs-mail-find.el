@@ -332,9 +332,12 @@ Offer no replacement when even that would lose text."
   (let* ((before (substring string 0 point))
          (bounds (completion-boundaries before table pred (substring string point)))
          (start (car bounds)) (end (+ point (cdr bounds)))
-         (group (and (< end (length string)) (car (romacs-mail-find--field before)))))
+         ;; Check operators through END even when point is inside one.
+         (input (romacs-mail-find--field (substring string 0 end)))
+         (group (and (< end (length string)) (car input))))
     ;; An empty cut immediately before a member has no room to insert.
-    (unless (and group (= start point) (= end (car (romacs-mail-find--term-at string (1+ end)))))
+    (unless (or (null input)
+                (and group (= start point) (= end (car (romacs-mail-find--term-at string (1+ end))))))
       (let ((all (all-completions before table pred)))
         (when group
           (let ((suffix (substring string end)) (offset (- point start)))
