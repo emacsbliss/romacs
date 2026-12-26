@@ -341,6 +341,10 @@ User bindings in `romacs-term-mode-map' and `romacs-term-alternate-map' stay."
   "Non-nil once `romacs-term-exit-hook' has fired for this terminal.")
 (make-variable-buffer-local 'romacs-term--exit-notified)
 
+(defun romacs-term-ended-p (buffer)
+  "Whether the program of terminal BUFFER ended and its last text is here."
+  (buffer-local-value 'romacs-term--exit-notified buffer))
+
 (defun romacs-term-check-exit (&optional exited)
   "Run `romacs-term-exit-hook' once if the current terminal has exited.
 When EXITED is non-nil, treat the session as exited without re-querying."
