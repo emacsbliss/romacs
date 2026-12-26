@@ -43,6 +43,8 @@
 
 ;;; Code:
 
+(require 'romacs-replace-file)
+
 ;; User variables
 
 (defgroup savehist nil
@@ -411,23 +413,15 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
     (let ((checksum (md5 (current-buffer) nil nil savehist-coding-system)))
       (condition-case err
         (unless (and auto-save (equal checksum savehist-last-checksum))
-	  ;; Set file-precious-flag when saving the buffer because we
-	  ;; don't want a half-finished write ruining the entire
-	  ;; history.  Remember that this is run from a timer and from
-	  ;; kill-emacs-hook, and also that multiple Emacs instances
-	  ;; could write to this file at once.
-	  (let ((file-precious-flag t)
-	        (coding-system-for-write savehist-coding-system)
+          (let ((coding-system-for-write savehist-coding-system)
                 (dir (file-name-directory savehist-file)))
-            ;; Ensure that the directory exists before saving.
             (unless (file-exists-p dir)
               (make-directory dir t))
-	    (write-region (point-min) (point-max) savehist-file nil
-			  (unless (called-interactively-p 'interactive) 'quiet)))
-	  (when savehist-file-modes
-	    (set-file-modes savehist-file savehist-file-modes))
+            (romacs-replace-file savehist-file nil savehist-file-modes))
           (setq savehist--file-sync-modtime (savehist--file-modtime))
-	  (setq savehist-last-checksum checksum))
+          (setq savehist-last-checksum checksum)
+          (when (called-interactively-p 'interactive) (message "Wrote %s" savehist-file))
+          checksum)
         (file-error
          (unless savehist--has-given-file-warning
           (lwarn '(savehist-file) :warning "Error writing `%s': %s"

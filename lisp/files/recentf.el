@@ -49,6 +49,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-replace-file)
 (require 'romacs-list)
 (require 'timer)
 
@@ -1413,14 +1414,10 @@ Write data into the file specified by `recentf-save-file'."
         (insert "\n\n;; Local Variables:\n"
                 (format ";; coding: %s\n" recentf-save-file-coding-system)
                 ";; End:\n")
-        (write-region (point-min)
-                      (point-max)
-                      (expand-file-name recentf-save-file) nil
-                      (unless (or (called-interactively-p 'interactive)
-                                  recentf-show-messages)
-                        'quiet))
-        (when recentf-save-file-modes
-          (set-file-modes recentf-save-file recentf-save-file-modes))
+        (let ((coding-system-for-write recentf-save-file-coding-system))
+          (romacs-replace-file recentf-save-file nil recentf-save-file-modes))
+        (when (and (not noninteractive) (or (called-interactively-p 'interactive) recentf-show-messages))
+          (message "Wrote %s" (expand-file-name recentf-save-file)))
         nil)
     (error
      (warn "recentf mode: %s" (error-message-string error)))))

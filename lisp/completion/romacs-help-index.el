@@ -163,13 +163,11 @@ modification time, and this file's, which reads them, digested."
   "Keep INDEX for KEY in FILE, replacing it whole."
   (ignore-errors
     (make-directory (file-name-directory file) t)
-    (let ((temp (make-temp-file (expand-file-name "help-index-" (file-name-directory file))))
+    (require 'romacs-replace-file)
+    (let ((coding-system-for-write 'utf-8-unix)
           (print-length nil) (print-level nil) (print-circle nil))
-      (with-temp-file temp
-        (set-buffer-multibyte t)
-        (let ((coding-system-for-write 'utf-8-unix))
-          (prin1 (cons key index) (current-buffer))))
-      (rename-file temp file t))))
+      (romacs-replace-file-private
+       file (lambda () (set-buffer-multibyte t) (prin1 (cons key index) (current-buffer))) t))))
 
 (defun romacs-help-index-build (libraries path cache)
   "The index of LIBRARIES' definitions, their sources found on PATH (a

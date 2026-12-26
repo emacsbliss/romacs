@@ -36,6 +36,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-replace-file)
 
 ;; this is what I was using during testing:
 ;; (keymap-set ctl-x-map "p" 'toggle-save-place-globally)
@@ -410,9 +411,9 @@ may have changed) back to `save-place-alist'."
               (t
                t))))
 	(condition-case nil
-	    ;; Don't use write-file; we don't want this buffer to visit it.
-            (write-region (point-min) (point-max) file nil
-			  (unless (called-interactively-p 'interactive) 'quiet))
+            (progn
+              (romacs-replace-file file nil)
+              (when (called-interactively-p 'interactive) (message "Wrote %s" file)))
 	  (file-error (message "Saving places: can't write %s" file)))))))
 
 (defun save-places-to-alist ()
