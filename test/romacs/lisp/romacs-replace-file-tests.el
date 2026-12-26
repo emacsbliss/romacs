@@ -47,7 +47,7 @@
                        (let ((attrs (apply stat path args)))
                          (when (equal path file) (cl-incf (nth field attrs)))
                          attrs))))
-            (romacs-replace-file file (lambda () (insert "new"))))
+            (romacs-replace-file file (lambda () (insert "new")) nil t))
           (should (equal inode (file-attribute-inode-number (file-attributes file))))
           (should (equal "new" (with-temp-buffer (insert-file-contents file) (buffer-string)))))))
     (should (equal (directory-files dir nil directory-files-no-dot-files-regexp) '("f")))))
@@ -58,8 +58,11 @@
     (unwind-protect
         (progn
           (set-file-modes dir #o500)
-          (romacs-replace-file file (lambda () (insert "new")))
-          (should (equal "new" (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+          (let ((recentf-save-file file) (recentf-list '("new")) (recentf-show-messages nil))
+            (recentf-save-list)
+            (setq recentf-list nil)
+            (recentf-load-list)
+            (should (equal recentf-list '("new")))))
       (set-file-modes dir #o700))))
 
 (ert-deftest romacs-replace-file-mounted-file-keeps-the-serialized-bytes ()
@@ -69,7 +72,7 @@
       (cl-letf (((symbol-function 'rename-file)
                  (lambda (from to &rest _)
                    (signal 'file-error (list "Renaming" "Device or resource busy" from to)))))
-        (romacs-replace-file file (lambda () (cl-incf calls) (insert "νέο")) #o600))
+        (romacs-replace-file file (lambda () (cl-incf calls) (insert "νέο")) #o600 t))
       (should (= calls 1))
       (should (= #o600 (file-modes file)))
       (should (equal "νέο" (with-temp-buffer (insert-file-contents file) (buffer-string))))

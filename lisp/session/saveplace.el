@@ -412,7 +412,7 @@ may have changed) back to `save-place-alist'."
                t))))
 	(condition-case nil
             (progn
-              (romacs-replace-file file nil)
+              (romacs-replace-file file nil nil t)
               (when (called-interactively-p 'interactive) (message "Wrote %s" file)))
 	  (file-error (message "Saving places: can't write %s" file)))))))
 

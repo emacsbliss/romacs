@@ -1415,7 +1415,7 @@ Write data into the file specified by `recentf-save-file'."
                 (format ";; coding: %s\n" recentf-save-file-coding-system)
                 ";; End:\n")
         (let ((coding-system-for-write recentf-save-file-coding-system))
-          (romacs-replace-file recentf-save-file nil recentf-save-file-modes))
+          (romacs-replace-file recentf-save-file nil recentf-save-file-modes t))
         (when (and (not noninteractive) (or (called-interactively-p 'interactive) recentf-show-messages))
           (message "Wrote %s" (expand-file-name recentf-save-file)))
         nil)

@@ -417,7 +417,7 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
                 (dir (file-name-directory savehist-file)))
             (unless (file-exists-p dir)
               (make-directory dir t))
-            (romacs-replace-file savehist-file nil savehist-file-modes))
+            (romacs-replace-file savehist-file nil savehist-file-modes t))
           (setq savehist--file-sync-modtime (savehist--file-modtime))
           (setq savehist-last-checksum checksum)
           (when (called-interactively-p 'interactive) (message "Wrote %s" savehist-file))

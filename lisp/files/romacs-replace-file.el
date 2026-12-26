@@ -23,19 +23,19 @@
     (and (equal (file-attribute-user-id attrs) (file-attribute-user-id new))
          (equal (file-attribute-group-id attrs) (file-attribute-group-id new)))))
 
-(defun romacs-replace-file--install (temporary target existing)
+(defun romacs-replace-file--install (temporary target allow-copy)
   "Return non-nil if the rename consumed TEMPORARY."
   (condition-case err
       (progn (rename-file temporary target t) t)
     (file-error
      ;; A bind mount can be writable but busy.  Native rename-file
      ;; already copies across devices.  Handlers can report EXDEV.
-     (if (and existing (member (nth 2 err) '("Device or resource busy" "Resource busy"
+     (if (and allow-copy (member (nth 2 err) '("Device or resource busy" "Resource busy"
                                              "Invalid cross-device link" "Cross-device link")))
          (progn (copy-file temporary target t nil nil t) nil)
        (signal (car err) (cdr err))))))
 
-(defun romacs-replace-file--stage (target source modes &optional attrs)
+(defun romacs-replace-file--stage (target source modes &optional attrs allow-in-place)
   ;; Private callers supply modes and no ATTRS.  They cannot yield
   ;; to another writer for make-temp-file or a metadata lookup.
   (let ((temporary (format "%s.romacs-%d-%x.tmp" (file-name-directory target)
@@ -52,23 +52,25 @@
           (set-file-modes temporary #o600)
           (if (and attrs (not (romacs-replace-file--same-owner-p attrs temporary)))
               (progn
+                (unless allow-in-place (signal 'file-error (list "Would change owner or group" target)))
                 (romacs-replace-file--write target source)
                 (when modes (set-file-modes target modes)))
             (let ((mode (or modes (file-modes target) (logand #o666 (default-file-modes)))))
               (romacs-replace-file--write temporary source)
               (set-file-modes temporary mode)
-              (when (romacs-replace-file--install temporary target attrs) (setq ours nil)))))
+              (when (romacs-replace-file--install temporary target (and attrs allow-in-place)) (setq ours nil)))))
       (when ours (ignore-errors (delete-file temporary))))))
 
-(defun romacs-replace-file (file insert &optional modes)
+(defun romacs-replace-file (file insert &optional modes allow-in-place)
   "Replace FILE with what INSERT puts in an empty buffer.
 With INSERT nil, write the accessible part of the current buffer.
 Follow symbolic links and preserve permissions unless MODES is given.
 Write in `coding-system-for-write', defaulting to UTF-8.  Rename leaves
 the whole old or new file after a Romacs crash, with no guarantee on
-power loss.  Write in place without that protection for handlers,
-special files, hard links and mounted files, or when replacement would
-change ownership or the directory is unwritable."
+power loss.  Handlers, special files and hard links use direct writes.
+With ALLOW-IN-PLACE, also write directly without crash protection if
+replacement would change ownership, the directory is unwritable or
+the file is a busy mount."
   (let* ((name (expand-file-name file))
          (handled (find-file-name-handler name 'write-region))
          (target (if handled name (file-truename name)))
@@ -78,10 +80,10 @@ change ownership or the directory is unwritable."
       (signal 'file-error (list "Is a directory" target)))
      ((or handled (and attrs (or (> (file-attribute-link-number attrs) 1)
                                  (/= (aref (file-attribute-modes attrs) 0) ?-)
-                                 (not (file-writable-p (file-name-directory target))))))
+                                 (and allow-in-place (not (file-writable-p (file-name-directory target)))))))
       (romacs-replace-file--write name insert)
       (when modes (set-file-modes name modes)))
-     (t (romacs-replace-file--stage target insert modes attrs)))))
+     (t (romacs-replace-file--stage target insert modes attrs allow-in-place)))))
 
 (put 'romacs-replace-file 'romacs-lint-cost '(write . "replaces a file"))
 
