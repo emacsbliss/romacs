@@ -262,7 +262,7 @@ that asks it."
                                        "Mail query terms as their table found them."))
 (add-to-list 'completion-category-defaults '(romacs-mail-query (styles romacs-mail-find--style)))
 
-(defconst romacs-mail-find--hints '("ann budget: both in one message" "ann or bob: either" "bud*: budget")
+(defconst romacs-mail-find--hints '("ann budget: same message" "ann or bob: either" "bud*: budget")
   "What is said where a query is asked for and nothing is typed, first things
 first.")
 
