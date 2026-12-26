@@ -60,6 +60,7 @@
 (defalias 'dbus-call-method-asynchronously #'dbus--unavailable)
 (defalias 'dbus-send-signal #'dbus--unavailable)
 (defalias 'dbus-setenv #'dbus--unavailable)
+(defalias 'dbus-register-monitor #'dbus--unavailable)
 (defalias 'dbus-register-signal #'dbus--unavailable)
 (defalias 'dbus-register-method #'dbus--unavailable)
 (defalias 'dbus-register-property #'dbus--unavailable)
@@ -68,12 +69,21 @@
 (defalias 'dbus-get-property #'dbus--unavailable)
 (defalias 'dbus-set-property #'dbus--unavailable)
 
+;;;###autoload
+(defun dbus-monitor (&optional bus)
+  "Report that BUS cannot be monitored without a transport."
+  (interactive)
+  (dbus-register-monitor bus))
+
 (defun dbus--absent (&rest _args)
   "Return nil for a discovery query without a bus."
   nil)
 
 (defalias 'dbus-unregister-object #'dbus--absent)
 (defalias 'dbus-list-activatable-names #'dbus--absent)
+(defalias 'dbus-list-hash-table #'dbus--absent)
+(defalias 'dbus-get-this-registered-property #'dbus--absent)
+(defalias 'dbus-get-other-registered-properties #'dbus--absent)
 (defalias 'dbus-list-names #'dbus--absent)
 (defalias 'dbus-list-known-names #'dbus--absent)
 (defalias 'dbus-list-queued-owners #'dbus--absent)
