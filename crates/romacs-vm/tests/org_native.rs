@@ -418,3 +418,15 @@ fn org_headlines_only_archive_on_valid_tags() {
                 (plist-get (nth 1 (nth 1 nodes)) :archivedp))))"#;
     assert_eq!(eval(&mut vm, code), "(nil t)");
 }
+
+#[test]
+fn org_fontify_keeps_apostrophes_inside_plain_links() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-apostrophe*"))
+        (insert "'https://example.org/O'Brien'.\n")
+        (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+          (romacs-org--fontify-region (point-min) (point-max) nil))
+        (get-text-property 3 'help-echo))"#;
+    assert_eq!(eval(&mut vm, code), "LINK: https://example.org/O'Brien");
+}

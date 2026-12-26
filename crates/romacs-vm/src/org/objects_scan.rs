@@ -133,7 +133,7 @@ pub(super) fn try_plain_link(
     while end < bytes.len() {
         poll.tick()?;
         let b = bytes[end];
-        if b.is_ascii_whitespace() || matches!(b, b'<' | b'>' | b'[' | b']' | b'"' | b'\'') {
+        if b.is_ascii_whitespace() || matches!(b, b'<' | b'>' | b'[' | b']' | b'"') {
             break;
         }
         if b == b'(' {
@@ -146,7 +146,7 @@ pub(super) fn try_plain_link(
         }
         end += 1;
     }
-    while end > path_start && matches!(bytes[end - 1], b'.' | b',' | b';' | b':' | b'!' | b'?') {
+    while end > path_start && matches!(bytes[end - 1], b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'') {
         end -= 1;
     }
     Ok((end > path_start).then(|| {
