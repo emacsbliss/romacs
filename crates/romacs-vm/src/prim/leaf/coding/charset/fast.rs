@@ -64,7 +64,7 @@ impl Leaf<'_> {
                         coding_emit(ch, &mut out);
                         utf8 &= char::from_u32(ch).is_some();
                         at += width;
-                    } else if cache.cut_short((s, e), src.len() - at) && pass.hold(src[at..].iter().map(|&b| CodingToken::Byte(b))) {
+                    } else if self.hold_cut(&cache, (s, e), src[at..].iter().map(|&b| CodingToken::Byte(b)), pass) {
                         break;
                     } else {
                         emit_raw_byte(byte, &mut out, &mut utf8);

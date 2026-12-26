@@ -123,7 +123,8 @@ fn a_buffer_refuses_a_five_byte_character_loudly() {
         process(r#""ab\370\210\200\200\200c""#, "utf-8"),
         process("(romacs-test-bytes 12345 65536)", "utf-8"),
         process("(romacs-test-bytes 2 4096)", "gb18030"),
-        process("(romacs-test-bytes 1 600)", "euc-kr"),
+        // Not 600: the last is a lead byte, which waits for the next read.
+        process("(romacs-test-bytes 1 599)", "euc-kr"),
         // A read-only buffer stays read-only.
         format!("(let ((romacs-test-read-only t)) {})", process(r#""ab\370\210\200\200\200c""#, "utf-8")),
         // The same with `debug-on-error', which lets the error through.
@@ -199,4 +200,17 @@ fn a_character_split_between_two_reads_is_decoded_whole() {
     ];
     let actual: Vec<String> = values("split", &cases).into_iter().map(printed).collect();
     assert_eq!(actual, ["(112 114 101 20013)", "(112 114 101 128512)", "(112 114 101 20013)"]);
+}
+
+/// Bytes that can no longer become a character do not wait for the next
+/// read: a prompt after a stray lead byte shows at once.
+#[test]
+fn a_prompt_after_a_stray_lead_byte_shows_at_once() {
+    let cases = [r#"(with-temp-buffer
+        (let ((p (make-process :name "prompt" :buffer (current-buffer) :command '("sh" "-c" "printf '\\224> '; exec cat")
+                               :connection-type 'pipe :coding 'gb18030 :noquery t)))
+          (accept-process-output p 5)
+          (prog1 (append (buffer-string) nil) (delete-process p))))"#.to_owned()];
+    let actual: Vec<String> = values("prompt", &cases).into_iter().map(printed).collect();
+    assert_eq!(actual, ["(4194196 62 32)"]);
 }

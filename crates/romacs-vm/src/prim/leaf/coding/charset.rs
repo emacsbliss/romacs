@@ -97,11 +97,6 @@ impl CharsetDecodeCache {
     fn new(want_flat: bool) -> Self {
         Self { slots: [ByteSlot::Unknown; 256], multi: Vec::new(), decoders: Vec::new(), want_flat }
     }
-
-    /// Whether a charset of SPAN takes more than the LEFT bytes there are.
-    fn cut_short(&self, (start, end): (usize, usize), left: usize) -> bool {
-        self.multi[start..end].iter().any(|&(_, _, dimension)| usize::from(dimension) > left)
-    }
 }
 
 /// `ADD_CHARSET_DATA` records a non-ASCII charset until the next one.
@@ -314,6 +309,20 @@ impl Leaf<'_> {
         })
     }
 
+    /// Whether TAIL, all there is from a byte of SPAN's charsets on, is left
+    /// for the next read: it can still become a character of one.
+    fn hold_cut(&self, cache: &CharsetDecodeCache, (start, end): (usize, usize),
+        tail: impl ExactSizeIterator<Item = CodingToken> + Clone, pass: &mut Pass) -> bool {
+        let begins = |&(_, decoder, dimension): &(usize, usize, u8)| {
+            let space = self.vm.charsets.records[cache.decoders[decoder].0].codes.bytes;
+            // Its last byte's range comes first.
+            let mut ranges = space.as_chunks::<2>().0[..usize::from(dimension)].iter().rev();
+            usize::from(dimension) > tail.len() && tail.clone().all(|token|
+                matches!((token, ranges.next()), (CodingToken::Byte(b), Some(&[low, high])) if (low..=high).contains(&b)))
+        };
+        cache.multi[start..end].iter().any(begins) && pass.hold(tail)
+    }
+
     fn byte_slot(&mut self, valids: Value, byte: u8, cache: &mut CharsetDecodeCache) -> R<ByteSlot> {
         let slot = cache.slots[usize::from(byte)];
         if !matches!(slot, ByteSlot::Unknown) { return Ok(slot); }
@@ -388,7 +397,7 @@ impl Leaf<'_> {
                         if id != ascii { runs.record(out.len(), id); }
                         out.push(CodingToken::Character(c));
                         at += width;
-                    } else if cache.cut_short((s, e), tokens.len() - at) && pass.hold(tokens[at..].iter().copied()) {
+                    } else if self.hold_cut(&cache, (s, e), tokens[at..].iter().copied(), pass) {
                         break;
                     } else {
                         out.push(CodingToken::Byte(byte));
