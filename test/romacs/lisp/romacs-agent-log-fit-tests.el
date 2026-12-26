@@ -192,6 +192,8 @@ they show."
         (unwind-protect
             (progn
               (romacs-agent-log-fit-tests--calls #'draw)
+              (draw :type 'tool :state 'started :name "Bash" :id "d" :input (romacs-agent-log-fit-tests--input "make"))
+              (draw :type 'tool :state 'failed :id "d" :output (make-string 300 ?x))
               (draw :type 'thinking :text (string-join (make-list 40 "word") " "))
               (draw :type 'message-end)
               (romacs-agent-log-test-unfold)
@@ -200,7 +202,8 @@ they show."
                 (should (= romacs-measure columns))
                 (let ((widths (mapcar #'string-width (cdr (seen)))))
                   (should (< (- columns 6) (nth 0 widths) columns))
-                  (should (< (- columns 6) (car (last widths)) columns)))))
+                  (should (< (- columns 6) (car (last widths)) columns)))
+                (should (= (string-width (seq-find (lambda (line) (string-search "xxx" line)) (seen))) (1- columns)))))
           (setopt romacs-agent-log-width old))))))
 
 (provide 'romacs-agent-log-fit-tests)
