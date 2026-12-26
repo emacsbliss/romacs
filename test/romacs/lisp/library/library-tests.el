@@ -710,6 +710,22 @@ Each is a function that has it arrive."
       (should (equal told '(nil "Cancelled")))
       (should-not (get-file-buffer file))))))
 
+;; Defect: what is played from a page beside a player takes the page's window.
+(ert-deftest library-open-shows-in-the-window-it-is-told ()
+  "The one that was selected stays, and shows what it did."
+  (library-tests--here
+   (library-tests--with '("B/a.txt") nil
+    (let* ((file (expand-file-name "B/a.txt" library-tests--root)) (id (library-add file "A")) (told nil))
+      (save-window-excursion
+        (delete-other-windows)
+        (let* ((here (selected-window)) (shown (window-buffer)) (there (split-window)))
+          (library-open id nil (lambda (&rest what) (setq told what)) (lambda () there))
+          (library-tests--await (lambda () told))
+          (should (equal (buffer-file-name (window-buffer there)) file))
+          (should (eq (car told) (window-buffer there)))
+          (should (eq (selected-window) here))
+          (should (eq (window-buffer here) shown))))))))
+
 (ert-deftest library-open-by-a-viewer-stays-shown ()
   "Of an item whose viewer opens another as it starts, the other is shown."
   (library-tests--here

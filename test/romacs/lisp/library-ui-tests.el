@@ -1278,11 +1278,11 @@ list, calls for its parts that wait if it is not nil at first."
 (defun library-ui-tests--part-link (part time) (format "filename=%s&time=%s" (url-hexify-string (concat "./" part)) time))
 
 (defun library-ui-tests--section (title)
-  "What the page says from TITLE to the end, its spaces, and what parts a note
-from its text, as one."
+  "What the page says from TITLE, which a count may follow, to the end, its
+spaces, and what parts a note from its text, as one."
   (save-excursion
     (goto-char (point-min))
-    (re-search-forward (concat "^" title "$"))
+    (re-search-forward (concat "^" title "\\(?:  [0-9]+ [a-z]+\\)?$"))
     (replace-regexp-in-string "[\N{NO-BREAK SPACE} ·]+" " " (buffer-substring-no-properties (point) (point-max)))))
 
 (defun library-ui-tests--played-on (id part time saved)
@@ -1435,6 +1435,22 @@ plays nothing."
           (should (equal (cadr asked) (library-ui-tests--part-link one 9.0)))
           (should (library-ui-tests--section "Season 1")))))))
 
+;; Defect: the selection goes to an episode as the player goes on to the next.
+(ert-deftest library-ui-what-to-go-on-with-stays-selected ()
+  "Whichever episode that is, and in what season."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (let ((part "Season 1/A.Show.S01E01.One.mkv") (time 30))
+      (library-ui "a show")
+      (library-ui-tests--playing id "/demo/show/" part time
+        (library-save-all)
+        (library-ui-tests--keys "RET")
+        (dolist (next '("Season 1/A.Show.S01E02.Two.mkv" "Season 2/A.Show.S02E01.Three.mkv"))
+          (library-part-done id (list part))
+          (setq part next time (1+ time))
+          (library-save-all)
+          (should (equal library-ui-parts--next next))
+          (should (equal (romacs-page-selected-name) '(next next))))))))
+
 ;; Defect: marks by a list that is not the folder's, or none at all, silently.
 (ert-deftest library-ui-marking-up-to-here-waits-for-the-folder ()
   "And marks nothing if that cannot be read."
@@ -1519,6 +1535,54 @@ plays nothing."
         (library-part-done film '("Film.mkv"))
         (should (string-match-p "1:35 of 1:40" (row film)))))))
 
+;; Defect: the player of another window is shown twice, and the page is gone.
+(ert-deftest library-ui-show-beside-a-player-plays-there ()
+  "In the one that has this show, if there are more, and else in its own place."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (cl-flet ((player (id) (with-current-buffer (generate-new-buffer "player")
+                             (setq major-mode 'romacs-media-mode library--item (cons id "/demo/"))
+                             (current-buffer))))
+      (library-ui "a show")
+      (library-ui-tests--keys "RET" "RET")
+      (should (eq (funcall wanted) t))
+      (let ((this (split-window-right)) (other (split-window-below)))
+        (set-window-buffer other (player "another"))
+        (should (eq (funcall wanted) other))
+        (set-window-buffer this (player id))
+        (should (eq (funcall wanted) this))))))
+
+;; Defect: a long name takes two rows, or hides where the episode was left.
+(ert-deftest library-ui-show-has-a-row-for-each-episode ()
+  "As long as its narrowest window has room for, at any size of its text."
+  (let ((long "Season 1/A.Show.S01E01.The.One.With.A.Name.That.Goes.On.And.On.Until.No.Window.Has.Room.For.All.Of.It.mkv"))
+    (library-ui-tests--on-show (list long)
+      (library-ui-tests--left id long 30 1.0)
+      (library-ui "a show")
+      (library-ui-tests--keys "RET")
+      ;; A column is a pixel here, and the room beside a row is in pixels.
+      (cl-letf* ((wide 0) ((symbol-function 'window-body-width) (lambda (&rest _) wide)))
+        (pcase-dolist (`(,room . ,row) '((120 . "The One With A Name.*All Of It 0:30 of 1:40") (50 . "The One [^\n]*… 0:30 of 1:40") (120 . "All Of It 0:30")))
+          (setq wide (+ 68 room))
+          (run-hook-with-args 'window-size-change-functions (selected-window))
+          (should (string-match-p row (library-ui-tests--section "Episodes")))
+          (should (string-search "All Of It" (library-ui-tests--section "Continue"))))))))
+
+;; Defect: beside the player that finished an episode, a screen still says it plays.
+(ert-deftest library-ui-screens-in-sight-follow-a-player ()
+  "Without what it was, a bar, and not one that a search is typed over."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (let ((part "Season 1/A.Show.S01E02.Two.mkv"))
+      (library-ui-tests--left id part 95 1.0)
+      (dolist (text '("type:series" nil))
+        (library-part-done id (list part) t)
+        (library-ui text)
+        (should (string-search "S1 E2 · 1:35" (buffer-string)))
+        (library-part-done id (list part))
+        (library-ui-tests--settle)
+        (should-not (string-search "S1 E2 · 1:35" (buffer-string)))
+        (should (string-search "S1 E2" (buffer-string))))
+      (should-not (library-ui--progress (library-item id))))))
+
 (ert-deftest library-ui-show-has-the-size-of-the-results ()
   "It opens at theirs, and one it was given there is theirs once it is left."
   (library-ui-tests--on-show library-ui-tests--show-parts
@@ -1538,6 +1602,19 @@ plays nothing."
     (should (= (library-ui-zoom) 0))
     (library-ui-tests--keys "RET")
     (should (= (library-ui-zoom) 0))))
+
+;; Defect: a window split off the page's shows the player twice once it quits.
+(ert-deftest library-ui-show-goes-back-from-any-window ()
+  "To what it was opened from, also where that never was."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui "a show")
+    (library-ui-tests--keys "RET")
+    (let* ((first (selected-window)) (second (split-window)))
+      (switch-to-buffer (generate-new-buffer "player"))
+      (select-window second)
+      (library-ui-tests--keys "q")
+      (should (derived-mode-p 'library-ui-mode))
+      (should (equal (buffer-name (window-buffer first)) "player")))))
 
 (ert-deftest library-ui-show-comes-back-after-a-restart ()
   "With its season and episode, once they are read, and as it was until then."

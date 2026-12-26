@@ -195,6 +195,11 @@ A part of many that is finished has a check mark and no time."
           ((> time 0) (concat part " · " (library--clock time)))
           (t part))))
 
+(defun library-ui--progress (item)
+  "How far ITEM is, as `library-progress', or nil where its part is finished:
+that would be how far the episode was that is no longer to be gone on with."
+  (unless (library-part-finished-p item) (library-progress item)))
+
 (defun library-ui--stop (text id help)
   "TEXT as what ID names, to act on: with RET, or by a click as HELP says."
   (propertize text 'library-ui-stop id 'mouse-face 'highlight 'pointer 'hand 'help-echo help))

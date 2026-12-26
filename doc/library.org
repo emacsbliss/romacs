@@ -86,6 +86,10 @@ under Seasons, or press =]= for the next and =[= for the one before. =RET= on a
 part plays it from where it was left itself, and those after it. How long a part
 is shows once it has been played.
 
+A part plays in place of the page, and =q= goes back to it. With a player of the
+Library in another window of the frame it plays there. The page stays beside it
+and follows what plays, and so do the Library's Home and results.
+
 What else is in a folder, as an audiobook, an album or a film, plays at once. =e=
 opens the page of its parts too. The types =RET= opens on a page are those with
 =:page= in ~library-types~, where =:parts= says what folders and parts are called.

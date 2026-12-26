@@ -94,7 +94,7 @@ the notes' titles.")
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
 last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
 to say as well what there is not, so that every item takes as many lines."
-  (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-progress item)))
+  (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-ui--progress item)))
          (place (or (library-ui-preview--place item)
                     (and whole (library-ui-preview--unplaced item))))
          (fields (or (library-ui-preview--fields item width)

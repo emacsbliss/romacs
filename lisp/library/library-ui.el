@@ -168,6 +168,8 @@ What a restart brought back is kept until then, and while a search is typed."
 
 (defun library-ui--update (id)
   "Show what changed (`library-ui--changed') on this screen."
+  ;; That its part is done is no part of the item it tells of.
+  (setq library-ui--told nil)
   (unless (library-ui--refill)
     (pcase-let (((cl-struct library-ui--screen results text query source) library-ui--now))
       (setf (library-ui--screen-facts library-ui--now) nil)
@@ -175,6 +177,16 @@ What a restart brought back is kept until then, and while a search is typed."
           (library-ui--draw (library-ui--places))
         (setf (library-ui--screen-stored library-ui--now) (library-count-stored query))
         (romacs-rows-changed source (list id))))))
+
+(defun library-ui--heard (id)
+  "Have each screen in sight tell where the item ID now is, as one plays on
+beside it.  Not while a search is typed over it, and the others do once shown."
+  (dolist (buffer (buffer-list))
+    (when (and (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'library-ui-mode) (get-buffer-window buffer t))
+      (with-current-buffer buffer
+        (unless library-ui--typed-over (library-ui--update id))))))
+
+(add-hook 'library-left-functions #'library-ui--heard)
 
 (defun library-ui--redraw (&optional anew)
   "Draw the screen in its windows as they are now, from facts read ANEW if so."
