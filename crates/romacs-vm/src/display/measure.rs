@@ -1,9 +1,34 @@
 //! Element face resolution and host measurement adapters.
+use super::region::Faced;
 use super::{FaceTable, Graph, OverlayCursor, WindowFaces, face_of_attrs};
 use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}, data::Object, prim::FaceKey, properties::Key};
 use romacs_face::{Attribute, BoundedDatum, Slot as FaceSlot, Value as FaceValue};
 use romacs_layout_input::{FaceHandle, FaceRun, Faces, MeasureInput, TextSlice};
 use std::collections::HashMap;
+
+/// The faces over a stretch of text, the first taking precedence, and how
+/// many of them rank above the region where it can lie among them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Layers {
+    pub(super) faces: Vec<Value>,
+    above: Option<usize>,
+}
+
+impl std::hash::Hash for Layers {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for face in &self.faces { face.0.hash(state); }
+        self.above.hash(state);
+    }
+}
+
+impl Layers {
+    /// What MERGE makes of them, and of them with the region's face LIT there.
+    fn faced<T: Copy>(&self, lit: Option<Value>, mut merge: impl FnMut(&[Value]) -> T) -> Faced<T> {
+        let own = merge(&self.faces);
+        let selected = lit.zip(self.above).map(|(lit, above)| merge(&[&self.faces[..above], &[lit], &self.faces[above..]].concat()));
+        Faced { own, lit: selected.unwrap_or(own) }
+    }
+}
 
 /// A window's face sources and the layers and realized face of its
 /// current buffer run, from byte RUN.0 to RUN.1.
@@ -15,7 +40,9 @@ pub(super) struct ElementFaces {
     end: usize,
     /// The misspelled words over the span (`crate::spell_frames`).
     spell: Option<crate::spell_frames::SpellPaint>,
-    pub(super) run: (usize, usize, FaceHandle, Vec<Value>),
+    /// The face of a region laid over the text (`Highlight::Laid`).
+    pub(super) lit: Option<Value>,
+    pub(super) run: (usize, usize, Faced, Layers),
     /// The text's `romacs-film` over RUN, and what was shown under one.
     film: Value,
     pub(super) marks: super::films::Marks,
@@ -23,9 +50,9 @@ pub(super) struct ElementFaces {
     /// can give text a face.
     plain: bool,
     pub(super) merged: HashMap<u64, FaceHandle>,
-    pub(super) layered: HashMap<Vec<u64>, FaceHandle>,
-    /// The end-of-line faces of layer lists (`Vm::extend_face`).
-    extended: HashMap<Vec<u64>, Option<FaceHandle>>,
+    pub(super) layered: HashMap<Layers, Faced>,
+    /// The end-of-line faces of layer lists (`Vm::extend_faces`).
+    extended: HashMap<Layers, Faced<Option<FaceHandle>>>,
 }
 
 impl ElementFaces {
@@ -44,29 +71,35 @@ impl ElementFaces {
     pub(super) fn new(vm: &mut Vm, window: Value, buffer: Value, span: std::ops::Range<usize>) -> Result<Self> {
         let face = vm.known_symbol(crate::known::Known::Face);
         let end = span.end;
-        let mut covering = vec![];
-        if span.start < span.end {
-            vm.visit_overlays_in(buffer, ByteOffset(span.start)..ByteOffset(span.end), |overlay, range| covering.push((overlay, range)))?;
-        }
-        let mut overlays = vec![];
-        for (overlay, range) in covering {
-            // A face-less overlay still ranks the others (the comparator is
-            // not transitive); merging skips its nil face.
-            let value = vm.overlay_get(overlay, face)?;
-            if range.start < range.end && vm.overlay_applies_to(overlay, window) {
-                overlays.push((vm.overlay_item_in(overlay, range.start.0, range.end.0)?, value));
-            }
-        }
+        let overlays = vm.face_overlays(window, buffer, span.clone())?;
         let aliases = vm.list_values(vm.annotation_variable("char-property-alias-alist"))?;
         let plain = vm.annotation_variable("default-text-properties") == Value::NIL
             && !aliases.into_iter().any(|entry| vm.cons_pair(entry).is_ok_and(|(key, _)| key == face));
         let spell = vm.spell_paint(buffer, span);
         Ok(ElementFaces { buffer, face, overlays: OverlayCursor::new(overlays), end, spell,
-            run: (0, 0, FaceHandle(0), vec![]), film: Value::NIL, marks: super::films::Marks::default(), plain, merged: HashMap::new(), layered: HashMap::new(), extended: HashMap::new() })
+            lit: None, run: (0, 0, Faced::default(), Layers::default()), film: Value::NIL, marks: super::films::Marks::default(), plain, merged: HashMap::new(), layered: HashMap::new(), extended: HashMap::new() })
     }
 }
 
 impl Vm {
+    /// The overlays over BUFFER's bytes SPAN that WINDOW shows, each with its face.
+    pub(super) fn face_overlays(&mut self, window: Value, buffer: Value, span: std::ops::Range<usize>) -> Result<Vec<super::faces::FaceOverlay>> {
+        let face = self.known_symbol(crate::known::Known::Face);
+        let mut covering = vec![];
+        if span.start < span.end {
+            self.visit_overlays_in(buffer, ByteOffset(span.start)..ByteOffset(span.end), |overlay, range| covering.push((overlay, range)))?;
+        }
+        let mut overlays = vec![];
+        for (overlay, range) in covering {
+            // A face-less overlay still ranks the others (the comparator is
+            // not transitive); merging skips its nil face.
+            let value = self.overlay_get(overlay, face)?;
+            if range.start < range.end && self.overlay_applies_to(overlay, window) {
+                overlays.push((self.overlay_item_in(overlay, range.start.0, range.end.0)?, value));
+            }
+        }
+        Ok(overlays)
+    }
     /// A host measurement with the same font choices as displayed text.
     pub(super) fn measure_input(&mut self, faces: Faces, utf8: String, face_runs: Vec<FaceRun>) -> Result<MeasureInput> {
         self.text_measure_input(faces, TextSlice { extends: vec![], utf8, face_runs, raw: vec![] })
@@ -97,7 +130,7 @@ impl Vm {
         let ft = self.face_table(&table);
         let faces = WindowFaces::new(ft);
         let escape = self.named(ft, "escape-glyph");
-        let base = self.element_face(ft, &mut sources, key, at)?;
+        let base = self.element_face(ft, &mut sources, key, at)?.own;
         let mut runs: Vec<FaceRun> = vec![];
         for (start, c) in text.char_indices() {
             let face = if c.is_control() && c != '\n' && c != '\t' { escape.unwrap_or(base) } else { base };
@@ -114,9 +147,10 @@ impl Vm {
     /// (GNU `face_at_buffer_position`: the text's `face` under
     /// the faces of the overlays there, the higher priority first; and
     /// `face_at_string_position`: a string's `face` over that, or for an
-    /// overlay's string over the text's alone, `face_for_overlay_string`).
+    /// overlay's string over the text's alone, `face_for_overlay_string`),
+    /// and the one it shows selected.
     pub(super) fn element_face(&self, table: &FaceTable, sources: &mut ElementFaces,
-                               key: FaceKey, at: usize) -> Result<FaceHandle> {
+                               key: FaceKey, at: usize) -> Result<Faced> {
         let (string, glyph) = match key {
             FaceKey::Buffer => (None, Value::NIL),
             FaceKey::String { string, strpos, overlay, glyph } => (Some((string, strpos, overlay)), glyph),
@@ -125,6 +159,7 @@ impl Vm {
         if !(sources.run.0..sources.run.1).contains(&at) {
             // face_at_buffer_position sorts the overlays covering AT.
             let (mut layers, mut next) = sources.overlays.layers_at(at, sources.end);
+            let above = sources.lit.map(|_| sources.overlays.above_region());
             let (text_face, film, text_next) = self.text_face_at(sources, at, next)?;
             (sources.film, next) = (film, text_next);
             // A misspelling shows over its text's face, under the overlays.
@@ -134,20 +169,32 @@ impl Vm {
                 layers.extend(shown);
             }
             layers.push(text_face);
-            let handle = self.layered_face(table, sources, &layers);
-            sources.run = (at, next, handle, layers);
+            let layers = Layers { faces: layers, above };
+            sources.run = (at, next, self.layered_faces(table, sources, &layers), layers);
         }
-        let Some((string, strpos, overlay)) = string else {
-            if glyph == Value::NIL { return Ok(sources.run.2); }
-            let layers: Vec<Value> = std::iter::once(glyph).chain(sources.run.3.iter().copied()).collect();
-            return Ok(self.layered_face(table, sources, &layers));
+        let (string, overlay) = match string {
+            Some((string, strpos, overlay)) => (self.property_textget(string, text_count(strpos), sources.face).map_err(crate::forwarded::fault_text)?, overlay),
+            None => (Value::NIL, false),
         };
-        let own = self.property_textget(string, text_count(strpos), sources.face).map_err(crate::forwarded::fault_text)?;
-        let base = if overlay { &sources.run.3[sources.run.3.len() - 1..] } else { &sources.run.3[..] };
-        if own == Value::NIL && !overlay && glyph == Value::NIL { return Ok(sources.run.2); }
+        if string == Value::NIL && !overlay && glyph == Value::NIL { return Ok(sources.run.2); }
         // A string's glyph shows in its own face over the string's.
-        let layers: Vec<Value> = (glyph != Value::NIL).then_some(glyph).into_iter().chain(std::iter::once(own)).chain(base.iter().copied()).collect();
-        Ok(self.layered_face(table, sources, &layers))
+        let Layers { faces, above } = &sources.run.3;
+        // The region is an overlay: it shows over no overlay's string.
+        let (base, above) = if overlay { (&faces[faces.len() - 1..], None) } else { (&faces[..], above.map(|above| above + 2)) };
+        let layers = Layers { faces: [&[glyph, string][..], base].concat(), above };
+        Ok(self.layered_faces(table, sources, &layers))
+    }
+    /// The attributes the face reference VALUE sets itself, through its
+    /// inheritance, never the default face's; none for no face reference.
+    pub(super) fn set_attributes(&self, table: &FaceTable, value: Value) -> Option<romacs_face::Attrs> {
+        let datum = BoundedDatum::from_graph(&Graph(self), value.0).ok()?;
+        self.attributes_of(table, &datum)
+    }
+    fn attributes_of(&self, table: &FaceTable, datum: &romacs_face::Datum) -> Option<romacs_face::Attrs> {
+        let face_ref = romacs_face::remap::parse_face_ref(&BoundedDatum::new(datum).ok()?).ok()?;
+        let mut view = table.view.borrow_mut();
+        self.define_faces(&mut view, table.frame, face_ref.names());
+        Some(view.effective_ref(&face_ref))
     }
     /// The text's `face` and `romacs-film` at byte AT of the shown buffer,
     /// with the byte its run ends at, no later than NEXT; nil past the text's
@@ -168,39 +215,38 @@ impl Vm {
         }
         Ok((face, raw.property(Key::ROMACS_FILM).unwrap_or(Value::NIL), next))
     }
-    /// The face of the face references LAYERS, the first taking precedence.
-    fn layered_face(&self, table: &FaceTable, sources: &mut ElementFaces, layers: &[Value]) -> FaceHandle {
-        let layers: Vec<Value> = layers.iter().copied().filter(|&v| v != Value::NIL).collect();
-        match layers.as_slice() {
-            [] => return FaceHandle(0),
-            [one] => return self.face_handle(table, &mut sources.merged, *one),
-            _ => {}
-        }
-        let key: Vec<u64> = layers.iter().map(|v| v.0).collect();
-        if let Some(&handle) = sources.layered.get(&key) { return handle; }
-        let handle = self.layers_face(table, &layers);
-        sources.layered.insert(key, handle);
-        handle
+    /// The face LAYERS make, selected or not.
+    fn layered_faces(&self, table: &FaceTable, sources: &mut ElementFaces, layers: &Layers) -> Faced {
+        if let Some(&face) = sources.layered.get(layers) { return face; }
+        let face = layers.faced(sources.lit, |layers| {
+            let layers: Vec<Value> = layers.iter().copied().filter(|&v| v != Value::NIL).collect();
+            match layers.as_slice() {
+                [] => FaceHandle(0),
+                [one] => self.face_handle(table, &mut sources.merged, *one),
+                _ => self.layers_face(table, &layers),
+            }
+        });
+        sources.layered.insert(layers.clone(), face);
+        face
+    }
+    /// `extend_face` of the run of text SOURCES is at, selected or not.
+    pub(super) fn extend_faces(&self, table: &FaceTable, sources: &mut ElementFaces) -> Faced<Option<FaceHandle>> {
+        let layers = &sources.run.3;
+        if let Some(&face) = sources.extended.get(layers) { return face; }
+        let face = layers.faced(sources.lit, |layers| self.extend_face(table, layers));
+        sources.extended.insert(layers.clone(), face);
+        face
     }
     /// xdisp.c `extend_face_to_end_of_line`'s face for a row that ends at a
     /// newline shown in LAYERS (overlay faces first, the text's last), its
     /// face not the default: `face_at_pos` with the `:extend` filter, the
     /// merge of only those faces whose own realised `:extend` is non-nil
     /// (a list of faces filtered face by face), or none.
-    pub(super) fn extend_face(&self, table: &FaceTable, sources: &mut ElementFaces, layers: &[Value]) -> Option<FaceHandle> {
-        let key: Vec<u64> = layers.iter().map(|v| v.0).collect();
-        if let Some(&handle) = sources.extended.get(&key) { return handle; }
+    fn extend_face(&self, table: &FaceTable, layers: &[Value]) -> Option<FaceHandle> {
         let graph = Graph(self);
-        let extends = |datum: &romacs_face::Datum| -> bool {
-            BoundedDatum::new(datum).ok().and_then(|d| romacs_face::remap::parse_face_ref(&d).ok())
-                // The face's own `:extend', through its inheritance, never the
-                // default face's (merge_face_ref's attribute filter).
-                .is_some_and(|face_ref| {
-                    let mut view = table.view.borrow_mut();
-                    self.define_faces(&mut view, table.frame, face_ref.names());
-                    matches!(view.effective_ref(&face_ref).get(Attribute::Extend), FaceSlot::Set(FaceValue::Bool(true)))
-                })
-        };
+        // The face's own `:extend' (merge_face_ref's attribute filter).
+        let extends = |datum: &romacs_face::Datum| self.attributes_of(table, datum)
+            .is_some_and(|attrs| matches!(attrs.get(Attribute::Extend), FaceSlot::Set(FaceValue::Bool(true))));
         let mut kept = vec![];
         for layer in layers.iter().filter(|&&v| v != Value::NIL) {
             let Ok(datum) = BoundedDatum::from_graph(&graph, layer.0) else { continue };
@@ -211,13 +257,11 @@ impl Vm {
                 one => if extends(one) { kept.push(one.clone()) },
             }
         }
-        let handle = (!kept.is_empty()).then(|| romacs_face::Datum::List(kept))
+        (!kept.is_empty()).then(|| romacs_face::Datum::List(kept))
             .and_then(|list| BoundedDatum::new(&list).ok())
             .and_then(|datum| romacs_face::remap::parse_face_ref(&datum).ok())
             .and_then(|face_ref| face_of_attrs(&self.realized_ref(table, &face_ref), "extended face").ok())
-            .map(|face| table.add(face));
-        sources.extended.insert(key, handle);
-        handle
+            .map(|face| table.add(face))
     }
     /// The host advance of C in the default face, and that face's row height.
     pub(crate) fn host_default_advance(&mut self, c: char) -> Result<(u32, u32)> {

@@ -52,6 +52,13 @@ impl OverlayCursor {
         (layers, limit.min(self.run.end))
     }
 
+    /// How many of the faces `layers_at` last answered rank above a region:
+    /// those of an overlay with a priority of its own above none.
+    pub(in crate::display) fn above_region(&self) -> usize {
+        self.active.iter().rev().map(|&i| &self.items[i])
+            .take_while(|(item, _)| item.priority > 0).filter(|(_, face)| *face != Value::NIL).count()
+    }
+
     fn advance(&mut self, at: usize) {
         if at < self.run.start { self.rewind(); }
         let mut edge = usize::MAX;

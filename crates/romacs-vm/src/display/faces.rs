@@ -11,6 +11,7 @@ use romacs_layout_input::{Face, FaceHandle, Faces};
 mod attributes;
 mod overlays;
 mod tables;
+pub(super) use overlays::FaceOverlay;
 pub(crate) use overlays::OverlayCursor;
 pub(crate) use tables::{TableRef, Tables};
 pub(super) use attributes::face_of_attrs;
