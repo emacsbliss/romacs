@@ -19,7 +19,7 @@ nil when GITFILE names no worktree of a non-bare repository."
     (insert-file-contents gitfile)
     (when (re-search-forward "^gitdir: \\(.*\\)$" nil t)
       (let* ((gitdir (file-name-as-directory
-                      (expand-file-name (match-string 1) (file-name-directory gitfile))))
+                      (file-name-on-host (match-string 1) (file-name-directory gitfile))))
              (pointer (expand-file-name "commondir" gitdir)))
         (when (file-regular-p pointer)
           (erase-buffer)

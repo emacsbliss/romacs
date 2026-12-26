@@ -101,9 +101,11 @@ The local name is FILE's tail and keeps its text properties."
         (_ (nth 5 parts))))))
 
 (defun romacs-remote--expand-file-name (name &optional default-dir)
-  "Handle `expand-file-name' for remote NAME and DEFAULT-DIR."
+  "Handle `expand-file-name' for remote NAME and DEFAULT-DIR.
+An absolute NAME without a host is a local one, whatever DEFAULT-DIR is."
   (let ((dir (or default-dir default-directory)))
-    (if (or (romacs-remote-file-p name) (romacs-remote-file-p dir))
+    (if (or (romacs-remote-file-p name)
+            (and (romacs-remote-file-p dir) (not (file-name-absolute-p name))))
         (romacs--remote-expand-file-name name dir)
       (let ((inhibit-file-name-handlers (cons #'romacs-remote-file-name-handler inhibit-file-name-handlers))
             (inhibit-file-name-operation 'expand-file-name))

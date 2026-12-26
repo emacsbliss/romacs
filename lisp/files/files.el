@@ -1439,6 +1439,13 @@ The returned file name can be used directly as argument of
 `process-file', `start-file-process', or `shell-command'."
   (or (file-remote-p file 'localname) file))
 
+(defun file-name-on-host (name directory)
+  "Expand NAME, which a program run in DIRECTORY gave, on DIRECTORY's host.
+Such a program does not name its host, and `expand-file-name' takes an
+absolute name without one for a local file."
+  (expand-file-name (if (file-name-absolute-p name) (concat (file-remote-p directory) name) name)
+                    directory))
+
 (defun file-local-copy (file)
   "Copy the file FILE into a temporary file on this machine.
 Returns the name of the local copy, or nil, if FILE is directly

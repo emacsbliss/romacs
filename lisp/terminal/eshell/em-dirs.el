@@ -516,7 +516,7 @@ in the minibuffer:
   (when (or (not if-verbose) eshell-dirtrack-verbose)
     (let* ((msg "")
 	   (ds (cons (eshell/pwd) eshell-dirstack))
-	   (home (expand-file-name "~/"))
+	   (home (expand-file-name (concat (file-remote-p default-directory) "~/")))
 	   (homelen (length home)))
       (while ds
 	(let ((dir (car ds)))
