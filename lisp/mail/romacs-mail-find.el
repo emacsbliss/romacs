@@ -37,8 +37,10 @@
   "Idle seconds after a key before the query typed so far is acted on.")
 
 (defconst romacs-mail-find--keywords
-  '("from:" "to:" "tag:" "subject:" "date:" "folder:" "thread:" "id:")
-  "Query prefixes offered for a term being typed.")
+  '(("from:" . "sender, a name or an address") ("to:" . "recipient, also in Cc") ("tag:" . "inbox, unread")
+    ("subject:" . "a word in it") ("date:" . "today, 2w, 2026-11..") ("folder:" . "Work/INBOX")
+    ("thread:" . "a conversation, by a Message-ID") ("id:" . "one mail, by its Message-ID"))
+  "Query prefixes offered for a term being typed, and what each takes.")
 
 (defconst romacs-mail-find--dates
   '("today" "yesterday" "7d.." "30d.." "1y.." "2y..1y")
@@ -196,7 +198,8 @@ values; anything else to the prefixes it is part of."
   (pcase-let* ((`(,key . ,value) (romacs-mail-find--parts field)) (text (romacs-mail-find--unquoted value)))
     (if (null key)
         (and (not (string-search ":" field))
-             (seq-filter (lambda (k) (and (not (equal k field)) (string-prefix-p field k))) romacs-mail-find--keywords))
+             (seq-filter (lambda (k) (and (not (equal k field)) (string-prefix-p field k)))
+                         (mapcar #'car romacs-mail-find--keywords)))
       (mapcar (lambda (value) (romacs-mail-find-term key value))
               (pcase (romacs-mail-find--key field)
                 ((or "from" "to") (mapcar (lambda (p) (gethash "address" p)) people))
@@ -268,6 +271,18 @@ candidate to its name."
                          "")))
                cands labels)))
 
+(defun romacs-mail-find--rows (cands names typed)
+  "CANDS as (CANDIDATE PREFIX SUFFIX) rows: a query prefix with what it takes
+after it, others as `romacs-mail-find--people-rows' has them of NAMES and
+TYPED."
+  (if (not (assoc (car cands) romacs-mail-find--keywords)) (romacs-mail-find--people-rows cands names typed)
+    (let ((width (apply #'max (mapcar #'string-width cands))))
+      (mapcar (lambda (cand)
+                (list cand "" (concat (make-string (+ 3 (- width (string-width cand))) ?\s)
+                                      (propertize (alist-get cand romacs-mail-find--keywords "" nil #'equal)
+                                                  'face 'romacs-ui-muted))))
+              cands))))
+
 (defun romacs-mail-find--member (prefix typed candidate)
   "Remove inherited PREFIX from CANDIDATE, keeping the quote delimiters of
 TYPED, the term it is for.
@@ -286,7 +301,7 @@ that asks it."
         ('metadata
          `(metadata (category . romacs-mail-query)
                     (display-sort-function . identity)
-                    (affixation-function . ,(lambda (cands) (romacs-mail-find--people-rows cands names typed)))))
+                    (affixation-function . ,(lambda (cands) (romacs-mail-find--rows cands names typed)))))
         (`(boundaries . ,suffix)
          (let ((term (romacs-mail-find--term-at (concat string suffix) (length string))))
            `(boundaries ,(car term) . ,(- (cdr term) (length string)))))
@@ -351,21 +366,20 @@ that term itself where it is the only one: it is typed already."
                                        "Mail query terms as their table found them."))
 (add-to-list 'completion-category-defaults '(romacs-mail-query (styles romacs-mail-find--style)))
 
-(defconst romacs-mail-find--hints '("ann budget: same message" "from:ann or from:bob" "bud*: budget")
-  "What is said where a query is asked for and nothing is typed, first things
-first.")
+(defconst romacs-mail-find--hints '("words" "from:ann" "tag:inbox" "bud*")
+  "What may be typed, said where a query is asked for and nothing is, first
+things first.")
 
 (defun romacs-mail-find--hint ()
-  "How the terms of a query go together, muted: as much as this prompt has room
-for, nothing cut."
+  "Examples of a query's terms, muted: as many as this prompt has room for."
   (let ((room (romacs-ui-field-room)) (hint ""))
     (cl-loop for part in romacs-mail-find--hints
-             for longer = (if (string-empty-p hint) part (concat hint " · " part))
+             for longer = (if (string-empty-p hint) part (concat hint ", " part))
              while (<= (string-width longer) room) do (setq hint longer))
     (propertize hint 'face 'romacs-ui-muted)))
 
 (defun romacs-mail-find--hint-while-empty ()
-  "Say after this prompt how terms go together, while nothing is typed."
+  "Say after this prompt what may be typed, while nothing is."
   (let ((overlay (make-overlay (point-max) (point-max) nil t t)))
     (cl-flet ((draw (&rest _)
                 (let ((hint (if (= (minibuffer-prompt-end) (point-max)) (romacs-mail-find--hint) "")))
