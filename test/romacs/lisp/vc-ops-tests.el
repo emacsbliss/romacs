@@ -392,6 +392,29 @@ Refuse to run outside the test's scratch directory."
     (should-not (vc-ops-tests--do t #'vc-ops-cherry-pick (vc-ops-tests--head root "feat") (vc-ops-tests--head root "feat~2")))
     (should (equal (vc-ops-tests--git root "log" "-3" "--format=%s") "d\nc\nb"))))
 
+;; Its conflict committed by hand: git's own state of the one pick is gone, the rest of the range waits.
+(ert-deftest vc-ops-a-range-goes-on-after-its-conflict-is-committed ()
+  (vc-ops-tests--with-repo
+    (let ((base (vc-ops-tests--head root)))
+      (vc-ops-tests--git root "checkout" "-q" "-b" "side")
+      (vc-ops-tests--commit root "a.txt" "side\n" "conflicting")
+      (vc-ops-tests--commit root "b.txt" "b\n" "after it")
+      (vc-ops-tests--git root "checkout" "-q" "main")
+      (vc-ops-tests--commit root "a.txt" "main\n" "ours")
+      (vc-ops-tests--do t #'vc-ops-cherry-pick "side" base)
+      (vc-ops-tests--write root "a.txt" "both\n")
+      (vc-ops-tests--git root "commit" "-q" "-a" "-m" "resolved")
+      (should (eq (vc-ops-operation root) 'cherry-pick))
+      (should-not (vc-ops-tests--do t #'vc-ops-continue))
+      (should-not (vc-ops-operation root))
+      (should (equal (vc-ops-tests--read root "b.txt") "b\n"))
+      ;; A range of reverts, newest first: b.txt goes, then a.txt conflicts.
+      (vc-ops-tests--commit root "a.txt" "late\n" "late")
+      (vc-ops-tests--do t #'vc-ops-revert "HEAD~1" "HEAD~4")
+      (vc-ops-tests--write root "a.txt" "both again\n")
+      (vc-ops-tests--git root "commit" "-q" "-a" "-m" "resolved")
+      (should (eq (vc-ops-operation root) 'revert)))))
+
 (ert-deftest vc-ops-revert-a-commit ()
   (vc-ops-tests--with-repo
     (vc-ops-tests--commit root "b.txt" "b\n" "b")
