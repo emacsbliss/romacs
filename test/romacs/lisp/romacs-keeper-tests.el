@@ -382,13 +382,29 @@
             (sleep-for 0.05)))
         (should-not (romacs-keeper-test--row handle))))))
 
+(defun romacs-keeper-test--adopt-and-quit (socket handle)
+  "Take over HANDLE at SOCKET in a new session and quit that session."
+  (let ((form `(progn
+                 (require 'romacs-keeper)
+                 (require 'romacs-term)
+                 (require 'romacs-term-keep)
+                 (romacs-keeper--attach-socket ,socket)
+                 (let ((romacs-keeper-enabled t))
+                   (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) 43))
+                             ((symbol-function 'romacs-term--bound) #'ignore))
+                     (with-current-buffer (car (romacs-term-adopt-orphans))
+                       (unless (eql ,handle romacs-term-handle) (error "Terminal was not adopted")))))
+                 (romacs-keeper--leave))))
+    (with-temp-buffer
+      (unless (eql 0 (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                   "-Q" "--batch" "--eval" (format "%S" form)))
+        (ert-fail (buffer-string))))))
+
 (ert-deftest keeper-failed-reattachment-survives-the-orphan-sweep ()
   (require 'romacs-term)
   (require 'romacs-term-keep)
   (romacs-keeper-test--with
-    (let* ((romacs-term-keep--protected nil)
-           (row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/cat")
-                                     :descriptors '((0 . reads))))
+    (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sleep" "60")))
            (handle (plist-get row :handle)))
       (unwind-protect
           (with-temp-buffer
@@ -403,7 +419,18 @@
             (should-not (plist-get (romacs-keeper-test--row handle) :kept))
             (setq romacs-term-session nil)
             (romacs-term-keep--on-attach-failed "handshake failed")
-            (should (zerop (romacs-keeper-close-orphans))))
+            (should (zerop (romacs-keeper-close-orphans)))
+            (should (plist-get (romacs-keeper-test--row handle) :kept))
+            ;; A cold start knows only what the keeper remembers.  Quitting
+            ;; after it takes the terminal back must close the child.
+            (romacs-keeper-detach t)
+            (unwind-protect
+                (romacs-keeper-test--adopt-and-quit socket handle)
+              (romacs-keeper--attach-socket socket))
+            (let ((deadline (+ (float-time) 5)))
+              (while (and (romacs-keeper-test--row handle) (< (float-time) deadline))
+                (sleep-for 0.05)))
+            (should-not (romacs-keeper-test--row handle)))
         (ignore-errors (romacs-keeper-close handle 9))))))
 
 (ert-deftest keeper-old-protocol-blocks-reattach-claim ()
@@ -458,7 +485,7 @@
                   (romacs-term--claim-and-adopt handle (list :session 0)))
                 (should-not (plist-get (romacs-keeper-test--row handle) :kept))
                 (setq romacs-term-handle nil romacs-term-session nil))
-              ;; Case 3: an explicitly kept terminal retains :kept t across reattachment.
+              ;; Case 3: even a terminal already kept when found is unkept on adoption.
               (let* ((kept-row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                                     :environment '("PATH=/usr/bin:/bin")
                                                     :kept t))
@@ -470,25 +497,25 @@
                         (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) 43))
                                   ((symbol-function 'romacs-term--bound) #'ignore))
                           (romacs-term--claim-and-adopt kept-handle (list :session 0)))
-                        (should (plist-get (romacs-keeper-test--row kept-handle) :kept))
-                        (setq romacs-term-handle nil romacs-term-session nil)))
+                        (setq romacs-term-handle nil romacs-term-session nil)
+                        (should-not (plist-get (romacs-keeper-test--row kept-handle) :kept))))
                   (ignore-errors (romacs-keeper-close kept-handle 9)))))
           (ignore-errors (romacs-keeper-close handle 9)))))
-    ;; Case 4: protection recorded for handle 1 in keeper A must NOT clear :kept
-    ;; on an explicitly kept handle 1 in a different keeper B.
-    (let ((romacs-term-keep--protected nil))
+    ;; Case 4: a stale record for handle 1 in keeper A cannot clear
+    ;; protection for handle 1 in keeper B.  Its own adoption can.
+    (let (inc-a)
       (romacs-keeper-test--with
         (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                          :environment '("PATH=/usr/bin:/bin")))
-               (handle (plist-get row :handle))
-               (inc-a (plist-get romacs-keeper-attachment :incarnation)))
+               (handle (plist-get row :handle)))
+          (setq inc-a (plist-get romacs-keeper-attachment :incarnation))
           (should (eql handle 1))
           (romacs-keeper-release handle)
           (with-temp-buffer
             (cl-letf (((symbol-function 'romacs-keeper-protocol-version) (lambda () 1))
                       ((symbol-function 'romacs-keeper-upgrade) (lambda () nil)))
               (romacs-term--reattach-1 (list :handle handle :incarnation inc-a :session 0))))
-          (should (member (cons inc-a 1) romacs-term-keep--protected))))
+          (should (plist-get (romacs-keeper-test--row handle) :kept))))
       (romacs-keeper-test--with
         (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                          :environment '("PATH=/usr/bin:/bin")
@@ -499,10 +526,13 @@
                 (should (eql handle 1))
                 (romacs-keeper-release handle)
                 (with-temp-buffer
+                  (romacs-term--reattach-1 (list :handle handle :incarnation inc-a :session 0))
+                  (should-not romacs-term-handle)
+                  (should (plist-get (romacs-keeper-test--row handle) :kept))
                   (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) 44))
                             ((symbol-function 'romacs-term--bound) #'ignore))
                     (romacs-term--claim-and-adopt handle (list :session 0)))
-                  (should (plist-get (romacs-keeper-test--row handle) :kept))
+                  (should-not (plist-get (romacs-keeper-test--row handle) :kept))
                   (setq romacs-term-handle nil romacs-term-session nil)))
             (ignore-errors (romacs-keeper-close handle 9))))))))
 
@@ -512,8 +542,7 @@
   (require 'romacs-term)
   (require 'romacs-term-keep)
   (romacs-keeper-test--with
-    (let* ((romacs-term-keep--protected nil)
-           (handle (plist-get (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
+    (let* ((handle (plist-get (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                                    :environment '("PATH=/usr/bin:/bin"))
                               :handle))
            (buffer (generate-new-buffer "*refused*")))
