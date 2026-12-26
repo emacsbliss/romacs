@@ -2989,6 +2989,77 @@ refresh, and legacy row-view clearing."
               (should (equal (sort (append (gethash "threads" (cadr (car (funcall asked)))) nil) #'<)
                              '(1 2 3))))))))))
 
+;; A list whose name, rows and count are of three queries shows somebody's mail
+;; under another's name, and the next command acts on it.
+(ert-deftest romacs-mail-search-shows-rows-and-a-count-only-for-the-query-they-answer ()
+  "However the typing ends, and whatever comes late, RET's list has the rows of
+its own query or none, and the count is of what stands typed."
+  (let ((held nil) (hold nil) (asked nil) (initial nil))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (if (not (equal method "search")) (romacs-mail-tests--default-handler method params id)
+            (let* ((query (gethash "query" params))
+                   (reply (if (string-suffix-p "(" query)
+                              (romacs-agent-rpc-parse (format "{\"id\":%s,\"error\":{\"code\":1,\"message\":\"nothing after it\"}}" id))
+                            (romacs-agent-rpc-result
+                             id (romacs-agent-rpc-object
+                                 "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column
+                                 "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "search" 4 "total" 1
+                                 "where" "id = ?" "args" (vector (if (equal query "from:bob") 2 1)))))))
+              (push query asked)
+              (if (equal query hold) (progn (push reply held) nil) reply))))
+      (romacs-mail-connect)
+      (should (romacs-mail-tests--wait #'romacs-mail-connected-p))
+      (save-window-excursion
+        (delete-other-windows)
+        (cl-labels ((count () (let ((at (buffer-local-value 'romacs-mail-find--status (current-buffer))))
+                                (string-trim (substring-no-properties (or (overlay-get at 'before-string) "")))))
+                    (typed-until (type text said)
+                      (funcall type text)
+                      (should (romacs-mail-tests--wait (lambda () (equal (count) said)))))
+                    (idle () (romacs-mail-tests--wait (lambda () (not (romacs-mail-view-asked-p "search")))))
+                    (search (typing)
+                      (cl-letf (((symbol-function 'romacs-mail-read-query)
+                                 (lambda (_prompt start type &rest _) (setq initial start) (funcall typing type))))
+                        (call-interactively (if (derived-mode-p 'romacs-mail-search-mode) #'romacs-mail-search-edit
+                                              #'romacs-mail-search))))
+                    (rows () (list romacs-mail-search--query (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))))
+          ;; Typed back to the query whose rows show, with another still asked.
+          (setq hold "from:bob")
+          (search (lambda (type)
+                    (typed-until type "from:alice" "1 thread")
+                    (funcall type "from:bob")
+                    (should (romacs-mail-tests--wait (lambda () held)))
+                    "from:alice"))
+          (mapc (lambda (reply) (romacs-agent-rpc-send fake-peer reply)) held)
+          (should (idle))
+          (should (equal (rows) '("from:alice" (1))))
+          ;; What stands typed has no answer but an error: mail that changes
+          ;; brings the rows above up to date, not their count.
+          (search (lambda (type)
+                    (typed-until type "subject:plan" "1 thread")
+                    (typed-until type "subject:plan (" "nothing after it")
+                    (setq asked nil)
+                    (fake-send-event "changed" (romacs-agent-rpc-object "threads" [1]))
+                    (should (romacs-mail-tests--wait (lambda () (member "subject:plan" asked))))
+                    (should (with-current-buffer (window-buffer) (idle)))
+                    (should (equal (count) "nothing after it"))
+                    "subject:plan ("))
+          ;; Kept, it has no rows, says why, and none come back.
+          (should (equal (buffer-name) "*romacs-mail-search: subject:plan (*"))
+          (should (romacs-mail-tests--wait (lambda () (string-search "nothing after it" (buffer-string)))))
+          (setq asked nil)
+          (fake-send-event "changed" (romacs-agent-rpc-object "threads" [1]))
+          (romacs-list-rows-redraw)
+          (romacs-mail-tests--wait #'ignore 0.2)
+          (should (idle))
+          (should (equal (rows) '(nil nil)))
+          (should-not (member "subject:plan" asked))
+          (should (string-search "nothing after it" (buffer-string)))
+          ;; Edited, it starts from what was typed.
+          (search (lambda (_type) "from:alice"))
+          (should (equal initial "subject:plan (")))))))
+
 (ert-deftest romacs-mail-search-row-fits-its-hit-or-gives-room-back ()
   "A wide row shows the subject and the hit line; a narrow one the subject whole."
   (let ((raw (list 1 1764900000 "Which library for lists" "Ann" 12 0 "inbox" 0))
