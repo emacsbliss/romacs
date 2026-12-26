@@ -520,11 +520,11 @@ says so, and its harness runs anew on it.  Once: its new run's note ends it."
                  (when (and target (not (equal (symbol-name (plist-get target :harness))
                                                (gethash "harness" (romacs-agent--manifest-of session)))))
                    (romacs-agent-renew--commit-switch session target)))
-               ;; What its harness was owed as turns of their own goes to
-               ;; the new conversation first: its next run would lose it.
+               ;; Keep missed steers ahead of queued messages across the new run.
                (when-let* ((owed (or (romacs-agent-renew--owed-now session) (gethash session romacs-agent-renew--owed))))
                  (dolist (turn (reverse owed))
-                   (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn) :kind 'next))))
+                   (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn)
+                                                                           :messages (nth 2 turn) :kind 'next))))
                (remhash session romacs-agent-renew--owed)
                (let ((token (romacs-agent-renew--holder session)))
                  ;; A queued message promises a resume.  An explicit renewal

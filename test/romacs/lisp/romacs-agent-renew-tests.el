@@ -1105,21 +1105,21 @@ call and result, an answer and its result each."
       (should-not (string-search "The follow-up was handled" (gethash "brief" note))))))
 
 (ert-deftest romacs-agent-renew-keeps-a-missed-steer-for-the-new-conversation ()
-  ;; Codex owes a missed steer a turn of its own: not written while a
-  ;; renewal holds the session (a refusal still is), and sent to the new
-  ;; conversation first.
+  ;; A missed steer keeps its sender and goes first, after the renewal releases it.
   (require 'romacs-agent-codex)
   (romacs-agent-renew-tests--with 'codex
-    (setf (romacs-agent-driver-state session)
-          (list :thread "th" :ready t :owed (list (list :turn "turn/steer:4" "late words" nil)
-                                                (list :reply 9 "item/tool/call"))))
-    (romacs-agent-renew--hold session (list 'test))
-    (should (eq (car (romacs-agent--codex-owed-now session)) :reply))
-    (romacs-agent-renew--hold session nil)
-    (should (eq (car (romacs-agent--codex-owed-now session)) :turn))
-    (romacs-agent--enqueue session (romacs-agent-item "waiting"))
-    (romacs-agent-renew--finish session nil)
-    (should (equal (mapcar #'car (romacs-agent-queue session)) '("late words" "waiting")))))
+    (let ((messages (list (romacs-agent-make-message "m" "parent" '(:session "p")))))
+      (setf (romacs-agent-driver-state session)
+            (list :thread "th" :ready t :owed (list (list :turn "turn/steer:4" "late words" nil messages)
+                                                  (list :reply 9 "item/tool/call"))))
+      (romacs-agent-renew--hold session (list 'test))
+      (should (eq (car (romacs-agent--codex-owed-now session)) :reply))
+      (romacs-agent-renew--hold session nil)
+      (should (eq (car (romacs-agent--codex-owed-now session)) :turn))
+      (romacs-agent--enqueue session (romacs-agent-item "waiting"))
+      (romacs-agent-renew--finish session nil)
+      (should (equal (romacs-agent-item-messages (car (romacs-agent-queue session))) messages))
+      (should (equal (mapcar #'car (romacs-agent-queue session)) '("late words" "waiting"))))))
 
 (ert-deftest romacs-agent-renew-keeps-a-missed-steer-through-an-exit ()
   ;; Owed while held, then its harness exits (its run's state cleared)
