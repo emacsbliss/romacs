@@ -216,6 +216,24 @@ lines under it."
 
 (defconst romacs-page--spacing 0.2 "What a line of a page has more than its text, in lines (`line-spacing').")
 
+(defun romacs-page--field-room (measure)
+  "The pixels a page of MEASURE columns would leave beside it in the narrowest
+window that shows the current buffer, a list."
+  (let ((windows (romacs-list-windows (current-buffer))))
+    (if windows (apply #'min (mapcar (lambda (window) (window-measure-room window measure)) windows)) 0)))
+
+(defun romacs-page-field-edge (measure)
+  "The pixels the field `romacs-page-field-over' draws for MEASURE stands in from
+the left."
+  (+ (romacs-ui-space 'l) (/ (romacs-page--field-room measure) 2)))
+
+(defun romacs-page-field-columns (measure)
+  "The columns of a line in the field `romacs-page-field-over' draws for MEASURE."
+  (let ((windows (romacs-list-windows (current-buffer))))
+    (max 0 (/ (- (apply #'min (or (mapcar (lambda (window) (window-body-width window t)) windows) (list (frame-pixel-width))))
+                 (romacs-page--field-room measure) (* 4 (romacs-ui-space 'l)))
+              (default-font-width)))))
+
 (defun romacs-page-field-over (line measure)
   "LINE, a whole one, as a field for the first line of the current buffer, a
 list, where a page of MEASURE columns (`romacs-measure') has the one at its
@@ -223,8 +241,7 @@ top: what is typed in either stays where it is as the other shows.
 A list is the same text in all its windows.  With some as wide as their frame
 and others not, the field is from side to side in each."
   (let* ((l (romacs-ui-space 'l)) (m (romacs-ui-space 'm))
-         (windows (romacs-list-windows (current-buffer)))
-         (room (if windows (apply #'min (mapcar (lambda (window) (window-measure-room window measure)) windows)) 0))
+         (room (romacs-page--field-room measure))
          (more (- (let ((line-spacing romacs-page--spacing)) (default-line-height)) (default-line-height))))
     (romacs-ui-field line 'field (list (+ l (/ room 2)) l (+ l (- room (/ room 2))) l) nil
                      (cons (+ m (/ more 2)) (+ m (- more (/ more 2)))))))

@@ -43,6 +43,7 @@
 (require 'romacs-complete-mouse)
 (require 'romacs-complete-preview)
 (require 'romacs-key-hint)
+(require 'romacs-ui-card)
 
 ;; Romacs: one panel, as Zed's file finder shows one (its proportions:
 ;; about 11% down, 42% wide); the position moves it and nothing else.
@@ -102,6 +103,10 @@ a prompt alone is one line there and the panel grows upward."
 the name keeps the default face.")
 
 ;;;; Candidate rows
+
+(defvar-local romacs-complete-indent 0
+  "In a minibuffer over a box it is given, a field, the columns its rows stand
+in, for their text to start where what is typed does.")
 
 (defvar-local romacs-complete--count-ov nil
   "Overlay showing the number of candidates.")
@@ -230,24 +235,14 @@ is a field, where such text would look marked."
         (add-face-text-property (minibuffer-prompt-end) (point-max) 'romacs-complete-current 'append)
       (romacs-complete--remove-face (minibuffer-prompt-end) (point-max) 'romacs-complete-current))))
 
-(defun romacs-complete--derive-offered (&rest _)
-  "Derive the ground of `romacs-complete-offered' from those it is between."
-  (when-let* ((panel (romacs-color-hex (face-background 'romacs-input-surface nil t)))
-              (selected (romacs-color-hex (face-background 'romacs-complete-current nil t))))
-    (romacs-faces-derive 'romacs-complete-offered
-                         (list :background (romacs-color-mix panel selected 0.5) :extend t))))
-
-;; After the panel's own ground is derived.
-(add-hook 'romacs-chrome-faces-functions #'romacs-complete--derive-offered 50)
-(romacs-complete--derive-offered)
-
 (defun romacs-complete--key-mark (row width)
-  "The key that takes the candidate shown as ROW, for after that, or nothing
-if there is none or it has no room in WIDTH columns."
-  (let* ((key (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
-         (columns (string-width key)))
-    (if (or (string-empty-p key) (> (+ (string-width row) 3 columns) width)) ""
-      (concat "   " (propertize key 'face 'shadow)))))
+  "The key that takes the candidate shown as ROW, for after that, at the right
+where a field has its note, or nothing if there is none or it has no room in
+WIDTH columns."
+  (let ((key (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
+        (unit (if (romacs-complete--text) (list (default-font-width)) 1)))
+    (if (or (string-empty-p key) (> (+ (string-width row) 3 (string-width key)) width)) ""
+      (romacs-ui-at-right (propertize key 'face 'shadow) unit (cons 1 unit)))))
 
 (defun romacs-complete--offered-p ()
   "Whether a key takes the first candidate, none being selected: in a field."
@@ -261,19 +256,23 @@ if there is none or it has no room in WIDTH columns."
                         :key (lambda (line) (get-text-property 0 'romacs-complete-index line))))))
 
 (defun romacs-complete--format-candidate (cand prefix suffix index width)
-  "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH."
+  "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
+In a field it is `romacs-complete-indent' in."
   (when (string-search "\n" cand)
     (setq cand (romacs-complete--truncate-multiline cand width)))
   (when (memq (romacs-complete--metadata-get 'category) '(file project-file))
     (setq cand (romacs-complete--dim-directory (copy-sequence cand))))
   (setq cand (romacs-complete--display-string (concat prefix cand suffix)))
+  (when (romacs-complete--given) (setq cand (concat (make-string romacs-complete-indent ?\s) cand)))
   ;; In a field, where RET keeps what is typed, the row has the key that takes it.
   (when (and (= index (max 0 romacs-complete--index)) (romacs-complete--given))
     (setq cand (concat cand (romacs-complete--key-mark cand width))))
   (setq cand (concat cand "\n"))
-  (when-let* ((face (cond ((= index romacs-complete--index) 'romacs-complete-current)
-                          ((and (= index 0) (romacs-complete--offered-p)) 'romacs-complete-offered))))
-    (add-face-text-property 0 (length cand) face 'append cand))
+  (when (or (= index romacs-complete--index) (and (= index 0) (romacs-complete--offered-p)))
+    ;; On a box in a field: the ground of its text would reach over the room there.
+    (if (romacs-complete--given)
+        (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current))
+      (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
   ;; The row a click is on (`romacs-complete-mouse-press').
   (put-text-property 0 (length cand) 'romacs-complete-index index cand)
   cand)
@@ -316,12 +315,14 @@ While a button is down on a row no row moves."
 (defun romacs-complete--display-candidates (lines)
   "Show LINES in the minibuffer's layer."
   (setq romacs-complete--lines lines)
-  (let ((buffer (romacs-complete--candidates-buffer)) (candidates romacs-complete--candidates))
+  (let ((buffer (romacs-complete--candidates-buffer)) (candidates romacs-complete--candidates)
+        (over (if (romacs-complete--given) (romacs-complete--over-rows (romacs-complete--frame)) 0)))
     (with-current-buffer buffer
       (setq romacs-complete--shown candidates)
       (let ((inhibit-read-only t) (inhibit-modification-hooks t))
         (erase-buffer)
-        (apply #'insert lines)
+        (if (= over 0) (apply #'insert lines)
+          (insert (romacs-ui-block (apply #'concat lines) :id 'rows :pad (list 0 over 0 0))))
         (when lines (delete-char -1))
         (goto-char (point-min))))
     (romacs-complete--show buffer (length lines) (romacs-complete--marked-line))))
@@ -433,6 +434,11 @@ input from them is where the box ends."
       (let* ((room (nth 1 romacs-complete--given)) (more (- room (romacs-complete--border frame))))
         (cons more (if (> rows 0) room more)))
     '(0 . 0)))
+
+(defun romacs-complete--over-rows (frame)
+  "The pixels free over the first candidate in FRAME, the panel, in a box it is
+given: as many as its border has under the last."
+  (if (romacs-complete--given) (romacs-complete--border frame) 0))
 
 (defun romacs-complete--cut-air (frame rows height)
   "`romacs-complete--air' of FRAME with ROWS as FRAME is HEIGHT pixels, less
@@ -560,7 +566,8 @@ would else reach the mode line it ends above, and under a box it is given."
             (frame (romacs-complete--frame)) (root (frame-parent frame)) (ch (romacs-complete--row-height root)))
       (let ((room (if (romacs-complete--given) (romacs-complete--below frame root)
                     (- (romacs-complete--mode-line-top root) ch (* 2 (romacs-complete--border frame))))))
-        (max 1 (min romacs-complete-count (/ (- room (romacs-complete--input-height frame 1)) ch))))
+        (max 1 (min romacs-complete-count
+                    (/ (- room (romacs-complete--input-height frame 1) (romacs-complete--over-rows frame)) ch))))
     romacs-complete-count))
 
 (defun romacs-complete--anchor-rows (rows)
@@ -596,7 +603,8 @@ cut where the frame ends, so its input is always there."
      (let ((root (frame-parent frame)) (borders (* 2 (romacs-complete--border frame))))
        (list left top (- width borders)
              (min (max (- height borders)
-                       (+ (* rows (romacs-complete--row-height root)) (romacs-complete--input-height frame rows)))
+                       (+ (* rows (romacs-complete--row-height root)) (romacs-complete--input-height frame rows)
+                          (if (> rows 0) (romacs-complete--over-rows frame) 0)))
                   (romacs-complete--below frame root)))))))
 
 (defun romacs-complete--placement (frame rows)

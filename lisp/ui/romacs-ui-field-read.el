@@ -20,8 +20,10 @@
 (require 'romacs-ui-card)
 
 (defvar romacs-complete-preselect)
+(defvar show-paren-mode)
 (defvar romacs-complete-count-format)
 (defvar romacs-complete-position)
+(defvar romacs-complete-indent)
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 
 ;;;; Where one types
@@ -59,10 +61,19 @@ a `romacs-complete-position'."
   "Brings the field this buffer has into the selected window's view, and
 returns nil when there is none now; nil in a buffer without fields.")
 
+(defun romacs-ui-field--room-p (window)
+  "Whether WINDOW has room for a field at the top of its buffer and a line under
+it.  In one without, a field would cut the lines it is over."
+  (let ((line (window-default-line-height window)))
+    (or (not (display-graphic-p)) ; Nothing is so small in a batch frame's cells.
+        (<= (+ (* 2 (+ (romacs-ui-space 'l) (romacs-ui-space 'm))) line line) (window-body-height window t)))))
+
 (defun romacs-ui-field-reach ()
   "Bring the field at the top of the selected window's buffer in view, if it
-has one to type in, and return whether it does."
-  (and romacs-ui-field-reach-function (funcall romacs-ui-field-reach-function)))
+has one to type in, and return whether it does: not in a window too short for
+that and a line under it, whose reader has a prompt over the header line."
+  (and romacs-ui-field-reach-function (romacs-ui-field--room-p (selected-window))
+       (funcall romacs-ui-field-reach-function)))
 
 ;;;; Who types
 
@@ -347,6 +358,9 @@ Whoever shows another buffer in the window meanwhile tells that of the read
         (minibuffer-with-setup-hook
             (lambda ()
               (setq-local romacs-complete-preselect 'prompt
+                          romacs-complete-indent (string-width (romacs-ui-field-mark))
+                          ;; A term in brackets would look selected.
+                          show-paren-mode nil
                           romacs-ui-field--how how)
               (romacs-ui-field--place-over window)
               (setq-local minor-mode-overriding-map-alist

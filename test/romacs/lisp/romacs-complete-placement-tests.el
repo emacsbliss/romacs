@@ -312,7 +312,7 @@ chrome's bottom layers end and `window' has no placement."
 
 (ert-deftest romacs-complete-panel-stays-on-the-box-it-is-given ()
   "With glass and without: the box's room is the panel's border, over its input
-and under it."
+and under it, and over its rows and under them."
   (dolist (romacs-layer-glass '(t nil))
     (romacs-complete-placement-tests--in-prompt
       (let ((place '(34 59 900 57 14)) (asked 0) (resize-mini-windows 'grow-only))
@@ -320,16 +320,16 @@ and under it."
         ;; Alone the input is the box, and candidates only add to its foot.
         (should (equal (romacs-complete-placement-tests--placed 0) '(34 59 900 57)))
         (should (equal (alist-get 'romacs-input-room parameters) '(0 . 0)))
-        (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 98)))
+        (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 114)))
         (should (equal (alist-get 'romacs-input-room parameters) '(0 . 16)))
         (should (eq (alist-get 'romacs-layer-anchor parameters) 'page))
         (should (eq resize-mini-windows t))
         (setq place '(34 450 900 57 14))
-        (should (equal (romacs-complete-placement-tests--placed 3) '(34 59 900 148)))
+        (should (equal (romacs-complete-placement-tests--placed 3) '(34 59 900 164)))
         (should (= asked 1))
         ;; What ends a read has it asked again.  There all have no room.
         (romacs-complete--prompt-clear-metrics)
-        (should (= (romacs-complete--rows) 3))
+        (should (= (romacs-complete--rows) 2))
         (pcase-let ((`(,left ,top ,width ,height) (romacs-complete-placement-tests--placed 12)))
           (should (equal (list left top width) '(34 450 900)))
           (should (<= 100 height 150)))
@@ -346,7 +346,7 @@ and under it."
         (romacs-complete--prompt-clear-metrics)
         (should (equal (romacs-complete-placement-tests--placed 0) '(34 59 900 61)))
         (should (equal (alist-get 'romacs-input-room parameters) '(2 . 2)))
-        (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 102)))
+        (should (equal (romacs-complete-placement-tests--placed 1) '(34 59 900 118)))
         (should (equal (alist-get 'romacs-input-room parameters) '(2 . 18)))
         (should (= (alist-get 'child-frame-border-width parameters) 16))
         ;; The next prompt is of the whole frame.
@@ -364,8 +364,8 @@ and under it."
     (let ((large '(default (:height 1.7) default)))
       (cl-letf (((symbol-function 'default-line-height) (lambda () 42)))
         (setq-local romacs-complete-position (lambda () '(34 59 900 57 14)) face-remapping-alist (list large))
-        (should (equal (romacs-complete-placement-tests--placed 3) (list 34 59 900 (+ 57 16 (* 3 42)))))
-        (should (equal (romacs-complete-placement-tests--placed 12) (list 34 59 900 (+ 57 16 (* 11 42)))))
+        (should (equal (romacs-complete-placement-tests--placed 3) (list 34 59 900 (+ 57 32 (* 3 42)))))
+        (should (equal (romacs-complete-placement-tests--placed 12) (list 34 59 900 (+ 57 32 (* 10 42)))))
         (should (equal (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer)) (list large)))
         (with-temp-buffer
           (setq-local face-remapping-alist (list large))
@@ -400,11 +400,12 @@ is then, and so does the end of a prompt entered from it."
 
 ;; Defect: rows that lose their room, as to an input that wraps in less width, are
 ;; cut, the chosen one with them, which RET still takes; or none says what TAB
-;; takes, or all prompts' do, or it has no tint or that of a chosen one.
+;; takes, or all prompts' do, or it is not marked.
 (ert-deftest romacs-complete-rows-of-a-box-that-shrinks ()
   (let ((place '(34 59 900 57 14)))
     (romacs-complete-placement-tests--in-prompt
-      (let ((prompt (current-buffer)) (shown nil) (marked nil) (input 25))
+      (let ((prompt (current-buffer)) (shown nil) (marked nil) (input 25)
+            (on '((romacs-block :id rows :pad (0 16 0 0)) (romacs-block :id current :face romacs-complete-current))))
         (use-local-map romacs-complete-map)
         (setq-local romacs-complete-position (lambda () place)
                     romacs-complete--input t
@@ -420,19 +421,20 @@ is then, and so does the end of a prompt entered from it."
                    (lambda (buffer _ &optional row)
                      (setq marked (and row (with-current-buffer buffer
                                              (goto-char (point-min)) (forward-line row)
-                                             (list row (get-text-property (point) 'face)))))
+                                             (list row (get-text-property (point) 'romacs-block)))))
                      (setq shown (split-string (with-current-buffer buffer (buffer-substring-no-properties (point-min) (point-max))) "\n")))))
           (cl-flet ((shown-for (index) (setq romacs-complete--index index) (romacs-complete--preview-resize 'root) shown))
-            (should (equal (take 2 (shown-for -1)) '("0   TAB" "1")))
-            (should (equal marked '(0 romacs-complete-offered)))
+            (should (equal (take 2 (shown-for -1)) '("0· TAB" "1")))
+            ;; The room over the first row is not its own.
+            (should (equal marked (list 0 on)))
             (should (length= (shown-for 7) 12))
-            (should (equal marked '(7 romacs-complete-current)))
+            (should (equal marked (list 7 on)))
             (setq place '(34 450 900 57 14))
-            (should (length= (shown-for 7) 3))
-            (should (member "7   TAB" shown))
-            (setq place '(34 450 700 57 14))
             (should (length= (shown-for 7) 2))
-            (should (member "7   TAB" shown))
+            (should (member "7· TAB" shown))
+            (setq place '(34 450 700 57 14))
+            (should (length= (shown-for 7) 1))
+            (should (member "7· TAB" shown))
             (setq-local romacs-complete-position 'bottom)
             (should (member "7" (shown-for 7)))
             (shown-for -1)
