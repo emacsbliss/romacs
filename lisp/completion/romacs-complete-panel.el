@@ -1,4 +1,4 @@
-;;; romacs-complete-panel.el --- Minibuffer panel and preview  -*- lexical-binding: t -*-
+;;; romacs-complete-panel.el --- Minibuffer panel  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; Portions Copyright (C) 2021-2026 Free Software Foundation, Inc.,
@@ -26,8 +26,8 @@
 
 ;;; Commentary:
 
-;; Turn the visible candidates into rows and fit the panel and preview to
-;; the frame.  A prompt without candidates measures its own text.
+;; Turn the visible candidates into rows and fit the panel to the frame.  A
+;; prompt without candidates measures its own text.
 
 ;;; Code:
 
@@ -40,7 +40,7 @@
 (require 'romacs-icons)
 (require 'romacs-complete-state)
 (require 'romacs-complete-mouse)
-(require 'romacs-media-preview)
+(require 'romacs-complete-preview)
 (require 'romacs-key-hint)
 
 ;; Romacs: one panel, as Zed's file finder shows one (its proportions:
@@ -53,13 +53,15 @@ minibuffer was entered from.  `window': over the header line (else the
 top line) of that window, as wide as it, so a reader that filters the
 window's rows covers none of them while it offers no candidates; bind
 it around such a read.  A function: over the box it returns, (LEFT TOP
-WIDTH HEIGHT RADIUS) in the frame's pixels, as `romacs-ui-box-place' does,
-the input filling that box and the candidates below; as `top' if it
-returns nil.  It is called without arguments as the panel opens, and when
-the frame changes size.  Set it in the minibuffer, from its setup hook: a
-box is one read's, not of those entered from it.  The panel is otherwise
-the same in each: centred
-across the frame, `romacs-complete-center-width' of it wide, glass
+WIDTH HEIGHT RADIUS [SIDE]) in the frame's pixels, as `romacs-ui-box-place'
+does, the input filling that box, its text SIDE pixels in or as many as are
+over it, whichever is less, and the candidates below.  The window the
+minibuffer was entered from, the panel's `romacs-layer-anchor', stays the
+active one.  Nil from it is as `top'.  It is called without arguments as the
+panel opens, and when the frame changes size.  Set it in the minibuffer,
+from its setup hook: a box is one read's, not of those entered from it.  The
+panel is otherwise the same in each: centred across the frame,
+`romacs-complete-center-width' of it wide, glass
 \(`romacs-layer-glass'), its input on top and its candidates below.
 At `top' and `center' its input stays where the tallest panel would
 start, so it grows downward as candidates come and go; at `bottom' it is
@@ -72,13 +74,6 @@ a prompt alone is one line there and the panel grows upward."
   "Width of the centred panel, as a fraction of the frame's width."
   :group 'romacs-complete
   :type 'number)
-
-(defcustom romacs-complete-file-preview t
-  "Show local media beside file completion when space permits.
-File readers can bind this while they read a name.  The preview needs
-room beside the completion panel.  Playback starts only on request."
-  :group 'romacs-complete
-  :type 'boolean)
 
 (defgroup romacs-complete-faces nil
   "Faces used by `romacs-complete-mode'."
@@ -119,9 +114,6 @@ the name keeps the default face.")
 
 (defvar-local romacs-complete--titles-above 0
   "How many lines above the first shown the group titles pushed out.")
-
-(defvar-local romacs-complete--file-preview nil
-  "Whether this minibuffer's reader asked for image previews.")
 
 (defun romacs-complete--affixate (cands)
   "Annotate CANDS using the table's affixes or annotations, then add icons."
@@ -397,18 +389,47 @@ pixels; nil for a completion one (`romacs-complete--measure-prompt').")
 
 (defvar-local romacs-complete--given nil
   "What `romacs-complete-position', a function, returned in this minibuffer:
-\(FUNCTION . PLACE).")
+\(FUNCTION ROOM . PLACE), with ROOM pixels over the input in PLACE, and so
+under it.")
 
 (defun romacs-complete--given ()
   "The box `romacs-complete-position' gives the panel, or nil."
   (when (functionp romacs-complete-position)
     (unless (eq (car romacs-complete--given) romacs-complete-position)
-      (setq romacs-complete--given (cons romacs-complete-position (funcall romacs-complete-position))))
-    (cdr romacs-complete--given)))
+      (let ((place (funcall romacs-complete-position)))
+        ;; An input that needs a line less than it did gives it up, or it
+        ;; would not fill the box.
+        (when (and place resize-mini-windows) (setq-local resize-mini-windows t))
+        (setq romacs-complete--given
+              `(,romacs-complete-position
+                ,(and place (max 0 (ceiling (- (nth 3 place) (default-font-height)) 2))) ,@place))))
+    (cddr romacs-complete--given)))
 
 (defun romacs-complete--border (frame)
   "The pixels of FRAME's border."
   (or (frame-parameter frame 'child-frame-border-width) 0))
+
+(defun romacs-complete--air (frame rows)
+  "The pixels free in FRAME, the panel, over its input and under it when it
+shows ROWS: (OVER . UNDER).  They are what the border leaves of the room in a
+box it is given, but all of it over rows, so that the line that parts the
+input from them is where the box ends."
+  (if (romacs-complete--given)
+      (let* ((room (nth 1 romacs-complete--given)) (more (- room (romacs-complete--border frame))))
+        (cons more (if (> rows 0) room more)))
+    '(0 . 0)))
+
+(defun romacs-complete--cut-air (frame rows height)
+  "`romacs-complete--air' of FRAME with ROWS as FRAME is HEIGHT pixels, less
+than it needs where its parent ends: the input is never what is cut."
+  (pcase-let ((`(,over . ,under) (romacs-complete--air frame rows))
+              (mini (window-pixel-height (minibuffer-window (frame-parent frame)))))
+    (cons over (max 0 (min under (- height over mini))))))
+
+(defun romacs-complete--input-height (frame rows)
+  "The pixels the input takes in FRAME, the panel, when it shows ROWS."
+  (pcase-let ((`(,over . ,under) (romacs-complete--air frame rows)))
+    (+ over (window-pixel-height (minibuffer-window (frame-parent frame))) under)))
 
 (defun romacs-complete--prompt-room (frame)
   "The widest FRAME's layer can be, in pixels: its root frame's text width
@@ -524,7 +545,7 @@ would else reach the mode line it ends above, and under a box it is given."
             (frame (romacs-complete--frame)) (root (frame-parent frame)) (ch (frame-char-height root)))
       (let ((room (if (romacs-complete--given) (romacs-complete--below frame root)
                     (- (romacs-complete--mode-line-top root) ch (* 2 (romacs-complete--border frame))))))
-        (max 1 (min romacs-complete-count (/ (- room (window-pixel-height (minibuffer-window root))) ch))))
+        (max 1 (min romacs-complete-count (/ (- room (romacs-complete--input-height frame 1)) ch))))
     romacs-complete-count))
 
 (defun romacs-complete--anchor-rows (rows)
@@ -558,7 +579,7 @@ cut where the frame ends, so its input is always there."
      (let ((root (frame-parent frame)) (borders (* 2 (romacs-complete--border frame))))
        (list left top (- width borders)
              (min (max (- height borders)
-                       (+ (* rows (frame-char-height root)) (window-pixel-height (minibuffer-window root))))
+                       (+ (* rows (frame-char-height root)) (romacs-complete--input-height frame rows)))
                   (romacs-complete--below frame root)))))))
 
 (defun romacs-complete--placement (frame rows)
@@ -595,14 +616,17 @@ upward from the mode line."
   "Make FRAME glass (`romacs-layer-glass'), else the plain square border,
 when the setting changed.  Over a box it is given it has that one's look with
 either, as round, with the same room around a line, and an edge in the accent:
-glass is then its ground and shadow."
+glass is then its ground and shadow.  It is anchored to the window it was
+entered from, which so stays the active one."
   (let* ((given (romacs-complete--given))
-         (room (and given (max 0 (ceiling (- (nth 3 given) (frame-char-height (frame-parent frame))) 2))))
-         (look (list frame romacs-layer-glass room (nth 4 given))))
+         (room (and given (nth 1 romacs-complete--given)))
+         (room (and given (min room (or (nth 5 given) room))))
+         (anchor (and given (minibuffer-selected-window)))
+         (look (list frame romacs-layer-glass room (nth 4 given) anchor)))
     (unless (equal look romacs-complete--looks)
       (setq romacs-complete--looks look)
       (modify-frame-parameters
-       frame `((romacs-layer-shadow . ,(and romacs-layer-glass t))
+       frame `((romacs-layer-shadow . ,(and romacs-layer-glass t)) (romacs-layer-anchor . ,anchor)
                ,@(assq-delete-all 'romacs-layer-shadow
                                   (romacs-layer-glass-parameters (or given romacs-layer-glass)
                                                                  (unless romacs-layer-glass 'default)
@@ -629,7 +653,10 @@ of its parent is not drawn."
                  (or (romacs-complete--given-placement frame rows)
                      (and (eq romacs-complete-position 'window) (romacs-complete--window-placement frame rows))
                      (romacs-complete--placement frame rows))
-                 border (frame-native-width root) (frame-native-height root))))
+                 border (frame-native-width root) (frame-native-height root)))
+               (room (and (romacs-complete--given) (romacs-complete--cut-air frame rows height))))
+    (unless (equal (frame-parameter frame 'romacs-input-room) room)
+      (set-frame-parameter frame 'romacs-input-room room))
     (setq left (romacs-popup-clear-drawers root left (+ width (* 2 border))))
     (unless (equal (frame-position frame) (cons left top))
       (set-frame-position frame left top))
@@ -651,107 +678,6 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
       ;; There may be no room beside a drawer on a narrow frame.
       (raise-frame frame)
       (run-hook-with-args 'romacs-floater-show-functions frame 'palette))))
-
-(defvar romacs-complete--preview-state nil
-  "The selection last considered for preview, and where it would fit.")
-
-(defconst romacs-complete--preview-buffer " *romacs-complete-preview*")
-
-(defun romacs-complete--preview-placement (panel)
-  "The image card's (ANCHOR COLUMNS LINES) beside PANEL, if it fits."
-  (let* ((root (frame-parent panel))
-         (cw (frame-char-width root))
-         (ch (frame-char-height root))
-         (position (frame-position panel))
-         (left (+ (car position) (frame-pixel-width panel) 12))
-         (top (cdr position))
-         (padding (* 2 (alist-get 'child-frame-border-width
-                                 (romacs-layer-glass-parameters romacs-layer-glass nil
-                                    (plist-get (alist-get 'card romacs-popup-look) :padding)))))
-         (right (- (frame-native-width root) (frame-internal-border-width root)))
-         (columns (min 40 (/ (- right left padding) cw)))
-         (lines (min 14 (/ (- (romacs-chrome-bottom root panel) top padding) ch))))
-    (when (and (>= columns 16) (>= lines 4))
-      (list (cons left top) columns lines))))
-
-(defun romacs-complete--preview-image (file root columns lines)
-  "Make a preview of local FILE within COLUMNS and LINES of ROOT."
-  (ignore-error file-error
-    (when-let* (((not (file-remote-p file)))
-                ((not (find-file-name-handler file 'insert-file-contents)))
-                (type (or (and (romacs-media-preview-file-p file) 'media)
-                          (image-supported-file-p file)))
-                ((file-regular-p file))
-                ((file-readable-p file))
-                ((or (eq type 'media) (null large-file-warning-threshold)
-                     (<= (file-attribute-size (file-attributes (file-truename file)))
-                         large-file-warning-threshold))))
-      (let ((width (* (1- columns) (frame-char-width root)))
-            (height (* lines (frame-char-height root))))
-        (if (eq type 'media)
-            (list 'media file width height)
-          (create-image file type nil :scale 1 :max-width width
-                        :max-height (if (eq type 'gif) (- height (frame-char-height root)) height)))))))
-
-(defun romacs-complete--preview-draw (image placement)
-  "Show IMAGE at PLACEMENT, or clear and release the card when IMAGE is nil."
-  (when-let* ((buffer (if image (get-buffer-create romacs-complete--preview-buffer)
-                       (get-buffer romacs-complete--preview-buffer))))
-    (with-current-buffer buffer
-      (setq-local truncate-lines t mode-line-format nil cursor-type nil)
-      (unless (if (eq (car image) 'media)
-                  (apply #'romacs-media-preview-resize (cdr image))
-                (romacs-media-preview-refit image))
-        (romacs-media-preview-clear)
-        (erase-buffer)
-        (when image
-          (let ((hint (romacs-key-hint "\\<romacs-complete-map>\\[romacs-complete-play-preview] play/pause")))
-            (if (eq (car image) 'media)
-                (romacs-media-preview-insert (nth 1 image) (nth 2 image) (nth 3 image) hint)
-              (romacs-media-preview-image image)
-              (when (eq (plist-get (cdr image) :type) 'gif) (insert "\n" hint))))
-          (goto-char (point-min)))))
-    (if image
-        (pcase-let ((`(,anchor ,columns ,lines) placement))
-          (romacs-popup-show 'card buffer :anchor anchor :columns columns :lines lines))
-      (romacs--release-claim buffer)
-      (romacs-popup-hide buffer))))
-
-(defun romacs-complete-play-preview ()
-  "Play or pause the selected local recording or GIF beside the prompt."
-  (interactive)
-  (unless romacs-complete--preview-state (user-error "No file preview"))
-  (romacs-media-preview-toggle (get-buffer romacs-complete--preview-buffer)))
-
-(defun romacs-complete--preview-clear ()
-  "Clear the preview as its minibuffer is left or suspended."
-  (when romacs-complete--preview-state
-    (setq romacs-complete--preview-state nil)
-    (romacs-complete--preview-draw nil nil)))
-
-(defun romacs-complete--preview-file (category)
-  "Resolve the current local candidate for CATEGORY, or nil."
-  (when (and (memq category '(file project-file)) (not (file-remote-p default-directory)))
-    (let* ((candidate (romacs-complete--candidate))
-           (name (if (eq category 'file)
-                     (ignore-errors (substitute-in-file-name candidate))
-                   candidate)))
-      (when (and name (not (file-remote-p name))) (expand-file-name name)))))
-
-(defun romacs-complete--preview ()
-  "Show the current file candidate beside the panel, if it is local media."
-  (if-let* ((romacs-complete--file-preview)
-            (panel romacs-complete--layer)
-            (root (frame-parent panel))
-            (file (romacs-complete--preview-file (romacs-complete--metadata-get 'category)))
-            (placement (romacs-complete--preview-placement panel)))
-      (let ((state (list root file placement)))
-        (unless (equal state romacs-complete--preview-state)
-          (romacs-complete--preview-draw
-           (romacs-complete--preview-image file root (nth 1 placement) (nth 2 placement))
-           placement)
-          (setq romacs-complete--preview-state state)))
-    (romacs-complete--preview-clear)))
 
 (defun romacs-complete--preview-resize (frame)
   "Refit the active prompt panel and any file preview when FRAME resizes."
@@ -778,7 +704,7 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
         (romacs-complete--refit-panel panel (min (length romacs-complete--lines) (romacs-complete--rows)))
         (romacs-complete--lay-out)
         (when romacs-complete--file-preview
-          (romacs-complete--preview)))))))
+          (romacs-complete--preview panel)))))))
 
 (provide 'romacs-complete-panel)
 ;;; romacs-complete-panel.el ends here

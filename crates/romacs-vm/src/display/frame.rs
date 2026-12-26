@@ -124,10 +124,10 @@ impl Vm {
     /// (lisp/ui/romacs-chrome.el) and the `romacs-pane-focus` and
     /// `romacs-pane-border` faces' foregrounds: the window with the focus edge
     /// is the active pane's (`active_pane_window`), whether or not the frame
-    /// shows pane headers (VM2-PANE-CHROME), while the frame's panes hold
-    /// the input focus; otherwise none has it (0, no
-    /// window's id), and the focus colour stays for the headers and the logo.
-    /// The pane a focused layer belongs to is lit still (`layer_pane`).
+    /// shows pane headers (VM2-PANE-CHROME), while the frame's panes or a
+    /// layer anchored to one hold the input focus; otherwise none has it (0,
+    /// no window's id), and the focus colour stays for the headers and the
+    /// logo. A pane may be lit still (`layer_pane`).
     pub(crate) fn pane_chrome(&mut self, frame: Value) -> Result<romacs_layout_input::FrameChrome> {
         let radius = self.frame_parameter_of(frame, "romacs-pane-radius")?
             .and_then(Value::integer_value).and_then(|r| u32::try_from(r).ok()).unwrap_or(0);
@@ -275,7 +275,7 @@ impl Vm {
         let (x, y) = self.frame_origin(frame)?;
         let f = self.frame(frame)?;
         let (width, height, border, root, hosts, background_alpha) =
-            (f.width, f.height, f.border, f.root, f.hosts_minibuffer, f.alpha_background);
+            (f.width, f.height, f.border, f.root, f.input.hosted, f.alpha_background);
         let default = self.display_face("default")?;
         let edge = self.display_face("child-frame-border")?;
         // An unspecified border face draws in the default foreground.

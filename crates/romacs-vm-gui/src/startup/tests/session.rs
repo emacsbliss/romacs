@@ -131,11 +131,11 @@ const JOURNEY_KEYS: [(&str, &str); 13] = [
 
 /// `--loadup` on this tree: it runs the batch package runner's chain,
 /// every load site of lisp/session/romacs-loadup-bootstrap.el in order and each
-/// complete, then the interactive session; the window keeps a mode line
-/// and a cursor, and GNU's commands run the journey keys.
+/// complete, then the interactive session. Switching from the welcome
+/// page to scratch restores the editing cursor and mode line.
 #[test]
 fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
-    let (rows, complete, sites, mode_line, keys, live, ran, bundled) = on_evaluator(|| {
+    let (rows, complete, sites, keys, live, ran, bundled) = on_evaluator(|| {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { echo_area: true, ..crate::test_world::Boot::LOADUP });
         private_home(&mut vm, "shared-chain");
         let started = resume_loadup(&mut vm, loadup).unwrap();
@@ -151,7 +151,8 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
         let text = std::fs::read_to_string(loadup_bootstrap(&lisp_dir(), &bundled_load_path(&lisp_dir()).unwrap()).unwrap()).unwrap();
         let sites: Vec<String> = crate::loadup::load_sites(&text).unwrap().1.into_iter().map(|s| s.name).collect();
         let snapshot = vm.frame_snapshot(1200, 800).unwrap();
-        let mode_line = snapshot.windows[0].snapshot.mode_line.is_some();
+        assert_eq!(printed(&mut vm, "(buffer-name (window-buffer))"), lisp_string(STARTUP_SCREEN));
+        assert_welcome(&snapshot.windows[0].snapshot);
         // The session's bindings, read where no screen keymap shadows
         // them (*Romacs* binds keys of its own).
         let keys = JOURNEY_KEYS.map(|(key, _)| printed(&mut vm, &format!("(with-current-buffer \"*scratch*\" (key-binding {key}))")));
@@ -177,15 +178,16 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
         }
         // The startup screen is read-only; evaluate in *scratch*.
         vm.eval_source("(progn (switch-to-buffer \"*scratch*\") (goto-char (point-max)))").unwrap();
+        let scratch = vm.frame_snapshot(1200, 800).unwrap();
+        assert_editor(&scratch.windows[0].snapshot, "*scratch*");
         ran.extend(press(&mut vm, &[40, 43, 32, 49, 32, 50, 41, 24, 5]));
         live.push(ask(&mut vm, "(let ((old (current-buffer))) (set-buffer (window-buffer (minibuffer-window))) (prog1 (buffer-string) (set-buffer old)))"));
         vm.collect_garbage();
         live.push(ask(&mut vm, SELECTED_TAIL));
-        (rows, complete, sites, mode_line, keys, live, ran, bundled)
+        (rows, complete, sites, keys, live, ran, bundled)
     });
     assert_eq!(rows, sites);
     assert_eq!(complete, (sites.len(), 0, "(nil t t)".to_owned()), "every site complete, no form failed, an interactive graphical session");
-    assert!(mode_line, "the default window has no mode line, so layout would draw no cursor");
     assert_eq!(keys, JOURNEY_KEYS.map(|(_, command)| command));
     // The startup screen's one window; C-x 2, C-x 3 split, C-x o moves,
     // C-x 1 leaves one; C-x C-e evaluates; all with GNU's window.el loaded.
