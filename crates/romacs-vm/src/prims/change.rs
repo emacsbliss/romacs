@@ -134,6 +134,8 @@ const SIGNALLED: i64 = 4;
 const DONE: i64 = 5;
 /// Inhibited after the text's hooks: no lock, signal or `deactivate-mark`.
 const INHIBITED: i64 = 6;
+/// After UNDO: the deferred changes this one may not join are heard first.
+const FLUSH: i64 = 7;
 
 /// The before entry for a change of BEG..END prepared as PREPARED (its
 /// read-only checks made, its modification hooks found), PRESERVE the
@@ -141,13 +143,13 @@ const INHIBITED: i64 = 6;
 pub(crate) fn before(cx: &mut Leaf<'_>, beg: i64, end: i64, preserve: Option<i64>, prepared: &Prepared,
                      resume: Resume, caller: &[Value]) -> Answer<Entered> {
     let preserve = preserve.map_or(Value::NIL, Value::expect_fixnum);
-    if !prepared.runs_before() {
+    if !prepared.runs_before() && !cx.after_changes_run_first(false)? {
         if !resume.scans_first() { cx.change_deactivates_mark(prepared.inhibited)?; }
         return Ok(Entered::Done(preserve, Value::NIL));
     }
     cx.hold_current_buffer();
     let hooks = cx.list(&prepared.modification_hooks);
-    let mut saved = vec![Value::expect_fixnum(if prepared.undo_notice_due() { UNDO } else { MODIFY }), resume.code(), Value::expect_fixnum(beg), Value::expect_fixnum(end),
+    let mut saved = vec![Value::expect_fixnum(if prepared.undo_notice_due() { UNDO } else { FLUSH }), resume.code(), Value::expect_fixnum(beg), Value::expect_fixnum(end),
                          preserve, hooks, Value::NIL, Value::NIL, Value::NIL, cx.current_buffer()?];
     saved.extend_from_slice(caller);
     Ok(match before_run(cx, &mut saved)? {
@@ -186,9 +188,10 @@ fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>>
     loop {
         let step = match saved[PHASE].integer_value() {
             Some(UNDO) => {
-                saved[PHASE] = Value::expect_fixnum(MODIFY);
+                saved[PHASE] = Value::expect_fixnum(FLUSH);
                 Some((cx.known_symbol(Known::UndoAutoUndoableChange), vec![]))
             }
+            Some(FLUSH) => flush(cx, saved)?,
             Some(MODIFY) => modify(cx, saved)?,
             Some(LOCK) => match lock(cx, saved)? {
                 Lock::Call(call) => Some(call),
@@ -226,6 +229,23 @@ fn before_called(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     Resume::of(saved[RESUME]).then()(cx, Value::NIL, &resumed)
 }
 
+/// `combine-after-change-execute` before a change that may not join the
+/// deferred ones, PRESERVE held across its hooks until `modify` is done.
+fn flush(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value, Vec<Value>)>> {
+    saved[PHASE] = Value::expect_fixnum(MODIFY);
+    if !cx.after_changes_run_first(saved[HOOKS] != Value::NIL)? { return Ok(None); }
+    hold_preserve(cx, saved)?;
+    Ok(Some((cx.known_symbol(Known::CombineAfterChangeExecute), vec![])))
+}
+
+/// PRESERVE held across Lisp, once.
+fn hold_preserve(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<()> {
+    if saved[PRESERVE] != Value::NIL && saved[HELD] == Value::NIL {
+        saved[HELD] = Value::expect_fixnum(cx.hold_position(position(saved[PRESERVE])?)?);
+    }
+    Ok(())
+}
+
 /// `verify_interval_modification`'s hooks: each function of each list with
 /// the original BEG and END, PRESERVE held across them; then the early
 /// return when modification hooks are now inhibited.
@@ -233,9 +253,7 @@ fn modify(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value, Vec<V
     loop {
         if let Some((f, rest)) = cx.pair(saved[FUNCTIONS]) {
             saved[FUNCTIONS] = rest;
-            if saved[PRESERVE] != Value::NIL && saved[HELD] == Value::NIL {
-                saved[HELD] = Value::expect_fixnum(cx.hold_position(position(saved[PRESERVE])?)?);
-            }
+            hold_preserve(cx, saved)?;
             return Ok(Some((f, vec![saved[BEG], saved[END]])));
         }
         let Some((functions, rest)) = cx.pair(saved[HOOKS]) else { break };

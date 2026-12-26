@@ -15,8 +15,8 @@ pub mod store;
 use crate::db::schema::expand_tilde;
 use crate::lock::hold;
 use crate::model::{AccountStatus, MailConfig, MailError, SyncState};
-use crate::net::AccountConfig;
-use account::{AccountCtx, AccountReport, dry_run, run_account};
+use crate::net::{AccountConfig, SyncMode};
+use account::{AccountCtx, AccountReport, dry_run, run_with_folders};
 use crossbeam_channel::{Sender, unbounded};
 use std::collections::BTreeMap;
 use std::net::{Shutdown, TcpStream};
@@ -97,7 +97,46 @@ impl StopSignal {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SentFolder {
+    NotListed,
+    NoMatch,
+    Mapped(SyncMode),
+    Uncertain,
+}
+
+impl SentFolder {
+    fn before_list(account: &AccountConfig) -> Self {
+        // The delimiter is unknown until LIST. A server rule for INBOX.Sent
+        // can require a local copy even when INBOX/Sent matches only '*'.
+        if !account.saves_local_sent()
+            && let Some(imap) = &account.imap
+            && let Some((top, _)) = account.sent_folder().split_once('/')
+            && imap.folders.iter().any(|(pattern, mode)| {
+                let Some(rest) = pattern.strip_prefix(top) else { return false };
+                let Some(delimiter) = rest.chars().next() else { return false };
+                mode.unwrap_or(imap.sync) == SyncMode::PullPush
+                    && imap.folder_mode(&account.sent_folder().replace('/', &delimiter.to_string())) == Some(SyncMode::PullPush)
+            })
+        {
+            return Self::Uncertain;
+        }
+        Self::NotListed
+    }
+
+    pub(crate) fn after_list(self, dir: &std::path::Path, jobs: &[folder::FolderJob]) -> Self {
+        let mut matches = jobs.iter().filter(|j| j.dir == dir);
+        match (matches.next(), matches.next()) {
+            // An absent folder tells us nothing about its hierarchy delimiter.
+            (None, _) if !matches!(self, Self::Uncertain) => Self::NoMatch,
+            (Some(job), None) => Self::Mapped(job.mode),
+            _ => Self::Uncertain,
+        }
+    }
+}
+
 struct Running {
+    sent: Arc<Mutex<SentFolder>>,
     account: AccountConfig,
     tx: Sender<Wake>,
     stop: Arc<StopSignal>,
@@ -207,21 +246,37 @@ impl SyncManager {
         let stop = Arc::new(StopSignal::default());
         let host = Arc::clone(&self.host);
         let status = Arc::clone(&self.status);
+        let initial = SentFolder::before_list(&account);
+        let sent = Arc::new(Mutex::new(initial));
         let thread = {
+            let mode = Arc::clone(&sent);
+            let (dir, _) = crate::maildir::resolve_sent_folder(&ctx.root, &account.maildir, account.sent_folder());
             let tx = tx.clone();
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 if let Some(before) = before {
                     let _ = before.join();
                 }
-                run_account(&ctx, &rx, &tx, &stop, host.as_ref(), &status);
+                run_with_folders(&ctx, &rx, &tx, &stop, host.as_ref(), &status, |jobs| {
+                    *hold(&mode) = initial.after_list(&dir, jobs);
+                });
             })
         };
         Running {
+            sent,
             account,
             tx,
             stop,
             thread,
+        }
+    }
+
+    /// Only the LIST for the same configuration can resolve a local hierarchy.
+    pub(crate) fn sent_folder(&self, root: &str, account: &AccountConfig) -> SentFolder {
+        let threads = hold(&self.threads);
+        match threads.running.get(&account.name) {
+            Some(r) if threads.root == root && &r.account == account => *hold(&r.sent),
+            _ => SentFolder::before_list(account),
         }
     }
 

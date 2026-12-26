@@ -789,6 +789,7 @@ SPACES-REGEXP is a regexp to substitute spaces in font-lock search."
                 (overlay-put overlay 'hi-lock-overlay-regexp (or lighter regexp))
                 ;; Use priority higher than default used by e.g. diff-refine.
                 (overlay-put overlay 'priority 1)
+                (overlay-put overlay 'evaporate t)
                 (overlay-put overlay 'face face))
               (goto-char (match-end 0)))
             (when no-matches

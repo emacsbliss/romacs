@@ -771,12 +771,10 @@ since it could result in memory overflow and make Romacs crash."
               display-line-numbers
               (choice
                (const :tag "Off" :value nil)
-               (const :tag "Absolute line numbers"
-                      :value t)
                (const :tag "Relative line numbers"
                       :value relative)
-               (const :tag "Visually relative line numbers"
-                      :value visual))
+               (other :tag "Absolute line numbers"
+                      :value t))
               "26.1")
              (display-line-numbers-width
               display-line-numbers

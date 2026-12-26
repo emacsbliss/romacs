@@ -277,7 +277,8 @@ the preloaded Lisp has the bindings but not frame.el's handlers.  A
 keymap primitive comes first: a VM's first one binds `special-event-map'
 (keymap.rs `ensure_keymaps'), and a VM that reads no key has run none."
   (current-global-map)
-  (let ((command (lookup-key special-event-map (vector (if (consp event) (car event) event)))))
+  (let ((command (lookup-key special-event-map (vector (if (consp event) (car event) event))))
+        (absolute-file-names-on-host nil)) ; It may run while a command waits.
     (when (commandp command)
       (setq last-input-event event)
       (command-execute command nil (vector event) t)
@@ -549,12 +550,12 @@ current command's keys, and drop requeued input."
     (setq final (indirect-function macro))
     (unless (or (stringp final) (vectorp final))
       (error "Keyboard macros must be strings or vectors"))
-    (let ((outer-macro executing-kbd-macro)
-          (outer-index executing-kbd-macro-index)
-          (outer-command real-this-command))
-      ;; pop_kbd_macro restores the outer macro on every exit.
+    ;; pop_kbd_macro restores the outer macro on every exit.  The macro is
+    ;; bound, not set: while one of its commands waits, the keys of another
+    ;; turn are the user's.
+    (let ((outer-command real-this-command))
       (unwind-protect
-          (progn
+          (let ((executing-kbd-macro final) (executing-kbd-macro-index 0))
             (while continue
               (setq executing-kbd-macro final romacs--executing-macro final
                     executing-kbd-macro-index 0 prefix-arg nil)
@@ -568,9 +569,7 @@ current command's keys, and drop requeued input."
                                         (vectorp executing-kbd-macro))))))
             (setq romacs--executing-macro nil
                   real-this-command executing-kbd-macro))
-        (setq executing-kbd-macro outer-macro
-              executing-kbd-macro-index outer-index
-              real-this-command outer-command)
+        (setq real-this-command outer-command)
         (run-hooks 'kbd-macro-termination-hook))))
   nil)
 

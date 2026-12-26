@@ -730,15 +730,15 @@ agenda will use the date at point as the default date.  Then, a
 `C-1' prefix will tell the capture process to use the HH:MM time
 of the day at point (if any) or the current HH:MM time."
   (interactive "P")
-  (when (and org-capture-use-agenda-date
-	     (eq major-mode 'org-agenda-mode))
-    (setq org-overriding-default-time
-	  (org-get-cursor-date (equal goto 1))))
-  (cond
-   ((equal goto '(4))  (org-capture-goto-target keys))
-   ((equal goto '(16)) (org-capture-goto-last-stored))
-   (t
-    (let* ((orig-buf (current-buffer))
+  (let ((org-overriding-default-time
+         (if (and org-capture-use-agenda-date (eq major-mode 'org-agenda-mode))
+             (org-get-cursor-date (equal goto 1))
+           org-overriding-default-time)))
+    (cond
+     ((equal goto '(4)) (org-capture-goto-target keys))
+     ((equal goto '(16)) (org-capture-goto-last-stored))
+     (t
+      (let* ((orig-buf (current-buffer))
 	   (annotation (if (and (boundp 'org-capture-link-is-already-stored)
 				org-capture-link-is-already-stored)
 			   (plist-get org-store-link-plist :annotation)
@@ -804,7 +804,7 @@ of the day at point (if any) or the current HH:MM time."
                             (copy-marker org-clock-marker)))
 	    (error "Could not start the clock in this capture buffer")))
 	(when (org-capture-get :immediate-finish)
-	  (org-capture-finalize))))))))
+	  (org-capture-finalize)))))))))
 
 (defun org-capture-get-template ()
   "Get the template from a file or a function if necessary."
@@ -882,7 +882,8 @@ captured item after finalizing."
 	      (end (org-capture-get :end-marker 'local)))
 	  (if (not (and beg end)) (setq abort-note 'dirty)
 	    (setq abort-note t)
-	    (org-with-wide-buffer (kill-region beg end))))
+            (when (< beg end)
+              (org-capture--kill-region beg end))))
 
       ;; Postprocessing:  Update Statistics cookies, do the sorting
       (when (derived-mode-p 'org-mode)
@@ -1347,9 +1348,8 @@ may have been stored before."
 	  (org-paste-subtree level template 'for-yank))
 	(org-capture-position-for-last-stored beg)
 	(org-capture-empty-lines-after)
-	(unless (org-at-heading-p) (outline-next-heading))
 	(org-capture-mark-kill-region origin (point))
-	(org-capture-narrow beg (if (eobp) (point) (1- (point))))
+	(org-capture-narrow beg (max beg (1- (point))))
 	(org-capture--position-cursor beg (point))))))
 
 (defun org-capture-place-item ()
@@ -1586,10 +1586,46 @@ Of course, if exact position has been required, just put it there."
 	(org-capture-narrow beg end)
 	(org-capture--position-cursor beg end)))))
 
+(defun org-capture--kill-region (beg end)
+  "Remove captured text and only the padding still adjacent to it."
+  (let* ((before (org-capture-get :padding-before 'local))
+         (after (org-capture-get :padding-after 'local))
+         (left (or (cdr before) 0))
+         (right (or (cdr after) 0))
+         (limit (max left right)))
+    (when (> limit 0)
+      (save-excursion
+        (goto-char beg)
+        (let ((above 0))
+          (while (and (< above limit) (not (bobp)) (bolp)
+                      (zerop (forward-line -1)) (eolp))
+            (cl-incf above))
+          (goto-char end)
+          (let* ((below (skip-chars-forward "\n" (min (+ end limit) (point-max))))
+                 (shared (min above below)))
+            ;; A neighbor inserted into our padding now uses it as a
+            ;; separator.  Only remove the blanks duplicated on both sides.
+            (cond ((and after (/= (- (car after) end) right))
+                   (setq right 0 left (min left shared)))
+                  ((and before (/= (- beg (car before)) left))
+                   (if after (setq left 0 right (min right shared))
+                     (setq left (min left shared)))))
+            (setq beg (- beg (min above left))
+                  end (+ end (min below right)))))))
+    (kill-region beg end)))
+
 (defun org-capture-mark-kill-region (beg end)
   "Mark region between BEG and END to be killed on aborted capture."
-  (let ((m1 (copy-marker beg))
-	(m2 (copy-marker end t)))
+  (let* ((before (org-capture-get :padding-before))
+         (m1 (copy-marker (+ beg (or (cdr before) 0)) t))
+         (m2 (copy-marker end)))
+    ;; Exclude adjacent captures inserted from other indirect buffers.
+    ;; Include edits at either boundary made in this capture.
+    (add-hook 'after-change-functions
+              (lambda (start finish _old)
+                (when (= finish m1) (set-marker m1 start))
+                (when (= start m2) (set-marker m2 finish)))
+              nil t)
     (org-capture-put :begin-marker m1)
     (org-capture-put :end-marker m2)))
 
@@ -1648,27 +1684,32 @@ of the template."
     (replace-match "")))
 
 (defun org-capture-empty-lines-before (&optional n)
-  "Insert N empty lines before the insertion point.
+  "Ensure at least N empty lines before the insertion point.
 Point will be after the empty lines, so insertion can directly be done.
 If N is nil, :empty-lines-before or :empty-lines are considered."
   (setq n (or n (org-capture-get :empty-lines-before)
 	      (org-capture-get :empty-lines) 0))
-  (let ((pos (point)))
-    (org-back-over-empty-lines)
-    (delete-region (point) pos)
-    (when (> n 0) (newline n))))
+  ;; Existing blanks may belong to another active capture.
+  (save-excursion
+    (while (and (> n 0) (not (bobp))
+                (zerop (forward-line -1)) (looking-at "[ \t]*$"))
+      (cl-decf n)))
+  (when (> n 0)
+    (org-capture-put :padding-before (cons (point-marker) n))
+    (newline n)))
 
 (defun org-capture-empty-lines-after (&optional n)
-  "Set the correct number of empty lines after the inserted string.
-Point will remain at the first line after the inserted text.
-If N is nil, :empty-lines-after or :empty-lines are considered."
+  "Ensure N empty lines after the inserted string, leaving point before them."
   (setq n (or n (org-capture-get :empty-lines-after)
-	      (org-capture-get :empty-lines) 0))
+              (org-capture-get :empty-lines) 0))
   (org-back-over-empty-lines)
-  (while (looking-at "[ \t]*\n") (replace-match ""))
-  (let ((pos (point)))
-    (when (> n 0) (newline n))
-    (goto-char pos)))
+  (save-excursion
+    (while (and (> n 0) (looking-at "[ \t]*\n"))
+      (goto-char (match-end 0))
+      (cl-decf n))
+    (when (> n 0)
+      (newline n)
+      (org-capture-put :padding-after (cons (copy-marker (point) t) n)))))
 
 (defvar org-clock-marker) ; Defined in org.el
 

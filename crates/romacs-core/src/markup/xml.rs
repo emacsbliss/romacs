@@ -1,23 +1,6 @@
-//! An XML element read as xml.el's `xml-parse-region` reads it (no DTD, no
-//! namespace expansion), for XMPP stanzas: jabber-xml.el's
-//! `jabber-xml-parse-next-stanza` reads the first complete element of its
-//! connection's buffer with it, and xml.el reads whatever it declines.
-//!
-//! What xml.el builds, and so what this builds: an element is (NAME ATTRS
-//! . CHILDREN), NAME and each attribute name an interned symbol, ATTRS in
-//! document order with entity and character references replaced, CHILDREN
-//! the sub-elements and every run of text between them, whitespace too,
-//! references replaced and then CR LF and lone CR made LF.  A CDATA section
-//! is a child string of its own, with the text that follows it up to the
-//! next tag.  Declined, so that xml.el reads it (and signals what it
-//! signals): comments, processing instructions, DOCTYPE, an entity other
-//! than the five predefined ones, a character reference that names no
-//! character, a name outside ASCII, attributes not parted by space, and
-//! anything not well-formed.
-//!
-//! The same reader, given a document context, reads a whole document as libxml2 does
-//! for `libxml-parse-xml-region` (xml.c: no RECOVER, NOBLANKS, entities
-//! left unsubstituted): see [`parse_document`].
+//! A whole XML document read as libxml2 does for `libxml-parse-xml-region`
+//! (xml.c: no RECOVER, NOBLANKS, entities left unsubstituted): see
+//! [`parse_document`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,20 +10,9 @@ mod dtd;
 mod content;
 use content::line_ends;
 
-/// What reading the first element of a text found.
-#[derive(Debug, PartialEq)]
-pub enum Read {
-    /// No complete element yet: the text ends inside it, or holds no `<`.
-    Incomplete,
-    /// Something this reader leaves to xml.el.
-    Declined,
-    /// The element, and the byte offset just after it.
-    Element(Node, usize),
-}
-
-/// Why a read stopped short of an element.
+/// Why a read stopped short of its end.
 enum Stop {
-    Incomplete,
+    /// Not well-formed, or past a limit.
     Declined,
     /// The caller's stop callback said to.
     Stopped,
@@ -54,65 +26,32 @@ impl From<Stopped> for Stop {
 
 type Step<T> = Result<T, Stop>;
 
-/// The first element of TEXT, skipping what precedes its `<` as xml.el's
-/// buffer loop does.
-///
-/// # Errors
-/// `Stopped` when STOP, asked as the read goes, says to.
-pub fn read_first_element(text: &str, stop: &mut impl FnMut() -> bool) -> Result<Read, Stopped> {
-    let bytes = text.as_bytes();
-    let Some(open) = bytes.iter().position(|&b| b == b'<') else { return Ok(Read::Incomplete) };
-    let mut reader = Reader { text, bytes, at: open, depth: 0, doc: None, top: true, probe: Probe::new(stop) };
-    match reader.element() {
-        Ok(node) => Ok(Read::Element(node, reader.at)),
-        Err(Stop::Incomplete) => Ok(Read::Incomplete),
-        Err(Stop::Declined) => Ok(Read::Declined),
-        Err(Stop::Stopped) => Err(Stopped),
-    }
-}
-
 struct Reader<'a, 's> {
     text: &'a str,
     bytes: &'a [u8],
     at: usize,
     depth: usize,
-    /// What a document read keeps; None reads as xml.el does.
-    doc: Option<Doc>,
+    doc: Doc,
     /// Whether this is the document itself, not an entity's text.
     top: bool,
     probe: Probe<'s>,
 }
 
-/// Elements nested deeper than this are xml.el's (which reaches its own
-/// limit), so a hostile stanza cannot exhaust the native stack; they end a
-/// document read, whose limit is libxml2's own.
+/// Elements nested deeper than this end the read, as in libxml2, so a
+/// hostile document cannot exhaust the native stack.
 const MAX_DEPTH: usize = 256;
 
 fn space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\r' | b'\n')
 }
 
-fn name_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b':' || b == b'_'
-}
-
-fn name_char(b: u8) -> bool {
-    name_start(b) || b.is_ascii_digit() || b == b'.' || b == b'-'
-}
-
 impl Reader<'_, '_> {
     fn peek(&self) -> Step<u8> {
-        self.bytes.get(self.at).copied().ok_or(Stop::Incomplete)
+        self.bytes.get(self.at).copied().ok_or(Stop::Declined)
     }
 
     fn starts(&self, prefix: &str) -> bool {
         self.bytes[self.at..].starts_with(prefix.as_bytes())
-    }
-
-    /// Whether the rest of the text could still begin with PREFIX: it is a
-    /// prefix of PREFIX, so more input decides.
-    fn could_start(&self, prefix: &str) -> bool {
-        prefix.as_bytes().starts_with(&self.bytes[self.at..])
     }
 
     fn skip_space(&mut self) {
@@ -121,34 +60,18 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// A name at point; outside a document, a name byte beyond ASCII is
-    /// declined.
+    /// The name at point.
     fn name(&mut self) -> Step<String> {
         self.probe.step()?;
         let start = self.at;
-        if self.doc.is_some() {
-            let mut chars = self.text[start..].chars();
-            if !chars.next().is_some_and(xml_name_start) {
-                return Err(Stop::Declined);
-            }
-            let rest = chars.as_str();
-            let end = rest.find(|c| !xml_name_char(c)).unwrap_or(rest.len());
-            self.at = self.text.len() - rest.len() + end;
-            return Ok(self.text[start..self.at].to_string());
+        let mut chars = self.text[start..].chars();
+        if !chars.next().is_some_and(xml_name_start) {
+            return Err(Stop::Declined);
         }
-        match self.peek()? {
-            b if name_start(b) => self.at += 1,
-            b if b >= 0x80 => return Err(Stop::Declined),
-            _ => return Err(Stop::Declined),
-        }
-        loop {
-            match self.bytes.get(self.at) {
-                Some(&b) if name_char(b) => self.at += 1,
-                Some(&b) if b >= 0x80 => return Err(Stop::Declined),
-                Some(_) => return Ok(self.text[start..self.at].to_string()),
-                None => return Err(Stop::Incomplete),
-            }
-        }
+        let rest = chars.as_str();
+        let end = rest.find(|c| !xml_name_char(c)).unwrap_or(rest.len());
+        self.at = self.text.len() - rest.len() + end;
+        Ok(self.text[start..self.at].to_string())
     }
 
     /// The element whose `<` is at point.
@@ -157,25 +80,15 @@ impl Reader<'_, '_> {
         if self.depth > MAX_DEPTH {
             return Err(Stop::Declined);
         }
-        if let Some(doc) = &mut self.doc {
-            doc.enter_element();
-        }
+        self.doc.enter_element();
         let node = self.element_body();
-        if let Some(doc) = &mut self.doc {
-            doc.leave_element();
-        }
+        self.doc.leave_element();
         self.depth -= 1;
         node
     }
 
     fn element_body(&mut self) -> Step<Node> {
-        // `<` then a name: anything else at a tag (`<?', `<!', `</') is
-        // xml.el's, or more input.
         self.at += 1;
-        let next = self.peek()?;
-        if self.doc.is_none() && !name_start(next) {
-            return Err(Stop::Declined);
-        }
         let name = self.name()?;
         let mut attrs = AttrSet::default();
         loop {
@@ -191,7 +104,7 @@ impl Reader<'_, '_> {
                 b'>' => {
                     self.at += 1;
                     let (resolved, attrs) = self.resolve(name.clone(), attrs.items);
-                    let children = if self.doc.is_some() { self.content(Some((&name, &resolved)))? } else { self.children(&name)? };
+                    let children = self.content(Some((&name, &resolved)))?;
                     return Ok(Node::Element { name: resolved, attrs, children });
                 }
                 _ => {
@@ -212,53 +125,13 @@ impl Reader<'_, '_> {
         if quote != b'"' && quote != b'\'' { return Err(Stop::Declined); }
         self.at += 1;
         let start = self.at;
-        let len = self.bytes[start..].iter().position(|&b| b == quote).ok_or(Stop::Incomplete)?;
+        let len = self.bytes[start..].iter().position(|&b| b == quote).ok_or(Stop::Declined)?;
         if others.contains(&attr) { return Err(Stop::Declined); }
-        let value = if self.doc.is_some() {
-            self.attribute_value(element, &attr, start + len)?
-        } else {
-            expand(&self.text[start..start + len], &mut self.probe)?
-        };
+        let value = self.attribute_value(element, &attr, start + len)?;
         self.at = start + len + 1;
-        // xml.el permits adjacent attributes, jabber-xml.el's stanza scan does not.
         match self.peek()? {
             b if space(b) || matches!(b, b'/' | b'>') => Ok((attr, value)),
             _ => Err(Stop::Declined),
-        }
-    }
-
-    /// The children of the element NAME, through its end tag.
-    fn children(&mut self, name: &str) -> Step<Vec<Node>> {
-        let mut children = Vec::new();
-        loop {
-            self.probe.step()?;
-            if self.peek()? != b'<' {
-                let text = self.text_run()?;
-                children.push(Node::Text(text));
-                continue;
-            }
-            if self.starts("</") {
-                self.end_tag(name)?;
-                return Ok(children);
-            }
-            if self.starts("<![CDATA[") {
-                let start = self.at + "<![CDATA[".len();
-                let len = self.text[start..].find("]]>").ok_or(Stop::Incomplete)?;
-                self.at = start + len + 3;
-                let mut text = self.text[start..start + len].to_string();
-                if self.peek()? != b'<' {
-                    text.push_str(&self.text_run()?);
-                }
-                children.push(Node::Text(text));
-                continue;
-            }
-            if self.could_start("<![CDATA[") || self.could_start("</") {
-                return Err(Stop::Incomplete);
-            }
-            if self.starts("<!") || self.starts("<?") {
-                return Err(Stop::Declined);
-            }
-            children.push(self.element()?);
         }
     }
 
@@ -273,51 +146,6 @@ impl Reader<'_, '_> {
         self.at += 1;
         if end == name { Ok(()) } else { Err(Stop::Declined) }
     }
-
-    /// The text from point to the next `<`, references replaced, then line
-    /// ends made LF (xml.el's `xml-parse-string`).
-    fn text_run(&mut self) -> Step<String> {
-        let start = self.at;
-        let len = self.bytes[start..].iter().position(|&b| b == b'<').ok_or(Stop::Incomplete)?;
-        self.at = start + len;
-        let expanded = expand(&self.text[start..start + len], &mut self.probe)?;
-        Ok(if expanded.contains('\r') { expanded.replace("\r\n", "\n").replace('\r', "\n") } else { expanded })
-    }
-}
-
-/// TEXT with its entity and character references replaced: the five
-/// predefined entities and numeric references naming a character.
-fn expand(text: &str, probe: &mut Probe<'_>) -> Step<String> {
-    if !text.contains('&') {
-        return Ok(text.to_string());
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(amp) = rest.find('&') {
-        probe.step()?;
-        out.push_str(&rest[..amp]);
-        let after = &rest[amp + 1..];
-        let semi = after.find(';').ok_or(Stop::Declined)?;
-        let reference = &after[..semi];
-        let replacement = if let Some(c) = predefined(reference) {
-            c
-        } else {
-            let (digits, radix) = match reference.strip_prefix('#') {
-                Some(hex) if hex.starts_with('x') => (&hex[1..], 16),
-                Some(dec) => (dec, 10),
-                None => return Err(Stop::Declined),
-            };
-            let valid = !digits.is_empty()
-                && digits.bytes().all(|b| if radix == 16 { b.is_ascii_hexdigit() } else { b.is_ascii_digit() });
-            if !valid { return Err(Stop::Declined); }
-            let code = u32::from_str_radix(digits, radix).map_err(|_| Stop::Declined)?;
-            char::from_u32(code).filter(|&c| c != '\0').ok_or(Stop::Declined)?
-        };
-        out.push(replacement);
-        rest = &after[semi + 1..];
-    }
-    out.push_str(rest);
-    Ok(out)
 }
 
 /// libxml2's entities nested deeper than this end the document.
@@ -388,7 +216,7 @@ enum Space {
     Default,
 }
 
-/// What a document read keeps beyond one element.
+/// What a read keeps beyond one element.
 #[derive(Default)]
 struct Doc {
     entities: HashMap<String, Entity>,
@@ -472,19 +300,15 @@ pub fn parse_document(text: &str, stop: &mut impl FnMut() -> bool) -> Result<Opt
         probe.step()?;
         if !xml_char(c) { return Ok(None); }
     }
-    let mut reader = Reader { text, bytes: text.as_bytes(), at: 0, depth: 0, doc: Some(Doc::default()), top: true, probe };
+    let mut reader = Reader { text, bytes: text.as_bytes(), at: 0, depth: 0, doc: Doc::default(), top: true, probe };
     match reader.document() {
         Ok(nodes) => Ok(Some(nodes)),
         Err(Stop::Stopped) => Err(Stopped),
-        Err(Stop::Incomplete | Stop::Declined) => Ok(None),
+        Err(Stop::Declined) => Ok(None),
     }
 }
 
 impl Reader<'_, '_> {
-    fn doc(&mut self) -> &mut Doc {
-        self.doc.as_mut().expect("a document read")
-    }
-
     fn at_end(&self) -> bool {
         self.at >= self.bytes.len()
     }
@@ -509,9 +333,9 @@ impl Reader<'_, '_> {
     fn nested<'a, T>(&mut self, text: &'a str, f: impl FnOnce(&mut Reader<'a, '_>) -> Step<T>) -> Step<T> {
         self.note_consumed();
         let probe = Probe::new(&mut *self.probe.stop);
-        let mut sub = Reader { text, bytes: text.as_bytes(), at: 0, depth: self.depth, doc: self.doc.take(), top: false, probe };
+        let mut sub = Reader { text, bytes: text.as_bytes(), at: 0, depth: self.depth, doc: std::mem::take(&mut self.doc), top: false, probe };
         let result = f(&mut sub);
-        self.doc = sub.doc.take();
+        self.doc = sub.doc;
         result
     }
 
@@ -595,7 +419,7 @@ impl Reader<'_, '_> {
             self.at += "standalone".len();
             let value = self.declared_value(|b| b.is_ascii_lowercase())?;
             match value.as_str() {
-                "yes" => self.doc().standalone = true,
+                "yes" => self.doc.standalone = true,
                 "no" => {}
                 _ => return Err(Stop::Declined),
             }
@@ -631,19 +455,10 @@ impl Reader<'_, '_> {
 mod tests {
     use super::*;
 
-    fn read_first_element(text: &str) -> Read {
-        super::read_first_element(text, &mut || false).expect("never stopped")
-    }
-
-    /// A stop is seen whatever makes the text long, and is neither a text
-    /// that is not well-formed nor one that goes on.
+    /// A stop is seen whatever makes the text long, and is not a text that
+    /// is not well-formed.
     #[test]
     fn a_long_read_stops_when_asked() {
-        for piece in ["<a/>", "x&amp;", "<b c='1'>t</b>", "<a b='&lt;&lt;&lt;&lt;'/>"] {
-            let text = format!("<r>{}</r>", piece.repeat(20_000));
-            assert!(matches!(read_first_element(&text), Read::Element(..)), "{piece}");
-            assert_eq!(super::read_first_element(&text, &mut || true), Err(Stopped), "{piece}");
-        }
         let entity = format!("<!DOCTYPE r [<!ENTITY e \"{}\">]><r>&e;</r>", "<a/>".repeat(20_000));
         for text in [format!("<r>{}</r>", "<!-- --><?p?><![CDATA[c]]>".repeat(5_000)), entity] {
             let mut asks = 0;
@@ -657,77 +472,22 @@ mod tests {
 
     #[test]
     fn a_repeated_attribute_is_declined_in_large_tags_too() {
+        let read = |text: &str| parse_document(text, &mut || false).expect("never stopped");
         for n in [1, 8, 9, 30] {
             let attrs = (0..n).map(|i| format!(" a{i}='{i}'")).collect::<Vec<_>>().concat();
-            let Read::Element(Node::Element { attrs: read, .. }, _) = read_first_element(&format!("<r{attrs}/>")) else { panic!("{n}") };
-            assert_eq!(read.len(), n);
+            let nodes = read(&format!("<r{attrs}/>")).expect("well-formed");
+            let [Node::Element { attrs: kept, .. }] = nodes.as_slice() else { panic!("{n}") };
+            assert_eq!(kept.len(), n);
             for i in [0, n - 1] {
-                assert_eq!(read_first_element(&format!("<r{attrs} a{i}=''/>")), Read::Declined, "{i} of {n}");
+                assert_eq!(read(&format!("<r{attrs} a{i}=''/>")), None, "{i} of {n}");
             }
-        }
-    }
-
-    fn el(name: &str, attrs: &[(&str, &str)], children: Vec<Node>) -> Node {
-        Node::Element {
-            name: name.to_string(),
-            attrs: attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-            children,
-        }
-    }
-
-    fn text(s: &str) -> Node {
-        Node::Text(s.to_string())
-    }
-
-    #[test]
-    fn a_stanza_reads_as_xml_el_builds_it() {
-        let stanza = "<message from='a@b/c' type=\"chat\"><body>Hi &amp; bye&#33;</body>\r\n<x xmlns='urn:x'/></message>";
-        assert_eq!(
-            read_first_element(stanza),
-            Read::Element(
-                el("message", &[("from", "a@b/c"), ("type", "chat")],
-                   vec![el("body", &[], vec![text("Hi & bye!")]), text("\n"), el("x", &[("xmlns", "urn:x")], vec![])]),
-                stanza.len()
-            )
-        );
-    }
-
-    #[test]
-    fn every_prefix_of_a_stanza_is_incomplete() {
-        let stanza = "<iq id='1'><query xmlns='q'><item a='&lt;'>t<![CDATA[x<y]]>z</item><item/></query></iq>";
-        for end in 1..stanza.len() {
-            assert_eq!(read_first_element(&stanza[..end]), Read::Incomplete, "prefix {end}");
-        }
-        assert!(matches!(read_first_element(stanza), Read::Element(_, n) if n == stanza.len()));
-    }
-
-    #[test]
-    fn cdata_is_a_child_of_its_own_with_the_text_after_it() {
-        assert_eq!(
-            read_first_element("<a>one<![CDATA[<two>]]>three<b/></a>"),
-            Read::Element(el("a", &[], vec![text("one"), text("<two>three"), el("b", &[], vec![])]), 36)
-        );
-    }
-
-    #[test]
-    fn what_xml_el_reads_otherwise_is_declined() {
-        for s in ["<a><!-- c --></a>", "<?xml version='1.0'?><a/>", "<a>&nbsp;</a>", "<a>&#0;</a>", "<a x='1'y='2'/>",
-                  "<a x=1/>", "<a></b>", "<a x='1' x='2'/>", "<é/>", "<a>&amp</a>", "</a>", "<!DOCTYPE a><a/>"] {
-            assert_eq!(read_first_element(s), Read::Declined, "{s}");
         }
     }
 
     #[test]
     fn nesting_past_the_limit_is_declined() {
-        let deep = format!("{}{}", "<a>".repeat(MAX_DEPTH + 1), "</a>".repeat(MAX_DEPTH + 1));
-        assert_eq!(read_first_element(&deep), Read::Declined);
-        let fine = format!("{}{}", "<a>".repeat(MAX_DEPTH), "</a>".repeat(MAX_DEPTH));
-        assert!(matches!(read_first_element(&fine), Read::Element(_, n) if n == fine.len()));
-    }
-
-    #[test]
-    fn text_before_the_element_is_skipped_and_after_it_left() {
-        assert_eq!(read_first_element("  <a/><b/>"), Read::Element(el("a", &[], vec![]), 6));
-        assert_eq!(read_first_element("no tag"), Read::Incomplete);
+        let nested = |n: usize| parse_document(&format!("{}{}", "<a>".repeat(n), "</a>".repeat(n)), &mut || false);
+        assert_eq!(nested(MAX_DEPTH + 1), Ok(None));
+        assert!(matches!(nested(MAX_DEPTH), Ok(Some(_))));
     }
 }

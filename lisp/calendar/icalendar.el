@@ -234,9 +234,8 @@ EVERY weeks."
       (pcase-let ((`(,m ,d ,y) (calendar-gregorian-from-absolute day)))
         (make-decoded-time :year y :month m :day d)))))
 
-(defun icalendar--repeat-sexp (rule start stop)
-  "The diary sexp repeating RULE's frequency from decoded START, with
-ending decoded date STOP or nil."
+(defun icalendar--repeat-sexp (rule start)
+  "The diary sexp repeating RULE's frequency from decoded START."
   (let* ((every (max 1 (string-to-number (or (cdr (assoc "INTERVAL" rule)) "1"))))
          (date (icalendar--date start " "))
          (days (icalendar--bydays rule))
@@ -250,15 +249,18 @@ ending decoded date STOP or nil."
          (format "(and (memq (calendar-day-of-week date) '%S) (zerop (%% (/ (- (calendar-absolute-from-gregorian date) %d) 7) %d)))"
                  days (calendar-dayname-on-or-before 1 d0) every)))
       ("WEEKLY" (format "(diary-cyclic %d %s)" (* 7 every) date))
-      ("MONTHLY" (format "(diary-date %s)" (icalendar--date-args "t" (number-to-string (decoded-time-day start)) "t")))
-      ("YEARLY"
-       (let ((match (format "(diary-date %s)"
-                            (icalendar--date-args (number-to-string (decoded-time-month start))
-                                                  (number-to-string (decoded-time-day start))
-                                                  "t"))))
-         (if stop match
-           (format "(and (>= (calendar-extract-year date) %d) %s)"
-                   (decoded-time-year start) match)))))))
+      ((or "MONTHLY" "YEARLY")
+       (let* ((monthly (equal (cdr (assoc "FREQ" rule)) "MONTHLY"))
+              (month (decoded-time-month start))
+              (year (decoded-time-year start))
+              (match (icalendar--date-args (if monthly "t" (number-to-string month))
+                                           (number-to-string (decoded-time-day start)) "t")))
+         (cond ((= every 1) (format "(diary-date %s)" match))
+               (monthly
+                (format "(and (diary-date %s) (zerop (%% (- (+ (* 12 (calendar-extract-year date)) (calendar-extract-month date)) %d) %d)))"
+                        match (+ (* 12 year) month) every))
+               (t (format "(and (diary-date %s) (zerop (%% (- (calendar-extract-year date) %d) %d)))"
+                          match year every))))))))
 
 (defun icalendar--date-args (month day year)
   "MONTH DAY YEAR, strings, in `calendar-date-style''s order."
@@ -292,10 +294,13 @@ its times START-T to END-T."
                                  ""))))
     (cond (rule
            (let ((stop (icalendar--last rule start)))
-             (format "%%%%(and %s%s)%s" (icalendar--repeat-sexp rule start stop)
+             (format "%%%%(and %s%s)%s" (icalendar--repeat-sexp rule start)
                      (if stop (format " (diary-block %s %s)" (icalendar--date start " ")
                                       (icalendar--date stop " "))
-                       "")
+                       (format " (>= (calendar-absolute-from-gregorian date) %d)"
+                               (calendar-absolute-from-gregorian
+                                (list (decoded-time-month start) (decoded-time-day start)
+                                      (decoded-time-year start)))))
                      (if start-t (concat " " times) ""))))
           ((and (not start-t) end
                 (not (equal (icalendar--date start "/") (icalendar--date end "/"))))

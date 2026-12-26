@@ -4303,7 +4303,14 @@ This finishes the change group by accepting its changes as final."
 
 (defun cancel-change-group (handle)
   "Finish a change group made with `prepare-change-group' (which see).
-This finishes the change group by reverting all of its changes."
+This finishes the change group by reverting all of its changes.
+A buffer that visits a file and is unmodified is left as it is, for its
+text is the file's: it was reverted or saved within the group."
+  (dolist (elt handle)
+    (when (with-current-buffer (or (buffer-base-buffer (car elt)) (car elt))
+            (and buffer-file-name (not (buffer-modified-p))))
+      (accept-change-group (list elt))
+      (setq handle (remq elt handle))))
   (dolist (elt handle)
     (with-current-buffer (car elt)
       (setq elt (cdr elt))
@@ -5320,7 +5327,7 @@ See also `with-temp-buffer'."
   (declare (indent 1) (debug t))
   (let ((temp-file (make-symbol "temp-file"))
 	(temp-buffer (make-symbol "temp-buffer")))
-    `(let ((,temp-file ,file)
+    `(let ((,temp-file (expand-file-name ,file)) ; The buffer may read it otherwise.
            (,temp-buffer (generate-new-buffer " *temp file*" t)))
        (unwind-protect
 	   (prog1
