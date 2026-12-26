@@ -153,6 +153,9 @@ once ours had time to be read."
       (progn (sit-for 1) (let ((message-log-max nil)) (message "%s" old-message)))
     (unless error-occurred (message "Auto-saving...done"))))
 
+(defvar romacs--auto-save-list-warned nil
+  "The session list whose write failure was reported since the last success.")
+
 (defun romacs--do-auto-save (no-message current-only)
   "Save eligible buffers, then publish the whole session list."
   (let* ((oquit quit-flag)
@@ -172,14 +175,18 @@ once ours had time to be read."
                   (when (eq result 'failed) (setq failed t))))))
           (when (stringp auto-save-list-file-name)
             (condition-case err
-                (romacs--write-auto-save-list
-                 (romacs--auto-save-list-file)
-                 (mapconcat #'romacs--auto-save-list-entry (buffer-list) ""))
+                (progn
+                  (romacs--write-auto-save-list
+                   (romacs--auto-save-list-file)
+                   (mapconcat #'romacs--auto-save-list-entry (buffer-list) ""))
+                  (setq romacs--auto-save-list-warned nil))
               (error
                (setq failed t)
-               (display-warning 'auto-save
-                                (format "Auto-save list %s: %s" auto-save-list-file-name
-                                        (error-message-string err)) :error))))
+               (unless (equal romacs--auto-save-list-warned auto-save-list-file-name)
+                 (setq romacs--auto-save-list-warned auto-save-list-file-name)
+                 (display-warning 'auto-save
+                                  (format "Auto-save list %s: %s" auto-save-list-file-name
+                                          (error-message-string err)) :error)))))
           (when (and attempted (not no-message))
             (romacs--auto-save-say-done old-message failed)))
       (when oquit (setq quit-flag oquit)))

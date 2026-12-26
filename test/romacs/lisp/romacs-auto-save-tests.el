@@ -268,6 +268,23 @@ file named; and `auto-save-list-file-name' nil."
           (should (equal previous (romacs-auto-save-tests--bytes auto-save-list-file-name)))
           (should (= (length warnings) 2)))))))
 
+(ert-deftest romacs-auto-save-list-warns-once-until-a-successful-write ()
+  (romacs-auto-save-tests--with (a)
+    (with-current-buffer a
+      (set-buffer-modified-p nil)
+      (let ((auto-save-list-file-name (expand-file-name "list/saves" dir))
+            (blocker (expand-file-name "list" dir))
+            (warnings 0))
+        (cl-letf (((symbol-function 'display-warning) (lambda (&rest _) (cl-incf warnings))))
+          (dotimes (failure 2)
+            (write-region "block" nil blocker nil 'silent)
+            (dotimes (_ 3) (do-auto-save t t))
+            (should (= warnings (1+ failure)))
+            (delete-file blocker)
+            (do-auto-save t t)
+            (should (file-exists-p auto-save-list-file-name))
+            (delete-directory blocker t)))))))
+
 (ert-deftest romacs-auto-save-keeps-the-current-buffer-and-a-pending-quit ()
   (romacs-auto-save-tests--with (a)
     (with-temp-buffer

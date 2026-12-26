@@ -52,6 +52,20 @@
           (should (equal "new" (with-temp-buffer (insert-file-contents file) (buffer-string)))))))
     (should (equal (directory-files dir nil directory-files-no-dot-files-regexp) '("f")))))
 
+(ert-deftest romacs-replace-file-strict-rename-after-a-group-change ()
+  (romacs-replace-file-tests--with
+    (write-region "old" nil file nil 'silent)
+    (let ((stat (symbol-function 'file-attributes))
+          (inode (file-attribute-inode-number (file-attributes file))))
+      (cl-letf (((symbol-function 'file-attributes)
+                 (lambda (path &rest args)
+                   (let ((attrs (apply stat path args)))
+                     (when (equal path file) (cl-incf (nth 3 attrs)))
+                     attrs))))
+        (romacs-replace-file file (lambda () (insert "new"))))
+      (should-not (equal inode (file-attribute-inode-number (file-attributes file))))
+      (should (equal "new" (with-temp-buffer (insert-file-contents file) (buffer-string)))))))
+
 (ert-deftest romacs-replace-file-writable-in-a-read-only-directory ()
   (romacs-replace-file-tests--with
     (write-region "old" nil file nil 'silent)
@@ -77,6 +91,24 @@
       (should (= #o600 (file-modes file)))
       (should (equal "νέο" (with-temp-buffer (insert-file-contents file) (buffer-string))))
       (should (equal (directory-files dir nil directory-files-no-dot-files-regexp) '("f"))))))
+
+(ert-deftest romacs-replace-file-failed-mounted-copy-keeps-the-complete-file ()
+  (romacs-replace-file-tests--with
+    (write-region "old" nil file nil 'silent)
+    (let (recovery)
+      (cl-letf (((symbol-function 'rename-file)
+                 (lambda (from to &rest _)
+                   (signal 'file-error (list "Renaming" "Device or resource busy" from to))))
+                ((symbol-function 'copy-file)
+                 (lambda (from to &rest _)
+                   (setq recovery from)
+                   (write-region "cut" nil to nil 'silent)
+                   (signal 'file-error (list "Write error" "Disk full" to)))))
+        (let ((err (should-error (romacs-replace-file file (lambda () (insert "complete")) #o600 t)
+                                 :type 'file-error)))
+          (should (file-exists-p recovery))
+          (should (string-search recovery (error-message-string err)))
+          (should (equal "complete" (with-temp-buffer (insert-file-contents recovery) (buffer-string)))))))))
 
 (ert-deftest romacs-replace-file-long-name ()
   (romacs-replace-file-tests--with
