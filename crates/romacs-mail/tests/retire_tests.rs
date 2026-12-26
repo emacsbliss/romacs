@@ -306,3 +306,19 @@ fn a_file_taken_out_of_a_mail_stays_as_it_is() {
         assert!(std::fs::read(&path).expect("still there") == bytes, "{} is another mail's now", path.display());
     }
 }
+
+#[test]
+fn cli_send_reads_the_callers_relative_file() {
+    let mut home = Home::new();
+    home.serve();
+    let mut client = home.connect();
+    let account = json!({"name": "Me", "address": "me@example.org"});
+    client.call("configure", &json!({"root": home.at("Mail"), "accounts": [account]})).expect("configure");
+    let file = "relative-spool.eml";
+    std::fs::write(home.at(file), "To: refused@example.org\n\nHi\n").expect("spool");
+    let sent = home.command(&["send", "--from", "me@example.org", file])
+        .current_dir(home.dir.path()).output().expect("send");
+    let why = String::from_utf8_lossy(&sent.stderr);
+    assert!(!sent.status.success() && why.contains("refused@example.org"), "{why}");
+    assert!(home.at(file).is_file());
+}

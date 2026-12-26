@@ -309,6 +309,9 @@ fn cmd_send(args: &[String]) -> Result<(), MailError> {
     if path.is_empty() || from.is_empty() {
         return Err(MailError::Invalid("send requires --from ADDR PATH".into()));
     }
+    // The daemon opens and removes this path in its own working directory.
+    let path = std::path::absolute(path)?;
+    let path = path.to_str().ok_or_else(|| MailError::Invalid("send path is not UTF-8".into()))?;
     let mut client = connect(&socket_path)?;
     let res = client.call("send", &json!({ "path": path, "from": from }))?;
     println!("{res}");
