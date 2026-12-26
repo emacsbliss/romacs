@@ -4721,10 +4721,6 @@ See also `dabbrev-abbrev-char-regexp' and \\[dabbrev-completion].
 "Run BODY, suppressing only D-Bus errors unless `dbus-debug' is set.
 
 (fn &rest BODY)" nil t)
-(autoload 'dbus-monitor "dbus"
-"Report that BUS cannot be monitored without a transport.
-
-(fn &optional BUS)" t)
 (register-definition-prefixes "dbus" '("dbus-"))
 
 

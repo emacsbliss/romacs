@@ -15,8 +15,15 @@
                             :urgency 'critical :actions '("open" "Open"))
       (should (equal command '("notify-send" "--app-name=Romacs" "--expire-time=0"
                                "--urgency=critical" "--" "-title" "-body")))
+      (notifications-notify :title "Update" :urgency 'unknown)
+      (should (member "--urgency=normal" command))
       (should-not (notifications-close-notification 1))
       (should-not (notifications-get-capabilities)))))
+
+(ert-deftest package-compat-notifications-missing-helper ()
+  (require 'notifications)
+  (let ((system-type 'gnu/linux) (exec-path nil))
+    (should-not (notifications-notify :title "Update"))))
 
 (ert-deftest package-compat-dbus-probes-and-errors ()
   (should-not (dbus-list-activatable-names))

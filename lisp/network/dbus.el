@@ -69,12 +69,6 @@
 (defalias 'dbus-get-property #'dbus--unavailable)
 (defalias 'dbus-set-property #'dbus--unavailable)
 
-;;;###autoload
-(defun dbus-monitor (&optional bus)
-  "Report that BUS cannot be monitored without a transport."
-  (interactive)
-  (dbus-register-monitor bus))
-
 (defun dbus--absent (&rest _args)
   "Return nil for a discovery query without a bus."
   nil)
@@ -91,29 +85,6 @@
 (defalias 'dbus-ping #'dbus--absent)
 (defalias 'dbus-get-all-properties #'dbus--absent)
 (defalias 'dbus-get-all-managed-objects #'dbus--absent)
-(defalias 'dbus-introspect #'dbus--absent)
-(defalias 'dbus-introspect-xml #'dbus--absent)
-(defalias 'dbus-introspect-get-node-names #'dbus--absent)
-(defalias 'dbus-introspect-get-interface-names #'dbus--absent)
-(defalias 'dbus-introspect-get-interface #'dbus--absent)
-(defalias 'dbus-introspect-get-method-names #'dbus--absent)
-(defalias 'dbus-introspect-get-method #'dbus--absent)
-(defalias 'dbus-introspect-get-signal-names #'dbus--absent)
-(defalias 'dbus-introspect-get-signal #'dbus--absent)
-(defalias 'dbus-introspect-get-property-names #'dbus--absent)
-(defalias 'dbus-introspect-get-property #'dbus--absent)
-(defalias 'dbus-introspect-get-annotation-names #'dbus--absent)
-(defalias 'dbus-introspect-get-annotation #'dbus--absent)
-(defalias 'dbus-introspect-get-argument-names #'dbus--absent)
-(defalias 'dbus-introspect-get-argument #'dbus--absent)
-
-(defun dbus-introspect-get-all-nodes (_bus _service path)
-  "Return just PATH since no children can be discovered."
-  (list path))
-
-(defun dbus-introspect-get-signature (_bus _service _path _interface _name &optional _direction)
-  "Return the empty signature when no arguments can be discovered."
-  "")
 
 (defun dbus-string-to-byte-array (string)
   "Transform STRING to list (:array :byte C1 :byte C2 ...).
