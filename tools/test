@@ -372,14 +372,8 @@ def filters(what):
 
 def plan(run, args, paths):
     """(the Nextest expression, the ERT files, the Python files, the linters as `check' takes them) RUN runs, for PATHS that changed."""
-    every = {package['name'] for package in run.packages}
-    new = {path for path in paths if python_tests.NAME.search(path) and not path.startswith(python_tests.OUTSIDE)
-           and (ROOT / path).is_file() and 'unittest' in (ROOT / path).read_text(errors='replace')}  # Git may not know it yet.
-    python = python_tests.unowned(ROOT, sorted(new.union(python_tests.test_files(ROOT))))
-    if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
-        return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
     if run.mode == 'only':
-        files = [Path(name).resolve(strict=True) for name in args.what if name.endswith(('.el', '.py'))]
+        files = dict.fromkeys(Path(name).resolve(strict=True) for name in args.what if name.endswith(('.el', '.py')))
         python = [str(path.relative_to(ROOT)) for path in files if path.suffix == '.py']
         runners = owned(python)
         run.choose(args.package and {*args.package, *runners.values()})
@@ -388,7 +382,11 @@ def plan(run, args, paths):
             rust = f"({' + '.join(f'package(={name})' for name in args.package)}) & ({rust})"
         return (' + '.join([*[rust] * bool(rust), *runners]),
                 [path for path in files if path.suffix == '.el'],
-                [path for path in python if path not in python_tests.ELSEWHERE], [])
+                python_tests.unowned(ROOT, python, focused=True), [])
+    every = {package['name'] for package in run.packages}
+    python = python_tests.unowned(ROOT, python_tests.test_files(ROOT, paths))
+    if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
+        return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
     packages, lisp, notes = reached(paths, run.mode == 'quick')
     rust = 'all()' if packages is None else packages and f"rdeps(/^({'|'.join(sorted(packages))})$/)"
     if run.mode == 'quick':

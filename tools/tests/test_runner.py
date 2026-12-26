@@ -266,6 +266,22 @@ class Runner(unittest.TestCase):
                     self.assertEqual((packages, own, workspace), rust)  # Cargo refuses a target no package has,
                     self.assertEqual('--lib' in args, bool(own))  # and `--lib' where none has a library.
 
+    def test_only_runs_each_named_file_once_during_an_unrelated_deletion(self):
+        """Overlapping globs double-count bodies, and a removed suite can block a different test entirely."""
+        path = 'tools/tests/test_plant.py'
+        result = self.run_test(0, 'only', LISP_TEST, './' + LISP_TEST, path, './' + path)
+        self.assertEqual([(s['stage'], s['tests']) for s in result['stages']],
+                         [('build', 0), ('ert', 1), ('python', 1)])
+        (self.root / path).unlink()
+        self.run_test(0, 'only', LISP_TEST)
+
+    def test_only_rejects_an_owner_that_dropped_its_named_suite(self):
+        """A renamed Rust host silently leaves the requested Python tests out."""
+        name = 'tools/tests/test_module_ert.py'
+        write(self.root, python_tests.ELSEWHERE[name], '// no suite\n')
+        result = self.run_test(2, 'only', name)
+        self.assertIn(name, result['reason'])
+
     def test_a_package_limits_the_filters_and_not_the_tests_of_named_python_files(self):
         """A filter that also runs the tests of the package a named Python file brings in."""
         path, term = 'tools/tests/test_module_ert.py', '((binary_id(romacs-vm-gui::all)) & test(/^module_ert::/))'
@@ -337,6 +353,7 @@ class Runner(unittest.TestCase):
 
     def test_quick_runs_a_python_test_git_does_not_know_yet(self):
         """A new failing test that ends green until it is added."""
+        (self.root / 'tools/tests/test_plant.py').unlink()
         write(self.root, 'tools/tests/test_new.py', PYTHON_TEST % False)
         self.assertEqual(self.run_test(1, 'quick')['stages'][0]['failed'], ['tools/tests/test_new.py'])
 

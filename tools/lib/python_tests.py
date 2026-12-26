@@ -80,21 +80,26 @@ class Row(NamedTuple):
     why: str | None = None  # Why the file, or the rest of it, has no verdict.
 
 
-def test_files(root):
-    """The tracked unittest files under ROOT, as root-relative paths."""
-    listed = [os.fsdecode(name) for name in
-              subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z']).split(b'\0')]
-    return sorted(path for path in listed
+def test_files(root, edits=()):
+    """Tracked unittest files, accounting for additions and deletions among EDITS."""
+    listed = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z']).split(b'\0')
+    changed = set(edits)
+    return sorted(path for path in changed.union(map(os.fsdecode, listed))
                   if NAME.search(path) and not path.startswith(OUTSIDE)
+                  and (path not in changed or (root / path).is_file())
                   and 'unittest' in (root / path).read_text(errors='replace'))
 
 
-def unowned(root, files):
+def unowned(root, files, *, focused=False):
     """FILES no other runner owns; an ELSEWHERE entry whose file or runner
-    is gone, or whose runner does not name it, is an error."""
+    is gone, or whose runner does not name it, is an error. For a focused
+    request check only the owners of the named files."""
     for path, runner in ELSEWHERE.items():
+        if focused and path not in files:
+            continue
         runner_text = (root / runner).read_text() if (root / runner).is_file() else ''
-        if path not in files or Path(path).stem not in runner_text:
+        if (path not in files or Path(path).stem not in runner_text
+                or focused and 'unittest' not in (root / path).read_text(errors='replace')):
             raise ValueError(f'{path}: listed as run by {runner}, which does not run it')
     return [path for path in files if path not in ELSEWHERE]
 
