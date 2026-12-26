@@ -120,6 +120,8 @@ pub(super) struct DisplayState {
     walks: BTreeMap<u64, shown_rows::Walk>,
     #[snapshot(fresh)]
     films: films::Films,
+    #[snapshot(fresh)]
+    glows: blocks::Glows,
     /// Each window's key and point in `shown` when a frame last skipped the
     /// hooks (`Vm::defer_parse`), until the hooks run: they are told what
     /// changed since they last ran.

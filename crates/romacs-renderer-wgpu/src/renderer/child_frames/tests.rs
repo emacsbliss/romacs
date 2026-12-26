@@ -48,7 +48,7 @@ fn outlined_block(child: &FrameGlyphBuffer) -> TextBlock {
 
 #[test]
 fn child_paints_that_need_a_picture() {
-    use romacs_display_protocol::{FrameGlyphBuilder, Ground, RoundedFill, Selected};
+    use romacs_display_protocol::{FrameGlyphBuilder, Ground, RoundedFill, Selected, frame_glyphs::BoxLight};
 
     type Case = (&'static str, fn(&mut FrameGlyphBuffer), bool);
     let cases: &[Case] = &[
@@ -70,6 +70,12 @@ fn child_paints_that_need_a_picture() {
         ("selected box", |c| {
             let selected = Some(Selected { row: 1, buffer: None });
             c.blocks = vec![TextBlock { selected, ..outlined_block(c) }].into();
+        }, true),
+        ("light", |c| {
+            let glow = romacs_motion::Glow::new(std::time::Duration::from_millis(300), &[(0.0, 1.0)]).unwrap();
+            let bounds = Rect::new(0.0, 0.0, 40.0, 20.0);
+            c.glows.lights.push(BoxLight { bounds, clip: bounds, radius: 4.0, within: None, colour: Color::WHITE,
+                lit: romacs_motion::Lit { glow: glow.into(), once: None } });
         }, true),
         ("nested fill", |c| {
             let outer = outlined_block(c);

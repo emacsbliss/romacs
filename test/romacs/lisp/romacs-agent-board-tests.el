@@ -728,7 +728,12 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         ;; The card says which worker waits.
         (should (string-search "a worker asks: Worker" (buffer-substring (point) (cdr (romacs-list-row-bounds)))))
         (romacs-list-goto "b")
-        (should-not (romacs-agent-board-tests--box-face (get-text-property (point) 'romacs-block)))))))
+        (romacs-list-highlight)
+        ;; One that asks for nothing has the same card, unseen: a light on
+        ;; the row fills it, not the row's text.
+        (let ((own (cdr (get-text-property (point) 'romacs-block))) (chosen (cdr (overlay-get romacs-list--selection-ov 'romacs-block))))
+          (should (eq (plist-get own :face) 'default))
+          (dolist (key '(:id :radius :bleed)) (should (equal (plist-get own key) (plist-get chosen key)))))))))
 
 (ert-deftest romacs-agent-board-empty-is-two-calm-lines-under-a-blank-one ()
   ;; Room under the header, the state in the text's own colour, one quiet

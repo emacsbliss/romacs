@@ -9,7 +9,7 @@ use super::paint::color_pass;
 use super::scissor::SurfaceScissor;
 use crate::vertex::{RectVertex, RoundedRectVertex};
 use romacs_display_protocol::{RootSurfaceRect, TextBlock};
-use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
+use romacs_display_protocol::frame_glyphs::{FrameGlyphBuffer, Glows};
 use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
 
@@ -93,7 +93,7 @@ impl<'a> PreparedChildFrame<'a> {
         // Name every field so adding a paint requires deciding whether
         // it blends over the parent or needs a private destination.
         let FrameGlyphBuffer {
-            background_alpha, rows, blocks, rounded_fills, border_width, layer,
+            background_alpha, rows, blocks, rounded_fills, glows, border_width, layer,
             // Geometry, input and identity carry no paint.
             width: _, height: _, char_width: _, char_height: _, font_pixel_size: _,
             presentation_id: _, frame_placement: _, pointer_passthrough: _, layout_identity: _,
@@ -106,15 +106,17 @@ impl<'a> PreparedChildFrame<'a> {
             // Panes and busy marks belong to the root.
             panes: _, busy_logo_text_area: _, busy_logo_owner_areas: _,
             busy_logo_foreground: _, busy_caption: _, busy_plate: _,
-            // Cursor and motion ink blend over. Afterglow uses the same
-            // box pass as blocks, which omits fills for ink_only.
-            window_cursors: _, cursor_blinked_off: _, motion_overlays: _, afterglow: _,
+            // Cursor and motion ink blend over.
+            window_cursors: _, cursor_blinked_off: _, motion_overlays: _,
         } = child;
+        // What a selection leaves glowing is drawn beside a selected box
+        // alone, and that box needs a picture itself.
+        let Glows { selections: _, lights } = glows;
         if super::is_opaque(*background_alpha) {
             return false;
         }
-        // Rounded backgrounds replace even in an ink_only pass.
-        if !rounded_fills.is_empty() {
+        // Rounded backgrounds and light replace even in an ink_only pass.
+        if !rounded_fills.is_empty() || !lights.is_empty() {
             return true;
         }
         let content = !rows.is_empty() || !blocks.is_empty();
@@ -426,7 +428,7 @@ impl WgpuRenderer {
             self.child_chrome(target, logical, &chrome, scissor);
         }
         if let Some(scissor) = scissor
-            && (!child.is_empty() || !child.window_cursors.is_empty() || !child.blocks.is_empty() || !child.rounded_fills.is_empty()) {
+            && (!child.is_empty() || !child.window_cursors.is_empty() || !child.blocks.is_empty() || !child.rounded_fills.is_empty() || !child.glows.lights.is_empty()) {
             let content = ChildContent {
                 surface,
                 offset,

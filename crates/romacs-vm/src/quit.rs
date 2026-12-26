@@ -183,13 +183,8 @@ pub(crate) fn clock() -> u64 {
     clock_at(EventTime::from_observed_instant(crate::host::monotonic()))
 }
 
-fn epoch(now: EventTime) -> EventTime {
-    static EPOCH: std::sync::OnceLock<EventTime> = std::sync::OnceLock::new();
-    *EPOCH.get_or_init(|| now)
-}
-
 fn clock_at(now: EventTime) -> u64 {
-    u64::try_from(now.saturating_since(epoch(now)).as_nanos()).unwrap_or(u64::MAX)
+    u64::try_from(now.on_clock().as_nanos()).unwrap_or(u64::MAX)
 }
 
 impl QuitSignal {

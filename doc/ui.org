@@ -900,7 +900,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:gap=         | Pixels kept free outside the box, given as a =:pad= is (below)                |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
 | =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
-| =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below); any other value says nothing |
+| =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below), or a glow (=define-glow=); any other value says nothing |
 | =:bleed=       | =N= or =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 
 A background in the text's own faces, the region for one, draws over the
@@ -1024,6 +1024,31 @@ red.
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,
   =romacs-ui-flash=.
 
+* Light on boxes (=define-glow=)
+
+A glow is light that rises and falls behind text, in a face's foreground.
+=(romacs-ui-glow BEG END 'romacs-flash)= lights what just changed, once, and
+answers the overlay, or nil where nothing moves.  =define-glow= makes one of
+your own from keys, each a share of its length and how light it is then:
+
+#+begin_src emacs-lisp
+(define-glow 'my-heartbeat :ms 1400
+  :keys '((0 0) (0.08 0.3) (0.2 0.05) (0.3 0.22) (0.55 0)))
+(insert (propertize "deploying" 'romacs-block '(romacs-block :face success :motion my-heartbeat)))
+#+end_src
+
+- A block's =:motion= is a glow's name, which goes over and over, or =(NAME
+  START [MS])=, once from START on =romacs-motion-now=.
+- The light has no shape of its own.  In each window it takes that of the box
+  its text has: all of it, the lines it covers or the part of a line, inside
+  the box's round corners; and with no box that of the text.  It lies over the
+  backgrounds of the text and under its characters, and moves no row.
+- A light is its text: deleted or redrawn, it is gone.  Whoever draws its text
+  again lights it again with the START it had, and it goes on where it was.
+- A frame of light walks no text and is one draw however many there are.  Out
+  of sight, unfocused or with motion reduced it asks for none, and one that
+  ended leaves nothing.  =romacs-motion-report= counts the frames as =lights=.
+
 * Reusable GPU motion (=romacs-ui-motion=)
 
 =lisp/ui/romacs-ui-motion.el= registers lisp/ui/romacs-animate.el's overlaid
@@ -1035,7 +1060,6 @@ frame, and they draw in root windows and visible child frames alike.
 | =romacs-ui-mark-insert=       | =COLS= x =ROWS= cells, an =R=    | =(mark STYLE EPOCH FACE ACCENT-FACE)=     |
 | =romacs-ui-rule-sweep-insert= | =COLS= =─=                       | =(rule-sweep EPOCH FACE ACCENT LOOPING)=  |
 | =romacs-ui-beacon-insert=     | =●=                            | =(beacon EPOCH FACE)=                     |
-| =romacs-ui-flash=             | nothing: over existing text  | =(flash EPOCH FACE DURATION-MS)=          |
 
 - A block anchors on a character it inserted, never on a stretch: the GPU
   finds the block by that character's glyph.  The mark's filler cells are
@@ -1051,10 +1075,6 @@ frame, and they draw in root windows and visible child frames alike.
   7px GPU dot at rest, asking for no frames, for a settled or idle one.
 - A child frame the render pass skips (moved off its parent, faded out)
   takes its overlays out of view: they ask for no frames until it shows.
-- A buffer has one flash: a new one replaces the last, and a timer stops
-  it once it settled, unless a later flash took its place; a new major
-  mode stops it and its timer.  A flash over a tab ends where its text
-  does: a stretch counts the columns its width holds.
 - =romacs-ui-floating-badge= shows a compact =card= layer at the workspace
   window's top right: a 2 x 1 mark, a title, a rule and muted text.  It
   eases in as every new layer does (120 ms), and its mark moves on the GPU

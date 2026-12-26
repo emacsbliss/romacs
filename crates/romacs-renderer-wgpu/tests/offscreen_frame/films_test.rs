@@ -57,7 +57,7 @@ fn frame(rows: Vec<PlacedRow>, scale: f32, identity: u64) -> FrameGlyphBuffer {
     frame
 }
 
-fn grid() -> Grid { Grid::new(60.try_into().unwrap(), 33.try_into().unwrap()) }
+pub(super) fn grid() -> Grid { Grid::new(60.try_into().unwrap(), 33.try_into().unwrap()) }
 
 /// FRAME drawn AT then, moving or still, through ROWS, or whole from an
 /// empty atlas. The pixels; pictures written, bytes uploaded, glyphs walked
@@ -66,7 +66,7 @@ fn draw(h: &mut Harness, rows: Option<&mut RowCache>, frame: &FrameGlyphBuffer, 
         -> (Vec<u8>, [u64; 4], Option<Change<Duration>>) {
     let counts = || [cost::FILM_WRITES, cost::BYTES_UPLOADED, cost::GLYPHS_WALKED, cost::ROOT_REPLAYS].map(call_count::of);
     let (mapping, (texture, view)) = (mapping_for_scale(frame, W, H, scale), make_tex(&h.renderer, "films"));
-    h.renderer.set_play_time(PlayTime { grid: grid(), at, moving });
+    h.renderer.set_play_time(PlayTime { grid: grid(), at, clock: at, moving });
     h.renderer.set_scale_factor(scale);
     h.atlas.set_scale_factor(scale);
     h.atlas.set_current_frame_fonts(frame.font_bindings());
@@ -79,7 +79,7 @@ fn draw(h: &mut Harness, rows: Option<&mut RowCache>, frame: &FrameGlyphBuffer, 
         h.renderer.render_frame_glyphs(&view, frame, &mut atlas, mapping, true);
     }
     let after = counts();
-    (read_tex(&h.renderer, &texture), std::array::from_fn(|at| after[at] - before[at]), h.renderer.take_play_wait())
+    (read_tex(&h.renderer, &texture), std::array::from_fn(|at| after[at] - before[at]), h.renderer.take_play_waits().films)
 }
 
 fn cursor(frame: &mut FrameGlyphBuffer, width: f32) {
@@ -216,7 +216,7 @@ fn a_film_clipped_away_in_a_child_frame_asks_for_no_frame() {
         let end = (30.0_f32 * scale + 0.5).floor() / scale;
         let wait = |h: &mut Harness, left: f32| {
             let (_, view) = make_tex(&h.renderer, "clipped");
-            h.renderer.set_play_time(PlayTime { grid: grid(), at: TICK, moving: true });
+            h.renderer.set_play_time(PlayTime { grid: grid(), at: TICK, clock: TICK, moving: true });
             h.atlas.set_current_frame_fonts(root.font_bindings());
             h.renderer.begin_frame_submission();
             h.renderer.render_frame_rows(&view, &root, &mut h.atlas, &mut RowCache::default(), mapping_for_scale(&root, W, H, scale), false);
@@ -224,7 +224,7 @@ fn a_film_clipped_away_in_a_child_frame_asks_for_no_frame() {
             let prepared = PreparedChildFrame::new(&child, scale, SnapshotSize::new(W, H).unwrap(), None).unwrap();
             h.renderer.render_child_frame_prepared(&view, prepared, 20.0, 10.0, clip, (&mut h.atlas, Some(&mut GlyphPicture::default())), false, 0.0, false, 0, 0.0, 0.0);
             h.renderer.finish_frame_submission();
-            h.renderer.take_play_wait()
+            h.renderer.take_play_waits().films
         };
         assert_eq!(wait(&mut h, end), None, "wholly clipped at {scale}");
         assert!(wait(&mut h, end - 1.0 / scale).is_some(), "a pixel shows at {scale}");
@@ -243,7 +243,7 @@ fn a_child_frame_ticks_with_its_root() {
     let (mut kept, mut picture) = (RowCache::default(), GlyphPicture::default());
     let both = |h: &mut Harness, kept: Option<(&mut RowCache, &mut GlyphPicture)>, at: u32| {
         let (texture, view) = make_tex(&h.renderer, "both");
-        h.renderer.set_play_time(PlayTime { grid: grid(), at: TICK * at, moving: true });
+        h.renderer.set_play_time(PlayTime { grid: grid(), at: TICK * at, clock: TICK * at, moving: true });
         h.atlas.set_current_frame_fonts(root.font_bindings());
         let counts = || [cost::FILM_WRITES, cost::GLYPHS_WALKED, cost::CHILD_REPLAYS].map(call_count::of);
         let before = counts();
