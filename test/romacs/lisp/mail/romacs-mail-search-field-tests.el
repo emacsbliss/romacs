@@ -105,8 +105,13 @@ rows and columns: rows read again may have less text before them."
        (lambda ()
          (with-selected-window other
            (switch-to-buffer (get-buffer-create "*scratch*"))
-           (romacs-mail-search-field-tests--list "*")
+           (use-local-map (define-keymap "s" #'romacs-mail-search))
+           ;; What was shown as it was typed is that list from then on.
+           (romacs-mail-search-field-tests--type "s * <f5> RET")
+           (set-buffer (window-buffer))
+           (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
            (setq taken (current-buffer))
+           (should-not romacs-mail-search-typing-over)
            (should-not (eq taken first))
            (should (= 20 (length (romacs-list-shown-rows)))))
          (with-selected-window window
@@ -257,6 +262,7 @@ rows and columns: rows read again may have less text before them."
         (romacs-mail-desktop-tests--show buffer)
         (should (romacs-mail-e2e--wait (lambda () (not (romacs-desktop-view-recipe)))))
         (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+        (should (equal (romacs-mail-search-field-tests--field) "*"))
         (should (equal (cdr (romacs-mail-search-field-tests--view)) (cdr before)))))))
 
 ;; Red when a list that no window showed as it was made has its field as wide as
