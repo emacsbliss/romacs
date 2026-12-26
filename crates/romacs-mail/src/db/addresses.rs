@@ -81,7 +81,11 @@ impl Contact {
         let Some(((_, address), _)) = self.senders.first_key_value() else {
             let role = if self.sent.is_some() { Role::SentTo } else { Role::IncomingOnly };
             let mut entry = self.sent.or(self.received)?;
-            entry.name = display_name(&entry.name).to_owned();
+            let name = display_name(&entry.name);
+            if name.len() != entry.name.len() {
+                let cleaned = name.to_owned();
+                entry.name = cleaned;
+            }
             return Some(Person::new(entry, role));
         };
         let mut entry = Address { name: String::new(), address: address.clone(), count: 0 };
