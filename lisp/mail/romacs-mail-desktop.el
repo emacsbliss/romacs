@@ -66,15 +66,35 @@ index to read."
    (if err (format "Mail could not be searched: %s" (romacs-mail-error-text err))
      "The mail index cannot be opened: it is missing or unreadable.")))
 
+(defun romacs-mail-desktop--spot (spot now)
+  "SPOT (`romacs-list-rows-spot') of a thread that has the number NOW, or that
+is gone if nil: point goes where its date puts it."
+  (pcase spot
+    (`(,_ (,(and date (pred identity)) ,was) . ,rest) `(,(or now -1) (,date ,(or now was)) . ,rest))))
+
+(defun romacs-mail-desktop-windows ()
+  "Where each window that shows this list is, for `romacs-mail-desktop-show-rows':
+the spot there and the name of its thread."
+  (list :windows (mapcar (pcase-lambda (`(,where . ,spot))
+                           (list where spot (if (windowp where) (romacs-mail-point-name where)
+                                              (save-excursion (when (eq where 'mark) (goto-char (mark t))) (romacs-mail-point-name)))))
+                         (cdr (romacs-list-rows-spots)))))
+
 (defun romacs-mail-desktop-show-rows (source how number)
   "Show SOURCE's threads with point where HOW, nil for a new list, has it.
-HOW's :spot has the number the index gave that thread, and :thread its
-name: NUMBER gives the number it has in SOURCE, or nil, and point goes
-where the saved date puts it."
-  (pcase-let* ((`(,_ (,date ,was) . ,rest) (plist-get how :spot)) (name (plist-get how :thread))
-               (now (and name (funcall number name))))
+HOW's :spot has the number the index gave that thread, and :thread its name,
+or :windows both for each window (`romacs-mail-desktop-windows').  NUMBER gives
+the number a name has in SOURCE, or nil, and point goes where the saved date
+puts it."
+  (let* ((name (plist-get how :thread)) (now (and name (funcall number name))))
     (when (romacs-desktop-view-recipe) (romacs-mail-point-reset name))
-    (romacs-list-rows-show source nil (and date `(,(or now -1) (,date ,(or now was)) . ,rest)))))
+    (romacs-list-rows-show
+     source nil
+     (if-let* ((windows (plist-get how :windows)))
+         (cons :windows (cl-loop for (where spot name) in windows
+                                 for now = (romacs-mail-desktop--spot spot (and name (funcall number name)))
+                                 when now collect (cons where now)))
+       (romacs-mail-desktop--spot (plist-get how :spot) now)))))
 
 ;;; Messages in a buffer that shows several
 

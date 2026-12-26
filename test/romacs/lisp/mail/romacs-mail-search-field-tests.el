@@ -1,0 +1,278 @@
+;;; romacs-mail-search-field-tests.el --- The field over a list of threads -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Searches and filters are typed by their keys over lists of a real daemon
+;; with a private index of invented mail.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-identity-tests)
+  (require 'romacs-mail-home-tests))
+
+(defvar romacs-mail-search-field-tests--wrong nil "What went wrong under a key of `--type'.")
+
+(defun romacs-mail-search-field-tests--mails (count)
+  "COUNT mails, each its own thread, every tenth about boats and the rest lamps."
+  (cl-loop for n from 100 below (+ 100 count)
+           collect (list (number-to-string n) (format "m%d" n) (format "%s %d" (if (zerop (% n 10)) "Boats" "Lamps") n))))
+
+(defmacro romacs-mail-search-field-tests--with (count &rest body)
+  "BODY where Mail has COUNT threads, and a list of all is in the one window."
+  (declare (indent 1) (debug t))
+  `(let ((romacs-mail-find-live-delay 0) (romacs-mail-query-history nil) (enable-recursive-minibuffers t))
+     (romacs-mail-identity-tests--with (romacs-mail-search-field-tests--mails ,count)
+       (romacs-mail-search-field-tests--list "*")
+       ,@body)))
+
+(defun romacs-mail-search-field-tests--settled-p ()
+  "Whether this list shows what it was last asked."
+  (and romacs-mail-search--source (romacs-mail-search-state-settled-p romacs-mail-search--state)))
+
+(defun romacs-mail-search-field-tests--list (query)
+  "Show the list of QUERY, whole."
+  (romacs-mail-search query)
+  (set-buffer (window-buffer))
+  (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p)))
+
+(defun romacs-mail-search-field-tests--type (keys &rest does)
+  "Type KEYS, where each <f6> does the next of DOES, a function, and <f5>
+waits until the list in the window asked from shows what is typed."
+  (setq romacs-mail-search-field-tests--wrong nil)
+  (cl-flet ((key (do) (lambda () (interactive)
+                        (condition-case err (funcall do) ((error quit) (push err romacs-mail-search-field-tests--wrong))))))
+    (minibuffer-with-setup-hook
+        (lambda ()
+          (local-set-key [f5] (key (lambda ()
+                                     (let ((window (minibuffer-selected-window)))
+                                       (should (romacs-mail-e2e--wait
+                                                (lambda () (with-current-buffer (window-buffer window)
+                                                             (romacs-mail-search-field-tests--settled-p)))))))))
+          (local-set-key [f6] (key (lambda () (funcall (pop does))))))
+      (condition-case nil (execute-kbd-macro (kbd keys)) (quit nil))))
+  (should-not romacs-mail-search-field-tests--wrong))
+
+(defun romacs-mail-search-field-tests--subjects ()
+  "The first words of the subjects this list shows, each once."
+  (delete-dups (cl-loop for row in (romacs-list-shown-rows) for text = (aref (plist-get row :cells) 4)
+                        collect (and (string-match "Boats\\|Lamps" text) (match-string 0 text)))))
+
+(defun romacs-mail-search-field-tests--field ()
+  "What the field over this list says, or nil without one."
+  (when (< (point-min) (romacs-list-rows--from))
+    (string-trim (buffer-substring-no-properties (point-min) (1- (romacs-list-rows--from))) "[^[:alnum:]*]+")))
+
+(defun romacs-mail-search-field-tests--view (&optional window)
+  "All there is of WINDOW's view that a search given up must leave.  Places are
+rows and columns: rows read again may have less text before them."
+  (let ((window (or window (selected-window))))
+    (with-current-buffer (window-buffer window)
+      (cl-flet ((place (at) (and at (save-excursion (goto-char at)
+                                                    (list (or (get-text-property (pos-bol) 'romacs-list-id) (pos-bol)) (- at (pos-bol)))))))
+        (list (current-buffer) (place (window-start window)) (window-vscroll window t) (place (window-point window))
+              (place (mark t)) mark-active
+              (romacs-mail-search-state-query romacs-mail-search--state) (romacs-mail-search-filtered-p)
+              (romacs-mail-search-state-total romacs-mail-search--state) (romacs-mail-search-field-tests--field))))))
+
+(defun romacs-mail-search-field-tests--same (keys &rest does)
+  "Type KEYS with DOES and check that every window is as it was, with no prompt."
+  (let ((views (mapcar #'romacs-mail-search-field-tests--view (window-list))))
+    (apply #'romacs-mail-search-field-tests--type keys does)
+    (should-not (active-minibuffer-window))
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (should (equal (cons keys (mapcar #'romacs-mail-search-field-tests--view (window-list))) (cons keys views)))))
+
+(defun romacs-mail-search-field-tests--scroll-to (row)
+  "Have the selected window begin with ROW, counted from 0, and point there."
+  (goto-char (romacs-list-rows--from))
+  (forward-line row)
+  (set-window-start nil (point))
+  (set-window-point nil (point))
+  (romacs-mail-point-seen))
+
+;;; Whose a list is
+
+;; Red when a search accepted elsewhere takes the list a filter is being typed
+;; over, and `*' then tags what that prompt does not say.
+(ert-deftest romacs-mail-search-field-a-list-typed-over-is-not-taken ()
+  (romacs-mail-search-field-tests--with 20
+    (let ((first (current-buffer)) (window (selected-window)) (other (split-window)) (taken nil))
+      (romacs-mail-search-field-tests--type
+       "/ boats <f5> <f6> C-g"
+       (lambda ()
+         (with-selected-window other
+           (switch-to-buffer (get-buffer-create "*scratch*"))
+           (romacs-mail-search-field-tests--list "*")
+           (setq taken (current-buffer))
+           (should-not (eq taken first))
+           (should (= 20 (length (romacs-list-shown-rows)))))
+         (with-selected-window window
+           (should (equal (romacs-mail-search-field-tests--subjects) '("Boats")))
+           (goto-char (romacs-list-rows--from))
+           (romacs-mail-point-seen)
+           (romacs-mail-tag-all '(("probe"))))
+         (should (length= (romacs-mail-identity-tests--tagged "probe") 2))))
+      (should taken)
+      ;; Nobody types there any more: it is the one of its words again.
+      (with-selected-window other
+        (romacs-mail-search-field-tests--list "*")
+        (should (eq (current-buffer) first))))))
+
+;; Red when a list is claimed only by the first key that changes what it shows.
+(ert-deftest romacs-mail-search-field-a-second-reader-is-refused-from-the-start ()
+  (romacs-mail-search-field-tests--with 20
+    (let ((window (selected-window)))
+      (dolist (keys '("/ <f6> C-g" "l <f6> C-g" "E <f6> C-g" "s <f6> C-g"))
+        (romacs-mail-search-field-tests--same
+         keys
+         (lambda ()
+           (with-selected-window window
+             (dolist (command '(romacs-mail-search-filter romacs-mail-search-edit romacs-mail-search))
+               (should-error (call-interactively command) :type 'user-error))
+             (should-error (romacs-mail-search-filter-by-tag "inbox") :type 'user-error)))))
+      ;; An error that ends the reading frees it too.
+      (cl-letf (((symbol-function 'romacs-mail-read-query) (lambda (&rest _) (error "No"))))
+        (dolist (command '(romacs-mail-search-filter romacs-mail-search-edit romacs-mail-search))
+          (should-error (call-interactively command))
+          (should-not romacs-mail-search-typing-over))))))
+
+;;; What size it takes
+
+;; Red when the size of the field is only carried by a list that was shown.
+(ert-deftest romacs-mail-search-field-a-list-has-the-size-of-its-field ()
+  (romacs-mail-home-tests--with-search
+    (let ((sizes nil))
+      (pcase-dolist (`(,zoom . ,keys) '((2 . "s x RET") (0 . "s x <f5> RET") (2 . "s RET") (1 . "s x <f5> <f6> RET") (2 . "s x <f5> RET")))
+        (with-current-buffer home (text-scale-set zoom))
+        (search keys (lambda () (kill-buffer (preview))))
+        (push (with-current-buffer (window-buffer window) (list keys (romacs-ui-zoom))) sizes)
+        (set-window-buffer window home)
+        (set-buffer home))
+      (should (equal (nreverse sizes) '(("s x RET" 2) ("s x <f5> RET" 0) ("s RET" 2) ("s x <f5> <f6> RET" 1) ("s x <f5> RET" 2))))
+      ;; One opened by no field keeps its own.
+      (romacs-mail-search "x")
+      (with-current-buffer (window-buffer window) (should (= (romacs-ui-zoom) 2))))))
+
+;;; Given up
+
+;; Red when C-g leaves another row, start, filter or mark in any window, or a
+;; field scrolled away stays brought back.
+(ert-deftest romacs-mail-search-field-given-up-leaves-the-view-as-it-was ()
+  (romacs-mail-search-field-tests--with 260
+    (let ((keys '("s C-g" "s boats <f5> C-g" "s nothinghere <f5> C-g" "E C-g" "E C-a C-k boats <f5> C-g" "/ C-g" "/ boats <f5> C-g" "l nothinghere <f5> C-g")))
+      ;; With the field, then scrolled off by its own height.
+      (mapc #'romacs-mail-search-field-tests--same keys)
+      (romacs-mail-search-field-tests--scroll-to 0)
+      (should (= (window-start) (romacs-list-rows--from)))
+      (mapc #'romacs-mail-search-field-tests--same keys)
+      ;; Past the first page of rows, with a region, narrowed or not.
+      (goto-char (point-max))
+      (while (< (length (romacs-list-shown-rows)) 260)
+        (goto-char (point-max))
+        (should (romacs-list-rows-grow)))
+      (romacs-mail-search-field-tests--scroll-to 230)
+      (push-mark (pos-bol 4) t t)
+      (mapc #'romacs-mail-search-field-tests--same keys)
+      (romacs-mail-search-filter "lamps")
+      (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+      (romacs-mail-search-field-tests--scroll-to 40)
+      (push-mark (pos-bol 3) t t)
+      (mapc #'romacs-mail-search-field-tests--same keys))))
+
+;; Red when the other window on a list goes along with the one typed in.
+(ert-deftest romacs-mail-search-field-given-up-leaves-both-windows ()
+  (romacs-mail-search-field-tests--with 60
+    (let ((other (split-window)))
+      (romacs-mail-search-field-tests--scroll-to 0)
+      (with-selected-window other (romacs-mail-search-field-tests--scroll-to 25))
+      (dolist (keys '("s boats <f5> C-g" "E C-a C-k boats <f5> C-g" "/ C-g" "/ boats <f5> C-g"))
+        (romacs-mail-search-field-tests--same keys))
+      (with-selected-window other
+        (romacs-mail-search-field-tests--same "/ boats <f5> C-g")))))
+
+;;; Over every list
+
+;; Red when a kind of list has no field, it says another search, or a row
+;; command counts it.
+(ert-deftest romacs-mail-search-field-is-over-every-list ()
+  (romacs-mail-search-field-tests--with 60
+    (cl-flet ((says (text)
+                (should (equal (romacs-mail-search-field-tests--field) text))
+                (should (= (window-start) (point-min)))
+                (should (= (point) (romacs-list-rows--from)))
+                (romacs-list-previous 1)
+                (should (= (point) (romacs-list-rows--from)))
+                (romacs-list-next 1)
+                (should (eq 1 (count-lines (romacs-list-rows--from) (point))))
+                (romacs-list-previous 1)))
+      (says "*")
+      (romacs-mail-search-field-tests--list "boats")
+      (says "boats")
+      ;; `s' is empty there, `E' has the words, and a filter says what it narrows.
+      (let* ((typed nil) (look (lambda () (push (list (minibuffer-contents-no-properties) (eobp)) typed))))
+        (romacs-mail-search-field-tests--type "s <f6> C-g" look)
+        (romacs-mail-search-field-tests--type "E <f6> C-g" look)
+        (should (equal typed '(("boats" t) ("" t)))))
+      (romacs-mail-search-field-tests--type "/ 100 <f5> RET")
+      (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+      (should (equal (romacs-mail-search-field-tests--field) "boats / 100"))
+      (should (= 1 (length (romacs-list-shown-rows))))
+      (romacs-mail-search-field-tests--type "/ C-a C-k <f5> RET")
+      (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+      (says "boats")
+      (romacs-mail-search-field-tests--type "s lamps <f5> RET")
+      (set-buffer (window-buffer))
+      (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+      (says "lamps"))))
+
+;; Red when the header repeats what the field over the rows says, or nothing
+;; says it once that is scrolled off.
+(ert-deftest romacs-mail-search-field-out-of-sight-is-said-above ()
+  (romacs-mail-search-field-tests--with 60
+    (romacs-mail-search-filter "lamps")
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (goto-char (romacs-list-rows--from))
+    (set-window-start nil (point-min))
+    (should-not (string-search "lamps" (romacs-mail-search--header-line)))
+    (romacs-mail-search-field-tests--scroll-to 0)
+    (should (string-search "lamps" (romacs-mail-search--header-line)))
+    ;; Point on the first row brings nothing back by itself.
+    (let ((start (window-start)))
+      (run-hooks 'post-command-hook)
+      (should (= (window-start) start)))))
+
+;; Red when a list comes back on another row, or its field over rows that had
+;; scrolled it off.
+(ert-deftest romacs-mail-search-field-comes-back-as-it-was-scrolled ()
+  (romacs-mail-search-field-tests--with 60
+    (dolist (row '(nil 0 12))
+      (if row (romacs-mail-search-field-tests--scroll-to row)
+        (goto-char (romacs-list-rows--from))
+        (set-window-start nil (point-min))
+        (romacs-mail-point-seen))
+      (let* ((before (romacs-mail-search-field-tests--view)) (buffer (romacs-mail-desktop-tests--restart (current-buffer))))
+        (romacs-mail-desktop-tests--show buffer)
+        (should (romacs-mail-e2e--wait (lambda () (not (romacs-desktop-view-recipe)))))
+        (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+        (should (equal (cdr (romacs-mail-search-field-tests--view)) (cdr before)))))))
+
+;; Red when a list that no window showed as it was made has its field as wide as
+;; the window.
+(ert-deftest romacs-mail-search-field-is-as-wide-however-its-list-is-opened ()
+  (romacs-mail-search-field-tests--with 20
+    (cl-letf (((symbol-function 'window-measure-room) (lambda (&rest _) 30)))
+      (dolist (keys '(nil "s lamps RET" "s boats <f5> RET"))
+        (switch-to-buffer (get-buffer-create "*scratch*"))
+        (use-local-map (define-keymap "s" #'romacs-mail-search))
+        (if keys (romacs-mail-search-field-tests--type keys) (romacs-mail-search "subject:lamps"))
+        (set-buffer (window-buffer))
+        (cl-flet ((field () (buffer-substring (point-min) (romacs-list-rows--from))))
+          (let ((shown (field)))
+            (romacs-mail-search-field-draw (romacs-mail-search--says-base) nil romacs-mail-search--field-map)
+            (should (equal-including-properties shown (field)))))))))
+
+(provide 'romacs-mail-search-field-tests)
+;;; romacs-mail-search-field-tests.el ends here

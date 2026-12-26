@@ -61,9 +61,16 @@ windows on them, stay as they are, and so does what shows TEXT already."
   (let* ((head (eq side 'head)) (from (romacs-list-rows--from))
          (beg (if head (point-min) (romacs-list-rows--to))) (end (if head from (point-max)))
          (text (propertize (or text "") 'romacs-list-rows-side side))
+         (windows (and head (romacs-list-windows (current-buffer))))
          ;; A window that starts within the head goes on doing so.
-         (starts (and head (cl-loop for window in (romacs-list-windows (current-buffer)) for start = (window-start window)
-                                    when (< beg start from) collect (cons window (count-lines beg start))))))
+         (starts (cl-loop for window in windows for start = (window-start window)
+                          when (< beg start from) collect (cons window (count-lines beg start))))
+         ;; Without a head yet, the first row is where it goes.  Who waits
+         ;; for rows does so from the place it has.
+         (first (and head (= beg from) (append (and (= (point) beg) (not (romacs-list-pending-p)) '(nil))
+                                               (seq-filter (lambda (window) (and (= (window-point window) beg)
+                                                                                 (not (romacs-list-pending-p window))))
+                                                           windows)))))
     (unless (equal-including-properties text (buffer-substring beg end))
       (save-excursion
         (goto-char beg)
@@ -72,7 +79,23 @@ windows on them, stay as they are, and so does what shows TEXT already."
         (pcase-dolist (`(,window . ,lines) starts)
           (goto-char beg)
           (forward-line lines)
-          (set-window-start window (min (point) (romacs-list-rows--from)) t))))))
+          (set-window-start window (min (point) (romacs-list-rows--from)) t)))
+      (dolist (window first)
+        (if window (set-window-point window (romacs-list-rows--from)) (goto-char (romacs-list-rows--from)))))))
+
+(defun romacs-list-rows-headed-p (window)
+  "Whether WINDOW, which shows this list, starts with its head."
+  (and (< (window-start window) (romacs-list-rows--from)) (= (window-vscroll window t) 0)))
+
+(defun romacs-list-rows-show-head ()
+  "Have the selected window, which shows this list, start with its head.  If it
+did not, point goes to the first row there is text of, but the head shows even
+where that has no room."
+  (unless (romacs-list-rows-headed-p (selected-window))
+    (set-window-vscroll nil 0 t)
+    (set-window-start nil (point-min))
+    (goto-char (romacs-list-rows--from))
+    (romacs-list--to-stop)))
 
 (defun romacs-list-rows--to-last ()
   "Move to the last row there is text of that row motion stops on."
@@ -222,6 +245,21 @@ some sources give none, it is found as rows come."
   "The row at point as plain data, for `romacs-list-rows-show' to find it
 again in another session, or nil."
   (romacs-list-rows--spot (get-buffer-window nil t)))
+
+(defun romacs-list-rows-keep-place (window)
+  "A function that has WINDOW, if it shows this list, show what it does now
+again: the same row as far from its top, however the list changed meanwhile,
+or without that row the same text."
+  (let ((list (current-buffer)) (spot (romacs-list-rows--spot window)) (scrolled (window-vscroll window t))
+        (start (copy-marker (window-start window))) (at (copy-marker (window-point window))))
+    (lambda ()
+      (when (and (buffer-live-p list) (window-live-p window) (eq (window-buffer window) list))
+        (with-current-buffer list
+          (if-let* ((row (and spot (romacs-list-rows--find (car spot) (point-min) (point-max)))))
+              (romacs-list-rows--put window spot row)
+            (set-window-start window start t)
+            (set-window-point window at))
+          (set-window-vscroll window scrolled t))))))
 
 (defun romacs-list-rows--key (row)
   "The KEY of ROW, point's, where the source gives one for any row."

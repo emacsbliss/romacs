@@ -33,6 +33,10 @@
 (defconst romacs-mail-find-slice 20
   "The rows a mail list grows by at once: each is fitted by its pixels.")
 
+(defconst romacs-mail-find-measure 96
+  "The columns of the field a search is typed in, at the top of Mail's home and
+over a list alike, that it stays where it is from one to the other.")
+
 (defconst romacs-mail-find-live-delay 0.12
   "Idle seconds after a key before the query typed so far is acted on.")
 
@@ -408,7 +412,8 @@ unless that is SENT, the last one, or empty and not ALLOW-EMPTY."
 (defun romacs-mail-find-read-query (prompt &optional initial on-change allow-empty field)
   "Read a mail query, completing the term at point; INITIAL is its start.
 It is read with PROMPT over the header line of the selected window or, with
-FIELD, in the field at that one's top (`romacs-ui-field-reach').
+FIELD, in the field at that one's top (`romacs-ui-field-reach'): after that, if
+it is a text.
 ON-CHANGE, when given, is called with the query typed so far each time
 typing rests (`romacs-mail-find-live-delay'), including empty input when
 ALLOW-EMPTY is non-nil.  RET takes the query as typed; a completion is
@@ -425,7 +430,7 @@ taken with the completion UI's insert."
     (string-trim
      (if field
          (romacs-ui-field-read (romacs-mail-find--table) 'romacs-mail-query-history initial
-                               :hint #'romacs-mail-find--hint :keys (lambda () romacs-mail-find--keys)
+                               :lead (and (stringp field) field) :hint #'romacs-mail-find--hint :keys (lambda () romacs-mail-find--keys)
                                :note (lambda () (unless (string-empty-p (minibuffer-contents-no-properties))
                                                (list romacs-mail-find--note))))
        (romacs-mail-find-over-window
@@ -516,8 +521,11 @@ be long, is said after the input, which stays where it was."
         (t "")))
 
 (defun romacs-mail-find-search-lead (icon base filter badge-face p-str b-str avail)
-  "Build search header-line lead (ICON, BASE, FILTER, P-STR, B-STR) in AVAIL."
-  (let* ((icon-str (if (or (string-empty-p icon) (and filter (< avail 9))) " " (concat " " icon " ")))
+  "Build search header-line lead (ICON, BASE, FILTER, P-STR, B-STR) in AVAIL.
+It is no larger than the keys beside it: it comes and goes as the list
+scrolls, and a header line that grew with it would move the rows."
+  (let* ((face '(bold romacs-mail-subject))
+         (icon-str (if (or (string-empty-p icon) (and filter (< avail 9))) " " (concat " " icon " ")))
          (lead-avail (max 0 (- avail (string-width icon-str))))
          (min-badge (if filter (min lead-avail 8) 0))
          (suffix (cond ((<= (+ (string-width p-str) (string-width b-str)) (- lead-avail min-badge))
@@ -527,8 +535,8 @@ be long, is said after the input, which stays where it was."
          (rem (max 0 (- lead-avail (string-width suffix))))
          (base-room (if filter (max 0 (min (/ rem 2) (- rem min-badge))) rem))
          (base-fit (if (> base-room 0) (romacs-mail-truncate-width base base-room) ""))
-         (badge (if filter (romacs-mail-find-compact-filter filter (- rem (string-width base-fit)) badge-face) "")))
-    (concat icon-str (propertize base-fit 'face 'romacs-mail-header-subject) badge suffix)))
+         (badge (if filter (romacs-mail-find-compact-filter filter (- rem (string-width base-fit)) (or badge-face face)) "")))
+    (concat icon-str (propertize base-fit 'face face) badge suffix)))
 
 (defun romacs-mail-find-min-badge-width (filter only query avail)
   "Minimum columns to reserve for active FILTER, ONLY, or QUERY within AVAIL."

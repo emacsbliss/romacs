@@ -18,7 +18,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   `count`, daemon Tags and accounts: news replaces the section it is about; a saved search's `:key`
   works under `j` (a popup of the searches), never as a top-level key.
 - `lisp/mail/romacs-mail-search.el` pages threads in `romacs-list-rows-mode`, rows drawn by `lisp/mail/romacs-mail-search-format.el`; `lisp/mail/romacs-mail-search-state.el` has what it is asked and shows as one value.
-  `s` previews as typed (`lisp/mail/romacs-mail-search-typing.el`: its window, page and preview as one value): over the home's field until threads are found and then the list's, else over the header line. `/` and `l` filter, `L` clears. `lisp/mail/romacs-mail-find.el` reads queries
+  Over the rows is a field with its query and filter (`lisp/mail/romacs-mail-search-field.el`), the list's head and no row. `s`, `E`, `/` and `l` type in it, home's `s` in home's, else over the header line; `L` clears the filter. `lisp/mail/romacs-mail-search-typing.el` has the window, page and preview as one value, and the rules: who may change a list, until when, and its size. `lisp/mail/romacs-mail-find.el` reads queries
   (`addresses`, `tag:`, `date:`), cutting them only as `tokenize` in `crates/romacs-mail/src/query/parser.rs` does, holds the index's tags and folders, and shares chips and hits with the tree.
 - `lisp/mail/romacs-mail-show.el` opens single messages flat, others per `romacs-mail-thread-view`, and fetches `part`.
   `lisp/mail/romacs-mail-message.el` owns tags, headings, cached `mm-decode`/EPG bodies and folds.
@@ -46,7 +46,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 `tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
 `romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-home-tests.el`, `...-identity-tests.el`,
-`...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (`ROMACS_MAIL_PROGRAM`).
+`...-search-field-tests.el`, `...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (`ROMACS_MAIL_PROGRAM`).
 
 ## Traps
 

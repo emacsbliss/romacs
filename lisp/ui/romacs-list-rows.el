@@ -721,11 +721,12 @@ list does not reach there yet (`romacs-list-rows--show-end')."
 (defun romacs-list-rows-show-first ()
   "Show the list from its start, point on the first row, for a while: the mark
 stays.  When the list does not reach there yet its source's first page alone
-is read, and the other windows are back on their rows once those come."
+is read, and the other windows are back on their rows once those come.  In a
+window too short for the head and a row, the row shows."
   (if (and (plist-get romacs-list-rows--ends :less) (not romacs-list-rows--due)) (romacs-list-rows--show-end 'first)
     (goto-char (romacs-list-rows--from))
     (romacs-list--to-stop))
-  (set-window-start nil (point-min)))
+  (set-window-start nil (point-min) t))
 
 (defun romacs-list-rows--pop-mark ()
   "Before the mark is popped while its row has not come, show that row

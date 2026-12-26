@@ -11,7 +11,7 @@
 ;; (`romacs-ui-field-keys').
 ;;
 ;; What is found may show as it is typed, in the same buffer or in another
-;; one with a field at its top in the same place (`romacs-ui-field-again').
+;; one with a field at its top in the same place (`romacs-page-field-over').
 
 ;;; Code:
 
@@ -64,19 +64,6 @@ returns nil when there is none now; nil in a buffer without fields.")
 has one to type in, and return whether it does."
   (and romacs-ui-field-reach-function (funcall romacs-ui-field-reach-function)))
 
-(defun romacs-ui-field-again (place window)
-  "A field, as the first line of the buffer WINDOW shows now, where PLACE, as
-`romacs-ui-field-place' had it, says that one was of another buffer: what is
-typed stays where it is.  Of no PLACE it is one across the window."
-  (let ((line (concat (romacs-ui-field-mark) "\n")) (l (romacs-ui-space 'l)))
-    (pcase-let ((`(,left ,top ,right ,_) (window-edges window t nil t)))
-      (pcase place
-        (`(,at ,over ,width ,height . ,_)
-         (let ((room (max 0 (- height (window-default-line-height window)))))
-           (romacs-ui-field line 'field (list (max 0 (- at left)) (max 0 (- over top)) (max 0 (- right at width)) l) nil
-                            (cons (/ room 2) (- room (/ room 2))))))
-        (_ (romacs-ui-field line 'field l))))))
-
 ;;;; Who types
 
 (defvar-local romacs-ui-field--how nil
@@ -103,6 +90,13 @@ that, and has the text begin where the field has it, however large."
   (let ((mark (romacs-ui-field-mark)))
     (put-text-property (1- (length mark)) (length mark) 'display '(space :relative-width 1) mark)
     mark))
+
+(defun romacs-ui-field--look-of-prompt ()
+  "Show the mark, and what is after it in the prompt, as a field has them, and
+not as a prompt's words."
+  (let ((lead (+ (point-min) (length (romacs-ui-field-mark)))))
+    (pcase-dolist (`(,beg ,end ,face) `((,(point-min) ,lead romacs-ui-accent) (,lead ,(minibuffer-prompt-end) romacs-ui-muted)))
+      (overlay-put (make-overlay beg end) 'face `(:inherit ,face :weight normal)))))
 
 (defvar-local romacs-ui-field--overlays nil "What the input is drawn with.")
 
@@ -329,8 +323,9 @@ painted, say it is so.  Returns a function that ends this."
   "Read over the field of the selected window with completion over TABLE, in
 text as large as that window's, also once that changes.
 HISTORY is a variable and TEXT what is there at first.  HOW is a plist of
-functions, each called in the minibuffer and each optional:
+functions, each called in the minibuffer and each optional, but for :lead:
 
+:lead     a text that stands before what is typed, muted: what that is of
 :hint     returns what is said while nothing is typed, muted: it is not typed
 :draw     given the text, draws it with `romacs-ui-field-overlay' and
           returns the columns that adds to it
@@ -356,12 +351,10 @@ Whoever shows another buffer in the window meanwhile tells that of the read
               (romacs-ui-field--place-over window)
               (setq-local minor-mode-overriding-map-alist
                           (cons (cons 'romacs-ui-field--how romacs-ui-field-map) minor-mode-overriding-map-alist))
-              ;; The magnifier as the field has it, not as a prompt's words.
-              (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
-                           'face '(:inherit romacs-ui-accent :weight normal))
+              (romacs-ui-field--look-of-prompt)
               (romacs-ui-field-read-in buffer (setq reading (cons window (current-buffer))))
               (setq end (romacs-ui-field--follow window)))
-          (completing-read (romacs-ui-field--prompt) table nil nil text history))
+          (completing-read (concat (romacs-ui-field--prompt) (plist-get how :lead)) table nil nil text history))
       (remove-hook 'window-buffer-change-functions prompted)
       (romacs-ui-field-read-in buffer reading t)
       (funcall end))))

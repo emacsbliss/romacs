@@ -1610,7 +1610,7 @@ the one that took its number has its own.")
                 ;; Narrowed to end where a row starts, all rows are still looked at.
                 (narrow-to-region (point-min) (pos-bol 2))
                 (should-not (romacs-mail-search--aged))
-                (should (= (count-lines (point-min) (point-max)) 1))
+                (should (= (count-lines (point-min) (point-max)) 2)) ; the field and a row
                 (widen)
                 (cl-incf now 90)
                 (romacs-mail-search-refresh)
@@ -2395,6 +2395,12 @@ change, and a message buffer acts on its stepped message before its body comes."
                                        (cl-some (lambda (r) (equal (car r) "tree")) fake-requests))))))
             (should (with-current-buffer tree (string-match-p "Late snippet\\." (buffer-string))))))))))
 
+(defun romacs-mail-tests--list-header ()
+  "The header line over this list once its field is scrolled off, which says what
+the list is of until then."
+  (set-window-start nil (romacs-list-rows--from) t)
+  (substring-no-properties (romacs-mail-search--header-line)))
+
 (ert-deftest romacs-mail-search-in-place-filter-and-clear ()
   "`/' and `l' filter a search buffer in place over its base query, show
 the active filter in the header line, clear cleanly on empty or `L', and
@@ -2424,7 +2430,7 @@ restore on \\[keyboard-quit]."
           (should (eq (current-buffer) buf))
           (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel"))))
           (should-not (romacs-mail-search-filtered-p))
-          (should-not (string-match-p "clear filter" (substring-no-properties (romacs-mail-search--header-line))))
+          (should-not (string-match-p "clear filter" (romacs-mail-tests--list-header)))
           ;; Filter in place: stays in the same buffer, updates query, header line and `*' target.
           (romacs-mail-search-filter "vibe")
           (should (eq (current-buffer) buf))
@@ -2432,7 +2438,7 @@ restore on \\[keyboard-quit]."
                    (lambda () (equal (romacs-mail-search--query) "(tag:emacs-devel) and (vibe)"))))
           (should (romacs-mail-search-filtered-p))
           (should (equal (romacs-mail--all-shown (romacs-mail-search--target)) '("(tag:emacs-devel) and (vibe)" . "1.0000000000000001")))
-          (let ((hdr (substring-no-properties (romacs-mail-search--header-line))))
+          (let ((hdr (romacs-mail-tests--list-header)))
             (should (string-match-p "tag:emacs-devel  / vibe" hdr))
             (should (string-match-p "L clear filter" hdr)))
           ;; Re-filtering replaces the filter over the base query (never stacks parentheses).
@@ -2455,7 +2461,7 @@ restore on \\[keyboard-quit]."
           (romacs-mail-point-seen)
           (should (equal (plist-get (romacs-mail-search--current-meta) :thread) "m2@example.org"))
           (cl-letf (((symbol-function 'romacs-mail-read-query)
-                     (lambda (_prompt initial on-change allow-empty)
+                     (lambda (_prompt initial on-change allow-empty &rest _)
                        (should (equal initial "vibe"))
                        (should allow-empty)
                        (funcall on-change "temp")
@@ -2475,7 +2481,7 @@ restore on \\[keyboard-quit]."
           (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-search--query) "tag:emacs-devel"))))
           (should-not (romacs-mail-search-filtered-p))
           (should-not romacs-list-rows--view)
-          (should-not (string-match-p "/ " (substring-no-properties (romacs-mail-search--header-line)))))))))
+          (should-not (string-match-p "/ " (romacs-mail-tests--list-header))))))))
 
 (ert-deftest romacs-mail-filter-races-errors-and-narrow-headers ()
   "Filter edge cases: C-g and rejected queries restore overwritten SQLite slots,
@@ -2548,7 +2554,7 @@ filters, and a delayed tree refresh does not resurrect cleared match dimming."
         (should-not romacs-list-rows--view)
         ;; S2 (search): narrow window still shows both filter badge and `L clear filter'.
         (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 64)))
-          (let ((hdr (substring-no-properties (romacs-mail-search--header-line))))
+          (let ((hdr (romacs-mail-tests--list-header)))
             (should (<= (string-width hdr) 64))
             (should (string-match-p "/ vibe" hdr))
             (should (string-match-p "L clear filter" hdr))))
@@ -2566,11 +2572,11 @@ filters, and a delayed tree refresh does not resurrect cleared match dimming."
                                  (equal (romacs-mail-search--filter) "vibe-very-long-filter-term-here")))))
         (romacs-list-rows-redraw)
         (should (equal (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)) '(1)))
-        (should (string-match-p "/ vibe" (substring-no-properties (romacs-mail-search--header-line))))
+        (should (string-match-p "/ vibe" (romacs-mail-tests--list-header)))
         ;; S1: C-g while a preview RPC overwrote slot 4 reissues the previous full query.
         (setq hold t held-replies nil fake-requests nil)
         (cl-letf (((symbol-function 'romacs-mail-read-query)
-                   (lambda (_p _i on-change _a)
+                   (lambda (_p _i on-change &rest _)
                      (funcall on-change "temp")
                      (should (romacs-mail-tests--wait (lambda () held-replies)))
                      (setq hold nil)
@@ -2640,6 +2646,7 @@ refresh, and legacy row-view clearing."
          (hold nil) (held-replies nil) (fail-base nil)
          (fmt-hdr (lambda ()
                     (let ((noninteractive nil))
+                      (when (derived-mode-p 'romacs-mail-search-mode) (romacs-mail-tests--list-header))
                       (substring-no-properties
                        (format-mode-line header-line-format nil (get-buffer-window (current-buffer)) (current-buffer))))))
          (romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "tree" "filter"]))
@@ -2712,7 +2719,7 @@ refresh, and legacy row-view clearing."
           (should (string-match-p "/ tag:patch" hdr))
           (should (string-match-p "L clear filter" hdr)))
         (cl-letf (((symbol-function 'romacs-mail-read-query)
-                   (lambda (_p initial _on-change _a)
+                   (lambda (_p initial &rest _)
                      (should (equal initial "tag:patch"))
                      (signal 'quit nil))))
           (should (condition-case nil (progn (call-interactively #'romacs-mail-search-filter) nil) (quit t))))
@@ -2731,7 +2738,7 @@ refresh, and legacy row-view clearing."
         (should (romacs-mail-tests--wait (lambda () held-replies)))
         (setq hold nil)
         (cl-letf (((symbol-function 'romacs-mail-read-query)
-                   (lambda (_p _i on-change _a)
+                   (lambda (_p _i on-change &rest _)
                      (funcall on-change "temp")
                      (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-search--filter) "temp"))))
                      (signal 'quit nil))))
@@ -2747,7 +2754,7 @@ refresh, and legacy row-view clearing."
         (setq fail-base nil)
         (should (equal (romacs-mail-search--filter) "tag:patch"))
         (should (romacs-mail-search-filtered-p))
-        (let ((hdr (substring-no-properties (romacs-mail-search--header-line))))
+        (let ((hdr (romacs-mail-tests--list-header)))
           (should (string-match-p "/ tag:patch" hdr))
           (should (string-match-p "L clear filter" hdr)))
         ;; S15: literal `%80b' in filter text is escaped so `format-mode-line' keeps width <= 80.

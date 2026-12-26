@@ -214,6 +214,21 @@ lines under it."
              (list 'field key) (list l l l 0))
             (mapcar #'quiet (cdr items))))))
 
+(defconst romacs-page--spacing 0.2 "What a line of a page has more than its text, in lines (`line-spacing').")
+
+(defun romacs-page-field-over (line measure)
+  "LINE, a whole one, as a field for the first line of the current buffer, a
+list, where a page of MEASURE columns (`romacs-measure') has the one at its
+top: what is typed in either stays where it is as the other shows.
+A list is the same text in all its windows.  With some as wide as their frame
+and others not, the field is from side to side in each."
+  (let* ((l (romacs-ui-space 'l)) (m (romacs-ui-space 'm))
+         (windows (romacs-list-windows (current-buffer)))
+         (room (if windows (apply #'min (mapcar (lambda (window) (window-measure-room window measure)) windows)) 0))
+         (more (- (let ((line-spacing romacs-page--spacing)) (default-line-height)) (default-line-height))))
+    (romacs-ui-field line 'field (list (+ l (/ room 2)) l (+ l (- room (/ room 2))) l) nil
+                     (cons (+ m (/ more 2)) (+ m (- more (/ more 2)))))))
+
 (defun romacs-page--heading (section)
   "The heading of SECTION, a list of its line, or nil when it has no title."
   (when-let* ((title (romacs-page-section-title section)))
@@ -687,8 +702,8 @@ tells of, if its state is `running'."
   "<follow-link>" 'mouse-face)
 
 (defconst romacs-page--settings
-  '((truncate-lines . nil) (truncate-partial-width-windows . nil) (word-wrap . t) (nobreak-char-display . nil)
-    (line-spacing . 0.2) (cursor-type . nil) (buffer-undo-list . t)
+  `((truncate-lines . nil) (truncate-partial-width-windows . nil) (word-wrap . t) (nobreak-char-display . nil)
+    (line-spacing . ,romacs-page--spacing) (cursor-type . nil) (buffer-undo-list . t)
     (romacs-ui-field-reach-function . romacs-page--reach-field))
   "How a page's buffer shows its text: (VARIABLE . VALUE).")
 

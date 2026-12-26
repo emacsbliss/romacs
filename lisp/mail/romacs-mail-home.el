@@ -331,7 +331,7 @@ Then call DONE, if given, with the error or nil."
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-mail-home--counts (make-hash-table :test #'equal)
-              romacs-measure 96
+              romacs-measure romacs-mail-find-measure
               romacs-page-open-function #'romacs-mail-home--open
               header-line-format '((:eval (or (romacs-ui-field-keys 'romacs-ui-muted)
                                                (romacs-key-hints-after " " romacs-mail-home--hints 'romacs-ui-muted))))

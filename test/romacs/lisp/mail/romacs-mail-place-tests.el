@@ -35,7 +35,7 @@
   "Put WINDOW's point on the first line of the message or thread ID."
   (with-current-buffer (window-buffer window)
     (let ((at (save-excursion
-                (goto-char (point-min))
+                (goto-char (romacs-list-rows--from))
                 (while (not (equal id (romacs-mail-place-tests--here))) (should (= 0 (forward-line))))
                 (point))))
       (when (eq window (selected-window)) (goto-char at))
@@ -316,7 +316,7 @@ configuration ends is what goes, unasked, also when it is another mail."
       (let ((romacs-mail-place-tests--do
              (lambda ()
                (setq prompt (minibuffer-prompt))
-               (with-selected-window (minibuffer-selected-window) (goto-char (point-min))))))
+               (with-selected-window (minibuffer-selected-window) (goto-char (romacs-list-rows--from))))))
         (should-not (romacs-mail-place-tests--type "+ h e l d <f8> RET")))
       (should (string-suffix-p "Add tags (Re: Plans): " prompt)))
     (should (equal (list two) (romacs-mail-identity-tests--tagged "held")))))
@@ -325,7 +325,7 @@ configuration ends is what goes, unasked, also when it is another mail."
   "Click the first line of the mail ID in WINDOW, by COMMAND if given."
   (let ((at (with-current-buffer (window-buffer window)
               (save-excursion
-                (goto-char (point-min))
+                (goto-char (romacs-list-rows--from))
                 (while (not (equal id (romacs-mail-place-tests--here))) (should (= 0 (forward-line))))
                 (point)))))
     (set-buffer (window-buffer))
@@ -740,7 +740,7 @@ A new command is one of these, or goes there with its reason."
         (should (< 15 (length commands)))
         (dolist (command commands)
           (romacs-mail-place-tests--go two)
-          (goto-char (point-min))
+          (goto-char (romacs-list-rows--from))
           (cl-letf (((symbol-function 'romacs-mail-request) (lambda (&rest call) (push (cons command call) asked))))
             (ert-info ((symbol-name command))
               (should (string-search "another mail" (cadr (should-error (call-interactively command) :type 'user-error)))))))

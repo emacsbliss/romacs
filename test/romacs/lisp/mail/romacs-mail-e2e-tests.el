@@ -226,7 +226,7 @@ Binds `e2e-toasts' and `e2e-changed-events'."
 
                   ;; 4. Archive Beta Thread (at point) and verify `changed` event schedules redraw.
                   (pop-to-buffer-same-window search-buf)
-                  (goto-char (point-min))
+                  (goto-char (romacs-list-rows--from))
                   (setq e2e-changed-events nil)
                   (call-interactively #'romacs-mail-archive)
                   (should (romacs-mail-e2e--wait (lambda () e2e-changed-events) 5.0))
@@ -290,12 +290,12 @@ Binds `e2e-toasts' and `e2e-changed-events'."
 (defun romacs-mail-e2e--open (way)
   "Open the first mail of the search shown and go to where its keys are.
 WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
-  (goto-char (point-min))
+  (goto-char (romacs-list-rows--from))
   (if (eq way 'flat)
       (call-interactively #'romacs-mail-search-show-thread)
     (call-interactively #'romacs-mail-search-tree)
     (should (romacs-mail-e2e--wait #'romacs-list-shown-rows))
-    (goto-char (point-min))
+    (goto-char (romacs-list-rows--from))
     (save-window-excursion (call-interactively #'romacs-mail-tree-show-message)))
   (let (view)
     (should (romacs-mail-e2e--wait
