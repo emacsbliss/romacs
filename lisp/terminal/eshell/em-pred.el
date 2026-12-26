@@ -382,7 +382,7 @@ resultant list of strings."
   (when follow
     (setq pred (let ((pred pred))
                  (lambda (file) (funcall pred (file-truename file))))))
-  (cons pred funcs))
+  (cons (lambda (file) (funcall pred (eshell-host-file-name file))) funcs))
 
 (defun eshell-get-comparison-modifier-argument (&optional functions)
   "Starting at point, get the comparison modifier argument, if any.

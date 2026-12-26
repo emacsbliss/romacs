@@ -214,7 +214,7 @@ file; if COMMAND is a local file name, run it locally."
   "Insert output from an external COMMAND, using ARGS.
 This always runs COMMAND using the connection associated with the
 current working directory."
-  (setq args (eshell-stringify-list (flatten-tree args)))
+  (setq args (mapcar #'eshell-typed-file-name (eshell-stringify-list (flatten-tree args))))
   (let ((interp (eshell-find-interpreter
 		 command
 		 args
@@ -258,7 +258,8 @@ current working directory."
      (?h "help" nil nil  "display this usage message")
      :usage "[-b] DIR...
 Adds the given DIR to $PATH.")
-   (let ((path (eshell-get-path t)))
+   (let ((path (eshell-get-path t))
+         (args (mapcar #'eshell-typed-file-name args)))
      (if args
          (progn
            (setq path (if prepend

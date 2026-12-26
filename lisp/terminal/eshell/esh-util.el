@@ -425,6 +425,26 @@ trailing newlines removed.  Otherwise, this behaves as follows:
                 lines)
             (eshell-mark-numeric-string string)))))))
 
+(defun eshell-host-file-name (name)
+  "Return NAME as a command typed in `default-directory' means it.
+In a remote directory an absolute name without a host is one on that
+host, for Eshell's own commands as for the programs it runs there; Lisp
+takes it for a local one.  The host is marked as added, for
+`eshell-typed-file-name'.  Anything else is returned as it is."
+  (let ((host (and (stringp name) (file-remote-p default-directory))))
+    (if (and host (file-name-absolute-p name)
+             (not (file-remote-p name)) (not (file-name-quoted-p name)))
+        (concat (propertize host 'eshell-host host) name)
+      name)))
+
+(defun eshell-typed-file-name (name)
+  "Return NAME without the host that `eshell-host-file-name' added to it.
+Programs run on that host do not know its name."
+  (let ((host (and (stringp name) (not (string-empty-p name)) (get-text-property 0 'eshell-host name))))
+    (if (and host (equal host (file-remote-p default-directory)))
+        (substring name (length host))
+      name)))
+
 (defun eshell-convert-args (args function)
   "Convert ARGS to their preferred forms when calling FUNCTION.
 This consults the properties `eshell-no-numeric-conversions' and
@@ -445,6 +465,10 @@ conversions to apply to each string argument in ARGS."
                         ;; If any of the arguments match "~", prepend "./"
                         ;; to treat it as a regular file name.
                         (concat "./" arg))
+                       ((and fname-args (proper-list-p arg))
+                        ;; The files of a glob.
+                        (mapcar #'eshell-host-file-name arg))
+                       (fname-args (eshell-host-file-name arg))
                        (t
                         arg)))
                     args))))
@@ -513,7 +537,8 @@ Prepend remote identification of `default-directory', if any."
 
 (defun eshell-split-filename (filename)
   "Split a FILENAME into a list of file/directory components."
-  (let* ((remote (file-remote-p filename))
+  (let* ((given filename)
+         (remote (file-remote-p filename))
          (filename (or (file-remote-p filename 'localname 'never) filename))
          (len (length filename))
          (index 0) (curr-start 0)
@@ -528,7 +553,10 @@ Prepend remote identification of `default-directory', if any."
     (when (< curr-start len)
       (push (substring filename curr-start) parts))
     (setq parts (nreverse parts))
-    (if remote (cons remote parts) parts)))
+    (if remote
+        (cons (if-let* ((host (get-text-property 0 'eshell-host given))) (propertize remote 'eshell-host host) remote)
+              parts)
+      parts)))
 
 (define-obsolete-function-alias 'eshell-split-path
   'eshell-split-filename "30.1")

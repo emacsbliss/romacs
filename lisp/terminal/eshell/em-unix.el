@@ -228,6 +228,12 @@ For example:
       (Info-menu (car args))
       (setq args (cdr args)))))
 
+(put 'eshell/info 'eshell-filename-arguments t)
+
+;; Romacs's own commands that are typed with a file name.
+(dolist (command '(find-file find-file-other-window find-file-other-frame find-file-read-only view-file dired dired-other-window))
+  (put command 'eshell-filename-arguments t))
+
 (defun eshell-remove-entries (files &optional toplevel)
   "Remove all of the given FILES, perhaps interactively."
   (while files
@@ -393,7 +399,7 @@ Remove the DIRECTORY(ies), if they are empty.")
 	(error "%s: when %s multiple files, last argument must be a directory"
 	       command action))
     (while files
-      (setcar files (directory-file-name (car files)))
+      (setcar files (eshell-host-file-name (directory-file-name (eshell-typed-file-name (car files)))))
       (cond
        ((string-match "\\`\\.\\.?\\'"
 		      (file-name-nondirectory (car files)))
@@ -478,7 +484,10 @@ Remove the DIRECTORY(ies), if they are empty.")
 				 (not (file-symlink-p source)))
 			    (eshell-funcalln 'delete-directory source)
 			  (eshell-funcalln 'delete-file source))))
-		(apply 'eshell-funcalln func source target args)))))))
+                ;; A symbolic link holds the name as it is typed.
+		(apply 'eshell-funcalln func
+                       (if (eq func 'make-symbolic-link) (eshell-typed-file-name source) source)
+                       target args)))))))
       (setq files (cdr files)))))
 
 (defun eshell-shorthand-tar-command (command args)
@@ -500,7 +509,7 @@ Remove the DIRECTORY(ies), if they are empty.")
     (setcdr (last args 2) nil)
     (throw 'eshell-replace-command
 	   (eshell-parse-command
-	    (format "tar %s %s" tar-args archive) args))))
+	    (format "tar %s %s" tar-args (eshell-typed-file-name archive)) args))))
 
 ;; this is to avoid duplicating code...
 (defmacro eshell-mvcpln-template (command action func query-var
@@ -707,7 +716,8 @@ buffer (see `compilation-start')."
               (eshell-parse-command (concat "*" command) args))
     (compile
      (mapconcat #'shell-quote-argument
-                (eshell-stringify-list (flatten-tree (cons command args)))
+                (mapcar #'eshell-typed-file-name
+                        (eshell-stringify-list (flatten-tree (cons command args))))
                 " ")
      mode)))
 
@@ -927,7 +937,7 @@ external command."
 Summarize disk usage of each FILE, recursively for directories.")
      ;; If possible, use the external "du" command.
      (when-let* (((not (seq-some
-                        (lambda (i) (and (stringp i) (file-remote-p i)))
+                        (lambda (i) (and (stringp i) (file-remote-p (eshell-typed-file-name i))))
                         args)))
                  (ext-du (eshell-search-path "du")))
        (throw 'eshell-external (eshell-external-command ext-du original-args)))

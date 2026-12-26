@@ -10,6 +10,10 @@
 (require 'eshell)
 (require 'esh-proc)
 
+(defvar eshell-rm-interactive-query)
+(defvar eshell-cp-interactive-query)
+(defvar eshell-last-output-end)
+
 (defconst eshell-remote-command-tests--marker-script
   "printf '%s|%s' \"$INSIDE_EMACS\" \"$ESHELL_REMOTE_TEST_LOCAL\""
   "Shell code printing INSIDE_EMACS and a variable that must stay local.")
@@ -84,5 +88,70 @@
                                       "/local:sh -c 'echo $INSIDE_EMACS'"))
                            (list dir local)))))
       (ignore-errors (delete-directory tmp t)))))
+
+;; The host "local" is this machine, so what is recorded is the name that
+;; reaches each file operation, and nothing is deleted or written by it.
+(defun eshell-remote-command-tests--names (dir &rest commands)
+  "Run Eshell COMMANDS in DIR; return the names given to delete and copy files."
+  (let ((default-directory dir) (names nil) (eshell-rm-interactive-query nil) (eshell-cp-interactive-query nil))
+    (eshell-command-result "echo")      ; Loads the modules first.
+    (cl-letf (((symbol-function 'delete-file) (lambda (file &rest _) (push file names)))
+              ((symbol-function 'copy-file) (lambda (from to &rest _) (push from names) (push to names))))
+      (mapc #'eshell-command-result commands))
+    (mapcar #'substring-no-properties (nreverse names))))
+
+(ert-deftest eshell-remote-command-absolute-names-are-the-hosts ()
+  "`rm /tmp/x' in a remote directory means the file that `cat /tmp/x' shows."
+  (eshell-remote-command-tests--with-mock-dir
+    (let* ((local (concat tmp "/")) (x (concat tmp "/x")))
+      (dolist (name '("x" "y")) (write-region name nil (concat local name) nil 'silent))
+      (dolist (host '("/mock:local:" ""))
+        (let ((far (lambda (name) (concat host name)))
+              (home (file-local-name (expand-file-name (concat host "~/x")))))
+          (should (equal (eshell-remote-command-tests--names
+                          (concat host local) (concat "rm " x) "rm ~/x" (concat "rm " tmp "/*") (concat "rm " tmp "/x*(.)")
+                          (format "cp %s ~/y" x) (format "cp /mock:other:%s y" x))
+                         (append (mapcar far (list x home x (concat tmp "/y") x x (concat (file-name-directory home) "y")))
+                                 (list (concat "/mock:other:" x) "y"))))
+          ;; What programs are given has no host, whether typed, from ~ or a glob.
+          (let ((default-directory (concat host local)))
+            (should (equal (eshell-command-result (format "*echo %s ~/x %s/x*" x tmp)) (concat (string-join (list x home x) " ") "\n")))
+            (should (equal (eshell-command-result (format "cat %s | cat" x)) "x"))))))))
+
+(ert-deftest eshell-remote-command-writes-goes-and-links-on-the-host ()
+  "A redirection, `cd' and `ln -s' mean the host's names too."
+  (eshell-remote-command-tests--with-mock-dir
+    (eshell-command-result "echo")
+    (let ((written nil) (find (symbol-function 'find-file-noselect)))
+      (cl-letf (((symbol-function 'find-file-noselect) (lambda (file &rest args) (push file written) (apply find file args))))
+        (eshell-command-result (format "echo text > %s/out" tmp))
+        (eshell-command-result "echo text > /dev/null"))
+      (should (equal written (list (concat "/mock:local:" tmp "/out")))))
+    (eshell-command-result (format "ln -s %s/out link" tmp))
+    (should (equal (file-symlink-p (concat tmp "/link")) (concat tmp "/out")))
+    (let ((names nil))
+      (cl-letf (((symbol-function 'cd) (lambda (dir) (push (substring-no-properties dir) names) dir)))
+        (dolist (command '("cd /usr" "cd" "cd /:/usr")) (eshell-command-result command)))
+      (should (equal names '("/:/usr" "/mock:local:~" "/mock:local:/usr"))))))
+
+(ert-deftest eshell-remote-command-completes-absolute-names-on-the-host ()
+  "They complete as they are typed, for programs and for Eshell's commands."
+  (eshell-remote-command-tests--with-mock-dir
+    (write-region "" nil (concat default-directory "a-long-name") nil 'silent)
+    (let ((asked nil) (complete (symbol-function 'completion-file-name-table)))
+      (with-temp-buffer
+        (eshell-mode)
+        (cl-letf (((symbol-function 'completion-file-name-table)
+                   (lambda (name pred action)
+                     (when (memq action '(nil t lambda)) (push name asked)) ; Others read no file.
+                     (funcall complete name pred action))))
+          (dolist (command '("*cat" "rm"))
+            (goto-char (point-max))
+            (insert command " " tmp "/a-lo")
+            (completion-at-point)
+            (should (string-suffix-p (concat command " " tmp "/a-long-name") (string-trim-right (buffer-string))))
+            (delete-region eshell-last-output-end (point-max))))
+        (should asked)
+        (should-not (seq-remove #'file-remote-p asked))))))
 
 ;;; eshell-remote-command-tests.el ends here
