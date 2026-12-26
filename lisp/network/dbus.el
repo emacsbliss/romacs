@@ -40,6 +40,71 @@
   :link '(custom-manual "(dbus)Top")
   :version "28.1")
 
+(defvar dbus-debug nil
+  "When non-nil, propagate errors inside `dbus-ignore-errors'.")
+
+;;;###autoload
+(defmacro dbus-ignore-errors (&rest body)
+  "Run BODY, suppressing only D-Bus errors unless `dbus-debug' is set."
+  (declare (indent 0) (debug t))
+  `(condition-case err
+       (progn ,@body)
+     (dbus-error (when dbus-debug (signal (car err) (cdr err))))))
+
+(defun dbus--unavailable (&rest _args)
+  "Signal the missing transport as a D-Bus error for package handlers."
+  (signal 'dbus-error '("Romacs not built with dbus support")))
+
+(defalias 'dbus-init-bus #'dbus--unavailable)
+(defalias 'dbus-call-method #'dbus--unavailable)
+(defalias 'dbus-call-method-asynchronously #'dbus--unavailable)
+(defalias 'dbus-send-signal #'dbus--unavailable)
+(defalias 'dbus-setenv #'dbus--unavailable)
+(defalias 'dbus-register-signal #'dbus--unavailable)
+(defalias 'dbus-register-method #'dbus--unavailable)
+(defalias 'dbus-register-property #'dbus--unavailable)
+(defalias 'dbus-register-service #'dbus--unavailable)
+(defalias 'dbus-unregister-service #'dbus--unavailable)
+(defalias 'dbus-get-property #'dbus--unavailable)
+(defalias 'dbus-set-property #'dbus--unavailable)
+
+(defun dbus--absent (&rest _args)
+  "Return nil for a discovery query without a bus."
+  nil)
+
+(defalias 'dbus-unregister-object #'dbus--absent)
+(defalias 'dbus-list-activatable-names #'dbus--absent)
+(defalias 'dbus-list-names #'dbus--absent)
+(defalias 'dbus-list-known-names #'dbus--absent)
+(defalias 'dbus-list-queued-owners #'dbus--absent)
+(defalias 'dbus-get-name-owner #'dbus--absent)
+(defalias 'dbus-ping #'dbus--absent)
+(defalias 'dbus-get-all-properties #'dbus--absent)
+(defalias 'dbus-get-all-managed-objects #'dbus--absent)
+(defalias 'dbus-introspect #'dbus--absent)
+(defalias 'dbus-introspect-xml #'dbus--absent)
+(defalias 'dbus-introspect-get-node-names #'dbus--absent)
+(defalias 'dbus-introspect-get-interface-names #'dbus--absent)
+(defalias 'dbus-introspect-get-interface #'dbus--absent)
+(defalias 'dbus-introspect-get-method-names #'dbus--absent)
+(defalias 'dbus-introspect-get-method #'dbus--absent)
+(defalias 'dbus-introspect-get-signal-names #'dbus--absent)
+(defalias 'dbus-introspect-get-signal #'dbus--absent)
+(defalias 'dbus-introspect-get-property-names #'dbus--absent)
+(defalias 'dbus-introspect-get-property #'dbus--absent)
+(defalias 'dbus-introspect-get-annotation-names #'dbus--absent)
+(defalias 'dbus-introspect-get-annotation #'dbus--absent)
+(defalias 'dbus-introspect-get-argument-names #'dbus--absent)
+(defalias 'dbus-introspect-get-argument #'dbus--absent)
+
+(defun dbus-introspect-get-all-nodes (_bus _service path)
+  "Return just PATH since no children can be discovered."
+  (list path))
+
+(defun dbus-introspect-get-signature (_bus _service _path _interface _name &optional _direction)
+  "Return the empty signature when no arguments can be discovered."
+  "")
+
 (defun dbus-string-to-byte-array (string)
   "Transform STRING to list (:array :byte C1 :byte C2 ...).
 The resulting byte array contains the raw bytes of the UTF-8 encoded
