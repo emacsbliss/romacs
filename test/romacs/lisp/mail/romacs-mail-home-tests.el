@@ -410,6 +410,24 @@ rest of KEYS would go, and the prompt wait for ever."
         (should (and (car shown) (eq (car shown) (cadr shown))))
         (should (equal (list (window-buffer window) (preview) (romacs-page-selected-name window)) (list page nil '(start b))))))))
 
+;; Red when the list under the field is narrowed by a filter while that says
+;; what it was found by.
+(ert-deftest romacs-mail-home-a-list-still-typed-takes-no-filter ()
+  (romacs-mail-home-tests--with-search
+    (let ((seen nil))
+      (cl-flet ((filter (command) (lambda ()
+                                    (with-selected-window window
+                                      (should-error (call-interactively command) :type 'user-error)
+                                      (push (romacs-mail-search-state-query romacs-mail-search--state) seen)))))
+        (search "s x <f5> <f6> <f6> <f6> RET" (filter #'romacs-mail-search-filter)
+                (lambda () (with-selected-window window (should-error (romacs-mail-search-filter-by-tag "work") :type 'user-error)))
+                (filter #'romacs-mail-search-filter)))
+      (should (equal seen '("x" "x")))
+      ;; Once it is typed it does.
+      (with-current-buffer (window-buffer window)
+        (romacs-mail-search-filter-by-tag "work")
+        (should (romacs-mail-search-filtered-p))))))
+
 ;; Red when a search in a second window ends the first one's too: its keys, what
 ;; it is saved by, or that its field is typed in.
 (ert-deftest romacs-mail-home-a-search-within-another-leaves-that-one ()

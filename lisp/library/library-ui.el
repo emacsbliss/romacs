@@ -300,7 +300,8 @@ WHOLE is `library-ui-preview-lines''s."
   "Search the Library, from TEXT or what is searched now: what is found
 shows as it is typed, in the place of the search line.
 Quitting, or searching for the same again, shows what was shown, each window
-where it was, with what changed in the Library since."
+where it was, with what changed in the Library since.  While a search is still
+typed over this screen in another window, that is what it shows."
   (interactive nil library-ui-mode)
   (library-ui--read-back)
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
@@ -317,8 +318,9 @@ where it was, with what changed in the Library since."
                           (library-ui-search-read (or text (library-ui--screen-text before))
                                                   (there #'library-ui--typed) (there #'library-ui--placeholder)))))
                (unless (equal text (string-trim (library-ui--screen-text before))) (setq done text)))))
-        (unless done (funcall (there #'library-ui--back) before places)))
-      (when done (funcall (there #'library-ui--typed) done nil)))))
+        (unless done (funcall (there #'library-ui--back) before places))
+        (when done (funcall (there #'library-ui--typed) done nil))
+        (funcall (there #'romacs-ui-field-tell-again))))))
 
 (defun library-ui--back (before places)
   "Show BEFORE, a `library-ui--screen', again, the windows at PLACES; or what

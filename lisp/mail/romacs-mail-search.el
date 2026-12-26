@@ -69,7 +69,8 @@ a list while asked, that ask's own, or `none'.")
 (defconst romacs-mail-search-live-limit 200
   "Threads a search shows while its query is typed: the newest.")
 (defvar-local romacs-mail-search--follower nil
-  "Function called as `romacs-mail-search--state' changes while a query is typed.")
+  "While a query is typed (MINIBUFFER . FUNCTION): where, and what is called as
+`romacs-mail-search--state' changes.")
 (defvar-local romacs-mail-search--before nil "How the list was before a filter that was given up, as a recipe has it.")
 
 ;;; Rows read, and why they matched
@@ -147,7 +148,7 @@ for a thread that changed since: it says why that matched before."
   "Have this list be asked and show what STATE says."
   (setq romacs-mail-search--state state)
   (force-mode-line-update)
-  (when romacs-mail-search--follower (funcall romacs-mail-search--follower)))
+  (when romacs-mail-search--follower (funcall (cdr romacs-mail-search--follower))))
 
 (defun romacs-mail-search--base ()
   "Return the unfiltered base query for the current search buffer."
@@ -415,8 +416,14 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
   (require 'romacs-mail-tree)
   (romacs-mail-tree (plist-get (romacs-mail-point) :thread) (romacs-mail-search--query)))
 
+(defun romacs-mail-search--refuse-typed ()
+  "Signal an error while what this list shows is still being typed: it says so
+there, and a filter would show something else."
+  (when (minibufferp (car romacs-mail-search--follower) t) (user-error "Finish typing this search first")))
+
 (defun romacs-mail-search--set-filter (filter)
   "Apply in-place FILTER (nil or blank clears) over the buffer's base query."
+  (romacs-mail-search--refuse-typed)
   (let ((filter (and filter (not (string-blank-p filter)) (string-trim filter))))
     (if (romacs-desktop-view-recipe)
         (progn (romacs-mail-search--become
@@ -443,17 +450,18 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
   "Have MINIBUFFER, where this list's query is typed, say what that finds, and
 the first of its threads be selected, once SHOWN, a function, is called."
   (setq romacs-mail-search--follower
-        (lambda ()
-          (let ((state romacs-mail-search--state))
-            (romacs-mail-find-status (romacs-mail-search-state-says state) minibuffer
-                                     (romacs-mail-search-state-error state))
-            (when (romacs-mail-search-state-settled-p state)
-              (when shown (funcall shown))
-              (goto-char (point-min))
-              ;; Under the field the query is typed in.
-              (unless (romacs-list-row) (romacs-list-next 1))
-              (dolist (w (get-buffer-window-list nil nil t)) (set-window-point w (point)))
-              (romacs-list-highlight))))))
+        (cons minibuffer
+              (lambda ()
+                (let ((state romacs-mail-search--state))
+                  (romacs-mail-find-status (romacs-mail-search-state-says state) minibuffer
+                                           (romacs-mail-search-state-error state))
+                  (when (romacs-mail-search-state-settled-p state)
+                    (when shown (funcall shown))
+                    (goto-char (point-min))
+                    ;; Under the field the query is typed in.
+                    (unless (romacs-list-row) (romacs-list-next 1))
+                    (dolist (w (get-buffer-window-list nil nil t)) (set-window-point w (point)))
+                    (romacs-list-highlight)))))))
 
 (defun romacs-mail-search--preview-filter (buf base text minibuffer)
   "Preview filter TEXT over BASE in search buffer BUF, updating MINIBUFFER."
@@ -465,6 +473,7 @@ the first of its threads be selected, once SHOWN, a function, is called."
 
 (defun romacs-mail-search--read-filter ()
   "Read an in-place filter over the search header line, previewing as typed."
+  (romacs-mail-search--refuse-typed)
   (let ((buf (current-buffer)) (base (romacs-mail-search--base))
         (before (cdr (romacs-desktop-view-current)))
         (old (romacs-mail-search-state-filter romacs-mail-search--state))

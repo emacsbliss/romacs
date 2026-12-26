@@ -242,6 +242,18 @@ what is found for it shows, not what its start may be completed to."
   "Call CHANGED with INPUT; an error is told of and ends nothing."
   (with-demoted-errors "Field: %S" (apply changed input)))
 
+(defun romacs-ui-field--input ()
+  "What is typed in this minibuffer and where the cursor is in it, as a list."
+  (list (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end))))
+
+(defun romacs-ui-field-tell-again ()
+  "Tell who reads over a field of this buffer still, as while another read was
+over it in a second window, what is typed there: that is to show again."
+  (when-let* ((minibuffer (cdar romacs-ui-field-readings)) ((buffer-live-p minibuffer)))
+    (with-current-buffer minibuffer
+      (when-let* ((changed (plist-get romacs-ui-field--how :changed)))
+        (romacs-ui-field--tell changed (romacs-ui-field--input))))))
+
 (defun romacs-ui-field--follow (window)
   "Draw what is typed over WINDOW, now and as it changes.  Then, once that is
 painted, say it is so.  Returns a function that ends this."
@@ -250,8 +262,7 @@ painted, say it is so.  Returns a function that ends this."
     (romacs-ui-field--draw)
     (add-hook 'post-command-hook
               (lambda ()
-                (let ((input (list (minibuffer-contents-no-properties)
-                                   (- (point) (minibuffer-prompt-end)))))
+                (let ((input (romacs-ui-field--input)))
                   (when (or (not romacs-ui-field--note) (romacs-ui-field--told-p))
                     (romacs-ui-field-draw-note))
                   (romacs-ui-field--draw-note-later)

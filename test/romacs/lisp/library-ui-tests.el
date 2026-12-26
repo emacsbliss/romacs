@@ -821,6 +821,26 @@ cursor is on."
         (should (equal (nreverse seen) '((t nil t t) (t t t nil) (t nil t t))))
         (should-not (or (romacs-ui-field-typed-p one) romacs-desktop-view--held))))))
 
+;; Defect: what a search in a second window found stays on the screen while the
+;; first one's search line says something else.
+(ert-deftest library-ui-a-search-shows-its-own-again-after-another ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let* ((enable-recursive-minibuffers t) (screen (current-buffer)) (two (split-window-below)) (seen nil))
+      (cl-flet ((look () (push (with-current-buffer screen
+                                 (list (string-trim (library-ui--screen-text library-ui--now)) (library-ui-tests--result-count)
+                                       (and (string-search "Book 002" (buffer-string)) t) (and (string-search "Book 001" (buffer-string)) t)))
+                               seen)))
+        (dolist (end '("RET" "C-g"))
+          (minibuffer-with-setup-hook
+              (:append (lambda ()
+                         (local-set-key [f5] (lambda () (interactive) (look)))
+                         (local-set-key [f6] (lambda () (interactive)
+                                               (with-selected-window two
+                                                 (library-ui-tests--keys (concat "/ C-a C-k type:book SPC 0 1 <f5> " end)))))))
+            (library-ui-tests--keys "/ type:book SPC 0 2 <f6> <f5> C-g"))
+          (should (equal (nreverse seen) '(("type:book 01" (1) nil t) ("type:book 02" (1) t nil))))
+          (setq seen nil))))))
+
 ;; Defect: the header names keys that do nothing, as TAB with nothing to complete;
 ;; or the page such as are now typed, or no more once the search is closed.
 (ert-deftest library-ui-a-search-says-what-can-be-pressed ()
