@@ -407,6 +407,8 @@ def main():
         if args.base or args.all:
             parser.error('--style-only checks snapshots without comparing a base')
         return style_only(dict.fromkeys(path.resolve() for path in args.files))
+    for variable in git_changes.REDIRECTORS:
+        os.environ.pop(variable, None)
     binary = host(args.binary)
     if not os.access(binary, os.X_OK):
         parser.error(f'no host at {binary}: pass --binary, or build one with cargo build --profile gate -p romacs-vm-gui')

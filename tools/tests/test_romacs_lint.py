@@ -173,6 +173,14 @@ class BaseTest(unittest.TestCase):
             lint.main()
         return run.call_args.args[2]
 
+    def test_an_inherited_hook_cannot_choose_the_base(self):
+        self.git('branch', 'trunk')
+        other = self.repo / 'other'
+        self.git('init', '-q', str(other))
+        with patch.dict(lint.os.environ, {'GIT_DIR': str(other / '.git')}):
+            found = self.base()
+        self.assertEqual(found, self.git('rev-parse', 'HEAD'))
+
     def test_a_trunk_only_origin_has_is_the_base(self):
         self.git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
         self.assertEqual(self.base(), self.git('rev-parse', 'HEAD'))
