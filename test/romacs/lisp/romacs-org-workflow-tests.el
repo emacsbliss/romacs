@@ -176,3 +176,31 @@
       (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
       (when (get-buffer "*Org Agenda*") (kill-buffer "*Org Agenda*"))
       (delete-file file))))
+
+(ert-deftest romacs-org-source-save-parent-edits ()
+  (save-window-excursion
+    (dolist (latex '(t nil))
+      (let* ((file (make-temp-file "parent" nil ".org"
+                                   (if latex "\\(x\\)" "#+begin_src emacs-lisp\n(foo)\n#+end_src\n")))
+             (source (find-file-noselect file))
+             (org-src-window-setup 'current-window))
+        (unwind-protect
+            (progn
+              (switch-to-buffer source)
+              (goto-char (point-min))
+              (if latex (forward-char 2) (forward-line))
+              (setq-local require-final-newline t)
+              (add-hook 'before-save-hook #'delete-trailing-whitespace nil t)
+              (org-edit-special)
+              (unwind-protect
+                  (progn
+                    (if latex (insert "y") (progn (end-of-line) (insert "   ")))
+                    (org-edit-src-save)
+                    (should (eq source (overlay-buffer org-src--overlay)))
+                    (with-temp-buffer
+                      (insert-file-contents file)
+                      (should (string-suffix-p "\n" (buffer-string)))
+                      (should-not (string-search "   \n" (buffer-string)))))
+                (org-edit-src-abort)))
+          (kill-buffer source)
+          (delete-file file))))))
