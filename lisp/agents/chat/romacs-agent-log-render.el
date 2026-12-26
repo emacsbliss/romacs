@@ -353,6 +353,11 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
           (set-marker end nil))
       (romacs-agent-log--prompt-own event))))
 
+(defun romacs-agent-log--unconfirmed ()
+  "Show that intake was never confirmed and where to recall the prompt."
+  (concat (propertize " · unconfirmed" 'face 'romacs-agent-log-queued-mark)
+          (substitute-command-keys "\\<romacs-agent-log-mode-map> · \\[romacs-agent-log-history-previous] recalls")))
+
 (defun romacs-agent-log--prompt-own (event)
   "Draw input EVENT, the user's own message, the images it links under it."
   (let* ((text (string-trim (or (plist-get event :text) "")))
@@ -367,6 +372,8 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
                             (let ((line (concat (if (romacs-agent-log--blank-p) "" "\n")
                                                 head
                                                 (car shown)
+                                                (when (plist-get event :unconfirmed)
+                                                  (romacs-agent-log--unconfirmed))
                                                 (if images (propertize (format "  [%d image%s]" (length images) (if (cdr images) "s" ""))
                                                                        'face 'romacs-agent-log-note)
                                                   "")
@@ -374,7 +381,11 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
                               ;; The turn it starts, by its request, on all of it
                               ;; (where prompt motion lands too): a diff or a
                               ;; rollback of the turn at point reads it.
-                              (let ((line (romacs-agent-log-rounds-you line)))
+                              (let ((line (if (plist-get event :unconfirmed)
+                                              (progn
+                                                (add-face-text-property 0 (length line) 'romacs-agent-log-queued t line)
+                                                line)
+                                            (romacs-agent-log-rounds-you line))))
                                 (if-let* ((request (plist-get event :request)))
                                     (propertize line 'romacs-agent-log-turn request)
                                   line))))))
@@ -397,7 +408,8 @@ shows the cost."
          (text (concat " " (string-join facts " · "))))
     (add-face-text-property 0 (length text) 'romacs-agent-log-rule t text)
     (cond
-     ((romacs-agent-log-work-tells-end-p event) (romacs-agent-log--ended-in 'turn))
+     ((romacs-agent-log-work-tells-end-p event)
+      (romacs-agent-log--ended-in (if (plist-get event :interrupted) 'interrupted 'turn)))
      (facts (romacs-agent-log--line event 'turn
                                     (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
                                                 'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost))))))
@@ -477,10 +489,15 @@ on RET."
   "Draw SESSION's EVENT in the current chat, wherever the user narrowed it."
   (save-restriction
     (widen)
-    (romacs-agent-log-work-comes event)
-    (let ((call (romacs-agent-log--block (plist-get event :id))))
-      (romacs-agent-log--draw-event session event)
-      (romacs-agent-log-work-came event call))))
+    (if (and (plist-get event :unconfirmed) (memq romacs-agent-log--root-kind '(turn interrupted)))
+        ;; A late acknowledgement adds a recallable row, not a new turn.
+        (let ((ended romacs-agent-log--root-kind))
+          (romacs-agent-log--draw-event session event)
+          (romacs-agent-log--ended-in ended))
+      (romacs-agent-log-work-comes event)
+      (let ((call (romacs-agent-log--block (plist-get event :id))))
+        (romacs-agent-log--draw-event session event)
+        (romacs-agent-log-work-came event call)))))
 
 (defun romacs-agent-log--draw-event (session event)
   "Draw SESSION's EVENT in the current chat, all of it in reach."
@@ -571,6 +588,7 @@ divider supplies its own default."
      ((romacs-agent-composer-slash-doing (current-buffer)))
      ;; Busy or idle, the divider's motion says; what runs, its row does.
      ((eq doing 'working) (cons 'working (romacs-agent-log--working-label session)))
+     ((and (eq doing 'failed) (eq romacs-agent-log--root-kind 'interrupted)) '(idle))
      ;; Keep the word unless the transcript ends with the failure itself.
      ((eq doing 'failed)
       (let ((end romacs-agent-log--end))

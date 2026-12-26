@@ -163,3 +163,81 @@ fn a_joined_record_holds_no_more_than_a_remote_client_is_sent_whole() {
         join_deltas(lines[..4].to_vec(), 2).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(seqs(&page), [1, 2, 4]);
 }
+
+fn steering(name: &str) -> (PathBuf, RingStore) {
+    let (dir, mut store) = ring(name, "codex");
+    keep_one(&mut store, 1, "in", &json!({"method":"turn/start","params":{"threadId":"main"}}));
+    keep_one(&mut store, 2, "out", &json!({"method":"turn/started","params":{"turn":{"id":"t"}}}));
+    for seq in 3..=4 {
+        let id = format!("turn/steer:{seq}");
+        keep_one(&mut store, seq, "in", &json!({
+            "method":"turn/steer", "id":id,
+            "params":{"clientUserMessageId":id, "input":[{"type":"text","text":"same"}]}
+        }));
+    }
+    keep_one(&mut store, 5, "out", &json!({"id":"turn/steer:3","result":{}}));
+    (dir, store)
+}
+
+fn user_message(method: &str, thread: &str, id: &str) -> Json {
+    json!({"method":method, "params":{"threadId":thread,
+        "item":{"type":"userMessage","id":"u","clientId":id}}})
+}
+
+fn completed() -> Json {
+    json!({"method":"turn/completed","params":{"threadId":"main","turn":{"id":"t","status":"completed"}}})
+}
+
+fn cut(store: &mut RingStore, after: u64, upto: u64, expected: &[u64]) {
+    for query in [SnapshotQuery::Delta { after, upto }, SnapshotQuery::Page { after, upto }] {
+        let (lines, _) = store.chat_snapshot_query(query);
+        let records: Vec<Json> = lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(seqs(&records), expected, "{query:?}");
+    }
+}
+
+#[test]
+fn a_steer_is_anchored_at_its_first_own_user_message_even_after_success() {
+    let (dir, mut store) = steering("steer-start");
+    keep_one(&mut store, 6, "out", &user_message("item/started", "sub", "turn/steer:3"));
+    keep_one(&mut store, 7, "out", &user_message("item/started", "main", "turn/steer:3"));
+    keep_one(&mut store, 8, "out", &user_message("item/completed", "main", "turn/steer:3"));
+    keep_one(&mut store, 9, "out", &json!({"id":"turn/steer:4","error":{"message":"refused"}}));
+    keep_one(&mut store, 10, "out", &completed());
+    cut(&mut store, 5, 6, &[2, 6]);
+    cut(&mut store, 6, 7, &[2, 3, 7]);
+    cut(&mut store, 7, 8, &[2, 7, 8]);
+    cut(&mut store, 8, 9, &[2, 4, 9]);
+    cut(&mut store, 9, 10, &[2, 10]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_steer_consumed_without_a_start_is_not_reopened_by_a_late_rpc() {
+    let (dir, mut store) = steering("steer-complete");
+    keep_one(&mut store, 6, "out", &user_message("item/completed", "main", "turn/steer:4"));
+    keep_one(&mut store, 7, "out", &json!({"id":"turn/steer:4","result":{}}));
+    keep_one(&mut store, 8, "out", &completed());
+    cut(&mut store, 5, 6, &[2, 4, 6]);
+    cut(&mut store, 6, 8, &[2, 3, 4, 5, 6, 7, 8]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn turn_end_anchors_only_accepted_steers_and_preserves_a_late_refusal() {
+    let (dir, mut store) = steering("steer-terminal");
+    keep_one(&mut store, 6, "out", &completed());
+    keep_one(&mut store, 7, "out", &json!({"id":"turn/steer:4","error":{"message":"turn ended"}}));
+    cut(&mut store, 5, 6, &[2, 3, 5, 6]);
+    cut(&mut store, 6, 7, &[2, 4, 7]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_late_success_needs_the_turn_end_to_show_an_unconfirmed_steer() {
+    let (dir, mut store) = steering("steer-late-success");
+    keep_one(&mut store, 6, "out", &completed());
+    keep_one(&mut store, 7, "out", &json!({"id":"turn/steer:4","result":{}}));
+    cut(&mut store, 6, 7, &[2, 4, 6, 7]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

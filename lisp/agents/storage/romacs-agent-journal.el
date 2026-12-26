@@ -200,7 +200,7 @@ THEN, when given, is called once written."
     (cond ((hash-table-p out) (romacs-agent--decode-driver-record session 'out out))
           ((stringp out) (list (list :type 'unknown :raw out)))
           ((not (eq input :absent)) (romacs-agent--record-input-events session input))
-          ((not (eq exit :absent)) (list (list :type 'exit :status exit)))
+          ((not (eq exit :absent)) (romacs-agent--record-exit (romacs-agent-driver-state session) exit))
           ((hash-table-p note) (romacs-agent--decode-note note)))))
 
 (defun romacs-agent--apply-record-state (session state parent)

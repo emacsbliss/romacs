@@ -91,6 +91,8 @@ that needs seeing to, whom it is from, its state, and TIME."
 (defun romacs-agent-log-rounds-incoming (event incoming)
   "Draw INCOMING, from EVENT, a message from elsewhere: a row while a turn
 goes on, on a card when it begins one, under a subagent's call in its lines."
+  (when (plist-get event :unconfirmed)
+    (setq incoming (append '(:state "unconfirmed") incoming)))
   (if (and romacs-agent-log-work--now (not (car (romacs-agent-log--where event))))
       (romacs-agent-log-rounds--row event incoming)
     (romacs-agent-log-rounds--card event incoming)))
