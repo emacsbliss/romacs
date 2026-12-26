@@ -84,10 +84,10 @@ impl TurnAnchors {
         self.open_steers.insert(id, seq);
     }
 
-    pub(super) fn note_steer_reply(&mut self, id: &str, reply_seq: u64) {
-        if let Some(req_seq) = self.open_steers.remove(id) {
-            insert_sorted_pair(&mut self.item_deps, reply_seq, req_seq);
-        }
+    pub(super) fn note_steer_reply(&mut self, id: &str, reply_seq: u64) -> bool {
+        let Some(req_seq) = self.open_steers.remove(id) else { return false };
+        insert_sorted_pair(&mut self.item_deps, reply_seq, req_seq);
+        true
     }
 
     pub(super) fn note_turn_start(&mut self, seq: u64) {

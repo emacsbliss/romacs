@@ -82,21 +82,27 @@ impl StartupOption {
         }
     }
 
+    /// The client visits these files in the requested frame. Its protocol
+    /// has no insert action, so preserve the existing visit for `--insert`.
+    #[must_use]
+    pub fn client_visits_file(arg: &str) -> bool {
+        matches!(arg, "-file" | "--file" | "-find-file" | "--find-file" | "-visit" | "--visit" |
+                      "-insert" | "--insert" | "-NXOpen" | "-NSOpen" | "-NXOpenTemp" | "-NSOpenTemp" | "-GSFilePath")
+    }
+
     /// Keep a switch and its operand together while routing a launch or
     /// ordering batch actions.  Even in batch, startup.el consumes the
     /// operands in command-line-{x,ns}-option-alist before ignoring them.
     #[must_use]
     pub fn takes_operand(arg: &str) -> bool {
-        Self::parse(arg).is_some() || matches!(arg,
-            "-bw" | "-NSAutoLaunch" | "-L" | "-directory" | "--directory" | "-insert" | "--insert" | "-file" | "--file" |
-            "-find-file" | "--find-file" | "-visit" | "--visit" | "-d" | "-display" | "-name" |
+        Self::parse(arg).is_some() || Self::client_visits_file(arg) || matches!(arg,
+            "-bw" | "-NSAutoLaunch" | "-L" | "-directory" | "--directory" | "-d" | "-display" | "-name" |
             "-title" | "-T" | "-fn" | "-font" | "-ib" | "-g" | "-lsp" | "-geometry" | "-fg" |
             "-foreground" | "-bg" | "-background" | "-ms" | "-xrm" | "-cr" | "-bd" |
             "--border-width" | "--display" | "--name" | "--title" | "--font" | "--internal-border" |
             "--geometry" | "--foreground-color" | "--background-color" | "--mouse-color" | "--xrm" |
             "--cursor-color" | "--line-spacing" | "--border-color" | "--smid" | "--parent-id" |
-            "-NXAutoLaunch" | "-NSHost" | "-_NSMachLaunch" | "-MachLaunch" | "-NXOpen" | "-NSOpen" |
-            "-NXOpenTemp" | "-NSOpenTemp" | "-GSFilePath")
+            "-NXAutoLaunch" | "-NSHost" | "-_NSMachLaunch" | "-MachLaunch")
     }
 
     /// The form `command-line-1' evaluates for this option with VALUE:

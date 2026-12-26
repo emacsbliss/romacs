@@ -40,7 +40,10 @@ was last seen at; it becomes a path before a visit elsewhere replaces it.")
                (sqlitep (cdr documents-store--connection)))
     (make-directory (file-name-directory (expand-file-name documents-database)) t)
     (let ((database (sqlite-open documents-database)))
+      (unless (sqlitep database)
+        (error "Could not open documents database %s" documents-database))
       (sqlite-pragma database "journal_mode = WAL")
+      (sqlite-pragma database "busy_timeout = 200")
       (dolist (form documents-store--schema) (sqlite-execute database form))
       (setq documents-store--connection (cons documents-database database))))
   (cdr documents-store--connection))
@@ -102,6 +105,25 @@ A document known already keeps the page it was left at."
   (documents-store-know id file title)
   (sqlite-execute (documents-store--database) "UPDATE documents SET page = ?, opened = ? WHERE id = ?"
                   (list page (float-time) id)))
+
+(defun documents-store--save-places (visits)
+  "Commit VISITS together, returning only the entries saved.
+Each entry holds a caller token, (ID FILE PAGE), title and database name."
+  (when visits
+    (condition-case err
+        (with-sqlite-transaction (documents-store--database)
+          (cl-loop for visit in visits
+                   for (_ (id file page) title) = visit
+                   when (condition-case problem
+                            (progn (documents-store-visit id file title page) t)
+                          (error (message "Documents: could not save place of %s: %s"
+                                          file (error-message-string problem))
+                                 nil))
+                   collect visit))
+      (error (message "Documents: could not save places of %s: %s"
+                      (mapconcat (lambda (visit) (cadr (cadr visit))) visits ", ")
+                      (error-message-string err))
+             nil))))
 
 (defun documents-store-locate (file)
   "Where the document once seen at FILE is now, or nil.

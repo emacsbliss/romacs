@@ -12,12 +12,16 @@
 //!   declare no global mutable state and leak nothing.
 //! - Minting a permission: one `Key` in the crate, and the `unchecked` mints
 //!   and deferred runs in converted modules are counted, so they only go down.
+#[path = "support/brackets.rs"]
+mod brackets;
 #[path = "support/source_files.rs"]
 mod source_files;
 #[path = "support/vm_root.rs"]
 mod vm_root;
 #[path = "support/rust_tokens.rs"]
 mod rust_tokens;
+#[path = "support/production.rs"]
+mod production;
 use rust_tokens::{tokens, Token};
 
 /// Modules converted to rooting as a type, including every part of the engine.
@@ -49,76 +53,18 @@ const BRAND: &str = "../../romacs-brand/src/lib.rs";
 
 /// SOURCE's tokens with `#[cfg(test)]` items removed.
 fn production(source: &str) -> Vec<Token> {
-    use Token::{Ident, Punct};
-    const ITEMS: &[&str] = &["fn", "mod", "impl", "struct", "enum", "union", "trait", "const", "static", "use",
-                             "type", "extern", "unsafe", "async", "macro_rules"];
     let toks = tokens(source);
-    let is = |k: usize, t: &Token| toks.get(k) == Some(t);
     let mut keep = vec![true; toks.len()];
     let mut i = 0;
     while i < toks.len() {
-        if is(i, &Punct('#')) && is(i + 1, &Punct('[')) && is(i + 2, &Ident("cfg".into())) && is(i + 4, &Ident("test".into())) && is(i + 6, &Punct(']')) {
-            // What the attribute is on: an item ends at its block's `}` or a `;`; a field or an
-            // arm also at a `,` outside any brackets. A `}` outside any block closes the enclosing
-            // one, so what the attribute is on ended before it (a last field), and it stays.
-            let mut j = i + 7;
-            while is(j, &Punct('#')) && is(j + 1, &Punct('[')) {
-                j += 2;
-                let mut open = 1usize;
-                while open > 0 && j < toks.len() {
-                    match &toks[j] { Punct('[') => open += 1, Punct(']') => open -= 1, _ => {} }
-                    j += 1;
-                }
-            }
-            if is(j, &Ident("pub".into())) {
-                j += 1;
-                if is(j, &Punct('(')) {
-                    while j < toks.len() && !is(j, &Punct(')')) { j += 1; }
-                    j += 1;
-                }
-            }
-            let item = matches!(toks.get(j), Some(Ident(word)) if ITEMS.contains(&word.as_str()));
-            let (mut depth, mut nested) = (0usize, 0usize);
-            let end = loop {
-                match toks.get(j) {
-                    None => break toks.len(),
-                    Some(Punct('{')) => depth += 1,
-                    Some(Punct('}')) if depth == 0 => break j,
-                    Some(Punct('}')) if depth == 1 => break j + 1,
-                    Some(Punct('}')) => depth -= 1,
-                    Some(Punct('(' | '[')) => nested += 1,
-                    Some(Punct(')' | ']')) => nested = nested.saturating_sub(1),
-                    Some(Punct(';')) if depth == 0 => break j + 1,
-                    Some(Punct(',')) if depth == 0 && nested == 0 && !item => break j + 1,
-                    _ => {}
-                }
-                j += 1;
-            };
+        if let Some(end) = production::past_test(&toks, i) {
             keep[i..end].fill(false);
             i = end;
-            continue;
+        } else {
+            i += 1;
         }
-        i += 1;
     }
     toks.into_iter().zip(keep).filter_map(|(t, k)| k.then_some(t)).collect()
-}
-
-/// The matching close of each bracket opened at an index.
-fn matches(toks: &[Token]) -> Vec<Option<usize>> {
-    let mut close = vec![None; toks.len()];
-    let mut open = vec![];
-    for (i, t) in toks.iter().enumerate() {
-        match t {
-            Token::Punct('(' | '[' | '{') => open.push(i),
-            Token::Punct(')' | ']' | '}') => {
-                if let Some(o) = open.pop() {
-                    close[o] = Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    close
 }
 
 /// The innermost brace around index AT that encloses it.
@@ -323,7 +269,7 @@ fn non_tail_handoffs(files: &[(String, Vec<Token>)]) -> (Vec<String>, usize) {
     let mut problems = vec![];
     let mut handoffs = 0;
     for (file, toks) in files {
-        let close = matches(toks);
+        let close = brackets::matches(toks);
         let closures = closures(toks, &close);
         for i in 0..toks.len() {
             if toks[i] != Ident("fn".into()) {
@@ -378,6 +324,8 @@ fn a_test_only_field_or_arm_is_stripped_and_what_follows_kept() {
     // A last field (no comma): the struct's own `}` closes, nothing past it is lost.
     let last = kept("struct S { a: u8, #[cfg(test)] b: bool } fn after() {}");
     assert!(!last.contains("\"b\"") && last.contains("\"after\""), "{last}");
+    let arms = kept("match n { #[cfg(test)] union if union == 4 => 0, #[cfg(test)] macro_rules => 1, _ => after() }");
+    assert!(!arms.contains("\"macro_rules\"") && arms.contains("\"after\""), "{arms}");
     // A field before others ends at its comma.
     let first = kept("struct S { #[cfg(test)] b: bool, a: u8 }");
     assert!(!first.contains("\"b\"") && first.contains("\"a\""), "{first}");

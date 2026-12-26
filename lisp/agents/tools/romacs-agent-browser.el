@@ -405,10 +405,12 @@ is in; the refs it gave stay."
     (when name (puthash page name romacs-agent-browser--previews))
     (romacs-agent-browser--keep page buffer owner)
     (romacs-agent-browser--listen)
-    (when show (romacs-agent-browser--show page))
-    (romacs-agent-browser--wait (romacs-agent-browser--watch page 'session nil :read read
-                                                             :new-document (romacs-agent-browser--new-document-p url nil)
-                                                             :label "browser_open"))))
+    (let ((watch (romacs-agent-browser--watch page 'session nil :read read
+                                              :new-document (romacs-agent-browser--new-document-p url nil)
+                                              :label "browser_open")))
+      (condition-case err (when show (romacs-agent-browser--show page))
+        ((error quit) (romacs-agent-browser--unwatch watch) (signal (car err) (cdr err))))
+      (romacs-agent-browser--wait watch))))
 
 (defun romacs-agent-browser--pages (_arguments)
   "The pages there are: the user's browser buffers' and agents'."

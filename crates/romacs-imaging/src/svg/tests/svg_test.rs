@@ -149,3 +149,24 @@ fn check_svg_extents(root: std::path::PathBuf) -> usize {
     }
     measured
 }
+
+#[test]
+fn face_background_covers_a_centered_view_box_with_either_namespace_spelling() {
+    for svg in [
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 4 4"><circle r="1"/></svg>"#,
+        r#"<s:svg xmlns:s="http://www.w3.org/2000/svg" viewBox="-2 -2 4 4"><s:circle r="1"/></s:svg>"#,
+    ] {
+        let decoded = decode(
+            svg.as_bytes(),
+            ImageSizeSpec::default(),
+            ImageRotation::None,
+            ImageRealization::default(),
+            ImageColorContext::from_pixels(0, 0x12_34_56),
+            SvgResourceContext::Isolated,
+        ).expect("decode centered icon");
+        assert_eq!(decoded.geometry.raster().dimensions(), (4, 4));
+        for corner in [0, 3, 12, 15] {
+            assert_eq!(decoded.rgba[4 * corner..4 * corner + 4], [0x12, 0x34, 0x56, 255], "{svg}");
+        }
+    }
+}

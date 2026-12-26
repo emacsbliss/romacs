@@ -313,6 +313,42 @@ carry it whole."
     (should (equal json "{\"find\":\"caf\u00e9\u00a0\U0001F600\"}"))
     (should (json-serialize (list :expression json)))))
 
+(ert-deftest romacs-browser-killed-tab-loses-no-close-on-shutdown ()
+  (require 'romacs-browser-mode)
+  (romacs-browser-tests--with 'stub
+    (let ((romacs-browser-cef-path (list (romacs-browser-tests--fake-cef (expand-file-name "slow" dir) "STUB-SLOW")))
+          page)
+      (with-temp-buffer
+        (romacs-browser-mode)
+        (setq page (romacs-browser-open-page "about:blank" (current-buffer))))
+      (romacs-browser-shutdown)
+      (romacs--browser-dispatch)
+      (romacs--browser-dispatch)
+      (should-not (gethash page romacs-browser--buffers))
+      (should-error (romacs-browser-page-state page)))))
+
+(ert-deftest romacs-browser-killed-tab-after-death-still-delivers-hooks ()
+  "The dead page is closed locally before its queued events arrive."
+  (require 'romacs-browser-mode)
+  (romacs-browser-tests--with 'stub
+    (let* (page events
+           (romacs-browser-page-functions
+            (list (lambda (id type _)
+                    (when (and (eq id page) (memq type '(dead closed)))
+                      (push type events))))))
+      (let ((tab (generate-new-buffer " *closing tab*")))
+        (unwind-protect
+            (with-current-buffer tab
+              (romacs-browser-mode)
+              (setq page (romacs-browser-open-page "about:blank" tab))
+              (romacs-browser-shutdown))
+          (kill-buffer tab)))
+      (should-error (romacs-browser-page-state page))
+      (romacs--browser-dispatch)
+      (should (equal (nreverse events) '(dead closed)))
+      (should (eq (gethash page romacs-browser--buffers t) t))
+      (should-error (romacs-browser-page-state page)))))
+
 (ert-deftest romacs-browser-no-cef-says-what-to-do ()
   "With no CEF runtime on the path, opening a page gives it a
 `start-failed' event with the plain message, and `romacs-browser-status'

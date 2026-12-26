@@ -136,7 +136,9 @@ impl ColorGlyphRasterizer {
             .entry(face.swash().key)
             .or_insert_with(|| {
                 let sources = classify_sfnt_face(face.bytes(), face.index())?;
-                sources.color_glyph_sources().next()?;
+                if !sources.has_color_outlines() && !sources.svg_documents() {
+                    return None;
+                }
                 Some(ColorFaceBytes { face: face.clone(), sources })
             })
             .as_ref()

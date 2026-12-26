@@ -137,13 +137,13 @@ fn a_failed_rebuild_holds_the_next_a_second() {
 fn a_device_after_a_windowless_loss_owes_one_reset() {
     let mut detector = DeviceLossDetector::new();
     let now = romacs_display_protocol::frame_time::observe_platform_now();
-    assert!(!detector.installed(), "the first device replaces none");
+    assert!(!detector.installed(DeviceLossDetector::new()), "the first device replaces none");
     for _ in 0..MAX_FAILED_RECOVERIES {
         detector.mark_lost_now();
         assert!(detector.take());
         assert!(!detector.record_recovery(false, now), "a loss without a window alone never ends the session");
-        assert!(detector.installed(), "the evaluator's images went with the lost device");
-        assert!(!detector.installed(), "it is told once");
+        assert!(detector.installed(DeviceLossDetector::new()), "the evaluator's images went with the lost device");
+        assert!(!detector.installed(DeviceLossDetector::new()), "it is told once");
     }
 }
 
@@ -157,4 +157,29 @@ fn validation_errors_past_the_bound_are_not_told() {
     assert!(detector.take_repaint());
     handler(validation("error 33"));
     assert!(!detector.take_repaint(), "a full set stops telling and repainting");
+}
+
+#[test]
+fn pending_startup_preserves_a_failed_rebuild_until_the_new_device_takes_over() {
+    use super::Recovery;
+    let now = romacs_display_protocol::frame_time::observe_platform_now();
+    let due = now.plus(std::time::Duration::from_secs(1));
+    let mut detector = DeviceLossDetector::new();
+    let old_loss = detector.lost_callback();
+    detector.mark_lost_now();
+    assert!(detector.take());
+    detector.record_recovery(false, now);
+    detector.mark_lost_now();
+
+    assert_eq!(detector.recovery(true, now), Recovery::Continue);
+    assert_eq!(detector.recovery(true, due), Recovery::Continue);
+    assert_eq!(detector.retry_wait(now), Some(due), "the loss still waits");
+    let next = DeviceLossDetector::new();
+    let new_loss = next.lost_callback();
+    assert!(detector.installed(next));
+    assert_eq!(detector.recovery(false, due), Recovery::Continue);
+    old_loss(wgpu::DeviceLostReason::Unknown, "late callback".into());
+    assert_eq!(detector.recovery(false, due), Recovery::Continue);
+    new_loss(wgpu::DeviceLostReason::Unknown, "new device".into());
+    assert_eq!(detector.recovery(false, due), Recovery::Rebuild);
 }

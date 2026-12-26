@@ -752,7 +752,8 @@ WAKE, when given.  Kept in its manifest: a restart keeps it.  The
     (romacs-agent-tools--check-adoption child new-parent-id steal)
     (if (equal old new-parent-id)
         (when wake
-          (romacs-agent--set-options child (plist-put (copy-sequence (romacs-agent-options child)) :wake wake)))
+          (romacs-agent--set-options child (plist-put (copy-sequence (romacs-agent-options child)) :wake wake))
+          (romacs-agent-tools--free-parent old))
       (romacs-agent-tools--transfer child old new-parent-id wake steal)
       ;; Its parents' rows are made again by it: what frees OLD reads them.
       (romacs-agent--raise child (list :type 'reparented :from old))

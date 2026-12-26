@@ -34,6 +34,7 @@
   (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
 (require 'cl-lib)
 (require 'subr-x)
+(require 'vc-git-environment)
 ;; What the restore hint reads of primitives (their `side-effect-free'),
 ;; loaded before any file the lint loads: a file can leave the machine
 ;; unable to load a library after it, as the loadup bootstrap does.
@@ -350,7 +351,8 @@ a function that requires its library as it starts may call into it."
 (defun romacs-lint--rust-declares-p (file function root)
   "Non-nil when a Rust file of the tree at ROOT whose path ends in FILE
 registers primitive FUNCTION."
-  (let ((registration (format "\\(?:name = \\|(\\)\"%s\"" (regexp-quote (symbol-name function)))))
+  (let ((process-environment (append vc-git-redirecting-variables process-environment))
+        (registration (format "\\(?:name = \\|(\\)\"%s\"" (regexp-quote (symbol-name function)))))
     (cl-some (lambda (path)
                (let ((path (expand-file-name path root)))
                  (and (file-readable-p path) (string-match-p registration (romacs-lint--file-text path)))))
@@ -572,10 +574,11 @@ directory above it that holds a Cargo.lock."
   "FILE's text at git REVISION of the tree at ROOT, or nil."
   (and root revision
        (with-temp-buffer
-         (and (eql 0 (ignore-errors
-                       (call-process "git" nil t nil "-C" root "show"
-                                     (format "%s:%s" revision (file-relative-name file root)))))
-              (buffer-string)))))
+         (let ((process-environment (append vc-git-redirecting-variables process-environment)))
+           (and (eql 0 (ignore-errors
+                         (call-process "git" nil t nil "-C" root "show"
+                                       (format "%s:%s" revision (file-relative-name file root)))))
+                (buffer-string))))))
 
 ;;;; One file
 

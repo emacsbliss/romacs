@@ -58,6 +58,11 @@ def subsystem(relative: Path | PurePosixPath | str) -> str:
     return parts[0] if parts else ''
 
 
+def changes_subsystem(data, old, new):
+    """Whether a move to NEW needs fresh module boundary checks."""
+    return subsystem(old) != subsystem(new) and is_own_lisp(data, new)
+
+
 # A manifest read once: the sets each rule below asks about.
 View = namedtuple('View', 'dirs off packages files runtime owned legacy own_tops')
 
@@ -173,10 +178,8 @@ def _lisp_files(root: Path, want_scanned: bool) -> list[Path]:
 
 
 def census_files(root: Path) -> list[Path]:
-    """The files the census loads: every .el under lisp/ (ignored build output too) that the
-    bundled-autoloads scan does not hold and that is outside the VM's halves: the libraries the
-    census has always measured, and the generated files (generated_files) as support. Romacs's
-    runtime files are load scripts or have suites of their own."""
+    """Inherited library candidates outside the bundled autoload scan and VM directories.
+    Includes generated support, which the inherited source report filters separately."""
     return _lisp_files(root, want_scanned=False)
 
 

@@ -244,14 +244,14 @@ keeps it visible until the pointer leaves."
   (when (buffer-live-p source)
     (with-current-buffer source
       (when (eq bar romacs-media-bar--current)
-        (let* ((xy (cdr (mouse-pixel-position)))
-               (pointer (and (car xy) xy)))
+        (let* ((at (frame-root-pixel-position (mouse-pixel-position)))
+               (pointer (cdr at)))
           (when (or (romacs-media-bar--placement bar)
                     (eq romacs-media-bar-visibility 'always)
                     (and (eq romacs-media-bar-visibility 'auto)
                          (or (< (float-time) (romacs-media-bar--until bar))
                              (not (equal pointer (romacs-media-bar--pointer bar))))))
-            (romacs-media-bar--refresh bar (romacs-chrome-root-frame) pointer))
+            (romacs-media-bar--refresh bar (or (car at) (romacs-chrome-root-frame)) pointer))
           (setf (romacs-media-bar--pointer bar) pointer))))))
 
 (defun romacs-media-bar--refresh (bar root pointer)
@@ -285,7 +285,8 @@ keeps it visible until the pointer leaves."
     (unless romacs-media-bar--current
       (let ((bar (make-romacs-media-bar
                   :owner (if overlay (overlay-get overlay 'romacs-media-owner) (current-buffer))
-                  :overlay overlay :until 0 :pointer (cdr (mouse-pixel-position)))))
+                  :overlay overlay :until 0
+                  :pointer (cdr (frame-root-pixel-position (mouse-pixel-position))))))
         (setq romacs-media-bar--current bar)
         (add-hook 'kill-buffer-hook #'romacs-media-bar-close nil t)
         (add-hook 'change-major-mode-hook #'romacs-media-bar-close nil t)

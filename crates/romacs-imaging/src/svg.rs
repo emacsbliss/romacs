@@ -42,7 +42,7 @@ struct RootGeometry {
     height: Option<f64>,
     width_value_range: Option<Range<usize>>,
     height_value_range: Option<Range<usize>>,
-    view_box: Option<(f64, f64)>,
+    view_box: Option<svgtypes::ViewBox>,
     start_tag_insert_pos: usize,
     has_root_color: bool,
 }
@@ -239,8 +239,9 @@ fn inject_root_face_color<'a>(
     if let Some(background) = background
         && painted.get(geometry.start_tag_insert_pos) == Some(&b'>')
     {
+        let (x, y) = geometry.view_box.map_or((0.0, 0.0), |v| (v.x, v.y));
         let rect = format!(
-            "<rect width=\"100%\" height=\"100%\" fill=\"#{:06x}\"/>",
+            r##"<rect xmlns="http://www.w3.org/2000/svg" x="{x}" y="{y}" width="100%" height="100%" fill="#{:06x}"/>"##,
             background.rgb24()
         );
         let content = geometry.start_tag_insert_pos + 1;
@@ -654,8 +655,7 @@ fn root_geometry(data: &[u8]) -> Option<RootGeometry> {
         height_attribute.and_then(|attribute| absolute_length_in_pixels(attribute.value()));
     let view_box = root
         .attribute("viewBox")
-        .and_then(|value| svgtypes::ViewBox::from_str(value).ok())
-        .map(|view_box| (view_box.w, view_box.h));
+        .and_then(|value| svgtypes::ViewBox::from_str(value).ok());
     let start_tag_insert_pos = find_start_tag_insert_pos(data, root.range().start)?;
 
     Some(RootGeometry {
@@ -691,7 +691,7 @@ fn find_start_tag_insert_pos(data: &[u8], start: usize) -> Option<usize> {
 
 impl RootGeometry {
     fn view_box_dimensions(&self) -> Option<ImageIntrinsicExtent> {
-        let (view_width, view_height) = self.view_box?;
+        let svgtypes::ViewBox { w: view_width, h: view_height, .. } = self.view_box?;
         let dimensions = match (self.width, self.height) {
             (Some(width), Some(height)) if ImageIntrinsicExtent::new(width, height).is_some() => {
                 (width, height)

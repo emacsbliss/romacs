@@ -358,7 +358,7 @@ turn ends.  Return a function that cancels: it stops the session, and
 neither callback runs after it."
   (let* ((own (not (plist-get options :cwd)))
          (cwd (or (plist-get options :cwd) (make-temp-file "romacs-agent-ask-" t)))
-         (session nil) (settled nil))
+         (session nil) (settled nil) (starting t) (unstarted nil))
     (cl-flet ((settle (function value)
                 (unless settled
                   (setq settled t)
@@ -372,6 +372,10 @@ neither callback runs after it."
                          ('done (if (or (plist-get event :error) (not (stringp (plist-get event :text))))
                                     (settle reject (or (plist-get event :text) "the harness answered nothing"))
                                   (settle resolve (plist-get event :text))))
+                         ('unstarted
+                          ;; A synchronous launch failure signals to the caller itself.
+                          (setq unstarted (plist-get event :text))
+                          (unless starting (settle reject unstarted)))
                          ('exit (settle reject (format "the harness exited (%s) before answering"
                                                        (plist-get event :status))))))))
         (condition-case err
@@ -382,7 +386,9 @@ neither callback runs after it."
                                 (lambda (new)
                                   (setq session new)
                                   (puthash (romacs-agent-id new) handler romacs-agent--asks)))
-          (error (settle nil nil) (signal (car err) (cdr err)))))
+          (error (settle nil nil) (signal (car err) (cdr err))))
+        (setq starting nil)
+        (when unstarted (settle reject unstarted)))
       (lambda () (settle nil nil)))))
 
 (defun romacs-agent--ask-event (session event)
