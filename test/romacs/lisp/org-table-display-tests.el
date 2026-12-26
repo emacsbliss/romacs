@@ -642,6 +642,8 @@ flag or undo."
         (should-not (overlay-get ov 'romacs-block))
         (romacs-org-table--set-row-active ov t)
         (should (eq (plist-get (cdr (overlay-get ov 'romacs-block)) :face) 'romacs-org-table-row-active))
+        ;; As wide as over a rule, or it changes width as point goes there.
+        (should (eq (plist-get (cdr (overlay-get ov 'romacs-block)) :extent) 'fit))
         (romacs-org-table--set-row-active ov nil)
         (should-not (overlay-get ov 'romacs-block))
         (should (eq text (overlay-get ov 'display)))))))

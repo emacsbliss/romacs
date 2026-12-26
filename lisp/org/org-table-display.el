@@ -428,7 +428,7 @@ not starting with `|' is never looked up."
                   ((plist-get (overlay-get ov 'romacs-org-table-meta) :ruled)
                    (append (romacs-ui-ruled-row)
                            (and active '(:id table-row :face romacs-org-table-row-active))))
-                  (active (romacs-ui-band 'table-row 'romacs-org-table-row-active))))))
+                  (active (append (romacs-ui-band 'table-row 'romacs-org-table-row-active) '(:extent fit)))))))
 
 (defun romacs-org-table--update-active-row ()
   "Highlight the selected window's rendered table row at point, clearing the
