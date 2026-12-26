@@ -4,6 +4,24 @@
 (require 'cl-lib)
 (require 'replace)
 
+(ert-deftest occur-source-anchors-and-targets ()
+  "Copied lines must not invent buffer boundaries or lose real targets."
+  (with-temp-buffer
+    (insert "nothing\nabc xyz abc\nlast\n")
+    (let ((source (current-buffer))
+          (inhibit-read-only t)
+          (list-matching-lines-jump-to-current-line nil))
+      (with-temp-buffer
+        (should (= 1 (occur-engine "\\`abc\\|xyz\\|abc\\'" (list source)
+                                   (current-buffer) 0 nil nil nil 'match t)))
+        (forward-line 1)
+        (let ((target (occur-mode-find-occurrence)))
+          (should (eq source (marker-buffer target)))
+          (should (= 13 (marker-position target))))
+        (search-forward "xyz")
+        (should (get-text-property (1- (point)) 'occur-match))
+        (should-not (get-text-property (point) 'occur-match))))))
+
 (ert-deftest replace-regexp-adjacent-match-respects-region ()
   (dolist (case '((".." "abcd" "XX" 4 "XXcd")
                   ("..\\|." "abcd" "XX" 4 "XXXXd")
