@@ -306,13 +306,16 @@ TIME is a Lisp time value."
                       "")
                     err))))
 
+(defvar absolute-file-names-on-host)
+
 (defun timer-event-handler (timer)
   "Call the handler for the timer TIMER.
 This function is called, by name, directly by the C code."
   (setq timer-event-last-2 timer-event-last-1)
   (setq timer-event-last-1 timer-event-last)
   (setq timer-event-last timer)
-  (let ((inhibit-quit t))
+  (let ((inhibit-quit t)
+        (absolute-file-names-on-host nil)) ; It may run while a command waits.
     (timer--check timer)
     (let ((retrigger nil)
           (cell

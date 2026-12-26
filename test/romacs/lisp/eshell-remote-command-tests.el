@@ -8,13 +8,17 @@
 (require 'ert)
 (require 'tramp)
 (require 'eshell)
+(require 'esh-mode)
 (require 'esh-proc)
 
 (defvar eshell-rm-interactive-query)
 (defvar eshell-cp-interactive-query)
 (defvar eshell-last-output-end)
+(defvar eshell-last-input-end)
+(defvar eshell-foreground-command)
 (defvar eshell-history-file-name)
 (defvar eshell-last-dir-ring-file-name)
+(defvar eshell-virtual-targets)
 (defvar eshell-aliases-file)
 (defvar eshell-user-names)
 (defvar eshell-user-timestamp)
@@ -24,16 +28,45 @@
   "printf '%s|%s' \"$INSIDE_EMACS\" \"$ESHELL_REMOTE_TEST_LOCAL\""
   "Shell code printing INSIDE_EMACS and a variable that must stay local.")
 
+(defvar eshell-remote-command-tests--typed nil
+  "Whether commands are typed at the prompt of an Eshell buffer.
+Eshell runs a simple one there without its iterative evaluator.")
+
+(defun eshell-remote-command-tests--type (command)
+  "Type COMMAND in a new Eshell buffer and return what it prints."
+  (with-current-buffer (generate-new-buffer "*eshell*")
+    (unwind-protect
+        (progn
+          (eshell-mode)
+          (goto-char (point-max))
+          (insert command)
+          (eshell-send-input)
+          (with-timeout (10 (error "`%s' did not end" command))
+            (while eshell-foreground-command (accept-process-output nil 0.01)))
+          (buffer-substring-no-properties
+           eshell-last-input-end
+           (or (text-property-any eshell-last-input-end (point-max) 'field 'prompt) (point-max))))
+      (setq-local kill-buffer-hook nil) ; It saves the history again.
+      (kill-buffer))))
+
+(defun eshell-remote-command-tests--result (command)
+  "Run COMMAND and return its result as text without the last newline."
+  (string-remove-suffix
+   "\n" (if eshell-remote-command-tests--typed (eshell-remote-command-tests--type command)
+          (let ((result (eshell-command-result command))) (if result (eshell-stringify result) "")))))
+
 (defmacro eshell-remote-command-tests--with-mock-dir (&rest body)
-  "Run BODY with `default-directory' a fresh `/mock:' directory."
+  "Run BODY with `default-directory' a fresh `/mock:' directory.
+Do so for commands evaluated by a program, then for typed ones."
   (declare (indent 0))
-  `(let* ((tmp (make-temp-file "eshell-remote-command-" t))
+  `(dolist (eshell-remote-command-tests--typed '(nil t))
+    (let* ((tmp (make-temp-file "eshell-remote-command-" t))
           (default-directory (concat "/mock:local:" tmp "/"))
           (process-environment
            (append '("INSIDE_EMACS=probe,eshell" "ESHELL_REMOTE_TEST_LOCAL=secret")
                    process-environment)))
      (unwind-protect (progn ,@body)
-       (ignore-errors (delete-directory tmp t)))))
+       (ignore-errors (delete-directory tmp t))))))
 
 (defun eshell-remote-command-tests--expected ()
   "The marker output a remote process should print."
@@ -106,19 +139,19 @@
   (let* ((names nil) (record (lambda (&rest args) (push (eshell-remote-command-tests--meant (nth place args)) names))))
     (unwind-protect
         (progn (advice-add function :before record)
-               (mapc #'eshell-command-result commands))
+               (mapc #'eshell-remote-command-tests--result commands))
       (advice-remove function record))
     (nreverse names)))
 
 (defun eshell-remote-command-tests--names (dir &rest commands)
   "Run Eshell COMMANDS in DIR; return the names given to delete and copy files."
   (let ((default-directory dir) (names nil) (eshell-rm-interactive-query nil) (eshell-cp-interactive-query nil))
-    (eshell-command-result "echo")      ; Loads the modules first.
+    (eshell-remote-command-tests--result "echo")      ; Loads the modules first.
     (cl-letf (((symbol-function 'delete-file) (lambda (file &rest _) (push (eshell-remote-command-tests--meant file) names)))
               ((symbol-function 'copy-file)
                (lambda (&rest files)
                  (dolist (file (take 2 files)) (push (eshell-remote-command-tests--meant file) names)))))
-      (mapc #'eshell-command-result commands))
+      (mapc #'eshell-remote-command-tests--result commands))
     (mapcar #'substring-no-properties (nreverse names))))
 
 (ert-deftest eshell-remote-command-absolute-names-are-the-hosts ()
@@ -136,58 +169,58 @@
                                  (list (concat "/mock:other:" x) "y"))))
           ;; What programs are given has no host, whether typed, from ~ or a glob.
           (let ((default-directory (concat host local)))
-            (should (equal (eshell-command-result (format "*echo %s ~/x %s/x*" x tmp)) (concat (string-join (list x home x) " ") "\n")))
-            (should (equal (eshell-command-result "*echo ~/none*") (concat (file-name-directory home) "none*\n")))
-            (should (equal (eshell-command-result (format "cat %s | cat" x)) "x"))))))))
+            (should (equal (eshell-remote-command-tests--result (format "*echo %s ~/x %s/x*" x tmp)) (string-join (list x home x) " ")))
+            (should (equal (eshell-remote-command-tests--result "*echo ~/none*") (concat (file-name-directory home) "none*")))
+            (should (equal (eshell-remote-command-tests--result (format "cat %s | cat" x)) "x"))))))))
 
 (ert-deftest eshell-remote-command-output-file-is-the-hosts ()
   "The file of $<COMMAND> is made, read and deleted on the host."
   (eshell-remote-command-tests--with-mock-dir
-    (eshell-command-result "echo")
+    (eshell-remote-command-tests--result "echo")
     (let ((made nil) (make (symbol-function 'make-temp-file)) (deleted nil) (delete (symbol-function 'delete-file)))
       (cl-letf (((symbol-function 'make-temp-file) (lambda (&rest args) (car (push (apply make args) made))))
                 ((symbol-function 'delete-file) (lambda (file &rest args) (push (expand-file-name file) deleted) (apply delete file args))))
-        (should (equal (eshell-command-result "cat $<echo text>") "text"))
-        (let ((name (string-trim (eshell-command-result "*echo $<echo text>"))))
+        (should (equal (eshell-remote-command-tests--result "cat $<echo text>") "text"))
+        (let ((name (eshell-remote-command-tests--result "*echo $<echo text>")))
           (should (equal (car deleted) (concat "/mock:local:" name)))
           (should (equal made deleted))
           (should-not (seq-filter #'file-exists-p deleted))
           ;; As part of an argument too, and Lisp is given the host's name.
           (write-region "text\n" nil (concat tmp "/file") nil 'silent)
-          (should (equal (eshell-command-result "*grep -f$<echo text> file") "text\n"))
+          (should (equal (eshell-remote-command-tests--result "*grep -f$<echo text> file") "text"))
           ;; In the directory it is used in, not the one it is read in.
           (setq made nil)
           (let ((there default-directory) (default-directory "/"))
-            (should (equal (eshell-command-result (format "cd %s; cat $<echo text>" there)) "text")))
+            (should (equal (eshell-remote-command-tests--result (format "cd %s; cat $<echo text>" there)) "text")))
           (should (equal (mapcar #'file-remote-p made) '("/mock:local:"))))))))
 
 (ert-deftest eshell-remote-command-writes-goes-and-links-on-the-host ()
   "A redirection, `cd' and `ln -s' mean the host's names too."
   (eshell-remote-command-tests--with-mock-dir
-    (eshell-command-result "echo")
+    (eshell-remote-command-tests--result "echo")
     (let ((written nil) (find (symbol-function 'find-file-noselect)))
       (cl-letf (((symbol-function 'find-file-noselect) (lambda (file &rest args) (push (expand-file-name file) written) (apply find file args))))
-        (eshell-command-result (format "echo text > %s/out" tmp))
-        (eshell-command-result "echo text > /dev/null"))
+        (eshell-remote-command-tests--result (format "echo text > %s/out" tmp))
+        (eshell-remote-command-tests--result "echo text > /dev/null"))
       (should (equal written (list (concat "/mock:local:" tmp "/out")))))
-    (eshell-command-result (format "ln -s %s/out link" tmp))
+    (eshell-remote-command-tests--result (format "ln -s %s/out link" tmp))
     (should (equal (file-symlink-p (concat tmp "/link")) (concat tmp "/out")))
     (let ((names nil))
       (cl-letf (((symbol-function 'cd) (lambda (dir) (push (expand-file-name dir) names) dir)))
-        (dolist (command '("cd /usr" "cd" "cd /:/usr")) (eshell-command-result command)))
+        (dolist (command '("cd /usr" "cd" "cd /:/usr")) (eshell-remote-command-tests--result command)))
       (should (equal names (list "/:/usr" (expand-file-name "/mock:local:~") "/mock:local:/usr"))))))
 
 (ert-deftest eshell-remote-command-lisp-functions-take-the-hosts-names ()
   "A Lisp function typed as a command is given what is typed, and acts on the host's files."
   (eshell-remote-command-tests--with-mock-dir
-    (eshell-command-result "echo")
+    (eshell-remote-command-tests--result "echo")
     (dolist (case '((delete-file "/tmp/x") (delete-directory "/tmp/x" "t") (make-directory "~/x") (rename-file "x" "/tmp/y")
                     (write-region "/text" "nil" "/tmp/x") (make-symbolic-link "/tmp/x" "/tmp/link") (vc-delete-file "/tmp/x")))
       (let ((given nil) (typed (mapconcat (lambda (part) (format "%s" part)) case " ")))
         (dolist (command (list typed (concat "funcall " typed)))
           (cl-letf (((symbol-function (car case))
                      (lambda (&rest args) (setq given (cons (expand-file-name "/tmp/x") args)) nil)))
-            (eshell-command-result command))
+            (eshell-remote-command-tests--result command))
           (should (equal (cons command given)
                          `(,command "/mock:local:/tmp/x"
                            ,@(mapcar (lambda (arg) (if (string-prefix-p "~" arg) (file-local-name (expand-file-name (concat "/mock:local:" arg))) arg))
@@ -196,7 +229,7 @@
 (ert-deftest eshell-remote-command-names-read-in-another-buffer-are-the-hosts ()
   "A command that opens its file from a temporary buffer still means the host's."
   (eshell-remote-command-tests--with-mock-dir
-    (eshell-command-result "echo")
+    (eshell-remote-command-tests--result "echo")
     (let ((file (concat tmp "/file.el")) (eshell-history-file-name (concat tmp "/history")))
       (write-region ";;; file.el --- x -*- lexical-binding: t -*-\n" nil file nil 'silent)
       (write-region "ls\n" nil eshell-history-file-name nil 'silent)
@@ -210,7 +243,7 @@
 (ert-deftest eshell-remote-command-eshells-own-files-stay-here ()
   "Aliases, history and directories are saved on this machine, and so is what a visited file saves."
   (eshell-remote-command-tests--with-mock-dir
-    (eshell-command-result "echo")
+    (eshell-remote-command-tests--result "echo")
     (let* ((name (lambda (file) (concat tmp "/" file)))
            (eshell-aliases-file (funcall name "alias")) (eshell-history-file-name (funcall name "history"))
            (eshell-last-dir-ring-file-name (funcall name "lastdir")) (eshell-command-aliases-list nil))
@@ -222,7 +255,8 @@
                        (list eshell-aliases-file eshell-history-file-name "/etc/passwd"))))
       (should (equal (eshell-remote-command-tests--meant-by 'write-region 2 "cd /; eshell-write-last-dir-ring") (list eshell-last-dir-ring-file-name))))
     (let* ((there nil) (find-file-hook (list (lambda () (setq there (expand-file-name "/x"))))))
-      (kill-buffer (eshell-command-result (format "find-file %s/new" tmp)))
+      (eshell-remote-command-tests--result (format "find-file %s/new" tmp))
+      (kill-buffer "new")
       (should (equal there "/x")))))
 
 (ert-deftest eshell-remote-command-shows-names-as-typed ()
@@ -230,10 +264,10 @@
   (eshell-remote-command-tests--with-mock-dir
     (let ((home (file-local-name (expand-file-name "/mock:local:~"))))
       (pcase-dolist (`(,command . ,printed)
-                     `(("echo ~/x" . ,(concat home "/x")) ("*echo ~/x; echo $_" . ,(concat home "/x\n" home "/x")) ("*echo ${echo a ~/x}" . ,(concat "a " home "/x\n"))
-                       ("*echo ~/x(:h)" . ,(concat home "/\n")) ("setq f ~/x; *echo $f" . ,(concat home "/x" home "/x\n"))))
-        (should (equal (cons command (eshell-command-result command)) (cons command printed))))
-      (eshell-command-result "echo ~/x > out")
+                     `(("echo ~/x" . ,(concat home "/x")) ("*echo ~/x; echo $_" . ,(concat home "/x\n" home "/x")) ("*echo ${echo a ~/x}" . ,(concat "a " home "/x"))
+                       ("*echo ~/x(:h)" . ,(concat home "/")) ("ignore ${setq f ~/x}; *echo $f" . ,(concat home "/x"))))
+        (should (equal (cons command (eshell-remote-command-tests--result command)) (cons command printed))))
+      (eshell-remote-command-tests--result "echo ~/x > out")
       (should (equal (with-temp-buffer (insert-file-contents "out") (buffer-string)) (concat home "/x"))))))
 
 (ert-deftest eshell-remote-command-ls-and-predicates-look-on-the-host ()
@@ -241,10 +275,43 @@
   (eshell-remote-command-tests--with-mock-dir
     (write-region "" nil (concat tmp "/ref") nil 'silent)
     (make-symbolic-link (concat tmp "/ref") (concat tmp "/link"))
-    (eshell-command-result "echo")
+    (eshell-remote-command-tests--result "echo")
     (let ((read (eshell-remote-command-tests--meant-by 'file-attributes 0 (concat "ls -l " tmp) (format "echo %s/*(m-'%s/ref')" tmp tmp))))
       (should (member (concat "/mock:local:" tmp "/ref") read))
       (should-not (seq-remove (lambda (name) (or (file-remote-p name) (string-prefix-p "/etc/" name))) read)))))
+
+;; The function is called from the filter or sentinel of the program.
+(ert-deftest eshell-remote-command-piped-names-are-the-hosts ()
+  "A name that a program prints into a Lisp function is the host's."
+  (eshell-remote-command-tests--with-mock-dir
+    (should (equal (eshell-remote-command-tests--names
+                    default-directory "*printf '/tmp/x\\n/tmp/y\\n' | map-lines #'delete-file" "*printf /tmp/z | accumulate #'delete-file")
+                   '("/mock:local:/tmp/x" "/mock:local:/tmp/y" "/mock:local:/tmp/z")))))
+
+(ert-deftest eshell-remote-command-redirected-names-are-the-hosts ()
+  "A name that a program prints into a Lisp target is the host's."
+  (eshell-remote-command-tests--with-mock-dir
+    (let ((eshell-virtual-targets '(("/dev/delete" delete-file nil))))
+      (should (equal (eshell-remote-command-tests--names default-directory "*printf /tmp/x > /dev/delete")
+                     '("/mock:local:/tmp/x"))))))
+
+(ert-deftest eshell-remote-command-timers-see-this-machine ()
+  "What Romacs saves from a timer while a command waits stays here."
+  (eshell-remote-command-tests--with-mock-dir
+    (let* ((there nil) (timer (run-at-time 0.1 nil (lambda () (push (expand-file-name "/x") there)))))
+      (unwind-protect (eshell-remote-command-tests--result "(let ((end (+ (float-time) 0.3))) (while (< (float-time) end) (accept-process-output nil 0.05)))")
+        (cancel-timer timer))
+      (should (equal there '("/x"))))))
+
+(ert-deftest eshell-remote-command-quoted-directory-is-local ()
+  (eshell-remote-command-tests--with-mock-dir
+    (should (equal (eshell-remote-command-tests--result "cd /:/usr; *pwd; expand-file-name x") "/usr\n/:/usr/x"))))
+
+(ert-deftest eshell-remote-command-lisp-grep-searches-the-host ()
+  (eshell-remote-command-tests--with-mock-dir
+    (write-region "text\n" nil (concat tmp "/file") nil 'silent)
+    (should (equal (eshell-remote-command-tests--meant-by 'find-file-noselect 0 (format "eshell-poor-mans-grep (list \"text\" \"%s/file\")" tmp))
+                   (list (concat default-directory "file"))))))
 
 (defun eshell-remote-command-tests--complete (&rest commands)
   "Complete COMMANDS in an Eshell; return them and the names looked up."

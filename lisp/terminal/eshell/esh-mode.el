@@ -336,7 +336,7 @@ and the hook `eshell-exit-hook'."
 (define-derived-mode eshell-mode fundamental-mode "Eshell"
   "Romacs shell interactive mode."
   (setq-local eshell-mode t)
-  (setq-local absolute-file-names-on-host nil) ; `eshell--eval' binds it here alone.
+  (setq-local absolute-file-names-on-host nil) ; `eshell--apply' binds it here alone.
 
   (when (and eshell-status-in-mode-line
              (listp mode-line-format))
@@ -672,7 +672,7 @@ newline."
 			     (ignore
 			      (if (and (not proc-running-p)
                                        (eshell-invoke-directly-p cmd))
-				  (eval cmd)
+				  (eshell--eval cmd)
 				(eshell-eval-command cmd input))))
 			   (eshell-life-is-too-much)))))
 	      (error
