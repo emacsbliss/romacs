@@ -97,6 +97,22 @@
     (cl-letf (((symbol-function 'current-active-maps) (lambda () (list map))))
       (should (equal (romacs--tab-bar-string) "firstnew")))))
 
+(require 'tab-bar)
+
+(ert-deftest tab-bar-click-follows-rendered-columns ()
+  (let* ((close (propertize "x" 'close-tab t))
+         (tabs `(keymap (hidden menu-item "hidden" ignore :visible nil)
+                        (wide menu-item (concat "界" ,close) ignore)
+                        (next menu-item "N" forward-char)))
+         (map (list 'keymap (cons 'tab-bar tabs))))
+    (cl-letf (((symbol-function 'current-active-maps) (lambda () (list map))))
+      (should (equal (romacs--tab-bar-string) "界xN"))
+      ;; A computed caption may change before the next redisplay.
+      (setcar (cddr (assq 'wide (cdr tabs))) "longer")
+      (should (equal (tab-bar--event-to-item '(nil tab-bar (0 . 0) 0)) '(wide ignore nil)))
+      (should (equal (tab-bar--event-to-item '(nil tab-bar (1 . 0) 0)) '(wide ignore t)))
+      (should (equal (tab-bar--event-to-item '(nil tab-bar (2 . 0) 0)) '(next forward-char nil))))))
+
 (ert-deftest prelude-word-motion-calls-subword-in-both-directions ()
   (with-temp-buffer
     (insert "oneTwo")
