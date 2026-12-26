@@ -571,17 +571,19 @@ ROWS at `bottom', where its bottom edge stays put instead."
 
 (defun romacs-complete--window-placement (frame rows)
   "FRAME's (LEFT TOP WIDTH HEIGHT) for `window' with ROWS candidate rows, or
-nil: its input over the header line (else top line) of the root window
-the minibuffer was entered from, or a layer it was in is anchored to,
-its bottom on that line's, as wide as the window; the candidates below."
+nil: its input over the header line of the root window the minibuffer was
+entered from, or a layer it was in is anchored to: that of its pane where
+one line has both, else its top line.  Its bottom is on that line's, and it
+is as wide as the window; the candidates are below."
   (let* ((root (frame-parent frame)) (window (romacs-layer-anchored-window (minibuffer-selected-window) root)))
     (when window
       (pcase-let* ((border (or (frame-parameter frame 'child-frame-border-width) 0))
                    (`(,left ,top . ,_) (window-edges window nil nil t))
-                   (line (max (window-header-line-height window) (frame-char-height root)))
+                   (tab (window-tab-line-height window)) (header (window-header-line-height window))
+                   (line (if (= tab header 0) (frame-char-height root) (+ tab header)))
                    (mini (window-pixel-height (minibuffer-window root))))
         (list left
-              (- (+ top (window-tab-line-height window) line) mini (* 2 border))
+              (- (+ top line) mini (* 2 border))
               (max (frame-char-width root) (- (window-pixel-width window) (* 2 border)))
               (+ (* rows (frame-char-height root)) mini))))))
 

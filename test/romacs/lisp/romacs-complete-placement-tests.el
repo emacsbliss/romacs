@@ -196,7 +196,14 @@ root window the input is anchored to, and `window' lies over that window."
     (pcase-let ((`(,left ,_ ,width ,height) (romacs-complete--window-placement 'panel 3)))
       (should (= left (car (window-edges home nil nil t))))
       (should (= width (max (frame-char-width root) (- (window-pixel-width home) 16))))
-      (should (= height (+ (* 3 (frame-char-height root)) (window-pixel-height (minibuffer-window root))))))))
+      (should (= height (+ (* 3 (frame-char-height root)) (window-pixel-height (minibuffer-window root))))))
+    ;; Its end is that of the pane's header, however that is made up: lower it
+    ;; cuts through that and covers a row.
+    (pcase-dolist (`(,tab ,header) '((37 0) (0 25) (30 25)))
+      (cl-letf (((symbol-function 'window-tab-line-height) (lambda (&rest _) tab))
+                ((symbol-function 'window-header-line-height) (lambda (&rest _) header)))
+        (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete--window-placement 'panel 0)))
+          (should (= (+ top height 16) (+ (nth 1 (window-edges home nil nil t)) tab header))))))))
 
 (ert-deftest romacs-complete-placement-without-a-root-window-falls-back ()
   "With no window the minibuffer came from, `bottom' ends where the
