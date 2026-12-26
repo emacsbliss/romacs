@@ -10,30 +10,40 @@
 
 (ert-deftest romacs-org-abort-adjacent-capture ()
   (save-window-excursion
-    (dolist (older '(t nil))
-      (let* ((file (make-temp-file "captures" nil ".org" "* Original\n"))
-             (base (find-file-noselect file))
-             (org-capture-templates
-              `(("a" "First" entry (file ,file) "* A%?" :empty-lines 0)
-                ("b" "Second" entry (file ,file) "* B%?" :empty-lines 0))))
-        (unwind-protect
-            (progn
-              (switch-to-buffer base)
-              (org-capture nil "a")
-              (let ((a (current-buffer)))
-                (switch-to-buffer base)
-                (org-capture nil "b")
-                (let ((b (current-buffer)))
-                  (switch-to-buffer (if older b a))
-                  (org-capture-finalize)
-                  (switch-to-buffer (if older a b))
-                  (org-capture-kill)))
-              (with-temp-buffer
-                (insert-file-contents file)
-                (should (equal (buffer-string)
-                               (if older "* Original\n* B\n" "* Original\n* A\n")))))
-          (kill-buffer base)
-          (delete-file file))))))
+    (pcase-dolist (`(,type ,prefix) '((entry "* ") (item "- ") (plain "")))
+      (dolist (prepend '(nil t))
+        (dolist (older '(t nil))
+          (dolist (abort-first '(nil t))
+            (let* ((original (concat prefix "Original\n"))
+                   (file (make-temp-file "captures" nil ".org" original))
+                   (base (find-file-noselect file))
+                   (org-capture-templates
+                    (mapcar (lambda (key)
+                              (list key key type (list 'file file) (concat prefix key "%?")
+                                    :empty-lines 0 :prepend prepend))
+                            '("a" "b"))))
+              (unwind-protect
+                  (progn
+                    (switch-to-buffer base)
+                    (org-capture nil "a")
+                    (goto-char (point-min))
+                    (insert prefix "own edit\n")
+                    (let ((a (current-buffer)))
+                      (switch-to-buffer base)
+                      (org-capture nil "b")
+                      (let ((b (current-buffer)))
+                        (dolist (abort (list abort-first (not abort-first)))
+                          (switch-to-buffer (if (eq abort older) a b))
+                          (if abort (org-capture-kill) (org-capture-finalize)))))
+                    (with-temp-buffer
+                      (insert-file-contents file)
+                      (let ((kept (if older (concat prefix "b\n")
+                                    (concat prefix "own edit\n" prefix "a\n"))))
+                        (should (equal (buffer-string)
+                                       (if prepend (concat kept original)
+                                         (concat original kept)))))))
+                (kill-buffer base)
+                (delete-file file)))))))))
 
 (ert-deftest romacs-org-source-save-interrupted ()
   (save-window-excursion

@@ -1588,12 +1588,13 @@ Of course, if exact position has been required, just put it there."
 
 (defun org-capture-mark-kill-region (beg end)
   "Mark region between BEG and END to be killed on aborted capture."
-  (let ((m1 (copy-marker beg))
-	(m2 (copy-marker end)))
-    ;; Only edits in this capture may extend its trailing boundary.
-    ;; Another indirect buffer can append a capture at the same point.
+  (let ((m1 (copy-marker beg t))
+        (m2 (copy-marker end)))
+    ;; Exclude adjacent captures inserted from other indirect buffers.
+    ;; Include edits at either boundary made in this capture.
     (add-hook 'after-change-functions
               (lambda (start finish _old)
+                (when (= finish m1) (set-marker m1 start))
                 (when (= start m2) (set-marker m2 finish)))
               nil t)
     (org-capture-put :begin-marker m1)
