@@ -185,7 +185,7 @@ Tables are fitted to the windows showing their buffer."
       (should (equal (org-display-tests--display-at "-----") '(space :width text :rule hairline)))
       (should-not (equal (org-display-tests--display-at "* [ ] headline") "")))))
 
-(ert-deftest org-display-colours-boxes-and-keeps-the-title-plain ()
+(ert-deftest org-display-colours-boxes-and-keeps-the-title-editable ()
   "Box state has its face; the title stays editable text at its own size."
   (let ((org-presentation t))
     (org-display-tests--in-org
@@ -206,7 +206,7 @@ Tables are fitted to the windows showing their buffer."
         (should-not (invisible-p 1))
         (should (equal (get-text-property 1 'display) (cdr step))))
       (should-not (org-display-tests--chrome 'title))
-      (should-not (assq 'org-document-title face-remapping-alist))
+      (should (assq 'org-document-title face-remapping-alist))
       (should (assq 'org-level-1 face-remapping-alist))
       (org-display-tests--present nil)
       (should-not (assq 'org-document-title face-remapping-alist))
@@ -257,26 +257,18 @@ Tables are fitted to the windows showing their buffer."
       (should (local-variable-p 'org-hide-emphasis-markers))
       (should-not org-hide-emphasis-markers))))
 
-(ert-deftest org-display-level-one-leads-level-two ()
-  ;; A theme drawing level 1 in the text's colour and level 2 in amber
-  ;; (Catppuccin Latte) gives a presented buffer's level 1 the accent.
-  (let ((specs (mapcar (lambda (face) (cons face (get face 'face-defface-spec)))
-                       '(org-display-level-1 org-display-level-2))))
-    (unwind-protect
-        (progn
-          (cl-letf (((symbol-function 'face-foreground)
-                     (lambda (face &rest _) (if (eq face 'org-level-2) "#996125" "#4c4f69"))))
-            (mapc #'funcall (org-display-tests--own 'romacs-chrome-faces-functions)))
-          (should (equal (get 'org-display-level-1 'face-defface-spec)
-                         '((t :inherit romacs-ui-accent :weight bold))))
-          (let ((org-presentation t))
-            (org-display-tests--in-org
-              (should (memq 'org-display-level-1 (assq 'org-level-1 face-remapping-alist)))
-              (should (memq 'org-display-level-2 (assq 'org-level-2 face-remapping-alist)))
-              (org-display-tests--present nil)
-              (should-not (cdr (assq 'org-level-1 face-remapping-alist))))))
-      (pcase-dolist (`(,face . ,spec) specs)
-        (face-spec-set face spec 'face-defface-spec)))))
+(ert-deftest org-display-keeps-heading-sizes-local ()
+  "The hierarchy adds no colour and yields to existing sizes."
+  (let ((org-presentation nil))
+    (org-display-tests--in-org
+      (face-remap-add-relative 'org-level-2 :height 1.6)
+      (let ((mine (copy-tree (assq 'org-level-2 face-remapping-alist))))
+        (org-display-tests--present t)
+        (should (equal mine (assq 'org-level-2 face-remapping-alist)))
+        (should (equal (alist-get 'org-level-1 face-remapping-alist)
+                       '((:height 1.25) org-level-1)))
+        (org-display-tests--present nil)
+        (should-not (cdr (assq 'org-level-1 face-remapping-alist)))))))
 
 (ert-deftest org-display-styles-an-oversized-progress-cookie ()
   "Oversized cookies retain their exact value and their progress face."
@@ -504,7 +496,7 @@ back as Org's own rebuild makes it."
         (dolist (active '(nil t nil))
           (romacs-org-table--set-row-active ov active)
           (should (equal (overlay-get ov 'display) " 2           4      8% ")))
-        (should (plist-get (overlay-get ov 'romacs-org-table-meta) :ruled)))
+        (should-not (plist-get (overlay-get ov 'romacs-org-table-meta) :ruled)))
       (forward-line 1)
       (should (overlay-get (romacs-org-table--overlay-at (point)) 'invisible)))))
 
@@ -821,7 +813,7 @@ back as Org's own rebuild makes it."
         (run-hooks 'post-command-hook)
         (should-not (get-text-property pos 'display))
         (when (= pos 16)
-          (should (equal (get-text-property 1 'display) "Quote"))
+          (should (equal (get-text-property 1 'display) ""))
           (should (equal (get-text-property 24 'display) " ")))
         (should-not (text-property-not-all 1 (point-max) 'invisible nil)))
       (should org-display--active)

@@ -1,6 +1,7 @@
 ;;; romacs-markdown-mode-tests.el --- Editing Markdown -*- lexical-binding: t; -*-
 (require 'ert)
 (require 'romacs-markdown-mode)
+(require 'romacs-markdown-display)
 
 (defmacro romacs-markdown-mode-tests--with (text &rest body)
   "BODY in a `romacs-markdown-mode' buffer holding TEXT, point at its start."
@@ -20,6 +21,51 @@
     (goto-char (point-min))
     (search-forward needle)
     (ensure-list (get-text-property (match-beginning 0) 'face))))
+
+(ert-deftest romacs-markdown-mode-reading-aligns-entries ()
+  "Headings leave a seven-column slot without replacing any text."
+  (romacs-markdown-mode-tests--with "## Top\n\n#### Child\n\n~~~\n## Literal\n~~~\n"
+    (font-lock-ensure)
+    (should (equal (get-text-property 1 'line-prefix) '(space :align-to 4)))
+    (should-not (get-text-property 3 'display))
+    (should (plist-get (cdr (get-text-property 1 'romacs-block)) :rule))
+    (search-forward "####")
+    (should (equal (get-text-property (pos-bol) 'line-prefix) '(space :align-to 2)))
+    (should-not (get-text-property (point) 'romacs-block))
+    (search-forward "##")
+    (should-not (get-text-property (point) 'display))
+    (goto-char 1)
+    (insert "x")
+    (font-lock-ensure)
+    (should-not (get-text-property 2 'line-prefix))
+    (should-not (get-text-property 2 'romacs-block)))
+  (romacs-markdown-mode-tests--with "  ## Top\n\n### Another\n"
+    (put-text-property 11 12 'line-prefix "mine")
+    (font-lock-ensure)
+    (should (equal (get-text-property 1 'line-prefix) '(space :align-to 2)))
+    (should (equal (get-text-property 11 'line-prefix) "mine"))))
+
+(ert-deftest romacs-markdown-mode-reading-follows-edits ()
+  "A rail and a checked task disappear when their syntax goes away."
+  (romacs-markdown-mode-tests--with
+      "> Note[^a]\n\n- [x] Water\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n~~~text\n> literal[^b]\n~~~\n"
+    (buffer-enable-undo)
+    (let ((undo buffer-undo-list))
+      (font-lock-ensure)
+      (should (eq undo buffer-undo-list)))
+    (should (plist-get (cdr (get-text-property 1 'romacs-block)) :rail))
+    (should (memq 'romacs-markdown-markup (romacs-markdown-mode-tests--faces-at "[^a]")))
+    (should-not (memq 'romacs-markdown-markup (romacs-markdown-mode-tests--faces-at "[^b]")))
+    (should (memq 'romacs-ui-muted (romacs-markdown-mode-tests--faces-at "Water")))
+    (search-forward "| A")
+    (should (plist-get (cdr (get-text-property (point) 'romacs-block)) :rule))
+    (goto-char 1)
+    (delete-char 1)
+    (search-forward "x]")
+    (replace-match " ]")
+    (font-lock-ensure)
+    (should-not (get-text-property 1 'romacs-block))
+    (should-not (memq 'romacs-ui-muted (romacs-markdown-mode-tests--faces-at "Water")))))
 
 (ert-deftest romacs-markdown-mode-faces-the-buffer ()
   (romacs-markdown-mode-tests--with "# Title\n\nSome **bold** and `code`.\n\n- item\n"

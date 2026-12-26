@@ -34,6 +34,7 @@
 ;;; Code:
 
 (require 'romacs-ui)
+(require 'face-remap)
 (require 'romacs-truncate)
 (autoload 'romacs-style-token "romacs-chrome")
 
@@ -482,6 +483,29 @@ On an overlay it lies on the row's own card, and as it goes to another
 says."
   (append block '(:motion selection)))
 
+;;;; Documents, in a buffer
+
+(defun romacs-ui-document-sizes (title section subsection)
+  "Size the faces TITLE, SECTION and SUBSECTION in this buffer.
+Return cookies for `face-remap-remove-relative'.  An explicit height,
+a customized face or a buffer's own remapping takes precedence."
+  (let (cookies)
+    (cl-mapc (lambda (face height)
+               (when (and (facep face) (not (assq face face-remapping-alist))
+                          (not (get face 'customized-face)) (not (get face 'saved-face))
+                          (eq (face-attribute face :height) 'unspecified))
+                 (push (face-remap-add-relative face :height height) cookies)))
+             (list title section subsection) '(1.85 1.25 1.1))
+    cookies))
+
+(defconst romacs-ui-quotation-box
+  (romacs-ui-box :id 'quotation :rail 'romacs-ui-rule-label :radius 2 :pad '(14 . 4))
+  "The rail and room around a quotation in an edited document.")
+
+(defconst romacs-ui-section-rule
+  (romacs-ui-box :id 'section-rule :rule 'romacs-ui-rule :pad '(0 3 0 5))
+  "One hairline under a top-level entry in an edited document.")
+
 ;;;; Code, in a buffer
 
 (defun romacs-ui-code-box (left &optional face id marked)
@@ -491,6 +515,7 @@ by `romacs-ui-card--pad', but for code MARKED, with a quote's or an item's
 mark right beside it: there it leaves the mark out."
   (let ((edge (max 0 (- left (length romacs-ui-card--pad)))))
     `(romacs-block ,@(and id (list :id id)) :face ,(or face 'romacs-ui-code-surface) :radius 8
+                   ,@(and (eq id 'code) '(:pad (0 . 4)))
                    ,@(cond (marked `(:left ,left :inset-right (8) :bleed (8 . 4)))
                            ;; Code moved in has no `:left': its box tells it
                            ;; from code that stands two columns in itself.

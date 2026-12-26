@@ -5,6 +5,7 @@
 
 (require 'face-remap)
 (require 'romacs-ui-faces)
+(require 'romacs-ui-card)
 
 (defvar org-hide-emphasis-markers)
 (defvar-local org-display--active nil)
@@ -30,46 +31,6 @@ apply a local change in an existing buffer."
   :set #'org-display--set
   :safe #'booleanp)
 
-(defface org-display-level-1 '((t))
-  "What a styled buffer's level 1 headings take over their theme's face:
-nothing, or the kit's accent where the theme draws level 1 in plain text
-or near error red (`org-display--lead').")
-
-(defface org-display-level-2 '((t))
-  "What a styled buffer's level 2 headings take over their theme's face:
-nothing, or a calm non-error secondary accent (`romacs-ui-info') when
-the theme draws level 2 near error red (`org-display--lead').")
-
-(defun org-display--near-error-p (colour err)
-  "Return non-nil when COLOUR lies within 35 degrees of ERR in Oklch."
-  (let ((h1 (and colour (romacs-ui-faces--hue colour)))
-        (he (and err (romacs-ui-faces--hue err))))
-    (and h1 he (not (romacs-ui-faces--apart-p h1 (list he) 35)))))
-
-(defun org-display--lead (&rest _)
-  "Harmonize `org-display-level-1' and `org-display-level-2'
-off plain-text or error-red theme slots so headings stay calm and cohesive."
-  (when (facep 'org-level-2)
-    (let* ((hex (lambda (face) (romacs-color-hex (face-foreground face nil t))))
-           (text (funcall hex 'default))
-           (l1 (funcall hex 'org-level-1))
-           (l2 (funcall hex 'org-level-2))
-           (err (funcall hex 'error))
-           (spec1 (if (and text
-                           (or (and (equal l1 text) (not (equal l2 text)))
-                               (org-display--near-error-p l1 err)))
-                      '((t :inherit romacs-ui-accent :weight bold))
-                    '((t))))
-           (spec2 (if (and l2 err (org-display--near-error-p l2 err))
-                      '((t :inherit romacs-ui-info :weight semibold))
-                    '((t :weight semibold)))))
-      (unless (equal spec1 (get 'org-display-level-1 'face-defface-spec))
-        (face-spec-set 'org-display-level-1 spec1 'face-defface-spec))
-      (unless (equal spec2 (get 'org-display-level-2 'face-defface-spec))
-        (face-spec-set 'org-display-level-2 spec2 'face-defface-spec)))))
-
-(add-hook 'romacs-chrome-faces-functions #'org-display--lead)
-
 (defun org-presentation--local-faces ()
   "Make inherited face entries private before remapping them in place."
   (when-let* ((shared (default-value 'face-remapping-alist)))
@@ -91,10 +52,7 @@ off plain-text or error-red theme slots so headings stay calm and cohesive."
               (get 'org-hide-emphasis-markers 'customized-value))
     (setq-local org-hide-emphasis-markers t)
     (setq org-display--hide-markers t))
-  (org-display--lead)
-  (setq org-display--remaps
-        (list (face-remap-add-relative 'org-level-1 'org-display-level-1)
-              (face-remap-add-relative 'org-level-2 'org-display-level-2)))
+  (setq org-display--remaps (romacs-ui-document-sizes 'org-document-title 'org-level-1 'org-level-2))
   (org-presentation-blocks--reveal)
   (add-hook 'post-command-hook #'org-presentation-blocks--reveal nil t)
   (org-display-items--setup)

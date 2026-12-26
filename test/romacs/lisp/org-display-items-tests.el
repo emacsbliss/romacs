@@ -27,6 +27,16 @@
     (search-forward string)
     (get-text-property (match-beginning 0) (or property 'display))))
 
+(ert-deftest org-display-items-only-due-deadlines-warn ()
+  (org-display-items-tests--with
+      (concat "* TODO Visit\nDEADLINE: <" (format-time-string "%Y-%m-%d") ">\n"
+              "* TODO Later\nDEADLINE: <2099-01-02>\n"
+              "* TODO Now\nSCHEDULED: <2001-01-01> DEADLINE: <2001-01-02>\n") t
+    (dolist (entry '(("<20" . t) ("<2099") ("<2001-01-01") ("<2001-01-02" . t)))
+      (should (eq (not (null (memq 'romacs-ui-warning
+                                    (ensure-list (org-display-items-tests--at (car entry) 'face)))))
+                  (cdr entry))))))
+
 (ert-deftest org-display-items-keeps-values-and-metadata ()
   (let ((text (concat "* TODO [#A] Write [12345/123456789012] [2026-12-13 Sun] :draft:work:\n"
                       "SCHEDULED: <2026-12-16 Wed 14:30> CLOSED: [2026-12-15 Tue]\n"
@@ -73,11 +83,12 @@
         (should (org-romacs-engine--fontify-eligible-p))
         (should (> native-calls 0))
         (should (equal "☑" (org-display-items-tests--at "[X]")))
-        (dolist (face '(org-code org-verbatim org-link org-headline-done
+        (dolist (face '(org-code org-verbatim org-headline-done
                         org-todo org-done org-priority org-tag org-date
                         org-special-keyword org-drawer
                         org-checkbox-statistics-todo org-checkbox-statistics-done))
           (should (assq face face-remapping-alist)))
+        (should-not (assq 'org-link face-remapping-alist))
         (org-display-items--setup)
         (should (equal '(org-presentation-items-open org-todo)
                        (alist-get 'org-todo face-remapping-alist)))

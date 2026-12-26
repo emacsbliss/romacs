@@ -6,6 +6,7 @@
 (require 'face-remap)
 (require 'font-lock)
 (require 'romacs-ui-faces)
+(require 'romacs-ui-card)
 
 (defvar org-display--active)
 (defvar org-list-full-item-re)
@@ -31,22 +32,18 @@
   "Priority cookie of an Org task."
   :group 'org-faces)
 
-(defface org-presentation-items-link '((t :inherit romacs-ui-info :underline t))
-  "Link with an underline in the text colour."
-  :group 'org-faces)
-
 (defface org-presentation-items-code '((t :inherit romacs-ui-info :slant normal))
   "Code inside prose, including quotations."
   :group 'org-faces)
 
-(defface org-presentation-items-date '((t :inherit default :underline nil))
+(defface org-presentation-items-date '((t :inherit romacs-ui-muted :underline nil))
   "An active date or time."
   :group 'org-faces)
 
 (defconst org-display-items--roles
   '((org-code . org-presentation-items-code)
     (org-verbatim . org-presentation-items-code)
-    (org-link . org-presentation-items-link)
+    (org-footnote . org-presentation-items-secondary)
     (org-headline-done . org-presentation-items-secondary)
     (org-todo . org-presentation-items-open)
     (org-done . org-presentation-items-done)
@@ -100,8 +97,11 @@
       (* (any " \t"))
       (group (* nonl))))
 
-(defconst org-display-items--inactive-ts-re
-  (rx "[" (= 4 digit) "-" (+ (not (any "]\n"))) "]"))
+(defconst org-display-items--timestamp-re
+  (rx (or (seq "[" (= 4 digit) "-" (+ (not (any "]\n"))) "]")
+          (seq word-start "DEADLINE:" (+ (any " \t"))
+               (group "<" (group (= 4 digit) "-" (= 2 digit) "-" (= 2 digit))
+                      (* (not (any ">\n"))) ">")))))
 
 (defvar-local org-display-items--remaps nil)
 
@@ -251,6 +251,14 @@
             (char (char-after)))
         (cond
          ((and (= pos bol) (eq char ?*))
+          ;; A long heading can wrap before its tags.
+          (when-let* (((eq (char-after (1+ pos)) ?\s))
+                      (last (1- (pos-eol)))
+                      ((<= wbeg last)) ((< last wend))
+                      ((not (org-display-items--src-block-p pos)))
+                      ((not (get-text-property last 'romacs-block))))
+            (add-text-properties last (1+ last)
+                                 `(romacs-block ,romacs-ui-section-rule org-display-items section-rule)))
           (org-display-items--tag-gap lend wbeg wend))
          ((eq char ?#)
           (goto-char bol)
@@ -263,14 +271,21 @@
       (goto-char bol)
       (forward-line 1))))
 
-(defun org-display-items--inactive-timestamps (lbeg lend wbeg wend)
-  "Style inactive timestamps in LBEG..LEND clipped to WBEG..WEND."
+(defun org-display-items--timestamps (lbeg lend wbeg wend)
+  "Dim inactive dates and warn on due deadlines in the fontified range."
   (goto-char lbeg)
-  (while (re-search-forward org-display-items--inactive-ts-re lend t)
-    (let ((ts (max (match-beginning 0) wbeg))
-          (te (min (match-end 0) wend)))
-      (when (and (< ts te) (eq (org-display-items--face ts) 'org-date))
-        (org-display-items--add-face ts te 'org-presentation-items-secondary)))))
+  (let (today)
+    (while (re-search-forward org-display-items--timestamp-re lend t)
+      (let* ((due (match-beginning 1))
+             (ts (max (or due (match-beginning 0)) wbeg))
+             (te (min (match-end 0) wend)))
+        (when (and (< ts te) (eq (org-display-items--face ts) 'org-date))
+          (cond
+           ((not due) (org-display-items--add-face ts te 'org-presentation-items-secondary))
+           ((and (org-display-items--has-face-p (match-beginning 0) 'org-special-keyword)
+                 (not (string< (or today (setq today (format-time-string "%Y-%m-%d")))
+                               (match-string-no-properties 2))))
+            (org-display-items--add-face ts te 'romacs-ui-warning))))))))
 
 ;;;###autoload
 (defun org-display-items--clear (beg end &optional _loud)
@@ -282,8 +297,13 @@
         (while (setq pos (text-property-not-all pos end 'org-display-items nil))
           (let ((next (next-single-property-change pos 'org-display-items nil end))
                 (tag (get-text-property pos 'org-display-items)))
-            (if (symbolp tag)
-                (font-lock--remove-face-from-text-property pos next 'face tag)
+            (cond
+             ((eq tag 'section-rule)
+              (when (equal (get-text-property pos 'romacs-block) romacs-ui-section-rule)
+                (remove-list-of-text-properties pos next '(romacs-block))))
+             ((symbolp tag)
+              (font-lock--remove-face-from-text-property pos next 'face tag))
+             (t
               (when (eq tag org-display-items--rule-display)
                 (font-lock--remove-face-from-text-property pos next 'face 'romacs-ui-rule))
               (let ((cur pos))
@@ -291,7 +311,7 @@
                   (let ((stop (next-single-property-change cur 'display nil next)))
                     (when (eq tag (get-text-property cur 'display))
                       (remove-list-of-text-properties cur stop '(display)))
-                    (setq cur stop)))))
+                    (setq cur stop))))))
             (remove-list-of-text-properties pos next '(org-display-items))
             (setq pos next)))))))
 
@@ -313,7 +333,7 @@
                                 (if (and (> wend wbeg) (bolp)) wend (line-end-position)))))
               (org-display-items--clear wbeg wend)
               (org-display-items--fontify-lines lbeg lend wbeg wend)
-              (org-display-items--inactive-timestamps lbeg lend wbeg wend))))))))
+              (org-display-items--timestamps lbeg lend wbeg wend))))))))
 
 ;;;###autoload
 (defun org-display-items--setup ()
