@@ -38,14 +38,17 @@ if name == 'romacs-vm-gui':
         sys.exit()
     ert = plant.get('ert')
     good = ert != 'fail'
+    skip = ert == 'skip-one' and 'empty-tests.el' in pathlib.Path(args[-1]).read_text()
     if ert in ('silent', 'full'):
         sys.exit('No space left on device' if ert == 'full' else 0)
     for row in (dict(event='selected', names=['t']), dict(event='started', test='t'),
-                dict(event='result', test='t', outcome='passed' if good else 'failed', as_expected=good, vacuous_void_function=[])):
+                dict(event='result', test='t', outcome='skipped' if skip else 'passed' if good else 'failed',
+                     as_expected=good, defined_here=True, vacuous_void_function=[])):
         print('ERT-SCOREBOARD', json.dumps(row), flush=True)
         if ert == 'crash' and row['event'] == 'started':
             os.abort()
-    print(f'Ran 1 tests, {int(good)} results as expected, {int(not good)} unexpected (now, 0.1 sec)')
+    extra = ', 1 skipped' if skip else ''
+    print(f'Ran 1 tests, {int(good and not skip)} results as expected, {int(not good)} unexpected{extra} (now, 0.1 sec)')
     print('ERT-SCOREBOARD', json.dumps(dict(event='done')))
     sys.exit(not good)
 step = 'build' if args[0] == 'build' or '--no-run' in args else args[0]
@@ -425,6 +428,16 @@ class Runner(unittest.TestCase):
         clippy, = self.calls('clippy')
         self.assertEqual([arg for arg in clippy['args'] if arg.startswith('--package')], ['--package=romacs-vm', '--package=romacs-vm-gui'])
 
+    def test_an_unrelated_ert_pass_cannot_cover_an_edited_suite_that_skips(self):
+        """One edited suite loses all coverage while another still passes."""
+        self.plant(ert='skip-one', rust=GREEN)
+        path = 'test/romacs/lisp/empty-tests.el'
+        write(self.root, path, '(ert-deftest empty () (skip-unless nil))\n')
+        write(self.root, LISP_TEST, '(ert-deftest ordinary () (should t))\n')
+        result = self.run_test(2, 'quick')
+        self.assertIn(path, result['reason'])
+        self.assertEqual(result['stages'][-1]['tests'], 1)
+
     def test_quick_leaves_out_the_display_and_slow_tests_and_says_so(self):
         write(self.root, 'crates/romacs-json/src/lib.rs', '// changed\n')
         result = self.run_test(0, 'quick', 'HEAD')
@@ -603,10 +616,10 @@ class InProcess(unittest.TestCase):
         for path in ('Cargo.lock', '.config/nextest.toml', 'crates/romacs-json/Cargo.toml', 'crates/vendor/mupdf/build.rs', 'etc/a', 'lisp/bundled.json', 'tools/test',
                      'test/romacs/lisp/romacs-browser-resources/stub-helper.py'):
             self.assertIsNone(self.tool.reached([path, 'doc/testing.md'], False)[0], path)
-        self.assertEqual(self.tool.reached(['doc/testing.md', 'tools/tests/gate_test.py'], False)[:2], (set(), []))
+        self.assertEqual(self.tool.reached(['doc/testing.md', 'tools/tests/gate_test.py'], False)[:2], (set(), {}))
         packages, lisp, _ = self.tool.reached(['lisp/vc/vc.el', 'crates/romacs-json/src/lib.rs'], False)
         self.assertEqual(packages, {'romacs-vm', 'romacs-json'})
-        self.assertIn(ROOT / 'test/romacs/lisp/vc-blame-tests.el', lisp)
+        self.assertIn(ROOT / 'test/romacs/lisp/vc-blame-tests.el', lisp[ROOT / 'lisp/vc/vc.el'])
 
 
 if __name__ == '__main__':

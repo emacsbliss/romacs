@@ -70,7 +70,7 @@ QUIET = re.compile(r'test/(romacs/lisp|packages)/.*\.el$|tools/tests/|doc/|\.git
 
 
 def reached(paths, quick):
-    """(the packages whose own and dependents' tests PATHS reach, None for all; ERT files; what to say)."""
+    """(the packages whose own and dependents' tests PATHS reach, None for all; related ERT suites by input; what to say)."""
     # What still uses a deleted path stands for it, and the Rust test that runs a Python file for that.
     present = impact.quick_paths(impact.settle_deleted(paths, ROOT)[0])
     lisp = ert_files.related(ROOT, present)
@@ -80,14 +80,14 @@ def reached(paths, quick):
     for path in sorted(present.union(paths)):
         top, package = (path.split('/') + [''])[:2]
         if BUILD.match(path):
-            return None, ert_files.every(ROOT), [f'{path} can reach every test']
+            return None, lisp, [f'{path} can reach every test']
         if top == 'crates' and (ROOT / top / package / 'Cargo.toml').is_file():
             packages.add(package)
         elif top == 'lisp' and path.endswith('.el'):
             packages |= set() if quick else {'romacs-vm'}  # Its tests and its dependents' boot this Lisp.
         elif not QUIET.match(path):
-            return None, ert_files.every(ROOT), [f'{path} can reach every test']
-    return packages, sorted(set().union(*lisp.values())), notes
+            return None, lisp, [f'{path} can reach every test']
+    return packages, lisp, notes
 
 
 def programs(wanted, missing):
@@ -209,6 +209,7 @@ class Run:
 
     def __init__(self, mode, out, memory, jobs=SLOTS):
         self.jobs = jobs
+        self.related = {}
         self.mode, self.out, self.memory, self.process, self.cancelled = mode, out, memory, None, None
         self.result = dict(mode=mode, verdict='incomplete', exit=2, reason='killed', memory_limit=memory, notes=[], stages=[])
         self.write()
@@ -339,7 +340,7 @@ class Run:
 
     def ert(self, files):
         return ert_files.run(ROOT, files, self.host, self.host.parent.parent / 'ert-worlds', self.out, self.jobs,
-                             lambda: self.cancelled)
+                             lambda: self.cancelled, self.related)
 
     def python(self, files):
         """The outcome of the unittest FILES, a file at a time, each in a process and HOME of its own."""
@@ -387,7 +388,8 @@ def plan(run, args, paths):
     python = python_tests.unowned(ROOT, python_tests.test_files(ROOT, paths))
     if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
         return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
-    packages, lisp, notes = reached(paths, run.mode == 'quick')
+    packages, run.related, notes = reached(paths, run.mode == 'quick')
+    lisp = ert_files.every(ROOT) if packages is None else sorted(set().union(*run.related.values()))
     rust = 'all()' if packages is None else packages and f"rdeps(/^({'|'.join(sorted(packages))})$/)"
     if run.mode == 'quick':
         rust = rust and ' + '.join([f'(({rust}) - group(graphics) - ({slow_tests()}))', *owned(paths)])
