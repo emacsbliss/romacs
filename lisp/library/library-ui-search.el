@@ -197,11 +197,6 @@ IGNORED and COUNT, a text."
   (let ((notes (delq nil (list (and ignored (concat (string-join ignored ", ") " ignored")) count))))
     (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) "")))
 
-(defun library-ui-search--at-right (note margin)
-  "NOTE, a text, as it ends a line a column and MARGIN pixels from the right."
-  (let ((unit (if (= (library-ui-zoom) 0) 1 (list (default-font-width)))))
-    (romacs-ui-at-right note unit (cons 1 unit) (list margin))))
-
 (defun library-ui-search-line (width drawn &optional ignored count uneven)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
 IGNORED and COUNT, a text.  UNEVEN says that wider windows show it as well
@@ -213,7 +208,7 @@ IGNORED and COUNT, a text.  UNEVEN says that wider windows show it as well
          ;; Plain spaces where they do, as in the rows (`library-ui-results--joined'):
          ;; a display property makes each paint of the page several times slower.
          (end (cond ((string-empty-p right) "")
-                    (uneven (library-ui-search--at-right right (round (* (library-ui-margin) (frame-char-width)))))
+                    (uneven (romacs-ui-field-at-right right (round (* (library-ui-margin) (frame-char-width)))))
                     (t (concat (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s) right)))))
     (propertize
      (romacs-ui-field (library-ui--stop (concat "  " left end "\n") '(search) "Search the Library")

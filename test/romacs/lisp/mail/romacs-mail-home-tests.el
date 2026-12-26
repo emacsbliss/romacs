@@ -12,6 +12,8 @@
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-tests))
 
+(defvar romacs-complete-position)
+
 (defun romacs-mail-home-tests--status (state)
   "A daemon's status with one account, in STATE."
   (romacs-agent-rpc-object
@@ -409,6 +411,38 @@ rest of KEYS would go, and the prompt wait for ever."
         (search "s x <f5> <f6> C-g" (lambda () (push (window-buffer window) shown) (push (preview) shown)))
         (should (and (car shown) (eq (car shown) (cadr shown))))
         (should (equal (list (window-buffer window) (preview) (romacs-page-selected-name window)) (list page nil '(start b))))))))
+
+;; Red when what is typed over a zoomed page, or the list under it, is of
+;; another size: the note is cut, or the field moves with the header line.
+(ert-deftest romacs-mail-home-a-search-is-as-large-as-its-page ()
+  (romacs-mail-home-tests--with-search
+    (let ((seen nil))
+      (cl-flet ((look () (romacs-mail-find-status "3 threads")
+                      (push (list (romacs-ui-zoom)
+                                  (pcase (and romacs-ui-field--note (get-text-property 1 'display (overlay-get romacs-ui-field--note 'after-string)))
+                                    (`(space :align-to (- right (,_ . ,unit) . ,_)) unit))
+                                  (with-current-buffer (preview) (romacs-ui-zoom)))
+                            seen)))
+        (search "s x <f5> <f6> C-g" #'look)
+        (text-scale-set 2)
+        (search "s x <f5> <f6> C-g" #'look))
+      (should (equal (nreverse seen) `((0 1 0) (2 (,(default-font-width)) 2)))))))
+
+;; Red when the page gets another size, as by the wheel over it, and what is
+;; typed there stays small, where the field was.
+(ert-deftest romacs-mail-home-a-search-follows-the-size-of-its-page ()
+  (romacs-mail-home-tests--with-search
+    (let ((place nil))
+      (search "s x <f5> <f6> <f6> C-g"
+              (lambda ()
+                (setq place romacs-complete-position)
+                (with-current-buffer (window-buffer window) (text-scale-set 2)))
+              (lambda ()
+                (should (romacs-mail-tests--wait (lambda () (= (romacs-ui-zoom) 2))))
+                (should (functionp romacs-complete-position))
+                (should-not (eq romacs-complete-position place))))
+      (should place)
+      (should-not (default-value 'text-scale-mode-hook)))))
 
 ;; Red when the list under the field is narrowed by a filter while that says
 ;; what it was found by.

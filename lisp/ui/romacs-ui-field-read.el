@@ -174,6 +174,12 @@ if there are any."
   (if (not end) 0
     (max 0 (- (window-body-width (minibuffer-window) t) (* (1+ end) (default-font-width))))))
 
+(defun romacs-ui-field-at-right (note margin)
+  "NOTE, a text, as it ends a field's line in text of this buffer's size, a
+column and MARGIN pixels from the right."
+  (let ((unit (if (= (romacs-ui-zoom) 0) 1 (list (default-font-width)))))
+    (romacs-ui-at-right note unit (cons 1 unit) (list margin))))
+
 (defun romacs-ui-field-draw-note ()
   "Say at the right of this input what its reader has for that now, while the
 input is not near it and has nothing else after it, as a message."
@@ -188,7 +194,7 @@ input is not near it and has nothing else after it, as a message."
          (overlay-put romacs-ui-field--note 'after-string
                       ;; The cursor stays at the input's end.
                       (concat (propertize " " 'cursor t)
-                              (romacs-ui-at-right note 1 '(1 . 1) (list (romacs-ui-field--note-margin end))))))))))
+                              (romacs-ui-field-at-right note (romacs-ui-field--note-margin end)))))))))
 
 (defvar-local romacs-ui-field--again nil "The timer that draws the note again.")
 
@@ -205,9 +211,28 @@ input is not near it and has nothing else after it, as a message."
   (when (buffer-live-p minibuffer)
     (with-current-buffer minibuffer (romacs-ui-field-draw-note))))
 
-(defun romacs-ui-field--refit ()
+(defun romacs-ui-field--place-over (window)
+  "Have this minibuffer go over the field of WINDOW, in text as large as that
+window's now.  The panel asks a `romacs-complete-position' once, so this one is
+new."
+  (let ((zoom (with-current-buffer (window-buffer window) (romacs-ui-zoom))))
+    (unless (= zoom (romacs-ui-zoom)) (text-scale-set zoom)))
+  (setq-local romacs-complete-position (lambda () (romacs-ui-field-place window))))
+
+(defun romacs-ui-field--zoomed (minibuffer window)
+  "Have MINIBUFFER, a buffer, go over the field of WINDOW, whose text has got
+another size, as that is once it is laid out."
+  (when (and (buffer-live-p minibuffer) (window-live-p window))
+    (redisplay)
+    (with-current-buffer minibuffer
+      (romacs-ui-field--place-over window)
+      (romacs-ui-field--draw))
+    (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh minibuffer))))
+
+(defun romacs-ui-field--refit (window)
   "Have the note out of the way as this minibuffer gets another width, for
-which it may be too long, as the hint may.  Returns a function that ends this."
+which it may be too long, as the hint may, and go over the field again as the
+text of WINDOW gets another size.  Returns a function that ends this."
   (let* ((minibuffer (current-buffer))
          (clear (lambda (_frame)
                   (when (buffer-live-p minibuffer)
@@ -216,12 +241,17 @@ which it may be too long, as the hint may.  Returns a function that ends this."
                  (when (buffer-live-p minibuffer)
                    (with-current-buffer minibuffer
                      (if (string-empty-p (minibuffer-contents-no-properties)) (romacs-ui-field--draw)
-                       (romacs-ui-field-draw-note)))))))
+                       (romacs-ui-field-draw-note))))))
+         (zoomed (lambda ()
+                   (when (and (window-live-p window) (eq (current-buffer) (window-buffer window)))
+                     (run-at-time 0 nil #'romacs-ui-field--zoomed minibuffer window)))))
     (add-hook 'window-size-change-functions clear -90)
     (add-hook 'window-size-change-functions draw 90)
+    (add-hook 'text-scale-mode-hook zoomed)
     (lambda ()
       (remove-hook 'window-size-change-functions clear)
-      (remove-hook 'window-size-change-functions draw))))
+      (remove-hook 'window-size-change-functions draw)
+      (remove-hook 'text-scale-mode-hook zoomed))))
 
 ;;;; Typing
 
@@ -272,7 +302,7 @@ over it in a second window, what is typed there: that is to show again."
 (defun romacs-ui-field--follow (window)
   "Draw what is typed over WINDOW, now and as it changes.  Then, once that is
 painted, say it is so.  Returns a function that ends this."
-  (let ((shown nil) (keys nil) (timer nil) (refit (romacs-ui-field--refit))
+  (let ((shown nil) (keys nil) (timer nil) (refit (romacs-ui-field--refit window))
         (changed (plist-get romacs-ui-field--how :changed)))
     (romacs-ui-field--draw)
     (add-hook 'post-command-hook
@@ -297,7 +327,7 @@ painted, say it is so.  Returns a function that ends this."
 
 (defun romacs-ui-field-read (table history text &rest how)
   "Read over the field of the selected window with completion over TABLE, in
-text as large as that window's.
+text as large as that window's, also once that changes.
 HISTORY is a variable and TEXT what is there at first.  HOW is a plist of
 functions, each called in the minibuffer and each optional:
 
@@ -314,7 +344,6 @@ functions, each called in the minibuffer and each optional:
 Whoever shows another buffer in the window meanwhile tells that of the read
 \(`romacs-ui-field-read-in'), and of its end."
   (let* ((end #'ignore) (window (selected-window)) (buffer (current-buffer)) (reading nil)
-         (zoom (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
          (romacs-complete-count-format nil)
          ;; Another prompt over this one has its own keys.
          (prompted (lambda (_frame) (romacs-ui-field--new-keys window))))
@@ -323,9 +352,8 @@ Whoever shows another buffer in the window meanwhile tells that of the read
         (minibuffer-with-setup-hook
             (lambda ()
               (setq-local romacs-complete-preselect 'prompt
-                          romacs-complete-position (lambda () (romacs-ui-field-place window))
                           romacs-ui-field--how how)
-              (unless (= zoom 0) (text-scale-set zoom))
+              (romacs-ui-field--place-over window)
               (setq-local minor-mode-overriding-map-alist
                           (cons (cons 'romacs-ui-field--how romacs-ui-field-map) minor-mode-overriding-map-alist))
               ;; The magnifier as the field has it, not as a prompt's words.

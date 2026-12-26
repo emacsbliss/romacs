@@ -66,6 +66,12 @@ and one dedicated to the page keeps that."
     (when (and (window-live-p window) (eq (window-buffer window) page))
       (funcall (romacs-mail-search-typing-place typing)))))
 
+(defun romacs-mail-search-typing--as-large (list page)
+  "Have LIST in text as large as that of PAGE, whose field stays over it: of
+another size its header line would be of another height, and the field move."
+  (let ((zoom (if (buffer-live-p page) (with-current-buffer page (romacs-ui-zoom)) 0)))
+    (unless (= zoom 0) (with-current-buffer list (text-scale-set zoom)))))
+
 (defun romacs-mail-search-typing-list (typing mode)
   "The preview of TYPING, typed in this minibuffer: a new one, in MODE, if there
 is none, as when it was killed."
@@ -75,6 +81,7 @@ is none, as when it was killed."
       (setf (romacs-mail-search-typing-preview typing) preview)
       (with-current-buffer preview (funcall mode))
       (when (romacs-mail-search-typing-field typing)
+        (romacs-mail-search-typing--as-large preview (romacs-mail-search-typing-page typing))
         (romacs-ui-field-read-in
          preview (setf (romacs-mail-search-typing-reading typing) (cons (romacs-mail-search-typing-window typing) minibuffer)))))
     preview))

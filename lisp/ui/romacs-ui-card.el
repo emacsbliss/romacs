@@ -36,6 +36,7 @@
 (require 'romacs-ui)
 (require 'romacs-truncate)
 (autoload 'romacs-style-token "romacs-chrome")
+(defvar text-scale-mode-amount)
 
 (defconst romacs-ui-card--pad "  "
   "What a card's lines stand in from its box's left edge.")
@@ -385,6 +386,10 @@ ID is as `romacs-ui-card's.  Ends in a newline."
 (defun romacs-ui-space (name)
   "The pixels of the space NAME, of `romacs-ui-spaces'."
   (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name)))
+
+(defun romacs-ui-zoom ()
+  "The steps this buffer's text is larger than the frame's (`text-scale-set')."
+  (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
 
 (defun romacs-ui-field (line id around &optional columns ends)
   "LINE, a whole one, as a field to type in, a box that ID names.

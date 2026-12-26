@@ -19,8 +19,6 @@
 (require 'romacs-ui-faces)
 
 (defvar romacs-chrome-faces-functions)
-(defvar text-scale-mode-amount)
-(defvar text-scale-mode-step)
 
 (defgroup library-ui nil
   "The Romacs Library screen."
@@ -124,14 +122,10 @@ The innermost box of a row has it, and so do those that are round it."
 
 ;;;; Texts
 
-(defun library-ui-zoom ()
-  "The steps this buffer's text is larger than the frame's (`text-scale-set')."
-  (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
-
 (defun library-ui-scale ()
   "How wide the screen's characters are, 1 being the frame's own.
 As its font has them, in whole pixels, and not as it was asked for."
-  (if (= (library-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
+  (if (= (romacs-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
 
 (defun library-ui-margin ()
   "The frame's columns at each side of what the screen shows, 2 of its own."
