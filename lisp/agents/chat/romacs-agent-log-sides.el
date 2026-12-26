@@ -104,18 +104,16 @@
                                                               (romacs-agent-log-activity--id row)))))))
 
 (defun romacs-agent-log-sides--row (row width)
-  "One worker ROW, including a one-word state, in WIDTH columns."
-  (let* ((key (if (plist-get row :tool) 'working (romacs-agent-log-threads-key row)))
-         (face (pcase key
-                 ((or 'approval 'question) 'romacs-working-waiting)
-                 ('failed 'romacs-agent-error)
-                 (_ 'romacs-ui-muted)))
-         (state (if (eq key 'limited) "Limit" (capitalize (symbol-name key))))
-         (name (romacs-agent-log-sides--name row))
-         (mark (propertize (if (memq key '(approval question)) "●" "·") 'face face))
-         (line (romacs-agent-log-threads-row mark (propertize name 'face 'romacs-ui-muted)
-                                              (propertize state 'face face) 8 width 1)))
-    (romacs-sides-link (string-remove-suffix "\n" line) (concat name " · " state)
+  "One worker ROW, including any exceptional state, in WIDTH columns."
+  (let* ((name (romacs-agent-log-sides--name row))
+         (title (propertize name 'face 'romacs-ui-muted))
+         (agent (plist-get row :tool))
+         (mark (when (or agent (eq (romacs-agent-log-threads-key row) 'working))
+                 (romacs-working-still 2)))
+         (line (if agent (romacs-agent-log-threads-row mark title "" 0 width)
+                 (romacs-agent-log-threads-line row mark width title))))
+    (romacs-sides-link (string-remove-suffix "\n" line)
+                       (if agent name (romacs-agent-log-activity--thread-help row mark))
                        #'romacs-agent-log-sides--visit (romacs-agent-log-activity--id row))))
 
 (defun romacs-agent-log-sides--section (section width)

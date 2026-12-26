@@ -192,11 +192,12 @@ mark says.  At its limit it says until when if that fits COLUMNS."
     (propertize (romacs-agent-glyph (pcase face ('romacs-agent-approval 'chip-you) ('romacs-agent-error 'failure) (_ 'chip-rests)))
                 'face face)))
 
-(defun romacs-agent-log-threads-line (row mark width)
-  "Thread ROW's line WIDTH columns wide, after MARK if it is at work."
-  (let* ((title (romacs-agent-log-threads--title row))
+(defun romacs-agent-log-threads-line (row mark width &optional side-title)
+  "Thread ROW's line WIDTH columns wide, after MARK if it is at work.
+With SIDE-TITLE, show that title beside the page with a trailing inset."
+  (let* ((title (or side-title (romacs-agent-log-threads--title row)))
          (state (romacs-agent-log-threads--state row mark (- (romacs-agent-log-threads--line-room width) (string-width title)))))
-    (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width)))
+    (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width (and side-title 1))))
 
 ;;; The round
 
