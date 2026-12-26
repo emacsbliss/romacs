@@ -1,6 +1,5 @@
 //! Parallel initial Maildir indexer and fast mtime-based incremental rescan.
 
-use crate::mime::normalize_address;
 use crate::db::authors::{drop_authors, drop_stored_authors};
 use crate::db::files::{
     content_message_id, load_dir_mtimes, load_files_in_dir, only_in_archive_export_folders,
@@ -12,9 +11,9 @@ use crate::db::tags::{add_tags_and_flags, sync_maildir_flag_tags, update_message
 use crate::db::threads::{rebuild_all_threads_in, refresh_one_thread, regroup_threads, resolve_incremental_thread};
 use crate::maildir::{
     IgnoreSet, MaildirSubdir, defer_stale_removals, discover_maildir_dirs, indexer_tags,
-    is_archive_export_folder, stale_sibling_dirs, tags_from_maildir_flags, try_list_maildir_files,
+    is_archive_export_folder, split_maildir_info, stale_sibling_dirs, tags_from_maildir_flags, try_list_maildir_files,
 };
-use crate::mime::{ParsedForIndex, parse_for_index};
+use crate::mime::{ParsedForIndex, normalize_address, parse_for_index};
 use crate::model::{MailConfig, MailError, excluded_mask_for_tags};
 use crossbeam_channel::bounded;
 use rayon::prelude::*;
@@ -317,29 +316,18 @@ fn insert_message_with_tags(
 }
 
 fn insert_fts_row(tx: &Connection, msg_id: i64, parsed: &ParsedForIndex) -> Result<(), MailError> {
-    let to_all = if parsed.cc_addr.is_empty() {
+    let combined;
+    let to_indexed = if parsed.cc_addr.is_empty() {
         parsed.to_addr.as_str()
     } else {
-        ""
-    };
-    let combined;
-    let to_indexed = if to_all.is_empty() && !parsed.cc_addr.is_empty() {
         combined = format!("{} {}", parsed.to_addr, parsed.cc_addr);
         combined.as_str()
-    } else {
-        to_all
     };
     let mut ins_fts = tx.prepare_cached(
         "INSERT INTO fts (rowid, subject, from_addr, to_addr, body)
          VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
-    ins_fts.execute(params![
-        msg_id,
-        parsed.subject,
-        parsed.from_addr,
-        to_indexed,
-        parsed.body_text
-    ])?;
+    ins_fts.execute(params![msg_id, parsed.subject, parsed.from_addr, to_indexed, parsed.body_text])?;
     Ok(())
 }
 
@@ -518,14 +506,17 @@ fn apply_incremental_changes(
 
     // Insert new/renamed paths before removing old ones so a renamed file matches
     // its existing message_id and preserves messages.id and all non-flag user tags.
+    let mut arrived = FxHashSet::default();
     for mut item in parsed {
         stats.files_scanned += 1;
-        let tids = insert_incremental_file(&tx, &mut item, tagger, from_sync, stats)?;
-        affected_threads.extend(tids);
+        affected_threads.extend(insert_incremental_file(&tx, &mut item, tagger, from_sync, stats)?);
+        if !removed_paths.is_empty() {
+            arrived.insert(item.path);
+        }
     }
     let mut regroup = Vec::new();
     for path in removed_paths {
-        affected_threads.extend(remove_file_entry(&tx, path, &mut regroup)?);
+        affected_threads.extend(remove_file_entry(&tx, path, &arrived, &mut regroup)?);
         stats.files_removed += 1;
     }
     stats.existing_contacts_changed |= !regroup.is_empty();
@@ -540,9 +531,14 @@ fn apply_incremental_changes(
     Ok(changed)
 }
 
+fn maildir_file(path: &str) -> Option<(&Path, &str)> {
+    let path = Path::new(path);
+    Some((path.parent()?.parent()?, split_maildir_info(path.file_name()?.to_str()?).0))
+}
+
 /// Forget the file at `path`.  Returns the thread of its message; one to group
 /// again, its message being gone, is added to `regroup`.
-fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Result<Option<i64>, MailError> {
+fn remove_file_entry(tx: &Connection, path: &str, arrived: &FxHashSet<String>, regroup: &mut Vec<i64>) -> Result<Option<i64>, MailError> {
     let gone: Option<(i64, i64, i64, bool)> = tx
         .query_row(
             "SELECT m.id, m.thread_id, f.mtime, f.size = m.size FROM files f JOIN messages m ON m.id = f.message_id WHERE f.path = ?1",
@@ -551,9 +547,7 @@ fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Res
         )
         .optional()?;
     tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
-    let Some((msg_id, thread_id, mtime, made_row)) = gone else {
-        return Ok(None);
-    };
+    let Some((msg_id, thread_id, mtime, made_row)) = gone else { return Ok(None) };
     let left = tx
         .prepare_cached("SELECT folder, path, mtime = ?2 AND size = (SELECT size FROM messages WHERE id = ?1) FROM files WHERE message_id = ?1 ORDER BY path")?
         .query_map([msg_id, mtime], |r| r.try_into())?
@@ -563,7 +557,9 @@ fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Res
         // Kept for what a build from before drops: see `split`.
         tx.execute("DELETE FROM left_tags", [])?;
         regroup.push(thread_id);
-    } else if made_row && !left.iter().any(|(_, _, renamed)| *renamed) {
+    } else if made_row && !left.iter().any(|(_, file, same)| {
+        *same && arrived.contains(file) && maildir_file(file) == maildir_file(path)
+    }) {
         regroup.push(thread_id);
         regroup.extend(read_again(tx, msg_id, &left)?);
     }

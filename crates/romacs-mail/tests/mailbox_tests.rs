@@ -145,3 +145,25 @@ fn a_flag_rename_changes_the_thread_without_reloading_contacts() {
     assert!(removed.contacts_changed());
     assert!(postings(&conn).is_empty());
 }
+
+#[test]
+fn an_existing_copy_with_the_same_size_and_mtime_is_not_a_rename() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nBody";
+    let (_, first, config, mut conn) = indexed(tmp.path(), raw);
+    let second = tmp.path().join("Mail/Other/cur/one:2,S");
+    std::fs::create_dir_all(second.parent().expect("cur")).expect("maildir");
+    std::fs::write(&second, raw.replace("bob", "ann")).expect("copy");
+    let time = first.metadata().expect("metadata").modified().expect("mtime");
+    std::fs::File::open(&second).expect("open copy").set_modified(time).expect("same mtime");
+    let copy = index_maildir(&mut conn, &config, |_, _| {}).expect("copy");
+    assert_eq!((copy.files_scanned, copy.messages_added), (1, 0));
+    assert!(!copy.contacts_changed());
+
+    std::fs::remove_file(&first).expect("remove original");
+    let dir = std::fs::File::open(first.parent().expect("cur")).expect("open cur");
+    dir.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("distinct directory mtime");
+    let stats = index_maildir(&mut conn, &config, |_, _| {}).expect("reread");
+    assert!(stats.contacts_changed());
+    assert_eq!(postings(&conn), ["0 a@x a@x ", "1 ann@host.org ann@host.org "]);
+}
