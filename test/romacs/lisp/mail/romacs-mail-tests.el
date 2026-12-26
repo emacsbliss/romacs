@@ -3114,6 +3114,8 @@ its own query or none, and the count is of what stands typed."
           (should (equal (rows) '(nil nil)))
           (should-not (member "subject:plan" asked))
           (should (string-search "nothing after it" (buffer-string)))
+          ;; Nothing is asked, and its header shows nothing at work.
+          (should-not (string-search (romacs-working-mark 4) (romacs-mail-search--header-line)))
           ;; Edited, it starts from what was typed.
           (search (lambda (_type) "from:alice"))
           (should (equal initial "subject:plan (")))))))
