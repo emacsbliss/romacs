@@ -368,10 +368,11 @@ fn answer(cx: &mut Leaf<'_>, idle_form: bool, ran: bool, due: Due) -> Next {
     Ok(Step::Done(if idle_form { cx.cons(if ran { Value::TRUE } else { Value::NIL }, delay) } else { delay }))
 }
 
-/// Run TIMER through `romacs--timer-run`, then go on with the pass.
+/// Run TIMER through `romacs--timer-run`, borrowing the turn whose wait
+/// this is, then go on with the pass.
 fn run(cx: &mut Leaf<'_>, timer: Value, saved: Vec<Value>) -> Step {
     let f = cx.known_symbol(Known::RomacsTimerRun);
-    let args = cx.step_vec(&[timer]);
+    let args = cx.step_vec(&[timer, Value::TRUE]);
     Step::Call { f, args, then: ran, saved }
 }
 

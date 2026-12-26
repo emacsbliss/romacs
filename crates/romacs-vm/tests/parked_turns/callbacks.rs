@@ -1,7 +1,7 @@
 //! What runs while a command's turn waits, and what is left once it does
 //! not: the send it quit, the keyboard macro it plays, and the timers its
 //! wait runs.
-use super::{host_in_a, polled_until, step_of, text, wait_in_a};
+use super::{events_turn, handed, host_in_a, polled_until, step_of, text, typed, wait_in_a, waiting_in_a};
 use romacs_core::{TurnId, Wait, Woke};
 use romacs_vm::{CommandEvent, CommandStep};
 use std::time::{Duration, Instant};
@@ -79,4 +79,31 @@ fn an_older_wait_leaves_a_request_its_answer() {
     }
     assert_eq!(text(&mut vm, "t-answer"), "\"pong\"", "{turns:?}");
     text(&mut vm, "(delete-process t-server)");
+}
+
+/// A timer that ran in a command's wait claimed the buffer it wrote for that
+/// command (D3), so a key typed there waited for the command's end.
+#[test]
+fn a_buffer_a_timer_in_a_wait_wrote_stays_free() {
+    let (mut vm, keys, _) = waiting_in_a("(sleep-for 30)");
+    text(&mut vm, "(run-at-time 0 nil (lambda () (with-current-buffer (get-buffer-create \"t-C\") (insert \"T\"))))");
+    let step = vm.resume_command_turn(TurnId(1), Woke::Polled(Vec::new())).unwrap();
+    assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "the command waits on: {step:?}");
+    assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (buffer-string))"), "\"T\"", "its wait ran the timer");
+    text(&mut vm, "(switch-to-buffer \"t-C\")");
+    assert!(events_turn(&mut vm, &keys, 11, typed("z")), "the key in t-C does not wait");
+    assert!(text(&mut vm, "(buffer-string)").contains('z'), "the key landed");
+    // Held by a peer, the buffer is waited for in line, and let go after.
+    text(&mut vm, "(progn (erase-buffer)
+        (global-set-key [f8] (lambda () (interactive) (insert \"P\") (sleep-for 0.01))))");
+    keys.press(CommandEvent::Named("f8".into()));
+    let peer = vm.run_command_turn(TurnId(12)).unwrap();
+    assert!(matches!(peer, CommandStep::Waiting(Wait::Poll { .. })), "the peer holds t-C: {peer:?}");
+    text(&mut vm, "(run-at-time 0 nil (lambda () (with-current-buffer \"t-C\" (goto-char (point-max)) (insert \"T\"))))");
+    let step = vm.resume_command_turn(TurnId(1), Woke::Polled(Vec::new())).unwrap();
+    assert!(matches!(step, CommandStep::Waiting(Wait::Claim(_))), "the timer waits for the peer: {step:?}");
+    assert_eq!(step_of(polled_until(&mut vm, 12, peer, |_| false)), Err(None), "the peer ends");
+    assert!(matches!(handed(&mut vm, 1), Ok(Wait::Poll { .. })), "the timer wrote, the command waits on");
+    assert!(events_turn(&mut vm, &keys, 13, typed("z")), "nor does the key after it");
+    assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (and (= (buffer-size) 3) (string-match-p \"P.*T\" (buffer-string)) t))"), "t");
 }
