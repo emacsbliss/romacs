@@ -52,9 +52,9 @@
     (should (memq 'romacs-markdown-heading-1 (romacs-markdown-mode-tests--faces-at "Title")))))
 
 (ert-deftest romacs-markdown-mode-reading-follows-edits ()
-  "A rail and a checked task disappear when their syntax goes away."
+  "The rail disappears when its quote marker goes away."
   (romacs-markdown-mode-tests--with
-      "> Note[^a]\n\n- [x] Water\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n~~~text\n> literal[^b]\n~~~\n"
+      "> Note[^a]\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n~~~text\n> literal[^b]\n~~~\n"
     (buffer-enable-undo)
     (let ((undo buffer-undo-list))
       (font-lock-ensure)
@@ -62,16 +62,12 @@
     (should (plist-get (cdr (get-text-property 1 'romacs-block)) :rail))
     (should (memq 'romacs-markdown-markup (romacs-markdown-mode-tests--faces-at "[^a]")))
     (should-not (memq 'romacs-markdown-markup (romacs-markdown-mode-tests--faces-at "[^b]")))
-    (should (memq 'romacs-ui-muted (romacs-markdown-mode-tests--faces-at "Water")))
     (search-forward "| A")
     (should (plist-get (cdr (get-text-property (point) 'romacs-block)) :rule))
     (goto-char 1)
     (delete-char 1)
-    (search-forward "x]")
-    (replace-match " ]")
     (font-lock-ensure)
-    (should-not (get-text-property 1 'romacs-block))
-    (should-not (memq 'romacs-ui-muted (romacs-markdown-mode-tests--faces-at "Water")))))
+    (should-not (get-text-property 1 'romacs-block))))
 
 (ert-deftest romacs-markdown-mode-faces-the-buffer ()
   (romacs-markdown-mode-tests--with "# Title\n\nSome **bold** and `code`.\n\n- item\n"

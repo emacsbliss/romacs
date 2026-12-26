@@ -30,14 +30,7 @@
 (defconst romacs-markdown-display--marks
   (rx (or (group (repeat 1 6 "#"))
           (group "|")
-          (group "[" (any " xX") "]")
           (group "[^" (+ (not (any "] \t\n"))) "]"))))
-
-(defun romacs-markdown-display--task (beg end limit)
-  "Give BEG..END its checkbox state, dimming finished work up to LIMIT."
-  (let ((done (not (eq (char-after (1+ beg)) ?\s))))
-    (add-face-text-property beg end (if done 'romacs-ui-success 'romacs-ui-info))
-    (when done (add-face-text-property end (min limit (pos-eol)) 'romacs-ui-muted t))))
 
 (defun romacs-markdown-display--heading (start faces end)
   "Keep heading marks at START in body size and return non-nil for level two."
@@ -75,8 +68,8 @@
                  (romacs-markdown-display--has (ensure-list (get-text-property start 'face)) 'table))
         (goto-char (min end (cdr bounds)))))))
 
-(defun romacs-markdown-display--mark (beg end task)
-  "Style the matched mark in BEG..END, using TASK for checkboxes."
+(defun romacs-markdown-display--mark (beg end)
+  "Style the matched mark in BEG..END."
   (let* ((pos (match-beginning 0))
          (faces (ensure-list (get-text-property pos 'face))))
     (cond
@@ -89,9 +82,6 @@
      ((match-beginning 2)
       (when (and (<= beg (pos-bol)) (romacs-markdown-display--has faces 'table))
         (romacs-markdown-display--table pos faces end)))
-     ((match-beginning 3)
-      (when (and task (memq task faces))
-        (romacs-markdown-display--task pos (point) end)))
      ((not (or (eq (char-before pos) ?\\)
                (cl-some (lambda (kind) (romacs-markdown-display--has faces kind))
                         '(code code-block link html url))))
@@ -104,9 +94,8 @@
     (save-match-data
       (romacs-markdown-display--quotes beg end)
       (goto-char beg)
-      (let ((task (alist-get 'task romacs-markdown-faces)))
-        (while (re-search-forward romacs-markdown-display--marks end t)
-          (romacs-markdown-display--mark beg end task))))))
+      (while (re-search-forward romacs-markdown-display--marks end t)
+        (romacs-markdown-display--mark beg end)))))
 
 (provide 'romacs-markdown-display)
 ;;; romacs-markdown-display.el ends here
