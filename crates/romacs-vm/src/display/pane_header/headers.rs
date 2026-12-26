@@ -15,6 +15,9 @@ pub(super) type Motion = (i64, i64, u64, Option<i64>, u32);
 /// A value's content as `Vm::content_key` gives it.
 type Content = (u64, u64);
 
+/// What a buffer is known by in a header (`Vm::header_buffer_facts`).
+type BufferFacts = (u64, u64, [bool; 3]);
+
 /// Both the full header and its embedded band track string formats by
 /// their inputs. Lisp forms, symbols and `%@` can read arbitrary state, so
 /// their expansion belongs to just one redisplay.
@@ -40,10 +43,10 @@ pub(super) struct HeaderKey {
     stamp: u64,
     /// `HostLisp::ended`: what a quit cut short is not kept.
     ended: u64,
-    buffer: (u64, u64, [bool; 3]),
+    buffer: BufferFacts,
     /// The buffer its tab is of (`tab_buffer`) and the name of its mode,
     /// where that is another than its own.
-    tab: Option<((u64, u64, [bool; 3]), Content)>,
+    tab: Option<(BufferFacts, Content)>,
     mode: (Content, Content, (u64, u64, Content)),
     vars: Vec<Content>,
     frame_wide: (usize, bool, bool),
@@ -240,7 +243,7 @@ impl Vm {
 
     /// BUF's identity as a header shows it: the buffer's stable id, its
     /// name's hash, and whether it is modified, read-only and narrowed.
-    fn header_buffer_facts(&mut self, buf: Value) -> Result<(u64, u64, [bool; 3])> {
+    fn header_buffer_facts(&mut self, buf: Value) -> Result<BufferFacts> {
         let read_only = self.bar_known_on(Known::BufferReadOnly, buf)?;
         let text = self.text(buf)?;
         let (state, accessible, len) = (text.state(), text.accessible(), text.len_bytes());
