@@ -1,5 +1,5 @@
-//! A query's messages from the in-memory index (`FastIndex`): full text
-//! through FTS5, everything else as sets in memory.  Two shapes: every
+//! A query combines the in-memory index (`FastIndex`), exact mailboxes
+//! and full text through FTS5. Two shapes: every
 //! matching message of the index (`matching`, set algebra), or which of a
 //! few messages match (`Scoped`, one message at a time, for a thread).
 
@@ -7,7 +7,7 @@ use crate::db::bitset::Bitset;
 use crate::db::fast_index::FastIndex;
 use crate::db::name;
 use crate::model::MailError;
-use crate::query::compiler::{compute_excl_mask, try_pure_fts_match};
+use crate::query::compiler::{compute_excl_mask, exact_mailbox, try_pure_fts_match};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term};
 use rusqlite::Connection;
@@ -118,6 +118,17 @@ fn union_expr(
     Ok(())
 }
 
+/// An unreadable header cannot establish the absence of an address.
+/// Guard the negation itself so an independent OR branch still works.
+fn needs_mailbox(expr: &Expr) -> bool {
+    match expr {
+        Expr::Term(t) => exact_mailbox(t).is_some(),
+        Expr::And(items) | Expr::Or(items) => items.iter().any(needs_mailbox),
+        Expr::Not(inner) => needs_mailbox(inner),
+        Expr::All => false,
+    }
+}
+
 fn subtract_expr(
     fi: &FastIndex,
     conn: &Connection,
@@ -125,6 +136,9 @@ fn subtract_expr(
     inner: &Expr,
     clock: Clock,
 ) -> Result<(), MailError> {
+    if needs_mailbox(inner) {
+        set.and_not(&selected_messages(conn, "SELECT message_id FROM mailbox_pending", [])?);
+    }
     match inner {
         Expr::Term(Term::Tag(tag)) => {
             if let Some(bits) = fi.tag_set(tag) {
@@ -282,6 +296,10 @@ fn eval_and(fi: &FastIndex, conn: &Connection, items: &[Expr], clock: Clock) -> 
 }
 
 fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -> Result<Bitset, MailError> {
+    if let Some((address, role)) = exact_mailbox(term) {
+        let sql = "SELECT message_id FROM mailboxes WHERE address = ?1 AND role = ?2";
+        return selected_messages(conn, sql, (address.to_lowercase(), role));
+    }
     Ok(match term {
         Term::Tag(tag) => fi.tagged(tag),
         Term::Folder(folder) => fi.in_folder(folder),
@@ -298,8 +316,12 @@ fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -
 }
 
 fn fts_messages(conn: &Connection, fts: &str) -> Result<Bitset, MailError> {
-    let mut stmt = conn.prepare_cached("SELECT rowid FROM fts WHERE fts MATCH ?1")?;
-    let mut rows = stmt.query([fts])?;
+    selected_messages(conn, "SELECT rowid FROM fts WHERE fts MATCH ?1", [fts])
+}
+
+fn selected_messages(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Bitset, MailError> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    let mut rows = stmt.query(args)?;
     let mut set = Bitset::default();
     while let Some(row) = rows.next()? {
         if let Ok(id) = usize::try_from(row.get::<_, i64>(0)?) {
@@ -351,7 +373,11 @@ impl<'a> Scoped<'a> {
         }
         Ok(match expr {
             Expr::All => true,
-            Expr::Not(inner) => !self.test(inner, id, i)?,
+            Expr::Not(inner) => {
+                let pending = needs_mailbox(inner)
+                    && self.conn.prepare_cached("SELECT 1 FROM mailbox_pending WHERE message_id = ?1")?.exists([id])?;
+                !pending && !self.test(inner, id, i)?
+            }
             Expr::Or(items) => {
                 for item in items {
                     if self.test(item, id, i)? {
@@ -373,6 +399,10 @@ impl<'a> Scoped<'a> {
     }
 
     fn term_has(&self, term: &Term, i: usize) -> Result<bool, MailError> {
+        if let Some((address, role)) = exact_mailbox(term) {
+            let sql = "SELECT 1 FROM mailboxes WHERE address = ?1 AND role = ?2 AND message_id = ?3";
+            return Ok(self.conn.prepare_cached(sql)?.exists((address.to_lowercase(), role, i))?);
+        }
         Ok(match term {
             Term::Tag(tag) => self.fi.has_tag(i, tag),
             Term::Folder(folder) => self.fi.has_folder(i, folder),
