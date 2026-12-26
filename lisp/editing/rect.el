@@ -437,12 +437,15 @@ With a prefix (or a FILL) argument, also fill too short lines."
 (defvar-local rectangle--string-preview-window nil)
 
 (defun rectangle--string-flush-preview ()
+  (remove-hook 'window-scroll-functions #'rectangle--preview-scroll t)
   (mapc #'delete-overlay (nthcdr 3 rectangle--string-preview-state))
+  (setcar rectangle--string-preview-state nil)
   (setf (nthcdr 3 rectangle--string-preview-state) nil))
 
 (defun rectangle--string-erase-preview ()
-  (with-selected-window rectangle--string-preview-window
-    (rectangle--string-flush-preview)))
+  (when (window-live-p rectangle--string-preview-window)
+    (with-selected-window rectangle--string-preview-window
+      (rectangle--string-flush-preview))))
 
 (defun rectangle--space-to (col)
   (propertize " " 'display `(space :align-to ,col)))
@@ -461,39 +464,65 @@ With a prefix (or a FILL) argument, also fill too short lines."
   :version "31.1"
   :type 'boolean)
 
+(defun rectangle--visible-lines (start end window)
+  ;; During redisplay window-end can still describe the previous viewport.
+  (save-excursion
+    (goto-char (window-start window))
+    (let ((first (max (min start end) (line-beginning-position))))
+      (forward-line (1- (window-body-height window)))
+      (cons first (min (max start end) (line-end-position))))))
+
+(defun rectangle--preview-line (left right str old)
+  (let* ((sc (move-to-column left))
+         (start (if (<= sc left) (point)
+                  (forward-char -1)
+                  (setq sc (current-column))
+                  (point)))
+         (ec (move-to-column right))
+         (end (point))
+         (padding (when (< right ec) (spaces-string (- ec right))))
+         (ol (or old (make-overlay start end))))
+    (when old (move-overlay ol start end))
+    (overlay-put ol 'before-string (when (< sc left) (rectangle--space-to left)))
+    (overlay-put ol 'display (unless (= start end) str))
+    (overlay-put ol 'after-string (if (= start end) (concat str padding) padding))
+    ol))
+
+(defun rectangle--update-preview (window str)
+  (let* ((state rectangle--string-preview-state)
+         (start (nth 1 state)) (end (nth 2 state))
+         (bounds (rectangle--visible-lines start end window))
+         (key (list str (buffer-chars-modified-tick) bounds window)))
+    (unless (equal key (car state))
+      (save-excursion
+        (let* ((cols (rectangle--pos-cols start end window))
+               (left (min (car cols) (cdr cols)))
+               (right (max (car cols) (cdr cols)))
+               (old (nthcdr 3 state))
+               (text (propertize str 'face 'rectangle-preview))
+               rows)
+          (goto-char (car bounds))
+          (when (<= (point) (cdr bounds))
+            (beginning-of-line)
+            (while (progn
+                     (push (rectangle--preview-line left right text (pop old)) rows)
+                     (and (zerop (forward-line 1)) (bolp) (<= (point) (cdr bounds))))))
+          (mapc #'delete-overlay old)
+          (setf (nthcdr 3 state) (nreverse rows))
+          (setcar state key))))))
+
+(defun rectangle--preview-scroll (window _start)
+  (when (and (car rectangle--string-preview-state)
+             (eq window (nth 3 (car rectangle--string-preview-state))))
+    (rectangle--update-preview window (caar rectangle--string-preview-state))))
+
 (defun rectangle--string-preview ()
-  (when rectangle-preview
+  (when (and rectangle-preview (window-live-p rectangle--string-preview-window))
     (let ((str (minibuffer-contents)))
-      (when str (setq str (propertize str 'face 'rectangle-preview)))
       (with-selected-window rectangle--string-preview-window
-        (unless (or (null rectangle--string-preview-state)
-                    (equal str (car rectangle--string-preview-state)))
-          (rectangle--string-flush-preview)
-          (apply-on-rectangle
-           (lambda (startcol endcol)
-             (let* ((sc (move-to-column startcol))
-                    (start (if (<= sc startcol) (point)
-                             (forward-char -1)
-                             (setq sc (current-column))
-                             (point)))
-                    (ec (move-to-column endcol))
-                    (end (point))
-                    (ol (make-overlay start end)))
-               (push ol (nthcdr 3 rectangle--string-preview-state))
-               ;; FIXME: The extra spacing doesn't interact correctly with
-               ;; the extra spacing added by the rectangular-region-highlight.
-               (when (< sc startcol)
-                 (overlay-put ol 'before-string (rectangle--space-to startcol)))
-               (let ((as (when (< endcol ec)
-                           ;; (rectangle--space-to ec)
-                           (spaces-string (- ec endcol))
-                           )))
-                 (if (= start end)
-                     (overlay-put ol 'after-string (if as (concat str as) str))
-                   (overlay-put ol 'display str)
-                   (if as (overlay-put ol 'after-string as))))))
-           (nth 1 rectangle--string-preview-state)
-           (nth 2 rectangle--string-preview-state)))))))
+        (when rectangle--string-preview-state
+          (add-hook 'window-scroll-functions #'rectangle--preview-scroll nil t)
+          (rectangle--update-preview (selected-window) str))))))
 
 ;; FIXME: Should this be turned into inhibit-region-highlight and made to apply
 ;; to non-rectangular regions as well?
@@ -851,6 +880,9 @@ Ignores `line-move-visual'."
     (if (and (eq left (car pc)) (eq leftcol (cdr pc)))
         (put-text-property 0 1 'cursor 1 str))))
 
+(defun rectangle--viewport (window point)
+  (list point (window-start window) (window-body-height window)))
+
 (defun rectangle--highlight-for-redisplay (orig start end window rol)
   (cond
    ((not rectangle-mark-mode)
@@ -865,7 +897,7 @@ Ignores `line-move-visual'."
          (equal (rectangle--crutches) (nth 4 rol))
          ;; Check point explicitly so that `exchange-point-and-mark'
          ;; triggers overlay recomputation.
-         (eq (nth 5 rol) (point)))
+         (equal (nth 5 rol) (rectangle--viewport window (point))))
     rol)
    (t
     (let* ((pt (point))
@@ -883,18 +915,12 @@ Ignores `line-move-visual'."
                  (endcol (cdr cols))
                  (leftcol (min startcol endcol))
                  (rightcol (max startcol endcol))
-                 ;; We don't know what lines will actually be displayed,
-                 ;; so add highlight overlays on lines within the window
-                 ;; height from point.
-                 (height (window-height))
-                 (start-pt (max start (progn (forward-line (- height))
-                                             (point))))
-                 (end-pt (min end (progn (goto-char pt)
-                                         (forward-line height)
-                                         (point)))))
+                 (bounds (rectangle--visible-lines start end window))
+                 (start-pt (car bounds))
+                 (end-pt (cdr bounds)))
             (goto-char start-pt)
             (beginning-of-line)
-            (while
+            (while (and (<= start-pt end-pt)
                 (let* ((mleft (move-to-column leftcol))
                        (left (point))
                        ;; BEWARE: In the presence of other overlays with
@@ -975,12 +1001,12 @@ Ignores `line-move-visual'."
                   (push ol nrol)
                   (and (zerop (forward-line 1))
                        (bolp)
-                       (<= (point) end-pt))))
+                       (<= (point) end-pt)))))
             ))
         )
       (mapc #'delete-overlay old)
       `(rectangle ,(buffer-chars-modified-tick)
-                  ,start ,end ,(rectangle--crutches) ,pt
+                  ,start ,end ,(rectangle--crutches) ,(rectangle--viewport window pt)
                   ,@nrol)))))
 
 (defun rectangle--unhighlight-for-redisplay (orig rol)
