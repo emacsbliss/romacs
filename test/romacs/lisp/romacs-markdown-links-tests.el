@@ -17,4 +17,17 @@
       (should-error (romacs-markdown-insert-link) :type 'user-error))
     (should (equal (buffer-string) "NOTE See [a](x)"))))
 
+(ert-deftest romacs-markdown-follow-email-autolink-and-local-path ()
+  (with-temp-buffer
+    (insert "<a@b.org> [local](a@b.org)")
+    (romacs-markdown-mode)
+    (let* (seen
+           (romacs-markdown-follow-link-functions (list (lambda (dest) (setq seen dest)))))
+      (goto-char 2)
+      (romacs-markdown-follow-link)
+      (should (equal seen "mailto:a@b.org"))
+      (search-forward "loc")
+      (romacs-markdown-follow-link)
+      (should (equal seen "a@b.org")))))
+
 ;;; romacs-markdown-links-tests.el ends here

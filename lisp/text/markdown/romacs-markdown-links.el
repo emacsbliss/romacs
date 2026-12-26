@@ -379,7 +379,13 @@ another window when OTHER-WINDOW is non-nil."
   (interactive)
   (let ((link (or (funcall (or romacs-markdown-link-at-point-function #'romacs-markdown-link-at) (point))
                   (user-error "No link at point"))))
-    (romacs-markdown-open-link (nth 3 link) default-directory)))
+    (let ((dest (nth 3 link)))
+      (romacs-markdown-open-link
+       (if (and (eq (char-after (car link)) ?<)
+                (string-match-p "\\`[^:@]+@[^:@]+\\'" dest))
+           (concat "mailto:" dest)
+         dest)
+       default-directory))))
 
 (put 'romacs-markdown-follow-link 'completion-predicate
      #'romacs-markdown--link-display-managed-p)
