@@ -1,7 +1,7 @@
 //! SQL for a query (`Expr`): a relation that already lists its threads,
 //! a mailbox lookup or an FTS5 `MATCH` expression. `db::eval` combines them.
 
-use crate::db::{mailbox, name};
+use crate::db::mailbox;
 use crate::model::{EXCLUDED_TAGS, SearchReply, excluded_tag_bit};
 use crate::query::parser::{Expr, Term};
 use rustc_hash::FxHashSet;
@@ -92,6 +92,15 @@ pub(crate) fn compute_excl_mask(expr: &Expr) -> u8 {
 /// expand to most of the index's words (`"m"*` reads 176K documents).
 const ADDRESS_PREFIX_MIN: usize = 3;
 
+/// The mailbox at the end of `Name <address>`. A quoted local part
+/// can itself contain an opening angle bracket.
+fn terminal_mailbox(value: &str) -> Option<&str> {
+    let body = value.strip_suffix('>')?;
+    let (left, _) = body.rsplit_once('@')?;
+    let open = if left.ends_with('"') { left.rfind("<\"")? } else { left.rfind('<')? };
+    Some(body[open + 1..].trim())
+}
+
 /// A complete address selects one mailbox. A domain without a dot still
 /// finds prefixes while typing. Brackets force a match on a local host.
 pub(crate) fn exact_mailbox(term: &Term) -> Option<(&str, i64)> {
@@ -100,7 +109,7 @@ pub(crate) fn exact_mailbox(term: &Term) -> Option<(&str, i64)> {
         Term::To(value) => (value.trim(), mailbox::TO),
         _ => return None,
     };
-    let bracketed = name::bracketed(value);
+    let bracketed = terminal_mailbox(value);
     let address = bracketed.unwrap_or(value);
     let (local, domain) = address.rsplit_once('@')?;
     if local.is_empty() || domain.is_empty() || value.ends_with('*') {
