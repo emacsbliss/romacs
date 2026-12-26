@@ -126,6 +126,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, MailError> {
     let mut tokens = Vec::new();
     let bytes = input.as_bytes();
     let mut i = 0;
+    let mut address_depth = 0_usize;
 
     while i < bytes.len() {
         if bytes[i].is_ascii_whitespace() {
@@ -134,15 +135,19 @@ fn tokenize(input: &str) -> Result<Vec<Token>, MailError> {
         }
         match bytes[i] {
             b'(' => {
+                if address_depth > 0 || matches!(tokens.last(), Some(Token::AddressGroup { .. })) {
+                    address_depth += 1;
+                }
                 tokens.push(Token::LParen);
                 i += 1;
             }
             b')' => {
+                address_depth = address_depth.saturating_sub(1);
                 tokens.push(Token::RParen);
                 i += 1;
             }
             b'"' => {
-                let (quoted, next) = read_quoted(input, i)?;
+                let (quoted, next) = read_quoted(input, i, address_depth > 0)?;
                 tokens.push(Token::Quoted(quoted));
                 i = next;
             }
@@ -156,12 +161,21 @@ fn tokenize(input: &str) -> Result<Vec<Token>, MailError> {
     Ok(tokens)
 }
 
-fn read_quoted(input: &str, start: usize) -> Result<(String, usize), MailError> {
+fn read_quoted(input: &str, start: usize, address: bool) -> Result<(String, usize), MailError> {
     let mut out = String::new();
     let mut chars = input[start + 1..].char_indices();
     while let Some((off, ch)) = chars.next() {
         match ch {
-            '"' => return Ok((out, start + 1 + off + 1)),
+            '"' => {
+                let end = start + off + 2;
+                // An adjacent wildcard modifies a quoted mailbox just as
+                // it does a bare one. A separate '*' still means all mail.
+                if address && input[end..].starts_with('*') {
+                    out.push('*');
+                    return Ok((out, end + 1));
+                }
+                return Ok((out, end));
+            }
             '\\' => {
                 if let Some((_, esc)) = chars.next() {
                     out.push(esc);
@@ -196,7 +210,7 @@ fn read_word_or_prefix(input: &str, start: usize) -> Result<(Token, usize), Mail
                 return Ok((Token::AddressGroup { key, negated }, after_colon));
             }
             let (value, next) = if input.as_bytes().get(after_colon) == Some(&b'"') {
-                read_quoted(input, after_colon)?
+                read_quoted(input, after_colon, matches!(key.as_str(), "from" | "to"))?
             } else {
                 (rest[colon + 1..end].to_owned(), start + end)
             };
@@ -414,6 +428,9 @@ mod tests {
         let grouped = r#"tag:inbox from:("Ann Lee" or bob) -to:(dev and (sales or not support))"#;
         let expanded = r#"tag:inbox (from:"Ann Lee" or from:bob) not (to:dev and (to:sales or not to:support))"#;
         assert_eq!(parse_query(grouped).expect("groups"), parse_query(expanded).expect("expanded"));
+        let quoted = r#"-from:"ann@example.org"* to:("dev@example.org"* or sales)"#;
+        let bare = "-from:ann@example.org* (to:dev@example.org* or to:sales)";
+        assert_eq!(parse_query(quoted).expect("quoted prefixes"), parse_query(bare).expect("prefixes"));
         for bad in ["from:()", "to:(dev or)", "-from:(*)", "from:(ann or tag:deleted)", r#"to:"" (bob)"#] {
             assert!(parse_query(bad).is_err(), "{bad}");
         }

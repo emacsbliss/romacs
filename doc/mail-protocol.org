@@ -225,9 +225,20 @@ for an exact address on a single-label domain, as in =to:<ann@local>=.
 This rule also applies to saved searches and negations.  For example,
 =-from:ann@example.org= now admits mail from ann@example.org.uk.
 Append =*= to keep the previous prefix search, as in =from:ann@example.org*=.
+The star can also follow the closing quote, as in =from:"ann@example.org"*=.
+For a pasted =from:"Ann <ann@example.org>"= the final bracketed address
+identifies the mailbox, whatever display name the sender used.
 Partial names and addresses still match word by word, with an implicit
 prefix starting at three letters or digits.  Thus =from:kamen= finds
 Kamensky.  A name in quotes can include spaces.
+
+On the first upgrade the writer reads existing message headers to build
+the mailbox index.  This can delay startup on a large Maildir.  When the
+original file is missing or copies disagree, neither an exact address nor
+its negation matches that message.  It contributes no suggestions.
+Other terms can still match it.  Restore the original file and reopen
+the writer or explicitly index the Maildir to retry.  Periodic
+checks skip these retries.
 
 ** count ={query, utc_offset?}=
 → ={"count":N}=, threads.  =utc_offset= as in =search=.
@@ -264,7 +275,10 @@ omitted, as in Compose.  With =field= set to =from= only senders qualify.
 With =to= only To and Cc recipients qualify, with known contacts ahead
 of recipients seen only on incoming mail.  Each address appears once.
 A list's =Ann via List= relay name is dropped.  The daemon reads the
-address book at startup and again after new mail.
+address book at startup and refreshes it when indexed mail or the =sent=
+tag changes.  A first request waits in the background for the book.  Other
+requests on that connection can finish meanwhile.  During later refreshes
+the previous book remains available.
 
 ** tags ={}=
 → ={"tags":[{"tag":T,"threads":N}...],"folders":[F...]}=, sorted by name:
