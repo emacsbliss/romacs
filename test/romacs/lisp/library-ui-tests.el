@@ -1565,6 +1565,7 @@ plays nothing."
           (setq wide (+ 68 room))
           (run-hook-with-args 'window-size-change-functions (selected-window))
           (should (string-match-p row (library-ui-tests--section "Episodes")))
+          (should (<= (string-width (car (string-lines (library-ui-tests--section "Episodes") t))) room))
           (should (string-search "All Of It" (library-ui-tests--section "Continue"))))))))
 
 ;; Defect: beside the player that finished an episode, a screen still says it plays.
