@@ -123,3 +123,22 @@ fn a_command_s_wait_leaves_the_idle_timers_to_the_host() {
     assert_eq!(vm.run_timer_turn(TurnId(2)).unwrap(), Some(romacs_core::Step::Done), "the host runs it");
     assert_eq!(text(&mut vm, "t-idle"), "(t)");
 }
+
+/// The same when the write the timer waited for signals: the peer left the
+/// buffer read-only.
+#[test]
+fn a_timer_s_failed_write_leaves_the_buffer_it_waited_for() {
+    let (mut vm, keys, _) = waiting_in_a("(sleep-for 30)");
+    text(&mut vm, "(progn (switch-to-buffer (get-buffer-create \"t-C\"))
+        (global-set-key [f8] (lambda () (interactive) (insert \"P\") (sleep-for 0.01) (setq buffer-read-only t))))");
+    keys.press(CommandEvent::Named("f8".into()));
+    let peer = vm.run_command_turn(TurnId(2)).unwrap();
+    text(&mut vm, "(run-at-time 0 nil (lambda () (with-current-buffer \"t-C\" (insert \"T\"))))");
+    let step = vm.resume_command_turn(TurnId(1), Woke::Polled(Vec::new())).unwrap();
+    assert!(matches!(step, CommandStep::Waiting(Wait::Claim(_))), "the timer waits for the peer: {step:?}");
+    assert_eq!(step_of(polled_until(&mut vm, 2, peer, |_| false)), Err(None), "the peer ends");
+    assert!(matches!(handed(&mut vm, 1), Ok(Wait::Poll { .. })), "the write failed, the command waits on");
+    text(&mut vm, "(with-current-buffer \"t-C\" (setq buffer-read-only nil))");
+    assert!(events_turn(&mut vm, &keys, 3, typed("z")), "the key in t-C does not wait");
+    assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (and (string-search \"z\" (buffer-string)) (buffer-size)))"), "2");
+}

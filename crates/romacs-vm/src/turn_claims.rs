@@ -414,6 +414,11 @@ fn claimed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let [buffer, written, target, args @ ..] = saved else { unreachable!("park_for_claim registers") };
     let id = |v: Value| v.integer_value().and_then(|n| u64::try_from(n).ok());
     let vm = cx.vm_mut();
+    // A timer that borrows the turn queued in its place, but keeps nothing:
+    // however this activation ends, the next turn in line has the buffer.
+    if vm.marked(crate::Known::RomacsTimerBorrows) && let Some(base) = id(*buffer) {
+        vm.hold_output(ClaimKey::Buffer(BufferId(base)));
+    }
     if vm.poll_quit().is_err() {
         vm.turn_claims.abandon_wait();
         if let Some(base) = id(*buffer) {
@@ -424,17 +429,7 @@ fn claimed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     if !id(*written).is_some_and(|written| vm.buffer_with_id_live(written)) {
         return Err(Fault::Error("Selecting deleted buffer".into()));
     }
-    // A timer that borrows the turn queued in its place; it holds nothing on.
-    let then: crate::prim::Then = if vm.marked(crate::Known::RomacsTimerBorrows) { let_go } else { crate::prim::prims::RETURNED };
-    Ok(Step::Call { f: *target, args: args.to_vec(), then, saved: vec![*buffer] })
-}
-
-/// A borrowed write is done: its buffer goes to the next turn in line.
-fn let_go(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
-    if let Some(buffer) = saved[0].integer_value().and_then(|n| u64::try_from(n).ok()) {
-        cx.vm_mut().turn_claims.release(ClaimKey::Buffer(BufferId(buffer)));
-    }
-    Ok(Step::Done(value))
+    Ok(Step::Call { f: *target, args: args.to_vec(), then: crate::prim::prims::RETURNED, saved: Vec::new() })
 }
 
 #[cfg(test)]
