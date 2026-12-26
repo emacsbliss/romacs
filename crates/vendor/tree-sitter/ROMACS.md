@@ -162,15 +162,19 @@ stretch is 41 ms.
   leaks the old tree and does the first try over, in a grammar without an
   external scanner.
   **Known on text with errors**, where a reparse can differ from a fresh parse
-  in any case: over 3,745 real files and 170,612 such states, 591 trees
-  differ and 658 did before. 69 of those before are right now, and two are
-  new, both right again after the next edit: edit 10 of
-  `T3WidgetExpiryReceiver.kt` (Kotlin, t3code) and edit 24 of musl's
-  `strtol.c` (C). They come from the reuse of repetitions itself; beginning
-  again on any error cures only the first and doubles the worst letter of a
-  50 KB Python file. No tree of the 64,273 states without errors is newly
-  different. In the long chains, 15 states with errors are new in the same way:
-  12 in Kotlin, one each in Bash, CSS and TOML.
+  in any case: over 3,745 real files and 171,231 such states, 593 trees differ
+  and 575 did before. 28 of those before are right now and 46 are new, from
+  three edits: edit 24 of `HybridPdfView.kt` (Kotlin, t3code) and of musl's
+  `strtol.c` (C), both right again after the next edit, and edit 17 of
+  `ComposerPasteTest.kt` (Kotlin, t3code). That edit takes out one of two
+  errors; the other, a stray word before a call, stays for the 44 states left,
+  and so does the difference: the reparse still reads the class around it as a
+  class, a fresh parse as a lambda. It went with the error in each of 28 ways
+  to repair the text, typed letter by letter. All 46 come from the reuse of
+  repetitions itself; beginning again on any error cures none of them and
+  doubles the worst letter of a 50 KB Python file. No tree of the 64,354 states
+  without errors is newly different. In the long chains, three states with
+  errors are new, one each in Bash, CSS and TOML.
   **Known defect, the published runtime's too**: after `a⏎`, typing `e` on the
   last line of `b=1 c=2⏎ ` leaves two lines, as Bash runs them, but a fresh
   parse of the same text takes `e` as the command the assignments belong to.
@@ -261,8 +265,7 @@ in `crates/romacs-grammars` change.
 A default run is 51 runs of 200 edits, one after the other, each compared in
 four ways, and the longest files take over a quarter of an hour alone: give
 it one file at a time, several at once, each with a limit on time and memory
-(`tools/treesit-fuzz --edits 60 --seeds 1 FILE`), since some broken Kotlin
-texts make this runtime and the published one parse without end.
+(`tools/treesit-fuzz --edits 60 --seeds 1 FILE`).
 
 Parse states are counted apart and do not fail it; GNU's `treesit` API does
 not show them. One difference there is known: the word-token patch above
