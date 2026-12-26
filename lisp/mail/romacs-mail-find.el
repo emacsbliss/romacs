@@ -283,14 +283,13 @@ TYPED."
                                                   'face 'romacs-ui-muted))))
               cands))))
 
-(defun romacs-mail-find--member (prefix typed candidate)
-  "Remove inherited PREFIX from CANDIDATE, keeping the quote delimiters of
-TYPED, the term it is for.
-The quotes can be all that separates the term from an adjacent one."
-  (pcase-let* ((term (substring candidate (length prefix))) (`(,key . ,value) (romacs-mail-find--parts term)))
-    (if (and (string-prefix-p "\"" (cdr (romacs-mail-find--parts typed))) (not (string-prefix-p "\"" value)))
+(defun romacs-mail-find--quoted-as (term candidate)
+  "CANDIDATE, a term to have in place of TERM, its value in quotes if that one's
+is: they can be all that separates it from the next term."
+  (pcase-let ((`(,key . ,value) (romacs-mail-find--parts candidate)))
+    (if (and (string-prefix-p "\"" (cdr (romacs-mail-find--parts term))) (not (string-prefix-p "\"" value)))
         (concat key (romacs-mail-quote value))
-      term)))
+      candidate)))
 
 (defun romacs-mail-find--table ()
   "A completion table over the last term of a query, in the minibuffer
@@ -316,7 +315,7 @@ that asks it."
                   (people (and text (romacs-mail-find--people key text (current-buffer))))
                   (tags (and (member key '("tag" "is")) (romacs-mail-known-tags)))
                   (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
-             (setq all (mapcar (lambda (cand) (romacs-mail-find--member prefix term cand)) all))
+             (setq all (mapcar (lambda (cand) (romacs-mail-find--quoted-as term (substring cand (length prefix)))) all))
              (setq typed (or text ""))
              (cl-loop for cand in all for person in people do (puthash cand (gethash "name" person) names))
              (pcase action
@@ -354,8 +353,10 @@ that term itself where it is the only one: it is typed already."
     ;; An empty cut immediately before a term has no room to insert.
     (unless (or (null input)
                 (and more (= start point) (= end (car (romacs-mail-find--term-at string (1+ end))))))
-      (let ((all (all-completions before table pred)))
-        (when (equal all (list (substring string start end))) (setq all nil))
+      (let* ((term (substring string start end))
+             ;; The table knows what is before point alone, and quotes may come after.
+             (all (mapcar (lambda (cand) (romacs-mail-find--quoted-as term cand)) (all-completions before table pred))))
+        (when (equal all (list term)) (setq all nil))
         (when more
           (let ((suffix (substring string end)) (offset (- point start)))
             (setq all (delq nil (mapcar (lambda (cand) (romacs-mail-find--keep-suffix cand offset suffix)) all)))))

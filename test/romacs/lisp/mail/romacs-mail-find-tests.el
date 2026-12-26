@@ -53,6 +53,10 @@ group or outside of one."
                    ("from:(\"An|n\"test\"bob\")" "from" "An" "ax@example.test" "from:(\"ax@example.test\" test\"bob\")")
                    ("from:(\"An|n\"\" bob\")" "from" "An" "ax@example.test" "from:(\"Ann\"\" bob\")")
                    ("from:\"An|n\"or to:nobody" "from" "An" "ax@example.test" "from:\"ax@example.test\"or to:nobody")
+                   ;; Point is before the quotes: they are of the term all the same.
+                   ("from:|\"Ann\"or to:nobody" "from" "" "ax@example.test" "from:\"ax@example.test\"or to:nobody")
+                   ("from:|\"Ann\"\"bob\"" "from" "" "ax@example.test" "from:\"ax@example.test\" \"bob\"")
+                   ("from:(|\"Ann\"or bob)" "from" "" "ax@example.test" "from:(\"Ann\"or bob)")
                    ("-To:\"An|n\"or bob" "to" "An" "ax@lab" "-To:\"<ax@lab>\"or bob")
                    ("from:\"An|n\"\"bob\"" "from" "An" "ax@example.test" "from:\"ax@example.test\" \"bob\"")
                    ("from:An|n\"bob\"" "from" "An" "\"a x\"@lab" "from:\"<\\\"a x\\\"@lab>\" \"bob\"")
