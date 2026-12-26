@@ -42,7 +42,7 @@
                    ("to:(dev or\"An|n\")" "to" "An" "ax@lab" "to:(dev or\"<ax@lab>\")")
                    ("to:(dev or\"An|n\")" "to" "An" "\"a x\"@lab" "to:(dev or\"<\\\"a x\\\"@lab>\")")
                    ("from:(\"An|n\"\"bob\")" "from" "An" "ax@example.test" "from:(\"ax@example.test\" \"bob\")")
-                   ("to:(\"Ann Example Name|\" or bob)" "to" "Ann Example Name" "a@b.c" "to:(\"Ann Example Name\" or bob)")
+                   ("to:(\"Ann Example Name|\" or bob)" "to" "Ann Example Name" "a@b.c" "to:(\"a@b.c\" or bob)")
                    ("from:(ann o|r bob)" "from" "o" "oscar@example.org" "from:(ann or bob)")
                    ("to:(ann an|d bob)" "to" "an" "andrew@example.org" "to:(ann and bob)")
                    ("-From:((nO|t ann) or bob)" "from" "nO" "noa@example.org" "-From:((nOt ann) or bob)")
