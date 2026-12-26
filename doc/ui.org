@@ -1175,8 +1175,13 @@ list's banner and the mail home.
   - Tables fit each window.  Each stands on a card with a line between its
     columns, its header on a band.  Type in a table to edit its source.
     Leave the table to return to the formatted view.
-  - Heading markers show folded sections and the active heading.  Move
-    into emphasized text to see its delimiters.
+  - Heading markers show folded sections and the active heading.
+  - Moving through emphasized text leaves the delimiters hidden.  Edit
+    inside a pair to see it until you leave the line.  Type before the
+    closing mark to add to the word, after it to write outside.  If
+    =DEL= or =C-d= would remove a hidden mark, the first press shows the
+    pair and the second deletes the mark.  To see the source throughout,
+    use =M-: (setq-local org-presentation nil)= and =M-x org-display-refresh=.
 - *VC status:* refs are =romacs-ui-tag=s (=lisp/vc/vc-ref-tag.el=), with
   =romacs-ui-fit-chips=, a hairline between the header block and the
   sections, and =romacs-ui-section-heading= headings; clean, ahead and
