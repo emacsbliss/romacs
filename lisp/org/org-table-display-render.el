@@ -151,10 +151,10 @@ in Oklch lightness so bands stay visible on pure-black backgrounds."
     (romacs-org-table--prettify-arrows out)))
 
 (defconst romacs-org-table--literal
-  (rx (or bol (any space "({\"'*/_+["))
+  (rx (or bol (any space "({\"'[")) (? (any "*/_+"))
       (group (or (seq "~" (group (not (any " \t\n~")) (? (*? (not (any "\n~"))) (not (any " \t\n~")))) "~")
                  (seq "=" (group (not (any " \t\n=")) (? (*? (not (any "\n="))) (not (any " \t\n=")))) "=")))
-      (or eol (any space ")},.;:!?*/_+]\"'"))))
+      (? (any "*/_+")) (or eol (any space ")},.;:!?]\"'"))))
 
 (defun romacs-org-table--restore-literals (text key)
   "Replace each character carrying KEY in formatted TEXT with its literal."

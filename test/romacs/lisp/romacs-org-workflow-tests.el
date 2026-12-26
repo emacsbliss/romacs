@@ -249,6 +249,8 @@
       (delete-file file))))
 
 (ert-deftest romacs-org-table-literal-in-markup ()
+  (let ((text "i+=a, j+= b path/~/foo/~/bar"))
+    (should (equal text (romacs-org-table-format-cell text))))
   (let ((cell (romacs-org-table-format-cell
                "[[file:foo.org][The ~foo~ function]] *use ~make~ now* *~make~* ￼ =中 -> 中=")))
     (should (equal cell "The foo function use make now make ￼ 中 -> 中"))
