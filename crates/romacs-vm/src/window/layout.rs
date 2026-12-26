@@ -75,7 +75,7 @@ impl Vm {
         if !self.prepared_check(root, false, Value::NIL)? {
             return Err("Cannot resize mini window".into());
         }
-        self.top_geometry_mut(top)?.mini = MiniHeight::new(lines.saturating_mul(line), line);
+        self.top_geometry_mut(top)?.mini = MiniHeight::new(lines.saturating_mul(line), line, true);
         let geometry = self.top_geometry(top)?;
         self.refit_mini_window(top, geometry.width, geometry.height)
     }

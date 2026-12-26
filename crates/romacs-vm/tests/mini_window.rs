@@ -265,6 +265,26 @@ fn a_grown_minibuffer_keeps_its_pixels_as_its_text_is_zoomed() {
     assert_eq!(mini(&mut vm).1, 2 * LINE, "no shorter while it is read in");
 }
 
+/// Only what a prompt grew to stays: one read after a long message, or over
+/// a prompt fitted to larger text, is as tall as it is.
+#[test]
+fn a_prompt_keeps_no_height_another_text_was_fitted_to() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only)");
+    show(&mut vm, "a\nb\nc");
+    assert_eq!(mini(&mut vm).1, 3 * LINE);
+    eval(&mut vm, "(setq romacs--minibuf-level 1)");
+    show(&mut vm, "M-x ");
+    assert_eq!(mini(&mut vm).1, LINE);
+    eval(&mut vm, "(setq resize-mini-windows t)");
+    in_font(&mut vm, "Tall");
+    assert_eq!(mini(&mut vm).1, 2 * LINE);
+    eval(&mut vm, "(setq resize-mini-windows 'grow-only)");
+    plain(&mut vm);
+    assert_eq!(mini(&mut vm).1, LINE);
+}
+
 /// Ad hoc scrolling starts at the screen row that shows the last
 /// `max-mini-window-height' rows, a continuation row of a long text line
 /// too. Pinned GNU 32.0.50 in an 80x24 tty (-nw -Q, `read-string' with

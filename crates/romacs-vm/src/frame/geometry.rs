@@ -4,19 +4,21 @@ use romacs_core::window_geometry::{CellSize, Rect};
 
 /// How tall a mini-window is: LINES of its frame's, which follow the frame's
 /// font, and PIXELS more where rows of another height do not fill them.
+/// Whether it GREW to that for a prompt, or was fitted to what it showed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(crate) struct MiniHeight {
     lines: u32,
     pixels: u32,
+    grew: bool,
 }
 
 impl MiniHeight {
-    pub const LINE: Self = Self { lines: 1, pixels: 0 };
+    pub const LINE: Self = Self { lines: 1, pixels: 0, grew: false };
 
     /// PIXELS, one line at least, on a frame whose line is LINE tall.
-    pub fn new(pixels: u32, line: u32) -> Self {
+    pub fn new(pixels: u32, line: u32, grew: bool) -> Self {
         let (pixels, line) = (pixels.max(line), line.max(1));
-        Self { lines: pixels / line, pixels: pixels % line }
+        Self { lines: pixels / line, pixels: pixels % line, grew }
     }
 
     /// Its pixels on a frame whose line is LINE tall.
@@ -26,7 +28,8 @@ impl MiniHeight {
     /// `resize_mini_window`): what it grew to before stays, up to MOST,
     /// unless EXACT.
     pub fn refit(self, wanted: u32, most: u32, line: u32, exact: bool) -> Self {
-        Self::new(if exact { wanted } else { wanted.max(self.pixels(line).min(most)) }, line)
+        let kept = if self.grew && !exact { self.pixels(line).min(most) } else { 0 };
+        Self::new(wanted.max(kept), line, !exact)
     }
 }
 
