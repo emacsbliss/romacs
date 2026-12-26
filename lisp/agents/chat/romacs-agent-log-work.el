@@ -411,7 +411,7 @@ of the row there; nil when it is neither."
 
 (defun romacs-agent-log-work-click (event)
   "Open or close what the line EVENT clicked stands for."
-  (interactive "e")
+  (interactive "e" romacs-agent-log-mode)
   (let ((at (event-start event)))
     (select-window (posn-window at))
     (goto-char (posn-point at))
