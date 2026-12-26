@@ -371,4 +371,21 @@ Each time it is back as it was left: unmodified, under its name, sent."
                     (should (string-suffix-p (concat second suffix) buffer-file-name))
                     (should (string-search (concat "To: " to) (buffer-string))))))))
 
+(ert-deftest romacs-mail-drains-send-reply-before-quit ()
+  (let* ((process (make-pipe-process :name "mail-replies" :noquery t))
+         (conn (romacs-mail--conn-make))
+         (pending (romacs-mail--conn-pending conn))
+         sent)
+    (unwind-protect
+        (progn
+          (process-put process 'romacs-mail-conn conn)
+          (puthash 1 (cons "show" (lambda (&rest _) (signal 'minibuffer-quit nil))) pending)
+          (puthash 2 (cons "send" (lambda (result _err) (setq sent result))) pending)
+          (should (condition-case nil
+                      (romacs-mail--filter process '("{\"id\":1}" "{\"id\":2,\"result\":2}"))
+                    (minibuffer-quit t)))
+          (should (equal sent 2))
+          (should (zerop (hash-table-count pending))))
+      (delete-process process))))
+
 ;;; romacs-mail-restart-tests.el ends here

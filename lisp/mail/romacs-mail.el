@@ -747,9 +747,14 @@ ended before it was ready would end so again: the next request starts it."
     (let ((lines (romacs-agent-rpc-lines (romacs-mail--conn-rpc conn) chunk)))
       (if (eq lines 'over)
           (romacs-mail--drop conn)
-        (dolist (line lines)
-          (when-let* ((msg (romacs-agent-rpc-parse line)))
-            (romacs-mail--receive conn msg)))))))
+        ;; All these replies have already left the socket.
+        (let (interrupted)
+          (dolist (line lines)
+            (condition-case err
+                (when-let* ((msg (romacs-agent-rpc-parse line)))
+                  (romacs-mail--receive conn msg))
+              (quit (setq interrupted (or interrupted err)))))
+          (when interrupted (signal (car interrupted) (cdr interrupted))))))))
 
 (defun romacs-mail--sentinel (process _event)
   "Process sentinel for the `romacs-mail' socket PROCESS."
