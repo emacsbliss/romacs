@@ -65,7 +65,7 @@
   (should (romacs-mail-e2e--wait
            (lambda ()
              (with-current-buffer buffer
-               (if (derived-mode-p 'romacs-mail-search-mode) (and romacs-mail-search--shown (not romacs-mail-search--pending))
+               (if (derived-mode-p 'romacs-mail-search-mode) (and romacs-mail-search--shown (not (romacs-mail-search-state-asked romacs-mail-search--state)))
                  (= count (length (or romacs-mail-tree--rows romacs-mail-show--messages)))))))))
 
 (defun romacs-mail-place-tests--drawn (when)
@@ -216,7 +216,7 @@ is the last there was."
     (let* ((list (romacs-mail-identity-tests--search "*" 2)) (windows (romacs-mail-place-tests--two list "one" "two")))
       (rebuild '(("101" "one" "One")) '(("100" "two" "Two")))
       (should (romacs-mail-e2e--wait
-               (lambda () (with-current-buffer list (and romacs-mail-search--shown (not romacs-mail-search--pending))))))
+               (lambda () (with-current-buffer list (and romacs-mail-search--shown (not (romacs-mail-search-state-asked romacs-mail-search--state)))))))
       (should (equal "one" (romacs-mail-place-tests--id (car windows)))))))
 
 (ert-deftest romacs-mail-place-a-filter-given-up-leaves-point-on-its-thread ()
@@ -225,7 +225,7 @@ is the last there was."
     (index (cdr romacs-mail-place-tests--twins))
     (let* ((list (romacs-mail-identity-tests--search "*" 2)) (windows (romacs-mail-place-tests--two list "one" "two")))
       (cl-flet ((shown () (romacs-mail-e2e--wait
-                           (lambda () (with-current-buffer list (and romacs-mail-search--shown (not romacs-mail-search--pending)))))))
+                           (lambda () (with-current-buffer list (and romacs-mail-search--shown (not (romacs-mail-search-state-asked romacs-mail-search--state))))))))
         (cl-letf (((symbol-function 'romacs-mail-read-query)
                    (lambda (_prompt _initial on-change &rest _)
                      (funcall on-change "subject:one")
@@ -288,7 +288,7 @@ configuration ends is what goes, unasked, also when it is another mail."
         (let ((far (romacs-mail-place-tests--here)))
           (romacs-mail-place-tests--type "C-x o M-<")
           (rebuild (reverse threads))
-          (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (and romacs-mail-search--shown (not romacs-mail-search--pending))))))
+          (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (and romacs-mail-search--shown (not (romacs-mail-search-state-asked romacs-mail-search--state)))))))
           (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(asked (,far)))))))))
 
 (ert-deftest romacs-mail-place-a-far-window-of-a-tree-deletes-no-other-mail ()
@@ -418,13 +418,13 @@ and the daemon lost as a filter is asked and the mail goes.")
 
 (defun romacs-mail-place-tests--cut (view gone)
   "Filter VIEW by key, call GONE before that is answered, then lose the daemon
-and find it again."
+and find it again.  A list, which asks for its filter again, finds all there is."
   (let ((request (symbol-function 'romacs-mail-request)) (waits nil) (method (if (eq view 'tree) "filter" "search")))
     (cl-letf (((symbol-function 'romacs-mail-request)
                (lambda (asked params &optional callback &rest rest)
                  (if (equal asked method) (push callback waits) ; Also as it is typed.
                    (apply request asked params callback rest)))))
-      (should-not (romacs-mail-place-tests--type (if (eq view 'tree) "/ z z z RET" "t z z z RET")))
+      (should-not (romacs-mail-place-tests--type (if (eq view 'tree) "/ z z z RET" "/ n o t SPC t a g : z z z RET")))
       (should waits)
       (funcall gone))
     (romacs-mail-disconnect)

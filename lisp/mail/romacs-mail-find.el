@@ -373,22 +373,28 @@ the window it filters, none of its rows covered, and no candidate count:
 (defvar-local romacs-mail-find--note nil
   "In one over a field, what its text finds, said at its right; else nil.")
 
-(defun romacs-mail-find-status (text &optional minibuffer)
+(defun romacs-mail-find-status (text &optional minibuffer error)
   "Show TEXT before MINIBUFFER's prompt (the current buffer's by default), or
 at the right of the field it is over: what the query typed so far finds, as
-`romacs-counted' says it, or \"...\" while that is asked."
+`romacs-counted' says it, or \"...\" while that is asked.  An ERROR, which may
+be long, is said after the input, which stays where it was."
   (let ((minibuffer (or minibuffer (current-buffer))))
     (when (buffer-live-p minibuffer)
       (with-current-buffer minibuffer
         (if romacs-mail-find--note
-            (progn (setq romacs-mail-find--note (propertize text 'face 'romacs-ui-muted))
+            (progn (setq romacs-mail-find--note (propertize (romacs-mail-truncate-width text 40) 'face 'romacs-ui-muted))
                    (romacs-ui-field-draw-note))
           (unless (overlayp romacs-mail-find--status)
-            (setq romacs-mail-find--status (make-overlay (point-min) (point-min)))
+            (setq romacs-mail-find--status (make-overlay (point-min) (point-max) nil nil t))
             (overlay-put romacs-mail-find--status 'priority 10))
+          (move-overlay romacs-mail-find--status (point-min) (point-max))
           (overlay-put romacs-mail-find--status 'before-string
-                       (if (string-empty-p text) ""
-                         (concat (propertize text 'face 'romacs-mail-count) "  "))))))))
+                       (cond (error (make-string (string-width (or (overlay-get romacs-mail-find--status 'before-string) "")) ?\s))
+                             ((string-empty-p text) "")
+                             (t (concat (propertize text 'face 'romacs-mail-count) "  "))))
+          (overlay-put romacs-mail-find--status 'after-string
+                       (and error (concat (propertize "  " 'cursor t)
+                                          (propertize (romacs-mail-truncate-width error 40) 'face 'romacs-mail-count)))))))))
 
 (defun romacs-mail-find-combine-query (base filter)
   "Combine BASE query and optional FILTER into the effective mail query."
