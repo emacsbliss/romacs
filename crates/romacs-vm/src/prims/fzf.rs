@@ -331,7 +331,7 @@ mod tests {
         assert!(cx.setcar(second, b).is_ok());
         check(&mut cx, second, 2, false);
         check(&mut cx, third, 3, false);
-        vm.clear_collection_caches();
+        vm.collect(&mut []);
         assert!(vm.take_fzf(None).is_none());
     }
 
@@ -393,9 +393,9 @@ mod tests {
 
     #[test]
     fn a_dropped_list_s_place_is_no_other_list_s() {
-        for collect in COLLECT {
+        for (collect, level) in COLLECT.into_iter().flat_map(|collect| [(collect, 0), (collect, 1)]) {
             let mut vm = crate::Vm::new();
-            prompt(&mut vm, 1, 1);
+            prompt(&mut vm, level, 1);
             let make = |vm: &mut crate::Vm, name| {
                 let mut cx = Leaf::new(vm);
                 let name = cx.string(name);
@@ -405,9 +405,51 @@ mod tests {
             let list = make(&mut vm, "aaa");
             assert_eq!(matches(&mut vm, list, "a"), 1);
             collect(&mut vm, &mut []);
-            let list = make(&mut vm, "bbb");
-            assert_eq!(matches(&mut vm, list, "a"), 0);
+            // The prompt's list keeps its place, another's is used again.
+            let mut made = (0..10_000).map(|_| make(&mut vm, "bbb"));
+            let next = if level == 1 { made.next() } else { made.find(|&next| next == list) };
+            assert_eq!(matches(&mut vm, next.expect("the place used again"), "a"), 0);
         }
+    }
+
+    /// Outside a prompt a list is read once for as long as it lives, and no
+    /// longer.  It is young at its first collection and old at the others.
+    #[test]
+    fn a_list_is_kept_while_it_lives() {
+        for (kind, collect) in COLLECT.into_iter().enumerate() {
+            let mut vm = crate::Vm::new();
+            let mut cx = Leaf::new(&mut vm);
+            let names = [cx.string("aaa"), cx.string("bbb")];
+            let mut roots = [cx.list(&names), Value::NIL];
+            assert_eq!(matches(&mut vm, roots[0], "a"), 1);
+            for age in 0..3 {
+                collect(&mut vm, &mut roots);
+                assert_eq!(vm.has_fzf(), kind != 2, "collection {kind}, {age} before it");
+                assert_eq!(vm.fzf_roots().count(), 0, "nothing holds it for the index");
+                assert_eq!(matches(&mut vm, roots[0], "a"), 1);
+            }
+            vm.collect(&mut []);
+            assert!(!vm.has_fzf(), "dead at a full collection");
+        }
+        let mut vm = crate::Vm::new();
+        let mut cx = Leaf::new(&mut vm);
+        let name = cx.string("aaa");
+        let list = cx.list(&[name]);
+        assert_eq!(matches(&mut vm, list, "a"), 1);
+        vm.set_host_input(Some(Box::new(KeyWaits)));
+        assert!(!vm.collect_until_key(&mut [], true), "the key ends it");
+        assert_eq!(matches(&mut vm, list, "a"), 1, "it freed nothing");
+        vm.set_host_input(None);
+        assert!(vm.collect_minor(&[]));
+        assert!(!vm.has_fzf(), "dead while young");
+    }
+
+    struct KeyWaits;
+    impl crate::HostInput for KeyWaits {
+        fn input_pending(&mut self) -> bool { false }
+        fn key_pending(&mut self) -> bool { true }
+        fn redisplay(&mut self, _: crate::HostFrame) -> std::result::Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
+        fn next_event(&mut self, _: Option<std::time::Duration>) -> std::result::Result<crate::HostEvent, String> { Err("no events".into()) }
     }
 
     type PromptCase = (&'static [[i64; 2]], [i64; 2], bool);

@@ -503,6 +503,7 @@ impl Vm {
         // A cache entry goes when what it is keyed by dies: a list's
         // compiled closure with the list (`weak_round`).
         for list in untraced_lists { self.lambda_lists.remove(&list); }
+        self.drop_dead_fzf(|vm, v| vm.survives(symbols, regions, v));
     }
     /// The dead markers of DEAD leave their buffers.
     fn unanchor(&mut self, dead: &Dead) {
