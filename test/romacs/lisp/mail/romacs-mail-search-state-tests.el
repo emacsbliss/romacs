@@ -126,17 +126,21 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
                      (list steps acted (and read (list read))))))))
 
 (ert-deftest romacs-mail-search-state-adopts-only-the-rows-of-the-query-taken ()
-  (pcase-dolist (`(,steps ,query ,adopted)
+  "Of a search or, with a FILTER, of a list of `b' narrowed to that."
+  (pcase-dolist (`(,steps ,query ,adopted ,filter)
                  '((("a" (answered 1 nil)) "a" t)
                    (("a") "a" nil)
                    (("a" (answered 1 nil)) "ab" nil)
                    (("a" (answered 1 nil) "ab") "a" nil)
                    (("a" (answered 1 nil) "ab" (dropped)) "a" nil)
                    (("a" (answered 1 nil) (changed)) "a" nil)
-                   (("a" (answered 1 nil) "a (" (failed "no")) "a (" nil)))
-    (let ((state (romacs-mail-search-state-adopted (romacs-mail-search-state-tests--after steps) query)))
+                   (("a" (answered 1 nil) "a (" (failed "no")) "a (" nil)
+                   (((of "b") (ask "b a" "a" t) (answered 1 nil)) "b a" t "a")
+                   (((of "b") (ask "b a" "a" t) (answered 1 nil)) "b" nil)))
+    (let* ((base (if filter "b" query))
+           (state (romacs-mail-search-state-adopted (romacs-mail-search-state-tests--after steps) query base filter)))
       (should (equal (list steps (and state (list (romacs-mail-search-state-base state) (romacs-mail-search-state-shown state))))
-                     (list steps (and adopted (list query (list query nil nil)))))))))
+                     (list steps (and adopted (list base (list query filter nil)))))))))
 
 (provide 'romacs-mail-search-state-tests)
 ;;; romacs-mail-search-state-tests.el ends here

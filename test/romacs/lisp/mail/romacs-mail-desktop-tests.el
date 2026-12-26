@@ -96,10 +96,10 @@
   (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
   (romacs--run-window-change-functions))
 
-(defun romacs-mail-desktop-tests--restart (buffer)
-  "Save BUFFER, kill it, and return it restored into a session where the
-daemon has not been asked for anything."
-  (let ((record (romacs-mail-desktop-tests--record buffer))
+(defun romacs-mail-desktop-tests--restart (buffer &optional record)
+  "Save BUFFER, unless RECORD is what was, kill it, and return it restored into a
+session where the daemon has not been asked for anything."
+  (let ((record (or record (romacs-mail-desktop-tests--record buffer)))
         (buffers (make-hash-table :test #'equal)))
     (romacs-mail-desktop-tests--away)
     (kill-buffer buffer)

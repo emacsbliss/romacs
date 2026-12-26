@@ -258,6 +258,33 @@ deletes that mail or, with SAID, first says that it is another's turn."
              (should (romacs-mail-e2e--wait
                       (lambda () (and heard (with-current-buffer list (romacs-mail-search-field-tests--settled-p)))))))))))))
 
+;; Red when a filter given up is still to be undone by the daemon: what comes
+;; before that answer then finds the list as the filter had it.
+(ert-deftest romacs-mail-search-field-given-up-is-given-up-at-once ()
+  (dolist (next '("/ boats <f5> C-g" "s boats <f5> C-g" lost restart))
+    (romacs-mail-search-field-tests--with 30
+      (romacs-mail-search-field-tests--scroll-to 4)
+      (romacs-mail-place-tests--go "m109")
+      (let* ((list (current-buffer)) (record nil))
+        (romacs-mail-search-field-tests--type
+         "/ boats <f5> <f6> C-g" (lambda () (setq record (romacs-mail-desktop-tests--record list))))
+        (pcase next
+          ((pred stringp) (romacs-mail-search-field-tests--type next))
+          ('lost (romacs-mail-disconnect)
+                 (setq romacs-mail--was-connected t)
+                 (romacs-mail-connect)
+                 (should (romacs-mail-e2e--wait #'romacs-mail-connected-p)))
+          ;; Saved while the filter was typed.
+          ('restart (setq list (romacs-mail-desktop-tests--restart list record))
+                    (romacs-mail-desktop-tests--show list)
+                    (should (romacs-mail-e2e--wait (lambda () (not (romacs-desktop-view-recipe)))))))
+        (set-buffer list)
+        (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+        (romacs-list-rows--freshen t)
+        (should (equal (list next "m109") (list next (romacs-mail-place-tests--here))))
+        (should-not (romacs-mail-place-tests--type "d"))
+        (should (equal (list next '("m109")) (list next (romacs-mail-identity-tests--tagged "deleted"))))))))
+
 ;; Red when emptying the field has the rows under it back where they were, and
 ;; the field one types in off the window.
 (ert-deftest romacs-mail-search-field-stays-in-view-while-it-is-typed-in ()
@@ -306,6 +333,40 @@ deletes that mail or, with SAID, first says that it is another's turn."
       (romacs-mail-place-tests--go "m149")
       (should-not (romacs-mail-place-tests--type "d"))
       (should (equal '("m149") (romacs-mail-identity-tests--tagged "deleted"))))))
+
+;; Red when what RET selects does not count as seen: `d' then refuses once.
+(ert-deftest romacs-mail-search-field-taken-is-seen ()
+  (dolist (keys '("s * <f5> RET" "s * RET" "s RET" "E RET" "/ boats <f5> RET" "/ boats RET" "/ RET"))
+    (romacs-mail-search-field-tests--with 20
+      (romacs-mail-place-tests--go "m105")
+      (romacs-mail-search-field-tests--type keys)
+      (set-buffer (window-buffer))
+      (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+      (let ((here (romacs-mail-place-tests--here)))
+        (should (equal (list keys nil) (list keys (romacs-mail-place-tests--type "d"))))
+        (should (equal (list keys (list here)) (list keys (romacs-mail-identity-tests--tagged "deleted"))))))))
+
+;; Red when a mark that waits for its row to be shown is taken for a window.
+(ert-deftest romacs-mail-search-field-a-mark-far-down-waits ()
+  (romacs-mail-search-field-tests--with 300
+    (goto-char (point-max))
+    (while (< (length (romacs-list-shown-rows)) 300)
+      (goto-char (point-max))
+      (should (romacs-list-rows-grow)))
+    (romacs-mail-search-field-tests--scroll-to 270)
+    (push-mark (point) t)
+    (let ((marked (romacs-mail-place-tests--here)))
+      (romacs-mail-search-field-tests--scroll-to 10)
+      (romacs-list-rows-redraw)
+      (should (< (length (romacs-list-shown-rows)) 271))
+      (dolist (keys '("/ C-g" "/ boats <f5> C-g" "s * <f5> RET"))
+        (romacs-mail-search-field-tests--type keys)
+        (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p)))
+      (while (< (length (romacs-list-shown-rows)) 300)
+        (goto-char (point-max))
+        (should (romacs-list-rows-grow)))
+      (goto-char (mark t))
+      (should (equal marked (romacs-mail-place-tests--here))))))
 
 ;;; Over every list
 

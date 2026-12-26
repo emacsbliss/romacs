@@ -72,16 +72,20 @@ is gone if nil: point goes where its date puts it."
   (pcase spot
     (`(,_ (,(and date (pred identity)) ,was) . ,rest) `(,(or now -1) (,date ,(or now was)) . ,rest))))
 
-(defun romacs-mail-desktop-windows ()
+(defun romacs-mail-desktop-windows (same)
   "Where each window that shows this list is, for `romacs-mail-desktop-show-rows':
-the spot there and the name of its thread."
-  (list :windows (mapcar (pcase-lambda (`(,where . ,spot))
-                           (save-excursion
-                             (cond ((windowp where) (goto-char (window-point where))) ((eq where 'mark) (goto-char (mark t))))
-                             ;; One that waits for its row is not on it yet.
-                             (list where spot (if (eql (car spot) (get-text-property (pos-bol) 'romacs-list-id)) (romacs-mail-point-name)
-                                                (romacs-mail-point-saved where)))))
-                         (cdr (romacs-list-rows-spots)))))
+the spot there and the name of its thread.  A mark that waits for its row has
+no name to go by, but its number if the index is the SAME."
+  (cl-flet ((name (spot at) (save-excursion
+                              (goto-char at)
+                              ;; One that waits for its row is not on it yet.
+                              (and (eql (car spot) (get-text-property (pos-bol) 'romacs-list-id)) (romacs-mail-point-name)))))
+    (list :windows (mapcar (pcase-lambda (`(,where . ,spot))
+                             (list where spot (cond ((markerp where) (and same (car spot)))
+                                                    ((eq where 'mark) (name spot (mark t)))
+                                                    ((name spot (if where (window-point where) (point))))
+                                                    ((romacs-mail-point-saved where)))))
+                           (cdr (romacs-list-rows-spots))))))
 
 (defun romacs-mail-desktop-show-rows (source how number)
   "Show SOURCE's threads with point where HOW, nil for a new list, has it.
@@ -95,7 +99,7 @@ puts it."
      source nil
      (if-let* ((windows (plist-get how :windows)))
          (cons :windows (cl-loop for (where spot name) in windows
-                                 for now = (romacs-mail-desktop-spot spot (and name (funcall number name)))
+                                 for now = (romacs-mail-desktop-spot spot (if (stringp name) (funcall number name) name))
                                  when now collect (cons where now)))
        (romacs-mail-desktop-spot (plist-get how :spot) now)))))
 

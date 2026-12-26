@@ -200,10 +200,10 @@ wanted, as it was asked, for when there is a daemon again."
   (romacs-mail-search-state--with state 'wanted (romacs-mail-search-state--whole (romacs-mail-search-state-wanted state))
                                   'shown (romacs-mail-search-state--whole (romacs-mail-search-state-shown state))))
 
-(defun romacs-mail-search-state-adopted (state query)
-  "STATE as the list of QUERY, which was typed over it, or nil if it does not
-show that query's rows, settled."
-  (let ((state (romacs-mail-search-state-of (romacs-mail-search-state-wanting state (list query nil nil)) query)))
+(defun romacs-mail-search-state-adopted (state query base filter)
+  "STATE, of what was typed, as that of the list of BASE narrowed to FILTER,
+which is QUERY in all, or nil if it does not show that one's rows, settled."
+  (let ((state (romacs-mail-search-state-of (romacs-mail-search-state-wanting state (list query filter nil)) base)))
     (and (romacs-mail-search-state-settled-p state) (romacs-mail-search-state-taken state))))
 
 ;; A list that is given what another shows draws that first, too.

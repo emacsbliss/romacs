@@ -8,10 +8,11 @@
 ;; dedicated or closed, the list is killed, the page changes.  One value has them
 ;; all, one function ends it, and only what is still for the search is touched.
 ;;
-;; Who may change a list of threads: only what is typed over it, a search or a
-;; filter, by `s', `E', `/' or `l' alike.  That claims the list before its first
-;; key, `romacs-mail-search-typing-claim', and frees it when it is taken, given
-;; up or fails; a preview is claimed from when it is made until it is taken.  A
+;; No list of threads is changed while something is typed over it, a search or a
+;; filter, by `s', `E', `/' or `l' alike: what that finds is in the preview, and
+;; the list takes it, or is shown again.  It is claimed before the first key,
+;; `romacs-mail-search-typing-claim', and freed when that is taken, given up or
+;; fails; a preview is claimed from when it is made until it is taken.  A
 ;; second reading over a claimed list, or a filter set on it, is refused, and a
 ;; search accepted elsewhere for the same words has a list of its own.
 ;;
@@ -37,8 +38,9 @@
 ;;; Whose a list is
 
 (defvar-local romacs-mail-search-typing-over nil
-  "Where a search or a filter is being typed over this list, `field' or `prompt',
-and nil while none is.")
+  "What is typed over this list, nil while nothing is: `page' for one a search or
+a filter is typed over, and for the preview of that, where it is typed, `field'
+or `prompt'.")
 
 (defun romacs-mail-search-typing-refuse ()
   "Signal an error while something is typed over this list."
@@ -50,7 +52,7 @@ return what it does.  A list is the reader's alone meanwhile."
   (if (not (derived-mode-p 'romacs-list-rows-mode)) (funcall read)
     (romacs-mail-search-typing-refuse)
     (let ((list (current-buffer)))
-      (unwind-protect (progn (setq romacs-mail-search-typing-over 'field) (funcall read))
+      (unwind-protect (progn (setq romacs-mail-search-typing-over 'page) (funcall read))
         (when (buffer-live-p list) (with-current-buffer list (setq romacs-mail-search-typing-over nil)))))))
 
 (defun romacs-mail-search-typing-free-name (name)

@@ -126,6 +126,11 @@ saw the one they did, and are told if point cannot be on that."
           (romacs-mail-point--see window saw)
           (setq romacs-mail-point--kept t))))))
 
+(defun romacs-mail-point-chosen ()
+  "Have the mail at point be seen as this command ends, though its window was put
+back in it: the user took what was typed, and with it what is selected."
+  (setq romacs-mail-point--kept nil))
+
 (defun romacs-mail-point-saved (&optional window)
   "The name of the mail a restart is to come back to: the one seen here, in
 WINDOW or one that shows this view."
@@ -155,12 +160,11 @@ Each command ends with this; Lisp that moves point and then acts calls it."
     (when-let* ((window (romacs-mail-point--window))
                 ;; The command an argument is for is still to come.
                 ((null prefix-arg))
-                ((not romacs-mail-point--kept))
                 ;; A macro that starts runs this hook before its first key.
                 ((not (and executing-kbd-macro (eql executing-kbd-macro-index 0)))))
       (pcase-let ((`(,was ,request ,new) (gethash window romacs-mail-point--seen)))
         ;; With no row there, the last one that was stays the one seen.
-        (romacs-mail-point--see window (or (and (not menu-only) (romacs-mail-point-name)) was) (and new request))))))
+        (romacs-mail-point--see window (or (and (not (or menu-only romacs-mail-point--kept)) (romacs-mail-point-name)) was) (and new request))))))
 
 (defun romacs-mail-point-guard (function)
   "Have commands here act on the mail seen alone.
