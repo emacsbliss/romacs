@@ -745,7 +745,7 @@ completed: people by name for `from:' and `to:', tags, folders, dates."
   (interactive (list (romacs-mail-search-read "Mail search: ")))
   (let* ((q (string-trim query))
          (q (if (string-empty-p q) "*" q))
-         (name (format "*romacs-mail-search: %s*" q))
+         (name (format "*romacs-mail-search: %s*" q)) (size (romacs-mail-search-typing-size))
          (buf (or (romacs-mail-search--adopt-preview q name)
                   (let ((buf (get-buffer-create name)))
                     (with-current-buffer buf
@@ -754,6 +754,7 @@ completed: people by name for `from:' and `to:', tags, folders, dates."
                       (romacs-mail-search--become (romacs-mail-search-state-of romacs-mail-search--state q))
                       (romacs-mail-search--run q))
                     buf))))
+    (romacs-mail-search-typing-resize buf size)
     (pop-to-buffer-same-window buf)))
 
 (provide 'romacs-mail-search)

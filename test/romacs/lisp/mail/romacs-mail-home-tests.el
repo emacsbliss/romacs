@@ -428,6 +428,20 @@ rest of KEYS would go, and the prompt wait for ever."
         (search "s x <f5> <f6> C-g" #'look))
       (should (equal (nreverse seen) `((0 1 0) (2 (,(default-font-width)) 2)))))))
 
+;; Red when the list has another size once its search is typed: that of one of
+;; the query that was there, or none as RET came before the answer.
+(ert-deftest romacs-mail-home-a-search-stays-as-large-once-typed ()
+  (romacs-mail-home-tests--with-search
+    (let ((sizes nil))
+      (pcase-dolist (`(,zoom . ,keys) '((0 . "s x <f5> RET") (2 . "s x <f5> RET") (0 . "s x <f5> RET") (2 . "s x <f5> y RET")))
+        (with-current-buffer home (text-scale-set zoom))
+        (search keys)
+        (push (with-current-buffer (window-buffer window) (cons (buffer-name) (romacs-ui-zoom))) sizes)
+        (set-window-buffer window home)
+        (set-buffer home))
+      (should (equal (nreverse sizes) '(("*romacs-mail-search: x*" . 0) ("*romacs-mail-search: x*" . 2)
+                                        ("*romacs-mail-search: x*" . 0) ("*romacs-mail-search: xy*" . 2)))))))
+
 ;; Red when the page gets another size, as by the wheel over it, and what is
 ;; typed there stays small, where the field was.
 (ert-deftest romacs-mail-home-a-search-follows-the-size-of-its-page ()

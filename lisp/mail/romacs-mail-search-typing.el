@@ -29,6 +29,9 @@
 (defvar romacs-mail-search-typing-kept nil
   "The list the last search left as it was typed, for who shows that search.")
 
+(defvar romacs-mail-search-typing--size nil
+  "The steps the text of that list is larger, if it was typed in a field.")
+
 (defun romacs-mail-search-typing--place (window)
   "A function that has WINDOW, showing its buffer, this one, again, where it is."
   (if romacs-page-mode
@@ -66,11 +69,21 @@ and one dedicated to the page keeps that."
     (when (and (window-live-p window) (eq (window-buffer window) page))
       (funcall (romacs-mail-search-typing-place typing)))))
 
-(defun romacs-mail-search-typing--as-large (list page)
-  "Have LIST in text as large as that of PAGE, whose field stays over it: of
-another size its header line would be of another height, and the field move."
-  (let ((zoom (if (buffer-live-p page) (with-current-buffer page (romacs-ui-zoom)) 0)))
-    (unless (= zoom 0) (with-current-buffer list (text-scale-set zoom)))))
+(defun romacs-mail-search-typing--zoom (buffer)
+  "The steps the text of BUFFER is larger, none if that is gone."
+  (if (buffer-live-p buffer) (with-current-buffer buffer (romacs-ui-zoom)) 0))
+
+(defun romacs-mail-search-typing-size ()
+  "The steps the text of the list the last search left is larger, for the one
+that is shown for it; nil if that is to have its own size."
+  (and (buffer-live-p romacs-mail-search-typing-kept) romacs-mail-search-typing--size))
+
+(defun romacs-mail-search-typing-resize (list zoom)
+  "Have LIST, a buffer, in text ZOOM steps larger, unless nil, as what it takes
+the place of is: with a header line of another height a field over it would
+move."
+  (unless (memql zoom (list nil (romacs-mail-search-typing--zoom list)))
+    (with-current-buffer list (text-scale-set zoom))))
 
 (defun romacs-mail-search-typing-list (typing mode)
   "The preview of TYPING, typed in this minibuffer: a new one, in MODE, if there
@@ -81,7 +94,7 @@ is none, as when it was killed."
       (setf (romacs-mail-search-typing-preview typing) preview)
       (with-current-buffer preview (funcall mode))
       (when (romacs-mail-search-typing-field typing)
-        (romacs-mail-search-typing--as-large preview (romacs-mail-search-typing-page typing))
+        (romacs-mail-search-typing-resize preview (romacs-mail-search-typing--zoom (romacs-mail-search-typing-page typing)))
         (romacs-ui-field-read-in
          preview (setf (romacs-mail-search-typing-reading typing) (cons (romacs-mail-search-typing-window typing) minibuffer)))))
     preview))
@@ -93,7 +106,8 @@ with KEEP, kept."
   (let ((inhibit-quit t) (page (romacs-mail-search-typing-page typing)) (preview (romacs-mail-search-typing-preview typing)))
     (unwind-protect (romacs-mail-search-typing-back typing)
       (unwind-protect
-          (cond (keep (setq romacs-mail-search-typing-kept preview)
+          (cond (keep (setq romacs-mail-search-typing-kept preview
+                            romacs-mail-search-typing--size (and (romacs-mail-search-typing-field typing) (romacs-mail-search-typing--zoom preview)))
                       (romacs-ui-field-read-in preview (romacs-mail-search-typing-reading typing) t))
                 ((buffer-live-p preview) (kill-buffer preview)))
         (when (and (romacs-mail-search-typing-field typing) (buffer-live-p page))
