@@ -535,7 +535,7 @@ on, and leaves the rest to another wake (`warm-restart--cut-short')."
 
 (defun warm-restart--say-cut-short (buffer)
   "Say that BUFFER still lacks its modes, and what gives them to it."
-  (when (memq buffer warm-restart--cut-short)
+  (when (and (buffer-live-p buffer) (memq buffer warm-restart--cut-short))
     (message (substitute-command-keys
               (if (buffer-file-name buffer) "C-g left `%s' without its modes; \\[find-file] it again to set them up"
                 "C-g left `%s' without its modes; switch away and back to set them up"))

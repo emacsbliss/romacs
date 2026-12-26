@@ -135,7 +135,9 @@ in them.  An idle timer is only the function it would call."
         (setq quits nil)
         (warm-restart--wake-found file)
         (should-not (buffer-local-value 'warm-restart--deferred file))
-        (should-not (apply (caar said) (cdar said))))
+        (should-not (apply (caar said) (cdar said)))
+        (kill-buffer other)
+        (should-not (apply (caadr said) (cdadr said))))
       (with-current-buffer file (setq buffer-file-name nil)))))
 
 (ert-deftest warm-restart-deferred-edits-after-a-quit-stay ()
