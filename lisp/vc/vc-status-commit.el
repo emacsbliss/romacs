@@ -93,14 +93,19 @@
   "Empty this message buffer while it has only the old message put there."
   (when (equal (buffer-string) vc-status--commit-prefill) (erase-buffer)))
 
+(defun vc-status--show-change (root base target title)
+  "Show the change of ROOT from BASE to TARGET, called TITLE, as it is now;
+return its view, in which `vc-change-show' alone leaves what it listed."
+  (let ((view (vc-change-show root base target title)))
+    (with-current-buffer view (unless (vc-change-busy-p) (vc-change-refresh)))
+    view))
+
 (defun vc-status--show-staged (root base)
   "Show the staged change of ROOT from BASE below the selected window."
   (save-selected-window
     (let* ((display-buffer-overriding-action '(display-buffer-below-selected))
-           (view (vc-change-show root base :index "staged")))
-      (with-current-buffer view
-        (setq vc-change-unfold-limit vc-status-commit-unfold-limit)
-        (unless (vc-change-busy-p) (vc-change-refresh)))
+           (view (vc-status--show-change root base :index "staged")))
+      (with-current-buffer view (setq vc-change-unfold-limit vc-status-commit-unfold-limit))
       view)))
 
 (defun vc-status--message-hints ()

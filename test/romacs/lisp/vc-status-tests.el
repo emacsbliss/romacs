@@ -717,6 +717,31 @@ that holds the git whose command line has the word `hold' names, until
     (vc-status-tests--visit-change)
     (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots)) '("a.txt")))))
 
+;; What a review before a commit goes by.
+(ert-deftest vc-status-diffs-show-the-change-as-it-is ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "b.txt" "bee\nhive\n")
+    (let* ((status (vc-status-tests--open root))
+           (files (lambda (command)
+                    (set-buffer status)
+                    (funcall command)
+                    (set-buffer (window-buffer (selected-window)))
+                    (vc-status-tests--settle)
+                    (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots)))))
+      (should (equal (funcall files #'vc-status-diff-unstaged) '("b.txt")))
+      (vc-status-tests--write root "a.txt" "1\n")
+      (should (equal (funcall files #'vc-status-diff-unstaged) '("a.txt" "b.txt"))))))
+
+(ert-deftest vc-status-stage-takes-no-whole-file-for-a-region ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "new.txt" "1\n2\n3\n")
+    (vc-status-tests--open root)
+    (vc-status-tests--expand 'untracked "new.txt")
+    (goto-char (romacs-section-body (car (romacs-section-children (vc-status-tests--file 'untracked "new.txt")))))
+    (push-mark (line-beginning-position 2) t t)
+    (should-error (call-interactively #'vc-status-stage) :type 'user-error)
+    (should (equal (vc-status-tests--git root "status" "--porcelain") "?? new.txt\n"))))
+
 ;; One buffer has every message: what an amend left there is not the next's.
 (ert-deftest vc-status-commit-takes-no-message-left-by-an-amend ()
   (vc-status-tests--with-repo
