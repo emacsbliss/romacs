@@ -7,7 +7,7 @@ use crate::model::MailError;
 use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Threads reading files at once.
 const READERS: usize = 16;
@@ -114,6 +114,38 @@ pub fn load_dir_mtimes(conn: &Connection) -> Result<FxHashMap<String, (i64, i64)
         map.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
     }
     Ok(map)
+}
+
+/// A rename changes both directories. An unreadable destination older than
+/// the last successful source listing cannot have received that rename.
+/// Keep the source checkpoint for any move we cannot rule out yet.
+pub(super) fn defer_possible_moves(
+    removed: &mut Vec<String>,
+    failed: &mut FxHashSet<PathBuf>,
+    saved: &FxHashMap<String, (i64, i64)>,
+    started: i64,
+    unstable: bool,
+) {
+    let latest = if unstable {
+        started
+    } else {
+        let times = failed.iter().map(|dir| match crate::maildir::dir_mtime(dir).0 {
+            0 => started, // no reliable timestamp
+            sec => sec,
+        });
+        let Some(last) = times.max() else { return };
+        last
+    };
+    removed.retain(|path| {
+        let Some(source) = Path::new(path).parent() else { return false };
+        if let Some((observed, _)) = saved.get(source.to_string_lossy().as_ref())
+            && *observed <= started && !crate::maildir::recent_mtime(latest, *observed)
+        {
+            return true;
+        }
+        failed.insert(source.to_owned());
+        false
+    });
 }
 
 /// Persist discovered Maildir subdirectory mtimes into `dirs`.

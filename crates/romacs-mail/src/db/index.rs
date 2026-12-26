@@ -349,10 +349,6 @@ fn collect_stable_diff(
             return Ok(None);
         }
         let mut diff = diff_changed_dirs(conn, &changed, ignores)?;
-        if !diff.failed_dirs.is_empty() {
-            let failed = diff.failed_dirs.clone();
-            defer_stale_removals(&mut diff.removed_paths, &mut diff.failed_dirs, &failed);
-        }
         let stale = stale_sibling_dirs(&diff.removed_paths, &subdirs, ignores);
         if stale.is_empty() {
             return Ok(Some((subdirs, diff)));
@@ -363,6 +359,24 @@ fn collect_stable_diff(
         }
     }
     Ok(None)
+}
+
+// A move can land in another folder. Even matching timestamps cannot
+// rule out a delivery after listing when both fall in one clock tick.
+fn missed_move(
+    conn: &Connection, root: &Path, ignores: &IgnoreSet, started: i64,
+    dirs: &[MaildirSubdir], diff: &DirDiff,
+) -> Result<bool, MailError> {
+    let sampled: FxHashMap<_, _> = dirs.iter().map(|d| (&d.dir_path, (d.mtime_sec, d.mtime_nsec))).collect();
+    let now = discover_maildir_dirs(root, ignores);
+    if now.len() != dirs.len() || now.iter().any(|d| sampled.get(&d.dir_path) != Some(&(d.mtime_sec, d.mtime_nsec))) {
+        return Ok(true);
+    }
+    let recent: Vec<_> = now.iter().filter(|d| crate::maildir::recent_mtime(d.mtime_sec, started)).collect();
+    let again = diff_changed_dirs(conn, &recent, ignores)?;
+    let seen: FxHashSet<_> = diff.new_files.iter().map(|(_, path)| path).collect();
+    Ok(!again.failed_dirs.is_empty() || again.new_files.iter().any(|(_, path)| !seen.contains(path))
+        || diff.removed_paths.iter().any(|p| !matches!(Path::new(p).try_exists(), Ok(false))))
 }
 
 fn incremental_rescan<F: Fn(u64, u64) + Sync>(
@@ -381,12 +395,12 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     let total = u64::try_from(diff.new_files.len()).unwrap_or(0);
     on_progress(0, total);
     let (parsed, parse_failed) = parse_files(&diff.new_files);
-    if !parse_failed.is_empty() {
-        defer_stale_removals(&mut diff.removed_paths, &mut diff.failed_dirs, &parse_failed);
-    }
-    let post_stale = stale_sibling_dirs(&diff.removed_paths, &subdirs, &ignores);
-    if !post_stale.is_empty() {
-        defer_stale_removals(&mut diff.removed_paths, &mut diff.failed_dirs, &post_stale);
+    diff.failed_dirs.extend(parse_failed);
+    if !diff.removed_paths.is_empty() {
+        let unstable = missed_move(conn, root, &ignores, started, &subdirs, &diff)?;
+        crate::db::files::defer_possible_moves(
+            &mut diff.removed_paths, &mut diff.failed_dirs, &saved_dirs, started, unstable,
+        );
     }
     let mut stats = IndexStats::default();
     let affected =
@@ -454,6 +468,7 @@ pub fn indexed_message_of(conn: &Connection, file: &ParsedFile) -> Result<Option
     mail_named(conn, &file.name)
 }
 
+#[derive(Default)]
 struct DirDiff {
     new_files: Vec<(String, PathBuf)>,
     removed_paths: Vec<String>,
@@ -465,35 +480,18 @@ fn diff_changed_dirs(
     changed_dirs: &[&MaildirSubdir],
     ignores: &IgnoreSet,
 ) -> Result<DirDiff, MailError> {
-    let mut new_files = Vec::new();
-    let mut removed_paths = Vec::new();
-    let mut failed_dirs = FxHashSet::default();
+    let mut diff = DirDiff::default();
     for sub in changed_dirs {
         let Ok(listed) = try_list_maildir_files(&sub.dir_path, ignores) else {
-            failed_dirs.insert(sub.dir_path.clone());
+            diff.failed_dirs.insert(sub.dir_path.clone());
             continue;
         };
-        let on_disk: FxHashSet<String> = listed
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
+        let on_disk: FxHashSet<_> = listed.into_iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let in_db = load_files_in_dir(conn, &sub.dir_path)?;
-        for path in &on_disk {
-            if !in_db.contains(path) {
-                new_files.push((sub.folder.clone(), PathBuf::from(path)));
-            }
-        }
-        for path in in_db {
-            if !on_disk.contains(&path) {
-                removed_paths.push(path);
-            }
-        }
+        diff.new_files.extend(on_disk.difference(&in_db).map(|p| (sub.folder.clone(), PathBuf::from(p))));
+        diff.removed_paths.extend(in_db.into_iter().filter(|path| !on_disk.contains(path)));
     }
-    Ok(DirDiff {
-        new_files,
-        removed_paths,
-        failed_dirs,
-    })
+    Ok(diff)
 }
 
 fn apply_incremental_changes(

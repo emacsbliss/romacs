@@ -1,7 +1,7 @@
 //! One-time `notmuch dump` tag importer (drops `jev-*` and `new`).
 
 use crate::db::name::message_id;
-use crate::db::threads::rebuild_thread_rollups;
+use crate::db::threads::rebuild_thread_rollups_in;
 use crate::mime::percent_decode;
 use crate::model::{MailError, excluded_mask_for_tags};
 use rusqlite::{Connection, params};
@@ -25,22 +25,27 @@ pub struct ImportStats {
 /// # Errors
 /// Returns `MailError::Io`, `MailError::Db`, or `MailError::Internal` if `notmuch` fails.
 pub fn import_from_notmuch_cmd(conn: &mut Connection) -> Result<ImportStats, MailError> {
+    let tx = conn.transaction()?;
     let mut child = Command::new("notmuch")
         .args(["dump", "--include=tags"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()?;
     let stdout = child
         .stdout
         .take()
         .ok_or_else(|| MailError::Internal("failed to capture notmuch stdout".into()))?;
-    let stats = import_notmuch_dump(conn, BufReader::new(stdout))?;
+    let result = apply_dump(&tx, BufReader::new(stdout));
+    if result.is_err() {
+        let _ = child.kill();
+    }
     let exit_status = child.wait()?;
+    let stats = result?;
     if !exit_status.success() {
         return Err(MailError::Internal(format!(
             "notmuch dump exited with status {exit_status}"
         )));
     }
+    tx.commit()?;
     Ok(stats)
 }
 
@@ -52,10 +57,15 @@ pub fn import_notmuch_dump<R: BufRead>(
     conn: &mut Connection,
     reader: R,
 ) -> Result<ImportStats, MailError> {
-    let mid_map = load_message_id_map(conn)?;
-    let mut stats = ImportStats::default();
-
     let tx = conn.transaction()?;
+    let stats = apply_dump(&tx, reader)?;
+    tx.commit()?;
+    Ok(stats)
+}
+
+fn apply_dump(tx: &Connection, reader: impl BufRead) -> Result<ImportStats, MailError> {
+    let mid_map = load_message_id_map(tx)?;
+    let mut stats = ImportStats::default();
     {
         let mut del_tags = tx.prepare_cached("DELETE FROM tags WHERE message_id = ?1")?;
         let mut ins_tag = tx.prepare_cached(
@@ -84,8 +94,7 @@ pub fn import_notmuch_dump<R: BufRead>(
             }
         }
     }
-    tx.commit()?;
-    rebuild_thread_rollups(conn)?;
+    rebuild_thread_rollups_in(tx)?;
     Ok(stats)
 }
 
