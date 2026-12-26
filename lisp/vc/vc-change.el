@@ -491,18 +491,18 @@ a value (vc-change-hunk.el) that outlives the section."
             (romacs-section-data section))))
 
 (defun vc-change--lines-at-p (path start lines)
-  "Whether file PATH's lines from line START on are LINES."
+  "Whether file PATH's lines from line START on are LINES; a link's is its target."
   (or (null lines)
-      (and (file-readable-p path)
-           (with-temp-buffer
-             ;; Decoded as patches are: a CR stays at a CRLF line's end.
-             (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
-             (forward-line (1- start))
-             (cl-every (lambda (line)
-                         (prog1 (and (not (eobp))
-                                     (string= line (buffer-substring-no-properties (point) (line-end-position))))
-                           (forward-line 1)))
-                       lines)))))
+      (if-let* ((target (file-symlink-p path))) (equal lines (list target))
+        (and (file-readable-p path)
+             (with-temp-buffer
+               ;; Decoded as patches are: a CR stays at a CRLF line's end.
+               (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
+               (forward-line (1- start))
+               (cl-every (lambda (line)
+                           (prog1 (and (not (eobp)) (string= line (buffer-substring-no-properties (point) (line-end-position))))
+                             (forward-line 1)))
+                         lines))))))
 
 (defun vc-change--as-listed-p (entry root &optional again)
   "Whether ENTRY's file in ROOT is the very one listed, where that was noted.

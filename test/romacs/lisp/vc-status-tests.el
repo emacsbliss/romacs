@@ -471,6 +471,18 @@ that holds the git whose command line has the word `hold' names, until
       (should (equal (file-symlink-p link) "a.txt"))
       (should (= (file-modes script) #o755)))))
 
+;; Its text is where it points, not the text of the file there.
+(ert-deftest vc-status-discards-the-hunk-of-a-new-link ()
+  (vc-status-tests--with-repo
+    (make-symbolic-link "a.txt" (expand-file-name "link" root))
+    (vc-status-tests--git root "add" "link")
+    (vc-status-tests--open root)
+    (vc-status-tests--expand 'staged "link")
+    (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--file 'staged "link")))))
+    (should-not (vc-status-tests--do #'vc-status-discard))
+    (should (equal (vc-status-tests--git root "status" "--porcelain") ""))
+    (should-not (file-symlink-p (expand-file-name "link" root)))))
+
 ;; A path names the directory now in its place too, and all that is in it.
 (ert-deftest vc-status-discards-no-file-below-the-one-asked-about ()
   (vc-status-tests--with-repo
