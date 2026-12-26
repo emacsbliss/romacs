@@ -828,4 +828,30 @@ database is not made, and the selected window and current buffer stay."
         (when (sqlitep (cdr documents-store--connection))
           (sqlite-close (cdr documents-store--connection)))))))
 
+(ert-deftest documents-notes-use-current-page-kept-notes-and-refuse-empty ()
+  "Notes commands use the pending current page, load kept notes, and refuse empty notes."
+  (require 'documents-notes)
+  (documents-tests--with-pdf file
+    (let ((documents-store--connection nil)
+          (buffer (find-file-noselect file))
+          (jumped nil))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq documents--page 1 documents--pending '(2 . 0) documents--selection nil)
+            (should-error (documents-add-note "   ") :type 'user-error)
+            (let ((kill-ring nil))
+              (documents-copy)
+              (should (string-search "Second kidney page" (car kill-ring))))
+            (documents-add-note "Renal note")
+            (should (= 2 (plist-get (car (documents-kept-notes)) :page)))
+            ;; Simulate revert/before-ready clearing cached identity and notes.
+            (setq documents--identity nil documents--notes nil)
+            (cl-letf (((symbol-function 'completing-read) (lambda (_prompt choices &rest _) (caar choices)))
+                      ((symbol-function 'documents-goto-page) (lambda (page &rest _) (setq jumped page))))
+              (documents-goto-note)
+              (should (= jumped 2))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (when (sqlitep (cdr documents-store--connection))
+          (sqlite-close (cdr documents-store--connection)))))))
+
 ;;; documents-tests.el ends here
