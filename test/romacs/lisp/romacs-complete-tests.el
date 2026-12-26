@@ -377,7 +377,7 @@ it leaves that be, and none comes once the picker is over."
                    (lambda (buffer rows &optional selection)
                      (push (list buffer rows selection romacs-complete--prompt-width) events)))
                   ((symbol-function 'romacs-complete--preview)
-                   (lambda () (setq resumed (current-buffer))))
+                   (lambda (_) (setq resumed (current-buffer))))
                   ((symbol-function 'romacs-floater-hide-frame)
                    (lambda (frame &rest args)
                      (when (eq frame romacs-complete--layer) (push args events)))))

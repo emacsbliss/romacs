@@ -249,7 +249,7 @@ The stack trace of an error is shown in the *Messages* buffer."
        ;; input as it wraps at the panel's width.
        (romacs--resize-mini-window)
        (romacs-complete--lay-out)
-       (romacs-complete--preview)))))
+       (romacs-complete--preview romacs-complete--layer)))))
 
 (defun romacs-complete-refresh (minibuffer)
   "Compute MINIBUFFER's candidates anew and show them, when this UI shows
@@ -615,7 +615,7 @@ Restore the outer panel before its minibuffer becomes current again."
              (romacs-complete--prompt-record romacs-complete--layer mini))
            (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
                                   (romacs-complete--marked-line))
-           (romacs-complete--preview)))
+           (romacs-complete--preview romacs-complete--layer)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 
 ;;;; Messages (Romacs): toasts (romacs-layer.el)
