@@ -402,8 +402,9 @@ fn count_memory() {
     let counting = tree_sitter::Allocator { malloc: memory::malloc, calloc: memory::calloc, realloc: memory::realloc, free: memory::free };
     // SAFETY: the four take and free each other's blocks. The runtime has
     // none from before: all it allocates belongs to a parser, or to a tree
-    // or cursor that came from one, and `Once` lets one thread set them
-    // before it or another makes a parser (`runtime_parser`).
+    // or cursor that came from one (a language is static, a query Rust's),
+    // and `Once` lets one thread set them before it or another makes a
+    // parser (`runtime_parser`, the program's only way to one).
     // UNSAFE(the runtime takes its allocator as C functions)
     SET.call_once(|| unsafe { tree_sitter::set_allocator(Some(counting)) });
 }
