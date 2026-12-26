@@ -151,23 +151,40 @@ in Oklch lightness so bands stay visible on pure-black backgrounds."
     (romacs-org-table--prettify-arrows out)))
 
 (defconst romacs-org-table--literal
-  (rx (or bol (any space "({\"'"))
+  (rx (or bol (any space "({\"'*/_+["))
       (group (or (seq "~" (group (not (any " \t\n~")) (? (*? (not (any "\n~"))) (not (any " \t\n~")))) "~")
                  (seq "=" (group (not (any " \t\n=")) (? (*? (not (any "\n="))) (not (any " \t\n=")))) "=")))
-      (or eol (any space ")},.;:!?\"'"))))
+      (or eol (any space ")},.;:!?*/_+]\"'"))))
+
+(defun romacs-org-table--restore-literals (text key)
+  "Replace each character carrying KEY in formatted TEXT with its literal."
+  (let ((start 0) pos parts)
+    (while (setq pos (text-property-not-all start (length text) key nil text))
+      (let ((literal (get-text-property pos key text))
+            (face (get-text-property pos 'face text)))
+        (when face (add-face-text-property 0 (length literal) face t literal))
+        (push (substring text start pos) parts)
+        (push literal parts)
+        (setq start (1+ pos))))
+    (apply #'concat (nreverse (cons (substring text start) parts)))))
 
 (defun romacs-org-table-format-cell (text)
   "Format cell TEXT, keeping code and verbatim contents literal."
-  (let ((start 0) parts)
+  (let ((start 0) key parts)
     (while (string-match romacs-org-table--literal text start)
-      (let ((beg (match-beginning 1))
-            (end (match-end 1))
-            (face (if (match-beginning 2) 'org-code 'org-verbatim)))
-        (push (romacs-org-table--format-prose (substring text start beg)) parts)
-        (push (propertize (substring text (1+ beg) (1- end)) 'face face) parts)
+      (let* ((beg (match-beginning 1))
+             (end (match-end 1))
+             (face (if (match-beginning 2) 'org-code 'org-verbatim))
+             (literal (propertize (substring text (1+ beg) (1- end)) 'face face)))
+        ;; A private property distinguishes placeholders from all input text.
+        (unless key (setq key (make-symbol "literal")))
+        (push (substring text start beg) parts)
+        (push (propertize "x" key literal) parts)
         (setq start end)))
-    (push (romacs-org-table--format-prose (substring text start)) parts)
-    (apply #'concat (nreverse parts))))
+    (if (not key) (romacs-org-table--format-prose text)
+      (push (substring text start) parts)
+      (romacs-org-table--restore-literals
+       (romacs-org-table--format-prose (apply #'concat (nreverse parts))) key))))
 
 ;;;; Pure layout and wrapping
 

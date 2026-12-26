@@ -235,3 +235,10 @@
         (with-current-buffer buf (set-buffer-modified-p nil))
         (kill-buffer buf))
       (delete-file file))))
+
+(ert-deftest romacs-org-table-literal-in-markup ()
+  (let ((cell (romacs-org-table-format-cell
+               "[[file:foo.org][The ~foo~ function]] *use ~make~ now* *~make~* ￼ =中 -> 中=")))
+    (should (equal cell "The foo function use make now make ￼ 中 -> 中"))
+    (should (eq (get-text-property 0 'face cell) 'org-link))
+    (should (eq (get-text-property 17 'face cell) 'bold))))
