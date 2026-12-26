@@ -217,6 +217,24 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (let ((package-alist (list (list 'simple-single one))))
           (should-error (romacs-package--crossed installed) :type 'user-error))))))
 
+(ert-deftest romacs-package-review-stays-with-the-user ()
+  (romacs-package-tests--with-archive
+    (let ((this-command 'package-install)
+          (package-review-policy nil)
+          (romacs-package--queue nil)
+          (romacs-package--running 'earlier)
+          asked)
+      (cl-letf (((symbol-function 'romacs-package--session-p) #'always)
+                ((symbol-function 'romacs-package--spawn) (lambda (&rest _) (ert-fail "Sent review to a worker")))
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) (setq asked t) '(?n))))
+        (let ((package-review-policy t)) (package-install 'simple-single))
+        (should-not asked)
+        (setq romacs-package--running nil)
+        (should-error (romacs-package--next))
+        (should asked)
+        (should-not romacs-package--running)
+        (should-not (package-installed-p 'simple-single))))))
+
 (ert-deftest romacs-package-lisp-callers-get-gnus-call ()
   "A Lisp caller, and anything out of a session, expects the package afterwards."
   (romacs-package-tests--with-archive
@@ -239,6 +257,34 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
     (with-temp-file (expand-file-name (format "%s.el" name) dir)
       (prin1 `(progn (defun ,name () ',result) (provide ',name)) (current-buffer)))
     dir))
+
+(ert-deftest romacs-package-autoremove-after-restart ()
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (setq package-alist nil package-selected-packages nil)
+    (package-load-all-descriptors)
+    (should (eq (package-desc-name (car (package--removable-packages))) 'simple-single))
+    (package-autoremove t)
+    (should-not (package-installed-p 'simple-single))
+    (should-not (package-installed-p 'simple-depend))
+    (should-not package-selected-packages)))
+
+(ert-deftest romacs-package-delete-keeps-dependencies-and-only-surviving-versions ()
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (let ((required (package-get-descriptor 'simple-single 'installed)))
+      (should-error (package-delete required))
+      (should (package-installed-p required))
+      (package-load-descriptor (romacs-package-tests--write 'simple-single "1.2" t))
+      (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+        (should-error (package-delete required)))
+      (package-load-descriptor (romacs-package-tests--write 'simple-single "1.4" t))
+      (let ((newest (package-get-descriptor 'simple-single 'installed)))
+        (should (package-installed-p 'simple-single '(1 4)))
+        (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+          (package-delete newest))
+        (should-not (package-installed-p 'simple-single '(1 4)))
+        (should (package-installed-p 'simple-single '(1 3)))))))
 
 (ert-deftest romacs-package-activation-transitions ()
   "Keep the leading descriptors in order and retire only superseded paths."
@@ -269,6 +315,23 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (romacs-package--settled)
       (should-not (member dir load-path))
       (should-not (member (file-name-as-directory dir) load-path)))))
+
+(ert-deftest romacs-package-queued-upgrade-keeps-the-old-version-on-rejection ()
+  (romacs-package-tests--with-archive
+    (let ((old (package-load-descriptor (romacs-package-tests--write 'simple-single "1.2" t)))
+          (package-review-policy t)
+          (romacs-package--queue nil)
+          (romacs-package--running 'earlier)
+          asked)
+      (cl-letf (((symbol-function 'romacs-package--session-p) #'always)
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) (setq asked t) '(?n))))
+        (let ((this-command 'package-upgrade)) (package-upgrade 'simple-single))
+        (setq romacs-package--running nil)
+        (let ((this-command 'package-install)) (should-error (romacs-package--next)))
+        (should asked)
+        (should (package-installed-p old))
+        (should-not (package-installed-p 'simple-single '(1 3)))
+        (should-not romacs-package--queue)))))
 
 (ert-deftest romacs-package-an-upgrade-reloads-what-the-old-one-loaded ()
   "The session runs the new code, with the old directory off `load-path'."

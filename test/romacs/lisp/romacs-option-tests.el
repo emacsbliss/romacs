@@ -37,6 +37,14 @@ types, choices and hooks.")
   (dolist (case romacs-option-test--verdicts)
     (should (eq (nth 2 case) (romacs-option-check (car case) (nth 1 case))))))
 
+(ert-deftest romacs-option-plist-checks-declared-keys-among-extensions ()
+  (require 'package-vc)
+  (let ((package-vc-selected-packages nil))
+    (should (romacs-option-check 'package-vc-selected-packages '((foo :extra 1 :url "local"))))
+    (should-error (romacs-option-set 'package-vc-selected-packages '((foo :extra 1 :url 1)))
+                  :type 'user-error)
+    (should-not package-vc-selected-packages)))
+
 (ert-deftest romacs-option-with-no-type-takes-anything ()
   (let ((option (intern (format "romacs-option-test-%d" (cl-incf romacs-option-test--counter)))))
     (custom-declare-variable option 1 "No type." :group 'romacs-option-test)
@@ -63,6 +71,15 @@ types, choices and hooks.")
     (let ((outcome (romacs-option-set option 4)))
       (should (equal calls '(4)))
       (should (equal (plist-get outcome :value) "8")))))
+
+(ert-deftest romacs-option-rejected-setter-keeps-user-theme ()
+  (romacs-option-test--with-option option 'integer
+    (romacs-option-set option 2)
+    (put option 'custom-set (lambda (_object _value) (user-error "Rejected")))
+    (let ((theme (copy-tree (get 'user 'theme-settings))))
+      (should-error (romacs-option-set option 3) :type 'user-error)
+      (should (equal (get option 'theme-value) '((user 2))))
+      (should (equal (get 'user 'theme-settings) theme)))))
 
 (ert-deftest romacs-option-a-refused-value-changes-nothing ()
   (romacs-option-test--with-option option 'integer

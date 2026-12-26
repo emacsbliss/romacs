@@ -15,4 +15,5 @@ that grid for publication.
 ## Tests
 
 - `crates/romacs-vm-gui/tests/terminal_grid.rs` tests row identity through
-  the grid operations used by the helper.
+  the grid operations used by the helper. `crates/romacs-vm-gui/tests/terminal_exit.rs`
+  tests what a child leaves behind.

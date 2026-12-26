@@ -226,7 +226,10 @@ the buffer's text."
   "Free this buffer's surface, forget its window and close its page."
   (romacs-browser--free-surface)
   (setq romacs-browser--owner nil)
-  (when romacs-browser-page (romacs-browser-close-page romacs-browser-page)))
+  (when-let* ((page romacs-browser-page))
+    (setq romacs-browser-page nil)
+    (romacs-browser-own-page page nil)
+    (romacs-browser-close-page page)))
 
 (provide 'romacs-browser-view)
 ;;; romacs-browser-view.el ends here

@@ -28,17 +28,27 @@
 pathspecs as git reads them.")
 
 (defun vc-git--ops-run (root args callback &optional environment output)
-  "Run git ARGS in ROOT, its input closed; return a stopper.
+  "Run git ARGS in ROOT, its input closed; return a stopper, which lets git
+end by itself, its lock files gone, and two seconds later kills what is
+left of it and of what it ran.
 CALLBACK gets nil, or git's output, both streams, when it fails.
 ENVIRONMENT, variables as `process-environment' has them, comes first.
 OUTPUT, when non-nil, receives each chunk as it arrives."
-  (vc-git--async root args (lambda (_out error) (funcall callback error))
-                 :input "" :joined t :environment (append environment vc-git--ops-environment)
-                 :filter (when output
-                           (lambda (process text)
-                             (when (buffer-live-p (process-buffer process))
-                               (with-current-buffer (process-buffer process) (goto-char (point-max)) (insert text)))
-                             (funcall output text)))))
+  (let ((git (vc-git--async-process
+              root args (lambda (_out error) (funcall callback error))
+              :input "" :joined t :environment (append environment vc-git--ops-environment)
+              :filter (when output
+                        (lambda (process text)
+                          (when (buffer-live-p (process-buffer process))
+                            (with-current-buffer (process-buffer process) (goto-char (point-max)) (insert text)))
+                          (funcall output text))))))
+    (lambda ()
+      (when (process-live-p git)
+        ;; Its group: a pull's rebase and its checkout are gits of their own,
+        ;; and a bisect's test can outlive its git.
+        (let ((group (- (process-id git))))
+          (signal-process group 'SIGTERM)
+          (run-at-time 2 nil #'signal-process group 'SIGKILL))))))
 
 (defun vc-git--ops-then (fail then)
   "A git callback of (OUT ERROR) for a step of an operation: ERROR goes to
@@ -128,24 +138,41 @@ CHECKOUT; return a stopper.  CALLBACK gets nil or git's error."
 error.  Return a stopper."
   (vc-git--ops-run root (list "branch" "-m" old new) callback))
 
+(defun vc-git--ops-branch-awaited (root name)
+  "The git directory of the worktree of ROOT's repository whose stopped
+rebase or bisect goes back to branch NAME or moves it, or nil.  Git shows
+that worktree with no branch.  Read from files, no process."
+  (let* ((common (vc-git--common-dir root)) (trees (expand-file-name "worktrees" common))
+         (ref (concat "refs/heads/" name)))
+    (seq-find (lambda (dir)
+                (seq-some (pcase-lambda (`(,file . ,branch))
+                            (member branch (split-string (or (vc-git--review-file (expand-file-name file dir)) "") "\n")))
+                          `(("rebase-merge/head-name" . ,ref) ("rebase-merge/update-refs" . ,ref)
+                            ("rebase-apply/head-name" . ,ref) ("BISECT_START" . ,name))))
+              (cons common (and (file-directory-p trees)
+                                (directory-files trees t directory-files-no-dot-files-regexp))))))
+
 (cl-defun vc-git-ops-branch-delete (root name callback &key force expect)
   "Start deleting branch NAME in ROOT, even unmerged with FORCE; with
 EXPECT, a commit's id, only while NAME is at it, merged or not, and
-never the branch a symbolic NAME stands for.
+never the branch a symbolic NAME stands for, nor one a stopped rebase or
+bisect needs, which `git branch' sees to without EXPECT.
 CALLBACK gets nil or git's error.  Return a stopper."
-  (if (not expect)
-      (vc-git--ops-run root (list "branch" (if force "-D" "-d") name) callback)
-    (vc-git--steps
-     ;; Stopped after the first step, the branch is gone all the same.
-     (lambda (_error) (funcall callback nil))
-     (lambda (run)
-       (funcall run #'vc-git--ops-run
-                root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
-                (lambda (error)
-                  (if error (funcall callback error)
-                    ;; Its upstream and the like go with it, as `branch -D' does.
-                    (funcall run #'vc-git--async root (list "config" "--remove-section" (concat "branch." name))
-                             (lambda (_out _error) (funcall callback nil))))))))))
+  (cond
+   ((not expect) (vc-git--ops-run root (list "branch" (if force "-D" "-d") name) callback))
+   ((vc-git--ops-branch-awaited root name)
+    (funcall callback (format "A stopped rebase or bisect needs %s; left alone" name)))
+   (t (vc-git--steps
+       ;; Stopped after the first step, the branch is gone all the same.
+       (lambda (_error) (funcall callback nil))
+       (lambda (run)
+         (funcall run #'vc-git--ops-run
+                  root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
+                  (lambda (error)
+                    (if error (funcall callback error)
+                      ;; Its upstream and the like go with it, as `branch -D' does.
+                      (funcall run #'vc-git--async root (list "config" "--remove-section" (concat "branch." name))
+                               (lambda (_out _error) (funcall callback nil)))))))))))
 
 (defun vc-git-ops-branch-set-upstream (root branch upstream callback)
   "Start making UPSTREAM the upstream of BRANCH in ROOT; CALLBACK gets nil
@@ -178,6 +205,13 @@ and nil, or nil and an error.  Return a stopper."
                              (sort (seq-uniq (mapcar (lambda (f) (plist-get f :file))
                                                      (plist-get (vc-git-status-parse text) :files)))
                                    #'string<)))))
+
+(defun vc-git-ops-loose-commits (root revision callback)
+  "Start counting the commits of REVISION in ROOT that no branch, tag or
+remote branch has.  CALLBACK gets the count and nil, or nil and an
+error.  Return a stopper."
+  (vc-git--async root (list "rev-list" "--count" revision "--not" "--branches" "--tags" "--remotes" "--")
+                 (vc-git--change-output callback #'string-to-number)))
 
 (cl-defun vc-git-ops-worktree-remove (root path callback &key force)
   "Start removing the worktree at PATH of ROOT's repository, even with

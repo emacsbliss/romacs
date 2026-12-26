@@ -138,7 +138,7 @@ class BoundaryReportingTest(unittest.TestCase):
         runs = [([[self.lower], [self.upper]], ''), ([[self.lower], []], '')]
         files = [str(lint.ROOT / 'tools/romacs-lint'), __file__]
         with (patch.object(sys, 'argv', ['lint', '--binary', sys.executable, '--base', 'HEAD', *files]),
-              patch.object(lint, 'base_files', return_value=[(file, Path('/')) for file in files]),
+              patch.object(lint, 'base_files', return_value=[(file, Path('/'), Path(file)) for file in files]),
               patch.object(lint, 'prepared_world', return_value=False), patch.object(lint, 'prepared_nodes', return_value=False),
               patch.object(lint, 'lint_each', side_effect=runs), contextlib.redirect_stdout(output)):
             self.assertEqual(lint.main(), 1)
@@ -172,6 +172,14 @@ class BaseTest(unittest.TestCase):
               patch.object(lint, 'lint_run', return_value=([[]], '', {}, '')) as run):
             lint.main()
         return run.call_args.args[2]
+
+    def test_an_inherited_hook_cannot_choose_the_base(self):
+        self.git('branch', 'trunk')
+        other = self.repo / 'other'
+        self.git('init', '-q', str(other))
+        with patch.dict(lint.os.environ, {'GIT_DIR': str(other / '.git')}):
+            found = self.base()
+        self.assertEqual(found, self.git('rev-parse', 'HEAD'))
 
     def test_a_trunk_only_origin_has_is_the_base(self):
         self.git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
@@ -236,13 +244,13 @@ class AddedTest(unittest.TestCase):
         names = ['lisp/projects/eglot.el', 'lisp/projects/flymake.el']
         with tempfile.TemporaryDirectory() as tmp:
             had = lint.base_files(lint.ROOT, 'HEAD', [lint.ROOT / n for n in names] + [Path('/tmp/x.el')], Path(tmp))
-            self.assertEqual([n for n, _ in had], names)
-            for n, home in had:
+            self.assertEqual([n for n, _, _ in had], names)
+            for n, home, _ in had:
                 self.assertEqual([str(p.relative_to(home)) for p in home.rglob('*.el')], [n])
 
     def test_a_moved_file_is_compared_with_its_old_path(self):
         status = 'M\0lisp/a.el\0R087\0lisp/b.el\0lisp/ui/b.el\0C100\0lisp/c.el\0lisp/d.el\0D\0lisp/e.el\0'
-        self.assertEqual(lint.renames(status), {'lisp/ui/b.el': 'lisp/b.el'})
+        self.assertEqual(lint.git_changes.renames(status), {'lisp/ui/b.el': 'lisp/b.el'})
 
     def test_the_summary_counts_each_level_and_names_the_base(self):
         self.assertEqual(lint.summary(2, [NEW, HINT], None, 0), 'romacs-lint: 2 files, 1 error, 0 warnings, 1 hint')

@@ -23,11 +23,15 @@ use crate::{Known, Value, Vm};
 mod poll;
 mod wake;
 mod activity;
+mod busy;
+mod first;
+pub(crate) use busy::BusyState;
+use first::{FIRST, HOST_LISP};
 
 /// `quit-flag`, `inhibit-quit` and `throw-on-input`, the variables the
 /// evaluator's quit polls read, resolved as the VM starts.
 pub(crate) const QUIT_NAMES: [Known; 3] = [Known::QuitFlag, Known::InhibitQuit, Known::ThrowOnInput];
-use romacs_display_protocol::frame_time::EventTime;
+use romacs_display_protocol::{frame_time::EventTime, input_progress::InputReceipt};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -50,6 +54,10 @@ pub struct QuitSignal {
     owner: AtomicU64,
     /// Native root of the command, zero when there is no frame target.
     command_root: AtomicU64,
+    /// The `C-g` that waits as a key (`first.rs`).
+    // CELL(Plain)
+    #[snapshot(fresh)]
+    first: std::sync::Mutex<Option<first::First>>,
     /// Commands that have parked at a wait (`park.rs`), by turn.
     // CELL(Plain)
     #[snapshot(fresh)]
@@ -157,49 +165,11 @@ const FORCE_QUIT: u32 = 1 << 23;
 /// One press queued in a peer frame. A second there can force an
 /// escape, but a press in the owning frame is still a normal quit.
 const PEER_QUIT: u32 = 1 << 22;
-const BUSY_MODE_BITS: u32 = BUSY | DEFER_FIRST_QUIT | NON_COMMAND;
+const BUSY_MODE_BITS: u32 = BUSY | DEFER_FIRST_QUIT | NON_COMMAND | HOST_LISP;
 const BUSY_BITS: u32 = BUSY_MODE_BITS | FORCE_QUIT | PEER_QUIT;
 const PRESSES: u32 = 0xffff;
-
-/// Whether the evaluator is waiting for input, running a command (quits on
-/// the first `C-g`), or running non-command work such as timers or hooks
-/// (`defer_first: true` queues the first `C-g` as key 7; `false` arms the
-/// next `C-g` to force-quit).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum BusyState {
-    Idle,
-    Command,
-    NonCommand { defer_first: bool },
-}
-
-impl BusyState {
-    pub(crate) const fn as_u8(self) -> u8 {
-        match self {
-            Self::Idle => 0,
-            Self::Command => 1,
-            Self::NonCommand { defer_first: true } => 2,
-            Self::NonCommand { defer_first: false } => 3,
-        }
-    }
-
-    pub(crate) const fn from_u8(raw: u8) -> Self {
-        match raw {
-            1 => Self::Command,
-            2 => Self::NonCommand { defer_first: true },
-            3 => Self::NonCommand { defer_first: false },
-            _ => Self::Idle,
-        }
-    }
-
-    const fn to_bits(self) -> u32 {
-        match self {
-            Self::Idle => 0,
-            Self::Command => BUSY,
-            Self::NonCommand { defer_first: true } => BUSY | NON_COMMAND | DEFER_FIRST_QUIT,
-            Self::NonCommand { defer_first: false } => BUSY | NON_COMMAND,
-        }
-    }
-}
+/// What the end of a busy span leaves for the next.
+const KEPT: u32 = DEADLINE | TURN_EXIT | TURN_CLOSED | FIRST;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Interrupt {
@@ -235,7 +205,7 @@ impl QuitSignal {
     /// quit; a host with a keyboard marks its waits idle.
     #[must_use]
     pub fn new() -> Self {
-        Self { word: AtomicU32::new(BUSY), presses: AtomicU64::new(0), since: AtomicU64::new(0), owner: AtomicU64::new(0), command_root: AtomicU64::new(0), waiting_owners: std::sync::Mutex::default() }
+        Self { word: AtomicU32::new(BUSY), presses: AtomicU64::new(0), first: std::sync::Mutex::default(), since: AtomicU64::new(0), owner: AtomicU64::new(0), command_root: AtomicU64::new(0), waiting_owners: std::sync::Mutex::default() }
     }
 
     /// The terminal stops the running turn, including child cleanup.
@@ -245,16 +215,17 @@ impl QuitSignal {
 
     pub(super) fn terminal_closed(&self) -> bool { self.poll_word() & TURN_CLOSED != 0 }
 
-    fn try_interrupt(&self, frame: Option<u64>) -> Interrupt {
+    fn try_interrupt(&self, frame: Option<u64>, key: Option<&InputReceipt>) -> Interrupt {
         let mut outcome = Interrupt::Queued;
+        let now = clock();
         let _ = self.word.try_update(Ordering::AcqRel, Ordering::Acquire, |word| {
             if word & BUSY == 0 {
                 outcome = Interrupt::Queued;
-                return None;
+                return Some(self.queued(word, now, key));
             }
             if word & DEFER_FIRST_QUIT != 0 {
                 outcome = Interrupt::Queued;
-                return Some(word & !DEFER_FIRST_QUIT);
+                return Some(self.queued(word, now, key) & !DEFER_FIRST_QUIT);
             }
             let peer = word & NON_COMMAND == 0 && self.other_root(frame);
             if peer && word & PEER_QUIT == 0 {
@@ -312,11 +283,9 @@ impl QuitSignal {
             Some(if busy {
                 (word & !(BUSY_MODE_BITS | PEER_QUIT)) | bits
             } else if keep_input {
-                let keep = DEADLINE | TURN_EXIT | TURN_CLOSED
-                    | if word & FORCE_QUIT != 0 { FORCE_QUIT | PRESSES } else { 0 };
-                word & keep
+                word & (KEPT | if word & FORCE_QUIT != 0 { FORCE_QUIT | PRESSES } else { 0 })
             } else {
-                word & (DEADLINE | TURN_EXIT | TURN_CLOSED)
+                word & KEPT
             })
         }).expect("the update always answers");
         if busy || (keep_input && previous & FORCE_QUIT != 0) { 0 } else { previous & PRESSES }
@@ -324,14 +293,7 @@ impl QuitSignal {
 
     #[inline]
     pub(crate) fn busy_state(&self) -> BusyState {
-        let word = self.word.load(Ordering::Relaxed);
-        if word & BUSY == 0 {
-            BusyState::Idle
-        } else if word & NON_COMMAND != 0 {
-            BusyState::NonCommand { defer_first: word & DEFER_FIRST_QUIT != 0 }
-        } else {
-            BusyState::Command
-        }
+        BusyState::from_bits(self.word.load(Ordering::Relaxed))
     }
 
     #[inline]
@@ -357,7 +319,7 @@ impl QuitSignal {
     #[inline]
     pub(crate) fn state(&self) -> (bool, bool) {
         let word = self.word.load(Ordering::Relaxed);
-        (word & (PRESSES | DEADLINE) != 0, word & BUSY != 0)
+        (self.due_in(word), word & BUSY != 0)
     }
 
     #[inline]
@@ -368,7 +330,7 @@ impl QuitSignal {
     /// A press, or a call's deadline passed: what a safepoint polls for.
     #[inline]
     pub(crate) fn due(&self) -> bool {
-        self.word.load(Ordering::Relaxed) & (PRESSES | DEADLINE) != 0
+        self.due_in(self.word.load(Ordering::Relaxed))
     }
 
     /// Whether a passed deadline waits that is the current call's, without
@@ -451,7 +413,7 @@ impl Vm {
     #[inline]
     pub(super) fn quit_poll_with(&self, word: u32) -> bool {
         let [flag, _, throw_on_input] = self.quit_variables();
-        word & (PRESSES | DEADLINE) != 0
+        self.mutator.quit.due_in(word)
             || (word & BUSY != 0 && (flag != Value::NIL || throw_on_input != Value::NIL))
     }
 
@@ -568,14 +530,14 @@ impl Vm {
     }
 
     /// RUN as `eval_as_wait` runs its source: a quit that ends it is the next
-    /// read's quit character, and the value None (`quit_replaced`: not one a cleanup replaced).
+    /// read's quit character, and the value None (not one a cleanup replaced).
     pub(crate) fn as_wait<T>(&mut self, run: impl FnOnce(&mut Self) -> crate::Result<T>) -> crate::Result<Option<T>> {
         let (result, quit) = self.quit_watched(run);
         // A quit ends here: nothing further unwinds from it.
-        if quit { self.mutator.quit_unwinding = false; }
+        let replaced = quit && std::mem::take(&mut self.mutator.quit_marks).replaced;
         match result {
             Ok(value) => Ok(Some(value)),
-            Err(error) if !quit || self.mutator.quit_replaced => Err(error),
+            Err(error) if !quit || replaced => Err(error),
             Err(_) => {
                 self.set_quit_variable("quit-flag", Value::TRUE);
                 Ok(None)
@@ -654,15 +616,12 @@ impl Vm {
         let shared = wait.quit != Quit::Never
             && (std::sync::Arc::strong_count(signal) > 1 || std::sync::Arc::weak_count(signal) != 0);
         let quit = self.mutator.quit.clone();
-        let pending = || match wait.quit {
-            Quit::Never => false,
-            Quit::Pressed => quit.pressed() || quit.terminal_closed(),
-            Quit::Due => quit.due() || quit.terminal_closed(),
-        };
+        let inhibited = self.quit_variables()[1] != Value::NIL;
+        let pending = || quit.ends_wait(wait.quit, inhibited);
         let wake = self.wait_wake(shared);
         let set: Vec<_> = fds.iter().copied().chain(wake.as_ref().map(|wake| (wake.fd(), libc::POLLIN))).collect();
         let turn_quit = self.mutator.quit.clone();
-        let may_stop = !self.mutator.quit_unwinding && !self.aftermath_held();
+        let may_stop = !self.mutator.quit_marks.unwinding && !self.aftermath_held();
         let mut stop = || pending() || (may_stop && turn_quit.terminal_closed())
             || crate::host::user_signal_waiting(debug) || crate::host::interrupt_pending();
         // FDS's events and what woke it (drained, so an interrupt
@@ -778,7 +737,7 @@ impl NativeStop {
         if let Some(due) = query_polls::record() { return due; }
         if self.quit.is_some() { crate::gap_probe::safepoint(None); }
         self.latched
-            || self.quit.as_ref().is_some_and(|quit| quit.forced() || (!self.inhibited && (quit.pressed() || quit.deadline_current())))
+            || self.quit.as_ref().is_some_and(|quit| quit.forced() || (!self.inhibited && (quit.quits() || quit.deadline_current())))
             || crate::host::user_signal_waiting(self.debug_events)
             || self.input.is_some_and(crate::ui::InputWatch::pending)
     }

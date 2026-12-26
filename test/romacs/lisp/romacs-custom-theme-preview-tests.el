@@ -347,4 +347,23 @@ enabled now back after it."
         (fmakunbound 'romacs-custom--settle-load-theme))
       (put 'load-theme 'interactive-form nil))))
 
+(ert-deftest romacs-theme-preview-keeps-a-scheme-below-options ()
+  (romacs-preview-test--themes (directory)
+    (romacs-preview-test--file directory "preview-options" "(custom-theme-set-variables 'preview-options '(fill-column 71))")
+    (load-theme 'nord t)
+    (load-theme 'preview-options t)
+    (let ((before (copy-sequence custom-enabled-themes)))
+      (romacs-theme-preview--session (romacs-theme-preview--show 'dracula))
+      (should (equal custom-enabled-themes before)))))
+
+(ert-deftest romacs-theme-preview-rereads-the-system-palette ()
+  (romacs-preview-test--themes (directory)
+    (let ((romacs-theme-system-file (expand-file-name "colors.toml" directory)))
+      (dolist (color '("#101418" "#201418"))
+        (with-temp-file romacs-theme-system-file
+          (insert (format "mode = \"dark\"\nbackground = \"%s\"\nforeground = \"#d8dee9\"\n" color)))
+        (romacs-theme-preview--session
+          (romacs-theme-preview--show 'system)
+          (should (equal (face-background 'default) color)))))))
+
 ;;; romacs-custom-theme-preview-tests.el ends here

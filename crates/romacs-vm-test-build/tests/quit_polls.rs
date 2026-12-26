@@ -15,6 +15,10 @@
 //! Every `// NOPOLL:` in the crate's sources names a bound and stands above
 //! a loop, so an annotation cannot outlive its loop.
 
+#[path = "support/brackets.rs"]
+mod brackets;
+#[path = "support/rust_tokens.rs"]
+mod rust_tokens;
 #[path = "support/source_files.rs"]
 mod source_files;
 #[path = "support/vm_root.rs"]
@@ -51,7 +55,7 @@ const LONG: &[(&str, &str)] = &[
     // call_process_wait's rounds ask `look' for a quit before each park.
     ("prim/leaf/call_process_wait.rs", "fn look(cx: &mut Leaf<'_>,"),
     // Measured by the probe (a3/GAPS.md).
-    ("prim/leaf/coding.rs", "fn coding_convert(&mut self"),
+    ("prim/leaf/coding.rs", "fn encode_internal_plain("),
     ("prim/leaf/coding.rs", "fn coding_encode_tokens(&mut self"),
     ("prim/leaf/casing.rs", "pub(crate) fn case_mappings("),
     ("prim/leaf/casing/batch.rs", "fn apply_stepwise("),
@@ -123,9 +127,23 @@ const LONG: &[(&str, &str)] = &[
 ];
 
 /// What a poll looks like in a loop's function.
-const POLLS: &[&str] = &["native_poll", "kernel_poll", ".due()", "stop_due()", "self.poll()", "poll(self)?", "self.poll_counted(", "pass.", "stop()", "native_stop_due()"];
+const POLLS: &[&str] = &["native_poll", "kernel_poll", ".due()", "stop_due()", "self.poll()", "poll(self)?", "self.poll_counted(", "pass.check()", "pass.goes_on(", "stop()", "native_stop_due()"];
 
 const MARK: &str = "// NOPOLL:";
+
+fn polls(body: &str) -> bool {
+    body.lines().any(|line| {
+        let code = line.split_once("//").map_or(line, |(code, _)| code);
+        POLLS.iter().any(|poll| code.contains(poll))
+    })
+}
+
+#[test]
+fn a_second_pass_does_not_poll() {
+    let source = std::fs::read_to_string(src().join("prims/completion.rs")).unwrap();
+    let walk = body(&source, "fn walk(").unwrap();
+    assert!(!polls(&walk.replace("Leaf::native_poll", "other")));
+}
 
 fn src() -> PathBuf {
     vm_root::vm_root().join("src")
@@ -167,7 +185,7 @@ fn every_long_loop_polls_or_names_its_bound() {
             wrong.push(format!("{file}: `{opener}` has no body"));
             continue;
         };
-        if !POLLS.iter().any(|poll| body.contains(poll)) && !body.contains(MARK) {
+        if !polls(body) && !body.contains(MARK) {
             wrong.push(format!("{file}: `{opener}` neither polls nor says `{MARK} BOUND`"));
         }
     }
@@ -191,4 +209,62 @@ fn every_nopoll_names_a_bound_above_a_loop() {
         }
     }
     assert!(wrong.is_empty(), "stale or empty NOPOLL annotations:\n{}", wrong.join("\n"));
+}
+
+/// Each outer scan needs its own poll. Inner loops (e.g. the bytes of
+/// one character) share the outer scan's poll.
+fn unpolled_scans(code: &[rust_tokens::Token]) -> usize {
+    use rust_tokens::Token::{Ident, Punct};
+    let close = brackets::matches(code);
+    let mut missing = 0;
+    let mut end = 0;
+    for (i, token) in code.iter().enumerate() {
+        if i < end || !matches!(token, Ident(word) if matches!(word.as_str(), "for" | "while" | "loop")) {
+            continue;
+        }
+        let open = code[i..].iter().position(|t| *t == Punct('{')).expect("loop body");
+        end = close[i + open].expect("balanced loop");
+        let checked = code[i..end].windows(4).any(|w| matches!(w,
+            [Ident(pass), Punct('.'), Ident(method), Punct('(')]
+            if pass == "pass" && matches!(method.as_str(), "check" | "goes_on")));
+        if !checked { missing += 1; }
+    }
+    missing
+}
+
+/// Catch byte and token scans in new codecs as well as the measured loops.
+/// Match calls in code, never comments, strings or reads of pass.stopped.
+fn unchecked_codecs(source: &str) -> Vec<&str> {
+    use rust_tokens::Token::{Ident, Punct};
+    let mut missing = Vec::new();
+    for (at, _) in source.match_indices("fn ") {
+        let Some((name, _)) = source[at + 3..].split_once('(') else { continue };
+        if !["detect_", "coding_encode_", "coding_decode_"].iter().any(|prefix| name.starts_with(prefix)) {
+            continue;
+        }
+        let Some(function) = body(&source[at..], "fn ") else { continue };
+        let code = rust_tokens::tokens(function);
+        let signature = code.split(|t| *t == Punct('{')).next().unwrap();
+        let input = signature.windows(5).any(|w| matches!(w,
+            [Ident(input), Punct(':'), Punct('&'), Punct('['), Ident(kind)]
+            if matches!(input.as_str(), "bytes" | "tokens") && matches!(kind.as_str(), "u8" | "CodingToken"))
+            || matches!(w, [Ident(input), Punct(':'), Ident(vec), Punct('<'), Ident(kind)]
+                if input == "tokens" && vec == "Vec" && kind == "CodingToken"));
+        if input && unpolled_scans(&code) > function.lines().filter(|line| line.trim_start().starts_with(MARK)).count() {
+            missing.push(name);
+        }
+    }
+    missing
+}
+
+#[test]
+fn codec_loops_poll_the_conversion_pass() {
+    let leaf = src().join("prim/leaf");
+    let mut files = source_files::under(&leaf.join("coding"), Some("rs"));
+    files.extend([leaf.join("coding.rs"), leaf.join("coding_safe.rs")]);
+    for file in files {
+        let source = std::fs::read_to_string(&file).unwrap();
+        let missing = unchecked_codecs(&source);
+        assert!(missing.is_empty(), "{}: no Pass poll or explained bound in {missing:?}", file.display());
+    }
 }

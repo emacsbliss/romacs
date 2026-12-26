@@ -220,10 +220,10 @@ and tag chips when collapsed."
                (gethash (romacs-mail-name msg) romacs-mail-show--expanded))
       (romacs-mail-show--message-data msg t))))
 
-(defun romacs-mail-show--flush-pending (buf)
-  "Schedule a deferred refresh for BUF when one arrived during rendering."
-  (when-let* ((pending (and (buffer-live-p buf) (buffer-local-value 'romacs-mail-show--pending-refresh buf))))
-    (with-current-buffer buf (setq romacs-mail-show--pending-refresh nil))
+(defun romacs-mail-show--flush-pending ()
+  "Schedule a deferred refresh when one arrived during rendering."
+  (when-let* ((pending romacs-mail-show--pending-refresh) (buf (current-buffer)))
+    (setq romacs-mail-show--pending-refresh nil)
     (run-at-time 0 nil (lambda ()
                          (when (buffer-live-p buf)
                            (with-current-buffer buf
@@ -287,14 +287,13 @@ Return nil once it is."
 (defun romacs-mail-show--render (&optional keep state)
   "Show this view's messages, point on the message KEEP, else where it was
 in its own (`romacs-mail-show--replace').
-STATE has values by variable that the view gets with the text they show
-in: drawing ends with both changed or neither.  Return non-nil when it
-did; not while another drawing decodes, which is then followed by a
-refresh, nor once the buffer is of other mail."
+Commit STATE and text together.  Return non-nil when drawn, nil if
+this view has changed mail or is already drawing.  In the latter
+case, refresh it once the drawing finishes."
   (if romacs-mail-show--rendering
       (progn (setq romacs-mail-show--pending-refresh (or romacs-mail-show--pending-refresh t)) nil)
-    (let ((buf (current-buffer)) (of (cons romacs-mail-show--thread-id romacs-mail-show--message-id))
-          (romacs-mail-show--rendering t))
+    (let ((buf (current-buffer)) (of (cons romacs-mail-show--thread-id romacs-mail-show--message-id)))
+      (setq-local romacs-mail-show--rendering t)
       (unwind-protect
           (let* ((width (romacs-mail-show--window-width))
                  (messages (alist-get 'romacs-mail-show--messages state romacs-mail-show--messages))
@@ -305,7 +304,10 @@ refresh, nor once the buffer is of other mail."
                (romacs-mail-show--header-line (or (and messages (gethash "subject" (car messages))) "(no subject)") width)
                `(,@state (romacs-mail-show--last-width . ,width)))
               t))
-        (romacs-mail-show--flush-pending buf)))))
+        (when (buffer-live-p buf)
+          (with-current-buffer buf
+            (setq romacs-mail-show--rendering nil)
+            (romacs-mail-show--flush-pending)))))))
 
 (defun romacs-mail-show--replace (keep text header state)
   "Show TEXT, HEADER and STATE, the selected window's point on the message
@@ -341,12 +343,12 @@ stay where they were in their own message while it is there."
                                        (romacs-mail-author-palette msgs))))))
 
 (defun romacs-mail-show--mark-read (msgs)
-  "Mark those of MSGS, now shown, read that are not: no other of their
-thread, which can have come since."
-  (when-let* ((unread (seq-filter (lambda (m) (member "unread" (romacs-mail-message-tags m))) msgs)))
-    (romacs-mail-tag-query (romacs-mail-names-terms (mapcar #'romacs-mail-name unread)) nil '("unread"))
-    (when-let* ((on-read (and romacs-mail-show--message-id (romacs-mail-show--tree-op :read))))
-      (funcall on-read romacs-mail-show--message-id))))
+  "Mark only the unread mail in MSGS read, leaving later arrivals alone."
+  (when-let* ((unread (seq-filter (lambda (m) (member "unread" (romacs-mail-message-tags m))) msgs))
+              (names (mapcar #'romacs-mail-name unread)))
+    (let ((on-read (and (member romacs-mail-show--message-id names) (romacs-mail-show--tree-op :read))))
+      (romacs-mail-tag-query (romacs-mail-names-terms names) nil '("unread") nil
+                             (and on-read (funcall on-read romacs-mail-show--message-id))))))
 
 (defun romacs-mail-show--auto-open (msgs)
   "Open the HTML of MSGS when that is asked for, unless another mail is chosen."

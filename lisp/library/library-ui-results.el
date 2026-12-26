@@ -28,20 +28,40 @@ before, or nil: they show where titles have 30 columns beside them."
   (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width 3)))))
          (year (and (>= width 44) (- width 8 (or tags 0))))
          (place (and (>= width 60) (>= (- year 16) 36) (- year 3))))
-    (list :width width :words (and words (regexp-opt words)) :tags tags :year year :place place
+    (list :width width :words (let ((words (seq-remove #'string-empty-p words))) (and words (regexp-opt words)))
+          :tags tags :year year :place place
           :end (cond (place (- place 13)) (year (- year 2)) (t (- width 2)))
           :icons (make-hash-table :test #'eq))))
 
 ;;;; A title
 
+(defun library-ui-results--fold-spans (title)
+  "Vector mapping each index of `(library-query-fold TITLE)' to (BEG . END)."
+  (let ((spans nil) (i 0) (len (length title)))
+    (while (< i len)
+      (let ((piece (library-query-fold (substring title i (1+ i)))) (j (1+ i)))
+        (while (and (< j len) (equal "" (library-query-fold (substring title j (1+ j)))))
+          (setq j (1+ j)))
+        (dotimes (_ (length piece)) (push (cons i j) spans))
+        (setq i j)))
+    (vconcat (nreverse spans))))
+
 (defun library-ui-results--matches (title regexp)
   "TITLE with what matches REGEXP, folded, in `library-ui-match'."
-  (let ((title (copy-sequence title)) (at 0) (folded (and regexp (library-query-fold title))))
-    ;; Folded otherwise, as decomposed accents are, no place in it is one here.
-    (when (and folded (= (length folded) (length title)))
-      (while (string-match regexp folded at)
-        (add-face-text-property (match-beginning 0) (match-end 0) 'library-ui-match nil title)
-        (setq at (match-end 0))))
+  (let ((title (copy-sequence title)) (at 0) (case-fold-search nil)
+        (folded (and regexp (library-query-fold title))))
+    (when folded
+      (let ((spans (and (/= (length folded) (length title))
+                        (library-ui-results--fold-spans title))))
+        (when (or (null spans) (= (length spans) (length folded)))
+          (while (and (< at (length folded)) (string-match regexp folded at))
+            (let ((beg (match-beginning 0)) (end (match-end 0)))
+              (when (> end beg)
+                (add-face-text-property
+                 (if spans (car (aref spans beg)) beg)
+                 (if spans (cdr (aref spans (1- end))) end)
+                 'library-ui-match nil title))
+              (setq at (max (1+ at) end)))))))
     title))
 
 (defun library-ui-results--start (title room)
@@ -52,10 +72,12 @@ before, or nil: they show where titles have 30 columns beside them."
 
 (defun library-ui-results--rest (title from match room)
   "TITLE's text past FROM that has MATCH, (BEG . END), and fits ROOM."
-  (let* ((at (max from (- (car match) (min 14 (/ room 3)))))
-         (word (if (or (= at 0) (eq (aref title (1- at)) ?\s)) at
-                 (1+ (or (string-search " " (substring title 0 (car match)) at) (1- at)))))
-         (at (if (> (string-width (substring title word (cdr match))) room) (car match) word)))
+  (let* ((beg (car match)) (end (cdr match))
+         (at (min beg (max from (- beg (min 14 (/ room 3))))))
+         (word (if (or (= at 0) (>= at beg) (eq (aref title (1- at)) ?\s)) at
+                 (1+ (or (string-search " " (substring title 0 beg) at) (1- at)))))
+         (fit (- room (if (< end (length title)) 1 0)))
+         (at (if (> (string-width (substring title word end)) fit) beg word)))
     (romacs-truncate (substring title at) room)))
 
 (defun library-ui-results--title (title room regexp)
@@ -67,10 +89,12 @@ first would go with that, its middle."
          (end (and beg (next-single-property-change beg 'face marked (length marked)))))
     (if (or (null beg) (< (string-width (substring title 0 end)) room))
         (if (<= (string-width title) room) marked (romacs-truncate marked room))
-      (let ((start (library-ui-results--start title room)))
-        (concat (substring marked 0 (length start)) " … "
-                (library-ui-results--rest marked (length start) (cons beg end)
-                                          (max 8 (- room (string-width start) 3))))))))
+      (let* ((start (library-ui-results--start title room))
+             (tail (- room (string-width start) 3)))
+        (if (or (< beg (length start)) (< tail 8))
+            (romacs-truncate marked room)
+          (concat (substring marked 0 (length start)) " … "
+                  (library-ui-results--rest marked (length start) (cons beg end) tail)))))))
 
 ;;;; A row
 
@@ -175,8 +199,9 @@ STORED is how many the Library knows there are, or nil, and HELD how many
 the list has, `romacs-list-rows-held''s: with more to come it says so."
   (pcase (if stored (cons stored t) held)
     ('nil nil)
+    ('(0 . t) "no results")
     ('(1 . t) "1 result")
-    (`(,n . ,whole) (format "%s%s results" (library-ui--count n) (if whole "" "+")))))
+    (`(,n . ,whole) (format "%s%s results" (romacs-grouped n) (if whole "" "+")))))
 
 (provide 'library-ui-results)
 ;;; library-ui-results.el ends here

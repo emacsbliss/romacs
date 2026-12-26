@@ -299,5 +299,33 @@ MISSING means the default is absent from the candidates for empty input."
      ((and (equal content "") (romacs-complete--default)))
      (t content))))
 
+(defun romacs-complete--suffix ()
+  "Return the input after the current completion field."
+  (let* ((at (max (point) (minibuffer-prompt-end)))
+         (before (buffer-substring-no-properties (minibuffer-prompt-end) at))
+         (after (buffer-substring-no-properties at (point-max)))
+         (end (cdr (completion-boundaries before minibuffer-completion-table
+                                          minibuffer-completion-predicate after))))
+    (substring after end)))
+
+(defun romacs-complete-insert ()
+  "Insert current candidate in minibuffer.
+It takes the place of the field at point, as the completion table's
+boundaries end it; the input after that field stays."
+  (interactive)
+  (when (> romacs-complete--total 0)
+    (let* ((romacs-complete--index (max 0 romacs-complete--index))
+           (cand (romacs-complete--candidate))
+           (pt (max 0 (- (point) (minibuffer-prompt-end))))
+           (suffix (romacs-complete--suffix))
+           ;; A directory supplies the slash even when "li sp" shrinks to "lisp".
+           (tail (if (and (string-prefix-p "/" suffix) (string-suffix-p "/" cand)
+                          (eq 'file (romacs-complete--metadata-get 'category)))
+                     (substring suffix 1)
+                   (completion--merge-suffix cand pt suffix))))
+      (delete-minibuffer-contents)
+      (insert cand)
+      (save-excursion (insert tail)))))
+
 (provide 'romacs-complete-state)
 ;;; romacs-complete-state.el ends here

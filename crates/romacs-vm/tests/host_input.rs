@@ -350,6 +350,31 @@ fn mouse_position_reads_the_host_pointer() {
     assert_eq!(vm.eval_source("(cdr (mouse-position))").unwrap().display().unwrap(), "(nil)");
 }
 
+struct PointingOver(Option<(u64, (i32, i32))>);
+
+impl HostInput for PointingOver {
+    fn top_level_frames(&mut self) -> bool { true }
+    fn input_pending(&mut self) -> bool { false }
+    fn redisplay(&mut self, _: HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
+    fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> { Err("no events".into()) }
+    fn pointer_over(&mut self) -> Option<(u64, (i32, i32))> { self.0 }
+}
+
+#[test]
+fn mouse_position_reports_a_non_selected_frame_under_the_pointer() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.set_host_input(Some(Box::new(PointingOver(None))));
+    vm.eval_source("(setq peer (romacs--create-frame '((width . 40) (height . 10))))").unwrap();
+    let peer_id = u64::try_from(vm.eval_source("(frame-id peer)").unwrap().as_integer().unwrap()).unwrap();
+    assert_ne!(peer_id, vm.selected_root_id());
+    vm.set_host_input(Some(Box::new(PointingOver(Some((peer_id, (45, 61)))))));
+    let form = "(let ((px (mouse-pixel-position)) (ch (mouse-position)))
+                  (list (eq (car px) peer) (cdr px) (eq (car ch) peer) (cdr ch)))";
+    assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), "(t (45 . 61) t (4 . 3))");
+}
+
 /// Host keyboard mock that records each timeout passed to `next_event` and
 /// returns scripted events, sleeping briefly on `HostEvent::Timeout`.
 struct TimedScript {

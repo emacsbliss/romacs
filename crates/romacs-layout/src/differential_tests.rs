@@ -5,6 +5,9 @@
 //! (`Store::window`), so these tests only make inputs: snapshots from a
 //! seeded generator, and sequences of edits laid out by one engine, whose
 //! cache then holds what the edits before left.
+mod cancel;
+mod continued;
+mod coverage;
 mod prefixes;
 mod retained;
 mod rooms;
@@ -803,6 +806,3 @@ fn a_line_of_many_faces_inks_each_glyph_its_own() {
     window.hscroll = Hscroll::uniform(small(crate::px::cells(21_830.0 * advance)));
     both(&mut engine, &frame(vec![window]), 2);
 }
-
-mod cancel;
-mod coverage;

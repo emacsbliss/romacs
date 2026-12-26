@@ -451,6 +451,51 @@ that holds the git whose command line has the word `hold' names, until
     (should (equal (vc-status-tests--read root "a.txt") "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"))
     (should (equal (vc-status-tests--git root "status" "--porcelain") ""))))
 
+;; The view shows a file's text as a hunk, and its mode only on its row.
+(ert-deftest vc-status-a-whole-files-hunk-goes-with-its-mode ()
+  (vc-status-tests--with-repo
+    (let ((script (expand-file-name "run.sh" root)) (link (expand-file-name "link" root)))
+      (vc-status-tests--write root "run.sh" "#!/bin/sh\n")
+      (set-file-modes script #o755)
+      (make-symbolic-link "a.txt" link)
+      (vc-status-tests--git root "add" "-A")
+      (vc-status-tests--git root "commit" "-q" "-m" "two")
+      (delete-file script)
+      (delete-file link)
+      (vc-status-tests--open root)
+      (dolist (name '("run.sh" "link"))
+        (vc-status-tests--expand 'unstaged name)
+        (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--file 'unstaged name)))))
+        (should-not (vc-status-tests--do #'vc-status-discard)))
+      (should (equal (vc-status-tests--git root "status" "--porcelain") ""))
+      (should (equal (file-symlink-p link) "a.txt"))
+      (should (= (file-modes script) #o755)))))
+
+;; Its text is where it points, not the text of the file there.
+(ert-deftest vc-status-discards-the-hunk-of-a-new-link ()
+  (vc-status-tests--with-repo
+    (make-symbolic-link "a.txt" (expand-file-name "link" root))
+    (vc-status-tests--git root "add" "link")
+    (vc-status-tests--open root)
+    (vc-status-tests--expand 'staged "link")
+    (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--file 'staged "link")))))
+    (should-not (vc-status-tests--do #'vc-status-discard))
+    (should (equal (vc-status-tests--git root "status" "--porcelain") ""))
+    (should-not (file-symlink-p (expand-file-name "link" root)))))
+
+;; A path names the directory now in its place too, and all that is in it.
+(ert-deftest vc-status-discards-no-file-below-the-one-asked-about ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--git root "rm" "-q" "b.txt")
+    (make-directory (expand-file-name "b.txt" root))
+    (vc-status-tests--write root "b.txt/new.txt" "work\n")
+    (vc-status-tests--git root "add" "-A")
+    (vc-status-tests--open root)
+    (goto-char (romacs-section-start (vc-status-tests--file 'staged "b.txt")))
+    (should (vc-status-tests--do #'vc-status-discard))
+    (should (equal (vc-status-tests--read root "b.txt/new.txt") "work\n"))
+    (should (equal (vc-status-tests--git root "status" "--porcelain") "D  b.txt\nA  b.txt/new.txt\n"))))
+
 (ert-deftest vc-status-discard-refused-when-the-file-moved-on ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "b.txt" "bee\nhive\n")
@@ -683,6 +728,53 @@ that holds the git whose command line has the word `hold' names, until
     (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'stashes)))))
     (vc-status-tests--visit-change)
     (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots)) '("a.txt")))))
+
+;; What a review before a commit goes by.
+(ert-deftest vc-status-diffs-show-the-change-as-it-is ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "b.txt" "bee\nhive\n")
+    (let* ((status (vc-status-tests--open root))
+           (files (lambda (command)
+                    (set-buffer status)
+                    (funcall command)
+                    (set-buffer (window-buffer (selected-window)))
+                    (vc-status-tests--settle)
+                    (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots)))))
+      (should (equal (funcall files #'vc-status-diff-unstaged) '("b.txt")))
+      (vc-status-tests--write root "a.txt" "1\n")
+      (should (equal (funcall files #'vc-status-diff-unstaged) '("a.txt" "b.txt"))))))
+
+(ert-deftest vc-status-stage-takes-no-whole-file-for-a-region ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "new.txt" "1\n2\n3\n")
+    (vc-status-tests--open root)
+    (vc-status-tests--expand 'untracked "new.txt")
+    (goto-char (romacs-section-body (car (romacs-section-children (vc-status-tests--file 'untracked "new.txt")))))
+    (push-mark (line-beginning-position 2) t t)
+    (should-error (call-interactively #'vc-status-stage) :type 'user-error)
+    (should (equal (vc-status-tests--git root "status" "--porcelain") "?? new.txt\n"))))
+
+;; One buffer has every message: what an amend left there is not the next's.
+(ert-deftest vc-status-commit-takes-no-message-left-by-an-amend ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "b.txt" "bee\nhive\n")
+    (vc-status-tests--git root "add" "b.txt")
+    (let* ((status (vc-status-tests--open root))
+           (compose (lambda (command)
+                      (set-buffer status)
+                      (funcall command)
+                      (set-buffer (window-buffer (selected-window)))
+                      (let ((deadline (+ (float-time) 1)))
+                        (while (and (= (buffer-size) 0) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+                      (buffer-string))))
+      (should (equal (string-trim (funcall compose #'vc-status-amend)) "one"))
+      (should (equal (funcall compose #'vc-status-commit) ""))
+      ;; The amend's answer comes once the buffer is the commit's.
+      (set-buffer status)
+      (vc-status-amend)
+      (should (equal (funcall compose #'vc-status-commit) ""))
+      (insert "draft")
+      (should (equal (funcall compose #'vc-status-amend) "draft")))))
 
 (ert-deftest vc-status-extends-rewords-and-fixes-up ()
   (vc-status-tests--with-repo

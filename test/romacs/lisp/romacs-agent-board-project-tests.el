@@ -37,7 +37,7 @@ section, a fold's as (more N), a thread's as its id."
                    '((needs nil) "d" "ask" ("/one" (1 1 1)) ("/two" (0 0 1)) "i")))))
 
 (ert-deftest romacs-agent-board-project-inbox-holds-what-ended-unread ()
-  "A root's end waits on top until read, a delegated thread's is its parent's."
+  "A root's result waits on top.  A delegated thread's is its parent's."
   (cl-flet ((row (id key &optional parent)
               (append (romacs-agent-board-project-tests--row id "/one" key)
                       (list :summary (romacs-agent-summary--make :id id :parent parent)))))
@@ -78,7 +78,7 @@ section, a fold's as (more N), a thread's as its id."
         (romacs-agent-event-functions nil))
     (cl-loop for (id . cwd) in '(("a" . "~/src/one/") ("b" . "~/src/one-more/") ("c" . "~/src/one/"))
              for age from 1
-             do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle :done-seq 1 :seen-seq 1
+             do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle
                                                 :cwd (expand-file-name cwd) :last-time (- (float-time) age))
                          romacs-agent--sessions))
     (with-temp-buffer
@@ -135,7 +135,7 @@ directory recorded, which the abbreviation shown may not expand back to."
         (directory-abbrev-alist '(("\\`/mnt/src/" . "/s/"))))
     (cl-loop for (id . cwd) in '(("a" . "/mnt/src/a/api") ("b" . "/mnt/src/b/api"))
              do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle
-                                                :done-seq 1 :seen-seq 1 :cwd cwd :last-time (float-time))
+                                                :cwd cwd :last-time (float-time))
                          romacs-agent--sessions))
     (with-temp-buffer
       (romacs-agent-board-mode)

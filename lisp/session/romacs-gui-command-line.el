@@ -78,19 +78,20 @@ keeps it across `command-line' (startup.el:773).")
 (defun romacs-gui-loadup--show-buffers (buffers count)
   "Show BUFFERS, COUNT of them, as `command-line-1' does: the first in the
 selected window, the second beside it, the rest visited in that window
-before the second, last first."
-  (when (> count 0)
-    (switch-to-buffer (car buffers)))
-  (cond
-   ((= count 2)
-    (switch-to-buffer-other-window (cadr buffers))
-    (other-window -1))
-   ((> count 2)
-    (let ((bufs (reverse (cdr buffers))))
-      (switch-to-buffer-other-window (pop bufs))
-      (dolist (buf bufs)
-        (switch-to-buffer buf nil t))
-      (other-window -1)))))
+before the second, last first.  Each at its own point, which +LINE chose."
+  (dlet ((switch-to-buffer-preserve-window-point nil))
+    (when (> count 0)
+      (switch-to-buffer (car buffers)))
+    (cond
+     ((= count 2)
+      (switch-to-buffer-other-window (cadr buffers))
+      (other-window -1))
+     ((> count 2)
+      (let ((bufs (reverse (cdr buffers))))
+        (switch-to-buffer-other-window (pop bufs))
+        (dolist (buf bufs)
+          (switch-to-buffer buf nil t))
+        (other-window -1))))))
 
 (defun romacs-gui-loadup--startup-screen-p ()
   "Whether this session shows a startup screen: nothing inhibits it."
@@ -179,8 +180,8 @@ It applies only to a buffer with the startup screen's keys."
   "The startup screen, the buffer NAME, built if it is not live.
 It starts in
 `command-line-default-directory'; its keys are
-`romacs-startup-screen-map'.  The animated logo and editing style
-picker add their own keys in `romacs-landing-map'.  Without the logo
+`romacs-startup-screen-map'.  The welcome page adds its own
+keys in `romacs-landing-map'.  Without the page
 the screen has one title line."
   (or (get-buffer name)
       (with-current-buffer (get-buffer-create name)

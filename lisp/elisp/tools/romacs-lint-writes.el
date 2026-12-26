@@ -30,6 +30,7 @@ A change of a value in place gives a place in that value."
     (`(puthash ,_ ,_ ,table) (list `(gethash nil ,table)))
     (`(remhash ,_ ,table) (list `(gethash nil ,table)))
     (`(clrhash ,table) (list `(gethash nil ,table)))
+    (`(nreverse ,(and value (pred symbolp))) (list `(car ,value)))
     (`(,(or 'aset 'setcar 'setcdr) ,value . ,_) (list `(car ,value)))
     (`(,(or 'set 'set-default 'set-default-toplevel-value 'set-local 'add-to-list 'makunbound 'kill-local-variable)
        ,variable . ,_)

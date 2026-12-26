@@ -392,6 +392,29 @@ Refuse to run outside the test's scratch directory."
     (should-not (vc-ops-tests--do t #'vc-ops-cherry-pick (vc-ops-tests--head root "feat") (vc-ops-tests--head root "feat~2")))
     (should (equal (vc-ops-tests--git root "log" "-3" "--format=%s") "d\nc\nb"))))
 
+;; Its conflict committed by hand: git's own state of the one pick is gone, the rest of the range waits.
+(ert-deftest vc-ops-a-range-goes-on-after-its-conflict-is-committed ()
+  (vc-ops-tests--with-repo
+    (let ((base (vc-ops-tests--head root)))
+      (vc-ops-tests--git root "checkout" "-q" "-b" "side")
+      (vc-ops-tests--commit root "a.txt" "side\n" "conflicting")
+      (vc-ops-tests--commit root "b.txt" "b\n" "after it")
+      (vc-ops-tests--git root "checkout" "-q" "main")
+      (vc-ops-tests--commit root "a.txt" "main\n" "ours")
+      (vc-ops-tests--do t #'vc-ops-cherry-pick "side" base)
+      (vc-ops-tests--write root "a.txt" "both\n")
+      (vc-ops-tests--git root "commit" "-q" "-a" "-m" "resolved")
+      (should (eq (vc-ops-operation root) 'cherry-pick))
+      (should-not (vc-ops-tests--do t #'vc-ops-continue))
+      (should-not (vc-ops-operation root))
+      (should (equal (vc-ops-tests--read root "b.txt") "b\n"))
+      ;; A range of reverts, newest first: b.txt goes, then a.txt conflicts.
+      (vc-ops-tests--commit root "a.txt" "late\n" "late")
+      (vc-ops-tests--do t #'vc-ops-revert "HEAD~1" "HEAD~4")
+      (vc-ops-tests--write root "a.txt" "both again\n")
+      (vc-ops-tests--git root "commit" "-q" "-a" "-m" "resolved")
+      (should (eq (vc-ops-operation root) 'revert)))))
+
 (ert-deftest vc-ops-revert-a-commit ()
   (vc-ops-tests--with-repo
     (vc-ops-tests--commit root "b.txt" "b\n" "b")
@@ -568,6 +591,42 @@ come from the backend as the prompt shows, hold it."
         (vc-ops-cancel)
         (vc-ops-tests--wait root))
       (should failed))))
+
+;; Git killed in a checkout leaves index.lock, and every later command fails.
+(ert-deftest vc-ops-cancel-leaves-the-repository-unlocked ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--git root "checkout" "-q" "-b" "other")
+    (vc-ops-tests--commit root ".gitattributes" "a.txt filter=slow\n" "attributes")
+    (vc-ops-tests--commit root "a.txt" "other\n" "other")
+    (vc-ops-tests--git root "checkout" "-q" "main")
+    (vc-ops-tests--git root "config" "filter.slow.smudge" "sleep 20")
+    (let ((lock (expand-file-name ".git/index.lock" root)) (deadline (+ (float-time) 10)))
+      (vc-ops-checkout "other")
+      (while (and (not (file-exists-p lock)) (< (float-time) deadline)) (accept-process-output nil 0.02))
+      (should (file-exists-p lock))
+      (vc-ops-cancel)
+      (vc-ops-tests--wait root)
+      (should-not (file-exists-p lock)))))
+
+;; A bisect's test can ignore TERM: git ends, and the test would run on.
+(ert-deftest vc-ops-cancel-ends-what-git-ran-too ()
+  (vc-ops-tests--with-repo
+    (let ((pid-file (expand-file-name "pid" scratch)) (deadline (+ (float-time) 10)) (pid nil))
+      (vc-ops-tests--git root "checkout" "-q" "-b" "other")
+      (vc-ops-tests--commit root ".gitattributes" "a.txt filter=slow\n" "attributes")
+      (vc-ops-tests--commit root "a.txt" "other\n" "other")
+      (vc-ops-tests--git root "checkout" "-q" "main")
+      (vc-ops-tests--git root "config" "filter.slow.smudge"
+                         (format "trap '' TERM; echo $$ > %s; sleep 15" (shell-quote-argument pid-file)))
+      (vc-ops-checkout "other")
+      (while (and (not (and (file-exists-p pid-file) (setq pid (string-to-number (vc-ops-tests--read scratch "pid"))) (> pid 0)))
+                  (< (float-time) deadline))
+        (accept-process-output nil 0.02))
+      (vc-ops-cancel)
+      (vc-ops-tests--wait root)
+      (setq deadline (+ (float-time) 5))
+      (while (and (eql (signal-process pid 0) 0) (< (float-time) deadline)) (accept-process-output nil 0.05))
+      (should-not (eql (signal-process pid 0) 0)))))
 
 ;;;; Remotes
 
@@ -1142,6 +1201,46 @@ READ is the backend function reading it."
         (should (equal (vc-ops-tests--head root) target))
         (should (equal (vc-ops-tests--read root "c.txt") "theirs\n"))))))
 
+;; An agent works on in the checkout while the question waits.
+(ert-deftest vc-ops-reset-hard-loses-only-what-it-asked-about ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--commit root "a.txt" "two\n" "two")
+    (let ((head (vc-ops-tests--head root)))
+      (should (string-match-p "changed meanwhile"
+                              (vc-ops-tests--do (lambda (_) (vc-ops-tests--write root "a.txt" "work\n") t)
+                                                #'vc-ops-reset-hard "HEAD^")))
+      (should (equal (vc-ops-tests--read root "a.txt") "work\n"))
+      (vc-ops-tests--git root "checkout" "-q" "--" "a.txt")
+      (should (string-match-p "changed meanwhile"
+                              (vc-ops-tests--do (lambda (_) (vc-ops-tests--git root "checkout" "-q" "-b" "other") t)
+                                                #'vc-ops-reset-hard "HEAD^")))
+      (should (equal (vc-ops-tests--head root "other") head))
+      ;; Asked again, about what is there now.
+      (should-not (vc-ops-tests--do t #'vc-ops-reset-hard "HEAD^"))
+      (should (equal (vc-ops-tests--read root "a.txt") "one\n")))))
+
+;; The same files, but another change in them than the one asked about.
+(ert-deftest vc-ops-reset-hard-loses-no-later-edit-of-a-changed-file ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--commit root "a.txt" "two\n" "two")
+    (vc-ops-tests--write root "a.txt" "work\n")
+    (cl-flet ((refused-after (change)
+                (should (string-match-p "changed meanwhile"
+                                        (or (vc-ops-tests--do (lambda (_) (funcall change) t) #'vc-ops-reset-hard "HEAD^") "")))))
+      (refused-after (lambda () (vc-ops-tests--write root "a.txt" "more\n")))
+      (should (equal (vc-ops-tests--read root "a.txt") "more\n"))
+      ;; Staged as something else, the file on disk the same.
+      (vc-ops-tests--git root "add" "a.txt")
+      (vc-ops-tests--write root "a.txt" "disk\n")
+      (refused-after (lambda ()
+                       (let ((id (with-temp-buffer
+                                   (insert "staged\n")
+                                   (let ((default-directory root))
+                                     (call-process-region nil nil "git" t t nil "hash-object" "-w" "--stdin"))
+                                   (string-trim (buffer-string)))))
+                         (vc-ops-tests--git root "update-index" "--cacheinfo" (format "100644,%s,a.txt" id)))))
+      (should (equal (vc-ops-tests--git root "show" ":a.txt") "staged")))))
+
 (ert-deftest vc-ops-occupied-names-what-is-in-the-way ()
   (pcase-dolist (`(,tracked ,others ,there ,expected)
                  '((("a") ("a" "b") nil ("a"))
@@ -1206,7 +1305,7 @@ READ is the backend function reading it."
       (vc-ops-tests--write tree "d/one.txt" "1\n")
       (dolist (shown '("normal" "no"))
         (vc-ops-tests--git root "config" "status.showUntrackedFiles" shown)
-        (should (string-match-p "other files of it are changed now"
+        (should (string-match-p "its changed files are not as they were"
                                 (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree (concat "d/" shown) "2\n") t)
                                                   #'vc-ops-worktree-remove tree)))
         (should (file-exists-p (expand-file-name (concat "d/" shown) tree))))
@@ -1222,7 +1321,7 @@ READ is the backend function reading it."
     (let ((tree (expand-file-name "tree" scratch)))
       (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
       (vc-ops-tests--write tree "one.txt" "1\n")
-      (should (string-match-p "other files of it are changed now"
+      (should (string-match-p "its changed files are not as they were"
                               (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree "second.txt" "2\n") t)
                                                 #'vc-ops-worktree-remove tree)))
       (should (equal (vc-ops-tests--read tree "second.txt") "2\n"))
@@ -1257,6 +1356,52 @@ READ is the backend function reading it."
         (should-not (member "other" (vc-ops-tests--branches root)))
         (should (member "feat" (vc-ops-tests--branches root)))))))
 
+;; Its reflog goes with it: nothing names a detached worktree's own commits after.
+(ert-deftest vc-ops-drop-and-remove-name-the-commits-no-branch-has ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (let ((name (abbreviate-file-name tree)))
+        (vc-ops-tests--do nil #'vc-ops-worktree-remove tree)
+        (should (equal vc-ops-tests--questions
+                       (list (format "Remove worktree %s with every ignored file (build outputs)? " name))))
+        (vc-ops-tests--commit tree "b.txt" "b\n" "alone")
+        (vc-ops-tests--do nil #'vc-ops-worktree-remove tree)
+        (should (equal vc-ops-tests--questions
+                       (list (format "Remove worktree %s with 1 commit no branch has and every ignored file (build outputs)? "
+                                     name))))
+        (vc-ops-tests--write tree "c.txt" "c\n")
+        (vc-ops-tests--do nil #'vc-ops-drop root tree nil (vc-ops-tests--head tree) nil)
+        (should (equal vc-ops-tests--questions
+                       (list (format "Drop worktree %s with 1 commit no branch has, 1 changed or untracked files and every ignored file (build outputs)? "
+                                     name))))))))
+
+(ert-deftest vc-ops-worktree-remove-loses-no-later-edit-of-a-changed-file ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (vc-ops-tests--write tree "a.txt" "work\n")
+      (should (string-match-p "left alone"
+                              (or (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree "a.txt" "more\n") t)
+                                                    #'vc-ops-worktree-remove tree)
+                                  "")))
+      (should (equal (vc-ops-tests--read tree "a.txt") "more\n"))
+      ;; Asked again, about what is there now.
+      (should-not (vc-ops-tests--do t #'vc-ops-worktree-remove tree))
+      (should-not (file-exists-p tree)))))
+
+(ert-deftest vc-ops-worktree-remove-refused-once-it-would-lose-commits ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (vc-ops-tests--commit tree "b.txt" "b\n" "work")
+      (vc-ops-tests--git tree "branch" "keeps")
+      (should (string-match-p "left alone"
+                              (or (vc-ops-tests--do (lambda (_) (vc-ops-tests--git root "branch" "-D" "keeps") t)
+                                                    #'vc-ops-worktree-remove tree)
+                                  "")))
+      (should (file-exists-p tree)))))
+
 (ert-deftest vc-ops-drop-deletes-a-branch-only-from-the-commit-chosen ()
   (vc-ops-tests--with-repo
     (let ((first (vc-ops-tests--head root)))
@@ -1281,6 +1426,17 @@ READ is the backend function reading it."
                          (let ((default-directory root)) (call-process "git" nil t nil "config" "branch.feat.remote"))
                          (buffer-string))
                        ""))))))
+
+;; Git lists that worktree with no branch out, so the branch looks free.
+(ert-deftest vc-ops-delete-leaves-a-branch-a-stopped-rebase-needs ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-ops-tests--commit tree "a.txt" "feature\n" "feature")
+      (vc-ops-tests--commit root "a.txt" "main\n" "main")
+      (let ((default-directory tree)) (should-not (zerop (call-process "git" nil nil nil "rebase" "-q" "main"))))
+      (should (string-match-p "rebase or bisect needs feat" (vc-ops-tests--do t #'vc-ops-branch-delete "feat")))
+      (should (member "feat" (vc-ops-tests--branches root))))))
 
 (ert-deftest vc-ops-review-never-removes-the-worktree-it-was-opened-from ()
   (vc-ops-tests--with-repo

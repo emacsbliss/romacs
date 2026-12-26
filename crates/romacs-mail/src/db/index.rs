@@ -1,6 +1,5 @@
 //! Parallel initial Maildir indexer and fast mtime-based incremental rescan.
 
-use crate::mime::normalize_address;
 use crate::db::authors::{drop_authors, drop_stored_authors};
 use crate::db::files::{
     content_message_id, load_dir_mtimes, load_files_in_dir, only_in_archive_export_folders,
@@ -12,9 +11,9 @@ use crate::db::tags::{add_tags_and_flags, sync_maildir_flag_tags, update_message
 use crate::db::threads::{rebuild_all_threads_in, refresh_one_thread, regroup_threads, resolve_incremental_thread};
 use crate::maildir::{
     IgnoreSet, MaildirSubdir, defer_stale_removals, discover_maildir_dirs, indexer_tags,
-    is_archive_export_folder, stale_sibling_dirs, tags_from_maildir_flags, try_list_maildir_files,
+    is_archive_export_folder, split_maildir_info, stale_sibling_dirs, tags_from_maildir_flags, try_list_maildir_files,
 };
-use crate::mime::{ParsedForIndex, parse_for_index};
+use crate::mime::{ParsedForIndex, normalize_address, parse_for_index};
 use crate::model::{MailConfig, MailError, excluded_mask_for_tags};
 use crossbeam_channel::bounded;
 use rayon::prelude::*;
@@ -42,6 +41,16 @@ pub struct IndexStats {
     pub changed_threads: Vec<i64>,
     /// Every thread was made anew, whatever `changed_threads` names.
     pub rebuilt: bool,
+    /// Mailboxes or sent status changed for previously indexed mail.
+    pub existing_contacts_changed: bool,
+}
+
+impl IndexStats {
+    /// Whether this pass could have changed the address book.
+    #[must_use]
+    pub fn contacts_changed(&self) -> bool {
+        self.rebuilt || self.messages_added > 0 || self.existing_contacts_changed
+    }
 }
 
 /// A message file as it was read, once, for all the index asks of it.
@@ -51,7 +60,7 @@ pub struct ParsedFile {
     pub(super) path: String,
     pub(super) folder: String,
     mtime: i64,
-    size: i64,
+    pub(super) size: i64,
     pub(super) flag_tags: Vec<&'static str>,
     pub(super) parsed: ParsedForIndex,
 }
@@ -79,6 +88,16 @@ pub fn index_maildir<F: Fn(u64, u64) + Sync>(
     config: &MailConfig,
     on_progress: F,
 ) -> Result<IndexStats, MailError> {
+    index_maildir_pass(conn, config, false, on_progress)
+}
+
+/// The periodic poll leaves unavailable files for an explicit scan or restart.
+pub(crate) fn index_maildir_pass<F: Fn(u64, u64) + Sync>(
+    conn: &mut Connection,
+    config: &MailConfig,
+    quiet: bool,
+    on_progress: F,
+) -> Result<IndexStats, MailError> {
     let recovered = is_bulk_unfinished(conn)?;
     if recovered {
         finish_bulk(conn)?;
@@ -88,7 +107,17 @@ pub fn index_maildir<F: Fn(u64, u64) + Sync>(
     let mut stats = if !root.is_dir() {
         IndexStats::default()
     } else if has_msgs {
-        incremental_rescan(conn, &root, config, &on_progress)?
+        let mut stats = incremental_rescan(conn, &root, config, &on_progress)?;
+        if !quiet {
+            let repaired = crate::db::mailbox::backfill(conn, true)?;
+            if !repaired.is_empty() {
+                stats.existing_contacts_changed = true;
+                stats.changed_threads.extend(repaired);
+                stats.changed_threads.sort_unstable();
+                stats.changed_threads.dedup();
+            }
+        }
+        stats
     } else {
         bulk_initial_index(conn, &root, config, &on_progress)?
     };
@@ -122,6 +151,7 @@ fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
     config: &MailConfig,
     on_progress: &F,
 ) -> Result<IndexStats, MailError> {
+    let started = crate::now_unix();
     let ignores = IgnoreSet::new(&config.ignore);
     let subdirs = discover_maildir_dirs(root, &ignores);
     let tagger = Tagger::new(config, indexer_tags);
@@ -165,7 +195,7 @@ fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
     })?;
 
     ok_subdirs.retain(|dir| !unread.contains(&dir.dir_path));
-    save_dir_mtimes(conn, &ok_subdirs)?;
+    save_dir_mtimes(conn, &ok_subdirs, started)?;
     finish_bulk(conn)?;
     stats.rebuilt = true;
     on_progress(total, total);
@@ -225,7 +255,7 @@ fn flush_bulk_batch(
         *next_msg_id += 1;
         seen.insert(item.name.clone(), (db_id, is_archive));
         stats.messages_added += 1;
-        insert_message_with_tags(&tx, db_id, &item, &tagger.tags(&item))?;
+        insert_message_with_tags(&tx, db_id, &key_of_before(&tx, &item.name)?, &item, &tagger.tags(&item))?;
     }
     tx.commit()?;
     Ok(())
@@ -243,6 +273,7 @@ pub(super) fn insert_file_row(tx: &Connection, item: &ParsedFile, msg_id: i64) -
 fn insert_message_with_tags(
     tx: &Connection,
     db_id: i64,
+    key: &str,
     item: &ParsedFile,
     tags: &[&str],
 ) -> Result<(), MailError> {
@@ -258,7 +289,7 @@ fn insert_message_with_tags(
     )?;
     ins_msg.execute(params![
         db_id,
-        key_of_before(tx, &item.name)?,
+        key,
         db_id,
         date,
         item.parsed.from_addr,
@@ -277,6 +308,7 @@ fn insert_message_with_tags(
     ])?;
     insert_file_row(tx, item, db_id)?;
     insert_fts_row(tx, db_id, &item.parsed)?;
+    crate::db::mailbox::store(tx, db_id, &item.parsed.mailboxes)?;
     let mut ins_tag =
         tx.prepare_cached("INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)")?;
     for tag in tags {
@@ -286,29 +318,18 @@ fn insert_message_with_tags(
 }
 
 fn insert_fts_row(tx: &Connection, msg_id: i64, parsed: &ParsedForIndex) -> Result<(), MailError> {
-    let to_all = if parsed.cc_addr.is_empty() {
+    let combined;
+    let to_indexed = if parsed.cc_addr.is_empty() {
         parsed.to_addr.as_str()
     } else {
-        ""
-    };
-    let combined;
-    let to_indexed = if to_all.is_empty() && !parsed.cc_addr.is_empty() {
         combined = format!("{} {}", parsed.to_addr, parsed.cc_addr);
         combined.as_str()
-    } else {
-        to_all
     };
     let mut ins_fts = tx.prepare_cached(
         "INSERT INTO fts (rowid, subject, from_addr, to_addr, body)
          VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
-    ins_fts.execute(params![
-        msg_id,
-        parsed.subject,
-        parsed.from_addr,
-        to_indexed,
-        parsed.body_text
-    ])?;
+    ins_fts.execute(params![msg_id, parsed.subject, parsed.from_addr, to_indexed, parsed.body_text])?;
     Ok(())
 }
 
@@ -350,6 +371,7 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     config: &MailConfig,
     on_progress: &F,
 ) -> Result<IndexStats, MailError> {
+    let started = crate::now_unix();
     let ignores = IgnoreSet::new(&config.ignore);
     let saved_dirs = load_dir_mtimes(conn)?;
     let Some((subdirs, mut diff)) = collect_stable_diff(conn, root, &ignores, &saved_dirs)? else {
@@ -371,7 +393,7 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
         apply_incremental_changes(conn, parsed, &diff.removed_paths, &tagger, false, &mut stats)?;
     let ok_subdirs: Vec<MaildirSubdir> =
         subdirs.into_iter().filter(|d| !diff.failed_dirs.contains(&d.dir_path)).collect();
-    save_dir_mtimes(conn, &ok_subdirs)?;
+    save_dir_mtimes(conn, &ok_subdirs, started)?;
     stats.changed_threads = affected;
     on_progress(total, total);
     Ok(stats)
@@ -487,15 +509,22 @@ fn apply_incremental_changes(
 
     // Insert new/renamed paths before removing old ones so a renamed file matches
     // its existing message_id and preserves messages.id and all non-flag user tags.
+    let mut arrived = FxHashSet::default();
     for mut item in parsed {
         stats.files_scanned += 1;
-        let tids = insert_incremental_file(&tx, &mut item, tagger, from_sync, stats)?;
-        affected_threads.extend(tids);
+        affected_threads.extend(insert_incremental_file(&tx, &mut item, tagger, from_sync, stats)?);
+        if !removed_paths.is_empty() {
+            arrived.insert(item.path);
+        }
     }
     let mut regroup = Vec::new();
+    let mut reread = FxHashSet::default();
     for path in removed_paths {
-        affected_threads.extend(remove_file_entry(&tx, path, &mut regroup)?);
+        affected_threads.extend(remove_file_entry(&tx, path, &arrived, &mut reread, &mut regroup, stats)?);
         stats.files_removed += 1;
+    }
+    for id in reread {
+        stats.existing_contacts_changed |= crate::db::mailbox::replace_copy(&tx, id, &mut regroup)?;
     }
     affected_threads.extend(regroup_threads(&tx, regroup)?);
 
@@ -508,9 +537,17 @@ fn apply_incremental_changes(
     Ok(changed)
 }
 
+fn maildir_file(path: &str) -> Option<(&Path, &str)> {
+    let path = Path::new(path);
+    Some((path.parent()?.parent()?, split_maildir_info(path.file_name()?.to_str()?).0))
+}
+
 /// Forget the file at `path`.  Returns the thread of its message; one to group
 /// again, its message being gone, is added to `regroup`.
-fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Result<Option<i64>, MailError> {
+fn remove_file_entry(
+    tx: &Connection, path: &str, arrived: &FxHashSet<String>, reread: &mut FxHashSet<i64>,
+    regroup: &mut Vec<i64>, stats: &mut IndexStats,
+) -> Result<Option<i64>, MailError> {
     let gone: Option<(i64, i64, i64, bool)> = tx
         .query_row(
             "SELECT m.id, m.thread_id, f.mtime, f.size = m.size FROM files f JOIN messages m ON m.id = f.message_id WHERE f.path = ?1",
@@ -518,39 +555,35 @@ fn remove_file_entry(tx: &Connection, path: &str, regroup: &mut Vec<i64>) -> Res
             |r| r.try_into(),
         )
         .optional()?;
-    tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
-    let Some((msg_id, thread_id, mtime, made_row)) = gone else {
-        return Ok(None);
-    };
+    crate::db::mailbox::remove_file(tx, path, gone.map(|row| row.0))?;
+    let Some((msg_id, thread_id, mtime, made_row)) = gone else { return Ok(None) };
     let left = tx
-        .prepare_cached("SELECT folder, path, mtime = ?2 AND size = (SELECT size FROM messages WHERE id = ?1) FROM files WHERE message_id = ?1 ORDER BY path")?
+        .prepare_cached("SELECT path, mtime = ?2 AND size = (SELECT size FROM messages WHERE id = ?1) FROM files WHERE message_id = ?1")?
         .query_map([msg_id, mtime], |r| r.try_into())?
-        .collect::<Result<Vec<(String, String, bool)>, _>>()?;
+        .collect::<Result<Vec<(String, bool)>, _>>()?;
     if left.is_empty() {
+        reread.remove(&msg_id);
         forget_message(tx, msg_id)?;
+        stats.existing_contacts_changed = true;
         // Kept for what a build from before drops: see `split`.
         tx.execute("DELETE FROM left_tags", [])?;
         regroup.push(thread_id);
-    } else if made_row && !left.iter().any(|(_, _, renamed)| *renamed) {
-        regroup.push(thread_id);
-        regroup.extend(read_again(tx, msg_id, &left)?);
+    } else if made_row && !left.iter().any(|(file, same)| {
+        *same && arrived.contains(file) && maildir_file(file) == maildir_file(path)
+    }) {
+        reread.insert(msg_id);
     }
     Ok(Some(thread_id))
 }
 
-/// Make the row of message `id` from one of the files `left` that is its mail,
-/// the one it was made from being gone.  Returns the threads it links.
-fn read_again(tx: &Connection, id: i64, left: &[(String, String, bool)]) -> Result<Vec<i64>, MailError> {
-    let name: String = tx.query_row("SELECT name FROM messages WHERE id = ?1", [id], |r| r.get(0))?;
-    let mut read = left.iter().filter_map(|(folder, path, _)| parse_one_file(folder, Path::new(path)));
-    let Some(mut item) = read.find(|item| item.name == name) else {
-        return Ok(Vec::new());
-    };
+/// Refresh message `id` and its full text from a surviving copy.
+pub(super) fn read_again(tx: &Connection, id: i64, item: &mut ParsedFile) -> Result<Vec<i64>, MailError> {
     drop_authors(tx, &mut item.parsed)?;
+    let key: String = tx.query_row("SELECT message_id FROM messages WHERE id = ?1", [id], |r| r.get(0))?;
     delete_from(tx, id, &OF_FILE)?;
-    insert_message_with_tags(tx, id, &item, &[])?;
+    insert_message_with_tags(tx, id, &key, item, &[])?;
     update_message_excluded_mask(tx, id)?;
-    link(tx, id, &item)
+    link(tx, id, item)
 }
 
 /// What is known of a message from its file: tables and their column of its number.
@@ -588,6 +621,8 @@ pub(super) fn insert_incremental_file(
         }
         if was_archive_only {
             let tags = arrival_tags(tx, item, tagger)?;
+            stats.existing_contacts_changed |= tags.contains(&"sent")
+                && !tx.prepare_cached("SELECT 1 FROM tags WHERE message_id = ?1 AND tag = 'sent'")?.exists([msg_id])?;
             add_tags_and_flags(tx, msg_id, &tags, &item.flag_tags)?;
             if tags.contains(&"sent") {
                 crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
@@ -613,7 +648,7 @@ pub(super) fn insert_incremental_file(
 pub(super) fn insert_new(tx: &Connection, item: &mut ParsedFile, tags: &[&str]) -> Result<Vec<i64>, MailError> {
     drop_authors(tx, &mut item.parsed)?;
     let id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM messages", [], |r| r.get(0))?;
-    insert_message_with_tags(tx, id, item, tags)?;
+    insert_message_with_tags(tx, id, &key_of_before(tx, &item.name)?, item, tags)?;
     link(tx, id, item)
 }
 

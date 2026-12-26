@@ -113,7 +113,8 @@ there."
              (text (romacs-agent--text-of (gethash "content" payload))))
          (unless (string-blank-p text)
            (list (list :type 'delta :text (concat text "\n") :message id)
-                 (list :type 'message-end :message id))))))
+                 (append (list :type 'message-end :message id)
+                         (when (equal (gethash "phase" payload) "commentary") '(:commentary t))))))))
     ((or "function_call" "custom_tool_call")
      (let ((name (gethash "name" payload)))
        (list (list :type 'tool :state 'started :id (gethash "call_id" payload)
@@ -139,7 +140,7 @@ there."
   "Events beginning a turn from PAYLOAD at STAMP, or nil."
   (when-let* ((prompt (romacs-agent-codex-history--prompt payload)))
     (if-let* ((incoming (romacs-agent-incoming-of prompt)))
-        (mapcar (lambda (note) (append (list :type 'arrival) note)) incoming)
+        (mapcar (lambda (note) (append (list :type 'arrival :time (romacs-agent-transcript-time stamp)) note)) incoming)
       (when (romacs-agent-transcript-title prompt)
         (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp)))))))
 

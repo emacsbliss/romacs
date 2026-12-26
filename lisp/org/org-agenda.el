@@ -2335,6 +2335,7 @@ The following commands are available:
 	   face-remapping-alist))
 	(save (buffer-local-variables)))
     (kill-all-local-variables)
+    (setq-local switch-to-buffer-preserve-window-point nil)
     (cl-flet ((reset-saved (var-set)
 		"Reset variables in VAR-SET to possibly stored value in SAVE."
 		(dolist (elem save)

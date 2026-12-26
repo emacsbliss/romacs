@@ -35,7 +35,10 @@ Empty text is no text, as in `gui-selection-value'."
 (defun romacs-delete-selection-before-command (command)
   "Apply COMMAND's selection policy, returning non-nil when it replaces the command.
 Plain deletion never adds text to the kill ring.  Programmatic edits are unchanged."
-  (when (and delete-selection-mode (symbolp command) (use-region-p))
+  (when (and (symbolp command)
+             (if (fboundp 'delete-selection--eligible-p)
+                 (delete-selection--eligible-p)
+               (and delete-selection-mode (use-region-p))))
     (let ((action (get command 'delete-selection)))
       (when (memq action '(t supersede))
         (let ((beg (region-beginning)) (end (region-end)))

@@ -222,13 +222,17 @@ pub(super) struct WindowState {
     /// `FRAME_COLUMN_WIDTH`) the host measured for the default face.
     pub line: u32,
     pub column: u32,
+    /// The cell the host last measured, (LINE, COLUMN), and the face
+    /// revision it was measured at (`Vm::follow_default_face`).
+    #[snapshot(fresh)]
+    pub measured: Option<(u64, (u32, u32))>,
     /// The last frame identity or stacking rank handed out (`frame.rs`).
     pub next_frame: u64,
 }
 
 impl Default for WindowState {
     fn default() -> Self {
-        Self { next: 1, change_seen: Vec::new(), select_count: 0, line: 20, column: 10, next_frame: 1 }
+        Self { next: 1, change_seen: Vec::new(), select_count: 0, line: 20, column: 10, measured: None, next_frame: 1 }
     }
 }
 

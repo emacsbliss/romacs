@@ -395,11 +395,11 @@ If given a prefix (or a COMMENT argument), also prompt for a comment."
 				       "Set customized value for %s to: "
 				       current-prefix-arg))
   (custom-load-symbol variable)
-  (custom-push-theme 'theme-value variable 'user 'set (custom-quote value))
-  (funcall (or (get variable 'custom-set) #'set-default) variable value)
+  (let ((previous (and (boundp variable) (list (symbol-value variable)))))
+    (funcall (or (get variable 'custom-set) #'set-default) variable value)
+    (custom-push-theme 'theme-value variable 'user 'set (custom-quote value) previous))
   (put variable 'customized-value (list (custom-quote value)))
-  (cond ((string= comment "")
- 	 (put variable 'variable-comment nil)
+  (cond ((string= comment "") (put variable 'variable-comment nil)
  	 (put variable 'customized-variable-comment nil))
  	(comment
  	 (put variable 'variable-comment comment)

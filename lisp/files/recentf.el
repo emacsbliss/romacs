@@ -1127,16 +1127,12 @@ That is, remove a non kept file from the recent list."
   "The files the list was opened with, or nil for the whole recent list.")
 (defvar-local recentf--marked nil "The files marked in the list.")
 (defvar-local recentf--folded nil "The ids of the sub-menus folded in the list.")
-(defvar-local recentf--filter "" "The words a file must hold to be listed.")
+(defvar-local recentf--filter "" "The words a listed file matches.")
 
 (defun recentf--matches (files filter)
-  "Those of FILES whose names hold every word of FILTER, in any case."
-  (let ((words (split-string (downcase filter))))
-    (if (null words) files
-      (seq-filter (lambda (file)
-                    (let ((name (downcase file)))
-                      (seq-every-p (lambda (word) (string-search word name)) words)))
-                  files))))
+  "Those of FILES whose names FILTER matches, as in any list
+\(`romacs-match-rows')."
+  (mapcar #'car (romacs-match-rows (mapcar #'list files) filter '(0))))
 
 (defun recentf--elements (files filter)
   "The menu elements a list of FILES shows, those matching FILTER.
@@ -1275,7 +1271,8 @@ The files themselves stay."
     (message "%d file(s) removed from the recent list" (length gone))))
 
 (defun recentf-list-filter ()
-  "Read words and list only the files whose names hold them all, as typed."
+  "Read words and list only the files whose names match them, as they are
+typed (`romacs-match-rows')."
   (interactive nil recentf-dialog-mode)
   (let ((buffer (current-buffer)))
     (romacs-list-read-filter

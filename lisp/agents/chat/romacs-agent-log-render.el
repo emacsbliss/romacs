@@ -30,6 +30,7 @@
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-log-steps)
+(require 'romacs-agent-log-work)
 (require 'romacs-agent-incoming)
 (require 'romacs-ui-card)
 
@@ -135,14 +136,14 @@ call's input, or nil for a plan, shown above it."
         (start (copy-marker romacs-agent-log--end)))
     (romacs-agent-log--put (if (romacs-agent-log--blank-p) "" "\n"))
     (set-marker start romacs-agent-log--end)
-    (romacs-agent-log--put (propertize (romacs-agent-log--entry
-                                        (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning :below 12) 'ask event)
-                                       'romacs-agent-log-request id
-                                       'romacs-agent-log-full (list (plist-get event :input))
-                                       'romacs-agent-log-questions (plist-get event :questions)
-                                       'romacs-agent-log-once-only (plist-get event :once-only)
-                                       'romacs-agent-log-plan (plist-get event :plan)
-                                       'keymap romacs-agent-log-ask-map))
+    (romacs-agent-log--put-row (propertize (romacs-agent-log--entry
+                                            (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning :below 12) 'ask event)
+                                           'romacs-agent-log-request id
+                                           'romacs-agent-log-full (list (plist-get event :input))
+                                           'romacs-agent-log-questions (plist-get event :questions)
+                                           'romacs-agent-log-once-only (plist-get event :once-only)
+                                           'romacs-agent-log-plan (plist-get event :plan)
+                                           'keymap romacs-agent-log-ask-map))
     (push (romacs-agent-log-ask--make :id id :start start :end (copy-marker romacs-agent-log--end))
           romacs-agent-log--asks)
     (romacs-agent-log--put "\n")))
@@ -218,8 +219,9 @@ its heading."
 (defun romacs-agent-log--close-asks (session event how)
   "SESSION's turn ended or its harness exited (HOW, `turn-end' or `exit',
 at EVENT) with approvals drawn open: each it no longer waits on (then,
-in a replay) settled, and said why.  One answered was not delivered: a
-recorded answer settles its block."
+in a replay) settled, and said why, an entry of kind `stop': that stays on
+the page.  One answered was not delivered: a recorded answer settles its
+block."
   (let ((approvals (if romacs-agent-log--replaying (romacs-agent-approvals romacs-agent-log--replaying)
                      (romacs-agent-log-source-approvals romacs-agent-log--source session))))
     (dolist (ask romacs-agent-log--asks)
@@ -233,7 +235,7 @@ recorded answer settles its block."
                         (t "the turn ended with it unanswered"))))
         (cond ((and (not (gethash id approvals)) (not romacs-agent-log--closes-deferred))
                (romacs-agent-log--settle-ask id)
-               (romacs-agent-log--note event why)
+               (romacs-agent-log--note event why 'stop)
                (romacs-agent-log--drop-ended id))
               ;; Still listed by a source that says so later, or drawn
               ;; from a source's history before what it waits on now:
@@ -242,7 +244,7 @@ recorded answer settles its block."
               ((and (not romacs-agent-log--replaying) (not (romacs-agent-log--owed id)))
                (romacs-agent-log--close-stream)
                (push (romacs-agent-log-owed--make
-                      :id id :entry (romacs-agent-log--entry (propertize (concat "· " why) 'face 'romacs-agent-log-note) 'note event)
+                      :id id :entry (romacs-agent-log--entry (propertize (concat "· " why) 'face 'romacs-agent-log-note) 'stop event)
                       :at (copy-marker romacs-agent-log--end))
                      romacs-agent-log--ended-asks)))))))
 
@@ -318,7 +320,7 @@ unless a note said who gave it, that it was answered."
     (romacs-agent-log--drop-ended id)
     ;; Settled by the harness over an answer it never took.
     (when (and harness attributed)
-      (romacs-agent-log--note event "an answer not delivered: the harness settled it first"))))
+      (romacs-agent-log--note event "an answer not delivered: the harness settled it first" 'stop))))
 
 (defun romacs-agent-log--incomings (event)
   "What input EVENT brought from elsewhere, as plists of :from :state
@@ -378,8 +380,9 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
                                   line))))))
 
 (defun romacs-agent-log--done (session event)
-  "Close SESSION's turn at EVENT and draw its duration, end and failure.
-RET on the rule shows the cost."
+  "Close SESSION's turn at EVENT.  Its line says how long it took
+\(`romacs-agent-log-work'); how it failed is drawn at its end, and RET there
+shows the cost."
   (setq romacs-agent-log--current nil romacs-agent-log--early nil)
   (romacs-agent-log--close-asks session event 'turn-end)
   (romacs-agent-log--close-stream)
@@ -393,10 +396,12 @@ RET on the rule shows the cost."
                                      (propertize reason 'face 'romacs-agent-log-denied 'romacs-agent-log-failure t)))))
          (text (concat " " (string-join facts " · "))))
     (add-face-text-property 0 (length text) 'romacs-agent-log-rule t text)
-    (if facts
-        (romacs-agent-log--line event 'turn (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
-                                                        'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost)))))
-      (romacs-agent-log--mark-end 'turn event))))
+    (cond
+     ((romacs-agent-log-work-tells-end-p event) (romacs-agent-log--ended-in 'turn))
+     (facts (romacs-agent-log--line event 'turn
+                                    (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
+                                                'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost))))))
+     (t (romacs-agent-log--mark-end 'turn event)))))
 
 (defun romacs-agent-log--attributed (event)
   "Draw EVENT, who answered a request: said, its block settled once its
@@ -442,7 +447,7 @@ and an exit a per-turn driver's turn did not mean is said."
   (romacs-agent-log--close-asks session event 'exit)
   (romacs-agent-log--close-stream)
   (unless (and (romacs-agent--per-turn-p session) (eql (plist-get event :status) 0))
-    (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)))))
+    (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)) 'stop)))
 
 (defun romacs-agent-log--unknown (event)
   "Draw EVENT, what Romacs does not read of its harness: named, its whole
@@ -472,7 +477,10 @@ on RET."
   "Draw SESSION's EVENT in the current chat, wherever the user narrowed it."
   (save-restriction
     (widen)
-    (romacs-agent-log--draw-event session event)))
+    (romacs-agent-log-work-comes event)
+    (let ((call (romacs-agent-log--block (plist-get event :id))))
+      (romacs-agent-log--draw-event session event)
+      (romacs-agent-log-work-came event call))))
 
 (defun romacs-agent-log--draw-event (session event)
   "Draw SESSION's EVENT in the current chat, all of it in reach."
@@ -673,21 +681,20 @@ The line itself has the state's colour only where light moves on it."
       (romacs-agent-log-foot-place)
       (romacs-agent-composer-refresh-foot (current-buffer)))))
 
-(defun romacs-agent-log--activity-refresh (&optional _window)
+(defun romacs-agent-log--activity-refresh ()
   "Show the round's threads and the active subagents above the divider."
   (when romacs-agent-log--input
     (save-restriction
       (widen)
       (let ((prior (romacs-agent-log-activity-bounds))
+            (text (buffer-chars-modified-tick))
             (end (marker-position romacs-agent-log--end)))
         (romacs-agent-log--writing
-          (romacs-agent-log-activity-set romacs-agent-log--session (romacs-agent-log--page-width) end)
+          (romacs-agent-log-activity-set romacs-agent-log--session end)
           (set-marker romacs-agent-log--end end))
-        (when (romacs-agent-log-activity-bounds)
-          (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
-          (romacs-agent-log--tick-start))
-        (unless (eq (null prior) (null (romacs-agent-log-activity-bounds)))
-          (romacs-agent-log--separator t))))))
+        (when (romacs-agent-log-activity-bounds) (romacs-agent-log--tick-start))
+        (cond ((not (eq (null prior) (null (romacs-agent-log-activity-bounds)))) (romacs-agent-log--separator t))
+              ((/= text (buffer-chars-modified-tick)) (romacs-agent-log-foot-keep-down)))))))
 
 (defun romacs-agent-log--separator (&optional force)
   "Write the separator again when what the session does, or what waits to
@@ -701,8 +708,8 @@ more (`romacs-agent-log--offer-moved')."
     (when (or force (not (equal-including-properties jobs romacs-agent-log--jobs))
               (not (equal doing romacs-agent-log--state))
               (not (equal-including-properties rows romacs-agent-log--rows)))
-      (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
-      (let ((on (romacs-agent-log-queue--item-at)))
+      (let ((on (romacs-agent-log-queue--item-at)) (others (romacs-agent-log-queue--on)))
+        (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
         (romacs-agent-log--writing
           (save-restriction
             (widen)
@@ -711,7 +718,10 @@ more (`romacs-agent-log--offer-moved')."
               ;; composer stays there, one at the transcript's end stays there.
               (romacs-agent-log--write-separator (romacs-agent-log--divider-text doing) rows)))
           (romacs-agent-log-attach-place))
-        (when on (romacs-agent-log-queue--goto on))))))
+        (romacs-agent-log-queue--goto on)
+        (pcase-dolist (`(,window . ,item) others)
+          (when-let* ((at (romacs-agent-log-queue--at item))) (set-window-point window at)))
+        (romacs-agent-log-foot-keep-down)))))
 
 (defun romacs-agent-log--marks-changed ()
   "A mark of `romacs-agent-glyph-alist' changed: every chat's separator,

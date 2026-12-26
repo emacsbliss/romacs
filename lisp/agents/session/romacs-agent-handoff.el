@@ -140,6 +140,9 @@ streamed (an imported transcript has no turn ends, only messages)."
                         (dolist (item (romacs-agent-handoff--message-items messages text))
                           (push item items))
                       (push (list :role (if (romacs-agent-handoff-wake-p text) 'tool 'user) :text text) items))))
+          ('arrival (unless (plist-get event :parent)
+                      (close-turn)
+                      (push (list :role 'tool :text (or (plist-get event :full) (plist-get event :text))) items)))
           ('delta (unless (plist-get event :parent) (push (plist-get event :text) streamed)))
           ('message-end (unless (plist-get event :parent)
                           (when streamed (setq reply (apply #'concat (reverse streamed)) streamed nil))))
@@ -166,6 +169,16 @@ JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
                              (list first (list :type 'gap :text "earlier turns of this thread left out"))))
                       (car read))))
           journal-events))
+
+(defun romacs-agent-handoff-native-items (session)
+  "Read SESSION's native transcript when a ring has no journal to hand off."
+  (when-let* ((harness (romacs-agent-harness session))
+              ((memq harness '(claude codex)))
+              ((not (romacs-agent-imported session)))
+              (find (romacs-agent--harness-get session :log-path))
+              (path (funcall find session)))
+    (require 'romacs-agent-history-read)
+    (romacs-agent-handoff-items (car (romacs-agent-history-events harness (list :path path))))))
 
 (provide 'romacs-agent-handoff)
 ;;; romacs-agent-handoff.el ends here

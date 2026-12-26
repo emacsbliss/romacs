@@ -105,7 +105,7 @@ impl Vm {
     /// Row queries run with a borrowed view. Once it is released, raise
     /// the escape their poll or display iterator left for the caller.
     pub(crate) fn rows_fault(&mut self, error: String) -> crate::prim::Fault {
-        if error == ESCAPED && let Some(escape) = self.mutator.propagated_escape.take() {
+        if error == ESCAPED && let Some(escape) = self.take_escape() {
             return self.quit_as_fault(escape);
         }
         crate::prim::Fault::Error(error)
@@ -115,7 +115,7 @@ impl Vm {
         match escape {
             Escape::Signal(condition, data) => crate::prim::Fault::Signal(condition, data),
             other => {
-                self.mutator.propagated_escape = Some(other);
+                self.leave_escape(other);
                 crate::prim::Fault::Escape
             }
         }
@@ -151,7 +151,7 @@ impl Vm {
         crate::gap_probe::safepoint(None);
         let [flag, inhibit, _] = self.quit_variables();
         self.mutator.quit.forced()
-            || (inhibit == Value::NIL && (self.mutator.quit.pressed() || self.mutator.quit.deadline_current() || flag != Value::NIL))
+            || (inhibit == Value::NIL && (self.mutator.quit.quits() || self.mutator.quit.deadline_current() || flag != Value::NIL))
             || crate::host::user_signal_waiting(self.debug_event_mask())
     }
 
@@ -185,7 +185,7 @@ impl Vm {
         let word = self.mutator.quit.poll_word();
         let [flag, _, throw_on_input] = self.quit_variables();
         word & super::BUSY != 0
-            && (word & (super::PRESSES | super::DEADLINE | super::FORCE_QUIT) != 0 || flag != Value::NIL || throw_on_input != Value::NIL
+            && (word & (super::PRESSES | super::DEADLINE | super::FORCE_QUIT | super::FIRST) != 0 || flag != Value::NIL || throw_on_input != Value::NIL
                 || crate::host::user_signal_waiting(u8::MAX))
     }
 
@@ -230,7 +230,7 @@ impl Vm {
         if self.mutator.quit.take_force_quit() {
             self.set_quit_variable("inhibit-quit", Value::NIL);
         }
-        for _ in 0..take(&self.mutator.quit) {
+        for _ in 0..self.take_presses(take) {
             self.handle_interrupt();
         }
         // A resumed turn whose window went signals, `inhibit-quit' or not:
@@ -286,8 +286,7 @@ impl Vm {
 
     /// Leave ESCAPE in `propagated_escape`, for the caller to raise.
     pub(crate) fn leave_escape(&mut self, escape: Escape) {
-        self.mutator.propagated_escape = Some(escape);
-        self.mutator.propagated_escape_hooked = false;
+        self.mutator.propagated_escape = Some(escape.into());
     }
 
     /// An isolate's interrupt or termination is pending

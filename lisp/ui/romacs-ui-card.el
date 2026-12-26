@@ -65,18 +65,65 @@ The boxes TEXT has already are drawn on it."
 (defun romacs-ui-box (&rest look)
   "The `romacs-block' of a box of LOOK, its plist, as :face, :edge, :rail,
 :radius, :extent and :id: for an overlay, or a list that draws one.
-:pad is the room it keeps free around its lines, in pixels: N on every
-side, (SIDES . ENDS) beside them and over and under them, or (LEFT TOP
-RIGHT BOTTOM).  It moves the text, so a box with a :pad and nothing to draw
-is a margin.  An inline box keeps none, nor does a selection.  The box of
-an overlay is drawn in place of the text's boxes under it, whose room stays:
-no text moves unless that box has a :pad of its own, which then counts
-instead.  A `:align-to' counts from the inside of the room."
+:pad is the room it keeps free around its text, in pixels: N on every
+side, (SIDES . ENDS) beside it and over and under it, or (LEFT TOP RIGHT
+BOTTOM).  :gap is the room outside the box, given likewise; between two
+boxes the larger counts.  Both move the text, so a box with a :pad and
+nothing to draw is a margin.  An inline box with either stays whole on one
+row, and its :gap over and under it lies between the rows of its line.  A
+selection keeps no room.  The box of an overlay is drawn in place of the
+text's boxes under it, whose room stays: no text moves unless that box has
+a :pad or a :gap of its own, which then counts instead.  A `:align-to'
+counts from the inside of the room."
   (cons 'romacs-block look))
 
 (defun romacs-ui-block (text &rest look)
   "TEXT on one box of its own drawn behind it, of LOOK (`romacs-ui-box')."
   (romacs-ui-on-block text (apply #'romacs-ui-box look)))
+
+;;;; Where a box shows
+
+(defun romacs-ui-box--pads (box)
+  "The room BOX keeps free around its lines, as (LEFT TOP RIGHT BOTTOM)."
+  (pcase (plist-get (cdr box) :pad)
+    ('nil '(0 0 0 0))
+    ((and pad (pred numberp)) (list pad pad pad pad))
+    ((and pads `(,_ ,_ ,_ ,_)) pads)
+    (`(,sides . ,ends) (list sides ends sides ends))))
+
+(defun romacs-ui-box--bounds (boxes body row column)
+  "The place of the innermost of BOXES, `romacs-ui-box-place''s, or nil.
+BODY is the text area, (LEFT TOP RIGHT BOTTOM), ROW the (TOP . HEIGHT) of the
+line in it, and COLUMN how wide a column is."
+  (pcase-let* ((look (cdar (last boxes)))
+               (`(,_ ,over ,_ ,under) (romacs-ui-box--pads (car (last boxes))))
+               (outer (mapcar #'romacs-ui-box--pads (butlast boxes)))
+               (inset (lambda (key side)
+                        (let ((size (or (plist-get look key) 0)))
+                          (apply #'+ (truncate (if (consp size) (car size) (* size column)))
+                                 (mapcar (lambda (pads) (nth side pads)) outer)))))
+               (left (+ (nth 0 body) (funcall inset :left 0)))
+               (right (- (nth 2 body) (funcall inset :inset-right 2)))
+               (top (- (car row) over))
+               (bottom (+ (car row) (cdr row) under)))
+    (when (and (<= (nth 1 body) top) (<= bottom (nth 3 body)) (< left right))
+      (list left top (- right left) (- bottom top) (plist-get look :radius)))))
+
+(defun romacs-ui-box-place (at window)
+  "Where WINDOW shows the box of the one line that begins AT, or nil unless
+the whole of it is in view: (LEFT TOP WIDTH HEIGHT RADIUS), in pixels of its
+frame.  Around another it is the innermost box, which does not :bleed.
+A function that returns this is a `romacs-complete-position': a field drawn
+in a page is then where its input opens."
+  (when-let* ((boxes (get-text-property at 'romacs-block (window-buffer window)))
+              (posn (posn-at-point at window)))
+    (let* ((body (window-edges window t nil t))
+           (line (window-default-line-height window))
+           ;; What `line-spacing' has over the text, the odd pixel too.
+           (over (ceiling (- line (cdr (posn-object-width-height posn))) 2)))
+      (romacs-ui-box--bounds (if (eq (car boxes) 'romacs-block) (list boxes) boxes) body
+                             (cons (- (+ (nth 1 body) (cdr (posn-x-y posn))) over) line)
+                             (frame-char-width (window-frame window))))))
 
 (cl-defun romacs-ui-tag (text &key look on face (edge t) (bleed '(0 . -1)))
   "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
@@ -128,7 +175,7 @@ and META at the right."
                    ,@(and ink (not outline) (not (eq look 'muted)) (list :rail ink))
                    :radius 8 :bleed (0 . (,romacs-ui-card--bleed . ,below)))))
 
-(cl-defun romacs-ui-card (body &key head footer look id outline quiet inset airy (below romacs-ui-card--bleed))
+(cl-defun romacs-ui-card (body &key head footer look id outline quiet inset (below romacs-ui-card--bleed))
   "BODY on a card: a rounded surface tinted toward LOOK, a tone of
 `romacs-ui-surface-tones' or a face of `romacs-ui-who-faces', with a rail in
 its colour; plain without one.  HEAD (`romacs-ui-card-head') is its first
@@ -136,12 +183,9 @@ line, FOOTER, muted, its last.  OUTLINE draws the edge alone, no surface
 nor rail: what goes out, beside what comes in.  QUIET keeps the plain
 surface beside LOOK's rail.  INSET stands the box and its lines that many
 columns in from both edges of the window.  ID names the box where its
-properties may be copied apart.  AIRY parts HEAD from the lines under it,
-and FOOTER, less, from those above it.  BELOW is the pixels of the card
-under its last row, more where that has buttons.  Ends in a newline; its caller
+properties may be copied apart.  BELOW is the pixels of the card under its
+last row, more where that has buttons.  Ends in a newline; its caller
 leaves a blank line above and below."
-  (when airy
-    (setq head (and head (concat head (romacs-ui-card-air 50))) footer (and footer (concat (romacs-ui-card-air 95) footer))))
   ;; A body that ends in a newline keeps it, with the looks it gave it.
   (let* ((ended (and body (string-suffix-p "\n" body)))
          (text (concat head (and head body "\n") body
@@ -336,6 +380,56 @@ ID is as `romacs-ui-card's.  Ends in a newline."
              ;; Its left edge on the text's, as a card's is.
              :left ,(or column '(14)) :bleed (14 . ,(if column 0 romacs-ui-card--bleed))))))
 
+;;;; A page's
+
+(defconst romacs-ui-spaces '((xs . 6) (s . 8) (m . 12) (l . 16) (xl . 24))
+  "The pixels of each space a page has between and inside its boxes.")
+
+(defun romacs-ui-space (name)
+  "The pixels of the space NAME, of `romacs-ui-spaces'."
+  (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name)))
+
+(defun romacs-ui-field (line id around &optional columns)
+  "LINE, a whole one, as a field to type in, a box that ID names.
+AROUND is the room round it, as `:pad' in `romacs-ui-box', and COLUMNS what
+the box stands in from the sides besides."
+  (romacs-ui-block
+   (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
+          :pad (cons (romacs-ui-space 'l) (romacs-ui-space 'm))
+          (and columns (list :left columns :inset-right columns)))
+   :id (list 'around id) :pad around))
+
+(defun romacs-ui-field-mark ()
+  "What the line of a field to search in begins with, typed in or not."
+  (concat (or (romacs-icon 'search 'romacs-ui-accent) "/") "  "))
+
+(defun romacs-ui-at-right (note unit &rest margins)
+  "NOTE, which ends a line, at the right edge of its box in each window.
+UNIT is how wide a column of the text is and MARGINS what is kept free after
+it, all as `:align-to' has them.  One that is too long wraps."
+  (concat (propertize "· " 'display `(space :align-to (- right (,(string-width note) . ,unit) ,@margins))) note))
+
+(defconst romacs-ui-row-room '(14 . 4)
+  "The pixels a row of a card keeps free inside its outline, (SIDES . ENDS).
+An icon is drawn up to two past its place, and stands clear of it by the rest.")
+
+(defun romacs-ui-rows-card (id)
+  "The `romacs-block' of a card, which ID names, of rows (`romacs-ui-inner-row').
+Their boxes stand in from its edge a little, on all sides alike."
+  (romacs-ui-box :id id :face 'romacs-ui-surface :edge t :radius 10 :pad (romacs-ui-space 'xs)))
+
+(defun romacs-ui-inner-row (id &optional face edge)
+  "The `romacs-block' of the row ID of a `romacs-ui-rows-card': the room it
+keeps free around its text.  In FACE, outlined with EDGE, the box over all of
+that for an overlay: it keeps none, so nothing moves."
+  ;; Each has a surface, the card's: that of an overlay lies where it is.
+  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :edge edge) (list :pad romacs-ui-row-room))))
+
+(defun romacs-ui-item-chip (id face &optional edge)
+  "The `romacs-block' of the chip ID, something to open, in FACE and outlined
+with EDGE."
+  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3)))
+
 ;;;; Rows
 
 (cl-defun romacs-ui-table-box (columns &key (face 'romacs-ui-table-surface) left filled)
@@ -368,16 +462,15 @@ next row's.  Each call is another row."
 in a card's box and between two of them."
   :group 'romacs-ui)
 
-(cl-defun romacs-ui-row-box (id face &key edge card on-card spaced)
+(cl-defun romacs-ui-row-box (id face &key edge card spaced)
   "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.
 A CARD, whose last line is taller (`romacs-ui-row-tall'), stands clear of
 the next row's; the box of a plain row takes the whole of its last line,
-for letters that go below it.  ON-CARD it is a row of a card, and stands in
-from that one's sides.  A row SPACED starts with a blank line, which its box
-leaves out."
+for letters that go below it.  A row SPACED starts with a blank line, which
+its box leaves out."
   (let ((above (- (if card 0 -1) (if spaced (default-line-height) 0)))
         (below (if card -8 0)))
-    `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (,(if on-card (- romacs-ui-card--bleed) 0) . ,(cons above below)))))
+    `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
 
 (defun romacs-ui-band (id face &optional round)
   "The `romacs-block' of the row ID as FACE's background across its lines

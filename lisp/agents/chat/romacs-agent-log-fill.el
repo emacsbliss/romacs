@@ -14,6 +14,7 @@
 (require 'subr-x)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-foot)
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-ring)
 (require 'romacs-agent-log-ring)
@@ -43,20 +44,17 @@
   "Resolve ANCHOR from `romacs-agent-log--pos-anchor' in the refilled chat."
   (pcase anchor
     (`(composer . ,off) (min (point-max) (+ romacs-agent-log--input (max 0 off))))
-    (`(at . ,coord) (or (romacs-agent-log--find-at coord) (point-min)))
+    (`(at . ,coord) (romacs-agent-log-work-at (or (romacs-agent-log--find-at coord) (point-min))))
     (`(line . ,n)
-     (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point)))
+     (romacs-agent-log-work-at (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point))))
     (_ (point-max))))
 
 (defun romacs-agent-log--save-windows ()
   "Capture point and each live window's scroll/point anchor before a refill."
   (cons (romacs-agent-log--pos-anchor (point))
         (mapcar (lambda (win)
-                  (let* ((ws (window-start win))
-                         (we (window-end win t))
-                         (at-bottom (or (>= ws romacs-agent-log--end) (>= we romacs-agent-log--end))))
-                    (list win (if at-bottom 'bottom (romacs-agent-log--pos-anchor ws))
-                          (romacs-agent-log--pos-anchor (window-point win)))))
+                  (list win (if (romacs-agent-log-foot-at-end-p win) 'bottom (romacs-agent-log--pos-anchor (window-start win)))
+                        (romacs-agent-log--pos-anchor (window-point win))))
                 (get-buffer-window-list (current-buffer) nil t))))
 
 (defun romacs-agent-log--restore-windows (saved)
@@ -67,7 +65,7 @@
       (let ((pt (romacs-agent-log--resolve-anchor pt-anchor)))
         (if (eq ws-anchor 'bottom)
             (romacs-agent-log-foot-show-end win)
-          (set-window-start win (romacs-agent-log--resolve-anchor ws-anchor) t))
+          (romacs-agent-log-foot-start win (romacs-agent-log--resolve-anchor ws-anchor) t))
         (set-window-point win pt)))))
 
 ;;; A live host's ring

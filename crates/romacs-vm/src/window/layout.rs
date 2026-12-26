@@ -3,14 +3,15 @@
 use romacs_core::window_geometry::{self, CellSize, PlanNode, Rect, Sides, SplitAxis, TopFrameChrome};
 
 use super::{HeaderPlacement, ROOT, Window, placement::{self, PaneWant}};
-use crate::{Result, Value, Vm, coordinates, data::Object, known::Known};
+use crate::{Result, Value, Vm, coordinates, data::Object, frame::MiniHeight, known::Known};
 
 /// A box in pixels: (x, y, width, height).
 type PixelBox = (u32, u32, u32, u32);
 
 struct TopFrameLayout {
-    /// The mini-window's lines this layout gives it, and the pixels they take.
-    mini_lines: u32,
+    /// The mini-window's height this layout has room for, and what it takes
+    /// of this frame.
+    mini: MiniHeight,
     mini_height: u32,
     geometry: Vec<(Value, Rect)>,
 }
@@ -59,21 +60,21 @@ impl Vm {
         let (minibuffer, root) = { let f = self.frame(frame)?; (f.minibuffer, f.root) };
         if minibuffer != w { return Err("Not a valid minibuffer window".into()); }
         if root == w { return Err("Cannot resize a minibuffer-only frame".into()); }
+        let top = self.top_frame(frame);
+        let line = self.window_state.line;
         let (r, m) = (self.window(root)?, self.window(w)?);
-        let Some(lines) = window_geometry::resize_mini_window_lines(
+        let Some(height) = window_geometry::resized_mini_window_height(
             r.height,
             m.height,
             r.new_pixel,
             m.new_pixel,
-            self.window_state.line,
         ) else {
             return Err("Cannot resize mini window".into());
         };
         if !self.prepared_check(root, false, Value::NIL)? {
             return Err("Cannot resize mini window".into());
         }
-        let top = self.top_frame(frame);
-        self.top_geometry_mut(top)?.mini_lines = lines;
+        self.top_geometry_mut(top)?.mini = MiniHeight::new(height, line, self.open_prompt());
         let geometry = self.top_geometry(top)?;
         self.refit_mini_window(top, geometry.width, geometry.height)
     }
@@ -167,23 +168,20 @@ impl Vm {
 
     /// `window_sides` were V WIDTH wide.
     pub(crate) fn window_sides_at(&mut self, v: Value, width: u32) -> Result<Sides> {
-        let measure = self.window_measure(v)?;
+        let w = self.window(v)?;
+        let buffer = w.buffer;
+        let measure = if w.live() { self.measure_showing(v, buffer, width)? } else { None };
         Ok(self.own_sides(v)?.centred(width, measure))
     }
 
-    /// The pixels V's buffer keeps its lines within (`romacs-measure`, in
-    /// canonical columns), where it asks for that.
-    fn window_measure(&mut self, v: Value) -> Result<Option<u32>> {
+    /// The pixels V, WIDTH wide and showing BUFFER, keeps its lines within
+    /// (`romacs-measure`, in canonical columns), where the buffer asks for
+    /// that. Beside another window text takes all its window has, and in a
+    /// batch session, which nobody reads.
+    pub(crate) fn measure_showing(&mut self, v: Value, buffer: Value, width: u32) -> Result<Option<u32>> {
         let w = self.window(v)?;
-        if !w.live() { return Ok(None); }
-        let buffer = w.buffer;
-        self.measure_showing(v, buffer)
-    }
-
-    /// `window_measure` were V showing BUFFER. A batch session has nobody
-    /// reading: its windows give their text all they have.
-    pub(crate) fn measure_showing(&mut self, v: Value, buffer: Value) -> Result<Option<u32>> {
-        if self.window(v)?.mini || !self.ui.window_system_open() { return Ok(None); }
+        if w.mini || !self.ui.window_system_open() { return Ok(None); }
+        if width < self.window(self.frame(w.frame)?.root)?.width { return Ok(None); }
         let slot = self.known_slot(Known::RomacsMeasure);
         let columns = self.value_in_buffer_or_nil(slot, buffer)?;
         let columns = columns.integer_value().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
@@ -327,7 +325,7 @@ impl Vm {
         let Some((frame_width, frame_height)) = self.host_inner(frame, native.width, native.height) else { return Ok(None) };
         if cell.line == 0 || cell.column == 0 || frame_height < 2 * cell.line { return Ok(None); }
         let chrome = self.top_frame_chrome(frame, frame_width, frame_height, cell)?;
-        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome { mini_lines: 1, ..chrome });
+        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome { mini_rows: cell.line, ..chrome });
         let mut geometry = vec![];
         let root = self.frame(frame)?.root;
         if self.plan_window_geometry(root, bands.root_rect, (bands.growth.0, 0), cell, &mut geometry).is_err() {
@@ -556,14 +554,36 @@ impl Vm {
         column_width: u32,
     ) -> Result<()> {
         let cell = CellSize { line: line_height, column: column_width };
-        let (native_width, native_height) = (width, height);
-        let (width, height) = self.host_inner(root_frame, width, height).unwrap_or((0, 0));
-        if !cell.is_safe_frame(width, height) {
+        let (inner, planned) = self.plan_top_frame(root_frame, (width, height), cell)?;
+        self.apply_top_frame_layout(root_frame, (width, height), inner, cell, planned)
+    }
+
+    /// Lay every top-level frame out in canonical characters CELL, each at
+    /// its own native size: all of them, or none where the windows of one
+    /// that shows do not fit. Runs no Lisp.
+    pub(crate) fn set_canonical_cell(&mut self, cell: CellSize) -> Result<()> {
+        let mut planned = vec![];
+        for root in self.top_frames() {
+            let native = self.top_geometry(root)?;
+            let size = (native.width, native.height);
+            match self.plan_top_frame(root, size, cell) {
+                Ok(plan) => planned.push((root, size, plan)),
+                Err(error) => if self.frame(root)?.visible { return Err(error) },
+            }
+        }
+        for (root, size, (inner, plan)) in planned { self.apply_top_frame_layout(root, size, inner, cell, plan)?; }
+        Ok(())
+    }
+
+    /// Plan top-level frame ROOT at native SIZE in canonical characters
+    /// CELL, changing nothing: the size inside its border, and its layout.
+    fn plan_top_frame(&self, root: Value, size: (u32, u32), cell: CellSize) -> Result<((u32, u32), TopFrameLayout)> {
+        let inner = self.host_inner(root, size.0, size.1).unwrap_or((0, 0));
+        if !cell.is_safe_frame(inner.0, inner.1) {
             return Err("frame geometry is below safe window minimum".into());
         }
-        let chrome = self.top_frame_chrome(root_frame, width, height, cell)?;
-        let planned = self.plan_top_frame_layout(root_frame, chrome)?;
-        self.apply_top_frame_layout(root_frame, (native_width, native_height), (width, height), cell, planned)
+        let chrome = self.top_frame_chrome(root, inner.0, inner.1, cell)?;
+        Ok((inner, self.plan_top_frame_layout(root, chrome)?))
     }
 
     fn top_frame_chrome(&self, root_frame: Value, width: u32, height: u32, cell: CellSize) -> Result<TopFrameChrome> {
@@ -573,7 +593,7 @@ impl Vm {
             inner_height: height,
             cell,
             prev_line: self.window_state.line,
-            mini_lines: native.mini_lines,
+            mini_rows: native.mini.pixels(cell.line),
             mini_reserved: native.mini_reserved,
             hosted_mini: self.minibuffer_host(root_frame).is_some() || !self.owns_minibuffer(root_frame)?,
             tab_bar_lines: self.tab_bar_lines(root_frame),
@@ -584,20 +604,20 @@ impl Vm {
     /// mini-window its windows cannot make room for keeps one line
     /// (window.c `grow_mini_window`, bug#69140).
     fn plan_top_frame_layout(&self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
-        let planned = self.plan_top_frame_bands(root_frame, chrome);
-        if planned.is_err() && chrome.mini_lines > 1 && !chrome.hosted_mini {
-            return self.plan_top_frame_bands(root_frame, TopFrameChrome { mini_lines: 1, ..chrome });
+        let planned = self.plan_top_frame_bands(root_frame, chrome, self.top_geometry(root_frame)?.mini);
+        if planned.is_err() && chrome.mini_rows > chrome.cell.line && !chrome.hosted_mini {
+            return self.plan_top_frame_bands(root_frame, TopFrameChrome { mini_rows: chrome.cell.line, ..chrome }, MiniHeight::LINE);
         }
         planned
     }
 
-    fn plan_top_frame_bands(&self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
+    fn plan_top_frame_bands(&self, root_frame: Value, chrome: TopFrameChrome, mini: MiniHeight) -> Result<TopFrameLayout> {
         let frame = self.frame(root_frame)?;
         let bands = window_geometry::plan_top_frame_bands(chrome);
         let mut geometry = vec![];
         self.plan_window_geometry(frame.root, bands.root_rect, bands.growth, chrome.cell, &mut geometry)?;
         geometry.extend(bands.mini_rect.map(|rect| (frame.minibuffer, rect)));
-        Ok(TopFrameLayout { mini_lines: chrome.mini_lines, mini_height: bands.mini_height, geometry })
+        Ok(TopFrameLayout { mini, mini_height: bands.mini_height, geometry })
     }
 
     fn apply_top_frame_layout(
@@ -610,7 +630,7 @@ impl Vm {
     ) -> Result<()> {
         {
             let native = self.top_geometry_mut(root_frame)?;
-            (native.mini_lines, native.mini_reserved) = (layout.mini_lines, layout.mini_height);
+            (native.mini, native.mini_reserved) = (layout.mini, layout.mini_height);
         }
         self.apply_window_geometry(layout.geometry)?;
         {

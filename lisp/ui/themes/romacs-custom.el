@@ -287,7 +287,8 @@ with; with THEME nil, or one that may not be read, only those.  A theme
 loads over those themes, which it may read; else faces are derived once."
   (condition-case failure
       (progn
-        (when (and theme (not (get theme 'theme-settings)))
+        (when (and theme (or (not (get theme 'theme-settings))
+                             (and (eq theme 'system) (not (memq theme romacs-theme-preview--base)))))
           (romacs-theme-preview--settle)
           (romacs-theme-preview--load theme))
         (romacs-custom--settle
@@ -325,7 +326,7 @@ they end."
   "Run BODY, whose `romacs-theme-preview--show's are undone at its end,
 however it ends."
   (declare (indent 0))
-  `(let* ((romacs-theme-preview--base custom-enabled-themes)
+  `(let* ((romacs-theme-preview--base (copy-sequence custom-enabled-themes))
           (romacs-theme-preview--candidate nil)
           (romacs-theme-preview--faces nil)
           (romacs-theme-preview--specs nil)

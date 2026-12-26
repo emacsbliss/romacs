@@ -220,8 +220,14 @@ function there is called only when the pointer comes to its stretch.  It may
 wait but not ask (=inhibit-interaction=), and what it returns after a command
 ran or its text or window changed is not shown.  A help that fails to show is
 told once in =*Messages*= and tried again when the text or the handler changes.
-A pane under a focused layer of its own, as a chat under its composer, is lit as
-the selected one is.
+A pane under a focused layer anchored to it (=romacs-layer-anchor=), as a chat
+under its composer or a page under the panel of its search, is the active one:
+it has the focus edge, the focused header and undimmed text.  A layer of the
+whole frame, as =M-x='s, takes the focus from every pane.
+
+A layer that hosts the minibuffer has it as tall as its rows are drawn, zoomed
+text included, and keeps the pixels =romacs-input-room=, a frame parameter
+=(ABOVE . BELOW)=, free around it.
 
 ** Unified pane headers (=romacs-pane-header=)
 
@@ -427,6 +433,12 @@ the clipboard's owner for a second at most, and =C-g= ends that wait at once.
 Text follows the fingers on a touchpad pixel by pixel, in files, chats and
 lists alike.  A mouse's wheel goes by whole lines, as before.  Each frame
 shows one step, all that the fingers moved since the last.
+
+A key that moves point among the rows that show leaves the text where the
+fingers left it.  A chat scrolled up, by however little, holds still while the
+agent goes on.  Scrolling back down to its end, typing in the composer or a
+command that goes there makes it follow again.  A region or a search under way
+keeps its point as the end comes into view.
 
 - =mouse-wheel-scroll-pixels= nil makes a touchpad scroll by whole lines too,
   one for each 50 pixels.
@@ -728,17 +740,21 @@ mini-window, terminals and batch have no room.
 ** Reading width (=romacs-measure=)
 
 A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
-with more room keeps its lines within that many columns and centres them, to
-the pixel.  A click in the room left over at either side places point or
-selects on the row beside it and does nothing else: the row's links, buttons
-and keymaps do not reach there.  =window-margins= still answers the widths the
-window was given.
+as wide as its frame, alone or in a stack, keeps its lines within that many
+columns and centres them, to the pixel.  With another window beside it, a side
+window too, its text takes all the room it has.  This holds for every mode:
+=window-full-width-p= tells which windows centre.  A click in the room left
+over at either side places point or selects on the row beside it and does
+nothing else: the row's links, buttons and keymaps do not reach there.
+=window-margins= still answers the widths the window was given.
 =window-width= counts the text's columns, =window-total-width= the whole
 window's.  Code that divides or resizes windows adds =window-measure-room=,
 the pixels left over, to the text's width.  Mode line and pane header span
 the window.  Splits and resizes need no code: each window works its place out
 from its own width.  Batch has no reader and no measure.
-=romacs-markdown-view-mode= reads in 80 columns.
+A column is the frame's: another size of the default face changes the page's
+width with it, at the next redisplay.
+=romacs-markdown-view-mode= and an agent's chat read in 100 columns.
 
 ** Rules
 
@@ -808,11 +824,56 @@ message that went out has an outline.  The rest is text: the user's words
 in the accent, a message that came in dim under a head in its sender's hue,
 a plan under an accent head.
 
+** Pages (=romacs-page=)
+
+=lisp/ui/romacs-page.el= shows a screen written as a list of what is on it.
+Mail's home is one.  A mode turns on =romacs-page-mode=, sets
+=romacs-page-open-function= and shows sections of items:
+
+#+begin_src emacs-lisp
+(romacs-page-show
+ (list (romacs-page-section 'find nil 'field
+                            (list (romacs-page-item '(find) "Find a plant")))
+       (romacs-page-section 'beds "Beds" 'rows
+                            (list (romacs-page-item 'herbs "Herbs" :key "b h" :note "12")))
+       (romacs-page-section 'tags "Tags" 'chips
+                            (list (romacs-page-item "shade" "shade" :note "7"))
+                            :empty "No tags")))
+#+end_src
+
+- A =field= is a line to search with, and quiet lines under it.  =rows= are
+  one a line on a card, each with its keys in one column and its note at the
+  right edge.  =chips= are as wide as their words and wrap.
+- An item is known by its section's key and its own ID.  Opening it calls the
+  function with its =:action=, by default the ID.  One with an action of nil is
+  only to read, and motion passes it by.
+- =:empty= is what a section says without items, by default "None", and t that
+  they are not known yet: it has an ellipsis then, in the shape of an item.  A
+  section is always drawn, so that it can be replaced.
+- =romacs-page-replace= shows one section anew.  It writes what differs alone,
+  and each window stays on its item and at its place.  A quit or an error leaves
+  the page as it was, so note what is shown once it is.  Where another text took
+  the page's place, as why it cannot be read, it does nothing: the whole page is
+  shown again first, where =romacs-page-shown-p= says there is none.
+- The text is the same whatever windows show it, so a page never asks how wide
+  one is: the display wraps and aligns it in each.  =romacs-measure= says how
+  wide it gets.
+- What is selected is the item at point, else the next.  Nothing stores it.
+  It is outlined, and calmer in a window without the focus.
+  Up and down go by the rows a window has.
+- =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
+  =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
+  that comes late, =romacs-page-goto-from= moves what was not moved since.
+
+Its spaces are =romacs-ui-spaces=, by name, and its headings and quiet lines
+are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
+=romacs-ui-caption-key=.
+
 ** Blocks
 
 The =romacs-block= property, on text or an overlay, draws a rounded box
 behind the text it covers: a card, a chat bubble, a chip.  Without a =:pad=
-it paints only: widths, wrapping, motion and clicks are as without it.
+or a =:gap= it paints only: widths, wrapping, motion and clicks are as without it.
 Copying never sees it, and =--batch= ignores it.  Its value is =(romacs-block . PLIST)=, or a list of
 these, the outermost first and at most four, for a box inside a box.
 
@@ -826,7 +887,8 @@ these, the outermost first and at most four, for a box inside a box.
 | =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
 | =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
-| =:pad=         | Pixels the box keeps free around its lines: =N=, =(H . V)= or =(LEFT TOP RIGHT BOTTOM)= (below) |
+| =:pad=         | Pixels the box keeps free around its text: =N=, =(H . V)= or =(LEFT TOP RIGHT BOTTOM)= (below) |
+| =:gap=         | Pixels kept free outside the box, given as a =:pad= is (below)                |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
 | =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
 | =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below); any other value says nothing |
@@ -838,16 +900,29 @@ switch recolours the boxes.  A malformed value draws nothing.
 
 *** The room in a box
 
-=:pad= moves the text: its lines are laid out as in a narrower window, and
-the first and the last are higher by the room over and under them.  The pads
-of nested boxes add up.  A box that draws nothing and has a =:pad= is a
-margin.  Clicks, motion, wrapping and =window-text-pixel-size= count the room,
-and =:align-to= counts from the inside of it.  An =inline= box, a selection's,
-and one in a terminal, the minibuffer or a batch session keep none.  An
-overlay's box is drawn in place of the text's boxes under it, as ever, but
-their room stays, so a flash or a hover over a card moves nothing.  Only an
-overlay's box with a =:pad= of its own changes the room: it counts in place of
-the text's.
+=:pad= is the room inside a box and =:gap= the room outside it, up to the box
+or the text next to it.  Both move the text: a box's lines are laid out as in
+a narrower window, the first and the last higher by the room over and under
+them.  The pads of nested boxes add up; between two boxes the larger gap
+counts.  In a window too narrow for them a row keeps one cell for its text.
+A box that draws nothing and has a =:pad= is a margin.  Clicks,
+motion, wrapping and =window-text-pixel-size= count the room, and =:align-to=
+counts from the inside of it.
+
+An =inline= box with a =:pad= or a =:gap= is one piece.  A row breaks between
+two such boxes and never in one, unless it alone is wider than the row.  The
+gap beside a box that begins a row is dropped.  The gap over and under it lies
+between the rows of its line, not over the first or under the last, so a line
+of chips needs no =line-spacing= and no spaces: =:gap (6 . 6)= sets them six
+pixels apart either way.  A space between two chips has its own width besides.
+All rows of a line are as high as its highest pads ask.  Its =:rail= is
+where the box starts, not on the rows it goes on to.
+
+A selection's box keeps no room, nor does one in a terminal, the minibuffer or
+a batch session.  An overlay's box is drawn in place of the text's boxes under
+it, as ever, but their room stays, so a flash or a hover over a card moves
+nothing.  Only an overlay's box with a =:pad= or a =:gap= of its own changes
+the room: it counts in place of the text's.
 
 *** The afterglow of a selection
 
@@ -876,7 +951,8 @@ square, for text right at the window's side, and round as a picker's once
 =romacs-list-inset= has its text stand in from there.  Any other view of
 rows calls =romacs-list-select-setup= once in its buffer, with a function that
 gives the bounds and the box of the row at point, or nil where there is none.
-The box then follows point in each window showing the view, and costs next to
+It is told whether the window is the selected one, and which window it is.
+In place of the function, nil ends it.  The box then follows point in each window showing the view, and costs next to
 nothing off a row.  =romacs-ui-selection= is the box itself, for an overlay of
 the view's own, as of a tile (=:extent inline=), with an =:id= of its own for
 each.  =:motion-selection= in the theme's style is =glow=, the default, or nil,
@@ -1105,7 +1181,7 @@ list's banner and the mail home.
   =romacs-ui-fit-chips=, a hairline between the header block and the
   sections, and =romacs-ui-section-heading= headings; clean, ahead and
   behind take the success and warning states, authors the muted text.
-- *Mail:* hairlines after the home's section names and between a message's
+- *Mail:* its home is a page (=romacs-page=); a hairline between a message's
   headers and its body; =romacs-ui-hue-colour= and =romacs-ui-state-slots=.
   Indexing keeps =romacs-working= as its one busy indication.
 - *Lists and agents:* =romacs-list='s group rules are GPU rules over their
@@ -1116,8 +1192,11 @@ list's banner and the mail home.
   and small at the right what it does and since when.  What needs you is on
   top whatever its project: what asks and what failed or never started, on
   the only cards there are (the warning and the error surface), then what
-  ended and is still unread.  The header says when nothing does.  Below,
-  each project has a bold heading and folds; its counts show once it is
+  finished and awaits a new prompt or settlement.  Reading a result dims
+  it and leaves it in =Needs you=.  A thread finishing on the board stays
+  in =Working= for two seconds in case it resumes automatically.  Questions,
+  approvals and failures show at once.  The header says when nothing needs
+  you.  Below, each project has a bold heading and folds; its counts show once it is
   folded, as its rows say them while it is open.  Titles are in
   the text's own weight, dim at rest.  The selected row has an outline, the
   only outline there is, so a fill always means state.  Rows change in

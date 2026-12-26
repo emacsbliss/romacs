@@ -113,9 +113,21 @@ impl Blocker {
 
     /// Take CONFIG in place of the current configuration.
     pub fn configure(&self, config: &BlockerConfig) {
-        let (cache_changed, epoch) = self.update_config(config);
+        // A starting worker can check the clock without a wakeup. Give it
+        // the settings, cache age and any immediate job under one lock.
+        let mut worker = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cache_changed = self.update_config(&mut worker.config, config);
         if config.lists.is_empty() {
-            self.publish_engine(epoch, Engine::default(), EngineMeta { ready: true, ..EngineMeta::default() });
+            self.publish_engine(Engine::default(), EngineMeta { ready: true, ..EngineMeta::default() });
+            worker.refresh_needed = false;
+            worker.retry = None;
+            self.updating.store(false, Ordering::Release);
+            let waiters = std::mem::take(&mut worker.waiters);
+            drop(worker);
+            self.worker.1.notify_one();
+            for waiter in waiters {
+                waiter(Err("filter lists cleared".into()));
+            }
             return;
         }
         let need_cache = cache_changed || !self.state.load().meta.ready;
@@ -125,15 +137,13 @@ impl Blocker {
             None
         };
         if let Some((engine, meta)) = cached {
-            self.publish_engine(epoch, engine, meta);
+            self.publish_engine(engine, meta);
         } else {
-            self.publish_policy();
+            self.publish_policy(cache_changed);
         }
         if lacks_engine(config, &self.state.load().meta) {
-            self.trigger_refresh(None);
+            self.queue_refresh(&mut worker);
         }
-        // Under its lock the worker waits, or has yet to read the state above.
-        let _guard = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.worker.1.notify_one();
     }
 
@@ -141,36 +151,41 @@ impl Blocker {
     pub fn trigger_refresh(&self, waiter: Option<Waiter>) {
         let (lock, cv) = &*self.worker;
         let mut guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.refresh_needed = true;
-        self.updating.store(true, Ordering::Release);
+        if guard.config.lists.is_empty() {
+            drop(guard);
+            if let Some(w) = waiter {
+                w(Ok(()));
+            }
+            return;
+        }
+        self.queue_refresh(&mut guard);
         if let Some(w) = waiter {
             guard.waiters.push(w);
         }
         cv.notify_one();
     }
 
-    /// Note CONFIG: whether the engine is to be read from its cache, and the
-    /// epoch of what is built for it. The worker hears of it only once that
-    /// engine is there: its age says when the next refresh is due.
-    fn update_config(&self, config: &BlockerConfig) -> (bool, u64) {
-        let mut guard = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let lists = config.lists != guard.config.lists;
-        let cache = config.cache_dir != guard.config.cache_dir || config.resources_path != guard.config.resources_path;
-        guard.config.clone_from(config);
+    fn queue_refresh(&self, worker: &mut WorkerState) {
+        worker.refresh_needed = true;
+        self.updating.store(true, Ordering::Release);
+    }
+
+    /// Invalidate obsolete builds and report whether to reload the cache.
+    fn update_config(&self, current: &mut BlockerConfig, config: &BlockerConfig) -> bool {
+        let lists = config.lists != current.lists;
+        let cache = config.cache_dir != current.cache_dir || config.resources_path != current.resources_path;
+        current.clone_from(config);
         let mut pub_guard = self.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if config.lists.is_empty() || lists || cache {
             pub_guard.config_epoch = pub_guard.config_epoch.saturating_add(1);
         }
         pub_guard.enabled = config.enabled;
         pub_guard.disabled_sites.clone_from(&config.disabled_sites);
-        (cache, pub_guard.config_epoch)
+        cache
     }
 
-    fn publish_engine(&self, epoch: u64, engine: Engine, meta: EngineMeta) {
+    fn publish_engine(&self, engine: Engine, meta: EngineMeta) {
         let pub_guard = self.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if pub_guard.config_epoch != epoch {
-            return;
-        }
         let next_gen = self.state.load().generation.saturating_add(1);
         self.state.store(Arc::new(BlockerState {
             engine: Arc::new(engine),
@@ -181,13 +196,16 @@ impl Blocker {
         }));
     }
 
-    fn publish_policy(&self) {
+    fn publish_policy(&self, cache_changed: bool) {
         let pub_guard = self.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let current = self.state.load();
-        if current.enabled != pub_guard.enabled || current.disabled_sites != pub_guard.disabled_sites {
-            self.state.store(Arc::new(
-                current.with_policy(pub_guard.enabled, pub_guard.disabled_sites.clone()),
-            ));
+        if cache_changed || current.enabled != pub_guard.enabled || current.disabled_sites != pub_guard.disabled_sites {
+            let mut next = current.with_policy(pub_guard.enabled, pub_guard.disabled_sites.clone());
+            // Keep filtering while the new cache is built.
+            if cache_changed {
+                next.meta.ready = false;
+            }
+            self.state.store(Arc::new(next));
         }
     }
 }
@@ -251,7 +269,9 @@ fn worker_loop(
         {
             let mut guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let missed = result.as_ref().map_or(true, |refresh| refresh.missed);
-            guard.retry = missed.then(|| Retry::after(guard.retry, unix_now(), guard.config.refresh_seconds));
+            if publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner).config_epoch == epoch {
+                guard.retry = missed.then(|| Retry::after(guard.retry, unix_now(), guard.config.refresh_seconds));
+            }
             if !guard.refresh_needed {
                 updating.store(false, Ordering::Release);
             }
@@ -684,6 +704,42 @@ mod tests {
     use super::super::normalize_sites;
     use super::*;
     use crate::adblock::DEFAULT_REFRESH_SECONDS;
+
+    #[test]
+    fn queued_refresh_follows_the_configured_cache_and_lists() {
+        // Hold the worker at publication so it cannot consume a queued refresh.
+        let dir = std::env::temp_dir().join(format!("romacs-refresh-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("list.txt");
+        fs::write(&path, "||ad.example^$script\n").expect("write list");
+        let mut config = BlockerConfig {
+            lists: vec![ListSpec { url: format!("file://{}", path.display()), trusted: None }],
+            cache_dir: dir.join("first"),
+            refresh_seconds: 0,
+            ..BlockerConfig::default()
+        };
+        let (ready, published) = mpsc::channel();
+        let (release, wait) = mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let blocker = Blocker::new(Arc::new(move || {
+            let _ = ready.send(());
+            let _ = wait.lock().expect("lock").recv_timeout(Duration::from_secs(10));
+        }));
+        blocker.configure(&config);
+        published.recv_timeout(Duration::from_secs(10)).expect("published");
+        config.cache_dir = dir.join("second");
+        blocker.configure(&config);
+        let rebuilding = blocker.is_updating();
+        let (done, reply) = mpsc::channel();
+        blocker.trigger_refresh(Some(Box::new(move |result| { let _ = done.send(result); })));
+        config.lists.clear();
+        blocker.configure(&config);
+        let cancelled = !blocker.is_updating() && reply.try_recv().is_ok();
+        drop(release);
+        drop(blocker);
+        fs::remove_dir_all(dir).expect("remove");
+        assert_eq!((rebuilding, cancelled), (true, true));
+    }
 
     #[test]
     fn file_url_refresh_and_hot_swap() {

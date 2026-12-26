@@ -39,6 +39,7 @@ impl Writer {
             let wait = interval.saturating_sub(last_rescan.elapsed());
             if wait.is_zero() {
                 self.rescan(true);
+                self.shared.find.retry_book(&self.shared.paths.index_path);
                 last_rescan = Instant::now();
                 continue;
             }
@@ -137,6 +138,9 @@ impl Writer {
                 self.note(taken_in);
                 let _ = cmd.reply.send(Ok(tags.messages_changed));
                 if !tags.changed_threads.is_empty() {
+                    if cmd.add.iter().chain(&cmd.remove).any(|tag| tag == "sent") {
+                        self.shared.find.refresh_book(&self.shared.paths.index_path);
+                    }
                     self.shared.emit_changed(&tags.changed_threads);
                 }
                 if let Some(why) = tags.not_learnt {

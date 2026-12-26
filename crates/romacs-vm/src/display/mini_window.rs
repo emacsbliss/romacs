@@ -418,8 +418,7 @@ impl Vm {
 
     /// Reserve room for the continuation glyph when no right fringe can
     /// show it. Short echo-area messages need no glyph measurement.
-    fn mini_row_starts(&mut self, mini: Value, buffer: Value, width: u32, text: &str) -> Result<Vec<usize>> {
-        let column = self.window_state.column.max(1);
+    fn mini_row_starts(&mut self, mini: Value, buffer: Value, (width, column): (u32, u32), text: &str) -> Result<Vec<usize>> {
         let sides = self.window_sides(mini)?;
         let wrap = self.window_line_wrap(mini, buffer)?;
         let rule = self.buffer_width_rule(buffer)?;
@@ -435,15 +434,31 @@ impl Vm {
         Ok(rows(reserved))
     }
 
-    /// xdisp.c `resize_mini_window`: give the mini-window the lines its
-    /// display needs (each line's rows as its window wraps it), within
+    /// The most pixels `max-mini-window-height` lets a mini-window on a frame
+    /// TOTAL pixels tall have: a line at least.
+    fn most_mini_height(&mut self, total: u32) -> Result<u32> {
+        let line = self.window_state.line.max(1);
+        let slot = self.known_slot(crate::known::Known::MaxMiniWindowHeight);
+        let limit = self.variable_value(slot)?;
+        let most = match self.object_if(limit) {
+            Some(Object::Float(f)) => romacs_display_protocol::px::extent64(f * f64::from(total)),
+            _ => limit.integer_value().map_or(total / 4, |n| {
+                u32::try_from(n.max(0)).unwrap_or(u32::MAX).saturating_mul(line)
+            }),
+        };
+        Ok(most.clamp(line, total.max(line)))
+    }
+
+    /// xdisp.c `resize_mini_window`: give the mini-window the rows its
+    /// display needs (each line's as its window wraps it, each as tall as
+    /// its buffer's text, which may be zoomed), within
     /// `max-mini-window-height`, as
     /// `resize-mini-windows` allows: nil never resizes; `grow-only` grows
     /// the active minibuffer and otherwise fits the echo area exactly; t
     /// always fits exactly. Display starts at the beginning unless
     /// `redisplay-adhoc-scroll-in-resize-mini-windows` is nil; when the
     /// text does not fit, that variable shows its end instead. True when
-    /// the mini-window's height changed.
+    /// the mini-window is not that high yet.
     /// MINI is top-level frame ROOT's mini-window; ROOT's native height
     /// bounds it.
     pub(crate) fn resize_mini_window(&mut self, root: Value, mini: Value) -> Result<bool> {
@@ -464,17 +479,11 @@ impl Vm {
         let range = coordinates::ByteOffset(0)..coordinates::ByteOffset(b.len_bytes());
         let text = b.slice_standing_in(range, &crate::text::COLUMN_STAND_INS)?.into_owned();
         let spliced = self.splice_overlay_strings(mini, buffer, &text)?;
-        let unit = self.window_state.line.max(1);
-        let total = self.top_geometry(root)?.height;
-        let limit = value(self, crate::known::Known::MaxMiniWindowHeight)?;
-        let max = match self.object_if(limit) {
-            Some(Object::Float(f)) => romacs_display_protocol::px::extent64(f * f64::from(total)),
-            _ => limit.integer_value().map_or(total / 4, |n| {
-                u32::try_from(n.max(0)).unwrap_or(u32::MAX).saturating_mul(unit)
-            }),
-        };
-        let max_lines = max.clamp(unit, total.max(unit)) / unit;
-        let starts = self.mini_row_starts(mini, buffer, width, &spliced.text)?;
+        let table = self.display_faces_for(mini, buffer)?;
+        let [row, column] = self.default_cell(&table);
+        let most = self.most_mini_height(self.top_geometry(root)?.height)?;
+        let max_lines = (most / row).max(1);
+        let starts = self.mini_row_starts(mini, buffer, (width, column), &spliced.text)?;
         let lines = starts.len();
         if lines > max_lines as usize && adhoc {
             // Start at the screen row that shows the last MAX_LINES, a
@@ -484,16 +493,17 @@ impl Vm {
             let start = b.char_of_byte(coordinates::ByteOffset(byte))?.position();
             self.set_window_start_if_moved(marker, buffer, start)?;
         }
-        let height = u32::try_from(lines).unwrap_or(max_lines).clamp(1, max_lines);
-        let old = self.top_geometry(root)?.mini_lines;
+        let lines = u32::try_from(lines).unwrap_or(max_lines).clamp(1, max_lines);
+        let old = self.top_geometry(root)?.mini;
         // grow-only's shrink to one line, then the next cycle's growth
         // (window.c shrink_mini_window), in one step.
-        let exact = mode != self.known_symbol(crate::known::Known::GrowOnly) || empty || self.minibuffer_level_here() <= 0;
-        if height > old || (exact && height != old) {
-            self.top_geometry_mut(root)?.mini_lines = height;
-            return Ok(true);
-        }
-        Ok(false)
+        let grows = mode == self.known_symbol(crate::known::Known::GrowOnly) && !empty;
+        let prompt = if grows { self.open_prompt() } else { None };
+        let line = self.window_state.line.max(1);
+        let new = old.refit(lines.saturating_mul(row), most, line, prompt);
+        if new != old { self.top_geometry_mut(root)?.mini = new; }
+        // The window itself: LINE may have changed since it was laid out.
+        Ok(new.pixels(line) != self.window(mini)?.height)
     }
 
     fn set_window_start_if_moved(&mut self, marker: Value, buffer: Value, start: i64) -> Result<()> {

@@ -484,9 +484,9 @@ to read all."
 FACE ONE SHORT), KIND a list for those that count together, ONE the word
 for a single one if another, SHORT the word where there is little room,
 GLYPH its mark's role (`romacs-agent-glyph-alist') if it has one: what
-wants the user, by the mark of the threads' card, then, in words as quiet
-as that card's, its harness's own subagents running and its delegated
-threads still live.")
+wants the user, by the mark its thread has in the chat, then, in quiet
+words, its harness's own subagents running and its delegated threads still
+live.")
 
 (defun romacs-agent-ui--workers-told (window &rest _)
   "Up to twenty workers of the chat in WINDOW by title and state."

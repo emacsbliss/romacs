@@ -139,6 +139,26 @@
       (should (<= (string-width (romacs-truncate-middle romacs-truncate-tests--long width)) width)))
     (should (equal (romacs-truncate-middle romacs-truncate-tests--long 14) "abcd...nop.txt"))))
 
+(ert-deftest romacs-layer-error-toast-keeps-its-look-on-another-frame ()
+  (let ((romacs-layer--toasts nil) (romacs-layer--toast-lasting nil)
+        (romacs-layer-glass t) (other (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 110) (height . 40)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
+                  ;; Batch supports only one top-level frame.  Use OTHER as the second root.
+                  ((symbol-function 'romacs-chrome-root-frame)
+                   (lambda (&optional f) (or (and f (frame-parent f)) (selected-frame)))))
+          (romacs-layer-notify "Failed" 'error)
+          (with-selected-frame other
+            (run-hook-with-args 'window-selection-change-functions other)
+            (let ((frame (romacs-layer--frame-of (caar romacs-layer--toasts))))
+              (should frame)
+              (should (eq (frame-parameter frame 'romacs-layer-glow-face) 'romacs-layer-toast-error)))))
+      (when-let* ((toast (car romacs-layer--toasts)))
+        (cancel-timer (nth 2 toast))
+        (romacs-layer--toast-expire (car toast))
+        (kill-buffer (car toast)))
+      (delete-frame other))))
+
 (ert-deftest romacs-truncate-a-toast-stays-within-its-columns ()
   (let ((truncate-string-ellipsis "...") (romacs-layer-toast-lines 1))
     (dolist (columns '(2 4 5 8 12 30))

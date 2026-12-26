@@ -110,6 +110,30 @@ fn a_padded_box_holds_its_room_and_the_box_in_it_stands_in_that() {
     assert_eq!(of(Extent::Fit)[1], rect(10.0, 13.0 + 2.0 * column + 1.0, ef, ef + line + 7.0));
 }
 
+/// Two boxes with room side by side, in a row too short for both: neither is
+/// broken, though the words in them could be.
+#[test]
+fn a_box_in_a_line_keeps_its_room_and_goes_to_the_next_row_whole() {
+    let (line, column) = cell();
+    let sides = |h, v| Sides { left: h, top: v, right: h, bottom: v };
+    let chip = |bytes, gap| Block { room: BoxRoom { pad: sides(10, 2), gap: sides(gap, 6) }, ..block(bytes, Extent::Inline) };
+    let of = |text: &str, blocks| boxes(&window(text, 9, blocks)).iter().map(|block| block.shown().unwrap()).collect::<Vec<_>>();
+    let rect = |left, width, top| Rect::new(left, top, width, line + 4.0);
+    // The larger of two gaps is between them, and none is before the first.
+    assert_eq!(of("a bcd ef\n", vec![chip(0..3, 8), chip(3..7, 5)]), [rect(0.0, 3.0 * column + 20.0, 0.0), rect(3.0 * column + 28.0, 4.0 * column + 20.0, 0.0)]);
+    let next = line + 4.0 + 6.0;
+    assert_eq!(of("aaa aaaabbb bbbb c\n", vec![chip(0..8, 8), chip(8..16, 8)]), [rect(0.0, 8.0 * column + 20.0, 0.0), rect(0.0, 8.0 * column + 20.0, next)]);
+    // One wider than the row is broken, and has its sides where it starts and stops.
+    let text = format!("ab {}\n", "c".repeat(30));
+    let made = of(&text, vec![chip(3..33, 8)]);
+    assert_eq!((made.len(), Px(made[0].x), Px(made[0].y), Px(made[1].x)), (2, Px(0.0), Px(next), Px(0.0)));
+    assert_eq!(Px(made[0].width + made[1].width), Px(30.0 * column + 20.0));
+    // A box in another adds its own inside that one's.
+    let inner = Block { depth: 1, ..chip(0..2, 3) };
+    let made = of("ab cd\n", vec![chip(0..5, 8), inner]);
+    assert_eq!(made, [Rect::new(0.0, 0.0, 5.0 * column + 20.0 + 26.0 + 3.0 - 3.0, line + 8.0), rect(13.0, 2.0 * column + 20.0, 2.0)]);
+}
+
 /// Defect: a tab after a wrapped row stopping short of its column, once more
 /// by the pad for each row above it.
 #[test]
@@ -153,6 +177,27 @@ fn a_pad_wider_than_the_window_leaves_the_text_a_cell() {
                 assert!(made.bounds.x <= letters[0].1 && letters[0].1 + column <= made.bounds.right() + 0.5 && Px(made.bounds.height) == Px(3.0 * line), "{:?} round {letters:?}", made.bounds);
             }
         }
+    }
+}
+
+/// Defect: a box broken between rows drawn as if it ended there, its edge on
+/// the letters at the break.
+#[test]
+fn a_box_in_a_line_is_open_where_a_row_breaks_it() {
+    let sides = Sides { left: 10, top: 2, right: 10, bottom: 2 };
+    let wide = |room, bytes| Block { edge: true, room, ..block(bytes, Extent::Inline) };
+    // At a side past what shows, and its corner too, there is no edge.
+    let open = |made: &TextBlock| {
+        let shown = made.shown().unwrap();
+        [shown.x - made.bounds.x, made.bounds.right() - shown.right()].map(|past| { assert!(past < 0.5 || past > made.radius); past > 0.5 })
+    };
+    let padded = BoxRoom { pad: sides, ..BoxRoom::default() };
+    for (letter, ends) in [("c", [[false, true], [true, true], [true, false]]), ("ש", [[true, false], [true, true], [false, true]])] {
+        let text = format!("{}\n", letter.repeat(50));
+        let of = |room| boxes(&window(&text, 9, vec![wide(room, 0..text.len() - 1)])).iter().map(open).collect::<Vec<_>>();
+        assert_eq!(of(padded), ends, "{letter}");
+        // One that keeps no room is drawn as ever.
+        assert_eq!(of(BoxRoom::default()), [[false; 2]; 3]);
     }
 }
 
