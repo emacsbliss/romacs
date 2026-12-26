@@ -251,6 +251,31 @@ fn leaving_the_minibuffer_shrinks_the_mini_window_at_once() {
     assert_eq!(eval(&mut vm, heights), format!("({LINE} 100)"));
 }
 
+/// A child frame keeps the room it is asked for above and below the
+/// minibuffer it hosts, whose rows grow between them, and gives it up again.
+#[test]
+fn a_hosted_minibuffer_has_the_room_its_frame_asks_for() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source("(set-buffer \"*scratch*\")").unwrap();
+    vm.set_frame_geometry(800, 400, LINE, 10).unwrap();
+    eval(&mut vm, "(setq c (romacs--create-frame `((parent-frame . ,(selected-frame)) (minibuffer . ,(minibuffer-window))
+                     (width . (text-pixels . 700)) (height . (text-pixels . 160)) (child-frame-border-width . 5) (left . 40) (top . 30))))
+                   (romacs--host-minibuffer c)
+                   (setq resize-mini-windows t)");
+    // The minibuffer's top and bottom on the root, the rows' top and bottom on the child.
+    let mut edges = |form: &str, text: &str| {
+        eval(&mut vm, form);
+        show(&mut vm, text);
+        vm.frame_snapshot(800, 400).unwrap();
+        eval(&mut vm, "(apply #'append (mapcar (lambda (w) (list (window-pixel-top w) (+ (window-pixel-top w) (window-pixel-height w)))) (list (minibuffer-window) (frame-root-window c))))")
+    };
+    assert_eq!(edges("nil", "a"), "(35 55 25 165)");
+    assert_eq!(edges("(modify-frame-parameters c '((romacs-input-room . (6 . 11))))", "a"), "(41 61 42 165)");
+    assert_eq!(edges("nil", "a\nb"), "(41 81 62 185)", "a second row pushes the rows down");
+    assert_eq!(edges("(modify-frame-parameters c '((romacs-input-room . nil)))", "a"), "(35 55 25 165)");
+}
+
 /// `read-passwd--hide-password' stars each character by a `display'
 /// property, which the prompt draws in place of what was typed.
 #[test]

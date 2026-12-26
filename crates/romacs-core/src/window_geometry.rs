@@ -353,7 +353,8 @@ pub struct TopFrameChrome {
     /// Previous canonical line height before this layout, used with
     /// `mini_reserved` to recover the current mini-window growth (`now`).
     pub prev_line: u32,
-    pub mini_lines: u32,
+    /// The pixels the mini-window's rows take.
+    pub mini_rows: u32,
     pub mini_reserved: u32,
     pub hosted_mini: bool,
     pub tab_bar_lines: u32,
@@ -377,10 +378,7 @@ pub fn plan_top_frame_bands(chrome: TopFrameChrome) -> TopFrameBands {
     let mini_height = if chrome.hosted_mini {
         0
     } else {
-        chrome
-            .mini_lines
-            .saturating_mul(line)
-            .min(chrome.inner_height.saturating_sub(line))
+        chrome.mini_rows.max(line).min(chrome.inner_height.saturating_sub(line))
     };
     let now = (i64::from(chrome.prev_line) - i64::from(chrome.mini_reserved)).min(0);
     let wanted = if chrome.hosted_mini {
@@ -407,7 +405,8 @@ pub fn plan_top_frame_bands(chrome: TopFrameChrome) -> TopFrameBands {
 }
 
 /// Check whether `mini_new_pixel` and `root_new_pixel` preserve the combined
-/// height of root + mini-window, returning the new mini-window line count.
+/// height of root + mini-window, returning how many rows LINE pixels tall
+/// the new mini-window has.
 #[must_use]
 pub fn resize_mini_window_lines(
     root_height: u32,
@@ -782,7 +781,7 @@ mod tests {
             inner_height: 600,
             cell: CELL,
             prev_line: CELL.line,
-            mini_lines: 2,
+            mini_rows: 40,
             mini_reserved: 20,
             hosted_mini: false,
             tab_bar_lines: 1,
@@ -799,7 +798,7 @@ mod tests {
             inner_height: 600,
             cell: CELL,
             prev_line: CELL.line,
-            mini_lines: 2,
+            mini_rows: 40,
             mini_reserved: 0,
             hosted_mini: true,
             tab_bar_lines: 0,
@@ -819,7 +818,7 @@ mod tests {
             inner_height: 620,
             cell: new_cell,
             prev_line: 20,
-            mini_lines: 1,
+            mini_rows: 10,
             mini_reserved: 20,
             hosted_mini: false,
             tab_bar_lines: 0,
@@ -871,7 +870,7 @@ mod tests {
             inner_height: 620,
             cell: CellSize { line: 20, column: 10 },
             prev_line: 10,
-            mini_lines: 1,
+            mini_rows: 20,
             mini_reserved: 20,
             hosted_mini: false,
             tab_bar_lines: 0,

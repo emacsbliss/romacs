@@ -225,6 +225,10 @@ under its composer or a page under the panel of its search, is the active one:
 it has the focus edge, the focused header and undimmed text.  A layer of the
 whole frame, as =M-x='s, takes the focus from every pane.
 
+A layer that hosts the minibuffer has it as tall as its rows are drawn, zoomed
+text included, and keeps the pixels =romacs-input-room=, a frame parameter
+=(ABOVE . BELOW)=, free around it.
+
 ** Unified pane headers (=romacs-pane-header=)
 
 Each live root-frame pane displays a native header in GNU's tab-line slot

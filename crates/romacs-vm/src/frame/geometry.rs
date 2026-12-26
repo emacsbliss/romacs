@@ -2,6 +2,36 @@
 use super::Frame;
 use romacs_core::window_geometry::{CellSize, Rect};
 
+/// What a mini-window shows (xdisp.c `resize_mini_window`): LINES rows, each
+/// ROW pixels tall, or as tall as the frame's line where that is None.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
+pub(crate) struct MiniRows {
+    pub lines: u32,
+    pub row: Option<u32>,
+}
+
+impl MiniRows {
+    pub const ONE: Self = Self { lines: 1, row: None };
+
+    /// The pixels they take on a frame whose line is LINE tall.
+    pub fn height(self, line: u32) -> u32 { self.lines.max(1).saturating_mul(self.row.unwrap_or(line)) }
+
+    /// These rows once the display takes LINES of them, each ROW tall on a
+    /// frame whose line is LINE: fewer only where EXACT, but always as tall
+    /// as they are drawn.
+    pub fn refit(self, lines: u32, row: u32, line: u32, exact: bool) -> Self {
+        Self { lines: if exact { lines } else { lines.max(self.lines) }, row: (row != line).then_some(row) }
+    }
+}
+
+/// Whether a child frame hosts its top-level frame's minibuffer window, and
+/// the pixels it keeps free above and below that then.
+#[derive(Clone, Copy, Default, romacs_snapshot::Snapshot)]
+pub(crate) struct HostedInput {
+    pub hosted: bool,
+    pub room: [u32; 2],
+}
+
 /// A top-level frame's native geometry, as its window and its last
 /// layout left it. Unused on a child frame, whose size is its own.
 #[derive(Clone, Copy, romacs_snapshot::Snapshot)]
@@ -10,8 +40,8 @@ pub(crate) struct TopGeometry {
     pub device_scale: f32,
     pub width: u32,
     pub height: u32,
-    /// The mini-window's height in lines (xdisp.c `resize_mini_window`).
-    pub mini_lines: u32,
+    /// The rows its mini-window has room for.
+    pub mini: MiniRows,
     /// The pixels the last layout left below the root windows for the
     /// mini-window: none while a child frame hosts it.
     pub mini_reserved: u32,
@@ -23,7 +53,7 @@ pub(crate) struct TopGeometry {
 }
 impl Default for TopGeometry {
     fn default() -> Self {
-        Self { device_scale: 1.0, width: 640, height: 480, mini_lines: 1, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
+        Self { device_scale: 1.0, width: 640, height: 480, mini: MiniRows::ONE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
     }
 }
 
@@ -36,12 +66,16 @@ pub(crate) struct ChildGeometry {
     pub width: u32,
     pub height: u32,
     pub border: u32,
+    /// The pixels free above and below the minibuffer window it hosts
+    /// (`romacs-input-room`), inside its height.
+    pub input_room: [u32; 2],
 }
 
 impl Frame {
     /// Apply a child's text size, keeping at least one line and two columns.
     /// Fringes widen the text area (GNU `FRAME_TEXT_TO_PIXEL_WIDTH`). Its
-    /// root window takes what the minibuffer leaves inside the border.
+    /// root window takes what the minibuffer, `mini_height` with its room,
+    /// leaves inside the border.
     pub(super) fn place_child(
         &mut self,
         request: ChildGeometry,
@@ -52,7 +86,7 @@ impl Frame {
         let width = request.width.max(2 * cell.column) + left + right;
         let height = request.height.max(cell.line).max(mini_height);
         let border = request.border;
-        (self.left, self.top, self.border) = (request.left, request.top, border);
+        (self.left, self.top, self.border, self.input.room) = (request.left, request.top, border, request.input_room);
         (self.width, self.height) = (width + 2 * border, height + 2 * border);
         Rect::new(border, border + mini_height, width, height - mini_height)
     }
@@ -65,15 +99,22 @@ impl Frame {
             width: self.width - 2 * self.border - left - right,
             height: self.height - 2 * self.border,
             border: self.border,
+            input_room: self.input.room,
         }
     }
 }
 
 impl ChildGeometry {
-    /// The hosted minibuffer starts just inside the child's top border.
+    /// The pixels a hosted minibuffer HEIGHT tall takes with its room.
+    pub(super) fn input_height(self, height: u32) -> u32 {
+        self.input_room.iter().fold(height, |all, &room| all.saturating_add(room))
+    }
+
+    /// The hosted minibuffer starts under its room, inside the child's top
+    /// border.
     pub(super) fn minibuffer_rect(self, (x, y): (i32, i32), width: u32, height: u32) -> Rect {
         let inset = |n: i32| u32::try_from(i64::from(n) + i64::from(self.border)).unwrap_or(0);
-        Rect::new(inset(x), inset(y), width, height)
+        Rect::new(inset(x), inset(y).saturating_add(self.input_room[0]), width, height)
     }
 }
 
