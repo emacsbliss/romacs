@@ -58,7 +58,7 @@ Idle timers run in no batch session by themselves."
 (defun library-ui-tests--painted ()
   "Show what is typed so far, as the screen does once the key is painted."
   (dolist (timer timer-idle-list)
-    (when (eq (timer--function timer) 'library-ui-search--tell) (timer-event-handler timer))))
+    (when (eq (timer--function timer) 'romacs-ui-field--tell) (timer-event-handler timer))))
 
 (defun library-ui-tests--keys (&rest keys)
   "Type KEYS, as `kbd' has them, in the selected window; then wait."
@@ -572,11 +572,11 @@ cursor is on."
     (let ((seen nil) (hint nil) (margin nil))
       (minibuffer-with-setup-hook
           (lambda ()
-            (setq hint (overlay-get (car library-ui-search--overlays) 'after-string))
+            (setq hint (overlay-get (car romacs-ui-field--overlays) 'after-string))
             (should (text-property-not-all (point-min) (point) 'display nil))
             (push (library-ui-tests--input) seen)
             (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen)
-                                  (pcase (get-text-property 1 'display (overlay-get library-ui-search--note 'after-string))
+                                  (pcase (get-text-property 1 'display (overlay-get romacs-ui-field--note 'after-string))
                                     (`(space :align-to (- right ,_ ,_ (,columns))) (setq margin columns))))))
         (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
       (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic  · 1 result"))
@@ -600,7 +600,7 @@ cursor is on."
             (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) before)) 80 t)
             (local-set-key [f7] (lambda () (interactive) (minibuffer--delete-message-overlay)
                                   (dolist (timer timer-list)
-                                    (when (eq (timer--function timer) 'library-ui-search--draw-note-in) (timer-event-handler timer)))
+                                    (when (eq (timer--function timer) 'romacs-ui-field--draw-note-in) (timer-event-handler timer)))
                                   (setq after (car (library-ui-tests--input)))))
             (local-set-key [f5] (lambda () (interactive) (library-ui-tests--painted)
                                   (push (car (library-ui-tests--input)) seen)))

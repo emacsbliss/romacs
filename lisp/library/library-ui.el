@@ -276,7 +276,7 @@ WHOLE is `library-ui-preview-lines''s."
 
 (defun library-ui--reach-search ()
   "Bring the selected window to its start if its search line is out of sight."
-  (unless (library-ui-search-place (selected-window))
+  (unless (romacs-ui-field-place (selected-window))
     (if (library-ui--results-p) (romacs-list-rows-show-first) (library-ui-first))))
 
 (defun library-ui--placeholder ()
@@ -542,7 +542,7 @@ line: the name's icon, lock and box, and the gaps between them.")
 (defun library-ui--header ()
   "The header line: the search once it is out of sight, and the keys to know,
 which are the search's while that is typed."
-  (let ((hints (or (library-ui-search-keys)
+  (let ((hints (or (romacs-ui-field-keys 'library-ui-muted)
                    (romacs-key-hints-after " " (library-ui--keys) 'library-ui-muted))))
     (if-let* ((search (library-ui--header-search hints)))
         (concat " " search "  " hints)
@@ -551,7 +551,13 @@ which are the search's while that is typed."
 (defun library-ui--selection-box (row window)
   "The box of ROW when selected in WINDOW, nil where a search is typed over
 that: its keys are the search's."
-  (unless (eq window (car library-ui-search-reading)) (library-ui-results-box row)))
+  (unless (romacs-ui-field-typed-p window) (library-ui-results-box row)))
+
+(defun library-ui--search-typed ()
+  "Show that this screen's search is typed, or no more."
+  ;; What only a search that has ended says (`library-ui--none').
+  (setq buffer-invisibility-spec (if romacs-ui-field-reading '(t library-ui-search) '(t)))
+  (romacs-list-highlight))
 
 (defun library-ui--none ()
   "What the list says when it has no row, and no search is typed: its keys."
@@ -603,6 +609,7 @@ closed."
               romacs-list-rows-filter-command #'library-ui-filter
               header-line-format '((:eval (library-ui--header))))
   (add-hook 'romacs-list-rows-held-hook #'library-ui--held nil t)
+  (add-hook 'romacs-ui-field-reading-hook #'library-ui--search-typed nil t)
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)
   (add-hook 'post-command-hook #'library-ui--sync nil t)
   (add-hook 'text-scale-mode-hook #'library-ui--redraw nil t)

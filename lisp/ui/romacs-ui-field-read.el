@@ -1,0 +1,255 @@
+;;; romacs-ui-field-read.el --- Typing in the field of a page  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; A page has a field at its top to search in (`romacs-ui-field').
+;; `romacs-ui-field-read' reads with completion there: the minibuffer is put
+;; over the field, looks as that does, and has its candidates under it.  Who
+;; reads says what may be typed and how it is drawn, what is said at its
+;; right, and what the header line of the window has for keys
+;; (`romacs-ui-field-keys').
+;;
+;; What is found may show as it is typed, in the same buffer or in another
+;; one with a field at its top in the same place (`romacs-ui-field-again').
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'romacs-key-hint)
+(require 'romacs-ui-card)
+
+(defvar romacs-complete-preselect)
+(defvar romacs-complete-count-format)
+(defvar romacs-complete-position)
+
+;;;; Where one types
+
+(defvar-local romacs-ui-field-reading nil
+  "Where this buffer's field is typed in: (WINDOW . MINIBUFFER), WINDOW being
+the one whose field that is over; or nil.")
+
+(defvar-local romacs-ui-field-reading-hook nil
+  "Run in a buffer once its field is typed in, and once it no longer is.")
+
+(defun romacs-ui-field-read-in (buffer reading)
+  "Have BUFFER show that its field is typed in at READING, or no more."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq romacs-ui-field-reading reading)
+      (run-hooks 'romacs-ui-field-reading-hook)
+      (force-mode-line-update))))
+
+(defun romacs-ui-field-typed-p (window)
+  "Whether the field of WINDOW, which shows this buffer, is typed in."
+  (and window (eq window (car romacs-ui-field-reading))))
+
+(defun romacs-ui-field-place (window)
+  "Where the field at the top of WINDOW's buffer is, or nil if out of sight."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (and (< (point-min) (point-max)) (romacs-ui-box-place (point-min) window)))))
+
+;;;; Who types
+
+(defvar-local romacs-ui-field--how nil
+  "In a minibuffer over a field, how it was asked for (`romacs-ui-field-read').")
+
+(defun romacs-ui-field--ask (what &rest arguments)
+  "What the function WHAT of this read says of ARGUMENTS, nil without one."
+  (when-let* ((function (plist-get romacs-ui-field--how what))) (apply function arguments)))
+
+(defun romacs-ui-field-keys (face)
+  "The keys of what is typed over the selected window, in FACE, for its header
+line; nil without that, and while another prompt is over it."
+  (pcase romacs-ui-field-reading
+    ((and `(,(pred (eq (selected-window))) . ,minibuffer)
+          (guard (when-let* ((active (active-minibuffer-window))) (eq minibuffer (window-buffer active)))))
+     (with-current-buffer minibuffer
+       (romacs-key-hints-after " " (romacs-ui-field--ask :keys) face)))))
+
+;;;; How it is drawn
+
+(defun romacs-ui-field--prompt ()
+  "The mark as a prompt: a minibuffer shows what `display' says in the strings
+after its text only where its own text has some."
+  (let ((mark (romacs-ui-field-mark)))
+    (put-text-property (1- (length mark)) (length mark) 'display '(space :width 1) mark)
+    mark))
+
+(defvar-local romacs-ui-field--overlays nil "What the input is drawn with.")
+
+(defun romacs-ui-field-overlay (beg end &rest properties)
+  "Show the input from BEG to END with PROPERTIES, until it is drawn anew."
+  (let ((overlay (make-overlay beg end)))
+    (cl-loop for (key value) on properties by #'cddr do (overlay-put overlay key value))
+    (push overlay romacs-ui-field--overlays)))
+
+(defvar-local romacs-ui-field--columns 0 "The columns the input takes as it is drawn.")
+
+(defun romacs-ui-field--draw-hint (hint)
+  "Draw HINT, a text, where nothing is typed, and return the columns it takes."
+  (let ((hint (copy-sequence hint)) (start (minibuffer-prompt-end)))
+    (put-text-property 0 (min 1 (length hint)) 'cursor t hint)
+    (romacs-ui-field-overlay start start 'after-string hint)
+    (string-width hint)))
+
+(defun romacs-ui-field--draw-text (text)
+  "Draw TEXT, the input, and return the columns it takes, as painted: a line
+that wraps would move what is under it."
+  (+ (ceiling (string-pixel-width text) (frame-char-width)) (or (romacs-ui-field--ask :draw text) 0)))
+
+(defun romacs-ui-field--draw ()
+  "Draw what is typed, or while that is nothing what is said there."
+  (mapc #'delete-overlay romacs-ui-field--overlays)
+  (setq romacs-ui-field--overlays nil)
+  (let ((text (minibuffer-contents-no-properties)))
+    (setq romacs-ui-field--columns
+          (+ (string-width (minibuffer-prompt))
+             (if (string-empty-p text) (romacs-ui-field--draw-hint (or (romacs-ui-field--ask :hint) ""))
+               (romacs-ui-field--draw-text text)))))
+  (romacs-ui-field-draw-note))
+
+;;;; What is said at its right
+
+(defvar-local romacs-ui-field--note nil "The overlay with what is at the input's right.")
+
+(defun romacs-ui-field--clear-note ()
+  "Say nothing at the input's right."
+  (when romacs-ui-field--note (delete-overlay romacs-ui-field--note))
+  (setq romacs-ui-field--note nil))
+
+(defun romacs-ui-field--told-p ()
+  "Whether a message is after the input, which with the note would not fit."
+  (seq-some (lambda (overlay)
+              (and (overlay-get overlay 'after-string)
+                   (not (memq overlay (cons romacs-ui-field--note romacs-ui-field--overlays)))))
+            (overlays-in (point-max) (point-max))))
+
+(defun romacs-ui-field--note-margin (end)
+  "The pixels after the column END in the minibuffer's window but for a column,
+if there are any."
+  (if (not end) 0
+    (max 0 (- (window-body-width (minibuffer-window) t) (* (1+ end) (frame-char-width))))))
+
+(defun romacs-ui-field-draw-note ()
+  "Say at the right of this input what its reader has for that now, while the
+input is not near it and has nothing else after it, as a message."
+  (romacs-ui-field--clear-note)
+  (unless (romacs-ui-field--told-p)
+    (pcase (romacs-ui-field--ask :note)
+      (`(,(and note (pred stringp) (pred (not string-empty-p))) . ,end)
+       (when (> (- (window-body-width (minibuffer-window)) romacs-ui-field--columns (string-width note)) 3)
+         (setq romacs-ui-field--note (make-overlay (point-max) (point-max)))
+         ;; After the blank of a box that ends there.
+         (overlay-put romacs-ui-field--note 'priority -1)
+         (overlay-put romacs-ui-field--note 'after-string
+                      ;; The cursor stays at the input's end.
+                      (concat (propertize " " 'cursor t)
+                              (romacs-ui-at-right note 1 '(1 . 1) (list (romacs-ui-field--note-margin end))))))))))
+
+(defvar-local romacs-ui-field--again nil "The timer that draws the note again.")
+
+(defun romacs-ui-field--draw-note-later ()
+  "Draw the note once a message after the input is gone, which nothing tells of."
+  (when romacs-ui-field--again (cancel-timer romacs-ui-field--again))
+  (setq romacs-ui-field--again
+        (when (romacs-ui-field--told-p)
+          (run-with-timer (+ 0.1 (or minibuffer-message-timeout 0)) nil #'romacs-ui-field--draw-note-in
+                          (current-buffer)))))
+
+(defun romacs-ui-field--draw-note-in (minibuffer)
+  "Draw the note in MINIBUFFER, a buffer, if that still is."
+  (when (buffer-live-p minibuffer)
+    (with-current-buffer minibuffer (romacs-ui-field-draw-note))))
+
+(defun romacs-ui-field--refit-note ()
+  "Have the note out of the way as this minibuffer gets another width, for
+which it may be too long.  Returns a function that ends this."
+  (let* ((minibuffer (current-buffer))
+         (clear (lambda (_frame)
+                  (when (buffer-live-p minibuffer)
+                    (with-current-buffer minibuffer (romacs-ui-field--clear-note)))))
+         (draw (lambda (_frame) (romacs-ui-field--draw-note-in minibuffer))))
+    (add-hook 'window-size-change-functions clear -90)
+    (add-hook 'window-size-change-functions draw 90)
+    (lambda ()
+      (remove-hook 'window-size-change-functions clear)
+      (remove-hook 'window-size-change-functions draw))))
+
+;;;; Typing
+
+(defun romacs-ui-field--new-keys (window)
+  "Have the header line of WINDOW say the keys of what is typed now."
+  (when (window-live-p window) (with-current-buffer (window-buffer window) (force-mode-line-update))))
+
+(defun romacs-ui-field--tell (changed input)
+  "Call CHANGED with INPUT; an error is told of and ends nothing."
+  (with-demoted-errors "Field: %S" (apply changed input)))
+
+(defun romacs-ui-field--follow (window)
+  "Draw what is typed over WINDOW, now and as it changes.  Then, once that is
+painted, say it is so.  Returns a function that ends this."
+  (let ((shown nil) (keys nil) (timer nil) (refit (romacs-ui-field--refit-note))
+        (changed (plist-get romacs-ui-field--how :changed)))
+    (romacs-ui-field--draw)
+    (add-hook 'post-command-hook
+              (lambda ()
+                (let ((input (list (minibuffer-contents-no-properties)
+                                   (- (point) (minibuffer-prompt-end)))))
+                  (when (or (not romacs-ui-field--note) (romacs-ui-field--told-p))
+                    (romacs-ui-field-draw-note))
+                  (romacs-ui-field--draw-note-later)
+                  (unless (equal input shown)
+                    (when timer (cancel-timer timer))
+                    (romacs-ui-field--draw)
+                    ;; A header line made anew has the whole page painted.
+                    (unless (equal keys (setq keys (romacs-ui-field--ask :keys)))
+                      (romacs-ui-field--new-keys window))
+                    (setq shown input
+                          ;; One of no time at all runs before the paint.
+                          timer (and changed (run-with-idle-timer 0.001 nil #'romacs-ui-field--tell changed input))))))
+              nil t)
+    (lambda ()
+      (when timer (cancel-timer timer))
+      (funcall refit))))
+
+(defun romacs-ui-field-read (table history text &rest how)
+  "Read over the field of the selected window with completion over TABLE.
+HISTORY is a variable and TEXT what is there at first.  HOW is a plist of
+functions, each called in the minibuffer and each optional:
+
+:hint     returns what is said while nothing is typed, muted: it is not typed
+:draw     given the text, draws it with `romacs-ui-field-overlay' and
+          returns the columns that adds to it
+:note     returns (NOTE . END), what is said at the right, ending at the
+          column END, or the last one if nil; `romacs-ui-field-draw-note'
+          asks again
+:keys     returns the keys that do something now, (COMMAND . LABEL) each
+:changed  given the text and where the cursor is in it, once a change of
+          either is painted
+
+Whoever shows another buffer in the window meanwhile tells that of the read
+\(`romacs-ui-field-read-in'), which ends in both."
+  (let* ((end #'ignore) (window (selected-window)) (buffer (current-buffer)) (romacs-complete-count-format nil)
+         ;; Another prompt over this one has its own keys.
+         (prompted (lambda (_frame) (romacs-ui-field--new-keys window))))
+    (add-hook 'window-buffer-change-functions prompted)
+    (unwind-protect
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (setq-local romacs-complete-preselect 'prompt
+                          romacs-complete-position (lambda () (romacs-ui-field-place window))
+                          romacs-ui-field--how how)
+              ;; The magnifier as the field has it, not as a prompt's words.
+              (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
+                           'face '(:inherit romacs-ui-accent :weight normal))
+              (romacs-ui-field-read-in buffer (cons window (current-buffer)))
+              (setq end (romacs-ui-field--follow window)))
+          (completing-read (romacs-ui-field--prompt) table nil nil text history))
+      (remove-hook 'window-buffer-change-functions prompted)
+      (funcall end)
+      (romacs-ui-field-read-in buffer nil))))
+
+(provide 'romacs-ui-field-read)
+;;; romacs-ui-field-read.el ends here
