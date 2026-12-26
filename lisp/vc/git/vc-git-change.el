@@ -77,9 +77,12 @@ standard error's buffer, whole once PIPE, its standard error, is read."
 git to compare with that file's; git's output is UTF-8."
   (cons 'utf-8-unix (or (buffer-local-value 'buffer-file-coding-system buffer) 'utf-8-unix)))
 
-(cl-defun vc-git--async-process (root args callback &key input okstatus (coding 'utf-8-unix) filter joined
+(cl-defun vc-git--async-process (root args callback &key input okstatus (coding 'utf-8-unix) filter joined remote
                                       (environment vc-git--query-environment))
   "Start git as `vc-git--async' does, with its arguments; return its process."
+  ;; Remote processes inherit neither literal pathspecs nor editor overrides.
+  (when (and (not remote) (file-remote-p root))
+    (user-error "Cannot run this Git operation remotely"))
   (let* ((default-directory (file-name-as-directory root))
          (process-environment (append environment vc-git-redirecting-variables process-environment))
          (out (generate-new-buffer " *vc-git-change*" t))
@@ -92,7 +95,7 @@ git to compare with that file's; git's output is UTF-8."
             (setq stderr (make-pipe-process :name "vc-git-change-error" :buffer err :noquery t
                                             :coding coding :sentinel #'ignore)))
           (setq process (make-process
-                         :name "vc-git-change" :buffer out :stderr stderr :noquery t :file-handler t
+                         :name "vc-git-change" :buffer out :stderr stderr :noquery t :file-handler remote
                          :connection-type 'pipe :coding coding
                          :command (append (list vc-git-program "--no-pager" "-c" "core.quotepath=false") args)
                          :sentinel (lambda (process _)
@@ -119,6 +122,7 @@ on git's standard input before this returns;
 :coding, the output's coding system, UTF-8 by default;
 :filter, a process filter the output goes to instead of to the buffer;
 :joined, non-nil for the standard error in the output, in order;
+:remote, allow a worktree removal step independent of the local environment;
 :environment, entries as in `process-environment' that win over it, in
 place of `vc-git--query-environment'.  Only there can a variable of
 `vc-git-redirecting-variables' be given: the inherited ones never count."
