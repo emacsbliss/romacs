@@ -489,6 +489,7 @@ mod tests {
                 prompt(&mut vm, then[0], then[1]);
                 collect(&mut vm, &mut roots);
                 assert_eq!(vm.fzf_roots().count() > 0, kept, "used in {used:?}, collected in {then:?}");
+                assert!(vm.has_fzf(), "its list lives, used in {used:?}, collected in {then:?}");
             }
         }
     }

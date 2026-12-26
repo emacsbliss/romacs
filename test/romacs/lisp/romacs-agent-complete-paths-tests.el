@@ -111,9 +111,18 @@
 
 (ert-deftest romacs-agent-complete-paths-a-file-by-its-name ()
   "A file typed whole comes first, whatever a search makes of its name."
-  (dolist (name '("!important.md" "'quoted.md" "^top.md" "cost$" "a | b.md"))
+  (dolist (name '("!important.md" "'quoted.md" "^top.md" "cost$" "a | b.md" "a\\ b.md"))
     (should (equal name (car (romacs-agent-complete-paths--top name (list "other.md" "b.md" name)))))
     (should (equal '("docs/a.md") (romacs-agent-complete-paths--top "docs/" '("docs/" "docs/a.md"))))))
+
+(ert-deftest romacs-agent-complete-paths-a-bare-at-copies-no-list ()
+  "Nothing typed offers the first files of a long list without copying it."
+  (let* ((files (mapcar #'number-to-string (number-sequence 1 5000)))
+         (before (car (memory-use-counts)))
+         (shown (romacs-agent-complete-paths--top "" files))
+         (made (- (car (memory-use-counts)) before)))
+    (should (equal shown (take 80 files)))
+    (should (< made 1000))))
 
 (ert-deftest romacs-agent-complete-paths-expiry ()
   (let ((state (romacs-agent-complete-paths-tests--state "seen.el"))

@@ -119,8 +119,14 @@ recent first.  They are matched apart from the files, whose list stays read."
   "The first 80 of FILES for NAME, the one so named before all, whatever
 its characters mean to a search (`!', `^')."
   (let* ((query (if (equal name "./region") "region" name))
-         (others (remove query (romacs-agent-complete-paths--matches query files))))
-    (seq-take (if (and (not (string-suffix-p "/" query)) (member query files)) (cons query others) others)
+         (matches (romacs-agent-complete-paths--matches query files)))
+    (seq-take (cond ((string-empty-p query) matches)
+                    ((string-suffix-p "/" query) (remove query matches))
+                    ((or (member query matches)
+                         ;; A search reads these as syntax, so may miss the name.
+                         (and (string-match-p "[!'^$|\\]" query) (member query files)))
+                     (cons query (remove query matches)))
+                    (t matches))
               80)))
 
 (defun romacs-agent-complete-paths (session query exclude files-for)
