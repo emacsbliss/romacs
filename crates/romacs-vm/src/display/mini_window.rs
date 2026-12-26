@@ -458,7 +458,7 @@ impl Vm {
     /// always fits exactly. Display starts at the beginning unless
     /// `redisplay-adhoc-scroll-in-resize-mini-windows` is nil; when the
     /// text does not fit, that variable shows its end instead. True when
-    /// the mini-window's height changed.
+    /// the mini-window is not that high yet.
     /// MINI is top-level frame ROOT's mini-window; ROOT's native height
     /// bounds it.
     pub(crate) fn resize_mini_window(&mut self, root: Value, mini: Value) -> Result<bool> {
@@ -502,7 +502,8 @@ impl Vm {
         let line = self.window_state.line.max(1);
         let new = old.refit(lines.saturating_mul(row), most, line, prompt);
         if new != old { self.top_geometry_mut(root)?.mini = new; }
-        Ok(new.pixels(line) != old.pixels(line))
+        // The window itself: LINE may have changed since it was laid out.
+        Ok(new.pixels(line) != self.window(mini)?.height)
     }
 
     fn set_window_start_if_moved(&mut self, marker: Value, buffer: Value, start: i64) -> Result<()> {
