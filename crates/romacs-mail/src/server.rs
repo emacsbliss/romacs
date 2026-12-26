@@ -75,6 +75,7 @@ pub struct ServerHandle {
 }
 
 type Reply<T> = Sender<Result<T, MailError>>;
+type Answer<T> = Receiver<Result<T, MailError>>;
 
 enum WriteCmd {
     Configure {
@@ -163,6 +164,10 @@ impl SyncHost for Weak<SharedState> {
     }
 }
 
+fn answer<T>(result: &Answer<T>) -> Result<T, MailError> {
+    result.recv().map_err(|_| MailError::Internal("writer dropped reply".into()))?
+}
+
 fn writer_unavailable() -> MailError {
     MailError::Internal("writer thread unavailable".into())
 }
@@ -194,20 +199,17 @@ impl SharedState {
     }
 
     fn write<T>(&self, command: impl FnOnce(Reply<T>) -> WriteCmd) -> Result<T, MailError> {
-        self.queue(command)?()
+        answer(&self.queue(command)?)
     }
 
-    /// Have the writer do `command` after all it has been given: the result
-    /// is what waits for it.
-    fn queue<T>(
-        &self,
-        command: impl FnOnce(Reply<T>) -> WriteCmd,
-    ) -> Result<impl FnOnce() -> Result<T, MailError> + use<T>, MailError> {
+    /// Have the writer do `command` after all it has been given, without
+    /// waiting for its `answer`.
+    fn queue<T>(&self, command: impl FnOnce(Reply<T>) -> WriteCmd) -> Result<Answer<T>, MailError> {
         let (reply, result) = bounded(1);
         self.writer_tx
             .send(command(reply))
             .map_err(|_| writer_unavailable())?;
-        Ok(move || result.recv().map_err(|_| MailError::Internal("writer dropped reply".into()))?)
+        Ok(result)
     }
 
     fn config(&self) -> MailConfig {
@@ -583,7 +585,7 @@ impl Client {
             None => self.materialize(&req.id, query, params).map(Ok),
         });
         match asked {
-            Ok(Ok(wait)) => self.answer_later(req.id.clone(), move || Ok(serde_json::to_value(wait()?)?)),
+            Ok(Ok(wait)) => self.answer_later(req.id.clone(), move || Ok(serde_json::to_value(answer(&wait)?)?)),
             Ok(Err(list)) => reply(&self.out, &req.id, Ok(list)),
             Err(err) => reply(&self.out, &req.id, Err(err)),
         }
@@ -599,12 +601,7 @@ impl Client {
         Ok(serde_json::to_value(reply)?)
     }
 
-    fn materialize(
-        &self,
-        id: &Value,
-        query: &str,
-        params: &Value,
-    ) -> Result<impl FnOnce() -> Result<SearchReply, MailError> + use<>, MailError> {
+    fn materialize(&self, id: &Value, query: &str, params: &Value) -> Result<Answer<SearchReply>, MailError> {
         let given_up = self.searches.borrow_mut().begin(id);
         self.shared.queue(|reply| {
             WriteCmd::MaterializeSearch(SearchCmd {

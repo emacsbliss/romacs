@@ -128,7 +128,7 @@ impl MailError {
             Self::Invalid(_) | Self::Json(_) | Self::Query(_) => -32602,
             Self::Unsupported(_) => -32601,
             Self::NotFound(_) => -32004,
-            Self::Refused(_) | Self::Changed => -32003,
+            Self::Refused(_) | Self::Changed | Self::GivenUp => -32003,
             Self::Auth(_) => -32001,
             Self::Network(_) | Self::Unconfirmed(_) => -32002,
             Self::Smtp(_) => -32005,
