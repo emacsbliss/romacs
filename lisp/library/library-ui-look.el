@@ -180,13 +180,20 @@ As its font has them, in whole pixels, and not as it was asked for."
             ((< dt 604800) (format-time-string "%A" (seconds-to-time ts)))
             (t (format "%dd ago" (floor dt 86400)))))))
 
+(defun library-ui--part-text (item)
+  "What the part ITEM was left in is called, as \"S1 E4\" or \"part 5\", or nil."
+  (or (when-let* ((part (library-part-left item))) (library-parts-label (library-parts-named part) (eq (plist-get item :type) 'series)))
+      (library-place-text (list :place (assq-delete-all 'time (copy-sequence (plist-get item :place)))))))
+
 (defun library-ui--place-text (item)
-  "Where ITEM was left, to read, or nil: of a series \"S1 E4 · 12:30\"."
-  (if-let* ((part (library-part-left item))
-            (label (library-parts-label (library-parts-named part) (eq (plist-get item :type) 'series)))
-            (time (or (alist-get 'time (plist-get item :place)) 0)))
-      (if (> time 0) (concat label " · " (library--clock time)) label)
-    (library-place-text item)))
+  "Where ITEM was left, to read, or nil: of a series \"S1 E4 · 12:30\".
+A part of many that is finished has a check mark and no time."
+  (let ((part (and (library-part-left item) (library-ui--part-text item)))
+        (time (or (alist-get 'time (plist-get item :place)) 0)))
+    (cond ((null part) (library-place-text item))
+          ((library-part-finished-p item) (concat part " " (library-ui--icon 'library-done 'library-ui-muted)))
+          ((> time 0) (concat part " · " (library--clock time)))
+          (t part))))
 
 (defun library-ui--stop (text id help)
   "TEXT as what ID names, to act on: with RET, or by a click as HELP says."

@@ -27,8 +27,8 @@
   '((book :label "Book" :plural "Books" :icon library-book)
     (paper :label "Paper" :plural "Papers" :icon library-paper :names ("article"))
     (film :label "Film" :plural "Films" :icon library-film :names ("movie"))
-    (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv") :parts ("season" "episode"))
-    (course :label "Course" :plural "Courses" :icon library-course :parts ("folder" "lesson"))
+    (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv") :parts ("season" "episode") :page t)
+    (course :label "Course" :plural "Courses" :icon library-course :parts ("folder" "lesson") :page t)
     (audiobook :label "Audiobook" :plural "Audiobooks" :icon library-audiobook :parts ("folder" "chapter"))
     (music :label "Music" :plural "Music" :icon library-music :names ("album") :parts ("folder" "track"))
     (manual :label "Manual" :plural "Manuals" :icon library-manual)
@@ -39,7 +39,7 @@
 emoji, and :names are other names a search may use for it.  Its label and
 plural are names of it too.  :parts is for one whose folders hold many things
 to play: what the folders in it, and those things, are called, one of each.
-Such an item opens on a page of them."
+With :page such an item opens on a page of them, and else goes on at once."
   :type '(alist :key-type symbol :value-type plist)
   :group 'library)
 

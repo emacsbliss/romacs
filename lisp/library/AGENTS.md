@@ -16,7 +16,7 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 
 ## Contracts
 
-- A type is an entry of `library-types`, with `:parts` if it opens on a page; a source has a `:scan`.
+- A type is an entry of `library-types`, with `:page` if it opens on one of its `:parts`; a source has a `:scan`.
 - The user's are tags that are `mine`, `place`, `opened`, `done` and `id`. A scan
   writes none of them, but a place where there is none. A tag may be both `mine`
   and `found`, and goes when it is neither.
@@ -40,7 +40,7 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - `library--awaited`, asked last, is what is shown. Each ends once, in `library--finish`.
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
 - A folder that is another source's own is not looked into: `library-scan--apart`.
-- A screen's command takes its item's id before it asks. `library-parts-next` says what is next.
+- A screen's command takes its item's id before it asks. Parts have one order: `library-parts-in-order`.
 
 ## Tests
 

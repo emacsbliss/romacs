@@ -71,7 +71,8 @@ If that is LATE, not when it was opened again since."
     (library--do (concat "UPDATE items SET place = ?1, opened = ?2, digest = ifnull(digest, '') WHERE id = ?3"
                          (if late " AND (opened IS NULL OR opened < ?2)" ""))
                  (prin1-to-string (library--part-again id place)) opened id)
-    (library--write-part id place opened)))
+    (library--write-part id place opened))
+  (library--tell-left id))
 
 (defun library-save ()
   "Save the place of the item the current buffer shows, if it moved."
@@ -155,10 +156,11 @@ Of an item of many files each counts the same."
 
 ;;;; Opening
 
-(cl-defstruct (library--request (:constructor library--request (id fields then)))
+(cl-defstruct (library--request (:constructor library--request (id fields then wanted)))
   "An item asked for: its ID, a link's FIELDS or nil, and THEN, called once.
+WANTED, if a function, says before it is shown whether it still is to be.
 It is DONE when it is told, with the BUFFER that shows it or nil."
-  id fields then done buffer)
+  id fields then wanted done buffer)
 
 (defvar library--awaited nil "The `library--request' made last.")
 (defvar library--opening nil "Whether the Library itself opens what is visited.")
@@ -200,6 +202,26 @@ What it calls may open another or fail, and stops nothing here."
       (setq place (library--default-place path parts)))
     (if parts (cons (cons 'parts files) place) place)))
 
+(defun library--place-now (id path parts live)
+  "Where the item ID at PATH is among its PARTS: where the buffer LIVE that
+has it open is in it, which is then saved, or if that is nil where it was left."
+  (library--place-in
+   path
+   (if (not (and live parts)) (plist-get (library-item id) :place)
+     (with-current-buffer live
+       (with-demoted-errors "Library: %S" (library-save))
+       (library-scan-swap (library--place path) library-scan-mark path)))
+   parts))
+
+(defun library--place-after (id path place parts)
+  "PLACE of the item ID at PATH, or if it is in one of its PARTS that is done
+where to go on instead, unless that is the same (`library-parts-next')."
+  (let* ((kept (and parts (library-parts-kept (library-item id)))) (part (string-remove-prefix path (or (alist-get 'filename place) "")))
+         (next (if (or (null parts) (library-parts-open-p (gethash part kept))) part (library-parts-next parts kept part))))
+    (if (equal next part) place
+      `((parts . ,(alist-get 'parts place)) (filename . ,(concat path next)) (time . ,(or (cadr (gethash next kept)) 0))
+        (handler . romacs-media-bookmark-jump)))))
+
 (defun library--display (buffer request)
   "Show BUFFER, of REQUEST.  If its viewer opened another item, that stays."
   (unless (library--awaited-p request) (setq buffer (library--request-buffer library--awaited)))
@@ -218,16 +240,24 @@ Of an item that has PARTS it is in one of them."
                 (or (null parts) (member (string-remove-prefix library-scan-mark (alist-get 'filename place "")) parts))))
             (buffer-list)))
 
+(defun library--show-wanted (request parts)
+  "Show what REQUEST asks for if it still is to be (`library--show')."
+  (if (and (library--request-wanted request) (not (funcall (library--request-wanted request))))
+      (library--finish request nil "Cancelled")
+    (library--show request (library-parts-in-order parts))))
+
 (defun library--show (request parts)
-  "Show what REQUEST asks for, where it was left, from its start or at its fields.
-PARTS are what a worker found in it to play."
-  (pcase-let* (((map :id :path :place) (library-item (library--request-id request)))
+  "Show what REQUEST asks for: at its fields, else where to go on, or its start.
+PARTS are what there is in it to play, in their order."
+  (pcase-let* (((map :id :path) (library-item (library--request-id request)))
                (fields (library--request-fields request))
-               (place (library--place-in path place parts))
+               (live (and (null fields) (library--live id path parts)))
+               (left (library--place-now id path parts live))
+               (place (if fields left (library--place-after id path left parts)))
                ;; Before anything is shown, for a link to a part that is not there.
                (linked (and fields (library--with-fields place fields path))))
     ;; What is still open is where it is, not where it was last saved.
-    (if-let* (((null fields)) (live (library--live id path parts))) (library--display live request)
+    (if (and live (eq place left)) (library--display live request)
       (library--jump request path (if (alist-get 'handler place) (or linked place) place)))
     ;; Only the viewer can say how one never left anywhere goes to a place.
     (when (and fields (null (alist-get 'handler place)) (library--awaited-p request))
@@ -244,13 +274,15 @@ Of the one opened with THEN alone, unless nil.  Its THEN is called."
     (library--finish library--awaited nil "Cancelled")))
 
 ;;;###autoload
-(defun library-open (id-or-path &optional fields then)
+(defun library-open (id-or-path &optional fields then wanted)
   "Open the item ID-OR-PATH where it was left, or where a link's FIELDS say.
+If the part it was left in is done it goes on with `library-parts-next'.
 A worker reads it first, so a disk that sleeps or is gone keeps nothing
 waiting, and this returns at once.  THEN, if a function, is called once,
-with the buffer that shows it, or nil and why not, a string."
+with the buffer that shows it, or nil and why not, a string.  WANTED, if a
+function, is asked before it is shown whether it still is to be."
   (library--save-left)
-  (let ((last library--awaited) (request (library--request id-or-path fields then)))
+  (let ((last library--awaited) (request (library--request id-or-path fields then wanted)))
     ;; The last is told when this one is in its place: it may open another.
     (setq library--awaited request)
     (when last (library--finish last nil "Cancelled"))
@@ -263,7 +295,7 @@ with the buffer that shows it, or nil and why not, a string."
     (pcase-let (((map :id :path :title) (library--item-or-lose (library--request-id request))))
       ;; Asked for by its path it may be elsewhere by the next look.
       (setf (library--request-id request) id)
-      (if (not (file-name-absolute-p path)) (library--show request nil)
+      (if (not (file-name-absolute-p path)) (library--show-wanted request nil)
         (message "Opening %s..." title)
         (let ((job (isolate-spawn 'library-scan-probe path (library--extensions) (library--folders) :require '(library-scan))) (read (library--read id path)))
           (isolate-on-done job (lambda (job) (library--probed request read job))))))))
@@ -276,7 +308,7 @@ with the buffer that shows it, or nil and why not, a string."
     (library--going-on request
       (cond ((not holds) (library--probe request))
             ((stringp probe) (error "%s" probe))
-            (t (library--show request (cdr probe)))))))
+            (t (library--show-wanted request (cdr probe)))))))
 
 ;;;; Files opened from elsewhere
 
