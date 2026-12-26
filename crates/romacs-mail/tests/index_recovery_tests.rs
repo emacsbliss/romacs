@@ -98,3 +98,23 @@ fn a_file_the_first_pass_could_not_read_is_found_later() {
     index_maildir(&mut conn, &config, |_, _| {}).expect("second");
     assert_eq!(threaded(&conn).len(), 3);
 }
+
+#[test]
+fn failed_notmuch_dump_leaves_the_index_intact() {
+    let tmp = TempDir::new().expect("tempdir");
+    let config = write_mail(&tmp.path().join("Mail"), 1);
+    let mut conn = index(tmp.path(), "index.sqlite");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("index");
+    let before = threaded(&conn);
+    let dump = tmp.path().join("notmuch");
+    std::fs::write(&dump, "#!/bin/sh\necho '+partial -- id:m0@example.org'\nexit 17\n").expect("dump");
+    std::fs::set_permissions(&dump, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-mail"))
+        .env("HOME", tmp.path()).env("PATH", tmp.path())
+        .args(["import-notmuch", "--index"]).arg(tmp.path().join("index.sqlite"))
+        .output().expect("import");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("17"), "{output:?}");
+    assert_eq!(threaded(&conn), before);
+    let partial: i64 = conn.query_row("SELECT COUNT(*) FROM tags WHERE tag='partial'", [], |r| r.get(0)).expect("tags");
+    assert_eq!(partial, 0);
+}
