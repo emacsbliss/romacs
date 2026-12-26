@@ -282,10 +282,9 @@ tree has not read it, or found it gone."
 
 (defun romacs-mail-tree--mark-read-locally (row)
   "Show ROW read immediately, before the daemon answers."
-  (when (romacs-mail-tree--unread-p row)
-    (puthash "tags" (vconcat (remove "unread" (romacs-mail-message-tags row))) row)
-    (setq romacs-mail-tree--summary-cache nil)
-    (romacs-mail-tree--refresh-in-place (list (gethash "id" row)))))
+  (puthash "tags" (vconcat (remove "unread" (romacs-mail-message-tags row))) row)
+  (setq romacs-mail-tree--summary-cache nil)
+  (romacs-mail-tree--refresh-in-place (list (gethash "id" row))))
 
 (defun romacs-mail-tree--mark-viewer ()
   "Mark the words of `romacs-mail-tree--marked-terms' in the message buffer."
@@ -294,11 +293,12 @@ tree has not read it, or found it gone."
       (with-current-buffer romacs-mail-tree--viewer (romacs-mail-show-mark-terms terms)))))
 
 (defun romacs-mail-tree-message-read (tree id)
-  "Show message ID read in TREE: its viewer has just asked the daemon to."
-  (when (buffer-live-p tree)
-    (with-current-buffer tree
-      (when-let* ((row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
-        (romacs-mail-tree--mark-read-locally row)))))
+  "Show ID read in TREE and return a function to refresh on failure."
+  (cl-flet ((lookup () (when-let* ((rows (and (buffer-live-p tree) (buffer-local-value 'romacs-mail-tree--by-id tree))))
+                         (gethash id rows))))
+    (when-let* ((row (lookup)) ((romacs-mail-tree--unread-p row)))
+      (with-current-buffer tree (romacs-mail-tree--mark-read-locally row))
+      (lambda () (when (eq row (lookup)) (with-current-buffer tree (romacs-mail-tree-refresh)))))))
 
 (defun romacs-mail-tree-last-matching-p (tree &optional id)
   "Return non-nil when no matching message follows ID in TREE."
