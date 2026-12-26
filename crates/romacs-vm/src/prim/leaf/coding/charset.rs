@@ -97,6 +97,11 @@ impl CharsetDecodeCache {
     fn new(want_flat: bool) -> Self {
         Self { slots: [ByteSlot::Unknown; 256], multi: Vec::new(), decoders: Vec::new(), want_flat }
     }
+
+    /// Whether a charset of SPAN takes more than the LEFT bytes there are.
+    fn cut_short(&self, (start, end): (usize, usize), left: usize) -> bool {
+        self.multi[start..end].iter().any(|&(_, _, dimension)| usize::from(dimension) > left)
+    }
 }
 
 /// `ADD_CHARSET_DATA` records a non-ASCII charset until the next one.
@@ -383,6 +388,8 @@ impl Leaf<'_> {
                         if id != ascii { runs.record(out.len(), id); }
                         out.push(CodingToken::Character(c));
                         at += width;
+                    } else if cache.cut_short((s, e), tokens.len() - at) && pass.hold(tokens[at..].iter().copied()) {
+                        break;
                     } else {
                         out.push(CodingToken::Byte(byte));
                         at += 1;

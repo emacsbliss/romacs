@@ -119,6 +119,17 @@ impl Pass {
         *next = at + CHUNK;
         self.check()
     }
+
+    /// Whether TAIL, a character cut short, is left for the next read of a
+    /// stream. A control byte past its first is no part of one, and a line
+    /// end may have been two bytes.
+    pub(super) fn hold(&mut self, tail: impl ExactSizeIterator<Item = CodingToken>) -> bool {
+        let len = tail.len();
+        let Some(stream) = self.stream.as_mut().filter(|s| !s.last && len <= 4) else { return false };
+        if tail.skip(1).any(|token| matches!(token, CodingToken::Byte(0..=0x1F))) { return false; }
+        stream.carryover = len;
+        true
+    }
 }
 
 const UNSUPPORTED_CODING: &str = "Romacs VM string conversion for the ";

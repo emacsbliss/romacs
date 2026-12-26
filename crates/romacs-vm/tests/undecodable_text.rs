@@ -185,3 +185,18 @@ fn every_decoded_five_byte_code_is_refused_loudly() {
     let silent: Vec<_> = refused.iter().filter(|(_, value)| !(value.contains("(error") && value.contains("#x") && value.contains("position"))).collect();
     assert!(silent.is_empty(), "{} of {} runs with a five-byte code lost it without a word:\n{silent:#?}", silent.len(), refused.len());
 }
+
+/// A character whose bytes come in two reads is that character: its first
+/// bytes were taken for raw ones where the first read ended.
+#[test]
+fn a_character_split_between_two_reads_is_decoded_whole() {
+    let split = |first: &str, rest: &str, coding: &str| format!(
+        r#"(car (romacs-test-output "printf '{first}'; sleep 0.3; printf '{rest}'" '{coding} nil nil))"#);
+    let cases = [
+        split(r"\\326", r"\\320", "gbk"),
+        split(r"\\224\\071", r"\\374\\066", "gb18030"),
+        split(r"\\303", r"\\346", "euc-jp"),
+    ];
+    let actual: Vec<String> = values("split", &cases).into_iter().map(printed).collect();
+    assert_eq!(actual, ["(112 114 101 20013)", "(112 114 101 128512)", "(112 114 101 20013)"]);
+}

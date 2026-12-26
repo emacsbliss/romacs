@@ -1,7 +1,7 @@
 //! One-pass direct byte streaming codecs for `Codec::Charset`, `ShiftJis`, and
 //! `Big5`, bypassing intermediate `Vec<CodingToken>` passes on common inputs.
 use super::{ByteSlot, CharsetDecodeCache, FastCharset, Runs, double_code_byte};
-use super::super::{CHUNK, CharsetRun, Fault, Leaf, Pass, R, Value, coding_emit, coding_safe};
+use super::super::{CHUNK, CharsetRun, CodingToken, Fault, Leaf, Pass, R, Value, coding_emit, coding_safe};
 
 type DecodedBytes = (Vec<u8>, Vec<CharsetRun>, usize, bool);
 
@@ -64,6 +64,8 @@ impl Leaf<'_> {
                         coding_emit(ch, &mut out);
                         utf8 &= char::from_u32(ch).is_some();
                         at += width;
+                    } else if cache.cut_short((s, e), src.len() - at) && pass.hold(src[at..].iter().map(|&b| CodingToken::Byte(b))) {
+                        break;
                     } else {
                         emit_raw_byte(byte, &mut out, &mut utf8);
                         at += 1;
