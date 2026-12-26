@@ -89,7 +89,7 @@ Start at HEAD so results passing a queued draft stay together."
     (cons (nreverse parts) stale)))
 
 (defvar romacs-agent--admitting-item nil
-  "The item whose synchronous sender must receive its own write error.")
+  "The item its synchronous sender still owns on failure or quit.")
 
 (defun romacs-agent--write-queue-group (session parts)
   "Write PARTS as one turn, restoring any uncommitted items on failure.
@@ -311,6 +311,8 @@ On a persistent connection keep the rows and callbacks until echoed."
                   ;; echo.  Check again while the head still owns the group.
                   (dolist (part (cdr parts)) (romacs-agent--dequeue session part t))
                   (setq pending (unless (romacs-agent--echoed-p) romacs-agent--write-group))
+                  ;; Replay owns any retry from here, even if a quit unwinds admission.
+                  (when (and pending (memq romacs-agent--admitting-item parts)) (setq romacs-agent--admitting-item nil))
                   (unwind-protect (unless pending (romacs-agent--unkeep-items session parts))
                     (romacs-agent--dequeue session next t)
                     (dolist (item stale) (romacs-agent--dequeue session item))))
@@ -570,11 +572,9 @@ KEEP requests queuing it for a later resume."
   item)
 
 (defun romacs-agent--opened (session &optional item)
-  "Start what lets SESSION's waiting messages go, and dispatch.  ITEM,
-when given, is taken out of the queue should that fail, or its own write
-or delivery fail: its sender keeps it, and sends it again.  Another
-message's failure is not ITEM's: it is said on SESSION, a message whose
-write failed stays first for its next chance, and ITEM waits behind it."
+  "Open SESSION and dispatch.  Return ITEM to its sender on failure or quit
+before its write.  Earlier messages that fail stay queued ahead of ITEM,
+their failure reported on SESSION."
   (let ((romacs-agent--admitting-item item))
     (condition-case err
         (progn
@@ -582,8 +582,8 @@ write failed stays first for its next chance, and ITEM waits behind it."
           (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
             (romacs-agent--open session))
           (romacs-agent--dispatch session))
-      (error
-       (when item (romacs-agent--dequeue session item))
+      ((error quit)
+       (when romacs-agent--admitting-item (romacs-agent--dequeue session item))
        (signal (car err) (cdr err))))))
 
 (defun romacs-agent-send (session text &optional delivered valid images messages user)
