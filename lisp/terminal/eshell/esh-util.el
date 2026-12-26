@@ -425,6 +425,12 @@ trailing newlines removed.  Otherwise, this behaves as follows:
                 lines)
             (eshell-mark-numeric-string string)))))))
 
+(defun eshell--apply (function &rest args)
+  "Call FUNCTION with ARGS for a command: its file names are the host's.
+All that Eshell runs for a typed command is called through this."
+  (let ((absolute-file-names-on-host t))
+    (apply function args)))
+
 (defun eshell-convert-args (args function)
   "Convert ARGS to their preferred forms when calling FUNCTION.
 This consults the properties `eshell-no-numeric-conversions' and
