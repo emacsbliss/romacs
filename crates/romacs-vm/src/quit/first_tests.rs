@@ -10,7 +10,11 @@ const MOMENT: Duration = Duration::from_millis(250);
 
 /// The user's keyboard: each C-g typed waits here until it is read.
 #[derive(Clone)]
-struct Keys(Arc<QuitSignal>, Arc<Mutex<Vec<InputDelivery>>>);
+struct Keys(
+    Arc<QuitSignal>,
+    // CELL(Plain)
+    Arc<Mutex<Vec<InputDelivery>>>,
+);
 
 impl Keys {
     /// Type C-g: whether it was taken instead of staying a key.
