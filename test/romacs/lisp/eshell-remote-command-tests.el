@@ -19,6 +19,10 @@
 (defvar eshell-history-file-name)
 (defvar eshell-last-dir-ring-file-name)
 (defvar eshell-virtual-targets)
+(defvar bookmark-alist)
+(defvar dired-vc-rename-file)
+(defvar hfy-tags-rmap)
+(defvar vc-dir-buffers)
 (defvar eshell-aliases-file)
 (defvar eshell-user-names)
 (defvar eshell-user-timestamp)
@@ -312,6 +316,103 @@ Do so for commands evaluated by a program, then for typed ones."
     (write-region "text\n" nil (concat tmp "/file") nil 'silent)
     (should (equal (eshell-remote-command-tests--meant-by 'find-file-noselect 0 (format "eshell-poor-mans-grep (list \"text\" \"%s/file\")" tmp))
                    (list (concat default-directory "file"))))))
+
+;; The host's disk is this one, so these say that only the host has the directory.
+(ert-deftest eshell-remote-command-quoted-directory-is-never-the-hosts ()
+  "`cd' to a quoted name that this machine lacks fails, and stays."
+  (eshell-remote-command-tests--with-mock-dir
+    (make-directory (concat tmp "/only-on-host"))
+    (let* ((there default-directory)
+           (only (lambda (is name) (and (or (file-remote-p (expand-file-name name)) (not (string-search "only-on-host" name))) (funcall is name)))))
+      (unwind-protect
+          (progn
+            (advice-add 'file-directory-p :around only)
+            (advice-add 'file-accessible-directory-p :around only)
+            (should (equal (string-replace "\n" "" (eshell-remote-command-tests--result (format "cd /:%s/only-on-host; expand-file-name x" tmp)))
+                           (concat "cd: No such directory: /:" tmp "/only-on-host" there "x"))))
+        (advice-remove 'file-directory-p only)
+        (advice-remove 'file-accessible-directory-p only)))))
+
+(ert-deftest eshell-remote-command-quoted-home-is-local ()
+  (eshell-remote-command-tests--with-mock-dir
+    (let ((process-environment (cons (concat "HOME=" tmp) process-environment)))
+      (should (equal (eshell-remote-command-tests--result "cd /:~; expand-file-name x") (concat tmp "/x"))))))
+
+(ert-deftest eshell-remote-command-compiles-the-hosts-directory ()
+  "`byte-recompile-directory' reads its argument in its log buffer and in the buffers to save."
+  (eshell-remote-command-tests--with-mock-dir
+    (write-region ";;; -*- lexical-binding: t -*-\n" nil (concat tmp "/file.el") nil 'silent)
+    (let ((noninteractive nil) (searched nil))
+      (cl-letf (((symbol-function 'save-some-buffers) (lambda (_arg pred) (with-temp-buffer (setq buffer-file-name "/x.el") (funcall pred) (setq buffer-file-name nil))))
+                ((symbol-function 'file-in-directory-p) (lambda (_file dir) (push (expand-file-name dir) searched) nil)))
+        (should (equal (seq-uniq (seq-filter (lambda (name) (string-suffix-p (concat tmp "/file.el") name))
+                                             (eshell-remote-command-tests--meant-by 'insert-file-contents 0 (format "byte-recompile-directory %s 0" tmp))))
+                       (list (concat default-directory "file.el"))))
+        (should (equal searched (list (concat "/mock:local:" tmp))))))))
+
+(ert-deftest eshell-remote-command-renames-the-hosts-file ()
+  "A buffer that visits it goes on to the host's new name."
+  (eshell-remote-command-tests--with-mock-dir
+    (write-region "text" nil (concat tmp "/a") nil 'silent)
+    (let ((dired-vc-rename-file nil) (buffer (find-file-noselect (concat default-directory "a"))))
+      (unwind-protect
+          (progn (eshell-remote-command-tests--result (format "dired-rename-file %s/a %s/b t" tmp tmp))
+                 (should (equal (buffer-file-name buffer) (concat default-directory "b"))))
+        (kill-buffer buffer)))))
+
+(ert-deftest eshell-remote-command-renames-the-hosts-directory ()
+  "Its Dired buffer goes on to the host's new name."
+  (eshell-remote-command-tests--with-mock-dir
+    (make-directory (concat tmp "/old"))
+    (let ((dired-vc-rename-file nil) (buffer (dired-noselect (concat default-directory "old"))))
+      (unwind-protect
+          (progn (eshell-remote-command-tests--result (format "dired-rename-file %s/old %s/new t" tmp tmp))
+                 (should (equal (buffer-local-value 'default-directory buffer) (concat default-directory "new/"))))
+        (kill-buffer buffer)))))
+
+(ert-deftest eshell-remote-command-writes-from-another-buffer-on-the-host ()
+  "What a function writes from a buffer of its own goes to the host's file."
+  (eshell-remote-command-tests--with-mock-dir
+    (eshell-remote-command-tests--result "echo")
+    (dolist (library '(profiler faceup loaddefs-gen bookmark gdb-mi ediff ediff-util)) (require library))
+    (let ((out (concat tmp "/out")) (written nil) (ediffed nil) (bookmark-alist nil))
+      (make-directory (concat tmp "/src"))
+      (write-region "text" nil (concat tmp "/src/file") nil 'silent)
+      (with-current-buffer (setq ediffed (get-buffer-create "ediffed")) (insert "text"))
+      (dolist (command '("(with-temp-file \"%s\" (insert \"text\"))"
+                         "profiler-write-profile (profiler-make-profile :log (make-hash-table)) %s" "faceup-write-file %s" "bookmark-write-file %s"
+                         "(loaddefs-generate (list default-directory) \"%s\" nil \"text\")" "gdb-save-window-configuration %s"
+                         "ediff-save-buffer-in-file (get-buffer \"ediffed\") %s")) ; Last: its buffer goes on to visit the file.
+        (ignore-errors (delete-file out))
+        (push (list command (seq-uniq (seq-filter (lambda (name) (and name (string-suffix-p out name)))
+                                                  (eshell-remote-command-tests--meant-by 'write-region 2 (format command out)))))
+              written))
+      (should-not (seq-remove (lambda (entry) (equal (cadr entry) (list (concat "/mock:local:" out)))) written))
+      (kill-buffer ediffed))))
+
+(ert-deftest eshell-remote-command-exports-to-the-host ()
+  (eshell-remote-command-tests--with-mock-dir
+    (require 'htmlfontify)
+    (make-directory (concat tmp "/src"))
+    (write-region "text" nil (concat tmp "/src/file") nil 'silent)
+    (let ((hfy-tags-rmap (list (list (concat tmp "/src") (make-hash-table)))))
+      (cl-letf (((symbol-function 'hfy-list-files) (lambda (_dir) '("file"))) ((symbol-function 'hfy-subtract-maps) #'ignore)
+                ((symbol-function 'hfy-prepare-index) #'ignore) ((symbol-function 'hfy-prepare-tag-map) #'ignore))
+        (should (equal (eshell-remote-command-tests--meant-by 'write-region 2 (format "htmlfontify-copy-and-link-dir %s/src %s/html" tmp tmp))
+                       (list (concat default-directory "html/file.html"))))))))
+
+(ert-deftest eshell-remote-command-moves-a-working-tree-on-the-host ()
+  (eshell-remote-command-tests--with-mock-dir
+    (require 'vc-dir)
+    (make-directory (concat tmp "/from"))
+    (let* ((buffer (generate-new-buffer "tree")) (vc-dir-buffers (list buffer)) (here default-directory))
+      (with-current-buffer buffer (setq default-directory (concat here "from/")))
+      (unwind-protect
+          (cl-letf (((symbol-function 'vc-call-backend) #'ignore) ((symbol-function 'project-forget-project) #'ignore)
+                    ((symbol-function 'project-current) #'ignore))
+            (eshell-remote-command-tests--result (format "vc-move-working-tree (quote Git) %s/from %s/to" tmp tmp))
+            (should (equal (buffer-local-value 'default-directory buffer) (concat here "to/"))))
+        (kill-buffer buffer)))))
 
 (defun eshell-remote-command-tests--complete (&rest commands)
   "Complete COMMANDS in an Eshell; return them and the names looked up."

@@ -944,20 +944,23 @@ The path separator is colon on Unix-like systems."
   (unless cd-path
     (setq cd-path (or (parse-colon-path (getenv "CDPATH"))
                       (list "./"))))
-  (cd-absolute
-   (or
-    ;; locate-file doesn't support remote file names, so detect them
-    ;; and support them here by hand.
-    ;; Nor does it keep the quote that takes one back from a remote directory.
-    (and (or (file-remote-p (expand-file-name dir))
-             (and (file-remote-p default-directory) (file-name-quoted-p dir)))
-         (file-accessible-directory-p (expand-file-name dir))
-         (expand-file-name dir))
-    (locate-file dir cd-path nil
-                 (lambda (f) (and (file-directory-p f) 'dir-ok)))
-    (if (getenv "CDPATH")
-        (error "No such directory found via CDPATH environment variable: %s" dir)
-      (error "No such directory: %s" dir)))))
+  (if (and (file-remote-p default-directory) (file-name-quoted-p dir t))
+      ;; A quoted name is this machine's, and `locate-file' drops the quote.
+      (let ((absolute-file-names-on-host nil))
+        (unless (file-directory-p dir) (error "No such directory: %s" dir))
+        (cd-absolute dir))
+    (cd-absolute
+     (or
+      ;; locate-file doesn't support remote file names, so detect them
+      ;; and support them here by hand.
+      (and (file-remote-p (expand-file-name dir))
+           (file-accessible-directory-p (expand-file-name dir))
+           (expand-file-name dir))
+      (locate-file dir cd-path nil
+                   (lambda (f) (and (file-directory-p f) 'dir-ok)))
+      (if (getenv "CDPATH")
+          (error "No such directory found via CDPATH environment variable: %s" dir)
+        (error "No such directory: %s" dir))))))
 
 (defun directory-files-recursively--collect (dir regexp include-directories
                                                  predicate follow-symlinks acc)

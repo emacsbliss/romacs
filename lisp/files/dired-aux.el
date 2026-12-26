@@ -2380,6 +2380,8 @@ Dired renames them using `vc-rename-file'."
   "Rename FILE to NEWNAME.
 Signal a `file-already-exists' error if a file NEWNAME already exists
 unless OK-IF-ALREADY-EXISTS is non-nil."
+  ;; Other buffers read them.
+  (setq file (expand-file-name file) newname (expand-file-name newname))
   (let ((file-is-dir-p (file-directory-p file)))
     (dired-handle-overwrite newname)
     (dired-maybe-create-dirs (file-name-directory newname))
@@ -2406,8 +2408,8 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
       (dired-rename-subdir file newname))))
 
 (defun dired-rename-subdir (from-dir to-dir)
-  (setq from-dir (file-name-as-directory from-dir)
-	to-dir (file-name-as-directory to-dir))
+  (setq from-dir (file-name-as-directory (expand-file-name from-dir))
+	to-dir (file-name-as-directory (expand-file-name to-dir)))
   (dired-fun-in-all-buffers from-dir nil
 			    #'dired-rename-subdir-1 from-dir to-dir)
   ;; Update visited file name of all affected buffers
@@ -2438,7 +2440,7 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
       (if (dired-in-this-tree-p (car elt) expanded-dir)
 	  ;; ELT's subdir is affected by the rename
 	  (dired-rename-subdir-2 elt dir to)))
-    (if (equal dir default-directory)
+    (if (equal expanded-dir (expand-file-name default-directory))
 	;; if top level directory was renamed, lots of things have to be
 	;; updated:
 	(progn
