@@ -676,8 +676,9 @@ impl Vm {
         let (start_byte, offset) = if self.display_state.segments(id).is_some() {
             // A clipped row has segments but no element marks.
             // Rebuild on point motion so XOf sees the true line.
-            let shown = self.display_state.shown.get(&id).and_then(|shown| shown.elements.as_ref());
-            let Some(offset) = shown.and_then(|elements| elements.at_point(point)) else { return Ok(None) };
+            let Some(shown) = self.display_state.shown.get(&id) else { return Ok(None) };
+            let end = (shown.at_zv && shown.source_end == point_byte).then_some(snapshot.text.utf8.len());
+            let Some(offset) = shown.elements.as_ref().and_then(|elements| elements.at_point(point, end)) else { return Ok(None) };
             (byte_of(key.start)?, offset)
         } else {
             let base = self.display_state.base(id);

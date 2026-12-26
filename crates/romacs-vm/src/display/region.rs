@@ -9,9 +9,9 @@
 use super::shown_rows::{Question, Walk};
 use super::shown_text::display_at;
 use crate::known::Known;
-use crate::{Result, Value, Vm};
+use crate::{Result, Value, Vm, overlay_order::{SortItem, region_keeps_order}};
 use romacs_face::{Attribute, Slot};
-use romacs_layout_input::{Extend, FaceHandle, FaceRun, TextSlice, WindowSnapshot};
+use romacs_layout_input::{BoxLine, Extend, Face, FaceHandle, FaceRun, TextSlice, WindowSnapshot};
 use std::ops::Range;
 
 /// How a conversion shows the region.
@@ -159,6 +159,15 @@ impl Region {
     pub(super) fn faces(&self) -> impl Iterator<Item = FaceHandle> { self.own.faces().chain(self.lit.faces()) }
 }
 
+/// LIT, the face OWN shows in selected, laying out as OWN does: a region
+/// laid over text moves no glyph, whatever each of the two was made of.
+pub(super) fn laid_out_as(lit: &Face, own: &Face) -> Face {
+    let mut lit = Face { foreground: lit.foreground, background: lit.background, decor: lit.decor, ..own.clone() };
+    let color = lit.decor.boxed.map(|boxed| boxed.color);
+    lit.decor.boxed = own.decor.boxed.map(|boxed| BoxLine { color: color.unwrap_or(boxed.color), ..boxed });
+    lit
+}
+
 /// Whether ATTRIBUTE of a face only paints: it moves no glyph.
 fn only_paints(attribute: Attribute) -> bool {
     matches!(attribute, Attribute::Foreground | Attribute::DistantForeground | Attribute::Background | Attribute::InverseVideo
@@ -181,13 +190,18 @@ impl Vm {
     }
 
     /// Whether the region shows over WINDOW's text at BYTES in the same
-    /// faces wherever it ends: its face moves no glyph, and no overlay of
-    /// its own priority there sets what it sets. Which of those two wins
-    /// turns on which covers the other (`compare_overlays`).
+    /// faces wherever it ends: its face moves no glyph, the overlays there
+    /// keep their order (`region_keeps_order`), and none of its own priority
+    /// sets what it sets. Which of those two wins turns on which covers the
+    /// other (`compare_overlays`).
     fn region_lies_over(&mut self, window: Value, bytes: Range<usize>) -> Result<bool> {
         let buffer = self.window(window)?.buffer;
         let table = self.display_faces_for(window, buffer)?;
-        let overlays = self.face_overlays(window, buffer, bytes)?;
+        let (items, faces): (Vec<SortItem>, Vec<Value>) = self.face_overlays(window, buffer, bytes)?.into_iter().unzip();
+        let mut equals: Vec<Value> = items.iter().zip(faces).filter(|(item, face)| item.priority == 0 && *face != Value::NIL).map(|(_, face)| face).collect();
+        equals.sort_unstable_by_key(|face| face.0);
+        equals.dedup();
+        if !region_keeps_order(items) { return Ok(false); }
         let region = self.known_symbol(Known::Region);
         let ft = self.face_table(&table);
         let sets = |face: Value| -> Vec<Attribute> {
@@ -197,7 +211,7 @@ impl Vm {
         // An end's faces are chosen one by one, in no order.
         let ordered = |attribute: &Attribute| *attribute != Attribute::Extend && region.contains(attribute);
         Ok(region.iter().all(|&attribute| only_paints(attribute))
-            && !overlays.iter().any(|&(item, face)| item.priority == 0 && face != Value::NIL && sets(face).iter().any(ordered)))
+            && !equals.into_iter().any(|face| sets(face).iter().any(ordered)))
     }
 
     /// Lay the region of WINDOW, its point at POINT, over its last text in SNAPSHOT.

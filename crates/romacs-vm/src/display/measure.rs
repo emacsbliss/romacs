@@ -1,5 +1,5 @@
 //! Element face resolution and host measurement adapters.
-use super::region::Faced;
+use super::region::{Faced, laid_out_as};
 use super::{FaceTable, Graph, OverlayCursor, WindowFaces, face_of_attrs};
 use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}, data::Object, prim::FaceKey, properties::Key};
 use romacs_face::{Attribute, BoundedDatum, Slot as FaceSlot, Value as FaceValue};
@@ -218,7 +218,7 @@ impl Vm {
     /// The face LAYERS make, selected or not.
     fn layered_faces(&self, table: &FaceTable, sources: &mut ElementFaces, layers: &Layers) -> Faced {
         if let Some(&face) = sources.layered.get(layers) { return face; }
-        let face = layers.faced(sources.lit, |layers| {
+        let mut face = layers.faced(sources.lit, |layers| {
             let layers: Vec<Value> = layers.iter().copied().filter(|&v| v != Value::NIL).collect();
             match layers.as_slice() {
                 [] => FaceHandle(0),
@@ -226,6 +226,10 @@ impl Vm {
                 _ => self.layers_face(table, &layers),
             }
         });
+        if face.lit != face.own {
+            let (own, lit) = (table.face(face.own), table.face(face.lit));
+            if !lit.lays_out_as(&own) { face.lit = table.add(laid_out_as(&lit, &own)); }
+        }
         sources.layered.insert(layers.clone(), face);
         face
     }

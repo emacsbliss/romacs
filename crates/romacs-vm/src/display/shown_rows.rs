@@ -131,9 +131,10 @@ pub(super) struct Elements {
 }
 impl Elements {
     /// The display byte an element at POINT itself shows at, as
-    /// `shown_from` places point; None where only a later one shows it.
-    pub(super) fn at_point(&self, point: i64) -> Option<usize> {
-        point_mark(&self.marks, point).filter(|mark| mark.charpos == point).map(|mark| mark.display)
+    /// `shown_from` places point, END past them all; None where only a later
+    /// one shows it.
+    pub(super) fn at_point(&self, point: i64, end: Option<usize>) -> Option<usize> {
+        point_mark(&self.marks, point).map_or(end, |mark| (mark.charpos == point).then_some(mark.display))
     }
 }
 

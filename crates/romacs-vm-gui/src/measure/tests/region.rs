@@ -48,7 +48,7 @@ fn a_region_s_end_moves_over_text_of_every_kind_without_converting_it() {
     for mark in [1, 8, 18, 27, end] {
         h.eval(&format!("(progn (goto-char 1) (push-mark {mark} t t))"));
         h.paint();
-        for point in 1..end {
+        for point in 1..=end {
             let rebuilt = count(&mut h, "windows-rebuilt");
             h.eval(&format!("(goto-char {point})"));
             h.paint();
@@ -56,7 +56,7 @@ fn a_region_s_end_moves_over_text_of_every_kind_without_converting_it() {
             assert!(hidden || count(&mut h, "windows-rebuilt") == rebuilt, "mark {mark}, point {point}: the text was converted again");
         }
     }
-    assert_eq!(selected(&mut h), ["t", ""], "from the text's end to its last character");
+    assert_eq!(selected(&mut h), ["", ""], "from the text's end to itself");
 }
 
 /// Two windows on one buffer: the selected one alone shows the region, to
@@ -80,7 +80,8 @@ fn the_region_is_the_selected_window_s_to_its_own_point() {
 }
 
 /// Which of the region and an overlay of its priority shows turns on
-/// which covers the other, so on where the region ends.
+/// which covers the other, so on where the region ends; and a region can
+/// swap two such overlays that cross. Flymake's marks do neither.
 #[test]
 fn an_overlay_of_the_region_s_priority_shows_where_the_region_covers_it() {
     let mut h = with_text(r##"(insert "abcdefgh\n") (overlay-put (make-overlay 3 6) 'face '(:background "#506070"))
@@ -90,4 +91,51 @@ fn an_overlay_of_the_region_s_priority_shows_where_the_region_covers_it() {
         h.paint();
         assert_eq!(selected(&mut h)[0], shown, "point {point}");
     }
+    for (first, second, reused) in [
+        ("(make-overlay 1 7) '(:underline \"#a00000\") '(nil . 45)", "(make-overlay 3 8) '(:underline \"#0000a0\") nil", false),
+        ("(make-overlay 2 7) '(:underline \"#a00000\") '(nil . 45)", "(make-overlay 3 6) '(:underline \"#0000a0\") '(nil . 46)", true),
+    ] {
+        h.eval(&format!(r"(progn (deactivate-mark) (remove-overlays)
+          (dolist (mark (list (list {first}) (list {second})))
+            (overlay-put (car mark) 'face (nth 1 mark)) (overlay-put (car mark) 'priority (nth 2 mark)))
+          (goto-char 2) (push-mark 2 t t))"));
+        h.paint();
+        let rebuilt = count(&mut h, "windows-rebuilt");
+        for point in [9, 5, 10, 4, 8, 3] {
+            h.eval(&format!("(goto-char {point})"));
+            h.paint();
+        }
+        assert_eq!(count(&mut h, "windows-rebuilt") == rebuilt, reused, "{first}, {second}");
+    }
+}
+
+/// A face given as a string, the default face, a face's box and a chip lay
+/// their text out as they do unselected, wherever that is asked, and show
+/// the region's colour.
+#[test]
+fn text_takes_the_same_room_selected() {
+    let mut h = with_text(r##"
+      (insert "a" (propertize "BIG" 'face "hosted-big") "b\n" (propertize "W" 'display (propertize "WW" 'face "hosted-big")) "\n"
+        (propertize "box" 'face '(:box (:line-width 3 :style released-button) :background "#405060")) (propertize "plain" 'face 'default) "\n"
+        "on " (propertize "chip" 'romacs-block '(romacs-block :id c :face (:background "#304050") :extent inline :pad 5 :gap 7)) " and\n")"##);
+    // Boxes keep room in a window system alone.
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    // Without the colour a selected newline gives the rest of its row.
+    let text = |h: &mut Hosted| { let mut glyphs = h.paint().glyphs; glyphs.retain(|glyph| glyph.0 != '\t'); glyphs };
+    let size = "(list (window-text-pixel-size) (progn (goto-char (point-max)) (posn-x-y (posn-at-point))))";
+    let own = (text(&mut h), h.eval(size));
+    let chip = own.0.iter().position(|glyph| glyph.0 == 'c').unwrap();
+    let (before, first) = (own.0[chip - 1], own.0[chip]);
+    let room = first.1 - before.1 - before.3;
+    assert!((room - 12.0).abs() < 0.5, "the chip's gap and pad take {room} pixels");
+    h.eval("(progn (goto-char 1) (push-mark 1 t t))");
+    let end: usize = h.eval("(point-max)").parse().unwrap();
+    for point in 2..=end {
+        h.eval(&format!("(goto-char {point})"));
+        assert_eq!(text(&mut h), own.0, "point {point}");
+    }
+    assert_eq!(h.eval(size), own.1);
+    let shown = selected(&mut h);
+    assert!(shown[0].contains("on chip and"), "{shown:?}");
 }

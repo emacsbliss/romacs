@@ -29,7 +29,7 @@ impl OverlayCursor {
     /// newest insertion, hence first among overlays starting here.
     pub(in crate::display) fn add_region(&mut self, range: Range<usize>, face: Value) {
         let item = SortItem { overlay: Value::NIL, start: range.start, end: range.end,
-            priority: 0, secondary: 100, inserted: u64::MAX };
+            priority: 0, secondary: overlay_order::REGION, inserted: u64::MAX };
         let index = self.items.partition_point(|(other, _)| other.start < item.start);
         self.items.insert(index, (item, face));
         self.rewind();
@@ -132,6 +132,38 @@ mod tests {
         assert_eq!(hidden.layers_at(5, 20), (vec![b.1, a.1], 10));
         let mut absent = OverlayCursor::new(vec![b, a]);
         assert_eq!(absent.layers_at(5, 20), (vec![a.1, b.1], 10));
+    }
+
+    /// Every three overlays on five places, of two priorities and two
+    /// secondary ones, and every region: where `region_keeps_order` says
+    /// so, the region only comes between the others, under those with a
+    /// priority. Flymake's marks (secondary 45) that nest qualify.
+    #[test]
+    fn a_region_only_comes_between_overlays_that_keep_their_order() {
+        let ranges: Vec<Range<usize>> = (0..5).flat_map(|start| (start + 1..5).map(move |end| start..end)).collect();
+        let kinds: Vec<_> = ranges.iter().flat_map(|range| [(0, 0), (0, 45), (1, 0), (1, 45)].map(|(p, s)| (range.clone(), p, s))).collect();
+        let region_face = Value::TRUE;
+        let (mut kept, mut moved) = (0, 0);
+        for (i, a) in kinds.iter().enumerate() { for b in &kinds { for c in kinds.iter().skip(i % 3).step_by(3) {
+            let items: Vec<_> = [a, b, c].into_iter().enumerate().map(|(id, (range, p, s))| overlay(id, range.clone(), *p, *s)).collect();
+            let keeps = overlay_order::region_keeps_order(items.iter().map(|item| item.0).collect());
+            let mut without = OverlayCursor::new(items.clone());
+            for region in &ranges {
+                let mut with = OverlayCursor::new(items.clone());
+                with.add_region(region.clone(), region_face);
+                for at in region.clone() {
+                    let (layers, _) = without.layers_at(at, 5);
+                    let (merged, _) = with.layers_at(at, 5);
+                    let place = merged.iter().position(|&face| face == region_face).unwrap();
+                    let same = merged.iter().copied().filter(|&face| face != region_face).eq(layers) && place >= without.above_region();
+                    assert!(same || !keeps, "{a:?} {b:?} {c:?}, region {region:?} at {at}");
+                    if same { kept += 1 } else { moved += 1 }
+                }
+            }
+        } } }
+        assert!(kept > 0 && moved > 0, "{kept} {moved}");
+        let nested = [overlay(0, 0..9, 0, 45), overlay(1, 2..5, 0, 45), overlay(2, 2..5, 0, 46), overlay(3, 9..12, 0, 45), overlay(4, 4..12, 1, 0)];
+        assert!(overlay_order::region_keeps_order(nested.map(|item| item.0).to_vec()));
     }
 
     #[test]
