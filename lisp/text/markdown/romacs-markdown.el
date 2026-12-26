@@ -117,6 +117,12 @@ Where elements nest, the inner one's face comes first in the text's
                 :value-type (choice face (const :tag "None" nil)))
   :group 'romacs-markdown)
 
+(defconst romacs-markdown--task-faces
+  '((task-checked . romacs-ui-success)
+    (task-unchecked . romacs-ui-info)
+    (task-done-text . romacs-ui-muted))
+  "Extra task faces in Markdown files.  Rendered strings keep just `task'.")
+
 (defvar-local romacs-markdown--link-display-managed nil
   "Non-nil in buffers whose link display follows
 `romacs-markdown-link-descriptive'.")
