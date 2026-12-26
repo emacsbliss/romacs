@@ -214,3 +214,16 @@ fn a_prompt_after_a_stray_lead_byte_shows_at_once() {
     let actual: Vec<String> = values("prompt", &cases).into_iter().map(printed).collect();
     assert_eq!(actual, ["(4194196 62 32)"]);
 }
+
+/// A terminal's end gives what was held of a character, as a pipe's does.
+#[test]
+fn a_terminal_s_end_gives_the_cut_character() {
+    let end = |coding: &str, bytes: &str| format!(r#"(with-temp-buffer
+        (let ((p (make-process :name "end" :buffer (current-buffer) :command '("sh" "-c" "printf 'a{bytes}'")
+                               :connection-type 'pty :coding '{coding} :noquery t :sentinel #'ignore)))
+          (romacs-test-wait p)
+          (append (buffer-string) nil)))"#);
+    let cases = [end("gbk", r"\\326"), end("utf-8", r"\\316")];
+    let actual: Vec<String> = values("terminal", &cases).into_iter().map(printed).collect();
+    assert_eq!(actual, ["(97 4194262)", "(97 4194254)"]);
+}

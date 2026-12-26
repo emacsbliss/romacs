@@ -22,6 +22,13 @@ impl Leaf<'_> {
             Ok(bytes) => bytes,
             Err(error) => {
                 let errno = error.raw_os_error().unwrap_or(libc::EIO);
+                // A PTY ends so, for as long as nobody has it open. What was
+                // held is given first; the next read reports the end.
+                let held = if errno == libc::EIO { std::mem::take(&mut channel.carryover) } else { Vec::new() };
+                if !held.is_empty() {
+                    let text = self.process_decode(proc, &held, true)?;
+                    return Ok(self.cons(Value::expect_fixnum(held.len()), text));
+                }
                 return Ok(self.cons(Value::expect_fixnum(-1), Value::expect_fixnum(errno)));
             }
         };
