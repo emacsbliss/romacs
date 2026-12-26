@@ -4303,7 +4303,14 @@ This finishes the change group by accepting its changes as final."
 
 (defun cancel-change-group (handle)
   "Finish a change group made with `prepare-change-group' (which see).
-This finishes the change group by reverting all of its changes."
+This finishes the change group by reverting all of its changes.
+A buffer that visits a file and is unmodified is left as it is, for its
+text is the file's: it was reverted or saved within the group."
+  (dolist (elt handle)
+    (when (with-current-buffer (or (buffer-base-buffer (car elt)) (car elt))
+            (and buffer-file-name (not (buffer-modified-p))))
+      (accept-change-group (list elt))
+      (setq handle (remq elt handle))))
   (dolist (elt handle)
     (with-current-buffer (car elt)
       (setq elt (cdr elt))
