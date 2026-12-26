@@ -78,7 +78,13 @@ fn light_out_of_sight_asks_for_nothing() {
         let [in_its_box, beside_its_box] = [5.0, 50.0].map(|x| BoxLight { within: round(x), ..light(seen, once) });
         let around = Some(RoundBox { bounds: Rect::new(5.0, 5.0, 70.0, 20.0), radius: 4.0, edge: false });
         let scrolled_away = BoxLight { within: around, ..under_another_window.clone() };
+        let (width, wide) = (W as f32, |x| Rect::new(x, 10.0, 40.0, 10.0));
+        let past_the_edge = Some(RoundBox { bounds: Rect::new(width + 5.0, 5.0, 40.0, 20.0), radius: 4.0, edge: false });
+        let across_the_edge = BoxLight { clip: Rect::new(0.0, 0.0, 2.0 * width, 40.0), ..light(wide(width - 20.0), once) };
+        let shown_past_the_edge = BoxLight { within: past_the_edge, ..across_the_edge.clone() };
         assert_ne!(asked(light(seen, once), false), Ask::default());
+        assert_ne!(asked(across_the_edge, false), Ask::default());
+        assert_eq!(asked(shown_past_the_edge, false), Ask::default(), "shown only beside the frame, which it reaches into");
         assert_ne!(asked(in_its_box, false), Ask::default());
         assert_eq!(asked(beside_its_box, false), Ask::default(), "cut away by the box it is in");
         assert_eq!(asked(scrolled_away, false), Ask::default(), "out of sight in a box that shows in part");

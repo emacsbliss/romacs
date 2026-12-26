@@ -21,6 +21,12 @@ pub(super) struct FrameLights {
     pub(super) leaving: bool,
 }
 
+/// What A and B have in common, with a side of no length or less for nothing.
+fn common(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    Rect::new(x, y, a.right().min(b.right()) - x, a.bottom().min(b.bottom()) - y)
+}
+
 /// The box of LIGHT in PARAMS' target, without its colour: none where no
 /// pixel of it is drawn, but for what the round corners of its box take.
 fn instance(light: &BoxLight, params: &FrameParams<'_>) -> Option<BoxInstance> {
@@ -28,11 +34,10 @@ fn instance(light: &BoxLight, params: &FrameParams<'_>) -> Option<BoxInstance> {
     let bounds = snapped(light.bounds, params);
     let clip = Rect { x: light.clip.x + dx, y: light.clip.y + dy, ..light.clip };
     let scale = params.device_scale.get();
-    let device = Rect::new(bounds.x * scale, bounds.y * scale, bounds.width * scale, bounds.height * scale);
     let (within, inner) = light.within.map_or((bounds, -1.0), |outer| inside(&outer, params));
-    // Upright boxes that overlap two by two all do.
-    let seen = bounds.intersects(&clip) && bounds.intersects(&within) && within.intersects(&clip);
-    if !seen || !device.intersects(&params.drawable) { return None; }
+    let shown = common(common(bounds, clip), within);
+    let device = Rect::new(shown.x * scale, shown.y * scale, shown.width * scale, shown.height * scale);
+    if shown.width <= 0.0 || shown.height <= 0.0 || !device.intersects(&params.drawable) { return None; }
     Some(BoxInstance { bounds: sides(bounds), clip: sides(clip), within: sides(within), radii: [light.radius, inner], fill: [0; 4], edge: [0; 4], rail: [0; 4] })
 }
 
