@@ -33,6 +33,11 @@ class Runner(unittest.TestCase):
         self.assertEqual(python_tests.test_files(self.root),
                          ['scripts/b_test.py', 'scripts/test-c.py', 'tools/test_a.py'])
 
+    def test_unstaged_deletion_of_a_new_suite_can_leave_no_net_change(self):
+        self.write('tools/test_added.py', 'import unittest')
+        (self.root / 'tools/test_added.py').unlink()
+        self.assertEqual(python_tests.test_files(self.root), [])
+
     def test_an_owner_that_does_not_name_its_file_is_refused(self):
         self.write('runner.rs', 'Command::new("python3").args(["-m", "unittest", "test_owned"])')
         with mock.patch.dict(python_tests.ELSEWHERE, {'tools/test_owned.py': 'runner.rs'}, clear=True):

@@ -83,10 +83,9 @@ class Row(NamedTuple):
 def test_files(root, edits=()):
     """Tracked unittest files, accounting for additions and deletions among EDITS."""
     listed = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z']).split(b'\0')
-    changed = set(edits)
-    return sorted(path for path in changed.union(map(os.fsdecode, listed))
+    return sorted(path for path in set(edits).union(map(os.fsdecode, listed))
                   if NAME.search(path) and not path.startswith(OUTSIDE)
-                  and (path not in changed or (root / path).is_file())
+                  and (root / path).is_file()
                   and 'unittest' in (root / path).read_text(errors='replace'))
 
 
