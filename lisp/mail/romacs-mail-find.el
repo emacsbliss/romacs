@@ -160,15 +160,28 @@ nothing yet, where only a term after POINT starts."
   (or (seq-find (pcase-lambda (`(,start . ,end)) (< start point (1+ end))) (cdr (romacs-mail-find--scan string)))
       (cons point point)))
 
+(defun romacs-mail-find--field (string)
+  "Return (INHERITED-PREFIX . TERM) for completion at the end of STRING.
+Inside an address group only names and addresses can be completed."
+  (pcase-let* ((`(,group . ,terms) (romacs-mail-find--scan string))
+               (term (if (eq (cdar terms) (length string)) (substring string (caar terms)) "")))
+    (unless (and group (or (romacs-mail-find--key term) (member (downcase term) '("and" "or" "not" "*"))))
+      (cons (and group (concat group ":")) term))))
+
 (defun romacs-mail-find--unquoted (value)
   "What VALUE, a term's as typed, says: without quotes, the last not typed yet too."
   (if (not (string-prefix-p "\"" value)) value
     (let ((end (romacs-mail-find--quote-end value 0)))
       (replace-regexp-in-string "\\\\\\(\\(?:.\\|\n\\)?\\)" "\\1" (substring value 1 (and end (1- end)))))))
 
-(defun romacs-mail-find--term (key value)
-  "The term of KEY, with its colon, for VALUE: quoted where it would be cut."
-  (concat key (if (string-match-p romacs-mail-find--word-end value) (romacs-mail-quote value) value)))
+(defun romacs-mail-find-term (key value)
+  "The term of KEY, with its colon, that finds VALUE: quoted where it would be
+cut.  An address that does not read as a whole one, its domain without a dot
+or a blank or a quote in it, is put in angle brackets."
+  (let ((value (if (and (member (romacs-mail-find--key key) '("from" "to")) (string-match-p "[ \t\n\r\"]\\|@[^.@]*\\'" value))
+                   (concat "<" value ">")
+                 value)))
+    (concat key (if (string-match-p romacs-mail-find--word-end value) (romacs-mail-quote value) value))))
 
 (defun romacs-mail-find--matching (text candidates)
   "CANDIDATES holding TEXT anywhere, whatever its case or accents, in their order."
@@ -184,7 +197,7 @@ values; anything else to the prefixes it is part of."
     (if (null key)
         (and (not (string-search ":" field))
              (seq-filter (lambda (k) (and (not (equal k field)) (string-prefix-p field k))) romacs-mail-find--keywords))
-      (mapcar (lambda (value) (romacs-mail-find--term key value))
+      (mapcar (lambda (value) (romacs-mail-find-term key value))
               (pcase (romacs-mail-find--key field)
                 ((or "from" "to") (mapcar (lambda (p) (gethash "address" p)) people))
                 ((or "tag" "is") (romacs-mail-find--matching text tags))
@@ -195,7 +208,8 @@ values; anything else to the prefixes it is part of."
   "The text a `from:'/`to:' FIELD asks people for, or nil.  Those asked for
 by none are the ones with the most mail."
   (and (member (romacs-mail-find--key field) '("from" "to"))
-       (romacs-mail-find--unquoted (cdr (romacs-mail-find--parts field)))))
+       ;; The brackets of `romacs-mail-find-term' are no part of it.
+       (string-trim (romacs-mail-find--unquoted (cdr (romacs-mail-find--parts field))) "<" ">")))
 
 (defun romacs-mail-find-query-tags (query)
   "Return positive `tag:NAME' values searched by QUERY."
@@ -208,28 +222,30 @@ by none are the ones with the most mail."
 ;;; People, fetched as they are typed
 
 (defvar-local romacs-mail-find--people nil
-  "In a query minibuffer: hash table from typed text to the people found for
-it, `wait' while asked, or, with none found, the buffer's modified tick then.")
+  "In a query minibuffer: hash table from (FIELD . TEXT), as typed, to the
+people found for it, `wait' while asked, or, with none found, the buffer's
+modified tick then.")
 
-(defun romacs-mail-find--people (text minibuffer)
+(defun romacs-mail-find--people (field text minibuffer)
   "The people for TEXT, as hash tables, or nil until the daemon answers;
-then MINIBUFFER's completions are shown again.  It also finds none before
+then MINIBUFFER's completions are shown again.  FIELD, \"from\" or \"to\", says
+where they are to be, or nil for anywhere.  The daemon also finds none before
 it has read its address book: it is asked again once what is typed changes."
   (with-current-buffer minibuffer
     (let* ((table (or romacs-mail-find--people
                       (setq romacs-mail-find--people (make-hash-table :test #'equal))))
-           (found (gethash text table)))
+           (asked (cons field text)) (found (gethash asked table)))
       (cond
        ((vectorp found) (append found nil))
        ((or (eq found 'wait) (eql found (buffer-chars-modified-tick))) nil)
        (t
-        (puthash text 'wait table)
+        (puthash asked 'wait table)
         (romacs-mail-request
-         "addresses" (romacs-agent-rpc-object "text" text "limit" 30)
+         "addresses" (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))
          (lambda (result err)
            (when (buffer-live-p minibuffer)
              (let ((people (and (not err) (hash-table-p result) (gethash "addresses" result))))
-               (puthash text (if (length> people 0) people (buffer-chars-modified-tick minibuffer)) table))
+               (puthash asked (if (length> people 0) people (buffer-chars-modified-tick minibuffer)) table))
              (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh minibuffer)))))
         nil)))))
 
@@ -265,25 +281,24 @@ that asks it."
          (let ((term (romacs-mail-find--term-at (concat string suffix) (length string))))
            `(boundaries ,(car term) . ,(- (cdr term) (length string)))))
         (_
-         (pcase-let* ((`(,group . ,terms) (romacs-mail-find--scan string))
-                      (term (if (eq (cdar terms) (length string)) (substring string (caar terms)) "")))
-           (unless (and group (or (romacs-mail-find--key term) (member (downcase term) '("and" "or" "not" "*"))))
-             ;; Complete a group member as a full term.  Its prefix is
-             ;; already in the query, so omit it from the replacement.
-             (let* ((prefix (and group (concat group ":")))
-                    (field (concat prefix term))
-                    (text (romacs-mail-find--people-text field))
-                    (people (and text (romacs-mail-find--people text (current-buffer))))
-                    (tags (and (member (romacs-mail-find--key field) '("tag" "is")) (romacs-mail-known-tags)))
-                    (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
-               (when prefix
-                 (setq all (mapcar (lambda (cand) (substring cand (length prefix))) all)))
-               (setq typed (or text ""))
-               (cl-loop for cand in all for person in people do (puthash cand (gethash "name" person) names))
-               (pcase action
-                 ('nil (if (member term all) t term))
-                 ('t (if pred (seq-filter pred all) all))
-                 ('lambda (and (member term all) t)))))))))))
+         (when-let* ((input (romacs-mail-find--field string)))
+           ;; Format a full term, omitting the inherited prefix only
+           ;; from what replaces the member in the query.
+           (let* ((prefix (car input)) (term (cdr input))
+                  (field (concat prefix term))
+                  (key (romacs-mail-find--key field))
+                  (text (romacs-mail-find--people-text field))
+                  (people (and text (romacs-mail-find--people key text (current-buffer))))
+                  (tags (and (member key '("tag" "is")) (romacs-mail-known-tags)))
+                  (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
+             (when prefix
+               (setq all (mapcar (lambda (cand) (substring cand (length prefix))) all)))
+             (setq typed (or text ""))
+             (cl-loop for cand in all for person in people do (puthash cand (gethash "name" person) names))
+             (pcase action
+               ('nil (if (member term all) t term))
+               ('t (if pred (seq-filter pred all) all))
+               ('lambda (and (member term all) t))))))))))
 
 ;; The table matched its candidates itself (the daemon, people by name):
 ;; this style shows them unfiltered, wherever the user's styles would
@@ -304,7 +319,7 @@ that asks it."
                                        "Mail query terms as their table found them."))
 (add-to-list 'completion-category-defaults '(romacs-mail-query (styles romacs-mail-find--style)))
 
-(defconst romacs-mail-find--hints '("ann budget: same message" "ann or bob: either" "bud*: budget")
+(defconst romacs-mail-find--hints '("ann budget: same message" "from:ann or from:bob" "bud*: budget")
   "What is said where a query is asked for and nothing is typed, first things
 first.")
 
@@ -389,22 +404,28 @@ the window it filters, none of its rows covered, and no candidate count:
 (defvar-local romacs-mail-find--note nil
   "In one over a field, what its text finds, said at its right; else nil.")
 
-(defun romacs-mail-find-status (text &optional minibuffer)
+(defun romacs-mail-find-status (text &optional minibuffer error)
   "Show TEXT before MINIBUFFER's prompt (the current buffer's by default), or
 at the right of the field it is over: what the query typed so far finds, as
-`romacs-counted' says it, or \"...\" while that is asked."
+`romacs-counted' says it, or \"...\" while that is asked.  An ERROR, which may
+be long, is said after the input, which stays where it was."
   (let ((minibuffer (or minibuffer (current-buffer))))
     (when (buffer-live-p minibuffer)
       (with-current-buffer minibuffer
         (if romacs-mail-find--note
-            (progn (setq romacs-mail-find--note (propertize text 'face 'romacs-ui-muted))
+            (progn (setq romacs-mail-find--note (propertize (romacs-mail-truncate-width text 40) 'face 'romacs-ui-muted))
                    (romacs-ui-field-draw-note))
           (unless (overlayp romacs-mail-find--status)
-            (setq romacs-mail-find--status (make-overlay (point-min) (point-min)))
+            (setq romacs-mail-find--status (make-overlay (point-min) (point-max) nil nil t))
             (overlay-put romacs-mail-find--status 'priority 10))
+          (move-overlay romacs-mail-find--status (point-min) (point-max))
           (overlay-put romacs-mail-find--status 'before-string
-                       (if (string-empty-p text) ""
-                         (concat (propertize text 'face 'romacs-mail-count) "  "))))))))
+                       (cond (error (make-string (string-width (or (overlay-get romacs-mail-find--status 'before-string) "")) ?\s))
+                             ((string-empty-p text) "")
+                             (t (concat (propertize text 'face 'romacs-mail-count) "  "))))
+          (overlay-put romacs-mail-find--status 'after-string
+                       (and error (concat (propertize "  " 'cursor t)
+                                          (propertize (romacs-mail-truncate-width error 40) 'face 'romacs-mail-count)))))))))
 
 (defun romacs-mail-find-combine-query (base filter)
   "Combine BASE query and optional FILTER into the effective mail query."

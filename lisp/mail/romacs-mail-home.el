@@ -131,7 +131,7 @@ on, else `built', or nil when it is unknown."
 
 (defun romacs-mail-home--tag (tag threads waits)
   "The item of TAG, a dot in its colour, and THREADS, unless that WAITS."
-  (romacs-page-item (concat "tag:" tag) tag
+  (romacs-page-item (romacs-mail-find-term "tag:" tag) tag
                     ;; The tag's face has a background too, that of a list's chips.
                     :icon (propertize "●" 'face (list :foreground (face-foreground (romacs-mail-tag-face tag) nil t)))
                     :note (romacs-mail-home--short-count threads) :state (and waits 'pending)
