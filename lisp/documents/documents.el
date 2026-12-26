@@ -86,6 +86,7 @@ visited file is checked against it before that."
 (defvar-local documents--title nil "The document's title, once known.")
 (defvar-local documents--labels 'unknown "The pages' labels, or `unknown'.")
 (defvar-local documents--outline 'unknown "The document's outline, or `unknown'.")
+(defvar-local documents--saved-place nil "Last committed (ID FILE PAGE) for this view.")
 (defvar-local documents--identity nil "The document's identity in the notes store.")
 (defvar-local documents--notes nil "The document's notes.")
 (defvar-local documents--marks nil "Passages pointed at: each (PAGE RECT), in points.")
@@ -233,7 +234,7 @@ The width leaves a column for the line's end, which would truncate it."
 
 (defun documents--close ()
   "Let go of this buffer's view."
-  (setq documents--pending nil documents--sequence 0 documents--pages nil)
+  (setq documents--pending nil documents--sequence 0 documents--pages nil documents--saved-place nil)
   (when documents--id
     (setq documents--views (assq-delete-all documents--id documents--views))
     (romacs-surface-destroy documents--id)
@@ -315,23 +316,25 @@ Where it was to open stays if a password can still open it there."
     (documents-store-adopt buffer-file-name documents--identity)
     (setq documents--notes (documents-store-notes documents--identity))))
 
-(defun documents--leave ()
-  "Record the page this document is at."
-  (when (and documents--identity documents--pages buffer-file-name)
-    (documents-store-visit documents--identity buffer-file-name (documents--title) (documents-current-page))))
-
-(defun documents--leave-safely ()
-  "Record this document's place, reporting any database error without stopping."
-  (condition-case err (documents--leave)
-    (error (message "Documents: could not save place of %s: %s"
-                    (or buffer-file-name (buffer-name)) (error-message-string err)))))
+(defun documents--leave (&optional buffers)
+  "Save changed places in BUFFERS, defaulting to this document."
+  (let (pending)
+    (dolist (buffer (or buffers (list (current-buffer))))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (when (and documents--identity documents--pages buffer-file-name)
+            (let ((place (list documents--identity buffer-file-name (documents-current-page))))
+              (unless (equal place documents--saved-place)
+                (push (list buffer place (documents--title) documents-database) pending)))))))
+    (pcase-dolist (`(,documents-database . ,visits) (seq-group-by #'cadddr (nreverse pending)))
+      (dolist (visit (documents-store--save-places visits))
+        (when (buffer-live-p (car visit))
+          (with-current-buffer (car visit) (setq documents--saved-place (cadr visit))))))))
 
 (defun documents--leave-all ()
   "Record the page each document is at."
   (setq documents--place-timer nil)
-  (dolist (buffer (buffer-list))
-    (with-current-buffer buffer
-      (when (derived-mode-p 'documents-mode) (documents--leave-safely)))))
+  (documents--leave (buffer-list)))
 
 (defun documents--leave-soon ()
   "Record the pages documents are at once Romacs is idle."
@@ -707,7 +710,7 @@ A document no longer at FILE opens where it was opened since
 
 (defun documents--forget ()
   "Record this document's place, and let go of its view."
-  (unwind-protect (documents--leave-safely) (documents--close)))
+  (unwind-protect (documents--leave) (documents--close)))
 
 (defun documents--revert (&rest _)
   "Show this document as its file is now."
