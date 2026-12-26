@@ -714,7 +714,19 @@ cursor is on."
             (select-window window)
             (minibuffer-with-setup-hook (lambda () (setq place (funcall romacs-complete-position)))
               (library-ui-tests--keys keys))
-            (should (equal place `((search) ,window)))))))))
+            (should (equal (take 2 place) `((search) ,window)))))))))
+
+;; Defect: what is typed is not as large as the search line it is typed over, or
+;; the next prompt's text is so too.
+(ert-deftest library-ui-a-search-is-typed-as-large-as-its-page ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let* ((amounts nil)
+           (note (lambda () (push (and text-scale-mode (cons text-scale-mode-amount (and (assq 'default face-remapping-alist) t))) amounts)))
+           (minibuffer-setup-hook (append minibuffer-setup-hook (list note))))
+      (library-ui-tests--keys "/ C-g")
+      (text-scale-set 2)
+      (library-ui-tests--keys "/ C-g M-: 1 RET")
+      (should (equal (nreverse amounts) '(nil (2 . t) nil))))))
 
 (ert-deftest library-ui-click-on-the-search-line-keeps-the-selection ()
   (library-ui-tests--with (library-ui-tests--books 3)
