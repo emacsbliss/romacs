@@ -126,7 +126,7 @@ fn dispatch(cx: &mut Leaf<'_>, file: Value, mode: i64, then: crate::prim::Then) 
     // make_lock_file_name: Fexpand_file_name, then the Lisp naming.
     super::fileio::expanding(cx, file, lock_name_expanded, vec![Value::expect_fixnum(mode)])
 }
-/// lock_file's Fexpand_file_name: a buffer's truename may be `~/NAME`, and
+/// `lock_file`'s `Fexpand_file_name`: a buffer's truename may be `~/NAME`, and
 /// visits are found by their whole names.
 fn unlocked_name_expanded(cx: &mut Leaf<'_>, name: Value, _: &[Value]) -> Next {
     supersession(cx, Value::NIL, &[name, Value::NIL])
