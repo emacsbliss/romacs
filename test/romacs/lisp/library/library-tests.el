@@ -1351,7 +1351,15 @@ The player goes on by itself, and nothing is saved between."
         ;; So is what was played to its end and started again meanwhile.
         (setq library--left (list (list #'library--part-begun id "3.mp4" 0 (+ now 40)) (list #'library--part-played id "3.mp4" (+ now 30))))
         (library--save-left)
-        (should (equal (kept "3.mp4") '(nil 0.0 2650.0))))))))
+        (should (equal (kept "3.mp4") '(nil 0.0 2650.0)))
+        ;; One opened as a file, from anywhere, is started as well.
+        (should (car (kept "2.mp4")))
+        (cl-letf (((symbol-function 'float-time) (lambda (&rest _) (+ now 400))) ((symbol-function 'library--track) #'ignore))
+          (with-temp-buffer
+            (setq major-mode 'romacs-media-mode buffer-file-name (concat path "2.mp4"))
+            (let ((noninteractive nil)) (library--visited))
+            (setq buffer-file-name nil)))
+        (should-not (car (kept "2.mp4"))))))))
 
 ;; Defect: the page chooses one episode, and what is opened is the first.
 (ert-deftest library-open-goes-on-when-the-last-file-is-gone ()

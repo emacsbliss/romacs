@@ -17,6 +17,7 @@
 (require 'romacs-list)
 (require 'romacs-quantity)
 (require 'romacs-theme)
+(require 'romacs-truncate)
 (require 'romacs-ui-card)
 (require 'romacs-ui-faces)
 
@@ -179,6 +180,14 @@ As its font has them, in whole pixels, and not as it was asked for."
             ((< dt 172800) "yesterday")
             ((< dt 604800) (format-time-string "%A" (seconds-to-time ts)))
             (t (format "%dd ago" (floor dt 86400)))))))
+
+(defun library-ui--fitting (pieces room)
+  "The first of PIECES that fit in ROOM columns, as \"S1 E4 · 14:30\".
+None is there in part, but for the first."
+  (cl-flet ((first (n) (string-join (take n pieces) " · ")))
+    (let ((n (length pieces)))
+      (while (and (> n 1) (> (string-width (first n)) room)) (cl-decf n))
+      (romacs-truncate (first n) room))))
 
 (defun library-ui--place-text (item)
   "Where ITEM was left, to read, or nil: of a series \"S1 E4 · 12:30\".

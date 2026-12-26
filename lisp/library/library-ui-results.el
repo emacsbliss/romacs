@@ -141,7 +141,7 @@ out again, in a way that takes several times as long for each key."
   "Where ITEM was left, or a check mark when it is done, or nil."
   (if (plist-get item :done) (library-ui-results--icon 'library-done layout 'library-ui-muted)
     (when-let* ((place (library-ui--place-text item)))
-      (library-ui--muted (romacs-truncate place 15)))))
+      (library-ui--muted (library-ui--fitting (split-string place " · ") 17)))))
 
 (defun library-ui-results-line (item layout)
   "ITEM's line, as LAYOUT has it."

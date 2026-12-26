@@ -1009,6 +1009,17 @@ over the results that come after it."
         (library-ui-tests--keys "M-<")
         (should (equal keys (funcall header one)))))))
 
+(ert-deftest library-ui-a-place-with-no-room-loses-whole-pieces ()
+  "Of a card in a narrow window, and of a result, never half of a time."
+  (library-ui-tests--with nil
+    (let ((item `(:id "x" :title "Drawing" :type course :path "/c/" :opened ,(- (float-time) 18100)
+                      :place ((filename . "/c/Part 1/12 Rope.mp4") (time . 600) (duration . 2650) (parts-count . 9)))))
+      (cl-flet ((line (width) (substring-no-properties (nth 1 (plist-get (library-ui-home--card item width nil) :lines)))))
+        (should (equal (line 40) "lesson 12 · 10:00 · 5h ago"))
+        (should (equal (line 29) "lesson 12 · 10:00"))
+        (should (equal (line 20) "lesson 12")))
+      (should (equal (substring-no-properties (library-ui-results--place item nil)) "lesson 12 · 10:00")))))
+
 (ert-deftest library-ui-home-in-a-narrow-window ()
   "Each card is a line of its own, no wider than the window."
   (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0)
