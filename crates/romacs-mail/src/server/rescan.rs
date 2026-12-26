@@ -3,7 +3,7 @@
 
 use super::{SharedState, WriteCmd};
 use crate::db::fast_index::{FastIndex, ThreadFacts};
-use crate::db::index::index_maildir;
+use crate::db::index::index_maildir_pass;
 use crate::db::schema::open_reader;
 use crate::lock;
 use crate::model::{IndexStatus, IndexingProgress, MailConfig, MailError};
@@ -79,7 +79,7 @@ pub(super) fn run_index_pass(
     failure: &mut Option<String>,
 ) {
     let emitted_progress = AtomicBool::new(false);
-    let res = index_maildir(conn, cfg, |done, total| {
+    let res = index_maildir_pass(conn, cfg, quiet, |done, total| {
         if quiet && total == 0 {
             return;
         }

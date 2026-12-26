@@ -53,7 +53,7 @@ pub struct ParsedForIndex {
 }
 
 /// Addresses from all the From, To and Cc headers, including groups.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Mailboxes {
     /// From.
     pub from: Vec<Addr<'static>>,
