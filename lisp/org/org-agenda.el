@@ -7039,7 +7039,7 @@ Any match of REMOVE-RE will be removed from TXT."
 	(setq rtn (concat (eval formatter t) txt))
 
 	;; And finally add the text properties
-	(remove-text-properties 0 (length rtn) '(line-prefix t wrap-prefix t) rtn)
+	(org-display--heading-text rtn)
 	(org-add-props rtn nil
           ;; CATEGORY might be truncated.  Store the full category in
           ;; the properties.

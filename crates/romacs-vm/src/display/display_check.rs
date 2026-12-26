@@ -14,7 +14,9 @@
 //! The full build here is the one a snapshot makes, less what runs Lisp:
 //! point visibility and fontification come before a window's text and
 //! change the state it reads, so the check compares against the state as
-//! it stands, which is also what the reused snapshot claims to show.
+//! it stands, which is also what the reused snapshot claims to show. It
+//! merges the region into the text's faces, where the snapshot has it laid
+//! over them (`super::region`): the two must agree.
 use super::ShownText;
 use crate::{Result, Value, Vm};
 use romacs_layout_input::{Extend, Face, FaceRun, WindowSnapshot};
@@ -81,6 +83,18 @@ fn differences(reused: &WindowSnapshot, rebuilt: &ShownText, faces: &[Face]) -> 
     out
 }
 
+/// Where A and B, a window's text as kept rows and as converted afresh,
+/// differ: the first field that does.
+fn rows_differ(a: &ShownText, b: &ShownText) -> Option<String> {
+    let fields = [
+        ("text", a.text.utf8 != b.text.utf8), ("face runs", a.text.face_runs != b.text.face_runs), ("raw bytes", a.text.raw != b.text.raw),
+        ("line ends", a.text.extends != b.text.extends), ("start", a.start_byte != b.start_byte), ("point", a.point_byte != b.point_byte),
+        ("base", a.base != b.base), ("range", a.range != b.range), ("end", a.at_zv != b.at_zv), ("segments", a.segments != b.segments), ("stretches", a.stretches != b.stretches),
+        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("films", a.films != b.films),
+    ];
+    fields.iter().find(|(_, differ)| *differ).map(|(name, _)| (*name).to_owned())
+}
+
 impl super::DisplayState {
     /// Count every mismatch, but only report each cause once per window.
     fn new_mismatches(&mut self, id: u64, mut found: Vec<(usize, String)>) -> Vec<(usize, String)> {
@@ -127,6 +141,18 @@ impl Vm {
         for (cause, detail) in news {
             self.display_diagnostic(format!("display-check: window {} {place}: {}: {detail}", reused.id, CAUSES[cause]));
         }
+        Ok(())
+    }
+    /// Under `romacs-display-check`, compare SHOWN, WINDOW's text as its
+    /// kept rows answered for HEIGHT and SPAN, with the text converted
+    /// afresh: a difference is counted and told.
+    pub(super) fn check_rows(&mut self, window: Value, height: u32, span: Option<&std::ops::Range<usize>>, at: Option<usize>, width: Option<u32>, shown: &ShownText) -> Result<()> {
+        let check = super::shown_text::QuerySize::Check(shown.range.end, width);
+        let fresh = self.window_text_in(window, height, span.cloned(), false, at, check)?;
+        let Some(field) = rows_differ(shown, &fresh) else { return Ok(()) };
+        self.display_state.stats.mismatches += 1;
+        let id = self.window(window)?.id;
+        self.display_diagnostic(format!("display-check: window {id} rows for {span:?} differ from a fresh conversion: {field}"));
         Ok(())
     }
     /// WINDOW's text as a full snapshot publishes it, converted afresh:

@@ -2,6 +2,7 @@
 //! quit.rs): keyboard.c never queues the quit character typed while Lisp
 //! runs, it sets `quit-flag` at once (`kbd_buffer_store_buffered_event`,
 //! `handle_interrupt`).
+use romacs_display_protocol::input_progress::InputReceipt;
 use romacs_display_runtime::backend::wgpu::ROMACS_CTRL_MASK;
 use romacs_display_runtime::host_types::FrontendKey;
 use romacs_display_runtime::thread_comm::{InputCutoff, InputEvent, InputInterrupt};
@@ -13,8 +14,8 @@ use std::sync::Arc;
 pub struct QuitHook(pub Arc<QuitSignal>, pub Arc<InputCutoff>);
 
 impl InputInterrupt for QuitHook {
-    fn interrupt(&self, event: &InputEvent) -> bool {
-        is_quit_char(event) && self.0.interrupt_from(crate::native::event_root(event))
+    fn interrupt(&self, event: &InputEvent, receipt: Option<&InputReceipt>) -> bool {
+        is_quit_char(event) && self.0.interrupt_from(crate::native::event_root(event), receipt)
     }
     fn input_generation(&self) -> u64 { self.1.current() }
     fn window_closed(&self) { self.0.close_terminal(); }
@@ -75,14 +76,14 @@ mod tests {
         let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));
         signal.set_busy(false);
         let stop = vm.redisplay_probe();
-        assert!(!hook.interrupt(&key('x', 0)));
+        assert!(!hook.interrupt(&key('x', 0), None));
         assert!(!stop());
-        assert!(!hook.interrupt(&quit_key(1)), "queued for read_char");
+        assert!(!hook.interrupt(&quit_key(1), None), "queued for read_char");
         assert!(stop());
         let retry = vm.redisplay_probe();
         assert!(!retry());
         assert_eq!(signal.set_busy(true), 0);
-        assert!(hook.interrupt(&quit_key(1)));
+        assert!(hook.interrupt(&quit_key(1), None));
         assert!(retry());
         assert_eq!(signal.set_busy(false), 1, "the evaluator still owns its quit");
     }
@@ -92,10 +93,10 @@ mod tests {
         let signal = Arc::new(QuitSignal::new());
         let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));
         signal.set_busy(false);
-        assert!(!hook.interrupt(&quit_key(1)), "waiting: queued as a key");
+        assert!(!hook.interrupt(&quit_key(1), None), "waiting: queued as a key");
         signal.set_busy(true);
-        assert!(!hook.interrupt(&key('x', 0)));
-        assert!(hook.interrupt(&quit_key(2)), "from any frame's window");
+        assert!(!hook.interrupt(&key('x', 0), None));
+        assert!(hook.interrupt(&quit_key(2), None), "from any frame's window");
         assert_eq!(signal.set_busy(false), 1);
     }
 
@@ -114,7 +115,7 @@ mod tests {
         let signal = Arc::new(QuitSignal::new());
         let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));
         signal.set_busy(true);
-        assert!(hook.interrupt(&wrap(quit_key(1))));
+        assert!(hook.interrupt(&wrap(quit_key(1)), None));
         assert_eq!(signal.set_busy(false), 1);
     }
 }

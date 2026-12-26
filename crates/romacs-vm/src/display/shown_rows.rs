@@ -27,8 +27,9 @@
 mod coverage;
 use coverage::Input;
 pub(super) use coverage::Screen;
+use super::region::{Faced, Highlight, Painted, Region, Runs};
 use super::{
-    ByteOffset, ElementFaces, FaceHandle, FaceRun, FaceTable, Result, ShownKey, ShownText, TableRef,
+    ByteOffset, ElementFaces, FaceHandle, FaceTable, Result, ShownKey, ShownText, TableRef,
     TextSlice, Value, Vm, WindowFaces, decorated, films, mini_window,
 };
 use crate::coordinates::{CharOffset, text_count};
@@ -36,14 +37,14 @@ use romacs_layout_input::{Extend, FilmRun, InlineImage, Stretch};
 use std::collections::HashMap;
 
 /// What converting a window's rows reads besides the rows: its key with
-/// what chooses the rows cleared (start, height, scroll), the region it
-/// highlights, and whether it shows display elements or characters.
+/// what chooses the rows cleared (start, height, scroll), how it shows
+/// the region, and whether it shows display elements or characters.
 #[derive(Clone, PartialEq, romacs_snapshot::Snapshot)]
 pub(super) struct WalkKey {
     shown: ShownKey,
     /// Horizontal scrolling can suppress U+200B word breaks without an edit.
     word_wrap: bool,
-    region: Option<(usize, usize)>,
+    highlight: Highlight,
     elements: bool,
     /// The evaluator entries the bands made: no row outlives Lisp that
     /// redisplay runs, as fontification's drops them (`fontify_range`).
@@ -91,6 +92,8 @@ pub(super) struct Walk {
     open: bool,
     /// The text, without the extension of the row at ZV.
     text: TextSlice,
+    /// The faces TEXT has selected, where the region is laid over it.
+    lit: Option<Runs>,
     /// Which buffer bytes the elements show, without the end's.
     segments: Vec<mini_window::Segment>,
     stretches: Vec<Stretch>,
@@ -125,9 +128,10 @@ pub(super) struct Elements {
 }
 impl Elements {
     /// The display byte an element at POINT itself shows at, as
-    /// `shown_from` places point; None where only a later one shows it.
-    pub(super) fn at_point(&self, point: i64) -> Option<usize> {
-        point_mark(&self.marks, point).filter(|mark| mark.charpos == point).map(|mark| mark.display)
+    /// `shown_from` places point, END past them all; None where only a later
+    /// one shows it.
+    pub(super) fn at_point(&self, point: i64, end: Option<usize>) -> Option<usize> {
+        point_mark(&self.marks, point).map_or(end, |mark| (mark.charpos == point).then_some(mark.display))
     }
 }
 
@@ -163,12 +167,6 @@ fn window_faces(vm: &Vm, ft: &FaceTable, buffer: Value) -> WindowFaces {
     faces
 }
 
-/// RUNS that cover display bytes FROM..TO, cut there and counted from FROM.
-fn runs_in(runs: &[FaceRun], from: usize, to: usize) -> Vec<FaceRun> {
-    runs.iter().filter(|run| run.bytes.end > from && run.bytes.start < to)
-        .map(|run| FaceRun { bytes: run.bytes.start.max(from) - from..run.bytes.end.min(to) - from, face: run.face }).collect()
-}
-
 /// The segments covering display bytes FROM..TO, cut there and counted
 /// from FROM: a run of the buffer's text cut keeps the bytes it shows.
 fn segments_in(segments: &[mini_window::Segment], from: usize, to: usize) -> Vec<mini_window::Segment> {
@@ -198,16 +196,14 @@ impl Walk {
     }
 
     /// MORE, the walk from this one's end, added to it.
-    fn extend(&mut self, more: Walk) {
+    fn extend(&mut self, mut more: Walk) {
         let shift = self.text.utf8.len();
         self.text.utf8.push_str(&more.text.utf8);
-        let mut runs = more.text.face_runs.into_iter().map(|run| FaceRun { bytes: run.bytes.start + shift..run.bytes.end + shift, face: run.face });
-        if let (Some(last), Some(first)) = (self.text.face_runs.last_mut(), runs.next()) {
-            if last.face == first.face && last.bytes.end == first.bytes.start { last.bytes.end = first.bytes.end; } else { self.text.face_runs.push(first); }
-        }
-        self.text.face_runs.extend(runs);
+        let mut own = Runs::take(&mut self.text);
+        own.append(Runs::take(&mut more.text), shift);
+        own.put(&mut self.text);
+        if let (Some(lit), Some(more)) = (&mut self.lit, more.lit) { lit.append(more, shift); }
         self.text.raw.extend(more.text.raw.iter().map(|&r| r + shift));
-        self.text.extends.extend(more.text.extends.iter().map(|e| Extend { byte: e.byte + shift, face: e.face }));
         let mut segments = more.segments.into_iter().map(|s| mini_window::Segment { display: s.display + shift, ..s });
         if let (Some(last), Some(first)) = (self.segments.last_mut(), segments.next()) {
             let joins = !last.string && !first.string && last.buffer + last.len == first.buffer && last.display + last.len == first.display;
@@ -252,24 +248,24 @@ impl Walk {
 }
 
 impl Vm {
-    /// What converting WINDOW's rows reads now, highlighting REGION and
-    /// showing ELEMENTS or not.
-    pub(super) fn walk_key(&mut self, window: Value, region: Option<&std::ops::Range<usize>>, elements: bool) -> Result<WalkKey> {
+    /// What converting WINDOW's rows reads now, showing the region as
+    /// HIGHLIGHT says and ELEMENTS or not.
+    pub(super) fn walk_key(&mut self, window: Value, highlight: &Highlight, elements: bool) -> Result<WalkKey> {
         let width = self.window_body_size(window)?.0;
         let mut shown = self.shown_key(window, width, 0)?;
         (shown.start, shown.geometry, shown.min_hscroll, shown.suspended) = (0, (0, width, 0, 0, 0), 0, false);
         let word_wrap = elements && self.window_line_wrap(window, shown.buffer)? == romacs_layout_input::LineWrap::Word;
-        Ok(WalkKey { shown, word_wrap, region: region.map(|r| (r.start, r.end)), elements, evals: self.display_state.mode_line_evals })
+        Ok(WalkKey { shown, word_wrap, highlight: highlight.clone(), elements, evals: self.display_state.mode_line_evals })
     }
 
     pub(super) fn screen_walk(&mut self, window: Value, question: &mut Question, elements: bool,
-        region: Option<&std::ops::Range<usize>>, key: Option<WalkKey>) -> Result<Option<Walk>> {
+        highlight: &Highlight, key: Option<WalkKey>) -> Result<Option<Walk>> {
         let id = self.window(window)?.id;
         let kept = key.as_ref().and_then(|key| self.display_state.walks.remove(&id).filter(|walk| walk.key.as_ref() == Some(key)));
         let walk = if elements {
-            self.convert_screen(window, question, region, kept)?
+            self.convert_screen(window, question, highlight, kept)?
         } else {
-            self.walk_over(window, question.shown.clone(), Input::Characters, region, kept)?
+            self.walk_over(window, question.shown.clone(), Input::Characters, highlight, kept)?
         };
         Ok(walk.map(|walk| Walk { key, ..walk }))
     }
@@ -279,14 +275,14 @@ impl Vm {
     /// end when it ends short at a row start, else converted from SHOWN's
     /// start. Convert INPUT as requested, returning none where
     /// GNU's iterator refuses them. The walk is the caller's to keep.
-    fn walk_over(&mut self, window: Value, shown: std::ops::Range<usize>, input: Input, region: Option<&std::ops::Range<usize>>, kept: Option<Walk>)
+    fn walk_over(&mut self, window: Value, shown: std::ops::Range<usize>, input: Input, highlight: &Highlight, kept: Option<Walk>)
         -> Result<Option<Walk>> {
         let buffer = self.window(window)?.buffer;
         // Rows above the walk's, as a scroll measures them: converted, and
         // the walk added after them where they end at its start's row.
         let kept = match kept {
             Some(walk) if shown.start < walk.from && shown.end >= walk.from => {
-                match self.convert_rows(window, shown.start..walk.from, input.complete(), region, &walk.table)? {
+                match self.convert_rows(window, shown.start..walk.from, input.complete(), highlight, &walk.table)? {
                     Some(mut above) if above.open => { above.extend(walk); Some(above) }
                     _ => None,
                 }
@@ -296,13 +292,13 @@ impl Vm {
         let walk = match kept {
             Some(walk) if walk.starts_row(shown.start) && walk.to >= shown.end => Some(walk),
             Some(mut walk) if walk.starts_row(shown.start) && walk.open => {
-                let more = self.convert_rows(window, walk.to..shown.end, input, region, &walk.table)?;
+                let more = self.convert_rows(window, walk.to..shown.end, input, highlight, &walk.table)?;
                 more.map(|more| { walk.extend(more); walk })
             }
             _ => {
                 self.display_state.stats.texts += 1;
                 let table = self.display_faces_for(window, buffer)?;
-                self.convert_rows(window, shown, input, region, &table)?
+                self.convert_rows(window, shown, input, highlight, &table)?
             }
         };
         Ok(walk)
@@ -317,7 +313,7 @@ impl Vm {
         self.display_state.stats.texts += 1;
         let mut joined: Option<Walk> = None;
         for range in ranges {
-            let mut part = self.convert_rows(window, range.clone(), Input::Characters, None, &table)?.ok_or("window text unconverted")?;
+            let mut part = self.convert_rows(window, range.clone(), Input::Characters, &Highlight::None, &table)?.ok_or("window text unconverted")?;
             part.segments.push(mini_window::Segment { display: 0, buffer: range.start, len: range.len(), string: false });
             if let Some(walk) = &mut joined { walk.extend(part); } else { joined = Some(part); }
         }
@@ -329,7 +325,7 @@ impl Vm {
         let mut shown = ShownText {
             text: walk.text, start_byte: 0, point_byte: len, faces, base: 0, range: question.shown.clone(),
             at_zv: question.at_zv, table, merged: walk.merged.into_iter().collect(), segments: Some(walk.segments),
-            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: walk.films, marks: None,
+            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: walk.films, marks: None, region: None,
         };
         if question.shown.contains(&question.point_byte) { shown.point_byte = shown.display_byte(question.point_byte); }
         Ok(shown)
@@ -345,7 +341,7 @@ impl Vm {
 
     /// WINDOW's rows over buffer bytes SHOWN converted in TABLE's faces.
     /// The iterator can refuse elements or stop after a whole line.
-    fn convert_rows(&mut self, window: Value, mut shown: std::ops::Range<usize>, input: Input, region: Option<&std::ops::Range<usize>>, table: &TableRef) -> Result<Option<Walk>> {
+    fn convert_rows(&mut self, window: Value, mut shown: std::ops::Range<usize>, input: Input, highlight: &Highlight, table: &TableRef) -> Result<Option<Walk>> {
         self.display_state.stats.text_bytes += shown.len() as u64;
         let buffer = self.window(window)?.buffer;
         let elements = match input {
@@ -370,8 +366,12 @@ impl Vm {
         };
         let region_face = self.known_symbol(crate::known::Known::Region);
         let mut sources = ElementFaces::new(self, window, buffer, shown.clone())?;
-        if let Some(range) = region { sources.add_region(range.clone(), region_face); }
-        let (mut walk, marks) = self.rows_in(buffer, table, shown, elements, region, sources)?;
+        match highlight {
+            Highlight::None => {}
+            Highlight::Laid => sources.lit = Some(region_face),
+            Highlight::Merged(range) => sources.add_region(range.clone(), region_face),
+        }
+        let (mut walk, marks) = self.rows_in(buffer, table, shown, elements, highlight, sources)?;
         walk.films = self.film_runs(buffer, marks, &walk.text.utf8)?;
         // Only the lists are kept (`note_read'): a named face is free.
         for &face in &walk.faces { self.note_read(Value(face)); }
@@ -403,23 +403,26 @@ impl Vm {
     /// BUFFER's bytes SHOWN in TABLE's faces from SOURCES: as ELEMENTS,
     /// else as its characters; and what of it is marked with a film.
     fn rows_in(&self, buffer: Value, table: &TableRef, shown: std::ops::Range<usize>, elements: Option<crate::prim::Elements>,
-               region: Option<&std::ops::Range<usize>>, mut sources: ElementFaces) -> Result<(Walk, films::Marks)> {
+               highlight: &Highlight, mut sources: ElementFaces) -> Result<(Walk, films::Marks)> {
         let ft = self.face_table(table);
         let faces = window_faces(self, ft, buffer);
         let terminal = self.terminal_binding_for_buffer(buffer);
         let visible_styles = terminal.filter(|b| !b.styles.is_empty()).map_or_else(Vec::new, |b| b.styles.in_range(shown.clone()));
         let styles = visible_styles.as_slice();
         let Ok(b) = self.shown_text(buffer) else { return Err("Unicode display buffer required".into()) };
-        let mut rows = Rows { vm: self, b, table, ft, region, styles, palette: terminal.map_or(&[], |binding| binding.palette.as_ref()), style_index: styles.partition_point(|run| run.bytes.end <= shown.start),
+        let mut rows = Rows { vm: self, b, table, ft, highlight, painted: Painted::default(), styles, palette: terminal.map_or(&[], |binding| binding.palette.as_ref()), style_index: styles.partition_point(|run| run.bytes.end <= shown.start),
             ansi: if styles.is_empty() { crate::terminal::DEFAULT_ANSI } else { self.terminal_ansi() },
             region_background: self.named(ft, "region").map(|i| faces.get(ft, i).background),
             // A control character other than TAB and newline shows as an escape.
             escape: self.named(ft, "escape-glyph"), terminal_faces: HashMap::new(), region_faces: HashMap::new(), faces };
         let mut walk = match elements {
-            None => rows.characters(shown, region.is_none() && styles.is_empty(), &mut sources)?,
+            None => rows.characters(shown, !matches!(highlight, Highlight::Merged(_)) && styles.is_empty(), &mut sources)?,
             Some((elements, images, trees, _)) => rows.elements(shown, &elements, (&images, &trees), &mut sources)?,
         };
-        walk.faces = sources.merged.keys().copied().chain(sources.layered.keys().flatten().copied()).collect();
+        let (own, lit) = rows.painted.runs(highlight);
+        own.put(&mut walk.text);
+        walk.lit = lit;
+        walk.faces = sources.layered.keys().flat_map(|layers| &layers.faces).map(|face| face.0).collect();
         walk.merged = sources.merged.into_iter().collect();
         Ok((walk, sources.marks))
     }
@@ -434,19 +437,20 @@ impl Vm {
         let (first, last, from, end) = walk.span_of(&question, to, question.shown.end >= b.accessible().end.0);
         let ft = self.face_table(&table);
         let faces = window_faces(self, ft, buffer);
-        let mut text = TextSlice { utf8: walk.text.utf8[from..end].to_owned(), face_runs: runs_in(&walk.text.face_runs, from, end),
-            raw: within(&walk.text.raw, from, end, |&r| r, |_, at| at),
-            extends: within(&walk.text.extends, from, end, |e| e.byte, |e, at| Extend { byte: at, ..e }) };
+        let mut text = TextSlice { utf8: walk.text.utf8[from..end].to_owned(), face_runs: vec![],
+            raw: within(&walk.text.raw, from, end, |&r| r, |_, at| at), extends: vec![] };
+        Runs::part((&walk.text.face_runs, &walk.text.extends), from..end).put(&mut text);
         let len = text.utf8.len();
         // The row ending at point-max extends the default face.
         if question.at_zv && decorated(&faces.default) { text.extends.push(Extend { byte: len, face: FaceHandle(0) }); }
+        let region = walk.lit.as_ref().map(|lit| Region::new(&text, lit.within(from..end)));
         if !walk.elements {
             let base = question.shown.start;
             let start_byte = question.start_byte.clamp(question.shown.start, question.shown.end) - base;
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None });
+                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
         }
         let marks = &walk.marks[first..last];
         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
@@ -463,7 +467,7 @@ impl Vm {
             self.relative_stretches(relative, published, &mut stretches)?;
         }
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
-            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(Published { first, last, from }) })
+            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(Published { first, last, from }), region })
     }
 }
 
@@ -479,44 +483,19 @@ fn plain_prefix(bytes: &[u8], newlines: bool) -> usize {
     at + bytes[at..].iter().position(|&c| odd(c)).unwrap_or(bytes.len() - at)
 }
 
-/// Where A and B, a window's text as kept rows and as converted afresh,
-/// differ: the first field that does.
-fn rows_differ(a: &ShownText, b: &ShownText) -> Option<String> {
-    let fields = [
-        ("text", a.text.utf8 != b.text.utf8), ("face runs", a.text.face_runs != b.text.face_runs), ("raw bytes", a.text.raw != b.text.raw),
-        ("line ends", a.text.extends != b.text.extends), ("start", a.start_byte != b.start_byte), ("point", a.point_byte != b.point_byte),
-        ("base", a.base != b.base), ("range", a.range != b.range), ("end", a.at_zv != b.at_zv), ("segments", a.segments != b.segments), ("stretches", a.stretches != b.stretches),
-        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("films", a.films != b.films),
-    ];
-    fields.iter().find(|(_, differ)| *differ).map(|(name, _)| (*name).to_owned())
-}
-
-impl Vm {
-    /// Under `romacs-display-check`, compare SHOWN, WINDOW's text as its
-    /// kept rows answered for HEIGHT and SPAN, with the text converted
-    /// afresh: a difference is counted and told.
-    pub(super) fn check_rows(&mut self, window: Value, height: u32, span: Option<&std::ops::Range<usize>>, at: Option<usize>, width: Option<u32>, shown: &ShownText) -> Result<()> {
-        let check = super::shown_text::QuerySize::Check(shown.range.end, width);
-        let fresh = self.window_text_in(window, height, span.cloned(), false, at, check)?;
-        let Some(field) = rows_differ(shown, &fresh) else { return Ok(()) };
-        self.display_state.stats.mismatches += 1;
-        let id = self.window(window)?.id;
-        self.display_diagnostic(format!("display-check: window {id} rows for {span:?} differ from a fresh conversion: {field}"));
-        Ok(())
-    }
-}
-
 /// What converting a walk's rows reads: the VM, the buffer's text, the
-/// window's face table and faces, the region it highlights, the styles
+/// window's face table and faces, how it shows the region, the styles
 /// of a terminal it shows (the next one's index) and their faces, and the
-/// faces made for the escape glyph and for the region over a style.
+/// faces made for the escape glyph and for the region over a style; and
+/// what it painted its text in.
 struct Rows<'v> {
     vm: &'v Vm,
     b: &'v crate::annotations::AnnotatedBuffer,
     table: &'v TableRef,
     ft: &'v FaceTable,
     faces: WindowFaces,
-    region: Option<&'v std::ops::Range<usize>>,
+    highlight: &'v Highlight,
+    painted: Painted,
     styles: &'v [crate::terminal::TerminalStyleRun],
     style_index: usize,
     palette: &'v [(u16, [u8; 3])],
@@ -530,47 +509,57 @@ struct Rows<'v> {
 impl Rows<'_> {
     /// The face the buffer's character CH at byte AT shows in, and for a
     /// newline the face its row paints past the text in (`extend_face`).
-    fn buffer_face(&mut self, sources: &mut ElementFaces, at: usize, ch: char) -> Result<(FaceHandle, Option<FaceHandle>)> {
+    fn buffer_face(&mut self, sources: &mut ElementFaces, at: usize, ch: char) -> Result<(Faced, Faced<Option<FaceHandle>>)> {
         let ft = self.ft;
         // Within the last run of one face, that face.
         let mut face = if (sources.run.0..sources.run.1).contains(&at) { sources.run.2 }
             else { self.vm.element_face(ft, sources, crate::prim::FaceKey::Buffer, at)? };
         // Whether the faces merged at AT (`sources.run') alone make its face.
         let mut layered = true;
-        if ((ch.is_control() && ch != '\n' && ch != '\t') || self.b.is_raw_at(at)) && let Some(escape) = self.escape { face = escape; layered = false; }
+        if ((ch.is_control() && ch != '\n' && ch != '\t') || self.b.is_raw_at(at)) && let Some(escape) = self.escape { face = Faced::both(escape); layered = false; }
         while self.styles.get(self.style_index).is_some_and(|run| run.bytes.end <= at) { self.style_index += 1; }
         if let Some(run) = self.styles.get(self.style_index).filter(|run| run.bytes.contains(&at)) {
             layered = false;
             let (default, ansi) = (&self.faces.default, &self.ansi);
-            face = *self.terminal_faces.entry(run.style).or_insert_with(|| {
+            face = Faced::both(*self.terminal_faces.entry(run.style).or_insert_with(|| {
                 let resolved = run.style.with_palette(self.palette).face(default, ansi);
                 if resolved == *default { return FaceHandle(0); }
                 ft.add(resolved)
-            });
+            }));
         }
-        // The region is one of the overlays (`ElementFaces::add_region'),
-        // merged at its priority; where an escape or a terminal's style
-        // makes the face instead, it lends its background.
-        if !layered && self.region.is_some_and(|range| range.contains(&at)) && let Some(background) = self.region_background {
-            let faces = &self.faces;
-            face = *self.region_faces.entry(face.0).or_insert_with(|| {
-                let mut selected = faces.get(ft, face);
-                selected.background = background;
-                ft.add(selected)
-            });
-        }
+        if !layered { face = self.lent(face.own, at); }
         // xdisp.c extend_face_to_end_of_line: a newline in the default
         // face extends the default, which paints only lines; any other
         // the filtered merge of the faces there.
-        let extend = if ch != '\n' { None }
-            else if face == FaceHandle(0) { decorated(&self.faces.default).then_some(FaceHandle(0)) }
-            else if layered { let layers = sources.run.3.clone(); self.vm.extend_face(ft, sources, &layers) }
-            else { None };
-        Ok((face, extend))
+        if ch != '\n' { return Ok((face, Faced::both(None))); }
+        let plain = Faced::both(FaceHandle(0));
+        let merged = if layered && face != plain { self.vm.extend_faces(ft, sources) } else { Faced::both(None) };
+        let extend = |face, merged| if face == plain.own { decorated(&self.faces.default).then_some(face) } else { merged };
+        Ok((face, Faced { own: extend(face.own, merged.own), lit: extend(face.lit, merged.lit) }))
+    }
+
+    /// FACE as the character at byte AT shows in it. The region is one of
+    /// the overlays, merged at its priority (`ElementFaces::add_region`,
+    /// `ElementFaces::lit`); where an escape or a terminal's style makes
+    /// the face instead, it lends its background.
+    fn lent(&mut self, face: FaceHandle, at: usize) -> Faced {
+        let (own, lit) = match self.highlight {
+            Highlight::None => (false, false),
+            Highlight::Laid => (false, true),
+            Highlight::Merged(range) => (range.contains(&at), range.contains(&at)),
+        };
+        let Some(background) = self.region_background.filter(|_| lit) else { return Faced::both(face) };
+        let (ft, faces) = (self.ft, &self.faces);
+        let selected = *self.region_faces.entry(face.0).or_insert_with(|| {
+            let mut selected = faces.get(ft, face);
+            selected.background = background;
+            ft.add(selected)
+        });
+        Faced { own: if own { selected } else { face }, lit: selected }
     }
 
     /// The buffer's characters SHOWN, each in its face (`BUFFER_FACE`).
-    /// PLAIN, no region or terminal style: a face holds through its
+    /// PLAIN, no region merged and no terminal style: a face holds through its
     /// property run but on an escaped control character.
     fn characters(&mut self, shown: std::ops::Range<usize>, plain: bool, sources: &mut ElementFaces) -> Result<Walk> {
         let (b, base) = (self.b, shown.start);
@@ -578,8 +567,9 @@ impl Rows<'_> {
         // element path publishes a raw byte as its escape's characters.
         let (utf8, raw) = b.shown_slice(ByteOffset(shown.start)..ByteOffset(shown.end))?;
         let utf8 = utf8.into_owned();
-        let (mut face_runs, mut extends, mut rows): (Vec<FaceRun>, Vec<Extend>, Vec<(usize, usize)>) = (vec![], vec![], vec![]);
-        let mut run = (base, FaceHandle(0));
+        let mut rows: Vec<(usize, usize)> = vec![];
+        let default = Faced::both(FaceHandle(0));
+        let mut run = (base, default);
         let default_lines = decorated(&self.faces.default);
         let bytes = utf8.as_bytes();
         let mut offset = 0;
@@ -588,14 +578,11 @@ impl Rows<'_> {
             // Within a face's run, the printable ASCII characters, tabs and
             // newlines it shows as itself go at once in the run's face.
             if plain && at < run.0 {
-                let newlines = run.1 == FaceHandle(0) && !default_lines;
+                let newlines = run.1 == default && !default_lines;
                 let limit = (run.0 - base).min(bytes.len());
                 let stop = offset + plain_prefix(&bytes[offset..limit], newlines);
                 if stop > offset {
-                    match face_runs.last_mut() {
-                        Some(last) if last.face == run.1 => last.bytes.end = stop,
-                        _ => face_runs.push(FaceRun { bytes: offset..stop, face: run.1 }),
-                    }
+                    self.painted.show(offset..stop, run.1);
                     sources.shows(offset..stop, at);
                     if newlines {
                         rows.extend(memchr::memchr_iter(b'\n', &bytes[offset..stop]).map(|i| (offset + i + 1, base + offset + i + 1)));
@@ -606,23 +593,20 @@ impl Rows<'_> {
             }
             let Some(ch) = utf8[offset..].chars().next() else { break };
             let escaped = (ch.is_control() && ch != '\n' && ch != '\t') || b.is_raw_at(at);
-            let face = if plain && at < run.0 && !escaped && (ch != '\n' || (run.1 == FaceHandle(0) && !default_lines)) { run.1 } else {
+            let face = if plain && at < run.0 && !escaped && (ch != '\n' || (run.1 == default && !default_lines)) { run.1 } else {
                 let (face, extend) = self.buffer_face(sources, at, ch)?;
-                if let Some(face) = extend { extends.push(Extend { byte: offset, face }); }
+                self.painted.end(offset, extend);
                 if plain && !escaped { run = (sources.run.1, face); }
                 face
             };
             let end = offset + ch.len_utf8();
-            match face_runs.last_mut() {
-                Some(last) if last.face == face => last.bytes.end = end,
-                _ => face_runs.push(FaceRun { bytes: offset..end, face }),
-            }
+            self.painted.show(offset..end, face);
             sources.shows(offset..end, at);
             if ch == '\n' { rows.push((end, base + end)); }
             offset = end;
         }
         let open = utf8.ends_with('\n');
-        Ok(Walk { key: None, table: self.table.clone(), elements: false, from: shown.start, to: shown.end, open, text: TextSlice { utf8, face_runs, raw, extends },
+        Ok(Walk { key: None, table: self.table.clone(), elements: false, from: shown.start, to: shown.end, open, text: TextSlice { utf8, face_runs: vec![], raw, extends: vec![] }, lit: None,
             segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows, merged: vec![], faces: vec![] })
     }
 
@@ -632,7 +616,7 @@ impl Rows<'_> {
     /// character, its position's for the rest; and its relative spaces.
     fn elements(&mut self, shown: std::ops::Range<usize>, elements: &[crate::prim::Shown], placed: (&[InlineImage], &[Stretch]), sources: &mut ElementFaces) -> Result<Walk> {
         let mut walk = Walk { key: None, table: self.table.clone(), elements: true, from: shown.start, to: shown.end, open: false,
-            text: TextSlice { utf8: String::new(), face_runs: vec![], raw: vec![], extends: vec![] },
+            text: TextSlice { utf8: String::new(), face_runs: vec![], raw: vec![], extends: vec![] }, lit: None,
             segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows: vec![], merged: vec![], faces: vec![] };
         for e in elements {
             if let crate::prim::ShownKind::Run { byte, len } = e.kind {
@@ -660,12 +644,9 @@ impl Rows<'_> {
             let at = bytes.start + offset;
             let display = walk.text.utf8.len();
             let (face, extend) = self.buffer_face(sources, at, ch)?;
-            if let Some(face) = extend { walk.text.extends.push(Extend { byte: display, face }); }
+            self.painted.end(display, extend);
             walk.text.utf8.push(ch);
-            match walk.text.face_runs.last_mut() {
-                Some(last) if last.face == face => last.bytes.end = display + 1,
-                _ => walk.text.face_runs.push(FaceRun { bytes: display..display + 1, face }),
-            }
+            self.painted.show(display..display + 1, face);
             sources.shows(display..display + 1, at);
             match walk.segments.last_mut() {
                 Some(s) if !s.string && s.buffer + s.len == at && s.display + s.len == display => s.len += 1,
@@ -686,30 +667,28 @@ impl Rows<'_> {
         let own = e.kind == crate::prim::ShownKind::Buffer;
         let face = if own {
             let (face, extend) = self.buffer_face(sources, at, e.c)?;
-            if let Some(face) = extend { walk.text.extends.push(Extend { byte: display, face }); }
+            self.painted.end(display, extend);
             face
         } else {
             let face = self.vm.element_face(self.ft, sources, e.face, at)?;
             // A string's newline extends the string's face itself
             // (extend_face_to_end_of_line's `it->s').
-            if e.c == '\n' && (face != FaceHandle(0) || decorated(&self.faces.default)) {
-                walk.text.extends.push(Extend { byte: display, face });
+            if e.c == '\n' {
+                let extend = |face| (face != FaceHandle(0) || decorated(&self.faces.default)).then_some(face);
+                self.painted.end(display, Faced { own: extend(face.own), lit: extend(face.lit) });
             }
-            if e.c.is_control() && e.c != '\n' && e.c != '\t' && let Some(escape) = self.escape { escape } else { face }
+            if e.c.is_control() && e.c != '\n' && e.c != '\t' && let Some(escape) = self.escape { Faced::both(escape) } else { face }
         };
         if let crate::prim::ShownKind::Stretch(width) = e.kind { walk.stretches.push(Stretch { byte: display, width, tree: None, rule: None }); }
         if let crate::prim::ShownKind::Tree(k) = e.kind { walk.stretches.push(Stretch { byte: display, ..trees[k] }); }
         if let crate::prim::ShownKind::Image(k) = e.kind { walk.images.push(InlineImage { byte: display, ..images[k] }); }
         // A relative space's width waits for the host's glyph of C.
         let shown = if let crate::prim::ShownKind::Relative { factor, c } = e.kind {
-            walk.relative.push(Relative { display, face, c, factor });
+            walk.relative.push(Relative { display, face: face.own, c, factor });
             ' '
         } else { e.c };
         walk.text.utf8.push(shown);
-        match walk.text.face_runs.last_mut() {
-            Some(last) if last.face == face => last.bytes.end = walk.text.utf8.len(),
-            _ => walk.text.face_runs.push(FaceRun { bytes: display..walk.text.utf8.len(), face }),
-        }
+        self.painted.show(display..walk.text.utf8.len(), face);
         if e.whitespace != matches!(shown, ' ' | '\t') { walk.wrap_flips.push(display); }
         let len = walk.text.utf8.len() - display;
         if own { sources.shows(display..display + len, at); }

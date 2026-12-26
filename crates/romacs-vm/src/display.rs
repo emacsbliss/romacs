@@ -31,6 +31,7 @@ mod prefixes;
 mod publish;
 mod read_copy;
 mod redisplay;
+mod region;
 mod shown_text;
 mod spacing;
 
@@ -49,7 +50,7 @@ use publish::{DISPLAY_VARIABLES, Shown, ShownKey};
 use publish::TableEdits;
 use shown_text::{laid, shown_byte};
 
-use romacs_layout_input::{FaceHandle, FaceRun, TextSlice, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, TextSlice, WindowSnapshot};
 
 #[cfg(test)]
 thread_local! {

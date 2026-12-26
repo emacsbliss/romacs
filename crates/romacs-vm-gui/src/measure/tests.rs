@@ -17,6 +17,7 @@ mod line_move;
 mod motion;
 mod prefixes;
 mod publication;
+mod region;
 mod rows;
 mod spacing;
 mod scaling;
