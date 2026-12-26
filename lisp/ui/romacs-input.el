@@ -299,7 +299,7 @@ BUFFER defaults to the current buffer."
          (text (propertize label 'mouse-face 'highlight 'keymap romacs-input--pill-map))
          (cols (max 16 (1+ (string-width label))))
          (edge (or rim 'romacs-layer-glow))
-         (geom (list (window-edges window t nil t) edge cols))
+         (geom (list window (window-edges window t nil t) edge cols))
          (changed (or (not (romacs-input-pill-visible-p session))
                       (not (equal geom (romacs-input-session-pill-last-geom session))))))
     (with-current-buffer pill
