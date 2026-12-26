@@ -5,11 +5,9 @@ use crate::render_thread::frame_sched::{
 };
 use romacs_display_protocol::FaceId;
 use romacs_display_protocol::frame_time::observe_platform_now;
-use romacs_display_protocol::text_animation::{LogoColours, MarkStyle, TextAnimationKind};
+use romacs_display_protocol::text_animation::{LogoColours, TextAnimationKind};
 use std::collections::VecDeque;
 use std::num::NonZeroU16;
-
-mod covers;
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -21,8 +19,6 @@ struct Root {
     id: NativeWindowId,
     compositor: FrameCompositor,
     hz: NonZeroU16,
-    /// The root's text and a child frame's, painted at each draw.
-    shown: Option<(FrameGlyphBuffer, Option<FrameGlyphBuffer>)>,
     /// What its next draws come to; the ones after are submitted.
     failing: VecDeque<SubmissionResult>,
     /// Redraws asked for since the last pass, and by it.
@@ -34,9 +30,7 @@ struct Root {
 
 impl Root {
     fn new(id: u64, hz: u16) -> Self {
-        let mut compositor = FrameCompositor::new(None);
-        compositor.text_animations.dynamic = true;
-        Self { id: NativeWindowId(id), compositor, hz: NonZeroU16::new(hz).unwrap(), shown: None, failing: VecDeque::new(),
+        Self { id: NativeWindowId(id), compositor: FrameCompositor::new(None), hz: NonZeroU16::new(hz).unwrap(), failing: VecDeque::new(),
                asked: false, due: false, drawn: vec![], failed: vec![] }
     }
 
@@ -49,11 +43,6 @@ impl Root {
         self.compositor.text_animations.advance(plan.tick.sample());
         if result == SubmissionResult::Submitted {
             self.compositor.face_transitions.paint(&mut Arc::new(FrameGlyphBuffer::new()), now.into_instant());
-            if let Some((root, child)) = &self.shown {
-                self.compositor.text_animations.paint(&mut Arc::new(root.clone()));
-                if let Some(child) = child { self.compositor.text_animations.painted_child(child); }
-                self.compositor.text_animations.finish_paint();
-            }
             self.drawn.push(now);
         } else {
             self.compositor.text_animations.stop();
@@ -136,7 +125,7 @@ impl Display {
 }
 
 fn logo(moving: bool, epoch: u64) -> TextAnimation {
-    TextAnimation { window: 1, top: 0, cols: 10, rows: 4, anchor: None, rise: None, row_byte: None, fps: 25, moving, still: false,
+    TextAnimation { window: 1, top: 0, cols: 10, rows: 4, fps: 25, moving, still: false,
                     kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch, colours: LogoColours::default() } }
 }
 
@@ -166,8 +155,16 @@ fn motion_is_capped_and_never_caught_up() {
     assert!((animations.running[&1].moved - 0.12).abs() < 1e-9);
 }
 
-fn sweep(looping: bool) -> TextAnimation {
-    overlaid(1, TextAnimationKind::RuleSweep { epoch: 1, colour: [255; 3], accent: [0; 3], looping })
+/// A landing drawn as its cells, which asks at the rate of the loops.
+fn cells() -> TextAnimation { TextAnimation { fps: 30, ..logo(true, 0) } }
+
+/// The rest of a landing drawn as its scene, 650 ms, which asks for every
+/// refresh, beside OTHERS.
+fn show_ending(display: &mut Display, others: &[(u64, TextAnimation)]) {
+    display.show([(1, logo(true, 0))].into_iter().chain(others.iter().cloned()).collect());
+    let ending = display.root().compositor.text_animations.running.get_mut(&1).unwrap();
+    ending.scene = Some(shown_scene());
+    ending.moved = ending.animation.kind.settles_after().unwrap() - 0.65;
 }
 
 /// Eight loops started 13.7 ms apart draw what one draws, on a whole divisor
@@ -176,7 +173,7 @@ fn sweep(looping: bool) -> TextAnimation {
 fn loops_share_one_grid_however_they_start() {
     for (hz, fps, expected) in [(165, 60, 33.0), (120, 60, 30.0), (60, 60, 30.0), (75, 60, 25.0),
                                 (165, 30, 27.5), (60, 30, 30.0), (165, 25, 165.0 / 7.0)] {
-        let one = TextAnimation { fps, ..sweep(true) };
+        let one = TextAnimation { fps, ..cells() };
         let mut display = Display::new(hz);
         for count in 1..=8 {
             display.show((0..count).map(|id| (id, one.clone())).collect());
@@ -194,19 +191,16 @@ fn loops_share_one_grid_however_they_start() {
 /// loops beside it, and once it settles the loops' own rate is back.
 #[test]
 fn one_shots_carry_the_loops_and_then_settle() {
-    let once = sweep(false);
     for hz in [60_u16, 120, 165, 240] {
         // One at every refresh while it plays.
         let refreshes = |ms: usize| usize::from(hz) * ms / 1000;
         let mut display = Display::new(hz);
-        display.show(vec![(1, once.clone())]);
+        show_ending(&mut display, &[]);
         let alone = display.run(MS * 640);
         assert!(alone.abs_diff(refreshes(640)) <= 1, "{alone} at {hz} Hz");
         display.run(MS * 50);
         assert_eq!(display.pass(), (false, None), "settled: no more wakes");
-        display.show(vec![(1, TextAnimation { window: 2, ..once.clone() }), (2, sweep(true))]);
-        display.root().compositor.text_animations.running.get_mut(&1).unwrap().moved = 0.0;
-        // The frame that showed them moved it on: it ends sooner.
+        show_ending(&mut display, &[(2, cells())]);
         let both = display.run(MS * 600);
         assert!(both.abs_diff(refreshes(600)) <= 1, "{both} together at {hz} Hz");
         display.run(MS * 90);
@@ -229,7 +223,7 @@ fn ease(display: &mut Display, span: Duration) {
 /// refresh, and wakes nothing once it has settled.
 #[test]
 fn a_face_transition_runs_on_the_same_clock() {
-    for loops in [vec![], vec![(1, sweep(true))]] {
+    for loops in [vec![], vec![(1, cells())]] {
         let mut display = Display::new(165);
         ease(&mut display, MS * 1000);
         display.show(loops.clone());
@@ -245,7 +239,7 @@ fn a_face_transition_runs_on_the_same_clock() {
 #[test]
 fn a_frame_drawn_for_a_key_carries_the_motion() {
     let mut display = Display::new(165);
-    display.show(vec![(1, TextAnimation { fps: 33, ..sweep(true) })]);
+    display.show(vec![(1, TextAnimation { fps: 33, ..cells() })]);
     let start = display.now;
     display.now = start.plus(MS * 20);
     display.draw();
@@ -259,7 +253,7 @@ fn a_frame_drawn_for_a_key_carries_the_motion() {
 #[test]
 fn unseen_motion_asks_for_no_wake() {
     let mut display = Display::new(165);
-    display.show(vec![(1, sweep(true))]);
+    display.show(vec![(1, cells())]);
     assert!(display.pass().1.is_some());
     display.root().compositor.focus_animations(false);
     assert_eq!(display.pass(), (false, None), "unfocused");
@@ -274,7 +268,6 @@ fn unseen_motion_asks_for_no_wake() {
     display.draw();
     assert!(display.pass().1.is_some());
     display.root().compositor.text_animations.paint(&mut Arc::new(window_text(2)));
-    display.root().compositor.text_animations.finish_paint();
     assert_eq!(display.pass(), (false, None), "out of view");
 }
 
@@ -307,11 +300,6 @@ fn cell_painting_invalidates_layout_identity() {
     assert_eq!(frame.layout_identity, 0, "a retained root must not stand in for it");
 }
 
-fn overlaid(window: u64, kind: TextAnimationKind) -> TextAnimation {
-    TextAnimation { window, top: 0, cols: 2, rows: 1, anchor: Some(3), rise: Some((100.0, 16.0)), row_byte: Some(3), fps: 30,
-                    moving: true, still: false, kind }
-}
-
 /// Window WINDOW's text "ab R cd" on a row at Y 100, its bytes from its row's start.
 fn window_text(window: u64) -> FrameGlyphBuffer {
     use romacs_display_protocol::face::BoxVerticalEdges;
@@ -323,13 +311,9 @@ fn window_text(window: u64) -> FrameGlyphBuffer {
     frame_b.set_draw_context(DisplayWindowId::new(window.try_into().unwrap()), GlyphRowRole::Text, None);
     for (c, ch) in (0u16..).zip("ab R cd".chars()) {
         frame_b.add_char(ch, (f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
+        frame_b.edit_last_glyph(|glyph| if let romacs_display_protocol::frame_glyphs::FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
     }
     frame
-}
-
-fn chars(frame: &FrameGlyphBuffer) -> String {
-    frame.glyph_list().iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
 }
 
 /// A window that shows the landing, whole or in a few rows beside a file, is
@@ -369,52 +353,14 @@ fn a_paused_landing_resumes_and_still_settles() {
     assert!(settled >= 13.0 && !runs, "settled at {settled}");
 }
 
-fn glitch() -> TextAnimation {
-    overlaid(1, TextAnimationKind::Mark { style: MarkStyle::Glitch, epoch: 1, colour: [255; 3], accent: [0; 3] })
-}
-
-/// A glitching mark wakes nothing while it holds still, and its burst of 60
-/// changes a second is sampled on the loops' grid.
-#[test]
-fn a_glitching_mark_sleeps_through_its_hold() {
-    for hz in [60, 165, 240] {
-        let mut display = Display::new(hz);
-        display.show(vec![(1, glitch())]);
-        assert_eq!(display.run(MS * 1599), 0, "the opening hold");
-        let burst = display.run(MS * 240);
-        assert!((4..=6).contains(&burst), "{burst} frames at {hz} Hz");
-        assert_eq!(display.run(MS * 1340), 0, "the next hold");
-    }
-}
-
-/// Marks bursting at different times, beside a loop, still share the loops'
-/// frames: none comes sooner than a tick after another.
-#[test]
-fn staggered_bursts_keep_to_the_loops_grid() {
-    let mut display = Display::new(165);
-    for count in 1..=8 {
-        display.show((0..count).map(|id| (id, glitch())).collect());
-        display.run(Duration::from_micros(13_700));
-    }
-    let quiet = display.run(MS * 3200);
-    assert!(quiet <= 18, "{quiet} frames: two spells of bursts and still between them");
-    display.show((0..8).map(|id| (id, glitch())).chain([(8, sweep(true))]).collect());
-    let from = display.root().drawn.len();
-    assert!(display.run(MS * 3200).abs_diff(88) <= 1, "27.5 a second");
-    for pair in display.root().drawn[from..].windows(2) {
-        assert!(pair[1].saturating_since(pair[0]) >= MS * 36, "a tick is six refreshes");
-    }
-}
-
 /// Every way a draw fails: motion asks for no frame of its own until the
 /// failure's own recovery drew one, and the one-shot nobody saw plays then.
 #[test]
 fn failed_draws_hold_motion_until_one_is_seen() {
     use SubmissionResult::{AwaitingContent, Occluded, Skipped, SurfaceLost, Timeout};
-    let once = sweep(false);
     for result in [Timeout, SurfaceLost, Skipped, AwaitingContent, Occluded] {
         let mut display = Display::new(165);
-        display.show(vec![(1, once.clone())]);
+        show_ending(&mut display, &[]);
         display.run(MS * 30);
         let (seen, moved) = (display.root().drawn.len(), display.moved(1));
         display.root().failing = vec![result; 8].into();
@@ -468,7 +414,7 @@ fn a_pending_face_transition_waits_out_timeouts() {
 #[test]
 fn an_unanswered_redraw_is_asked_for_again_on_exposure() {
     let mut display = Display::new(165);
-    display.show(vec![(1, sweep(true))]);
+    display.show(vec![(1, cells())]);
     display.now = display.now.plus(MS * 50);
     assert!(display.pass().0);
     for _ in 0..10 {
@@ -479,23 +425,20 @@ fn an_unanswered_redraw_is_asked_for_again_on_exposure() {
     let Display { coordinator, roots, .. } = &mut display;
     roots[0].occlude(coordinator, true);
     roots[0].occlude(coordinator, false);
-    assert!(display.run(MS * 1000).abs_diff(28) <= 1, "and the light moves on");
+    assert!(display.run(MS * 1000).abs_diff(28) <= 1, "and it moves on");
     assert!((0.9..1.0).contains(&(display.moved(1) - moved)), "from where it stopped");
 }
 
 /// Each native window keeps a clock of its own, at its monitor's rate and on
-/// the new one's once it moves there; a child frame's motion is its root's,
-/// through a loss of focus and an occlusion.
+/// the new one's once it moves there, through a loss of focus and an occlusion.
 #[test]
 fn each_root_keeps_its_own_clock_on_its_own_monitor() {
     let mut landing = Root::new(1, 120);
     landing.compositor.text_animations.replace(vec![(1, logo(true, 0))]);
     landing.compositor.text_animations.running.get_mut(&1).unwrap().scene = Some(shown_scene());
-    let mut beacon = Root::new(2, 240);
-    let mark = overlaid(3, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
-    beacon.compositor.text_animations.replace(vec![(1, mark)]);
-    beacon.shown = Some((window_text(2), Some(window_text(3))));
-    let mut display = Display::with(vec![landing, beacon]);
+    let mut looping = Root::new(2, 240);
+    looping.compositor.text_animations.replace(vec![(1, cells())]);
+    let mut display = Display::with(vec![landing, looping]);
     let Display { coordinator, roots, now, .. } = &mut display;
     for root in roots { root.draw(coordinator, *now); }
 
@@ -509,7 +452,7 @@ fn each_root_keeps_its_own_clock_on_its_own_monitor() {
     assert!(near(frames, (120, 30)), "{frames:?} at 120 and 240 Hz");
     display.roots[1].hz = NonZeroU16::new(75).unwrap();
     let frames = second(&mut display);
-    assert!(near(frames, (120, 25)), "{frames:?}: the beacon's window moved to 75 Hz");
+    assert!(near(frames, (120, 25)), "{frames:?}: the second window moved to 75 Hz");
 
     // Focus and exposure: no frame while it is lost, and no catching up.
     for lost in ["focus", "sight"] {
@@ -528,10 +471,6 @@ fn each_root_keeps_its_own_clock_on_its_own_monitor() {
         assert!((display.roots[1].moved(1) - moved).abs() < 1e-9, "where it stopped");
         assert!(near(second(&mut display), (120, 25)), "and on");
     }
-    // Its child gone from the scene, it asks for no more.
-    display.roots[1].shown = Some((window_text(2), None));
-    display.run(MS * 50);
-    assert_eq!(second(&mut display).1, 0, "nothing shows it");
 }
 
 /// The app's own draw path, whose surface is not there: however often it
@@ -543,7 +482,7 @@ fn a_draw_that_fails_plays_nothing_more() {
         app.frame_windows.get(0).unwrap().render.compositor.text_animations.running[&1].moved
     };
     let compositor = &mut app.frame_windows.get_mut(0).unwrap().render.compositor;
-    compositor.text_animations.replace(vec![(1, sweep(true))]);
+    compositor.text_animations.replace(vec![(1, cells())]);
     compositor.text_animations.advance(sample(observe_platform_now()));
     app.draw_frame(0);
     let lost = animations(&mut app);
@@ -554,163 +493,24 @@ fn a_draw_that_fails_plays_nothing_more() {
     }
 }
 
+/// Out of its window's view it is hidden and asks for no frames, its motion
+/// kept, until a frame shows it: a still first frame, then on.
 #[test]
-fn an_overlay_is_painted_over_its_anchor_and_covers_its_block() {
+fn a_landing_out_of_view_stops_until_it_shows_again() {
     let mut animations = TextAnimations::default();
-    let mark = TextAnimationKind::Mark { style: MarkStyle::Fade, epoch: 1, colour: [255; 3], accent: [0; 3] };
-    animations.replace(vec![(1, overlaid(1, mark))]);
-    let mut frame = Arc::new(window_text(1));
-    animations.paint(&mut frame);
-    assert!(frame.motion_overlays.is_empty(), "no GPU: its text shows");
-    assert_eq!(chars(&frame), "ab R cd");
-    animations.dynamic = true;
-    animations.paint(&mut frame);
-    assert_eq!(frame.motion_overlays.len(), 1);
-    let rect = frame.motion_overlays[0].rect;
-    assert_eq!((rect.x, rect.y, rect.width, rect.height), (24.0, 100.0, 16.0, 16.0));
-    assert!(!chars(&frame).contains('R'), "the block's text is taken out under the mark");
-    assert_eq!(animations.drawn(1), Some(Drawn::Overlay(kurbo::Rect::new(24.0, 100.0, 40.0, 116.0))));
-}
-
-#[test]
-fn children_only_scan_for_overlays() {
-    let scans = || romacs_display_protocol::call_count::of("animation.visible-windows");
-    let mut animations = TextAnimations::default();
-    let child = window_text(1);
-    let before = scans();
-    assert!(animations.painted_child(&child).is_none());
-    animations.replace(vec![(1, logo(true, 0))]);
-    assert!(animations.painted_child(&child).is_none());
-    animations.finish_paint();
-    assert_eq!(scans(), before);
-    animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
-    assert!(animations.painted_child(&child).is_none());
-    animations.finish_paint();
-    assert_eq!(scans(), before + 1);
-    assert_eq!(animations.drawn(1), Some(Drawn::Cells), "no GPU");
-}
-
-#[test]
-fn a_child_frame_is_painted_on_a_copy_and_the_root_skips_its_window() {
-    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
-    animations.replace(vec![(1, overlaid(2, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
-    let retained = Arc::new(window_text(1));
-    let mut root = Arc::clone(&retained);
-    animations.paint(&mut root);
-    assert!(Arc::ptr_eq(&retained, &root));
-    assert!(root.motion_overlays.is_empty(), "the root does not show window 2");
-    assert_eq!(animations.painted_child(&root), None);
-    let child = window_text(2);
-    let painted = animations.painted_child(&child).expect("the child shows window 2");
-    assert_eq!(painted.motion_overlays.len(), 1);
-    assert!(child.motion_overlays.is_empty(), "the retained child is untouched");
-}
-
-#[test]
-fn a_halted_overlay_shows_its_still_form() {
-    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
-    animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
-    let start = observe_platform_now();
-    animations.advance(sample(start));
-    animations.advance(sample(start.plus(MS * 50)));
-    let mut frame = Arc::new(window_text(1));
-    animations.paint(&mut frame);
-    assert!(!frame.motion_overlays[0].still, "moving");
-    animations.focus(false);
-    let mut frame = Arc::new(window_text(1));
-    animations.paint(&mut frame);
-    assert!(frame.motion_overlays[0].still, "unfocused: its still form, not a frozen breath");
-}
-
-/// Its anchor laid out of a horizontally scrolled or clipped row: it is
-/// hidden and asks for no frames, its motion kept, until a frame shows it.
-#[test]
-fn a_clipped_overlay_stops_asking_for_frames_until_it_shows_again() {
-    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
-    animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
+    animations.replace(vec![(1, cells())]);
     let start = observe_platform_now();
     animations.advance(sample(start));
     animations.advance(sample(start.plus(MS * 40)));
     let moved = animations.running[&1].moved;
-    // Its row placed, but its anchor's glyph cut off the window's side.
-    let mut clipped = window_text(1);
-    clipped.retain_glyphs(|g| !matches!(g, FrameGlyph::Char { byte: Some(3), .. }));
-    let retained = Arc::new(clipped);
-    let mut clipped = Arc::clone(&retained);
-    animations.paint(&mut clipped);
-    assert!(Arc::ptr_eq(&retained, &clipped));
-    assert_eq!(animations.drawn(1), Some(Drawn::Hidden));
+    animations.paint(&mut Arc::new(window_text(2)));
+    assert_eq!((animations.drawn(1), animations.motion()), (Some(Drawn::Hidden), Motion::default()));
     let later = start.plus(MS * 2000);
-    assert_eq!(animations.motion(), Motion::default(), "hidden: no redraws");
     animations.advance(sample(later));
-    assert!((animations.running[&1].moved - moved).abs() < 1e-9, "its motion held");
-    // Scrolled back: a still first frame, then on.
-    let mut frame = Arc::new(window_text(1));
-    animations.paint(&mut frame);
+    animations.paint(&mut Arc::new(window_text(1)));
     assert_ne!(animations.motion(), Motion::default());
     animations.advance(sample(later));
-    assert!((animations.running[&1].moved - moved).abs() < 1e-9, "never caught up");
-}
-
-#[test]
-fn clipping_every_character_stops_a_placed_beacon_even_on_its_first_frame() {
-    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
-    let mut beacon = overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
-    beacon.cols = 1;
-    let placed = beacon.placed(&[(0, 0.0, 16.0)], 4, 100.0).unwrap();
-    let mut clipped = window_text(1);
-    clipped.retain_glyphs(|g| !matches!(g, FrameGlyph::Char { .. }));
-    let clipped = Arc::new(clipped);
-    let mut now = observe_platform_now();
-    for pass in 0..2 {
-        animations.replace(vec![(1, placed.clone())]);
-        let moved = animations.running[&1].moved;
-        let mut frame = Arc::clone(&clipped);
-        animations.paint(&mut frame);
-        animations.finish_paint();
-        assert!(Arc::ptr_eq(&frame, &clipped));
-        assert_eq!(animations.drawn(1), Some(Drawn::Hidden), "pass {pass}");
-        now = now.plus(MS * 2000);
-        assert_eq!(animations.motion(), Motion::default());
-        animations.advance(sample(now));
-
-        animations.paint(&mut Arc::new(window_text(1)));
-        animations.finish_paint();
-        animations.advance(sample(now));
-        assert_eq!(animations.running[&1].moved.to_bits(), moved.to_bits(), "still first");
-        now = now.plus(MS * 40);
-        animations.advance(sample(now));
-        assert!(animations.running[&1].moved > moved);
-    }
-}
-
-/// A child frame moved wholly off its parent is skipped before painting:
-/// its spinning mark is out of view and asks for no frames until a frame
-/// draws the child again.
-#[test]
-fn a_skipped_child_frame_stops_its_overlays_until_it_is_drawn_again() {
-    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
-    let mark = TextAnimationKind::Mark { style: MarkStyle::Spin, epoch: 1, colour: [255; 3], accent: [0; 3] };
-    animations.replace(vec![(1, overlaid(2, mark))]);
-    let child = window_text(2);
-    let start = observe_platform_now();
-    let mut root = Arc::new(window_text(1));
-    for now in [start, start.plus(MS * 40)] {
-        animations.paint(&mut root);
-        animations.painted_child(&child).expect("the child shows window 2");
-        assert!(animations.painted_child(&window_text(3)).is_none());
-        animations.finish_paint();
-        animations.advance(sample(now));
-    }
-    assert!((animations.running[&1].moved - 0.04).abs() < 1e-9, "a live child keeps spinning");
-    animations.paint(&mut root);
-    animations.finish_paint();
-    assert_eq!(animations.drawn(1), Some(Drawn::Hidden));
-    assert_eq!(animations.motion(), Motion::default(), "offscreen: no frames");
-    animations.paint(&mut root);
-    animations.painted_child(&child).expect("drawn again");
-    animations.finish_paint();
-    assert_ne!(animations.motion(), Motion::default(), "back in view");
+    assert_eq!(animations.running[&1].moved.to_bits(), moved.to_bits(), "never caught up");
 }
 
 #[test]
@@ -752,7 +552,7 @@ fn the_launch_logo_has_no_fallback_clock_and_retires_at_handoff() {
 /// GPU refused it, at the rate it registered.
 #[test]
 fn a_failed_scene_keeps_the_rate_of_its_cells() {
-    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
+    let mut animations = TextAnimations::default();
     animations.replace(vec![(1, logo(true, 0))]);
     animations.running.get_mut(&1).unwrap().scene = Some(shown_scene());
     assert_eq!(animations.motion(), Motion::every_refresh());

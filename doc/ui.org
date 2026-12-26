@@ -1032,38 +1032,16 @@ your own from keys, each a share of its length and how light it is then:
   START [MS])=, once from START on =romacs-motion-now=.
 - The light has no shape of its own.  In each window it takes that of the box
   its text has: all of it, the lines it covers or the part of a line, inside
-  the box's round corners; and with no box that of the text.  It lies over the
-  backgrounds of the text and under its characters, and moves no row.
+  the box's round corners; and with no box that of the text, a disc about a
+  single character.  It lies over the backgrounds of the text and under its
+  characters, and moves no row.
 - A light is its text: deleted or redrawn, it is gone.  Whoever draws its text
   again lights it again with the START it had, and it goes on where it was.
-- A frame of light walks no text and is one draw however many there are.  Out
+- Glows to use: =romacs-flash=; =romacs-ui-beacon=, a live state's soft breath
+  about a =●= (a settled one has no glow); =romacs-ui-arrival=, two such breaths.
+- A frame of light walks no text and is one draw, however many there are.  Out
   of sight, unfocused or with motion reduced it asks for none, and one that
   ended leaves nothing.  =romacs-motion-report= counts the frames as =lights=.
-
-* Reusable GPU motion (=romacs-ui-motion=)
-
-=lisp/ui/romacs-ui-motion.el= registers lisp/ui/romacs-animate.el's overlaid
-kinds over text it inserts; the render thread moves them, no Lisp runs per
-frame, and they draw in root windows and visible child frames alike.
-
-| Call                          | Inserts (the still frame)    | Kind                                    |
-|-------------------------------+------------------------------+-----------------------------------------|
-| =romacs-ui-rule-sweep-insert= | =COLS= =─=                       | =(rule-sweep EPOCH FACE ACCENT LOOPING)=  |
-| =romacs-ui-beacon-insert=     | =●=                            | =(beacon EPOCH FACE)=                     |
-
-- A block anchors on a character it inserted, never on a stretch: the GPU
-  finds the block by that character's glyph.
-- The block carries the text property =romacs-ui-motion= (its ID); a
-  buffer redrawn from scratch loses it and the animation draws nothing
-  until the block is inserted again under the same ID.  An animation
-  stops with its buffer.
-- =romacs-ui-rule-sweep-trigger= starts a one-shot sweep over (a new epoch).
-  A looping sweep is a comet, a bright head with a long tail, crossing its
-  track at one pace every 1.3 s with no rest: work going on.
-- A beacon pulses for a live state; =:still t= pauses it at once, the same
-  7px GPU dot at rest, asking for no frames, for a settled or idle one.
-- A child frame the render pass skips (moved off its parent, faded out)
-  takes its overlays out of view: they ask for no frames until it shows.
 
 =romacs-ui-showcase= opens =*Romacs UI Showcase*=, every component in
 foldable sections: judge a change to the kit there, across themes.

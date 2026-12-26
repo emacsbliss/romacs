@@ -4,10 +4,12 @@
 //! quad.
 
 use super::WgpuRenderer;
+use super::scissor::SurfaceScissor;
+use super::svg_mask::MaskLayers;
 use crate::vertex::GlyphVertex;
 use kurbo::{Affine, BezPath, Shape as _};
-use romacs_display_protocol::text_animation::LETTER_RISE;
-use romacs_display_protocol::{Rect, px};
+use romacs_display_protocol::text_animation::{LETTER_RISE, Wordmark};
+use romacs_display_protocol::{Color, Rect, px};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
@@ -93,7 +95,7 @@ impl Rest {
 /// The quads of WORD (device pixels) in the linear colour INK over the mask
 /// of where it rests, each letter ARRIVED that far: its opacity, and the
 /// share of its rise it has made at SCALE.
-pub(super) fn word_quads(word: Rect, ink: [f32; 3], arrived: [f32; 6], scale: f32) -> (Vec<GlyphVertex>, Rest) {
+fn word_quads(word: Rect, ink: [f32; 3], arrived: [f32; 6], scale: f32) -> (Vec<GlyphVertex>, Rest) {
     let (whole, rest) = Rest::of(word);
     let strips = rest.strips();
     let (width, height) = Rest::size(&strips);
@@ -112,10 +114,33 @@ pub(super) fn word_quads(word: Rect, ink: [f32; 3], arrived: [f32; 6], scale: f3
 /// The words' masks, the last used first.
 pub(super) type WordMasks = std::collections::VecDeque<(Rest, wgpu::BindGroup)>;
 
+/// CLIP, in frame pixels, as what a pass of SIZE at SCALE cuts to: none where
+/// it shows nothing.
+fn cut(clip: Rect, scale: f32, size: (u32, u32)) -> Option<SurfaceScissor> {
+    let [left, top] = [clip.x, clip.y].map(|v| (v * scale).floor().max(0.0));
+    let (right, bottom) = ((clip.right() * scale).ceil().max(left), (clip.bottom() * scale).ceil().max(top));
+    SurfaceScissor::intersect((px::extent(left), px::extent(top), px::extent(right - left), px::extent(bottom - top)), size.0, size.1)
+}
+
 impl WgpuRenderer {
+    /// Draw WORDMARKS, the root frame's, over VIEW, SIZE device pixels.
+    pub fn render_wordmarks(&mut self, view: &wgpu::TextureView, size: (u32, u32), wordmarks: &[Wordmark]) {
+        let scale = self.scale_factor;
+        for &Wordmark { rect, clip, colour: [r, g, b], arrived } in wordmarks {
+            let Some(scissor) = cut(clip, scale, size) else { continue };
+            let word = Rect::new(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale);
+            let ink = Color::from_pixel(u32::from_be_bytes([255, r, g, b]));
+            let (mark, rest) = word_quads(word, [ink.r, ink.g, ink.b], arrived, scale);
+            if mark.is_empty() { continue; }
+            let Some(mask) = self.word_mask(rest) else { continue };
+            let layers = MaskLayers { mark, ..Default::default() };
+            self.draw_mask_layers(view, [px::of(size.0), px::of(size.1)], &layers, Some(&mask), Some(scissor));
+        }
+    }
+
     /// The mask of the word at REST, kept or rasterized now; None where it
     /// has no extent.
-    pub(super) fn word_mask(&mut self, rest: Rest) -> Option<wgpu::BindGroup> {
+    fn word_mask(&mut self, rest: Rest) -> Option<wgpu::BindGroup> {
         let masks = &mut self.caches.word_masks;
         if let Some(mask) = masks.iter().position(|(held, _)| *held == rest).and_then(|index| masks.remove(index)) {
             let binding = mask.1.clone();
@@ -192,3 +217,7 @@ mod tests {
         assert!(renderer.word_mask(Rest { height: 450.0, offset: kurbo::Vec2::ZERO }).is_some());
     }
 }
+
+#[cfg(test)]
+#[path = "wordmark_test.rs"]
+mod drawn;

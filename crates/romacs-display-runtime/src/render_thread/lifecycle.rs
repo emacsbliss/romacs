@@ -634,7 +634,7 @@ mod tests {
         let id = NativeWindowId(0);
         let now = romacs_display_protocol::frame_time::observe_platform_now();
         let logo = TextAnimation {
-            window: 1, top: 0, cols: 10, rows: 4, anchor: None, rise: None, row_byte: None, fps: 25, moving: true, still: false,
+            window: 1, top: 0, cols: 10, rows: 4, fps: 25, moving: true, still: false,
             kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch: 0, colours: LogoColours::default() },
         };
         let window = app.frame_windows.get_mut(0).unwrap();

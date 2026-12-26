@@ -232,7 +232,7 @@ fn the_launch_scene_covers_only_the_logo_and_stops_for_reduced_motion_or_failure
     let mut shown = Shown { reduced: false, scale: 1.0, label: "Loading your init", filled: 0.25, steps: &[], error: None };
     let (screen, logo) = snapshot(&look(None), (800, 600), (20, 10), &shown);
     let logo = logo.expect("the logo fits");
-    assert!(logo.kind.scened() && logo.moving && !logo.still);
+    assert!(logo.moving && !logo.still);
     assert_eq!(logo.fps, 0, "software and GPU refusal keep the laid-out still");
     let text = &screen.windows[0].snapshot.text.utf8;
     assert_eq!(text.lines().nth(logo.rows as usize + 1).unwrap().trim(), shown.label);

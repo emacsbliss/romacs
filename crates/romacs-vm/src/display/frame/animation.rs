@@ -1,6 +1,6 @@
 //! Freeze Lisp text animations against the same window positions as the frame.
 use crate::{Result, Value, Vm, annotations::AnnotatedBuffer, coordinates::{CharOffset, text_count}, data::Object};
-use romacs_display_protocol::text_animation::{MarkStyle, TextAnimation, TextAnimationKind};
+use romacs_display_protocol::text_animation::{TextAnimation, TextAnimationKind};
 
 fn natural(value: Value) -> Result<u64> {
     value.integer_value().and_then(|n| u64::try_from(n).ok()).ok_or_else(|| "natural number required".into())
@@ -18,8 +18,7 @@ impl Vm {
     /// BUFFER, keyed by KEY and WINDOW.  START is the buffer position (or
     /// marker) where the block's first row begins.  MOVING is t, nil (held
     /// where it is) or `still` (motion is off: its still frame).  KIND is
-    /// (logo CELL-ASPECT EPOCH [RIBBON-FACE]), or one a GPU draws over the
-    /// block from START's character on (`text_overlay_kind`).
+    /// (logo CELL-ASPECT EPOCH [RIBBON-FACE]).
     /// They travel with the frame, so each frame the display shows says
     /// which animations it has: none once the buffer is no longer shown.
     /// The block's row in WINDOW is counted here, from the window start
@@ -53,25 +52,19 @@ impl Vm {
             let window_rows = w.height / self.window_state.line.max(1);
             let window_start = self.marker_position_value(w.start)?.integer_value().unwrap_or(1);
             let text = self.shown_text(buffer).map_err(|_| "buffer required")?;
-            let (byte, top, in_view) = animation_row(text, start, rows, window_start, window_rows)?;
+            let (top, in_view) = animation_row(text, start, rows, window_start, window_rows)?;
             let kind = self.text_animation_kind(kind)?;
-            // A kind drawn over the text is placed by the host where its
-            // layout lays START: a byte of the text it published.
-            let anchor = if matches!(kind, TextAnimationKind::Logo { .. }) { None } else {
-                let Some(anchor) = self.display_state.published_byte(window, byte) else { continue };
-                Some(anchor)
-            };
             animations.push(((natural(key)? << 32) | (window & 0xffff_ffff), TextAnimation {
-                window, top, cols: extent(cols)?, rows, anchor, rise: None, row_byte: None,
-                fps: extent(fps)?, moving: (anchor.is_some() || in_view) && moving != Value::NIL && moving != still,
+                window, top, cols: extent(cols)?, rows,
+                fps: extent(fps)?, moving: in_view && moving != Value::NIL && moving != still,
                 still: moving == still, kind,
             }));
         }
         Ok(animations)
     }
     /// The kind of a text animation entry, KIND: (logo CELL-ASPECT EPOCH
-    /// [RIBBON-FACE]) or one of `text_overlay_kind`, its faces read as this
-    /// frame freezes, so a theme switch recolours it.
+    /// [RIBBON-FACE]), its faces read as this frame freezes, so a theme
+    /// switch recolours it.
     fn text_animation_kind(&mut self, kind: Value) -> Result<TextAnimationKind> {
         let logo = self.intern("logo");
         Ok(match self.list_values(kind)?[..] {
@@ -85,32 +78,8 @@ impl Vm {
                 };
                 TextAnimationKind::Logo { cell_aspect, epoch: natural(epoch)?, colours }
             }
-            ref items => self.text_overlay_kind(items)?.ok_or("bad text animation kind")?,
+            _ => return Err("bad text animation kind".into()),
         })
-    }
-    /// The kind ITEMS (a kind's head and arguments) name among those a GPU
-    /// draws over the block (`TextAnimationKind::overlaid'), their faces'
-    /// foregrounds read as this frame freezes: (mark STYLE EPOCH FACE
-    /// ACCENT-FACE), STYLE `glitch', `fade' or `spin'; (rule-sweep EPOCH
-    /// FACE ACCENT-FACE LOOPING); (beacon EPOCH FACE).  None for another.
-    fn text_overlay_kind(&self, items: &[Value]) -> Result<Option<TextAnimationKind>> {
-        let Some((&head, args)) = items.split_first() else { return Ok(None) };
-        let head = self.symbol_name_of(head).unwrap_or_default();
-        Ok(Some(match (head.as_str(), args) {
-            ("mark", &[style, epoch, face, accent]) => {
-                let style = match self.symbol_name_of(style).as_deref() {
-                    Some("fade") => MarkStyle::Fade,
-                    Some("spin") => MarkStyle::Spin,
-                    _ => MarkStyle::Glitch,
-                };
-                TextAnimationKind::Mark { style, epoch: natural(epoch)?, colour: self.face_colour(face)?, accent: self.face_colour(accent)? }
-            }
-            ("rule-sweep", &[epoch, face, accent, looping]) => TextAnimationKind::RuleSweep {
-                epoch: natural(epoch)?, colour: self.face_colour(face)?, accent: self.face_colour(accent)?, looping: looping != Value::NIL,
-            },
-            ("beacon", &[epoch, face]) => TextAnimationKind::Beacon { epoch: natural(epoch)?, colour: self.face_colour(face)? },
-            _ => return Ok(None),
-        }))
     }
     /// FACE's foreground as this frame freezes, FACE a face symbol.
     fn face_colour(&self, face: Value) -> Result<[u8; 3]> {
@@ -119,9 +88,9 @@ impl Vm {
     }
 }
 
-/// START's byte and row relative to the window start, and whether any
+/// START's row relative to the window start, and whether any
 /// row is visible. Count just enough newlines to decide visibility.
-fn animation_row(b: &AnnotatedBuffer, start: i64, rows: u32, window_start: i64, window_rows: u32) -> Result<(usize, i32, bool)> {
+fn animation_row(b: &AnnotatedBuffer, start: i64, rows: u32, window_start: i64, window_rows: u32) -> Result<(i32, bool)> {
     let byte = |pos: i64| {
         let at = CharOffset::from_position(pos.max(1)).unwrap_or(CharOffset(b.len_chars()));
         b.byte_of_char(CharOffset(at.0.min(b.len_chars()))).map(|b| b.0)
@@ -132,7 +101,7 @@ fn animation_row(b: &AnnotatedBuffer, start: i64, rows: u32, window_start: i64, 
     let lines = text_count(crate::window::newlines(b, at.min(first), at.max(first), limit));
     let top = if start <= window_start { -lines } else { lines };
     let visible = -top < i64::from(rows) && top < i64::from(window_rows);
-    Ok((at, i32::try_from(top).map_err(|_| "text animation row out of range")?, visible))
+    Ok((i32::try_from(top).map_err(|_| "text animation row out of range")?, visible))
 }
 
 #[cfg(test)]

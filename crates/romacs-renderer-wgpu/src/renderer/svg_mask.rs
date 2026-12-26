@@ -1,9 +1,8 @@
 //! The Romacs mark as a GPU mask: its outline (`romacs_logo::status_icon_path`)
 //! rasterized once per device size into a small white mask that any colour
 //! tints, the glitch drawing that splits and shifts it, and the pass that
-//! draws it over a target.  The busy mark (`busy_logo.rs`) and the text
-//! animations' mark (motion.rs) both draw through here: one mask cache, one
-//! pipeline.  The landing's wordmark (wordmark.rs) keeps masks of its own and
+//! draws it over a target.  The busy mark (`busy_logo.rs`) draws through
+//! here.  The landing's wordmark (wordmark.rs) keeps masks of its own and
 //! draws through the same pass.
 
 use romacs_display_protocol::image::{AxisSize, ImageSizeSpec};
@@ -39,7 +38,7 @@ pub(super) fn outline() -> Option<&'static Outline> {
 
 impl Outline {
     /// Its width over its height.
-    pub(super) fn aspect(&self) -> f32 {
+    fn aspect(&self) -> f32 {
         px::narrow(self.bounds.width() / self.bounds.height())
     }
 
@@ -76,7 +75,7 @@ fn tint(ink: Color, other: Color) -> [f32; 4] {
 }
 
 /// The rows TOP to END of the mask over MARK, moved SHIFT across, in INK.
-pub(super) fn tile(mark: Rect, top: f32, end: f32, shift: f32, ink: [f32; 4]) -> [GlyphVertex; 6] {
+fn tile(mark: Rect, top: f32, end: f32, shift: f32, ink: [f32; 4]) -> [GlyphVertex; 6] {
     textured_quad_vertices(mark.x + shift, mark.y + top, mark.width, end - top, top / mark.height, end / mark.height)
         .map(|mut vertex| {
             vertex.color = ink;

@@ -53,7 +53,6 @@ mod scissor;
 mod snapshot_pool;
 pub(crate) use snapshot_pool::{SnapshotPool, SnapshotResources};
 pub use snapshot_pool::{SnapshotLease, SnapshotSize, texture_bytes};
-mod motion;
 mod rule;
 mod stats;
 mod svg_mask;

@@ -23,7 +23,7 @@
 ;; many box-drawing characters, what copying the buffer shows; under one
 ;; reaching an edge, one space.
 ;; Cards and bubbles are lisp/ui/romacs-ui-card.el's.
-;; Sweeps and beacons are lisp/ui/romacs-ui-motion.el's, flashes lisp/ui/romacs-glow.el's.
+;; Flashes and beacons are lisp/ui/romacs-glow.el's.
 ;;
 ;; The kit is a mechanism: it never requires a domain package.
 

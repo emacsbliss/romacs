@@ -82,7 +82,7 @@ impl Page {
         frame.background_alpha = look.alpha;
         frame.set_face_with_font(FaceId::new(3), Color::WHITE, Some(frame.background), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
         let kind = TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: look.colours };
-        let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None,
+        let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, 
                                         fps: 25, moving: true, still: false, kind };
         let renderer = renderer(&device, look.scale);
         let mut page = Self { atlas: WgpuGlyphAtlas::new(&device.0), scene: PageScene::new(), device, renderer, frame, animation, scale: look.scale };
@@ -114,7 +114,7 @@ impl Page {
         let mut frame = self.frame.clone();
         let scene = self.scene.picture(&frame, &self.animation, moved, &at).expect("the landing draws as a scene");
         frame.rows.push(scene.mark);
-        frame.motion_overlays.push(scene.word);
+        frame.wordmarks.push(scene.word);
         self.render(&frame)
     }
 
@@ -150,7 +150,7 @@ impl Page {
         let extent = GeometrySize::<LogicalPixels>::from_px(frame.width, frame.height).expect("size");
         let mapping = PresentMapping::top_left_clip(surface, PresentationExtent::new(frame.presentation_id, extent));
         self.renderer.render_frame_glyphs(&view, frame, &mut self.atlas, mapping, false);
-        self.renderer.render_motion_overlays(&view, size.into(), &frame.motion_overlays, ((0.0, 0.0), None));
+        self.renderer.render_wordmarks(&view, size.into(), &frame.wordmarks);
         let rgba = test_gpu::read_texture(device, queue, &target, Duration::from_mins(2));
         Picture { width: size[0], height: size[1], rgba }
     }

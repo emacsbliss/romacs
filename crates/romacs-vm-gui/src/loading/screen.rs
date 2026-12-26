@@ -104,7 +104,7 @@ impl Screen {
         // The scene runs on the window's motion clock. On software, in a small
         // window or if the GPU refuses it, keep the still text above.
         TextAnimation {
-            window: 1, top: 0, cols: self.cols, rows, anchor: None, rise: None, row_byte: None,
+            window: 1, top: 0, cols: self.cols, rows, 
             fps: 0, moving: !still, still, kind: TextAnimationKind::LaunchLogo { colours: look.logo },
         }
     }

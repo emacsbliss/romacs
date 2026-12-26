@@ -72,16 +72,13 @@ pub(super) fn render_frame_content_overlays(
     let (shown, unseen) = shown_children(render, frame, sample, |clip| renderer.child_clip_shows(clip, target));
     let mut drawn = Vec::with_capacity(shown.len());
     let result = (|| {
-        renderer.render_motion_overlays(surface_view, content_size, &frame.motion_overlays, ((0.0, 0.0), None));
+        renderer.render_wordmarks(surface_view, content_size, &frame.wordmarks);
         for (item, (alpha, dy, clip_in_root)) in shown {
             let Some((child_entry, _)) = render.compositor.child_frames.drawn(item, sample) else { continue };
             let child_id = item.id();
-            // Its animations painted over a copy, never over the retained
-            // frame; a ghost shows the picture it was last drawn with, with
-            // no cursor.
+            // A ghost shows the picture it was last drawn with, with no cursor.
             let ghost = matches!(item, ChildDraw::Exiting(_));
-            let painted = (!ghost).then(|| render.compositor.text_animations.painted_child(&child_entry.frame)).flatten();
-            let child_frame = painted.as_ref().unwrap_or(&child_entry.frame);
+            let child_frame = &child_entry.frame;
             let prepared = prepare_child(child_frame, alpha, target, render.child_opacity_src.as_ref(), child_id)?;
             if let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
                 atlas.set_current_frame_fonts(child_frame.font_bindings());
@@ -92,12 +89,12 @@ pub(super) fn render_frame_content_overlays(
                 renderer,
                 surface_view,
                 prepared,
-                (child_entry, child_frame, (render.emacs_frame_id, child_id)),
+                (child_entry, (render.emacs_frame_id, child_id)),
                 (dy, clip_in_root, alpha),
                 (render.compositor.glyph_atlas.as_mut().unwrap(), render.compositor.child_pictures.entry(child_id).or_default()),
                 (cursor_visible && !ghost, child_frame_style),
             );
-            drawn.push((item, painted));
+            drawn.push(item);
         }
         Ok(())
     })();
@@ -107,8 +104,7 @@ pub(super) fn render_frame_content_overlays(
     }
     result?;
     // Only a pass that succeeded drew anything to fade or resume from.
-    render.compositor.text_animations.finish_paint();
-    let ids: HashSet<u64> = drawn.iter().map(|(item, _)| item.id()).collect();
+    let ids: HashSet<u64> = drawn.iter().map(|item| item.id()).collect();
     render.compositor.child_pictures.retain(|id, _| ids.contains(id));
     render.compositor.afterglow.note_drawn(|id| id == frame.frame_placement.frame().get() || ids.contains(&id));
     render.compositor.child_frames.note_pass(sample, drawn, &unseen);
@@ -174,15 +170,14 @@ fn shown_child(
     Some((alpha, dy, clip))
 }
 
-/// Draw PREPARED, ENTRY's frame (CHILD, frame ID of PARENT), its
-/// animations' overlays inside it: risen DY, cut to CLIP, at ALPHA, its
-/// glyphs from PICTURE when they repeat it.
+/// Draw PREPARED, ENTRY's frame (ID of PARENT): risen DY, cut to CLIP, at
+/// ALPHA, its glyphs from PICTURE when they repeat it.
 #[allow(clippy::too_many_arguments)]
 fn draw_child(
     renderer: &mut WgpuRenderer,
     surface_view: &wgpu::TextureView,
     prepared: romacs_renderer_wgpu::renderer::PreparedChildFrame<'_>,
-    (entry, child, (parent, id)): (&ChildFrameEntry, &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer, (u64, u64)),
+    (entry, (parent, id)): (&ChildFrameEntry, (u64, u64)),
     (dy, clip, alpha): (f32, romacs_display_protocol::RootSurfaceRect, f32),
     (atlas, picture): (&mut romacs_renderer_wgpu::WgpuGlyphAtlas, &mut romacs_renderer_wgpu::GlyphPicture),
     (cursor_visible, style): (bool, &ChildFrameStyle),
@@ -192,10 +187,10 @@ fn draw_child(
         frame_id = id,
         x = entry.abs_x,
         y = entry.abs_y,
-        width = child.width,
-        height = child.height,
+        width = entry.frame.width,
+        height = entry.frame.height,
         alpha,
-        glyphs = child.len(),
+        glyphs = entry.frame.len(),
         "child_frame_lifecycle: render_child_frame_start"
     );
     renderer.render_child_frame_prepared(

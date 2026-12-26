@@ -5,7 +5,7 @@
 //! what a display without a GPU draws.
 //!
 //! The landing is a mark, a shader surface the frame shows as one glyph, and
-//! a wordmark, an overlay on that (`MotionOverlay`).  Both are functions of
+//! a wordmark over that (`Wordmark`).  Both are functions of
 //! the animation's motion time, so a pause, a hidden window or a lost focus
 //! stops them, never catching up.  Nothing runs in the evaluator.  A mark
 //! whose uniforms did not change is not drawn again.
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use kurbo::{Rect, Size};
 use romacs_display_protocol::Color;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole};
-use romacs_display_protocol::text_animation::{LogoColours, MotionOverlay, TextAnimation, TextAnimationKind};
+use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind, Wordmark, letters};
 use romacs_display_protocol::types::{FaceId, Point, SurfaceId};
 use romacs_renderer_wgpu::WgpuRenderer;
 
@@ -143,7 +143,7 @@ pub(crate) struct PageScene {
 pub(crate) struct Picture {
     pub at: Rect,
     pub mark: FrameGlyph,
-    pub word: MotionOverlay,
+    pub word: Wordmark,
 }
 
 impl PageScene {
@@ -180,7 +180,7 @@ impl PageScene {
     pub(crate) fn prepare(&mut self, frame: &FrameGlyphBuffer, animation: &TextAnimation, moved: f64,
                           pointer: Option<Point>, scale: f32, renderer: &mut WgpuRenderer) {
         self.shown = None;
-        let Some((colours, turn, age)) = playing(animation, moved) else { return };
+        let (colours, turn, age) = playing(animation, moved);
         let Some(block) = block(frame, animation) else { return };
         // Laid out in the cells as drawn, which may be taller than the
         // frame's character height Lisp sized the braille by.
@@ -216,21 +216,17 @@ impl PageScene {
     /// BLOCK, once prepared.
     pub(crate) fn picture(&self, frame: &FrameGlyphBuffer, animation: &TextAnimation, moved: f64, block: &Block) -> Option<Picture> {
         let geometry = self.shown.filter(|_| !self.failed)?;
-        let (_, turn, age) = playing(animation, moved)?;
+        let (colours, turn, age) = playing(animation, moved);
         let at = geometry.placement + block.origin.to_vec2();
         let clip = clipped(at, block.clip);
-        let mut kind = animation.kind.clone();
-        if let TextAnimationKind::Logo { colours, .. } | TextAnimationKind::LaunchLogo { colours } = &mut kind {
-            colours.word = dimmed(frame, clip, colours.word);
-        }
         // The loading screen's letters came in with the entrance, which it
         // starts after.
-        let still = age.is_none() || turn == landing::Turn::Forever;
+        let whole = age.is_none() || turn == landing::Turn::Forever;
         let rect = frame_rect(geometry.word + block.origin.to_vec2());
         Some(Picture {
             at,
             mark: self.mark(block, frame_rect(geometry.mark + block.origin.to_vec2()), clip),
-            word: MotionOverlay { kind, rect, clip: Some(clip), strike: 0.0, moved, still },
+            word: Wordmark { rect, clip, colour: dimmed(frame, clip, colours.word), arrived: if whole { [1.0; 6] } else { letters(moved) } },
         })
     }
 
@@ -289,15 +285,13 @@ impl PageScene {
 }
 
 /// ANIMATION's colours, how long its mark turns and how old it is MOVED
-/// seconds into its motion, no age where it is still; None for a kind that is
-/// drawn as its cells.
-fn playing(animation: &TextAnimation, moved: f64) -> Option<(LogoColours, landing::Turn, Option<f64>)> {
+/// seconds into its motion, no age where it is still.
+fn playing(animation: &TextAnimation, moved: f64) -> (LogoColours, landing::Turn, Option<f64>) {
     let (colours, turn, begun) = match animation.kind {
         TextAnimationKind::Logo { colours, .. } => (colours, landing::Turn::Once, 0),
         TextAnimationKind::LaunchLogo { colours } => (colours, landing::Turn::Forever, romacs_logo::landing::ENTRANCE_MS),
-        _ => return None,
     };
-    Some((colours, turn, (!animation.still).then(|| moved + std::time::Duration::from_millis(begun).as_secs_f64())))
+    (colours, turn, (!animation.still).then(|| moved + std::time::Duration::from_millis(begun).as_secs_f64()))
 }
 
 fn frame_rect(r: Rect) -> romacs_display_protocol::Rect {
@@ -310,7 +304,7 @@ fn clipped(at: Rect, clip: Option<romacs_display_protocol::Rect>) -> romacs_disp
     frame_rect(at.intersect(within))
 }
 
-/// RGB, drawn AT a place in FRAME, as its pane shows it: an overlay is drawn
+/// RGB, drawn AT a place in FRAME, as its pane shows it: a wordmark is drawn
 /// after the panes, which dim the rest of an unselected window.
 fn dimmed(frame: &FrameGlyphBuffer, at: romacs_display_protocol::Rect, rgb: [u8; 3]) -> [u8; 3] {
     let centre = Point::new(at.x + at.width / 2.0, at.y + at.height / 2.0);

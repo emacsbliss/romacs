@@ -271,7 +271,7 @@ mod gpu {
         };
         let (cols, rows) = (110_u16, 36_u32);
         let frame = std::sync::Arc::new(super::super::super::tests::frame(1, rows, cols));
-        let animation = |top: i32| TextAnimation { window: 1, top, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: top > -rows.cast_signed(),
+        let animation = |top: i32| TextAnimation { window: 1, top, cols: cols.into(), rows, fps: 25, moving: top > -rows.cast_signed(),
                                                    still: true, kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: LogoColours::default() } };
         let mut renderer = WgpuRenderer::with_device(std::sync::Arc::new(device.clone()),
                                                      std::sync::Arc::new(queue.clone()), wgpu::TextureFormat::Rgba8UnormSrgb, 1.0);

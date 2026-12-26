@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; `romacs-ui-showcase' opens *Romacs UI Showcase*: the in-buffer UI kit
-;; (lisp/ui/romacs-ui.el) and its GPU motion (lisp/ui/romacs-ui-motion.el)
+;; (lisp/ui/romacs-ui.el) and its light (lisp/ui/romacs-glow.el)
 ;; laid out together in foldable sections, so one look across themes
 ;; judges the whole visual language: the animated mark, rules in every
 ;; style, pills, chips, the hue wheel, a key-value block, cards,
@@ -14,7 +14,6 @@
 
 (require 'romacs-ui-card)
 (require 'romacs-glow)
-(require 'romacs-ui-motion)
 (require 'romacs-sections)
 (require 'romacs-key-hint)
 
@@ -28,7 +27,6 @@
 (defun romacs-ui-showcase--hints ()
   "The showcase's commands as a live key-hint line."
   (romacs-key-hints '((romacs-ui-showcase-flash . "flash line")
-                      (romacs-ui-showcase-sweep . "sweep")
                       (romacs-sections-toggle . "fold")
                       (revert-buffer . "refresh"))
                     'romacs-ui-rule-label))
@@ -42,22 +40,13 @@
           (romacs-ui-rule :style 'accent) "\n\n"))
 
 (defun romacs-ui-showcase--beacons ()
-  "Insert a line of status beacons, one per state: the live ones pulse,
+  "Insert the Motion section's body, a line of status beacons, one per state: the live ones pulse,
 the settled ones are still dots."
   (insert "    ")
   (pcase-dolist (`(,label ,face ,still) '(("Running" romacs-ui-beacon) ("Waiting" romacs-ui-warning)
                                            ("Failed" romacs-ui-error t) ("Idle" romacs-ui-muted t)))
-    (romacs-ui-beacon-insert (list 'romacs-ui-showcase-beacon label) :face face :still still)
-    (insert " " label "    "))
-  (insert "\n"))
-
-(defun romacs-ui-showcase--motion ()
-  "Insert the Motion section's body: beacons and sweeps."
-  (romacs-ui-showcase--beacons)
-  (insert "\n    " (romacs-ui-showcase--muted "Loading "))
-  (romacs-ui-rule-sweep-insert 'romacs-ui-showcase-loading :looping t :cols 12)
-  (insert "\n    " (romacs-ui-showcase--muted "Refresh "))
-  (romacs-ui-rule-sweep-insert 'romacs-ui-showcase-sweep :cols 40)
+    (insert (propertize "●" 'face face 'romacs-block (unless still `(romacs-block :face ,face :motion romacs-ui-beacon)))
+            " " label "    "))
   (insert "\n"))
 
 (defun romacs-ui-showcase--rules ()
@@ -115,7 +104,7 @@ the settled ones are still dots."
           "\n" (romacs-ui-card (concat "One card holds another.\n\n" (romacs-ui-card "(car card)" :outline t) "\n") :look 'note)))
 
 (defconst romacs-ui-showcase--sections
-  '(("Motion" vc-agent romacs-ui-showcase--motion "beacon · sweep · flash")
+  '(("Motion" vc-agent romacs-ui-showcase--beacons "beacon · flash")
     ("Rules" narrow romacs-ui-showcase--rules "5 styles")
     ("Pills and chips" tag romacs-ui-showcase--badges "6 tones · 8 hues")
     ("Key-value" commit romacs-ui-showcase--kv nil)
@@ -147,16 +136,10 @@ function of whether it is open."
   (interactive nil romacs-ui-showcase-mode)
   (romacs-ui-glow (line-beginning-position) (line-end-position) 'romacs-flash))
 
-(defun romacs-ui-showcase-sweep ()
-  "Run the one-shot sweep's light along its rule again."
-  (interactive nil romacs-ui-showcase-mode)
-  (romacs-ui-rule-sweep-trigger 'romacs-ui-showcase-sweep))
-
 (defvar-keymap romacs-ui-showcase-mode-map
   :doc "Keys of `romacs-ui-showcase-mode'."
   :parent romacs-sections-mode-map
-  "f" #'romacs-ui-showcase-flash
-  "s" #'romacs-ui-showcase-sweep)
+  "f" #'romacs-ui-showcase-flash)
 
 (define-derived-mode romacs-ui-showcase-mode romacs-sections-mode "UI Showcase"
   "Every component of the romacs-ui kit, live, in foldable sections.

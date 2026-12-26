@@ -4,19 +4,19 @@
 //! parameters (lisp/ui/romacs-animate.el) and changes it only when they
 //! change; the render thread keeps the clock, the motion time and the
 //! frames.
-use crate::face::{Face, FrameFaceMap};
+use crate::face::{Face, FaceAttributes, FrameFaceMap};
 use crate::font::{CharFontTable, ResolvedCharGlyph};
 use crate::frame_glyphs::{DisplaySlotId, FrameGlyph, FrameGlyphBuffer};
 use crate::types::{Color, FaceId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::time::Duration;
 
 mod motion;
-pub use motion::{BEACON_PERIOD, Block, LETTER_RISE, LOOP_CYCLE, MARK_PERIOD, SPIN_FLOOR, MarkSample, MarkStyle, MotionOverlay, SWEEP, beacon_pulse, clear_within, ease_in_out, letters, sweep_head};
+pub use motion::{LETTER_RISE, Wordmark, ease_in_out, letters};
 
 /// One animation over window WINDOW's text: its ROWS by COLS cells,
 /// whose first row is the window's visual row TOP (negative when scrolled
-/// above it), starting at column 0; an overlaid kind's at its anchor's
-/// character (`motion`).
+/// above it), starting at column 0.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextAnimation {
     /// The window, as its glyphs name it.
@@ -24,18 +24,6 @@ pub struct TextAnimation {
     pub top: i32,
     pub cols: u32,
     pub rows: u32,
-    /// Where its block starts, a byte of the text the window published,
-    /// for a kind the host places on the row its layout lays that byte on
-    /// (`Self::placed`); None for one placed by TOP as counted.
-    pub anchor: Option<usize>,
-    /// Its laid row's top and height in the frame, in pixels, once the
-    /// host placed it: rows of other heights or blank ones before it make
-    /// its row in the glyph grid no count of laid rows.
-    pub rise: Option<(f32, f32)>,
-    /// Its anchor's byte from the start of that laid row, once placed: the
-    /// column an overlaid kind starts at (`Self::anchored_block`).
-    #[serde(default)]
-    pub row_byte: Option<u32>,
     pub fps: u32,
     /// Whether it moves; else it shows the frame it reached.
     pub moving: bool,
@@ -59,16 +47,6 @@ pub enum TextAnimationKind {
     /// The launch screen starts at the landing's assembled pose. Its
     /// fallback is the still logo already laid out by the startup host.
     LaunchLogo { colours: LogoColours },
-    /// The Romacs mark (`romacs_logo::status_icon_path`) fitted to the
-    /// block, in COLOUR, moving in STYLE with touches of ACCENT.  A new
-    /// EPOCH starts the motion over.
-    Mark { style: MarkStyle, epoch: u64, colour: [u8; 3], accent: [u8; 3] },
-    /// A hairline along the block's first row in COLOUR that a light in
-    /// ACCENT sweeps left to right: once per EPOCH, then still, or over and
-    /// over while LOOPING.
-    RuleSweep { epoch: u64, colour: [u8; 3], accent: [u8; 3], looping: bool },
-    /// A dot in COLOUR at the block's centre, breathing a soft halo.
-    Beacon { epoch: u64, colour: [u8; 3] },
 }
 
 /// The colours the logo takes from the theme: the mark's light (the
@@ -96,40 +74,24 @@ impl Default for LogoColours {
 }
 
 impl TextAnimationKind {
-    /// Whether the display draws it as a page scene on a GPU: the logo
-    /// alone; any other is drawn over its block (`Self::overlaid`).
-    #[must_use]
-    pub fn scened(&self) -> bool {
-        matches!(self, Self::Logo { .. } | Self::LaunchLogo { .. })
-    }
-
     /// Its EPOCH: a new one starts its motion over.
     #[must_use]
     pub fn epoch(&self) -> u64 {
         match *self {
             Self::LaunchLogo { .. } => 0,
-            Self::Logo { epoch, .. } | Self::Mark { epoch, .. } | Self::RuleSweep { epoch, .. }
-            | Self::Beacon { epoch, .. } => epoch,
+            Self::Logo { epoch, .. } => epoch,
         }
+    }
+
+    /// The seconds after which it shows the same for good: the landing's
+    /// length; None for the loading screen's, which goes on while work does.
+    #[must_use]
+    pub fn settles_after(&self) -> Option<f64> {
+        matches!(self, Self::Logo { .. }).then(|| Duration::from_millis(romacs_logo::landing::MOTION_MS).as_secs_f64())
     }
 }
 
 impl TextAnimation {
-    /// This animation placed on the window's laid-out rows, ROWS their
-    /// starts (bytes of its published text, in order), tops (pixels below
-    /// `ORIGIN_Y`, the text area's top in the frame) and heights, END the byte after
-    /// its last shown character: its TOP and RISE the row ANCHOR is on.  None when the rows do not show it; itself when
-    /// it has no anchor.
-    #[must_use]
-    pub fn placed(&self, rows: &[(usize, f32, f32)], end: usize, origin_y: f32) -> Option<Self> {
-        let Some(anchor) = self.anchor else { return Some(self.clone()) };
-        if anchor >= end && Some(anchor) != rows.last().map(|r| r.0) { return None; }
-        let row = rows.iter().rposition(|&(start, ..)| start <= anchor)?;
-        let (_, y, height) = rows[row];
-        let row_byte = u32::try_from(anchor.saturating_sub(rows[row].0)).ok();
-        Some(Self { top: i32::try_from(row).ok()?, rise: Some((origin_y + y, height)), row_byte, ..self.clone() })
-    }
-
     /// Whether NEXT continues this one's motion rather than restarting it:
     /// the same kind in the same epoch.
     #[must_use]
@@ -157,9 +119,7 @@ impl TextAnimation {
                 }
             }
             // Drawn over the block, leaving its laid-out fallback intact.
-            TextAnimationKind::LaunchLogo { .. } |
-            TextAnimationKind::Mark { .. } | TextAnimationKind::RuleSweep { .. }
-            | TextAnimationKind::Beacon { .. } => vec![],
+            TextAnimationKind::LaunchLogo { .. } => vec![],
         }
     }
 }
@@ -306,9 +266,19 @@ fn cell_of(animation: &TextAnimation, (first_row, first_col): (u32, u16), slot: 
 pub fn clear(frame: &mut FrameGlyphBuffer, animation: &TextAnimation) {
     let Some(origin) = origin(frame, animation) else { return };
     let in_block = |glyph: &FrameGlyph| text_slot(glyph, animation).and_then(|slot| cell_of(animation, origin, &slot)).is_some();
-    let plain = motion::plain_faces(frame);
+    let plain = plain_faces(frame);
     frame.retain_glyphs(|glyph| !(in_block(glyph) && face_of(glyph).is_some_and(|id| plain.contains(&id))));
     frame.blank_glyphs(in_block);
+}
+
+/// The faces of FRAME that paint nothing past its own background.
+fn plain_faces(frame: &FrameGlyphBuffer) -> FxHashSet<FaceId> {
+    let decorated = FaceAttributes::UNDERLINE | FaceAttributes::OVERLINE | FaceAttributes::STRIKE_THROUGH
+        | FaceAttributes::INVERSE | FaceAttributes::BOX;
+    let background = frame.background;
+    frame.faces.iter()
+        .filter(|(_, face)| face.background == background && !face.attributes.intersects(decorated))
+        .map(|(id, _)| *id).collect()
 }
 
 fn face_of(glyph: &FrameGlyph) -> Option<FaceId> {
