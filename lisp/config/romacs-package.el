@@ -195,7 +195,8 @@ the package directory and the selected list.")
       ;; Only package-unpack knows which dependencies need review.  Give
       ;; it a user whenever the request or the current policy asks for one.
       (if (or policy package-review-policy)
-          (let ((current-prefix-arg prefix)
+          (let ((this-command nil) ; nested installs must finish before deletion
+                (current-prefix-arg prefix)
                 (package-review-policy (or policy package-review-policy)))
             (setq romacs-package--running 'review)
             (unwind-protect (apply original args)

@@ -2106,9 +2106,9 @@ NAME should be a symbol."
                          ;; An active built-in has never been "selected"
                          ;; before.  Mark it as installed explicitly.
                          (and pkg-desc 'dont-select))
-        (when (and pkg-desc (not (package-matches-selector-p
-                                  package-retention-policy
-                                  pkg-desc)))
+        (when (and pkg-desc
+                   (package-installed-p name (package-desc-version new-desc))
+                   (not (package-matches-selector-p package-retention-policy pkg-desc)))
           (package-delete pkg-desc 'force 'dont-unselect))))))
 
 (defun package--upgradeable-packages (&optional include-builtins)

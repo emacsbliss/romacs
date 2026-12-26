@@ -316,6 +316,23 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (should-not (member dir load-path))
       (should-not (member (file-name-as-directory dir) load-path)))))
 
+(ert-deftest romacs-package-queued-upgrade-keeps-the-old-version-on-rejection ()
+  (romacs-package-tests--with-archive
+    (let ((old (package-load-descriptor (romacs-package-tests--write 'simple-single "1.2" t)))
+          (package-review-policy t)
+          (romacs-package--queue nil)
+          (romacs-package--running 'earlier)
+          asked)
+      (cl-letf (((symbol-function 'romacs-package--session-p) #'always)
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) (setq asked t) '(?n))))
+        (let ((this-command 'package-upgrade)) (package-upgrade 'simple-single))
+        (setq romacs-package--running nil)
+        (let ((this-command 'package-install)) (should-error (romacs-package--next)))
+        (should asked)
+        (should (package-installed-p old))
+        (should-not (package-installed-p 'simple-single '(1 3)))
+        (should-not romacs-package--queue)))))
+
 (ert-deftest romacs-package-an-upgrade-reloads-what-the-old-one-loaded ()
   "The session runs the new code, with the old directory off `load-path'."
   (romacs-package-tests--with-archive
