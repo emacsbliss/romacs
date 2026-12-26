@@ -259,6 +259,24 @@ fn a_window_ends_where_a_row_of_joined_lines_does() {
     }
 }
 
+/// Defect: a gap drawn inside a box that only paints, and none there when Lisp
+/// asks where the text is.
+#[test]
+fn a_box_that_only_paints_is_around_no_gap() {
+    let mut vm = session();
+    for (around, over) in [("(romacs-block :extent inline :face room-card) ", ""), ("", "(overlay-put (make-overlay 1 3) 'romacs-block '(romacs-block :extent inline :face room-card))")] {
+        eval(&mut vm, &format!("(progn (erase-buffer) (insert (propertize \"ab\" 'romacs-block '({around}(romacs-block :extent inline :gap (9 . 0) :pad (2 . 0)))) \" cd\") {over})"));
+        for (at, room) in [(1, 2.0), (3, 13.0)] {
+            eval(&mut vm, &format!("(goto-char {at})"));
+            let drawn = drawn(&mut vm).1.point.map(|place| place.x);
+            // An edit, after which the window as drawn answers nothing.
+            let asked = eval(&mut vm, "(progn (save-excursion (goto-char (point-max)) (insert \"x\") (delete-char -1)) (prin1-to-string (list (car (posn-x-y (posn-at-point))) (* (1- (point)) (default-font-width)))))");
+            let Some(drawn) = drawn else { panic!("point is not drawn") };
+            assert_eq!(asked, format!("\"({} {})\"", drawn, drawn - room), "at {at} {around:?} {over:?}");
+        }
+    }
+}
+
 /// Lines in boxes, nested and side by side, of a text and of overlays.
 const TEXTS: &str = r#"(progn
   (defun room-below (n) (setq room-dice (% (+ (* room-dice 1103515245) 12345) 2147483648)) (% (/ room-dice 65536) n))

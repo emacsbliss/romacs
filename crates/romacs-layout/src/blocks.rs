@@ -92,7 +92,8 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         if first >= end { continue; }
         let mut add = |bounds: Rect, open: [bool; 2]| {
             let (bounds, clip) = cut(bounds, open, block.radius, area);
-            let made = text_block(snapshot, block, window, bounds, clip);
+            let mut made = text_block(snapshot, block, window, bounds, clip);
+            if open[0] { made.rail = None; }
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
         if block.extent == Extent::Inline {

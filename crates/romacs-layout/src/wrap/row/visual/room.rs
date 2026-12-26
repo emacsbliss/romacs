@@ -5,13 +5,33 @@ use romacs_layout_input::{End, Inline};
 use std::ops::Range;
 
 /// The room beside each place of a row, from the glyph out.
-struct Sides(Vec<(f32, f32)>);
+struct Sides {
+    beside: Vec<(f32, f32)>,
+    /// Where the row's first glyph ends, and what of the room before it and after
+    /// it, all it has on the row, no box has yet.
+    first: (usize, [f32; 2]),
+}
 
 impl Sides {
+    /// What there is of ROOM for the END of a box at BYTE.
+    fn left(&mut self, end: End, byte: usize, room: f32) -> f32 {
+        let (first, left) = &mut self.first;
+        if byte > *first || byte == *first && end == End::Start { return room; }
+        let given = room.min(left[end as usize]);
+        left[end as usize] -= given;
+        given
+    }
+
     /// Add ROOM on the RIGHT of the place AT or on its left, past what is there.
     fn add(&mut self, at: usize, right: bool, room: f32) {
-        let side = if right { &mut self.0[at].1 } else { &mut self.0[at].0 };
+        let side = if right { &mut self.beside[at].1 } else { &mut self.beside[at].0 };
         *side += room;
+    }
+
+    /// Add ROOM there that is outside every box, and so the next glyph's when that
+    /// is on the right.
+    fn add_outside(&mut self, at: usize, right: bool, room: f32) {
+        if right && at + 1 < self.beside.len() { self.add(at + 1, false, room); } else { self.add(at, right, room); }
     }
 }
 
@@ -33,40 +53,40 @@ pub(super) fn arrange(inline: &Inline, cells: &mut [Cell], order: &[usize], (byt
         places.sort_unstable();
         places
     };
-    let mut sides = Sides(vec![(0.0, 0.0); cells.len()]);
+    let first = (cells.get(1).map_or(bytes.end, |cell| cell.at), cells.first().map_or([0.0; 2], |cell| cell.beside.into()));
+    let mut sides = Sides { beside: vec![(0.0, 0.0); cells.len()], first };
     let mut covered: Vec<On> = vec![];
     let boxes = inline.boxes();
-    let on = boxes.partition_point(|one| one.bytes.start < bytes.end);
     // Each after the ones in it.
-    for (at, one) in boxes[..on].iter().enumerate().rev().filter(|(_, one)| one.bytes.end > bytes.start) {
+    for at in inline.on(&bytes) {
+        let one = &boxes[at];
         let places = places(&one.bytes);
         let (Some(&left), Some(&right)) = (places.first(), places.last()) else { continue };
-        let ends = [(End::Start, one.bytes.start >= bytes.start), (End::Stop, one.bytes.end <= bytes.end)];
-        let goes_on = |end: End| !(ends[end as usize].1 && one.ends[end as usize]);
+        let ends = [(End::Start, one.bytes.start, one.bytes.start >= bytes.start), (End::Stop, one.bytes.end, one.bytes.end <= bytes.end)];
+        let goes_on = |end: End| !(ends[end as usize].2 && one.ends[end as usize]);
         let open = if rtl { [goes_on(End::Stop), goes_on(End::Start)] } else { [goes_on(End::Start), goes_on(End::Stop)] };
-        let ends = ends.map(|(end, here)| (if here { one.own(end, rtl) } else { (0.0, 0.0) }, (end == End::Start) == rtl));
-        let place = |on_right| if on_right { right } else { left };
-        for ((pad, _), on_right) in ends { sides.add(place(on_right), on_right, pad); }
+        let ends = ends.map(|(end, byte, here)| {
+            let (pad, gap) = if here { one.own(end, rtl) } else { (0.0, 0.0) };
+            let on_right = (end == End::Start) == rtl;
+            ((sides.left(end, byte, pad), sides.left(end, byte, gap)), if on_right { right } else { left }, on_right)
+        });
+        for ((pad, _), place, on_right) in ends { sides.add(place, on_right, pad); }
         for run in places.chunk_by(|a, b| a + 1 == *b) {
             let (first, last) = (run[0], run[run.len() - 1]);
-            covered.push(On { at, first, last, beside: [sides.0[first].0, sides.0[last].1], open: [open[0] && first == left, open[1] && last == right] });
+            covered.push(On { at, first, last, beside: [sides.beside[first].0, sides.beside[last].1], open: [open[0] && first == left, open[1] && last == right] });
         }
-        for ((_, gap), on_right) in ends { sides.add(place(on_right), on_right, gap); }
+        for ((_, gap), place, on_right) in ends { sides.add(place, on_right, gap); }
     }
-    for (byte, gap) in inline.gaps(bytes, rtl) {
-        // Outside the box that starts there, else outside the one that stops.
-        let starts = cells.binary_search_by_key(&byte, |cell| cell.at);
-        let outer = boxes[boxes.partition_point(|one| one.bytes.start < byte)..].iter().take_while(|one| one.bytes.start == byte).find(|one| one.ends[0]).map(|one| (one, rtl))
-            .or_else(|| boxes.iter().find(|one| one.bytes.end == byte && one.ends[1]).map(|one| (one, !rtl)));
-        let place = outer.and_then(|(one, on_right)| {
-            let places = places(&one.bytes);
-            Some((if on_right { *places.last()? } else { *places.first()? }, on_right))
-        });
-        if let Some((place, on_right)) = place.or_else(|| Some((seen_at[starts.ok()?], rtl))) { sides.add(place, on_right, gap); }
+    for (byte, gap, (at, end)) in inline.gaps(bytes, rtl) {
+        let places = places(&boxes[at].bytes);
+        let on_right = (end == End::Start) == rtl;
+        let Some(&place) = (if on_right { places.last() } else { places.first() }) else { continue };
+        let gap = sides.left(End::Start, byte, gap);
+        sides.add_outside(place, on_right, gap);
     }
     let mut lefts = Vec::with_capacity(cells.len());
     let mut x = x;
-    for (&cell, &beside) in order.iter().zip(&sides.0) {
+    for (&cell, &beside) in order.iter().zip(&sides.beside) {
         cells[cell].beside = beside;
         lefts.push(x + beside.0);
         x += cells[cell].total();

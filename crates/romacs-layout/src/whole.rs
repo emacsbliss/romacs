@@ -193,7 +193,7 @@ impl WordBreaks {
             let step = if self.boxes { box_step(&snapshot.faces, &snapshot.text, (0, index), (byte, ch), shows_glyphs(&shown), self.box_open, false) } else { BoxStep::NONE };
             self.box_open = step.open;
             let end = if let Shown::Composed { end, .. } = shown { end } else { byte + ch.len_utf8() };
-            let (free, after) = parts.as_ref().filter(|_| !matches!(shown, Shown::Inside)).map_or((0.0, 0.0), |parts| parts.beside(byte..end, false, hpos == 0));
+            let (free, after) = parts.as_ref().filter(|_| !matches!(shown, Shown::Inside)).map_or((0.0, 0.0), |parts| parts.beside(byte..end, false, (hpos == 0).then_some(last_x - x - chrome.metrics[0].2)));
             let pen = x + free;
             let advance = free + shown_advance(frame, &shown, id, metrics, snapshot.tab_width, (pen, pen + self.continued.unwrap_or_default(), x0), Some(last_x))
                 + step.lead + step.trail + after;

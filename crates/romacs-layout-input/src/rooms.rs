@@ -171,23 +171,25 @@ impl Rooms {
 /// all the blocks on parts of those.
 fn inlined(blocks: &[Block], text: &str) -> Vec<Inlined> {
     let bytes = text.as_bytes();
-    let line_from = |start: usize| start..memchr::memchr(b'\n', &bytes[start..]).map_or(bytes.len(), |newline| start + newline);
-    let line_start = |at: usize| memchr::memrchr(b'\n', &bytes[..at]).map_or(0, |newline| newline + 1);
-    let mut lines = std::collections::BTreeMap::<usize, (Range<usize>, Vec<usize>)>::new();
     let parts = || blocks.iter().enumerate().filter(|(_, block)| block.extent == Extent::Inline);
-    for (_, block) in parts().filter(|(_, block)| block.room != BoxRoom::default()) {
-        let mut start = line_start(block.bytes.start);
-        while start < block.bytes.end {
-            let line = lines.entry(start).or_insert_with(|| (line_from(start), vec![]));
-            start = line.0.end + 1;
+    let mut roomy: Vec<_> = parts().map(|(_, block)| block).filter(|block| block.room != BoxRoom::default()).collect();
+    roomy.sort_by_key(|block| block.bytes.start);
+    let mut lines: Vec<(Range<usize>, Vec<usize>)> = vec![];
+    for block in roomy {
+        // The first byte of no line yet: many boxes may be on one.
+        let mut next = lines.last().map_or(0, |(line, _)| line.end + 1);
+        if block.bytes.start > next { next += memchr::memrchr(b'\n', &bytes[next..block.bytes.start]).map_or(0, |newline| newline + 1); }
+        while next < block.bytes.end {
+            let line = next..memchr::memchr(b'\n', &bytes[next..]).map_or(bytes.len(), |newline| next + newline);
+            next = line.end + 1;
+            lines.push((line, vec![]));
         }
     }
     for (at, block) in parts() {
-        for (line, on) in lines.range_mut(line_start(block.bytes.start)..block.bytes.end).map(|(_, line)| line) {
-            if block.bytes.start < line.end && line.start < block.bytes.end { on.push(at); }
-        }
+        let first = lines.partition_point(|(line, _)| line.end <= block.bytes.start);
+        for (_, on) in lines[first..].iter_mut().take_while(|(line, _)| line.start < block.bytes.end) { on.push(at); }
     }
-    lines.into_values().map(|(line, on)| {
+    lines.into_iter().map(|(line, on)| {
         let (boxes, order) = Inline::new(&on.iter().map(|&at| part(&blocks[at], &line)).collect::<Vec<_>>());
         Inlined { bytes: line, boxes: Arc::new(boxes), blocks: order.into_iter().map(|at| on[at]).collect() }
     }).collect()

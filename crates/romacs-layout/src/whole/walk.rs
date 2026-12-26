@@ -442,16 +442,16 @@ impl Walk<'_> {
                       (x, x + pen.continued, pen.x0), limit) + item.step.lead + item.step.trail
     }
 
-    /// The room ITEM has beside it when it is the FIRST glyph of its row and
-    /// when it is not.
-    fn free(&self, item: &Character<'_>, first: bool) -> (f32, f32) {
+    /// The room ITEM has beside it, from FIRST on when it is the first glyph of
+    /// its row.
+    fn free(&self, item: &Character<'_>, first: Option<f32>) -> (f32, f32) {
         if matches!(item.shown, Shown::Inside) { return (0.0, 0.0); }
         let end = if let Shown::Composed { end, .. } = item.shown { end } else { item.byte + item.ch.len_utf8() };
-        Parts::of(self.chrome, item.byte).map_or((0.0, 0.0), |parts| parts.beside(item.byte..end, self.direction == Some(true), first))
+        Parts::of(self.chrome, item.byte).map_or((0.0, 0.0), |parts| parts.beside(item.byte..end, self.direction == Some(true), first.map(|x| self.ends.last_x - x - self.metrics[0].2)))
     }
 
     fn place(&mut self, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver, item: &mut Character<'_>, starting: bool, at_point: bool) {
-        item.free = self.free(item, self.pen.hpos == 0);
+        item.free = self.free(item, (self.pen.hpos == 0).then_some(self.pen.x));
         let truncate = self.mode == LineWrap::Truncate;
         let ruled = item.stretch.is_some_and(|s| s.rule.is_some());
         let edge = (truncate && ruled).then_some(self.ends.last_x + self.pen.shift);
@@ -466,7 +466,7 @@ impl Walk<'_> {
         if breaking || starting {
             self.wrap(frame, item, breaking, starting);
             self.prefix(frame, item.byte, true);
-            item.free = self.free(item, true);
+            item.free = self.free(item, Some(self.pen.x));
             width = self.width(frame, item);
         }
         let total = item.free.0 + width + item.free.1;

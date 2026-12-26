@@ -10,9 +10,11 @@ pub struct InlineBox {
     /// Whether it starts on the line, and whether it ends there.
     pub ends: [bool; 2],
     pub room: BoxRoom,
-    /// Whether it starts where a box around it does, and whether it ends with
-    /// one: its gap is then inside that.
+    /// Whether it starts where a box around it that keeps room does, and
+    /// whether it ends with one: its gap is then inside that.
     within: [bool; 2],
+    /// The last box before it that goes on where it starts.
+    around: Option<usize>,
     /// How far it reaches over the glyphs of its rows, and under them, for its
     /// pad and those of the boxes in it.
     pub reach: [u16; 2],
@@ -24,10 +26,12 @@ pub enum End { Start, Stop }
 
 impl InlineBox {
     #[must_use]
-    pub fn new(bytes: Range<usize>, ends: [bool; 2], room: BoxRoom) -> Self { Self { bytes, ends, room, within: [false; 2], reach: [0; 2] } }
+    pub fn new(bytes: Range<usize>, ends: [bool; 2], room: BoxRoom) -> Self { Self { bytes, ends, room, within: [false; 2], around: None, reach: [0; 2] } }
 
-    /// A row is not broken inside it.
-    fn whole(&self) -> bool { self.room != BoxRoom::default() }
+    /// Whether it moves the text, which one that only paints does not. A row is
+    /// not broken inside it.
+    #[must_use]
+    pub fn keeps_room(&self) -> bool { self.room != BoxRoom::default() }
 
     fn side(sides: Sides, end: End, rtl: bool) -> u16 { if (end == End::Start) == rtl { sides.right } else { sides.left } }
 
@@ -55,6 +59,8 @@ struct Mark {
     stops: [f32; 2],
     /// Between the two, unless a row starts with the second.
     gap: [f32; 2],
+    /// The box that the gap is outside of, and at which end.
+    outside: Option<(usize, End)>,
     /// Beside the character after it.
     starts: [f32; 2],
     /// Whether boxes that no row breaks in stop here, and start here.
@@ -98,33 +104,46 @@ impl Inline {
     }
 
     /// The room before and after the glyph of BYTES, as the line is read, from
-    /// the right when RTL. The FIRST glyph of a row has no gap before it.
+    /// the right when RTL. The FIRST glyph of a row has no gap before it, and no
+    /// more room than there is on the row, as `left_beside` has it.
     #[must_use]
-    pub fn beside(&self, bytes: &Range<usize>, rtl: bool, first: bool) -> (f32, f32) {
+    pub fn beside(&self, bytes: &Range<usize>, rtl: bool, first: Option<f32>) -> (f32, f32) {
         let (mut before, mut after) = (0.0, 0.0);
         let from = self.marks.partition_point(|mark| mark.byte < bytes.start);
         for mark in self.marks[from..].iter().take_while(|mark| mark.byte <= bytes.end) {
             if mark.byte > bytes.start { after += mark.stops[usize::from(rtl)]; }
             if mark.byte == bytes.end { break; }
             before += mark.starts[usize::from(rtl)];
-            if !first || mark.byte > bytes.start { before += mark.gap[usize::from(rtl)]; }
+            if first.is_none() || mark.byte > bytes.start { before += mark.gap[usize::from(rtl)]; }
         }
-        (before, after)
+        left_beside((before, after), first)
     }
 
-    /// The gaps in a row of BYTES, each at its byte, but for one at its start
-    /// or at its end.
-    pub fn gaps(&self, bytes: Range<usize>, rtl: bool) -> impl Iterator<Item = (usize, f32)> {
+    /// The gaps in a row of BYTES but for one at its start or at its end: the
+    /// byte of each, the box it is outside of, and at which end of that.
+    pub fn gaps(&self, bytes: Range<usize>, rtl: bool) -> impl Iterator<Item = (usize, f32, (usize, End))> {
         let from = self.marks.partition_point(|mark| mark.byte <= bytes.start);
-        self.marks[from..].iter().take_while(move |mark| mark.byte < bytes.end).map(move |mark| (mark.byte, mark.gap[usize::from(rtl)])).filter(|gap| gap.1 > 0.0)
+        self.marks[from..].iter().take_while(move |mark| mark.byte < bytes.end)
+            .filter_map(move |mark| Some((mark.byte, mark.gap[usize::from(rtl)], mark.outside?))).filter(|gap| gap.1 > 0.0)
+    }
+
+    /// The boxes with text on both sides of BYTE, each before the ones it is in.
+    pub fn across(&self, byte: usize) -> impl Iterator<Item = usize> {
+        let last = self.boxes.partition_point(|one| one.bytes.start < byte).checked_sub(1);
+        std::iter::successors(last, |&at| self.boxes[at].around).filter(move |&at| byte < self.boxes[at].bytes.end)
+    }
+
+    /// Those with some of the text of BYTES, in the same order.
+    pub fn on(&self, bytes: &Range<usize>) -> impl Iterator<Item = usize> {
+        let start = |byte| self.boxes.partition_point(|one| one.bytes.start < byte);
+        (start(bytes.start)..start(bytes.end)).rev().chain(self.across(bytes.start))
     }
 
     /// Where the box starts that a row from ROW on may not end in at BYTE. One
     /// that starts the row, or started before it, is wider than a row.
     #[must_use]
     pub fn held(&self, row: usize, byte: usize) -> Option<usize> {
-        let from = self.boxes.partition_point(|one| one.bytes.start <= row);
-        self.boxes[from..].iter().take_while(|one| one.bytes.start < byte).find(|one| one.whole() && byte < one.bytes.end).map(|one| one.bytes.start)
+        self.across(byte).map(|at| &self.boxes[at]).filter(|one| one.keeps_room() && one.bytes.start > row).last().map(|one| one.bytes.start)
     }
 
     fn whole_at(&self, byte: usize) -> [bool; 2] {
@@ -144,34 +163,49 @@ impl Inline {
     #[must_use]
     pub fn fits(&self, row: usize, byte: usize) -> bool {
         let first = self.boxes.partition_point(|one| one.bytes.start < row);
-        self.whole_at(byte)[0] && self.boxes[first..].iter().take_while(|one| one.bytes.start == row).any(|one| one.whole() && one.bytes.end == byte)
+        self.whole_at(byte)[0] && self.boxes[first..].iter().take_while(|one| one.bytes.start == row).any(|one| one.keeps_room() && one.bytes.end == byte)
     }
+}
+
+/// What there is of the room BEFORE and AFTER a glyph. The FIRST of a row has as
+/// much as leaves a cell of the row for its text, what is before it first: so
+/// many pixels.
+#[must_use]
+pub fn left_beside((before, after): (f32, f32), first: Option<f32>) -> (f32, f32) {
+    let Some(free) = first.map(|free| free.max(0.0)) else { return (before, after) };
+    (before.min(free), after.min(free - before.min(free)))
 }
 
 /// Fill in what each of BOXES, in order, has for those around it and in it.
 fn nest(boxes: &mut [InlineBox]) {
-    let mut stops = std::collections::HashSet::new();
+    let mut open: Vec<usize> = vec![];
     for at in 0..boxes.len() {
-        let starts = at > 0 && boxes[at - 1].bytes.start == boxes[at].bytes.start && boxes[at - 1].ends[0];
-        let within = [starts, stops.contains(&boxes[at].bytes.end)];
-        boxes[at].within = within;
-        if boxes[at].ends[1] { stops.insert(boxes[at].bytes.end); }
+        let Range { start, end } = boxes[at].bytes;
+        while open.pop_if(|&mut one| boxes[one].bytes.end <= start).is_some() {}
+        let around = open.iter().map(|&one| &boxes[one]).filter(|one| one.keeps_room());
+        let within = around.fold([false; 2], |[starts, stops], one| [starts || one.ends[0] && one.bytes.start == start, stops || one.ends[1] && one.bytes.end == end]);
+        (boxes[at].within, boxes[at].around) = (within, open.last().copied());
+        open.push(at);
     }
     for at in (0..boxes.len()).rev() {
-        let end = boxes[at].bytes.end;
-        let inner = boxes[at + 1..].iter().take_while(|one| one.bytes.start < end).fold([0; 2], |most: [u16; 2], one| [most[0].max(one.reach[0]), most[1].max(one.reach[1])]);
-        let pad = boxes[at].room.pad;
-        boxes[at].reach = [inner[0].saturating_add(pad.top), inner[1].saturating_add(pad.bottom)];
+        let (pad, [over, under]) = (boxes[at].room.pad, boxes[at].reach);
+        let reach = [over.saturating_add(pad.top), under.saturating_add(pad.bottom)];
+        boxes[at].reach = reach;
+        if let Some(around) = boxes[at].around { boxes[around].reach = std::array::from_fn(|side| boxes[around].reach[side].max(reach[side])); }
     }
 }
 
 /// The marks of BOXES, by byte.
 fn marks(boxes: &[InlineBox]) -> Vec<Mark> {
     let mut marks: std::collections::BTreeMap<usize, Mark> = std::collections::BTreeMap::new();
-    for one in boxes {
+    for (at, one) in boxes.iter().enumerate() {
         for (byte, end) in [(one.bytes.start, End::Start), (one.bytes.end, End::Stop)] {
             let mark = marks.entry(byte).or_insert(Mark { byte, ..Mark::default() });
-            mark.whole[usize::from(end == End::Start)] |= one.whole();
+            mark.whole[usize::from(end == End::Start)] |= one.keeps_room();
+            // The outermost one that starts there, else the outermost that stops.
+            if one.keeps_room() && one.ends[end as usize] && !one.within[end as usize] && mark.outside.is_none_or(|(_, there)| there != end && end == End::Start) {
+                mark.outside = Some((at, end));
+            }
             for rtl in [false, true] {
                 let (pad, gap) = one.own(end, rtl);
                 let beside = if end == End::Start { &mut mark.starts } else { &mut mark.stops };
@@ -198,14 +232,14 @@ mod tests {
         // "ab" and "cd" side by side, then "ef" in a box around "ef gh".
         let (line, order) = Inline::new(&[one(0..2, 3, 8), one(2..4, 3, 5), one(5..7, 2, 4), one(5..10, 6, 1)]);
         assert_eq!(order, [0, 1, 3, 2]);
-        assert_eq!(line.beside(&(0..1), false, true), (3.0, 0.0));
-        assert_eq!(line.beside(&(1..2), false, false), (0.0, 3.0));
-        assert_eq!(line.beside(&(2..3), false, false), (8.0 + 3.0, 0.0));
-        assert_eq!(line.beside(&(2..3), false, true), (3.0, 0.0));
-        assert_eq!(line.beside(&(4..5), false, false), (5.0, 0.0));
-        assert_eq!(line.beside(&(5..6), false, true), (6.0 + 4.0 + 2.0, 0.0));
+        assert_eq!(line.beside(&(0..1), false, Some(99.0)), (3.0, 0.0));
+        assert_eq!(line.beside(&(1..2), false, None), (0.0, 3.0));
+        assert_eq!(line.beside(&(2..3), false, None), (8.0 + 3.0, 0.0));
+        assert_eq!(line.beside(&(2..3), false, Some(99.0)), (3.0, 0.0));
+        assert_eq!(line.beside(&(4..5), false, None), (5.0, 0.0));
+        assert_eq!(line.beside(&(5..6), false, Some(99.0)), (6.0 + 4.0 + 2.0, 0.0));
         // The glyph of the last letter and its accent.
-        assert_eq!(line.beside(&(8..10), false, false), (0.0, 6.0));
+        assert_eq!(line.beside(&(8..10), false, None), (0.0, 6.0));
         assert_eq!((line.ends(true), line.ends(false)), ((8.0, 8.0), (16.0, 8.0)));
         assert_eq!((line.boxes()[2].reach, line.boxes()[3].reach), ([8, 8], [2, 2]));
     }

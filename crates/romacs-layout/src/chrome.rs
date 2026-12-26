@@ -84,7 +84,7 @@ impl Chrome<'_> {
             let (ascent, height, cell, _) = spaced(self.snapshot.spacing, self.metrics[index as usize]);
             let blanks = if label.is_none() { px::cells(gutter / cell) } else { 0 };
             // A label stands with the text its line's first row starts with.
-            let top = row.y + if label.is_some() { f32::from(self.rooms.at(row.start).top) } else { 0.0 };
+            let top = row.y + if label.is_some() { f32::from(self.rooms.at(row.start).top) + self.rooms.inline(row.start).map_or(0.0, |line| line.boxes.ends(true).0) } else { 0.0 };
             let mut at = 0.0;
             for ch in label.unwrap_or_default().chars().chain(std::iter::repeat_n(' ', blanks)) {
                 if at >= self.area.width { break; }

@@ -593,7 +593,7 @@ impl Walk<'_> {
             let step = self.box_step(slot, byte + ch.len_utf8(), crate::shows_glyphs(&shown), ahead.box_open, horizon);
             ahead.box_open = step.open;
             let end = if let Shown::Composed { end, .. } = shown { end } else { byte + ch.len_utf8() };
-            let (free, after) = context.beside(&shown, &(byte..end), false, !has_glyph);
+            let (free, after) = self.beside(&shown, &(byte..end), (x, !has_glyph));
             let at = x + free;
             let advance = free + self.shown_advance(&shown, slot, space, (at, at + ahead.continued, x0)) + step.lead + step.trail + after;
             // No row breaks inside a composed sequence.

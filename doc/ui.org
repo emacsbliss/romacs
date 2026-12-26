@@ -849,7 +849,8 @@ switch recolours the boxes.  A malformed value draws nothing.
 or the text next to it.  Both move the text: a box's lines are laid out as in
 a narrower window, the first and the last higher by the room over and under
 them.  The pads of nested boxes add up; between two boxes the larger gap
-counts.  A box that draws nothing and has a =:pad= is a margin.  Clicks,
+counts.  In a window too narrow for them a row keeps one cell for its text.
+A box that draws nothing and has a =:pad= is a margin.  Clicks,
 motion, wrapping and =window-text-pixel-size= count the room, and =:align-to=
 counts from the inside of it.
 
@@ -859,7 +860,8 @@ gap beside a box that begins a row is dropped.  The gap over and under it lies
 between the rows of its line, not over the first or under the last, so a line
 of chips needs no =line-spacing= and no spaces: =:gap (6 . 6)= sets them six
 pixels apart either way.  A space between two chips has its own width besides.
-All rows of a line are as high as its highest pads ask.
+All rows of a line are as high as its highest pads ask.  Its =:rail= is
+where the box starts, not on the rows it goes on to.
 
 A selection's box keeps no room, nor does one in a terminal, the minibuffer or
 a batch session.  An overlay's box is drawn in place of the text's boxes under

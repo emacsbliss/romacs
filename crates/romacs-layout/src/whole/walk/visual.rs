@@ -67,7 +67,7 @@ impl<'a> Walk<'a> {
             }
             let open = self.ink.box_open;
             let mut item = self.element(frame, script, byte, ch);
-            item.free = self.free(&item, cells.is_empty());
+            item.free = self.free(&item, cells.is_empty().then_some(self.pen.x));
             let end = match item.shown { Shown::Composed { end, .. } => end, _ => byte + ch.len_utf8() };
             let rule = self.mode == LineWrap::Truncate && item.stretch.is_some_and(|s| s.rule.is_some());
             let width = tree::rule_fit(self.width(frame, &item), self.pen.x + item.free.0, rule.then_some(self.ends.last_x + self.pen.shift));
@@ -230,7 +230,7 @@ impl Walk<'_> {
         let mut x = left;
         let order = script.levels.order(text, relative, &starts)?;
         let places: Vec<_> = order.indices.iter().map(|&i| cells[i].byte..cells[i].end).collect();
-        let sides = Parts::of(self.chrome, range.start).map_or_else(|| vec![(0.0, 0.0); places.len()], |parts| parts.seen(&places, range.clone(), rtl));
+        let sides = Parts::of(self.chrome, range.start).map_or_else(|| vec![(0.0, 0.0); places.len()], |parts| parts.seen(&places, (range.clone(), rtl), cells.first().map_or((0.0, 0.0), |cell| cell.free)));
         for (n, i) in order.indices.into_iter().enumerate() {
             crate::poll(n)?;
             let cell = &cells[i];

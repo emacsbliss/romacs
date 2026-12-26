@@ -117,7 +117,7 @@ impl Walk<'_> {
     /// ITEM's advance at PEN, with the room boxes keep beside it when it is
     /// the FIRST glyph of its row and when it is not.
     fn advance_at(&mut self, pen: &Standing, item: &Character, first: bool) -> Advance {
-        let (before, after) = self.context.beside(&item.shown, &item.bytes(), self.line.rtl(), first);
+        let (before, after) = self.beside(&item.shown, &item.bytes(), (pen.x, first));
         let x = pen.x + before;
         let pos = (x, x + pen.state.continued, pen.x0);
         Advance { before, own: self.shown_advance(&item.shown, item.slot, item.space, pos) + item.step.lead + item.step.trail, after }
@@ -176,7 +176,7 @@ impl Walk<'_> {
         } else {
             pen.x += advance.before;
             if let Some(inline) = context.inline().filter(|_| !matches!(item.shown, Shown::Inside)) {
-                row.boxes.meet(inline, &item.bytes(), free, (pen.x, pen.x + width));
+                row.boxes.meet(inline, &item.bytes(), (free, pen.x), (pen.x + width, right));
             }
             let panned = matches!(item.shown, Shown::Image(image) if image.image != 0) && right > pen.x0 + context.shift;
             // A space with a height of its own counts there without a width.

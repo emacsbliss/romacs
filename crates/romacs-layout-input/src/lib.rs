@@ -11,7 +11,7 @@ mod rooms;
 mod spacing;
 pub use films::FilmRun;
 pub use prefix::{Prefix, PrefixRun};
-pub use inline::{End, Inline, InlineBox};
+pub use inline::{End, Inline, InlineBox, left_beside};
 pub use rooms::{BoxRoom, Inlined, NO_ROOMS, Room, Rooms, Sides};
 pub use spacing::Spacing;
 mod geometry;
