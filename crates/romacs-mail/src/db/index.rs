@@ -194,8 +194,8 @@ fn bulk_initial_index<F: Fn(u64, u64) + Sync>(
         Ok((result?, unread))
     })?;
 
-    ok_subdirs.retain(|dir| !unread.contains(&dir.dir_path) && !crate::maildir::recent_mtime(dir.mtime_sec, started));
-    save_dir_mtimes(conn, &ok_subdirs)?;
+    ok_subdirs.retain(|dir| !unread.contains(&dir.dir_path));
+    save_dir_mtimes(conn, &ok_subdirs, started)?;
     finish_bulk(conn)?;
     stats.rebuilt = true;
     on_progress(total, total);
@@ -391,8 +391,8 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     let affected =
         apply_incremental_changes(conn, parsed, &diff.removed_paths, &tagger, false, &mut stats)?;
     let ok_subdirs: Vec<MaildirSubdir> =
-        subdirs.into_iter().filter(|d| !diff.failed_dirs.contains(&d.dir_path) && !crate::maildir::recent_mtime(d.mtime_sec, started)).collect();
-    save_dir_mtimes(conn, &ok_subdirs)?;
+        subdirs.into_iter().filter(|d| !diff.failed_dirs.contains(&d.dir_path)).collect();
+    save_dir_mtimes(conn, &ok_subdirs, started)?;
     stats.changed_threads = affected;
     on_progress(total, total);
     Ok(stats)
