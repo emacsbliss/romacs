@@ -2,6 +2,8 @@
 
 (require 'ert)
 (require 'romacs-server)
+(require 'trace)
+(require 'ediff-util)
 (require 'romacs-gui-command-line)
 (require 'romacs-term)
 (require 'compile)
@@ -167,5 +169,28 @@
   (romacs-buffer-switch-test--left-at-5 target
     (let ((server-window nil) (server-raise-frame nil)) (server-switch-buffer target))
     (should (= (window-point) 30))))
+
+(ert-deftest romacs-buffer-switch-goes-where-a-command-put-point ()
+  "Shell output, traces and Ediff's diff choose the place of a buffer not shown."
+  (romacs-buffer-switch-test--left-at-5 target
+    (let ((shell-command-dont-erase-buffer 'end-last-out))
+      (cl-letf (((symbol-function 'display-buffer) #'ignore)
+                ((symbol-function 'set-window-point) #'ignore))
+        (shell-command-set-point-after-cmd target)))
+    (switch-to-buffer target)
+    (should (= (window-point) 41)))
+  (romacs-buffer-switch-test--left-at-5 target
+    (let ((trace-buffer target) (noninteractive nil)) (trace--insert "call\n"))
+    (switch-to-buffer target)
+    (should (= (window-point) (point-max))))
+  (romacs-buffer-switch-test--left-at-5 target
+    (cl-letf (((symbol-function 'ediff-barf-if-not-control-buffer) #'ignore)
+              ((symbol-function 'ediff-compute-custom-diffs-maybe) #'ignore)
+              ((symbol-function 'ediff-skip-unsuitable-frames) #'ignore)
+              ((symbol-function 'raise-frame) #'ignore))
+      (let ((ediff-diff-buffer target) (ediff-custom-diff-buffer nil)
+            (ediff-control-frame nil) (ediff-control-window nil))
+        (ediff-show-diff-output t)))
+    (should (= (window-point) 1))))
 
 ;;; romacs-buffer-switch-parity-tests.el ends here
