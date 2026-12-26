@@ -451,6 +451,26 @@ that holds the git whose command line has the word `hold' names, until
     (should (equal (vc-status-tests--read root "a.txt") "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"))
     (should (equal (vc-status-tests--git root "status" "--porcelain") ""))))
 
+;; The view shows a file's text as a hunk, and its mode only on its row.
+(ert-deftest vc-status-a-whole-files-hunk-goes-with-its-mode ()
+  (vc-status-tests--with-repo
+    (let ((script (expand-file-name "run.sh" root)) (link (expand-file-name "link" root)))
+      (vc-status-tests--write root "run.sh" "#!/bin/sh\n")
+      (set-file-modes script #o755)
+      (make-symbolic-link "a.txt" link)
+      (vc-status-tests--git root "add" "-A")
+      (vc-status-tests--git root "commit" "-q" "-m" "two")
+      (delete-file script)
+      (delete-file link)
+      (vc-status-tests--open root)
+      (dolist (name '("run.sh" "link"))
+        (vc-status-tests--expand 'unstaged name)
+        (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--file 'unstaged name)))))
+        (should-not (vc-status-tests--do #'vc-status-discard)))
+      (should (equal (vc-status-tests--git root "status" "--porcelain") ""))
+      (should (equal (file-symlink-p link) "a.txt"))
+      (should (= (file-modes script) #o755)))))
+
 ;; A path names the directory now in its place too, and all that is in it.
 (ert-deftest vc-status-discards-no-file-below-the-one-asked-about ()
   (vc-status-tests--with-repo
