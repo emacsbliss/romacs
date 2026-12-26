@@ -8,6 +8,7 @@
 //! (`romacs/stop`), prints the reply and exits. With files and without `--no-wait` it returns when every
 //! file is done (`C-x #`), as emacsclient does. Options it does not know
 //! are the server's launch options, used only when it starts one.
+use crate::startup::StartupOption;
 use romacs_display_runtime::render_thread::DisplaySelection;
 use romacs_vm::host::LAUNCH_COLOURS;
 use serde_json::{Value as Json, json};
@@ -38,7 +39,7 @@ pub fn selected(argv: &[String]) -> bool {
             "--" | "--batch" | "-batch" => break,
             "--server" => return true,
             flag if flag.starts_with("--server=") => return true,
-            flag if VALUED.contains(&flag) || crate::startup::StartupOption::takes_operand(flag) => {
+            flag if VALUED.contains(&flag) || StartupOption::takes_operand(flag) => {
                 remaining.next();
             }
             _ => {}
@@ -98,7 +99,8 @@ fn parse(argv: &[String], cwd: &Path) -> Result<Request, String> {
                 request.stop = Some(save.into());
             }
             "--world-preload" => return Err("--world-preload needs --batch, which starts no server".into()),
-            option if VALUED.contains(&option) || crate::startup::StartupOption::takes_operand(option) => {
+            option if StartupOption::client_visits_file(option) => request.files.push((cwd.join(value()?), at.take())),
+            option if VALUED.contains(&option) || StartupOption::takes_operand(option) => {
                 let given = value()?;
                 request.launch.extend([option.to_owned(), given]);
             }
@@ -671,9 +673,24 @@ mod tests {
 
     #[test]
     fn startup_options_with_operands_stay_with_their_values() {
-        let request = parse(&args(&["--server", "work", "-l", "setup.el", "-L", "/tmp/lisp", "a.txt"]), Path::new("/home/u")).unwrap();
+        let cwd = Path::new("/home/u");
+        let request = parse(&args(&["--server", "work", "-l", "setup.el", "-L", "/tmp/lisp", "a.txt"]), cwd).unwrap();
         assert_eq!(request.launch, args(&["-l", "setup.el", "-L", "/tmp/lisp"]));
-        assert_eq!(request.files, vec![(PathBuf::from("/home/u/a.txt"), None)]);
+        assert_eq!(request.files, vec![(cwd.join("a.txt"), None)]);
+
+        for flag in ["--visit", "-visit", "--file", "-file", "--find-file", "-find-file", "--insert", "-insert",
+                     "-NXOpen", "-NSOpen", "-NXOpenTemp", "-NSOpenTemp", "-GSFilePath"] {
+            let request = parse(&args(&["--server", "work", "+7:3", flag, "report.org"]), cwd).unwrap();
+            assert_eq!(frame_params(&request, cwd), json!({
+                "cwd": "/home/u", "wait": true, "files": [{"path": "/home/u/report.org", "line": 7, "column": 3}]
+            }), "{flag}");
+            assert!(request.launch.is_empty());
+        }
+        for flag in ["-e", "--eval"] {
+            let request = parse(&args(&["--server", "work", flag, "(+ 1 2)"]), cwd).unwrap();
+            assert_eq!(request.eval.as_deref(), Some("(+ 1 2)"));
+            assert!(!wants_frame(&request));
+        }
     }
 
     /// Only a client with nothing to visit has the server land before its
