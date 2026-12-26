@@ -776,6 +776,38 @@ database is not made, and the selected window and current buffer stay."
             (should (equal documents--size (documents--window-size view)))
             (should (eq selected (selected-window)))))))))
 
+(ert-deftest documents-retry-a-place-after-commit-fails ()
+  "A deferred constraint fails only at commit.  A quit also rolls back."
+  (documents-tests--with-pdf file
+    (let* ((documents-store--connection nil)
+           (db (documents-store--database))
+           messages)
+      (unwind-protect
+          (with-temp-buffer
+            (setq buffer-file-name file documents--identity "book"
+                  documents--pages 3 documents--title "Book")
+            (sqlite-pragma db "foreign_keys = ON")
+            (sqlite-execute db "CREATE TABLE missing (id TEXT REFERENCES documents(id) DEFERRABLE INITIALLY DEFERRED)")
+            (sqlite-execute db "CREATE TRIGGER broken AFTER INSERT ON documents BEGIN INSERT INTO missing VALUES ('other'); END")
+            (cl-letf (((symbol-function 'message)
+                       (lambda (fmt &rest args) (push (apply #'format fmt args) messages))))
+              (documents--leave))
+            (should-not (documents-store-page "book"))
+            (should-not documents--saved-place)
+            (should (seq-some (lambda (msg) (and (string-search file msg)
+                                                 (string-search "FOREIGN KEY constraint failed" msg)))
+                              messages))
+            (sqlite-execute db "DROP TRIGGER broken")
+            (documents--leave)
+            (should (equal (documents-store-page "book") (documents-current-page)))
+            (should (condition-case nil
+                        (with-sqlite-transaction db
+                          (sqlite-execute db "UPDATE documents SET page = 3")
+                          (signal 'quit nil))
+                      (quit t)))
+            (should (equal (documents-store-page "book") (documents-current-page))))
+        (sqlite-close db)))))
+
 (ert-deftest documents-kill-and-exit-continue-when-database-fails ()
   "Killing a document buffer or saving all places keeps going on a DB error."
   (documents-tests--with-pdf file
