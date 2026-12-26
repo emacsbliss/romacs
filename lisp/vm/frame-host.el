@@ -119,26 +119,29 @@ commands find the item by COLUMN; its key sequence is [tab-bar TYPE]."
 
 ;;;; The mouse: frame.c, over what the host says of the pointer
 
-(defun romacs--mouse (x y)
-  "(FRAME X . Y) on the selected frame, through `mouse-position-function'."
-  (let ((position (cons (selected-frame) (cons x y))))
+(defun romacs--mouse (pixels)
+  "Return the pointer position in characters, or in pixels if PIXELS."
+  (let* ((over (romacs--pointer-over))
+         (frame (if over (car over) (selected-frame)))
+         (at (if over (cdr over) (romacs--pointer)))
+         (position
+          (cond ((null at) (list frame nil))
+                (pixels (or over (cons frame at)))
+                (t (let ((border (frame-internal-border-width frame)))
+                     (cons frame
+                           (cons (floor (- (car at) border) (frame-char-width frame))
+                                 (floor (- (cdr at) border) (frame-char-height frame)))))))))
     (if mouse-position-function (funcall mouse-position-function position) position)))
 
 (defun mouse-pixel-position ()
   "Return a list (FRAME X . Y) giving the mouse frame and position in pixels.
 X and Y are nil when the mouse is not over the frame, or there is none."
-  (let ((at (romacs--pointer)))
-    (romacs--mouse (car at) (cdr at))))
+  (romacs--mouse t))
 
 (defun mouse-position ()
   "Return a list (FRAME X . Y) giving the mouse frame and position in characters.
 X and Y are nil when the mouse is not over the frame, or there is none."
-  (let ((at (romacs--pointer)))
-    (if at
-        (let ((border (frame-internal-border-width)))
-          (romacs--mouse (floor (- (car at) border) (frame-char-width))
-                         (floor (- (cdr at) border) (frame-char-height))))
-      (romacs--mouse nil nil))))
+  (romacs--mouse nil))
 
 (defun handle-switch-frame (event)
   "Handle a switch-frame event EVENT.
