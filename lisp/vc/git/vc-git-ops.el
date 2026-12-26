@@ -128,24 +128,41 @@ CHECKOUT; return a stopper.  CALLBACK gets nil or git's error."
 error.  Return a stopper."
   (vc-git--ops-run root (list "branch" "-m" old new) callback))
 
+(defun vc-git--ops-branch-awaited (root name)
+  "The git directory of the worktree of ROOT's repository whose stopped
+rebase or bisect goes back to branch NAME or moves it, or nil.  Git shows
+that worktree with no branch.  Read from files, no process."
+  (let* ((common (vc-git--common-dir root)) (trees (expand-file-name "worktrees" common))
+         (ref (concat "refs/heads/" name)))
+    (seq-find (lambda (dir)
+                (seq-some (pcase-lambda (`(,file . ,branch))
+                            (member branch (split-string (or (vc-git--review-file (expand-file-name file dir)) "") "\n")))
+                          `(("rebase-merge/head-name" . ,ref) ("rebase-merge/update-refs" . ,ref)
+                            ("rebase-apply/head-name" . ,ref) ("BISECT_START" . ,name))))
+              (cons common (and (file-directory-p trees)
+                                (directory-files trees t directory-files-no-dot-files-regexp))))))
+
 (cl-defun vc-git-ops-branch-delete (root name callback &key force expect)
   "Start deleting branch NAME in ROOT, even unmerged with FORCE; with
 EXPECT, a commit's id, only while NAME is at it, merged or not, and
-never the branch a symbolic NAME stands for.
+never the branch a symbolic NAME stands for, nor one a stopped rebase or
+bisect needs, which `git branch' sees to without EXPECT.
 CALLBACK gets nil or git's error.  Return a stopper."
-  (if (not expect)
-      (vc-git--ops-run root (list "branch" (if force "-D" "-d") name) callback)
-    (vc-git--steps
-     ;; Stopped after the first step, the branch is gone all the same.
-     (lambda (_error) (funcall callback nil))
-     (lambda (run)
-       (funcall run #'vc-git--ops-run
-                root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
-                (lambda (error)
-                  (if error (funcall callback error)
-                    ;; Its upstream and the like go with it, as `branch -D' does.
-                    (funcall run #'vc-git--async root (list "config" "--remove-section" (concat "branch." name))
-                             (lambda (_out _error) (funcall callback nil))))))))))
+  (cond
+   ((not expect) (vc-git--ops-run root (list "branch" (if force "-D" "-d") name) callback))
+   ((vc-git--ops-branch-awaited root name)
+    (funcall callback (format "A stopped rebase or bisect needs %s; left alone" name)))
+   (t (vc-git--steps
+       ;; Stopped after the first step, the branch is gone all the same.
+       (lambda (_error) (funcall callback nil))
+       (lambda (run)
+         (funcall run #'vc-git--ops-run
+                  root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
+                  (lambda (error)
+                    (if error (funcall callback error)
+                      ;; Its upstream and the like go with it, as `branch -D' does.
+                      (funcall run #'vc-git--async root (list "config" "--remove-section" (concat "branch." name))
+                               (lambda (_out _error) (funcall callback nil)))))))))))
 
 (defun vc-git-ops-branch-set-upstream (root branch upstream callback)
   "Start making UPSTREAM the upstream of BRANCH in ROOT; CALLBACK gets nil

@@ -1343,6 +1343,17 @@ READ is the backend function reading it."
                          (buffer-string))
                        ""))))))
 
+;; Git lists that worktree with no branch out, so the branch looks free.
+(ert-deftest vc-ops-delete-leaves-a-branch-a-stopped-rebase-needs ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-ops-tests--commit tree "a.txt" "feature\n" "feature")
+      (vc-ops-tests--commit root "a.txt" "main\n" "main")
+      (let ((default-directory tree)) (should-not (zerop (call-process "git" nil nil nil "rebase" "-q" "main"))))
+      (should (string-match-p "rebase or bisect needs feat" (vc-ops-tests--do t #'vc-ops-branch-delete "feat")))
+      (should (member "feat" (vc-ops-tests--branches root))))))
+
 (ert-deftest vc-ops-review-never-removes-the-worktree-it-was-opened-from ()
   (vc-ops-tests--with-repo
     (let* ((tree (expand-file-name "tree" scratch)) (sub (expand-file-name "sub/" tree)))
