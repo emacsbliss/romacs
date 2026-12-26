@@ -320,12 +320,18 @@ Where it was to open stays if a password can still open it there."
   (when (and documents--identity documents--pages buffer-file-name)
     (documents-store-visit documents--identity buffer-file-name (documents--title) (documents-current-page))))
 
+(defun documents--leave-safely ()
+  "Record this document's place, reporting any database error without stopping."
+  (condition-case err (documents--leave)
+    (error (message "Documents: could not save place of %s: %s"
+                    (or buffer-file-name (buffer-name)) (error-message-string err)))))
+
 (defun documents--leave-all ()
   "Record the page each document is at."
   (setq documents--place-timer nil)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
-      (when (derived-mode-p 'documents-mode) (documents--leave)))))
+      (when (derived-mode-p 'documents-mode) (documents--leave-safely)))))
 
 (defun documents--leave-soon ()
   "Record the pages documents are at once Romacs is idle."
@@ -701,8 +707,7 @@ A document no longer at FILE opens where it was opened since
 
 (defun documents--forget ()
   "Record this document's place, and let go of its view."
-  (documents--leave)
-  (documents--close))
+  (unwind-protect (documents--leave-safely) (documents--close)))
 
 (defun documents--revert (&rest _)
   "Show this document as its file is now."

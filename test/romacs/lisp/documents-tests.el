@@ -776,4 +776,56 @@ database is not made, and the selected window and current buffer stay."
             (should (equal documents--size (documents--window-size view)))
             (should (eq selected (selected-window)))))))))
 
+(ert-deftest documents-kill-and-exit-continue-when-database-fails ()
+  "Killing a document buffer or saving all places keeps going on a DB error."
+  (documents-tests--with-pdf file
+    (let* ((second (expand-file-name "second.pdf" (file-name-directory file)))
+           (documents-store--connection nil)
+           (destroyed nil)
+           (messages nil)
+           (saved nil)
+           (buf1 (generate-new-buffer "doc-1"))
+           (buf2 (generate-new-buffer "doc-2"))
+           (documents--views (list (cons 41 buf1) (cons 42 buf2))))
+      (copy-file file second)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-surface-destroy) (lambda (id) (push id destroyed)))
+                    ((symbol-function 'message)
+                     (lambda (fmt &rest args) (push (apply #'format fmt args) messages)))
+                    ((symbol-function 'documents-store-visit)
+                     (lambda (_id path _title _page)
+                       (if (equal path file)
+                           (error "database is locked")
+                         (push path saved)))))
+            (dolist (pair `((,buf1 ,file 41) (,buf2 ,second 42)))
+              (with-current-buffer (car pair)
+                (setq major-mode 'documents-mode
+                      buffer-file-name (nth 1 pair)
+                      documents--id (nth 2 pair)
+                      documents--identity (nth 1 pair)
+                      documents--pages 3
+                      documents--title "Book")
+                (add-hook 'kill-buffer-hook #'documents--forget nil t)))
+            ;; Exit hook saves the healthy buffer even when the first errors.
+            (documents--leave-all)
+            (should (equal saved (list second)))
+            (should (cl-some (lambda (m) (string-search file m)) messages))
+            ;; Killing the failing buffer still frees its surface and kills it.
+            (setq messages nil)
+            (kill-buffer buf1)
+            (should-not (buffer-live-p buf1))
+            (should (equal destroyed '(41)))
+            (should-not (assq 41 documents--views))
+            (should (cl-some (lambda (m) (string-search file m)) messages))
+            ;; Real database enables busy_timeout.
+            (should (> (caar (sqlite-select (documents-store--database) "PRAGMA busy_timeout")) 0)))
+        (when (buffer-live-p buf1)
+          (with-current-buffer buf1 (remove-hook 'kill-buffer-hook #'documents--forget t))
+          (kill-buffer buf1))
+        (when (buffer-live-p buf2)
+          (with-current-buffer buf2 (remove-hook 'kill-buffer-hook #'documents--forget t))
+          (kill-buffer buf2))
+        (when (sqlitep (cdr documents-store--connection))
+          (sqlite-close (cdr documents-store--connection)))))))
+
 ;;; documents-tests.el ends here
