@@ -19,8 +19,11 @@
 
 (ert-deftest imenu-lisp-struct-with-options ()
   (with-temp-buffer
-    (insert "(cl-defstruct (example (:constructor make-example)) field)\n")
+    (insert "(cl-defstruct (example (:constructor make-example)) field)\n"
+            "(cl-defstruct\n    (other (:constructor make-other)) field)\n")
     (emacs-lisp-mode)
-    (should (assoc "example" (cdr (assoc "Types" (funcall imenu-create-index-function)))))))
+    (let ((types (cdr (assoc "Types" (funcall imenu-create-index-function)))))
+      (should (assoc "example" types))
+      (should (assoc "other" types)))))
 
 ;;; imenu-generic-tests.el ends here

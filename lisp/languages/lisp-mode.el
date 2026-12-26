@@ -142,7 +142,7 @@
                  "[[:space:]\n]+[^)]")
 	 1)
    (list "Types"
-         (concat "^\\s-*(\\(?:cl-\\)?defstruct\\s-+(\\s-*\\("
+         (concat "^\\s-*(\\(?:cl-\\)?defstruct[[:space:]\n]+(\\s-*\\("
                  (rx lisp-mode-symbol) "\\)")
          1)
    (list "Types"
