@@ -1,6 +1,7 @@
 ;;; romacs-markdown-mode-tests.el --- Editing Markdown -*- lexical-binding: t; -*-
 (require 'ert)
 (require 'romacs-markdown-mode)
+(require 'romacs-markdown-display)
 
 (defmacro romacs-markdown-mode-tests--with (text &rest body)
   "BODY in a `romacs-markdown-mode' buffer holding TEXT, point at its start."
@@ -20,6 +21,53 @@
     (goto-char (point-min))
     (search-forward needle)
     (ensure-list (get-text-property (match-beginning 0) 'face))))
+
+(ert-deftest romacs-markdown-mode-reading-aligns-entries ()
+  "Heading marks stay at the source margin and use the body size."
+  (romacs-markdown-mode-tests--with "## Top\n\n#### Child\n\n~~~\n## Literal\n~~~\n"
+    (font-lock-ensure)
+    (should-not (get-text-property 1 'line-prefix))
+    (should (equal (romacs-markdown-mode-tests--faces-at "##") '(romacs-markdown-markup)))
+    (should-not (get-text-property 3 'display))
+    (should (plist-get (cdr (get-text-property 1 'romacs-block)) :rule))
+    (search-forward "####")
+    (should-not (get-text-property (pos-bol) 'line-prefix))
+    (should-not (get-text-property (point) 'romacs-block))
+    (search-forward "##")
+    (should-not (get-text-property (point) 'display))
+    (goto-char 1)
+    (insert "x")
+    (font-lock-ensure)
+    (should-not (get-text-property 2 'line-prefix))
+    (should-not (get-text-property 2 'romacs-block)))
+  (romacs-markdown-mode-tests--with "  ## Top\n\n### Another\n"
+    (put-text-property 11 12 'line-prefix "mine")
+    (font-lock-ensure)
+    (should-not (get-text-property 1 'line-prefix))
+    (should (equal (get-text-property 11 'line-prefix) "mine")))
+  (romacs-markdown-mode-tests--with "# Title\n"
+    (font-lock-ensure)
+    (should-not (assq 'romacs-markdown-heading-1 face-remapping-alist))
+    (should (equal (romacs-markdown-mode-tests--faces-at "#") '(romacs-markdown-markup)))
+    (should (memq 'romacs-markdown-heading-1 (romacs-markdown-mode-tests--faces-at "Title")))))
+
+(ert-deftest romacs-markdown-mode-reading-follows-edits ()
+  "The rail disappears when its quote marker goes away."
+  (romacs-markdown-mode-tests--with
+      "> Note[^a]\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n~~~text\n> literal[^b]\n~~~\n"
+    (buffer-enable-undo)
+    (let ((undo buffer-undo-list))
+      (font-lock-ensure)
+      (should (eq undo buffer-undo-list)))
+    (should (plist-get (cdr (get-text-property 1 'romacs-block)) :rail))
+    (should (memq 'romacs-markdown-markup (romacs-markdown-mode-tests--faces-at "[^a]")))
+    (should-not (memq 'romacs-markdown-markup (romacs-markdown-mode-tests--faces-at "[^b]")))
+    (search-forward "| A")
+    (should (plist-get (cdr (get-text-property (point) 'romacs-block)) :rule))
+    (goto-char 1)
+    (delete-char 1)
+    (font-lock-ensure)
+    (should-not (get-text-property 1 'romacs-block))))
 
 (ert-deftest romacs-markdown-mode-faces-the-buffer ()
   (romacs-markdown-mode-tests--with "# Title\n\nSome **bold** and `code`.\n\n- item\n"

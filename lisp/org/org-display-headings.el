@@ -94,18 +94,10 @@ Nil keeps it breathing while the buffer has focus.")
 (with-eval-after-load 'org-faces (romacs-org-chrome--refresh-faces))
 (romacs-org-chrome--refresh-faces)
 
-(defun romacs-org-chrome--override-colour-p (face)
-  "Return non-nil when FACE's spec sets `:inherit' or `:foreground'."
-  (when-let* ((spec (and (facep face) (cdar (get face 'face-defface-spec)))))
-    (or (plist-get spec :inherit) (plist-get spec :foreground))))
-
 (defun romacs-org-chrome--level-face (level)
   "Heading face symbol for Org outline LEVEL (1-based)."
-  (cond
-   ((and (= level 1) (romacs-org-chrome--override-colour-p 'org-display-level-1)) 'org-display-level-1)
-   ((and (= level 2) (romacs-org-chrome--override-colour-p 'org-display-level-2)) 'org-display-level-2)
-   (t (let ((sym (intern (format "org-level-%d" (1+ (mod (1- level) 8))))))
-        (if (facep sym) sym 'romacs-ui-accent)))))
+  (let ((face (intern (format "org-level-%d" (1+ (mod (1- level) 8))))))
+    (if (facep face) face 'romacs-ui-accent)))
 
 ;;;; Pure heading marker and trailing rule builders
 
@@ -231,15 +223,14 @@ BOL is nil before the first level-1 heading; END is the next one's start."
   "Apply a fixed-slot GPU SDF node so all heading titles share one left x."
   (let* ((face (romacs-org-chrome--level-face level)) (graphic (display-graphic-p))
          (star-only (max (1+ bol) (1- stars-end)))
-         (ov (romacs-org-chrome--overlay bol (if (and graphic (<= level 3)) star-only stars-end) 'heading 12)))
-    (if (not (and graphic (<= level 3)))
+         (ov (romacs-org-chrome--overlay bol (if graphic star-only stars-end) 'heading 12)))
+    (if (not graphic)
         (overlay-put ov 'display (romacs-org-chrome-heading-marker level folded active nil))
       (overlay-put ov 'display
                    (pcase level
                      (1 (romacs-org-chrome--tree-node (cond (folded 'ring) (active 'match) (t 'filled)) face 20 (if folded 16 14)))
-                     (2 (romacs-org-chrome--tree-node 'ring face 18 7))
-                     (_ (romacs-org-chrome--tree-node (if folded 'ring 'filled) face 16 6))))
-      (when (> level 1) (overlay-put ov 'before-string (propertize " " 'display `(space :width (,(* 2 (1- level)))))))
+                     (2 (romacs-org-chrome--tree-node 'ring face 20 8))
+                     (_ (romacs-org-chrome--tree-node (if folded 'ring 'filled) face 20 (if (= level 3) 6 4)))))
       (romacs-org-chrome--space-overlay star-only stars-end 10))))
 
 (defun romacs-org-chrome--apply-beacon-slot (bol stars-end)

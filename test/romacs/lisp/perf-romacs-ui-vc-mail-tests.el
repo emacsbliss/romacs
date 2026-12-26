@@ -113,10 +113,13 @@
     (save-excursion
       (goto-char 1)
       (should (equal (get-text-property 1 'display)
-                     (pcase type ("src" "emacs-lisp") ("quote" "Quote") (_ "Example"))))
+                     (pcase type ("src" "emacs-lisp") ("quote" "") (_ "Example"))))
       (forward-line)
       (while (not (looking-at (concat "#[+]end_" type)))
-        (if quoted (should (memq face (ensure-list (get-text-property (point) 'face))))
+        (if quoted
+            (progn
+              (should (memq face (ensure-list (get-text-property (point) 'face))))
+              (should (plist-get (cdr (get-text-property (point) 'romacs-block)) :rail)))
           (should (eq box (get-text-property (point) 'romacs-block))))
         (should-not (get-char-property (point) 'display))
         (should-not (invisible-p (point)))
