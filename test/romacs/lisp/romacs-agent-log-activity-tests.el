@@ -434,6 +434,40 @@ Their marks take the first step as their words change."
             (should (equal (wound) to)))
           (should-not romacs-working--turner))))))
 
+;; Defect: a line cut for the narrowest window lost words, as many lines as
+;; before, and a gap came in the other one, where they had wrapped less.
+(ert-deftest romacs-agent-log-activity-shorter-lines-leave-no-gap ()
+  (let ((now 100.0))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now))))
+      (romacs-agent-log-activity-tests--siblings
+        (let ((inhibit-read-only t))
+          (setq romacs-agent-log--floating t)
+          (delete-other-windows)
+          (goto-char (point-min))
+          (dotimes (_ 200) (insert "said\n"))
+          (romacs-agent-log--separator t)
+          (goto-char (point-max))
+          (let ((windows (list (selected-window) (split-window nil 25 'right))))
+            (cl-flet ((tell (state type)
+                        (setf (romacs-agent-state a) state (romacs-agent-last-time a) now)
+                        (romacs-agent-ui--track-children a (list :type type))
+                        (romacs-agent-ui--children-flush)
+                        (setq romacs-agent-ui--children-timer 'coalesced)
+                        (romacs-agent-log--activity-refresh))
+                      (gaps () (mapcar #'romacs-agent-log-foot--below windows)))
+              (tell 'waiting-approval 'approval)
+              (mapc #'romacs-agent-log-foot-show-end windows)
+              (should (equal (gaps) '(0 0)))
+              (tell 'running 'answered)
+              (should (equal (gaps) '(0 0)))
+              ;; Silent for a while, then heard again: the clock says so.
+              (setq now 1000.0)
+              (romacs-agent-log--tick)
+              (mapc #'romacs-agent-log-foot-show-end windows)
+              (setf (romacs-agent-last-time a) now (romacs-agent-last-time b) now)
+              (romacs-agent-log--tick)
+              (should (equal (gaps) '(0 0))))))))))
+
 (ert-deftest romacs-agent-log-activity-works-until-its-end-is-told ()
   "Most workers of a harness never tell what they do: their marks turn and
 say so for as long as they run.  Only one that told and then fell silent
@@ -457,6 +491,26 @@ is quiet."
           (setq now 1000.0)
           (romacs-agent-log--tick)
           (should (equal (says "still") '(4 "Sub Message sent"))))))))
+
+;; Defect: a long title left no room for the word in a narrow window, and
+;; what a subagent does was as bright as the answer.
+(ert-deftest romacs-agent-log-activity-says-quiet-and-dimly-what-it-does ()
+  (let ((now 100.0))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now))))
+      (romacs-agent-log-activity-tests--siblings
+        (split-window nil 25 'right)
+        (cl-flet ((line ()
+                    (let ((at (romacs-agent-log-activity-tests--mark "told")))
+                      (buffer-substring at (save-excursion (goto-char at) (pos-eol))))))
+          (deliver '(:type task :state started :background t :subagent t :id "told" :title "Inspect the release checks" :time 100)
+                   '(:type task :state progress :subagent t :id "told" :time 101))
+          (setq now 131.0)
+          (romacs-agent-log--tick)
+          (should (string-suffix-p "Quiet" (line)))
+          (should (string-search "Inspect" (line)))
+          (deliver '(:type task :state progress :subagent t :id "told" :activity "Reading" :time 131))
+          (should (string-suffix-p "Reading" (line)))
+          (should (eq (get-text-property (- (length (line)) 2) 'face (line)) 'romacs-ui-muted)))))))
 
 (ert-deftest romacs-agent-log-activity-menu-says-what-the-chat-says ()
   "A thread that fell silent, or was heard since, has one mark in the chat

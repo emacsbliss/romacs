@@ -156,11 +156,11 @@ changes all the time.")
 right edge, if it says."
   (let* ((group (romacs-agent-log-activity--group row)) (mark (romacs-agent-log-activity--mark row 2))
          (quiet (romacs-working-mark-silent-p mark)) (state (if quiet "Quiet" "Working"))
-         (kept (if (plist-get row :activity) romacs-agent-log-activity--doing-columns 0))
          (title (or (plist-get row :title) (cadr (assq group romacs-agent-log-activity--kinds))))
-         (doing (or (plist-get row :activity-row) (plist-get row :activity) (if quiet state ""))))
-    (propertize (romacs-agent-log-threads-row mark title (romacs-agent-log-threads-doing doing quiet)
-                                              kept romacs-agent-log-activity--width)
+         (doing (or (plist-get row :activity-row) (plist-get row :activity) (if quiet state "")))
+         (kept (if (plist-get row :activity) romacs-agent-log-activity--doing-columns (string-width doing))))
+    (propertize (romacs-agent-log-threads-row mark title (propertize doing 'face 'romacs-ui-muted) kept
+                                              romacs-agent-log-activity--width)
                 'help-echo (concat title " · " (or (plist-get row :activity) state)))))
 
 (defun romacs-agent-log-activity--slot (row)
@@ -668,10 +668,6 @@ when EWOC deletes and reinserts that row."
       (when (and pos (/= pos (window-point win))) (set-window-point win pos))))
   (romacs-list-highlight))
 
-(defun romacs-agent-log-activity-rows ()
-  "How many rows the view has."
-  (if romacs-agent-log-activity--nodes (hash-table-count romacs-agent-log-activity--nodes) 0))
-
 (defun romacs-agent-log-activity-set (session at)
   "Show SESSION's active workers at AT, inside a chat write."
   (let* ((crew (romacs-agent-crew session)) (version (if crew (romacs-agent-crew-version crew) 0))
@@ -721,7 +717,8 @@ Whether any is at work, so that this is to be asked again."
         (save-excursion
           (dolist (node stale)
             (romacs-agent-log-activity--redraw node (nth 3 (ewoc-data node)))))
-        (when saved (romacs-agent-log-activity--restore saved))))
+        (when saved (romacs-agent-log-activity--restore saved)))
+      (romacs-agent-log-foot-keep-down))
     working))
 
 (provide 'romacs-agent-log-activity)

@@ -177,10 +177,6 @@ or failed."
         ((romacs-agent-log-threads-failed-p row) 'romacs-agent-error)
         (t 'romacs-ui-muted)))
 
-(defun romacs-agent-log-threads-doing (words quiet)
-  "WORDS for what a worker at work does, dim once it is QUIET."
-  (if quiet (propertize words 'face 'romacs-ui-muted) words))
-
 (defun romacs-agent-log-threads--state (row mark columns)
   "What thread ROW, marked with MARK, does; nothing when it works, which its
 mark says.  At its limit it says until when if that fits COLUMNS."
@@ -310,17 +306,15 @@ Once all ended the first line counts those that are done."
 how many of each kind, nil for none.  Those that wait for something else
 are held up: the first line has who waits for the user."
   (when-let* ((hidden (romacs-agent-log-threads--hidden threads)))
-    (concat (romacs-agent-log-threads--stand-in)
-            (romacs-ui--muted
-             (romacs-agent-log-threads-clip
-              (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
-                      (mapconcat (pcase-lambda (`(,kind . ,n))
-                                   (let ((words (format "%d %s" n (if (eq kind 'waiting) "held up" kind))))
-                                     (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
-                                 hidden ", "))
-              (max 1 (- width romacs-agent-log-threads--title-column)))
-             'romacs-ui-muted)
-            "\n")))
+    (let ((line (romacs-agent-log-threads-clip
+                 (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
+                         (mapconcat (pcase-lambda (`(,kind . ,n))
+                                      (let ((words (format "%d %s" n (if (eq kind 'waiting) "held up" kind))))
+                                        (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
+                                    hidden ", "))
+                 (max 1 (- width romacs-agent-log-threads--title-column)))))
+      (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
+      (concat (romacs-agent-log-threads--stand-in) line "\n"))))
 
 (provide 'romacs-agent-log-threads)
 ;;; romacs-agent-log-threads.el ends here
