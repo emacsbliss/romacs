@@ -16,7 +16,7 @@ fn translate_region_internal(cx, start: Value, end: Value, table: Value) -> Next
         Entered::Done(_, overlays) => overlays,
     };
     if !prepared.keeps_undo() && !prepared.runs_before() && !prepared.after
-        && !cx.after_change_deferred()? && !cx.after_changes_pending()? {
+        && !cx.after_change_deferred(false)? && !cx.after_changes_pending()? {
         cx.modify_text(pos, end)?;
         return cx.quittable(|cx| cx.translate_bulk(pos, end, table)).map(Step::Done);
     }

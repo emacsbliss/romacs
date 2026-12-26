@@ -31,3 +31,19 @@ fn an_insertion_with_change_hooks_enters_few_calls() {
       (insert \"warm\"))").unwrap();
     assert_eq!(calls(&mut vm, "(insert \"a\")", 100), 400);
 }
+
+/// Under `combine-after-change-calls` a change that an overlay made since
+/// keeps from being deferred joins those waiting. Run after it, they would
+/// be counted from the end it moved: once `(3 1 -4)`, a length below zero.
+#[test]
+fn a_change_beside_a_new_overlay_keeps_its_place_among_those_waiting() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let heard = vm.eval_source("(with-temp-buffer (insert \"0123456789\") (setq heard nil)
+      (set (make-local-variable 'after-change-functions) (list (lambda (b e l) (setq heard (cons (list b e l) heard)))))
+      (let ((combine-after-change-calls t))
+        (goto-char 3) (insert \"AB\") (make-overlay 1 2) (delete-region 6 10))
+      (combine-after-change-execute)
+      (list (buffer-string) heard))").unwrap();
+    assert_eq!(heard.display().unwrap(), "(\"01AB2789\" ((3 6 5)))");
+}

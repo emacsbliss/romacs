@@ -540,7 +540,7 @@ const AFTER_DONE: i64 = 3;
 pub(crate) fn after(cx: &mut Leaf<'_>, beg: i64, end: i64, length: i64, behind: Value, in_front: Value, overlays: Value,
                     resume: Resume, caller: &[Value]) -> Answer<Entered> {
     if cx.change_inhibited()? { return Ok(Entered::Done(Value::NIL, Value::NIL)); }
-    let deferred = cx.after_change_deferred()?;
+    let deferred = cx.after_change_deferred([behind, in_front, overlays].iter().any(|&hooks| hooks != Value::NIL))?;
     // Nothing to run, decided before any register is built: `after_run'
     // would find no change pending and `after_signal' no Lisp.
     if !deferred && !cx.after_changes_pending()? && !after_has_lisp(cx, length == 0, behind, in_front, overlays)? {

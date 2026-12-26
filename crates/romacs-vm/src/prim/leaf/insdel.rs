@@ -67,8 +67,8 @@ impl Leaf<'_> {
         let buffer = self.vm.buffer_cell();
         self.vm.change_lock_due(buffer)
     }
-    pub(crate) fn after_change_deferred(&mut self) -> std::result::Result<bool, Fault> {
-        self.vm.after_change_deferred()
+    pub(crate) fn after_change_deferred(&mut self, hooks: bool) -> std::result::Result<bool, Fault> {
+        self.vm.after_change_deferred(hooks)
     }
     pub(crate) fn after_changes_pending(&mut self) -> std::result::Result<bool, Fault> {
         self.vm.after_changes_pending()
