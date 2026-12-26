@@ -55,12 +55,21 @@ def _error(code, message, number=None):
     return {"Error": {"code": code, "errno": number, "message": message}}
 
 
+def _encode(obj):
+    text = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        # A name that is not UTF-8. The client takes no lone surrogate.
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace").encode("utf-8")
+
+
 def _send_frame(out, obj):
-    raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    raw = _encode(obj)
     if len(raw) > MAX_FRAME and "Response" in obj:
         message = f"{len(raw)} bytes exceed the remote link's limit of {MAX_FRAME} per message"
         obj = {"Response": {"id": obj["Response"]["id"], "res": _error("Io", message)}}
-        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        raw = _encode(obj)
     flags = 0
     if len(raw) >= COMPRESS_THRESH:
         comp = zlib.compress(raw, 1)
@@ -530,6 +539,23 @@ def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
     return {"GrepMatches": matches}
 
 
+def _make_link(make, p):
+    """Make the link P asks for. What it replaces stays when MAKE fails."""
+    path = p["link_path"]
+    if not p["replace"] or not os.path.lexists(path) or (os.path.isdir(path) and not os.path.islink(path)):
+        make(p["target"], path)
+        return "Ok"
+    tmp = os.path.join(os.path.dirname(path), f".romacs-tmp-{os.getpid()}-{time.time_ns()}")
+    make(p["target"], tmp)
+    try:
+        os.replace(tmp, path)
+    finally:
+        # Still there when both were one file already.
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+    return "Ok"
+
+
 def _dispatch(out, rid, op, cancel_ev):
     try:
         if op == "Ping":
@@ -608,15 +634,9 @@ def _dispatch(out, rid, op, cancel_ev):
                 shutil.copyfile(p["from"], p["to"])
             return "Ok"
         if kind == "Symlink":
-            if p["replace"] and os.path.lexists(p["link_path"]):
-                os.unlink(p["link_path"])
-            os.symlink(p["target"], p["link_path"])
-            return "Ok"
+            return _make_link(os.symlink, p)
         if kind == "HardLink":
-            if p["replace"] and os.path.lexists(p["link_path"]):
-                os.unlink(p["link_path"])
-            os.link(p["target"], p["link_path"])
-            return "Ok"
+            return _make_link(os.link, p)
         if kind == "SetModes":
             os.chmod(p["path"], p["mode"])
             return "Ok"

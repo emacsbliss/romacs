@@ -825,6 +825,26 @@ file may be written to.  It takes an account with a second group."
                          (list (state "d/f") (state "d/f~")))))
                    `((,group "-rw-rw----" "abold") (,group "-rw-rw----" "old"))))))
 
+(ert-deftest romacs-remote-test-a-failed-link-keeps-what-it-replaces ()
+  "A name is given up only for the link that is there to take it.
+A directory takes no second name, which shows only once F is to go."
+  (should (equal (romacs-remote-test--on-python-host
+                  '(let ((far (concat "/ssh:box:" dir)))
+                     (write (concat dir "f") "text")
+                     (list (condition-case nil (add-name-to-file (concat far "bin") (concat far "f") t)
+                             (file-error 'refused))
+                           (text (concat dir "f")))))
+                 '(refused "text"))))
+
+(ert-deftest romacs-remote-test-a-name-that-is-not-utf-8-lists ()
+  "One such name cost the connection, and so every other file there."
+  (should (equal (romacs-remote-test--on-python-host
+                  '(progn
+                     (write (concat dir "good") "")
+                     (call-process "python3" nil nil nil "-c" "import sys;open(sys.argv[1].encode()+b'\\xff','w')" (concat dir "bad"))
+                     (length (directory-files (concat "/ssh:box:" dir) nil "good\\|bad"))))
+                 2)))
+
 (ert-deftest romacs-remote-test-deploying-replaces-an-agent-that-refuses ()
   "The command reads a host and upgrades it, though its agent speaks version 1."
   (let* ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t)))
