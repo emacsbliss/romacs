@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{VoidListener, WindowSize};
 use alacritty_terminal::event_loop::EventLoop;
@@ -6,7 +7,7 @@ use alacritty_terminal::index::Line;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Term, test::TermSize};
 use alacritty_terminal::tty::{self, Options, Shell};
-use rustix::event::{PollFd, PollFlags, poll};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 /// The first screen row after a child printing FORMAT exited, all of it read
 /// while a publisher held the terminal.
@@ -34,9 +35,15 @@ fn row_after_exit(format: &str) -> String {
     let reader = EventLoop::new(terminal.clone(), VoidListener, pty, true, false)
         .unwrap()
         .spawn();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let wait = Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
+    };
     loop {
+        assert!(Instant::now() < deadline, "the child's output was not read");
         let mut state = [PollFd::new(&master, PollFlags::IN)];
-        poll(&mut state, None).unwrap();
+        poll(&mut state, Some(&wait)).unwrap();
         if state[0].revents().contains(PollFlags::HUP)
             && !state[0].revents().contains(PollFlags::IN)
         {
