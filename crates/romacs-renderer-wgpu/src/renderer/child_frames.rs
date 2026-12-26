@@ -476,52 +476,27 @@ impl WgpuRenderer {
             child.border_width,
             child.len(),
         );
+        let beyond = [chrome.ground(self.scale_factor), chrome.lighting()];
+        let inside = [chrome.drop_shadow(scissor, self.scale_factor), chrome.background(), chrome.border()];
+        if beyond.iter().chain(&inside).all(Option::is_none) { return; }
         let draw = self.parameters(logical);
-        // Ground and lighting extend beyond the child's rectangle. Only the surface clips them.
-        let beyond = [("Child Frame Ground Pass", chrome.ground(self.scale_factor)), ("Child Frame Light Pass", chrome.lighting())];
-        if beyond.iter().any(|(_, layer)| layer.is_some()) {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Child Frame Light Encoder"),
-                });
-            for (label, layer) in &beyond {
-                if let Some(layer) = layer {
-                    self.child_layer(&mut encoder, view, label, &draw, None, layer);
-                }
-            }
-            self.submit_commands([encoder.finish()]);
-        }
-        let layers = [
-            ("Child Frame Chrome Pass", chrome.drop_shadow(scissor, self.scale_factor)),
-            ("Child Frame BG Pass", chrome.background()),
-            ("Child Frame Border Pass", chrome.border()),
-        ];
-        if layers.iter().all(|(_, layer)| layer.is_none()) { return; }
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Child Frame Chrome Encoder"),
-        });
-        for (label, layer) in &layers {
-            if let Some(layer) = layer {
-                self.child_layer(&mut encoder, view, label, &draw, Some(scissor), layer);
+        let mut drawing = self.color_drawing(view, wgpu::LoadOp::Load, None);
+        if beyond.iter().any(Option::is_some) {
+            drawing.bind(&draw, None);
+            for layer in beyond.iter().flatten() {
+                self.child_layer(&mut drawing.pass, layer);
             }
         }
-        self.submit_commands([encoder.finish()]);
+        if inside.iter().any(Option::is_some) {
+            drawing.bind(&draw, Some(scissor));
+            for layer in inside.iter().flatten() {
+                self.child_layer(&mut drawing.pass, layer);
+            }
+        }
+        self.record_drawing(drawing);
     }
 
-    fn child_layer(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        label: &'static str,
-        draw: &super::draw::DrawParameters,
-        scissor: Option<SurfaceScissor>,
-        layer: &Layer,
-    ) {
-        let mut pass = color_pass(encoder, view, label, wgpu::LoadOp::Load, None);
-        if let Some(clip) = scissor {
-            clip.apply(&mut pass);
-        }
+    fn child_layer(&mut self, pass: &mut wgpu::RenderPass<'_>, layer: &Layer) {
         let (pipeline, vertices) = match layer {
             Layer::Solid(v) => (
                 &self.pipelines.rect,
@@ -538,7 +513,6 @@ impl WgpuRenderer {
         };
         if let Some(vertices) = vertices {
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, draw.binding(), &[]);
             pass.set_vertex_buffer(0, vertices.upload.buffer_slice());
             pass.draw(0..vertices.count, 0..1);
         }
