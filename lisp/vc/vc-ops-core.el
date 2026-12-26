@@ -103,6 +103,10 @@ worktrees ROOT is; nil when ROOT is gone."
   `(condition-case err (progn ,@body)
      (t (funcall ,finish (error-message-string err)))))
 
+(defun vc-ops--on-disk (root file)
+  "ROOT's FILE and which very file it is on disk now: another after any write."
+  (cons file (vc-change--file-identity (file-attributes (vc-change-path file root)))))
+
 (defun vc-ops-step (finish root fn &rest args)
   "Call backend FN on ROOT with ARGS as a step of the operation that ends
 through FINISH: what it signals is FINISH's error, and the stopper it

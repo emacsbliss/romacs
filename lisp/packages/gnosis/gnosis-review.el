@@ -2490,8 +2490,8 @@ Returns a cons; ='(position . user-input) if correct,
   (let* ((user-input (or user-input
                          (gnosis--read-string-with-input-method
                           "Answer: " (car clozes))))
-         (position (cl-position user-input clozes
-				:test #'gnosis-compare-strings)))
+         (position (gnosis-answer-cloze-position
+                    user-input clozes #'gnosis-compare-strings)))
     (cons position user-input)))
 
 (defun gnosis-review-cloze (id)

@@ -142,6 +142,10 @@
                  "[[:space:]\n]+[^)]")
 	 1)
    (list "Types"
+         (concat "^\\s-*(\\(?:cl-\\)?defstruct[[:space:]\n]+(\\s-*\\("
+                 (rx lisp-mode-symbol) "\\)")
+         1)
+   (list "Types"
          (concat "^\\s-*("
                  (regexp-opt
                   '(;; Elisp

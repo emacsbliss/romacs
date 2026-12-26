@@ -254,7 +254,13 @@ impl SharedState {
     }
 
     fn emit_changed(&self, threads: &[i64]) {
-        let mut batch = threads.to_vec();
+        // Each signed identifier plus its comma fits in 21 bytes. Large
+        // repairs invalidate every view instead of overflowing a frame.
+        let mut batch = if threads.len() > (MAX_LINE_BYTES - 128) / 21 {
+            Vec::new()
+        } else {
+            threads.to_vec()
+        };
         batch.sort_unstable();
         batch.dedup();
         self.broadcast(&format_event_line("changed", &json!({ "threads": batch })));
@@ -489,7 +495,7 @@ impl Client {
             "tree" => return self.tree(&req),
             "hits" => return self.background(req, find::handle_hits),
             "filter" => return self.background(req, find::handle_filter),
-            "addresses" => Ok(find::handle_addresses(params, shared)),
+            "addresses" => return find::handle_addresses(req, self),
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),

@@ -119,6 +119,25 @@
       (accept-process-output nil 0.02))
     (should (funcall pred))))
 
+;; A log shows the commit at point again after each command.
+(ert-deftest vc-commit-shown-again-stays-where-it-was-scrolled ()
+  (vc-commit-tests--with-repo
+    (let* ((id (vc-commit-tests--commit root "a.txt" "one\n"
+                                        (concat "long\n\n" (mapconcat #'number-to-string (number-sequence 1 60) "\n"))))
+           (buf (vc-commit-show root 'Git id)))
+      (unwind-protect
+          (let ((window (get-buffer-window buf)) (start nil))
+            (vc-commit-tests--wait (lambda () (buffer-local-value 'vc-commit--info buf)))
+            (setq start (with-current-buffer buf (goto-char (point-min)) (line-beginning-position 30)))
+            (set-window-start window start)
+            (vc-commit-show root 'Git id)
+            (should (= (window-start window) start))
+            ;; A search marks its matches in it.
+            (vc-commit-show root 'Git id "^long")
+            (with-current-buffer buf
+              (should (text-property-search-forward 'face 'vc-commit-match (lambda (v f) (memq v (ensure-list f)))))))
+        (kill-buffer buf)))))
+
 (ert-deftest vc-commit-inspector-shows-real-commit-and-opens-change ()
   (vc-commit-tests--with-repo
     (let* ((first (vc-commit-tests--commit root "a.txt" "one\n" "initial"))

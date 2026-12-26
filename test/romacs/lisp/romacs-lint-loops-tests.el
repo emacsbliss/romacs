@@ -39,6 +39,7 @@
       (ert-info (loop) (should (equal (said loop) '(else)))))
     (dolist (loop '("(cl-loop for p in xs if (car p) for q = (cdr p) when q collect q else collect p)"
                     "(cl-loop for p in xs when (consp p) for q = (car p) for r = (cdr p) collect (list q r))"
+                    "(cl-loop for p in xs when (consp p) do (ignore p) and for q = (car p) collect q)"
                     "(cl-loop for p in xs unless p with q = 3 collect q)"))
       (ert-info (loop) (should (equal (said loop) '(clause)))))
     (dolist (loop '("(cl-loop for p in xs if (car p) when (cdr p) collect 1 end else collect p)"

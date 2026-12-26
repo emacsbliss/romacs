@@ -96,6 +96,37 @@ fn a_page_is_centred_only_in_a_window_as_wide_as_its_frame() {
     }
 }
 
+/// A larger default face makes the frame's character larger at the next
+/// redisplay, so a page of so many columns widens as it would once its
+/// window is resized, and back again. A face no window has room for leaves
+/// the frame's character and its windows as they are.
+#[test]
+fn a_page_follows_the_default_face_with_no_resize() {
+    const PLACES: &str = "(list (frame-char-width) (frame-char-height) (window-pixel-height (minibuffer-window))
+        (mapcar (lambda (w) (list (window-body-width w t) (window-pixel-edges w))) (window-list nil t)))";
+    const SIZES: &str = "(list (frame-char-width) (frame-char-height) (window-pixel-height (minibuffer-window)) (window-body-width nil t))";
+    let mut h = stacked();
+    h.eval("(setq romacs-measure 40)");
+    let places = |h: &mut Hosted| { shown(h); h.eval(PLACES) };
+    let before = places(&mut h);
+    let sizes = h.eval(SIZES);
+    let height: u32 = h.eval("(face-attribute 'default :height)").parse().unwrap();
+    let zoom = |h: &mut Hosted, height: u32| { h.eval(&format!("(set-face-attribute 'default nil :height {height})")); };
+    zoom(&mut h, height * 3 / 2);
+    let zoomed = places(&mut h);
+    let (line, column) = romacs_layout::frame_metrics(&h.vm.display_default_face().unwrap()).unwrap();
+    assert!(zoomed.starts_with(&format!("({column} {line} {line} ((")), "the cell of the new face: {before} then {zoomed}");
+    assert_eq!(h.eval("(window-body-width nil t)"), (40 * column).to_string(), "the page's columns");
+    agree(&mut h, INSIDE, "zoomed");
+    h.vm.set_frame_geometry(h.width, h.height, line, column).unwrap();
+    assert_eq!(places(&mut h), zoomed, "a native resize finds nothing to do");
+    zoom(&mut h, height * 100);
+    assert_eq!(places(&mut h), zoomed, "no room for one line");
+    zoom(&mut h, height);
+    shown(&mut h);
+    assert_eq!(h.eval(SIZES), sizes, "as it was");
+}
+
 /// Dragging the frame's edge a pixel at a time past where a page's measure
 /// fits its windows: the text keeps the measure's pixels, only its place
 /// moves, and lines wrap, `:align-to` lands and point goes down as in a

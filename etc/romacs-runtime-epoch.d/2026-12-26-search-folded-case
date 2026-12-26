@@ -1,0 +1,1 @@
+romacs-search-folded takes CASE: what it searches keeps its case and only loses its accents (prims/search_fold.rs).

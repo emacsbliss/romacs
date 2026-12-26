@@ -772,7 +772,7 @@ On the transcript's text:
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
               romacs-agent-log--thinking-applied nil
               buffer-display-table romacs-agent-log--display-table)
-  (setq-local scroll-conservatively 101 header-line-format "")
+  (setq-local scroll-conservatively 101 header-line-format "" switch-to-buffer-preserve-window-point nil)
   (romacs-agent-log-faces-set-prose)
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
   (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--draft-saved)
@@ -780,11 +780,7 @@ On the transcript's text:
   ;; A quote's bar is decoration: never in what one copies.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)
   (romacs-agent-log-foot-setup)
-  (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
-  ;; A narrower pane can leave the chat without resizing any pane still in it.
-  (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)
-  (add-hook 'kill-buffer-hook #'romacs-agent-log-fit--cancel nil t)
-  (add-hook 'change-major-mode-hook #'romacs-agent-log-fit--cancel nil t)
+  (romacs-agent-log-fit-setup)
   (romacs-agent-log-attach-setup)
   (add-hook 'after-change-functions #'romacs-agent-log--composer-plain nil t)
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))

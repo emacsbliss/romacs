@@ -23,6 +23,8 @@
 \(NAME WHAT ABOUT), WHAT commands act on and ABOUT to tell the user.")
 (defvar-local romacs-mail-point-row-function #'identity
   "Function of a mail's name: the row it is in here, nil when in none.")
+(defvar-local romacs-mail-point-refuses-function #'ignore
+  "Function of no argument: why no mail here may be acted on now, or nil.")
 (defvar-local romacs-mail-point--seen nil
   "What each window's user saw at its point: (NAME REQUEST NEW), by window.
 The answer to REQUEST may take its place; NEW while the command that asked
@@ -54,8 +56,13 @@ runs.  That of t is for windows with none.")
 
 (defun romacs-mail-point ()
   "The mail at point, for a command to act on.
-Signal a `user-error' when there is none, or when it is not the one that
-was seen in this window: then it is from now on."
+Signal a `user-error' when there is none or the view refuses, or when it is not
+the one that was seen in this window: then it is from now on."
+  (when-let* ((why (funcall romacs-mail-point-refuses-function))) (user-error "%s" why))
+  (romacs-mail-point--checked))
+
+(defun romacs-mail-point--checked ()
+  "The mail at point, if that is the one seen; else signal so."
   (pcase-let* ((`(,name ,what ,about) (or (funcall romacs-mail-point-function) (user-error "No message here")))
                (window (romacs-mail-point--window))
                (was (car (and window (or (gethash window romacs-mail-point--seen) (gethash t romacs-mail-point--seen))))))
@@ -65,8 +72,8 @@ was seen in this window: then it is from now on."
     what))
 
 (defun romacs-mail-point-check ()
-  "Signal the error of `romacs-mail-point' if there is mail here not seen."
-  (when (romacs-mail-point-name) (romacs-mail-point)))
+  "Signal an error if there is mail here not seen."
+  (when (romacs-mail-point-name) (romacs-mail-point--checked)))
 
 (defun romacs-mail-point--menu-opens ()
   "Refuse a menu for mail not seen, and note what this one is opened on."

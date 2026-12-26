@@ -686,7 +686,7 @@ of it then stays, whatever is heard, until it is asked for again."
   (romacs-mail-desktop-tests--with
     (romacs-mail-desktop-tests--search "*")
     (romacs-mail-search-filter "tag:any")
-    (should (romacs-mail-tests--wait (lambda () (equal romacs-mail-search--filter "tag:any"))))
+    (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-search--filter) "tag:any"))))
     (romacs-desktop-view-goto (romacs-list-goto 3))
     (romacs-mail-point-seen)
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))))
@@ -694,7 +694,7 @@ of it then stays, whatever is heard, until it is asked for again."
         (romacs-mail-desktop-tests--show buffer)
         (romacs-mail-desktop-tests--settled buffer))
       (should (equal (gethash "query" (nth 1 (assoc "search" fake-requests))) "tag:any"))
-      (should (equal (list romacs-mail-search--base-query romacs-mail-search--filter) '("*" "tag:any")))
+      (should (equal (list (romacs-mail-search-state-base romacs-mail-search--state) (romacs-mail-search--filter)) '("*" "tag:any")))
       (should (= (get-text-property (pos-bol) 'romacs-list-id) 3))
       (should (= (window-point) (point)))
       ;; Settled, it is saved as it stands now.
@@ -732,7 +732,7 @@ of it then stays, whatever is heard, until it is asked for again."
   (romacs-mail-desktop-tests--with
     (romacs-mail-desktop-tests--search "*")
     (romacs-mail-search-filter "tag:any")
-    (should (romacs-mail-tests--wait (lambda () (equal romacs-mail-search--filter "tag:any"))))
+    (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-search--filter) "tag:any"))))
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))))
       (setq romacs-mail-desktop-tests--error "no such field")
       (romacs-mail-desktop-tests--asks 1 "search"
@@ -749,7 +749,7 @@ of it then stays, whatever is heard, until it is asked for again."
       (setq romacs-mail-desktop-tests--error nil)
       (call-interactively (key-binding "g"))
       (romacs-mail-desktop-tests--settled buffer)
-      (should (equal (list romacs-mail-search--query romacs-mail-search--filter) '("*" nil))))))
+      (should (equal (list (romacs-mail-search--query) (romacs-mail-search--filter)) '("*" nil))))))
 
 (ert-deftest romacs-mail-desktop-search-never-takes-another-thread-for-its-row ()
   (romacs-mail-desktop-tests--with

@@ -10,6 +10,19 @@
 (require 'syntax)
 (require 'cl-lib)
 
+(ert-deftest change-native-interrupted-comment-pairs-change-hooks ()
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (insert "one\n\ntwo\n")
+    (let ((events nil))
+      (add-hook 'before-change-functions (lambda (beg end) (push (list beg end) events)) nil t)
+      (add-hook 'after-change-functions (lambda (beg end old)
+                                          (push (list beg end old) events)
+                                          (error "Hook failed")) nil t)
+      (should (equal (error-message-string (should-error (comment-region 5 6)))
+                     "Nothing to comment"))
+      (should (equal events '((5 10 5) (5 10)))))))
+
 (defun change-native-tests--ppss-run ()
   "Edits around a populated `syntax-ppss' cache; the cache after each."
   (with-temp-buffer

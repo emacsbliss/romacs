@@ -3,6 +3,15 @@
 (require 'ert)
 (require 'romacs-help)
 
+(ert-deftest romacs-help-describe-bindings-by-buffer-name ()
+  (save-window-excursion
+    (with-temp-buffer
+      (use-local-map (make-sparse-keymap))
+      (define-key (current-local-map) [f12 ?b] 'beginning-of-buffer)
+      (describe-bindings [f12] (buffer-name))
+      (with-current-buffer (help-buffer)
+        (should (string-search "beginning-of-buffer" (buffer-string)))))))
+
 (ert-deftest romacs-help-terminal-map-shadows-only-its-bindings ()
   (with-temp-buffer
     (let ((source (current-buffer))

@@ -45,6 +45,7 @@
 (defvar-local vc-region-history--backend nil "VC backend of this history view.")
 (defvar-local vc-region-history--file nil "Repository-relative file path.")
 (defvar-local vc-region-history--spec nil "Spec plist: `(:lines FROM . TO)' or `(:function NAME)'.")
+(defvar-local vc-region-history--unsaved nil "The (TEXT . CODING) `vc-region-history--spec' is of when not saved, or nil.")
 (defvar-local vc-region-history--commits nil "Commits arrived so far, newest first.")
 (defvar-local vc-region-history--counts '(0 . 0) "(SHOWN . ARRIVED): how many commits the filter shows, of how many.")
 (defvar-local vc-region-history--filter nil "Active filter substring/regexp, or nil.")
@@ -219,6 +220,23 @@
   (vc-region-history--replace-header)
   (force-mode-line-update))
 
+(defun vc-region-history--unsaved-text (file)
+  "The text and coding of the buffer visiting FILE, as (TEXT . CODING),
+while that text is not the file's; else nil."
+  (when-let* ((buffer (find-buffer-visiting file)))
+    (with-current-buffer buffer
+      (when (or (buffer-modified-p) (not (verify-visited-file-modtime)))
+        (cons (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))
+              buffer-file-coding-system)))))
+
+(defun vc-region-history--asked ()
+  "What the backend is asked for: this view's spec, its lines those of the
+text the view was opened on where the file had another."
+  (if (and vc-region-history--unsaved (eq (car vc-region-history--spec) :lines))
+      (cl-list* :text (car vc-region-history--unsaved) (cdr vc-region-history--unsaved)
+                (cdr vc-region-history--spec))
+    vc-region-history--spec))
+
 (defun vc-region-history-refresh ()
   "Re-stream this region or function history from the backend."
   (interactive nil vc-region-history-mode)
@@ -229,7 +247,7 @@
   (vc-region-history--render)
   (vc-request 'vc-region-history--reading (list #'vc-region-history--append-commit #'vc-region-history--ended)
               vc-region-history--backend 'region-history-stream
-              vc-region-history--root vc-region-history--file vc-region-history--spec))
+              vc-region-history--root vc-region-history--file (vc-region-history--asked)))
 
 ;;;; Interactive commands
 
@@ -349,6 +367,7 @@
             vc-region-history--backend backend
             vc-region-history--file file
             vc-region-history--spec spec
+            vc-region-history--unsaved (vc-region-history--unsaved-text (expand-file-name file root))
             vc-region-history--filter nil)
       (vc-region-history-refresh))
     (pop-to-buffer buffer)

@@ -146,33 +146,51 @@ they are)."
                                        name (or (plist-get entry :branch) (vc-change-short (plist-get entry :head))))))
               (t (funcall then entry))))))))
 
-(defun vc-ops--worktree-goes (name dirty)
-  "What removing worktree NAME with DIRTY changed or untracked files takes."
-  (format "worktree %s with %severy ignored file (build outputs)"
-          name (if (zerop dirty) "" (format "%d changed or untracked files and " dirty))))
+(defun vc-ops--worktree-goes (name dirty loose)
+  "What removing worktree NAME with DIRTY changed or untracked files takes,
+LOOSE the commits that nothing else names (`vc-ops--loose-commits')."
+  (format "worktree %s with %s%severy ignored file (build outputs)"
+          name
+          (if (zerop loose) "" (format "%s no branch has%s" (romacs-counted loose "commit") (if (zerop dirty) " and " ", ")))
+          (if (zerop dirty) "" (format "%d changed or untracked files and " dirty))))
 
-(defun vc-ops--remove-as-asked (root path entry files here finish then)
+(defun vc-ops--loose-commits (root entry finish then)
+  "Give THEN how many commits go with worktree ENTRY of ROOT's repository:
+on a branch none, its commits stay there; detached, those no ref has,
+since the reflog that names them goes too."
+  (if (plist-get entry :branch) (funcall then 0)
+    (vc-ops-step finish root 'ops-loose-commits (plist-get entry :head) (vc-ops-then finish then))))
+
+(defun vc-ops--remove-as-asked (root path entry files loose here finish then)
   "Remove the worktree at PATH of ROOT's repository if FILES are still the
-changed ones and, looked at last, it is as ENTRY says
-\(`vc-ops--worktree-entry', HERE too); then THEN."
+changed ones, each as it was (`vc-ops--on-disk'), it is as ENTRY says
+\(`vc-ops--worktree-entry', HERE too) and, looked at last, LOOSE commits
+still go with it; then THEN."
   (vc-ops-step
    finish path 'ops-worktree-changes
    (vc-ops-then
     finish
     (lambda (now)
-      (if (not (equal now files))
-          (funcall finish (format "%s changed: other files of it are changed now; left alone"
+      (if (not (equal (mapcar (lambda (file) (vc-ops--on-disk path file)) now) files))
+          (funcall finish (format "%s changed: its changed files are not as they were; left alone"
                                   (abbreviate-file-name path)))
         (vc-ops--worktree-entry
          root path entry here finish
          (lambda (_entry)
-           (vc-ops-step finish root 'ops-worktree-remove path (vc-ops-after finish then) :force (and files t)))))))))
+           (vc-ops--loose-commits
+            root entry finish
+            (lambda (now)
+              (if (/= now loose)
+                  (funcall finish (format "%s now has %s no branch has; left alone"
+                                          (abbreviate-file-name path) (romacs-counted now "commit")))
+                (vc-ops-step finish root 'ops-worktree-remove path (vc-ops-after finish then) :force (and files t))))))))))))
 
 (defun vc-ops--remove-step (root path expect here question finish then)
   "Remove the worktree at PATH of ROOT's repository, as EXPECT says it is,
 never one holding a directory of HERE (`vc-ops--worktree-entry'), after
-asking QUESTION, a function of its count of changed files; looked at
-anew right before, and refused if it changed meanwhile.  Then THEN."
+asking QUESTION, a function of its counts of changed files and of
+commits lost; looked at anew right before, and refused if it changed
+meanwhile.  Then THEN."
   (vc-ops--worktree-entry
    root path expect here finish
    (lambda (entry)
@@ -180,22 +198,27 @@ anew right before, and refused if it changed meanwhile.  Then THEN."
       finish path 'ops-worktree-changes
       (vc-ops-then
        finish
-       (lambda (files)
-         (vc-ops-ask finish (funcall question (length files))
-                     (lambda () (vc-ops--remove-as-asked root path entry files here finish then)))))))))
+       (lambda (changed)
+         (let ((files (mapcar (lambda (file) (vc-ops--on-disk path file)) changed)))
+           (vc-ops--loose-commits
+            root entry finish
+            (lambda (loose)
+              (vc-ops-ask finish (funcall question (length files) loose)
+                          (lambda () (vc-ops--remove-as-asked root path entry files loose here finish then))))))))))))
 
 (defun vc-ops-worktree-remove (path &optional expect)
   "Remove the worktree at PATH after asking, with every file in it: the
-question says how many are changed or untracked, and that the ignored
-ones, build outputs, go too.  Never the main worktree, nor the one this
-runs in; with EXPECT, a plist of :branch and :head, nor one not as it says."
+question says how many are changed or untracked, that the ignored ones,
+build outputs, go too, and how many commits no branch has.  Never the main
+worktree, nor the one this runs in; with EXPECT, a plist of :branch and
+:head, nor one not as it says."
   (interactive (list (directory-file-name (read-directory-name "Remove worktree: " nil nil t))))
   (let* ((root (vc-ops-root)) (path (directory-file-name (expand-file-name path)))
          (name (abbreviate-file-name path)) (here (vc-ops-in-use)))
     (vc-ops-run root (format "Removing worktree %s" name) (format "removed worktree %s" name)
                 (lambda (finish)
                   (vc-ops--remove-step root path expect here
-                                       (lambda (dirty) (format "Remove %s? " (vc-ops--worktree-goes name dirty)))
+                                       (lambda (dirty loose) (format "Remove %s? " (vc-ops--worktree-goes name dirty loose)))
                                        finish (lambda () (funcall finish nil)))))))
 
 (defun vc-ops-worktree-visit (path)
@@ -235,8 +258,8 @@ repository; no worktree holding a directory in use is removed."
              (vc-ops-ask finish (format "Drop %s? " aside) drop-branch)
            (vc-ops--remove-step
             root path (list :branch branch :head head) here
-            (lambda (dirty) (format "Drop %s%s? " (vc-ops--worktree-goes name dirty)
-                                    (if branch (concat ", and " aside) "")))
+            (lambda (dirty loose) (format "Drop %s%s? " (vc-ops--worktree-goes name dirty loose)
+                                          (if branch (concat ", and " aside) "")))
             finish drop-branch)))))))
 
 (defun vc-ops--unreviewed (counts)
