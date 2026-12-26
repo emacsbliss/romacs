@@ -109,6 +109,7 @@ fn mailbox_fixture() -> (TempDir, Connection, Vec<i64>) {
         ("John <john@unrelated.test>", "bob@example.org"),
         ("Alice Example Org <john@unrelated.test.uk>", "bob@example.org"),
         ("Alice Example Org <john-unrelated@test.test>", "bob@example.org"),
+        (r#"Ann <"a<"@example.org>"#, "bob@example.org"),
     ];
     let (dir, conn) = indexed(people.into_iter().enumerate().map(|(i, (from, to))| {
         let id = format!("m{i}@test.org");
@@ -140,6 +141,7 @@ fn completed_mailboxes_select_only_their_own_mail() {
     assert_eq!(count(r#"from:"<\"a b\"@evil.example>""#), 1);
     assert_eq!(count(r#"from:"\"a b\"@evil.example""#), 1);
     assert_eq!(count(r#"from:"\"a@b\"@evil.example""#), 1);
+    assert_eq!(count(r#"from:"<\"a<\"@example.org>""#), 1);
     let named = r#"from:"Alice Example Org <john@unrelated.test>""#;
     assert_eq!(count(named), 2);
     assert_eq!(thread_matches(&fi, &conn, &parse_query(named).unwrap(), NOW, &ids).unwrap(), [ids[1], ids[12]]);

@@ -97,7 +97,10 @@ const ADDRESS_PREFIX_MIN: usize = 3;
 fn terminal_mailbox(value: &str) -> Option<&str> {
     let body = value.strip_suffix('>')?;
     let (left, _) = body.rsplit_once('@')?;
-    let open = if left.ends_with('"') { left.rfind("<\"")? } else { left.rfind('<')? };
+    let open = match left.strip_suffix('"') {
+        Some(local) => local.rfind("<\"")?,
+        None => left.rfind('<')?,
+    };
     Some(body[open + 1..].trim())
 }
 
