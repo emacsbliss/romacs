@@ -5992,6 +5992,33 @@ in such cases.")
 
 (put 'save-buffer-coding-system 'permanent-local t)
 
+(defvar files--agreed-stamp nil
+  "The `files--stamp' of the version being saved over, as the user agreed.")
+
+(defun files--stamp (file)
+  "Return what tells the version of FILE on disk from its other ones."
+  (let ((attributes (file-attributes (file-truename file))))
+    (list (file-attribute-modification-time attributes)
+          (file-attribute-size attributes)
+          (file-attribute-file-identifier attributes))))
+
+(defun files--agree-to-save-over (&optional agreed)
+  "Have the user agree to save over the visited file, if it changed.
+Return the `files--stamp' of the version agreed to, or nil if there is no
+change.  The version AGREED is not asked about again."
+  (unless (or (null buffer-file-name)
+              (verify-visited-file-modtime (current-buffer))
+              (not (file-exists-p buffer-file-name)))
+    (let ((stamp (files--stamp buffer-file-name)))
+      (unless (equal stamp agreed)
+        (unless (yes-or-no-p
+                 (format "%s has changed since visited or saved.  Save anyway? "
+                         (file-name-nondirectory buffer-file-name)))
+          (user-error "Save not confirmed"))
+        ;; What is there now has no backup, whatever had one before.
+        (setq buffer-backed-up nil))
+      stamp)))
+
 (defun basic-save-buffer (&optional called-interactively)
   "Save the current buffer in its visited file, if it has been modified.
 
@@ -6013,19 +6040,8 @@ Before and after saving the buffer, this function runs
 	    (and buffer-file-name
 		 (not (file-exists-p buffer-file-name))))
 	(let ((recent-save (recent-auto-save-p))
-	      save-over setmodes)
-	  (or (null buffer-file-name)
-              (verify-visited-file-modtime (current-buffer))
-	      (not (file-exists-p buffer-file-name))
-	      (when (setq save-over
-		          (yes-or-no-p
-		           (format
-		            "%s has changed since visited or saved.  Save anyway? "
-		            (file-name-nondirectory buffer-file-name))))
-                ;; What is there now has no backup, whatever had one before.
-                (setq buffer-backed-up nil)
-                t)
-	      (user-error "Save not confirmed"))
+	      (agreed (files--agree-to-save-over))
+	      setmodes)
 	  (save-restriction
 	    (widen)
 	    (save-excursion
@@ -6085,8 +6101,8 @@ Before and after saving the buffer, this function runs
                             "Directory `%s' does not exist; create? " dir))
 		          (make-directory dir t)
 		        (error "Canceled")))
-		    (setq setmodes (if save-over (files--save-over-change)
-                                     (basic-save-buffer-1))))))
+		    (let ((files--agreed-stamp (files--agree-to-save-over agreed)))
+		      (setq setmodes (basic-save-buffer-1))))))
 	    ;; Now we have saved the current buffer.  Let's make sure
 	    ;; that buffer-file-coding-system is fixed to what
 	    ;; actually used for saving by binding it locally.
@@ -6129,16 +6145,6 @@ Before and after saving the buffer, this function runs
 	(basic-save-buffer-2))
     (if buffer-file-coding-system-explicit
 	(setcar buffer-file-coding-system-explicit last-coding-system-used))))
-
-(defun files--save-over-change ()
-  "`basic-save-buffer-1' over a changed file, as the user agreed to.
-The visited time is the file's meanwhile, so that the write does not ask
-about the change again.  A save that fails or is quit puts it back."
-  (let ((buffer (current-buffer)) (old-time (visited-file-modtime)) (saved nil))
-    (set-visited-file-modtime)
-    (unwind-protect (prog1 (basic-save-buffer-1) (setq saved t))
-      (unless (or saved (not (buffer-live-p buffer)))
-        (with-current-buffer buffer (set-visited-file-modtime old-time))))))
 
 (declare-function romacs-save-by-rename "romacs-save" (modes))
 

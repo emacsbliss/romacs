@@ -226,5 +226,27 @@ Return what ACT does."
      (should (equal (buffer-string) changed-file-question--new))
      (should-not changed-file-question--asked))))
 
+(ert-deftest changed-file-question-agreement-is-to-one-version ()
+  "A version written after the user agreed to save over another is asked about."
+  (changed-file-question--visiting
+   (lambda (file)
+     (insert "mine ")
+     (changed-file-question--put file changed-file-question--new)
+     (add-hook 'before-save-hook (lambda () (changed-file-question--put file "newer\n")) nil t)
+     (save-buffer)
+     (should (equal changed-file-question--asked '(save save))))))
+
+(ert-deftest changed-file-question-a-quit-save-forgets-nothing ()
+  "A version with the old time is still another one after a save is quit."
+  (changed-file-question--visiting
+   (lambda (file)
+     (insert "mine ")
+     (changed-file-question--put file changed-file-question--new)
+     (cl-letf (((symbol-function 'write-region) (lambda (&rest _) (signal 'quit nil))))
+       (condition-case nil (save-buffer) (quit nil)))
+     (should (equal changed-file-question--asked '(save)))
+     (save-buffer)
+     (should (equal changed-file-question--asked '(save save))))))
+
 (provide 'changed-file-question-tests)
 ;;; changed-file-question-tests.el ends here

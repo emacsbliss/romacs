@@ -190,7 +190,9 @@ written from elsewhere, and the write goes on."
 ;;;###autoload
 (defun userlock--ask-user-about-supersession-threat (filename)
   ;; Called from filelock.c.
-  (unless (or (userlock--check-content-unchanged filename)
+  (unless (or (and files--agreed-stamp
+                   (equal files--agreed-stamp (files--stamp filename)))
+              (userlock--check-content-unchanged filename)
               (userlock--revert-due filename))
     (ask-user-about-supersession-threat filename)))
 
