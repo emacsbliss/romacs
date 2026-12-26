@@ -75,7 +75,7 @@ impl Afterglow {
     pub(crate) fn observe(&mut self, frame: &FrameGlyphBuffer, now: EventTime, watched: bool) {
         let id = frame.frame_placement.frame().get();
         let mut last = self.frames.remove(&id).unwrap_or_default();
-        let glows = frame.afterglow && watched;
+        let glows = frame.glows.selections && watched;
         let seen: Vec<Seen> = alone(frame).map(|&block| {
             let lines = lines_of(frame, block.window);
             let drawn = last.iter_mut().find(|last| last.now.block.window == block.window).and_then(|last| last.drawn.take());

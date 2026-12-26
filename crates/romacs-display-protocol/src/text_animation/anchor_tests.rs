@@ -30,16 +30,16 @@ fn place(frame: &mut FrameGlyphBuffer, (window, role): (i64, GlyphRowRole), orig
     });
 }
 
-fn flash(window: u64, rise: (f32, f32), byte: u32, cols: u32) -> TextAnimation {
-    let kind = TextAnimationKind::Flash { epoch: 1, colour: [212, 138, 32], duration_ms: 240 };
+fn beacon(window: u64, rise: (f32, f32), byte: u32, cols: u32) -> TextAnimation {
+    let kind = TextAnimationKind::Beacon { epoch: 1, colour: [212, 138, 32] };
     TextAnimation { window, top: 0, cols, rows: 1, anchor: Some(10), rise: Some(rise), row_byte: Some(byte), fps: 60, moving: true, still: false, kind }
 }
 
-/// The glyphs a flash on the middle one of COUNT rows reads to be placed.
+/// The glyphs a beacon on the middle one of COUNT rows reads to be placed.
 fn read(count: u16) -> u64 {
     let mut frame = FrameGlyphBuffer::new();
     for row in 0..count { place(&mut frame, (1, GlyphRowRole::Text), (0.0, f32::from(row) * 16.0), text(80, 0, 0.0, 8.0)); }
-    let middle = flash(1, (f32::from(count / 2) * 16.0, 16.0), 3, 5);
+    let middle = beacon(1, (f32::from(count / 2) * 16.0, 16.0), 3, 5);
     let before = call_count::of("rows.glyphs-read");
     assert!(middle.anchored_block(&frame).is_some());
     call_count::of("rows.glyphs-read") - before
@@ -105,7 +105,7 @@ fn an_overlay_is_placed_as_the_walk_of_every_glyph_places_it() {
     for frame in [&placed, &covered] {
         for (window, byte, cols) in (1..=3).flat_map(|w| (0..12).flat_map(move |b| [1, 3, 9, 30].map(|cols| (w, b, cols)))) {
             for (top, height) in [(-6.0, 16.0), (10.0, 16.0), (26.0, 16.0), (42.0, 32.0), (74.0, 16.0), (90.0, 16.0), (106.0, 16.0), (122.0, 16.0)] {
-                let animation = flash(window, (top, height), byte, cols);
+                let animation = beacon(window, (top, height), byte, cols);
                 let expected = walked(&animation, frame);
                 shown += usize::from(expected.is_some());
                 assert_eq!(animation.anchored_block(frame), expected, "{animation:?}");

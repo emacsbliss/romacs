@@ -194,21 +194,21 @@ fn loops_share_one_grid_however_they_start() {
 /// loops beside it, and once it settles the loops' own rate is back.
 #[test]
 fn one_shots_carry_the_loops_and_then_settle() {
-    let flash = overlaid(1, TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 1000 });
+    let once = sweep(false);
     for hz in [60_u16, 120, 165, 240] {
         // One at every refresh while it plays.
         let refreshes = |ms: usize| usize::from(hz) * ms / 1000;
         let mut display = Display::new(hz);
-        display.show(vec![(1, flash.clone())]);
-        let alone = display.run(MS * 990);
-        assert!(alone.abs_diff(refreshes(990)) <= 1, "{alone} at {hz} Hz");
+        display.show(vec![(1, once.clone())]);
+        let alone = display.run(MS * 640);
+        assert!(alone.abs_diff(refreshes(640)) <= 1, "{alone} at {hz} Hz");
         display.run(MS * 50);
         assert_eq!(display.pass(), (false, None), "settled: no more wakes");
-        display.show(vec![(1, TextAnimation { window: 2, ..flash.clone() }), (2, sweep(true))]);
+        display.show(vec![(1, TextAnimation { window: 2, ..once.clone() }), (2, sweep(true))]);
         display.root().compositor.text_animations.running.get_mut(&1).unwrap().moved = 0.0;
         // The frame that showed them moved it on: it ends sooner.
-        let both = display.run(MS * 950);
-        assert!(both.abs_diff(refreshes(950)) <= 1, "{both} together at {hz} Hz");
+        let both = display.run(MS * 600);
+        assert!(both.abs_diff(refreshes(600)) <= 1, "{both} together at {hz} Hz");
         display.run(MS * 90);
         assert!(display.run(MS * 1000) <= 31, "the loop alone");
     }
@@ -407,14 +407,14 @@ fn staggered_bursts_keep_to_the_loops_grid() {
 }
 
 /// Every way a draw fails: motion asks for no frame of its own until the
-/// failure's own recovery drew one, and the flash nobody saw plays then.
+/// failure's own recovery drew one, and the one-shot nobody saw plays then.
 #[test]
 fn failed_draws_hold_motion_until_one_is_seen() {
     use SubmissionResult::{AwaitingContent, Occluded, Skipped, SurfaceLost, Timeout};
-    let flash = overlaid(1, TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 });
+    let once = sweep(false);
     for result in [Timeout, SurfaceLost, Skipped, AwaitingContent, Occluded] {
         let mut display = Display::new(165);
-        display.show(vec![(1, flash.clone())]);
+        display.show(vec![(1, once.clone())]);
         display.run(MS * 30);
         let (seen, moved) = (display.root().drawn.len(), display.moved(1));
         display.root().failing = vec![result; 8].into();
@@ -438,9 +438,9 @@ fn failed_draws_hold_motion_until_one_is_seen() {
         }
         // One step before the first failure, and what these passes drew since.
         assert!(display.moved(1) - moved <= 0.04, "{result:?} lost {} s", display.moved(1) - moved);
-        display.run(MS * 400);
+        display.run(MS * 800);
         let played = display.root().drawn.len() - seen;
-        assert!((30..=42).contains(&played), "{result:?}: {played} frames of what was left");
+        assert!((97..=109).contains(&played), "{result:?}: {played} frames of what was left");
         assert_eq!(display.pass(), (false, None), "{result:?}: settled");
     }
 }
@@ -591,35 +591,6 @@ fn children_only_scan_for_overlays() {
 }
 
 #[test]
-fn a_flash_preserves_only_the_supplied_glyph_identity() {
-    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
-    let flash = overlaid(1, TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 });
-    let mut root = window_text(1);
-    root.layout_identity = 7;
-    animations.replace(vec![(1, flash.clone())]);
-    let mut root = Arc::new(root);
-    animations.paint(&mut root);
-    assert_eq!(root.motion_overlays.len(), 1);
-    assert_eq!(chars(&root), "ab R cd");
-    assert_eq!(root.layout_identity, 7);
-    let mut changed = Arc::new(window_text(1));
-    animations.paint(&mut changed);
-    assert_eq!(changed.layout_identity, 0, "a prior change stays invalidated");
-
-    // A beacon leaves the frame its layout less the text under it.
-    let beacon = overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
-    for (other, known) in [(beacon, true), (logo(true, 0), false)] {
-        let mut mixed = window_text(1);
-        mixed.layout_identity = 7;
-        animations.replace(vec![(1, other), (2, flash.clone())]);
-        let mut mixed = Arc::new(mixed);
-        animations.paint(&mut mixed);
-        assert_ne!(mixed.layout_identity, 7);
-        assert_eq!(mixed.layout_identity != 0, known);
-    }
-}
-
-#[test]
 fn a_child_frame_is_painted_on_a_copy_and_the_root_skips_its_window() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
     animations.replace(vec![(1, overlaid(2, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
@@ -638,18 +609,17 @@ fn a_child_frame_is_painted_on_a_copy_and_the_root_skips_its_window() {
 #[test]
 fn a_halted_overlay_shows_its_still_form() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
-    let flash = TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 };
-    animations.replace(vec![(1, overlaid(1, flash))]);
+    animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
     let start = observe_platform_now();
     animations.advance(sample(start));
     animations.advance(sample(start.plus(MS * 50)));
     let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
-    assert!(!frame.motion_overlays[0].still, "mid-flash, moving");
+    assert!(!frame.motion_overlays[0].still, "moving");
     animations.focus(false);
     let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
-    assert!(frame.motion_overlays[0].still, "unfocused: its still form, not a frozen wash");
+    assert!(frame.motion_overlays[0].still, "unfocused: its still form, not a frozen breath");
 }
 
 /// Its anchor laid out of a horizontally scrolled or clipped row: it is

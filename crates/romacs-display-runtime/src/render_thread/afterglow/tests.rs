@@ -46,7 +46,7 @@ impl List {
             });
         }
         frame.blocks = boxes.into();
-        frame.afterglow = true;
+        frame.glows.selections = true;
         frame
     }
 
@@ -216,7 +216,7 @@ fn a_style_without_a_glow_ends_it() {
     list.select(0, 0);
     list.select(0, 1);
     let mut still = list.frame(0, vec![selection(0, 1)]);
-    still.afterglow = false;
+    still.glows.selections = false;
     list.glow.observe(&still, list.now, true);
     assert_eq!(list.glowing(), None);
 }

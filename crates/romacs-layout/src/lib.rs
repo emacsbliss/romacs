@@ -204,6 +204,7 @@ impl Store {
             let oracle = whole::append_window(snapshot, &mut FrameGlyphBuilder::new(&mut whole), self.resolver()?, origin, padding, cursor, no_font)?;
             // Its blocks are measured on the kept rows alone (`blocks`).
             whole.blocks.clone_from(&frame.blocks);
+            whole.glows.clone_from(&frame.glows);
             // It draws the text of the films, which `check_films` compared.
             if filmed && whole.rows.glyphs().eq(frame.rows.glyphs()) { whole.rows = frame.rows.clone(); }
             if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
