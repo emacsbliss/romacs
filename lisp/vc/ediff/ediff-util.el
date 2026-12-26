@@ -3331,9 +3331,8 @@ Without an argument, save the customized diff argument, if available
 		    nil))))
     (if buf
 	(progn
-	  (ediff-with-current-buffer buf
-	    (goto-char (point-min)))
 	  (switch-to-buffer buf)
+	  (goto-char (point-min))
 	  (raise-frame))))
   (if (frame-live-p ediff-control-frame)
       (ediff-reset-mouse ediff-control-frame))

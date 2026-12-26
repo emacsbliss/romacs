@@ -4743,7 +4743,9 @@ whose `car' is BUFFER."
           (if win
               (set-window-point win pos)
             (when pos
-              (with-current-buffer buf (goto-char pos)))
+              (with-current-buffer buf
+                (setq-local switch-to-buffer-preserve-window-point nil)
+                (goto-char pos)))
             (save-window-excursion
               (let ((win (display-buffer
                           buf
