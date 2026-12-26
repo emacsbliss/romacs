@@ -1213,6 +1213,29 @@ The two are told apart by whether any Info `dir' file is readable or
       (should (library-item "man:good(1)"))
       (should-not (library-item "man:bad(1)")))))
 
+(ert-deftest library-parts-read-does-not-keep-unkept-and-reports-deleted ()
+  "Listing parts leaves an unkept folder unkept and calls THEN if it disappears."
+  (library-tests--here
+    (library-tests--with '("Shows/Course/1.mp4")
+        (list (library-tests--source "Shows" :type 'series :depth 1))
+      (let* ((path (file-name-as-directory (expand-file-name "Shows/Course" library-tests--root)))
+             (id (plist-get (library-item path) :id))
+             (got nil))
+        (library-parts-read id (lambda (parts why) (setq got (list parts why))))
+        (library-tests--await (lambda () got))
+        (should (equal (car got) '("1.mp4")))
+        (should-not (caar (library--select "SELECT digest FROM items WHERE id = ?" id)))
+        ;; Deleting the item while a probe runs still calls THEN with an error.
+        (setq got nil)
+        (let ((finish nil))
+          (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) (vector nil (cons "dig" '("1.mp4")) #'ignore nil)))
+                    ((symbol-function 'isolate-on-done) (lambda (job cb) (setq finish (lambda () (funcall cb job))))))
+            (library-parts-read id (lambda (parts why) (setq got (list parts why))))
+            (library--do "DELETE FROM items WHERE id = ?" id)
+            (funcall finish)
+            (should (equal (car got) nil))
+            (should (stringp (cadr got)))))))))
+
 (ert-deftest library-scan-runs-in-a-worker ()
   "What a scan needs is there in a worker, which finds and tells files."
   (library-tests--with '("B/Anat/2015-Bones--Ann_Smith.pdf") (list (library-tests--source "B"))
