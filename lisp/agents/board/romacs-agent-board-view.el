@@ -281,14 +281,17 @@ WORDS are VIEW's, by `romacs-agent-board--search-words'."
             (and (> (length items) (length shown))
                  (list (list :kind 'more :id 'more :count (- (length items) (length shown))))))))
 
+(defun romacs-agent-board--include-children-p ()
+  "Whether the current filter needs delegated sessions in the listing."
+  (romacs-agent-board--parent-filter-p (romacs-agent-board--search-words romacs-agent-board--words)))
+
 (defun romacs-agent-board--prepare (sessions history &optional remote)
   "Index SESSIONS and HISTORY, sorting only visible candidates for REMOTE.
 Keep all descendants for worker requests, including across state groups."
   (let ((children (romacs-agent-board--children-of sessions))
         (priorities (make-hash-table :test #'eq))
         (keys (make-hash-table :test #'eq))
-        (children-p (and remote (romacs-agent-board--parent-filter-p
-                                 (romacs-agent-board--search-words romacs-agent-board--words))))
+        (children-p (and remote (romacs-agent-board--include-children-p)))
         candidates cwds)
     (dolist (session sessions)
       (puthash session (romacs-agent-summary-state-key session) keys)
@@ -469,7 +472,7 @@ another machine's, only in the settled view."
 (defun romacs-agent-board--listing (source)
   "Return the current listing from SOURCE, made once after a change."
   (let* ((scope (romacs-agent-board--scope source))
-         (key (or scope (list romacs-agent-board--settled romacs-agent-board--words)))
+         (key (or scope (list romacs-agent-board--settled (romacs-agent-board--include-children-p))))
          (cached romacs-agent-board--listing))
     (unless (and cached (eq (car cached) source) (equal (cadr cached) key))
       (setq romacs-agent-board--listing (cl-list* source key (romacs-agent-board--list source scope))))

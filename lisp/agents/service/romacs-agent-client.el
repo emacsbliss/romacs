@@ -266,7 +266,7 @@ apply what came meanwhile, and watch again when that was asked for."
   (let ((rows (romacs-agent-client-rows client)) (notices (cdr (romacs-agent-client-watch client)))
         (changed nil) (removed nil))
     (when reset
-      (maphash (lambda (id _) (unless (gethash id stage) (push id removed))) rows)
+      (maphash (lambda (id _) (when (eq (gethash id stage :removed) :removed) (push id removed))) rows)
       (clrhash rows))
     (maphash (lambda (id row)
                (if (eq row :removed)

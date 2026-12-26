@@ -81,12 +81,23 @@ next read.")
 (defvar romacs-agent-summary--remote (make-hash-table :test #'eq :weakness 'key)
   "Summary tables by remote source.  Session ids are local to a machine.")
 
-(defun romacs-agent-summary--cache (source)
-  "Return the summary table for SOURCE, nil for this machine."
-  (if (or (null source) (romacs-agent-log-local-source-p source))
-      romacs-agent--summaries
-    (with-memoization (gethash source romacs-agent-summary--remote)
-      (make-hash-table :test #'equal))))
+(defun romacs-agent-summary--cache (source &optional existing)
+  "Return SOURCE's summary table, using the local table for nil.
+With EXISTING, return nil if SOURCE has no table yet."
+  (cond ((or (null source) (romacs-agent-log-local-source-p source)) romacs-agent--summaries)
+        (existing (gethash source romacs-agent-summary--remote))
+        (t (with-memoization (gethash source romacs-agent-summary--remote)
+             (make-hash-table :test #'equal)))))
+
+(defun romacs-agent-summary-forget-ids (source changed &optional removed)
+  "Forget SOURCE's summaries for CHANGED and REMOVED session ids."
+  (when-let* ((cache (romacs-agent-summary--cache source t)))
+    (dolist (id changed) (remhash id cache))
+    (dolist (id removed) (remhash id cache))))
+
+(defun romacs-agent-summary-forget-source (source)
+  "Discard all summaries from remote SOURCE on detaching its client."
+  (remhash source romacs-agent-summary--remote))
 
 (defvar romacs-agent-summary--crews (make-hash-table :test #'eq :weakness 'key)
   "What the workers of each summary with some are read from, by summary:
@@ -132,7 +143,8 @@ replay's copy, a store row) is dropped instead, as any other event does."
 from, or nil when none is: for a view asked again between its draws (the
 board's tick).  A loaded session's is dropped as it changes; one known by
 a row alone changes only by that row, which a view draws again for."
-  (cddr (gethash id (romacs-agent-summary--cache source))))
+  (when-let* ((cache (romacs-agent-summary--cache source t)))
+    (cddr (gethash id cache))))
 
 (provide 'romacs-agent-summary-cache)
 ;;; romacs-agent-summary-cache.el ends here
