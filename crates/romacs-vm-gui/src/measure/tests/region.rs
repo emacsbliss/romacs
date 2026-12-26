@@ -26,6 +26,14 @@ fn selected(h: &mut Hosted) -> Vec<String> {
     }).collect()
 }
 
+/// The first window's glyphs, but not the colour that a selected newline
+/// gives the rest of its row.
+fn text(h: &mut Hosted) -> Vec<(char, f32, f32, f32, f32, GlyphRowRole)> {
+    let mut glyphs = h.paint().glyphs;
+    glyphs.retain(|glyph| glyph.0 != '\t');
+    glyphs
+}
+
 /// Hidden, replaced and added text, a control character, wide and Greek
 /// characters, and faces over and under the region: from any mark a move
 /// to a character that shows converts nothing, and shows what a
@@ -141,6 +149,22 @@ fn an_overlay_of_the_region_s_priority_shows_where_the_region_covers_it() {
     }
 }
 
+/// A region that covers an overlay is merged under it, so its face comes
+/// after the overlay's own `default`: a height `default` is remapped to
+/// still counts once.
+#[test]
+fn a_region_over_a_covered_overlay_leaves_its_remapped_height() {
+    let mut h = with_text(r#"(insert "abcdef\n") (setq-local face-remapping-alist '((default (:height 1.5))))
+      (let ((over (make-overlay 2 5))) (overlay-put over 'face '(bold default)) (overlay-put over 'priority '(nil . 101)))"#);
+    let own = text(&mut h);
+    h.eval("(progn (goto-char 1) (push-mark 1 t t))");
+    for point in 2..=7 {
+        h.eval(&format!("(goto-char {point})"));
+        assert_eq!(text(&mut h), own, "point {point}");
+    }
+    assert_eq!(selected(&mut h)[0], "abcdef");
+}
+
 /// A face given as a string, the default face, a face's box and a chip lay
 /// their text out as they do unselected, wherever that is asked, and show
 /// the region's colour.
@@ -153,8 +177,6 @@ fn text_takes_the_same_room_selected() {
     // Boxes keep room in a window system alone.
     h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
     assert!(h.vm.open_display());
-    // Without the colour a selected newline gives the rest of its row.
-    let text = |h: &mut Hosted| { let mut glyphs = h.paint().glyphs; glyphs.retain(|glyph| glyph.0 != '\t'); glyphs };
     let size = "(list (window-text-pixel-size) (progn (goto-char (point-max)) (posn-x-y (posn-at-point))))";
     let own = (text(&mut h), h.eval(size));
     let chip = own.0.iter().position(|glyph| glyph.0 == 'c').unwrap();
