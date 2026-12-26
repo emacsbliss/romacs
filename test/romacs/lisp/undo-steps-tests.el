@@ -34,6 +34,17 @@ Return the buffer's text after each, or the error's symbol."
     (should (equal (undo-steps--run "X" #'undo-only #'beginning-of-buffer undo)
                    '("aXaa\nbbb\n" "aaa\nbbb\n" "aaa\nbbb\n" user-error)))))
 
+(defun undo-steps--undo-only-twice ()
+  "`undo-only' with a count of 2, as Evil's `2 u'."
+  (undo-only 2))
+
+(ert-deftest undo-steps-a-counted-undo-only-never-redoes ()
+  "Each step of a count skips what was undone, and the last stops the count."
+  (should (equal (undo-steps--run "X" #'undo-only "Y" #'undo-steps--undo-only-twice)
+                 '("aXaa\nbbb\n" "aaa\nbbb\n" "aYaa\nbbb\n" "aaa\nbbb\n")))
+  (should (equal (undo-steps--run "W" "X" #'undo-only "Y" #'undo-steps--undo-only-twice)
+                 '("aWaa\nbbb\n" "aWXaa\nbbb\n" "aWaa\nbbb\n" "aWYaa\nbbb\n" "aaa\nbbb\n"))))
+
 (defun undo-steps--insert-at-end ()
   "Insert a line at the end, as a command that adds an import."
   (save-excursion (goto-char (point-max)) (insert "import\n")))
