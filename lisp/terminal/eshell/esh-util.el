@@ -439,11 +439,15 @@ takes it for a local one.  The host is marked as added, for
 
 (defun eshell-typed-file-name (name)
   "Return NAME without the host that `eshell-host-file-name' added to it.
-Programs run on that host do not know its name."
-  (let ((host (and (stringp name) (not (string-empty-p name)) (get-text-property 0 'eshell-host name))))
-    (if (and host (equal host (file-remote-p default-directory)))
-        (substring name (length host))
-      name)))
+Programs run on that host do not know its name.  NAME may be an argument
+that holds such a name anywhere, as an option and its file."
+  (let ((host (and (stringp name) (file-remote-p default-directory))) (from 0))
+    (while (setq from (and host (text-property-not-all from (length name) 'eshell-host nil name)))
+      (if (and (equal (get-text-property from 'eshell-host name) host)
+               (string-prefix-p host (substring name from)))
+          (setq name (concat (substring name 0 from) (substring name (+ from (length host)))))
+        (setq from (1+ from))))
+    name))
 
 ;; Romacs's own functions that are typed with file names, by the arguments
 ;; that are one: all, or those at these places.  No other string typed for a

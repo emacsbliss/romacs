@@ -131,7 +131,13 @@
         (let ((name (string-trim (eshell-command-result "*echo $<echo text>"))))
           (should (equal (car deleted) (concat "/mock:local:" name)))
           (should (equal made deleted))
-          (should-not (seq-filter #'file-exists-p deleted)))))))
+          (should-not (seq-filter #'file-exists-p deleted))
+          ;; As part of an argument too, and Lisp is given the host's name.
+          (write-region "text\n" nil (concat tmp "/file") nil 'silent)
+          (should (equal (eshell-command-result "*grep -f$<echo text> file") "text\n"))
+          (let ((given (eshell-remote-command-tests--arguments 'message "message $<echo text>")))
+            (should (equal given (list (substring-no-properties (car made)))))
+            (should (file-remote-p (car given)))))))))
 
 (ert-deftest eshell-remote-command-writes-goes-and-links-on-the-host ()
   "A redirection, `cd' and `ln -s' mean the host's names too."
