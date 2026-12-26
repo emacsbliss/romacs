@@ -5,7 +5,6 @@ use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{RectInstance, RectVertex};
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
 use super::frame_pass::{FrameParams, FramePassCtx};
-use super::glyph_pass::GlyphPassOptions;
 use super::panes::PaneVertices;
 use super::{PassPipelines, WgpuRenderer};
 use romacs_display_protocol::frame_glyphs::{CursorStyle, FrameGlyphBuffer, WindowCursor};
@@ -194,7 +193,7 @@ impl WgpuRenderer {
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
         let surface = mapping.surface();
-        let options = GlyphPassOptions { load: wgpu::LoadOp::Clear(root_clear_color(frame_glyphs)), scissor: None };
+        let load = wgpu::LoadOp::Clear(root_clear_color(frame_glyphs));
         if self.may_reset_arenas() {
             self.arenas.begin_frame();
         }
@@ -222,18 +221,18 @@ impl WgpuRenderer {
         };
         self.play_films(&layers.0.films, glyph_atlas);
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
-        let pass = super::glyph_pass::begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));
-        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
+        let mut drawing = self.color_drawing(view, load, root_gpu_timing.as_ref().map(|timing| timing.writes()));
+        drawing.pass.set_bind_group(0, draw.binding(), &[]);
+        let mut ctx = FramePassCtx { pass: drawing.pass, ink_only: false, params: &params, pipes: PassPipelines::new(&self.pipelines) };
         let mut stats = self.draw_glyph_layers(&mut ctx, layers, glyph_atlas);
-        drop(ctx);
+        drawing.pass = ctx.pass;
         stats.buffers_created = usize::try_from(self.arenas.buffers_created_since_snapshot())
             .unwrap_or(usize::MAX)
             .saturating_add(stats.buffers_created)
             .saturating_add(self.draw_parameters.take_created());
         self.glyph_stats = stats.clone();
         stats.log_if_enabled();
-        self.submit_root_glyphs(encoder, root_gpu_timing, frame_glyphs);
+        self.submit_root_glyphs(drawing, root_gpu_timing, frame_glyphs);
     }
 
     /// Ready the glyph atlas for the root frame: its default metrics and a
@@ -255,18 +254,19 @@ impl WgpuRenderer {
         epoch
     }
 
-    /// Submit the root glyph pass's ENCODER, resolving and reporting its
+    /// Submit the root glyph pass's DRAWING, resolving and reporting its
     /// GPU timing for the frame when the pass was timed.
     fn submit_root_glyphs(
         &mut self,
-        mut encoder: wgpu::CommandEncoder,
+        drawing: super::frame_submission::ColorPass,
         timing: Option<crate::root_gpu_timing::Pending>,
         frame_glyphs: &FrameGlyphBuffer,
     ) {
         let Some(timing) = timing else {
-            self.submit_commands([encoder.finish()]);
+            self.record_drawing(drawing);
             return;
         };
+        let mut encoder = drawing.end();
         timing.resolve(&mut encoder);
         // A timestamp readback maps only after its resolve really submitted.
         self.submissions.submit_now(&self.queue, [encoder.finish()]);

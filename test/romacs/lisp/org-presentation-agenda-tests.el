@@ -8,7 +8,7 @@
 (require 'org-presentation-agenda)
 
 (ert-deftest org-presentation-agenda-leaves-heading-rules-in-source ()
-  (let* ((file (make-temp-file "reading" nil ".org" "* TODO Pay rent\n* TODO Call back\n"))
+  (let* ((file (make-temp-file "reading" nil ".org" "* TODO Pay rent :home:\n* TODO Call back\n"))
          (org-agenda-files (list file))
          (org-presentation t)
          (org-agenda-buffer-name (generate-new-buffer-name "*Reading agenda*")))
@@ -16,7 +16,11 @@
         (save-window-excursion
           (with-current-buffer (find-file-noselect file)
             (font-lock-ensure)
-            (should (text-property-not-all (point-min) (point-max) 'romacs-block nil)))
+            (goto-char (point-min))
+            (search-forward "TODO")
+            (let ((boxes (get-text-property (1- (point)) 'romacs-block)))
+              (should (equal (car boxes) romacs-ui-section-rule))
+              (should (eq (plist-get (cdadr boxes) :extent) 'inline))))
           (org-todo-list)
           (with-current-buffer org-agenda-buffer
             (goto-char (point-min))

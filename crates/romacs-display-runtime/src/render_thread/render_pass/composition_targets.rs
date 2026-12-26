@@ -161,7 +161,7 @@ pub(super) fn prepare_child_targets(
 ) -> Result<Option<SnapshotLease>, super::surface::FrameRenderFailure> {
     let sample = renderer.frame_sample();
     let needs_picture = render.compositor.child_frames.all_drawn(sample).any(|(entry, (alpha, _))| {
-        !opaque(entry.frame.background_alpha) || alpha < 1.0
+        romacs_renderer_wgpu::renderer::PreparedChildFrame::needs_picture(&entry.frame, alpha)
     });
     mandatory_child_target(renderer, needs_picture, size)
 }

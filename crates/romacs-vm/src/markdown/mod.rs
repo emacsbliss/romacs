@@ -95,6 +95,9 @@ pub(crate) enum Kind {
     Url,
     Image,
     ListMarker,
+    // Before Task so state comes first at equal depth.
+    TaskChecked,
+    TaskUnchecked,
     /// A task list item's `[ ]` or `[x]`.
     Task,
     Quote,
@@ -104,11 +107,13 @@ pub(crate) enum Kind {
     Rule,
     /// An HTML block or inline HTML.
     Html,
+    /// The rest of a checked item's first line, under all inline faces.
+    TaskDoneText,
 }
 
 impl Kind {
     /// Every kind, in the order of their names.
-    pub(crate) const ALL: [Kind; 23] = [
+    pub(crate) const ALL: [Kind; 26] = [
         Kind::Markup,
         Kind::Heading(1),
         Kind::Heading(2),
@@ -126,12 +131,15 @@ impl Kind {
         Kind::Url,
         Kind::Image,
         Kind::ListMarker,
+        Kind::TaskChecked,
+        Kind::TaskUnchecked,
         Kind::Task,
         Kind::Quote,
         Kind::Table,
         Kind::TableHeader,
         Kind::Rule,
         Kind::Html,
+        Kind::TaskDoneText,
     ];
 
     /// The symbol Lisp names this kind by.
@@ -154,7 +162,10 @@ impl Kind {
             Kind::Url => "url",
             Kind::Image => "image",
             Kind::ListMarker => "list-marker",
+            Kind::TaskChecked => "task-checked",
+            Kind::TaskUnchecked => "task-unchecked",
             Kind::Task => "task",
+            Kind::TaskDoneText => "task-done-text",
             Kind::Quote => "quote",
             Kind::Table => "table",
             Kind::TableHeader => "table-header",
