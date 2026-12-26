@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use super::allowlist::{ALLOW_RCPT_ENV, allow_recipients};
 use super::auth::resolve_password;
 use super::config::{AccountConfig, SecretString, SmtpConfig, TlsMode};
-use super::message::{parse_envelope, prepare_smtp_data};
+use super::message::{envelope_and_invalid_recipient, prepare_smtp_data};
 use super::tls::TlsStream;
 use super::{ErrorKind, NetError, NetTimeouts};
 
@@ -71,7 +71,10 @@ pub fn send_raw_message(
     allow_rcpt: Option<&str>,
     timeouts: NetTimeouts,
 ) -> Result<SendReceipt, NetError> {
-    let envelope = parse_envelope(raw);
+    let (envelope, invalid) = envelope_and_invalid_recipient(raw);
+    if let Some(segment) = invalid {
+        return Err(NetError::new(ErrorKind::Config, format!("invalid recipient: {segment}")));
+    }
     let recipients = envelope.all_recipients();
     if recipients.is_empty() {
         return Err(NetError::new(
@@ -454,7 +457,7 @@ mod tests {
             .authenticate("alice@example.org", &SecretString::new("s3cr3t".into()))
             .expect("auth");
         let raw = b"From: alice@example.org\nTo: bob@example.net\nBcc: bcc@example.net\n\nHello\n.dot\n";
-        let env = parse_envelope(raw);
+        let env = crate::net::parse_envelope(raw);
         let wire = prepare_smtp_data(raw);
         client
             .submit("alice@example.org", &env.all_recipients(), &wire)
@@ -505,6 +508,21 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::Auth);
         assert!(err.message.contains("535"));
         let _ = server.join();
+    }
+
+    #[test]
+    fn send_never_submits_a_subset_of_recipients() {
+        let account: AccountConfig = serde_json::from_str(r#"{"name":"test"}"#).unwrap();
+        let send = |to: &str| {
+            let raw = format!("To: undisclosed:;, alice@example.org\nCc: {to}\n\nhi\n");
+            send_raw_message(&account, raw.as_bytes(), Some("alice@example.org"), NetTimeouts::default()).unwrap_err()
+        };
+        let quoted = r#""a b"@example.org"#;
+        let err = send(quoted);
+        assert_eq!(err.kind, ErrorKind::Refused, "{err}");
+        assert!(err.message.contains(quoted));
+        let bad = send("missing domain");
+        assert!(bad.message.contains("missing domain"), "{bad}");
     }
 
     #[test]
