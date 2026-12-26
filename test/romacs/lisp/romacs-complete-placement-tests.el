@@ -349,6 +349,21 @@ and under it."
           (should-not (alist-get 'romacs-input-room parameters))
           (should-not (alist-get 'romacs-layer-anchor parameters)))))))
 
+;; Defect: under a field typed in large, as over a zoomed page, the candidates are
+;; of the frame's size, or are cut as their rows are counted so; or the next
+;; prompt's are large too.
+(ert-deftest romacs-complete-candidates-are-as-large-as-the-input-in-a-box ()
+  (romacs-complete-placement-tests--in-prompt
+    (let ((large '(default (:height 1.7) default)))
+      (cl-letf (((symbol-function 'default-line-height) (lambda () 42)))
+        (setq-local romacs-complete-position (lambda () '(34 59 900 57 14)) face-remapping-alist (list large))
+        (should (equal (romacs-complete-placement-tests--placed 3) (list 34 59 900 (+ 57 16 (* 3 42)))))
+        (should (equal (romacs-complete-placement-tests--placed 12) (list 34 59 900 (+ 57 16 (* 11 42)))))
+        (should (equal (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer)) (list large)))
+        (with-temp-buffer
+          (setq-local face-remapping-alist (list large))
+          (should-not (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer))))))))
+
 (ert-deftest romacs-complete-box-is-its-own-prompt-s ()
   "A resize, which another buffer's turn sees, moves its panel to where the box
 is then, and so does the end of a prompt entered from it."

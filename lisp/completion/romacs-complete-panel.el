@@ -179,9 +179,10 @@ kept) then its directory in `romacs-complete-directory'."
 
 ;; Romacs: the rows are as wide as the layer's candidate window.
 (defun romacs-complete--window-width ()
-  "The width of the window showing the candidates, in columns."
-  (let ((frame (romacs-complete--frame)))
-    (window-width (frame-root-window frame))))
+  "The width of the window showing the candidates, in columns of their text."
+  (let ((window (frame-root-window (romacs-complete--frame))))
+    (if (romacs-complete--text) (/ (window-body-width window t) (default-font-width))
+      (window-width window))))
 
 (defun romacs-complete--truncate-multiline (str max)
   "Truncate multiline STR to MAX."
@@ -336,10 +337,22 @@ While a button is down on a row no row moves."
   "Return the name of the candidate buffer for minibuffer DEPTH."
   (format " *romacs-complete-%d*" (max 1 depth)))
 
+(defun romacs-complete--text ()
+  "How the text of this input, in a box it is given, differs from the frame's,
+as `face-remapping-alist' has it, or nil: its candidates' does so too."
+  (and (romacs-complete--given) (assq 'default face-remapping-alist)))
+
+(defun romacs-complete--row-height (root)
+  "The pixels in ROOT of a row of this input's candidates."
+  (if (romacs-complete--text) (default-line-height) (frame-char-height root)))
+
 (defun romacs-complete--candidates-buffer ()
   "The buffer showing the candidates of the current minibuffer depth."
-  (let ((buffer (get-buffer-create (romacs-complete--candidates-name (minibuffer-depth)))))
+  (let ((buffer (get-buffer-create (romacs-complete--candidates-name (minibuffer-depth))))
+        (text (romacs-complete--text)))
     (with-current-buffer buffer
+      (unless (equal face-remapping-alist (and text (list text)))
+        (setq-local face-remapping-alist (and text (list text))))
       (use-local-map romacs-complete-mouse-map)
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
@@ -542,7 +555,7 @@ box it is given."
 least one and no more than there is room for at `bottom', where the panel
 would else reach the mode line it ends above, and under a box it is given."
   (if-let* (((or (eq romacs-complete-position 'bottom) (romacs-complete--given)))
-            (frame (romacs-complete--frame)) (root (frame-parent frame)) (ch (frame-char-height root)))
+            (frame (romacs-complete--frame)) (root (frame-parent frame)) (ch (romacs-complete--row-height root)))
       (let ((room (if (romacs-complete--given) (romacs-complete--below frame root)
                     (- (romacs-complete--mode-line-top root) ch (* 2 (romacs-complete--border frame))))))
         (max 1 (min romacs-complete-count (/ (- room (romacs-complete--input-height frame 1)) ch))))
@@ -579,7 +592,7 @@ cut where the frame ends, so its input is always there."
      (let ((root (frame-parent frame)) (borders (* 2 (romacs-complete--border frame))))
        (list left top (- width borders)
              (min (max (- height borders)
-                       (+ (* rows (frame-char-height root)) (romacs-complete--input-height frame rows)))
+                       (+ (* rows (romacs-complete--row-height root)) (romacs-complete--input-height frame rows)))
                   (romacs-complete--below frame root)))))))
 
 (defun romacs-complete--placement (frame rows)
