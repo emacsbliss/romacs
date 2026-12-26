@@ -267,13 +267,14 @@ dimmed; TYPED marked in both.  NAMES maps a candidate to its name."
                          "")))
                cands labels)))
 
-(defun romacs-mail-find--member (prefix term candidate)
-  "Remove inherited PREFIX from CANDIDATE, keeping TERM's quote delimiters.
-The quotes can be all that separates the member from an adjacent operator."
-  (let ((value (substring candidate (length prefix))))
-    (if (and (string-prefix-p "\"" term) (not (string-prefix-p "\"" value)))
-        (romacs-mail-quote value)
-      value)))
+(defun romacs-mail-find--member (prefix typed candidate)
+  "Remove inherited PREFIX from CANDIDATE, keeping the quote delimiters of
+TYPED, the term it is for.
+The quotes can be all that separates the term from an adjacent one."
+  (pcase-let* ((term (substring candidate (length prefix))) (`(,key . ,value) (romacs-mail-find--parts term)))
+    (if (and (string-prefix-p "\"" (cdr (romacs-mail-find--parts typed))) (not (string-prefix-p "\"" value)))
+        (concat key (romacs-mail-quote value))
+      term)))
 
 (defun romacs-mail-find--table ()
   "A completion table over the last term of a query, in the minibuffer
@@ -299,8 +300,7 @@ that asks it."
                   (people (and text (romacs-mail-find--people key text (current-buffer))))
                   (tags (and (member key '("tag" "is")) (romacs-mail-known-tags)))
                   (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
-             (when prefix
-               (setq all (mapcar (lambda (cand) (romacs-mail-find--member prefix term cand)) all)))
+             (setq all (mapcar (lambda (cand) (romacs-mail-find--member prefix term cand)) all))
              (setq typed (or text ""))
              (cl-loop for cand in all for person in people do (puthash cand (gethash "name" person) names))
              (pcase action
@@ -316,7 +316,7 @@ that asks it."
   (cons string point))
 
 (defun romacs-mail-find--keep-suffix (candidate offset suffix)
-  "Keep SUFFIX intact when inserting CANDIDATE at OFFSET within a member.
+  "Keep SUFFIX intact when inserting CANDIDATE at OFFSET within a term.
 If insertion would merge text, try separating the terms by a space.
 Offer no replacement when even that would lose text."
   (condition-case nil
@@ -334,14 +334,13 @@ that term itself where it is the only one: it is typed already."
          (bounds (completion-boundaries before table pred (substring string point)))
          (start (car bounds)) (end (+ point (cdr bounds)))
          ;; Check operators through END even when point is inside one.
-         (input (romacs-mail-find--field (substring string 0 end)))
-         (group (and (< end (length string)) (car input))))
-    ;; An empty cut immediately before a member has no room to insert.
+         (input (romacs-mail-find--field (substring string 0 end))) (more (< end (length string))))
+    ;; An empty cut immediately before a term has no room to insert.
     (unless (or (null input)
-                (and group (= start point) (= end (car (romacs-mail-find--term-at string (1+ end))))))
+                (and more (= start point) (= end (car (romacs-mail-find--term-at string (1+ end))))))
       (let ((all (all-completions before table pred)))
         (when (equal all (list (substring string start end))) (setq all nil))
-        (when group
+        (when more
           (let ((suffix (substring string end)) (offset (- point start)))
             (setq all (delq nil (mapcar (lambda (cand) (romacs-mail-find--keep-suffix cand offset suffix)) all)))))
         (when all (nconc all start))))))

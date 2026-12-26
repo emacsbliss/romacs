@@ -35,8 +35,9 @@
                      (rows (funcall (completion-metadata-get meta 'affixation-function) (list (car all)))))
                 (should (string-prefix-p "Ann (Example)" (cadar rows)))))))))))
 
-(ert-deftest romacs-mail-find-keeps-group-member-separators ()
-  "Inserting a grouped address must not join it to the next name or operator."
+(ert-deftest romacs-mail-find-keeps-the-terms-beside-it ()
+  "Inserting an address must not join it to the next name or operator, in a
+group or outside of one."
   (pcase-dolist (`(,query ,key ,typed ,address ,expected)
                  '(("from:(\"An|n\"or bob)" "from" "An" "ax@example.test" "from:(\"ax@example.test\"or bob)")
                    ("to:(dev or\"An|n\")" "to" "An" "ax@lab" "to:(dev or\"<ax@lab>\")")
@@ -50,7 +51,13 @@
                    ("from:(|test or bob)" "from" "" "ax@example.test" "from:(test or bob)")
                    ("from:(ann or |bob)" "from" "" "ax@example.test" "from:(ann or bob)")
                    ("from:(\"An|n\"test\"bob\")" "from" "An" "ax@example.test" "from:(\"ax@example.test\" test\"bob\")")
-                   ("from:(\"An|n\"\" bob\")" "from" "An" "ax@example.test" "from:(\"Ann\"\" bob\")")))
+                   ("from:(\"An|n\"\" bob\")" "from" "An" "ax@example.test" "from:(\"Ann\"\" bob\")")
+                   ("from:\"An|n\"or to:nobody" "from" "An" "ax@example.test" "from:\"ax@example.test\"or to:nobody")
+                   ("-To:\"An|n\"or bob" "to" "An" "ax@lab" "-To:\"<ax@lab>\"or bob")
+                   ("from:\"An|n\"\"bob\"" "from" "An" "ax@example.test" "from:\"ax@example.test\" \"bob\"")
+                   ("from:An|n\"bob\"" "from" "An" "\"a x\"@lab" "from:\"<\\\"a x\\\"@lab>\" \"bob\"")
+                   ("tag:x |to:bob" "to" "bob" "bob@example.test" "tag:x to:bob")
+                   ("from:An| to:bob" "from" "An" "ax@example.test" "from:ax@example.test to:bob")))
     (with-temp-buffer
       (let ((minibuffer-completion-table (romacs-mail-find--table))
             (minibuffer-completion-predicate nil)
