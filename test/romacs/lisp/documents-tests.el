@@ -854,4 +854,19 @@ database is not made, and the selected window and current buffer stay."
         (when (sqlitep (cdr documents-store--connection))
           (sqlite-close (cdr documents-store--connection)))))))
 
+(ert-deftest documents-search-discards-superseded-hits ()
+  (require 'documents-search)
+  (with-temp-buffer
+    (setq documents--id 1 documents--pages 3)
+    (let ((new (list "new")) marked)
+      (cl-letf (((symbol-function 'documents-query)
+                 (lambda (_) (setq documents--seeking new) '((2))))
+                ((symbol-function 'documents-mark) (lambda (hits) (setq marked hits))))
+        (documents-search "old")
+        (should (eq new documents--seeking))
+        (should-not marked))
+      (cl-letf (((symbol-function 'documents-query) (lambda (_) (error "Query failed"))))
+        (should-error (documents-search "another"))
+        (should-not documents--seeking)))))
+
 ;;; documents-tests.el ends here
