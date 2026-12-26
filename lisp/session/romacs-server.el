@@ -200,9 +200,12 @@ A waiter whose last buffer this was is answered."
              waiters)
     t))
 
-(defun romacs-server--wait (handle peer buffers &optional opening kind)
+(cl-defun romacs-server--wait (handle peer buffers &optional opening kind)
   "Make HANDLE from PEER wait for OPENING and for BUFFERS to be done.
 KIND defaults to `frame'.  An `ask' waits only for OPENING."
+  ;; A visit can wait for input while the peer goes away.
+  (unless (funcall (romacs-mcp-call-wanted-function))
+    (cl-return-from romacs-server--wait nil))
   (let ((client (romacs-server--client-make :handle handle :peer peer)))
     (when (eq (car opening) 'pending)
       (setf (romacs-server--client-opening client) opening)
@@ -223,6 +226,8 @@ KIND defaults to `frame'.  An `ask' waits only for OPENING."
   "Forget PEER's waiting clients: it went away before its files were done."
   (when-let* ((clients (gethash peer romacs-server--peers)))
     (mapc #'romacs-server--detach (hash-table-keys clients))))
+
+(put 'romacs-server--kill-buffer 'permanent-local-hook t)
 
 (defun romacs-server--kill-buffer ()
   "Finish the current buffer's native waiters as it is killed.
@@ -319,6 +324,12 @@ their buffers' names, or with `wait' once every one is done."
 
 (defvar romacs-checkpoint--exit-confirmed)
 
+(defun romacs-server--end-if-saved ()
+  "A client may edit a file between the stop reply and this timer."
+  (if-let* ((left (romacs-server--modified)))
+      (message "Not stopping: %s not saved" (mapconcat #'buffer-name left ", "))
+    (kill-emacs)))
+
 (defun romacs-server--end-confirmed ()
   "End the session as its user asked, letting unsaved text go: its crash
 checkpoint goes with it (`romacs-checkpoint--exit-confirmed')."
@@ -341,7 +352,7 @@ discards; `ask' shows the window and asks there, as `C-x C-c' would."
          (with-current-buffer buffer (save-buffer)))
        (when-let* ((left (romacs-server--modified)))
          (error "Not stopping: %s not saved" (mapconcat #'buffer-name left ", ")))
-       (run-at-time 0 nil #'romacs-server--end-confirmed)
+       (run-at-time 0 nil #'romacs-server--end-if-saved)
        (romacs-mcp--object "stopping" t))
       ("none"
        (run-at-time 0 nil #'romacs-server--end-confirmed)

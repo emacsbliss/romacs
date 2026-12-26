@@ -1582,6 +1582,8 @@ their waiting processes, so ask the user to be sure."
                        server-clients))
         (yes-or-no-p "This Romacs session has other clients; exit anyway? "))))
 
+(put 'server-kill-buffer 'permanent-local-hook t)
+
 (defun server-kill-buffer ()
   "Remove the current buffer from its clients' buffer list.
 Designed to be added to `kill-buffer-hook'."

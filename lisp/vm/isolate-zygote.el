@@ -74,11 +74,14 @@ loads nothing more; any other from the world, loading KEY's features."
     ;; Its key, by which its children and its death find it.
     (romacs--isolate-put isolate :require key)
     (romacs--isolate-put isolate :role 'zygote)
-    (puthash key zygote romacs--isolate-zygotes)
-    (isolate-on-done (romacs--isolate-submit isolate 'romacs--isolate-become-zygote
-                                             (list isolate-job-memory-headroom) nil nil nil)
-                     (lambda (future) (romacs--isolate-zygote-ready zygote future)))
-    zygote))
+    (unwind-protect
+        (progn
+          (isolate-on-done (romacs--isolate-submit isolate 'romacs--isolate-become-zygote
+                                                   (list isolate-job-memory-headroom) nil nil nil)
+                           (lambda (future) (romacs--isolate-zygote-ready zygote future)))
+          (puthash key zygote romacs--isolate-zygotes))
+      (unless (eq zygote (gethash key romacs--isolate-zygotes))
+        (romacs--isolate-end isolate)))))
 
 (defun romacs--isolate-warm-functions (require)
   "The `isolate-zygote-warm-functions' of REQUIRE's features, in order."
@@ -305,7 +308,9 @@ process limit with nothing on its way out, the room is made, or
       (remhash key romacs--isolate-zygotes)
       (setq zygote nil))
     (when (and make (null zygote) (romacs--isolate-make-room 'start key))
-      (setq zygote (condition-case nil (romacs--isolate-zygote-make key) (error nil))))
+      (setq zygote (condition-case err (romacs--isolate-zygote-make key)
+                     (isolate-queue-full (signal (car err) (cdr err)))
+                     (error nil))))
     zygote))
 
 (defun romacs--isolate-zygote-worker (key make)
