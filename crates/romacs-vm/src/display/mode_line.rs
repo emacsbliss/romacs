@@ -250,7 +250,7 @@ impl Vm {
         let raw: Vec<(Range<usize>, crate::properties::PropList)> = s.properties.runs().iter(0..s.bytes().len())
             .map(|(r, set)| (r, set.props().iter().map(|p| (crate::store_val::key_from_store(p.key), self.store_pool.resolve(&p.value))).collect()))
             .collect();
-        let literal = names == BAND && self.display_state.conversion.as_ref().is_some_and(|c| c.literal_mode.is_some());
+        let literal = names == BAND && self.display_state.conversion.as_ref().is_some_and(|c| c.literal_bands.is_some());
         let face_sym = self.intern("face");
         let keys: Vec<_> = names.iter().map(|&n| (n, self.intern(n))).collect();
         let mut out = Vec::new();

@@ -1,6 +1,5 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
-use super::display_trigger::OwnBand;
 use super::{Bands, ShownText, WindowFaces, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
 use super::read_copy::ReadCopy;
@@ -20,7 +19,7 @@ pub(super) struct Conversion {
     /// are unrooted. Never follow them past another.
     collections: Option<u64>,
     strings: bool,
-    pub(super) literal_mode: Option<Value>,
+    pub(super) literal_bands: Option<[Value; 2]>,
 }
 
 /// The strings windows show, by their bits, since the collection count
@@ -35,7 +34,7 @@ pub(super) struct ShownStrings {
 
 impl Conversion {
     fn new(window: u64) -> Self {
-        Self { window, values: Some(vec![]), collections: None, strings: false, literal_mode: None }
+        Self { window, values: Some(vec![]), collections: None, strings: false, literal_bands: None }
     }
 }
 
@@ -355,8 +354,8 @@ impl Vm {
         let key = self.shown_key(window, width, height)?;
         let (read, strings, images) = self.reads_of(&key, &snapshot);
         // The frame on screen keeps its names until submission.
-        let literal_mode = self.display_state.conversion.as_ref().and_then(|c| c.literal_mode);
-        let band = super::bands::PublishedBands { literal_mode, stamp: self.band_stamp(key.buffer) };
+        let literal = self.display_state.conversion.as_ref().and_then(|c| c.literal_bands);
+        let band = super::bands::PublishedBands { literal, stamp: self.band_stamp(key.buffer) };
         self.display_state.shown.insert(id, Shown { band, region, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
@@ -655,7 +654,7 @@ impl Vm {
         let band = self.band_stamp(key.buffer);
         let Some(shown) = self.display_state.shown.get_mut(&id) else { return Ok(None) };
         // A new override reuses the text but has no recorded reads until a full conversion.
-        if shown.band.literal_mode != mode { shown.band.literal_mode = None; }
+        if shown.band.literal != Some([key.header, mode.unwrap_or(Value::NIL)]) { shown.band.literal = None; }
         (shown.point, shown.band.stamp) = (point, band);
         Ok(Some(snapshot))
     }
@@ -697,7 +696,7 @@ impl Vm {
     fn fresh_bands(&mut self, root: usize, slot: usize, width: u32, height: u32, key: &ShownKey) -> Result<Option<FreshBands>> {
         let id = self.window(self.var(root))?.id;
         let Some(old) = self.display_state.previous.get(&id) else { return Ok(None) };
-        let bands = if old.mode_line.is_none() && old.header_line.is_none() && self.window_band(self.var(root))? == OwnBand::None {
+        let bands = if old.mode_line.is_none() && old.header_line.is_none() && self.window_band_formats(self.var(root))? == [Value::NIL; 2] {
             Bands::default()
         } else {
             // Band Lisp can collect, invalidate the publication or change what the window shows.

@@ -70,11 +70,11 @@ pub(super) fn shown_band<T>(text: &str, runs: Ranged<T>, spaces: &[(std::ops::Ra
     (shown, runs, stretches)
 }
 
-/// The format whose mutable inputs the window conversion recorded,
+/// The formats whose mutable inputs the window conversion recorded,
 /// and the update and string-write counts at the last band expansion.
 #[derive(romacs_snapshot::Snapshot)]
 pub(super) struct PublishedBands {
-    pub(super) literal_mode: Option<Value>,
+    pub(super) literal: Option<[Value; 2]>,
     pub(super) stamp: (u64, u64),
 }
 
@@ -85,13 +85,36 @@ impl Vm {
     pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
         (self.mode_line_stamp(buffer), self.display_state.any_string_writes)
     }
-    /// The format WINDOW's mode-line band expands, converted: GNU's
-    /// (`window_mode_line_format`) for a window that wants one.
-    pub(super) fn window_band_format(&mut self, window: Value) -> Result<Option<Form>> {
-        if !self.window_wants_mode_line(window)? { return Ok(None); }
-        let value = self.window_mode_line_format(window)?.unwrap_or(Value::NIL);
-        self.note_literal_mode(value);
-        Ok(Some(self.mode_line_form(value)))
+    /// The header and mode line the window paints, in expansion order.
+    pub(super) fn window_band_formats(&mut self, window: Value) -> Result<[Value; 2]> {
+        let mode = self.window_wants_mode_line(window)?;
+        let header = crate::window::Windows::new(self).header_line_format_beside(window, mode).map_err(crate::forwarded::fault_text)?;
+        let footer = if mode { self.window_mode_line_format(window)?.unwrap_or(Value::NIL) } else { Value::NIL };
+        Ok([header, footer])
+    }
+    // Only %% is independent of the window's state.
+    fn literal_string(&self, value: Value) -> bool {
+        self.str_view(value).is_some_and(|s| {
+            let mut bytes = s.bytes().iter();
+            while let Some(&c) = bytes.next() {
+                if c == b'%' && bytes.next() != Some(&b'%') { return false; }
+            }
+            true
+        })
+    }
+    /// Only strings and flat lists of strings stand between redisplays.
+    /// A live format in either position keeps the whole window live.
+    pub(super) fn note_literal_bands(&mut self, formats: [Value; 2]) {
+        if self.display_state.conversion.is_none() { return; }
+        for value in formats {
+            if value == Value::NIL { continue; }
+            if self.literal_string(value) { self.note_string(value); continue; }
+            let Some(items) = self.conses().proper_list(value) else { return };
+            if !items.iter().all(|&item| self.literal_string(item)) { return; }
+            self.note_read(value);
+            for item in items { self.note_string(item); }
+        }
+        if let Some(conversion) = &mut self.display_state.conversion { conversion.literal_bands = Some(formats); }
     }
     /// The mode line, or with HEADER the header line, WINDOW paints now
     /// and its face: the last painted band while it still has one, else one

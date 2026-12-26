@@ -66,11 +66,6 @@ impl Staleness {
     pub fn is_stale(self) -> bool { self != Staleness::Current }
 }
 
-/// The band a window wants of its own (`Vm::window_band`): none, only literal
-/// text, or at least one format that may change without an edit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OwnBand { None, Plain { mode: bool, header: bool }, Live }
-
 /// The first of CHECKS that finds a change, in order.
 fn first_stale(found: Option<&'static str>) -> Staleness {
     found.map_or(Staleness::Current, Staleness::Outdated)
@@ -232,14 +227,15 @@ impl Vm {
             return Ok(Some("unpublished window"));
         }
         if forced { return Ok(Some("forced start")); }
-        let band = if mini { OwnBand::None } else { self.window_band(window)? };
-        let wanted = match band {
-            OwnBand::None => (false, false),
-            OwnBand::Plain { mode, header } if self.display_state.shown[&id].band.stamp == self.band_stamp(buffer) => (mode, header),
-            _ => return Ok(Some("bands")),
-        };
+        let formats = if mini { [Value::NIL; 2] } else { self.window_band_formats(window)? };
+        let band = &self.display_state.shown[&id].band;
+        if formats != [Value::NIL; 2] && (band.literal != Some(formats) || band.stamp != self.band_stamp(buffer)) {
+            return Ok(Some("bands"));
+        }
         let published = &self.display_state.previous[&id];
-        if wanted != (published.mode_line.is_some(), published.header_line.is_some()) { return Ok(Some("bands")); }
+        if formats.map(|v| v != Value::NIL) != [published.header_line.is_some(), published.mode_line.is_some()] {
+            return Ok(Some("bands"));
+        }
         if cursor_off != published.cursor_off { return Ok(Some("cursor")); }
         let point = self.display_state.shown[&id].point;
         if self.window_point_value(window)?.as_integer()? != point { return Ok(Some("point")); }
@@ -248,48 +244,6 @@ impl Vm {
         let cursor = self.window_cursor_kinds(window, buffer)?;
         if self.display_state.previous.get(&id).is_none_or(|published| published.cursor != cursor) { return Ok(Some("cursor")); }
         Ok(None)
-    }
-    /// The band WINDOW wants of its own, a header line or a mode line,
-    /// as the window functions decide them. They intern the formats' names,
-    /// as every redisplay already does reading them for the record key
-    /// (`DISPLAY_VARIABLES`), so the check adds no observable effect. A tab
-    /// line is a pane header, which `stale_bars` checks.
-    pub(super) fn window_band(&mut self, window: Value) -> Result<OwnBand> {
-        let mode = self.window_wants_mode_line(window)?;
-        if mode {
-            let id = self.window(window)?.id;
-            let literal = self.display_state.shown.get(&id).and_then(|shown| shown.band.literal_mode);
-            if literal.is_none() || literal != self.window_mode_line_format(window)? { return Ok(OwnBand::Live); }
-        }
-        let header = crate::window::Windows::new(self).header_line_format_beside(window, mode).map_err(crate::forwarded::fault_text)?;
-        if header == Value::NIL && !mode { return Ok(OwnBand::None); }
-        if header != Value::NIL && !self.literal_string(header) { return Ok(OwnBand::Live); }
-        Ok(OwnBand::Plain { mode, header: header != Value::NIL })
-    }
-    // Only %% is independent of the window's state.
-    fn literal_string(&self, value: Value) -> bool {
-        self.str_view(value).is_some_and(|s| {
-            let mut bytes = s.bytes().iter();
-            while let Some(&c) = bytes.next() {
-                if c == b'%' && bytes.next() != Some(&b'%') { return false; }
-            }
-            true
-        })
-    }
-    /// At conversion, before Lisp can replace the format. Record only a
-    /// string or a proper list of strings. The usual window reads
-    /// guard the list, text properties and the stretch parser's inputs.
-    pub(super) fn note_literal_mode(&mut self, value: Value) {
-        if self.display_state.conversion.is_none() { return; }
-        if self.literal_string(value) {
-            self.note_string(value);
-        } else {
-            let Some(items) = self.conses().proper_list(value) else { return };
-            if items.is_empty() || !items.iter().all(|&item| self.literal_string(item)) { return; }
-            self.note_read(value);
-            for item in items { self.note_string(item); }
-        }
-        if let Some(conversion) = &mut self.display_state.conversion { conversion.literal_mode = Some(value); }
     }
     /// Whether the frame's pane headers or tab bar would paint differently
     /// from SHOWN's: a pane header stands while its window's key is the one
@@ -433,12 +387,14 @@ mod tests {
     fn a_literal_footer_stands_until_its_text_or_properties_change() {
         let setup = format!(r#"{TEXT}
             (setq pad (list 'space :align-to (list '- 'right 9))
-                  key (propertize "RET" 'face 'bold)
+                  style (list 'bold)
+                  key (propertize "RET" 'face style)
                   mode-line-format (list (propertize " " 'display pad) key " steer"))"#);
         let (mut vm, mut shown, mut accepted) = published(&setup);
         for (change, text) in [
             ("(setcar (cdr (cdr (nth 2 pad))) 7)", " RET steer"),
-            ("(put-text-property 0 3 'face 'italic key)", " RET steer"),
+            ("(setcar style 'italic)", " RET steer"),
+            ("(put-text-property 0 3 'face 'bold key)", " RET steer"),
             (r#"(setcar (cdr (cdr mode-line-format)) " send")"#, " RET send"),
             (r#"(setq mode-line-format (copy-sequence "Wait"))"#, "Wait"),
             ("(aset mode-line-format 0 ?w)", "wait"),
@@ -479,11 +435,18 @@ mod tests {
     /// the evaluator entries they make do not move.
     #[test]
     fn a_window_with_a_live_band_is_stale_and_none_is_expanded() {
-        for band in ["(setq mode-line-format \"%l\")", "(setq mode-line-format '(:eval \"live\"))", "(setq mode-line-format '(\"text\" mode-name))", "(setq header-line-format \"line %l\")", "(setq header-line-format '(\"head\"))"] {
+        for (band, reason) in [
+            (r#"(setq mode-line-format "%l")"#, "bands"),
+            (r#"(setq mode-line-format '(:eval "live"))"#, "bands"),
+            (r#"(setq mode-line-format '("text" mode-name))"#, "bands"),
+            (r#"(setq header-line-format "line %l")"#, "bands"),
+            (r#"(setq header-line-format '("head" mode-name))"#, "bands"),
+            (r#"(setq mode-line-format (propertize " " 'category 'dynamic))"#, "window"),
+        ] {
             let (mut vm, shown, accepted) = published(&format!("{TEXT} {band}"));
             let expansions = |vm: &mut Vm| vm.eval_source("(cdr (assq 'band-expansions (romacs--display-stats)))").unwrap().display().unwrap();
             let (before, evals) = (expansions(&mut vm), vm.mode_line_evals());
-            assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), Staleness::Outdated("bands"), "{band}");
+            assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), Staleness::Outdated(reason), "{band}");
             assert_eq!((expansions(&mut vm), vm.mode_line_evals()), (before, evals), "{band}: nothing expanded");
         }
     }
@@ -504,13 +467,19 @@ mod tests {
         }
     }
 
-    /// So does a string its properties hold, written in place.
+    /// A face list or string held by a header property can change in place.
     #[test]
-    fn a_string_a_plain_header_line_s_properties_hold_makes_it_stale() {
-        for (property, form) in [("'face (list :foreground held)", "(aset held 1 ?f)"), ("'display held", "(aset held 1 ?f)")] {
-            let (mut vm, shown, accepted) = published(&format!("{TEXT} (setq held (copy-sequence \"#102030\")) (setq header-line-format (propertize \"head\" {property}))"));
-            assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), Staleness::Current, "before {property}");
-            assert!(after(&mut vm, &shown, &accepted, form).is_stale(), "{property}");
+    fn a_header_property_changed_in_place_makes_it_stale() {
+        for (header, form) in [
+            (r#"(propertize "head" 'face style)"#, "(setcar style 'italic)"),
+            (r#"(propertize "head" 'face (list :foreground held))"#, "(aset held 1 ?f)"),
+            (r#"(propertize "head" 'display held)"#, "(aset held 1 ?f)"),
+            (r#"(list (propertize "head" 'face style))"#, "(setcar style 'italic)"),
+        ] {
+            let setup = format!(r##"{TEXT} (setq style (list 'bold) held (copy-sequence "#102030") header-line-format {header})"##);
+            let (mut vm, shown, accepted) = published(&setup);
+            assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), Staleness::Current, "before {header}");
+            assert!(after(&mut vm, &shown, &accepted, form).is_stale(), "{header}");
         }
     }
 
