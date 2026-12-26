@@ -168,10 +168,12 @@ nothing yet, where only a term after POINT starts."
 
 (defun romacs-mail-find--field (string)
   "Return (INHERITED-PREFIX . TERM) for completion at the end of STRING.
-Inside an address group only names and addresses can be completed."
+Inside an address group only names and addresses can be completed, and nothing
+starts right after a parenthesis that closes."
   (pcase-let* ((`(,group . ,terms) (romacs-mail-find--scan string))
                (term (if (eq (cdar terms) (length string)) (substring string (caar terms)) "")))
-    (unless (and group (or (romacs-mail-find--key term) (member (downcase term) '("and" "or" "not" "*"))))
+    (unless (or (and group (or (romacs-mail-find--key term) (member (downcase term) '("and" "or" "not" "*"))))
+                (and (string-empty-p term) (string-suffix-p ")" string)))
       (cons (and group (concat group ":")) term))))
 
 (defun romacs-mail-find--unquoted (value)

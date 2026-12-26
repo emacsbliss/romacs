@@ -83,7 +83,10 @@ group or outside of one."
     (pcase-dolist (`(,query . ,offered)
                    '(("tag:inbo|" "tag:inbox") ("tag:inbox|") ("-tag:in|box") ("tag:inbox| or tag:x")
                      ("tag:sent|" "tag:sent" "tag:sent-old") ("tag:sent-old|")
-                     ("from:ax@example.org|") ("from:(ax@example.org| or bob)") ("from:Ann|" "from:ax@example.org")))
+                     ("from:ax@example.org|") ("from:(ax@example.org| or bob)") ("from:Ann|" "from:ax@example.org")
+                     ;; What closes a term starts none: field names come after a blank or a parenthesis that opens.
+                     ("(tag:inbox) and (harbor)|") ("from:(ann or bob)|") ("((tag:x)|)") ("\"two words\"|") ("tag:\"inbox\"|") ("subject:\"a)\"|")
+                     ("(harbor) f|" "from:" "folder:") ("(f|" "from:" "folder:") ("(harbor)f|" "from:" "folder:")))
       (with-temp-buffer
         (let ((minibuffer-completion-table (romacs-mail-find--table)) (minibuffer-completion-predicate nil)
               (completion-styles '(romacs-mail-find--style)))
