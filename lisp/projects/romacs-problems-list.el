@@ -337,18 +337,39 @@ take precedence over them.")
                          display-buffer-at-bottom)
                         (window-height . romacs-problems--fit-window))))))
 
-(defun romacs-problems--refresh-lists (buffer)
-  "Update diagnostics listings somehow relevant to BUFFER."
+(defun romacs-problems--refresh-lists (buffer &optional changed files)
+  "Refresh open lists for BUFFER, CHANGED mark buffers or list-only FILES."
   (dolist (probe (buffer-list))
     (with-current-buffer probe
-      (when (or (and (eq major-mode 'flymake-project-diagnostics-mode)
-                     romacs-problems--project
-                     (buffer-file-name buffer)
-                     (memq buffer
-                      (project-buffers romacs-problems--project)))
-                (and (eq major-mode 'flymake-diagnostics-buffer-mode)
-                     (eq romacs-problems--source-buffer buffer)))
-        (revert-buffer)))))
+      (when (or (and romacs-problems--source-buffer
+                     (or (eq buffer romacs-problems--source-buffer)
+                         (memq romacs-problems--source-buffer changed)))
+                (and romacs-problems--project
+                     (if files
+                         (let ((root (expand-file-name (project-root romacs-problems--project))))
+                           (seq-some (lambda (path) (string-prefix-p root path)) files))
+                       (let ((members (project-buffers romacs-problems--project)))
+                         (or (memq buffer members) (seq-intersection changed members #'eq))))))
+        (with-demoted-errors "Cannot update problem list: %S" (revert-buffer))))))
+
+(defun romacs-problems-set-list-only (file problems)
+  "List PROBLEMS for FILE until a checker reports for its buffer.
+Replace the key too, since its text properties identify the reporting server."
+  (let ((entry (assoc file romacs-problems-list-only)))
+    (cond ((and entry problems) (setcar entry file) (setcdr entry problems))
+          (entry (setq romacs-problems-list-only (delq entry romacs-problems-list-only)))
+          (problems (push (cons file problems) romacs-problems-list-only)))
+    (when (or entry problems)
+      (romacs-problems--refresh-lists nil nil (list file)))))
+
+(defun romacs-problems-remove-list-only (predicate)
+  "Forget list-only files matching PREDICATE and refresh affected lists once."
+  (let (files)
+    (setq romacs-problems-list-only
+          (cl-delete-if (lambda (pair)
+                          (when (funcall predicate (car pair)) (push (car pair) files)))
+                        romacs-problems-list-only))
+    (when files (romacs-problems--refresh-lists nil nil files))))
 
 (provide 'romacs-problems-list)
 ;;; romacs-problems-list.el ends here

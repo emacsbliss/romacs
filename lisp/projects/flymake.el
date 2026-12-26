@@ -728,7 +728,7 @@ Of two values for one property the last holds, as when each is put."
 Buffers in CHANGED already refreshed their lines on the mark change."
   (when (and flymake-mode (not (memq (current-buffer) changed)))
     (flymake--annotate-lines))
-  (romacs-problems--refresh-lists (current-buffer)))
+  (romacs-problems--refresh-lists (current-buffer) changed))
 
 (defun flymake--problems-changed ()
   "Count and annotate this buffer's diagnostics anew."

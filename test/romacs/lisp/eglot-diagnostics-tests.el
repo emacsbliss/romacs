@@ -186,5 +186,22 @@ Said again the same, both keep their overlays."
              (eglot--flymake-report-push+pulled :force t)
              (should (equal '("pulled") (marked))))))))))
 
+(ert-deftest eglot-push-refreshes-an-open-project-list ()
+  "A push to an unvisited file changes the open list without a mark change."
+  (eglot-diagnostics-tests--call-with-env
+   (lambda (dir server project _visit-file)
+     (let ((uri (eglot-path-to-uri (expand-file-name "new.rs" dir))))
+       (with-temp-buffer
+         (setq default-directory dir)
+         (flymake-project-diagnostics-mode)
+         (setq romacs-problems--project project)
+         (revert-buffer)
+         (eglot-handle-notification
+          server 'textDocument/publishDiagnostics :uri uri
+          :diagnostics (vector (eglot-diagnostics-tests--make-diag "missing item")))
+         (should (string-match-p "missing item" (buffer-string)))
+         (eglot-handle-notification server 'textDocument/publishDiagnostics :uri uri :diagnostics [])
+         (should (zerop (buffer-size))))))))
+
 (provide 'eglot-diagnostics-tests)
 ;;; eglot-diagnostics-tests.el ends here
