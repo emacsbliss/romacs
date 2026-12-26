@@ -324,16 +324,16 @@ in the caller's window.  Return the buffer."
         (vc-commit-mode))
       (let ((same (and (equal vc-commit--root root)
                        (equal vc-commit--id id)
-                       vc-commit--info)))
+                       vc-commit--info))
+            (marked (equal vc-commit--highlight highlight)))
         (setq default-directory root
               vc-commit--root root
               vc-commit--backend backend
               vc-commit--id id
               vc-commit--highlight highlight)
-        (if same
-            (vc-commit--render)
-          (setq vc-commit--info nil)
-          (vc-commit-refresh))))
+        (cond ((not same) (setq vc-commit--info nil) (vc-commit-refresh))
+              ;; Drawn as it is, it keeps where its window was scrolled to.
+              ((not marked) (vc-commit--render)))))
     (if select
         (pop-to-buffer buffer)
       (display-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)

@@ -401,7 +401,7 @@ A timeout leaves the command running. Wait for a fresh prompt or completion befo
   '("command") #'romacs-agent-term--run)
 
 (romacs-mcp-register-instance-tool "term_wait"
-  "Wait non-blockingly for terminal output (match substring or regex), OSC 7501/attention state (until_status), the next OSC 133 completion (until_command_done, misses already finished commands, use term_run with wait_ms), or process exit (until_exit) within timeout_ms (default 30000, max 300000)."
+  "Wait non-blockingly for terminal output (match substring or regex), OSC 7501/attention state (until_status), the next OSC 133 completion (until_command_done, misses already finished commands, use term_run with wait_ms), or process exit (until_exit) within timeout_ms (default 30000, max 300000). Once the program ended nothing more can match: matched is false, reason exit."
   (append romacs-agent-term--target-props
           `(("match" . "string") ("regex" . "string") ("source" . "string") ("lines" . "integer")
             ("until_status" . ,romacs-agent-term--string-array)

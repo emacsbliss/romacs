@@ -497,8 +497,8 @@ or the files of the section on its heading, only those."
           ((not (memq kind '(untracked unstaged conflict))) (user-error "Nothing to stage here"))
           ((and hunk (eq kind 'unstaged))
            (vc-change-apply-hunk (vc-status--entry file) (vc-change-read-hunk hunk) "staged" :cached t))
-          (file (vc-status--stage-paths (vc-status--paths (vc-status--entry file))))
-          (t (vc-status--stage-paths (vc-status--section-paths kind))))))
+          ((and hunk (use-region-p)) (user-error "Only the whole of this file can be staged"))
+          (t (vc-status--stage-paths (if file (vc-status--paths (vc-status--entry file)) (vc-status--section-paths kind)))))))
 
 (defun vc-status-unstage ()
   "Unstage what point is on: the region's lines in a staged hunk, a hunk, a
@@ -607,17 +607,17 @@ a file's line, the full review dashboard, or toggle a section."
 (defun vc-status-diff-unstaged ()
   "Show all unstaged changes (index to working tree) in a change view."
   (interactive nil vc-status-mode)
-  (vc-change-show (vc-status--root) :index :worktree "unstaged"))
+  (vc-status--show-change (vc-status--root) :index :worktree "unstaged"))
 
 (defun vc-status-diff-staged ()
   "Show all staged changes (HEAD to index) in a change view."
   (interactive nil vc-status-mode)
-  (vc-change-show (vc-status--root) (plist-get vc-status--data :oid) :index "staged"))
+  (vc-status--show-change (vc-status--root) (plist-get vc-status--data :oid) :index "staged"))
 
 (defun vc-status-diff-worktree ()
   "Show all uncommitted changes (HEAD to working tree) in a change view."
   (interactive nil vc-status-mode)
-  (vc-change-show (vc-status--root) (plist-get vc-status--data :oid) :worktree "uncommitted"))
+  (vc-status--show-change (vc-status--root) (plist-get vc-status--data :oid) :worktree "uncommitted"))
 
 (defun vc-status-diff-at-point ()
   "Show the most relevant diff for what point is on."
