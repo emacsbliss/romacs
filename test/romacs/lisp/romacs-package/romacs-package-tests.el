@@ -258,6 +258,17 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (prin1 `(progn (defun ,name () ',result) (provide ',name)) (current-buffer)))
     dir))
 
+(ert-deftest romacs-package-autoremove-after-restart ()
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (setq package-alist nil package-selected-packages nil)
+    (package-load-all-descriptors)
+    (should (eq (package-desc-name (car (package--removable-packages))) 'simple-single))
+    (package-autoremove t)
+    (should-not (package-installed-p 'simple-single))
+    (should-not (package-installed-p 'simple-depend))
+    (should-not package-selected-packages)))
+
 (ert-deftest romacs-package-delete-keeps-dependencies-and-only-surviving-versions ()
   (romacs-package-tests--with-archive
     (package-install 'simple-depend)

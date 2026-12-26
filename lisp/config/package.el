@@ -2527,7 +2527,7 @@ argument, don't ask for confirmation to install packages."
                              (length removable)
                              (mapconcat #'package-desc-full-name
                               removable ", "))))
-            (mapc #'package-delete removable))
+            (dolist (desc removable) (package-delete desc 'force 'nosave)))
         (message "Nothing to autoremove")))))
 
 (defun package-isolate (packages &optional temp-init)
