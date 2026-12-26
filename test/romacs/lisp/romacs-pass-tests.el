@@ -459,6 +459,24 @@ warm restart while modified; storing it writes the text and kills it."
     (setq buffer-read-only nil)
     (set-buffer-modified-p nil)))
 
+(ert-deftest romacs-pass-edit-waits-for-the-store-before-saving-again ()
+  (with-temp-buffer
+    (romacs-pass-edit-mode)
+    (setq romacs-pass--edited "fixture")
+    (insert "example")
+    (let (writes)
+      (cl-letf (((symbol-function 'romacs-pass--write)
+                 (lambda (_entry _text done) (push done writes))))
+        (romacs-pass-edit-save)
+        (should-error (romacs-pass-edit-save) :type 'user-error)
+        (should-error (romacs-pass-edit-cancel) :type 'user-error)
+        (should (length= writes 1))
+        (funcall (pop writes) "failed")
+        (should-not buffer-read-only)
+        (romacs-pass-edit-save)
+        (should (length= writes 1))
+        (funcall (pop writes) "failed")))))
+
 ;;;; Waiting for gpg
 
 (defun romacs-pass-tests--slow-gpg (seconds)

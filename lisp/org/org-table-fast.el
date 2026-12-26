@@ -368,6 +368,9 @@ When ALLOW-INVIS is nil, any non-nil `invisible' property causes a fallback."
         (when cache (puthash cell w cache))
         w)))))
 
+(define-hash-table-test 'org-table-fast--cell-equal
+  #'equal-including-properties #'sxhash-equal-including-properties)
+
 (defun org-table-fast-compute-specs (rows ncols invisibility-spec number-re number-frac)
   "Compute alignment specs for ROWS with NCOLS columns.
 Returns (WIDTHS ALIGNS WIDTHS-VEC ALIGNS-VEC CACHE FIXED-ASCII ALL-LEN-EQ)."
@@ -375,7 +378,7 @@ Returns (WIDTHS ALIGNS WIDTHS-VEC ALIGNS-VEC CACHE FIXED-ASCII ALL-LEN-EQ)."
          (fixed-a (make-vector ncols nil))
          (nums (make-vector ncols 0))
          (non-e (make-vector ncols 0))
-         (cache (make-hash-table :test 'equal))
+         (cache (make-hash-table :test 'org-table-fast--cell-equal))
          (fixed-ascii (cdr (org-table-fast--face-metrics 'org-table)))
          (default-num-re (equal number-re org-table-fast--default-number-re))
          (all-len-eq t)

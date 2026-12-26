@@ -379,6 +379,14 @@ or \\[wdired-abort-changes] to abort changes")))
        (setq file (encode-coding-string file buffer-file-coding-system)))
   file)
 
+(defun wdired--typed-file (name)
+  "The file NAME, from `wdired-get-filename', stands for.
+An absolute name typed in the line is one on the directory's host."
+  (let* ((dir (dired-current-directory)) (typed (string-remove-prefix dir name)))
+    (if (file-name-absolute-p typed)
+        (concat (unless (file-remote-p typed) (file-remote-p dir)) typed)
+      name)))
+
 (defun wdired-get-filename (&optional no-dir old)
   "Return the filename at line.
 Similar to `dired-get-filename' but it doesn't rely on regexps.  It
@@ -500,8 +508,7 @@ non-nil means return old filename."
             (setq changes t)
             (if (not file-new)		;empty filename!
                 (push file-old files-deleted)
-              (push (cons file-old (substitute-in-file-name file-new))
-                    files-renamed))))
+              (push (cons file-old (wdired--typed-file file-new)) files-renamed))))
 	(forward-line -1)))
     (when files-renamed
       (setq wdired--old-marks
@@ -918,6 +925,13 @@ If OLD, return the old target.  If MOVE, move point before it."
 
 (declare-function make-symbolic-link "fileio.c")
 
+(defun wdired--redirect-link (link target)
+  "Make LINK lead to TARGET.  It stays as it is when that fails."
+  (let ((new (make-temp-name (concat link "."))))
+    (make-symbolic-link target new)
+    (condition-case err (rename-file new link t)
+      (error (delete-file new) (signal (car err) (cdr err))))))
+
 ;; Perform the changes in the target of the changed links.
 (defun wdired-do-symlink-changes ()
   (let ((changes nil)
@@ -932,10 +946,7 @@ If OLD, return the old target.  If MOVE, move point before it."
         (if (equal link-to-new "") ;empty filename!
             (setq link-to-new (null-device)))
         (condition-case err
-            (progn
-              (delete-file link-from)
-              (make-symbolic-link
-               (substitute-in-file-name link-to-new) link-from))
+            (wdired--redirect-link link-from link-to-new)
           (error
            (setq errors (1+ errors))
            (dired-log "Link `%s' to `%s' failed:\n%s\n"

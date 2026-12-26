@@ -568,7 +568,6 @@ fn markup_quits_between_nodes() {
     for name in ["libxml-parse-html-region", "libxml-parse-xml-region"] {
         reaches(name, markup, "(list 1 (point-max))", "(= (point) (point-max))");
     }
-    reaches("romacs--xml-read-element", markup, "(list 1 (point-max))", "(= (point) (point-max))");
 }
 
 #[test]

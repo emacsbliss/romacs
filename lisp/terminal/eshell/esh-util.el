@@ -425,6 +425,12 @@ trailing newlines removed.  Otherwise, this behaves as follows:
                 lines)
             (eshell-mark-numeric-string string)))))))
 
+(defun eshell--apply (function &rest args)
+  "Call FUNCTION with ARGS for a command: its file names are the host's.
+All that Eshell runs for a typed command is called through this."
+  (let ((absolute-file-names-on-host t))
+    (apply function args)))
+
 (defun eshell-convert-args (args function)
   "Convert ARGS to their preferred forms when calling FUNCTION.
 This consults the properties `eshell-no-numeric-conversions' and
@@ -661,14 +667,15 @@ See also `user-login-name'."
 
 (defun eshell-read-passwd (file result-var timestamp-var)
   "Read the contents of /etc/passwd for user names."
-  (if (or (not (symbol-value result-var))
-	  (not (symbol-value timestamp-var))
-	  (time-less-p
-	   (symbol-value timestamp-var)
-	   (file-attribute-modification-time (file-attributes file))))
-      (progn
-	(set result-var (eshell-read-passwd-file file))
-	(set timestamp-var (current-time))))
+  (let ((absolute-file-names-on-host nil))
+    (if (or (not (symbol-value result-var))
+	    (not (symbol-value timestamp-var))
+	    (time-less-p
+	     (symbol-value timestamp-var)
+	     (file-attribute-modification-time (file-attributes file))))
+        (progn
+	  (set result-var (eshell-read-passwd-file file))
+	  (set timestamp-var (current-time)))))
   (symbol-value result-var))
 
 (defun eshell-read-group-names ()

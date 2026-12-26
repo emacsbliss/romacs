@@ -21302,16 +21302,13 @@ will be printed instead.
 
 (fn START END)" t)
 (autoload 'rot13-other-window "rot13"
-"Display current buffer in ROT13 in another window.
-The text itself is not modified, only the way it is displayed is affected.
+"Display current buffer in ROT13, in another window too.
+The text itself is not modified, only the way it is displayed is affected,
+in every window that shows the buffer.
 
-To terminate the ROT13 display, delete that window.  As long as that window
-is not deleted, any buffer displayed in it will become instantly encoded
-in ROT13.
-
-See also `toggle-rot13-mode'." t)
+To terminate the ROT13 display, use `toggle-rot13-mode'." t)
 (autoload 'toggle-rot13-mode "rot13"
-"Toggle the use of ROT13 encoding for the current window." t)
+"Toggle the display of the current buffer in ROT13." t)
 (register-definition-prefixes "rot13" '("rot13-"))
 
 
@@ -27311,6 +27308,10 @@ You can redefine this function to choose among those three alternatives
 in any way you like.
 
 (fn FILE OPPONENT)")
+(autoload 'userlock--signal-changed "userlock"
+"Signal that FILENAME changed on disk, for a program that would ACTION.
+
+(fn FILENAME ACTION)")
 (autoload 'userlock--ask-user-about-supersession-threat "userlock"
 "
 
@@ -27329,7 +27330,7 @@ The buffer in question is current when this function is called.
 "Report an ERROR that occurred while unlocking a file.
 
 (fn ERROR)")
-(register-definition-prefixes "userlock" '("ask-user-about-" "file-" "userlock--check-content-unchanged"))
+(register-definition-prefixes "userlock" '("ask-user-about-" "file-" "userlock-"))
 
 
 ;;; Generated autoloads from ../international/utf-7.el

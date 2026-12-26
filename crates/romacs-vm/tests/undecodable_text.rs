@@ -123,7 +123,8 @@ fn a_buffer_refuses_a_five_byte_character_loudly() {
         process(r#""ab\370\210\200\200\200c""#, "utf-8"),
         process("(romacs-test-bytes 12345 65536)", "utf-8"),
         process("(romacs-test-bytes 2 4096)", "gb18030"),
-        process("(romacs-test-bytes 1 600)", "euc-kr"),
+        // Not 600: the last is a lead byte, which waits for the next read.
+        process("(romacs-test-bytes 1 599)", "euc-kr"),
         // A read-only buffer stays read-only.
         format!("(let ((romacs-test-read-only t)) {})", process(r#""ab\370\210\200\200\200c""#, "utf-8")),
         // The same with `debug-on-error', which lets the error through.
@@ -184,4 +185,45 @@ fn every_decoded_five_byte_code_is_refused_loudly() {
     // `(error error ...)'.
     let silent: Vec<_> = refused.iter().filter(|(_, value)| !(value.contains("(error") && value.contains("#x") && value.contains("position"))).collect();
     assert!(silent.is_empty(), "{} of {} runs with a five-byte code lost it without a word:\n{silent:#?}", silent.len(), refused.len());
+}
+
+/// A character whose bytes come in two reads is that character: its first
+/// bytes were taken for raw ones where the first read ended.
+#[test]
+fn a_character_split_between_two_reads_is_decoded_whole() {
+    let split = |first: &str, rest: &str, coding: &str| format!(
+        r#"(car (romacs-test-output "printf '{first}'; sleep 0.3; printf '{rest}'" '{coding} nil nil))"#);
+    let cases = [
+        split(r"\\326", r"\\320", "gbk"),
+        split(r"\\224\\071", r"\\374\\066", "gb18030"),
+        split(r"\\303", r"\\346", "euc-jp"),
+    ];
+    let actual: Vec<String> = values("split", &cases).into_iter().map(printed).collect();
+    assert_eq!(actual, ["(112 114 101 20013)", "(112 114 101 128512)", "(112 114 101 20013)"]);
+}
+
+/// Bytes that can no longer become a character do not wait for the next
+/// read: a prompt after a stray lead byte shows at once.
+#[test]
+fn a_prompt_after_a_stray_lead_byte_shows_at_once() {
+    let cases = [r#"(with-temp-buffer
+        (let ((p (make-process :name "prompt" :buffer (current-buffer) :command '("sh" "-c" "printf '\\224> '; exec cat")
+                               :connection-type 'pipe :coding 'gb18030 :noquery t)))
+          (accept-process-output p 5)
+          (prog1 (append (buffer-string) nil) (delete-process p))))"#.to_owned()];
+    let actual: Vec<String> = values("prompt", &cases).into_iter().map(printed).collect();
+    assert_eq!(actual, ["(4194196 62 32)"]);
+}
+
+/// A terminal's end gives what was held of a character, as a pipe's does.
+#[test]
+fn a_terminal_s_end_gives_the_cut_character() {
+    let end = |coding: &str, bytes: &str| format!(r#"(with-temp-buffer
+        (let ((p (make-process :name "end" :buffer (current-buffer) :command '("sh" "-c" "printf 'a{bytes}'")
+                               :connection-type 'pty :coding '{coding} :noquery t :sentinel #'ignore)))
+          (romacs-test-wait p)
+          (append (buffer-string) nil)))"#);
+    let cases = [end("gbk", r"\\326"), end("utf-8", r"\\316")];
+    let actual: Vec<String> = values("terminal", &cases).into_iter().map(printed).collect();
+    assert_eq!(actual, ["(97 4194262)", "(97 4194254)"]);
 }

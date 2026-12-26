@@ -46,11 +46,6 @@ into this list; they also should call `dired-log' to log the errors.")
 
 ;;; Diffing and compressing
 
-(defconst dired-star-subst-regexp "\\(^\\|[ \t]\\)\\*\\([ \t]\\|$\\)")
-(defconst dired-quark-subst-regexp "\\(^\\|[ \t]\\)\\?\\([ \t]\\|$\\)")
-(make-obsolete-variable 'dired-star-subst-regexp nil "26.1")
-(make-obsolete-variable 'dired-quark-subst-regexp nil "26.1")
-
 (defun dired-isolated-string-re (string)
   "Return a regexp to match STRING isolated.
 Isolated means that STRING is surrounded by spaces or at the beginning/end
@@ -1629,6 +1624,10 @@ A FMT of \"\" will suppress the messaging."
 
 ;;; Compression
 
+(defvar dired--compress-stale nil
+  "Directories to revert once `dired-do-compress' is through its files.
+A revert in between makes the marks anew, and the files would never end.")
+
 (defun dired-compress ()
   ;; Compress or uncompress the current file.
   ;; Return nil for success, offending filename else.
@@ -1645,7 +1644,7 @@ A FMT of \"\" will suppress the messaging."
 	  ;; either FROM-FILE or NEW-FILE is a directory, because
 	  ;; compressing/uncompressing directories doesn't remove the
 	  ;; original.  If NEW-FILE doesn't exist, assume that we are
-	  ;; out of sync with the current directory, and revert it.
+	  ;; out of sync with the current directory, and have it reverted.
 	  ;; This can happen, for example, when unpacking a .tar.gz
 	  ;; archive which adds files to the current directory (as
 	  ;; opposed to adding them to a directory whose name is
@@ -1655,8 +1654,7 @@ A FMT of \"\" will suppress the messaging."
                       (file-directory-p new-file))
                   (dired-add-entry new-file nil t)
                 (dired-update-file-line new-file))
-            (dired-fun-in-all-buffers (dired-current-directory)
-                                      nil #'revert-buffer))
+            (cl-pushnew (dired-current-directory) dired--compress-stale :test #'equal))
           nil)
       (dired-log (concat "Failed to (un)compress " from-file))
       from-file)))
@@ -1730,14 +1728,14 @@ If nil, \".tar.gz\" will be used."
   :version "28.1")
 
 (defvar dired-compress-files-alist
-  '(("\\.tar\\.gz\\'" . "tar -cf - %i | gzip -c9 > %o")
-    ("\\.tar\\.bz2\\'" . "tar -cf - %i | bzip2 -c9 > %o")
-    ("\\.tar\\.xz\\'" . "tar -cf - %i | xz -c9 > %o")
-    ("\\.tar\\.zst\\'" . "tar -cf - %i | zstd -19 -o %o")
-    ("\\.tar\\.lz\\'" . "tar -cf - %i | lzip -c9 > %o")
-    ("\\.tar\\.lzo\\'" . "tar -cf - %i | lzop -c9 > %o")
-    ("\\.zip\\'" . "zip %o -r --filesync %i")
-    ("\\.pax\\'" . "pax -wf %o %i"))
+  '(("\\.tar\\.gz\\'" . "tar -cf - -- %i | gzip -c9 > %o")
+    ("\\.tar\\.bz2\\'" . "tar -cf - -- %i | bzip2 -c9 > %o")
+    ("\\.tar\\.xz\\'" . "tar -cf - -- %i | xz -c9 > %o")
+    ("\\.tar\\.zst\\'" . "tar -cf - -- %i | zstd -19 -o %o")
+    ("\\.tar\\.lz\\'" . "tar -cf - -- %i | lzip -c9 > %o")
+    ("\\.tar\\.lzo\\'" . "tar -cf - -- %i | lzop -c9 > %o")
+    ("\\.zip\\'" . "zip %o -r --filesync -- %i")
+    ("\\.pax\\'" . "pax -wf %o -- %i"))
   "Controls the compression shell command for `dired-do-compress-to'.
 
 Each element is (REGEXP . CMD), where REGEXP is the name of the
@@ -1787,6 +1785,17 @@ and `dired-compress-files-alist'."
                       (file-name-nondirectory out-file))))))
   (dired-post-do-command))
 
+(defun dired--compress-command (command in out)
+  "COMMAND with the quoted file names IN for %i and OUT for %o.
+Both at once: a name may hold a \"%o\" of its own."
+  (format-spec command `((?i . ,(shell-quote-argument in)) (?o . ,(shell-quote-argument out)))
+               'ignore))
+
+(defun dired--compress-over-p (file)
+  "Whether a compressed file may go to FILE: it is new, or the user says so."
+  (or (not (file-exists-p file))
+      (y-or-n-p (format "File %s already exists.  Really compress? " file))))
+
 ;;;###autoload
 (defun dired-compress-file (file)
   "Compress or uncompress FILE.
@@ -1812,15 +1821,11 @@ Return nil if no change in files."
            nil)
           ((and suffix (setq command (nth 2 suffix)))
            (if (string-match "%[io]" command)
-               (prog1 (setq newname (file-name-as-directory newname))
-                 (dired-shell-command
-                  (replace-regexp-in-string
-                   "%o" (shell-quote-argument (file-local-name newname))
-                   (replace-regexp-in-string
-                    "%i" (shell-quote-argument (file-local-name file))
-                    command
-                    nil t)
-                   nil t)))
+               (let ((directory (file-name-as-directory newname)))
+                 (when (zerop
+                        (dired-shell-command
+                         (dired--compress-command command (file-local-name file) (file-local-name directory))))
+                   directory))
              ;; We found an uncompression rule.
              (let ((match (string-search " " command))
                    (msg (concat "Uncompressing " file)))
@@ -1847,17 +1852,12 @@ Return nil if no change in files."
                      (if rule
                          (let ((out-name (concat file suffix))
                                (default-directory (file-name-directory file)))
-                           (dired-shell-command
-                            (replace-regexp-in-string
-                             "%o" (shell-quote-argument
-                                   (file-local-name out-name))
-                             (replace-regexp-in-string
-                              "%i" (shell-quote-argument
-                                    (file-name-nondirectory file))
-                              (cdr rule)
-                              nil t)
-                             nil t))
-                           out-name)
+                           (and (dired--compress-over-p out-name)
+                                (zerop
+                                 (dired-shell-command
+                                  (dired--compress-command (cdr rule) (file-name-nondirectory file)
+                                                           (file-local-name out-name))))
+                                out-name))
                        (user-error
                         "No compression rule found for \
 `dired-compress-directory-default-suffix' %s, see `dired-compress-files-alist' for\
@@ -1873,20 +1873,13 @@ Return nil if no change in files."
 see `dired-compress-file-alist' for the supported suffixes list"
                                    dired-compress-file-default-suffix)
                      (and (file-exists-p file)
-                          (or (not (file-exists-p out-name))
-                              (y-or-n-p
-                               (format
-                                "File %s already exists.  Really compress? "
-                                out-name)))
-                          (dired-shell-command
-                           (replace-regexp-in-string
-                            "%o" (shell-quote-argument
-                                  (file-local-name out-name))
-                            (replace-regexp-in-string
-                             "%i" (shell-quote-argument (file-local-name file))
-                             (cdr rule)
-                             nil t)
-                            nil t))
+                          (dired--compress-over-p out-name)
+                          (or (null newname) (equal newname out-name)
+                              (dired--compress-over-p newname))
+                          (zerop
+                           (dired-shell-command
+                            (dired--compress-command (cdr rule) (file-local-name file)
+                                                     (file-local-name out-name))))
                           (or (file-exists-p out-name)
                               (setq out-name (concat file ".z")))
                           ;; Rename the compressed file to NEWNAME
@@ -1995,7 +1988,10 @@ uncompress and unpack all the files in the archive.
 When called from Lisp, if ARG is the symbol `marked', compress
 only the marked files, or none if no files are marked."
   (interactive "P" dired-mode)
-  (dired-map-over-marks-check #'dired-compress arg 'compress t))
+  (let ((dired--compress-stale nil))
+    (dired-map-over-marks-check #'dired-compress arg 'compress t)
+    (dolist (dir dired--compress-stale)
+      (dired-fun-in-all-buffers dir nil #'revert-buffer))))
 
 
 ;;; Commands for Lisp files - load
@@ -2384,6 +2380,8 @@ Dired renames them using `vc-rename-file'."
   "Rename FILE to NEWNAME.
 Signal a `file-already-exists' error if a file NEWNAME already exists
 unless OK-IF-ALREADY-EXISTS is non-nil."
+  ;; Other buffers read them.
+  (setq file (expand-file-name file) newname (expand-file-name newname))
   (let ((file-is-dir-p (file-directory-p file)))
     (dired-handle-overwrite newname)
     (dired-maybe-create-dirs (file-name-directory newname))
@@ -2392,7 +2390,12 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
                  (ignore-errors (vc-responsible-backend file))
                (vc-backend file))
              (ignore-errors (vc-responsible-backend newname)))
-        (vc-rename-file file newname ok-if-already-exists)
+        ;; It takes an integer, which asks, for a yes.
+        (vc-rename-file file newname
+                        (if (integerp ok-if-already-exists)
+                            (and (file-exists-p newname)
+                                 (yes-or-no-p (format "File %s already exists; rename to it anyway? " newname)))
+                          ok-if-already-exists))
       ;; error is caught in -create-files
       (rename-file file newname ok-if-already-exists))
     ;; Silently rename the visited file of any buffer visiting this file.
@@ -2405,8 +2408,8 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
       (dired-rename-subdir file newname))))
 
 (defun dired-rename-subdir (from-dir to-dir)
-  (setq from-dir (file-name-as-directory from-dir)
-	to-dir (file-name-as-directory to-dir))
+  (setq from-dir (file-name-as-directory (expand-file-name from-dir))
+	to-dir (file-name-as-directory (expand-file-name to-dir)))
   (dired-fun-in-all-buffers from-dir nil
 			    #'dired-rename-subdir-1 from-dir to-dir)
   ;; Update visited file name of all affected buffers
@@ -2437,7 +2440,7 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
       (if (dired-in-this-tree-p (car elt) expanded-dir)
 	  ;; ELT's subdir is affected by the rename
 	  (dired-rename-subdir-2 elt dir to)))
-    (if (equal dir default-directory)
+    (if (equal expanded-dir (expand-file-name default-directory))
 	;; if top level directory was renamed, lots of things have to be
 	;; updated:
 	(progn
@@ -2650,6 +2653,10 @@ Type \\`SPC' or \\`y' to overwrite file `%s',
 	      (error "Cannot symlink `%s' to `%s' on another host" from to))
             (condition-case err
                 (progn
+                  ;; `copy-directory' would merge into TO without asking.
+                  (and overwrite (not dired-overwrite-confirmed)
+                       (eq file-creator 'dired-copy-file) (file-directory-p from)
+                       (signal 'file-already-exists (list "File already exists" to)))
                   (funcall file-creator from to dired-overwrite-confirmed)
                   (if overwrite
                       ;; If we get here, file-creator hasn't been aborted
@@ -3503,7 +3510,12 @@ for which there is currently no acceptable solution."))
     (unless (or dired-auto-toggle-b-switch
                 (dired-switches-escape-p dired-listing-switches)
                 (dired-switches-escape-p dired-actual-switches))
-      (when (and (dired--filename-with-newline-p)
+      ;; What was there before has been looked at.
+      (when (and (dired--filename-with-newline-p
+                  (if switches-have-R
+                      (seq-filter (lambda (dir) (dired-in-this-tree-p dir dirname))
+                                  (mapcar #'car dired-subdir-alist))
+                    (list dirname)))
                  (dired--check-use-ls-dired))
         (dired--display-filename-with-newline-warning (current-buffer))))
     (dired-initial-position dirname)
@@ -3658,37 +3670,6 @@ of marked files.  If KILL-ROOT is non-nil, kill DIRNAME as well."
 	    ((null c2)			; c1 is a subdir of c2: c1>c2
 	     nil)
 	    (t (error "This can't happen"))))))
-
-(defun dired-split (pat str &optional limit)
-  "Splitting on regexp PAT, turn string STR into a list of substrings.
-Optional third arg LIMIT (>= 1) is a limit to the length of the
-resulting list.
-Thus, if SEP is a regexp that only matches itself,
-
-   (mapconcat #\\='identity (dired-split SEP STRING) SEP)
-
-is always equal to STRING."
-  (declare (obsolete split-string "29.1"))
-  (let* ((start (string-match pat str))
-	 (result (list (substring str 0 start)))
-	 (count 1)
-	 (end (if start (match-end 0))))
-    (if end				; else nothing left
-	(while (and (or (not (integerp limit))
-			(< count limit))
-		    (string-match pat str end))
-	  (setq start (match-beginning 0)
-		count (1+ count)
-		result (cons (substring str end start) result)
-		end (match-end 0)
-		start end)
-	  ))
-    (if (and (or (not (integerp limit))
-		 (< count limit))
-	     end)			; else nothing left
-	(setq result
-	      (cons (substring str end) result)))
-    (nreverse result)))
 
 
 ;;; Moving by subdirectories

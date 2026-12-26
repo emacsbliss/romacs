@@ -52,7 +52,7 @@ impl Reader<'_, '_> {
         self.name()?;
         self.skip_space();
         if self.external_id(false)? {
-            self.doc().external = true;
+            self.doc.external = true;
         }
         self.skip_space();
         if self.starts("[") {
@@ -80,16 +80,16 @@ impl Reader<'_, '_> {
                 self.at += 1;
                 let name = self.name()?;
                 self.expect(";")?;
-                match self.doc().parameters.get(&name).cloned() {
+                match self.doc.parameters.get(&name).cloned() {
                     Some(Some(value)) => {
                         let open = format!("%{name}");
                         self.open_entity(&open)?;
                         self.charge(value.len() as u64)?;
                         let expanded = self.nested(&value, |sub| sub.subset(false));
-                        self.doc().checking.pop();
+                        self.doc.checking.pop();
                         expanded?;
                     }
-                    _ => self.doc().external = true,
+                    _ => self.doc.external = true,
                 }
             } else if self.starts("<!--") {
                 self.comment()?;
@@ -147,7 +147,7 @@ impl Reader<'_, '_> {
         };
         self.skip_space();
         self.expect(">")?;
-        let doc = self.doc();
+        let doc = &mut self.doc;
         if parameter {
             let value = if let Entity::Internal(value) = entity { Some(value) } else { None };
             doc.parameters.entry(name).or_insert(value);
@@ -168,10 +168,10 @@ impl Reader<'_, '_> {
                     self.at += 1;
                     let name = self.name()?;
                     self.expect(";")?;
-                    if self.doc().parameters.contains_key(&name) {
+                    if self.doc.parameters.contains_key(&name) {
                         return Err(Stop::Declined);
                     }
-                    self.doc().external = true;
+                    self.doc.external = true;
                     return Ok(value);
                 }
                 b'&' => {
@@ -208,7 +208,7 @@ impl Reader<'_, '_> {
         };
         self.skip_space();
         self.expect(">")?;
-        self.doc().mixed.entry(name).or_insert(mixed);
+        self.doc.mixed.entry(name).or_insert(mixed);
         Ok(())
     }
 
@@ -347,7 +347,7 @@ impl Reader<'_, '_> {
                     if kind.is_empty() || kind == "NOTATION" {
                         self.enumeration(!kind.is_empty())?;
                     }
-                    self.doc().tokenized.insert(format!("{element}\0{attribute}"));
+                    self.doc.tokenized.insert(format!("{element}\0{attribute}"));
                 }
                 _ => return Err(Stop::Declined),
             }

@@ -194,27 +194,37 @@ fn bounded(limit: std::time::Duration, body: impl FnOnce(Vm) + Send + 'static) {
     worker.join().unwrap();
 }
 
-/// The bound holds against a peer that takes the connection and never
-/// speaks TLS: gnutls-boot would wait on it for ever.
+/// A C-g ends the handshake with a peer that takes the connection and never
+/// speaks TLS, which held the session for ever. The connection goes with it:
+/// the peer sees its end and no process is left.
 #[test]
-fn a_stalled_handshake_is_cut_off_by_the_bound() {
+fn a_quit_ends_a_handshake_the_peer_never_answers() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (accepted, reached) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut held = Vec::new();
-        for stream in listener.incoming().flatten() {
-            held.push(stream);
-            let _ = accepted.send(());
-        }
+    let (hello, waiting) = std::sync::mpsc::channel();
+    let peer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut bytes = [0; 4096];
+        assert!(stream.read(&mut bytes).unwrap() > 0, "the client's hello");
+        hello.send(()).unwrap();
+        while stream.read(&mut bytes).is_ok_and(|n| n > 0) {}
     });
-    // The peer's accept shows the bound cut off the handshake.
-    let outcome = std::panic::catch_unwind(|| bounded(std::time::Duration::from_secs(10), move |mut vm| {
-        let _ = vm.eval_source(&format!(r#"(gnutls-boot (make-network-process :name "stall" :host "127.0.0.1" :service {port} :noquery t) 'gnutls-x509pki (list :hostname "localhost"))"#));
-    }));
-    let message = outcome.expect_err("the stalled handshake finished").downcast::<String>().map(|s| *s).unwrap_or_default();
-    assert!(message.starts_with("body still running after"), "{message}");
-    assert!(reached.try_recv().is_ok(), "the bound ran out before gnutls-boot reached the peer");
+    bounded(std::time::Duration::from_secs(10), move |mut vm| {
+        let signal = vm.quit_signal();
+        vm.share_quit_signal(signal.clone());
+        let press = std::thread::spawn(move || {
+            waiting.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            signal.interrupt()
+        });
+        vm.enter_busy();
+        let ended = eval_display(&mut vm, &format!(r#"(list (condition-case nil
+            (gnutls-negotiate :process (make-network-process :name "stall" :host "127.0.0.1" :service {port} :noquery t) :hostname "localhost")
+            (quit 'quit)) (process-list))"#));
+        assert!(press.join().unwrap(), "the handshake takes the press");
+        assert_eq!(ended.as_deref(), Ok("(quit nil)"));
+        peer.join().unwrap();
+    });
 }
 
 /// A 200 KB line sent over TLS comes back whole, every time: twenty

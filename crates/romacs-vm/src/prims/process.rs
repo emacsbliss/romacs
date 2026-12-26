@@ -330,6 +330,10 @@ impl SignalTarget {
 defsubr! { name = "internal-default-signal-process", gnu = "process.c:7365", effect = Global,
 fn internal_default_signal_process(cx, process: Value, sigcode: Value; optional remote: Value) {
     let Some(target) = signal_target(cx, process)? else { return Ok(Value::NIL); };
+    // The id is another host's: here it may be any process.
+    if remote != Value::NIL && let SignalTarget::Pid(pid) = target {
+        return Err(Fault::Error(format!("Cannot signal process {pid} on another host")));
+    }
     let signo = super::system_process::signal_number(cx, sigcode)?;
     let result = if target.send(cx, signo)? { 0 } else { -1 };
     Ok(Value::expect_fixnum(result))
@@ -544,6 +548,10 @@ fn proc_send(cx, process: Value, bytes: Value; optional nowait: Value) {
     let writer = if nowait == Value::NIL { crate::subprocess::Writer::Send } else { crate::subprocess::Writer::Waits };
     cx.process_send(process, bytes, writer)
 }}
+
+// The send to PROCESS that waited leaves early: the end of input drops what it left (`Writer`).
+defsubr! { name = "romacs--proc-send-quit", gnu = "romacs:process", effect = Global,
+fn proc_send_quit(cx, process: Value) { cx.process_send_quit(process) }}
 
 // Frame PROCESS's output by KIND (lines, content-length or nil), each frame at most LIMIT
 // bytes (nil: none): its filter is then called with the list of whole frames a read completed.

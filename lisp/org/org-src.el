@@ -1463,30 +1463,28 @@ EVENT is passed to `mouse-set-point'."
   "Save parent buffer with current state source-code buffer."
   (interactive)
   (unless (org-src-edit-buffer-p) (user-error "Not in a sub-editing buffer"))
-  (set-buffer-modified-p nil)
-  (let ((write-back-buf (generate-new-buffer "*org-src-write-back*"))
-	(beg org-src--beg-marker)
-	(end org-src--end-marker)
-	(overlay org-src--overlay))
-    (org-src--contents-for-write-back write-back-buf)
-    (with-current-buffer (org-src-source-buffer)
-      ;; Note: be careful to not move point here to make sure that
-      ;; point motion does not get recorded into the undo list,
-      ;; leading to unexpected results.
-      ;; https://orgmode.org/list/XF_7mLNCUN8XKtnd7G-NUoAF5Vq0DDafaDdF0v53eFlhQ35N-H3bPA0VkYyDrbEWE-0PEQg8iiyB7NatUtvPEQe6SQyJaTE5vW0CwoUKzqs=@proton.me
-      (undo-boundary)
-      ;; Temporarily disable read-only features of OVERLAY in order to
-      ;; insert new contents.
-      (delete-overlay overlay)
-      (let ((expecting-bol (save-excursion (goto-char beg) (bolp))))
-	(save-restriction
-	  (narrow-to-region beg end)
-	  (org-replace-buffer-contents write-back-buf 0.1 nil)
-	  (goto-char (point-max)))
-	(when (and expecting-bol (not (bolp))) (insert "\n")))
-      (kill-buffer write-back-buf)
-      (save-buffer)
-      (move-overlay overlay beg (point))))
+  (let ((write-back-buf (generate-new-buffer " *org-src-write-back*"))
+        (beg org-src--beg-marker)
+        (end org-src--end-marker)
+        (overlay org-src--overlay))
+    (unwind-protect
+        (progn
+          (org-src--contents-for-write-back write-back-buf)
+          (with-current-buffer (org-src-source-buffer)
+            (undo-boundary)
+            (unwind-protect
+                (let ((expecting-bol (save-excursion (goto-char beg) (bolp))))
+                  (delete-overlay overlay)
+                  (save-restriction
+                    (narrow-to-region beg end)
+                    (org-replace-buffer-contents write-back-buf 0.1 nil)
+                    (goto-char (point-max)))
+                  (when (and expecting-bol (not (bolp))) (insert "\n"))
+                  (save-buffer))
+              (move-overlay overlay beg end))
+            (when (buffer-modified-p) (user-error "Source buffer was not saved")))
+          (set-buffer-modified-p nil))
+      (kill-buffer write-back-buf)))
   ;; `write-contents-functions' requires the function to return
   ;; a non-nil value so that other functions are not called.
   t)

@@ -47,7 +47,8 @@ running no callback: what `romacs--isolate-notify' is to run, a list."
 earlier call signals or throws; that exit goes on once all have run.  It
 loops, and nests only past an exit."
   (while list
-    (let ((done nil) (element (pop list)))
+    (let ((done nil) (element (pop list))
+          (absolute-file-names-on-host nil)) ; It may run while a command waits.
       (unwind-protect (progn (funcall function element) (setq done t))
         (unless done
           (romacs--isolate-each function (prog1 list (setq list nil))))))))
