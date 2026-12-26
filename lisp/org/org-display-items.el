@@ -265,14 +265,12 @@
             (char (char-after)))
         (cond
          ((and (= pos bol) (eq char ?*))
-          ;; A long heading can wrap before its tags.
-          (when-let* (((eq (char-after (1+ pos)) ?\s))
-                      (last (1- (pos-eol)))
-                      ((<= wbeg last)) ((< last wend))
-                      ((not (org-display-items--src-block-p pos)))
-                      ((not (get-text-property last 'romacs-block))))
-            (add-text-properties last (1+ last)
-                                 `(romacs-block ,romacs-ui-section-rule org-display-items section-rule)))
+          ;; The star stays visible even when the last delimiter is
+          ;; hidden, and never travels with the heading's words.
+          (when (and (<= wbeg pos) (< pos wend) (eq (char-after (1+ pos)) ?\s)
+                     (not (org-display-items--src-block-p pos))
+                     (not (get-text-property pos 'romacs-block)))
+            (put-text-property pos (1+ pos) 'romacs-block romacs-ui-section-rule))
           (org-display-items--headline-metadata (max pos wbeg) (min (pos-eol) wend))
           (org-display-items--tag-gap lend wbeg wend))
          ((eq char ?#)
@@ -309,16 +307,17 @@
         (end (max (point-min) (min end (point-max)))))
     (when (< pos end)
       (with-silent-modifications
+        (let ((at pos))
+          (while (setq at (text-property-not-all at end 'romacs-block nil))
+            (let ((next (next-single-property-change at 'romacs-block nil end)))
+              (when (equal (get-text-property at 'romacs-block) romacs-ui-section-rule)
+                (remove-list-of-text-properties at next '(romacs-block)))
+              (setq at next))))
         (while (setq pos (text-property-not-all pos end 'org-display-items nil))
           (let ((next (next-single-property-change pos 'org-display-items nil end))
                 (tag (get-text-property pos 'org-display-items)))
-            (cond
-             ((eq tag 'section-rule)
-              (when (equal (get-text-property pos 'romacs-block) romacs-ui-section-rule)
-                (remove-list-of-text-properties pos next '(romacs-block))))
-             ((symbolp tag)
-              (font-lock--remove-face-from-text-property pos next 'face tag))
-             (t
+            (if (symbolp tag)
+                (font-lock--remove-face-from-text-property pos next 'face tag)
               (when (eq tag org-display-items--rule-display)
                 (font-lock--remove-face-from-text-property pos next 'face 'romacs-ui-rule))
               (let ((cur pos))
@@ -326,7 +325,7 @@
                   (let ((stop (next-single-property-change cur 'display nil next)))
                     (when (eq tag (get-text-property cur 'display))
                       (remove-list-of-text-properties cur stop '(display)))
-                    (setq cur stop))))))
+                    (setq cur stop)))))
             (remove-list-of-text-properties pos next '(org-display-items))
             (setq pos next)))))))
 

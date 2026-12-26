@@ -27,6 +27,28 @@
     (search-forward string)
     (get-text-property (match-beginning 0) (or property 'display))))
 
+(ert-deftest org-display-items-dated-heading-releases-rule ()
+  "The timestamp owns its face even when the heading extends past it."
+  (org-display-items-tests--with "* Visit [2026-12-26 Sat]\n" t
+    (end-of-line)
+    (insert " more")
+    (font-lock-ensure)
+    (should (text-property-not-all (point-min) (point-max) 'romacs-block nil))
+    (goto-char (point-min))
+    (insert "*")
+    (font-lock-ensure)
+    (should-not (text-property-not-all (point-min) (point-max) 'romacs-block nil))))
+
+(ert-deftest org-display-items-rule-stays-visible-at-a-link ()
+  "Hidden closing delimiters cannot carry the whole rule."
+  (org-display-items-tests--with "* See [[https://a.b][the docs]]\n* Made *bold*\n" t
+    (dotimes (_ 2)
+      (let ((at (text-property-not-all (point) (pos-eol) 'romacs-block nil)))
+        (should at)
+        (should (equal (get-text-property at 'romacs-block) romacs-ui-section-rule))
+        (should-not (invisible-p at)))
+      (forward-line 1))))
+
 (ert-deftest org-display-items-only-due-deadlines-warn ()
   (org-display-items-tests--with
       (concat "* TODO Visit\nDEADLINE: <" (format-time-string "%Y-%m-%d") ">\n"
