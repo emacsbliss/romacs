@@ -25,6 +25,8 @@ mod films_test;
 mod gl33_test;
 #[path = "offscreen_frame/ink_test.rs"]
 mod ink_test;
+#[path = "offscreen_frame/lights_test.rs"]
+mod lights_test;
 #[path = "offscreen_frame/opacity_test.rs"]
 mod opacity_test;
 #[path = "offscreen_frame/row_cache_test.rs"]

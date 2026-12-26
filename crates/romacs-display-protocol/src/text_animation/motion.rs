@@ -1,6 +1,6 @@
 //! The motion of the kinds a GPU draws over a block as vectors and masks
 //! (`TextAnimationKind::overlaid`): the Romacs mark, a rule's light sweep,
-//! a flash and a beacon, and the wordmark of the landing, the overlay its
+//! a beacon, and the wordmark of the landing, the overlay its
 //! scene adds.  Each is a pure function of its seconds of motion,
 //! so the render thread's clock alone moves it, a one-shot kind knows when
 //! it has settled (and asks for no more frames), and the renderer draws
@@ -36,8 +36,6 @@ pub enum MarkStyle {
 /// crosses the track again and again at one steady pace, with no rest.
 pub const SWEEP: f64 = 0.65;
 pub const LOOP_CYCLE: f64 = 1.3;
-/// A flash's opacity at its start.
-pub const FLASH_ALPHA: f32 = 0.30;
 /// The beacon's breath, the mark's fade and spin periods, in seconds.
 pub const BEACON_PERIOD: f64 = 2.2;
 pub const MARK_PERIOD: f64 = 2.4;
@@ -114,15 +112,6 @@ pub fn sweep_head(moved: f64, looping: bool) -> Option<f32> {
     (0.0..SWEEP).contains(&moved).then(|| px::narrow(-0.2 + 1.4 * ease_in_out(moved / SWEEP)))
 }
 
-/// A flash's opacity after MOVED seconds of its DURATION (milliseconds):
-/// from `FLASH_ALPHA` easing out to nothing.
-#[must_use]
-pub fn flash_alpha(moved: f64, duration: u32) -> f32 {
-    let d = f64::from(duration.max(1)) / 1000.0;
-    let rest = 1.0 - (moved / d).clamp(0.0, 1.0);
-    FLASH_ALPHA * px::narrow(rest * rest * rest)
-}
-
 /// How far below its place a letter of the landing's wordmark comes in, in
 /// logical pixels.
 pub const LETTER_RISE: f32 = 14.0;
@@ -156,28 +145,21 @@ pub fn beacon_pulse(moved: f64) -> f32 {
 
 impl TextAnimationKind {
     /// Whether a GPU draws it over its block as an overlay
-    /// (`MotionOverlay`): a mark, a sweep, a flash or a beacon.
+    /// (`MotionOverlay`): a mark, a sweep or a beacon. It covers its block's
+    /// text, which is then taken out under it.
     #[must_use]
     pub fn overlaid(&self) -> bool {
-        matches!(self, Self::Mark { .. } | Self::RuleSweep { .. } | Self::Flash { .. } | Self::Beacon { .. })
-    }
-
-    /// Whether its overlay covers its block's text, which is then taken out
-    /// under it: all but a flash, which washes over the text.
-    #[must_use]
-    pub fn covers(&self) -> bool {
-        self.overlaid() && !matches!(self, Self::Flash { .. })
+        matches!(self, Self::Mark { .. } | Self::RuleSweep { .. } | Self::Beacon { .. })
     }
 
     /// The seconds after which it shows the same for good: the length of
-    /// the landing, a one-shot sweep or a flash; None for one that goes on,
+    /// the landing or a one-shot sweep; None for one that goes on,
     /// as the loading screen's logo does while work is under way.
     #[must_use]
     pub fn settles_after(&self) -> Option<f64> {
         match *self {
             Self::Logo { .. } => Some(Duration::from_millis(romacs_logo::landing::MOTION_MS).as_secs_f64()),
             Self::RuleSweep { looping: false, .. } => Some(SWEEP),
-            Self::Flash { duration_ms, .. } => Some(f64::from(duration_ms) / 1000.0),
             _ => None,
         }
     }

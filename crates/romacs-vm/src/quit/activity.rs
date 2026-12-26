@@ -1,6 +1,6 @@
 //! One sample of running and parked commands for the display. Each
 //! buffer keeps its own start across repeated parks and changes of focus.
-use super::{BUSY, QuitSignal, Waiting, clock, epoch};
+use super::{BUSY, QuitSignal, Waiting, clock};
 use romacs_display_protocol::{busy_logo::BusyMark, frame_time::EventTime};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -27,7 +27,7 @@ impl QuitSignal {
     /// the usual second-press escape for stuck background work. KEY is the
     /// receipt of the key it stays if it is not taken (`first.rs`).
     pub fn interrupt_from(&self, frame: Option<u64>, key: Option<&romacs_display_protocol::input_progress::InputReceipt>) -> bool {
-        let taken = self.try_interrupt(frame, key) == super::Interrupt::Taken;
+        let taken = self.try_interrupt(frame, key, clock()) == super::Interrupt::Taken;
         self.presses.fetch_add(1, Ordering::Release);
         super::wake::wake_if_taken(self, taken)
     }
@@ -94,7 +94,7 @@ impl QuitSignal {
         // Observe idle before reading parked turns. The evaluator publishes
         // its waiter before going idle, then looks at the completion watch.
         let running = self.word.load(Ordering::SeqCst) & BUSY != 0;
-        let start = epoch(now);
+        let start = now.clock_start();
         let mut marks: Vec<_> = self.parked().into_iter().map(|waiting| BusyMark {
             owner: Some(waiting.owner),
             since: start.plus(Duration::from_nanos(waiting.since)),

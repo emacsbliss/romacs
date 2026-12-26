@@ -78,15 +78,15 @@ fn a_layer_shows_its_selected_row_in_a_box() {
     assert_eq!((band.bounds.y, band.bounds.height), (support::px(line), support::px(line)));
     assert_eq!(band.fill, Some(romacs_display_protocol::Color::from_pixel(0xff_00_00)));
     let selected = band.selected.expect("it is a selection");
-    assert_eq!((selected.row, selected.buffer, children[0].afterglow), (1, child.windows[0].buffer_id, true));
+    assert_eq!((selected.row, selected.buffer, children[0].glows.selections), (1, child.windows[0].buffer_id, true));
     assert!(selected.buffer.is_some());
     // Whether what it leaves glows is the style's of the moment, on windows
     // laid out before too.
     let mut still = snapshot.clone();
     still.chrome.style.afterglow = false;
     let still = std::rc::Rc::new(still);
-    assert!(!engine.layout_frame(&still, 4, None).unwrap().0.afterglow);
-    assert!(!engine.layout_children(&still, 4, None).unwrap().0[0].afterglow);
+    assert!(!engine.layout_frame(&still, 4, None).unwrap().0.glows.selections);
+    assert!(!engine.layout_children(&still, 4, None).unwrap().0[0].glows.selections);
     // The window's whole width (no padding to inset into here), rounded;
     // the renderer draws it under the row's text.
     assert_eq!((band.bounds.x, band.bounds.width, band.radius), (0.0, children[0].width, 4.0));

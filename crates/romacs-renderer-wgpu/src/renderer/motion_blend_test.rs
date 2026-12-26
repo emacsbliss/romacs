@@ -42,24 +42,6 @@ fn pixel(renderer: &WgpuRenderer, texture: &wgpu::Texture, (x, y): (u32, u32)) -
     [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
 }
 
-/// A flash's wash applies its opacity once: white at 0.30 over black is
-/// linear 0.30, sRGB 149, not 0.09 (sRGB 84) as a straight-alpha blend of
-/// the shader's premultiplied colour gave.
-#[test]
-fn a_flash_blends_its_opacity_once() {
-    let mut renderer = crate::gpu_policy::test_gpu::renderer(64, 16).expect("GPU required");
-    let target = black_target(&renderer, (64, 16));
-    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let flash = TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 };
-    let wash = MotionOverlay { kind: flash, rect: Rect::new(0.0, 0.0, 64.0, 16.0), clip: None, strike: 8.0, moved: 0.0, still: false };
-    renderer.render_motion_overlays(&view, (64, 16), &[wash], ((0.0, 0.0), None));
-    let [b, g, r, _] = pixel(&renderer, &target, (32, 8));
-    let expected = 149;
-    for channel in [r, g, b] {
-        assert!(channel.abs_diff(expected) <= 6, "a single 0.30 wash of white: {r} {g} {b}, expected about {expected}");
-    }
-}
-
 /// A floating pill's fill applies its edge's coverage once: white half
 /// covering a pixel over black is linear 0.50, sRGB 188, not 0.25 (sRGB
 /// 137) as a straight-alpha blend of the shader's premultiplied fill gave;

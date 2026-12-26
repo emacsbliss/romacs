@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 
-;; lisp/ui/romacs-ui-motion.el's marks, sweeps, beacons and flashes: the
+;; lisp/ui/romacs-ui-motion.el's marks, sweeps and beacons: the
 ;; still text each inserts, the display element it registers with
 ;; lisp/ui/romacs-animate.el in a root window and in a child frame, a
 ;; flash's cleanup, and lisp/ui/romacs-ui-showcase.el's buffer.
@@ -102,7 +102,6 @@
       (romacs-ui-mark-insert 'mark :cols 2 :rows 1)
       (romacs-ui-beacon-insert 'dot)
       (romacs-ui-rule-sweep-insert 'sweep :cols 4)
-      (romacs-ui-flash (point-min) (point-max))
       (let ((child (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 20) (height . 3))))
             (kinds (lambda () (sort (mapcar (lambda (e) (car (nth 8 e))) romacs-animate--elements)
                                     (lambda (a b) (string< a b))))))
@@ -113,85 +112,10 @@
               (set-window-buffer window buffer)
               (dolist (animation romacs-animate--animations)
                 (romacs-animate-refresh (car animation)))
-              (should (equal (funcall kinds) '(beacon flash mark rule-sweep)))
+              (should (equal (funcall kinds) '(beacon mark rule-sweep)))
               (should (cl-every (lambda (e) (eq (nth 1 e) window)) romacs-animate--elements))
               (set-window-buffer window origin))
           (delete-frame child))))))
-
-;;;; Flash
-
-(ert-deftest romacs-ui-flash-covers-its-text-and-settles-without-leaking ()
-  (romacs-ui-motion-tests--with buffer
-    (insert "first line\nsecond, longer line\nend")
-    (let* ((id (romacs-ui-flash 1 (+ 1 (length "first line\nsecond"))))
-           (first (romacs-ui-motion-epoch id)))
-      (should (equal (romacs-ui-motion-tests--element id)
-                     `(:start 1 :cols 10 :rows 2 :kind (flash ,first romacs-ui-flash 240))))
-      ;; A second flash replaces the first: one registration, a new epoch.
-      (should (equal (romacs-ui-flash 12 18 :duration-ms 100) id))
-      (should (= (length romacs-animate--animations) 1))
-      (let ((second (romacs-ui-motion-epoch id)))
-        (should (> second first))
-        (should (equal (romacs-ui-motion-tests--element id)
-                       `(:start 12 :cols 6 :rows 1 :kind (flash ,second romacs-ui-flash 100))))
-        ;; The first flash's settling leaves the second alone; its own ends it.
-        (romacs-ui-motion--settle id buffer first)
-        (should (romacs-animate-buffer id))
-        (romacs-ui-motion--settle id buffer second)
-        (should-not (romacs-animate-buffer id))
-        (should-not romacs-animate--animations)
-        (should-not romacs-ui-motion--epochs)
-        (should (equal (buffer-string) "first line\nsecond, longer line\nend"))))))
-
-(defun romacs-ui-motion-tests--settle-timers ()
-  "The pending flash cleanups."
-  (cl-remove-if-not (lambda (timer) (eq (timer--function timer) #'romacs-ui-motion--settle)) timer-list))
-
-(defun romacs-ui-motion-tests--fire (timer)
-  "Run TIMER as the timer loop does: taken off the list, then called."
-  (cancel-timer timer)
-  (apply (timer--function timer) (timer--args timer)))
-
-(ert-deftest romacs-ui-flash-schedules-its-own-cleanup ()
-  (romacs-ui-motion-tests--with buffer
-    (insert "text")
-    (romacs-ui-flash 1 5 :duration-ms 100)
-    (should (= (length (romacs-ui-motion-tests--settle-timers)) 1))))
-
-(ert-deftest romacs-ui-flash-long-short-long-keeps-the-last-flash ()
-  "A short flash settling between two long ones never ends the newest."
-  (romacs-ui-motion-tests--with buffer
-    (insert "some text here")
-    (let* ((id (romacs-ui-flash 1 5 :duration-ms 1000))
-           (long (romacs-ui-motion-epoch id)))
-      (romacs-ui-flash 1 5 :duration-ms 50)
-      (let ((short (romacs-ui-motion-epoch id)))
-        ;; One cleanup: the long flash's went with it.
-        (should (= (length (romacs-ui-motion-tests--settle-timers)) 1))
-        (romacs-ui-motion-tests--fire (car (romacs-ui-motion-tests--settle-timers)))
-        (should-not (romacs-animate-buffer id))
-        (romacs-ui-flash 1 5 :duration-ms 1000)
-        (let ((last (romacs-ui-motion-epoch id)))
-          (should (> last short long))
-          ;; The first long flash's cleanup, had it fired, matches nothing.
-          (romacs-ui-motion--settle id buffer long)
-          (should (romacs-animate-buffer id))
-          (should (= (length (romacs-ui-motion-tests--settle-timers)) 1))
-          (romacs-ui-motion--settle id buffer last)
-          (should-not (romacs-animate-buffer id)))))))
-
-(ert-deftest romacs-ui-flash-goes-with-a-major-mode-change ()
-  "A new major mode clears the flash's locals: its cleanup and its
-registration go with them, never left running unowned."
-  (romacs-ui-motion-tests--with buffer
-    (insert "text")
-    (let ((id (romacs-ui-flash 1 5 :duration-ms 1000)))
-      (should (romacs-animate-buffer id))
-      (should (= (length (romacs-ui-motion-tests--settle-timers)) 1))
-      (fundamental-mode)
-      (should-not (romacs-animate-buffer id))
-      (should-not (romacs-ui-motion-tests--settle-timers))
-      (should-not romacs-ui-motion--flash-timer))))
 
 (ert-deftest romacs-ui-beacon-still-is-the-same-dot-at-rest ()
   (romacs-ui-motion-tests--with buffer
