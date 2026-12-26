@@ -107,6 +107,21 @@ class Forecast(unittest.TestCase):
         self.assertEqual(check.forecast(self.repo, 'beta')[2],
                          [check.conflict(name, 'overlap', 2)])
 
+    def test_an_owned_move_is_linted_in_both_subsystems(self):
+        old = 'lisp/ui/romacs-list-whole.el'
+        new = 'lisp/completion/romacs-list-whole.el'
+        for name in (old, new):
+            (self.repo / name).parent.mkdir(parents=True)
+        self.commit('source', {old: (ROOT / old).read_text(),
+                               'lisp/bundled.json': (ROOT / 'lisp/bundled.json').read_text()})
+        self.git('mv', old, new)
+        moved = check.moved_unchanged(self.repo, 'HEAD')
+        self.assertEqual(check.lisp_files({old, new}, self.repo, moved), [new])
+        lint = runpy.run_path(str(ROOT / 'tools/romacs-lint'))
+        copies = self.repo / 'copies'
+        lint['base_files'](self.repo, 'HEAD', [self.repo / new], copies)
+        self.assertEqual([p.read_text() for p in copies.glob('*/' + old)], [(ROOT / old).read_text()])
+
     def test_only_exact_renames_count_as_moved(self):
         self.commit('more', {'kept.el': '(a)\n', 'edited.el': '(b)\n(c)\n(d)\n'})
         base = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=self.repo, capture_output=True, text=True).stdout.strip()
@@ -115,7 +130,7 @@ class Forecast(unittest.TestCase):
         self.git('mv', 'edited.el', 'lisp/edited.el')
         self.git('commit', '-q', '-m', 'move')
         (self.repo / 'lisp/edited.el').write_text('(b)\n(c)\n(e)\n')
-        self.assertEqual(check.moved_unchanged(self.repo, base), {'lisp/kept.el'})
+        self.assertEqual(check.moved_unchanged(self.repo, base), {'lisp/kept.el': 'kept.el'})
 
     def test_uncommitted_work_is_said_to_be_left_out(self):
         (self.repo / 'new.rs').write_text('y\n')
@@ -130,7 +145,7 @@ class Lint(unittest.TestCase):
 
     def test_a_file_moved_with_its_text_unchanged_is_not_linted(self):
         names = {'lisp/editing/simple.el', 'lisp/elisp/tools/romacs-lint.el'}
-        self.assertEqual(check.lisp_files(names, ROOT, {'lisp/editing/simple.el'}), ['lisp/elisp/tools/romacs-lint.el'])
+        self.assertEqual(check.lisp_files(names, ROOT, {'lisp/editing/simple.el': 'lisp/simple.el'}), ['lisp/elisp/tools/romacs-lint.el'])
 
     def test_the_loaddefs_stage_runs_only_for_lisp_and_themes(self):
         self.assertEqual(check.loaddefs(ROOT, {'crates/romacs-vm/src/gc.rs', 'lisp/GENERATED'}, None),

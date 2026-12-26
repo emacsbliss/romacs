@@ -257,21 +257,32 @@ derived by `romacs-theme-rules'."
     ;; semibold, the rest Modus's bold), on outline and Org headings alike;
     ;; their sizes are the typography's, not a theme's.
     (outline-1 :foreground (text red) :weight ultrabold)
-    (org-level-1 :foreground (text red) :weight ultrabold)
     (outline-2 :foreground (text yellow) :weight semibold)
-    (org-level-2 :foreground (text yellow) :weight semibold)
     (outline-3 :foreground (text blue) :weight bold)
-    (org-level-3 :foreground (text blue) :weight bold)
     (outline-4 :foreground (text magenta) :weight bold)
-    (org-level-4 :foreground (text magenta) :weight bold)
     (outline-5 :foreground (text green) :weight bold)
-    (org-level-5 :foreground (text green) :weight bold)
     (outline-6 :foreground (text orange) :weight bold)
-    (org-level-6 :foreground (text orange) :weight bold)
     (outline-7 :foreground (text cyan) :weight bold)
-    (org-level-7 :foreground (text cyan) :weight bold)
     (outline-8 :foreground (text fg-dim*) :weight bold)
-    (org-level-8 :foreground (text fg-dim*) :weight bold)
+    ;; The same page in Org and Markdown.  Only the entry has an accent.
+    (romacs-document-title :foreground (text document-title))
+    (romacs-document-accent :foreground (text document-accent))
+    (romacs-document-text :foreground (text document-text))
+    (romacs-markdown-heading-1 :inherit (romacs-markdown-heading romacs-document-title-size romacs-document-title))
+    (romacs-markdown-heading-2 :inherit (romacs-markdown-heading romacs-document-entry-size romacs-document-accent))
+    (romacs-markdown-heading-3 :inherit (romacs-markdown-heading romacs-document-subheading-size romacs-document-text))
+    (romacs-markdown-heading-4 :inherit (romacs-markdown-heading romacs-document-text))
+    (romacs-markdown-heading-5 :inherit (romacs-markdown-heading romacs-document-text))
+    (romacs-markdown-heading-6 :inherit (romacs-markdown-heading romacs-document-text))
+    (org-document-title :weight bold :inherit (romacs-document-title-size romacs-document-title))
+    (org-level-1 :weight ultrabold :inherit (romacs-document-entry-size romacs-document-accent))
+    (org-level-2 :weight semibold :inherit (romacs-document-subheading-size romacs-document-text))
+    (org-level-3 :weight bold :inherit romacs-document-text)
+    (org-level-4 :weight bold :inherit romacs-document-text)
+    (org-level-5 :weight bold :inherit romacs-document-text)
+    (org-level-6 :weight bold :inherit romacs-document-text)
+    (org-level-7 :weight bold :inherit romacs-document-text)
+    (org-level-8 :weight bold :inherit romacs-document-text)
     ;; The terminal.
     (ansi-color-black :foreground ansi-0 :background ansi-0)
     (ansi-color-bright-black :foreground ansi-8 :background ansi-8)
@@ -392,11 +403,13 @@ own faces, the fringes and dividers a pane is separated without,
 `font-lock-comment-delimiter-face', which keeps its defface relation
 (it inherits `font-lock-comment-face', as tests and every
 change to the comment face expect) where Modus gives it the comment's
-colour directly, and `flyspell-incorrect', the spell marks it paints, in
-the warning colour where Modus gives the error one."
+colour directly, Org headings on the document scale, and
+`flyspell-incorrect', in the warning colour where Modus gives the error one."
   (let ((name (symbol-name face)))
     (or (and (>= (length name) 7) (equal (substring name 0 7) "romacs-"))
         (memq face '(fringe window-divider window-divider-first-pixel window-divider-last-pixel vertical-border
+                     org-document-title org-level-1 org-level-2 org-level-3 org-level-4
+                     org-level-5 org-level-6 org-level-7 org-level-8
                      font-lock-comment-delimiter-face flyspell-incorrect)))))
 
 (defconst romacs-theme--romacs-face-table

@@ -330,42 +330,52 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
 /// Ignore events already queued when Lisp deleted their frame.
 pub(super) fn close(vm: &mut Vm, root: u64) -> Result<bool, String> {
     if !vm.native_roots().iter().any(|r| r.id == root) { return Ok(true); }
-    match vm.close_root(root) {
-        Ok(deleted) => Ok(deleted),
-        Err(error) => { crate::echo::show(vm, &error)?; Ok(true) }
-    }
+    vm.close_root(root)
 }
 
-pub(super) fn window_event(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::LayoutEngine>,
-                           event: &crate::InputEvent, root: u64, (view_width, view_height): (&mut u32, &mut u32)) -> Result<bool, String> {
+pub(super) fn handles_window_event(event: &crate::InputEvent) -> bool {
+    matches!(
+        event,
+        crate::InputEvent::WindowFailed { .. }
+            | crate::InputEvent::WindowResize { .. }
+            | crate::InputEvent::WindowFocus { .. }
+    )
+}
+
+pub(super) fn window_event(
+    vm: &mut Vm,
+    host: &Host,
+    engine: &RefCell<romacs_layout::LayoutEngine>,
+    event: &crate::InputEvent,
+    root: u64,
+) -> Result<(), String> {
     use crate::InputEvent;
     if matches!(event, InputEvent::WindowFailed { .. }) {
-        if let Err(error) = vm.window_failed(root) { crate::echo::show(vm, &error)?; }
-        return Ok(true);
+        return vm.window_failed(root);
     }
-    if !matches!(event, InputEvent::WindowResize { .. } | InputEvent::WindowFocus { .. }) { return Ok(false); }
     let selected = vm.selected_root_id() == root;
-    if !selected && !vm.native_roots().iter().any(|r| r.id == root) { return Ok(true); }
+    if !selected && !vm.native_roots().iter().any(|r| r.id == root) { return Ok(()); }
     match *event {
-        InputEvent::WindowFocus { focused, .. } => {
-            if let Err(error) = vm.focus_root(root, focused) { crate::echo::show(vm, &error)?; }
-        }
+        InputEvent::WindowFocus { focused, .. } => vm.focus_root(root, focused),
         InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
             vm.set_root_scale(root, prompt::device_scale(scale_factor));
             if selected {
                 if vm.root_size(root) != Some((width, height)) {
-                    (*view_width, *view_height) = (width, height);
-                    if let Some(server) = host.borrow_mut().server.as_mut() { server.size = (width, height); }
+                    {
+                        let mut shared = host.borrow_mut();
+                        shared.size = Some((width, height));
+                        if let Some(server) = shared.server.as_mut() { server.size = (width, height); }
+                    }
                     let (lh, cw) = crate::measure::frame_cell(vm, engine)?;
                     vm.set_frame_geometry(width, height, lh, cw)?;
                 }
             } else {
                 vm.resize_root(root, width, height)?;
             }
+            Ok(())
         }
-        _ => {}
+        _ => Ok(()),
     }
-    Ok(true)
 }
 
 #[cfg(test)]

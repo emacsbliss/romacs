@@ -1169,6 +1169,81 @@ The player goes on by itself, and nothing is saved between."
     (should (= (far '(time . 30) '(duration . 60) '(part . 1) '(parts-count . 4)) 0.375))
     (should-not (or (far '(page . 5)) (far '(time . 30)) (far '(position . 3))))))
 
+(ert-deftest library-manuals-failed-scan-keeps-rows-while-empty-drops-them ()
+  "A manuals scan that fails keeps old rows; a real empty one drops them.
+A readable Info `dir' and a zero exit from `man -k .' independently
+authorize removal of absent rows of their own kind."
+  (require 'library-manuals)
+  (let* ((bin (make-temp-file "library-manuals-bin-" t))
+         (no-info (list (expand-file-name "no-info" bin)))
+         (good (expand-file-name "man-good" bin))
+         (empty (expand-file-name "man-empty" bin))
+         (broken (expand-file-name "man-broken" bin)))
+    (unwind-protect
+        (progn
+          (write-region "#!/bin/sh\necho 'demo (1) - a tool'\n" nil good nil 'silent)
+          (write-region "#!/bin/sh\nexit 0\n" nil empty nil 'silent)
+          (write-region "#!/bin/sh\necho 'partial (1) - unfinished'\nexit 16\n" nil broken nil 'silent)
+          (dolist (script (list good empty broken)) (set-file-modes script #o755))
+          (library-tests--here
+            (library-tests--with nil `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,good))
+              (should (library-item "man:demo(1)"))
+              ;; Failed man (non-zero exit) with no readable Info dir keeps old rows.
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,broken)))
+              (library-tests--refresh)
+              (should (library-item "man:demo(1)"))
+              ;; Successful Info must refresh without deleting failed man rows.
+              (write-region "* Demo: (demo).  A guide.\n" nil (expand-file-name "dir" bin) nil 'silent)
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories (,bin) :program ,broken)))
+              (library-tests--refresh)
+              (should (library-item "info:(demo)Top"))
+              (should-not (library-item "man:partial(1)"))
+              (should (library-item "man:demo(1)"))
+              ;; Real empty result (man exits 0 with no output) drops unkept rows.
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,empty)))
+              (library-tests--refresh)
+              (should-not (library-item "man:demo(1)"))
+              (should (library-item "info:(demo)Top")))))
+      (delete-directory bin t))))
+
+(defun library-tests--scan-raw-title (_plist)
+  "A scan source returning one row with a raw byte in its title and one clean row."
+  (list (list "man:bad(1)" (decode-coding-string "Bad \351 page" 'utf-8) :type 'manual)
+        (list "man:good(1)" "Good page" :type 'manual)))
+
+(ert-deftest library-scan-skips-row-with-raw-bytes-in-title-without-aborting ()
+  "A row with a raw byte in its title is skipped without failing other sources."
+  (library-tests--here
+    (library-tests--with '("Books/Clean.pdf")
+        (list (library-tests--source "Books")
+              '("Manuals" :scan library-tests--scan-raw-title))
+      (should (library-tests--at "Books/Clean.pdf"))
+      (should (library-item "man:good(1)"))
+      (should-not (library-item "man:bad(1)")))))
+
+(ert-deftest library-parts-read-does-not-keep-unkept-and-reports-deleted ()
+  "Listing parts leaves an unkept folder unkept and calls THEN if it disappears."
+  (library-tests--here
+    (library-tests--with '("Shows/Course/1.mp4")
+        (list (library-tests--source "Shows" :type 'series :depth 1))
+      (let* ((path (file-name-as-directory (expand-file-name "Shows/Course" library-tests--root)))
+             (id (plist-get (library-item path) :id))
+             (got nil))
+        (library-parts-read id (lambda (parts why) (setq got (list parts why))))
+        (library-tests--await (lambda () got))
+        (should (equal (car got) '("1.mp4")))
+        (should-not (caar (library--select "SELECT digest FROM items WHERE id = ?" id)))
+        ;; Deleting the item while a probe runs still calls THEN with an error.
+        (setq got nil)
+        (let ((finish nil))
+          (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) (vector nil (cons "dig" '("1.mp4")) #'ignore nil)))
+                    ((symbol-function 'isolate-on-done) (lambda (job cb) (setq finish (lambda () (funcall cb job))))))
+            (library-parts-read id (lambda (parts why) (setq got (list parts why))))
+            (library--do "DELETE FROM items WHERE id = ?" id)
+            (funcall finish)
+            (should (equal (car got) nil))
+            (should (stringp (cadr got)))))))))
+
 (ert-deftest library-scan-runs-in-a-worker ()
   "What a scan needs is there in a worker, which finds and tells files."
   (library-tests--with '("B/Anat/2015-Bones--Ann_Smith.pdf") (list (library-tests--source "B"))

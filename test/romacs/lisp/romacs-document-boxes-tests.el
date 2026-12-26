@@ -34,7 +34,8 @@ Stretches side by side whose looks have one `:id' are one box."
   (let ((boxes (romacs-document-boxes-tests--boxes)))
     (cl-loop for at from (point-min) below (point-max)
              for box = (seq-find (pcase-lambda (`(,beg ,end ,_)) (and (<= beg at) (< at end))) boxes)
-             for pad = (and box (save-excursion (goto-char (car box)) (zerop (current-indentation))) '(space :width 2))
+             for pad = (and box (eq (plist-get (cdr (nth 2 box)) :id) 'code)
+                            (save-excursion (goto-char (car box)) (zerop (current-indentation))) '(space :width 2))
              do (ert-info ((format "at %d of %S" at (buffer-string)))
                   (dolist (key '(line-prefix wrap-prefix))
                     (should (equal pad (get-text-property at key))))))))
@@ -110,6 +111,27 @@ CLOSE, whose first line is \"one\"."
 
 (defconst romacs-document-boxes-tests--org
   "Top.\n\n#+begin_example\none\n\ntwo\n#+end_example\n\n- item\n  #+begin_src sh\n  in\n  #+end_src\n* Next\nEnd.\n")
+
+(ert-deftest romacs-document-boxes-after-random-edits ()
+  "Compare incremental jit-lock with reopening after each edit."
+  (let ((org-presentation t))
+    (dolist (mode '(org-mode romacs-markdown-mode))
+      (let ((pieces (if (eq mode 'org-mode)
+                        '("* Visit [2026-12-26 Sat]\n" "* TODO Call\n" "** Notes\n" "text\n" "\n")
+                      '("## Entry\n" "> quote\n" "> more\n" "- [x] done\n" "| a | b |\n" "\n"))))
+        (random "reading")
+        (romacs-document-boxes-tests--with mode (apply #'concat pieces)
+          (dotimes (step 40)
+            (goto-char (1+ (random (point-max))))
+            (pcase (random 6)
+              ((or 0 1) (insert (seq-random-elt pieces)))
+              (2 (delete-region (point) (min (point-max) (+ (point) 1 (random 4)))))
+              (3 (delete-region (pos-bol) (pos-bol 2)))
+              (4 (end-of-line) (unless (eobp) (delete-char 1)))
+              (5 (when buffer-undo-list (setq buffer-undo-list (primitive-undo 1 buffer-undo-list)))))
+            (undo-boundary)
+            (ert-info ((format "%s edit %d %S" mode step (buffer-substring-no-properties (point-min) (point-max))))
+              (romacs-document-boxes-tests--check))))))))
 
 (ert-deftest romacs-document-boxes-markdown-stands-code-on-one-box ()
   (romacs-document-boxes-tests--with #'romacs-markdown-mode romacs-document-boxes-tests--markdown
@@ -268,7 +290,13 @@ its heading keeps not in it; a folded block keeps its first line's."
         (lambda () (org-mode) (setq-local org-presentation shown) (org-display-refresh))
         "* One\n#+begin_src sh\nx\n#+end_src\n* Two\n#+begin_src sh\ny\n#+end_src\n* Three\n"
       (org-fold-hide-subtree)
-      (pcase-let ((`((,beg ,end ,_) (,start ,stop ,_)) (romacs-document-boxes-tests--boxes)))
+      (pcase-let* ((boxes (romacs-document-boxes-tests--boxes))
+                   (sections (seq-filter (lambda (b) (eq (plist-get (cdr (nth 2 b)) :id) 'section-rule)) boxes))
+                   (`((,beg ,end ,_) (,start ,stop ,_)) (seq-difference boxes sections)))
+        (should (= (length sections) (if shown 3 0)))
+        ;; Even a wrapped heading must carry the rule on its last row.
+        (dolist (section sections)
+          (should (eq (char-after (cadr section)) ?\n)))
         (cl-loop for at from beg below end do (should (invisible-p at)))
         (goto-char start)
         (org-fold-hide-block-toggle t)

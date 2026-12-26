@@ -66,13 +66,16 @@ The boxes TEXT has already are drawn on it."
 (defun romacs-ui-box (&rest look)
   "The `romacs-block' of a box of LOOK, its plist, as :face, :edge, :rail,
 :radius, :extent and :id: for an overlay, or a list that draws one.
-:pad is the room it keeps free around its lines, in pixels: N on every
-side, (SIDES . ENDS) beside them and over and under them, or (LEFT TOP
-RIGHT BOTTOM).  It moves the text, so a box with a :pad and nothing to draw
-is a margin.  An inline box keeps none, nor does a selection.  The box of
-an overlay is drawn in place of the text's boxes under it, whose room stays:
-no text moves unless that box has a :pad of its own, which then counts
-instead.  A `:align-to' counts from the inside of the room."
+:pad is the room it keeps free around its text, in pixels: N on every
+side, (SIDES . ENDS) beside it and over and under it, or (LEFT TOP RIGHT
+BOTTOM).  :gap is the room outside the box, given likewise; between two
+boxes the larger counts.  Both move the text, so a box with a :pad and
+nothing to draw is a margin.  An inline box with either stays whole on one
+row, and its :gap over and under it lies between the rows of its line.  A
+selection keeps no room.  The box of an overlay is drawn in place of the
+text's boxes under it, whose room stays: no text moves unless that box has
+a :pad or a :gap of its own, which then counts instead.  A `:align-to'
+counts from the inside of the room."
   (cons 'romacs-block look))
 
 (defun romacs-ui-block (text &rest look)
@@ -488,6 +491,16 @@ On an overlay it lies on the row's own card, and as it goes to another
 says."
   (append block '(:motion selection)))
 
+;;;; Documents, in a buffer
+
+(defconst romacs-ui-quotation-box
+  (romacs-ui-box :id 'quotation :rail 'romacs-ui-rule-label :radius 2 :pad '(14 . 4))
+  "The rail and room around a quotation in an edited document.")
+
+(defconst romacs-ui-section-rule
+  (romacs-ui-box :id 'section-rule :rule 'romacs-ui-rule :pad '(0 3 0 5))
+  "One hairline under a top-level entry in an edited document.")
+
 ;;;; Code, in a buffer
 
 (defun romacs-ui-code-box (left &optional face id marked)
@@ -497,6 +510,7 @@ by `romacs-ui-card--pad', but for code MARKED, with a quote's or an item's
 mark right beside it: there it leaves the mark out."
   (let ((edge (max 0 (- left (length romacs-ui-card--pad)))))
     `(romacs-block ,@(and id (list :id id)) :face ,(or face 'romacs-ui-code-surface) :radius 8
+                   ,@(and (eq id 'code) '(:pad (0 . 4)))
                    ,@(cond (marked `(:left ,left :inset-right (8) :bleed (8 . 4)))
                            ;; Code moved in has no `:left': its box tells it
                            ;; from code that stands two columns in itself.

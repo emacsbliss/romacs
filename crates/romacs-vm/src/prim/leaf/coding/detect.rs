@@ -165,6 +165,7 @@ impl Leaf<'_> {
         let systems = self.coding_category_state(CATEGORY_SYSTEMS);
         let priorities = self.coding_category_state(PRIORITIES);
         let mut order = Vec::with_capacity(CATEGORY_RAW_TEXT);
+        // NOPOLL: One entry per built-in coding category.
         for i in 0..CATEGORY_RAW_TEXT {
             let category = self.category_index(priorities, i)?;
             order.push((category, self.vector_get(systems, Value::expect_fixnum(category))?));
@@ -199,6 +200,7 @@ impl Leaf<'_> {
             info.checked |= !MASK_UTF_8;
             info.rejected |= !MASK_UTF_8;
         }
+        // NOPOLL: The fixed category order from detect_scan. Each byte scan polls separately.
         for &(category, system) in &scan.order {
             if pass.stopped { break }
             let bit = 1u32 << category;

@@ -1,6 +1,6 @@
 //! Independently fit logical rows, then replay each in physical order.
 //! Only widths and restart state are kept, even for a long truncated line.
-use super::{Break, Character, Walk};
+use super::{Break, Character, Parts, Walk};
 use crate::whole::{box_through, script::Script};
 use crate::{BoxStep, Shown, face_at, glyph, px, shows_glyphs, tree};
 use romacs_display_protocol::{CharCell, FaceId, FrameGlyphBuffer, FrameGlyphBuilder};
@@ -12,6 +12,8 @@ struct Cell {
     byte: usize,
     end: usize,
     width: f32,
+    /// The room before and after it as the line is read.
+    free: (f32, f32),
     height: f32,
     ascent: Option<f32>,
     mixed: bool,
@@ -42,7 +44,7 @@ impl<'a> Walk<'a> {
         self.ink.box_open = step.open;
         let (ascent, height) = super::roomy(snapshot, cell.rise);
         Character { byte, ch, index, id, shown: Shown::Composed { end, advance: cell.width }, span: Some(&cell.span),
-                    stretch: None, ascent, height, step, opening }
+                    stretch: None, ascent, height, step, opening, free: (0.0, 0.0) }
     }
 
     fn fit(&mut self, frame: &FrameGlyphBuffer, script: &Script, range: Range<usize>) -> Result<Vec<Cell>, String> {
@@ -64,19 +66,23 @@ impl<'a> Walk<'a> {
                 until = script.shaped.cell(byte - script.start).map_or(byte, |cell| script.start + cell.cluster_end);
             }
             let open = self.ink.box_open;
-            let item = self.element(frame, script, byte, ch);
+            let mut item = self.element(frame, script, byte, ch);
+            item.free = self.free(&item, cells.is_empty().then_some(self.pen.x));
             let end = match item.shown { Shown::Composed { end, .. } => end, _ => byte + ch.len_utf8() };
             let rule = self.mode == LineWrap::Truncate && item.stretch.is_some_and(|s| s.rule.is_some());
-            let width = tree::rule_fit(self.width(frame, &item), self.pen.x, rule.then_some(self.ends.last_x + self.pen.shift));
+            let width = tree::rule_fit(self.width(frame, &item), self.pen.x + item.free.0, rule.then_some(self.ends.last_x + self.pen.shift));
             let (ascent, height, ..) = self.metrics[item.index];
             let mixed = (item.ascent, item.height) != (ascent, height);
-            cells.push(Cell { byte, end, width, height: item.height, ascent: item.baseline(), mixed, open, first });
-            self.pen.x += width;
+            cells.push(Cell { byte, end, width, free: item.free, height: item.height, ascent: item.baseline(), mixed, open, first });
+            self.pen.x += item.free.0 + width + item.free.1;
             if self.mode != LineWrap::Truncate && before > origin && self.pen.x > self.ends.last_x && self.pen.x > before {
-                let split = if self.mode == LineWrap::Word { word_break(text, &snapshot.wrap_flips, &cells, group, end) } else { group };
+                let parts = Parts::of(self.chrome, range.start);
+                let split = if self.mode == LineWrap::Word { word_break(text, &snapshot.wrap_flips, &cells, end, parts.as_ref()) } else { None };
+                let around = || cells.iter().position(|cell| cell.first && parts.as_ref().and_then(|parts| parts.around(range.start, cells[group].byte)) == Some(cell.byte));
+                let split = split.or_else(around).unwrap_or(group);
                 self.ink.box_open = cells[split].open;
                 cells.truncate(split);
-                self.pen.x = cells.iter().fold(origin, |x, cell| x + cell.width);
+                self.pen.x = cells.iter().fold(origin, |x, cell| x + (cell.free.0 + cell.width + cell.free.1));
                 break;
             }
         }
@@ -90,7 +96,8 @@ impl<'a> Walk<'a> {
 
 /// UAX #14 up to the overflowing cluster, with the displayed whitespace
 /// classes of a replacement and a TAB taking precedence over the text.
-fn word_break(text: &str, flips: &[usize], cells: &[Cell], overflow: usize, end: usize) -> usize {
+fn word_break(text: &str, flips: &[usize], cells: &[Cell], end: usize, parts: Option<&Parts>) -> Option<usize> {
+    let overflow = cells.iter().rposition(|cell| cell.first).unwrap_or(0);
     let start = cells[0].byte;
     let mut allowed = unicode_linebreak::linebreaks(&text[start..end]).map(|(at, _)| start + at).peekable();
     let flipped = |byte| flips.binary_search(&byte).is_ok();
@@ -102,9 +109,10 @@ fn word_break(text: &str, flips: &[usize], cells: &[Cell], overflow: usize, end:
         while allowed.next_if(|&b| b < at).is_some() {}
         let explicit = flipped(before) || flipped(at) || text[before..].starts_with('\t');
         let can_break = if explicit { space(before) && !space(at) } else { allowed.peek() == Some(&at) };
-        if can_break { last = Some(index); }
+        if parts.is_some_and(|parts| parts.filled(start, at)) { last = None; }
+        if parts.map_or(can_break, |parts| parts.may_end(start, at, can_break, space(before))) { last = Some(index); }
     }
-    last.unwrap_or(overflow)
+    last
 }
 
 impl Walk<'_> {
@@ -114,8 +122,8 @@ impl Walk<'_> {
         self.ink.baseline.begin_row();
         let pen = &mut self.pen;
         if pen.x > pen.x0 { pen.continued += (if tab { self.ends.last_x } else { pen.x }) - f32::from(self.sides.left); }
-        let top = if pen.drawing { pen.y + pen.height } else { -px::of(snapshot.vscroll_px) };
-        pen.reset(self.chrome.text_left(byte), top, self.metrics[0].1);
+        let top = if pen.drawing { pen.y + pen.height + self.ends.under[1] } else { -px::of(snapshot.vscroll_px) };
+        pen.reset(self.chrome.text_left(byte), top + self.ends.over(true), self.metrics[0].1);
         pen.continuation = true;
         pen.drawing = drawing;
         if drawing { pen.start = byte; }
@@ -126,10 +134,10 @@ impl Walk<'_> {
         let mut from = script.start;
         let target = self.pen.start;
         while from < target {
-            // A word can break before the window start because of a
-            // character after it. Find that break before forcing the start.
+            // A word or a box can break before the window start because of
+            // a character after it. Find that break before forcing the start.
             let (open, baseline) = (self.ink.box_open, self.ink.baseline);
-            let limit = if self.mode == LineWrap::Word { end } else { target };
+            let limit = if self.mode == LineWrap::Word || self.mode == LineWrap::Window && Parts::of(self.chrome, from).is_some() { end } else { target };
             let origin = self.pen.x;
             let prefix = self.fit(frame, script, from..limit)?;
             let next = prefix.last().map_or(target, |cell| cell.end);
@@ -221,12 +229,15 @@ impl Walk<'_> {
         let mut coverage = crate::wrap::Coverage::default();
         let mut x = left;
         let order = script.levels.order(text, relative, &starts)?;
+        let places: Vec<_> = order.indices.iter().map(|&i| cells[i].byte..cells[i].end).collect();
+        let sides = Parts::of(self.chrome, range.start).map_or_else(|| vec![(0.0, 0.0); places.len()], |parts| parts.seen(&places, (range.clone(), rtl), cells.first().map_or((0.0, 0.0), |cell| cell.free)));
         for (n, i) in order.indices.into_iter().enumerate() {
             crate::poll(n)?;
             let cell = &cells[i];
+            x += sides[n].0;
             if cell.width > 0.0 && self.in_view(self.screen(x), cell.width) { coverage.show(cell.byte, cell.end); }
             self.draw_cell(frame, resolver, script, cell, x, order.levels[i].is_rtl());
-            x += cell.width;
+            x += cell.width + sides[n].1;
         }
         self.pen.x = advance;
         self.ink.box_open = open;

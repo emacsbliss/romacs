@@ -6,11 +6,15 @@
 (require 'face-remap)
 (require 'font-lock)
 (require 'romacs-ui-faces)
+(require 'romacs-ui-card)
 
 (defvar org-display--active)
+(defvar org-done-keywords)
+(defvar org-level-faces)
 (defvar org-list-full-item-re)
 (defvar org-tag-line-re)
 (defvar org-tags-column)
+(defvar org-todo-line-regexp)
 
 (declare-function org-presentation--local-faces "org-display" ())
 (declare-function org-presentation-blocks--delimiter "org-presentation-blocks" (beg end label))
@@ -31,28 +35,24 @@
   "Priority cookie of an Org task."
   :group 'org-faces)
 
-(defface org-presentation-items-link '((t :inherit romacs-ui-info :underline t))
-  "Link with an underline in the text colour."
-  :group 'org-faces)
-
 (defface org-presentation-items-code '((t :inherit romacs-ui-info :slant normal))
   "Code inside prose, including quotations."
   :group 'org-faces)
 
-(defface org-presentation-items-date '((t :inherit default :underline nil))
+(defface org-presentation-items-date '((t :inherit romacs-ui-muted :underline nil))
   "An active date or time."
   :group 'org-faces)
 
 (defconst org-display-items--roles
   '((org-code . org-presentation-items-code)
     (org-verbatim . org-presentation-items-code)
-    (org-link . org-presentation-items-link)
+    (org-footnote . org-presentation-items-secondary)
     (org-headline-done . org-presentation-items-secondary)
     (org-todo . org-presentation-items-open)
     (org-done . org-presentation-items-done)
     (org-checkbox-statistics-todo . org-presentation-items-secondary)
-    (org-checkbox-statistics-done . org-presentation-items-done)
-    (org-priority . org-presentation-items-priority)
+    (org-checkbox-statistics-done . org-presentation-items-secondary)
+    (org-priority . org-presentation-items-secondary)
     (org-tag . org-presentation-items-secondary)
     (org-date . org-presentation-items-date)
     (org-special-keyword . org-presentation-items-secondary)
@@ -100,8 +100,11 @@
       (* (any " \t"))
       (group (* nonl))))
 
-(defconst org-display-items--inactive-ts-re
-  (rx "[" (= 4 digit) "-" (+ (not (any "]\n"))) "]"))
+(defconst org-display-items--timestamp-re
+  (rx (or (seq "[" (= 4 digit) "-" (+ (not (any "]\n"))) "]")
+          (seq word-start "DEADLINE:" (+ (any " \t"))
+               (group "<" (group (= 4 digit) "-" (= 2 digit) "-" (= 2 digit))
+                      (* (not (any ">\n"))) ">")))))
 
 (defvar-local org-display-items--remaps nil)
 
@@ -156,6 +159,19 @@
         (setq cend (next-single-property-change
                     (1- end) 'org-display-items nil pmax))))
     (cons cbeg cend)))
+
+(defun org-display-items--headline-metadata (beg end)
+  "Keep metadata at body size within the headline fragment BEG..END."
+  (while (< beg end)
+    (let ((next (next-single-property-change beg 'face nil end))
+          (faces (get-text-property beg 'face)))
+      (when (and (consp faces)
+                 (memq (car faces) '(org-priority org-tag org-checkbox-statistics-todo
+                                     org-checkbox-statistics-done)))
+        (when-let* ((level (car (last faces)))
+                    ((memq level org-level-faces)))
+          (font-lock--remove-face-from-text-property beg next 'face level)))
+      (setq beg next))))
 
 (defun org-display-items--tag-gap (lend wbeg wend)
   "Align existing tag padding on the current headline within WBEG..WEND."
@@ -251,6 +267,14 @@
             (char (char-after)))
         (cond
          ((and (= pos bol) (eq char ?*))
+          ;; Span every wrapped row, including visible text before
+          ;; hidden closing delimiters.  Leave the line break outside.
+          (when-let* (((eq (char-after (1+ pos)) ?\s))
+                      (start (max wbeg pos)) (stop (min wend (pos-eol)))
+                      ((< start stop)) ((not (org-display-items--src-block-p pos)))
+                      ((not (text-property-not-all start stop 'romacs-block nil))))
+            (put-text-property start stop 'romacs-block romacs-ui-section-rule))
+          (org-display-items--headline-metadata (max pos wbeg) (min (pos-eol) wend))
           (org-display-items--tag-gap lend wbeg wend))
          ((eq char ?#)
           (goto-char bol)
@@ -263,14 +287,35 @@
       (goto-char bol)
       (forward-line 1))))
 
-(defun org-display-items--inactive-timestamps (lbeg lend wbeg wend)
-  "Style inactive timestamps in LBEG..LEND clipped to WBEG..WEND."
+(defun org-display-items--done-p (planning)
+  "Whether the entry whose PLANNING line holds that position is done."
+  (save-excursion
+    (goto-char planning)
+    (and (zerop (forward-line -1)) (looking-at org-todo-line-regexp)
+         (member (match-string-no-properties 2) org-done-keywords))))
+
+(defun org-display-items--todo-changed ()
+  "Fontify the planning line under the heading at point: its deadline may be met."
+  (save-excursion
+    (forward-line 1)
+    (font-lock-flush (point) (pos-eol))))
+
+(defun org-display-items--timestamps (lbeg lend wbeg wend)
+  "Dim inactive dates and warn on deadlines due, of entries not done."
   (goto-char lbeg)
-  (while (re-search-forward org-display-items--inactive-ts-re lend t)
-    (let ((ts (max (match-beginning 0) wbeg))
-          (te (min (match-end 0) wend)))
-      (when (and (< ts te) (eq (org-display-items--face ts) 'org-date))
-        (org-display-items--add-face ts te 'org-presentation-items-secondary)))))
+  (let (today)
+    (while (re-search-forward org-display-items--timestamp-re lend t)
+      (let* ((due (match-beginning 1))
+             (ts (max (or due (match-beginning 0)) wbeg))
+             (te (min (match-end 0) wend)))
+        (when (and (< ts te) (eq (org-display-items--face ts) 'org-date))
+          (cond
+           ((not due) (org-display-items--add-face ts te 'org-presentation-items-secondary))
+           ((and (org-display-items--has-face-p (match-beginning 0) 'org-special-keyword)
+                 (not (string< (or today (setq today (format-time-string "%Y-%m-%d")))
+                               (match-string-no-properties 2)))
+                 (not (org-display-items--done-p ts)))
+            (org-display-items--add-face ts te 'romacs-ui-warning))))))))
 
 ;;;###autoload
 (defun org-display-items--clear (beg end &optional _loud)
@@ -279,6 +324,12 @@
         (end (max (point-min) (min end (point-max)))))
     (when (< pos end)
       (with-silent-modifications
+        (let ((at pos))
+          (while (setq at (text-property-not-all at end 'romacs-block nil))
+            (let ((next (next-single-property-change at 'romacs-block nil end)))
+              (when (equal (get-text-property at 'romacs-block) romacs-ui-section-rule)
+                (remove-list-of-text-properties at next '(romacs-block)))
+              (setq at next))))
         (while (setq pos (text-property-not-all pos end 'org-display-items nil))
           (let ((next (next-single-property-change pos 'org-display-items nil end))
                 (tag (get-text-property pos 'org-display-items)))
@@ -313,7 +364,7 @@
                                 (if (and (> wend wbeg) (bolp)) wend (line-end-position)))))
               (org-display-items--clear wbeg wend)
               (org-display-items--fontify-lines lbeg lend wbeg wend)
-              (org-display-items--inactive-timestamps lbeg lend wbeg wend))))))))
+              (org-display-items--timestamps lbeg lend wbeg wend))))))))
 
 ;;;###autoload
 (defun org-display-items--setup ()
@@ -322,6 +373,7 @@
   (setq org-display-items--remaps nil)
   (when (fboundp 'org-presentation--local-faces)
     (org-presentation--local-faces))
+  (add-hook 'org-after-todo-state-change-hook #'org-display-items--todo-changed nil t)
   (setq org-display-items--remaps
         (mapcar (lambda (entry)
                   (face-remap-add-relative (car entry) (cdr entry)))
@@ -330,6 +382,7 @@
 ;;;###autoload
 (defun org-display-items--teardown ()
   "Remove buffer-local face remappings installed for Org display items."
+  (remove-hook 'org-after-todo-state-change-hook #'org-display-items--todo-changed t)
   (mapc #'face-remap-remove-relative org-display-items--remaps)
   (setq org-display-items--remaps nil))
 

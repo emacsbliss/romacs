@@ -1,7 +1,7 @@
-//! The room boxes keep around their lines (`:pad`): what Lisp asks of a
+//! The room boxes keep around their text (`:pad`, `:gap`): what Lisp asks of a
 //! window is where its rows are drawn, whichever view of the text answers.
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::{Block, OneColumn, Sides, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Extent, OneColumn, Sides, WindowEnd, WindowSnapshot};
 use romacs_vm::Vm;
 include!("support/eval_ok.rs");
 #[path = "support/gui_probe.rs"]
@@ -43,6 +43,15 @@ fn a_pad_is_given_for_every_side_for_two_or_for_each() {
         eval(&mut vm, &format!("(progn (erase-buffer) (insert (room \"one\\n\" :pad '{pad})))"));
         assert_eq!(sides(&mut vm), [expected]);
     }
+    // A gap is given as a pad is, and is outside the box.
+    eval(&mut vm, "(progn (erase-buffer) (insert (room \"one\" :face 'room-card :extent 'inline :gap '(12 . 4))))");
+    let room = drawn(&mut vm).0.blocks[0].room;
+    assert_eq!((room.pad, room.gap), (Sides::default(), four(12, 4, 12, 4)));
+    // It counts where no box around has a pad.
+    let mut wide = |look: &str| {
+        eval(&mut vm, &format!("(progn (erase-buffer) (insert \"a\" (room \"one\" :face 'room-card :extent 'inline {look}) \"b\") (car (window-text-pixel-size)))")).parse::<i32>().unwrap()
+    };
+    assert_eq!(wide(":gap '(12 . 4)") - wide(""), 24);
     // From its category, as other properties.
     eval(&mut vm, "(progn (put 'room-kind 'romacs-block '(romacs-block :pad 8)) (erase-buffer) (insert (propertize \"one\n\" 'category 'room-kind)))");
     assert_eq!(sides(&mut vm), [four(8, 8, 8, 8)]);
@@ -74,6 +83,19 @@ fn an_overlay_s_box_moves_no_text_unless_it_has_a_pad() {
     assert_eq!(placed("(delete-overlay ov)"), card);
     // One with a pad has its say.
     assert_ne!(placed("(progn (move-overlay ov 5 24) (overlay-put ov 'romacs-block '(romacs-block :pad 1)))"), card);
+}
+
+/// Defect: the box under point drawn without its room while an overlay is
+/// anywhere in the buffer, over the text beside it.
+#[test]
+fn an_overlay_elsewhere_changes_no_box() {
+    let mut vm = session();
+    eval(&mut vm, r#"(insert "say " (room "one" :face 'room-card :extent 'inline :pad '(9 . 2) :gap 5) " two\n" (room "card\n" :face 'room-card :pad 8 :gap '(20 . 6)) "end\n")"#);
+    let blocks = |vm: &mut Vm| drawn(vm).0.blocks;
+    let alone = blocks(&mut vm);
+    assert_eq!(alone.len(), 2);
+    eval(&mut vm, "(overlay-put (make-overlay 9 11) 'romacs-block '(romacs-block :face region :extent inline))");
+    assert_eq!(blocks(&mut vm).into_iter().filter(|block| alone.contains(block)).count(), 2);
 }
 
 /// Defect: redisplay finds no room in the cards after a fold, takes point for
@@ -172,6 +194,26 @@ fn a_long_truncated_line_with_a_pad_is_converted_where_it_shows() {
     assert!((end.rows[0].height - end.rows[1].height - 6.0).abs() < 0.01, "{end:?}");
 }
 
+/// Defect: chips on a long scrolled line, whose room its plain text does not
+/// have, showing point beside the window or a gap at the end of the row.
+#[test]
+fn a_long_scrolled_line_of_chips_shows_point_and_fills_the_window() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (setq truncate-lines t) (dotimes (i 900) (insert (room (format "chip%d" i) :face 'room-card :extent 'inline :pad '(20 . 2) :gap '(6 . 0)) " ")) (goto-char 1))"#);
+    drawn(&mut vm);
+    for at in [400, 3000, 6000, 200] {
+        eval(&mut vm, &format!("(goto-char {at})"));
+        drawn(&mut vm);
+        let (window, end) = drawn(&mut vm);
+        assert!(window.hscroll.point_row > 0);
+        let x = end.point.unwrap().x;
+        assert!((0.0..1200.0).contains(&x), "{x} at {at}");
+        assert_eq!(eval(&mut vm, "(car (posn-x-y (posn-at-point)))"), format!("{x}"), "at {at}");
+        let last = eval(&mut vm, "(posn-point (posn-at-x-y 1190 10))").parse::<usize>().unwrap();
+        assert!(last > at && last < at + 200, "{last} at the end of the row of {at}");
+    }
+}
+
 /// Defect: a pad on one line making a measure of a few lines of a long text
 /// convert all of it.
 #[test]
@@ -217,6 +259,24 @@ fn a_window_ends_where_a_row_of_joined_lines_does() {
     }
 }
 
+/// Defect: a gap drawn inside a box that only paints, and none there when Lisp
+/// asks where the text is.
+#[test]
+fn a_box_that_only_paints_is_around_no_gap() {
+    let mut vm = session();
+    for (around, over) in [("(romacs-block :extent inline :face room-card) ", ""), ("", "(overlay-put (make-overlay 1 3) 'romacs-block '(romacs-block :extent inline :face room-card))")] {
+        eval(&mut vm, &format!("(progn (erase-buffer) (insert (propertize \"ab\" 'romacs-block '({around}(romacs-block :extent inline :gap (9 . 0) :pad (2 . 0)))) \" cd\") {over})"));
+        for (at, room) in [(1, 2.0), (3, 13.0)] {
+            eval(&mut vm, &format!("(goto-char {at})"));
+            let drawn = drawn(&mut vm).1.point.map(|place| place.x);
+            // An edit, after which the window as drawn answers nothing.
+            let asked = eval(&mut vm, "(progn (save-excursion (goto-char (point-max)) (insert \"x\") (delete-char -1)) (prin1-to-string (list (car (posn-x-y (posn-at-point))) (* (1- (point)) (default-font-width)))))");
+            let Some(drawn) = drawn else { panic!("point is not drawn") };
+            assert_eq!(asked, format!("\"({} {})\"", drawn, drawn - room), "at {at} {around:?} {over:?}");
+        }
+    }
+}
+
 /// Lines in boxes, nested and side by side, of a text and of overlays.
 const TEXTS: &str = r#"(progn
   (defun room-below (n) (setq room-dice (% (+ (* room-dice 1103515245) 12345) 2147483648)) (% (/ room-dice 65536) n))
@@ -231,9 +291,20 @@ const TEXTS: &str = r#"(progn
     (dotimes (_ 14)
       (let ((from (point)) (boxes (room-boxes (room-below 3))))
         (dotimes (_ (1+ (room-below 4)))
-          (dotimes (_ (room-pick '(0 1 4 40))) (insert (room-pick (if (= (% seed 4) 1) '("word " "two words ") '("word " "λόγος " "שלום " "two words " "αβ γδ ")))))
+          (dotimes (_ (room-pick '(0 1 4 40)))
+            (let ((at (point)))
+              (insert (room-pick (if (= (% seed 4) 1) '("word " "two words ") '("word " "λόγος " "שלום " "two words " "αβ γδ "))))
+              ;; A box in the line, over the word or the space after it too.
+              (when (zerop (room-below 4))
+                (put-text-property at (- (point) (room-below 2)) 'room-chip
+                                   (list 'romacs-block :id (cl-incf room-id) :face 'room-card :extent 'inline :pad (room-pad) :gap (room-pad))))))
           (insert "\n"))
         (when boxes (put-text-property from (point) 'romacs-block boxes))
+        (let ((at from))
+          (while (setq at (text-property-not-all at (point) 'room-chip nil))
+            (let ((to (next-single-property-change at 'room-chip nil (point))))
+              (put-text-property at to 'romacs-block (append boxes (list (get-text-property at 'room-chip))))
+              (setq at to))))
         (when (zerop (room-below 5))
           (overlay-put (make-overlay from (point)) 'romacs-block (list 'romacs-block :face 'room-card :pad (room-pad))))))
     ;; Half of the texts show a letter by another, which looks the same: with
@@ -270,11 +341,12 @@ fn lisp_finds_rows_and_letters_where_they_are_drawn() {
     let mut vm = session();
     eval(&mut vm, "(require 'cl-lib)");
     eval(&mut vm, TEXTS);
-    let mut roomy = 0;
+    let (mut roomy, mut chips) = (0, 0);
     for seed in 1..=40 {
         eval(&mut vm, &format!("(room-fill {seed})"));
         let (window, end) = drawn(&mut vm);
         roomy += window.blocks.iter().filter(|block| !block.room.pad.is_none()).count();
+        chips += window.blocks.iter().filter(|block| block.extent == Extent::Inline && block.room != BoxRoom::default()).count();
         // Window start is the buffer's, so a byte of the window is one of the text.
         let rows: Vec<_> = end.rows.iter().filter(|row| row.y + row.height <= end.body_height)
             .map(|row| format!("({} {} {})", window.text.utf8[..row.start].chars().count() + 1, row.y, row.height)).collect();
@@ -283,5 +355,5 @@ fn lisp_finds_rows_and_letters_where_they_are_drawn() {
             (prin1-to-string (append (room-differs rows) (progn (room-touch) (room-differs rows)))))"));
         assert_eq!(differs, "\"nil\"", "seed {seed} rows {rows} in {}", eval(&mut vm, "(prin1-to-string (list truncate-lines word-wrap (buffer-string)))"));
     }
-    assert!(roomy > 150, "{roomy}");
+    assert!(roomy > 150 && chips > 150, "{roomy} {chips}");
 }

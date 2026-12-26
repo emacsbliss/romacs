@@ -106,6 +106,7 @@ drew forgotten, its markers let go, its composer kept."
     (set-marker (romacs-agent-log-ask-end ask) nil))
   (dolist (owed romacs-agent-log--ended-asks) (set-marker (romacs-agent-log-owed-at owed) nil))
   (romacs-agent-log-ahead-forget)
+  (funcall romacs-agent-log-places-changed-function t)
   (romacs-agent-log-turns-forget)
   (romacs-agent-log-steps-forget)
   (romacs-agent-log-work-forget)
@@ -583,6 +584,7 @@ FROM, nil at the session's start."
           (goto-char (romacs-agent-log--begin-at from))
           (let ((at (point)))
             (insert text)
+            (funcall romacs-agent-log-places-changed-function t)
             (save-excursion (romacs-agent-log-work-adopt page at (copy-marker (point)))))
           ;; A rollback either side of the new page's start reaches over it.
           (romacs-agent-log-turns--dim-above (point)))))))

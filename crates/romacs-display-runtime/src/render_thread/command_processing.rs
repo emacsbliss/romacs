@@ -1,5 +1,5 @@
 use super::RenderApp;
-use crate::thread_comm::{AssetCommand, ClipboardCommand, LifecycleCommand, RenderCommand, WindowCommand};
+use crate::thread_comm::{AssetCommand, ClipboardCommand, LifecycleCommand, RenderCommand};
 
 impl RenderApp {
     /// During connection-only/GPU startup, configuration and frame lifecycle
@@ -25,7 +25,7 @@ impl RenderApp {
                     return true;
                 }
                 // Both startup paths must establish frame identity before GPU readiness.
-                RenderCommand::Window(window) if daemon || matches!(window, WindowCommand::RealizeFrame { .. }) => {
+                RenderCommand::Window(window) if window.during_startup(daemon) => {
                     self.handle_window(window);
                 }
                 RenderCommand::Config(command) if daemon => self.handle_config(command),
@@ -114,5 +114,24 @@ impl RenderApp {
                 self.comms.tell(crate::thread_comm::Fact::Reply { request, reply });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::thread_comm::{FrameRef, ThreadComms, WindowCommand};
+
+    #[test]
+    fn standalone_startup_applies_adopt_primary_frame_before_gpu_is_ready() {
+        let (emacs, render) = ThreadComms::new().split();
+        let mut app = RenderApp::new(render, 800, 600, "test".to_string());
+        emacs.cmd_tx.try_send(RenderCommand::Window(WindowCommand::AdoptPrimaryFrame {
+            frame: FrameRef::Frame(1),
+        })).unwrap();
+        assert!(app.comms.cmd_rx.has_startup_command_for(false));
+        assert!(!app.process_startup_commands());
+        assert_eq!(app.frame_windows.primary_event_frame_id(), 1);
+        assert!(app.startup_commands.is_empty());
     }
 }

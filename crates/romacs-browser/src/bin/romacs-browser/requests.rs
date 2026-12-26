@@ -90,20 +90,7 @@ fn carry(request: Request) {
             crate::prompts::cancel(page, crate::prompts::Which::Page);
             navigate(page, &url, load);
         }
-        Request::Go { page, go, load } => {
-            if go == Go::Stop {
-                hold(page, Event::Stopped);
-            } else {
-                crate::prompts::cancel(page, crate::prompts::Which::Page);
-            }
-            let mut by_cef = true;
-            state::with(|helper| helper.step(page, |entry| {
-                let end;
-                (by_cef, end) = entry.loads.go(go, load);
-                end
-            }));
-            if by_cef { go_to(page, go, load); }
-        }
+        Request::Go { page, go, load } => move_page(page, go, load),
         Request::Resize { page, viewport } => resize(page, viewport),
         Request::Watched { page, watched } => watch::set(page, watched),
         Request::Focus { page, focused } => {
@@ -344,6 +331,23 @@ wrap_navigation_entry_visitor! {
             0
         }
     }
+}
+
+fn move_page(page: u64, go: Go, load: u32) {
+    if go == Go::Stop {
+        hold(page, Event::Stopped);
+    } else {
+        crate::prompts::cancel(page, crate::prompts::Which::Page);
+    }
+    let mut by_cef = true;
+    let mut launch = false;
+    state::with(|helper| helper.step(page, |entry| {
+        let end;
+        (by_cef, end) = entry.loads.go(go, load);
+        launch = go == Go::Reload && entry.loads.ready();
+        end
+    }));
+    if by_cef { go_to(page, go, load); } else if launch { launch_bootstrap(page); }
 }
 
 fn go_to(page: u64, go: Go, load: u32) {

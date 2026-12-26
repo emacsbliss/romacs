@@ -380,6 +380,12 @@ one.  A filter that no order of the index answers reads the group."
     (cons (romacs-agent-tools--loaded-first summaries)
           (if active 0 (max 0 (- (plist-get window :total) stored))))))
 
+(defun romacs-agent-tools--failed-launch (child parent reason)
+  "Answer PARENT with REASON, reserving CHILD's end until the send finishes."
+  (when (and parent (romacs-agent-tools--claim-end child (romacs-agent-done-seq child) parent))
+    (setq romacs-mcp-deferred-expected-error reason))
+  (user-error "%s" reason))
+
 (defun romacs-agent-tools--started (child then &optional prompted)
   "A deferred answer: THEN's, once CHILD's supervisor is attached (or a
 per-turn harness, which has none between turns, is created), and, when
@@ -387,22 +393,21 @@ PROMPTED (a task started with its brief), once its supervisor has the
 brief: an editor stopped right after leaves no task that never had it.
 The call's failure when it never started, an end then answered, so it
 wakes no one besides."
-  (let ((next nil))
+  (let ((next nil) (parent (plist-get (romacs-agent-options child) :parent)))
     (romacs-mcp-defer
      (lambda ()
        (cond (next (funcall next))
              ((eq (romacs-agent-state child) 'unstarted)
-              (romacs-agent-tools--answer child (romacs-agent-done-seq child))
-              (user-error "Task %s (%s) did not start: %s" (romacs-agent-id child) (romacs-agent-title child)
-                          (romacs-agent-reply child)))
+              (romacs-agent-tools--failed-launch
+               child parent (format "Task %s (%s) did not start: %s" (romacs-agent-id child) (romacs-agent-title child)
+                                    (romacs-agent-reply child))))
              ;; Its harness gone before it had its brief: it never will.
              ((and prompted (not (romacs-agent--per-turn-p child)) (not (romacs-agent-input-seq child))
                    (eq (romacs-agent-state child) 'ended)
                    (not (process-live-p (romacs-agent-connection child))))
-              ;; The caller has the failure: its end wakes no one besides.
-              (romacs-agent-tools--answer child (romacs-agent-done-seq child))
-              (user-error "Task %s (%s) ended before it had its brief: %s" (romacs-agent-id child)
-                          (romacs-agent-title child) (or (romacs-agent-reply child) "its harness exited")))
+              (romacs-agent-tools--failed-launch
+               child parent (format "Task %s (%s) ended before it had its brief: %s" (romacs-agent-id child)
+                                    (romacs-agent-title child) (or (romacs-agent-reply child) "its harness exited"))))
              ((and (or (process-live-p (romacs-agent-connection child)) (romacs-agent--per-turn-p child)
                        (not (eq (romacs-agent-state child) 'starting)))
                    (or (not prompted) (romacs-agent--per-turn-p child) (romacs-agent-input-seq child)))

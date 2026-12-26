@@ -125,21 +125,42 @@ pub(crate) fn run(shared: &Shared) {
     }
 }
 
-/// The next job, waiting for one; when idle, first drops closed documents.
+#[derive(Debug, PartialEq, Eq)]
+enum Next<T> {
+    Wait,
+    Run(T),
+    Prune(u64, Option<T>),
+}
+
+fn next<T>(job: Option<T>, closed: u64, seen_closed: u64) -> Next<T> {
+    if closed == seen_closed {
+        job.map_or(Next::Wait, Next::Run)
+    } else {
+        Next::Prune(closed, job)
+    }
+}
+
+/// Drop closed handles outside the queue lock, even under sustained load.
 fn next_job(shared: &Shared, handles: &mut Handles) -> Option<Job> {
     let mut state = lock(&shared.state);
     loop {
         if state.stopping {
             return None;
         }
-        if let Some(job) = state.queue.pop() {
-            return Some(job);
+        match next(state.queue.pop(), state.closed, handles.seen_closed) {
+            Next::Run(job) => return Some(job),
+            Next::Prune(closed, job) => {
+                drop(state);
+                handles.prune(closed);
+                if job.is_some() {
+                    return job;
+                }
+                state = lock(&shared.state);
+            }
+            Next::Wait => {
+                state = shared.wake.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
         }
-        handles.prune(state.closed);
-        state = shared
-            .wake
-            .wait(state)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -152,6 +173,26 @@ mod tests {
         2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
         3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>> endobj\n\
         trailer <</Root 1 0 R>>\n";
+
+    #[test]
+    fn queued_work_does_not_delay_closed_handles() {
+        assert_eq!(next(Some("query"), 4, 3), Next::Prune(4, Some("query")));
+        assert_eq!(next(Some("query"), 4, 4), Next::Run("query"));
+        assert_eq!(next(None::<()>, 4, 3), Next::Prune(4, None));
+        assert_eq!(next(None::<()>, 4, 4), Next::Wait);
+
+        let shared = Shared::default();
+        let mut handles = Handles {
+            registry: Arc::clone(&shared.registry),
+            docs: HashMap::new(),
+            seen_closed: 0,
+        };
+        let job = Job { cancelled: Arc::new(AtomicBool::new(false)), work: Box::new(|_| {}) };
+        shared.push(Lane::Query, Some(DocId(2)), job);
+        shared.drop_doc(DocId(1));
+        assert!(next_job(&shared, &mut handles).is_some());
+        assert_eq!(handles.seen_closed, 1);
+    }
 
     #[test]
     fn an_idle_worker_looks_at_its_documents_only_after_a_close() {

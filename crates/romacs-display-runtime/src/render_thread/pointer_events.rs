@@ -361,7 +361,7 @@ impl RenderApp {
         }
         let Some(at) = at else { return };
         if number <= 5 {
-            let events = self.surface_pointers.button(self.lisp_hit(hit), number, pressed, self.modifiers_for(EventKind::Mouse));
+            let events = self.surface_pointers.button(window_id, self.lisp_hit(hit), number, pressed, self.modifiers_for(EventKind::Mouse));
             self.send_surface_pointer(events);
         }
         let travel = if pressed {

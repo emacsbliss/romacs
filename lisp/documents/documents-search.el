@@ -55,20 +55,25 @@
   "Look for TEXT from PAGE in BUFFER while SEEKING is its search; then on."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (when (eq seeking documents--seeking)
-        (let* ((first (if (> step 0) page (max 1 (- page documents--search-step -1))))
-               (last (if (> step 0) (min documents--pages (+ page documents--search-step -1)) page))
-               (hits (and (<= 1 first last documents--pages) (documents-query (list 'search first last text))))
-               (hits (if (> step 0) hits (let ((on (car (last hits)))) (and on (cl-remove-if-not (lambda (h) (= (car h) (car on))) hits))))))
-          (cond (hits (setq documents--seeking nil)
-                      (documents-mark (cl-remove-if-not (lambda (h) (= (car h) (caar hits))) hits))
-                      (message "%s: page %d" text (caar hits)))
-                ((not (<= 1 first last documents--pages))
-                 (setq documents--seeking nil)
-                 (message "No more %s" text))
-                (t (force-mode-line-update)
-                   (run-with-timer 0 nil #'documents--seek buffer seeking text
-                                   (if (> step 0) (1+ last) (1- first)) step))))))))
+      (when (and documents--pages (eq seeking documents--seeking))
+        (let ((first (if (> step 0) page (max 1 (- page documents--search-step -1))))
+              (last (if (> step 0) (min documents--pages (+ page documents--search-step -1)) page))
+              continued)
+          (unwind-protect
+              (if (not (<= 1 first last documents--pages))
+                  (message "No more %s" text)
+                (let ((hits (documents-query (list 'search first last text))))
+                  (when (and (buffer-live-p buffer) documents--pages (eq seeking documents--seeking))
+                    (if hits
+                        (let ((found (car (if (> step 0) (car hits) (car (last hits))))))
+                          (documents-mark (cl-remove-if-not (lambda (h) (= (car h) found)) hits))
+                          (message "%s: page %d" text found))
+                      (force-mode-line-update)
+                      (setq continued (run-with-timer 0 nil #'documents--seek buffer seeking text
+                                                      (if (> step 0) (1+ last) (1- first)) step))))))
+            (when (and (not continued) (buffer-live-p buffer) (eq seeking documents--seeking))
+              (setq documents--seeking nil)
+              (force-mode-line-update))))))))
 
 (provide 'documents-search)
 ;;; documents-search.el ends here

@@ -141,16 +141,23 @@ impl RenderApp {
     /// focus change, and the quit key, focus loss, occlusion or the
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
-        if let Some(reason) = escape_reason(event, self.modifiers)
-            && (reason == PointerResetReason::Quit || self.escapes_in(window_id))
-        {
-            let refusal = match reason {
-                PointerResetReason::Quit => "a quit came before the capture was taken",
-                PointerResetReason::FocusLost => "the window lost focus before the capture was taken",
-                _ => "the window disappeared before the capture was taken",
-            };
-            self.comms.cmd_rx.refuse_captures(&mut self.startup_commands, refusal);
-            self.release_pointer(reason);
+        if let Some(reason) = escape_reason(event, self.modifiers) {
+            let capture = self.surface_pointers.capture;
+            let release = reason == PointerResetReason::Quit || capture.is_some_and(|c| c.window_id == window_id);
+            let local = capture.is_none() && self.window_is_live(window_id);
+            if release || (local && !self.another_window_has_focus(window_id)) {
+                let refusal = match reason {
+                    PointerResetReason::Quit => "a quit came before the capture was taken",
+                    PointerResetReason::FocusLost => "the window lost focus before the capture was taken",
+                    _ => "the window disappeared before the capture was taken",
+                };
+                self.comms.cmd_rx.refuse_captures(&mut self.startup_commands, refusal);
+            }
+            if release {
+                self.release_pointer(reason);
+            } else if local {
+                self.release_window_presses(window_id, reason);
+            }
         }
         // Nothing waits when the release reset a capture or press.
         if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(false) | WindowEvent::Ime(winit::event::Ime::Commit(_))) {
@@ -158,17 +165,21 @@ impl RenderApp {
         }
     }
 
-    /// Whether the window's own escapes (all but the quit) end a capture or
-    /// a press: while captured, those of the capture's window, primary or
-    /// not; else the primary's.
-    fn escapes_in(&self, window_id: WindowId) -> bool {
-        match self.surface_pointers.capture {
-            Some(capture) => capture.window_id == window_id,
-            // A retired primary can still send Destroyed after its replacement
-            // has requested a grab. During startup the GPU owns the native id.
-            None => self.frame_windows.is_primary_winit(window_id)
-                || self.gpu_startup.as_ref().is_some_and(|startup| startup.pending.window_id() == window_id),
-        }
+    pub(super) fn release_window_presses(&mut self, window: WindowId, reason: PointerResetReason) {
+        let events = self.surface_pointers.reset_presses(Some(window), reason);
+        self.send_surface_pointer(events);
+    }
+
+    fn window_is_live(&self, window: WindowId) -> bool {
+        self.frame_windows.event_frame_for_winit(window).is_some()
+            || self.gpu_startup.as_ref().is_some_and(|startup| startup.pending.window_id() == window)
+    }
+
+    fn another_window_has_focus(&self, window: WindowId) -> bool {
+        let frames = &self.frame_windows;
+        frames.winit_to_emacs.keys().copied().chain(frames.primary_winit_id).any(|id| {
+            id != window && frames.get_by_winit(id).is_some_and(|ws| ws.render.cursor.focused())
+        })
     }
 
     /// Pointing DEVICE moved DELTA, raw: while captured, relative motion

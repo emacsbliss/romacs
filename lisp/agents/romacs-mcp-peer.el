@@ -253,6 +253,9 @@ handle whose peer has gone answers nothing."
 
 ;;; Deferred calls
 
+(defvar romacs-mcp-deferred-expected-error nil
+  "A poll's intended user-error message, when that error is its result.")
+
 (defvar romacs-mcp-deferred-finish-function nil
   "Set by a poll to receive whether its original result went to a live peer.
 Called once as that poll unwinds, even on cancellation or error.")
@@ -302,7 +305,7 @@ inner one's).  Outside a poll, nothing."
   "Own ENTRY across waits.  Coalesce wakes until its poll returns."
   (pcase-let ((`(,request ,id ,poll ,modern . ,_) entry)
               (romacs-mcp--polling entry) (romacs-mcp-deferred-finish-function nil)
-              (failed nil) (done nil) (sent nil))
+              (romacs-mcp-deferred-expected-error nil) (failed nil) (done nil) (sent nil))
     (unwind-protect
         (progn
           (while (and (not done) (or (eq (nth 2 entry) poll) (eq (nth 2 entry) :again)))
@@ -310,7 +313,7 @@ inner one's).  Outside a poll, nothing."
             (setq done
                   (condition-case failure (with-local-quit (funcall poll))
                     ((error quit)
-                     (setq failed t)
+                     (setq failed failure)
                      (let ((params (gethash "params" (plist-get request :message))))
                        (when (hash-table-p params)
                          (romacs-mcp--failed (plist-get request :peer) (gethash "name" params)
@@ -319,11 +322,15 @@ inner one's).  Outside a poll, nothing."
                      (list (error-message-string failure))))))
           (when (and done (not (eq (nth 2 entry) :retired)))
             (romacs-mcp--retire-deferred entry)
-            (let ((result (romacs-mcp--result (car done) failed modern)))
+            (let ((result (romacs-mcp--result (car done) (and failed t) modern)))
               (setq sent (romacs-mcp--send request (romacs-agent-rpc-result id result))))))
       (unless (eq (nth 2 entry) :retired) (setf (nth 2 entry) poll))
       (when romacs-mcp-deferred-finish-function
-        (condition-case err (funcall romacs-mcp-deferred-finish-function (and sent (not failed)))
+        (condition-case err
+            (funcall romacs-mcp-deferred-finish-function
+                     (and sent (if romacs-mcp-deferred-expected-error
+                                   (equal failed (list 'user-error romacs-mcp-deferred-expected-error))
+                                 (not failed))))
           ((error quit) (message "MCP deferred finish: %s" (error-message-string err))))))))
 
 (defun romacs-mcp--poll-deferred (&optional which)

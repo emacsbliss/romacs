@@ -18,6 +18,7 @@
 //! frame it may have spoiled. Only recovery failing
 //! [`MAX_FAILED_RECOVERIES`] times in a row ends the session.
 
+use romacs_display_protocol::frame_time::EventTime;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,6 +54,13 @@ fn first_seen(seen: &std::sync::Mutex<Vec<String>>, description: &str) -> bool {
     if seen.len() >= 32 || seen.iter().any(|known| known == description) { return false; }
     seen.push(description.to_owned());
     true
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Recovery {
+    Continue,
+    Wait(EventTime),
+    Rebuild,
 }
 
 /// Shared device-lost latch plus the consecutive surface-Lost streak.
@@ -131,6 +139,20 @@ impl DeviceLossDetector {
         self.failed_recoveries >= MAX_FAILED_RECOVERIES
     }
 
+    pub(super) fn recovery(&mut self, starting: bool, now: EventTime) -> Recovery {
+        // A pending startup owns the next device. Neither back off its
+        // polling nor consume the loss until startup succeeds or ends.
+        if starting {
+            Recovery::Continue
+        } else if let Some(at) = self.retry_wait(now) {
+            Recovery::Wait(at)
+        } else if self.take() {
+            Recovery::Rebuild
+        } else {
+            Recovery::Continue
+        }
+    }
+
     /// When a latched loss may next be rebuilt, if not yet at NOW.
     pub(super) fn retry_wait(
         &self,
@@ -157,10 +179,10 @@ impl DeviceLossDetector {
 
     /// A new device is up, whichever way it came: no rebuild has failed
     /// since. True, once, when it replaces a lost one.
-    pub(super) fn installed(&mut self) -> bool {
-        self.failed_recoveries = 0;
-        self.retry_at = None;
-        std::mem::take(&mut self.reset_owed)
+    pub(super) fn installed(&mut self, next: Self) -> bool {
+        // Retire the old callbacks with their latch. A loss already
+        // reported by the new device during installation still counts.
+        std::mem::replace(self, next).reset_owed
     }
 
     /// Record one `CurrentSurfaceTexture::Lost` acquisition. Returns true

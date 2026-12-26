@@ -5,10 +5,7 @@
 ;;; Commentary:
 ;; The pure half of `org-table-display': theme-derived table faces, inline
 ;; cell markup, column widths solved for a budget, rows rendered as
-;; propertized display strings, and the boxes they stand on.  A table is one
-;; card with a hairline between its columns; its header, every other row and
-;; the row at point have a box of their own in it.  The boxes paint, the
-;; rows' text has no background.  No buffer, window or overlay state.
+;; propertized display strings.  No buffer, window or overlay state.
 
 ;;; Code:
 
@@ -33,12 +30,8 @@
 
 (defface romacs-org-table-header '((t :inherit bold)) "A header's text in a styled Org table.")
 (defface romacs-org-table-cell '((t :inherit default)) "Default foreground for styled Org table body cells.")
-(defface romacs-org-table-rule '((t :inherit romacs-ui-rule)) "The outline of a styled Org table, and the lines in it.")
 (defface romacs-org-table-arrow '((t :inherit romacs-ui-rule-label)) "Prettified directional arrow inside a styled Org table cell.")
 
-;; Drawn as boxes: their backgrounds alone show.
-(defface romacs-org-table-row-header '((t :inherit romacs-ui-surface)) "The box of an Org table's header row.")
-(defface romacs-org-table-row-alt '((t :inherit romacs-ui-surface)) "The box of every other row of an Org table.")
 (defface romacs-org-table-row-active '((t :inherit romacs-ui-surface-selected)) "The box of the Org table row at point.")
 
 (defun romacs-org-table--step-bg (bg fg dark-step dark-floor light-step hue chroma)
@@ -54,38 +47,17 @@
       (setq step (* step 0.8)))
     tint))
 
-(defun romacs-org-table--mix-step (bg fg dark-frac light-frac &optional min-dark-l)
-  "Mix BG toward FG by DARK-FRAC on dark themes or LIGHT-FRAC on light ones.
-Preserves BG's undertone; on near-black dark themes enforces MIN-DARK-L
-in Oklch lightness so bands stay visible on pure-black backgrounds."
-  (let* ((l (car (romacs-color-oklab bg))) (dark (< l 0.5))
-         (frac (if dark dark-frac light-frac))
-         (floor (min 7.0 (* 0.85 (romacs-color-contrast fg bg))))
-         (tint (romacs-color-mix bg fg frac)))
-    (when (and dark min-dark-l)
-      (while (and (< (car (romacs-color-oklab tint)) min-dark-l) (< frac 0.30))
-        (setq frac (+ frac 0.015) tint (romacs-color-mix bg fg frac))))
-    (while (and (< (romacs-color-contrast fg tint) floor) (> frac 0.015))
-      (setq frac (* frac 0.8) tint (romacs-color-mix bg fg frac)))
-    tint))
-
 (defun romacs-org-table-faces-derive (colours)
   "Pure table face specs ((FACE . ATTRS) ...) derived from COLOURS plist."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (accent (plist-get colours :accent)))
     (when (and bg fg)
       (let* ((hue (romacs-ui-faces--hue accent))
-             (header-bg (romacs-org-table--mix-step bg fg 0.14 0.12 0.23))
-             (alt-bg (romacs-org-table--mix-step bg fg 0.075 0.07 0.185))
              (active-bg (romacs-org-table--step-bg bg fg 0.055 0.20 -0.042 hue 0.042))
-             (header-fg (romacs-ui-faces--on (or accent fg) (list header-bg) 7.0))
-             (cell-fg (romacs-ui-faces--on fg (list bg alt-bg active-bg) 7.0))
-             (rule-col (romacs-ui-faces--on (romacs-color-mix bg fg 0.24) (list bg alt-bg header-bg) 1.6)))
+             (header-fg (romacs-ui-faces--on (or accent fg) (list bg) 7.0))
+             (cell-fg (romacs-ui-faces--on fg (list bg active-bg) 7.0)))
         `((romacs-org-table-header :foreground ,header-fg :weight bold)
           (romacs-org-table-cell :foreground ,cell-fg)
-          (romacs-org-table-row-header :background ,header-bg)
-          (romacs-org-table-row-alt :background ,alt-bg)
-          (romacs-org-table-row-active :background ,active-bg)
-          (romacs-org-table-rule :foreground ,rule-col))))))
+          (romacs-org-table-row-active :background ,active-bg))))))
 
 (defun romacs-org-table-faces-refresh (&rest _)
   "Refresh derived Org table surface faces for the current theme."
@@ -327,7 +299,7 @@ columns moves no cell after it."
 
 (defun romacs-org-table-render-row (cells widths &optional kind indent right places)
   "Render formatted CELLS into WIDTHS as a (possibly multi-line) display string.
-KIND is `header', `alt' or nil.  INDENT is leading whitespace, RIGHT
+KIND is `header' or nil.  INDENT is leading whitespace, RIGHT
 per-column right alignment flags, PLACES where in pixels the cell after
 each starts."
   (let* ((wrapped (cl-mapcar #'romacs-org-table-wrap-cell cells widths))
@@ -344,25 +316,9 @@ each starts."
   "Total display column width of a rendered table for column WIDTHS."
   (+ (apply #'+ widths) (romacs-org-table--overhead (length widths))))
 
-(defun romacs-org-table-look (widths left unit)
-  "How a table with columns of WIDTHS, LEFT columns in, stands in a window
-whose text's columns are UNIT pixels wide: (CARD . PLACES).  CARD is its
-`romacs-ui-table-box', with a line in the middle of the space before each
-column.  PLACES are where the cell after each starts, in pixels."
-  (let ((half (/ (length (romacs-org-table--gutter (length widths))) 2.0))
-        (starts (cl-loop for start in (cdr (romacs-org-table--starts widths)) collect (+ left start))))
-    (cons (romacs-ui-table-box (cl-loop for start in (butlast starts) collect (list (* unit (- start half))))
-                               :face 'romacs-org-table-rule :left (list (* unit left)) :filled t)
-          (cl-loop for start in starts collect (* unit start)))))
-
-(defun romacs-org-table-row-block (look &optional kind ruled)
-  "The `romacs-block' of a row of KIND in a table of LOOK: `header', `alt',
-`active' at point, or nil.  A line goes under one RULED."
-  (romacs-ui-table-row (car look) :ruled ruled
-                       :fill (pcase kind
-                               ('header 'romacs-org-table-row-header)
-                               ('alt 'romacs-org-table-row-alt)
-                               ('active 'romacs-org-table-row-active))))
+(defun romacs-org-table-places (widths left unit)
+  "Pixel starts after each cell of WIDTHS, LEFT columns in, UNIT pixels each."
+  (cl-loop for start in (cdr (romacs-org-table--starts widths)) collect (* unit (+ left start))))
 
 (provide 'org-table-display-render)
 ;;; org-table-display-render.el ends here
