@@ -182,7 +182,7 @@ mod tests {
 
     fn block(bytes: std::ops::Range<usize>, depth: u8, room: BoxRoom) -> Block {
         Block { bytes, depth, room, face: None, edge: false, rail: None, extent: Extent::Full, radius: 0.0, left: 0.0, inset_right: 0.0,
-            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }
+            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], moves: None }
     }
 
     fn pad(side: u16) -> BoxRoom { BoxRoom { pad: Sides { left: side, top: side, right: side, bottom: side }, ..BoxRoom::default() } }

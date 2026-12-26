@@ -66,8 +66,8 @@ impl Vm {
         Ok(asked || self.asks_room(self.conses().find_plist_value(self.textget_variables_in(buffer).1, |name| name == key)?))
     }
 
-    /// Whether a box VALUE lists gives a `:pad`, and is no selection's, which
-    /// keeps none. Nothing is copied but a selection's: a question asks this
+    /// Whether a box VALUE lists gives a `:pad`, and does not move, as what
+    /// does keeps none. Nothing is copied: a question asks this
     /// of every box in its text.
     pub(super) fn asks_room(&self, value: Value) -> bool {
         let pad = Value::reference(self.known_captured(Known::KeyPad) + 1, 7);
@@ -76,7 +76,7 @@ impl Vm {
             for _ in 0..2 * MEMBERS.len() {
                 let Some((name, rest)) = self.cons_pair_if(plist) else { return false };
                 let Some((value, rest)) = self.cons_pair_if(rest) else { return false };
-                if value != Value::NIL && name == pad { return !self.selects(spec); }
+                if value != Value::NIL && name == pad { return self.motion(spec).is_none(); }
                 plist = rest;
             }
             false

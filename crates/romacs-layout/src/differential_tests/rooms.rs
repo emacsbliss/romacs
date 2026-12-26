@@ -20,7 +20,7 @@ fn nest(rng: &mut Rng, text: &str, bytes: std::ops::Range<usize>, depth: u8, blo
             blocks.push(Block { bytes: starts[at]..to, depth, face: rng.chance(60).then_some(FaceHandle(1)), edge: rng.chance(50), rail: None,
                 extent: *rng.pick(&[Extent::Full, Extent::Fit]), radius: 4.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]),
                 room: BoxRoom { pad: sides(rng), ..BoxRoom::default() }, columns: vec![], rule: None,
-                open: [at == 0 && rng.chance(10), end == starts.len() && rng.chance(10)], selected: None });
+                open: [at == 0 && rng.chance(10), end == starts.len() && rng.chance(10)], moves: None });
             nest(rng, text, starts[at]..to, depth + 1, blocks);
         }
         at = end;

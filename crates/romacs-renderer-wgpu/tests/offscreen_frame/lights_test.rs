@@ -1,0 +1,82 @@
+//! Light on boxes (`BoxLight`): what it lies on and under, what a frame of it
+//! costs, and the frames it asks for.
+use super::blocks_test::{BAND, BASE, RAIL, TEXT, block, frame};
+use super::films_test::grid;
+use super::*;
+use romacs_display_protocol::call_count;
+use romacs_display_protocol::frame_glyphs::BoxLight;
+use romacs_display_protocol::types::Rect;
+use romacs_motion::{Ask, Glow, Lit, Once};
+use romacs_renderer_wgpu::renderer::PlayTime;
+use romacs_renderer_wgpu::{RowCache, cost};
+use std::sync::Arc;
+use std::time::Duration;
+
+const MS: Duration = Duration::from_millis(1);
+
+/// Light over BOUNDS, all of its colour at first and none at 300 ms.
+fn light(bounds: Rect, once: Option<Duration>) -> BoxLight {
+    let glow = Arc::new(Glow::new(MS * 300, &[(0.0, 1.0), (1.0, 0.0)]).unwrap());
+    let shape = block(bounds);
+    BoxLight { bounds, clip: shape.clip, radius: 0.0, within: None, colour: RAIL, lit: Lit { glow, once: once.map(|start| Once { start, length: MS * 300 }) } }
+}
+
+/// SHOWN through ROWS at AT, on a frame LEAVING or not: its pixels, the lights drawn and in how many
+/// draws, the glyphs walked, and what they ask for.
+fn draw(h: &mut Harness, rows: &mut RowCache, shown: &FrameGlyphBuffer, (at, leaving): (Duration, bool)) -> (Vec<u8>, [u64; 3], Ask) {
+    let counts = || [cost::LIGHT_BOXES, cost::LIGHT_DRAWS, cost::GLYPHS_WALKED].map(call_count::of);
+    h.renderer.set_scale_factor(1.0);
+    h.atlas.set_current_frame_fonts(shown.font_bindings());
+    h.renderer.set_play_time(PlayTime { grid: grid(), at, clock: at, moving: true });
+    h.renderer.draw_leaving(leaving);
+    let ((texture, view), before) = (make_tex(&h.renderer, "lights"), counts());
+    h.renderer.render_frame_rows(&view, shown, &mut h.atlas, rows, mapping_for_scale(shown, W, H, 1.0), true);
+    let after = counts();
+    (read_tex(&h.renderer, &texture), std::array::from_fn(|at| after[at] - before[at]), h.renderer.take_play_waits().lights)
+}
+
+/// Light lies over a face's own background, which hides a box, and under the
+/// text. Twenty are one draw, and a frame that only they changed in walks no
+/// glyph and leaves what they lit as it was.
+#[test]
+fn light_lies_over_the_backgrounds_and_under_the_text() {
+    let mut h = try_harness().expect("light needs a GPU adapter");
+    let mut shown = frame(1.0, &TEXT, &[]);
+    shown.layout_identity = 7;
+    let (dark, ..) = draw(&mut h, &mut RowCache::default(), &shown, (Duration::ZERO, false));
+    shown.glows.lights = (0..20).map(|at| light(Rect::new(4.0 + px::count(at) * 4.4, 10.0, 4.4, 10.0), Some(Duration::ZERO))).collect();
+    let mut rows = RowCache::default();
+    let (lit, cost, ask) = draw(&mut h, &mut rows, &shown, (Duration::ZERO, false));
+    assert_eq!((&cost[..2], ask), (&[20, 1][..], Ask { every: true, change: None }));
+    let colour = |pixels: &[u8], x, y| px(pixels, x, y).map(|v| if v > 128 { 255 } else { 0 });
+    let of = |color: Color| [color.r, color.g, color.b, 1.0].map(|v| if v > 0.5 { 255 } else { 0 });
+    assert_eq!([colour(&lit, 50, 15), colour(&lit, 80, 15), colour(&lit, 50, 5)], [of(RAIL), of(RAIL), of(BASE)]);
+    assert_eq!(colour(&dark, 80, 15), of(BAND));
+    let ink = |pixels: &[u8]| (4..40).flat_map(|x| (10..20).map(move |y| (x, y))).filter(|&(x, y)| px(pixels, x, y)[1] > 60).count();
+    assert!(ink(&dark) > 20 && ink(&lit) == ink(&dark), "the text is as it was: {} of {}", ink(&lit), ink(&dark));
+    let (later, cost, _) = draw(&mut h, &mut rows, &shown, (MS * 200, false));
+    assert_eq!(cost, [20, 1, 0]);
+    assert!((60..200).contains(&px(&later, 50, 15)[0]), "a third of it is left: {}", px(&later, 50, 15)[0]);
+    let (over, cost, ask) = draw(&mut h, &mut rows, &shown, (MS * 300, false));
+    assert!(over == dark && cost == [0; 3] && ask == Ask::default(), "{cost:?}, {ask:?}");
+}
+
+/// What no pixel shows of, and what a frame that is leaving shows, asks for
+/// no frame. Defect: a flash scrolled away held the display's rate.
+#[test]
+fn light_out_of_sight_asks_for_nothing() {
+    let mut h = try_harness().expect("light needs a GPU adapter");
+    let mut asked = |light, leaving| {
+        let mut shown = frame(1.0, &TEXT, &[]);
+        shown.glows.lights = vec![light];
+        draw(&mut h, &mut RowCache::default(), &shown, (Duration::ZERO, leaving)).2
+    };
+    let (seen, above) = (Rect::new(10.0, 10.0, 30.0, 10.0), Rect::new(10.0, -20.0, 30.0, 10.0));
+    for once in [None, Some(Duration::ZERO)] {
+        let under_another_window = BoxLight { clip: Rect::new(60.0, 0.0, 20.0, 40.0), ..light(seen, once) };
+        assert_ne!(asked(light(seen, once), false), Ask::default());
+        assert_eq!(asked(light(above, once), false), Ask::default(), "off the frame");
+        assert_eq!(asked(under_another_window, false), Ask::default(), "out of its window, on the frame");
+        assert_eq!(asked(light(seen, once), true), Ask::default(), "on a frame that is leaving");
+    }
+}
