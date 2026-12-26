@@ -224,7 +224,7 @@ impl WgpuRenderer {
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
         let pass = super::glyph_pass::begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));
-        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
+        let mut ctx = FramePassCtx { pass, ink_only: false, params: &params, pipes: PassPipelines::new(&self.pipelines) };
         let mut stats = self.draw_glyph_layers(&mut ctx, layers, glyph_atlas);
         drop(ctx);
         stats.buffers_created = usize::try_from(self.arenas.buffers_created_since_snapshot())

@@ -54,6 +54,8 @@ pub(super) struct ChildContent {
     pub(crate) offset: (f32, f32),
     /// The opacity every colour the content draws is scaled by.
     pub(crate) alpha: f32,
+    /// Omit zero-alpha replacement fills on a shared destination.
+    pub(super) ink_only: bool,
     /// The device-pixel rect the content may touch.
     pub(super) scissor: Option<SurfaceScissor>,
     /// The rounded box the content is cut to, if any.
@@ -221,7 +223,7 @@ impl WgpuRenderer {
         let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
-        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
+        let mut ctx = FramePassCtx { pass, ink_only: content.ink_only, params: &params, pipes: PassPipelines::new(&self.pipelines) };
         let stats = self.draw_glyph_layers(&mut ctx, layers, atlas);
         drop(ctx);
         stats.log_if_enabled();
@@ -258,6 +260,7 @@ impl WgpuRenderer {
             surface: (surface_width, surface_height),
             offset: (offset_x, offset_y),
             alpha: content_alpha,
+            ink_only: false,
             scissor,
             clip: (clip_corner_radius > 0.0).then(|| RoundedClip {
                 rect: Rect::new(offset_x, offset_y, frame.width, frame.height),

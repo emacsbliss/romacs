@@ -65,17 +65,45 @@ fn child_alpha(alpha: f32) -> f32 {
     }
 }
 
-fn needs_picture(child: &FrameGlyphBuffer, alpha: f32) -> bool {
-    !super::is_opaque(child.background_alpha) || !super::is_opaque(alpha)
-}
-
 impl<'a> PreparedChildFrame<'a> {
+    /// A fade scales the whole drawing once. A background alone blends
+    /// straight onto the parent. Other backgrounds (windows, faces, blocks)
+    /// *replace* the frame fill at its alpha, so a partially filled frame
+    /// with such content needs its own destination. On a clear page with
+    /// only ink, zero-alpha backgrounds can simply be omitted.
+    #[must_use]
+    pub fn needs_picture(child: &FrameGlyphBuffer, alpha: f32) -> bool {
+        if !super::is_opaque(child_alpha(alpha)) {
+            return true;
+        }
+        let fill = child.background_alpha;
+        if super::is_opaque(fill) {
+            return false;
+        }
+        if !child.rounded_fills.is_empty() {
+            return true;
+        }
+        if fill != 0.0 {
+            return !child.is_empty() || !child.blocks.is_empty();
+        }
+        // A selected row's face can erase the edge of its own box,
+        // and a nested fill can erase the edge or rail of an outer box.
+        if child.blocks.iter().any(|b| b.selected.is_some() || (b.depth > 0 && b.fill.is_some())) {
+            return true;
+        }
+        let layer = &child.layer;
+        // A theme supplies glow_light even to layers without a glow.
+        let decorated = child.border_width > 0.0 || layer.radius > 0.0 || layer.outline.is_some()
+            || layer.shadow.is_some() || layer.glow.is_some() || layer.ground.is_some();
+        decorated && (!child.is_empty() || !child.blocks.is_empty())
+    }
+
     /// Validate pre-admitted resources without allocating or drawing anything.
     /// Opacity and frame payload travel with the proof, so the draw cannot
     /// independently replace them with inputs requiring unreserved resources.
     ///
     /// # Errors
-    /// Translucent children require a scratch picture matching the target size.
+    /// Isolated children require a scratch picture matching the target size.
     pub fn new(
         child: &'a FrameGlyphBuffer,
         alpha: f32,
@@ -83,7 +111,7 @@ impl<'a> PreparedChildFrame<'a> {
         picture: Option<&'a super::SnapshotLease>,
     ) -> Result<Self, ChildPreparationError> {
         let alpha = child_alpha(alpha);
-        let composition = if needs_picture(child, alpha) {
+        let composition = if PreparedChildFrame::needs_picture(child, alpha) {
             let picture = picture.ok_or(ChildPreparationError::MissingPicture)?;
             if picture.size() != size {
                 return Err(ChildPreparationError::WrongSize);
@@ -185,21 +213,26 @@ impl ChildChrome<'_> {
         (!light.is_empty()).then_some(Layer::Outline(light))
     }
 
-    fn drop_shadow(&self) -> Layer {
-        let mut vertices = Vec::new();
-        if let Some(shadow) = &self.shadow {
-            let (x, y) = self.offset;
-            let (width, height) = (self.child.width, self.child.height);
-            for layer in (1..=shadow.layers).rev() {
-                let off = px::of(layer) * shadow.offset;
-                let opacity = shadow.opacity * (1.0 - px::of(layer - 1) / px::of(shadow.layers));
-                let shade = Color::new(0.0, 0.0, 0.0, opacity);
-                add_rect(&mut vertices, x + off, y + height, width, off, &shade);
-                add_rect(&mut vertices, x + width, y + off, off, height, &shade);
-                add_rect(&mut vertices, x + width, y + height, off, off, &shade);
-            }
+    fn drop_shadow(&self, scissor: SurfaceScissor, scale: f32) -> Option<Layer> {
+        // These strips start at the outer edges. Most child clips stop
+        // there too. Keep strips when a fractional edge lets pixels through.
+        let shadow = self.shadow.as_ref()?;
+        let (x, y) = self.offset;
+        let (width, height) = (self.child.width, self.child.height);
+        let bounds = scissor.bounds();
+        if shadow.offset >= 0.0 && bounds.right() <= (x + width) * scale && bounds.bottom() <= (y + height) * scale {
+            return None;
         }
-        Layer::Solid(vertices)
+        let mut vertices = Vec::new();
+        for layer in (1..=shadow.layers).rev() {
+            let off = px::of(layer) * shadow.offset;
+            let opacity = shadow.opacity * (1.0 - px::of(layer - 1) / px::of(shadow.layers));
+            let shade = Color::new(0.0, 0.0, 0.0, opacity);
+            add_rect(&mut vertices, x + off, y + height, width, off, &shade);
+            add_rect(&mut vertices, x + width, y + off, off, height, &shade);
+            add_rect(&mut vertices, x + width, y + height, off, off, &shade);
+        }
+        Some(Layer::Solid(vertices))
     }
 
     fn rounded(&self, thickness: f32, color: &Color) -> Vec<RoundedRectVertex> {
@@ -218,18 +251,19 @@ impl ChildChrome<'_> {
         vertices
     }
 
-    fn background(&self) -> Layer {
+    fn background(&self) -> Option<Layer> {
+        if self.child.background_alpha == 0.0 { return None; }
         let color = Color {
             a: self.child.background_alpha,
             ..self.child.background
         };
         if self.radius > 0.0 {
-            Layer::Fill(self.rounded(0.0, &color))
+            Some(Layer::Fill(self.rounded(0.0, &color)))
         } else {
             let mut vertices = Vec::with_capacity(6);
             let (x, y) = self.offset;
             add_rect(&mut vertices, x, y, self.child.width, self.child.height, &color);
-            Layer::Solid(vertices)
+            Some(Layer::Solid(vertices))
         }
     }
 
@@ -285,7 +319,7 @@ impl WgpuRenderer {
         let size = super::SnapshotSize::new(surface_width, surface_height)
             .expect("child target dimensions are nonzero");
         let alpha = child_alpha(alpha);
-        let picture = if needs_picture(child, alpha) {
+        let picture = if PreparedChildFrame::needs_picture(child, alpha) {
             Some(self.acquire_snapshot(size)?)
         } else {
             None
@@ -333,11 +367,7 @@ impl WgpuRenderer {
         shadow_offset: f32,
         shadow_opacity: f32,
     ) {
-        let PreparedChildFrame {
-            child,
-            size,
-            composition,
-        } = prepared;
+        let PreparedChildFrame { child, size, composition } = prepared;
         let target = match composition {
             ChildComposition::Picture { picture, .. } => {
                 self.clear_child_picture(picture.view());
@@ -357,16 +387,18 @@ impl WgpuRenderer {
                 opacity: shadow_opacity,
             }),
         };
-        let logical = [
-            px::of(size.width()) / self.scale_factor,
-            px::of(size.height()) / self.scale_factor,
-        ];
-        if let Some(scissor) = child_scissor(clip_in_root, self.scale_factor, size.width(), size.height()) {
+        let logical = [px::of(size.width()) / self.scale_factor, px::of(size.height()) / self.scale_factor];
+        let scissor = child_scissor(clip_in_root, self.scale_factor, size.width(), size.height());
+        if let Some(scissor) = scissor {
             self.child_chrome(target, logical, &chrome, scissor);
+        }
+        if let Some(scissor) = scissor
+            && (!child.is_empty() || !child.window_cursors.is_empty() || !child.blocks.is_empty() || !child.rounded_fills.is_empty()) {
             let content = ChildContent {
                 surface,
                 offset,
                 alpha: 1.0,
+                ink_only: child.background_alpha == 0.0 && matches!(composition, ChildComposition::Direct),
                 scissor: Some(scissor),
                 clip: (chrome.radius > 0.0).then(|| content_clip(child, offset, chrome.radius)),
             };
@@ -460,17 +492,19 @@ impl WgpuRenderer {
             }
             self.submit_commands([encoder.finish()]);
         }
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Child Frame Chrome Encoder"),
-            });
-        let mut paint =
-            |label, layer| self.child_layer(&mut encoder, view, label, &draw, Some(scissor), &layer);
-        paint("Child Frame Chrome Pass", chrome.drop_shadow());
-        paint("Child Frame BG Pass", chrome.background());
-        if let Some(border) = chrome.border() {
-            paint("Child Frame Border Pass", border);
+        let layers = [
+            ("Child Frame Chrome Pass", chrome.drop_shadow(scissor, self.scale_factor)),
+            ("Child Frame BG Pass", chrome.background()),
+            ("Child Frame Border Pass", chrome.border()),
+        ];
+        if layers.iter().all(|(_, layer)| layer.is_none()) { return; }
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Child Frame Chrome Encoder"),
+        });
+        for (label, layer) in &layers {
+            if let Some(layer) = layer {
+                self.child_layer(&mut encoder, view, label, &draw, Some(scissor), layer);
+            }
         }
         self.submit_commands([encoder.finish()]);
     }
