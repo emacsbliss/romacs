@@ -3507,7 +3507,7 @@ as an argument limits undo to changes within the current region."
                                 (if (or undo-no-redo (not equiv))
                                     "Undo" "Redo")
                                 (if undo-in-region " in region" ""))))
-      (when (and (consp equiv) undo-no-redo)
+      (when (and (or (consp equiv) (eq equiv t)) undo-no-redo)
 	;; The equiv entry might point to another redo record if we have done
 	;; undo-redo-undo-redo-... so skip to the very last equiv.
 	(while (let ((next (gethash equiv undo-equiv-table)))
@@ -3884,8 +3884,11 @@ list can be applied to the current buffer."
         undo-elt)
     (while ulist
       (when undo-no-redo
-        (while (consp (gethash ulist undo-equiv-table))
-          (setq ulist (gethash ulist undo-equiv-table))))
+        (let (equiv)
+          (while (or (consp (setq equiv (gethash ulist undo-equiv-table)))
+                     (eq equiv t))
+            ;; t stands for the start of the list.
+            (setq ulist (and (consp equiv) equiv)))))
       (setq undo-elt (car ulist))
       (cond
        ((null undo-elt)
