@@ -134,14 +134,16 @@ SPEC is `(:lines FROM . TO)' or `(:function NAME)'."
     (`(:function ,name) (format "-L:%s:%s" name file))
     (_ (error "Invalid region history spec: %S" spec))))
 
-(defun vc-git--history-run-log (root file spec on-commit on-done)
-  "Stream `git log -L' for FILE and SPEC in ROOT; return a stopper."
+(defun vc-git--history-run-log (root file spec on-commit on-done &optional revision)
+  "Stream `git log -L' for FILE and SPEC in ROOT from REVISION (nil: HEAD);
+return a stopper."
   (let ((rest ""))
     (vc-git--async
      root
-     (list "log" "--no-color" "--no-show-signature" "--decorate=full"
-           (concat "--format=" vc-git--history-format)
-           (vc-git--history-arg file spec))
+     (append (list "log" "--no-color" "--no-show-signature" "--decorate=full"
+                   (concat "--format=" vc-git--history-format)
+                   (vc-git--history-arg file spec))
+             (and revision (list revision)))
      (lambda (_out error)
        (when (and (not error) (string-prefix-p vc-git--history-record-sep rest))
          (let ((tail (substring rest (length vc-git--history-record-sep))))
@@ -156,6 +158,51 @@ SPEC is `(:lines FROM . TO)' or `(:function NAME)'."
                    (unless (string-empty-p (string-trim rec))
                      (funcall on-commit (vc-git--history-parse-record rec file)))))))))
 
+(defun vc-git--history-diff-texts (root old new coding callback)
+  "Start comparing the text OLD with NEW, sent in CODING, in ROOT; return
+a stopper.  CALLBACK gets git's output buffer and nil, or nil and an error."
+  (let ((file (make-temp-file "vc-git-history")))
+    (condition-case err
+        (progn
+          (let ((coding-system-for-write 'utf-8-unix)) (write-region old nil file nil 'silent))
+          (vc-git--async root (list "diff" "--no-index" "--no-ext-diff" "--no-color" "--unified=0" "--" file "-")
+                         (lambda (out error) (delete-file file) (funcall callback out error))
+                         ;; 1: they differ.
+                         :input new :coding (cons 'utf-8-unix (or coding 'utf-8-unix)) :okstatus '(0 1)))
+      (t (delete-file file) (signal (car err) (cdr err))))))
+
+(defun vc-git--history-diff (run root file text head on-done then)
+  "Give THEN the output buffer of the diff from FILE at the commit HEAD to
+TEXT, (TEXT . CODING), or nil for FILE on disk.  RUN and ON-DONE are as
+in `vc-git--steps'."
+  (if (null text)
+      (funcall run #'vc-git--async root (list "diff" "--no-ext-diff" "--no-color" "--unified=0" head "--" file)
+               (vc-git--ops-then on-done then))
+    ;; As a checkout would write it, line ends too: the text is compared to that.
+    (funcall run #'vc-git--async root (list "cat-file" "--filters" (concat head ":" file))
+             (vc-git--ops-then
+              on-done
+              (lambda (out)
+                (funcall run #'vc-git--history-diff-texts root (with-current-buffer out (buffer-string))
+                         (car text) (cdr text) (vc-git--ops-then on-done then)))))))
+
+(defun vc-git--history-lines (root file text from to on-commit on-done)
+  "Stream the history of lines FROM to TO of TEXT (`vc-git--history-diff'),
+found in FILE at the HEAD there is now; return a stopper."
+  (vc-git--steps
+   on-done
+   (lambda (run)
+     (funcall run #'vc-git--async root '("rev-parse" "--verify" "HEAD^{commit}")
+              (vc-git--ops-then
+               on-done
+               (lambda (out)
+                 (let ((head (vc-git--ops-text out)))
+                   (vc-git--history-diff
+                    run root file text head on-done
+                    (lambda (out)
+                      (let ((lines (vc-git--adjust-line-range (with-current-buffer out (buffer-string)) from to)))
+                        (funcall run #'vc-git--history-run-log root file (cons :lines lines) on-commit on-done head)))))))))))
+
 (defun vc-git-region-history-stream (root file spec on-commit on-done)
   "Stream region or function history of FILE in ROOT for SPEC; return a stopper.
 SPEC is `(:lines FROM . TO)' (adjusted against local working-tree edits),
@@ -163,28 +210,9 @@ SPEC is `(:lines FROM . TO)' (adjusted against local working-tree edits),
 or `(:function NAME)'.  ON-COMMIT receives each commit plist as it arrives;
 ON-DONE receives nil or an error string when finished."
   (pcase spec
-    (`(:text ,contents ,coding ,from . ,to)
-     (vc-git--steps
-      on-done
-      (lambda (run)
-        (funcall run #'vc-git--async
-                 root (list "diff" "--no-index" "--no-ext-diff" "--no-color" "--unified=0" "--" file "-")
-                 (lambda (out _error)
-                   (let ((text (and out (with-current-buffer out (buffer-string)))))
-                     (funcall run #'vc-git-region-history-stream
-                              root file (cons :lines (vc-git--adjust-line-range text from to)) on-commit on-done)))
-                 ;; 1: they differ.
-                 :input contents :coding (cons 'utf-8-unix (or coding 'utf-8-unix)) :okstatus '(0 1)))))
-    (`(:lines ,from . ,to)
-     (vc-git--steps
-      on-done
-      (lambda (run)
-        (funcall run #'vc-git--async
-                 root (list "diff" "--no-ext-diff" "--no-color" "--unified=0" "HEAD" "--" file)
-                 (lambda (out _error)
-                   (let ((text (and out (with-current-buffer out (buffer-string)))))
-                     (funcall run #'vc-git--history-run-log
-                              root file (cons :lines (vc-git--adjust-line-range text from to)) on-commit on-done)))))))
+    (`(:text ,text ,coding ,from . ,to)
+     (vc-git--history-lines root file (cons text coding) from to on-commit on-done))
+    (`(:lines ,from . ,to) (vc-git--history-lines root file nil from to on-commit on-done))
     (_ (vc-git--history-run-log root file spec on-commit on-done))))
 
 (provide 'vc-git-history)
