@@ -23,10 +23,11 @@ pub(crate) enum Wake {
 /// is unwritten, as GNU's `write_queue`, or else any wait.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Writer {
-    /// Only a send: a send that left early, quit or thrown out of, leaves
-    /// the rest for the next send to the process (romacs#427), and the
-    /// send's own wait only ends once it can write (`Wake::Writable`).
+    /// Only a send, whose own wait ends once it can write (`Wake::Writable`).
     Send,
+    /// Only the next send (romacs#427): the last one left early, quit or
+    /// thrown out of. The end of input drops this rest.
+    Quit,
     /// Any wait, as the peer reads: what `romacs-process-send-nowait`
     /// leaves, and a TLS session's own records (`gnutls-bye`, a handshake's
     /// last flight) once no send holds the channel.
@@ -178,11 +179,17 @@ impl Channel {
         Ok(self.settle(writer))
     }
 
-    /// The peer sees the end of input after what any wait still writes
-    /// (`Writer::Waits`); a send that quit loses its rest, as in GNU. NULL
-    /// takes later output; SHUTDOWN for a socket, whose input stays open.
+    /// A send leaves early: what it left is nobody's to finish.
+    pub(crate) fn quit_send(&mut self) {
+        if self.writer == Writer::Send { self.writer = Writer::Quit; }
+    }
+
+    /// The peer sees the end of input after what a wait, or a send still
+    /// blocked in its own, has yet to write; a send that quit loses its
+    /// rest (`Writer::Quit`). NULL takes later output; SHUTDOWN for a
+    /// socket, whose input stays open.
     pub(crate) fn end_input(&mut self, null: OwnedFd, shutdown: bool) {
-        if self.writer == Writer::Send { self.pending.clear(); }
+        if self.writer == Writer::Quit { self.pending.clear(); }
         self.writer = Writer::Waits;
         self.ending = Some((null, shutdown));
         // A failed write drops what is left, and the input ends there.
@@ -296,11 +303,12 @@ mod tests {
         Ok(())
     }
 
-    /// What the peer reads of 1 MB sent for the waits to write (or by a send
-    /// that quit), the end of input asked at once and a late send after it.
-    fn read_to_end(writer: Writer) -> std::io::Result<usize> {
+    /// What the peer reads of 1 MB sent for WRITER, the send left early when
+    /// QUIT, the end of input asked at once and a late send after it.
+    fn read_to_end(writer: Writer, quit: bool) -> std::io::Result<usize> {
         let (mut channel, child) = Channel::child_pipes(None, None, None)?;
         assert!(!channel.send(vec![b'x'; 1 << 20], writer)?, "a pipe holds less");
+        if quit { channel.quit_send(); }
         channel.end_input(std::fs::File::create("/dev/null")?.into(), false);
         assert!(channel.send(b"late".to_vec(), Writer::Send)?);
         sp::set_nonblocking(child.stdin.as_fd())?;
@@ -319,9 +327,10 @@ mod tests {
     }
 
     #[test]
-    fn the_end_of_input_comes_after_what_the_waits_still_write() -> std::io::Result<()> {
-        assert_eq!(read_to_end(Writer::Waits)?, 1 << 20);
-        assert!(read_to_end(Writer::Send)? < 1 << 20, "a send that quit keeps GNU's drop");
+    fn the_end_of_input_comes_after_all_but_a_quit_send() -> std::io::Result<()> {
+        assert_eq!(read_to_end(Writer::Waits, false)?, 1 << 20);
+        assert_eq!(read_to_end(Writer::Send, false)?, 1 << 20, "the send is still blocked");
+        assert!(read_to_end(Writer::Send, true)? < 1 << 20, "a send that quit loses its rest");
         Ok(())
     }
 

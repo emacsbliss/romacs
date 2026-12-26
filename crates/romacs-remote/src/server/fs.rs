@@ -308,6 +308,8 @@ fn write_in_place(
 /// Replaces the file PATH resolves to through a temporary and a rename, so a
 /// symlink stays a link. A hard-linked file, or one another user owns, is
 /// truncated in place instead: a rename would split the link or change owner.
+/// So is one whose directory takes no new file, or whose group a new file
+/// may not have.
 fn write_file_atomic(path: &Path, data: &[u8], mode: Option<u32>) -> Result<Response, RpcError> {
     let target = if path.is_symlink() {
         fs::canonicalize(path).map_err(|e| RpcError::from_io(&e))?
@@ -318,8 +320,11 @@ fn write_file_atomic(path: &Path, data: &[u8], mode: Option<u32>) -> Result<Resp
     if meta.as_ref().is_some_and(|m| !replaceable(m)) {
         return write_in_place(path, data, None, false, mode);
     }
-    let mode = mode.or(meta.map(|m| m.mode() & 0o7777));
-    replace_via_temp(&target, data, mode).map_err(|e| RpcError::from_io(&e))?;
+    let kept = mode.or(meta.as_ref().map(|m| m.mode() & 0o7777));
+    match replace_via_temp(&target, data, kept, meta.as_ref().map(MetadataExt::gid)) {
+        Err(e) if meta.is_some() && refused(&e) => return write_in_place(path, data, None, false, mode),
+        replaced => replaced.map_err(|e| RpcError::from_io(&e))?,
+    }
     let attr = stat_path(path, true).ok().flatten();
     Ok(Response::WriteOk { written: data.len() as u64, attr })
 }
@@ -328,9 +333,14 @@ fn replaceable(meta: &fs::Metadata) -> bool {
     meta.nlink() <= 1 && meta.uid() == rustix::process::geteuid().as_raw()
 }
 
-fn replace_via_temp(target: &Path, data: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+/// Whether E says that something may not be done, not that it went wrong.
+fn refused(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
+}
+
+fn replace_via_temp(target: &Path, data: &[u8], mode: Option<u32>, group: Option<u32>) -> std::io::Result<()> {
     let tmp = temp_beside(target);
-    let res = write_temp(&tmp, data, mode).and_then(|()| fs::rename(&tmp, target));
+    let res = write_temp(&tmp, data, mode, group).and_then(|()| fs::rename(&tmp, target));
     if res.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -347,17 +357,21 @@ fn temp_beside(target: &Path) -> PathBuf {
     target.with_file_name(format!(".romacs-tmp-{pid}-{nanos}"))
 }
 
-/// Writes DATA to a new file at TMP and syncs it. MODE also goes through
+/// Writes DATA to a new file at TMP and syncs it. GROUP comes before the bits
+/// of MODE for a group, which are never another one's. MODE goes through
 /// fchmod, which the umask does not filter, so a 0664 file keeps its group bit.
 /// That comes after the write, which clears setuid and setgid.
-fn write_temp(tmp: &Path, data: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+fn write_temp(tmp: &Path, data: &[u8], mode: Option<u32>, group: Option<u32>) -> std::io::Result<()> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     if let Some(m) = mode {
-        opts.mode(m & 0o777);
+        opts.mode(m & 0o700);
     }
     let mut f = opts.open(tmp)?;
     f.write_all(data)?;
+    if let Some(group) = group && f.metadata()?.gid() != group {
+        std::os::unix::fs::fchown(&f, None, Some(group))?;
+    }
     if let Some(m) = mode {
         f.set_permissions(fs::Permissions::from_mode(m))?;
     }
@@ -405,6 +419,7 @@ pub fn copy_file(from: &Path, to: &Path, replace: bool, preserve_time: bool) -> 
     }
     fs::copy(from, to).map_err(|e| RpcError::from_io(&e))?;
     if preserve_time {
+        keep_group(to, &src_meta).map_err(|e| RpcError::from_io(&e))?;
         set_times(
             to,
             src_meta.atime(),
@@ -415,6 +430,17 @@ pub fn copy_file(from: &Path, to: &Path, replace: bool, preserve_time: bool) -> 
         .map_err(|e| RpcError { message: format!("copied without its times: {}", e.message), ..e })?;
     }
     Ok(Response::Ok)
+}
+
+/// Gives the copy at PATH the group of META's file, or that group's bits to
+/// nobody.
+fn keep_group(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+    if fs::metadata(path)?.gid() == meta.gid() {
+        return Ok(());
+    }
+    let kept = std::os::unix::fs::chown(path, None, Some(meta.gid())).is_ok();
+    let mode = meta.mode() & if kept { 0o7777 } else { 0o7707 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 pub fn make_symlink(target: &Path, link_path: &Path, replace: bool) -> Result<Response, RpcError> {
@@ -656,6 +682,44 @@ mod tests {
         rustix::process::umask(old);
         assert_eq!(fs::metadata(&file).unwrap().mode() & 0o7777, 0o664);
         assert_eq!(fs::read(&file).unwrap(), b"new");
+    }
+
+    /// Another group would lose the file, or a wrong one gain it. Any account
+    /// with a second group shows it.
+    #[test]
+    fn atomic_write_keeps_the_group() {
+        let own = rustix::process::getegid().as_raw();
+        let groups = rustix::process::getgroups().unwrap();
+        let Some(group) = groups.iter().map(|g| g.as_raw()).find(|&g| g != own) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        fs::write(&file, b"old").unwrap();
+        std::os::unix::fs::chown(&file, None, Some(group)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o660)).unwrap();
+        save(&file, b"new");
+        let meta = fs::metadata(&file).unwrap();
+        assert_eq!((meta.gid(), meta.mode() & 0o7777), (group, 0o660));
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        // So does its backup.
+        let backup = dir.path().join("f~");
+        copy_file(&file, &backup, false, true).unwrap();
+        let meta = fs::metadata(&backup).unwrap();
+        assert_eq!((meta.gid(), meta.mode() & 0o7777), (group, 0o660));
+    }
+
+    /// One may write to a file, as `/etc` has some, but not beside it.
+    #[test]
+    fn a_file_in_a_read_only_directory_is_written_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        fs::write(&file, b"old").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let written = write_file(&file, b"new", None, false, true, None);
+        let refused = write_file(&dir.path().join("new"), b"new", None, false, true, None);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(written.is_ok(), "{written:?}");
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert!(refused.is_err() || rustix::process::geteuid().is_root());
     }
 
     #[test]

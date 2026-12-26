@@ -235,12 +235,13 @@ in place of text a stretch is not drawn, but its characters, with gaps."
       (save-restriction
         (widen)
         (goto-char (point-min))
-        (let ((sep (romacs-mail-send--separator-position)) (beg nil) (end nil) (count 0))
+        (let ((sep (romacs-mail-send--separator-position)) (beg nil) (end nil) (count 0) gap)
           (while (re-search-forward "^\\(?:In-Reply-To\\|References\\):.*\\(?:\n[ \t]+.*\\)*" sep t)
+            (when (and end (/= (1+ end) (match-beginning 0))) (setq gap t))
             (setq beg (or beg (match-beginning 0))
                   end (match-end 0)
                   count (1+ count)))
-          (when (and beg (> count 0))
+          (when (and beg (not gap))
             (let* ((label (format "%s %d threading header%s"
                                   (romacs-mail-glyph 'closed 'romacs-mail-muted)
                                   count (if (= count 1) "" "s")))
@@ -504,8 +505,9 @@ YANK-ACTION, SEND-ACTIONS and RETURN-ACTION follow `compose-mail'."
         (push (cons "From" from) headers)))
     (message-mail to subject headers continue switch-function
                   yank-action send-actions return-action)
-    (romacs-mail-send--setup-buffer 'compose)
-    (set-buffer-modified-p nil)))
+    (let ((modified (and continue (buffer-modified-p))))
+      (romacs-mail-send--setup-buffer 'compose)
+      (set-buffer-modified-p modified))))
 
 (defun romacs-mail-send--set-from (acc)
   "Set the compose buffer's `From' header from account entry ACC."
@@ -522,6 +524,8 @@ When ALL is non-nil, compose a wide reply."
          (user-mail-address (or (and acc (plist-get (cdr acc) :address)) user-mail-address))
          (user-full-name (or (and acc (plist-get (cdr acc) :name)) user-full-name))
          (message-dont-reply-to-names (romacs-mail-send--dont-reply-regexp romacs-mail-accounts))
+         (message-alter-recipients-function
+          (apply-partially #'romacs-mail-address-reply message-alter-recipients-function))
          (reply-buf nil))
     (unwind-protect
         (progn

@@ -3,10 +3,11 @@
 //! stage, and the Lisp values `gnutls-peer-status' reports.
 use super::{Fault, Kind, Leaf, Value};
 use crate::prim::Out;
+use crate::quit::{Quit, WaitRecord};
 use crate::subprocess::Slot;
 use crate::tls::{self, BootError, Session, stage};
 use std::ffi::OsStr;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
@@ -110,7 +111,6 @@ impl Leaf<'_> {
         // gnutls_try_handshake: a non-blocking client's records go through
         // the session from its first round.
         session.active = non_blocking;
-        let interrupts = self.vm.mutator.process_signals;
         let Some(channel) = self.channel_mut(proc) else { return Ok(self.gnutls_make_error(tls::code::PUSH_ERROR)) };
         let Some(fd) = channel.infd.as_ref().map(|f| f.as_fd()) else { return Ok(self.gnutls_make_error(tls::code::PUSH_ERROR)) };
         if channel.connecting.is_some() {
@@ -121,13 +121,29 @@ impl Leaf<'_> {
             channel.tls = Some(Box::new(session));
             return Ok(self.gnutls_make_error(tls::code::AGAIN));
         }
-        let result = if non_blocking { session.handshake_step(fd) } else { session.handshake(fd, interrupts).map(|()| true) };
+        let result = if non_blocking { session.handshake_step(fd) } else { self.finish_handshake(proc, &mut session)? };
         if result.is_err() { session.stage = stage::HANDSHAKE_TRIED; }
-        channel.tls = Some(Box::new(session));
+        if let Some(channel) = self.channel_mut(proc) { channel.tls = Some(Box::new(session)); }
         match result {
             Ok(true) => self.gnutls_verify_boot(proc, proplist),
             Ok(false) => Ok(self.gnutls_make_error(tls::code::AGAIN)),
             Err(code) => Ok(self.gnutls_make_error(code)),
+        }
+    }
+    /// `gnutls_try_handshake` for a blocking client: SESSION's rounds on
+    /// PROC's socket until done, waited for in place. A C-g ends the wait,
+    /// and the caller deletes PROC (`gnutls-negotiate`).
+    fn finish_handshake(&mut self, proc: Value, session: &mut Session) -> Result<std::result::Result<bool, i32>> {
+        loop {
+            let Some(fd) = self.channel(proc).and_then(|c| c.infd.as_ref()) else { return Ok(Err(tls::code::PULL_ERROR)) };
+            let round = session.handshake_step(fd.as_fd());
+            if round != Ok(false) { return Ok(round); }
+            let events = libc::POLLIN | if session.wants_write() { libc::POLLOUT } else { 0 };
+            let wait = WaitRecord::child(vec![(fd.as_raw_fd(), events)], None, Quit::Due, true).at("tls");
+            if let Some(quit) = self.vm.worker_quit() { return Err(quit); }
+            self.vm.stop_at_wait()?;
+            self.maybe_quit()?;
+            if self.block(&wait).is_err() { return Ok(Err(tls::code::PULL_ERROR)); }
         }
     }
     /// PROPLIST's files and priority, or None after `boot_error` refused one.

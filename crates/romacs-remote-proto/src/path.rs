@@ -267,6 +267,15 @@ fn expand_tilde(local: &str, home: &str) -> String {
     local.to_owned()
 }
 
+/// The remote name whose host `name` in `default_dir` is on. An absolute name
+/// without a host is a local one, whatever `default_dir` is: None. The login of
+/// `~login` is the caller's to know.
+pub fn remote_base(name: &str, default_dir: Option<&str>) -> Option<RemotePath> {
+    parse_remote_path(name).or_else(|| {
+        if name == "~" || name.starts_with('/') || name.starts_with("~/") { None } else { default_dir.and_then(parse_remote_path) }
+    })
+}
+
 /// Pure `expand-file-name` for remote paths given an optional `default_dir` and
 /// remote `home` directory.
 pub fn expand_remote_file_name(name: &str, default_dir: Option<&str>, home: &str) -> Option<String> {
@@ -283,14 +292,7 @@ pub fn expand_remote_file_name(name: &str, default_dir: Option<&str>, home: &str
         };
         return Some(parsed.with_localname(normalize_posix_path(&local)).format());
     }
-    let base_remote = default_dir.and_then(parse_remote_path)?;
-    if name.starts_with('/') {
-        return Some(base_remote.with_localname(normalize_posix_path(name)).format());
-    }
-    if name.starts_with('~') {
-        let expanded = expand_tilde(name, home);
-        return Some(base_remote.with_localname(normalize_posix_path(&expanded)).format());
-    }
+    let base_remote = remote_base(name, default_dir)?;
     let base_local = if base_remote.localname.is_empty() {
         home.to_owned()
     } else if base_remote.localname.starts_with('~') {
@@ -357,9 +359,8 @@ mod tests {
             expand_remote_file_name("/ssh:theodora:~/notes", None, "/home/thanos").as_deref(),
             Some("/ssh:theodora:/home/thanos/notes")
         );
-        assert_eq!(
-            expand_remote_file_name("/etc/hosts", Some("/ssh:theodora:/tmp/"), "/home/thanos").as_deref(),
-            Some("/ssh:theodora:/etc/hosts")
-        );
+        for local in ["/etc/hosts", "~/notes"] {
+            assert_eq!(expand_remote_file_name(local, Some("/ssh:theodora:/tmp/"), "/home/thanos"), None);
+        }
     }
 }

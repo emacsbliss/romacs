@@ -700,7 +700,7 @@ If status is nil, prompt before killing."
 (cl-defmethod eshell-close-target ((target eshell-function-target) status)
   "Close an Eshell function TARGET."
   (when-let* ((close-function (eshell-function-target-close-function target)))
-    (funcall close-function status)))
+    (eshell--apply close-function status)))
 
 (cl-defgeneric eshell-send-eof-to-target (target)
   "Send end-of-file to TARGET.
@@ -763,7 +763,7 @@ Returns what was actually sent, or nil if nothing was sent.")
 (cl-defmethod eshell-output-object-to-target (object
                                               (target eshell-function-target))
   "Output OBJECT to the Eshell function TARGET."
-  (funcall (eshell-function-target-output-function target) object))
+  (eshell--apply (eshell-function-target-output-function target) object))
 
 (cl-defgeneric eshell-target-line-oriented-p (_target)
   "Return non-nil if the specified TARGET is line-oriented.

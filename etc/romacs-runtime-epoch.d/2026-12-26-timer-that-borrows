@@ -1,0 +1,1 @@
+A timer run in a command's wait is told so (`romacs--timer-run' BORROWS), and its edits claim no buffer for that command.

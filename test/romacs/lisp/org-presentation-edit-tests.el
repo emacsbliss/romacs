@@ -72,22 +72,177 @@
       (org-delete-indentation nil)
       (should (equal (buffer-string) "**** Read this     :work:\n")))))
 
-(ert-deftest org-presentation-edit-stay-inside-emphasis ()
-  (org-presentation-edit-tests--with "a *bold* b\n"
+(defun org-presentation-edit-tests--keys (keys)
+  "Dispatch KEYS through the command loop, including point adjustment."
+  (let ((unread-command-events (append (kbd keys) '(f12)))
+        (command-error-function nil)
+        (overriding-local-map (make-sparse-keymap)))
+    (set-keymap-parent overriding-local-map (current-local-map))
+    (define-key overriding-local-map [f12] #'exit-recursive-edit)
+    (recursive-edit)))
+
+(ert-deftest org-presentation-edit-line-boundaries ()
+  "A hidden delimiter must not make a line command cross a newline."
+  (org-presentation-edit-tests--with "Intro line\n*Bold* starts this\nEnds in *mark*\nNext\n"
+    ;; Give batch C-n the same landing just inside the star as a GUI window.
+    (add-text-properties 12 13 '(front-sticky (invisible) rear-nonsticky (invisible)))
+    (dolist (key '("C-a" "M-m"))
+      (goto-char 1)
+      (org-presentation-edit-tests--keys (concat "C-n " key))
+      (should (= (point) 12))
+      (org-presentation-edit-tests--keys "C-b")
+      (should (= (point) 11)))
+    (search-forward "Ends in ")
+    (org-presentation-edit-tests--keys "M-f C-e")
+    (should (= (point) 45))
+    (org-presentation-edit-tests--keys "C-f")
+    (should (= (point) 46)))
+  ;; Cross the folded newline but stop before the visible one at 12.
+  (org-presentation-edit-tests--with "Head\nhidden\nTail\n"
+    (put-text-property 5 12 'invisible t)
     (goto-char 5)
-    (romacs-org-chrome--update-reveal)
-    (should-not (get-text-property 3 'invisible))
+    (org-presentation-edit-tests--keys "C-f")
+    (should (= (point) 12))
+    (org-presentation-edit-tests--keys "C-f")
+    (should (= (point) 13))
+    (org-presentation-edit-tests--keys "C-b C-b")
+    (should (= (point) 4))))
+
+(ert-deftest org-presentation-edit-delete-region ()
+  "The two Delete keys honor the region.  C-d still deletes one character."
+  (let ((delete-selection-mode nil) (transient-mark-mode t))
+    (dolist (key '("DEL" "<deletechar>"))
+      (org-presentation-edit-tests--with "see *bold*\n"
+        (org-presentation-edit-tests--keys (concat "C-SPC C-e " key))
+        (should (equal (buffer-string) "\n"))))
+    (org-presentation-edit-tests--with "abc\n"
+      (org-presentation-edit-tests--keys "C-SPC C-f C-d")
+      (should (equal (buffer-string) "ac\n")))))
+
+(ert-deftest org-presentation-edit-retype-mark ()
+  (org-presentation-edit-tests--with "see *bold*\n"
+    (end-of-line)
+    (org-presentation-edit-tests--keys "DEL DEL")
+    (font-lock-ensure)
+    (org-presentation-edit-tests--keys "e r *")
+    (font-lock-ensure)
+    (should (invisible-p (1- (point))))
+    (org-presentation-edit-tests--keys "DEL")
+    (should (equal (buffer-string) "see *bolder*\n"))
+    (should-not (invisible-p (1- (point))))))
+
+(ert-deftest org-presentation-edit-nested-mark ()
+  (org-presentation-edit-tests--with "*bold /it/ x*\n"
+    (goto-char 7)
+    (should (invisible-p (point)))
+    (org-presentation-edit-tests--keys "C-d")
+    (should (equal (buffer-string) "*bold /it/ x*\n"))
+    (dolist (pos '(1 7 10 13)) (should-not (invisible-p pos)))))
+
+(ert-deftest org-presentation-edit-insertion-above ()
+  (org-presentation-edit-tests--with "see *bold*\nNext\n"
+    (goto-char 7)
     (insert "x")
+    (save-excursion (goto-char 1) (insert "Another paragraph\n"))
+    (run-hooks 'post-command-hook)
+    (should-not (invisible-p (- (point) 3)))
+    (forward-line)
+    (run-hooks 'post-command-hook)
+    (search-backward "*bx")
+    (should (invisible-p (point)))))
+
+(ert-deftest org-presentation-edit-stay-inside-emphasis ()
+  (org-presentation-edit-tests--with "a *bold* b /more/\nNext\n"
+    (goto-char 5)
+    (run-hooks 'post-command-hook)
+    (should (invisible-p 3))
+    (let ((last-command-event ?x)) (call-interactively #'org-self-insert-command))
     (font-lock-flush)
     (font-lock-ensure)
-    (forward-char)
-    (romacs-org-chrome--update-reveal)
-    (should-not (get-text-property 3 'invisible))
-    (should-not (get-text-property 9 'invisible))
-    (goto-char (point-max))
-    (romacs-org-chrome--update-reveal)
-    (should (get-text-property 3 'invisible))
-    (should (get-text-property 9 'invisible))))
+    (end-of-line)
+    (run-hooks 'post-command-hook)
+    (should-not (invisible-p 3))
+    (should-not (invisible-p 9))
+    (should (invisible-p 13))
+    (forward-line)
+    (run-hooks 'post-command-hook)
+    (should (invisible-p 3))
+    (should (invisible-p 9))))
+
+(ert-deftest org-presentation-edit-delete-hidden-mark ()
+  "The first delete exposes the syntax.  Repeating deletes just the mark."
+  (dolist (case '((3 "C-d" "a bold* b\n") (4 "DEL" "a bold* b\n")
+                  (8 "C-d" "a *bold b\n") (8 "<deletechar>" "a *bold b\n") (9 "DEL" "a *bold b\n")))
+    (org-presentation-edit-tests--with "a *bold* b\n"
+      (goto-char (car case))
+      (let ((this-command (key-binding (kbd (cadr case)))))
+        (save-restriction
+          (when (= (point) 9) (narrow-to-region 5 (point-max)))
+          (call-interactively this-command))
+        (should (equal (buffer-string) "a *bold* b\n"))
+        (should (= (point) (car case)))
+        (should-not (invisible-p 3))
+        (should-not (invisible-p 8))
+        (call-interactively this-command)
+        (font-lock-ensure)
+        (should (equal (buffer-string) (nth 2 case)))
+        (should-not (text-property-not-all 1 (point-max) 'invisible nil))))))
+
+(ert-deftest org-presentation-edit-edge-and-undo ()
+  "Type inside before the closer and outside after it.  Undo restores the pair."
+  (dolist (pos '(8 9))
+    (org-presentation-edit-tests--with "a *bold* b\nNext\n"
+      (buffer-enable-undo)
+      (goto-char pos)
+      (let ((last-command-event ?!)) (call-interactively #'org-self-insert-command))
+      (font-lock-ensure)
+      (should (equal (buffer-string) (if (= pos 8) "a *bold!* b\nNext\n" "a *bold*! b\nNext\n")))
+      (should (eq (not (invisible-p 3)) (= pos 8)))
+      (primitive-undo 1 buffer-undo-list)
+      (forward-line)
+      (run-hooks 'post-command-hook)
+      (font-lock-ensure)
+      (should (equal (buffer-string) "a *bold* b\nNext\n"))
+      (should (invisible-p 3))
+      (should (invisible-p 8)))))
+
+(ert-deftest org-presentation-edit-clone-and-split ()
+  "The clone shares the fontification.  Only the editing buffer opens."
+  (org-presentation-edit-tests--with "a *bold* b\nNext\n"
+    (goto-char 5)
+    (insert "x")
+    (font-lock-ensure)
+    (should-not (invisible-p 3))
+    (let ((clone (clone-indirect-buffer nil nil)))
+      (unwind-protect
+          (with-current-buffer clone
+            (should (invisible-p 3))
+            (goto-char 5)
+            (insert "y")
+            (should-not (invisible-p 3))
+            (forward-line)
+            (run-hooks 'post-command-hook)
+            (should (invisible-p 3)))
+        (kill-buffer clone)))
+    (should-not (invisible-p 3))
+    (select-window (split-window-below))
+    (forward-line)
+    (run-hooks 'post-command-hook)
+    (should (invisible-p 3))))
+
+(ert-deftest org-presentation-edit-query-replace ()
+  "A single command can visit two emphasized words on different lines."
+  (org-presentation-edit-tests--with "a *bold* b\na *bold* b\nNext\n"
+    (let ((unread-command-events (list ?y ?y)))
+      (query-replace "ol" "ar"))
+    (font-lock-ensure)
+    (run-hooks 'post-command-hook)
+    (should (equal (buffer-string) "a *bard* b\na *bard* b\nNext\n"))
+    (should (invisible-p 3))
+    (should-not (invisible-p 14))
+    (forward-line)
+    (run-hooks 'post-command-hook)
+    (should (invisible-p 14))))
 
 (ert-deftest org-presentation-edit-return-to-compact-closer ()
   (org-presentation-edit-tests--with "#+begin_quote\nText\n#+end_quote\n\nNext\n"
@@ -147,11 +302,11 @@
 (ert-deftest org-presentation-edit-reveal-does-not-hide-plain-text ()
   (org-presentation-edit-tests--with "a *bold* b\n"
     (goto-char 5)
-    (romacs-org-chrome--update-reveal)
+    (insert "x")
     (delete-region 3 4)
     (font-lock-ensure)
     (goto-char (point-max))
-    (romacs-org-chrome--update-reveal)
+    (run-hooks 'post-command-hook)
     (should-not (text-property-not-all 1 (point-max) 'invisible nil))))
 
 (ert-deftest org-presentation-edit-metadata-at-point ()

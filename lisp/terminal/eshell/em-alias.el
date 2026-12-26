@@ -208,11 +208,12 @@ This is useful after manually editing the contents of the file."
 
 (defun eshell-write-aliases-list ()
   "Write out the current aliases into `eshell-aliases-file'."
-  (when (and eshell-aliases-file
-             (file-writable-p (file-name-directory eshell-aliases-file)))
-    (eshell-with-handles (eshell-aliases-file 'overwrite)
-      (eshell/alias)
-      (eshell-set-exit-info 0 nil))))
+  (let ((absolute-file-names-on-host nil))
+    (when (and eshell-aliases-file
+               (file-writable-p (file-name-directory eshell-aliases-file)))
+      (eshell-with-handles (eshell-aliases-file 'overwrite)
+        (eshell/alias)
+        (eshell-set-exit-info 0 nil)))))
 
 (defsubst eshell-lookup-alias (name)
   "Check whether NAME is aliased.  Return the alias if there is one."

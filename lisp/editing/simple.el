@@ -3508,17 +3508,9 @@ as an argument limits undo to changes within the current region."
 	  (setq message (format "%s%s"
                                 (if (or undo-no-redo (not equiv))
                                     "Undo" "Redo")
-                                (if undo-in-region " in region" ""))))
-      (when (and (consp equiv) undo-no-redo)
-	;; The equiv entry might point to another redo record if we have done
-	;; undo-redo-undo-redo-... so skip to the very last equiv.
-	(while (let ((next (gethash equiv undo-equiv-table)))
-		 (if next (setq equiv next))))
-	(setq pending-undo-list (if (consp equiv) equiv t))))
-    (undo-more
-     (if (numberp arg)
-	 (prefix-numeric-value arg)
-       1))
+                                (if undo-in-region " in region" "")))))
+    (let ((steps (if (numberp arg) (prefix-numeric-value arg) 1)))
+      (if undo-no-redo (undo--more-without-redo steps) (undo-more steps)))
     ;; Record the fact that the just-generated undo records come from an
     ;; undo operation--that is, they are redo records.
     ;; In the ordinary case (not within a region), map the redo
@@ -3616,6 +3608,26 @@ Interactively, ARG is the prefix numeric argument and defaults to 1."
 (defvar undo-in-progress nil
   "Non-nil while performing an undo.
 Some change-hooks test this variable to do something different.")
+
+(defun undo--skip-redone ()
+  "Move `pending-undo-list' past redo records and the changes they redo.
+The start of the undo list is t, as for `undo-more'."
+  (let ((equiv (gethash pending-undo-list undo-equiv-table)))
+    (when (or (consp equiv) (eq equiv t))
+      ;; The equiv entry might point to another redo record if we have done
+      ;; undo-redo-undo-redo-... so skip to the very last equiv.
+      (while (let ((next (gethash equiv undo-equiv-table)))
+               (if next (setq equiv next))))
+      (setq pending-undo-list (if (consp equiv) equiv t)))))
+
+(defun undo--more-without-redo (n)
+  "Undo N steps with `undo-more', none of which redoes a change.
+The start of the undo list ends them early."
+  (undo--skip-redone)
+  (undo-more (min n 1))
+  (while (and (> (setq n (1- n)) 0)
+              (progn (undo--skip-redone) (consp pending-undo-list)))
+    (undo-more 1)))
 
 (defun undo-more (n)
   "Undo back N undo-boundaries beyond what was already undone recently.
@@ -3886,10 +3898,16 @@ list can be applied to the current buffer."
         undo-elt)
     (while ulist
       (when undo-no-redo
-        (while (consp (gethash ulist undo-equiv-table))
-          (setq ulist (gethash ulist undo-equiv-table))))
+        (let (equiv)
+          (while (or (consp (setq equiv (gethash ulist undo-equiv-table)))
+                     (eq equiv t))
+            ;; t stands for the start of the list.
+            (setq ulist (and (consp equiv) equiv)))))
       (setq undo-elt (car ulist))
       (cond
+       ;; Point saved with a change outside the region: no step of its own.
+       ((and (integerp undo-elt) (null (car selective-list)))
+        nil)
        ((null undo-elt)
         ;; Don't put two nils together in the list
         (when (car selective-list)

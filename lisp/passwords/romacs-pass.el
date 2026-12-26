@@ -487,6 +487,9 @@ is replaced, after confirmation."
 
 (defvar-local romacs-pass--edited nil "The entry the buffer edits.")
 
+(defvar-local romacs-pass--saving nil
+  "Non-nil until pass answers the outstanding save of this buffer.")
+
 (defvar-local romacs-pass--decrypting nil
   "The gpg process decrypting the entry, while the buffer waits for it.")
 
@@ -534,6 +537,7 @@ shown as it is."
   (let ((buffer (get-buffer (romacs-pass--edit-name entry))))
     (pop-to-buffer
      (cond ((and buffer (or (buffer-modified-p buffer)
+                            (buffer-local-value 'romacs-pass--saving buffer)
                             (buffer-local-value 'romacs-pass--decrypting buffer)))
             buffer)
            ((romacs-pass-entry-p entry) (romacs-pass--edit-decrypting entry))
@@ -606,27 +610,32 @@ what it shows."
   (interactive nil romacs-pass-edit-mode)
   (when romacs-pass--decrypting
     (user-error "%s is still being decrypted" romacs-pass--edited))
+  (when romacs-pass--saving
+    (user-error "A save is already in progress"))
   (let ((buffer (current-buffer))
         (entry romacs-pass--edited)
         (text (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))))
-    (romacs-pass--wiping
-     (list text)
-     (lambda ()
-       (romacs-pass--write
-        entry text
-        (lambda (why)
-          (clear-string text)
-          (cond ((not why) (when (buffer-live-p buffer) (kill-buffer buffer))
-                 (message "Stored %s" entry))
-                (t (when (buffer-live-p buffer)
-                     (with-current-buffer buffer (setq buffer-read-only nil)))
-                   (message "%s" why)))))))
-    ;; pass has started: its answer comes after this command.
-    (setq buffer-read-only t)))
+    (setq romacs-pass--saving t buffer-read-only t)
+    (condition-case err
+        (romacs-pass--write
+         entry text
+         (lambda (why)
+           (clear-string text)
+           (when (buffer-live-p buffer)
+             (with-current-buffer buffer
+               (setq romacs-pass--saving nil buffer-read-only nil)
+               (unless why (kill-buffer buffer))))
+           (message "%s" (or why (format "Stored %s" entry)))))
+      ((error quit)
+       (clear-string text)
+       (setq romacs-pass--saving nil buffer-read-only nil)
+       (signal (car err) (cdr err))))))
 
 (defun romacs-pass-edit-cancel ()
-  "Kill the buffer, leaving its entry unchanged, and stop a gpg it waits for."
+  "Discard an unsaved edit and stop any pending decryption."
   (interactive nil romacs-pass-edit-mode)
+  (when romacs-pass--saving
+    (user-error "Cannot cancel a save in progress"))
   (kill-buffer))
 
 (defun romacs-pass--wipe-buffer ()

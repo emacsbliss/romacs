@@ -1370,8 +1370,9 @@ does not exist."
 (defun org-publish-cache-mtime-of-src (file)
   "Get the mtime of FILE as an integer."
   (let ((attr (file-attributes
-	       (expand-file-name (or (file-symlink-p file) file)
-				 (file-name-directory file)))))
+	       (if-let* ((target (file-symlink-p file)))
+                   (file-name-on-host target (file-name-directory file))
+                 file))))
     (if attr (file-attribute-modification-time attr)
       (error "No such file: %S" file))))
 

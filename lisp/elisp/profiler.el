@@ -177,6 +177,7 @@
 
 (defun profiler-write-profile (profile filename &optional confirm)
   "Write PROFILE into file FILENAME."
+  (setq filename (expand-file-name filename))
   (with-temp-buffer
     (let (print-level print-length)
       (print (profiler-fixup-profile profile)

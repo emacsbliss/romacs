@@ -1189,14 +1189,21 @@ list's banner and the mail home.
   - A source, example or export block stands on the rounded surface that
     code has in chats and Markdown files (=romacs-ui-box-code=).  To have
     your own band instead, give =org-block= a background.
-  - A checkbox replaces its unordered bullet.  Progress, dates and tags
-    stay as text.  The agenda highlights today and the current time.
-    Turning presentation off preserves remote undo and columns.
-  - Tables fit each window.  Each stands on a card with a line between its
-    columns, its header on a band.  Type in a table to edit its source.
-    Leave the table to return to the formatted view.
-  - Heading markers show folded sections and the active heading.  Move
-    into emphasized text to see its delimiters.
+  - A checkbox replaces its unordered bullet.  Task states and tags appear
+    as chips.  Priority, progress and dates stay as text.  The agenda
+    highlights today and the current time.  Turning presentation off
+    preserves remote undo and columns.
+  - Tables fit each window.  A thin line separates the header from the
+    body.  Lines between body rows stay visible too.  Type in a table to
+    edit its source.  Leave the table to return to the formatted view.
+  - Heading markers show folded sections and the active heading.
+  - Moving through emphasized text leaves the marks hidden.  Typing at
+    the end of a marked word adds to the word and shows the marks until
+    you leave the line.  Once they show, move past the closing mark to
+    write outside.  If =DEL=, =C-d= or =Delete= would remove a hidden
+    mark, the first press shows it and deletes nothing.  Press again to
+    delete it.  To see the source throughout,
+    use =M-: (setq-local org-presentation nil)= and =M-x org-display-refresh=.
 - *VC status:* refs are =romacs-ui-tag=s (=lisp/vc/vc-ref-tag.el=), with
   =romacs-ui-fit-chips=, a hairline between the header block and the
   sections, and =romacs-ui-section-heading= headings; clean, ahead and
