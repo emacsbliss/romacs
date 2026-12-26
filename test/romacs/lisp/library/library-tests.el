@@ -816,8 +816,10 @@ Also when the finished one is still open."
               (setq part special)
               (should-not (opened id))
               ;; Nor is one that was finished and begun again, though not saved yet.
-              (library-part-done id (list one))
-              (setq part one time 85)
+              (library-part-done id (list two) t)
+              (left id two 5 2.0)
+              (library-part-done id (list two))
+              (setq part two time 75)
               (should-not (opened id))))))))))
 
 (ert-deftest library-open-goes-back-to-the-place ()
