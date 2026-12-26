@@ -82,7 +82,7 @@ class ReviewCasesTest(unittest.TestCase):
         src = ('/* #[cfg(test)] mod support; */\nconst S: &str = "#[cfg(test)] mod other;";\n'
                '#[path = "x_tests.rs"]\n#[cfg(test)]\nmod x;\n')
         code = rf.unsafe_census.lex(src)[0]
-        self.assertEqual(rf.test_modules('crates/a/src/lib.rs', src, code), {'crates/a/src/x_tests.rs'})
+        self.assertEqual(set(rf.module_edges('crates/a/src/lib.rs', src, code)['test_modules']), {'crates/a/src/x_tests.rs'})
 
     def test_a_const_argument_in_the_signature_is_not_the_body(self):
         body = '    x();\n' * 60
@@ -145,7 +145,7 @@ class RoundTwoTest(unittest.TestCase):
     def test_a_test_module_path_is_normalized_and_found_in_an_inline_module(self):
         src = '#[cfg(test)]\n#[path = "../helpers.rs"]\nmod helpers;\nmod outer {\n    #[cfg(test)]\n    mod t;\n}\n'
         code = rf.unsafe_census.lex(src)[0]
-        self.assertEqual(rf.test_modules('crates/a/src/x/lib.rs', src, code),
+        self.assertEqual(set(rf.module_edges('crates/a/src/x/lib.rs', src, code)['test_modules']),
                          {'crates/a/src/helpers.rs', 'crates/a/src/x/outer/t.rs', 'crates/a/src/x/outer/t/mod.rs'})
 
 
@@ -163,11 +163,11 @@ class RoundThreeTest(unittest.TestCase):
     def test_an_explicit_path_in_an_inline_module_resolves_under_it(self):
         src = 'mod outer {\n    #[cfg(test)]\n    #[path = "./helper.rs"]\n    mod t;\n}\n'
         code = rf.unsafe_census.lex(src)[0]
-        self.assertEqual(rf.test_modules('crates/a/src/lib.rs', src, code), {'crates/a/src/outer/helper.rs'})
+        self.assertEqual(set(rf.module_edges('crates/a/src/lib.rs', src, code)['test_modules']), {'crates/a/src/outer/helper.rs'})
         src = '#[path = "."]\nmod outer {\n    #[cfg(test)]\n    #[path = "helper.rs"]\n    mod t;\n}\n'
         code = rf.unsafe_census.lex(src)[0]
-        self.assertEqual(rf.test_modules('crates/a/src/lib.rs', src, code), {'crates/a/src/helper.rs'})
-        self.assertEqual(rf.test_modules('crates/a/src/foo.rs', src, code), {'crates/a/src/helper.rs'})
+        self.assertEqual(set(rf.module_edges('crates/a/src/lib.rs', src, code)['test_modules']), {'crates/a/src/helper.rs'})
+        self.assertEqual(set(rf.module_edges('crates/a/src/foo.rs', src, code)['test_modules']), {'crates/a/src/helper.rs'})
 
 
 class FloorsTest(unittest.TestCase):

@@ -122,7 +122,7 @@ impl ApplicationHandler for StartingApp {
             if app
                 .gpu_startup
                 .as_ref()
-                .is_some_and(|pending| pending.window_id() == id)
+                .is_some_and(|startup| startup.pending.window_id() == id)
                 && matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed)
             {
                 // A user close follows the ordinary WindowClose/evaluator exit
@@ -282,8 +282,9 @@ fn loop_result(
     cancelled: bool,
     result: Result<(), winit::error::EventLoopError>,
 ) -> Result<RenderLoopExit, RenderLoopError> {
-    // Cancelling one window does not cancel a running server.
-    let cancelled = !server && cancelled;
+    // A shutdown tears down the pending device too, but the evaluator owns the exit.
+    let shutdown = reason == Some(super::RenderShutdownReason::EvaluatorShutdown);
+    let cancelled = !server && cancelled && !shutdown;
     let successful_exit = |reason| {
         if cancelled {
             RenderLoopExit::GpuStartupCancelled
@@ -292,6 +293,7 @@ fn loop_result(
         }
     };
     match outcome {
+        Outcome::Preparing if shutdown => Ok(RenderLoopExit::Finished(reason)),
         Outcome::Preparing => Err(RenderLoopError::StartupInterrupted(
             result
                 .err()
@@ -301,7 +303,7 @@ fn loop_result(
         // Give its evaluator the same recovery window as a lost connection.
         Outcome::GpuFailed(error) if server => Err(RenderLoopError::EventLoop(error)),
         Outcome::GpuFailed(error) => Err(RenderLoopError::StartupInterrupted(error)),
-        Outcome::EvaluatorExited => Ok(successful_exit(
+        Outcome::EvaluatorExited => Ok(RenderLoopExit::Finished(
             reason.or(Some(super::RenderShutdownReason::EvaluatorShutdown)),
         )),
         Outcome::Running => result.map(|()| successful_exit(reason)).map_err(|error| {
@@ -353,5 +355,28 @@ mod tests {
         app.flush_surface_pointer_now();
         let kinds: Vec<_> = super::super::surface_pointer::tests::pointer_events(&emacs).iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [SurfacePointerKind::Relative { dx: 3.0, dy: -2.0 }]);
+    }
+
+    #[test]
+    fn evaluator_shutdown_during_standalone_startup_is_a_clean_finish() {
+        use super::super::RenderShutdownReason::{EvaluatorShutdown, StartupCancelled};
+        // Standalone (kill-emacs 0) while GPU startup is still running or just
+        // torn down by handle_exiting() must finish cleanly, not fail startup.
+        assert!(matches!(
+            loop_result(Outcome::Preparing, Some(EvaluatorShutdown), false, true, Ok(())),
+            Ok(RenderLoopExit::Finished(Some(EvaluatorShutdown)))
+        ));
+        assert!(matches!(
+            loop_result(Outcome::EvaluatorExited, Some(EvaluatorShutdown), false, true, Ok(())),
+            Ok(RenderLoopExit::Finished(Some(EvaluatorShutdown)))
+        ));
+        assert!(matches!(
+            loop_result(Outcome::Running, Some(StartupCancelled), false, true, Ok(())),
+            Ok(RenderLoopExit::GpuStartupCancelled)
+        ));
+        assert!(matches!(
+            loop_result(Outcome::Preparing, None, false, false, Ok(())),
+            Err(RenderLoopError::StartupInterrupted(_))
+        ));
     }
 }

@@ -60,6 +60,13 @@ sockets, and several take any value."
      (format "reads $%s itself, and an empty or relative value counts as unset; fix: require `xdg' and call `%s'"
              name (string-replace "_" "-" (downcase name))))))
 
+(defun romacs-lint-own--git (call)
+  "Literal Git launch arguments in CALL, including an explicit apply."
+  (pcase call
+    (`(,(or 'apply 'funcall) (,(or 'function 'quote) ,fn) . ,args)
+     (and (memq fn '(call-process process-lines process-file)) (equal (car args) "git") args))
+    (`(,(or 'call-process 'process-lines 'process-file) "git" . ,args) args)))
+
 ;;;; Predicates
 
 (defun romacs-lint-own--predicate (form)
@@ -127,12 +134,24 @@ ROOT is the tree they are in.  Each finding is (LINE LEVEL WHAT)."
   (let ((loaded (mapcan (lambda (entry) (romacs-lint-own--loads (cdr entry))) forms))
         findings guards)
     (pcase-dolist (`(,line . ,form) (romacs-lint-modules-flatten forms))
-      (let ((where (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form))))
+      (let (git directory environment
+            (where (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form))))
         (romacs-lint-modules-each-call
          form (lambda (call)
+                ;; Hint only for an explicit directory, and defer to a
+                ;; definition that handles its own process environment.
+                (pcase (car call)
+                  ('default-directory (setq directory t))
+                  ((or 'process-environment 'with-environment-variables 'setenv) (setq environment t)))
+                (when-let* ((args (romacs-lint-own--git call)))
+                  (setq git t directory (or directory (member "-C" args))))
                 (when (romacs-lint-guard-tested call) (push (list line where call) guards))
                 (when-let* ((what (or (romacs-lint-own--declaration call loaded) (romacs-lint-own--environment call))))
-                  (push (list line 'warning (concat where what)) findings)))))
+                  (push (list line 'warning (concat where what)) findings))))
+        (when (and git directory (not environment))
+          (push (list line 'hint
+                      (concat where "a Git hook can redirect this command to another repository; fix: require `vc-git-environment' and prepend `vc-git-redirecting-variables' to `process-environment'"))
+                findings)))
       (dolist (what (romacs-lint-own--impure form text)) (push (list line 'warning what) findings)))
     (append (nreverse findings) (romacs-lint-own--guards (nreverse guards) root))))
 

@@ -629,6 +629,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (mk "a" "Alpha" 'idle 10)
     (mk "b" "Beta" 'running 20 :cwd "/p/two/" :model "claude-opus-5-6")
     (romacs-agent-board-tests--board
+      (switch-to-buffer (current-buffer))
       (romacs-list-goto "a")
       (romacs-list-highlight)
       (should (overlayp romacs-list--selection-ov))
@@ -645,6 +646,59 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (should (string-search "Beta" span))
         (should (string-search "opus-5-6" span))))))
 
+;; Defects: a box lost while a drawer over the board has the keys, or left
+;; twice as a key goes to the board alone.
+(ert-deftest romacs-agent-board-keeps-its-box-while-a-drawer-is-selected ()
+  (romacs-agent-board-tests--with
+    (mk "a" "Alpha" 'idle 10)
+    (mk "b" "Beta" 'idle 20)
+    (save-window-excursion
+      (delete-other-windows)
+      (romacs-agent-board-tests--board
+        (switch-to-buffer (current-buffer))
+        (romacs-list-goto "a")
+        (let* ((board (current-buffer)) (window (selected-window)) (drawer (split-window)))
+          (cl-flet ((box ()
+                      (with-current-buffer board
+                        (let ((boxes (seq-filter (lambda (overlay) (eq (plist-get (cdr (ensure-list (overlay-get overlay 'romacs-block))) :motion) 'selection))
+                                                 (overlays-in (point-min) (point-max)))))
+                          (should (= (length boxes) 1))
+                          (should (eq (overlay-get (car boxes) 'window) window))
+                          (car (split-string (buffer-substring-no-properties (overlay-start (car boxes)) (overlay-end (car boxes)))))))))
+            (set-window-buffer drawer (get-buffer-create "*scratch*"))
+            (romacs--run-window-change-functions)
+            (should (equal (box) "Alpha"))
+            (select-window drawer)
+            (romacs--run-window-change-functions)
+            (should (equal (box) "Alpha"))
+            (with-current-buffer board (romacs-list-highlight))
+            (should (equal (box) "Alpha"))
+            (with-selected-window window
+              (romacs-list-goto "b")
+              (run-hooks 'post-command-hook))
+            (should (equal (box) "Beta"))
+            (with-current-buffer board (romacs-list-highlight))
+            (should (equal (box) "Beta"))
+            (select-window window)
+            (delete-window drawer)
+            (romacs--run-window-change-functions)
+            (should (equal (box) "Beta"))))))))
+
+;; Defect: the box of a frame's window left on the board as that frame goes.
+(ert-deftest romacs-agent-board-leaves-no-box-of-a-frame-that-went ()
+  (romacs-agent-board-tests--with
+    (mk "a" "Alpha" 'idle 10)
+    (save-window-excursion
+      (romacs-agent-board-tests--board
+        (let* ((frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 40) (height . 10)))) (boxes (lambda () (seq-filter (lambda (overlay) (overlay-get overlay 'window)) (overlays-in (point-min) (point-max))))))
+          (romacs-list-goto "a")
+          (set-window-buffer (frame-root-window frame) (current-buffer))
+          (set-window-point (frame-root-window frame) (point))
+          (romacs--run-window-change-functions)
+          (should (funcall boxes))
+          (delete-frame frame t)
+          (should-not (funcall boxes)))))))
+
 ;; Defects: a box lost as a live cell is asked again each second, which
 ;; cuts it in two; a selection that hides what waits for the user.
 (ert-deftest romacs-agent-board-boxes-what-needs-you-while-it-works ()
@@ -653,6 +707,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "w" "Worker" 'waiting-approval 5 :options '(:parent "p") :driver-state '(:asks ("r")))
       (mk "b" "Beta" 'running 20)
       (romacs-agent-board-tests--board
+        (switch-to-buffer (current-buffer))
         ;; One that waits is not said to work too.
         (should (string-search " 1 needs you · 1 working" (substring-no-properties header-line-format)))
         (setq romacs-list--ticker (run-at-time 3600 nil #'ignore))
@@ -673,7 +728,12 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         ;; The card says which worker waits.
         (should (string-search "a worker asks: Worker" (buffer-substring (point) (cdr (romacs-list-row-bounds)))))
         (romacs-list-goto "b")
-        (should-not (romacs-agent-board-tests--box-face (get-text-property (point) 'romacs-block)))))))
+        (romacs-list-highlight)
+        ;; One that asks for nothing has the same card, unseen: a light on
+        ;; the row fills it, not the row's text.
+        (let ((own (cdr (get-text-property (point) 'romacs-block))) (chosen (cdr (overlay-get romacs-list--selection-ov 'romacs-block))))
+          (should (eq (plist-get own :face) 'default))
+          (dolist (key '(:id :radius :bleed)) (should (equal (plist-get own key) (plist-get chosen key)))))))))
 
 (ert-deftest romacs-agent-board-empty-is-two-calm-lines-under-a-blank-one ()
   ;; Room under the header, the state in the text's own colour, one quiet
@@ -925,7 +985,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (setf (romacs-agent-state worker) 'running)
       (romacs-agent-ui--on-event worker '(:type run))
       (romacs-agent-board-tests--flush-worker-rows)
-      (should (string-match-p "Worker[^\n]*Working"
+      (should (string-match-p "⠤⠤ Worker"
                               (romacs-agent-board-tests--activity writer)))
       (should (string-match-p "Writer[^\n]*Waits for a job"
                               (romacs-agent-board-tests--activity lane))))))
@@ -964,7 +1024,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
              (done (seq-find (lambda (row) (equal (plist-get row :id) "done")) menu))
              (failure (seq-find (lambda (row) (equal (plist-get row :id) "failure")) menu)))
         (should (equal (mapcar #'car rows) '("busy")))
-        (should (string-match-p "\\_<Working\\_>" busy))
+        (should (string-prefix-p "⠤⠤ Check" busy))
         (should (text-property-not-all 0 (length busy) 'romacs-agent-worker nil busy))
         (should (equal (romacs-agent-board-tests--thread-states menu)
                        '(("failure" failed) ("busy" working) ("idle" idle) ("done" completed))))
@@ -983,7 +1043,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "busy" "Check" 'running 10 :options '(:parent "lead"))
       (romacs-agent-ui--summarize-children lead)
       (let ((text (romacs-agent-board-tests--activity lead)))
-        (should (equal (string-trim (car (split-string text "\n" t))) "1 thread"))
+        (should (equal (string-trim (car (split-string text "\n" t))) "Threads  1"))
         (should (equal (mapcar #'car (romacs-agent-board-tests--activity-rows text)) '("busy")))
         (should (= (length (split-string text "\n" t)) 2))
         (should-not (string-match-p "\\+[0-9]+ more\\_>" text))))))

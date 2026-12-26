@@ -10,11 +10,10 @@ use output::printed;
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
-use romacs_vm_gui::{command, fonts, measure, presentation, startup};
+use romacs_vm_gui::{command, measure, presentation};
+use crate::test_world::displayed;
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::collections::VecDeque;
-#[path = "support/home.rs"]
-mod home;
 
 struct Keys(VecDeque<HostEvent>);
 impl HostInput for Keys {
@@ -44,11 +43,7 @@ const MENU: &str = "(let ((map (make-sparse-keymap \"Probe\")) (sub (make-sparse
 #[test]
 fn popup_menus_answer_as_menu_c_does() {
     let report = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        let root = home::private_home(&mut vm, "popup-menu");
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed("popup-menu");
         // A plain buffer, whose position `popup-menu' takes for F10.
         printed(&mut vm, &format!("(progn (switch-to-buffer (get-buffer-create \"plain\")) (insert \"plain text\")
             (defvar menu-probe-map {MENU}) (defvar menu-probe-result nil) (defvar menu-probe-ran nil)
@@ -105,7 +100,6 @@ fn popup_menus_answer_as_menu_c_does() {
         // F10 on the frame: the menu bar's menus.
         let signal = command(&mut vm, CommandEvent::Named("f10".into()), "\x07");
         report.push(format!("{:?}", signal.map(|signal| signal.condition)));
-        let _ = std::fs::remove_dir_all(&root);
         report
     });
     assert_eq!(report, [

@@ -48,6 +48,7 @@
 (require 'romacs-desktop-view)
 (require 'vc-commit)
 (require 'vc-icon)
+(require 'vc-file-row)
 (require 'romacs-quantity)
 
 (declare-function log-view-current-tag "log-view" (&optional pos))
@@ -56,18 +57,6 @@
   "Views of what changed between two states of a repository."
   :group 'vc
   :prefix "vc-change-")
-
-(defcustom vc-change-status-glyphs
-  '((added "A" vc-change-added) (modified "M" vc-change-modified)
-    (deleted "D" vc-change-removed) (renamed "R" vc-change-moved)
-    (copied "C" vc-change-moved) (typechange "T" vc-change-modified)
-    (unmerged "U" error) (untracked "?" shadow))
-  "Each file status's glyph in a change view: (STATUS GLYPH FACE)."
-  :type '(repeat (list symbol string face)))
-
-(defcustom vc-change-bar-glyph "■"
-  "The glyph diffstat bars are drawn with."
-  :type 'string)
 
 (defcustom vc-change-hunk-indent 4
   "How many columns hunks show indented under their file's line."
@@ -98,18 +87,6 @@
 
 (defface vc-change-reviewed '((t :inherit shadow))
   "The line of a file marked reviewed.")
-
-(defface vc-change-added '((t :inherit success :weight normal))
-  "Added: a status glyph, a count, a bar's part.")
-
-(defface vc-change-removed '((t :inherit error :weight normal))
-  "Removed: a status glyph, a count, a bar's part.")
-
-(defface vc-change-modified '((t :inherit warning :weight normal))
-  "A modified file's status glyph.")
-
-(defface vc-change-moved '((t :inherit font-lock-keyword-face))
-  "A renamed or copied file's status glyph.")
 
 (defface vc-change-hunk-heading '((t :inherit diff-hunk-header :extend t))
   "A hunk's @@ line, across the window.")
@@ -242,18 +219,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
                ((string-prefix-p endpoint id) short)
                (t (concat (propertize endpoint 'face 'vc-change-ref) " " short)))))))
 
-(defun vc-change--bar (added deleted width)
-  "A bar of WIDTH glyphs, as much added as ADDED is of ADDED and DELETED."
-  (let* ((total (+ added deleted))
-         (plus (if (zerop total) 0 (round (* width (/ added (float total)))))))
-    (concat (propertize (apply #'concat (make-list plus vc-change-bar-glyph)) 'face 'vc-change-added)
-            (propertize (apply #'concat (make-list (- width plus) vc-change-bar-glyph)) 'face 'vc-change-removed))))
-
-(defun vc-change--counts (added deleted)
-  "ADDED and DELETED as `+N −M' in diff faces."
-  (concat (propertize (format "+%d" added) 'face 'vc-change-added) " "
-          (propertize (format "−%d" deleted) 'face 'vc-change-removed)))
-
 (defun vc-change--totals (files)
   "The added and deleted lines of FILES, as (ADDED . DELETED)."
   (cons (apply #'+ (mapcar (lambda (f) (or (plist-get f :added) 0)) files))
@@ -291,52 +256,17 @@ object name of the content it deletes."
            ((and (null files) (vc-change-busy-p)) (propertize "Listing the files..." 'face 'shadow))
            ((null files) (propertize "No change" 'face 'shadow))
            (t (concat (format "%d %s  " (length files) (if (cdr files) "files" "file"))
-                      (vc-change--counts (car totals) (cdr totals)) "  "
-                      (vc-change--bar (car totals) (cdr totals) 20) "  "
+                      (vc-file-row-counts (car totals) (cdr totals)) "  "
+                      (vc-file-row-bar (car totals) (cdr totals) 20) "  "
                       (or (vc-icon 'check 'shadow) (propertize "reviewed" 'face 'shadow)) (propertize (format " %d/%d" reviewed (length files)) 'face 'shadow))))
      "\n\n")))
 
-(defun vc-change--path (entry)
-  "ENTRY's path as its line shows it, its old one first when it moved."
-  (if-let* ((old (plist-get entry :old)))
-      (concat (propertize old 'face 'shadow) (propertize " → " 'face 'shadow) (plist-get entry :file))
-    (plist-get entry :file)))
-
-(defun vc-change--file-stats (entry largest)
-  "ENTRY's counts and a bar scaled against at least 10 lines or LARGEST."
-  (let ((added (plist-get entry :added)) (deleted (plist-get entry :deleted)))
-    (cond ((plist-get entry :binary) (propertize "binary" 'face 'shadow))
-          (added (let* ((total (+ added deleted))
-                        (scale (max 10 largest))
-                        (len (if (zerop total) 0
-                               (max 1 (round (* 10 (/ total (float scale))))))))
-                   (concat (vc-change--counts added deleted) " "
-                           (vc-change--bar added deleted len)))))))
-
 (defun vc-change--file-heading (entry width largest)
-  "ENTRY's heading line: mark, icon, status, path padded to WIDTH, then its
-counts and bar (`vc-change--file-stats'); dimmed when marked reviewed."
-  (let* ((status (assq (plist-get entry :status) vc-change-status-glyphs))
-         (reviewed (vc-change--reviewed-p entry))
-         (file (plist-get entry :file))
-         (icon (and (romacs-icons-p 'vc)
-                    (if (string-suffix-p "/" file) (romacs-icons-for-directory file) (romacs-icons-for-file file))))
-         (path (vc-change--path entry))
-         (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " "
-                       (and icon (concat icon " "))
-                       (propertize (or (nth 1 status) " ") 'face (nth 2 status)) " "
-                       path (make-string (max 1 (- width (string-width path))) ?\s)
-                       (vc-change--file-stats entry largest))))
+  "ENTRY's heading line (`vc-file-row'), dimmed when marked reviewed."
+  (let* ((reviewed (vc-change--reviewed-p entry))
+         (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " " (vc-file-row entry width largest))))
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
-
-(defun vc-change--width (files)
-  "The column FILES' counts align to: past the longest path, within reason."
-  (min 72 (+ 2 (apply #'max 0 (mapcar (lambda (f) (string-width (vc-change--path f))) files)))))
-
-(defun vc-change--largest (files)
-  "The most lines any of FILES changed."
-  (apply #'max 1 (mapcar (lambda (f) (+ (or (plist-get f :added) 0) (or (plist-get f :deleted) 0))) files)))
 
 (defun vc-change--replace-header ()
   "Draw the header again, above the file sections."
@@ -352,8 +282,8 @@ counts and bar (`vc-change--file-stats'); dimmed when marked reviewed."
 its endpoints resolved; each section's patch is fetched as it unfolds.
 With LARGEST, scale diffstat bars against it across sections.
 Return the sections."
-  (let ((width (vc-change--width files))
-        (largest (or largest (vc-change--largest files))))
+  (let ((width (vc-file-row-width files))
+        (largest (or largest (vc-file-row-largest files))))
     (mapcar (lambda (entry)
               (let ((entry (append entry (list :change change))))
                 (romacs-sections-insert (vc-change--file-heading entry width largest)
@@ -561,18 +491,18 @@ a value (vc-change-hunk.el) that outlives the section."
             (romacs-section-data section))))
 
 (defun vc-change--lines-at-p (path start lines)
-  "Whether file PATH's lines from line START on are LINES."
+  "Whether file PATH's lines from line START on are LINES; a link's is its target."
   (or (null lines)
-      (and (file-readable-p path)
-           (with-temp-buffer
-             ;; Decoded as patches are: a CR stays at a CRLF line's end.
-             (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
-             (forward-line (1- start))
-             (cl-every (lambda (line)
-                         (prog1 (and (not (eobp))
-                                     (string= line (buffer-substring-no-properties (point) (line-end-position))))
-                           (forward-line 1)))
-                       lines)))))
+      (if-let* ((target (file-symlink-p path))) (equal lines (list target))
+        (and (file-readable-p path)
+             (with-temp-buffer
+               ;; Decoded as patches are: a CR stays at a CRLF line's end.
+               (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
+               (forward-line (1- start))
+               (cl-every (lambda (line)
+                           (prog1 (and (not (eobp)) (string= line (buffer-substring-no-properties (point) (line-end-position))))
+                             (forward-line 1)))
+                         lines))))))
 
 (defun vc-change--as-listed-p (entry root &optional again)
   "Whether ENTRY's file in ROOT is the very one listed, where that was noted.
@@ -695,11 +625,13 @@ not of ENTRY's objects (`vc-change-patch-lists-p')."
           (format "%s changed since it was listed; refresh" (plist-get entry :file))))))
 
 (defun vc-change-apply-hunk (entry hunk verb &rest keys)
-  "Apply HUNK of ENTRY's (`vc-change-read-hunk') with KEYS
-\(`vc-change--apply'), then refresh the view."
-  (let ((patch (vc-change--hunk-patch entry hunk (plist-get keys :reverse))))
-    (deactivate-mark)
-    (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys)))))
+  "Apply HUNK of ENTRY's (`vc-change-read-hunk') with KEYS, then refresh the
+view.  Of a file added or deleted it goes whole as the file's change, mode too."
+  (if (and (not (plist-get hunk :lines)) (memq (plist-get entry :status) '(added deleted)))
+      (apply #'vc-change-apply-file entry verb keys)
+    (let ((patch (vc-change--hunk-patch entry hunk (plist-get keys :reverse))))
+      (deactivate-mark)
+      (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys))))))
 
 (defun vc-change-take-out (entry hunk question verb &rest keys)
   "Take HUNK of ENTRY's out of its file on disk, or without one its whole
@@ -745,19 +677,17 @@ a file's line, its first line."
   (or (vc-change-file-section) (user-error "No file here")))
 
 (defun vc-change--next-unreviewed (from)
-  "The first file section after FROM not marked reviewed, wrapping round."
-  (let* ((roots (romacs-sections-roots))
-         (after (cdr (memq from roots))))
+  "The first file section not marked reviewed after FROM (nil: any), wrapping."
+  (let ((roots (romacs-sections-roots)))
     (seq-find (lambda (s) (not (vc-change--reviewed-p (romacs-section-data s))))
-              (append after (seq-take-while (lambda (s) (not (eq s from))) roots)))))
+              (append (cdr (memq from roots)) (seq-take-while (lambda (s) (not (eq s from))) roots)))))
 
 (defun vc-change-next-unreviewed ()
   "Go to the next file not marked reviewed, wrapping round."
   (interactive nil vc-change-mode)
-  (let* ((at (and (romacs-sections-at) (vc-change--entry-at-point)))
-         (next (if at (vc-change--next-unreviewed at)
-                 (seq-find (lambda (s) (not (vc-change--reviewed-p (romacs-section-data s)))) (romacs-sections-roots)))))
-    (if next (goto-char (romacs-section-start next)) (message "Every file is reviewed"))))
+  (if-let* ((next (vc-change--next-unreviewed (and (romacs-sections-at) (vc-change--entry-at-point)))))
+      (goto-char (romacs-section-start next))
+    (message "Every file is reviewed")))
 
 (defun vc-change-toggle-reviewed ()
   "Mark the file at point reviewed, folding it and going to the next one not
@@ -767,7 +697,7 @@ reviewed; on a file marked reviewed, take the mark away."
          (entry (romacs-section-data section))
          (key (vc-change--review-key entry)))
     (vc-change--mark key (not (gethash key vc-change--reviewed)))
-    (romacs-sections-set-heading section (vc-change--file-heading entry (vc-change--width vc-change--files) (vc-change--largest vc-change--files)))
+    (romacs-sections-set-heading section (vc-change--file-heading entry (vc-file-row-width vc-change--files) (vc-file-row-largest vc-change--files)))
     (vc-change--replace-header)
     (when (gethash key vc-change--reviewed)
       (romacs-sections-collapse section)
@@ -1034,6 +964,17 @@ shown as it is; `vc-change-refresh' lists its files again."
         (vc-change-refresh)))
     (pop-to-buffer buffer)
     buffer))
+
+(defun vc-change-show-file (root base target file &optional title)
+  "Show the change `vc-change-show' does, at FILE, its section unfolded.
+FILE is relative to ROOT.  A change without it is shown at its start."
+  (with-current-buffer (vc-change-show root base target title)
+    (if-let* ((section (seq-find (lambda (s) (equal (plist-get (romacs-section-data s) :file) file)) (romacs-sections-roots))))
+        (progn (romacs-sections-expand-all (list section))
+               (romacs-desktop-view-goto (romacs-section-start section)))
+      ;; Its files are still to come: what a refresh restores.
+      (setq vc-change--keep (cons (list file) file)))
+    (current-buffer)))
 
 ;;;###autoload
 (defun vc-change-show-revision (revision &optional title)

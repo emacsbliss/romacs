@@ -18,6 +18,7 @@
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
 (require 'romacs-truncate)
+(require 'romacs-ui-card)
 
 (define-obsolete-variable-alias 'romacs-agent-log-rounds-other-lines 'romacs-agent-log-quote-lines "0.4.0")
 (defcustom romacs-agent-log-quote-lines 4
@@ -69,6 +70,11 @@ short of its line: (SHOWN . SHORT).  Only that one does, after a word."
         (push fits shown)))
     (cons (nreverse shown) short)))
 
+(defun romacs-agent-log-quote-first-line (text)
+  "The first line of TEXT, a message, that says something, as it reads."
+  (let ((body (romacs-agent-log-quote-body text)))
+    (substring-no-properties (or (car (split-string (romacs-agent-log-quote--plain body nil) "\n" t "[ \t]*")) ""))))
+
 (defun romacs-agent-log-quote (text &optional depth indent)
   "Quote the first nonempty lines of TEXT, a message, each after INDENT.
 A cut quote shows how to open the full message when the view supports it.
@@ -116,7 +122,10 @@ DEPTH is the subagent nesting depth (default 0) to draw it anew at."
                                append (list k v)))
                (dimmed (or (plist-get outer 'romacs-agent-log-dimmed)
                            (get-text-property at 'romacs-agent-log-dimmed)))
+               ;; The box it is on, a card's, which the line's end has alone.
+               (box (get-text-property end 'romacs-block))
                (fresh (romacs-agent-log-quote body depth indent)))
+    (when box (setq fresh (romacs-ui-on-block fresh box)))
     (cl-remf outer 'romacs-agent-log-dimmed)
     (add-text-properties 0 (length fresh) outer fresh)
     (setq fresh (romacs-agent-log--indent fresh depth))

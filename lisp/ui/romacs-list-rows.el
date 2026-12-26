@@ -453,7 +453,8 @@ drop unfound windows once both `:more' and `:less' are nil."
   (let* ((have (or (plist-get romacs-list-rows--ends :rows) 0)) (pending nil)
          (target (min (+ (count-lines (romacs-list-rows--from) base-pos) (apply #'max 0 (mapcar #'cdr offsets)) 2) (+ have 200))))
     (let ((romacs-list-rows--settling t))
-      (while (and (seq-some (lambda (s) (windowp (car s))) romacs-list-rows--spots)
+      (while (and (eq buffer-undo-list t)
+                  (seq-some (lambda (s) (windowp (car s))) romacs-list-rows--spots)
                   (< (plist-get romacs-list-rows--ends :rows) target) (romacs-list-rows--wants 'more)
                   (let ((res (romacs-list-rows--grow-once 'more (- target (plist-get romacs-list-rows--ends :rows)))))
                     (if (eq res t) t (setq pending (null res)) nil)))))
@@ -716,6 +717,15 @@ list does not reach there yet (`romacs-list-rows--show-end')."
       (romacs-list-rows-last)
     (romacs-list-rows--push-mark)
     (romacs-list-rows--show-end 'last)))
+
+(defun romacs-list-rows-show-first ()
+  "Show the list from its start, point on the first row, for a while: the mark
+stays.  When the list does not reach there yet its source's first page alone
+is read, and the other windows are back on their rows once those come."
+  (if (and (plist-get romacs-list-rows--ends :less) (not romacs-list-rows--due)) (romacs-list-rows--show-end 'first)
+    (goto-char (romacs-list-rows--from))
+    (romacs-list--to-stop))
+  (set-window-start nil (point-min)))
 
 (defun romacs-list-rows--pop-mark ()
   "Before the mark is popped while its row has not come, show that row

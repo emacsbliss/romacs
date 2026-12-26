@@ -7,6 +7,33 @@
 (require 'org-agenda)
 (require 'org-presentation-agenda)
 
+(ert-deftest org-presentation-agenda-leaves-heading-rules-in-source ()
+  (let* ((file (make-temp-file "reading" nil ".org" "* TODO Pay rent :home:\n* TODO Call back\n"))
+         (org-agenda-files (list file))
+         (org-presentation t)
+         (org-agenda-buffer-name (generate-new-buffer-name "*Reading agenda*")))
+    (unwind-protect
+        (save-window-excursion
+          (with-current-buffer (find-file-noselect file)
+            (font-lock-ensure)
+            (goto-char (point-min))
+            (search-forward "TODO")
+            (let ((boxes (get-text-property (1- (point)) 'romacs-block)))
+              (should (equal (car boxes) romacs-ui-section-rule))
+              (should (eq (plist-get (cdadr boxes) :extent) 'inline))))
+          (org-todo-list)
+          (with-current-buffer org-agenda-buffer
+            (goto-char (point-min))
+            (should (search-forward "Pay rent" nil t))
+            (should-not (text-property-not-all (point-min) (point-max) 'romacs-block nil)))
+          (with-current-buffer (get-file-buffer file)
+            (goto-char (point-min))
+            (let ((heading (org-get-heading)))
+              (should-not (text-property-not-all 0 (length heading) 'romacs-block nil heading)))))
+      (when-let* ((agenda (get-buffer org-agenda-buffer-name))) (kill-buffer agenda))
+      (when-let* ((source (get-file-buffer file))) (kill-buffer source))
+      (delete-file file))))
+
 (ert-deftest org-presentation-agenda-keeps-default-remaps-local ()
   "Other buffers sharing a default face entry keep their own appearance."
   (let ((original (default-value 'face-remapping-alist)))

@@ -10,6 +10,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-log))
 
+(require 'romacs-agent-log-test-page)
+
 (defmacro romacs-agent-log-tables-tests--with (width &rest body)
   "BODY in a chat whose windows leave WIDTH columns (a variable `width'
 BODY may set), its events drawn by `draw', a reply by `reply'."
@@ -117,13 +119,13 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((drawn (lambda ()
                    (let ((start (text-property-not-all (point-min) (point-max) 'romacs-agent-log-table nil)))
                      (cdr (nth 1 (get-text-property start 'romacs-agent-log-table)))))))
-      (should (= (funcall drawn) 80))
+      (should (= (funcall drawn) romacs-agent-log-width))
       (save-window-excursion
         (delete-other-windows)
         (let ((window (split-window-right)))
           (set-window-buffer window (current-buffer))
           (romacs--run-window-change-functions)
-          (should (= (funcall drawn) (window-body-width window))))))))
+          (should (= (funcall drawn) (window-max-chars-per-line window))))))))
 
 (ert-deftest romacs-agent-log-tables-refits-when-the-narrower-window-switches-away ()
   (romacs-agent-log-tables-tests--with nil
@@ -136,13 +138,13 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
               (switch-to-buffer chat)
               (let* ((wide (selected-window))
                      (narrow (split-window-right (- (window-total-width) 25)))
-                     (width (window-body-width wide))
+                     (width (window-max-chars-per-line wide))
                      (source (concat "| A | B |\n|---|---|\n| one | " (make-string 90 ?b) " |\n"))
                      (grid (lambda (columns)
                              (substring-no-properties (romacs-agent-log-tables--grid source columns)))))
                 (reply source)
                 (romacs--run-window-change-functions)
-                (should (string-search (funcall grid (window-body-width narrow)) (transcript)))
+                (should (string-search (funcall grid (window-max-chars-per-line narrow)) (transcript)))
                 (set-window-buffer narrow other)
                 (romacs--run-window-change-functions)
                 (should (string-search (funcall grid width) (transcript)))))
@@ -224,7 +226,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (romacs-agent-log-fit)
       (let* ((beg (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
              (end (next-single-property-change beg 'romacs-agent-log-table)))
-        (should (= beg (point-min)))
+        (should (= beg (save-excursion (romacs-agent-log-test-unfold) (point))))
         (should-not (text-property-not-all end romacs-agent-log--end 'romacs-block nil))
         ;; Its header is ruled below, from edge to edge.
         (goto-char beg)
@@ -236,8 +238,8 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (forward-line 1)
         (should-not (get-text-property (point) 'romacs-block))
         (romacs-agent-log-tables-restore beg end)
-        (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
-        (should-not (text-property-not-all (point-min) romacs-agent-log--end 'display nil))))))
+        (should-not (text-property-not-all beg romacs-agent-log--end 'romacs-block nil))
+        (should-not (text-property-not-all beg romacs-agent-log--end 'display nil))))))
 
 ;; Defect: rows sharing one value are one box, with a line under the last alone.
 (ert-deftest romacs-agent-log-tables-each-row-but-the-last-has-a-line-of-its-own ()
@@ -607,7 +609,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
           (with-temp-buffer
             (let ((control (current-buffer)))
               (with-current-buffer chat
-                (cl-letf (((symbol-function 'window-body-width)
+                (cl-letf (((symbol-function 'window-max-chars-per-line)
                            (lambda (&rest _) body-width)))
                   (set-window-buffer (selected-window) chat)
                   (romacs-agent-log-fit)
@@ -623,7 +625,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                     (reply source))
                   (should (equal (cdr (romacs-agent-log-tables-tests--grid-near "hidden-grid"))
                                  (substring-no-properties
-                                  (romacs-agent-log-tables--grid source (if drained 110 80)))))
+                                  (romacs-agent-log-tables--grid source (if drained 110 romacs-agent-log-width)))))
                   (set-window-buffer (selected-window) chat)
                   (dolist (width '(110 95))
                     (setq body-width width)
@@ -711,7 +713,7 @@ old text is deleted."
       (romacs-agent-log--separator t)
       (reply source)
       (romacs--run-window-change-functions)
-      (let ((before (filter-buffer-substring (point-min) romacs-agent-log--end)))
+      (let ((before (filter-buffer-substring (progn (romacs-agent-log-test-unfold) (point)) romacs-agent-log--end)))
         (should (equal before (concat source "\n")))
         (goto-char (point-min))
         (when held (search-forward "quit-c"))
@@ -734,7 +736,7 @@ old text is deleted."
             (setq limit (1- limit))
             (timer-event-handler romacs-agent-log-fit--timer))
           (should-not (bound-and-true-p romacs-agent-log-fit--next)))
-        (let* ((after (filter-buffer-substring (point-min) romacs-agent-log--end))
+        (let* ((after (filter-buffer-substring (progn (romacs-agent-log-test-unfold) (point)) romacs-agent-log--end))
                (copies (count-matches "quit-copy" (point-min) romacs-agent-log--end)))
           (message "before chars=%S after=%S transcript copies=%S" (length before) (length after) copies)
           (should (= copies 1))

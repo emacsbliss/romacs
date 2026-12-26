@@ -248,19 +248,17 @@ The stack trace of an error is shown in the *Messages* buffer."
        ;; Romacs: as many rows as the panel has room for, below the
        ;; input as it wraps at the panel's width.
        (romacs--resize-mini-window)
-       (let ((romacs-complete-count (romacs-complete--rows)))
-         (romacs-complete--display-candidates (romacs-complete--arrange-candidates)))
-       (romacs-complete--preview)))))
+       (romacs-complete--lay-out)
+       (romacs-complete--preview romacs-complete--layer)))))
 
 (defun romacs-complete-refresh (minibuffer)
   "Compute MINIBUFFER's candidates anew and show them, when this UI shows
-them: for a table whose candidates change while it is open."
-  (when-let* (((buffer-live-p minibuffer))
-              ((buffer-local-value 'romacs-complete--count-ov minibuffer))
-              (window (get-buffer-window minibuffer t)))
-    (with-selected-window window
-      (setq romacs-complete--input t)
-      (romacs-complete--exhibit))))
+them: for a table whose candidates change while it is open.  Under another
+prompt it does so once that is left."
+  (when (and (buffer-live-p minibuffer) (buffer-local-value 'romacs-complete--count-ov minibuffer))
+    (with-current-buffer minibuffer (setq romacs-complete--input t))
+    (when-let* ((window (get-buffer-window minibuffer t)))
+      (with-selected-window window (romacs-complete--exhibit)))))
 
 (defun romacs-complete--prepare ()
   "Ensure that the state is prepared before running the next command."
@@ -386,25 +384,6 @@ When the prefix argument is 0, the group order is reset."
       (call-interactively #'kill-ring-save)
     (kill-new (substring-no-properties (romacs-complete--candidate)))))
 
-(defun romacs-complete-insert ()
-  "Insert current candidate in minibuffer.
-It takes the place of the field at point, as the completion table's
-boundaries end it; the input after that field stays."
-  (interactive)
-  (when (> romacs-complete--total 0)
-    (let* ((romacs-complete--index (max 0 romacs-complete--index))
-           (cand (romacs-complete--candidate))
-           (at (max (point) (minibuffer-prompt-end)))
-           (before (buffer-substring-no-properties (minibuffer-prompt-end) at))
-           (after (buffer-substring-no-properties at (point-max)))
-           (end (cdr (completion-boundaries before minibuffer-completion-table
-                                            minibuffer-completion-predicate after))))
-      (delete-minibuffer-contents)
-      (insert cand)
-      ;; "~/a/li|/calc" to "~/a/lisp/" keeps "calc", as `completion-basic' does.
-      (save-excursion
-        (insert (completion--merge-suffix cand (length before) (substring after end)))))))
-
 ;;;; Sorting (vertico-sort.el)
 
 (defvar-local romacs-complete-sort--history nil
@@ -470,17 +449,32 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 
 (defun romacs-complete-directory-enter (&optional arg)
   "Enter directory or exit completion with current candidate.
+Before a later field, accept a valid path or a new file in a valid
+directory as typed unless a candidate was explicitly selected.
 Exit with current input if prefix ARG is given."
   (interactive "P")
   ;; Romacs: RET runs this in every minibuffer, and `romacs-complete--prepare'
   ;; leaves directory commands to the state the last key left; keys typed
   ;; faster than candidates compute leave that state behind the input.
   (romacs-complete--update)
-  (if-let* (((not arg))
-            ((>= romacs-complete--index 0))
-            ((eq 'file (romacs-complete--metadata-get 'category)))
-            ;; Check romacs-complete--base for stepwise file path completion
-            ((not (equal romacs-complete--base "")))
+  (cond
+   ((or arg (< romacs-complete--index 0) (not (eq 'file (romacs-complete--metadata-get 'category))))
+    (romacs-complete-exit arg))
+   ((and (not (eobp)) (not (string-empty-p (romacs-complete--suffix))))
+    ;; An earlier component's default candidate can change an already valid path.
+    (romacs-complete-exit
+     (and (not romacs-complete--lock-candidate)
+          (let ((input (minibuffer-contents-no-properties))
+                (table minibuffer-completion-table)
+                (pred minibuffer-completion-predicate))
+            (or (test-completion input table pred)
+                (when-let* ((dir (file-name-directory input)))
+                  (test-completion dir table pred)))))))
+   (t (romacs-complete--accept-final-field))))
+
+(defun romacs-complete--accept-final-field ()
+  "Enter a directory in the final field, or accept the selected file."
+  (if-let* (((not (equal romacs-complete--base "")))
             (cand (romacs-complete--candidate))
             ((or (string-suffix-p "/" cand)
                  (and (romacs-complete--remote-p cand)
@@ -496,7 +490,7 @@ Exit with current input if prefix ARG is given."
       (progn
         (delete-minibuffer-contents)
         (insert cand))
-    (romacs-complete-exit arg)))
+    (romacs-complete-exit)))
 
 (defun romacs-complete-directory-up (&optional n)
   "Delete N names before point."
@@ -629,11 +623,13 @@ Restore the outer panel before its minibuffer becomes current again."
       (pcase (romacs-complete--outer-panel depth)
         (`(,mini . ,candidates)
          (with-current-buffer mini
+           ;; Its place too: the frame may have another size since.
+           (romacs-complete--prompt-clear-metrics)
            (when (romacs-complete--prompt-only-p mini)
              (romacs-complete--prompt-record romacs-complete--layer mini))
-           (romacs-complete--show candidates (length romacs-complete--lines)
-                                  romacs-complete--current-line)
-           (romacs-complete--preview)))
+           (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
+                                  (romacs-complete--marked-line))
+           (romacs-complete--preview romacs-complete--layer)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 
 ;;;; Messages (Romacs): toasts (romacs-layer.el)

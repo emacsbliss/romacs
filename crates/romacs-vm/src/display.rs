@@ -30,6 +30,7 @@ mod prefixes;
 mod publish;
 mod read_copy;
 mod redisplay;
+mod region;
 mod shown_text;
 mod spacing;
 
@@ -48,7 +49,7 @@ use publish::{DISPLAY_VARIABLES, Shown, ShownKey};
 use publish::TableEdits;
 use shown_text::{laid, line_numbers, shown_byte};
 
-use romacs_layout_input::{FaceHandle, FaceRun, TextSlice, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, TextSlice, WindowSnapshot};
 
 #[cfg(test)]
 thread_local! {
@@ -119,6 +120,8 @@ pub(super) struct DisplayState {
     walks: BTreeMap<u64, shown_rows::Walk>,
     #[snapshot(fresh)]
     films: films::Films,
+    #[snapshot(fresh)]
+    glows: blocks::Glows,
     /// Each window's key and point in `shown` when a frame last skipped the
     /// hooks (`Vm::defer_parse`), until the hooks run: they are told what
     /// changed since they last ran.
@@ -258,7 +261,7 @@ impl DisplayState {
             modiff: 0, accessible: (0, 0), start: 0, mark: Value::NIL, native_region: false, terminal: None, geometry: (0, 0, 0, 0, 0), min_hscroll: 0,
             suspended: false, chrome: ([0; 2], [0; 2], false, false), root: (0, 0), metrics: (0, 0), faces: 0, table: 0,
             variables: [Value::NIL; DISPLAY_VARIABLES.len()], tables: TableEdits::default(), header: Value::NIL };
-        self.laid.insert(0, (key, Laid { end: 0, visible_end: 0, body_height: 0.0, filled: shown_text::Filled::default() }));
+        self.laid.insert(0, (key, Laid { end: 0, visible_start: 0, visible_end: 0, body_height: 0.0, filled: shown_text::Filled::default() }));
     }
     /// SOURCE with each face showing background CHANGE.0 in CHANGE.1: the
     /// one made before while SOURCE is the same publication, so a frame

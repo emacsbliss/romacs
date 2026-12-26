@@ -481,9 +481,10 @@ Anything less might crash Romacs.")
      (frame-char-size (window-normalize-window window) t)))
 
 (defcustom romacs-measure nil
-  "The most columns a window showing this buffer gives its lines.
-A wider window centres the text and leaves the rest empty beside its
-margins, which keep the widths they were given.  `window-width' and
+  "The most columns a window as wide as its frame gives this buffer's lines.
+A wider one centres the text and leaves the rest empty beside its
+margins, which keep the widths they were given.  A window with another
+beside it gives its lines all the room it has.  `window-width' and
 `window-body-width' count the text's columns, `window-total-width' the
 whole window's.  Nil gives lines the whole window.  A mode sets it in
 its buffer, `(setq-local romacs-measure 72)'."
@@ -495,7 +496,8 @@ its buffer, `(setq-local romacs-measure 72)'."
 (defun window-measure-room (&optional window)
   "Return the pixels `romacs-measure' leaves empty beside WINDOW's text.
 WINDOW must be a live window and defaults to the selected one.  Zero
-when its buffer has no measure or the window is no wider than that.
+when its buffer has no measure, or the window is no wider than that or
+has another beside it.
 Code that divides or resizes windows adds it to `window-body-width',
 which counts only the text."
   (setq window (window-normalize-window window t))
@@ -4883,7 +4885,7 @@ This function is called by `next-buffer'."
            ((or switch-to-prev-buffer-skip
                 (not switch-to-visible-buffer))
             frame)))
-	 new-buffer entry skipped)
+	 new-buffer entry skipped history)
     (when (window-minibuffer-p window)
       ;; Don't switch in minibuffer window.
       (unless (setq window (minibuffer-selected-window))
@@ -4909,6 +4911,11 @@ This function is called by `next-buffer'."
       ;; Scan the buffer list of WINDOW's frame next, skipping previous
       ;; buffers entries.  Skip this step for side windows.
       (unless window-side
+        ;; A callback may change the history during the scan.
+        (unless (or pred (functionp skip))
+          (setq history (make-hash-table :test #'eq))
+          (dolist (entry (window-prev-buffers window))
+            (puthash (car entry) t history)))
         (dolist (buffer (buffer-list frame))
           (when (and (buffer-live-p buffer)
                      (not (eq buffer old-buffer))
@@ -4917,7 +4924,8 @@ This function is called by `next-buffer'."
                      (not (eq (aref (buffer-name buffer) 0) ?\s))
                      ;; Skip buffers shown in a side window before.
                      (not (buffer-local-value 'window--sides-shown buffer))
-                     (not (assq buffer (window-prev-buffers window))))
+                     (not (if history (gethash buffer history)
+                            (assq buffer (window-prev-buffers window)))))
             (if (switch-to-prev-buffer-skip-p skip window buffer)
 	        (setq skipped (or skipped buffer))
               (setq new-buffer buffer)
@@ -11030,6 +11038,8 @@ See `scroll-up-command' for details."
                  #'scroll-up-command)
              lines)))
 
+(put 'scroll-other-window 'scroll-command t)
+
 (defun scroll-other-window-down (&optional lines)
   "Scroll next window downward LINES lines; or near full screen if no ARG.
 See `scroll-down-command' for details."
@@ -11038,6 +11048,8 @@ See `scroll-down-command' for details."
     (funcall (or (command-remapping #'scroll-down-command)
                  #'scroll-down-command)
              lines)))
+
+(put 'scroll-other-window-down 'scroll-command t)
 
 ;;; Scrolling commands which scroll a line instead of full screen.
 

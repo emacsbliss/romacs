@@ -222,4 +222,15 @@
     (should (null omarchy--watch))
     (should (not (memq #'omarchy--note-theme enable-theme-functions)))))
 
+(ert-deftest romacs-omarchy-preview-does-not-pause-following ()
+  (romacs-omarchy-test--with-state
+    (add-hook 'enable-theme-functions #'omarchy--note-theme)
+    (romacs-omarchy-test--write "g1" "tokyo-night" romacs-omarchy-test--palette)
+    (omarchy--changed)
+    (romacs-theme-preview--session (romacs-theme-preview--show 'nord))
+    (should-not omarchy-mode-paused)
+    (should-not omarchy--pause-told)
+    (load-theme 'nord t)
+    (should omarchy-mode-paused)))
+
 ;;; romacs-omarchy-tests.el ends here

@@ -28502,6 +28502,11 @@ that is inserted into the command line before the filename.
 (register-definition-prefixes "vc-dispatcher" '("vc-"))
 
 
+;;; Generated autoloads from ../vc/vc-file-row.el
+
+(register-definition-prefixes "vc-file-row" '("vc-"))
+
+
 ;;; Generated autoloads from ../vc/git/vc-git.el
 
 (put 'vc-git-annotate-switches 'safe-local-variable (lambda (switches) (equal switches "-w")))

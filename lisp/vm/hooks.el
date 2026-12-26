@@ -71,22 +71,26 @@ A message is itself a change to display, so one left at every redisplay
 would ask for the next without end.  Once FUNCTION has left one, its own
 or its error's, later ones are neither shown nor logged until the next
 input event."
-  (let* ((held (memq function (romacs--pre-redisplay-said)))
-         (shown (current-message))
-         (romacs--message-hold
-          (or romacs--message-hold (and held (cons inhibit-message message-log-max))))
-         (inhibit-message (or held inhibit-message))
-         (message-log-max (and (not held) message-log-max)))
-    (condition-case err
-        (romacs--host-lisp function argument)
-      ((debug error) (message "Error during redisplay in %S: %S" function err))
-      (quit (message "Quit during redisplay in %S" function)))
-    (unless (or held (eq shown (current-message)))
-      ;; Read again: a redisplay inside the call adds its own.
-      (setq romacs--pre-redisplay-said
-            (cons num-nonmacro-input-events
-                  (cons function (romacs--pre-redisplay-said))))))
+  (if (and romacs--pre-redisplay-said (memq function (romacs--pre-redisplay-said)))
+      (let ((romacs--message-hold (or romacs--message-hold (cons inhibit-message message-log-max)))
+            (inhibit-message t)
+            (message-log-max nil))
+        (romacs--pre-redisplay-guard function argument))
+    (let ((shown (current-message)))
+      (romacs--pre-redisplay-guard function argument)
+      (unless (eq shown (current-message))
+        ;; Read only now: a redisplay inside the call adds its own.
+        (setq romacs--pre-redisplay-said
+              (cons num-nonmacro-input-events
+                    (cons function (romacs--pre-redisplay-said)))))))
   nil)
+
+(defun romacs--pre-redisplay-guard (function argument)
+  "Call FUNCTION with ARGUMENT, an error or a quit ending in a message."
+  (condition-case err
+      (romacs--host-lisp function argument)
+    ((debug error) (message "Error during redisplay in %S: %S" function err))
+    (quit (message "Quit during redisplay in %S" function))))
 
 (defun romacs--pre-redisplay (windows)
   "xdisp.c prepare_menu_bars's call of `pre-redisplay-function' on WINDOWS.

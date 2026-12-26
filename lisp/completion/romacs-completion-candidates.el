@@ -20,10 +20,21 @@
 \(KEY CANDIDATES . NAMES), KEY as `romacs-completion--file-key' makes it
 and NAMES as `romacs-completion--file-names'.")
 
+(defun romacs-completion--split (string table pred &optional point)
+  "Split STRING into the prefix and field around POINT for TABLE and PRED.
+POINT defaults to the end.  Leave later fields for insertion to preserve."
+  (let* ((middle (and point (< point (length string))))
+         (before (if middle (substring string 0 point) string))
+         (after (if middle (substring string point) ""))
+         (bounds (completion-boundaries before table pred after))
+         (start (car bounds)))
+    (cons (substring string 0 start)
+          (substring string start (and middle (+ point (cdr bounds)))))))
+
 (defun romacs-completion--file-key (prefix table pred)
   "What decides TABLE's candidates for PREFIX, when TABLE lists a directory.
-It includes the directory's modification time, link count and inode,
-so that a change to its entries is a different key.  Nil for any other
+It includes the directory's modification time, modes, link count and inode,
+so changes to entries or access invalidate the key.  Nil for any other
 TABLE or PRED, and where a file name handler or an environment variable
 is involved."
   (when (and (memq table '(read-file-name-internal completion-file-name-table))
@@ -36,6 +47,7 @@ is involved."
         (when-let* ((attributes (file-attributes dir)))
           (list table prefix default-directory completion-ignore-case
                 (file-attribute-modification-time attributes)
+                (file-attribute-modes attributes)
                 (file-attribute-link-number attributes)
                 (file-attribute-inode-number attributes)))))))
 
@@ -53,6 +65,9 @@ these are the CANDIDATES themselves."
     (let ((n names) (c candidates))
       (while (and n (eq (car n) (car c))) (setq n (cdr n) c (cdr c)))
       (and n names))))
+
+(defvar romacs-completion--query ""
+  "Exact input a snapshot resolver may also offer when listing an empty prefix.")
 
 (defvar romacs-completion--snapshots
   (make-hash-table :test #'eq :weakness 'key)
@@ -140,11 +155,12 @@ table's are kept while their directory is unchanged
     (cond
      ((and (null pred) (not (functionp table))) (list (all-completions prefix table)))
      ((when-let* ((key (romacs-completion--file-key prefix table pred)))
-        (unless (equal key (car romacs-completion--file-candidates))
-          (let ((candidates (all-completions prefix table pred)))
-            (setq romacs-completion--file-candidates
-                  (cons key (cons candidates (romacs-completion--file-names candidates table))))))
-        (cdr romacs-completion--file-candidates)))
+        (if (equal key (car romacs-completion--file-candidates))
+            (cdr romacs-completion--file-candidates)
+          (let* ((candidates (all-completions prefix table pred))
+                 (listing (cons candidates (romacs-completion--file-names candidates table))))
+            (setq romacs-completion--file-candidates (and candidates (cons key listing)))
+            listing))))
      (t t))))
 
 (defun romacs-completion-names (candidates table)

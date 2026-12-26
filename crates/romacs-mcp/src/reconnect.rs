@@ -75,7 +75,7 @@ use id::Id;
 use outcome::{Looked, STOPPED, unknown};
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -726,7 +726,7 @@ impl Relay {
         std::thread::spawn(move || relay.write_lines(waiting, stream));
         let relay = self.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(reading).lines().map_while(Result::ok) { relay.server_line(&line); }
+            raw::read_frames(reading, |line| relay.server_line(line));
             relay.lost(number);
         });
         true

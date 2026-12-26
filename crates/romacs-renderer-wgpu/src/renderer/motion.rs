@@ -1,6 +1,6 @@
 //! The text animations a GPU draws over their blocks
 //! (`romacs_display_protocol::text_animation::MotionOverlay`): the Romacs
-//! mark fitted to its block, a rule's light sweep, a flash, a beacon and the
+//! mark fitted to its block, a rule's light sweep, a beacon and the
 //! landing's wordmark.
 //!
 //! Each overlay is drawn after the glyphs of its frame (the root frame, or a
@@ -17,7 +17,7 @@ use super::wordmark::{Rest, word_quads};
 use super::svg_mask::{MAX_TEXTURE_EDGE, MaskLayers, mark_vertices, outline, tile};
 use crate::vertex::GlyphVertex;
 use romacs_display_protocol::text_animation::{
-    MarkSample, MotionOverlay, beacon_pulse, flash_alpha, letters, sweep_head,
+    MarkSample, MotionOverlay, beacon_pulse, letters, sweep_head,
 };
 use romacs_display_protocol::text_animation::TextAnimationKind;
 use romacs_display_protocol::{Color, Rect};
@@ -28,8 +28,6 @@ const SWEEP_SPAN: f32 = 0.28;
 const SWEEP_SLICES: u16 = 24;
 /// Where a comet's head is along its light, from -0.5 to 0.5.
 const COMET_HEAD: f32 = 0.3;
-/// A flash's corner radius, in logical pixels.
-const FLASH_RADIUS: f32 = 4.0;
 /// The beacon's dot, in logical pixels (no wider than its block), and its
 /// halo's widest, as a multiple of the dot, at the top of a breath.
 const BEACON_DOT: f32 = 7.0;
@@ -144,15 +142,6 @@ fn sweep_paint(block: Rect, y: f32, scale: f32, (colour, accent): ([u8; 3], [u8;
     OverlayPaint { rects, ..Default::default() }
 }
 
-/// A rounded wash of COLOUR over BLOCK at ALPHA.
-fn flash_paint(block: Rect, scale: f32, colour: [u8; 3], alpha: f32) -> OverlayPaint {
-    if alpha <= 0.0 {
-        return OverlayPaint::default();
-    }
-    let radius = (FLASH_RADIUS * scale).min(block.width.min(block.height) / 2.0);
-    OverlayPaint { boxes: vec![(block, radius, linear(colour, alpha))], ..Default::default() }
-}
-
 /// A dot in COLOUR at BLOCK's centre and, PULSE into a breath, a soft
 /// halo around it growing to twice its width, at SCALE.
 fn beacon_paint(block: Rect, scale: f32, colour: [u8; 3], pulse: f32) -> OverlayPaint {
@@ -191,9 +180,6 @@ pub(super) fn overlay_paint(overlay: &MotionOverlay, offset: (f32, f32), scale: 
             // The pixel a line through the text beside it falls on.
             let y = ((overlay.rect.y + offset.1 + overlay.strike) * scale - 0.5).ceil();
             sweep_paint(block, y, scale, (colour, accent), (head, looping))
-        }
-        TextAnimationKind::Flash { colour, duration_ms, .. } => {
-            flash_paint(block, scale, colour, if still { 0.0 } else { flash_alpha(moved, duration_ms) })
         }
         TextAnimationKind::Beacon { colour, .. } => beacon_paint(block, scale, colour, if still { 0.0 } else { beacon_pulse(moved) }),
         TextAnimationKind::Logo { colours, .. } | TextAnimationKind::LaunchLogo { colours } => {

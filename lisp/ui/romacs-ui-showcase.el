@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'romacs-ui-card)
+(require 'romacs-glow)
 (require 'romacs-ui-motion)
 (require 'romacs-sections)
 (require 'romacs-key-hint)
@@ -178,9 +179,9 @@ function of whether it is open."
 ;;;; Commands
 
 (defun romacs-ui-showcase-flash ()
-  "Wash the line at point once (`romacs-ui-flash')."
+  "Wash the line at point once (`romacs-ui-glow')."
   (interactive nil romacs-ui-showcase-mode)
-  (romacs-ui-flash (line-beginning-position) (max (1+ (line-beginning-position)) (line-end-position))))
+  (romacs-ui-glow (line-beginning-position) (line-end-position) 'romacs-flash))
 
 (defun romacs-ui-showcase-sweep ()
   "Run the one-shot sweep's light along its rule again."

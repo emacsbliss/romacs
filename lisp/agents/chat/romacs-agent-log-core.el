@@ -42,12 +42,13 @@ blocks completely."
   "How many lines of a reasoning block show in `summary' display."
   :type 'natnum :group 'romacs-agent)
 
+(defconst romacs-agent-log-message-pad 20
+  "The pixels free beside the user's message in its box.")
+
 ;;; Faces
 
 (defface romacs-agent-log-prompt '((t :inherit romacs-layer-glow))
-  "A message the user sent, in the theme's accent.")
-(defface romacs-agent-log-prompt-short '((t :inherit romacs-agent-log-prompt :height 1.25))
-  "A short message the user sent, large as the heading of what answers it.")
+  "The mark of a composer, and of a message sent into a turn at work.")
 (defface romacs-agent-compose-sending '((t :inherit shadow))
   "The composer's prompt while its draft is sent, until its session answers.")
 (defface romacs-agent-log-prompt-mark '((t :inherit (romacs-working-waiting bold)))
@@ -188,6 +189,7 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   (row nil :documentation "What its row said of that input as it started, nil once another came.")
   (depth 0 :documentation "How deep under subagents' calls it is.")
   (parent nil :documentation "The id of the call it is under, or nil.")
+  (turn nil :documentation "The `romacs-agent-log-work' it was made in, or nil.")
   (start nil :documentation "A marker where its row begins.")
   (under nil :documentation "A marker where what comes under it goes.")
   (kind nil :documentation "The kind of a subagent's text it holds.")
@@ -330,6 +332,10 @@ where its ask ended once the source lets the ask go
   "While a replay draws, the copy of the session its records are read
 into: what the session waited on then, not now.")
 (defvar-local romacs-agent-log--state nil "What the separator last said.")
+(defvar-local romacs-agent-log-places-changed-function #'ignore
+  "Function called when the chat's places change.
+No argument for workers, a position for an appended prompt, t for a reset.")
+
 (defvar-local romacs-agent-log--prompts nil
   "The user's prompts this chat has drawn, the newest first: what M-p recalls.")
 (defvar-local romacs-agent-log--draft-id nil
@@ -559,6 +565,10 @@ line break there shows none where the transcript ends in one of its own."
     (when (and (< at (point-max)) (not (eq blank (get-text-property at 'invisible))))
       (put-text-property at (1+ at) 'invisible blank))))
 
+(defvar romacs-agent-log--entry-function #'ignore
+  "Function told of each entry put at the transcript's end, its kind and
+where it begins (`romacs-agent-log-work').")
+
 (defun romacs-agent-log--put (text &optional block)
   "Insert TEXT, sealed, at the transcript's end, or at the end of BLOCK, an
 open call (`romacs-agent-log--blocks'): it ends after TEXT then, and so do
@@ -568,12 +578,15 @@ end before TEXT."
     (save-excursion
       (let ((at (if block (marker-position (romacs-agent-log-call-under block)) romacs-agent-log--end)))
         (goto-char at)
+        (insert (romacs-agent-log--sealed text))
         ;; What the agent's next words stand apart from: an entry drawn
         ;; at the top level.
         (unless block
-          (when-let* ((kind (and (> (length text) 0) (get-text-property 0 'romacs-agent-log-entry text))))
-            (romacs-agent-log--ended-in kind)))
-        (insert (romacs-agent-log--sealed text))
+          (when-let* ((kind (and (> (length text) 0) (get-text-property 0 'romacs-agent-log-entry text)))
+                      (start (- (point) (length text))))
+            (when (eq kind 'prompt) (funcall romacs-agent-log-places-changed-function start))
+            (romacs-agent-log--ended-in kind)
+            (funcall romacs-agent-log--entry-function kind start)))
         (while block
           (let ((under (romacs-agent-log-call-under block)))
             (when (= under at) (set-marker under (point))))
@@ -652,12 +665,21 @@ known to n and p."
   "The queued message on the row at POS (point by default), or nil."
   (get-text-property (or pos (point)) 'romacs-agent-log-queued))
 
+(defun romacs-agent-log-queue--at (item)
+  "Where ITEM's row starts inside the narrowing, or nil."
+  (let ((start (max (point-min) romacs-agent-log--end))
+        (end (min (point-max) romacs-agent-log--input)))
+    (and item (< start end) (text-property-any start end 'romacs-agent-log-queued item))))
+
 (defun romacs-agent-log-queue--goto (item)
   "Move to ITEM's row inside the narrowing, returning nil if it is hidden."
-  (let* ((start (max (point-min) romacs-agent-log--end))
-         (end (min (point-max) romacs-agent-log--input))
-         (at (and (< start end) (text-property-any start end 'romacs-agent-log-queued item))))
-    (when at (goto-char at))))
+  (when-let* ((at (romacs-agent-log-queue--at item))) (goto-char at)))
+
+(defun romacs-agent-log-queue--on ()
+  "The windows of this chat whose point is on a queued message, (WINDOW . ITEM)."
+  (cl-loop for window in (get-buffer-window-list nil nil t)
+           for item = (romacs-agent-log-queue--item-at (window-point window))
+           when item collect (cons window item)))
 
 (defun romacs-agent-log--entry-at (pos)
   "The transcript entry holding POS, as (START . END)."

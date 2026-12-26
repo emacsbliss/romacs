@@ -7,15 +7,15 @@
 ;; the agent did in answer.  Who each block is reads by shape and colour,
 ;; before any word:
 ;;
-;; - the user's message opens a round, in the theme's accent, a short one
-;;   large, as a heading;
+;; - the user's message opens a round, on a box as wide as the page: the
+;;   composer's surface, where it was written, with a rail in the accent;
 ;; - a message from elsewhere (another session's, a delegated task's
 ;;   result, a background task's notice) opens one too, but is not the
 ;;   user: a head, ← and whom it is from, in its sender's own hue, over its
 ;;   first lines, dim;
 ;; - the agent's work keeps its rows; its reply is the text as it is.
 ;; A round opens after a blank line more than its parts have between
-;; them: air, neither a rule nor a box.
+;; them.
 
 ;;; Code:
 
@@ -23,6 +23,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-quote)
+(require 'romacs-agent-log-work)
 (require 'romacs-agent-glyphs)
 (require 'romacs-ui-card)
 (require 'romacs-truncate)
@@ -34,19 +35,16 @@
   '(("completed" . success) ("failed" . error) ("waiting" . warning) ("cancelled" . muted))
   "The tone of the pill saying a state: any other word is only said.")
 
-(defconst romacs-agent-log-rounds--short 160
-  "The characters of a prompt that is short, when it is one line.")
-
-(defun romacs-agent-log-rounds-you-face (text)
-  "The face of prompt TEXT, by the text alone: one redrawn is the same."
-  (if (or (> (length text) romacs-agent-log-rounds--short) (string-search "\n" text))
-      'romacs-agent-log-prompt
-    'romacs-agent-log-prompt-short))
+(defconst romacs-agent-log-rounds--you-box
+  (romacs-ui-box :face 'romacs-input-surface :rail 'romacs-layer-glow :radius 8
+                :pad (cons romacs-agent-log-message-pad 9))
+  "The box of what the user said: the composer's surface, with a rail.")
 
 (defun romacs-agent-log-rounds-you (text)
-  "Open a round with TEXT, its prompt mark and body.
-It stands a blank line further off than paragraphs do."
-  (let ((text (concat "\n" text "\n\n")))
+  "Open a round with TEXT, its prompt mark and body, on a box of its own."
+  (let* ((body (string-trim-left text "\n+"))
+         (text (concat (substring text 0 (- (length text) (length body)))
+                       (romacs-ui-on-block (concat body "\n") romacs-agent-log-rounds--you-box) "\n")))
     (put-text-property 0 1 'romacs-agent-log-round t text)
     text))
 
@@ -70,20 +68,46 @@ that needs seeing to, whom it is from, its state, and TIME."
              :state state :state-tone tone)
             (and time (propertize (format-time-string "  %H:%M" time) 'face 'romacs-agent-log-note)))))
 
+(defun romacs-agent-log-rounds--report-box ()
+  "The box of what another session said: a card's edge, and no rail."
+  (romacs-ui-box :face (romacs-ui-surface-face nil) :edge t :radius 8 :pad (cons romacs-agent-log-message-pad 9)))
+
+(defun romacs-agent-log-rounds--full (incoming)
+  "What RET on INCOMING shows: all of it."
+  (cons nil (or (plist-get incoming :full) (romacs-agent-log-quote-body (or (plist-get incoming :text) "")))))
+
+(defun romacs-agent-log-rounds--row (event incoming)
+  "Draw INCOMING, from EVENT, as one row of the work of the turn under way."
+  (romacs-agent-log--close-stream)
+  (romacs-agent-log--work-apart)
+  (let ((said (romacs-first-line (romacs-agent-log-quote-first-line (or (plist-get incoming :text) "")) 200)))
+    (romacs-agent-log--put-row
+     (propertize (romacs-agent-log--entry
+                  (romacs-agent-log--style-tool-row (concat (romacs-agent-log-rounds--head incoming) "  " said)) 'arrival event)
+                 'romacs-agent-log-full (romacs-agent-log-rounds--full incoming))))
+  ;; What the agent says next stands apart from it, as from a call.
+  (romacs-agent-log--ended-in 'tool))
+
 (defun romacs-agent-log-rounds-incoming (event incoming)
-  "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own,
-not the user's; its first lines dim, RET shows all.  Under a subagent's
-call it is that call's, in its lines; else it opens a round, the one
-before it ended."
+  "Draw INCOMING, from EVENT, a message from elsewhere: a row while a turn
+goes on, on a card when it begins one, under a subagent's call in its lines."
+  (if (and romacs-agent-log-work--now (not (car (romacs-agent-log--where event))))
+      (romacs-agent-log-rounds--row event incoming)
+    (romacs-agent-log-rounds--card event incoming)))
+
+(defun romacs-agent-log-rounds--card (event incoming)
+  "Draw INCOMING, from EVENT: a round of its own on a card, not the user's;
+its first lines dim, RET shows all.  Under a subagent's call it is that
+call's, in its lines."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
                ;; One blank line before it: an arrival before ends in its own.
+               (said (concat (romacs-agent-log-rounds--head incoming (plist-get event :time)) "\n"
+                             (romacs-agent-log-quote (or (plist-get incoming :text) "") depth) "\n"))
                (text (concat (if (and (not parent) (> romacs-agent-log--end (1+ (point-min))) (romacs-agent-log--blank-p)) "" "\n")
-                             (romacs-agent-log-rounds--head incoming (plist-get event :at)) "\n"
-                             (romacs-agent-log-quote (or (plist-get incoming :text) "") depth) "\n"
+                             (if parent said (romacs-ui-on-block said (romacs-agent-log-rounds--report-box)))
                              (if parent "" "\n"))))
     (let ((text (propertize (romacs-agent-log--shared-faces text)
-                            'romacs-agent-log-full (cons nil (or (plist-get incoming :full)
-                                                                 (romacs-agent-log-quote-body (or (plist-get incoming :text) "")))))))
+                            'romacs-agent-log-full (romacs-agent-log-rounds--full incoming))))
       (unless parent (put-text-property 0 1 'romacs-agent-log-round t text))
       ;; A journaled input's turn: diff and rollback read it.
       (when-let* ((request (plist-get event :request)))

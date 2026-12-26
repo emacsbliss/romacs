@@ -6,11 +6,16 @@
 (require 'face-remap)
 (require 'font-lock)
 (require 'romacs-ui-faces)
+(require 'romacs-ui-card)
 
 (defvar org-display--active)
+(defvar org-done-keywords)
+(defvar org-level-faces)
 (defvar org-list-full-item-re)
 (defvar org-tag-line-re)
 (defvar org-tags-column)
+(defvar org-todo-line-regexp)
+(defvar org-todo-keyword-faces)
 
 (declare-function org-presentation--local-faces "org-display" ())
 (declare-function org-presentation-blocks--delimiter "org-presentation-blocks" (beg end label))
@@ -31,28 +36,24 @@
   "Priority cookie of an Org task."
   :group 'org-faces)
 
-(defface org-presentation-items-link '((t :inherit romacs-ui-info :underline t))
-  "Link with an underline in the text colour."
-  :group 'org-faces)
-
 (defface org-presentation-items-code '((t :inherit romacs-ui-info :slant normal))
   "Code inside prose, including quotations."
   :group 'org-faces)
 
-(defface org-presentation-items-date '((t :inherit default :underline nil))
+(defface org-presentation-items-date '((t :inherit romacs-ui-muted :underline nil))
   "An active date or time."
   :group 'org-faces)
 
 (defconst org-display-items--roles
   '((org-code . org-presentation-items-code)
     (org-verbatim . org-presentation-items-code)
-    (org-link . org-presentation-items-link)
+    (org-footnote . org-presentation-items-secondary)
     (org-headline-done . org-presentation-items-secondary)
     (org-todo . org-presentation-items-open)
     (org-done . org-presentation-items-done)
     (org-checkbox-statistics-todo . org-presentation-items-secondary)
-    (org-checkbox-statistics-done . org-presentation-items-done)
-    (org-priority . org-presentation-items-priority)
+    (org-checkbox-statistics-done . org-presentation-items-secondary)
+    (org-priority . org-presentation-items-secondary)
     (org-tag . org-presentation-items-secondary)
     (org-date . org-presentation-items-date)
     (org-special-keyword . org-presentation-items-secondary)
@@ -100,8 +101,11 @@
       (* (any " \t"))
       (group (* nonl))))
 
-(defconst org-display-items--inactive-ts-re
-  (rx "[" (= 4 digit) "-" (+ (not (any "]\n"))) "]"))
+(defconst org-display-items--timestamp-re
+  (rx (or (seq "[" (= 4 digit) "-" (+ (not (any "]\n"))) "]")
+          (seq word-start "DEADLINE:" (+ (any " \t"))
+               (group "<" (group (= 4 digit) "-" (= 2 digit) "-" (= 2 digit))
+                      (* (not (any ">\n"))) ">")))))
 
 (defvar-local org-display-items--remaps nil)
 
@@ -157,6 +161,76 @@
                     (1- end) 'org-display-items nil pmax))))
     (cons cbeg cend)))
 
+(defface org-display-items-complete '((t :inherit romacs-ui-success :height 0.9 :weight semibold))
+  "Completed state in a heading."
+  :group 'org-faces)
+
+(defconst org-display-items--chip-pad 5)
+
+(defun org-display-items--state-box (&optional tone)
+  "An outlined state chip in TONE, neutral by default."
+  (romacs-ui-box :id 'org-heading-chip :extent 'inline
+                 :face (romacs-ui-surface-face tone) :edge t
+                 :radius 9 :pad (cons org-display-items--chip-pad 0) :bleed '(0 . -3)))
+
+(defconst org-display-items--active (org-display-items--state-box))
+(defconst org-display-items--complete (org-display-items--state-box 'success))
+(defconst org-display-items--input (org-display-items--state-box 'warning))
+(defconst org-display-items--tags
+  (romacs-ui-box :id 'org-heading-chip :extent 'inline :face 'romacs-ui-surface
+                 :radius 5 :pad (cons org-display-items--chip-pad 0) :bleed '(0 . -3)))
+
+(defun org-display-items--chip (beg end box &optional ink)
+  "Draw BOX behind BEG..END within the section rule, optionally adding INK."
+  (let ((outer (get-text-property beg 'romacs-block)))
+    (when (or (not outer) (equal outer romacs-ui-section-rule))
+      (when ink (org-display-items--add-face beg end ink))
+      (put-text-property beg end 'romacs-block (if outer (list outer box) box)))))
+
+(defun org-display-items--custom-state ()
+  "Start of a keyword with a custom face on this heading, if any.
+Such a face replaces Org's usual state face in Font Lock."
+  (and org-todo-keyword-faces (looking-at org-todo-line-regexp)
+       (match-beginning 2) (assoc (match-string-no-properties 2) org-todo-keyword-faces)
+       (match-beginning 2)))
+
+(defun org-display-items--state (beg end face custom)
+  "Chip for a state in BEG..END with FACE, respecting a CUSTOM keyword face.
+A keyword given `warning' or `romacs-ui-warning' in `org-todo-keyword-faces'
+gets a warning surface.  Other custom faces keep a neutral surface."
+  (cond
+   (custom
+    (org-display-items--chip beg end (if (memq face '(warning romacs-ui-warning))
+                                        org-display-items--input org-display-items--active)))
+   ((and (eq face 'org-done)
+         (not (member (buffer-substring-no-properties beg end) '("CANCELLED" "CANCELED"))))
+    (org-display-items--chip beg end org-display-items--complete 'org-display-items-complete))
+   (t (org-display-items--chip beg end org-display-items--active 'romacs-ui-caption))))
+
+(defun org-display-items--headline-metadata (beg end)
+  "Style metadata in the headline fragment BEG..END, leaving its text editable."
+  (let ((custom (org-display-items--custom-state)))
+    (while (< beg end)
+      (let* ((next (next-single-property-change beg 'face nil end))
+             (faces (get-text-property beg 'face))
+             (face (if (consp faces) (car faces) faces))
+             (state (or (eq beg custom) (memq face '(org-todo org-done))))
+             (tag (or (eq face 'org-tag) (and (consp faces) (memq 'org-tag faces)))))
+        (when (or state tag (memq face '(org-priority org-checkbox-statistics-todo
+                                         org-checkbox-statistics-done)))
+          (when-let* (((consp faces)) (level (car (last faces))) ((memq level org-level-faces)))
+            (font-lock--remove-face-from-text-property beg next 'face level))
+          (cond (state (org-display-items--state beg next face (eq beg custom)))
+                (tag (org-display-items--chip beg next org-display-items--tags))))
+        (setq beg next)))))
+
+(defun org-display-items--heading-box-p (box)
+  "Whether BOX is a section rule or one of our heading chips."
+  (or (equal box romacs-ui-section-rule)
+      (let ((chip (if (equal (car-safe box) romacs-ui-section-rule) (cadr box) box)))
+        (and (eq (car-safe chip) 'romacs-block)
+             (eq (plist-get (cdr chip) :id) 'org-heading-chip)))))
+
 (defun org-display-items--tag-gap (lend wbeg wend)
   "Align existing tag padding on the current headline within WBEG..WEND."
   (when (and (integerp org-tags-column)
@@ -177,7 +251,10 @@
                               (- (- org-tags-column) (string-width tags))))))
             (when (and (> (- tbeg (point)) 2)
                        (org-display-items--within-p sbeg tbeg wbeg wend))
-              (org-display-items--display sbeg tbeg `(space :align-to ,col)))))))))
+              (let ((target (if (and (< org-tags-column 0) (> col 0))
+                                `(- ,col (,(* 2 org-display-items--chip-pad)))
+                              col)))
+                (org-display-items--display sbeg tbeg `(space :align-to ,target))))))))))
 
 (defun org-display-items--list (wbeg wend)
   "Style a checkbox and/or unordered bullet at point within WBEG..WEND."
@@ -251,6 +328,14 @@
             (char (char-after)))
         (cond
          ((and (= pos bol) (eq char ?*))
+          ;; Span every wrapped row, including visible text before
+          ;; hidden closing delimiters.  Leave the line break outside.
+          (when-let* (((eq (char-after (1+ pos)) ?\s))
+                      (start (max wbeg pos)) (stop (min wend (pos-eol)))
+                      ((< start stop)) ((not (org-display-items--src-block-p pos)))
+                      ((not (text-property-not-all start stop 'romacs-block nil))))
+            (put-text-property start stop 'romacs-block romacs-ui-section-rule))
+          (org-display-items--headline-metadata (max pos wbeg) (min (pos-eol) wend))
           (org-display-items--tag-gap lend wbeg wend))
          ((eq char ?#)
           (goto-char bol)
@@ -263,14 +348,35 @@
       (goto-char bol)
       (forward-line 1))))
 
-(defun org-display-items--inactive-timestamps (lbeg lend wbeg wend)
-  "Style inactive timestamps in LBEG..LEND clipped to WBEG..WEND."
+(defun org-display-items--done-p (planning)
+  "Whether the entry whose PLANNING line holds that position is done."
+  (save-excursion
+    (goto-char planning)
+    (and (zerop (forward-line -1)) (looking-at org-todo-line-regexp)
+         (member (match-string-no-properties 2) org-done-keywords))))
+
+(defun org-display-items--todo-changed ()
+  "Fontify the planning line under the heading at point: its deadline may be met."
+  (save-excursion
+    (forward-line 1)
+    (font-lock-flush (point) (pos-eol))))
+
+(defun org-display-items--timestamps (lbeg lend wbeg wend)
+  "Dim inactive dates and warn on deadlines due, of entries not done."
   (goto-char lbeg)
-  (while (re-search-forward org-display-items--inactive-ts-re lend t)
-    (let ((ts (max (match-beginning 0) wbeg))
-          (te (min (match-end 0) wend)))
-      (when (and (< ts te) (eq (org-display-items--face ts) 'org-date))
-        (org-display-items--add-face ts te 'org-presentation-items-secondary)))))
+  (let (today)
+    (while (re-search-forward org-display-items--timestamp-re lend t)
+      (let* ((due (match-beginning 1))
+             (ts (max (or due (match-beginning 0)) wbeg))
+             (te (min (match-end 0) wend)))
+        (when (and (< ts te) (eq (org-display-items--face ts) 'org-date))
+          (cond
+           ((not due) (org-display-items--add-face ts te 'org-presentation-items-secondary))
+           ((and (org-display-items--has-face-p (match-beginning 0) 'org-special-keyword)
+                 (not (string< (or today (setq today (format-time-string "%Y-%m-%d")))
+                               (match-string-no-properties 2)))
+                 (not (org-display-items--done-p ts)))
+            (org-display-items--add-face ts te 'romacs-ui-warning))))))))
 
 ;;;###autoload
 (defun org-display-items--clear (beg end &optional _loud)
@@ -279,6 +385,12 @@
         (end (max (point-min) (min end (point-max)))))
     (when (< pos end)
       (with-silent-modifications
+        (let ((at pos))
+          (while (setq at (text-property-not-all at end 'romacs-block nil))
+            (let ((next (next-single-property-change at 'romacs-block nil end)))
+              (when (org-display-items--heading-box-p (get-text-property at 'romacs-block))
+                (remove-list-of-text-properties at next '(romacs-block)))
+              (setq at next))))
         (while (setq pos (text-property-not-all pos end 'org-display-items nil))
           (let ((next (next-single-property-change pos 'org-display-items nil end))
                 (tag (get-text-property pos 'org-display-items)))
@@ -313,7 +425,7 @@
                                 (if (and (> wend wbeg) (bolp)) wend (line-end-position)))))
               (org-display-items--clear wbeg wend)
               (org-display-items--fontify-lines lbeg lend wbeg wend)
-              (org-display-items--inactive-timestamps lbeg lend wbeg wend))))))))
+              (org-display-items--timestamps lbeg lend wbeg wend))))))))
 
 ;;;###autoload
 (defun org-display-items--setup ()
@@ -322,6 +434,7 @@
   (setq org-display-items--remaps nil)
   (when (fboundp 'org-presentation--local-faces)
     (org-presentation--local-faces))
+  (add-hook 'org-after-todo-state-change-hook #'org-display-items--todo-changed nil t)
   (setq org-display-items--remaps
         (mapcar (lambda (entry)
                   (face-remap-add-relative (car entry) (cdr entry)))
@@ -330,6 +443,7 @@
 ;;;###autoload
 (defun org-display-items--teardown ()
   "Remove buffer-local face remappings installed for Org display items."
+  (remove-hook 'org-after-todo-state-change-hook #'org-display-items--todo-changed t)
   (mapc #'face-remap-remove-relative org-display-items--remaps)
   (setq org-display-items--remaps nil))
 

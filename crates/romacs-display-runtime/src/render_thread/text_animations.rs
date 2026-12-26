@@ -13,7 +13,7 @@
 //! Where the renderer allows dynamic effects (a GPU), an animation is drawn
 //! as a page scene (`page_scenes.rs`) over its blanked cells; elsewhere, and
 //! if the GPU refuses the scene, as its cells.  An overlaid kind (a mark, a
-//! sweep, a flash, a beacon) is drawn by the GPU over the frame that shows
+//! sweep, a beacon) is drawn by the GPU over the frame that shows
 //! its window, the root frame or a child frame (`MotionOverlay`), and
 //! elsewhere not at all: its text shows.  A one-shot kind that has settled,
 //! the landing among them, asks for no more frames; the landing's mark moves
@@ -92,7 +92,7 @@ impl Running {
     fn motion(&self) -> Motion {
         let kind = &self.animation.kind;
         let moving = match self.animation.fps {
-            _ if self.gpu() && kind.settles_after().is_some() => Motion::one_shot(),
+            _ if self.gpu() && kind.settles_after().is_some() => Motion::every_refresh(),
             0 if self.gpu() => Motion::looping(LOOP_RATE),
             fps => Motion::looping(fps),
         };
@@ -312,13 +312,6 @@ impl Running {
         if let Some((_, cells)) = &self.cells { paint(frame, &self.animation, cells); }
     }
 
-    /// Whether a frame that shows its text draws it over that: not without
-    /// a GPU, nor a flash that has settled.
-    fn drawn_over(&self, dynamic: bool) -> bool {
-        let kind = &self.animation.kind;
-        dynamic && (kind.covers() || kind.settles_after().is_none_or(|end| self.moved < end))
-    }
-
     /// Its overlay in BLOCK, None where the frame does not show it.
     fn overlay(&mut self, block: Option<Block>, halted: bool) -> Option<MotionOverlay> {
         let Some(block) = block else {
@@ -351,9 +344,8 @@ impl Running {
     }
 }
 
-/// What a frame's overlaid animations draw over it. A flash washes over the
-/// glyph pass, so the frame's retained picture stays valid; those that cover
-/// their text take it out (`covers`), which names what is left.
+/// What a frame's overlaid animations draw over it. They take their text out
+/// (`covers`), which names what is left.
 struct Overlaid {
     overlays: Vec<MotionOverlay>,
     under: Arc<Under>,
@@ -363,13 +355,12 @@ impl Overlaid {
     /// RUNNING over FRAME, each telling how it is drawn; None where FRAME
     /// shows none of them.
     fn over(frame: &FrameGlyphBuffer, running: &mut [&mut Running], covers: &mut Covers, dynamic: bool, halted: bool) -> Option<Self> {
-        let mut drawn = Vec::with_capacity(running.len());
-        for running in running {
-            if running.drawn_over(dynamic) { drawn.push(running); } else { running.report(Drawn::Cells); }
+        if !dynamic {
+            for running in running { running.report(Drawn::Cells); }
+            return None;
         }
-        if drawn.is_empty() { return None; }
-        let under = covers.under(frame, &drawn.iter().map(|r| &r.animation).collect::<Vec<_>>());
-        let overlays: Vec<_> = drawn.into_iter().zip(&under.blocks)
+        let under = covers.under(frame, &running.iter().map(|r| &r.animation).collect::<Vec<_>>());
+        let overlays: Vec<_> = running.iter_mut().zip(&under.blocks)
             .filter_map(|(running, block)| running.overlay(*block, halted)).collect();
         (!overlays.is_empty()).then_some(Self { overlays, under })
     }

@@ -3,7 +3,7 @@
 //! outermost in. Pieces of text side by side show in one box while they
 //! agree on its `:id`, or without one on the value itself. A box measures
 //! nothing, so the text's rows are what they are without it, but for the
-//! room its `:pad` keeps free around whole lines (`room.rs`).
+//! room its `:pad` and `:gap` keep free (`room.rs`).
 use super::{Result, ShownText, Value, Vm, mini_window, shown_text::display_in};
 use crate::coordinates::ByteOffset;
 use crate::properties::Key;
@@ -11,19 +11,23 @@ use romacs_display_protocol::px;
 use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Sides};
 use romacs_store::Dir::Forward;
 use rustc_hash::FxHashMap;
+use std::cell::Cell;
 use std::ops::Range;
 
 mod room;
 use room::seen;
-mod selected;
+mod moving;
+pub(super) use moving::Glows;
 
 /// How many boxes can nest.
 const NESTED: usize = 4;
 const RADIUS: f32 = 8.0;
+/// The corners of light on text that has no box.
+const LIGHT_RADIUS: f32 = 4.0;
 /// The most pixels a size can be; more is malformed.
 const LARGEST: f64 = 1.0e6;
 /// What a block's plist can hold.
-const MEMBERS: [&str; 13] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed", ":columns", ":rule", ":pad", ":motion"];
+const MEMBERS: [&str; 14] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed", ":columns", ":rule", ":pad", ":gap", ":motion"];
 type Members = [Option<Value>; MEMBERS.len()];
 
 /// What one level of a property value asks for: its own value, its `:id`
@@ -58,7 +62,7 @@ struct Reader {
 
 /// What of the boxes is read. The highest value on a character paints, an
 /// overlay's in place of the text's. The highest that says anything of room
-/// keeps it, so an overlay without a `:pad` moves no text.
+/// keeps it, so an overlay with no `:pad` or `:gap` moves no text.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part { Paint, Room, Both }
 
@@ -79,13 +83,15 @@ impl Vm {
     pub(super) fn row_blocks(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<()> {
         let key = Key::ROMACS_BLOCK.symbol();
         let range = shown.range.clone();
-        if range.is_empty() || self.char_property_absent(buffer, key, range.clone()) { return Ok(()); }
+        if range.is_empty() { return Ok(()); }
+        let spans = seen(shown);
+        if spans.iter().all(|span| self.char_property_absent(buffer, key, span.clone())) { return Ok(()); }
         let mut reader = self.block_reader(window, buffer)?;
         // With no overlay the box that is drawn is the one that keeps room.
         if reader.mask == 0 && self.boxes_keep_room(window, buffer)? { reader.part = Part::Both; }
         let mut found = self.pieces(&mut reader, shown)?;
-        self.selections(&mut reader, &mut found, shown)?;
-        if reader.mask != 0 && self.keeps_room(window, buffer, &seen(shown))? {
+        self.moving(&mut reader, &mut found, (shown, &spans))?;
+        if reader.mask != 0 && self.keeps_room(window, buffer, &spans)? {
             reader.part = Part::Room;
             found.extend(self.pieces(&mut reader, shown)?);
         }
@@ -207,9 +213,9 @@ impl Vm {
     }
 
     /// The value the character at AT has for the part READER reads, but for a
-    /// selection over it (`selections`).
+    /// selection or a light over it (`moving`).
     fn block_value(&self, reader: &Reader, at: usize) -> Result<Value> {
-        let counts = |value| if reader.part == Part::Room { self.asks_room(value) } else { !self.selects(value) };
+        let counts = |value| if reader.part == Part::Room { self.asks_room(value, &Cell::new([Value::NIL; 2])) } else { self.motion(value).is_none() };
         Ok(self.char_property_at_byte_from(reader.buffer, at, Key::ROMACS_BLOCK.symbol(), Some(reader.window), Some(reader.mask), counts)?.0)
     }
 
@@ -242,9 +248,10 @@ impl Vm {
         let members = self.block_members(plist.as_deref().unwrap_or_default());
         let mut look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
         if let Some(block) = &mut look {
-            block.selected = self.selected_row(&members);
-            // A selection keeps no room: a row must not move as it is selected.
-            if block.selected.is_some() { look = Part::Paint.of(block); }
+            block.moves = self.moves(&members);
+            if block.lit().is_some() && members[4].is_none() { block.radius = LIGHT_RADIUS; }
+            // What moves keeps no room: a row must not move as it is selected or lit.
+            if block.moves.is_some() { look = Part::Paint.of(block); }
         }
         Level { value: spec, id: members[0].unwrap_or(Value::NIL), look }
     }
@@ -265,7 +272,7 @@ impl Vm {
 
     /// The box MEMBERS describe; none when one is malformed, or it neither
     /// paints nor keeps room.
-    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule, pad, _]: &Members, shown: &mut ShownText) -> Option<Block> {
+    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule, pad, gap, _]: &Members, shown: &mut ShownText) -> Option<Block> {
         let extent = match extent.map(|v| self.block_symbol(v)) {
             None | Some(Some("full")) => Extent::Full,
             Some(Some("fit")) => Extent::Fit,
@@ -280,11 +287,11 @@ impl Vm {
         let left = self.block_width(left)?;
         let inset_right = self.block_width(inset)?;
         let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
-        let pad = pad.map_or(Some(Sides::default()), |pad| self.block_sides(pad))?;
-        let room = BoxRoom { pad, ..BoxRoom::default() };
+        let sides = |given: Option<Value>| given.map_or(Some(Sides::default()), |given| self.block_sides(given));
+        let room = BoxRoom { pad: sides(pad)?, gap: sides(gap)? };
         let [face, rail, rule] = [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown)));
         (face.is_some() || rail.is_some() || rule.is_some() || room != BoxRoom::default()).then_some(Block {
-            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, room, columns, rule, open: [false; 2], selected: None,
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, room, columns, rule, open: [false; 2], moves: None,
         })
     }
 
@@ -324,13 +331,22 @@ impl Vm {
     }
 
     /// FOUND, in buffer bytes, as the blocks SHOWN's text shows: the outer
-    /// ones first, and none whose text is all hidden.
+    /// ones first and the lights last, and none whose text is all hidden.
     fn shown_blocks(&mut self, reader: &Reader, mut found: Vec<Open>, shown: &ShownText) -> Result<Vec<Block>> {
-        found.sort_by_key(|open| open.depth);
-        let mut blocks = Vec::with_capacity(found.len());
+        found.sort_by_key(|open| (open.look.lit().is_some(), open.depth));
+        let mut blocks: Vec<Block> = Vec::with_capacity(found.len());
+        // Where each block that only paints is, by its text and depth.
+        let mut painted = FxHashMap::<(usize, usize, usize), usize>::default();
         for Open { depth, bytes, look } in found {
             let at = shown.display_byte(bytes.start)..shown.display_byte(bytes.end);
             if at.is_empty() || self.all_hidden(reader, &at, shown)? { continue; }
+            // The box drawn on the text of one that keeps room is that one.
+            if look.room != BoxRoom::default() {
+                if let Some(twin) = painted.remove(&(at.start, at.end, depth)) && blocks[twin].open == look.open && blocks[twin].extent == look.extent {
+                    blocks[twin].room = look.room;
+                    continue;
+                }
+            } else if look.moves.is_none() { painted.insert((at.start, at.end, depth), blocks.len()); }
             blocks.push(Block { bytes: at, depth: u8::try_from(depth).unwrap_or(u8::MAX), ..look });
         }
         Ok(blocks)

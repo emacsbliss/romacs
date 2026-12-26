@@ -11,6 +11,7 @@ use romacs_layout_input::{Face, FaceHandle, Faces};
 mod attributes;
 mod overlays;
 mod tables;
+pub(super) use overlays::FaceOverlay;
 pub(crate) use overlays::OverlayCursor;
 pub(crate) use tables::{TableRef, Tables};
 pub(super) use attributes::face_of_attrs;
@@ -57,9 +58,10 @@ pub(crate) struct FaceTable {
     /// lface vectors, whatever frame is selected when a face is first
     /// shown; 0 for none (a VM without windows).
     pub(crate) frame: u64,
-    /// The host row height of its default face (the row floor), once asked.
+    /// The host's row height and column width of its default face, once asked
+    /// at a face revision (`Vm::default_cell`).
     // CELL(Plain)
-    pub(super) floor: std::cell::Cell<Option<(u64, u32)>>,
+    pub(super) cell: std::cell::Cell<Option<(u64, [u32; 2])>>,
     /// The distinct faces each window showing it last showed through it,
     /// by window id (`Tables::note_shown`), and their sum: it keeps room for
     /// twice that (`DisplayState::table_serves`), which falls as their text leaves view.
@@ -175,7 +177,7 @@ impl Vm {
     /// while TABLE's rows are lent to it (`layout_view::ViewFaces`).
     pub(crate) fn known_face(&self, table: &FaceTable, layers: &[Value]) -> Option<FaceHandle> {
         if layers.is_empty() { return Some(FaceHandle(0)); }
-        if let [one] = layers && let NodeView::Symbol(name) = Graph(self).view(one.0) {
+        if let [one] = layers && let NodeView::Symbol(name) | NodeView::Str(name) = Graph(self).view(one.0) {
             return table.index.borrow().get(name).map(|known| FaceHandle(known.unwrap_or(0)));
         }
         match self.layers_key(layers) {
@@ -185,7 +187,7 @@ impl Vm {
     }
     /// Make in TABLE the face `known_face` lacked for LAYERS.
     pub(crate) fn realize_face(&self, table: &FaceTable, layers: &[Value]) {
-        if let [one] = layers && let NodeView::Symbol(name) = Graph(self).view(one.0) {
+        if let [one] = layers && let NodeView::Symbol(name) | NodeView::Str(name) = Graph(self).view(one.0) {
             self.named(table, name);
         } else if let Some(key) = self.layers_key(layers) {
             let handle = self.layers_face(table, layers);
@@ -218,7 +220,7 @@ impl Vm {
             .and_then(|face_ref| face_of_attrs(&self.realized_ref(table, &face_ref), "merged face").ok())
             .map_or(FaceHandle(0), |face| table.add(face))
     }
-    /// The row of FACES for a `face` property VALUE: a face symbol's own
+    /// The row of FACES for a `face` property VALUE: a face symbol's or name's own
     /// row, and for a list of faces or an attribute list a row merged as
     /// GNU's C merges them (xfaces.c `merge_face_ref`), added once per value
     /// to FACES and MERGED. What the display cannot realize shows as default.
@@ -226,7 +228,7 @@ impl Vm {
                               merged: &mut std::collections::HashMap<u64, FaceHandle>, value: Value) -> FaceHandle {
         let graph = Graph(self);
         match graph.view(value.0) {
-            NodeView::Symbol(name) => return self.named(table, name).unwrap_or(FaceHandle(0)),
+            NodeView::Symbol(name) | NodeView::Str(name) => return self.named(table, name).unwrap_or(FaceHandle(0)),
             NodeView::Cons(..) => {}
             _ => return FaceHandle(0),
         }
@@ -363,7 +365,7 @@ impl Vm {
             view: std::cell::RefCell::new(view),
             id,
             frame,
-            floor: std::cell::Cell::default(),
+            cell: std::cell::Cell::default(),
             shown: std::cell::RefCell::default(),
             published: std::cell::RefCell::default(),
         })

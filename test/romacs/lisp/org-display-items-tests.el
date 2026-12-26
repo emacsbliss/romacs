@@ -27,6 +27,99 @@
     (search-forward string)
     (get-text-property (match-beginning 0) (or property 'display))))
 
+(ert-deftest org-display-items-edit-chips ()
+  "The state and tags stay traversable, and editing a keyword releases its box."
+  (dolist (native '(t nil))
+    (org-display-items-tests--with "** TODO [#A] Order :bank:work:\n" native
+      (org-display-items--fontify (point-min) (point-max))
+      (dolist (word '("TODO" ":bank:work:"))
+        (let ((box (org-display-items-tests--at word 'romacs-block)))
+          (should (eq (plist-get (cdr box) :extent) 'inline))
+          (search-forward word)
+          (let ((end (point)) (start (match-beginning 0)))
+            (should-not (text-property-not-all start end 'romacs-block box))
+            (should-not (text-property-not-all start end 'display nil))
+            (dotimes (i (- end start))
+              (backward-char)
+              (should (= (point) (- end 1 i))))
+            (dotimes (i (- end start))
+              (forward-char)
+              (should (= (point) (+ start 1 i)))))))
+      (should-not (org-display-items-tests--at "[#A]" 'romacs-block))
+      (goto-char 4)
+      (insert "X")
+      (font-lock-ensure)
+      (should-not (org-display-items-tests--at "TODO" 'romacs-block))
+      (delete-char -1)
+      (font-lock-ensure)
+      (should (org-display-items-tests--at "TODO" 'romacs-block))
+      (setq-local org-presentation nil)
+      (org-display-refresh)
+      (should-not (text-property-not-all 1 (point-max) 'romacs-block nil)))))
+
+(ert-deftest org-display-items-user-state-chip ()
+  "A keyword with the user's own face still gets a chip and keeps its ink."
+  (let ((org-todo-keyword-faces '(("TODO" . warning) ("DONE" . error))))
+    (org-display-items-tests--with "** TODO Check\n** DONE Failed\n" t
+      (dolist (pair org-todo-keyword-faces)
+        (let ((box (org-display-items-tests--at (car pair) 'romacs-block)))
+          (should (eq (plist-get (cdr box) :extent) 'inline))
+          (should (eq (plist-get (cdr box) :face)
+                      (if (eq (cdr pair) 'warning) 'romacs-ui-surface-warning 'romacs-ui-surface)))
+          (should (eq (car (ensure-list (org-display-items-tests--at (car pair) 'face)))
+                      (cdr pair))))))))
+
+(ert-deftest org-display-items-cancellation-is-quiet ()
+  "A closed cancellation gets the same neutral chip as an open task."
+  (org-display-items-tests--with
+      "#+todo: TODO WAITING | DONE CANCELLED\n** WAITING Call\n** CANCELLED Visit\n** DONE Filed\n" t
+    (forward-line 1)
+    (let ((neutral (get-text-property (+ 3 (point)) 'romacs-block)))
+      (should neutral)
+      (forward-line 1)
+      (should (equal neutral (get-text-property (+ 3 (point)) 'romacs-block)))
+      (should (memq 'org-headline-done (org-display-items-tests--at "Visit" 'face)))
+      (forward-line 1)
+      (should-not (equal neutral (get-text-property (+ 3 (point)) 'romacs-block))))))
+
+(ert-deftest org-display-items-dated-heading-releases-rule ()
+  "The timestamp owns its face even when the heading extends past it."
+  (org-display-items-tests--with "* Visit [2026-12-26 Sat]\n" t
+    (end-of-line)
+    (insert " more")
+    (font-lock-ensure)
+    (should (text-property-not-all (point-min) (point-max) 'romacs-block nil))
+    (goto-char (point-min))
+    (insert "*")
+    (font-lock-ensure)
+    (should-not (text-property-not-all (point-min) (point-max) 'romacs-block nil))))
+
+(ert-deftest org-display-items-rule-stays-visible-at-a-link ()
+  "Hidden closing delimiters cannot carry the whole rule."
+  (org-display-items-tests--with "* See [[https://a.b][the docs]]\n* Made *bold*\n" t
+    (dotimes (_ 2)
+      (let ((at (text-property-not-all (point) (pos-eol) 'romacs-block nil)))
+        (should at)
+        (should (equal (get-text-property at 'romacs-block) romacs-ui-section-rule))
+        (should-not (invisible-p at)))
+      (forward-line 1))))
+
+(ert-deftest org-display-items-only-due-deadlines-warn ()
+  (org-display-items-tests--with
+      (concat "* TODO Visit\nDEADLINE: <" (format-time-string "%Y-%m-%d") ">\n"
+              "* TODO Later\nDEADLINE: <2099-01-02>\n"
+              "* TODO Now\nSCHEDULED: <2001-01-01> DEADLINE: <2001-01-02>\n"
+              "* DONE Sent\nDEADLINE: <2002-01-02>\n") t
+    (dolist (entry '(("<20" . t) ("<2099") ("<2001-01-01") ("<2001-01-02" . t) ("<2002")))
+      (should (eq (not (null (memq 'romacs-ui-warning
+                                    (ensure-list (org-display-items-tests--at (car entry) 'face)))))
+                  (cdr entry))))
+    ;; Finishing the entry takes the warning off the line below it.
+    (goto-char (point-min))
+    (let ((org-log-done nil)) (org-todo "DONE"))
+    (font-lock-ensure)
+    (should-not (memq 'romacs-ui-warning (ensure-list (org-display-items-tests--at "<20" 'face))))))
+
 (ert-deftest org-display-items-keeps-values-and-metadata ()
   (let ((text (concat "* TODO [#A] Write [12345/123456789012] [2026-12-13 Sun] :draft:work:\n"
                       "SCHEDULED: <2026-12-16 Wed 14:30> CLOSED: [2026-12-15 Tue]\n"
@@ -73,11 +166,12 @@
         (should (org-romacs-engine--fontify-eligible-p))
         (should (> native-calls 0))
         (should (equal "☑" (org-display-items-tests--at "[X]")))
-        (dolist (face '(org-code org-verbatim org-link org-headline-done
+        (dolist (face '(org-code org-verbatim org-headline-done
                         org-todo org-done org-priority org-tag org-date
                         org-special-keyword org-drawer
                         org-checkbox-statistics-todo org-checkbox-statistics-done))
           (should (assq face face-remapping-alist)))
+        (should-not (assq 'org-link face-remapping-alist))
         (org-display-items--setup)
         (should (equal '(org-presentation-items-open org-todo)
                        (alist-get 'org-todo face-remapping-alist)))
@@ -164,7 +258,7 @@
           (goto-char (point-min))
           (search-forward "Aligned")
           (should-not (get-text-property (point) 'display))
-          (should (equal '(space :align-to 54) (get-text-property (1+ (point)) 'display)))
+          (should (equal '(space :align-to (- 54 (10))) (get-text-property (1+ (point)) 'display)))
           (search-forward "Tight")
           (should-not (get-text-property (point) 'display))
           (should (equal '(space :width text :rule hairline)
@@ -175,7 +269,7 @@
           (goto-char (point-min))
           (search-forward "\n----\n")
           (should-not (get-text-property (1+ (match-beginning 0)) 'display))))
-      (dolist (case '((40 . 40) (5 . 5) (-10 . 4) (-3 . 0)))
+      (dolist (case '((40 . 40) (5 . 5) (-10 . (- 4 (10))) (-3 . 0)))
         (let ((org-tags-column (car case)))
           (org-display-items-tests--with "* Long heading      :work:\n" native
             (goto-char (point-min))

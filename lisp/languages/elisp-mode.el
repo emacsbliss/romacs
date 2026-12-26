@@ -977,46 +977,28 @@ It can be quoted, or be inside a quoted form."
             0))
      ((facep sym) (find-definition-noselect sym 'defface)))))
 
-(defvar obarray-cache nil
-  "If non-nil, a hash table of cached obarray-related information.
-The cache holds information specific to the current state of the
-Elisp obarray.  If the obarray is modified by any means (such as
-interning or uninterning a symbol), this variable is set to nil.")
-
-(defun elisp--read-symbol-shorthands (s)
-  (let ((shs (shorthands-of-symbol s)))
-    (when shs
-      (mapcar (lambda (sh)
-                (let ((sym (make-symbol sh)))
-                  (put sym 'elisp--longhand s)
-                  sym))
-              shs))))
+(defvar elisp--completion-symbols nil
+  "Last shorthand completion table and the symbol state it describes.")
 
 (defun elisp--completion-local-symbols ()
-  "Compute collections of all Elisp symbols for completion purposes.
-The return value is compatible with the COLLECTION form described
-in `completion-at-point-functions' (which see)."
-  (cl-flet ((obarray-plus-shorthands ()
-              (let (retval)
-                (mapatoms
-                 (lambda (s)
-                   (setq retval
-                         (cons s (nconc (elisp--read-symbol-shorthands s)
-                                        retval)))))
-                retval)))
-    (cond ((null read-symbol-shorthands) obarray)
-          ((and obarray-cache
-                (gethash (cons (current-buffer) read-symbol-shorthands)
-                         obarray-cache)))
-          (obarray-cache
-            (puthash (cons (current-buffer) read-symbol-shorthands)
-                     (obarray-plus-shorthands)
-                     obarray-cache))
-          (t
-            (setq obarray-cache (make-hash-table :test #'equal))
-            (puthash (cons (current-buffer) read-symbol-shorthands)
-                     (obarray-plus-shorthands)
-                     obarray-cache)))))
+  "Complete live obarray symbols and their local shorthand spellings."
+  (if (null read-symbol-shorthands)
+      obarray
+    ;; The printed size tracks removals.  Allocation also changes if
+    ;; another symbol was interned in place of one that was removed.
+    (let ((key (lambda () (list obarray (format "%s" obarray)
+                                (nth 3 (memory-use-counts)) (copy-tree read-symbol-shorthands)))))
+      (unless (equal (funcall key) (car elisp--completion-symbols))
+        (let* ((completion-regexp-list nil)
+               (completion-ignore-case nil)
+               (symbols (mapcar #'intern-soft (all-completions "" obarray))))
+          (pcase-dolist (`(,short . ,long) read-symbol-shorthands)
+            (dolist (name (all-completions long obarray))
+              (let ((alias (make-symbol (concat short (substring name (length long))))))
+                (put alias 'elisp--longhand (intern-soft name))
+                (push alias symbols))))
+          (setq elisp--completion-symbols (cons (funcall key) symbols))))
+      (cdr elisp--completion-symbols))))
 
 (defun elisp--shorthand-aware-fboundp (sym)
   (fboundp (or (get sym 'elisp--longhand) sym)))

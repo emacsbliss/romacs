@@ -122,7 +122,7 @@ fn retained_text_capacity_stays_flat_across_submissions() {
 /// Draw CHILD's content through PICTURE: child frames replayed and glyphs walked.
 fn draw_child(renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas, picture: &mut GlyphPicture, child: &FrameGlyphBuffer) -> (u64, u64) {
     let target = target(renderer);
-    let content = ChildContent { surface: (SIZE, SIZE), offset: (0.0, 0.0), alpha: 1.0, scissor: None, clip: None };
+    let content = ChildContent { surface: (SIZE, SIZE), offset: (0.0, 0.0), alpha: 1.0, ink_only: false, scissor: None, clip: None };
     atlas.set_current_frame_fonts(child.font_bindings());
     let counts = || [cost::CHILD_REPLAYS, cost::GLYPHS_WALKED].map(call_count::of);
     let before = counts();

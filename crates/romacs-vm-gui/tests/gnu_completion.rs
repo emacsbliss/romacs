@@ -13,11 +13,10 @@ use output::printed;
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
-use romacs_vm_gui::{command, fonts, presentation, startup};
+use romacs_vm_gui::{command, presentation};
+use crate::test_world::{displayed, session};
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
-#[path = "support/home.rs"]
-mod home;
 #[path = "support/ert.rs"]
 mod ert;
 
@@ -108,10 +107,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
     }
     let work = format!("{}/", root.join("work").display());
     let report = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-        home::private_home(&mut vm, "gnu-completion");
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let (mut vm, _) = session((1280, 800, LINE, 10), "gnu-completion");
         let mut report = vec![];
         // Romacs's defaults are standard values, set through their :set.
         report.push(printed(&mut vm, "(list completion-styles completion-ignore-case completions-format completions-sort
@@ -410,11 +406,7 @@ fn narrow_panel(vm: &mut Vm, report: &mut Vec<String>) {
 #[test]
 fn romacs_complete_is_the_default_on_a_window_system_and_return_takes_the_typed_input() {
     let report = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        home::private_home(&mut vm, "complete-default");
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed("complete-default");
         let mut report = vec![printed(&mut vm, "(list window-system romacs-complete-mode
             (eval (car (get 'romacs-complete-mode 'standard-value)) t) fido-vertical-mode icomplete-mode
             (frame-live-p (romacs--minibuffer-host)))")];
@@ -464,11 +456,7 @@ fn romacs_complete_is_the_default_on_a_window_system_and_return_takes_the_typed_
 #[test]
 fn chrome_colours_follow_the_theme() {
     let report = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        home::private_home(&mut vm, "chrome-colours");
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed("chrome-colours");
         // The default background; the panel's selected row and matches; then
         // as painted, the root frame's focus edge and hairline, and a toast's
         // glow and glass, the same toast each time (the same text extends
@@ -570,11 +558,7 @@ const THIRD_PARTY_THEMES: &str = r##"(progn
 #[test]
 fn a_theme_switch_recomputes_the_background_mode() {
     let report = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        home::private_home(&mut vm, "background-mode");
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed("background-mode");
         vm.eval_source("(defun bm-probe ()
             (romacs-layer-toast \"toast\")
             (let ((toast (romacs-layer--frame (caar romacs-layer--toasts))))
@@ -637,11 +621,7 @@ fn romacs_idioms_tests_pass() {
 /// FILE's ERT tests, in a fresh `--loadup` session.
 fn lisp_tests_pass(file: &'static str) {
     let failures = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        home::private_home(&mut vm, std::path::Path::new(file).file_stem().unwrap().to_str().unwrap());
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed(std::path::Path::new(file).file_stem().unwrap().to_str().unwrap());
         ert::failures(&mut vm, file)
     });
     assert_eq!(failures, "nil", "{file}");
@@ -654,11 +634,7 @@ fn lisp_tests_pass(file: &'static str) {
 #[test]
 fn faces_paint_their_weight_and_slant() {
     let report = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        home::private_home(&mut vm, "faces-weight");
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed("faces-weight");
         vm.eval_source("(progn (require 'org-faces) (delete-other-windows)
             (switch-to-buffer (get-buffer-create \"fw\")) (fundamental-mode)
             (insert (propertize \"B\" 'face 'bold) (propertize \"I\" 'face 'italic)

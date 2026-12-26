@@ -16,4 +16,10 @@
 // A support file is a module of every test file that uses it.
 #![allow(clippy::duplicate_mod)]
 
+/// The arena as this executable's allocator, as the program has it and as
+/// the library's unit tests do (src/lib.rs), so a test's loadup can restore
+/// a world.
+#[global_allocator]
+static ALLOCATOR: romacs_vm::world::arena::Arena = romacs_vm::world::arena::Arena;
+
 romacs_vm_gui_test_build::modules!();

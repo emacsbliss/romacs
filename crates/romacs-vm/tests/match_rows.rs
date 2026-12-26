@@ -32,13 +32,53 @@ fn rows_match_as_their_lines_do() {
     for (exact, fuzzy) in [
         ("alpha", "'alpha"), ("Alpha", "'Alpha"), ("ALPHA", "'ALPHA"), ("alpha one", "'alpha 'one"), ("beta !gamma", "'beta !gamma"),
         ("'alpha", "alpha"), ("^1", "^1"), ("two$", "two$"), ("alpha | gamma", "'alpha | 'gamma"), ("word\\ one", "'word\\ one"),
-        ("λόγος", "'λόγος"), ("ΛΌΓΟΣ", "'ΛΌΓΟΣ"), ("naïve word", "'naïve 'word"), ("k", "'k"), ("30", "'30"), ("zzq", "'zzq"), ("", ""),
+        ("λόγος", "'λόγος"), ("naïve word", "'naïve 'word"), ("k", "'k"), ("30", "'30"), ("zzq", "'zzq"), ("", ""),
         ("6 w o r d", "'6 'w 'o 'r 'd"), ("a b c d e f g h i", "'a 'b 'c 'd 'e 'f 'g 'h 'i"), ("!alpha", "!alpha"), ("!'apa", "!'apa"),
     ] {
         assert_eq!(native(exact, ""), reference(fuzzy), "{exact}");
     }
-    // Completion finds "naïve" so, a row filter does not.
-    assert_eq!((native("naive", ""), reference("'naive")), ("nil".into(), "(9)".into()));
+}
+
+/// A capital still respects case, and only the case of its own letter.
+#[test]
+fn rows_match_whatever_accents_they_or_the_words_have() {
+    for (query, ids) in [
+        ("λόγος", "(300)"), ("λογος", "(300)"), ("λογοσ", "(300)"), ("Λογος", "nil"), ("ΛΌΓΟΣ", "nil"), ("^300 λογος$", "nil"),
+        ("naive", "(9)"), ("naïve", "(9)"), ("nāive wórd", "(9)"), ("naive Wórd", "(9)"), ("Naïve", "nil"), ("ālpha", "(1 300 4 10)"), ("Álpha", "(1 300)"),
+        ("!λογος", "(1 20 4 5 66 7 8 9 10)"), ("alpha !λογος", "(1 4 10)"),
+    ] {
+        assert_eq!(native(query, ""), ids, "{query}");
+    }
+}
+
+/// One word with a capital respects case while another ignores it, in the
+/// rows that have the letters again as in those that had them first.
+#[test]
+fn a_letter_keeps_its_case_every_time_it_is_read() {
+    let texts = ["Άλφα Êcole", "άλφα êcole", "Αλφα Ecole", "αλφα ecole"];
+    let rows: Vec<_> = texts.iter().cycle().take(8).enumerate().map(|(id, text)| format!("({id} {text:?})")).collect();
+    let rows = rows.join(" ");
+    for (query, ids) in [
+        ("Άλφα cole", "(0 2 4 6)"), ("Αλφα cole", "(0 2 4 6)"), ("Êcole λφα", "(0 2 4 6)"), ("Ecole λφα", "(0 2 4 6)"),
+        ("!Άλφα cole", "(1 3 5 7)"), ("!Ecole λφα", "(1 3 5 7)"), ("Άλφα êcole", "(0 2 4 6)"), ("ΑΛΦΑ cole", "nil"),
+        ("άλφα ecole", "(0 1 2 3 4 5 6 7)"),
+    ] {
+        assert_eq!(run(&format!("(mapcar 'car (romacs-match-rows '({rows}) {query:?} '(1)))")), ids, "{query}");
+    }
+}
+
+/// An accent stored as a character of its own is one to completion too,
+/// though the text has no other: a letter's, a vector's arrow, an emoji's.
+#[test]
+fn a_mark_of_its_own_is_an_accent() {
+    let texts = ["ω\u{301}_max", "e\u{301}_max", "ω\u{20d7}_max", "e\u{20d7}_max", "❤\u{fe0f}_max"].map(|text| format!("\"{text}\"")).join(" ");
+    for (word, found) in [
+        ("ω_max", "(1 0 1 0 0)"), ("ώ_max", "(1 0 1 0 0)"), ("e_max", "(0 1 0 1 0)"), ("e\u{20d7}_max", "(0 1 0 1 0)"), ("❤_max", "(0 0 0 0 1)"),
+    ] {
+        for matches in [format!("(romacs-match-rows (list (list text)) \"{word}\" '(0))"), format!("(romacs--fzf-filter (list text) \"'{word}\" 'smart nil)")] {
+            assert_eq!(run(&format!("(mapcar (lambda (text) (length {matches})) '({texts}))")), found, "{matches}");
+        }
+    }
 }
 
 #[test]

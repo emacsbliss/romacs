@@ -208,6 +208,21 @@ CHECK before each copy is written; the report."
              ((symbol-function 'make-temp-file) (lambda (&rest args) (funcall check) (apply make args))))
     (romacs-live-tests--update fixture)))
 
+(ert-deftest romacs-live-ledger-a-library-required-during-copy-loads-again ()
+  (romacs-live-tests--with fx
+      `(("lisp/rll-during.el" . ,(romacs-live-ledger-tests--lib "rll-during" 1)))
+    (let ((path "lisp/rll-during.el") (make (symbol-function 'make-temp-file)))
+      (romacs-live-tests--edit fx path (romacs-live-ledger-tests--lib "rll-during" 2))
+      (cl-letf (((symbol-function 'make-temp-file)
+                 (lambda (prefix &rest args)
+                   (when (string-prefix-p romacs-live-directory prefix)
+                     (require 'rll-during)
+                     (should (= (funcall 'rll-during-f) 1)))
+                   (apply make prefix args))))
+        (romacs-live-tests--update fx))
+      (should (= (funcall 'rll-during-f) 2))
+      (should (eq (plist-get (romacs-live--entry path) :state) 'loaded)))))
+
 (ert-deftest romacs-live-ledger-every-copy-is-written-before-the-first-load ()
   ;; Another turn can run while a copy is written: it must not find one
   ;; file new and the other old.

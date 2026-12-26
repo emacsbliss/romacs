@@ -19,7 +19,7 @@ impl Pass<'_, '_> {
             if r.continued { Some(h.start + r.end) } else { h.next_line_start(view, zv) }
         };
         if n == 0 {
-            let mut handle = self.read_line(kept, cur, zv, false, None)?;
+            let mut handle = self.read_rows(kept, cur, zv)?;
             let i = handle.row_holding(from.saturating_sub(handle.start), kept)?;
             let Some(row) = handle.row(i, kept)? else { return Ok(MotionRows { pos: from, moved: 0, height: self.metrics0.1, next: handle.next_line_start(self.view, zv) }); };
             let rstart = handle.start + row.restart.at;
@@ -28,7 +28,7 @@ impl Pass<'_, '_> {
             return Ok(MotionRows { pos, moved: 0, height, next });
         }
         loop {
-            let mut handle = self.read_line(kept, cur, zv, false, None)?;
+            let mut handle = self.read_rows(kept, cur, zv)?;
             let base = if past_from { 0 } else {
                 let i = handle.row_holding(from.saturating_sub(handle.start), kept)?;
                 match handle.row(i, kept)? { Some(r) if handle.start + r.restart.at <= from => { last_h = r.height; i + 1 } _ => i }
@@ -76,7 +76,7 @@ impl Pass<'_, '_> {
     /// the start and height of the row WANT rows above it, or of its first
     /// row when it has fewer: both found by a search of its rows.
     fn row_above(&mut self, kept: &mut Kept, start: usize, from: usize, want: usize) -> Result<(usize, (usize, f32)), String> {
-        let mut handle = self.read_line(kept, start, self.view.bounds().end, false, None)?;
+        let mut handle = self.read_rows(kept, start, self.view.bounds().end)?;
         let at = handle.row_holding(from.saturating_sub(handle.start), kept)?;
         let row = handle.geometry(at.saturating_sub(want), kept)?;
         Ok((at, row.unwrap_or((handle.start, self.metrics0.1))))
@@ -87,12 +87,12 @@ impl Pass<'_, '_> {
         if self.ctx.width == 0 { return Ok(span); }
         loop {
             if y_limit.is_some_and(|limit| span.height >= limit) { break; }
-            // FROM inside a prefixed line inherits its actual row breaks.
+            // FROM inside a line with prefixes, or room in it, inherits its actual row breaks.
             // GNU subtracts the starting x only for a single-row range.
-            let head = if !row_start && span.end == from && !self.view.prefixes().is_empty() {
+            let head = if !row_start && span.end == from && !(self.view.prefixes().is_empty() && self.view.rooms().inline(from).is_none()) {
                 line_start(self.view, from)
             } else { span.end };
-            let mut handle = self.read_line(kept, head, to, false, None)?;
+            let mut handle = if row_start && span.end == from { self.read_rows(kept, head, to)? } else { self.read_line(kept, head, to, false, None)? };
             let mut i = if head < from { handle.row_holding(from - head, kept)? } else { 0 };
             while let Some(row) = handle.row(i, kept)? {
                 let width = if head < from && span.rows.is_empty() && !row.continued && handle.end == to {

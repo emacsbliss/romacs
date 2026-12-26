@@ -6,20 +6,37 @@
 mod output;
 use output::printed;
 use romacs_vm_gui::{fonts, startup};
+use crate::test_world::session_with;
 use romacs_display_protocol::{CursorLookStyle, VisualConfig};
 use romacs_vm::Vm;
 use std::{cell::RefCell, rc::Rc};
 #[path = "support/home.rs"]
 mod home;
 
-/// A --loadup session whose display records each configuration it is sent.
-fn session() -> (Vm, Rc<RefCell<Vec<VisualConfig>>>) {
-    let sent = Rc::new(RefCell::new(vec![]));
+type Sent = Rc<RefCell<Vec<VisualConfig>>>;
+
+/// Attach to VM a display that records each configuration it is sent.
+fn record_sent(vm: &mut Vm) -> Sent {
+    let sent = Sent::default();
     let seen = sent.clone();
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
     vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap()
         .with_visual_hook(move |config| seen.borrow_mut().push(config.clone())))));
+    sent
+}
+
+/// A --loadup session on a recording display.
+fn session() -> (Vm, Sent) {
+    let mut sent = Sent::default();
+    let (vm, _) = session_with((1280, 800, 20, 10), "effects", |vm, _| sent = record_sent(vm));
+    (vm, sent)
+}
+
+/// `session` booted from source, so the display is there, and records, as
+/// romacs-effects.el loads: a world's builder has none.
+fn session_from_source() -> (Vm, Sent) {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
+    let sent = record_sent(&mut vm);
     home::private_home(&mut vm, "effects");
     startup::initialize_loadup(&mut vm, None).unwrap();
     (vm, sent)
@@ -27,7 +44,7 @@ fn session() -> (Vm, Rc<RefCell<Vec<VisualConfig>>>) {
 
 #[test]
 fn options_reach_the_display_however_they_are_set() {
-    let (mut vm, sent) = session();
+    let (mut vm, sent) = session_from_source();
     let last = |sent: &Rc<RefCell<Vec<VisualConfig>>>| sent.borrow().last().cloned().unwrap_or_default();
     // Loading the options sends nothing: their defaults are the renderer's.
     assert_eq!(sent.borrow().len(), 0);

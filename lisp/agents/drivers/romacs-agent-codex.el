@@ -324,9 +324,9 @@ left to (`romacs-agent--codex-owed-turns')."
 
 (defun romacs-agent--codex-owed-turns (session)
   "The messages SESSION's harness is owed as turns of their own (missed
-steers): each (TEXT IMAGES), oldest first."
+steers): each (TEXT IMAGES MESSAGES), oldest first."
   (cl-loop for owed in (plist-get (romacs-agent-driver-state session) :owed)
-           when (eq (car owed) :turn) collect (list (nth 2 owed) (nth 3 owed))))
+           when (eq (car owed) :turn) collect (cddr owed)))
 
 (defun romacs-agent--codex-held-messages (session)
   "The texts of SESSION's user's steers that missed their turn, not sent again yet."

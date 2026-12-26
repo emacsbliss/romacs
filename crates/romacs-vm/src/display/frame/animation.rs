@@ -92,8 +92,7 @@ impl Vm {
     /// draws over the block (`TextAnimationKind::overlaid'), their faces'
     /// foregrounds read as this frame freezes: (mark STYLE EPOCH FACE
     /// ACCENT-FACE), STYLE `glitch', `fade' or `spin'; (rule-sweep EPOCH
-    /// FACE ACCENT-FACE LOOPING); (flash EPOCH FACE DURATION-MS), 240 ms
-    /// when DURATION-MS is nil; (beacon EPOCH FACE).  None for another.
+    /// FACE ACCENT-FACE LOOPING); (beacon EPOCH FACE).  None for another.
     fn text_overlay_kind(&self, items: &[Value]) -> Result<Option<TextAnimationKind>> {
         let Some((&head, args)) = items.split_first() else { return Ok(None) };
         let head = self.symbol_name_of(head).unwrap_or_default();
@@ -108,10 +107,6 @@ impl Vm {
             }
             ("rule-sweep", &[epoch, face, accent, looping]) => TextAnimationKind::RuleSweep {
                 epoch: natural(epoch)?, colour: self.face_colour(face)?, accent: self.face_colour(accent)?, looping: looping != Value::NIL,
-            },
-            ("flash", &[epoch, face, duration]) => TextAnimationKind::Flash {
-                epoch: natural(epoch)?, colour: self.face_colour(face)?,
-                duration_ms: if duration == Value::NIL { 240 } else { u32::try_from(natural(duration)?).unwrap_or(u32::MAX) },
             },
             ("beacon", &[epoch, face]) => TextAnimationKind::Beacon { epoch: natural(epoch)?, colour: self.face_colour(face)? },
             _ => return Ok(None),

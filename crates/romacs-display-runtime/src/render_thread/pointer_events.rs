@@ -361,7 +361,7 @@ impl RenderApp {
         }
         let Some(at) = at else { return };
         if number <= 5 {
-            let events = self.surface_pointers.button(self.lisp_hit(hit), number, pressed, self.modifiers_for(EventKind::Mouse));
+            let events = self.surface_pointers.button(window_id, self.lisp_hit(hit), number, pressed, self.modifiers_for(EventKind::Mouse));
             self.send_surface_pointer(events);
         }
         let travel = if pressed {
@@ -477,7 +477,8 @@ impl RenderApp {
         scale: f64,
     ) -> bool {
         if self.documents.contains(surface_id) {
-            self.wheel_over_document(surface_id, super::documents::wheel_pixels(delta, scale));
+            // The loop's pass after this event draws it.
+            self.documents.wheel(surface_id, super::documents::wheel_pixels(delta, scale));
             return true;
         }
         if self.models.is_interactive(surface_id) {

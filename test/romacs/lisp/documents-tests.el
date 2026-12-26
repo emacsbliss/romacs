@@ -776,4 +776,129 @@ database is not made, and the selected window and current buffer stay."
             (should (equal documents--size (documents--window-size view)))
             (should (eq selected (selected-window)))))))))
 
+(ert-deftest documents-retry-a-place-after-commit-fails ()
+  "A deferred constraint fails only at commit.  A quit also rolls back."
+  (documents-tests--with-pdf file
+    (let* ((documents-store--connection nil)
+           (db (documents-store--database))
+           messages)
+      (unwind-protect
+          (with-temp-buffer
+            (setq buffer-file-name file documents--identity "book"
+                  documents--pages 3 documents--title "Book")
+            (sqlite-pragma db "foreign_keys = ON")
+            (sqlite-execute db "CREATE TABLE missing (id TEXT REFERENCES documents(id) DEFERRABLE INITIALLY DEFERRED)")
+            (sqlite-execute db "CREATE TRIGGER broken AFTER INSERT ON documents BEGIN INSERT INTO missing VALUES ('other'); END")
+            (cl-letf (((symbol-function 'message)
+                       (lambda (fmt &rest args) (push (apply #'format fmt args) messages))))
+              (documents--leave))
+            (should-not (documents-store-page "book"))
+            (should-not documents--saved-place)
+            (should (seq-some (lambda (msg) (and (string-search file msg)
+                                                 (string-search "FOREIGN KEY constraint failed" msg)))
+                              messages))
+            (sqlite-execute db "DROP TRIGGER broken")
+            (documents--leave)
+            (should (equal (documents-store-page "book") (documents-current-page)))
+            (should (condition-case nil
+                        (with-sqlite-transaction db
+                          (sqlite-execute db "UPDATE documents SET page = 3")
+                          (signal 'quit nil))
+                      (quit t)))
+            (should (equal (documents-store-page "book") (documents-current-page))))
+        (sqlite-close db)))))
+
+(ert-deftest documents-kill-and-exit-continue-when-database-fails ()
+  "Killing a document buffer or saving all places keeps going on a DB error."
+  (documents-tests--with-pdf file
+    (let* ((second (expand-file-name "second.pdf" (file-name-directory file)))
+           (documents-store--connection nil)
+           (destroyed nil)
+           (messages nil)
+           (saved nil)
+           (buf1 (generate-new-buffer "doc-1"))
+           (buf2 (generate-new-buffer "doc-2"))
+           (documents--views (list (cons 41 buf1) (cons 42 buf2))))
+      (copy-file file second)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-surface-destroy) (lambda (id) (push id destroyed)))
+                    ((symbol-function 'message)
+                     (lambda (fmt &rest args) (push (apply #'format fmt args) messages)))
+                    ((symbol-function 'documents-store-visit)
+                     (lambda (_id path _title _page)
+                       (if (equal path file)
+                           (error "database is locked")
+                         (push path saved)))))
+            (dolist (pair `((,buf1 ,file 41) (,buf2 ,second 42)))
+              (with-current-buffer (car pair)
+                (setq major-mode 'documents-mode
+                      buffer-file-name (nth 1 pair)
+                      documents--id (nth 2 pair)
+                      documents--identity (nth 1 pair)
+                      documents--pages 3
+                      documents--title "Book")
+                (add-hook 'kill-buffer-hook #'documents--forget nil t)))
+            ;; Exit hook saves the healthy buffer even when the first errors.
+            (documents--leave-all)
+            (should (equal saved (list second)))
+            (should (cl-some (lambda (m) (string-search file m)) messages))
+            ;; Killing the failing buffer still frees its surface and kills it.
+            (setq messages nil)
+            (kill-buffer buf1)
+            (should-not (buffer-live-p buf1))
+            (should (equal destroyed '(41)))
+            (should-not (assq 41 documents--views))
+            (should (cl-some (lambda (m) (string-search file m)) messages))
+            ;; Real database enables busy_timeout.
+            (should (> (caar (sqlite-select (documents-store--database) "PRAGMA busy_timeout")) 0)))
+        (when (buffer-live-p buf1)
+          (with-current-buffer buf1 (remove-hook 'kill-buffer-hook #'documents--forget t))
+          (kill-buffer buf1))
+        (when (buffer-live-p buf2)
+          (with-current-buffer buf2 (remove-hook 'kill-buffer-hook #'documents--forget t))
+          (kill-buffer buf2))
+        (when (sqlitep (cdr documents-store--connection))
+          (sqlite-close (cdr documents-store--connection)))))))
+
+(ert-deftest documents-notes-use-current-page-kept-notes-and-refuse-empty ()
+  "Notes commands use the pending current page, load kept notes, and refuse empty notes."
+  (require 'documents-notes)
+  (documents-tests--with-pdf file
+    (let ((documents-store--connection nil)
+          (buffer (find-file-noselect file))
+          (jumped nil))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq documents--page 1 documents--pending '(2 . 0) documents--selection nil)
+            (should-error (documents-add-note "   ") :type 'user-error)
+            (let ((kill-ring nil))
+              (documents-copy)
+              (should (string-search "Second kidney page" (car kill-ring))))
+            (documents-add-note "Renal note")
+            (should (= 2 (plist-get (car (documents-kept-notes)) :page)))
+            ;; Simulate revert/before-ready clearing cached identity and notes.
+            (setq documents--identity nil documents--notes nil)
+            (cl-letf (((symbol-function 'completing-read) (lambda (_prompt choices &rest _) (caar choices)))
+                      ((symbol-function 'documents-goto-page) (lambda (page &rest _) (setq jumped page))))
+              (documents-goto-note)
+              (should (= jumped 2))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (when (sqlitep (cdr documents-store--connection))
+          (sqlite-close (cdr documents-store--connection)))))))
+
+(ert-deftest documents-search-discards-superseded-hits ()
+  (require 'documents-search)
+  (with-temp-buffer
+    (setq documents--id 1 documents--pages 3)
+    (let ((new (list "new")) marked)
+      (cl-letf (((symbol-function 'documents-query)
+                 (lambda (_) (setq documents--seeking new) '((2))))
+                ((symbol-function 'documents-mark) (lambda (hits) (setq marked hits))))
+        (documents-search "old")
+        (should (eq new documents--seeking))
+        (should-not marked))
+      (cl-letf (((symbol-function 'documents-query) (lambda (_) (error "Query failed"))))
+        (should-error (documents-search "another"))
+        (should-not documents--seeking)))))
+
 ;;; documents-tests.el ends here

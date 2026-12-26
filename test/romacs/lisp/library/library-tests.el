@@ -4,6 +4,8 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'library)
+(require 'documents-study)
+(require 'org)
 (require 'romacs-media)
 
 ;;;; A library of our own
@@ -772,6 +774,10 @@ Each is a function that has it arrive."
         (with-current-buffer (opened id "position=20&handler=kill-emacs")
           (should (and (= (point) 20) (equal buffer-file-name file)))
           (kill-buffer))
+        ;; Followed, a link says what it can, and the last of what it says twice.
+        (library-follow (concat id "::nonsense&position=1&position=20&line=%zz"))
+        (library-tests--await (lambda () (library--request-done library--awaited)))
+        (with-current-buffer (get-file-buffer file) (should (= (point) 20)) (kill-buffer))
         (should-not (opened id "position=20&filename=/etc/passwd"))
         ;; One asked for later is the one shown.
         (let ((first nil) (other (library-tests--file "B/b.txt")))
@@ -994,6 +1000,7 @@ Each is a function that has it arrive."
                           (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
           (should-not (library-follow "0123456789ab::page=1"))
+          (should-not (library-link-target "0123456789ab::page=1"))
           (should-not (directory-files folder nil "of"))
           (library-add "https://example.org/" "A page")
           (should (file-exists-p library-database)))
@@ -1005,6 +1012,74 @@ Each is a function that has it arrive."
                  '(("ab12") ("ab12" . "page=1") nil nil nil nil)))
   (dolist (link '("::page=1" "ab12::"))
     (should (string-prefix-p "Not a link" (cadr (should-error (library-follow link) :type 'user-error))))))
+
+(ert-deftest library-link-target-says-the-link-and-keeps-nothing ()
+  "A bad link is an error, one to nothing is nil, and looking writes nothing."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (let* ((path (expand-file-name "B/a.pdf" library-tests--root)) (id (plist-get (library-item path) :id))
+           (before (library--select "SELECT * FROM items")))
+      (should (equal (library-link-target (concat id "::page=16&info-node=A%26B%20%CE%B1&page=7"))
+                     `(,(library-item id) ("page" . "16") ("info-node" . "A&B α") ("page" . "7"))))
+      (dolist (link (list "::page=1" (concat id "::page") (concat id "::page=%zz") "0123456789ab::16"
+                          (concat id "::page=16\nbogus") (concat id "::page=16\r") (concat id "\n")))
+        (should-error (library-link-target link) :type 'user-error))
+      ;; A path is no id, though an item is there.
+      (should-not (or (library-link-target "0123456789ab::page=1") (library-link-target path)))
+      (should-not (or library--reading library--unread))
+      (should (equal (library--select "SELECT * FROM items") before))))))
+
+(defun library-tests--study (sources)
+  "Open the study SOURCES of a heading: (FILE PLACE PAGES), or what it says."
+  (save-window-excursion
+    (with-temp-buffer
+      (org-mode)
+      (insert (format "* Topic\n:PROPERTIES:\n:STUDY_SOURCES: %s\n:END:\n" sources))
+      (goto-char (point-min))
+      (condition-case err
+          (progn (documents-open-study-sources)
+                 (prog1 (list buffer-file-name (documents--place) (and documents-study-mode documents-study--pages))
+                   (kill-buffer)))
+        (user-error (cadr err))))))
+
+(ert-deftest library-citation-in-a-study-heading-follows-its-document ()
+  "The document moved and another at its old path, it opens the one cited."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (let* ((old (expand-file-name "B/a.pdf" library-tests--root)) (new (expand-file-name "B/Moved/a.pdf" library-tests--root))
+           (documents-database (expand-file-name "documents.sqlite" library-tests--root)) (documents-store--connection nil)
+           ;; Org keeps a file there.
+           (temporary-file-directory library-tests--root) (id (library-id old)))
+      (unwind-protect
+          (cl-flet ((study (fields &optional pages) (library-tests--study (format "[[library:%s%s][A, p. 16]] %s" id fields (or pages ""))))
+                    (left () (let ((item (library-item id))) (list (alist-get 'page (plist-get item :place)) (plist-get item :opened)))))
+            (library-tests--await #'library-tests--settled-p)
+            (library--write-place `((filename . ,library-scan-mark) (page . 4)) 5.0 id)
+            (make-directory (file-name-directory new))
+            (rename-file old new)
+            (library-tests--refresh)
+            (library-tests--file "B/a.pdf" "%PDF another")
+            (library-tests--refresh)
+            (should (equal (study "::page=16&time=9") `(,new (16 . 0) nil)))
+            ;; Of no page, it says none: not the 4 it was left at.
+            (should (equal (documents-study-link-place (concat "library:" id)) (list new nil nil)))
+            (should (equal (study "::page=16" "pp. 9, 7") `(,new (9 . 0) (9 7))))
+            ;; As the Library itself links to where the viewer is.
+            (should (equal (study (concat "::" (library--fields `((filename . ,new) (page . 3) (top . 80.25) (pages . 20)) new)))
+                           `(,new (3 . 80.25) nil)))
+            (dolist (fields '("::page=0" "::page=1.5" "::page=2&page=3" "::page=2&top=1.2.3" "::page=2&top=1&top=2" "::top=80"))
+              (should (stringp (study fields))))
+            (should (equal (left) '(4 5.0)))
+            ;; Gone, it is not the other, which was seen where it was.
+            (let ((other (documents-store-identity old)))
+              (delete-file new)
+              (documents-store-visit other new "Other" 1)
+              (documents-store-visit other old "Other" 1))
+            (should (equal (documents-link-file new) old))
+            (should (string-prefix-p "Cannot read a at" (study "::page=16")))
+            (library--do "DELETE FROM items WHERE id = ?" id)
+            (should (equal (study "::page=16") "No document found for A, p. 16")))
+        (when documents-store--connection (sqlite-close (cdr documents-store--connection))))))))
 
 (ert-deftest library-links-to-a-manual-go-there ()
   "Info calls a manual by a name, which is no part of the item."
@@ -1093,6 +1168,81 @@ The player goes on by itself, and nothing is saved between."
     (should (= (far '(page . 5) '(pages . 10)) 0.5))
     (should (= (far '(time . 30) '(duration . 60) '(part . 1) '(parts-count . 4)) 0.375))
     (should-not (or (far '(page . 5)) (far '(time . 30)) (far '(position . 3))))))
+
+(ert-deftest library-manuals-failed-scan-keeps-rows-while-empty-drops-them ()
+  "A manuals scan that fails keeps old rows; a real empty one drops them.
+A readable Info `dir' and a zero exit from `man -k .' independently
+authorize removal of absent rows of their own kind."
+  (require 'library-manuals)
+  (let* ((bin (make-temp-file "library-manuals-bin-" t))
+         (no-info (list (expand-file-name "no-info" bin)))
+         (good (expand-file-name "man-good" bin))
+         (empty (expand-file-name "man-empty" bin))
+         (broken (expand-file-name "man-broken" bin)))
+    (unwind-protect
+        (progn
+          (write-region "#!/bin/sh\necho 'demo (1) - a tool'\n" nil good nil 'silent)
+          (write-region "#!/bin/sh\nexit 0\n" nil empty nil 'silent)
+          (write-region "#!/bin/sh\necho 'partial (1) - unfinished'\nexit 16\n" nil broken nil 'silent)
+          (dolist (script (list good empty broken)) (set-file-modes script #o755))
+          (library-tests--here
+            (library-tests--with nil `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,good))
+              (should (library-item "man:demo(1)"))
+              ;; Failed man (non-zero exit) with no readable Info dir keeps old rows.
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,broken)))
+              (library-tests--refresh)
+              (should (library-item "man:demo(1)"))
+              ;; Successful Info must refresh without deleting failed man rows.
+              (write-region "* Demo: (demo).  A guide.\n" nil (expand-file-name "dir" bin) nil 'silent)
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories (,bin) :program ,broken)))
+              (library-tests--refresh)
+              (should (library-item "info:(demo)Top"))
+              (should-not (library-item "man:partial(1)"))
+              (should (library-item "man:demo(1)"))
+              ;; Real empty result (man exits 0 with no output) drops unkept rows.
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,empty)))
+              (library-tests--refresh)
+              (should-not (library-item "man:demo(1)"))
+              (should (library-item "info:(demo)Top")))))
+      (delete-directory bin t))))
+
+(defun library-tests--scan-raw-title (_plist)
+  "A scan source returning one row with a raw byte in its title and one clean row."
+  (list (list "man:bad(1)" (decode-coding-string "Bad \351 page" 'utf-8) :type 'manual)
+        (list "man:good(1)" "Good page" :type 'manual)))
+
+(ert-deftest library-scan-skips-row-with-raw-bytes-in-title-without-aborting ()
+  "A row with a raw byte in its title is skipped without failing other sources."
+  (library-tests--here
+    (library-tests--with '("Books/Clean.pdf")
+        (list (library-tests--source "Books")
+              '("Manuals" :scan library-tests--scan-raw-title))
+      (should (library-tests--at "Books/Clean.pdf"))
+      (should (library-item "man:good(1)"))
+      (should-not (library-item "man:bad(1)")))))
+
+(ert-deftest library-parts-read-does-not-keep-unkept-and-reports-deleted ()
+  "Listing parts leaves an unkept folder unkept and calls THEN if it disappears."
+  (library-tests--here
+    (library-tests--with '("Shows/Course/1.mp4")
+        (list (library-tests--source "Shows" :type 'series :depth 1))
+      (let* ((path (file-name-as-directory (expand-file-name "Shows/Course" library-tests--root)))
+             (id (plist-get (library-item path) :id))
+             (got nil))
+        (library-parts-read id (lambda (parts why) (setq got (list parts why))))
+        (library-tests--await (lambda () got))
+        (should (equal (car got) '("1.mp4")))
+        (should-not (caar (library--select "SELECT digest FROM items WHERE id = ?" id)))
+        ;; Deleting the item while a probe runs still calls THEN with an error.
+        (setq got nil)
+        (let ((finish nil))
+          (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) (vector nil (cons "dig" '("1.mp4")) #'ignore nil)))
+                    ((symbol-function 'isolate-on-done) (lambda (job cb) (setq finish (lambda () (funcall cb job))))))
+            (library-parts-read id (lambda (parts why) (setq got (list parts why))))
+            (library--do "DELETE FROM items WHERE id = ?" id)
+            (funcall finish)
+            (should (equal (car got) nil))
+            (should (stringp (cadr got)))))))))
 
 (ert-deftest library-scan-runs-in-a-worker ()
   "What a scan needs is there in a worker, which finds and tells files."

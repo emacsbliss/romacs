@@ -77,6 +77,18 @@ impl EventTime {
         EventTime(self.0 + after)
     }
 
+    /// The start of this process's one clock: the first moment asked about.
+    #[must_use]
+    pub fn clock_start(self) -> EventTime {
+        static START: std::sync::OnceLock<EventTime> = std::sync::OnceLock::new();
+        *START.get_or_init(|| self)
+    }
+
+    /// How long after that start: a moment as a number, which Lisp and the
+    /// render thread can both hold.
+    #[must_use]
+    pub fn on_clock(self) -> Duration { self.saturating_since(self.clock_start()) }
+
     /// Unwrap to a raw [`Instant`](std::time::Instant).
     ///
     /// ADAPTER BOUNDARY ONLY. This exists for the handful of places that must

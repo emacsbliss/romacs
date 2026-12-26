@@ -172,7 +172,8 @@ file points.  Read from files, no process."
 
 (defun vc-git-status-operation (git-dir)
   "The operation in progress in GIT-DIR, from the files git leaves there:
-`rebase', `am', `merge', `cherry-pick', `revert', `bisect' or nil."
+`rebase', `am', `merge', `cherry-pick', `revert', `bisect' or nil.  A
+range's pick or revert is one until its last commit is made."
   (cl-flet ((there (name) (file-exists-p (expand-file-name name git-dir))))
     (cond ((there "rebase-merge") 'rebase)
           ((there "rebase-apply/applying") 'am)
@@ -180,6 +181,10 @@ file points.  Read from files, no process."
           ((there "MERGE_HEAD") 'merge)
           ((there "CHERRY_PICK_HEAD") 'cherry-pick)
           ((there "REVERT_HEAD") 'revert)
+          ;; Its conflict committed, only the commits still to come tell.
+          ((there "sequencer/todo")
+           (if (string-prefix-p "revert " (or (vc-git--review-file (expand-file-name "sequencer/todo" git-dir)) ""))
+               'revert 'cherry-pick))
           ((there "BISECT_LOG") 'bisect))))
 
 (defun vc-git--status-part (root args parse join index)

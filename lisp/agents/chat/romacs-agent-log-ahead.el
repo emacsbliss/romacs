@@ -90,7 +90,8 @@ which are to be put back."
             (romacs-agent-log--writing (delete-and-extract-region start end))
             romacs-agent-log--prompts (cl-remove (romacs-agent-log-ahead-text ahead) romacs-agent-log--prompts
                                                  :test #'equal :count 1))
-      (romacs-agent-log-ahead--detach ahead))))
+      (romacs-agent-log-ahead--detach ahead)
+      (funcall romacs-agent-log-places-changed-function t))))
 
 (defun romacs-agent-log-ahead-put ()
   "Put the prompts lifted back at the end, in the order they were sent, but
@@ -103,9 +104,11 @@ those whose records are among what the chat has drawn, or before it."
   (dolist (ahead (reverse romacs-agent-log--drawn-ahead))
     (when-let* ((lifted (romacs-agent-log-ahead-lifted ahead)))
       (let ((text (concat (if (romacs-agent-log--blank-p) "" "\n") (string-trim-left lifted "\n+"))))
+        ;; A new leading newline takes the mark from the first character.
+        (remove-text-properties 0 (min 2 (length text)) '(romacs-agent-log-entry nil) text)
         (put-text-property 0 1 'romacs-agent-log-entry 'prompt text)
-        (romacs-agent-log-ahead--place ahead (lambda () (romacs-agent-log--put text)))
         (push (romacs-agent-log-ahead-text ahead) romacs-agent-log--prompts)
+        (romacs-agent-log-ahead--place ahead (lambda () (romacs-agent-log--put text)))
         (setf (romacs-agent-log-ahead-lifted ahead) nil)))))
 
 (defmacro romacs-agent-log-ahead-over (&rest body)

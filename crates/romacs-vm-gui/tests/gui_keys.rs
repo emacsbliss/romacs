@@ -7,9 +7,8 @@ mod evaluator;
 use evaluator::on_evaluator;
 use romacs_display_runtime::{backend::wgpu::*, host_types::FrontendKey, thread_comm::InputEvent};
 use romacs_vm::{CommandEvent, Vm};
-use romacs_vm_gui::{native, startup};
-#[path = "support/home.rs"]
-mod home;
+use romacs_vm_gui::native;
+use crate::test_world::editor;
 
 struct Keyboard(std::collections::VecDeque<CommandEvent>);
 impl romacs_vm::HostInput for Keyboard {
@@ -49,12 +48,7 @@ fn type_keys(vm: &mut Vm, keys: Vec<CommandEvent>, commands: usize) -> Vec<Strin
 #[test]
 fn gui_control_keys_are_their_own_keys_and_fall_back_to_ret_tab_and_esc() {
     on_evaluator(|| {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        home::private_home(&mut vm, "gui-keys");
-        let started = startup::initialize_loadup(&mut vm, None).unwrap();
-        vm.eval_source("(setq inhibit-startup-screen t)").unwrap();
-        startup::finish_loadup(&mut vm, &started).unwrap();
+        let mut vm = editor((1200, 800, 20, 10), "gui-keys");
         vm.eval_source("(switch-to-buffer (get-buffer-create \"gui-keys\")) (emacs-lisp-mode)
                         (defun gk-own () (interactive) (setq gk-ran (cons last-command-event gk-ran)))
                         (setq gk-ran nil)").unwrap();

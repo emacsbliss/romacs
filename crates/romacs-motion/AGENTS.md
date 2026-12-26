@@ -1,6 +1,7 @@
 # crates/romacs-motion
 
-Films, the looping pictures Lisp defines, as pure functions of time.
+Films, the looping pictures Lisp defines, and glows, its light on boxes, as
+pure functions of time.
 
 ## Boundary
 

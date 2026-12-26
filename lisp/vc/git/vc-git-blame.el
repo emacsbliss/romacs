@@ -69,7 +69,7 @@ committed yet have no id)."
     (vc-git--async root (append '("blame" "--incremental") (and contents '("--contents" "-"))
                                 (and revision (list revision)) (list "--" file))
                    (lambda (_out error) (funcall done error))
-                   :input contents
+                   :input contents :coding (if contents (vc-git--buffer-coding contents) 'utf-8-unix)
                    :filter (lambda (_process text)
                              (pcase-let ((`(,found . ,left) (vc-git-blame-parse (concat rest text) commits)))
                                (setq rest left)

@@ -326,15 +326,16 @@ impl Leaf<'_> {
         // they would, but a C-g quits it (a press under `inhibit-quit'
         // sets `quit-flag' and the wait goes on).
         let signal = self.vm.quit_signal();
+        let inhibited = self.vm.quit_variables()[1] != Value::NIL;
         let mut quittable = true;
         // Each press is taken (`maybe_quit'), so a later one quits again;
         // one left untaken (the evaluator not busy) is not polled again.
         let finished = loop {
-            let finished = self.vm.ui.with_window_system(|host| host.finish_decode(entry.facts.id, &|| quittable && signal.pressed()))
+            let finished = self.vm.ui.with_window_system(|host| host.finish_decode(entry.facts.id, &|| quittable && signal.quits_wait(inhibited)))
                 .unwrap_or_else(|| Err("Window system frame should be used".into()));
             if !finished.as_ref().is_err_and(|e| e == crate::display_host::DECODE_QUIT) { break finished; }
             self.vm.quit_fault()?;
-            quittable = !signal.pressed();
+            quittable = !signal.quits_wait(inhibited);
         };
         self.vm.images.settle(entry.facts.id);
         let before = entry.clone();

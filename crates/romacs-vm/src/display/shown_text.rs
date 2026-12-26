@@ -1,5 +1,6 @@
 //! Window text preparation, shown-text byte mapping, mini-window splicing,
 //! and display-element detection.
+use super::region::{Highlight, Region};
 use super::{FaceTable, TableRef, WindowFaces, blocks, buffer_of, decorated, mini_window, shown_rows};
 use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}};
 use romacs_display_protocol::px;
@@ -15,10 +16,12 @@ type Asked = (shown_rows::Question, Option<usize>, Option<std::ops::Range<usize>
 
 /// What laying a window out from its start established, in its buffer's
 /// bytes: where its last displayed row ends, where its fully visible rows
-/// end (MAX: through the end of its text), and its text area's height.
+/// start, past those its scroll cuts (0: it cuts none, MAX: all), and end
+/// (MAX: through the end of its text), and its text area's height.
 #[derive(Clone, Copy, Debug, PartialEq, romacs_snapshot::Snapshot)]
 pub(crate) struct Laid {
     pub end: usize,
+    pub visible_start: usize,
     pub visible_end: usize,
     pub body_height: f32,
     pub filled: Filled,
@@ -81,6 +84,8 @@ pub(crate) struct ShownText {
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
     /// (`shown_rows::Walk::published`).
     pub(super) marks: Option<shown_rows::Published>,
+    /// What lays the region over TEXT, where moving it converts nothing.
+    pub(super) region: Option<Region>,
 }
 
 impl ShownText {
@@ -106,11 +111,7 @@ impl ShownText {
     pub(crate) fn start_byte(&self) -> usize { self.start_byte }
     /// The display byte where buffer byte `buffer` begins in this `ShownText`.
     pub(crate) fn display_byte(&self, buffer: usize) -> usize {
-        let len = self.text.utf8.len();
-        let Some(segs) = self.segments.as_deref() else {
-            return buffer.saturating_sub(self.base).min(len);
-        };
-        display_in(segs, buffer).unwrap_or(len)
+        display_at(self.segments.as_deref(), self.base, self.text.utf8.len(), buffer)
     }
     /// The first and last display bytes that show buffer byte BUFFER where
     /// strings stand at it: the first string's start, and BUFFER's own byte
@@ -131,6 +132,12 @@ impl ShownText {
     pub(crate) fn of_string(&self, display: usize) -> bool {
         self.segments.as_deref().is_some_and(|segs| segs.get(segs.partition_point(|s| s.display + s.len <= display)).is_some_and(|s| s.string))
     }
+}
+
+/// The display byte buffer byte BUFFER shows at or next after in a text of
+/// LEN bytes: by its SEGMENTS, or from its start at BASE.
+pub(super) fn display_at(segments: Option<&[mini_window::Segment]>, base: usize, len: usize, buffer: usize) -> usize {
+    segments.map_or_else(|| buffer.saturating_sub(base).min(len), |segments| display_in(segments, buffer).unwrap_or(len))
 }
 
 /// The display byte SEGMENTS show buffer byte BUFFER at, a string shown
@@ -180,6 +187,17 @@ pub(super) fn shown_byte(segments: &[mini_window::Segment], display: usize) -> u
     buffer_of(segments, display, end)
 }
 
+/// The first buffer byte SEGMENTS begin to show at DISPLAY or after it: one
+/// whose string began before that is where the string did.
+fn first_from(segments: &[mini_window::Segment], display: usize) -> usize {
+    let at = shown_byte(segments, display);
+    if display_in(segments, at).is_none_or(|begins| begins >= display) { return at; }
+    let next = segments.partition_point(|s| s.display <= display);
+    let inside = next.checked_sub(1).is_some_and(|within| segments[within].string);
+    let after = segments[next..].iter().find(|s| !s.string || s.buffer > at).filter(|_| inside);
+    after.map_or(at + 1, |s| s.buffer.max(at + 1))
+}
+
 /// The record of END, a layout of LEN display bytes ending at the buffer
 /// byte given.
 pub(super) fn laid(
@@ -192,7 +210,10 @@ pub(super) fn laid(
 ) -> Laid {
     let byte = |display: usize| segments.map_or(base + display, |s| shown_byte(s, display));
     let visible_end = match end.visible_end > len { true if at_zv => usize::MAX, true => byte(len), false => byte(end.visible_end) };
-    Laid { end: byte_end, visible_end, body_height: end.body_height, filled: Filled::of(&end.rows, end.body_height) }
+    let cut = end.rows.iter().take_while(|row| row.y < 0.0).count();
+    let first = |display: usize| segments.map_or(base + display, |s| first_from(s, display));
+    let visible_start = if cut == 0 { 0 } else { end.rows.get(cut).map_or(usize::MAX, |row| first(row.start)) };
+    Laid { end: byte_end, visible_start, visible_end, body_height: end.body_height, filled: Filled::of(&end.rows, end.body_height) }
 }
 
 fn move_raw_bytes(raw: &[usize], segments: &[mini_window::Segment]) -> Vec<usize> {
@@ -467,13 +488,22 @@ impl Vm {
         }
         let converting = self.display_state.converting(self.window(window)?.id);
         let keyed = kept && converting && !mini && question.labels.is_none();
-        let walk = if elements { self.element_walk(window, &mut question, rows, region.as_ref(), keyed)? } else { None };
-        let walk = if let Some(walk) = walk { walk } else {
-            let key = keyed.then(|| self.walk_key(window, region.as_ref(), false)).transpose()?;
-            self.screen_walk(window, &mut question, false, region.as_ref(), key)?.ok_or("window text unconverted")?
-        };
+        // The check converts with the region merged, to compare the one laid
+        // over. A question outside a redisplay asks where text is, not in
+        // which colours.
+        let over = if converting { Highlight::Laid } else { Highlight::None };
+        let over = (!mini && !matches!(query, QuerySize::Check(..))).then_some(&over);
+        let walk = self.highlighted_walk(window, &mut question, region.as_ref(), over, |vm, question, highlight| {
+            let walk = if elements { vm.element_walk(window, question, rows, highlight, keyed)? } else { None };
+            if let Some(walk) = walk { return Ok(walk); }
+            let key = keyed.then(|| vm.walk_key(window, highlight, false)).transpose()?;
+            Ok(vm.screen_walk(window, question, false, highlight, key)?.ok_or("window text unconverted")?)
+        })?;
         let labels = question.labels;
         let mut shown = self.shown_from(window, &walk, question)?;
+        if let (Some(range), Some(laid)) = (&region, &shown.region) {
+            laid.over(shown.display_byte(range.start)..shown.display_byte(range.end)).put(&mut shown.text);
+        }
         self.row_prefixes(window, buffer, labels, width, &mut shown)?;
         // A span asks where text is, and only a box with room moves any.
         if asked.is_some() { self.row_rooms(window, buffer, &mut shown)?; } else {
@@ -518,10 +548,10 @@ impl Vm {
     /// unless a span: hidden and replaced newlines end no row, so its text
     /// grows until as many newlines show as the window has rows. None
     /// where GNU's iterator refuses them. Kept by the window when KEYED.
-    fn element_walk(&mut self, window: Value, question: &mut shown_rows::Question, rows: Option<usize>, region: Option<&std::ops::Range<usize>>, keyed: bool)
+    fn element_walk(&mut self, window: Value, question: &mut shown_rows::Question, rows: Option<usize>, highlight: &Highlight, keyed: bool)
         -> Result<Option<shown_rows::Walk>> {
         let buffer = self.window(window)?.buffer;
-        let key = keyed.then(|| self.walk_key(window, region, true)).transpose()?;
+        let key = keyed.then(|| self.walk_key(window, highlight, true)).transpose()?;
         let mut lines = rows.unwrap_or(0);
         loop {
             if rows.is_some() && question.screen.is_some() {
@@ -529,7 +559,7 @@ impl Vm {
                 question.shown.end = self.visible_line_end(window, buffer, question.shown.end, zv)?;
                 question.at_zv = question.shown.end >= zv;
             }
-            let Some(walk) = self.screen_walk(window, question, true, region, key.clone())? else { return Ok(None) };
+            let Some(walk) = self.screen_walk(window, question, true, highlight, key.clone())? else { return Ok(None) };
             if question.screen.is_none() || rows.is_none() { return Ok(Some(walk)); }
             let Ok(b) = self.shown_text(buffer) else { return Err("Unicode display buffer required".into()) };
             let accessible = b.accessible();
@@ -613,10 +643,7 @@ impl Vm {
             let plain = b.store_text().chunks(shown.clone()).is_ok_and(|mut it| {
                 it.all(|(slice, _)| plain_bytes(slice.as_bytes()))
             });
-            let tables = [Known::BufferDisplayTable, Known::StandardDisplayTable].into_iter()
-                .map(|k| { let slot = self.known_slot(k); self.value_in_buffer(slot, buffer) })
-                .any(|v| v.is_ok_and(|v| v != Value::NIL && v != Value::UNBOUND));
-            if !plain || tables { found = crate::prim::Leaf::new(self).window_text_shows_glyphs(window, shown.start, shown.end).unwrap_or(false); }
+            if !plain || self.display_table_shows(buffer)? { found = crate::prim::Leaf::new(self).window_text_shows_glyphs(window, shown.start, shown.end).unwrap_or(false); }
         }
         Ok(found)
     }
@@ -748,6 +775,7 @@ mod tests {
             wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: vec![],
             line_numbers: None,
             marks: None,
+            region: None,
         };
         for b in 0..=14 {
             let mut ref_disp = text.len();

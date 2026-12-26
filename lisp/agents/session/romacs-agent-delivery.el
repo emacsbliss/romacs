@@ -153,7 +153,7 @@ When ATTACHED, let the replay finish before deciding."
 
 (defun romacs-agent--ended-p (session)
   "Whether SESSION's harness has ended, so no message goes until it is
-resumed (`romacs-agent--open' refuses one): its records say so, or it
+resumed (a new user message resumes it): its records say so, or it
 is neither attached, starting, nor has a supervisor's socket to attach
 to.  A per-turn harness's or a stopped one's never has: a message starts
 or resumes it.  A socket nothing listens on is found only by attaching."
@@ -325,12 +325,12 @@ Its echo may arrive before the send returns."
   (if (not (and journal (eq session (car romacs-agent--writing))
                 (memq (cadr romacs-agent--writing) (romacs-agent-queue session))))
       (process-send-string connection line)
-    (setq romacs-agent--write-group
-          (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
-                (and (gethash "romacsBrief" journal) (romacs-agent-brief session))
-                (plist-get (romacs-agent-driver-state session) :turn-open)
-                (list (romacs-agent-round-at session))))
-    (push romacs-agent--write-group (gethash session romacs-agent--unconfirmed))
+    (let ((group (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
+                       (and (gethash "romacsBrief" journal) (romacs-agent-brief session))
+                       (plist-get (romacs-agent-driver-state session) :turn-open)
+                       (list (romacs-agent-round-at session)))))
+      (push group (gethash session romacs-agent--unconfirmed))
+      (setq romacs-agent--write-group group))
     (condition-case err (process-send-string connection line)
       (error
        ;; A replacement can already have replayed the line.  Leave its
@@ -362,16 +362,19 @@ line cut short as it went.  Only proof of non-delivery permits a retry."
       (when (romacs-agent-item-user part)
         (romacs-agent--contact-written (car romacs-agent--writing) part)))))
 
-(defun romacs-agent--sent (write)
+(defun romacs-agent--sent (write &optional persistent)
   "Call WRITE, which sends a line (or starts a turn), and commit what is
 written at the moment it returns, nothing quitting between
-\(`romacs-agent--written').  A quit within WRITE commits it unsure: a
-message cut by C-g as it is sent may be lost, never sent twice."
+\(`romacs-agent--written').  For a PERSISTENT harness a quit before the
+write reservation leaves the message queued.  A quit during the send or
+a per-turn launch commits it unsure."
   (let ((inhibit-quit t))
     (romacs-agent--written
      (eq (condition-case err
              (let ((inhibit-quit nil)) (funcall write))
-           (quit (romacs-agent--written t) (signal (car err) (cdr err))))
+           (quit
+            (when (or (not persistent) romacs-agent--write-group) (romacs-agent--written t))
+            (signal (car err) (cdr err))))
          'interrupted))))
 
 (provide 'romacs-agent-delivery)

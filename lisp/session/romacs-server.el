@@ -200,29 +200,37 @@ A waiter whose last buffer this was is answered."
              waiters)
     t))
 
-(defun romacs-server--wait (handle peer buffers &optional opening kind)
+(cl-defun romacs-server--wait (handle peer buffers &optional opening kind)
   "Make HANDLE from PEER wait for OPENING and for BUFFERS to be done.
 KIND defaults to `frame'.  An `ask' waits only for OPENING."
+  ;; A visit can wait for input while the peer goes away.
+  (unless (funcall (romacs-mcp-call-wanted-function))
+    (cl-return-from romacs-server--wait nil))
   (let ((client (romacs-server--client-make :handle handle :peer peer)))
     (when (eq (car opening) 'pending)
       (setf (romacs-server--client-opening client) opening)
       (puthash client (or kind 'frame) (cdr opening)))
     (dolist (buffer buffers)
-      (puthash buffer t (romacs-server--client-pending client))
-      (let ((waiters (or (gethash buffer romacs-server--waiters)
-                         (puthash buffer (make-hash-table :test #'eq) romacs-server--waiters))))
-        (puthash client t waiters))
-      (romacs-server--link buffer)
-      (with-current-buffer buffer
-        (add-hook 'kill-buffer-hook #'romacs-server--kill-buffer nil t)))
+      (when (buffer-live-p buffer)
+        (puthash buffer t (romacs-server--client-pending client))
+        (let ((waiters (or (gethash buffer romacs-server--waiters)
+                           (puthash buffer (make-hash-table :test #'eq) romacs-server--waiters))))
+          (puthash client t waiters))
+        (romacs-server--link buffer)
+        (with-current-buffer buffer
+          (add-hook 'kill-buffer-hook #'romacs-server--kill-buffer nil t))))
     (puthash client t (or (gethash peer romacs-server--peers)
                           (puthash peer (make-hash-table :test #'eq) romacs-server--peers)))
+    ;; Selection may have killed the last buffer after the visit.
+    (romacs-server--finish client nil kind)
     client))
 
 (defun romacs-server--peer-closed (peer)
   "Forget PEER's waiting clients: it went away before its files were done."
   (when-let* ((clients (gethash peer romacs-server--peers)))
     (mapc #'romacs-server--detach (hash-table-keys clients))))
+
+(put 'romacs-server--kill-buffer 'permanent-local-hook t)
 
 (defun romacs-server--kill-buffer ()
   "Finish the current buffer's native waiters as it is killed.
@@ -266,9 +274,9 @@ here, with server.el's save question; otherwise ORIG runs (its
    ((romacs-server-native-waiting-p)
     (pcase-let ((`(,next ,_killed) (server-done)))
       (if (buffer-live-p next)
-          (switch-to-buffer next)
+          (romacs-select-buffer next)
         (message "No server editing buffers exist"))))
-   ((romacs-server--next-buffer) (switch-to-buffer (romacs-server--next-buffer)))
+   ((romacs-server--next-buffer) (romacs-select-buffer (romacs-server--next-buffer)))
    (t (funcall orig arg))))
 
 ;;; Client methods
@@ -297,7 +305,8 @@ their buffers' names, or with `wait' once every one is done."
          (buffers (let ((default-directory cwd))
                     (nreverse (server-visit-files files nil t)))))
     (if buffers
-        (switch-to-buffer (car (last buffers)))
+        ;; At the line the client named, not where the window last was.
+        (romacs-select-buffer (car (last buffers)))
       (romacs-server--landing))
     (if (and buffers (eq (gethash "wait" params) t))
         (progn
@@ -317,6 +326,12 @@ their buffers' names, or with `wait' once every one is done."
                     (buffer-list)))
 
 (defvar romacs-checkpoint--exit-confirmed)
+
+(defun romacs-server--end-if-saved ()
+  "A client may edit a file between the stop reply and this timer."
+  (if-let* ((left (romacs-server--modified)))
+      (message "Not stopping: %s not saved" (mapconcat #'buffer-name left ", "))
+    (kill-emacs)))
 
 (defun romacs-server--end-confirmed ()
   "End the session as its user asked, letting unsaved text go: its crash
@@ -340,7 +355,7 @@ discards; `ask' shows the window and asks there, as `C-x C-c' would."
          (with-current-buffer buffer (save-buffer)))
        (when-let* ((left (romacs-server--modified)))
          (error "Not stopping: %s not saved" (mapconcat #'buffer-name left ", ")))
-       (run-at-time 0 nil #'romacs-server--end-confirmed)
+       (run-at-time 0 nil #'romacs-server--end-if-saved)
        (romacs-mcp--object "stopping" t))
       ("none"
        (run-at-time 0 nil #'romacs-server--end-confirmed)
@@ -422,6 +437,7 @@ bound while a request is read, and the window frame is the server's."
 
 (defvar romacs-layer-toast-timeout)
 (declare-function romacs-layer-toast "romacs-layer")
+(declare-function romacs-select-buffer "romacs-buffer-switch" (buffer &optional norecord))
 (declare-function romacs-agent--route-attached "romacs-agent-relay")
 
 (defvar romacs-server--build nil

@@ -162,7 +162,7 @@ pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, ori
 fn placed(block: &TextBlock, params: &FrameParams<'_>) -> Rect { snapped(block.bounds, params) }
 
 /// B in PARAMS' target, its sides on whole device pixels, one apart at least.
-fn snapped(b: Rect, params: &FrameParams<'_>) -> Rect {
+pub(super) fn snapped(b: Rect, params: &FrameParams<'_>) -> Rect {
     let ((dx, dy), scale) = (params.offset, params.device_scale.get());
     let snap = |v: f32| (v * scale).round() / scale;
     let (x, y) = (snap(b.x + dx), snap(b.y + dy));
@@ -170,7 +170,7 @@ fn snapped(b: Rect, params: &FrameParams<'_>) -> Rect {
 }
 
 /// OUTER in PARAMS' target less the outline it has, and its corners' radius.
-fn inside(outer: &RoundBox, params: &FrameParams<'_>) -> (Rect, f32) {
+pub(super) fn inside(outer: &RoundBox, params: &FrameParams<'_>) -> (Rect, f32) {
     let (b, edge) = (snapped(outer.bounds, params), if outer.edge { 1.0 / params.device_scale.get() } else { 0.0 });
     (Rect::new(b.x + edge, b.y + edge, b.width - 2.0 * edge, b.height - 2.0 * edge), (outer.radius - edge).max(0.0))
 }
@@ -232,7 +232,9 @@ impl BoxUploads {
         ctx.pass.set_blend_constant(wgpu::Color { r: share, g: share, b: share, a: share });
         for depth in &self.depths {
             let glow = glows.depths.iter().find(|glow| glow.level == depth.level);
-            for part in 0..depth.parts.len() {
+            // Zero-alpha fills replace the destination. On a shared
+            // attachment draw only the edges and rails, like other ink.
+            for part in usize::from(ctx.ink_only)..depth.parts.len() {
                 let Some(glow) = glow else { self.draw_part(ctx, depth, part, depth.boxes.clone()); continue };
                 self.draw_part(ctx, depth, part, depth.boxes.start..depth.selected);
                 glows.draw_part(ctx, glow, part, glow.boxes.clone());
@@ -250,9 +252,10 @@ impl BoxUploads {
     }
 }
 
+pub(super) fn sides(b: Rect) -> [f32; 4] { [b.x, b.y, b.right(), b.bottom()] }
+
 /// BLOCK in PARAMS' target.
 fn instance(block: &TextBlock, params: &FrameParams<'_>) -> BoxInstance {
-    let sides = |b: Rect| [b.x, b.y, b.right(), b.bottom()];
     let (dx, dy) = params.offset;
     let clip = Rect { x: block.clip.x + dx, y: block.clip.y + dy, ..block.clip };
     let (within, inner) = block.within.map_or((Rect::new(0.0, 0.0, 0.0, 0.0), -1.0), |outer| inside(&outer, params));

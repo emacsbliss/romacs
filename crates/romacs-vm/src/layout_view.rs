@@ -277,8 +277,8 @@ impl<'a> ViewFaces<'a> {
         let key = layers_hash(layers);
         let known = self.seen.borrow().get(&key).and_then(|bucket| bucket.iter().find(|(seen, _)| seen.as_slice() == layers).map(|&(_, face)| face));
         if let Some(face) = known { return face; }
-        // As in Vm::face_handle, strings and t only name faces inside lists.
-        if let [one] = layers && (*one == Value::TRUE || self.vm.str_view(*one).is_some()) { return FaceHandle(0); }
+        // As in Vm::face_handle, t only names a face inside a list.
+        if layers == [Value::TRUE] { return FaceHandle(0); }
         // A missing face is realized only between queries. Remember its
         // provisional handle too, so one query asks for it just once.
         let face = self.vm.known_face(self.table, layers).unwrap_or_else(|| {
@@ -405,13 +405,13 @@ impl Vm {
             let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY].map(store_key);
             if b.store().props().summary_mask() & romacs_store::props::keys_mask(&shows) != 0 { return Ok(false); }
         }
-        if !self.overlays_only_face(buffer) || !self.prefixes_clear(window, buffer, scope)? { return Ok(false); }
+        if !self.overlays_only_face(buffer) || self.display_table_shows(buffer)? || !self.prefixes_clear(window, buffer, scope)? { return Ok(false); }
         if let Some(tb) = self.terminal_binding_for_buffer(buffer)
             && (tb.styles.has_layout_change() || (!tb.styles.is_empty() && (annotated || spelling)))
         {
             return Ok(false);
         }
-        for k in [Known::DisplayLineNumbers, Known::SelectiveDisplay, Known::BufferDisplayTable, Known::StandardDisplayTable] {
+        for k in [Known::DisplayLineNumbers, Known::SelectiveDisplay] {
             if !matches!(self.buffer_known(buffer, k)?, Value::NIL | Value::UNBOUND) { return Ok(false); }
         }
         if !matches!(self.buffer_known(buffer, Known::MarkActive)?, Value::NIL | Value::UNBOUND)

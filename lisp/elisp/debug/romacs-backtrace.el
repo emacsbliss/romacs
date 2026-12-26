@@ -32,9 +32,9 @@ frames before its nearest activation frame are discarded."
         (setf (backtrace-frame-locals frame) (nth 4 entry))
         (when (and eval-buffers (memq (backtrace-frame-fun frame)
                                       '(eval-buffer eval-region)))
-          (with-current-buffer (pop eval-buffers)
-            (setf (backtrace-frame-buffer frame) (current-buffer))
-            (setf (backtrace-frame-pos frame) (point))))
+          (when-let* ((buffer (pop eval-buffers)) ((buffer-live-p buffer)))
+            (setf (backtrace-frame-buffer frame) buffer)
+            (setf (backtrace-frame-pos frame) (with-current-buffer buffer (point)))))
         (push frame frames)))
     (nreverse frames)))
 

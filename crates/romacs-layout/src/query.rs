@@ -171,7 +171,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         } else {
             px::of(self.ctx.hscroll.rows)
         };
-        self.geom.context(self.ctx.line_numbers, (line_start, self.view.rooms().at(line_start)), shift, None)
+        self.geom.context(self.ctx.line_numbers, (line_start, self.view.rooms()), shift, None)
     }
 
     fn direction(&self, at: usize) -> Direction {
@@ -184,7 +184,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         romacs_layout_input::cancel::check()?;
         let direction = self.direction(start);
         // A box's room is over a line's first row and under its last alone.
-        let prefixed = (!self.view.prefixes().is_empty() || !self.view.rooms().at(start).is_none()) && line_start(self.view, start) < start;
+        let prefixed = (!self.view.prefixes().is_empty() || !self.view.rooms().none_at(start)) && line_start(self.view, start) < start;
         let certified = !prefixed && (direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start));
         if !certified {
             // A cold proof can be interrupted before the fallback reads the line.
@@ -206,6 +206,20 @@ impl<'a, 'v> Pass<'a, 'v> {
         }
         let context = self.context(start, force_point_shift);
         self.read_simple(kept, start, limit, context, direction, must_reach)
+    }
+
+    /// The rows from START on, the first byte of one, as their line has them.
+    /// Text that is not plain depends on what stands before it: a tab reaches
+    /// as far as that leaves it, and a face's box may be open.
+    fn read_rows(&mut self, kept: &mut Kept, start: usize, limit: usize) -> Result<LineHandle, String> {
+        let head = if self.geom.truncate { start } else { line_start(self.view, start) };
+        let alone = head == start || self.view.plain_ascii(start..self.view.newline_after(start, limit).unwrap_or(limit))?;
+        if alone { return self.read_line(kept, start, limit, false, None); }
+        let mut handle = self.read_line(kept, head, limit, false, None)?;
+        // A line that turned out to be of cells alone has no more to say.
+        if matches!(handle.kind, LineKind::Fast(_) | LineKind::Cells(_)) { return self.read_line(kept, start, limit, false, None); }
+        handle.restart_at(start - head, kept)?;
+        Ok(handle)
     }
 
     fn can_clip(&mut self, range: std::ops::Range<usize>) -> Result<bool, String> {
@@ -271,7 +285,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         let len = span.end - span.start;
         let cell = self.metrics0.2;
         let bound = context.last_x.min(self.geom.width);
-        if !self.view.prefixes().is_empty() || !context.room.sides.is_none() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
+        if !self.view.prefixes().is_empty() || !context.unboxed() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
             return None;
         }
         let range = span.start..span.end;

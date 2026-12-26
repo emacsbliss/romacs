@@ -38,14 +38,14 @@ line and column from it."
         (list text (how-many (romacs-agent-log-place--same text) (point) romacs-agent-log--end) down column)))))
 
 (defun romacs-agent-log-place--find (place)
-  "The position of PLACE (`romacs-agent-log-place--at'), or nil when its
-line is not drawn."
+  "The position of PLACE (`romacs-agent-log-place--at'), its turn's line when
+that hides it, or nil when its line is not drawn."
   (pcase-let ((`(,text ,later ,down ,column) place) (case-fold-search nil))
     (save-excursion
       (goto-char romacs-agent-log--end)
       (when (re-search-backward (romacs-agent-log-place--same text) nil t (1+ later))
         (forward-line down)
-        (min (+ (point) column) (pos-eol))))))
+        (romacs-agent-log-work-at (min (+ (point) column) (pos-eol)))))))
 
 (defun romacs-agent-log-places ()
   "Where each window on this chat is, (START . POINT) or nil for one at
@@ -53,8 +53,7 @@ the chat's end; nil when none is elsewhere.  A chat still to be drawn says
 what it was restored with."
   (if (not (eq romacs-agent-log--filled t)) romacs-agent-log-place--carried
     (let ((places (mapcar (lambda (window)
-                            (unless (or (>= (window-point window) romacs-agent-log--end)
-                                        (pos-visible-in-window-p romacs-agent-log--end window))
+                            (unless (romacs-agent-log-foot-at-end-p window)
                               (cons (romacs-agent-log-place--at (window-start window))
                                     (romacs-agent-log-place--at (window-point window)))))
                           (get-buffer-window-list nil nil t))))
@@ -73,7 +72,7 @@ they were there or that is not drawn."
       (let* ((place (pop places))
              (start (and place (romacs-agent-log-place--find (car place)))))
         (if (null start) (romacs-agent-log-foot-show-end window)
-          (set-window-start window start)
+          (romacs-agent-log-foot-start window start)
           (set-window-point window (or (romacs-agent-log-place--find (cdr place)) start)))))))
 
 (provide 'romacs-agent-log-place)

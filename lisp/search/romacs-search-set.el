@@ -35,7 +35,9 @@ and its end: growing copies no match."
   ;; Where reading goes on: (PHASE . POSITION), PHASE `after', `before' or nil once read.
   (cursor nil)
   ;; A narrowed set's parent, its terms, and how many of the parent's it has read.
-  parent terms (read-after 0) (read-before 0))
+  parent terms (read-after 0) (read-before 0)
+  ;; The line it read last, (BEG END HOLDS), for the other matches there.
+  line)
 
 (defun romacs-search-run--add (run start end)
   "Add the match from START to END to RUN."
@@ -105,7 +107,13 @@ has it of the search that found the current match."
   (make-romacs-search-set :buffer (romacs-search-set-buffer set) :query (romacs-search-set-query set)
                           :anchor (romacs-search-set-anchor set) :begv (romacs-search-set-begv set)
                           :zv (romacs-search-set-zv set) :tick (romacs-search-set-tick set)
-                          :parent set :terms (split-string terms " +" t)))
+                          :parent set :terms (mapcar #'romacs-search-set--term (split-string terms " +" t))))
+
+(defun romacs-search-set--term (term)
+  "TERM as `romacs-search-row-p' takes it: (TEXT CASE ABSENT)."
+  (let* ((absent (and (> (length term) 1) (eq (aref term 0) ?!)))
+         (text (if absent (substring term 1) term)))
+    (list text (not (isearch-no-upper-case-p text nil)) absent)))
 
 (defun romacs-search-set-current-p (set)
   "Whether SET still holds for its buffer's text and restriction."
@@ -167,19 +175,25 @@ has it of the search that found the current match."
   (and (eq phase 'after) (> (romacs-search-set-anchor set) (romacs-search-set-begv set))
        (cons 'before (romacs-search-set-begv set))))
 
-(defun romacs-search-row-p (terms position)
-  "Whether POSITION's line holds each of TERMS, ignoring case where a
-term has no capital; a term after ! must not be there."
-  (save-excursion
-    (goto-char position)
-    (let ((end (pos-eol)) (start (pos-bol)) (search-spaces-regexp nil))
-      (cl-every (lambda (term)
-                  (let* ((absent (and (> (length term) 1) (eq (aref term 0) ?!)))
-                         (text (if absent (substring term 1) term))
-                         (case-fold-search (isearch-no-upper-case-p text nil)))
-                    (goto-char start)
-                    (xor absent (and (search-forward text end t) t))))
-                terms))))
+(defun romacs-search-row-p (terms beg end)
+  "Whether the line from BEG to END holds each of TERMS, whatever accents
+either has.  A term with a capital respects CASE; an ABSENT one, typed
+after !, must not be there."
+  (let ((line (buffer-substring-no-properties beg end)))
+    (cl-loop for (text case absent) in terms
+             always (if (romacs-search-folded text line nil case) (not absent) absent))))
+
+(defun romacs-search-set--line-p (set position)
+  "Whether POSITION's line holds SET's terms.
+The matches of one line read it once: it may be the whole text."
+  (let ((line (romacs-search-set-line set)))
+    (unless (and line (<= (car line) position (cadr line)))
+      (save-excursion
+        (goto-char position)
+        (let ((beg (pos-bol)) (end (pos-eol)))
+          (setq line (list beg end (romacs-search-row-p (romacs-search-set-terms set) beg end)))))
+      (setf (romacs-search-set-line set) line))
+    (nth 2 line)))
 
 (defun romacs-search-set--filter (set)
   "Read the next few matches of SET's parent that are found."
@@ -192,7 +206,7 @@ term has no capital; a term after ! must not be there."
          (end (min (romacs-search-run-count from) (+ at romacs-search-set--batch))))
     (while (< at end)
       (let* ((start (romacs-search-run--start from at))
-             (taken (romacs-search-row-p (romacs-search-set-terms set) start))
+             (taken (romacs-search-set--line-p set start))
              (inhibit-quit t))
         (when taken (romacs-search-run--add to start (romacs-search-run--end from at)))
         (setq at (1+ at))
