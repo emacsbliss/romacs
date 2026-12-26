@@ -256,16 +256,22 @@
     (should (eq (get-text-property 17 'face cell) 'bold))))
 
 (ert-deftest romacs-org-bad-diary-entry-reported-once ()
-  (let* ((file (make-temp-file "diary" nil ".org" "* Diary\n%%(error \"broken diary\")\n"))
+  (let* ((file (make-temp-file "diary" nil ".org"
+                               "* Diary\n%%(unless calendar-holidays (error \"broken diary\"))\n"))
          (org-agenda-files (list file))
          (calendar-debug-sexp nil)
+         (calendar-holidays nil)
          (warnings 0))
     (unwind-protect
         (save-window-excursion
           (cl-letf (((symbol-function 'beep) (lambda () (cl-incf warnings)))
                     ((symbol-function 'sleep-for) #'ignore))
             (dotimes (_ 2) (org-agenda-list nil "2027-12-25" 2))
-            (should (= warnings 1))))
+            (should (= warnings 1))
+            (let ((calendar-holidays '((holiday-fixed 12 25 "New holiday"))))
+              (org-agenda-list nil "2027-12-25" 1))
+            (org-agenda-list nil "2027-12-25" 2)
+            (should (= warnings 2))))
       (when-let* ((buf (find-buffer-visiting file))) (kill-buffer buf))
       (when (get-buffer "*Org Agenda*") (kill-buffer "*Org Agenda*"))
       (delete-file file))))

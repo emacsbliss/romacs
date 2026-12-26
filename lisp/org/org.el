@@ -15188,7 +15188,8 @@ D may be an absolute day number, or a calendar-type list (month day year)."
          ;; Diary variables rely on dynamic scope.
          (result (if calendar-debug-sexp (eval form)
                    (condition-case nil
-                       (eval form)
+                       (prog1 (eval form)
+                         (remhash (list (buffer-file-name) sexp entry) org--reported-diary-errors))
                      (error
                       (let ((key (list (buffer-file-name) sexp entry)))
                         (unless (gethash key org--reported-diary-errors)
