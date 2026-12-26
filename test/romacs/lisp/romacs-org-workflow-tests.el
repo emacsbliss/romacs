@@ -77,3 +77,15 @@
       (insert "* TODO Repeat\nSCHEDULED: <" (format-time-string "%Y-%m-%d") " +1d>\n")
       (org-mode)
       (should (= 1 (length (org-agenda-get-scheduled)))))))
+
+(ert-deftest romacs-org-delete-first-fold-opener ()
+  (dolist (opener '("* H" "#+begin_example"))
+    (with-temp-buffer
+      (insert opener "\nbody\n#+end_example\n")
+      (org-mode)
+      (goto-char (point-min))
+      (org-cycle)
+      (should (invisible-p (+ 2 (length opener))))
+      (org-delete-char (length opener))
+      (run-hooks 'post-command-hook)
+      (should-not (invisible-p 2)))))
