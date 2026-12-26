@@ -214,7 +214,8 @@ LEVEL is the trace level, VALUE value returned by FUNCTION."
       (message "%s" (if (eq ?\n (aref msg (1- (length msg))))
                         (substring msg 0 -1) msg))
     (with-current-buffer trace-buffer
-      (setq-local window-point-insertion-type t)
+      (setq-local window-point-insertion-type t
+                  switch-to-buffer-preserve-window-point nil)
       (goto-char (point-max))
       (let ((deactivate-mark nil))      ;Protect deactivate-mark.
         (insert msg)))))

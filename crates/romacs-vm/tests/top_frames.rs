@@ -42,6 +42,27 @@ fn a_host_with_one_window_refuses_a_second_top_level_frame() {
     assert_eq!(vm.eval_source("(length (frame-list))").unwrap().display().unwrap(), "1");
 }
 
+/// A prompt over a window keeps that one active, until another top-level
+/// frame's minibuffer is typed in.
+#[test]
+fn a_prompt_in_one_frame_leaves_no_pane_of_another_active() {
+    let mut vm = session(true);
+    let first: u64 = vm.eval_source("(progn
+        (setq F (selected-frame) w (selected-window)
+              c (romacs--create-frame `((parent-frame . ,F) (minibuffer . ,(minibuffer-window)) (romacs-layer-anchor . ,w) (width . 30) (height . 3))))
+        (romacs--host-minibuffer c)
+        (setq romacs--minibuf-level 1 romacs--minibuf-selected-window w)
+        (select-window (minibuffer-window))
+        (frame-id F))").unwrap().display().unwrap().parse().unwrap();
+    let panes = |vm: &mut Vm| { let chrome = vm.frame_snapshot_of(first, 800, 600).unwrap().chrome; (chrome.selected, chrome.lit) };
+    let (selected, lit) = panes(&mut vm);
+    assert!(selected != 0 && selected == lit, "typed in over it");
+    vm.eval_source("(progn (setq G (romacs--create-frame '((width . 30) (height . 8)))) (select-frame G)
+        (setq romacs--minibuf-level 2 romacs--minibuf-selected-window (selected-window))
+        (select-window (minibuffer-window)))").unwrap();
+    assert_eq!(panes(&mut vm), (0, 0), "typed in elsewhere");
+}
+
 /// Each top-level frame lays its windows out in its own size: making and
 /// sizing a second frame leaves the first frame's windows where they were.
 #[test]

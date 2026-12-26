@@ -74,7 +74,8 @@ impl Leaf<'_> {
         Ok(Some(left == 0))
     }
 
-    /// CORPUS's one candidate: ROW's CELLS, a space between them.
+    /// CORPUS's one candidate: ROW's CELLS without their accents, a space
+    /// between them.
     fn row_line(&mut self, corpus: &mut Corpus, fold: &mut Option<CaseFold>, row: Value, cells: &[usize]) -> R<()> {
         corpus.clear();
         let row = self.elements(row)?.into_owned();
@@ -91,7 +92,7 @@ impl Leaf<'_> {
             match value.integer_value() {
                 Some(n) => { decimal(n, &mut digits); ascii(corpus, fold, &digits); }
                 // A cell of another type has no text to match.
-                None if self.vm.str_view(value).is_some() => { self.fzf_extend(corpus, fold, value)?; }
+                None if self.vm.str_view(value).is_some() => self.fzf_extend(corpus, fold, value)?,
                 None => {}
             }
         }

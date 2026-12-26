@@ -167,6 +167,52 @@
               (should (string-search "init notes" (buffer-string)))))
         (kill-buffer buf)))))
 
+(ert-deftest vc-region-history-handles-unsaved-edits-above-selection ()
+  (vc-region-history-tests--with-repo
+    (let ((coding-system-for-write 'utf-8-dos))
+      (vc-region-history-tests--commit root "notes.txt" "line1\nline2\ntarget\nline4\n" "all lines")
+      (vc-region-history-tests--commit root "notes.txt" "line1\nline2\ntarget-v2\nline4\n" "update target"))
+    (let ((file (find-file-noselect (expand-file-name "notes.txt" root))) (view nil))
+      (unwind-protect
+          (progn
+            (with-current-buffer file
+              (insert "new1\nnew2\nnew3\n")
+              (search-forward "target")
+              (setq view (save-window-excursion (vc-region-history-view))))
+            (vc-region-history-tests--settle view)
+            (with-current-buffer view
+              (should-not vc-region-history--error)
+              (should (string-search "update target" (buffer-string))))
+            ;; More edits since are not what the view was opened on.
+            (with-current-buffer file (goto-char (point-min)) (insert "newer\nnewest\n"))
+            (with-current-buffer view
+              (vc-region-history-refresh)
+              (vc-region-history-tests--settle view)
+              (should (string-search "update target" (buffer-string)))))
+        (with-current-buffer file (set-buffer-modified-p nil))
+        (mapc #'kill-buffer (delq nil (list file view)))))))
+
+(ert-deftest vc-region-history-finds-lines-the-file-lost-but-the-buffer-has ()
+  (vc-region-history-tests--with-repo
+    (vc-region-history-tests--commit root "notes.txt" "\u00e9\nb\nold\nd\n" "all lines")
+    (vc-region-history-tests--commit root "notes.txt" "\u00e9\nb\nc\nd\n" "change c")
+    (let ((file (find-file-noselect (expand-file-name "notes.txt" root))) (view nil))
+      (unwind-protect
+          (progn
+            (with-current-buffer file
+              (write-region "\u00e9\nd\n" nil buffer-file-name nil 'silent)
+              (set-visited-file-modtime)
+              (set-buffer-modified-p t)
+              (goto-char (point-min))
+              (forward-line 2)
+              (setq view (save-window-excursion (vc-region-history-view))))
+            (vc-region-history-tests--settle view)
+            (with-current-buffer view
+              (should-not vc-region-history--error)
+              (should (string-search "change c" (buffer-string)))))
+        (with-current-buffer file (set-buffer-modified-p nil))
+        (mapc #'kill-buffer (delq nil (list file view)))))))
+
 (ert-deftest vc-region-history-reads-each-commit-once-as-it-comes ()
   "A filter is matched against the commit that came, not all before it."
   (let ((matched 0) (came nil) (ended nil) (matches (symbol-function 'vc-region-history-matches-p)))

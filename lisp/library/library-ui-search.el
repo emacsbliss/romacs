@@ -259,7 +259,7 @@ these it stays beside the text it is at."
   (pcase-let ((`(,beg ,end ,look) part) (blank (propertize " " 'cursor t)))
     (when look
       (let ((beg (+ start beg)) (end (+ start end))
-            (box (library-ui-search--box (substring text beg end) look (frame-char-width))))
+            (box (library-ui-search--box (substring text beg end) look (default-font-width))))
         (romacs-ui-field-overlay (1- beg) beg 'before-string blank)
         (apply #'romacs-ui-field-overlay beg end 'after-string blank (text-properties-at 1 box))))))
 
@@ -288,13 +288,19 @@ columns wide."
   (let ((counted (list count width text
                        ;; Where plain spaces have it at rest.
                        (unless (library-ui-uneven-p)
-                         (floor (* (library-ui-search--inner width) (library-ui-scale)))))))
+                         (library-ui-search--inner width)))))
     (setq library-ui-search--count counted)
     (pcase-dolist (`(,_ . ,minibuffer) romacs-ui-field-readings)
       (when (buffer-live-p minibuffer)
         (with-current-buffer minibuffer
           (setq library-ui-search--count counted)
           (romacs-ui-field-draw-note))))))
+
+(defun library-ui-search-renew ()
+  "Suggest from what the Library has now in each search typed over this screen."
+  (when romacs-ui-field-readings
+    (setq library-ui-search--asked nil library-ui-search--sources nil)
+    (romacs-ui-field-suggest-again)))
 
 (defun library-ui-search--draw-text (text)
   "Draw TEXT, the input, as the search line has it, and return the columns of

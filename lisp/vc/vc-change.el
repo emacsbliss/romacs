@@ -491,18 +491,18 @@ a value (vc-change-hunk.el) that outlives the section."
             (romacs-section-data section))))
 
 (defun vc-change--lines-at-p (path start lines)
-  "Whether file PATH's lines from line START on are LINES."
+  "Whether file PATH's lines from line START on are LINES; a link's is its target."
   (or (null lines)
-      (and (file-readable-p path)
-           (with-temp-buffer
-             ;; Decoded as patches are: a CR stays at a CRLF line's end.
-             (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
-             (forward-line (1- start))
-             (cl-every (lambda (line)
-                         (prog1 (and (not (eobp))
-                                     (string= line (buffer-substring-no-properties (point) (line-end-position))))
-                           (forward-line 1)))
-                       lines)))))
+      (if-let* ((target (file-symlink-p path))) (equal lines (list target))
+        (and (file-readable-p path)
+             (with-temp-buffer
+               ;; Decoded as patches are: a CR stays at a CRLF line's end.
+               (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
+               (forward-line (1- start))
+               (cl-every (lambda (line)
+                           (prog1 (and (not (eobp)) (string= line (buffer-substring-no-properties (point) (line-end-position))))
+                             (forward-line 1)))
+                         lines))))))
 
 (defun vc-change--as-listed-p (entry root &optional again)
   "Whether ENTRY's file in ROOT is the very one listed, where that was noted.
@@ -625,11 +625,13 @@ not of ENTRY's objects (`vc-change-patch-lists-p')."
           (format "%s changed since it was listed; refresh" (plist-get entry :file))))))
 
 (defun vc-change-apply-hunk (entry hunk verb &rest keys)
-  "Apply HUNK of ENTRY's (`vc-change-read-hunk') with KEYS
-\(`vc-change--apply'), then refresh the view."
-  (let ((patch (vc-change--hunk-patch entry hunk (plist-get keys :reverse))))
-    (deactivate-mark)
-    (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys)))))
+  "Apply HUNK of ENTRY's (`vc-change-read-hunk') with KEYS, then refresh the
+view.  Of a file added or deleted it goes whole as the file's change, mode too."
+  (if (and (not (plist-get hunk :lines)) (memq (plist-get entry :status) '(added deleted)))
+      (apply #'vc-change-apply-file entry verb keys)
+    (let ((patch (vc-change--hunk-patch entry hunk (plist-get keys :reverse))))
+      (deactivate-mark)
+      (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys))))))
 
 (defun vc-change-take-out (entry hunk question verb &rest keys)
   "Take HUNK of ENTRY's out of its file on disk, or without one its whole
@@ -675,19 +677,17 @@ a file's line, its first line."
   (or (vc-change-file-section) (user-error "No file here")))
 
 (defun vc-change--next-unreviewed (from)
-  "The first file section after FROM not marked reviewed, wrapping round."
-  (let* ((roots (romacs-sections-roots))
-         (after (cdr (memq from roots))))
+  "The first file section not marked reviewed after FROM (nil: any), wrapping."
+  (let ((roots (romacs-sections-roots)))
     (seq-find (lambda (s) (not (vc-change--reviewed-p (romacs-section-data s))))
-              (append after (seq-take-while (lambda (s) (not (eq s from))) roots)))))
+              (append (cdr (memq from roots)) (seq-take-while (lambda (s) (not (eq s from))) roots)))))
 
 (defun vc-change-next-unreviewed ()
   "Go to the next file not marked reviewed, wrapping round."
   (interactive nil vc-change-mode)
-  (let* ((at (and (romacs-sections-at) (vc-change--entry-at-point)))
-         (next (if at (vc-change--next-unreviewed at)
-                 (seq-find (lambda (s) (not (vc-change--reviewed-p (romacs-section-data s)))) (romacs-sections-roots)))))
-    (if next (goto-char (romacs-section-start next)) (message "Every file is reviewed"))))
+  (if-let* ((next (vc-change--next-unreviewed (and (romacs-sections-at) (vc-change--entry-at-point)))))
+      (goto-char (romacs-section-start next))
+    (message "Every file is reviewed")))
 
 (defun vc-change-toggle-reviewed ()
   "Mark the file at point reviewed, folding it and going to the next one not

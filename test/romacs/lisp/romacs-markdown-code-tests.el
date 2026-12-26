@@ -805,3 +805,10 @@ changed one is refused, for the fence's indentation as for the body."
                      (dotimes (i (buffer-size) out)
                        (unless (invisible-p (1+ i)) (setq out (concat out (string (char-after (1+ i))))))))
                    "- item\n\n  one\n  two\n\n  after\n"))))
+
+(ert-deftest romacs-markdown-code-results-stay-in-their-list-item ()
+  (let ((org-confirm-babel-evaluate nil))
+    (romacs-markdown-code-tests--with "- ```elisp\n  (+ |1 1)\n  ```\n\n> ```results\n> unrelated\n> ```\n"
+      (romacs-markdown-ctrl-c-ctrl-c)
+      (should (string-match-p "  ```results\n  2\n  ```\n" (buffer-string)))
+      (should (string-suffix-p "> ```results\n> unrelated\n> ```\n" (buffer-string))))))

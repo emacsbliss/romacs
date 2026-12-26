@@ -447,6 +447,30 @@
               (should-not romacs-term-output-hook))))
       (romacs-agent-term-tests--kill (list buf)))))
 
+(ert-deftest romacs-agent-term-wait-ends-with-the-program ()
+  "`term_wait' for text answers when the program ended without it."
+  (let ((buf (romacs-agent-term-tests--make-term "*agent-term-ended*" 712 "error: no\n"))
+        (romacs-agent-term--watches nil)
+        (running t))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--term-running-p) (lambda (_s) running))
+                  ((symbol-function 'romacs--term-state) (lambda (_s) (list :running running)))
+                  ((symbol-function 'romacs--term-close) #'ignore)
+                  ((symbol-function 'romacs-mcp-deferred-wake) #'ignore))
+          (let* ((arguments (romacs-mcp--object "buffer" (buffer-name buf) "match" "ready"))
+                 (poll (nth 1 (romacs-agent-term--wait arguments))))
+            (setq running nil)
+            (should-not (funcall poll))
+            (romacs-term--apply-event buf '(:exited t))
+            ;; The one waiting, and one that comes after.
+            (dolist (answer (list (car (funcall poll)) (romacs-agent-term--wait arguments)))
+              (should (hash-table-p answer))
+              (should (eq (gethash "matched" answer) :false))
+              (should (equal (gethash "reason" answer) "exit"))
+              (should (string-search "error: no" (gethash "text" answer))))
+            (should-not romacs-agent-term--watches)))
+      (romacs-agent-term-tests--kill (list buf)))))
+
 (ert-deftest romacs-agent-term-run-rejects-osc133-non-empty-prompt ()
   "`term_run' refuses active OSC 133 command or non-empty typed input at prompt."
   (let ((buf (romacs-agent-term-tests--make-term "*agent-term-osc133*" 709 "$ git st"))

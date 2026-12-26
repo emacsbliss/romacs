@@ -160,7 +160,9 @@ What a restart brought back is kept until then, and while a search is typed."
   "Show on every screen what changed: the item ID alone, or anything."
   (dolist (buffer (buffer-list))
     (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'library-ui-mode)
-      (with-current-buffer buffer (library-ui--update id)))))
+      (with-current-buffer buffer
+        (library-ui--update id)
+        (library-ui-search-renew)))))
 
 (defun library-ui--update (id)
   "Show what changed (`library-ui--changed') on this screen."

@@ -279,6 +279,27 @@ fn the_mini_window_has_no_room_between_rows() {
     assert_eq!(h.eval("(window-pixel-height (minibuffer-window))"), (2 * line).to_string());
 }
 
+/// The mini-window is as tall as its rows are painted where its buffer's
+/// text is zoomed, a long line's as they wrap there, and its frame's line
+/// again with another buffer's text, though that only lets it grow.
+#[test]
+fn the_mini_window_is_as_tall_as_its_zoomed_rows() {
+    let mut h = windowed();
+    let line = i64::from(h.vm.canonical_cell().0);
+    let mut heights = |form: &str| {
+        h.eval(&format!("(progn (setq resize-mini-windows 'grow-only romacs--minibuf-level 1) (with-current-buffer (window-buffer (minibuffer-window)) {form}))"));
+        h.paint();
+        ["(window-pixel-height (minibuffer-window))", "(cdr (window-text-pixel-size (minibuffer-window)))"].map(|asked| h.eval(asked).parse::<i64>().unwrap())
+    };
+    assert_eq!(heights("(erase-buffer) (insert \"one\")"), [line; 2]);
+    let [one, drawn] = heights("(setq-local face-remapping-alist '((default hosted-big default)))");
+    assert!(one > line && one == drawn, "{one} for a row of {drawn}");
+    // 45 columns fit the frame's 60 of plain text, but not of this.
+    assert_eq!(heights("(insert (make-string 42 ?x))"), [2 * one; 2]);
+    assert_eq!(heights("(erase-buffer)")[0], one);
+    assert_eq!(heights("(kill-local-variable 'face-remapping-alist) (insert \"M-x \")"), [line; 2]);
+}
+
 /// A page down starts with the last two whole rows of the page before, and
 /// a page up ends with its first two, whatever the rows' heights: large
 /// text, headings and pictures as well as spacing. `(move-to-window-line -1)`

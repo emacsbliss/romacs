@@ -155,7 +155,10 @@ where
                             break;
                         }
                     },
-                    _ => return Err(err),
+                    _ if processed + unprocessed == 0 => return Err(err),
+                    // Romacs: parse what came before the error, the next read meets it again.
+                    _ if unprocessed == 0 => break,
+                    _ => {},
                 },
             }
 
@@ -301,7 +304,11 @@ where
                                 if self.drain_on_exit {
                                     let _ = self.pty_read(&mut state, &mut buf, pipe.as_mut());
                                 }
-                                self.terminal.lock().exit();
+                                // Romacs: no more output will end an open synchronized update.
+                                let mut terminal = self.terminal.lock();
+                                state.parser.stop_sync(&mut *terminal);
+                                terminal.exit();
+                                drop(terminal);
                                 self.event_proxy.send_event(Event::Wakeup);
                                 break 'event_loop;
                             }

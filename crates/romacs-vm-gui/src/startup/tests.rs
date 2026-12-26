@@ -115,6 +115,19 @@ fn assert_stock_theme_faces(vm: &mut Vm) {
 }
 
 
+fn assert_welcome(window: &romacs_layout_input::WindowSnapshot) {
+    assert!(!window.text.utf8.is_empty(), "the welcome page is blank");
+    assert!(window.mode_line.is_none());
+    assert_eq!(window.cursor.selected, romacs_layout_input::CursorKind::None);
+}
+
+fn assert_editor(window: &romacs_layout_input::WindowSnapshot, name: &str) {
+    let band = window.mode_line.as_ref().expect("visible editing mode line");
+    assert!(band.utf8.contains(name), "{}", band.utf8);
+    assert_ne!(window.cursor.selected, romacs_layout_input::CursorKind::None);
+    assert!(!window.cursor_off, "editing cursor hidden in {name}");
+}
+
 #[test]
 fn a_file_argument_shows_the_file_beside_the_startup_screen() {
     let dir = std::env::temp_dir().join(format!("romacs-startup-file-{}", std::process::id()));
@@ -130,11 +143,11 @@ fn a_file_argument_shows_the_file_beside_the_startup_screen() {
     finish_loadup(&mut vm, &started).unwrap();
     let snapshot = vm.frame_snapshot(1200, 800).unwrap();
     assert_eq!(snapshot.windows.len(), 3, "the file, startup screen and minibuffer");
-    let bands: Vec<_> = snapshot.windows.iter().filter_map(|window| window.snapshot.mode_line.as_ref())
-        .map(|band| band.utf8.as_str()).collect();
-    for buffer in ["notes.org", STARTUP_SCREEN] {
-        assert!(bands.iter().any(|band| band.contains(buffer)), "{bands:?}");
-    }
+    let selected = vm.selected_window_id().unwrap();
+    let file_pane = snapshot.windows.iter().find(|w| w.snapshot.id == selected).unwrap();
+    let welcome = snapshot.windows.iter().find(|w| w.buffer_id.is_some() && w.snapshot.id != selected).unwrap();
+    assert_editor(&file_pane.snapshot, "notes.org");
+    assert_welcome(&welcome.snapshot);
     assert_eq!(printed(&mut vm, "(get-buffer-window \"*Romacs*\")"), printed(&mut vm, "(next-window)"));
     let path = lisp_string(file.to_str().unwrap());
     assert_eq!(

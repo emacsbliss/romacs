@@ -23,3 +23,7 @@ advances the terminal up to the end of each sideband OSC it reads (7, 9, 99,
 A shell mark inside a synchronized update (mode 2026) ends the update
 (`Processor::stop_sync`) before the cursor is read, so the bytes the processor
 held back are on the grid; the rest of that update is shown unsynchronized.
+
+The event loop keeps the last output of a child that exits. When reading fails
+after bytes that wait for the terminal's lock, as the `EIO` of a hangup does,
+it parses those bytes first. At the exit it ends an open synchronized update.

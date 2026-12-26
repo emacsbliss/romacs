@@ -1,0 +1,1 @@
+A minibuffer is as tall as its rows are drawn, and its frame's romacs-input-room keeps pixels free over and under it: romacs-complete-panel.el sets that, and library-ui-search.el types at the page's size.

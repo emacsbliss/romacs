@@ -22,6 +22,7 @@
 (defvar romacs-complete-preselect)
 (defvar romacs-complete-count-format)
 (defvar romacs-complete-position)
+(declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 
 ;;;; Where one types
 
@@ -47,10 +48,12 @@ each, WINDOW being the one whose field that is over; or nil.")
   (and window (assq window romacs-ui-field-readings) t))
 
 (defun romacs-ui-field-place (window)
-  "Where the field at the top of WINDOW's buffer is, or nil if out of sight."
+  "Where the field at the top of WINDOW's buffer is, or nil if out of sight:
+a `romacs-complete-position'."
   (when (window-live-p window)
     (with-current-buffer (window-buffer window)
-      (and (< (point-min) (point-max)) (romacs-ui-box-place (point-min) window)))))
+      (when-let* (((< (point-min) (point-max))) (place (romacs-ui-box-place (point-min) window)))
+        `(,@place ,(romacs-ui-space 'l))))))
 
 (defvar-local romacs-ui-field-reach-function nil
   "Brings the field this buffer has into the selected window's view, and
@@ -95,9 +98,10 @@ line; nil without that, and while another prompt is over it."
 
 (defun romacs-ui-field--prompt ()
   "The mark as a prompt: a minibuffer shows what `display' says in the strings
-after its text only where its own text has some."
+after its text only where its own text has some.  A blank as wide as itself is
+that, and has the text begin where the field has it, however large."
   (let ((mark (romacs-ui-field-mark)))
-    (put-text-property (1- (length mark)) (length mark) 'display '(space :width 1) mark)
+    (put-text-property (1- (length mark)) (length mark) 'display '(space :relative-width 1) mark)
     mark))
 
 (defvar-local romacs-ui-field--overlays nil "What the input is drawn with.")
@@ -110,6 +114,11 @@ after its text only where its own text has some."
 
 (defvar-local romacs-ui-field--columns 0 "The columns the input takes as it is drawn.")
 
+(defun romacs-ui-field--window-columns ()
+  "The columns of this minibuffer's text, which may be larger than the frame's,
+that its window has room for."
+  (/ (window-body-width (minibuffer-window) t) (default-font-width)))
+
 (defun romacs-ui-field-room ()
   "The columns after the prompt of this minibuffer, over a field or a window,
 but for the last one.  Until that is placed its window is as wide as the last
@@ -117,7 +126,7 @@ one was, and what then wraps leaves it a line too high."
   (let* ((window (minibuffer-selected-window))
          (over (or (and romacs-ui-field--how (nth 2 (romacs-ui-field-place window))) (window-pixel-width window))))
     ;; Its edges take less than three.
-    (- (min (window-body-width (minibuffer-window)) (- (/ over (frame-char-width)) 3))
+    (- (min (romacs-ui-field--window-columns) (- (/ over (default-font-width)) 3))
        (string-width (minibuffer-prompt)) 1)))
 
 (defun romacs-ui-field--draw-hint (hint)
@@ -130,7 +139,7 @@ one was, and what then wraps leaves it a line too high."
 (defun romacs-ui-field--draw-text (text)
   "Draw TEXT, the input, and return the columns it takes, as painted: a line
 that wraps would move what is under it."
-  (+ (ceiling (string-pixel-width text) (frame-char-width)) (or (romacs-ui-field--ask :draw text) 0)))
+  (+ (ceiling (string-pixel-width text (current-buffer)) (default-font-width)) (or (romacs-ui-field--ask :draw text) 0)))
 
 (defun romacs-ui-field--draw ()
   "Draw what is typed, or while that is nothing what is said there."
@@ -163,7 +172,7 @@ that wraps would move what is under it."
   "The pixels after the column END in the minibuffer's window but for a column,
 if there are any."
   (if (not end) 0
-    (max 0 (- (window-body-width (minibuffer-window) t) (* (1+ end) (frame-char-width))))))
+    (max 0 (- (window-body-width (minibuffer-window) t) (* (1+ end) (default-font-width))))))
 
 (defun romacs-ui-field-draw-note ()
   "Say at the right of this input what its reader has for that now, while the
@@ -172,7 +181,7 @@ input is not near it and has nothing else after it, as a message."
   (unless (romacs-ui-field--told-p)
     (pcase (romacs-ui-field--ask :note)
       (`(,(and note (pred stringp) (pred (not string-empty-p))) . ,end)
-       (when (> (- (window-body-width (minibuffer-window)) romacs-ui-field--columns (string-width note)) 3)
+       (when (> (- (romacs-ui-field--window-columns) romacs-ui-field--columns (string-width note)) 3)
          (setq romacs-ui-field--note (make-overlay (point-max) (point-max)))
          ;; After the blank of a box that ends there.
          (overlay-put romacs-ui-field--note 'priority -1)
@@ -246,6 +255,12 @@ what is found for it shows, not what its start may be completed to."
   "What is typed in this minibuffer and where the cursor is in it, as a list."
   (list (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end))))
 
+(defun romacs-ui-field-suggest-again ()
+  "Have what is typed over the fields of this buffer be completed anew: there
+is something else to complete it to."
+  (when (fboundp 'romacs-complete-refresh)
+    (pcase-dolist (`(,_ . ,minibuffer) romacs-ui-field-readings) (romacs-complete-refresh minibuffer))))
+
 (defun romacs-ui-field-tell-again ()
   "Tell who reads over a field of this buffer still, as while another read was
 over it in a second window, what is typed there: that is to show again."
@@ -281,7 +296,8 @@ painted, say it is so.  Returns a function that ends this."
       (funcall refit))))
 
 (defun romacs-ui-field-read (table history text &rest how)
-  "Read over the field of the selected window with completion over TABLE.
+  "Read over the field of the selected window with completion over TABLE, in
+text as large as that window's.
 HISTORY is a variable and TEXT what is there at first.  HOW is a plist of
 functions, each called in the minibuffer and each optional:
 
@@ -298,6 +314,7 @@ functions, each called in the minibuffer and each optional:
 Whoever shows another buffer in the window meanwhile tells that of the read
 \(`romacs-ui-field-read-in'), and of its end."
   (let* ((end #'ignore) (window (selected-window)) (buffer (current-buffer)) (reading nil)
+         (zoom (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
          (romacs-complete-count-format nil)
          ;; Another prompt over this one has its own keys.
          (prompted (lambda (_frame) (romacs-ui-field--new-keys window))))
@@ -308,6 +325,7 @@ Whoever shows another buffer in the window meanwhile tells that of the read
               (setq-local romacs-complete-preselect 'prompt
                           romacs-complete-position (lambda () (romacs-ui-field-place window))
                           romacs-ui-field--how how)
+              (unless (= zoom 0) (text-scale-set zoom))
               (setq-local minor-mode-overriding-map-alist
                           (cons (cons 'romacs-ui-field--how romacs-ui-field-map) minor-mode-overriding-map-alist))
               ;; The magnifier as the field has it, not as a prompt's words.

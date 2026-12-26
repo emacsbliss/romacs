@@ -78,19 +78,20 @@ keeps it across `command-line' (startup.el:773).")
 (defun romacs-gui-loadup--show-buffers (buffers count)
   "Show BUFFERS, COUNT of them, as `command-line-1' does: the first in the
 selected window, the second beside it, the rest visited in that window
-before the second, last first."
-  (when (> count 0)
-    (switch-to-buffer (car buffers)))
-  (cond
-   ((= count 2)
-    (switch-to-buffer-other-window (cadr buffers))
-    (other-window -1))
-   ((> count 2)
-    (let ((bufs (reverse (cdr buffers))))
-      (switch-to-buffer-other-window (pop bufs))
-      (dolist (buf bufs)
-        (switch-to-buffer buf nil t))
-      (other-window -1)))))
+before the second, last first.  Each at its own point, which +LINE chose."
+  (dlet ((switch-to-buffer-preserve-window-point nil))
+    (when (> count 0)
+      (switch-to-buffer (car buffers)))
+    (cond
+     ((= count 2)
+      (switch-to-buffer-other-window (cadr buffers))
+      (other-window -1))
+     ((> count 2)
+      (let ((bufs (reverse (cdr buffers))))
+        (switch-to-buffer-other-window (pop bufs))
+        (dolist (buf bufs)
+          (switch-to-buffer buf nil t))
+        (other-window -1))))))
 
 (defun romacs-gui-loadup--startup-screen-p ()
   "Whether this session shows a startup screen: nothing inhibits it."

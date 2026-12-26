@@ -595,6 +595,23 @@ and unseen."
         (library-ui-tests--keys keys))
       (should-not (get-buffer "*Library*")))))
 
+(ert-deftest library-ui-a-search-suggests-from-what-came-meanwhile ()
+  "Without another key: a scan may end while one is typed."
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let ((shown nil))
+      (cl-letf (((symbol-function 'romacs-complete-refresh)
+                 (lambda (minibuffer)
+                   (with-current-buffer minibuffer
+                     (push (nth 1 (assoc "book" (nth 2 (library-ui-search--ask (minibuffer-contents-no-properties) 6)))) shown)))))
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (local-set-key (kbd "<f5>")
+                             (lambda () (interactive)
+                               (library-ui-tests--add '(("demo:late" "Late Book" :type book)))
+                               (run-hooks 'library-refresh-hook))))
+          (library-ui-tests--keys "/ type:b <f5> C-g")))
+      (should (equal shown '(4))))))
+
 (ert-deftest library-ui-selection-follows-an-item-that-moved ()
   "To another path and another title, and so another place in the list."
   (library-ui-tests--with '(("demo:a" "Alder" :type book) ("demo:b" "Birch" :type book)
@@ -891,7 +908,19 @@ cursor is on."
             (select-window window)
             (minibuffer-with-setup-hook (lambda () (setq place (funcall romacs-complete-position)))
               (library-ui-tests--keys keys))
-            (should (equal place `((search) ,window)))))))))
+            (should (equal (take 2 place) `((search) ,window)))))))))
+
+;; Defect: what is typed is not as large as the search line it is typed over, or
+;; the next prompt's text is so too.
+(ert-deftest library-ui-a-search-is-typed-as-large-as-its-page ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let* ((amounts nil)
+           (note (lambda () (push (and text-scale-mode (cons text-scale-mode-amount (and (assq 'default face-remapping-alist) t))) amounts)))
+           (minibuffer-setup-hook (append minibuffer-setup-hook (list note))))
+      (library-ui-tests--keys "/ C-g")
+      (text-scale-set 2)
+      (library-ui-tests--keys "/ C-g M-: 1 RET")
+      (should (equal (nreverse amounts) '(nil (2 . t) nil))))))
 
 (ert-deftest library-ui-click-on-the-search-line-keeps-the-selection ()
   (library-ui-tests--with (library-ui-tests--books 3)

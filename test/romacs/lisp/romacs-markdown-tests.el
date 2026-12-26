@@ -647,5 +647,10 @@ changes none need not; the text's own tick never moves."
         (romacs-markdown-fontify-region 1 (point-max) nil t)
         (should-not (get-text-property 9 'wrap-prefix))))))
 
+(ert-deftest romacs-markdown-incomplete-definition-stops-at-fence ()
+  (romacs-markdown-tests--with "```elisp\n(defun\n```\n"
+    (should-not (memq 'font-lock-function-name-face
+                      (ensure-list (romacs-markdown-tests--face-at "\n```" 1))))))
+
 (provide 'romacs-markdown-tests)
 ;;; romacs-markdown-tests.el ends here

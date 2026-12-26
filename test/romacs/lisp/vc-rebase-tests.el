@@ -345,6 +345,9 @@ the echo area said last."
         (while (and (not (file-exists-p began)) (< (float-time) deadline)) (accept-process-output nil 0.05))
         (should (vc-ops-busy-p root))
         (let ((default-directory root)) (vc-ops-cancel))
+        ;; Git ends by itself, long before the hook would.
+        (setq deadline (+ (float-time) 4))
+        (while (and (vc-ops-busy-p root) (< (float-time) deadline)) (accept-process-output nil 0.05))
         (should-not (vc-ops-busy-p root))
         (should (string-prefix-p "Not rebased" said)))
       (should (equal (vc-rebase-tests--subjects root base) '("c1" "c2" "c3" "c4"))))))
