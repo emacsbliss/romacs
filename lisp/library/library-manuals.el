@@ -52,6 +52,11 @@
              :place `((man-args . ,(Man-translate-references target)) (handler . Man-bookmark-jump))))
       (_ nil))))
 
+(defun library-manuals--readable-p (dirs program)
+  "Whether any Info `dir' file in DIRS is readable or PROGRAM exits 0."
+  (or (cl-some (lambda (dir) (file-readable-p (expand-file-name "dir" dir))) dirs)
+      (and program (eql 0 (ignore-errors (call-process program nil nil nil "-k" "."))))))
+
 ;;;###autoload
 (defun library-manuals-scan (source)
   "Scan installed Info manuals and man pages for Library SOURCE.
@@ -67,7 +72,7 @@ Runs in a worker VM and returns a list of (PATH TITLE . PLIST) rows."
                       (bound-and-true-p manual-program)
                       "man"))
          (read (romacs-manuals-read dirs program)))
-    (unless read
+    (unless (or (cdr read) (library-manuals--readable-p dirs program))
       (error "Could not read system manuals"))
     (cl-loop for (group . rows) in (cdr read)
              nconc (cl-loop for row across rows

@@ -1169,6 +1169,35 @@ The player goes on by itself, and nothing is saved between."
     (should (= (far '(time . 30) '(duration . 60) '(part . 1) '(parts-count . 4)) 0.375))
     (should-not (or (far '(page . 5)) (far '(time . 30)) (far '(position . 3))))))
 
+(ert-deftest library-manuals-failed-scan-keeps-rows-while-empty-drops-them ()
+  "A manuals scan that fails keeps old rows; a real empty one drops them.
+The two are told apart by whether any Info `dir' file is readable or
+`man -k .' exits 0."
+  (require 'library-manuals)
+  (let* ((bin (make-temp-file "library-manuals-bin-" t))
+         (no-info (list (expand-file-name "no-info" bin)))
+         (good (expand-file-name "man-good" bin))
+         (empty (expand-file-name "man-empty" bin))
+         (broken (expand-file-name "man-broken" bin)))
+    (unwind-protect
+        (progn
+          (write-region "#!/bin/sh\necho 'demo (1) - a tool'\n" nil good nil 'silent)
+          (write-region "#!/bin/sh\nexit 0\n" nil empty nil 'silent)
+          (write-region "#!/bin/sh\nexit 16\n" nil broken nil 'silent)
+          (dolist (script (list good empty broken)) (set-file-modes script #o755))
+          (library-tests--here
+            (library-tests--with nil `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,good))
+              (should (library-item "man:demo(1)"))
+              ;; Failed man (non-zero exit) with no readable Info dir keeps old rows.
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,broken)))
+              (library-tests--refresh)
+              (should (library-item "man:demo(1)"))
+              ;; Real empty result (man exits 0 with no output) drops unkept rows.
+              (setq library-sources `(("Manuals" :scan library-manuals-scan :directories ,no-info :program ,empty)))
+              (library-tests--refresh)
+              (should-not (library-item "man:demo(1)")))))
+      (delete-directory bin t))))
+
 (ert-deftest library-scan-runs-in-a-worker ()
   "What a scan needs is there in a worker, which finds and tells files."
   (library-tests--with '("B/Anat/2015-Bones--Ann_Smith.pdf") (list (library-tests--source "B"))
