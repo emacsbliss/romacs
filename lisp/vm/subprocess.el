@@ -177,9 +177,13 @@ that is done (`romacs--tls-finished')."
 (defun romacs--boot-tls-parameters (proc)
   "connect_network_socket's boot of PROC's :tls-parameters (TYPE . PLIST):
 a blocking client's handshake is done here and its connection finished
-\(`romacs--finish-tls-connection'); a :nowait one's goes on in the wait."
+\(`romacs--finish-tls-connection'); a :nowait one's goes on in the wait.
+A quit in the handshake deletes PROC."
   (let* ((params (plist-get (romacs--proc-get proc 'childp) :tls-parameters))
-         (boot (gnutls-boot proc (car params) (cdr params)))
+         (booted nil)
+         (boot (unwind-protect
+                   (prog1 (gnutls-boot proc (car params) (cdr params)) (setq booted t))
+                 (if (not booted) (delete-process proc))))
          (stage (gnutls-get-initstage proc)))
     (cond
      ((= stage 9) (romacs--finish-tls-connection proc))
