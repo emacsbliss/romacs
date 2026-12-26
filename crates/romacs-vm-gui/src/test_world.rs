@@ -1,7 +1,7 @@
 //! A unit test's loadup from a world, as the program's launch has one
 //! (`world.rs`): the chain and Romacs's definitions, which depend only on
 //! the test's `Boot`. The first test process to ask for a boot has its
-//! world built, by this executable running `BUILDER` alone, whatever the
+//! world built, by this executable running `builder` alone, whatever the
 //! asking test did before it asked, and every later one maps it and takes the startup steps in its own
 //! process (`World::for_test`). A test then takes the session's steps
 //! itself (`startup::resume_loadup`), after anything of its own process
@@ -12,10 +12,12 @@
 //! restore, `ROMACS_WORLD=off`) the boot runs from source, and answers the
 //! same.
 //!
-//! Shared by the library's unit tests (lib.rs) and the program's (main.rs),
-//! each executable with worlds of its own.
-use crate::loadup::Loadup;
-use crate::startup;
+//! Shared by the library's unit tests (lib.rs), the program's (main.rs) and
+//! the integration tests (tests/test_world.rs), each executable with worlds
+//! of its own. The module that declares it supplies `loadup`, `startup` and
+//! `test_home`.
+use super::loadup::Loadup;
+use super::{startup, test_home};
 use romacs_vm::Vm;
 use romacs_vm::world::arena;
 use romacs_vm::world::store::{self, World};
@@ -48,7 +50,7 @@ impl Boot {
     fn builder_args(self) -> Vec<std::ffi::OsString> {
         let (width, height, line, column) = self.frame;
         let floor = self.floor.map_or("-".into(), |floor| floor.to_string());
-        ["--exact".into(), "--nocapture".into(), BUILDER.into(),
+        ["--exact".into(), "--nocapture".into(), builder(),
          format!("{BUILDER_BOOT}{width} {height} {line} {column} {floor} {}", self.echo_area)].map(Into::into).into()
     }
 
@@ -63,8 +65,12 @@ impl Boot {
     }
 }
 
-/// The test that is a world's builder when its arguments name a boot.
-const BUILDER: &str = "test_world::a_builder_boots_what_its_arguments_name";
+/// The test that is a world's builder when its arguments name a boot, as
+/// libtest names it in this executable.
+fn builder() -> String {
+    let (_crate, module) = module_path!().split_once("::").unwrap();
+    format!("{module}::a_builder_boots_what_its_arguments_name")
+}
 const BUILDER_BOOT: &str = "world of boot ";
 
 /// BOOT's VM after the chain and Romacs's definitions, with the chain's
@@ -75,23 +81,40 @@ const BUILDER_BOOT: &str = "world of boot ";
 /// When the boot fails.
 pub fn chain(boot: Boot) -> (Vm, Loadup) {
     let dir = startup::lisp_root(&startup::lisp_dir()).unwrap();
-    // In this executable's profile directory (it is in PROFILE/deps).
-    let exe = std::env::current_exe().unwrap();
-    let store = exe.parent().and_then(std::path::Path::parent).unwrap().join("romacs-vm-gui-test-worlds");
-    World::for_test(store, &boot.recipe(&dir), || boot.builder_args(), || booted(boot, &dir, true))
+    World::for_test(store_dir(), &boot.recipe(&dir), || boot.builder_args(), || booted(boot, &dir, true))
         .unwrap_or_else(|| booted(boot, &dir, false).unwrap())
 }
 
+/// Where this executable keeps its worlds: Cargo's directory for an
+/// integration test's files, else, for unit tests, which Cargo gives none,
+/// the profile directory (the executable is in PROFILE/deps).
+fn store_dir() -> std::path::PathBuf {
+    let dir = option_env!("CARGO_TARGET_TMPDIR").map_or_else(|| {
+        let exe = std::env::current_exe().unwrap();
+        exe.parent().and_then(std::path::Path::parent).unwrap().to_path_buf()
+    }, std::path::PathBuf::from);
+    dir.join("romacs-vm-gui-test-worlds")
+}
+
 /// Restore the shared loadup world, then start this test's private session.
-/// Set the frame before running the session steps, just as a restored launch does.
 #[cfg(test)]
 pub(crate) fn session(frame: (u32, u32, u32, u32), name: &str) -> (Vm, startup::Started) {
+    session_with(frame, name, |_, _| {})
+}
+
+/// `session`, its startup steps taken once PREPARE has the VM and its
+/// private HOME: a display attached, files the session reads.
+/// Set the frame before running the session steps, just as a restored launch does.
+#[cfg(test)]
+pub(crate) fn session_with(frame: (u32, u32, u32, u32), name: &str,
+                           prepare: impl FnOnce(&mut Vm, &std::path::Path)) -> (Vm, startup::Started) {
     let (mut vm, loadup) = chain(Boot::LOADUP);
-    crate::test_home::private_home(&mut vm, name);
+    let home = test_home::private_home(&mut vm, name);
     if frame != Boot::LOADUP.frame {
         let (width, height, line, column) = frame;
         vm.set_frame_geometry(width, height, line, column).unwrap();
     }
+    prepare(&mut vm, &home);
     let started = startup::resume_loadup(&mut vm, loadup).unwrap();
     (vm, started)
 }
@@ -128,7 +151,7 @@ fn booted(boot: Boot, dir: &std::path::Path, world: bool) -> Result<(Vm, Loadup)
     Ok((vm, loadup))
 }
 
-/// Named by `BUILDER`. A builder ends inside `chain`.
+/// Named by `builder`. A builder ends inside `chain`.
 #[test]
 fn a_builder_boots_what_its_arguments_name() {
     if let Some(boot) = Boot::asked_for(std::env::args_os()) {
