@@ -717,6 +717,12 @@ CODING-SYSTEMS is the lookup for ALL-ARGS, or t if still needed."
                       (file-name-handler-alist nil))
                   (write-region start end tempfile nil 'silent))
                 (setq infile tempfile)))
+          ;; Text is not deleted for a program that cannot start.
+          (if delete
+              (let ((dir (romacs--current-directory)))
+                (romacs--find-program program)
+                (or (file-accessible-directory-p dir)
+                    (access-file dir "Setting current directory"))))
           (if delete
               (if (null start)
                   (progn (widen) (delete-region (point-min) (point-max)))

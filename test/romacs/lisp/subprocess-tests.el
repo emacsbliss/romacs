@@ -81,6 +81,15 @@
       (delete-file out)
       (delete-file err))))
 
+(ert-deftest subprocess-region-keeps-the-text-of-a-program-that-cannot-start ()
+  "Hexl mode without its program emptied the buffer; so did a deleted directory."
+  (with-temp-buffer
+    (insert "input")
+    (should-error (call-process-region (point-min) (point-max) "/no/such/program" t t) :type 'file-missing)
+    (let ((default-directory "/no/such/directory/"))
+      (should-error (call-process-region (point-min) (point-max) "cat" t t) :type 'file-missing))
+    (should (equal (buffer-string) "input"))))
+
 (ert-deftest subprocess-local-address-takes-precedence-and-logs-before-open ()
   (let* ((socket (make-temp-name (expand-file-name "listener-" temporary-file-directory)))
          events client peer
