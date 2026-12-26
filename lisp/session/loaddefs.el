@@ -1838,7 +1838,7 @@ disabled.
 
 ;;; Generated autoloads from ../elisp/compiler/byte-opt.el
 
-(register-definition-prefixes "byte-opt" '("byte" "disassemble-offset"))
+(register-definition-prefixes "byte-opt" '("byte"))
 
 
 ;;; Generated autoloads from ../elisp/compiler/bytecomp.el
@@ -5823,11 +5823,10 @@ from `default-directory'.
 ;;; Generated autoloads from ../elisp/compiler/disass.el
 
 (autoload 'disassemble "disass"
-"Print disassembled code for OBJECT in (optional) BUFFER.
-OBJECT can be a symbol defined as a function, or a function itself
-(a lambda expression or a byte-code-function object).
-If OBJECT is not already compiled, we compile it, but do not
-redefine OBJECT if it is a symbol.
+"Show OBJECT's arguments, documentation and available body in BUFFER.
+OBJECT can be a function name, a function or a Lisp expression.
+A compiled function may no longer hold its source.  With no BUFFER,
+display the result in *Disassemble*.
 
 (fn OBJECT &optional BUFFER INDENT INTERACTIVE-P)" t)
 (register-definition-prefixes "disass" '("disassemble-" "re-disassemble"))
@@ -17927,7 +17926,7 @@ With a numeric prefix, show all headlines up to that level.
 
 ;;; Generated autoloads from ../org/org-display-headings.el
 
-(register-definition-prefixes "org-display-headings" '("org-display-headings--" "romacs-org-chrome-"))
+(register-definition-prefixes "org-display-headings" '("org-display-" "romacs-org-chrome-"))
 
 
 ;;; Generated autoloads from ../org/org-display-items.el
