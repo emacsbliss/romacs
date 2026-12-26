@@ -425,96 +425,29 @@ trailing newlines removed.  Otherwise, this behaves as follows:
                 lines)
             (eshell-mark-numeric-string string)))))))
 
-(defun eshell-host-file-name (name)
-  "Return NAME as a command typed in `default-directory' means it.
-In a remote directory an absolute name without a host is one on that
-host, for Eshell's own commands as for the programs it runs there; Lisp
-takes it for a local one.  The host is marked as added, for
-`eshell-typed-file-name'.  Anything else is returned as it is."
-  (let ((host (and (stringp name) (file-remote-p default-directory))))
-    (if (and host (file-name-absolute-p name)
-             (not (file-remote-p name)) (not (file-name-quoted-p name)))
-        (concat (propertize host 'eshell-host host) name)
-      name)))
-
-(defun eshell-typed-file-name (name)
-  "Return NAME without the host that `eshell-host-file-name' added to it.
-Programs run on that host do not know its name.  NAME may be an argument
-that holds such a name anywhere, as an option and its file."
-  (let ((host (and (stringp name) (file-remote-p default-directory))) (from 0))
-    (while (setq from (and host (text-property-not-all from (length name) 'eshell-host nil name)))
-      (if (and (equal (get-text-property from 'eshell-host name) host)
-               (string-prefix-p host (substring name from)))
-          (setq name (concat (substring name 0 from) (substring name (+ from (length host)))))
-        (setq from (1+ from))))
-    name))
-
-;; Romacs's own functions that are typed with file names, by the arguments
-;; that are one: all, or those at these places.  No other string typed for a
-;; Lisp function is known to name a file, so it stays as it is.
-(pcase-dolist (`(,places . ,functions)
-               '((t find-file find-file-other-window find-file-other-frame find-file-other-tab
-                    find-file-read-only find-file-read-only-other-window find-file-read-only-other-frame
-                    find-file-literally find-file-existing find-file-noselect
-                    find-alternate-file find-alternate-file-other-window recover-file
-                    view-file view-file-other-window view-file-other-frame
-                    dired dired-other-window dired-other-frame
-                    insert-file insert-file-literally insert-file-contents insert-file-contents-literally
-                    load load-file byte-compile-file
-                    write-file set-visited-file-name rename-visited-file make-empty-file
-                    copy-file copy-directory rename-file add-name-to-file
-                    make-directory delete-file delete-directory move-file-to-trash
-                    make-directory-internal delete-file-internal delete-directory-internal
-                    set-file-modes set-file-times set-file-acl set-file-selinux-context set-file-extended-attributes
-                    dired-create-directory dired-create-empty-file dired-delete-file dired-compress-file
-                    dired-copy-file dired-rename-file dired-hardlink dired-make-relative-symlink
-                    vc-delete-file vc-rename-file vc-revert-file vc-checkout vc-dir
-                    vc-switch-working-tree vc-apply-to-other-working-tree vc-apply-root-to-other-working-tree
-                    byte-recompile-file byte-recompile-directory loaddefs-generate
-                    package-install-file package-upload-file
-                    epa-encrypt-file epa-decrypt-file epa-sign-file
-                    file-exists-p file-readable-p file-writable-p file-directory-p file-attributes)
-                 ((0) make-temp-file make-nearby-temp-file format-write-file recode-file-name
-                      package-vc-install-from-checkout vc-ops-worktree-add vc-ops-worktree-remove)
-                 ((0 1) romacs-file-replace-if-unchanged)
-                 ((1) vc-add-working-tree vc-delete-working-tree
-                      make-symbolic-link) ; The link holds its target as typed.
-                 ((1 2) vc-move-working-tree)
-                 ((2) write-region append-to-file vc-clone)))
-  (dolist (function functions)
-    (put function 'eshell-filename-arguments places)))
-
 (defun eshell-convert-args (args function)
   "Convert ARGS to their preferred forms when calling FUNCTION.
 This consults the properties `eshell-no-numeric-conversions' and
 `eshell-filename-arguments' on FUNCTION to determine the appropriate
-conversions to apply to each string argument in ARGS.  The latter is t,
-or the places of the file names among ARGS, counted from 0."
+conversions to apply to each string argument in ARGS."
   (or (when (symbolp function)
         (let ((numeric (not (get function 'eshell-no-numeric-conversions)))
               (fname-args (get function 'eshell-filename-arguments)))
           (when (or numeric fname-args)
-            (seq-map-indexed
-             (lambda (arg place)
-               (cond
-                ((and numeric (eshell--numeric-string-p arg))
-                 ;; If any of the arguments are flagged as numbers
-                 ;; waiting for conversion, convert them now.
-                 (string-to-number arg))
-                ((and (consp fname-args) (not (memq place fname-args)))
-                 (eshell-typed-file-name arg))
-                ((and fname-args (stringp arg)
-                      (string-equal arg "~"))
-                 ;; If any of the arguments match "~", prepend "./"
-                 ;; to treat it as a regular file name.
-                 (concat "./" arg))
-                ((and fname-args (proper-list-p arg))
-                 ;; The files of a glob.
-                 (mapcar #'eshell-host-file-name arg))
-                (fname-args (eshell-host-file-name arg))
-                (t
-                 arg)))
-             args))))
+            (mapcar (lambda (arg)
+                      (cond
+                       ((and numeric (eshell--numeric-string-p arg))
+                        ;; If any of the arguments are flagged as numbers
+                        ;; waiting for conversion, convert them now.
+                        (string-to-number arg))
+                       ((and fname-args (stringp arg)
+                             (string-equal arg "~"))
+                        ;; If any of the arguments match "~", prepend "./"
+                        ;; to treat it as a regular file name.
+                        (concat "./" arg))
+                       (t
+                        arg)))
+                    args))))
       args))
 
 (defvar-local eshell-path-env (getenv "PATH")
@@ -580,8 +513,7 @@ Prepend remote identification of `default-directory', if any."
 
 (defun eshell-split-filename (filename)
   "Split a FILENAME into a list of file/directory components."
-  (let* ((given filename)
-         (remote (file-remote-p filename))
+  (let* ((remote (file-remote-p filename))
          (filename (or (file-remote-p filename 'localname 'never) filename))
          (len (length filename))
          (index 0) (curr-start 0)
@@ -596,10 +528,7 @@ Prepend remote identification of `default-directory', if any."
     (when (< curr-start len)
       (push (substring filename curr-start) parts))
     (setq parts (nreverse parts))
-    (if remote
-        (cons (if-let* ((host (get-text-property 0 'eshell-host given))) (propertize remote 'eshell-host host) remote)
-              parts)
-      parts)))
+    (if remote (cons remote parts) parts)))
 
 (define-obsolete-function-alias 'eshell-split-path
   'eshell-split-filename "30.1")
@@ -732,14 +661,15 @@ See also `user-login-name'."
 
 (defun eshell-read-passwd (file result-var timestamp-var)
   "Read the contents of /etc/passwd for user names."
-  (if (or (not (symbol-value result-var))
-	  (not (symbol-value timestamp-var))
-	  (time-less-p
-	   (symbol-value timestamp-var)
-	   (file-attribute-modification-time (file-attributes file))))
-      (progn
-	(set result-var (eshell-read-passwd-file file))
-	(set timestamp-var (current-time))))
+  (let ((absolute-file-names-on-host nil))
+    (if (or (not (symbol-value result-var))
+	    (not (symbol-value timestamp-var))
+	    (time-less-p
+	     (symbol-value timestamp-var)
+	     (file-attribute-modification-time (file-attributes file))))
+        (progn
+	  (set result-var (eshell-read-passwd-file file))
+	  (set timestamp-var (current-time)))))
   (symbol-value result-var))
 
 (defun eshell-read-group-names ()

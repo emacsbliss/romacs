@@ -1147,7 +1147,8 @@ the form (:eshell-background . PROCESSES)."
 
 (defsubst eshell--eval (form)
   "Evaluate FORM, respecting `eshell-lexical-binding'."
-  (eval form eshell-lexical-binding))
+  (let ((absolute-file-names-on-host t))
+    (eval form eshell-lexical-binding)))
 
 (defun eshell-do-eval (form &optional synchronous-p)
   "Evaluate FORM, simplifying it as we go.
@@ -1580,7 +1581,7 @@ This simply calls FUNC with the specified ARGS.  FUNC may be a symbol or
 a string naming a Lisp function."
   (when (stringp func)
     (setq func (intern func)))
-  (apply func (eshell-convert-args args func)))
+  (apply func args))
 
 (defvar eshell-last-output-end)         ;Defined in esh-mode.el.
 

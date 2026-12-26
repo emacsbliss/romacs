@@ -238,7 +238,7 @@ Thus, this does not include the current directory.")
 
 (defun eshell-lone-directory-p (file)
   "Test whether FILE is just a directory name, and not a command name."
-  (and (file-directory-p (eshell-host-file-name file))
+  (and (file-directory-p file)
        (or (file-name-directory file)
 	   (not (eshell-search-path file)))))
 
@@ -253,9 +253,7 @@ Thus, this does not include the current directory.")
   "Expand a user reference in FILE to its real directory name."
   (replace-regexp-in-string
    (rx bos (group "~" (*? anychar)) (or "/" eos))
-   (lambda (user)
-     (eshell-host-file-name (file-local-name (file-name-on-host user default-directory))))
-   file))
+   (lambda (user) (file-local-name (expand-file-name user))) file))
 
 (defun eshell-parse-user-reference ()
   "An argument beginning with ~ is a filename to be expanded."
@@ -366,9 +364,6 @@ in the minibuffer:
     (cond
      (subpath
       (let ((curdir (eshell/pwd)))
-        ;; Parts of a name, not names.
-        (setq path (eshell-typed-file-name path)
-              subpath (eshell-typed-file-name subpath))
 	(if (string-match path curdir)
 	    (setq path (replace-match subpath nil nil curdir))
 	  (error "Path substring `%s' not found" path))))
@@ -399,7 +394,7 @@ in the minibuffer:
       (setq path (eshell-expand-multiple-dots path))))
     (unless handled
       (let ((curdir (eshell/pwd))
-	    (newdir (or path (eshell-host-file-name "~"))))
+	    (newdir (or path "~")))
 	(unless (equal curdir newdir)
 	  (eshell-add-to-dir-ring curdir))
 	(let ((result (cd newdir)))
@@ -442,7 +437,7 @@ in the minibuffer:
      ((null path)
       ;; no arg -- swap pwd and car of stack unless eshell-pushd-tohome
       (cond (eshell-pushd-tohome
-	     (eshell/pushd (eshell-host-file-name "~")))
+	     (eshell/pushd "~"))
 	    (eshell-dirstack
 	     (let ((old (eshell/pwd)))
 	       (eshell/cd (car eshell-dirstack))
@@ -521,7 +516,7 @@ in the minibuffer:
   (when (or (not if-verbose) eshell-dirtrack-verbose)
     (let* ((msg "")
 	   (ds (cons (eshell/pwd) eshell-dirstack))
-	   (home (expand-file-name (concat (file-remote-p default-directory) "~/")))
+	   (home (expand-file-name "~/"))
 	   (homelen (length home)))
       (while ds
 	(let ((dir (car ds)))
@@ -562,7 +557,8 @@ in the minibuffer:
 
 (defun eshell-write-last-dir-ring ()
   "Write the buffer's `eshell-last-dir-ring' to a history file."
-  (let* ((file eshell-last-dir-ring-file-name)
+  (let* ((absolute-file-names-on-host nil) ; `exit' runs this.
+         (file eshell-last-dir-ring-file-name)
 	 (resolved-file (if (stringp file) (file-truename file))))
     (cond
      ((or (null file)

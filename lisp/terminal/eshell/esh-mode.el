@@ -336,6 +336,7 @@ and the hook `eshell-exit-hook'."
 (define-derived-mode eshell-mode fundamental-mode "Eshell"
   "Romacs shell interactive mode."
   (setq-local eshell-mode t)
+  (setq-local absolute-file-names-on-host nil) ; `eshell--eval' binds it here alone.
 
   (when (and eshell-status-in-mode-line
              (listp mode-line-format))

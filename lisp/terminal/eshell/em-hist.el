@@ -367,8 +367,6 @@ unless a different file is specified on the command line.")
                    ref (1+ ref))))))))
    nil))
 
-(put 'eshell/history 'eshell-filename-arguments t)
-
 (defun eshell-put-history (input &optional ring at-beginning)
   "Put a new input line into the history ring."
   (unless ring (setq ring eshell-history-ring))
@@ -444,7 +442,8 @@ This function is useful for major mode commands and mode hooks.
 The structure of the history file should be one input command per
 line, with the most recent command last.  See also
 `eshell-hist-ignoredups' and `eshell-write-history'."
-  (let ((file (or filename eshell-history-file-name)))
+  (let* ((file (if filename (expand-file-name filename) eshell-history-file-name))
+         (absolute-file-names-on-host nil))
     (cond
      ((or (null file)
 	  (equal file ""))
@@ -493,7 +492,8 @@ not empty).
 Useful within process sentinels.
 
 See also `eshell-read-history'."
-  (let* ((file (or filename eshell-history-file-name))
+  (let* ((file (if filename (expand-file-name filename) eshell-history-file-name))
+         (absolute-file-names-on-host nil)
 	 (resolved-file (if (stringp file) (file-truename file))))
     (cond
      ((or (null file)
