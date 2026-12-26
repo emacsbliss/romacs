@@ -98,26 +98,23 @@ will be printed instead."
 
 ;;;###autoload
 (defun rot13-other-window ()
-  "Display current buffer in ROT13 in another window.
-The text itself is not modified, only the way it is displayed is affected.
+  "Display current buffer in ROT13, in another window too.
+The text itself is not modified, only the way it is displayed is affected,
+in every window that shows the buffer.
 
-To terminate the ROT13 display, delete that window.  As long as that window
-is not deleted, any buffer displayed in it will become instantly encoded
-in ROT13.
-
-See also `toggle-rot13-mode'."
+To terminate the ROT13 display, use `toggle-rot13-mode'."
   (interactive)
-  (let ((w (display-buffer (current-buffer) t)))
-    (set-window-display-table w rot13-display-table)))
+  (setq buffer-display-table rot13-display-table)
+  (display-buffer (current-buffer) t))
 
 ;;;###autoload
 (defun toggle-rot13-mode ()
-  "Toggle the use of ROT13 encoding for the current window."
+  "Toggle the display of the current buffer in ROT13."
   (interactive)
-  (if (eq (window-display-table) rot13-display-table)
-      (set-window-display-table (selected-window) nil)
-    (if (null (window-display-table))
-	(set-window-display-table (selected-window) rot13-display-table))))
+  (if (eq buffer-display-table rot13-display-table)
+      (setq buffer-display-table nil)
+    (if (null buffer-display-table)
+	(setq buffer-display-table rot13-display-table))))
 
 (provide 'rot13)
 
