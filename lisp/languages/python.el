@@ -782,8 +782,7 @@ fontified."
   (let* ((cursor node)
          (face (catch 'break
                  (while t
-                   (let ((parent (treesit-node-parent cursor))
-                         (cursor-idx (treesit-node-index cursor)))
+                   (let ((parent (treesit-node-parent cursor)))
                      (when (null parent)
                        (throw 'break 'font-lock-doc-face))
 
@@ -791,17 +790,16 @@ fontified."
                                         '("function_definition"
                                           "class_definition"))
                                 (equal (treesit-node-field-name-for-child
-                                        parent cursor-idx)
+                                        parent (treesit-node-index cursor))
                                        "body"))
                        (throw 'break 'font-lock-doc-face))
 
                      ;; If there's any non-comment sibling before
                      ;; cursor, the string isn't a docstring.
-                     (dotimes (idx cursor-idx)
-                       (unless (equal (treesit-node-type
-                                       (treesit-node-child parent idx))
-                                      "comment")
-                         (throw 'break 'font-lock-string-face)))
+                     (let ((prev cursor))
+                       (while (setq prev (treesit-node-prev-sibling prev))
+                         (unless (equal (treesit-node-type prev) "comment")
+                           (throw 'break 'font-lock-string-face))))
                      (setq cursor parent)))))
          (ignore-interpolation
           (not (seq-some
@@ -3710,8 +3708,7 @@ there for compatibility with CEDET.")
     (with-temp-file temp-file-name
       (if (bufferp string)
           (insert-buffer-substring string)
-        (insert string))
-      (delete-trailing-whitespace))
+        (insert string)))
     temp-file-name))
 
 (defalias 'python-shell--encode-string
@@ -3886,26 +3883,22 @@ the python shell:
                         (line-beginning-position)
                       start))))
          (substring (buffer-substring-no-properties start end))
-         (starts-at-first-line-p (save-excursion
-                                   (save-restriction
-                                     (widen)
-                                     (goto-char start)
-                                     (= (line-number-at-pos) 1))))
+         (start-line (line-number-at-pos start t))
          (encoding (python-info-encoding))
          (toplevel-p (zerop (save-excursion
                               (goto-char start)
                               (python-util-forward-comment 1)
                               (current-indentation))))
-         (fillstr (cond (starts-at-first-line-p
+         (fillstr (cond ((= start-line 1)
                          nil)
                         ((not no-cookie)
                          (concat
                           (format "# -*- coding: %s -*-\n" encoding)
                           (make-string
                            ;; Subtract 2 because of the coding cookie.
-                           (- (line-number-at-pos start) 2) ?\n)))
+                           (- start-line 2) ?\n)))
                         (t
-                         (make-string (- (line-number-at-pos start) 1) ?\n)))))
+                         (make-string (- start-line 1) ?\n)))))
     (with-temp-buffer
       (python-mode)
       (when fillstr
@@ -6711,12 +6704,14 @@ REPORT-FN is Flymake's callback function."
              :command python-flymake-command
              :sentinel
              (lambda (proc _event)
-               (when (eq 'exit (process-status proc))
-                 (unwind-protect
-                     (when (with-current-buffer source
-                             (eq proc python--flymake-proc))
-                       (python--flymake-parse-output source proc report-fn))
-                   (kill-buffer (process-buffer proc)))))))
+               (when (memq (process-status proc) '(exit signal))
+                 (let ((output (process-buffer proc)))
+                   (unwind-protect
+                       (when (and (eq 'exit (process-status proc))
+                                  (buffer-live-p source) (buffer-live-p output)
+                                  (eq proc (buffer-local-value 'python--flymake-proc source)))
+                         (python--flymake-parse-output source proc report-fn))
+                     (when (buffer-live-p output) (kill-buffer output))))))))
       (process-send-region python--flymake-proc (point-min) (point-max))
       (process-send-eof python--flymake-proc))))
 
