@@ -158,10 +158,23 @@ SPEC is `(:lines FROM . TO)' or `(:function NAME)'."
 
 (defun vc-git-region-history-stream (root file spec on-commit on-done)
   "Stream region or function history of FILE in ROOT for SPEC; return a stopper.
-SPEC is `(:lines FROM . TO)' (adjusted against local working-tree edits)
+SPEC is `(:lines FROM . TO)' (adjusted against local working-tree edits),
+`(:text TEXT CODING FROM . TO)', lines of TEXT, FILE's before it is saved,
 or `(:function NAME)'.  ON-COMMIT receives each commit plist as it arrives;
 ON-DONE receives nil or an error string when finished."
   (pcase spec
+    (`(:text ,contents ,coding ,from . ,to)
+     (vc-git--steps
+      on-done
+      (lambda (run)
+        (funcall run #'vc-git--async
+                 root (list "diff" "--no-index" "--no-ext-diff" "--no-color" "--unified=0" "--" file "-")
+                 (lambda (out _error)
+                   (let ((text (and out (with-current-buffer out (buffer-string)))))
+                     (funcall run #'vc-git-region-history-stream
+                              root file (cons :lines (vc-git--adjust-line-range text from to)) on-commit on-done)))
+                 ;; 1: they differ.
+                 :input contents :coding (cons 'utf-8-unix (or coding 'utf-8-unix)) :okstatus '(0 1)))))
     (`(:lines ,from . ,to)
      (vc-git--steps
       on-done
