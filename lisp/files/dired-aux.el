@@ -1629,6 +1629,10 @@ A FMT of \"\" will suppress the messaging."
 
 ;;; Compression
 
+(defvar dired--compress-stale nil
+  "Directories to revert once `dired-do-compress' is through its files.
+A revert in between makes the marks anew, and the files would never end.")
+
 (defun dired-compress ()
   ;; Compress or uncompress the current file.
   ;; Return nil for success, offending filename else.
@@ -1645,7 +1649,7 @@ A FMT of \"\" will suppress the messaging."
 	  ;; either FROM-FILE or NEW-FILE is a directory, because
 	  ;; compressing/uncompressing directories doesn't remove the
 	  ;; original.  If NEW-FILE doesn't exist, assume that we are
-	  ;; out of sync with the current directory, and revert it.
+	  ;; out of sync with the current directory, and have it reverted.
 	  ;; This can happen, for example, when unpacking a .tar.gz
 	  ;; archive which adds files to the current directory (as
 	  ;; opposed to adding them to a directory whose name is
@@ -1655,8 +1659,7 @@ A FMT of \"\" will suppress the messaging."
                       (file-directory-p new-file))
                   (dired-add-entry new-file nil t)
                 (dired-update-file-line new-file))
-            (dired-fun-in-all-buffers (dired-current-directory)
-                                      nil #'revert-buffer))
+            (cl-pushnew (dired-current-directory) dired--compress-stale :test #'equal))
           nil)
       (dired-log (concat "Failed to (un)compress " from-file))
       from-file)))
@@ -1787,6 +1790,11 @@ and `dired-compress-files-alist'."
                       (file-name-nondirectory out-file))))))
   (dired-post-do-command))
 
+(defun dired--compress-over-p (file)
+  "Whether a compressed file may go to FILE: it is new, or the user says so."
+  (or (not (file-exists-p file))
+      (y-or-n-p (format "File %s already exists.  Really compress? " file))))
+
 ;;;###autoload
 (defun dired-compress-file (file)
   "Compress or uncompress FILE.
@@ -1812,15 +1820,17 @@ Return nil if no change in files."
            nil)
           ((and suffix (setq command (nth 2 suffix)))
            (if (string-match "%[io]" command)
-               (prog1 (setq newname (file-name-as-directory newname))
-                 (dired-shell-command
-                  (replace-regexp-in-string
-                   "%o" (shell-quote-argument (file-local-name newname))
-                   (replace-regexp-in-string
-                    "%i" (shell-quote-argument (file-local-name file))
-                    command
-                    nil t)
-                   nil t)))
+               (let ((directory (file-name-as-directory newname)))
+                 (when (zerop
+                        (dired-shell-command
+                         (replace-regexp-in-string
+                          "%o" (shell-quote-argument (file-local-name directory))
+                          (replace-regexp-in-string
+                           "%i" (shell-quote-argument (file-local-name file))
+                           command
+                           nil t)
+                          nil t)))
+                   directory))
              ;; We found an uncompression rule.
              (let ((match (string-search " " command))
                    (msg (concat "Uncompressing " file)))
@@ -1847,17 +1857,19 @@ Return nil if no change in files."
                      (if rule
                          (let ((out-name (concat file suffix))
                                (default-directory (file-name-directory file)))
-                           (dired-shell-command
-                            (replace-regexp-in-string
-                             "%o" (shell-quote-argument
-                                   (file-local-name out-name))
-                             (replace-regexp-in-string
-                              "%i" (shell-quote-argument
-                                    (file-name-nondirectory file))
-                              (cdr rule)
-                              nil t)
-                             nil t))
-                           out-name)
+                           (and (dired--compress-over-p out-name)
+                                (zerop
+                                 (dired-shell-command
+                                  (replace-regexp-in-string
+                                   "%o" (shell-quote-argument
+                                         (file-local-name out-name))
+                                   (replace-regexp-in-string
+                                    "%i" (shell-quote-argument
+                                          (file-name-nondirectory file))
+                                    (cdr rule)
+                                    nil t)
+                                   nil t)))
+                                out-name))
                        (user-error
                         "No compression rule found for \
 `dired-compress-directory-default-suffix' %s, see `dired-compress-files-alist' for\
@@ -1873,20 +1885,19 @@ Return nil if no change in files."
 see `dired-compress-file-alist' for the supported suffixes list"
                                    dired-compress-file-default-suffix)
                      (and (file-exists-p file)
-                          (or (not (file-exists-p out-name))
-                              (y-or-n-p
-                               (format
-                                "File %s already exists.  Really compress? "
-                                out-name)))
-                          (dired-shell-command
-                           (replace-regexp-in-string
-                            "%o" (shell-quote-argument
-                                  (file-local-name out-name))
+                          (dired--compress-over-p out-name)
+                          (or (null newname) (equal newname out-name)
+                              (dired--compress-over-p newname))
+                          (zerop
+                           (dired-shell-command
                             (replace-regexp-in-string
-                             "%i" (shell-quote-argument (file-local-name file))
-                             (cdr rule)
-                             nil t)
-                            nil t))
+                             "%o" (shell-quote-argument
+                                   (file-local-name out-name))
+                             (replace-regexp-in-string
+                              "%i" (shell-quote-argument (file-local-name file))
+                              (cdr rule)
+                              nil t)
+                             nil t)))
                           (or (file-exists-p out-name)
                               (setq out-name (concat file ".z")))
                           ;; Rename the compressed file to NEWNAME
@@ -1995,7 +2006,10 @@ uncompress and unpack all the files in the archive.
 When called from Lisp, if ARG is the symbol `marked', compress
 only the marked files, or none if no files are marked."
   (interactive "P" dired-mode)
-  (dired-map-over-marks-check #'dired-compress arg 'compress t))
+  (let ((dired--compress-stale nil))
+    (dired-map-over-marks-check #'dired-compress arg 'compress t)
+    (dolist (dir dired--compress-stale)
+      (dired-fun-in-all-buffers dir nil #'revert-buffer))))
 
 
 ;;; Commands for Lisp files - load
