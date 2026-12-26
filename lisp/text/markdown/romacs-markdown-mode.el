@@ -46,7 +46,6 @@
   "Stand CODES, what `romacs-markdown--fontify-buffer' says of the code in
 BEG..END, text just faced, on their boxes, and the rest of it on none."
   (let ((at (min beg (max (point-min) (car (romacs-markdown--block-at beg))))))
-    (romacs-markdown-display-clear at end)
     (pcase-dolist (`(,from ,to ,left ,marked) (romacs-markdown--code-places codes end))
       (let ((to (romacs-markdown--box-text-end from to)))
         (when (< at from) (romacs-markdown-display-prose at from))

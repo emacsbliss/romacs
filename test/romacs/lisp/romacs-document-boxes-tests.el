@@ -112,6 +112,27 @@ CLOSE, whose first line is \"one\"."
 (defconst romacs-document-boxes-tests--org
   "Top.\n\n#+begin_example\none\n\ntwo\n#+end_example\n\n- item\n  #+begin_src sh\n  in\n  #+end_src\n* Next\nEnd.\n")
 
+(ert-deftest romacs-document-boxes-after-random-edits ()
+  "Compare incremental jit-lock with reopening after each edit."
+  (let ((org-presentation t))
+    (dolist (mode '(org-mode romacs-markdown-mode))
+      (let ((pieces (if (eq mode 'org-mode)
+                        '("* Visit [2026-12-26 Sat]\n" "* TODO Call\n" "** Notes\n" "text\n" "\n")
+                      '("## Entry\n" "> quote\n" "> more\n" "- [x] done\n" "| a | b |\n" "\n"))))
+        (random "reading")
+        (romacs-document-boxes-tests--with mode (apply #'concat pieces)
+          (dotimes (step 40)
+            (goto-char (1+ (random (point-max))))
+            (pcase (random 6)
+              ((or 0 1) (insert (seq-random-elt pieces)))
+              (2 (delete-region (point) (min (point-max) (+ (point) 1 (random 4)))))
+              (3 (delete-region (pos-bol) (pos-bol 2)))
+              (4 (end-of-line) (unless (eobp) (delete-char 1)))
+              (5 (when buffer-undo-list (setq buffer-undo-list (primitive-undo 1 buffer-undo-list)))))
+            (undo-boundary)
+            (ert-info ((format "%s edit %d %S" mode step (buffer-substring-no-properties (point-min) (point-max))))
+              (romacs-document-boxes-tests--check))))))))
+
 (ert-deftest romacs-document-boxes-markdown-stands-code-on-one-box ()
   (romacs-document-boxes-tests--with #'romacs-markdown-mode romacs-document-boxes-tests--markdown
     (should (equal (romacs-document-boxes-tests--texts)

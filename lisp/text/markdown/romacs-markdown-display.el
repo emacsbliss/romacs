@@ -28,7 +28,7 @@
   (append (romacs-ui-ruled-row) '(:id table-header)))
 
 (defconst romacs-markdown-display--marks
-  (rx (or (group (or (repeat 1 6 "#") ">"))
+  (rx (or (group (repeat 1 6 "#"))
           (group "|")
           (group "[" (any " xX") "]")
           (group "[^" (+ (not (any "] \t\n"))) "]"))))
@@ -40,7 +40,7 @@
     (when done (add-face-text-property end (min limit (pos-eol)) 'romacs-ui-muted t))))
 
 (defun romacs-markdown-display--heading (start faces end)
-  "Keep the marks at START at body size when FACES confirm a heading."
+  "Keep heading marks at START in body size and return non-nil for level two."
   (let* ((level (- (point) start))
          (kind (aref [nil heading-1 heading-2 heading-3 heading-4 heading-5 heading-6] level)))
     (when (and (< (point) end) (memq (char-after) '(?\s ?\t))
@@ -48,46 +48,65 @@
       (when (romacs-markdown-display--has faces 'markup)
         (font-lock--remove-face-from-text-property
          start (1+ (point)) 'face (alist-get kind romacs-markdown-faces)))
-      (and (= level 2) romacs-ui-section-rule))))
+      (= level 2))))
 
-(defun romacs-markdown-display--mark (end)
-  "Style the matched mark in prose up to END, returning a box if any."
-  (let* ((pos (or (match-beginning 1) (match-beginning 0)))
+(defun romacs-markdown-display--quotes (beg end)
+  "Put one rail on each run of marked quote lines in BEG..END."
+  (goto-char beg)
+  (while (re-search-forward "^[ \t]*>" end t)
+    (let ((start (match-beginning 0)))
+      (when (romacs-markdown-display--has (ensure-list (get-text-property (1- (point)) 'face)) 'quote)
+        (goto-char (if (re-search-forward "^[ \t]*\\(?:[^> \t]\\|$\\)" end t)
+                       (match-beginning 0) end))
+        (romacs-markdown-display-clear beg start)
+        (when (text-property-not-all start (point) 'romacs-block romacs-ui-quotation-box)
+          (put-text-property start (point) 'romacs-block romacs-ui-quotation-box))
+        (setq beg (point)))))
+  (romacs-markdown-display-clear beg end))
+
+(defun romacs-markdown-display--table (pos faces end)
+  "Rule a header at POS with FACES, skipping a top-level table up to END."
+  (goto-char (min end (pos-eol)))
+  (when (romacs-markdown-display--has faces 'table-header)
+    (let ((start (pos-bol)) (bounds (romacs-markdown--block-at pos)))
+      (unless (get-text-property start 'romacs-block)
+        (put-text-property start (point) 'romacs-block romacs-markdown-display--header))
+      (when (and (= start (car bounds))
+                 (romacs-markdown-display--has (ensure-list (get-text-property start 'face)) 'table))
+        (goto-char (min end (cdr bounds)))))))
+
+(defun romacs-markdown-display--mark (beg end task)
+  "Style the matched mark in BEG..END, using TASK for checkboxes."
+  (let* ((pos (match-beginning 0))
          (faces (ensure-list (get-text-property pos 'face))))
     (cond
      ((match-beginning 1)
-      (when (save-excursion (goto-char pos) (skip-chars-backward " \t" (pos-bol)) (bolp))
-        (if (eq (char-after pos) ?>)
-            (and (romacs-markdown-display--has faces 'quote) romacs-ui-quotation-box)
-          (romacs-markdown-display--heading pos faces end))))
+      (when (and (<= beg (pos-bol))
+                 (save-excursion (goto-char pos) (skip-chars-backward " \t" (pos-bol)) (bolp))
+                 (romacs-markdown-display--heading pos faces end)
+                 (not (get-text-property (pos-bol) 'romacs-block)))
+        (put-text-property (pos-bol) (min end (pos-eol)) 'romacs-block romacs-ui-section-rule)))
      ((match-beginning 2)
-      ;; The first pipe tells us the row's kind.  Leave literal pipes
-      ;; in prose alone, as a note or task can follow one.
-      (when (romacs-markdown-display--has faces 'table)
-        (goto-char (min end (pos-eol)))
-        (and (romacs-markdown-display--has faces 'table-header) romacs-markdown-display--header)))
+      (when (and (<= beg (pos-bol)) (romacs-markdown-display--has faces 'table))
+        (romacs-markdown-display--table pos faces end)))
      ((match-beginning 3)
-      (when (romacs-markdown-display--has faces 'task)
-        (romacs-markdown-display--task pos (point) end))
-      nil)
+      (when (and task (memq task faces))
+        (romacs-markdown-display--task pos (point) end)))
      ((not (or (eq (char-before pos) ?\\)
                (cl-some (lambda (kind) (romacs-markdown-display--has faces kind))
                         '(code code-block link html url))))
-      (add-face-text-property pos (point) 'romacs-markdown-markup)
-      nil))))
+      (add-face-text-property pos (point) 'romacs-markdown-markup)))))
 
 (defun romacs-markdown-display-prose (beg end)
   "Update presentation between code blocks in the fontified range BEG..END."
   (romacs-ui-unbox-code beg end)
   (save-excursion
     (save-match-data
+      (romacs-markdown-display--quotes beg end)
       (goto-char beg)
-      (while (re-search-forward romacs-markdown-display--marks end t)
-        (when-let* ((box (romacs-markdown-display--mark end))
-                    (start (max beg (pos-bol)))
-                    (stop (min end (if (eq box romacs-ui-quotation-box) (pos-bol 2) (pos-eol)))))
-          (unless (get-text-property start 'romacs-block)
-            (put-text-property start stop 'romacs-block box)))))))
+      (let ((task (alist-get 'task romacs-markdown-faces)))
+        (while (re-search-forward romacs-markdown-display--marks end t)
+          (romacs-markdown-display--mark beg end task))))))
 
 (provide 'romacs-markdown-display)
 ;;; romacs-markdown-display.el ends here
