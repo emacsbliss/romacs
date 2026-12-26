@@ -254,7 +254,7 @@ For the meaning of the rest of the parameters, see `gnutls-boot-parameters'."
                                (append (list :complete-negotiation t)
                                        params))
               booted t)
-      (unless booted (delete-process process)))
+      (unless (or booted (not (processp process))) (delete-process process)))
     (gnutls-message-maybe ret "boot: %S" params)
 
     (when (gnutls-errorp ret)
