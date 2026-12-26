@@ -1142,6 +1142,24 @@ READ is the backend function reading it."
         (should (equal (vc-ops-tests--head root) target))
         (should (equal (vc-ops-tests--read root "c.txt") "theirs\n"))))))
 
+;; An agent works on in the checkout while the question waits.
+(ert-deftest vc-ops-reset-hard-loses-only-what-it-asked-about ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--commit root "a.txt" "two\n" "two")
+    (let ((head (vc-ops-tests--head root)))
+      (should (string-match-p "changed meanwhile"
+                              (vc-ops-tests--do (lambda (_) (vc-ops-tests--write root "a.txt" "work\n") t)
+                                                #'vc-ops-reset-hard "HEAD^")))
+      (should (equal (vc-ops-tests--read root "a.txt") "work\n"))
+      (vc-ops-tests--git root "checkout" "-q" "--" "a.txt")
+      (should (string-match-p "changed meanwhile"
+                              (vc-ops-tests--do (lambda (_) (vc-ops-tests--git root "checkout" "-q" "-b" "other") t)
+                                                #'vc-ops-reset-hard "HEAD^")))
+      (should (equal (vc-ops-tests--head root "other") head))
+      ;; Asked again, about what is there now.
+      (should-not (vc-ops-tests--do t #'vc-ops-reset-hard "HEAD^"))
+      (should (equal (vc-ops-tests--read root "a.txt") "one\n")))))
+
 (ert-deftest vc-ops-occupied-names-what-is-in-the-way ()
   (pcase-dolist (`(,tracked ,others ,there ,expected)
                  '((("a") ("a" "b") nil ("a"))
