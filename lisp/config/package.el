@@ -1393,19 +1393,16 @@ the table."
                (:type vector))
   version reqs summary kind extras)
 
-(defun package--append-to-alist (pkg-desc alist)
-  "Append an entry for PKG-DESC to the start of ALIST and return it.
-This entry takes the form (`package-desc-name' PKG-DESC).
-
-If ALIST already has an entry with this name, destructively add
-PKG-DESC to the cdr of this entry instead, sorted by version
-number."
+(defun package--append-to-alist (pkg-desc alist &optional index)
+  "Prepend PKG-DESC to ALIST or insert into its existing entry by priority.
+INDEX, when supplied, maps package names to ALIST entries."
   (let* ((name (package-desc-name pkg-desc))
          (priority-version (package-desc-priority-version pkg-desc))
-         (existing-packages (assq name alist)))
+         (existing-packages (if index (gethash name index) (assq name alist))))
     (if (not existing-packages)
-        (cons (list name pkg-desc)
-              alist)
+        (let ((entry (list name pkg-desc)))
+          (when index (puthash name entry index))
+          (cons entry alist))
       (while (if (and (cdr existing-packages)
                       (version-list-< priority-version
                                       (package-desc-priority-version
@@ -1415,10 +1412,10 @@ number."
                nil))
       alist)))
 
-(defun package--add-to-archive-contents (package archive)
+(defun package--add-to-archive-contents (package archive &optional index)
   "Add the PACKAGE from the given ARCHIVE if necessary.
 PACKAGE should have the form (NAME . PACKAGE--AC-DESC).
-Also, add the originating archive to the `package-desc' structure."
+INDEX is as in `package--append-to-alist'."
   (let* ((name (car package))
          (version (package--ac-desc-version (cdr package)))
          (pkg-desc
@@ -1438,7 +1435,7 @@ Also, add the originating archive to the `package-desc' structure."
     (when (not (and pinned-to-archive
                     (not (equal (cdr pinned-to-archive) archive))))
       (setq package-archive-contents
-            (package--append-to-alist pkg-desc package-archive-contents)))))
+            (package--append-to-alist pkg-desc package-archive-contents index)))))
 
 (defun package--read-archive-file (file)
   "Read cached archive FILE data, if it exists.
@@ -1461,14 +1458,13 @@ If successful, set or update the variable `package-archive-contents'.
 ARCHIVE should be a string matching the name of a package archive
 in the variable `package-archives'.
 If the archive version is too new, signal an error."
-  ;; Version 1 of 'archive-contents' is identical to our internal
-  ;; representation.
-  (let* ((contents-file (format "archives/%s/archive-contents" archive))
-         (contents (package--read-archive-file contents-file)))
-    (when contents
+  (let ((contents (package--read-archive-file (format "archives/%s/archive-contents" archive))))
+    (when-let* (contents (index (make-hash-table :test #'eq)))
+      (dolist (entry package-archive-contents)
+        (puthash (car entry) entry index))
       (dolist (package contents)
         (if package
-            (package--add-to-archive-contents package archive)
+            (package--add-to-archive-contents package archive index)
           (lwarn '(package refresh) :warning
                  "Ignoring nil package on `%s' package archive" archive))))))
 
