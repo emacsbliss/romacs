@@ -39,6 +39,16 @@ impl SnapshotQuery {
     }
 }
 
+/// A steer can be displayed before its RPC returns, or accepted before
+/// Codex echoes it. Keep the first display as context for a late reply.
+#[derive(Clone, Copy, Debug)]
+enum Steer {
+    Legacy,
+    Pending,
+    Accepted(u64),
+    Shown(u64),
+}
+
 /// Minimal per-turn anchor indices so a mid-turn `Delta { after, upto }`
 /// preserves exact replay semantics (streaming dedup, reasoning summaries,
 /// open/resolved tools and asks, mid-turn steers) in O(log N + K).
@@ -46,7 +56,7 @@ impl SnapshotQuery {
 pub(super) struct TurnAnchors {
     opening_input: Option<u64>,
     steer_inputs: Vec<u64>,
-    open_steers: HashMap<String, u64>,
+    open_steers: HashMap<String, (u64, Steer)>,
     turn_start: Option<u64>,
     turn_end: Option<u64>,
     completed_agent_messages: Vec<u64>,
@@ -80,14 +90,47 @@ impl TurnAnchors {
         }
     }
 
-    pub(super) fn note_steer_request(&mut self, id: String, seq: u64) {
-        self.open_steers.insert(id, seq);
+    pub(super) fn note_steer_request(&mut self, id: String, seq: u64, held: bool) {
+        let state = if held { Steer::Pending } else { Steer::Legacy };
+        self.open_steers.insert(id, (seq, state));
     }
 
-    pub(super) fn note_steer_reply(&mut self, id: &str, reply_seq: u64) -> bool {
-        let Some(req_seq) = self.open_steers.remove(id) else { return false };
-        insert_sorted_pair(&mut self.item_deps, reply_seq, req_seq);
+    pub(super) fn note_steer_reply(&mut self, seq: u64, payload: &Json) -> bool {
+        let Some(id) = payload["id"].as_str().filter(|id| id.starts_with("turn/steer:")) else {
+            return false;
+        };
+        let Some((request, state)) = self.open_steers.get_mut(id) else { return false };
+        insert_sorted_pair(&mut self.item_deps, seq, *request);
+        if matches!(state, Steer::Pending) && payload["error"].is_null() {
+            *state = Steer::Accepted(seq);
+        } else {
+            if let Steer::Shown(shown) = *state {
+                insert_sorted_pair(&mut self.item_deps, seq, shown);
+            }
+            self.open_steers.remove(id);
+        }
         true
+    }
+
+    pub(super) fn note_user_message(&mut self, seq: u64, out: &Json) {
+        if self.open_steers.is_empty() {
+            return;
+        }
+        let item = &out["params"]["item"];
+        if item["type"] == "userMessage"
+            && let Some(id) = item["clientId"].as_str()
+            && let Some((request, state)) = self.open_steers.get_mut(id)
+        {
+            if matches!(state, Steer::Legacy | Steer::Shown(_)) {
+                return;
+            }
+            insert_sorted_pair(&mut self.item_deps, seq, *request);
+            if matches!(state, Steer::Pending) {
+                *state = Steer::Shown(seq);
+            } else {
+                self.open_steers.remove(id);
+            }
+        }
     }
 
     pub(super) fn note_turn_start(&mut self, seq: u64) {
@@ -98,6 +141,14 @@ impl TurnAnchors {
 
     pub(super) fn note_turn_end(&mut self, seq: u64) {
         self.turn_end = Some(seq);
+        // Only an acknowledged steer can fall back to turn end. An
+        // unanswered one may still be refused and retried as a new turn.
+        self.open_steers.retain(|_, (request, state)| {
+            let Steer::Accepted(reply) = *state else { return true };
+            insert_sorted_pair(&mut self.item_deps, seq, *request);
+            insert_sorted_pair(&mut self.item_deps, seq, reply);
+            false
+        });
     }
 
     pub(super) fn note_completed_agent_message(&mut self, seq: u64) {
@@ -115,10 +166,13 @@ impl TurnAnchors {
         self.note_stream_delta_if_first(seq, text);
         if text.contains("\"item/started\"")
             && let Some(out) = parse_field(text, "out")
-            && let Some(id) = out.pointer("/params/item/id").and_then(Json::as_str)
+            && out["method"] == "item/started"
         {
-            self.note_item_start(id.to_owned(), seq);
-            self.streams.note_codex_start(seq, &out);
+            self.note_user_message(seq, &out);
+            if let Some(id) = out.pointer("/params/item/id").and_then(Json::as_str) {
+                self.note_item_start(id.to_owned(), seq);
+                self.streams.note_codex_start(seq, &out);
+            }
         } else if text.contains("\"message_stop\"")
             && let Some(out) = parse_field(text, "out")
         {
