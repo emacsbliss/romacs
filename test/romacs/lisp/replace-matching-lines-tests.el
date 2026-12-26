@@ -4,6 +4,13 @@
 (require 'cl-lib)
 (require 'replace)
 
+(ert-deftest replace-regexp-adjacent-match-respects-region ()
+  (dolist (case '((".." "XXcd") ("..\\|." "XXXXd")))
+    (with-temp-buffer
+      (insert "abcd")
+      (perform-replace (car case) "XX" nil t nil nil nil 1 4)
+      (should (equal (buffer-string) (cadr case))))))
+
 (ert-deftest replace-kill-matching-lines-modification-hooks ()
   "A hook attached to a later span must not transform earlier kills."
   (dolist (kind '(overlay property))
