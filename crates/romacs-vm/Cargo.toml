@@ -124,6 +124,8 @@ rustc-hash = "2"
 foldhash = "0.2"
 # The vectorised newline search that finds where rows end (src/window/redisplay.rs).
 memchr.workspace = true
+# CSI parameters for ansi-color, shared with the terminal emulator.
+vte = "0.15"
 # Worker pools for GC and documents. The collector shares chunks through a deque.
 rayon.workspace = true
 crossbeam-deque.workspace = true

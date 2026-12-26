@@ -3775,6 +3775,7 @@ dependencies = [
  "unicode-general-category",
  "unicode-script",
  "unicode-segmentation",
+ "vte",
  "writeable",
  "zeroize",
 ]

@@ -481,30 +481,7 @@ will be used for the next call to `ansi-color-apply'.  Set
 `ansi-color-context' to nil if you don't want this.
 
 This function can be added to `comint-preoutput-filter-functions'."
-  (let ((context (ansi-color--ensure-context 'ansi-color-context nil))
-        (start 0) end result)
-    ;; if context was saved and is a string, prepend it
-    (setq string (concat (cadr context) string))
-    (setcar (cdr context) "")
-    ;; find the next escape sequence
-    (while (setq end (string-match ansi-color-control-seq-regexp string start))
-      (push (substring string start end) result)
-      (setq start (match-end 0)))
-    ;; save context, add the remainder of the string to the result
-    (let ((fragment ""))
-      (push (substring string start
-                       (if (string-match
-                            (concat "\\(?:"
-                                    ansi-color--control-seq-fragment-regexp
-                                    "\\)\\'")
-                            string start)
-                           (let ((pos (match-beginning 0)))
-                             (setq fragment (substring string pos))
-                             pos)
-                         nil))
-            result)
-      (setcar (cdr context) fragment))
-    (apply #'concat (nreverse result))))
+  (ansi-color--string string nil))
 
 (defun ansi-color-apply (string)
   "Translates SGR control sequences into text properties.
@@ -520,48 +497,57 @@ This information will be used for the next call to `ansi-color-apply'.
 Set `ansi-color-context' to nil if you don't want this.
 
 This function can be added to `comint-preoutput-filter-functions'."
-  (let* ((context
-          (ansi-color--ensure-context 'ansi-color-context nil))
-         (face-vec (car context))
-         (start 0)
-         end result)
-    ;; If context was saved and is a string, prepend it.
-    (setq string (concat (cadr context) string))
-    (setcar (cdr context) "")
-    ;; Find the next escape sequence.
-    (while (setq end (string-match ansi-color-control-seq-regexp string start))
-      (let ((esc-end (match-end 0)))
-        ;; Colorize the old block from start to end using old face.
-        (when-let* ((face (ansi-color--face-vec-face face-vec)))
-          (put-text-property start end 'font-lock-face
-                             face string))
-        (push (substring string start end) result)
-        (setq start (match-end 0))
-        ;; If this is a color escape sequence,
-        (when (eq (aref string (1- esc-end)) ?m)
-          ;; create a new face from it.
-          (let ((cur-pos end))
-            (ansi-color--update-face-vec
-             face-vec
-             (lambda ()
-               (when (string-match ansi-color-parameter-regexp
-                                   string cur-pos)
-                 (setq cur-pos (match-end 0))
-                 (when (<= cur-pos esc-end)
-                   (string-to-number (match-string 1 string))))))))))
-    ;; if the rest of the string should have a face, put it there
-    (when-let* ((face (ansi-color--face-vec-face face-vec)))
-      (put-text-property start (length string)
-                         'font-lock-face face string))
-    ;; save context, add the remainder of the string to the result
-    (if (string-match
-         (concat "\\(?:" ansi-color--control-seq-fragment-regexp "\\)\\'")
-         string start)
-        (let ((pos (match-beginning 0)))
-          (setcar (cdr context) (substring string pos))
-          (push (substring string start pos) result))
-      (push (substring string start) result))
-    (apply 'concat (nreverse result))))
+  (ansi-color--string string t))
+
+(declare-function romacs--ansi-color "prims/ansi_color.rs"
+                  (string state origin preserve sequences parameters))
+
+(defconst ansi-color--sequences
+  (concat "\\(" ansi-color-control-seq-regexp "\\)\\|\\(?:"
+          ansi-color--control-seq-fragment-regexp "\\)\\'"))
+
+(defun ansi-color--scan (string state &optional origin preserve)
+  "Scan STRING from STATE, or just strip controls for nil STATE.
+Return [TEXT SPANS INDICES STATES TAIL].  With ORIGIN, report the
+region's control spans as [BEG END POINT ...] in edit order instead
+of returning text.  INDICES selects a state for each preceding run
+and one for the final run.  TAIL counts incomplete escape characters."
+  (romacs--ansi-color string state origin preserve
+                      ansi-color--sequences ansi-color-parameter-regexp))
+
+(defun ansi-color--save-state (target source)
+  "Copy SOURCE into the context's existing face vector TARGET."
+  (bool-vector-union (car source) (car source) (car target))
+  (setcar (cdr target) (cadr source))
+  (setcar (cddr target) (caddr source)))
+
+(defun ansi-color--paint (scan state start end &optional string)
+  "Apply SCAN's runs through END to STRING or the stripped region.
+Resolve each distinct style once with this buffer's current palette."
+  (let* ((spans (aref scan 1))
+         (indices (aref scan 2))
+         (faces (vconcat (mapcar #'ansi-color--face-vec-face (aref scan 3))))
+         (i 0))
+    (while (< i (length indices))
+      (let ((stop (if (< (* 3 i) (length spans)) (aref spans (* 3 i)) end))
+            (face (aref faces (aref indices i))))
+        (when (and face (< start stop))
+          (if string
+              (put-text-property start stop 'font-lock-face face string)
+            (funcall ansi-color-apply-face-function start stop face)))
+        (setq start stop i (1+ i))))
+    (ansi-color--save-state state (aref (aref scan 3) (aref indices (1- i))))))
+
+(defun ansi-color--string (string apply-faces)
+  (let* ((context (ansi-color--ensure-context 'ansi-color-context nil))
+         (state (and apply-faces (car context)))
+         (scan (ansi-color--scan (concat (cadr context) string) state))
+         (text (aref scan 0))
+         (tail (aref scan 4)))
+    (when state
+      (ansi-color--paint scan state 0 (length text) text))
+    (setcar (cdr context) (if (zerop tail) "" (substring text (- tail))))
+    (if (zerop tail) text (substring text 0 (- tail)))))
 
 (defun ansi-color--ensure-context (context-sym position)
   "Return CONTEXT-SYM's value as a valid context.
@@ -681,23 +667,7 @@ Every call to this function will set and use the buffer-local variable
 used for the next call to `ansi-color-apply-on-region'.  Specifically,
 it will override BEGIN, the start of the region.  Set
 `ansi-color-context-region' to nil if you don't want this."
-  (let* ((end-marker (copy-marker end))
-         (context (ansi-color--ensure-context
-                   'ansi-color-context-region begin))
-         (start (cadr context)))
-    (save-excursion
-      (goto-char start)
-      ;; Delete escape sequences.
-      (while (re-search-forward ansi-color-control-seq-regexp end-marker t)
-        (delete-region (match-beginning 0) (match-end 0)))
-      ;; save context, add the remainder of the string to the result
-      (set-marker start (point))
-      (while (re-search-forward ansi-color--control-seq-fragment-regexp
-                                end-marker t))
-      (if (and (/= (point) start)
-               (= (point) end-marker))
-	  (set-marker start (match-beginning 0))
-        (set-marker start nil)))))
+  (ansi-color--region begin end nil nil))
 
 (defun ansi-color-apply-on-region (begin end &optional preserve-sequences)
   "Translates SGR control sequences into overlays or extents.
@@ -719,60 +689,82 @@ this.
 
 If PRESERVE-SEQUENCES is t, the sequences are hidden instead of
 being deleted."
-  (let* ((context (ansi-color--ensure-context
-                   'ansi-color-context-region begin))
-         (face-vec (car context))
-         (start-marker (cadr context))
-         (end-marker (copy-marker end)))
-    (save-excursion
-      (goto-char start-marker)
-      ;; Find the next escape sequence.
-      (while (re-search-forward ansi-color-control-seq-regexp end-marker t)
-        ;; Extract escape sequence.
-        (let ((esc-beg (match-beginning 0))
-              (esc-end (point)))
-          ;; Colorize the old block from start to end using old face.
-          (funcall ansi-color-apply-face-function
-                   (prog1 (marker-position start-marker)
-                     ;; Store new start position.
-                     (set-marker start-marker esc-end))
-                   esc-beg (ansi-color--face-vec-face face-vec))
-          ;; If this is a color sequence,
-          (when (eq (char-before esc-end) ?m)
-            (goto-char esc-beg)
-            (ansi-color--update-face-vec
-             face-vec (lambda ()
-                        (when (re-search-forward ansi-color-parameter-regexp
-                                                 esc-end t)
-                          (string-to-number (match-string 1))))))
+  (ansi-color--region begin end t preserve-sequences))
 
-          (if preserve-sequences
-              ;; Make the escape sequence transparent.
-              (overlay-put (make-overlay esc-beg esc-end) 'invisible t)
-            ;; Otherwise, strip.
-            (delete-region esc-beg esc-end))))
-      ;; search for the possible start of a new escape sequence
-      (while (re-search-forward ansi-color--control-seq-fragment-regexp
-                                end-marker t))
-      (if (and (/= (point) start-marker)
-               (= (point) end-marker))
-          (progn
-            (goto-char (match-beginning 0))
-            (funcall ansi-color-apply-face-function
-                     start-marker (point)
-                     (ansi-color--face-vec-face face-vec))
-            (set-marker start-marker (point)))
-        (let ((faces (ansi-color--face-vec-face face-vec)))
-          (funcall ansi-color-apply-face-function
-                   start-marker end-marker faces)
-          ;; Save a restart position when there are codes active. It's
-          ;; convenient for man.el's process filter to pass `begin'
-          ;; positions that overlap regions previously colored; these
-          ;; `codes' should not be applied to that overlap, so we need
-          ;; to know where they should really start.
-          (set-marker start-marker (when faces end-marker)))))
-    ;; Clean up our temporary marker.
-    (set-marker end-marker nil)))
+(defun ansi-color--batch (spans start end state)
+  "Delete SPANS together only where no hook can observe reordering."
+  (and (> (length spans) 0)
+       enable-multibyte-characters
+       (or (not state)
+           (and (memq ansi-color-apply-face-function
+                      '(ansi-color-apply-text-property-face
+                        ansi-color-apply-overlay-face shell-apply-ansi-color))
+                (not (advice--p (symbol-function ansi-color-apply-face-function)))
+                (eq buffer-undo-list t)
+                (not (text-property-not-all start end 'read-only nil))
+                (not (text-property-not-all start end 'modification-hooks nil))
+                (not (overlays-in start end))))
+       (consp (romacs--line-events-check spans 0 nil))
+       (romacs--line-events-delete spans 0)))
+
+(defun ansi-color--scan-region (start limit state preserve)
+  (ansi-color--scan (buffer-substring-no-properties start limit)
+                    state (marker-position start) preserve))
+
+(defun ansi-color--region (begin end apply-faces preserve)
+  (let* ((context (ansi-color--ensure-context 'ansi-color-context-region begin))
+         (state (and apply-faces (car context)))
+         (start (cadr context))
+         (limit (copy-marker end)))
+    (save-excursion
+      (goto-char start)
+      (let* ((scan (ansi-color--scan-region start limit state preserve))
+             (tail (aref scan 4)))
+        (if (and (not preserve) (ansi-color--batch (aref scan 1) start limit state))
+            (when state
+              (ansi-color--paint scan state (marker-position start) (- limit tail)))
+          (setq tail (ansi-color--edit scan start limit state preserve)))
+        (set-marker start (cond ((> tail 0) (- limit tail))
+                                ((and state (ansi-color--face-vec-face state)) limit)))))
+    (when state (set-marker limit nil))))
+
+(defun ansi-color--edit (scan start limit state preserve)
+  "Apply SCAN in order, including empty runs and the last marker pair.
+Return the unfinished sequence length.  If a hook edits the text,
+resume scanning at START instead of deleting at stale positions."
+  (let ((i 0))
+    (while (< i (length (aref scan 1)))
+      (let* ((spans (aref scan 1))
+             (beg (aref spans i))
+             (end (aref spans (1+ i)))
+             (from (marker-position start))
+             (tick (buffer-chars-modified-tick)))
+        (goto-char end)
+        (when state
+          (set-marker start end)
+          (funcall ansi-color-apply-face-function from beg
+                   (ansi-color--face-vec-face state))
+          (ansi-color--save-state state (aref (aref scan 3)
+                                              (aref (aref scan 2) (1+ (/ i 3))))))
+        (let ((changed (/= tick (buffer-chars-modified-tick))))
+          (if preserve
+              (overlay-put (make-overlay beg end) 'invisible t)
+            ;; A deletion advances the modification tick by the bit
+            ;; length of its size, as in replace--flush-lines-loop.
+            (setq tick (+ (buffer-modified-tick) 1 (logb (- end beg))))
+            (delete-region beg end))
+          (if (or changed (/= tick (buffer-chars-modified-tick)))
+              (progn
+                (unless state (set-marker start (point)))
+                (setq scan (ansi-color--scan-region start limit state preserve)
+                      i 0))
+            (setq i (+ i 3))))))
+    (let ((tail (aref scan 4)))
+      (when state
+        (funcall ansi-color-apply-face-function start
+                 (if (zerop tail) limit (goto-char (- limit tail)))
+                 (ansi-color--face-vec-face state)))
+      tail)))
 
 (defun ansi-color-apply-overlay-face (beg end face)
   "Make an overlay from BEG to END, and apply face FACE.
@@ -910,70 +902,15 @@ old codes.  Finally, the so changed list of codes is returned."
     codes))
 
 (defun ansi-color--update-face-vec (face-vec iterator)
-  "Apply escape sequences to FACE-VEC.
-
-Destructively modify FACE-VEC, which should be a list containing
-face information.  It is described in
-`ansi-color-context-region'.  ITERATOR is a function which is
-called repeatedly with zero arguments and should return either
-the next ANSI code in the current sequence as a number or nil if
-there are no more ANSI codes left.
-
-For each new code, the following happens: if it is 1-7, set the
-corresponding properties; if it is 21-25 or 27, unset appropriate
-properties; if it is 30-37 (or 90-97) or resp. 39, set the
-foreground color or resp. unset it; if it is 40-47 (or 100-107)
-resp. 49, set the background color or resp. unset it; if it is 38
-or 48, the following codes are used to set the foreground or
-background color and the correct color mode; any other code will
-unset all properties and colors."
-  (let ((basic-faces (car face-vec))
-        (colors (cdr face-vec))
-        new q do-clear)
-    (while (setq new (funcall iterator))
-      (setq q (/ new 10))
-      (pcase q
-        (0 (if (memq new '(0 8 9))
-               (setq do-clear t)
-             (aset basic-faces new t)))
-        (2 (if (memq new '(20 26 28 29))
-               (setq do-clear t)
-             ;; The standard says `21 doubly underlined' while
-             ;; https://en.wikipedia.org/wiki/ANSI_escape_code claims
-             ;; `21 Bright/Bold: off or Underline: Double'.
-             (aset basic-faces (- new 20) nil)
-             (aset basic-faces (pcase new (22 1) (25 6) (_ 0)) nil)))
-        ((or 3 4 9 10)
-         (let ((r (mod new 10))
-               (cell (if (memq q '(3 9)) colors (cdr colors))))
-           (pcase r
-             (8
-              (pcase (funcall iterator)
-                (5 (setq new (setcar cell (funcall iterator)))
-                   (setq do-clear (or (null new) (>= new 256))))
-                (2
-                 (let ((red (funcall iterator))
-                       (green (funcall iterator))
-                       (blue (funcall iterator)))
-                   (if (and red green blue
-                            (progn
-                              (setq new (+ (* #x010000 red)
-                                           (* #x000100 green)
-                                           (* #x000001 blue)))
-                              (<= new #xFFFFFF)))
-                       (setcar cell (+ 256 new))
-                     (setq do-clear t))))
-                (_ (setq do-clear t))))
-             (9 (setcar cell nil))
-             (_ (setcar cell (+ (if (memq q '(3 4)) 0 8) r))))))
-        (_ (setq do-clear t)))
-
-      (when do-clear
-        (setq do-clear nil)
-        ;; Zero out our bool vector without any allocation.
-        (bool-vector-intersection basic-faces #&8"\0" basic-faces)
-        (setcar colors nil)
-        (setcar (cdr colors) nil)))))
+  "Apply the SGR codes returned by ITERATOR to FACE-VEC until nil."
+  (let (code codes)
+    (while (setq code (funcall iterator))
+      (push (number-to-string code) codes))
+    (when codes
+      (let* ((seq (concat "\e[" (string-join (nreverse codes) ";") "m"))
+             (scan (ansi-color--scan seq face-vec)))
+        (ansi-color--save-state face-vec (aref (aref scan 3) (aref (aref scan 2) 1))))))
+  nil)
 
 (defun ansi-color-make-color-map ()
   "Create a vector of face definitions and return it.
