@@ -263,9 +263,11 @@ Return how many there were."
 
 (defconst library-places--starts
   '(nil ((row 0) (play) (play)) ((row 0) (play) (play) (next) (play) (play)) ((row 0) (play) (end) (leave))
-    ((row 0) (play) (end)))
+    ((row 0) (play) (end))
+    ((row 0) (play) (play) (lock) (play)))
   "What happened first: nothing, one part plays, the second after it, and one
-was played to its end, its player closed or not.")
+was played to its end, its player closed or not; and one plays while another
+Romacs has the database.")
 
 (defun library-places--check (start)
   "Check what may come after START, one of `library-places--starts'."
@@ -285,6 +287,8 @@ was played to its end, its player closed or not.")
 (ert-deftest library-places-any-order-at-one-time ()
   (library-places--at-one-time (library-places--check (nth 2 library-places--starts))))
 (ert-deftest library-places-any-order-at-the-end () (library-places--check (nth 4 library-places--starts)))
+;; Defect: what could not be saved while another Romacs wrote is lost.
+(ert-deftest library-places-any-order-behind-a-lock () (library-places--check (nth 5 library-places--starts)))
 (ert-deftest library-places-any-order-after-the-end ()
   (library-places--at-one-time (library-places--check (nth 3 library-places--starts))))
 

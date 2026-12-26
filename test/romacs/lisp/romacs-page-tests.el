@@ -47,6 +47,13 @@
       (romacs-page-replace (romacs-page-tests--rows '(1) '(2)))
       (should (= (length (delq nil (radii))) 2)))))
 
+;; Defect: in a light theme the chosen chip has all but the page's own colour.
+(ert-deftest romacs-page-outlines-a-chosen-chip ()
+  (romacs-page-tests--with (list (romacs-page-section 'trees "Trees" 'chips (list (romacs-page-item "ash" "ash") (romacs-page-item "elm" "elm" :tone 'accent))))
+    (cl-flet ((edge (name) (goto-char (point-min)) (search-forward name) (plist-get (cdr (get-text-property (1- (point)) 'romacs-block)) :edge)))
+      (should-not (edge "ash"))
+      (should (edge "elm")))))
+
 (defun romacs-page-tests--boxes ()
   "The selected items as they show: ((WINDOW NAME FOCUSED) ...)."
   (cl-loop for overlay in (sort (overlays-in (point-min) (point-max)) :key #'overlay-start)
