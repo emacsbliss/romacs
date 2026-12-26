@@ -255,17 +255,25 @@ it has read its address book: it is asked again once what is typed changes."
   "CANDS as (CANDIDATE PREFIX SUFFIX) rows: a person's name first, in the
 text's face, padded so their addresses line up, then the candidate
 dimmed; TYPED marked in both.  NAMES maps a candidate to its name."
-  (let ((width (apply #'max 0 (mapcar (lambda (c) (string-width (gethash c names ""))) cands)))
-        (terms (and (not (string-empty-p typed)) (list typed))))
-    (mapcar (lambda (cand)
-              (let ((name (gethash cand names "")))
-                (if (= width 0)
-                    (list cand "" "")
-                  (list (romacs-mail-highlight (propertize cand 'face 'completions-annotations) terms)
-                        (concat (romacs-mail-highlight name terms)
-                                (make-string (+ 2 (- width (string-width name))) ?\s))
-                        ""))))
-            cands)))
+  (let* ((labels (mapcar (lambda (c) (gethash (string-remove-suffix " " c) names "")) cands))
+         (width (apply #'max 0 (mapcar #'string-width labels)))
+         (terms (and (not (string-empty-p typed)) (list typed))))
+    (cl-mapcar (lambda (cand name)
+                 (if (= width 0)
+                     (list cand "" "")
+                   (list (romacs-mail-highlight (propertize cand 'face 'completions-annotations) terms)
+                         (concat (romacs-mail-highlight name terms)
+                                 (make-string (+ 2 (- width (string-width name))) ?\s))
+                         "")))
+               cands labels)))
+
+(defun romacs-mail-find--member (prefix term candidate)
+  "Remove inherited PREFIX from CANDIDATE, keeping TERM's quote delimiters.
+The quotes can be all that separates the member from an adjacent operator."
+  (let ((value (substring candidate (length prefix))))
+    (if (and (string-prefix-p "\"" term) (not (string-prefix-p "\"" value)))
+        (romacs-mail-quote value)
+      value)))
 
 (defun romacs-mail-find--table ()
   "A completion table over the last term of a query, in the minibuffer
@@ -292,7 +300,7 @@ that asks it."
                   (tags (and (member key '("tag" "is")) (romacs-mail-known-tags)))
                   (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
              (when prefix
-               (setq all (mapcar (lambda (cand) (substring cand (length prefix))) all)))
+               (setq all (mapcar (lambda (cand) (romacs-mail-find--member prefix term cand)) all)))
              (setq typed (or text ""))
              (cl-loop for cand in all for person in people do (puthash cand (gethash "name" person) names))
              (pcase action
@@ -310,8 +318,16 @@ that asks it."
 (defun romacs-mail-find--style-all (string table pred point)
   "Every completion TABLE gives for STRING's last term before POINT."
   (let* ((before (substring string 0 point))
-         (bounds (completion-boundaries before table pred ""))
+         (bounds (completion-boundaries before table pred (substring string point)))
+         (end (+ point (cdr bounds)))
          (all (all-completions before table pred)))
+    ;; Separate a new member from the word after point.  Also keep
+    ;; completion--merge-suffix from merging two adjacent quotes.
+    (when (and all (< end (length string))
+               (or (= point (car bounds)) (eq (aref string end) ?\"))
+               (= end (car (romacs-mail-find--term-at string (1+ end))))
+               (car (romacs-mail-find--field before)))
+      (setq all (mapcar (lambda (cand) (concat cand " ")) all)))
     (when all (nconc all (car bounds)))))
 
 (add-to-list 'completion-styles-alist
