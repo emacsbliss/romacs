@@ -11,7 +11,7 @@ pub use crate::mime::html_doc::{HtmlPrivacyPolicy, extract_html_document};
 use crate::model::{AttachmentMeta, MAX_FTS_BODY_BYTES};
 use base64::Engine as _;
 use mail_parser::{
-    Address, DateTime, HeaderName, Message, MessageParser, MessagePart, MimeHeaders,
+    Addr, Address, DateTime, HeaderName, Message, MessageParser, MessagePart, MimeHeaders,
     PartType,
 };
 
@@ -36,6 +36,8 @@ pub struct ParsedForIndex {
     pub to_addr: String,
     /// Decoded `Cc` header.
     pub cc_addr: String,
+    /// Mailboxes before display names and addresses are joined.
+    pub mailboxes: Mailboxes,
     /// Decoded `Subject` header.
     pub subject: String,
     /// Extracted plain text body (capped at `MAX_FTS_BODY_BYTES`) for FTS5.
@@ -48,6 +50,30 @@ pub struct ParsedForIndex {
     pub signed: bool,
     /// Bitmask of `Authentication-Results` failures (`dkim`/`spf`/`dmarc=fail`).
     pub auth_fail: u8,
+}
+
+/// Addresses from all the From, To and Cc headers, including groups.
+#[derive(Debug, Clone, Default)]
+pub struct Mailboxes {
+    /// From.
+    pub from: Vec<Addr<'static>>,
+    /// To and Cc.
+    pub to: Vec<Addr<'static>>,
+}
+
+fn mailboxes(msg: &Message<'_>) -> Mailboxes {
+    let mut boxes = Mailboxes::default();
+    for header in msg.headers() {
+        let entries = match header.name {
+            HeaderName::From => &mut boxes.from,
+            HeaderName::To | HeaderName::Cc => &mut boxes.to,
+            _ => continue,
+        };
+        if let Some(list) = header.value.as_address() {
+            entries.extend(list.iter().cloned().map(Addr::into_owned));
+        }
+    }
+    boxes
 }
 
 /// The headers a view shows of a message, decoded.
@@ -145,6 +171,7 @@ fn for_index(msg: &Message<'_>) -> ParsedForIndex {
         from_name,
         to_addr: envelope.to,
         cc_addr: envelope.cc,
+        mailboxes: mailboxes(msg),
         subject: envelope.subject,
         body_text,
         has_attach,
@@ -418,6 +445,7 @@ fn empty_index() -> ParsedForIndex {
         from_name: "Unknown".into(),
         to_addr: String::new(),
         cc_addr: String::new(),
+        mailboxes: Mailboxes::default(),
         subject: String::new(),
         body_text: String::new(),
         has_attach: false,

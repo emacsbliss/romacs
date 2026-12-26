@@ -88,7 +88,14 @@ pub fn index_maildir<F: Fn(u64, u64) + Sync>(
     let mut stats = if !root.is_dir() {
         IndexStats::default()
     } else if has_msgs {
-        incremental_rescan(conn, &root, config, &on_progress)?
+        let mut stats = incremental_rescan(conn, &root, config, &on_progress)?;
+        let repaired = crate::db::mailbox::backfill(conn, true)?;
+        if !repaired.is_empty() {
+            stats.changed_threads.extend(repaired);
+            stats.changed_threads.sort_unstable();
+            stats.changed_threads.dedup();
+        }
+        stats
     } else {
         bulk_initial_index(conn, &root, config, &on_progress)?
     };
@@ -277,6 +284,7 @@ fn insert_message_with_tags(
     ])?;
     insert_file_row(tx, item, db_id)?;
     insert_fts_row(tx, db_id, &item.parsed)?;
+    crate::db::mailbox::store(tx, db_id, &item.parsed.mailboxes)?;
     let mut ins_tag =
         tx.prepare_cached("INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)")?;
     for tag in tags {
