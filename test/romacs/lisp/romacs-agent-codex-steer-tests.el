@@ -7,6 +7,7 @@
   (require 'romacs-agent-log-tests))
 (require 'romacs-agent-codex)
 (require 'romacs-agent-renew)
+(require 'romacs-agent-service-history)
 
 (defmacro romacs-agent-codex-steer-tests--chat (&rest body)
   "Run BODY in a chat drawing a Codex turn from journal records."
@@ -124,6 +125,62 @@
       (notify "item/started" "item" (romacs-mcp--object "type" "userMessage" "clientId" id))
       (notify "item/agentMessage/delta" "itemId" "b" "delta" "New reply")
       (should (string-match-p "Partial reply\n+.*Combine them\n+New reply" (romacs-agent-log-test-page))))))
+
+(ert-deftest romacs-agent-codex-steer-keeps-both-requests-for-replay ()
+  (romacs-agent-codex-steer-tests--chat
+    (ignore #'steer)
+    (let* ((dir (make-temp-file "steer-replay-" t)) (journal (expand-file-name "journal.jsonl" dir)) handle)
+      (setf (romacs-agent-dir session) dir)
+      (unwind-protect
+          (progn
+            (with-temp-file journal
+              (cl-flet ((line (n key value)
+                          (insert (json-serialize (romacs-mcp--object key value "seq" n "t" n)) "\n")))
+                (dolist (n '(1 2 3))
+                  (let* ((method (if (= n 1) "turn/start" "turn/steer"))
+                         (id (format "%s:%d" method n))
+                         (params (romacs-mcp--object "input" (vector (romacs-mcp--object "type" "text" "text" id)))))
+                    (unless (= n 1) (puthash "clientUserMessageId" id params))
+                    (line n "in" (romacs-mcp--object "method" method "id" id "romacsRequest" n "params" params))))
+                (dolist (n '(2 3))
+                  (let ((item (romacs-mcp--object "type" "userMessage" "clientId" (format "turn/steer:%d" n))))
+                    (line (+ 2 n) "out" (romacs-mcp--object "method" "item/started" "params" (romacs-mcp--object "item" item)))))))
+            (setq handle (romacs--harness-log-open (list journal) 'journal))
+            (let* ((page (romacs-agent-events-journal-read-page session handle '(1 524288 4194304)))
+                   (records (romacs-agent-events-journal-records (plist-get page :items))))
+              (should (equal (mapcar (lambda (r) (gethash "seq" r)) records) '(1 2 3 4 5))))
+            (should (= (romacs-agent-service-history--turn-start session 5) 1)))
+        (when handle (romacs--harness-log-close handle))
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-codex-steer-keeps-peer-attribution-on-interruption ()
+  (romacs-agent-codex-steer-tests--chat
+    (ignore #'steer)
+    (let* ((line (romacs-agent--codex-input session "Peer envelope" 2))
+           (sender (romacs-mcp--object "session" "s" "name" "Peer"))
+           (message (romacs-mcp--object "id" "m1" "kind" "tell" "text" "Check tests" "from" sender)))
+      (puthash "romacsRequest" 2 line)
+      (puthash "romacsMessages" (vector message) line)
+      (feed "in" line)
+      (feed "out" (romacs-mcp--object "id" (gethash "id" line) "result" (romacs-mcp--object "turnId" "t")))
+      (notify "turn/completed" "turn" (romacs-mcp--object "id" "t" "status" "interrupted"))
+      (should (string-match-p "Peer.*unconfirmed.*Check tests" (buffer-string)))
+      (should-not (string-search "Peer envelope" (buffer-string))))))
+
+(ert-deftest romacs-agent-codex-steer-echo-after-an-empty-interruption ()
+  (romacs-agent-codex-steer-tests--chat
+    (ignore #'steer)
+    (let ((line (romacs-agent--codex-input session "Try later" 2)))
+      (puthash "romacsRequest" 2 line)
+      (feed "in" line)
+      (notify "turn/completed" "turn" (romacs-mcp--object "id" "t" "status" "interrupted"))
+      (should (eq (car (romacs-agent-log--doing session)) 'idle))
+      (should-not (string-match-p "interrupted.*Interrupted" (buffer-string)))
+      (feed "out" (romacs-mcp--object "id" (gethash "id" line) "result" (romacs-mcp--object "turnId" "t")))
+      (should (equal (car romacs-agent-log--prompts) "Try later"))
+      (should (string-search "Try later · unconfirmed" (buffer-string)))
+      (should-not romacs-agent-log-work--now)
+      (should-not (eq (romacs-agent-state session) 'running)))))
 
 (provide 'romacs-agent-codex-steer-tests)
 ;;; romacs-agent-codex-steer-tests.el ends here

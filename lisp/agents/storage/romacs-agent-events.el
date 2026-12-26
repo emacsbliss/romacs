@@ -287,7 +287,7 @@ to replay: a line's JSON hash table, a record too long to read its
                          (let* ((record (ignore-errors (json-parse-string text)))
                                 (inp (and (hash-table-p record) (gethash "in" record))))
                            (and (hash-table-p inp)
-                                (or (romacs-agent--record-request record)
+                                (or (romacs-agent--turn-request record)
                                     (member (gethash "method" inp) '("session/prompt" "turn/start"))
                                     (and (equal (gethash "type" inp) "user")
                                          (gethash "message" inp)))
@@ -346,7 +346,7 @@ SQLite's last turns are read first, then its journal past them."
   (cl-some (lambda (item)
              (and (eq (car-safe item) 'line) (string-search "\"romacsRequest\"" (nth 3 item))
                   (let ((record (ignore-errors (json-parse-string (nth 3 item)))))
-                    (and (hash-table-p record) (romacs-agent--record-request record)))))
+                    (and (hash-table-p record) (romacs-agent--turn-request record)))))
            items))
 
 (defun romacs-agent-events-notes (session type &optional end)

@@ -101,6 +101,12 @@ event carries them: plists of :path :kind (image or file) :alt :size
   (let ((in (gethash "in" record)))
     (and (hash-table-p in) (gethash "romacsRequest" in))))
 
+(defun romacs-agent--turn-request (record)
+  "Return RECORD's numbered request if it can start a replay.
+A Codex steer belongs to the turn that was already in progress."
+  (when-let* ((request (romacs-agent--record-request record)))
+    (unless (equal (gethash "method" (gethash "in" record)) "turn/steer") request)))
+
 (defun romacs-agent--note-p (record type)
   "Whether RECORD is a journal note of TYPE."
   (let ((note (gethash "note" record)))

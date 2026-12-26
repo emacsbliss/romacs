@@ -130,9 +130,7 @@ that goes on is seen to once, after them."
                       (when-let* ((counts (and live (romacs-agent-log-tally-counts (romacs-agent-log-work-tally work)))))
                         (concat "  " counts))
                       " "))
-            (if (or (not live) (romacs-agent-log-work-folds work))
-                (romacs-ui-rule :align-to 'right :meta (romacs-agent-log-work-facts work))
-              " "))))
+            (romacs-ui-rule :align-to 'right :meta (romacs-agent-log-work-facts work)))))
 
 (defun romacs-agent-log-work--put-heading (work)
   "Write WORK's line anew.  Its line break stays, and what follows its place."
@@ -151,19 +149,19 @@ that goes on is seen to once, after them."
     (add-text-properties 0 1 '(romacs-agent-log-entry work) line)
     (propertize line 'romacs-agent-log-work work)))
 
-(defun romacs-agent-log-work--begin ()
-  "Begin a turn at the transcript's end, over the prompts shown ahead: they
-were sent while it goes on."
+(defun romacs-agent-log-work--begin (event)
+  "Begin EVENT's turn above any prompts shown ahead."
   (romacs-agent-log--close-stream)
   (if (seq-some #'romacs-agent-log-ahead-start romacs-agent-log--drawn-ahead)
-      (romacs-agent-log-ahead-over (romacs-agent-log-work--begin-at-end))
-    (romacs-agent-log-work--begin-at-end)))
+      (romacs-agent-log-ahead-over (romacs-agent-log-work--begin-at-end event))
+    (romacs-agent-log-work--begin-at-end event)))
 
-(defun romacs-agent-log-work--begin-at-end ()
-  "Put the line of a turn that begins, and have it be the one under way."
+(defun romacs-agent-log-work--begin-at-end (event)
+  "Put EVENT's turn heading at the end of the transcript."
   (romacs-agent-log--apart)
   (let ((work (romacs-agent-log-work--make :head (copy-marker romacs-agent-log--end) :cut (not romacs-agent-log-work--led)
-                                           :leads romacs-agent-log-work--loose)))
+                                           :leads romacs-agent-log-work--loose
+                                           :facts (when-let* ((time (plist-get event :time))) (format-time-string "%H:%M" time)))))
     (romacs-agent-log--put (concat (romacs-agent-log-work--line work) "\n" (propertize "\n" 'romacs-agent-decor t)))
     (setq romacs-agent-log-work--now work romacs-agent-log-work--led t romacs-agent-log-work--loose nil)))
 
@@ -450,11 +448,12 @@ before, until something says otherwise."
           ;; A page begins at what woke the agent, and says no end of the turn before.
           ((eq type 'arrival) (setq romacs-agent-log-work--led t romacs-agent-log-work--loose nil))
           ((pcase type
-             ('input t)
+             ('input (not (and (plist-get event :unconfirmed) (memq romacs-agent-log--root-kind '(turn interrupted)))))
+             ('done (or midway (plist-get event :interrupted)))
              ((or 'delta 'thinking) (not (string-blank-p (or (plist-get event :text) ""))))
              ('tool (or midway (eq (plist-get event :state) 'started)))
-             ((or 'done 'steps 'plan 'approval 'answered 'attributed 'error) midway))
-           (romacs-agent-log-work--begin)))))
+             ((or 'steps 'plan 'approval 'answered 'attributed 'error) midway))
+           (romacs-agent-log-work--begin event)))))
 
 (defun romacs-agent-log-work-came (event call)
   "Take in EVENT, just drawn: what it did to its turn.  CALL is the open

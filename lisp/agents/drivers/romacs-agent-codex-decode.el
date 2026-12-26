@@ -158,7 +158,7 @@ A success after turn end lacks evidence the steer reached the model."
       (setq patch (plist-put patch :owed (append (plist-get state :owed) (list (cons :turn steer))))))
     (append (cond ((and error steer)
                    (list (list :type 'status :text (format "Not steered (%s): queued to be sent as a new turn" error))))
-                  (late (list (list :type 'status :text (concat "Steer unconfirmed: " (plist-get event :text))))))
+                  (late (romacs-agent--unconfirmed-steers (list event))))
             (list (list :type 'handshake :state patch)))))
 
 (defun romacs-agent--codex-asked (state id method params)
