@@ -1356,6 +1356,18 @@ READ is the backend function reading it."
                        (list (format "Drop worktree %s with 1 commit no branch has, 1 changed or untracked files and every ignored file (build outputs)? "
                                      name))))))))
 
+(ert-deftest vc-ops-worktree-remove-refused-once-it-would-lose-commits ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (vc-ops-tests--commit tree "b.txt" "b\n" "work")
+      (vc-ops-tests--git tree "branch" "keeps")
+      (should (string-match-p "left alone"
+                              (or (vc-ops-tests--do (lambda (_) (vc-ops-tests--git root "branch" "-D" "keeps") t)
+                                                    #'vc-ops-worktree-remove tree)
+                                  "")))
+      (should (file-exists-p tree)))))
+
 (ert-deftest vc-ops-drop-deletes-a-branch-only-from-the-commit-chosen ()
   (vc-ops-tests--with-repo
     (let ((first (vc-ops-tests--head root)))

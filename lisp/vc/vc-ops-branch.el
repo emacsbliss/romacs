@@ -161,10 +161,10 @@ since the reflog that names them goes too."
   (if (plist-get entry :branch) (funcall then 0)
     (vc-ops-step finish root 'ops-loose-commits (plist-get entry :head) (vc-ops-then finish then))))
 
-(defun vc-ops--remove-as-asked (root path entry files here finish then)
+(defun vc-ops--remove-as-asked (root path entry files loose here finish then)
   "Remove the worktree at PATH of ROOT's repository if FILES are still the
-changed ones and, looked at last, it is as ENTRY says
-\(`vc-ops--worktree-entry', HERE too); then THEN."
+changed ones, it is as ENTRY says (`vc-ops--worktree-entry', HERE too)
+and, looked at last, LOOSE commits still go with it; then THEN."
   (vc-ops-step
    finish path 'ops-worktree-changes
    (vc-ops-then
@@ -176,7 +176,13 @@ changed ones and, looked at last, it is as ENTRY says
         (vc-ops--worktree-entry
          root path entry here finish
          (lambda (_entry)
-           (vc-ops-step finish root 'ops-worktree-remove path (vc-ops-after finish then) :force (and files t)))))))))
+           (vc-ops--loose-commits
+            root entry finish
+            (lambda (now)
+              (if (/= now loose)
+                  (funcall finish (format "%s now has %s no branch has; left alone"
+                                          (abbreviate-file-name path) (romacs-counted now "commit")))
+                (vc-ops-step finish root 'ops-worktree-remove path (vc-ops-after finish then) :force (and files t))))))))))))
 
 (defun vc-ops--remove-step (root path expect here question finish then)
   "Remove the worktree at PATH of ROOT's repository, as EXPECT says it is,
@@ -196,7 +202,7 @@ meanwhile.  Then THEN."
           root entry finish
           (lambda (loose)
             (vc-ops-ask finish (funcall question (length files) loose)
-                        (lambda () (vc-ops--remove-as-asked root path entry files here finish then)))))))))))
+                        (lambda () (vc-ops--remove-as-asked root path entry files loose here finish then)))))))))))
 
 (defun vc-ops-worktree-remove (path &optional expect)
   "Remove the worktree at PATH after asking, with every file in it: the
