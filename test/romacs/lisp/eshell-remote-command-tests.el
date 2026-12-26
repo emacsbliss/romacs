@@ -295,6 +295,12 @@ Do so for commands evaluated by a program, then for typed ones."
       (should (equal (eshell-remote-command-tests--names default-directory "*printf /tmp/x > /dev/delete")
                      '("/mock:local:/tmp/x"))))))
 
+(ert-deftest eshell-remote-command-lisp-grep-searches-the-host ()
+  (eshell-remote-command-tests--with-mock-dir
+    (write-region "text\n" nil (concat tmp "/file") nil 'silent)
+    (should (equal (eshell-remote-command-tests--meant-by 'find-file-noselect 0 (format "eshell-poor-mans-grep (list \"text\" \"%s/file\")" tmp))
+                   (list (concat default-directory "file"))))))
+
 (defun eshell-remote-command-tests--complete (&rest commands)
   "Complete COMMANDS in an Eshell; return them and the names looked up."
   (let ((asked nil) (complete (symbol-function 'completion-file-name-table)))

@@ -4077,7 +4077,8 @@ t when called interactively."
     nil                                 ; temp-file-name
     nil                                 ; delete
     t))                                 ; msg
-  (setq process (or process (python-shell-get-process-or-error msg)))
+  (setq process (or process (python-shell-get-process-or-error msg))
+        file-name (expand-file-name file-name))
   (with-current-buffer (process-buffer process)
     (unless (or temp-file-name
                 (string= (file-remote-p file-name)
