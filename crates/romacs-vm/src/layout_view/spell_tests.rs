@@ -55,7 +55,7 @@ fn spelling_tracks_bare_faces_remapping_filters_and_overlays() {
     vm.eval_source("(setq romacs-spell-include-faces '(comment))").unwrap();
     assert!(compare(&mut vm, 10..16));
     vm.eval_source(r#"(put-text-property 11 16 'face "tall")"#).unwrap();
-    assert!(compare(&mut vm, 10..16), "a bare string paints in the default face");
+    assert!(!compare(&mut vm, 10..16), "a string paints in the face it names");
     vm.eval_source(r"(set-text-properties 11 16 nil)
         (setq char-property-alias-alist '((face font-lock-face)))
         (put-text-property 11 16 'font-lock-face '(comment))").unwrap();

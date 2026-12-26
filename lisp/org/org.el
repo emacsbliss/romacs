@@ -6688,9 +6688,8 @@ Return nil before first heading."
 	      (tags (and (not no-tags) (match-string 5))))
           ;; Restore cleared optimization.
           (org-fold-core-update-optimization (match-beginning 0) (match-end 0))
-	  (mapconcat #'identity
-		     (delq nil (list todo priority headline tags))
-		     " "))))))
+          (org-display--heading-text
+           (mapconcat #'identity (delq nil (list todo priority headline tags)) " ")))))))
 
 (defun org-heading-components ()
   "Return the components of the current heading.

@@ -48,13 +48,17 @@ pub const BYTES_UPLOADED: &str = "render.bytes-uploaded";
 /// Instructions inside `Queue::submit`: wgpu's own and the driver's.
 pub const SUBMIT_INSTRUCTIONS: &str = "render.submit-instructions";
 
+/// Color passes begun, regardless of how many frames draw into each.
+pub const COLOR_PASSES: &str = "render.color-passes";
+
 /// Every count above.
-pub const COUNTS: [&str; 15] = [
+pub const COUNTS: [&str; 16] = [
     ROWS_TESSELLATED,
     ROWS_REUSED,
     CURSOR_ROWS,
     ROOT_REPLAYS,
     CHILD_REPLAYS,
+    COLOR_PASSES,
     ROWS_CACHE_BYTES,
     SURFACE_REPAINTS,
     GLYPHS_WALKED,

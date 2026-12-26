@@ -9,6 +9,7 @@
 
 (require 'ert)
 (require 'romacs-theme)
+(require 'romacs-document-faces)
 
 (defconst romacs-theme-test--fixtures
   (expand-file-name "../../romacs-face/tests/gnu/fixtures/" (file-name-directory load-file-name))
@@ -52,11 +53,22 @@ glyphs derived from the interface's error, warning and info colours by
     (sort out (lambda (a b) (string< (car a) (car b))))))
 
 (defun romacs-theme-test--expected (face attributes default)
-  "Normalise GNU ATTRIBUTES for FACE against DEFAULT without Org's bands.
+  "Normalise GNU ATTRIBUTES for FACE against DEFAULT for Romacs.
 Rum uses a rounded code surface (VM2-BLOCK).  The block and its inline
-child lose the background, and delimiters also lose the line extension."
+child lose the background, and delimiters also lose the line extension.
+Org headings use the document scale and accent shared with Markdown."
   (let ((expected (romacs-theme-test--normalise attributes default)))
     (cond
+     ((eq face 'org-document-title)
+      '((:foreground . "#e8d8b3") (:height . 1.6)
+        (:inherit romacs-document-title-size romacs-document-title) (:weight . bold)))
+     ((eq face 'org-level-1)
+      '((:foreground . "#5b9bd5") (:height . 1.2)
+        (:inherit romacs-document-entry-size romacs-document-accent) (:weight . ultrabold)))
+     ((eq face 'org-level-2)
+      '((:height . 1.1) (:inherit romacs-document-subheading-size romacs-document-text) (:weight . semibold)))
+     ((memq face '(org-level-3 org-level-4 org-level-5 org-level-6 org-level-7 org-level-8))
+      '((:inherit . romacs-document-text) (:weight . bold)))
      ((memq face '(org-block org-inline-src-block))
       (remove '(:background . "#2f0c3f") expected))
      ((memq face '(org-block-begin-line org-block-end-line))

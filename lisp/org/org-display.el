@@ -9,7 +9,6 @@
 (defvar org-hide-emphasis-markers)
 (defvar-local org-display--active nil)
 (defvar-local org-display--hide-markers nil)
-(defvar-local org-display--remaps nil)
 (defvar org-presentation-blocks--editing)
 
 (defun org-display--set (option value)
@@ -29,46 +28,6 @@ apply a local change in an existing buffer."
   :initialize #'custom-initialize-default
   :set #'org-display--set
   :safe #'booleanp)
-
-(defface org-display-level-1 '((t))
-  "What a styled buffer's level 1 headings take over their theme's face:
-nothing, or the kit's accent where the theme draws level 1 in plain text
-or near error red (`org-display--lead').")
-
-(defface org-display-level-2 '((t))
-  "What a styled buffer's level 2 headings take over their theme's face:
-nothing, or a calm non-error secondary accent (`romacs-ui-info') when
-the theme draws level 2 near error red (`org-display--lead').")
-
-(defun org-display--near-error-p (colour err)
-  "Return non-nil when COLOUR lies within 35 degrees of ERR in Oklch."
-  (let ((h1 (and colour (romacs-ui-faces--hue colour)))
-        (he (and err (romacs-ui-faces--hue err))))
-    (and h1 he (not (romacs-ui-faces--apart-p h1 (list he) 35)))))
-
-(defun org-display--lead (&rest _)
-  "Harmonize `org-display-level-1' and `org-display-level-2'
-off plain-text or error-red theme slots so headings stay calm and cohesive."
-  (when (facep 'org-level-2)
-    (let* ((hex (lambda (face) (romacs-color-hex (face-foreground face nil t))))
-           (text (funcall hex 'default))
-           (l1 (funcall hex 'org-level-1))
-           (l2 (funcall hex 'org-level-2))
-           (err (funcall hex 'error))
-           (spec1 (if (and text
-                           (or (and (equal l1 text) (not (equal l2 text)))
-                               (org-display--near-error-p l1 err)))
-                      '((t :inherit romacs-ui-accent :weight bold))
-                    '((t))))
-           (spec2 (if (and l2 err (org-display--near-error-p l2 err))
-                      '((t :inherit romacs-ui-info :weight semibold))
-                    '((t :weight semibold)))))
-      (unless (equal spec1 (get 'org-display-level-1 'face-defface-spec))
-        (face-spec-set 'org-display-level-1 spec1 'face-defface-spec))
-      (unless (equal spec2 (get 'org-display-level-2 'face-defface-spec))
-        (face-spec-set 'org-display-level-2 spec2 'face-defface-spec)))))
-
-(add-hook 'romacs-chrome-faces-functions #'org-display--lead)
 
 (defun org-presentation--local-faces ()
   "Make inherited face entries private before remapping them in place."
@@ -91,16 +50,17 @@ off plain-text or error-red theme slots so headings stay calm and cohesive."
               (get 'org-hide-emphasis-markers 'customized-value))
     (setq-local org-hide-emphasis-markers t)
     (setq org-display--hide-markers t))
-  (org-display--lead)
-  (setq org-display--remaps
-        (list (face-remap-add-relative 'org-level-1 'org-display-level-1)
-              (face-remap-add-relative 'org-level-2 'org-display-level-2)))
   (org-presentation-blocks--reveal)
   (add-hook 'post-command-hook #'org-presentation-blocks--reveal nil t)
   (org-display-items--setup)
   (org-display-headings--setup)
   (org-table-display--setup)
   (save-restriction (widen) (font-lock-flush)))
+
+(defun org-display--heading-text (text)
+  "Remove source line layout from the fresh heading string TEXT."
+  (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block) text)
+  text)
 
 (defun org-display--clear (beg end)
   "Remove only our decorations between BEG and END."
@@ -122,8 +82,6 @@ off plain-text or error-red theme slots so headings stay calm and cohesive."
     (unless (and (buffer-base-buffer)
                  (buffer-local-value 'org-display--active (buffer-base-buffer)))
       (with-silent-modifications (org-display--clear (point-min) (point-max))))
-    (mapc #'face-remap-remove-relative org-display--remaps)
-    (setq org-display--remaps nil)
     (when org-display--hide-markers
       (kill-local-variable 'org-hide-emphasis-markers)
       (setq org-display--hide-markers nil))

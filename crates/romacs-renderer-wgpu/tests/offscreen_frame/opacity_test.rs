@@ -268,7 +268,7 @@ fn mandatory_child_picture_refusal_is_typed_and_recovers_after_lease_release() {
     let mut child = blank_frame();
     child.background = Color::GREEN;
     child.background_alpha = 0.5;
-    let draw = |h: &mut Harness, child: &FrameGlyphBuffer| {
+    let draw = |h: &mut Harness, child: &FrameGlyphBuffer, alpha| {
         h.renderer.render_child_frame(
             &h.view,
             child,
@@ -284,12 +284,12 @@ fn mandatory_child_picture_refusal_is_typed_and_recovers_after_lease_release() {
             0,
             0.0,
             0.0,
-            1.0,
+            alpha,
         )
     };
     let view = h.view.clone();
     render(&mut h, &parent, &view);
-    draw(&mut h, &child).unwrap();
+    draw(&mut h, &child, 0.5).unwrap();
     let normal = read_back(&h);
     let held = h
         .renderer
@@ -299,18 +299,32 @@ fn mandatory_child_picture_refusal_is_typed_and_recovers_after_lease_release() {
     render(&mut h, &parent, &view);
     let before = read_back(&h);
     assert!(
-        draw(&mut h, &child).is_err(),
+        draw(&mut h, &child, 0.5).is_err(),
         "mandatory refusal must reach caller"
     );
     assert_eq!(read_back(&h), before);
+    draw(&mut h, &child, 1.0).unwrap(); // Just its fill, even at half alpha.
+    let mixed = px(&read_back(&h), 48, 32);
+    assert!(mixed[1] > 0 && mixed[2] > 0 && mixed[3] == 255);
     child.background_alpha = 1.0;
-    draw(&mut h, &child).unwrap(); // positive opaque control needs no picture
+    draw(&mut h, &child, 1.0).unwrap();
     assert_eq!(px(&read_back(&h), 48, 32), [0, 255, 0, 255]);
+    // A replacement fill at zero alpha must not punch a hole in the
+    // parent. The contrasting frame background forces a face fill.
+    let mut ink = picture();
+    ink.background = Color::RED;
+    ink.background_alpha = 0.0;
+    let view = h.view.clone();
+    render(&mut h, &parent, &view);
+    draw(&mut h, &ink, 1.0).unwrap();
+    let data = read_back(&h);
+    assert!(opaque_text(&data) > 0);
+    assert!(data.chunks_exact(4).all(|p| p[3] == 255));
     drop(held);
     child.background_alpha = 0.5;
     let view = h.view.clone();
     render(&mut h, &parent, &view);
-    draw(&mut h, &child).unwrap();
+    draw(&mut h, &child, 0.5).unwrap();
     assert_eq!(read_back(&h), normal);
 }
 
