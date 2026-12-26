@@ -255,7 +255,7 @@ fn flush_bulk_batch(
         *next_msg_id += 1;
         seen.insert(item.name.clone(), (db_id, is_archive));
         stats.messages_added += 1;
-        insert_message_with_tags(&tx, db_id, &item, &tagger.tags(&item))?;
+        insert_message_with_tags(&tx, db_id, &key_of_before(&tx, &item.name)?, &item, &tagger.tags(&item))?;
     }
     tx.commit()?;
     Ok(())
@@ -273,6 +273,7 @@ pub(super) fn insert_file_row(tx: &Connection, item: &ParsedFile, msg_id: i64) -
 fn insert_message_with_tags(
     tx: &Connection,
     db_id: i64,
+    key: &str,
     item: &ParsedFile,
     tags: &[&str],
 ) -> Result<(), MailError> {
@@ -288,7 +289,7 @@ fn insert_message_with_tags(
     )?;
     ins_msg.execute(params![
         db_id,
-        key_of_before(tx, &item.name)?,
+        key,
         db_id,
         date,
         item.parsed.from_addr,
@@ -578,8 +579,9 @@ fn remove_file_entry(
 /// Refresh message `id` and its full text from a surviving copy.
 pub(super) fn read_again(tx: &Connection, id: i64, item: &mut ParsedFile) -> Result<Vec<i64>, MailError> {
     drop_authors(tx, &mut item.parsed)?;
+    let key: String = tx.query_row("SELECT message_id FROM messages WHERE id = ?1", [id], |r| r.get(0))?;
     delete_from(tx, id, &OF_FILE)?;
-    insert_message_with_tags(tx, id, item, &[])?;
+    insert_message_with_tags(tx, id, &key, item, &[])?;
     update_message_excluded_mask(tx, id)?;
     link(tx, id, item)
 }
@@ -646,7 +648,7 @@ pub(super) fn insert_incremental_file(
 pub(super) fn insert_new(tx: &Connection, item: &mut ParsedFile, tags: &[&str]) -> Result<Vec<i64>, MailError> {
     drop_authors(tx, &mut item.parsed)?;
     let id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM messages", [], |r| r.get(0))?;
-    insert_message_with_tags(tx, id, item, tags)?;
+    insert_message_with_tags(tx, id, &key_of_before(tx, &item.name)?, item, tags)?;
     link(tx, id, item)
 }
 
