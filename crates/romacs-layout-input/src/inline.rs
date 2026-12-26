@@ -181,7 +181,7 @@ fn nest(boxes: &mut [InlineBox]) {
     let mut open: Vec<usize> = vec![];
     for at in 0..boxes.len() {
         let Range { start, end } = boxes[at].bytes;
-        while open.pop_if(|&mut one| boxes[one].bytes.end <= start).is_some() {}
+        open.retain(|&one| boxes[one].bytes.end > start);
         let around = open.iter().map(|&one| &boxes[one]).filter(|one| one.keeps_room());
         let within = around.fold([false; 2], |[starts, stops], one| [starts || one.ends[0] && one.bytes.start == start, stops || one.ends[1] && one.bytes.end == end]);
         (boxes[at].within, boxes[at].around) = (within, open.last().copied());
@@ -191,7 +191,14 @@ fn nest(boxes: &mut [InlineBox]) {
         let (pad, [over, under]) = (boxes[at].room.pad, boxes[at].reach);
         let reach = [over.saturating_add(pad.top), under.saturating_add(pad.bottom)];
         boxes[at].reach = reach;
-        if let Some(around) = boxes[at].around { boxes[around].reach = std::array::from_fn(|side| boxes[around].reach[side].max(reach[side])); }
+        // To each box around it, up to the first that keeps room.
+        let mut around = boxes[at].around;
+        while let Some(on) = around {
+            around = boxes[on].around;
+            if boxes[on].bytes.end < boxes[at].bytes.end { continue; }
+            boxes[on].reach = std::array::from_fn(|side| boxes[on].reach[side].max(reach[side]));
+            if boxes[on].keeps_room() { break; }
+        }
     }
 }
 
@@ -242,6 +249,19 @@ mod tests {
         assert_eq!(line.beside(&(8..10), false, None), (0.0, 6.0));
         assert_eq!((line.ends(true), line.ends(false)), ((8.0, 8.0), (16.0, 8.0)));
         assert_eq!((line.boxes()[2].reach, line.boxes()[3].reach), ([8, 8], [2, 2]));
+    }
+
+    /// Defect: a box that only paints, from one box into the next, adding the
+    /// height of the two up.
+    #[test]
+    fn a_box_that_only_paints_joins_none() {
+        let boxes = [one(0..3, 2, 0), one(3..6, 2, 0), one(0..9, 1, 0), one(4..5, 3, 0)];
+        let (line, _) = Inline::new(&boxes);
+        for painted in [1..4, 2..9, 3..6] {
+            let (with, _) = Inline::new(&[&boxes[..], &[one(painted.clone(), 0, 0)]].concat());
+            assert_eq!(with.ends(true), line.ends(true), "{painted:?}");
+        }
+        assert_eq!(line.ends(true), (6.0, 6.0));
     }
 
     #[test]

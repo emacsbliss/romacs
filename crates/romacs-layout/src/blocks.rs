@@ -5,10 +5,9 @@ use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
 use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
-use crate::wrap::Lie;
-use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Inline, Sides, WindowSnapshot};
+use crate::wrap::{Lie, inline::Covered};
+use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Inline, Inlined, Sides, WindowSnapshot};
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// A placed row as a box needs it, in the frame's pixels.
@@ -34,8 +33,17 @@ pub(crate) struct Line {
     pub(crate) parts: Option<Parts>,
 }
 
-/// The boxes on parts of a line, and those of them on one row.
-pub(crate) struct Parts { pub(crate) line: Arc<Inline>, pub(crate) blocks: Arc<[usize]>, pub(crate) on: Rc<Lie> }
+/// The boxes on parts of a line, and those of them on one row, each with the
+/// block it is of and in the order of those.
+pub(crate) struct Parts { line: Arc<Inline>, on: Vec<(usize, Covered)> }
+
+impl Parts {
+    pub(crate) fn new(line: &Inlined, row: &Lie) -> Self {
+        let mut on: Vec<_> = row.boxes.iter().map(|&on| (line.blocks[on.at], on)).collect();
+        on.sort_by_key(|on| on.0);
+        Self { line: line.boxes.clone(), on }
+    }
+}
 
 /// Where the part of a block is on a line, from its left to its right and its
 /// top to its bottom, and at which sides it goes on.
@@ -46,7 +54,8 @@ impl Line {
     fn part(&self, at: usize) -> Option<impl Iterator<Item = Part>> {
         let parts = self.parts.as_ref()?;
         let (top, bottom) = (self.top + self.room.over, self.bottom - self.room.under);
-        Some(parts.on.boxes.iter().filter(move |on| parts.blocks[on.at] == at).map(move |on| {
+        let from = parts.on.partition_point(|on| on.0 < at);
+        Some(parts.on[from..].iter().take_while(move |on| on.0 == at).map(move |(_, on)| {
             let [over, under] = parts.line.boxes()[on.at].reach.map(f32::from);
             Part { across: (self.origin + on.left, self.origin + on.right), down: (top - over, bottom + under), open: on.open }
         }))
@@ -90,10 +99,10 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
         let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
         if first >= end { continue; }
-        let mut add = |bounds: Rect, open: [bool; 2]| {
+        let mut add = |bounds: Rect, open: [bool; 2], railed: bool| {
             let (bounds, clip) = cut(bounds, open, block.radius, area);
             let mut made = text_block(snapshot, block, window, bounds, clip);
-            if open[0] { made.rail = None; }
+            if !railed { made.rail = None; }
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
         if block.extent == Extent::Inline {
@@ -101,11 +110,13 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
                 if let Some(parts) = line.part(number) {
                     // One without room looks the same on every line.
                     let has_room = block.room != BoxRoom::default();
-                    for Part { across, down, open } in parts { add(grown(block.bleed, across, down), open.map(|open| open && has_room)); }
+                    for Part { across, down, open } in parts {
+                        add(grown(block.bleed, across, down), open.map(|open| open && has_room), !has_room || !open[0] && line.bytes.start <= block.bytes.start);
+                    }
                     continue;
                 }
                 for (left, right) in runs(line, at, &block.bytes, edge)? {
-                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)), [false; 2]);
+                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)), [false; 2], true);
                 }
             }
             continue;

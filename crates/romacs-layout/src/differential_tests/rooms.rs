@@ -81,6 +81,12 @@ fn window(rng: &mut Rng) -> WindowSnapshot {
     window.bidi = if rng.chance(20) { BidiPolicy::fixed(rng.chance(50)) } else { BidiPolicy::default() };
     if rng.chance(60) { nest(rng, &text, 0..text.len(), 0, &mut window.blocks); }
     if rng.chance(50) { parts(rng, &text, 0..text.len(), 3, &mut window.blocks); }
+    // Overlays that only paint, from one box into another.
+    for _ in 0..rng.below(4) {
+        let from = text.floor_char_boundary(rng.below(text.len() + 1));
+        let bytes = from..text.ceil_char_boundary((from + 1 + rng.below(9)).min(text.len()));
+        if !bytes.is_empty() { window.blocks.push(Block { face: Some(FaceHandle(1)), depth: 4, ..chip(bytes, BoxRoom::default()) }); }
+    }
     window.blocks.sort_by_key(|block| block.depth);
     if rng.chance(30) {
         let mark = |text: &str| Some(std::sync::Arc::new(Prefix::Text(text.chars().map(|ch| (ch, FaceHandle(1))).collect())));
@@ -142,6 +148,8 @@ fn a_box_on_part_of_a_line_holds_its_letters_alone() {
             for glyph in frame.rows.glyphs() {
                 let (FrameGlyph::Char { x, y, width, height, byte: Some(byte), .. } | FrameGlyph::Shaped { x, y, width, height, byte: Some(byte), .. }) = glyph else { continue };
                 let middle = (x + width / 2.0, y + height / 2.0);
+                // A header line may hide half of the first row.
+                if middle.1 < ends[0].origin_y { continue; }
                 let Some(row) = ends[0].rows.iter().find(|row| row.y + ends[0].origin_y <= middle.1 && middle.1 < row.y + ends[0].origin_y + row.height) else { continue };
                 let byte = row.start + byte as usize;
                 let Some(char) = window.text.utf8[byte..].chars().next().filter(|char| char.is_alphabetic() && width >= 1.0) else { continue };
@@ -149,7 +157,7 @@ fn a_box_on_part_of_a_line_holds_its_letters_alone() {
                 // Where its line goes on, a box reaches past what shows of it.
                 let over = frame.blocks.iter().any(|block| block.bounds.y <= middle.1 && middle.1 < block.bounds.bottom()
                     && [block.bounds, block.clip].iter().all(|on| on.x <= middle.0 && middle.0 < on.right()));
-                assert_eq!(inside, over, "seed {seed}: {char:?} at {x} {y} of {on:?}, boxes {:?}", frame.blocks.iter().map(|block| block.bounds).collect::<Vec<_>>());
+                assert_eq!(inside, over, "seed {seed}: {char:?} at {x} {y} of {on:?}, boxes {:?}", frame.blocks.iter().map(|block| (block.bounds, block.clip)).collect::<Vec<_>>());
                 if inside { held += 1; hebrew += u32::from(char > '\u{590}' && char < '\u{600}'); } else { apart += 1; }
             }
             window.blocks[at].face = None;
@@ -292,13 +300,13 @@ fn the_room_of_a_chip_never_takes_the_last_cell() {
     }
 }
 
-/// A chip on some words of a few rows of a narrow window, over which it has more
-/// room than under them, as they are drawn.
-fn a_long_chip() -> romacs_display_protocol::FrameGlyphBuffer {
-    let mut window = plain("some words that go on for a few rows of a narrow window\n");
+/// A chip on some words of TEXT, a few rows of a narrow window, over which it has
+/// more room than under them, as they are drawn.
+fn a_long_chip(text: &str) -> romacs_display_protocol::FrameGlyphBuffer {
+    let mut window = plain(text);
     window.width = 160;
     window.line_numbers = Some(LineNumbers { columns: 4, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, "  1 ".into(), false)] });
-    window.blocks = vec![Block { rail: Some(FaceHandle(1)), edge: true, radius: 0.0, ..chip(5..40, BoxRoom { pad: Sides { left: 2, top: 12, right: 2, bottom: 2 }, ..BoxRoom::default() }) }];
+    window.blocks = vec![Block { rail: Some(FaceHandle(1)), edge: true, radius: 0.0, ..chip(text.floor_char_boundary(5)..text.len() - 5, BoxRoom { pad: Sides { left: 2, top: 12, right: 2, bottom: 2 }, ..BoxRoom::default() }) }];
     let Ok((frame, _)) = crate::test_fonts::engine().layout_frame(&std::rc::Rc::new(frame(vec![window])), 1, None) else { panic!("the window is refused") };
     frame
 }
@@ -306,14 +314,17 @@ fn a_long_chip() -> romacs_display_protocol::FrameGlyphBuffer {
 /// Defect: a number at the top of its row, where the text is under a chip's pad.
 #[test]
 fn a_number_stands_with_the_text_of_a_line_with_a_chip() {
-    let frame = a_long_chip();
+    let frame = a_long_chip("some words that go on for a few rows of a narrow window\n");
     let y_of = |wanted: char| frame.glyphs().find_map(|glyph| match glyph { FrameGlyph::Char { char, y, .. } if char == wanted => Some(y), _ => None });
     assert_eq!((y_of('1'), y_of('s')), (Some(12.0), Some(12.0)));
 }
 
-/// Defect: a rail on each row that a chip goes on to.
+/// Defect: a rail on each row that a chip goes on to, and in a line read from the
+/// right, where the last of them has its left end.
 #[test]
 fn a_rail_is_where_its_chip_starts_alone() {
-    let rails: Vec<_> = a_long_chip().blocks.iter().map(|block| block.rail.is_some()).collect();
-    assert!(rails.len() > 2 && rails[0] && !rails[1..].contains(&true), "{rails:?}");
+    for (text, starts) in [("some words that go on for a few rows of a narrow window\n", true), ("אבגד הוזח טיכל מנסע פצקר שתאב גדהו זחטי כלמנ סעפצ\n", false)] {
+        let rails: Vec<_> = a_long_chip(text).blocks.iter().map(|block| block.rail.is_some()).collect();
+        assert!(rails.len() > 2 && rails[0] == starts && !rails[1..].contains(&true), "{rails:?}");
+    }
 }

@@ -73,7 +73,8 @@ nothing to draw is a margin.  An inline box with either stays whole on one
 row, and its :gap over and under it lies between the rows of its line.  A
 selection keeps no room.  The box of an overlay is drawn in place of the
 text's boxes under it, whose room stays: no text moves unless that box has
-a :pad or a :gap of its own, which then counts instead.  A `:align-to' counts from the inside of the room."
+a :pad or a :gap of its own, which then counts instead.  A `:align-to'
+counts from the inside of the room."
   (cons 'romacs-block look))
 
 (defun romacs-ui-block (text &rest look)

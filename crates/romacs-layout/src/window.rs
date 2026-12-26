@@ -197,7 +197,7 @@ impl Placed {
             room: crate::blocks::Around { sides, over, under },
             origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
             row: row.ops.clone(), reordered: row.lie.as_ref().is_some_and(|lie| lie.spans.is_some()),
-            parts: inline.zip(row.lie.clone()).map(|(line, on)| crate::blocks::Parts { line: line.boxes.clone(), blocks: line.blocks.clone(), on }),
+            parts: inline.zip(row.lie.as_deref()).map(|(line, row)| crate::blocks::Parts::new(line, row)),
         }
     }
 }
