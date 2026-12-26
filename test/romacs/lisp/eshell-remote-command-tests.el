@@ -4,9 +4,11 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'ert)
 (require 'tramp)
 (require 'eshell)
+(require 'esh-proc)
 
 (defconst eshell-remote-command-tests--marker-script
   "printf '%s|%s' \"$INSIDE_EMACS\" \"$ESHELL_REMOTE_TEST_LOCAL\""
@@ -55,6 +57,20 @@
         (accept-process-output proc 0.05))
       (should (eq (process-status proc) 'exit))
       (should (equal out (eshell-remote-command-tests--expected))))))
+
+(ert-deftest eshell-remote-command-kill-signals-on-the-host ()
+  "In a remote directory `kill' never signals the local process of that id."
+  (eshell-remote-command-tests--with-mock-dir
+    (let ((process (let ((default-directory "/")) (make-process :name "sleeper" :command '("sleep" "60") :noquery t)))
+          (here nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'internal-default-signal-process) (lambda (&rest args) (push args here) 0)))
+            (eshell/kill "-TERM" (process-id process))
+            (with-timeout (5) (while (process-live-p process) (accept-process-output process 0.05)))
+            (should-not here)
+            (should (equal (list (process-status process) (process-exit-status process)) '(signal 15)))
+            (should-error (eshell/kill "-TERM" 999999999)))
+        (when (process-live-p process) (kill-process process))))))
 
 (ert-deftest eshell-remote-command-local-prefix-runs-locally ()
   "\"/local:\" names Eshell's local host from a local or remote directory."

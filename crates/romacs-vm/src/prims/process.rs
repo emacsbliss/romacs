@@ -330,6 +330,10 @@ impl SignalTarget {
 defsubr! { name = "internal-default-signal-process", gnu = "process.c:7365", effect = Global,
 fn internal_default_signal_process(cx, process: Value, sigcode: Value; optional remote: Value) {
     let Some(target) = signal_target(cx, process)? else { return Ok(Value::NIL); };
+    // The id is another host's: here it may be any process.
+    if remote != Value::NIL && let SignalTarget::Pid(pid) = target {
+        return Err(Fault::Error(format!("Cannot signal process {pid} on another host")));
+    }
     let signo = super::system_process::signal_number(cx, sigcode)?;
     let result = if target.send(cx, signo)? { 0 } else { -1 };
     Ok(Value::expect_fixnum(result))

@@ -1,4 +1,4 @@
-//! An absolute name without a host is a local file, whatever the directory.
+//! What is named without a host is local, and what is not local stays alone.
 use romacs_vm::Vm;
 include!("support/eval_or_error.rs");
 
@@ -18,4 +18,14 @@ fn an_absolute_name_in_a_remote_directory_is_local() {
             (expand-file-name "x")
             (expand-file-name "/mock:other:/x")))"#;
     assert_eq!(eval(&mut vm, source), r#"("/etc/hosts" "/etc/hosts" t "/mock:h:/tmp/x" "/mock:other:/x")"#);
+}
+
+/// The id may be anyone's here: this test's own process, say.
+#[test]
+fn a_process_id_of_another_host_is_not_signalled_here() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"(list (internal-default-signal-process (emacs-pid) 0)
+                          (condition-case err (internal-default-signal-process (emacs-pid) 0 "/ssh:h:") (error (car err))))"#;
+    assert_eq!(eval(&mut vm, source), "(0 error)");
 }
