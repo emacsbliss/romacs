@@ -74,7 +74,8 @@ nil while it is drawn.")
 (defconst romacs-mail-search-live-limit 200
   "Threads a search shows while its query is typed: the newest.")
 (defvar-local romacs-mail-search--on-reply nil
-  "Function told how many threads a reply found (nil after an error).")
+  "(QUERY . FUNCTION) to tell what the query being typed finds, or nil: how
+many threads, nil when not known, or the text of an error.")
 (defvar romacs-mail-search--preview nil
   "The search buffer shown while a query is typed, for the search to keep.")
 
@@ -150,6 +151,33 @@ they are asked again when their page is next read."
   "The (QUERY . FILTER) this list is asked for, else the one it shows."
   (or romacs-mail-search--pending (cons romacs-mail-search--query romacs-mail-search--filter)))
 
+(defun romacs-mail-search--query-wanted ()
+  "The whole query of this list, before its first answer and after a failed
+one too, or nil without any."
+  (or (car (romacs-mail-search--wanted)) romacs-mail-search--base-query))
+
+;; Rows and a count are only ever those of the query they answer.  A list has
+;; other rows than its own just while its query is asked.
+
+(defun romacs-mail-search--own-p ()
+  "Whether the rows shown are of this list's query, as it is narrowed: none
+are at first, and one typed starts with those of the query before it."
+  (and romacs-mail-search--source
+       (equal romacs-mail-search--query
+              (romacs-mail-find-combine-query (romacs-mail-search--base) romacs-mail-search--filter))))
+
+(defun romacs-mail-search--answered-p (query)
+  "Whether the list shows all that QUERY finds, and nothing asked since may
+still change that."
+  (and (equal romacs-mail-search--query query)
+       (not (or romacs-mail-search--before romacs-mail-search--partial
+                romacs-mail-search--pending romacs-mail-search--slot-dirty))))
+
+(defun romacs-mail-search--tell (query answer)
+  "Tell who types QUERY its ANSWER, as `romacs-mail-search--on-reply' takes it."
+  (when (equal query (car romacs-mail-search--on-reply))
+    (funcall (cdr romacs-mail-search--on-reply) answer)))
+
 (defun romacs-mail-search-filtered-p ()
   "The filter the current search buffer has or is asked for, or nil."
   (or romacs-mail-search--filter (cdr romacs-mail-search--pending) (romacs-list-rows-filter-text)))
@@ -224,7 +252,7 @@ list's filter stay.  The list is QUERY's once its rows show."
             romacs-mail-search--partial (and (integerp total) (> total romacs-mail-search-live-limit)))
       (romacs-mail-point-drawn)
       (force-mode-line-update))
-    (when romacs-mail-search--on-reply (funcall romacs-mail-search--on-reply total))
+    (romacs-mail-search--tell query total)
     (romacs-desktop-view-settle)))
 
 (defun romacs-mail-search--left (query)
@@ -253,14 +281,23 @@ Until they do, the list is no query's."
 the daemon's SQL for that."
   (and (stringp thread) name (caar (sqlite-select db thread (list name)))))
 
+(defun romacs-mail-search--start-over ()
+  "Make this list a new one of its query: it shows another's rows."
+  (let ((base romacs-mail-search--base-query))
+    (romacs-mail-search-mode)
+    (setq romacs-mail-search--base-query base)))
+
 (defun romacs-mail-search--handle-reply (query live filter result err)
   "Handle the current `search' reply RESULT/ERR for QUERY, LIVE, and FILTER."
   (setq romacs-mail-search--pending nil)
   (force-mode-line-update)
+  (when (and err live) (romacs-mail-search--tell query (romacs-mail-error-text err)))
+  (when (and err (not live) romacs-mail-search--source (not (romacs-mail-search--own-p)))
+    (romacs-mail-search--start-over))
   (cond
    ((romacs-mail-desktop-refused-p err (romacs-mail-index-db)
                                    (and (not live) (null romacs-mail-search--source) (equal query romacs-mail-search--base-query))))
-   ((and err live) (when romacs-mail-search--on-reply (funcall romacs-mail-search--on-reply nil)))
+   ((and err live))
    (err (romacs-mail--notify (format "Search error: %s" (romacs-mail-error-text err)) 'error)
         (let ((fallback (or (and romacs-mail-search--slot-dirty romacs-mail-search--query)
                             (and (null romacs-mail-search--source) romacs-mail-search--base-query))))
@@ -398,18 +435,18 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
     (setq romacs-mail-search--base-query base)
     (when (and had-view romacs-mail-search--source)
       (romacs-list-rows-show romacs-mail-search--source))
-    (if (and (equal romacs-mail-search--query effective)
-             (equal romacs-mail-search--filter filter)
-             (not (or romacs-mail-search--before romacs-mail-search--partial
-                      romacs-mail-search--pending romacs-mail-search--slot-dirty)))
+    (if (and (romacs-mail-search--answered-p effective) (equal romacs-mail-search--filter filter))
         (force-mode-line-update)
       (romacs-mail-search--run effective nil filter))
     (romacs-mail-view-await "search")))
 
 (defun romacs-mail-search--live-reply (buf minibuffer)
-  "Return an `--on-reply' callback updating MINIBUFFER and BUF's point."
-  (lambda (total)
-    (romacs-mail-find-status (if total (romacs-counted total "thread") "") minibuffer)
+  "Return an `--on-reply' function updating MINIBUFFER and BUF's point."
+  (lambda (answer)
+    (romacs-mail-find-status (cond ((stringp answer) (romacs-mail-truncate-width answer 40))
+                                   (answer (romacs-counted answer "thread"))
+                                   (""))
+                             minibuffer)
     (goto-char (point-min))
     (dolist (w (get-buffer-window-list buf nil t)) (set-window-point w (point)))
     (romacs-list-highlight)))
@@ -418,11 +455,12 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
   "Preview filter TEXT over BASE in search buffer BUF, updating MINIBUFFER."
   (when (buffer-live-p buf)
     (with-current-buffer buf
-      (let ((filter (and text (not (string-blank-p text)) (string-trim text))))
+      (let ((filter (and text (not (string-blank-p text)) (string-trim text)))
+            (query (romacs-mail-find-combine-query base text)))
         (setq romacs-mail-search--base-query base
-              romacs-mail-search--on-reply (romacs-mail-search--live-reply buf minibuffer))
+              romacs-mail-search--on-reply (cons query (romacs-mail-search--live-reply buf minibuffer)))
         (romacs-mail-find-status "..." minibuffer)
-        (romacs-mail-search--run (romacs-mail-find-combine-query base text) t filter)))))
+        (romacs-mail-search--run query t filter)))))
 
 (defun romacs-mail-search--read-filter ()
   "Read an in-place filter over the search header line, previewing as typed."
@@ -466,14 +504,14 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
 
 (defun romacs-mail-search-edit (query)
   "Search QUERY, read starting from this one."
-  (interactive (list (romacs-mail-search-read "Edit search: " romacs-mail-search--query))
+  (interactive (list (romacs-mail-search-read "Edit search: " (romacs-mail-search--query-wanted)))
                romacs-mail-search-mode)
   (romacs-mail-search query))
 
 (defun romacs-mail-search-save (name key)
   "Save this query as a saved search NAME, on KEY under the jump (none when empty).
 It persists in the image, as `romacs-option-save' does."
-  (interactive (list (read-string "Name: " romacs-mail-search--query)
+  (interactive (list (read-string "Name: " (romacs-mail-search--query-wanted))
                      (let ((key (read-string "Jump key (empty for none): ")))
                        (unless (or (string-empty-p key) (key-valid-p key))
                          (user-error "Not a key: %s" key))
@@ -483,14 +521,14 @@ It persists in the image, as `romacs-option-save' does."
   (romacs-option-save
    'romacs-mail-saved-searches
    (append romacs-mail-saved-searches
-           (list (append (list :name name :query romacs-mail-search--query)
+           (list (append (list :name name :query (romacs-mail-search--query-wanted))
                          (and (not (string-empty-p key)) (list :key key))))))
   (message "Saved search %s" name))
 
 (defun romacs-mail-search-refresh ()
   "Re-run the current (or pending) search query."
   (interactive nil romacs-mail-search-mode)
-  (pcase-let* ((`(,query . ,filter) (romacs-mail-search--wanted)) (whole (or query romacs-mail-search--base-query)))
+  (pcase-let* ((`(,query . ,filter) (romacs-mail-search--wanted)) (whole (romacs-mail-search--query-wanted)))
     (unless (or (romacs-desktop-view-refill) (null whole)) (romacs-mail-search--run whole nil (and query filter)))))
 
 (defun romacs-mail-search--with-last-message (action &optional thread)
@@ -646,7 +684,7 @@ is typed in the window it was asked from.  The list is left for
                         (set-window-buffer window preview))
                       (romacs-mail-find-status "..." minibuffer)
                       (with-current-buffer preview
-                        (setq romacs-mail-search--on-reply (romacs-mail-search--live-reply preview minibuffer))
+                        (setq romacs-mail-search--on-reply (cons query (romacs-mail-search--live-reply preview minibuffer)))
                         (romacs-mail-search--run query t))))))
           (setq done t romacs-mail-search--preview preview))
       (unless done
@@ -670,8 +708,7 @@ QUERY's threads, or nil when there is none to keep."
                 romacs-mail-search--on-reply nil
                 romacs-mail-search--live nil)
           (rename-buffer name)
-          (when (or (not (equal romacs-mail-search--query query)) romacs-mail-search--partial)
-            (romacs-mail-search--run query)))
+          (unless (romacs-mail-search--answered-p query) (romacs-mail-search--run query)))
         preview))))
 
 ;;;###autoload
