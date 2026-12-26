@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 
-;; lisp/ui/romacs-ui-motion.el's marks, sweeps and beacons: the
+;; lisp/ui/romacs-ui-motion.el's sweeps and beacons: the
 ;; still text each inserts, the display element it registers with
 ;; lisp/ui/romacs-animate.el in a root window and in a child frame, a
 ;; flash's cleanup, and lisp/ui/romacs-ui-showcase.el's buffer.
@@ -38,30 +38,6 @@
 
 ;;;; Inserted blocks
 
-(ert-deftest romacs-ui-mark-inserts-a-still-r-and-registers-its-kind ()
-  (romacs-ui-motion-tests--with buffer
-    (insert "ab\n")
-    (should (eq (romacs-ui-mark-insert 'mark :style 'spin) 'mark))
-    (should (equal (buffer-substring-no-properties 4 (point-max)) "⠀R⠀\n⠀⠀⠀"))
-    (should (eq (get-text-property 4 'romacs-ui-motion buffer) 'mark))
-    (should (memq 'romacs-ui-mark (ensure-list (get-text-property 5 'face))))
-    (should (equal (romacs-ui-motion-tests--element 'mark)
-                   '(:start 4 :cols 3 :rows 2 :kind (mark spin 1 romacs-ui-mark romacs-ui-mark-accent))))))
-
-(ert-deftest romacs-ui-mark-compact-starts-on-its-r ()
-  (romacs-ui-motion-tests--with buffer
-    (insert "  ")
-    (romacs-ui-mark-insert 'mark :cols 2 :rows 1 :face 'no-such-face-at-all)
-    (should (equal (buffer-string) "  R⠀"))
-    (should (equal (plist-get (romacs-ui-motion-tests--element 'mark) :kind)
-                   '(mark glitch 1 romacs-ui-mark romacs-ui-mark-accent)))))
-
-(ert-deftest romacs-ui-mark-rows-below-start-at-its-column ()
-  (romacs-ui-motion-tests--with buffer
-    (insert "    ")
-    (romacs-ui-mark-insert 'mark :cols 3 :rows 3)
-    (should (equal (buffer-string) "    ⠀⠀⠀\n    ⠀R⠀\n    ⠀⠀⠀"))))
-
 (ert-deftest romacs-ui-motion-draws-nothing-once-its-block-is-gone ()
   (romacs-ui-motion-tests--with buffer
     (romacs-ui-beacon-insert 'dot)
@@ -88,7 +64,7 @@
 (ert-deftest romacs-ui-motion-stops-with-its-buffer ()
   (romacs-ui-motion-tests--with buffer
     (romacs-ui-beacon-insert 'dot)
-    (romacs-ui-mark-insert 'mark)
+    (romacs-ui-beacon-insert 'other)
     (should (= (length romacs-animate--animations) 2))
     (kill-buffer buffer)
     (should-not romacs-animate--animations)))
@@ -99,7 +75,6 @@
   (romacs-ui-motion-tests--with buffer
     (cl-letf (((symbol-function 'romacs-animate--display-p) (lambda () t))
               ((symbol-function 'romacs-animate-motion-p) (lambda () t)))
-      (romacs-ui-mark-insert 'mark :cols 2 :rows 1)
       (romacs-ui-beacon-insert 'dot)
       (romacs-ui-rule-sweep-insert 'sweep :cols 4)
       (let ((child (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 20) (height . 3))))
@@ -112,7 +87,7 @@
               (set-window-buffer window buffer)
               (dolist (animation romacs-animate--animations)
                 (romacs-animate-refresh (car animation)))
-              (should (equal (funcall kinds) '(beacon mark rule-sweep)))
+              (should (equal (funcall kinds) '(beacon rule-sweep)))
               (should (cl-every (lambda (e) (eq (nth 1 e) window)) romacs-animate--elements))
               (set-window-buffer window origin))
           (delete-frame child))))))
@@ -126,18 +101,7 @@
     (should (romacs-animate-paused-p 'idle))
     (should (equal (plist-get (romacs-ui-motion-tests--element 'idle) :kind) '(beacon 1 romacs-ui-muted)))))
 
-;;;; Badge and showcase
-
-(ert-deftest romacs-ui-floating-badge-fills-its-buffer-in-batch ()
-  (let ((romacs-animate--animations nil) (romacs-animate--elements nil))
-    (unwind-protect
-        (with-current-buffer (romacs-ui-floating-badge "Synced" :body "3 new" :style 'fade :width 10)
-          (should (equal (buffer-substring-no-properties (point-min) (point-max))
-                         (concat "R⠀ Synced\n" (make-string 10 ?─) "\n3 new")))
-          (should (equal (plist-get (romacs-ui-motion-tests--element 'romacs-ui-badge) :kind)
-                         '(mark fade 1 romacs-ui-mark romacs-ui-mark-accent)))
-          (should-not (romacs-ui-floating-badge-visible-p)))
-      (kill-buffer romacs-ui-badge-buffer))))
+;;;; Showcase
 
 (ert-deftest romacs-ui-showcase-shows-every-component ()
   (let ((romacs-animate--animations nil) (romacs-animate--elements nil))
@@ -148,7 +112,7 @@
                             "── Hairline" "━━ Accent" "══ Double" "╌╌ Dashed" "── Inset" "⚠ Warning" "+4 " "● Running"
                             "● hue 7"))
               (should (string-search part text))))
-          (should (>= (length romacs-animate--animations) 10))
+          (should (>= (length romacs-animate--animations) 6))
           (should (cl-loop for pos from (point-min) below (point-max)
                            thereis (equal (get-text-property pos 'display) '(space :width text :rule accent))))
           ;; Five labelled rules, no stray plain one; the settled beacons rest.

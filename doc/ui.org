@@ -1048,13 +1048,11 @@ frame, and they draw in root windows and visible child frames alike.
 
 | Call                          | Inserts (the still frame)    | Kind                                    |
 |-------------------------------+------------------------------+-----------------------------------------|
-| =romacs-ui-mark-insert=       | =COLS= x =ROWS= cells, an =R=    | =(mark STYLE EPOCH FACE ACCENT-FACE)=     |
 | =romacs-ui-rule-sweep-insert= | =COLS= =─=                       | =(rule-sweep EPOCH FACE ACCENT LOOPING)=  |
 | =romacs-ui-beacon-insert=     | =●=                            | =(beacon EPOCH FACE)=                     |
 
 - A block anchors on a character it inserted, never on a stretch: the GPU
-  finds the block by that character's glyph.  The mark's filler cells are
-  blank braille (U+2800), which draw as glyphs where a space may not.
+  finds the block by that character's glyph.
 - The block carries the text property =romacs-ui-motion= (its ID); a
   buffer redrawn from scratch loses it and the animation draws nothing
   until the block is inserted again under the same ID.  An animation
@@ -1066,10 +1064,6 @@ frame, and they draw in root windows and visible child frames alike.
   7px GPU dot at rest, asking for no frames, for a settled or idle one.
 - A child frame the render pass skips (moved off its parent, faded out)
   takes its overlays out of view: they ask for no frames until it shows.
-- =romacs-ui-floating-badge= shows a compact =card= layer at the workspace
-  window's top right: a 2 x 1 mark, a title, a rule and muted text.  It
-  eases in as every new layer does (120 ms), and its mark moves on the GPU
-  inside the child frame.
 
 =romacs-ui-showcase= opens =*Romacs UI Showcase*=, every component in
 foldable sections: judge a change to the kit there, across themes.
@@ -1206,7 +1200,7 @@ list's banner and the mail home.
   Indexing keeps =romacs-working= as its one busy indication.
 - *Lists and agents:* =romacs-list='s group rules are GPU rules over their
   =─= text; =romacs-list-rule= and =romacs-agent-rule= inherit =romacs-ui-rule=.
-  =romacs-list-empty-mark=, an animation ID, puts a compact Romacs mark before
+  =romacs-list-empty-mark= puts =romacs-ui-mark=, the breathing Romacs mark, before
   a list's empty text: the agents board's "All settled" carries it.  The
   board shows a session in one line: a dot in its state's colour, its title,
   and small at the right what it does and since when.  What needs you is on

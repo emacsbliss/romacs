@@ -15,6 +15,7 @@
 ;;   `romacs-ui-kv-block'         aligned key-value header lines
 ;;   `romacs-ui-section-heading'  chevron, icon, title, count, trailing rule
 ;;   `romacs-ui-state-slots'      fixed two-column state glyphs
+;;   `romacs-ui-mark'             the Romacs mark, breathing
 ;;
 ;; A rule is a `(space ... :rule STYLE)' stretch the GPU draws as a
 ;; pixel-snapped 1px line in its face's foreground (STYLE `hairline',
@@ -22,7 +23,7 @@
 ;; many box-drawing characters, what copying the buffer shows; under one
 ;; reaching an edge, one space.
 ;; Cards and bubbles are lisp/ui/romacs-ui-card.el's.
-;; Animated marks, sweeps, beacons and flashes are lisp/ui/romacs-ui-motion.el's.
+;; Sweeps and beacons are lisp/ui/romacs-ui-motion.el's, flashes lisp/ui/romacs-glow.el's.
 ;;
 ;; The kit is a mechanism: it never requires a domain package.
 
@@ -222,6 +223,31 @@ fast path."
               "  ")
             out))
     (apply #'concat (nreverse out))))
+
+;;;; The mark
+
+(defconst romacs-ui--mark-strokes
+  '(((0.64 -0.59 0.43) (0.62 -0.25 0.40) (0.55 0.09 0.39) (0.50 0.41 0.41) (0.47 0.60 0.41))
+    ((0.10 0.79 0.11) (0.26 0.69 0.22) (0.47 0.65 0.37) (0.68 0.70 0.22) (0.82 0.79 0.11))
+    ((0.20 -0.67 0.07) (0.42 -0.69 0.15) (0.73 -0.77 0.16) (1.09 -0.80 0.20) (1.36 -0.74 0.24) (1.56 -0.61 0.29)
+     (1.61 -0.41 0.32) (1.51 -0.21 0.29) (1.28 -0.05 0.21) (1.01 0.04 0.18) (0.82 0.08 0.10))
+    ((0.84 0.14 0.08) (0.99 0.19 0.16) (1.12 0.31 0.27) (1.26 0.53 0.30) (1.38 0.68 0.30) (1.59 0.79 0.22)
+     (1.85 0.76 0.14) (1.94 0.72 0.06)))
+  "The logo's R in two columns: its stem, its foot, its bowl and its leg.
+Each is a line of (X Y BREADTH), as in `define-film'.")
+
+(defun romacs-ui--mark-frame (step)
+  "The mark at STEP of the 16 of a breath, faintest halfway."
+  (let ((ink (- 1 (* 0.225 (- 1 (cos (* float-pi 0.125 step)))))))
+    (cons 150 (mapcar (lambda (stroke) (cons 0 (mapcar (lambda (point) (append point (list ink))) stroke)))
+                      romacs-ui--mark-strokes))))
+
+(defun romacs-ui-mark ()
+  "The Romacs mark, two columns wide, breathing: an `R' as text."
+  (unless (get 'romacs-ui-mark 'romacs-film)
+    (define-film 'romacs-ui-mark :columns 2 :frames (mapcar #'romacs-ui--mark-frame (number-sequence 0 15))))
+  ;; A blank braille cell, a character with a column of its own to draw over.
+  (propertize "R⠀" 'face 'romacs-ui-mark 'romacs-film 'romacs-ui-mark))
 
 (provide 'romacs-ui)
 ;;; romacs-ui.el ends here

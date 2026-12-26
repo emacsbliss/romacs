@@ -43,7 +43,7 @@ import parity_live
 from server_live import Server, VirtualPointer, until
 
 SETUP = r"""(progn
-  (require 'romacs-agent) (require 'romacs-agent-ask) (require 'keymap-popup) (require 'romacs-ui-motion)
+  (require 'romacs-agent) (require 'romacs-agent-ask) (require 'keymap-popup)
   (setq panel-ran nil)
   (defun panel-frame (name)
     "The shown panel of the buffer NAME matches."
@@ -99,7 +99,7 @@ SETUP = r"""(progn
   (global-set-key [f12] (lambda () (interactive)
     (romacs-popup-show 'palette (panel-rows "Keep" "Delete") :columns 20 :lines 2) (romacs-popup-take-keys (get-buffer "*stale rows*"))))
   (global-set-key [f8] (lambda () (interactive) (romacs-agent-show panel-chat)))
-  (global-set-key [f9] (lambda () (interactive) (romacs-ui-floating-badge "A message" :body "told in passing")))
+  (global-set-key [f9] (lambda () (interactive) (romacs-popup-show 'card (panel-rows "A message" "told in passing") :columns 29 :lines 2)))
   (global-set-key [f11] (lambda () (interactive) (goto-char (point-min)) (search-forward "2)") (eval-last-sexp nil)))
   (global-set-key [f10] (lambda () (interactive)
     (select-window (frame-first-window (romacs-chrome-root-frame)))
@@ -467,8 +467,8 @@ def card(p):
 
 def message(p):
     p.key('F9')
-    p.shows('badge')
-    place = p.at('badge', 'told')
+    p.shows('stale rows')
+    place = p.at('stale rows', 'told')
     p.untouched((LEFT, place), (LEFT, place), (RIGHT, place), (RIGHT, place), (MIDDLE, place), (LEFT, place, p.at(None, 'work line 02')))
     p.server.keys('-M', 'ctrl', '-k', 'x', '-m', 'ctrl')
     p.shows('which-key')

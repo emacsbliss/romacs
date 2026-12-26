@@ -8,7 +8,7 @@
 ;; laid out together in foldable sections, so one look across themes
 ;; judges the whole visual language: the animated mark, rules in every
 ;; style, pills, chips, the hue wheel, a key-value block, cards,
-;; beacons, sweeps, a flash and the floating badge.
+;; beacons, sweeps and a flash.
 
 ;;; Code:
 
@@ -21,59 +21,25 @@
 (defconst romacs-ui-showcase-buffer "*Romacs UI Showcase*"
   "The showcase's buffer name.")
 
-(defvar-local romacs-ui-showcase--badge-style nil
-  "The mark style the floating badge last showed, nil while it is hidden.")
-
-(defconst romacs-ui-showcase--styles '(glitch fade spin)
-  "The mark's styles, in the order the badge cycles through them.")
-
 (defun romacs-ui-showcase--muted (text)
   "TEXT in the kit's muted label face."
   (propertize text 'face 'romacs-ui-rule-label))
-
-(defun romacs-ui-showcase--beside (start lines)
-  "Append LINES, strings, one to each line from START on."
-  (save-excursion
-    (goto-char start)
-    (dolist (line lines)
-      (end-of-line)
-      (insert line)
-      (forward-line 1))))
 
 (defun romacs-ui-showcase--hints ()
   "The showcase's commands as a live key-hint line."
   (romacs-key-hints '((romacs-ui-showcase-flash . "flash line")
                       (romacs-ui-showcase-sweep . "sweep")
-                      (romacs-ui-showcase-badge . "badge")
                       (romacs-sections-toggle . "fold")
                       (revert-buffer . "refresh"))
                     'romacs-ui-rule-label))
 
 (defun romacs-ui-showcase--header ()
-  "Insert the header: the glitching mark beside the title, then hints."
-  (let ((start (point)))
-    (insert "  ")
-    (romacs-ui-mark-insert 'romacs-ui-showcase-mark :style 'glitch)
-    (insert "\n")
-    (romacs-ui-showcase--beside
-     start (list (concat "  " (propertize "Romacs UI Kit" 'face 'romacs-ui-section-heading) "  "
-                         (romacs-ui-pill "GPU motion" :tone 'accent) " " (romacs-ui-chip "every theme" :tone 'muted))
-                 (concat "  " (romacs-ui-showcase--muted "Rules, pills, chips, cards and marks: one face language."))))
-    (insert "  " (romacs-ui-showcase--hints) "\n"
-            (romacs-ui-rule :style 'accent) "\n\n")))
-
-(defun romacs-ui-showcase--marks ()
-  "Insert one 3 by 2 mark per style, each beside its name and use."
-  (pcase-dolist (`(,style . ,use) '((glitch . "A signature: launches, the header of a page.")
-                                     (fade . "Calm: a view coming up, a quiet empty state.")
-                                     (spin . "Working: a long read, an agent thinking.")))
-    (let ((start (point)))
-      (insert "    ")
-      (romacs-ui-mark-insert (list 'romacs-ui-showcase-mark style) :style style)
-      (insert "\n")
-      (romacs-ui-showcase--beside
-       start (list (concat "  " (propertize (capitalize (symbol-name style)) 'face 'romacs-ui-section-heading))
-                   (concat "  " (romacs-ui-showcase--muted use)))))))
+  "Insert the header: the mark, the title and hints."
+  (insert "  " (romacs-ui-mark) "  " (propertize "Romacs UI Kit" 'face 'romacs-ui-section-heading) "  "
+          (romacs-ui-pill "GPU motion" :tone 'accent) " " (romacs-ui-chip "every theme" :tone 'muted) "\n"
+          "      " (romacs-ui-showcase--muted "Rules, pills, chips, cards and marks: one face language.") "\n"
+          "  " (romacs-ui-showcase--hints) "\n"
+          (romacs-ui-rule :style 'accent) "\n\n"))
 
 (defun romacs-ui-showcase--beacons ()
   "Insert a line of status beacons, one per state: the live ones pulse,
@@ -86,9 +52,7 @@ the settled ones are still dots."
   (insert "\n"))
 
 (defun romacs-ui-showcase--motion ()
-  "Insert the Motion section's body: marks, beacons, sweeps and a flash."
-  (romacs-ui-showcase--marks)
-  (insert "\n")
+  "Insert the Motion section's body: beacons and sweeps."
   (romacs-ui-showcase--beacons)
   (insert "\n    " (romacs-ui-showcase--muted "Loading "))
   (romacs-ui-rule-sweep-insert 'romacs-ui-showcase-loading :looping t :cols 12)
@@ -151,7 +115,7 @@ the settled ones are still dots."
           "\n" (romacs-ui-card (concat "One card holds another.\n\n" (romacs-ui-card "(car card)" :outline t) "\n") :look 'note)))
 
 (defconst romacs-ui-showcase--sections
-  '(("Motion" vc-agent romacs-ui-showcase--motion "mark · beacon · sweep · flash")
+  '(("Motion" vc-agent romacs-ui-showcase--motion "beacon · sweep · flash")
     ("Rules" narrow romacs-ui-showcase--rules "5 styles")
     ("Pills and chips" tag romacs-ui-showcase--badges "6 tones · 8 hues")
     ("Key-value" commit romacs-ui-showcase--kv nil)
@@ -188,31 +152,18 @@ function of whether it is open."
   (interactive nil romacs-ui-showcase-mode)
   (romacs-ui-rule-sweep-trigger 'romacs-ui-showcase-sweep))
 
-(defun romacs-ui-showcase-badge ()
-  "Show the floating badge in the next mark style, or hide it after the last."
-  (interactive nil romacs-ui-showcase-mode)
-  (let ((next (cadr (memq romacs-ui-showcase--badge-style (cons nil romacs-ui-showcase--styles)))))
-    (setq romacs-ui-showcase--badge-style next)
-    (if (null next)
-        (romacs-ui-floating-badge-hide)
-      (romacs-ui-floating-badge (format "Romacs · %s" next)
-                                :body "Floating glass, eased in;\nthe mark moves on the GPU."
-                                :style next))))
-
 (defvar-keymap romacs-ui-showcase-mode-map
   :doc "Keys of `romacs-ui-showcase-mode'."
   :parent romacs-sections-mode-map
   "f" #'romacs-ui-showcase-flash
-  "s" #'romacs-ui-showcase-sweep
-  "b" #'romacs-ui-showcase-badge)
+  "s" #'romacs-ui-showcase-sweep)
 
 (define-derived-mode romacs-ui-showcase-mode romacs-sections-mode "UI Showcase"
   "Every component of the romacs-ui kit, live, in foldable sections.
 \\{romacs-ui-showcase-mode-map}"
   :interactive nil
   (setq-local revert-buffer-function (lambda (&rest _) (romacs-ui-showcase--render))
-              truncate-lines t)
-  (add-hook 'kill-buffer-hook #'romacs-ui-floating-badge-hide nil t))
+              truncate-lines t))
 
 ;;;###autoload
 (defun romacs-ui-showcase ()
