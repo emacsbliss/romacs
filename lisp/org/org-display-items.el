@@ -9,6 +9,7 @@
 (require 'romacs-ui-card)
 
 (defvar org-display--active)
+(defvar org-level-faces)
 (defvar org-list-full-item-re)
 (defvar org-tag-line-re)
 (defvar org-tags-column)
@@ -48,8 +49,8 @@
     (org-todo . org-presentation-items-open)
     (org-done . org-presentation-items-done)
     (org-checkbox-statistics-todo . org-presentation-items-secondary)
-    (org-checkbox-statistics-done . org-presentation-items-done)
-    (org-priority . org-presentation-items-priority)
+    (org-checkbox-statistics-done . org-presentation-items-secondary)
+    (org-priority . org-presentation-items-secondary)
     (org-tag . org-presentation-items-secondary)
     (org-date . org-presentation-items-date)
     (org-special-keyword . org-presentation-items-secondary)
@@ -157,6 +158,19 @@
                     (1- end) 'org-display-items nil pmax))))
     (cons cbeg cend)))
 
+(defun org-display-items--headline-metadata (beg end)
+  "Keep metadata at body size within the headline fragment BEG..END."
+  (while (< beg end)
+    (let ((next (next-single-property-change beg 'face nil end))
+          (faces (get-text-property beg 'face)))
+      (when (and (consp faces)
+                 (memq (car faces) '(org-priority org-tag org-checkbox-statistics-todo
+                                     org-checkbox-statistics-done)))
+        (when-let* ((level (car (last faces)))
+                    ((memq level org-level-faces)))
+          (font-lock--remove-face-from-text-property beg next 'face level)))
+      (setq beg next))))
+
 (defun org-display-items--tag-gap (lend wbeg wend)
   "Align existing tag padding on the current headline within WBEG..WEND."
   (when (and (integerp org-tags-column)
@@ -259,6 +273,7 @@
                       ((not (get-text-property last 'romacs-block))))
             (add-text-properties last (1+ last)
                                  `(romacs-block ,romacs-ui-section-rule org-display-items section-rule)))
+          (org-display-items--headline-metadata (max pos wbeg) (min (pos-eol) wend))
           (org-display-items--tag-gap lend wbeg wend))
          ((eq char ?#)
           (goto-char bol)

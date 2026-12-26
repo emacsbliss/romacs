@@ -213,7 +213,6 @@ Leading YAML front matter and fenced code use their language's highlighting.
 Markdown faces come from `romacs-markdown-faces'.
 
 \\{romacs-markdown-mode-map}"
-  (romacs-ui-document-sizes 'romacs-markdown-heading-1 'romacs-markdown-heading-2 'romacs-markdown-heading-3)
   (setq-local font-lock-defaults '(nil t))
   (setq-local font-lock-fontify-region-function #'romacs-markdown--font-lock-region)
   (setq-local font-lock-unfontify-region-function #'romacs-markdown--unfontify-region)

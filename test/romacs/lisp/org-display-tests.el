@@ -206,8 +206,8 @@ Tables are fitted to the windows showing their buffer."
         (should-not (invisible-p 1))
         (should (equal (get-text-property 1 'display) (cdr step))))
       (should-not (org-display-tests--chrome 'title))
-      (should (assq 'org-document-title face-remapping-alist))
-      (should (assq 'org-level-1 face-remapping-alist))
+      (should-not (assq 'org-document-title face-remapping-alist))
+      (should-not (assq 'org-level-1 face-remapping-alist))
       (org-display-tests--present nil)
       (should-not (assq 'org-document-title face-remapping-alist))
       (should-not (cdr (assq 'org-level-1 face-remapping-alist))))))
@@ -257,7 +257,7 @@ Tables are fitted to the windows showing their buffer."
       (should (local-variable-p 'org-hide-emphasis-markers))
       (should-not org-hide-emphasis-markers))))
 
-(ert-deftest org-display-keeps-heading-sizes-local ()
+(ert-deftest org-display-respects-heading-sizes ()
   "The hierarchy adds no colour and yields to existing sizes."
   (let ((org-presentation nil))
     (org-display-tests--in-org
@@ -265,8 +265,7 @@ Tables are fitted to the windows showing their buffer."
       (let ((mine (copy-tree (assq 'org-level-2 face-remapping-alist))))
         (org-display-tests--present t)
         (should (equal mine (assq 'org-level-2 face-remapping-alist)))
-        (should (equal (alist-get 'org-level-1 face-remapping-alist)
-                       '((:height 1.25) org-level-1)))
+        (should-not (assq 'org-level-1 face-remapping-alist))
         (org-display-tests--present nil)
         (should-not (cdr (assq 'org-level-1 face-remapping-alist)))))))
 
@@ -274,14 +273,22 @@ Tables are fitted to the windows showing their buffer."
   "Oversized cookies retain their exact value and their progress face."
   (let ((org-presentation t))
     (with-temp-buffer
-      (insert "* TODO Tasks [12345/123456789012]\n")
+      (insert "* TODO [#A] Tasks [12345/123456789012] :field:\n")
       (org-mode)
       (font-lock-ensure)
       (goto-char (point-min))
       (search-forward "[12345/")
       (should-not (invisible-p (match-beginning 0)))
-      (should (assq 'org-checkbox-statistics-todo face-remapping-alist))
-      (should (org-display-tests--styled-todo-p "TODO Tasks")))))
+      (dolist (item '(("[#A]" . org-priority) ("[12345/" . org-checkbox-statistics-todo)
+                      (":field:" . org-tag)))
+        (goto-char (point-min))
+        (search-forward (car item))
+        (let ((faces (ensure-list (get-text-property (match-beginning 0) 'face))))
+          (should (memq (cdr item) faces))
+          (should-not (memq 'org-level-1 faces))
+          (should (memq 'org-presentation-items-secondary
+                        (alist-get (cdr item) face-remapping-alist)))))
+      (should (org-display-tests--styled-todo-p "TODO [#A] Tasks")))))
 
 (ert-deftest org-display-todo-keeps-tag-column ()
   "The marker must not affect the spaces that Org writes to disk."

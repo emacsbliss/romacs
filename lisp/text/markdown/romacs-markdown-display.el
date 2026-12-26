@@ -16,14 +16,7 @@
     (memq face faces)))
 
 (defun romacs-markdown-display-clear (beg end)
-  "Release reading boxes and heading prefixes in BEG..END."
-  (let ((at beg))
-    (while (setq at (text-property-not-all at end 'romacs-markdown-prefix nil))
-      (let ((next (next-single-property-change at 'romacs-markdown-prefix nil end)))
-        (when (equal (get-text-property at 'line-prefix) (get-text-property at 'romacs-markdown-prefix))
-          (remove-list-of-text-properties at next '(line-prefix)))
-        (remove-list-of-text-properties at next '(romacs-markdown-prefix))
-        (setq at next))))
+  "Release reading boxes in BEG..END."
   (while (setq beg (text-property-not-all beg end 'romacs-block nil))
     (let ((next (next-single-property-change beg 'romacs-block nil end))
           (box (get-text-property beg 'romacs-block)))
@@ -35,7 +28,7 @@
   (append (romacs-ui-ruled-row) '(:id table-header)))
 
 (defconst romacs-markdown-display--marks
-  (rx (or (group (or (repeat 2 6 "#") ">"))
+  (rx (or (group (or (repeat 1 6 "#") ">"))
           (group "|")
           (group "[" (any " xX") "]")
           (group "[^" (+ (not (any "] \t\n"))) "]"))))
@@ -47,20 +40,14 @@
     (when done (add-face-text-property end (min limit (pos-eol)) 'romacs-ui-muted t))))
 
 (defun romacs-markdown-display--heading (start faces end)
-  "Align the text after the hashes at START if FACES confirm a heading."
+  "Keep the marks at START at body size when FACES confirm a heading."
   (let* ((level (- (point) start))
-         (kind (aref [nil nil heading-2 heading-3 heading-4 heading-5 heading-6] level)))
+         (kind (aref [nil heading-1 heading-2 heading-3 heading-4 heading-5 heading-6] level)))
     (when (and (< (point) end) (memq (char-after) '(?\s ?\t))
                (romacs-markdown-display--has faces kind))
-      ;; The marks keep the column width of ordinary text.  A display
-      ;; replacement even on one space slows typing throughout the file.
       (when (romacs-markdown-display--has faces 'markup)
-        (font-lock--remove-face-from-text-property start (1+ (point)) 'face (alist-get kind romacs-markdown-faces)))
-      (let* ((bol (pos-bol))
-             (width (- 6 level (- start bol))))
-        (when (and (> width 0) (not line-prefix) (not (get-text-property bol 'line-prefix)))
-          (let ((prefix (list 'space :align-to width)))
-            (add-text-properties bol (1+ bol) (list 'line-prefix prefix 'romacs-markdown-prefix prefix)))))
+        (font-lock--remove-face-from-text-property
+         start (1+ (point)) 'face (alist-get kind romacs-markdown-faces)))
       (and (= level 2) romacs-ui-section-rule))))
 
 (defun romacs-markdown-display--mark (end)

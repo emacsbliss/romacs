@@ -5,12 +5,10 @@
 
 (require 'face-remap)
 (require 'romacs-ui-faces)
-(require 'romacs-ui-card)
 
 (defvar org-hide-emphasis-markers)
 (defvar-local org-display--active nil)
 (defvar-local org-display--hide-markers nil)
-(defvar-local org-display--remaps nil)
 (defvar org-presentation-blocks--editing)
 
 (defun org-display--set (option value)
@@ -52,7 +50,6 @@ apply a local change in an existing buffer."
               (get 'org-hide-emphasis-markers 'customized-value))
     (setq-local org-hide-emphasis-markers t)
     (setq org-display--hide-markers t))
-  (setq org-display--remaps (romacs-ui-document-sizes 'org-document-title 'org-level-1 'org-level-2))
   (org-presentation-blocks--reveal)
   (add-hook 'post-command-hook #'org-presentation-blocks--reveal nil t)
   (org-display-items--setup)
@@ -80,8 +77,6 @@ apply a local change in an existing buffer."
     (unless (and (buffer-base-buffer)
                  (buffer-local-value 'org-display--active (buffer-base-buffer)))
       (with-silent-modifications (org-display--clear (point-min) (point-max))))
-    (mapc #'face-remap-remove-relative org-display--remaps)
-    (setq org-display--remaps nil)
     (when org-display--hide-markers
       (kill-local-variable 'org-hide-emphasis-markers)
       (setq org-display--hide-markers nil))

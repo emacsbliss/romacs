@@ -63,35 +63,35 @@ color of the frame."
   "Face for highlighted keys in the dispatcher."
   :group 'org-faces)
 
-(defface org-level-1 '((t :inherit outline-1))
+(defface org-level-1 '((t :inherit outline-1 :height 1.2))
   "Face used for level 1 headlines."
   :group 'org-faces)
 
-(defface org-level-2 '((t :inherit outline-2))
+(defface org-level-2 '((t :inherit outline-2 :height 1.1))
   "Face used for level 2 headlines."
   :group 'org-faces)
 
-(defface org-level-3 '((t :inherit outline-3))
+(defface org-level-3 '((t :inherit outline-3 :weight bold))
   "Face used for level 3 headlines."
   :group 'org-faces)
 
-(defface org-level-4 '((t :inherit outline-4))
+(defface org-level-4 '((t :inherit outline-4 :weight bold))
   "Face used for level 4 headlines."
   :group 'org-faces)
 
-(defface org-level-5 '((t :inherit outline-5))
+(defface org-level-5 '((t :inherit outline-5 :weight bold))
   "Face used for level 5 headlines."
   :group 'org-faces)
 
-(defface org-level-6 '((t :inherit outline-6))
+(defface org-level-6 '((t :inherit outline-6 :weight bold))
   "Face used for level 6 headlines."
   :group 'org-faces)
 
-(defface org-level-7 '((t :inherit outline-7))
+(defface org-level-7 '((t :inherit outline-7 :weight bold))
   "Face used for level 7 headlines."
   :group 'org-faces)
 
-(defface org-level-8 '((t :inherit outline-8))
+(defface org-level-8 '((t :inherit outline-8 :weight bold))
   "Face used for level 8 headlines."
   :group 'org-faces)
 
@@ -423,9 +423,9 @@ changes."
   :version "22.1")
 
 (defface org-document-title
-  '((((class color) (background light)) (:foreground "midnight blue" :weight bold))
-    (((class color) (background dark)) (:foreground "pale turquoise" :weight bold))
-    (t (:weight bold)))
+  '((((class color) (background light)) (:foreground "midnight blue" :weight bold :height 1.6))
+    (((class color) (background dark)) (:foreground "pale turquoise" :weight bold :height 1.6))
+    (t (:weight bold :height 1.6)))
   "Face for document title, i.e. that which follows the #+TITLE: keyword."
   :group 'org-faces)
 

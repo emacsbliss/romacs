@@ -23,14 +23,15 @@
     (ensure-list (get-text-property (match-beginning 0) 'face))))
 
 (ert-deftest romacs-markdown-mode-reading-aligns-entries ()
-  "Headings leave a seven-column slot without replacing any text."
+  "Heading marks stay at the source margin and use the body size."
   (romacs-markdown-mode-tests--with "## Top\n\n#### Child\n\n~~~\n## Literal\n~~~\n"
     (font-lock-ensure)
-    (should (equal (get-text-property 1 'line-prefix) '(space :align-to 4)))
+    (should-not (get-text-property 1 'line-prefix))
+    (should (equal (romacs-markdown-mode-tests--faces-at "##") '(romacs-markdown-markup)))
     (should-not (get-text-property 3 'display))
     (should (plist-get (cdr (get-text-property 1 'romacs-block)) :rule))
     (search-forward "####")
-    (should (equal (get-text-property (pos-bol) 'line-prefix) '(space :align-to 2)))
+    (should-not (get-text-property (pos-bol) 'line-prefix))
     (should-not (get-text-property (point) 'romacs-block))
     (search-forward "##")
     (should-not (get-text-property (point) 'display))
@@ -42,8 +43,13 @@
   (romacs-markdown-mode-tests--with "  ## Top\n\n### Another\n"
     (put-text-property 11 12 'line-prefix "mine")
     (font-lock-ensure)
-    (should (equal (get-text-property 1 'line-prefix) '(space :align-to 2)))
-    (should (equal (get-text-property 11 'line-prefix) "mine"))))
+    (should-not (get-text-property 1 'line-prefix))
+    (should (equal (get-text-property 11 'line-prefix) "mine")))
+  (romacs-markdown-mode-tests--with "# Title\n"
+    (font-lock-ensure)
+    (should-not (assq 'romacs-markdown-heading-1 face-remapping-alist))
+    (should (equal (romacs-markdown-mode-tests--faces-at "#") '(romacs-markdown-markup)))
+    (should (memq 'romacs-markdown-heading-1 (romacs-markdown-mode-tests--faces-at "Title")))))
 
 (ert-deftest romacs-markdown-mode-reading-follows-edits ()
   "A rail and a checked task disappear when their syntax goes away."

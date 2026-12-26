@@ -34,7 +34,6 @@
 ;;; Code:
 
 (require 'romacs-ui)
-(require 'face-remap)
 (require 'romacs-truncate)
 (autoload 'romacs-style-token "romacs-chrome")
 
@@ -484,19 +483,6 @@ says."
   (append block '(:motion selection)))
 
 ;;;; Documents, in a buffer
-
-(defun romacs-ui-document-sizes (title section subsection)
-  "Size the faces TITLE, SECTION and SUBSECTION in this buffer.
-Return cookies for `face-remap-remove-relative'.  An explicit height,
-a customized face or a buffer's own remapping takes precedence."
-  (let (cookies)
-    (cl-mapc (lambda (face height)
-               (when (and (facep face) (not (assq face face-remapping-alist))
-                          (not (get face 'customized-face)) (not (get face 'saved-face))
-                          (eq (face-attribute face :height) 'unspecified))
-                 (push (face-remap-add-relative face :height height) cookies)))
-             (list title section subsection) '(1.85 1.25 1.1))
-    cookies))
 
 (defconst romacs-ui-quotation-box
   (romacs-ui-box :id 'quotation :rail 'romacs-ui-rule-label :radius 2 :pad '(14 . 4))
