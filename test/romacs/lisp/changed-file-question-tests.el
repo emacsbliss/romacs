@@ -169,5 +169,62 @@ Point goes where auto-revert puts it."
                    '(nil nil)))
     (should (equal written "written\n"))))
 
+(defun changed-file-question--put (file text)
+  "Make TEXT the contents of FILE as another program does, always at one time."
+  (let ((temp (concat file ".new")))
+    (write-region text nil temp nil 'silent)
+    (set-file-times temp 1000)
+    (rename-file temp file t)))
+
+(defvar changed-file-question--asked nil "The questions asked, last first.")
+
+(defun changed-file-question--visiting (act)
+  "Call ACT with a visited file, in its buffer, answering yes to all questions.
+Return what ACT does."
+  (let* ((process-environment (cons "HOME=/nonexistent" process-environment))
+         (abbreviated-home-dir nil) (create-lockfiles nil) (auto-revert-verbose nil)
+         (dir (file-name-as-directory (make-temp-file "changed-file" t)))
+         (file (concat dir "f.txt")) (buffers (buffer-list)) (noninteractive nil))
+    (setq changed-file-question--asked nil)
+    (changed-file-question--put file "alpha beta gamma\n")
+    (unwind-protect
+        (cl-letf (((symbol-function 'discard-input) #'ignore)
+                  ((symbol-function 'yes-or-no-p) (lambda (_) (push 'save changed-file-question--asked) t))
+                  ((symbol-function 'read-char-choice) (lambda (&rest _) (push 'edit changed-file-question--asked) ?y)))
+          (with-current-buffer (find-file-noselect file)
+            (buffer-enable-undo)
+            (goto-char 7)
+            (funcall act file)))
+      (dolist (buffer (buffer-list))
+        (unless (memq buffer buffers)
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer)))
+      (delete-directory dir t))))
+
+(ert-deftest changed-file-question-reverts-the-buffer-being-edited ()
+  "With the file visited by a symlink too, the edited buffer is the one reverted."
+  (changed-file-question--visiting
+   (lambda (file)
+     (let ((link (concat file ".link")) (find-file-existing-other-name nil))
+       (auto-revert-mode 1)
+       (make-symbolic-link file link)
+       (with-current-buffer (find-file-noselect link)
+         (auto-revert-mode 1)
+         (goto-char 7)
+         (changed-file-question--put file changed-file-question--new)
+         (should (equal (condition-case err (kill-word 1) (file-supersession (cadr err))) "File reverted"))
+         (should (equal (buffer-string) changed-file-question--new)))))))
+
+(ert-deftest changed-file-question-drops-the-edit-of-reverted-text ()
+  "A file that changed once more during the revert does not revive the edit."
+  (changed-file-question--visiting
+   (lambda (file)
+     (auto-revert-mode 1)
+     (add-hook 'after-revert-hook (lambda () (changed-file-question--put file "newer\n")) nil t)
+     (changed-file-question--put file changed-file-question--new)
+     (should (equal (condition-case err (kill-word 1) (file-supersession (cadr err))) "File reverted"))
+     (should (equal (buffer-string) changed-file-question--new))
+     (should-not changed-file-question--asked))))
+
 (provide 'changed-file-question-tests)
 ;;; changed-file-question-tests.el ends here

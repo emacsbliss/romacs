@@ -114,6 +114,15 @@ for.")
 
 (define-error 'file-supersession nil 'file-error)
 
+(defun userlock--visitor (filename)
+  "Return the buffer visiting FILENAME, by its truename, that is concerned.
+The one whose text the current buffer shows comes before any other."
+  (let* ((base (or (buffer-base-buffer) (current-buffer)))
+         (truename (buffer-local-value 'buffer-file-truename base)))
+    (if (and truename (equal (expand-file-name truename) (expand-file-name filename)))
+        base
+      (find-buffer-visiting filename))))
+
 (defun userlock--check-content-unchanged (filename)
   (with-demoted-errors "Unchanged content check: %S"
     ;; Even tho we receive `filename', we know that `filename' refers
@@ -147,7 +156,7 @@ for.")
           ;; modtime in that buffer, to cater to use case where the
           ;; file is about to be written to from some buffer that
           ;; doesn't visit any file, like a temporary buffer.
-          (let ((buf (get-file-buffer (file-truename filename))))
+          (let ((buf (userlock--visitor filename)))
             (when buf  ; If we cannot find the visiting buffer, punt.
               (with-current-buffer buf
                 (set-visited-file-modtime))))
@@ -163,16 +172,20 @@ Return nil if it is modified, not auto-reverted or could not be.
 If the current buffer shows its text, the edit about to be made there has
 lost its place: signal `file-supersession'.  Else the file is about to be
 written from elsewhere, and the write goes on."
-  (let ((visitor (find-buffer-visiting filename)))
-    (when (and visitor (featurep 'autorevert)
-               (with-current-buffer visitor
-                 (when (and (not (buffer-modified-p)) (auto-revert-active-p))
-                   (setq auto-revert-notify-modified-p t)
-                   (save-match-data (auto-revert-buffer visitor))
-                   (verify-visited-file-modtime visitor))))
-      (when (eq visitor (or (buffer-base-buffer) (current-buffer)))
+  (when-let* (((featurep 'autorevert))
+              (visitor (userlock--visitor filename)))
+    (let (tick shown)
+      (with-current-buffer visitor
+        (when (and (not (buffer-modified-p)) (auto-revert-active-p))
+          (setq tick (buffer-chars-modified-tick)
+                auto-revert-notify-modified-p t)
+          (save-match-data (auto-revert-buffer visitor))
+          ;; The file can have changed once more by now.
+          (setq shown (verify-visited-file-modtime visitor))))
+      (when (and tick (eq visitor (or (buffer-base-buffer) (current-buffer)))
+                 (or shown (/= tick (buffer-chars-modified-tick visitor))))
         (signal 'file-supersession (list "File reverted" filename)))
-      t)))
+      shown)))
 
 ;;;###autoload
 (defun userlock--ask-user-about-supersession-threat (filename)
