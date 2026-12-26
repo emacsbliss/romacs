@@ -24,6 +24,12 @@ fn block(bytes: Range<usize>, extent: Extent) -> Block {
     Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], moves: None }
 }
 
+/// Light on BYTES, over and over.
+fn light(bytes: Range<usize>) -> Block {
+    let glow = romacs_motion::Glow::new(std::time::Duration::from_millis(300), &[(0.0, 1.0)]).unwrap();
+    Block { moves: Some(romacs_layout_input::Moves::Lit(romacs_motion::Lit { glow: std::sync::Arc::new(glow), once: None })), radius: 4.0, ..block(bytes, Extent::Full) }
+}
+
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
 fn window(text: &str, rows: u32, blocks: Vec<Block>) -> WindowSnapshot {
     let (line, column) = romacs_layout::frame_metrics(&faces()[0]).unwrap();
@@ -110,6 +116,30 @@ fn a_padded_box_holds_its_room_and_the_box_in_it_stands_in_that() {
     assert_eq!(of(Extent::Fit)[1], rect(10.0, 13.0 + 2.0 * column + 1.0, ef, ef + line + 7.0));
 }
 
+/// Two boxes with room side by side, in a row too short for both: neither is
+/// broken, though the words in them could be.
+#[test]
+fn a_box_in_a_line_keeps_its_room_and_goes_to_the_next_row_whole() {
+    let (line, column) = cell();
+    let sides = |h, v| Sides { left: h, top: v, right: h, bottom: v };
+    let chip = |bytes, gap| Block { room: BoxRoom { pad: sides(10, 2), gap: sides(gap, 6) }, ..block(bytes, Extent::Inline) };
+    let of = |text: &str, blocks| boxes(&window(text, 9, blocks)).iter().map(|block| block.shown().unwrap()).collect::<Vec<_>>();
+    let rect = |left, width, top| Rect::new(left, top, width, line + 4.0);
+    // The larger of two gaps is between them, and none is before the first.
+    assert_eq!(of("a bcd ef\n", vec![chip(0..3, 8), chip(3..7, 5)]), [rect(0.0, 3.0 * column + 20.0, 0.0), rect(3.0 * column + 28.0, 4.0 * column + 20.0, 0.0)]);
+    let next = line + 4.0 + 6.0;
+    assert_eq!(of("aaa aaaabbb bbbb c\n", vec![chip(0..8, 8), chip(8..16, 8)]), [rect(0.0, 8.0 * column + 20.0, 0.0), rect(0.0, 8.0 * column + 20.0, next)]);
+    // One wider than the row is broken, and has its sides where it starts and stops.
+    let text = format!("ab {}\n", "c".repeat(30));
+    let made = of(&text, vec![chip(3..33, 8)]);
+    assert_eq!((made.len(), Px(made[0].x), Px(made[0].y), Px(made[1].x)), (2, Px(0.0), Px(next), Px(0.0)));
+    assert_eq!(Px(made[0].width + made[1].width), Px(30.0 * column + 20.0));
+    // A box in another adds its own inside that one's.
+    let inner = Block { depth: 1, ..chip(0..2, 3) };
+    let made = of("ab cd\n", vec![chip(0..5, 8), inner]);
+    assert_eq!(made, [Rect::new(0.0, 0.0, 5.0 * column + 20.0 + 26.0 + 3.0 - 3.0, line + 8.0), rect(13.0, 2.0 * column + 20.0, 2.0)]);
+}
+
 /// Defect: a tab after a wrapped row stopping short of its column, once more
 /// by the pad for each row above it.
 #[test]
@@ -156,6 +186,32 @@ fn a_pad_wider_than_the_window_leaves_the_text_a_cell() {
     }
 }
 
+/// Defect: a box broken between rows drawn as if it ended there, its edge on
+/// the letters at the break.
+#[test]
+fn a_box_in_a_line_is_open_where_a_row_breaks_it() {
+    let sides = Sides { left: 10, top: 2, right: 10, bottom: 2 };
+    let wide = |room, bytes| Block { edge: true, room, ..block(bytes, Extent::Inline) };
+    // At a side past what shows, and its corner too, there is no edge.
+    let open = |made: &TextBlock| {
+        let shown = made.shown().unwrap();
+        [shown.x - made.bounds.x, made.bounds.right() - shown.right()].map(|past| { assert!(past < 0.5 || past > made.radius); past > 0.5 })
+    };
+    let padded = BoxRoom { pad: sides, ..BoxRoom::default() };
+    for (letter, ends) in [("c", [[false, true], [true, true], [true, false]]), ("ש", [[true, false], [true, true], [false, true]])] {
+        let text = format!("{}\n", letter.repeat(50));
+        let of = |room| boxes(&window(&text, 9, vec![wide(room, 0..text.len() - 1)])).iter().map(open).collect::<Vec<_>>();
+        assert_eq!(of(padded), ends, "{letter}");
+        // Light on it fills what is drawn of it, no more. Defect: it went on
+        // over the text past the break.
+        let (frame, _) = lay_out(&mut LayoutEngine::new().unwrap(), &window(&text, 9, vec![wide(padded, 0..text.len() - 1), light(0..text.len() - 1)]));
+        let drawn: Vec<_> = frame.blocks.iter().map(|made| (made.bounds, made.clip)).collect();
+        assert_eq!(frame.glows.lights.iter().map(|light| (light.bounds, light.clip)).collect::<Vec<_>>(), drawn, "{letter}");
+        // One that keeps no room is drawn as ever.
+        assert_eq!(of(BoxRoom::default()), [[false; 2]; 3]);
+    }
+}
+
 /// Defect: a picture wider than its room painting over the pad
 /// beside it, up to the window's edge.
 #[test]
@@ -186,8 +242,6 @@ fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
 /// same text, and with no box that of the text. It moves nothing.
 #[test]
 fn a_light_takes_the_shape_of_the_box_its_text_has() {
-    let glow = std::sync::Arc::new(romacs_motion::Glow::new(std::time::Duration::from_millis(300), &[(0.0, 1.0)]).unwrap());
-    let light = |bytes| Block { moves: Some(romacs_layout_input::Moves::Lit(romacs_motion::Lit { glow: glow.clone(), once: None })), radius: 4.0, ..block(bytes, Extent::Full) };
     let lay = |snapshot: &WindowSnapshot| lay_out(&mut LayoutEngine::new().unwrap(), snapshot);
     let text = "ab\ncd ef gh\nij\nkl\n";
     let ((line, _), (tall, wide)) = (cell(), romacs_layout::frame_metrics(&faces()[0]).unwrap());

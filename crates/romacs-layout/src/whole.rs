@@ -1,6 +1,7 @@
 //! A window laid out whole. Every face of its table is realised into the
 //! frame, and the walk from the window start's line breaks rows and emits
 //! glyphs independently of the line cache. Measurement shares its geometry.
+mod inline;
 mod walk;
 mod script;
 #[cfg(test)]
@@ -163,6 +164,8 @@ impl WordBreaks {
         let image_at = |byte: usize| snapshot.images.binary_search_by_key(&byte, |i| i.byte).ok().map(|i| snapshot.images[i]);
         let (row, x0) = (self.row, chrome.text_left(self.row));
         let (mut x, mut hpos, mut may_wrap, mut wrap_at) = (x0, 0usize, false, None::<(usize, f32, bool)>);
+        let parts = inline::Parts::of(chrome, row);
+        let mut seen = vec![];
         if !snapshot.prefixes.is_empty() { x += walk::prefix_width(prefixes, chrome, frame, row, self.continued.is_some(), last_x); }
         let mut inside = 0;
         for (byte, ch) in text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
@@ -170,7 +173,13 @@ impl WordBreaks {
             let whitespace = (ch == ' ' || ch == '\t') != snapshot.wrap_flips.binary_search(&byte).is_ok();
             // The box state before BYTE, where the row may restart.
             let before = self.box_open;
-            if may_wrap && !whitespace { wrap_at = Some((byte, x, before)); }
+            let mut good = may_wrap && !whitespace;
+            if let Some(parts) = &parts {
+                if parts.filled(row, byte) { wrap_at = None; }
+                good = byte >= inside && parts.may_end(row, byte, good, may_wrap);
+                if byte >= inside { seen.push((byte, x, before)); }
+            }
+            if good && snapshot.wrap == romacs_layout_input::LineWrap::Word { wrap_at = Some((byte, x, before)); }
             may_wrap = whitespace;
             let handle = face_at(&snapshot.text, byte, 0);
             let index = handle as usize;
@@ -183,11 +192,15 @@ impl WordBreaks {
             // A box run's sides count as painting counts them.
             let step = if self.boxes { box_step(&snapshot.faces, &snapshot.text, (0, index), (byte, ch), shows_glyphs(&shown), self.box_open, false) } else { BoxStep::NONE };
             self.box_open = step.open;
-            let advance = shown_advance(frame, &shown, id, metrics, snapshot.tab_width, (x, x + self.continued.unwrap_or_default(), x0), Some(last_x))
-                + step.lead + step.trail;
+            let end = if let Shown::Composed { end, .. } = shown { end } else { byte + ch.len_utf8() };
+            let (free, after) = parts.as_ref().filter(|_| !matches!(shown, Shown::Inside)).map_or((0.0, 0.0), |parts| parts.beside(byte..end, false, (hpos == 0).then_some(last_x - x - chrome.metrics[0].2)));
+            let pen = x + free;
+            let advance = free + shown_advance(frame, &shown, id, metrics, snapshot.tab_width, (pen, pen + self.continued.unwrap_or_default(), x0), Some(last_x))
+                + step.lead + step.trail + after;
             // No row breaks inside a composed sequence.
             if hpos > 0 && x + advance > last_x && !matches!(shown, Shown::Inside) {
-                let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { last_x } else { x }, before));
+                let around = parts.as_ref().and_then(|parts| parts.around(row, byte)).and_then(|start| seen.iter().find(|place| place.0 == start).copied());
+                let (at, x, open) = wrap_at.or(around).unwrap_or((byte, if matches!(shown, Shown::Tab) { last_x } else { x }, before));
                 self.box_open = open;
                 self.row = at;
                 self.continued = Some(self.continued.unwrap_or_default() + x - f32::from(chrome.sides(self.row).left));

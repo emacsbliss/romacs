@@ -244,16 +244,13 @@ impl RenderApp {
 
     /// Suspend frame work during retry backoff or a failed recovery.
     fn recover_gpu_if_needed(&mut self, event_loop: &dyn ActiveEventLoop, now: EventTime) -> bool {
-        // Device-loss recovery (user shader hang → TDR):
-        // latched by the wgpu device-lost callback, by a streak of
-        // consecutive surface-Lost acquisitions, or by the debug simulation
-        // command. Rebuild the whole GPU stack before doing anything else
-        // with it.
-        if let Some(at) = self.device_lost.retry_wait(now) {
+        use super::device_loss::Recovery;
+        let recovery = self.device_lost.recovery(self.gpu_startup.is_some(), now);
+        if let Recovery::Wait(at) = recovery {
             event_loop.set_control_flow(ControlFlow::WaitUntil(at.into_instant()));
             return false;
         }
-        if self.device_lost.take() {
+        if recovery == Recovery::Rebuild {
             if self.process_startup_commands() {
                 self.exit_render_loop(event_loop);
                 return false;

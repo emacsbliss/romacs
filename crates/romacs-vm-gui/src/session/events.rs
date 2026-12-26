@@ -2,8 +2,9 @@
 //! yields to redisplay. Only an immediate prompt loan skips input.
 use super::CommandLoop;
 use crate::{close_window, command_input, echo, exit, latency, leave_evaluator_busy,
-            native, native_admission, prompt, queue, reply, report_command, roots, run_surface_event,
-            service_native, shutdown_editor, tab_bar_click, terminate, timers, tracing, tracked};
+            native, native_admission, prompt, queue, reply, report_command, roots, run_non_command,
+            run_surface_event, service_native, shutdown_editor, tab_bar_click, terminate, timers,
+            tracing, tracked};
 use romacs_core::TurnId;
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_runtime::thread_comm::InputEvent;
@@ -138,6 +139,42 @@ impl CommandLoop<'_> {
         }
     }
 
+    fn handle_close(&mut self, vm: &mut Vm, root: u64) -> Result<Option<exit::Exit>, String> {
+        let host = self.session.host;
+        if self.session.options.live && root != 0 {
+            let Some(closed) = run_non_command(vm, host, self.view.lend(), self.session.sender, |vm| {
+                roots::close(vm, root)
+            })? else {
+                return Ok(Some(window_closed()));
+            };
+            match closed {
+                Ok(true) => { self.view.presentation.changed(); return Ok(None); }
+                Ok(false) => {}
+                Err(error) => { echo::show(vm, &error)?; self.view.presentation.changed(); return Ok(None); }
+            }
+        }
+        // A server's closed window may report its end twice.
+        if !host.borrow().window_shown() { return Ok(None); }
+        if !self.session.options.live || close_window(vm, host, self.view.lend())? {
+            return Ok(Some(window_closed()));
+        }
+        Ok(None)
+    }
+
+    fn run_hook(
+        &mut self,
+        vm: &mut Vm,
+        run: impl FnOnce(&mut Vm, &super::Session<'_>) -> Result<(), String>,
+    ) -> Result<Option<exit::Exit>, String> {
+        let session = &self.session;
+        let Some(result) = run_non_command(vm, session.host, self.view.lend(), session.sender, |vm| run(vm, session))? else {
+            return Ok(Some(window_closed()));
+        };
+        if let Err(error) = result { echo::show(vm, &error)?; }
+        self.view.presentation.changed();
+        Ok(None)
+    }
+
     fn event(&mut self, vm: &mut Vm, event: InputEvent) -> Result<Option<exit::Exit>, String> {
         let host = self.session.host;
         let live = self.session.options.live;
@@ -145,33 +182,21 @@ impl CommandLoop<'_> {
         if live && root != vm.selected_root_id() && vm.root_size(root).is_none()
             && native::released(&event).is_none() { return Ok(None); }
         if prompt::closes(&event) {
-            if live && root != 0 && roots::close(vm, root)? {
-                self.view.presentation.changed();
-                return Ok(None);
-            }
-            // A server's closed window may report its end twice.
-            if !host.borrow().window_shown() { return Ok(None); }
-            if !live || close_window(vm, host, self.view.lend())? {
-                return Ok(Some(window_closed()));
-            }
-            return Ok(None);
+            return self.handle_close(vm, root);
         }
         let (event, key, delivery, ingress) = native_admission(event);
         // read_char's timer_stop_idle: Emacs is idle until a key arrives.
         if live && (key.is_some() || timers::ends_idle(&event, Some(&self.previous.frame.snapshot))) { vm.timer_stop_idle(); }
         let command_start = Instant::now();
-        if live && roots::window_event(vm, host, &self.session.engine, &event, root, (&mut self.view.width, &mut self.view.height))? {
-            self.view.presentation.changed();
-            return Ok(None);
+        if live && roots::handles_window_event(&event) {
+            return self.run_hook(vm, |vm, session| roots::window_event(vm, host, &session.engine, &event, root));
         }
         // A click on the tab bar runs its binding there and then; a
         // window's press, a pane header's among them, ends in its release.
         let held = host.borrow().held;
         let click = if live && !held.released_by(&event) { tab_bar_click(host.borrow().roots.shown(root, &self.previous), &event) } else { None };
         if let Some(click) = click {
-            if let Err(error) = vm.select_root(root).and_then(|()| vm.eval_source(&click)) { echo::show(vm, &error)?; }
-            self.view.presentation.changed();
-            return Ok(None);
+            return self.run_hook(vm, |vm, _| { vm.select_root(root)?; vm.eval_source(&click).map(drop) });
         }
         // A surface's special event (`prompt::surface_special`) runs its binding, then the
         // frame repaints. Its callbacks may read input: the keys queued ahead.
@@ -263,4 +288,34 @@ fn terminal_key(vm: &mut Vm, key: Option<&CommandEvent>, ingress: Option<EventTi
         Err(error) => echo::show(vm, &error)?,
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn a_cancelled_window_hook_returns_to_the_loop_with_the_next_event_intact() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.set_frame_geometry(800, 400, 20, 10).unwrap();
+        vm.eval_source(
+            r#"(progn (current-global-map)
+                      (defun handle-focus-in (_event) (interactive "e") (signal 'quit nil))
+                      (defun handle-focus-out (_event) (interactive "e") (setq lost-focus t)))"#,
+        ).unwrap();
+        let host = Rc::new(RefCell::new(prompt::Shared::default()));
+        let engine = RefCell::new(romacs_layout::LayoutEngine::new().unwrap());
+        let root = vm.selected_root_id();
+        queue(&host).extend([true, false].map(|focused| InputEvent::WindowFocus { focused, emacs_frame_id: root }));
+        let next = |vm: &mut Vm| {
+            let event = queue(&host).pop_front().unwrap();
+            roots::window_event(vm, &host, &engine, &event, root)
+        };
+        let error = next(&mut vm).unwrap_err();
+        assert!(error.to_lowercase().contains("quit"), "{error}");
+        next(&mut vm).unwrap();
+        assert_eq!(vm.variable_non_nil("lost-focus"), Some(true));
+    }
 }

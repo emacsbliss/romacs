@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 import compat_compare  # noqa: E402
 import compat_ert  # noqa: E402
+import git_changes  # noqa: E402
 
 
 def log(message):
@@ -53,7 +54,7 @@ def identity(binary, tree):
     build = binary.parent.parent / 'build.json'
     commit = subprocess.run(['git', '-C', str(tree), 'rev-parse', 'HEAD'], capture_output=True, text=True,
                             env={k: v for k, v in os.environ.items()
-                                 if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}).stdout.strip()
+                                 if k not in git_changes.REDIRECTORS}).stdout.strip()
     return dict(binary=str(binary), sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                 build=json.loads(build.read_text()) if build.is_file() else None,
                 tree=str(tree), tree_commit=commit or None)
@@ -67,7 +68,10 @@ def run(args):
     external = json.loads(Path(args.units).read_text()) if args.units else {}
     record_path = out / 'run.json'
     record = json.loads(record_path.read_text()) if args.resume and record_path.exists() else {}
-    record.update(identity(binary, tree), parts=args.parts)
+    current = identity(binary, tree)
+    if record and (not current['tree_commit'] or any(record.get(k) != v for k, v in current.items())):
+        raise SystemExit('cannot resume with a different binary or source tree, use a fresh --out directory')
+    record.update(current, parts=args.parts)
     started = time.monotonic()
     if 'ert' in args.parts:
         record['ert'] = compat_ert.run(binary, tree, external, out, args.jobs, args.timeout,

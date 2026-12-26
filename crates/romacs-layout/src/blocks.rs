@@ -6,7 +6,8 @@ use lights::Made;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
 use romacs_display_protocol::frame_glyphs::{BoxLight, Selected};
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
-use romacs_layout_input::{Block, Extent, FaceHandle, Sides, WindowSnapshot};
+use crate::wrap::{Lie, inline::Covered};
+use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Inline, Inlined, Sides, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -31,6 +32,37 @@ pub(crate) struct Line {
     /// Its glyphs, and whether they are not in the order of their bytes.
     pub(crate) row: Option<Arc<DisplayRow>>,
     pub(crate) reordered: bool,
+    /// The boxes that keep room on parts of its line, as they lie on it.
+    pub(crate) parts: Option<Parts>,
+}
+
+/// The boxes on parts of a line, and those of them on one row, each with the
+/// block it is of and in the order of those.
+pub(crate) struct Parts { line: Arc<Inline>, on: Vec<(usize, Covered)> }
+
+impl Parts {
+    pub(crate) fn new(line: &Inlined, row: &Lie) -> Self {
+        let mut on: Vec<_> = row.boxes.iter().map(|&on| (line.blocks[on.at], on)).collect();
+        on.sort_by_key(|on| on.0);
+        Self { line: line.boxes.clone(), on }
+    }
+}
+
+/// Where the part of a block is on a line, from its left to its right and its
+/// top to its bottom, and at which sides it goes on.
+struct Part { across: (f32, f32), down: (f32, f32), open: [bool; 2] }
+
+impl Line {
+    /// The parts of block AT on it, when they are known from the row.
+    fn part(&self, at: usize) -> Option<impl Iterator<Item = Part>> {
+        let parts = self.parts.as_ref()?;
+        let (top, bottom) = (self.top + self.room.over, self.bottom - self.room.under);
+        let from = parts.on.partition_point(|on| on.0 < at);
+        Some(parts.on[from..].iter().take_while(move |on| on.0 == at).map(move |(_, on)| {
+            let [over, under] = parts.line.boxes()[on.at].reach.map(f32::from);
+            Part { across: (self.origin + on.left, self.origin + on.right), down: (top - over, bottom + under), open: on.open }
+        }))
+    }
 }
 
 /// Pixels free beside a row's glyphs, over them and under them.
@@ -66,17 +98,27 @@ type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
     let mut out = vec![];
     let mut found: Vec<Made<'_>> = vec![];
-    for (block, &outside) in snapshot.blocks.iter().zip(outside).filter(|(block, _)| block.lit().is_none()) {
+    for (number, (block, &outside)) in snapshot.blocks.iter().zip(outside).enumerate().filter(|(_, (block, _))| block.lit().is_none()) {
         let Some(Range { start: first, end }) = covered(lines, &block.bytes) else { continue };
-        let mut add = |bounds: Rect| {
-            let made = text_block(snapshot, block, window, bounds, area);
+        let mut add = |bounds: Rect, open: [bool; 2], railed: bool| {
+            let (bounds, clip) = cut(bounds, open, block.radius, area);
+            let mut made = text_block(snapshot, block, window, bounds, clip);
+            if !railed { made.rail = None; }
             found.push(Made { block, shape: made, rows: first..end });
-            if made.shown().is_some() { out.push(made); }
+            if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
         if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
+                if let Some(parts) = line.part(number) {
+                    // One without room looks the same on every line.
+                    let has_room = block.room != BoxRoom::default();
+                    for Part { across, down, open } in parts {
+                        add(grown(block.bleed, across, down), open.map(|open| open && has_room), !has_room || !open[0] && line.bytes.start <= block.bytes.start);
+                    }
+                    continue;
+                }
                 for (left, right) in runs(line, at, &block.bytes, edge)? {
-                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)));
+                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)), [false; 2], true);
                 }
             }
             continue;
@@ -95,7 +137,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         }
         found.push(Made { block, shape: whole, rows: first..end });
         // A row's line alone paints no box.
-        if whole.shown().is_some() && (whole.fill.is_some() || whole.edge.is_some() || whole.rail.is_some()) { out.push(whole); }
+        if whole.shown().is_some() && paints(&whole) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
         out.extend(columns(snapshot, block, start + gutter + f32::from(lines[first].room.sides.left), &whole));
     }
@@ -110,6 +152,8 @@ fn covered(lines: &[Line], bytes: &Range<usize>) -> Option<Range<usize>> {
     let end = lines.partition_point(|line| line.bytes.start < bytes.end);
     (first < end).then_some(first..end)
 }
+
+fn paints(block: &TextBlock) -> bool { block.fill.is_some() || block.edge.is_some() || block.rail.is_some() }
 
 /// Make one box of the pieces of each selected tile among BLOCKS, where its
 /// first is: text of many tiles has a stretch of each on every line, as wide
@@ -254,14 +298,24 @@ fn grown((h, [up, down]): (f32, [f32; 2]), (left, right): (f32, f32), (top, bott
     Rect::new(left - h, top - up, right - left + 2.0 * h, bottom - top + up + down)
 }
 
-/// BLOCK as BOUNDS paints it in WINDOW's text AREA. A face with the
+/// BOUNDS, a box in AREA with corners of RADIUS, and what cuts it: at a side
+/// where it is OPEN it goes on past the cut, and so shows no edge or corner.
+fn cut(bounds: Rect, [left, right]: [bool; 2], radius: f32, area: Rect) -> (Rect, Rect) {
+    let by = |open| if open { radius + 2.0 } else { 0.0 };
+    let from = if left { bounds.x.max(area.x) } else { area.x };
+    let to = if right { bounds.right().min(area.right()) } else { area.right() };
+    let whole = Rect { x: bounds.x - by(left), width: bounds.width + by(left) + by(right), ..bounds };
+    (whole, Rect { x: from, width: (to - from).max(0.0), ..area })
+}
+
+/// BLOCK as BOUNDS paints it in WINDOW's text, inside CLIP. A face with the
 /// default background fills nothing, as one that names none.
-fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId, bounds: Rect, area: Rect) -> TextBlock {
+fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId, bounds: Rect, clip: Rect) -> TextBlock {
     let faces = &snapshot.faces;
     let base = faces[0].background;
     let face = block.face.map(|face| &faces[face.0 as usize]);
     TextBlock {
-        window, depth: block.depth, bounds, clip: area,
+        window, depth: block.depth, bounds, clip,
         radius: block.radius.min(bounds.width / 2.0).min(bounds.height / 2.0).max(0.0),
         fill: face.map(|face| face.background).filter(|&fill| fill != base).map(color),
         edge: face.filter(|_| block.edge).map(|face| color(face.foreground)),

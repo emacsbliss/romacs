@@ -80,7 +80,10 @@ fn on((block, lit): (&Block, &Lit), index: &Index<'_>, (snapshot, area): (&Windo
     let Some(face) = block.face else { return Ok(vec![]) };
     let colour = color(snapshot.faces[face.0 as usize].foreground);
     let light = |bounds: Rect, radius: f32, within| BoxLight { bounds, clip: area, radius: radius.min(bounds.width / 2.0).min(bounds.height / 2.0), within, colour, lit: lit.clone() };
-    if let Some(chips) = index.chips.get(&block.bytes) { return Ok(chips.iter().map(|made| light(made.shape.bounds, made.shape.radius, None)).collect()); }
+    if let Some(chips) = index.chips.get(&block.bytes) {
+        // Where a row breaks a chip it goes on past what is shown of it.
+        return Ok(chips.iter().map(|made| BoxLight { clip: made.shape.clip, ..light(made.shape.bounds, made.shape.radius, None) }).collect());
+    }
     let outer = index.outer(covered.start, &block.bytes);
     let within = outer.and_then(Made::round);
     if let Some(outer) = outer {

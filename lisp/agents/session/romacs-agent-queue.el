@@ -89,7 +89,7 @@ Start at HEAD so results passing a queued draft stay together."
     (cons (nreverse parts) stale)))
 
 (defvar romacs-agent--admitting-item nil
-  "The item whose synchronous sender must receive its own write error.")
+  "The item its synchronous sender still owns on failure or quit.")
 
 (defun romacs-agent--write-queue-group (session parts)
   "Write PARTS as one turn, restoring any uncommitted items on failure.
@@ -311,6 +311,8 @@ On a persistent connection keep the rows and callbacks until echoed."
                   ;; echo.  Check again while the head still owns the group.
                   (dolist (part (cdr parts)) (romacs-agent--dequeue session part t))
                   (setq pending (unless (romacs-agent--echoed-p) romacs-agent--write-group))
+                  ;; Replay owns any retry from here, even if a quit unwinds admission.
+                  (when (and pending (memq romacs-agent--admitting-item parts)) (setq romacs-agent--admitting-item nil))
                   (unwind-protect (unless pending (romacs-agent--unkeep-items session parts))
                     (romacs-agent--dequeue session next t)
                     (dolist (item stale) (romacs-agent--dequeue session item))))
@@ -552,16 +554,20 @@ KEEP requests queuing it for a later resume."
   ;; Sent into a turn under way: a steer of that turn alone.
   (when (and (eq (romacs-agent-item-kind item) 'now) (romacs-agent--turn-under-way-p session))
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))
-  (let ((kept (if first (romacs-agent--enqueue-first session item) (romacs-agent--enqueue session item))))
-    (when (and (eq (car-safe kept) 'error) (romacs-agent-item-user item))
-      (romacs-agent--dequeue session item t)
-      (if (consp (cadr kept))
-          (signal (caadr kept) (cdadr kept))
-        (error "%s" (cadr kept)))))
-  (if (not keep)
-      (romacs-agent--opened session item)
-    (condition-case err (romacs-agent--opened session)
-      (error (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))
+  ;; Enqueue links ITEM before saving it.  Replay takes over a pending write.
+  (let ((romacs-agent--admitting-item (unless keep item)))
+    (condition-case err
+        (let ((kept (if first (romacs-agent--enqueue-first session item) (romacs-agent--enqueue session item))))
+          (when (eq (car-safe kept) 'error)
+            (setq romacs-agent--admitting-item nil)
+            (romacs-agent--dequeue session item t)
+            (if (consp (cadr kept))
+                (signal (caadr kept) (cdadr kept))
+              (error "%s" (cadr kept))))
+          (if keep (romacs-agent--open-kept session) (romacs-agent--opened session)))
+      ((error quit)
+       (when romacs-agent--admitting-item (romacs-agent--dequeue session item))
+       (signal (car err) (cdr err)))))
   ;; A message to a settled session, from its user or another session,
   ;; brings it back: it is active again.  Romacs's own prompts do not.
   (when (and (or (romacs-agent-item-user item) (romacs-agent-item-messages item))
@@ -569,22 +575,11 @@ KEEP requests queuing it for a later resume."
     (romacs-agent-settle session t))
   item)
 
-(defun romacs-agent--opened (session &optional item)
-  "Start what lets SESSION's waiting messages go, and dispatch.  ITEM,
-when given, is taken out of the queue should that fail, or its own write
-or delivery fail: its sender keeps it, and sends it again.  Another
-message's failure is not ITEM's: it is said on SESSION, a message whose
-write failed stays first for its next chance, and ITEM waits behind it."
-  (let ((romacs-agent--admitting-item item))
-    (condition-case err
-        (progn
-          ;; Not while its selection changes or something holds it: that resumes it.
-          (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
-            (romacs-agent--open session))
-          (romacs-agent--dispatch session))
-      (error
-       (when item (romacs-agent--dequeue session item))
-       (signal (car err) (cdr err))))))
+(defun romacs-agent--opened (session)
+  "Dispatch SESSION, opening it first unless its selection or hold will."
+  (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
+    (romacs-agent--open session))
+  (romacs-agent--dispatch session))
 
 (defun romacs-agent-send (session text &optional delivered valid images messages user)
   "Send TEXT to SESSION's harness as the user's next message, then call
@@ -624,6 +619,11 @@ stopped resumed, as when a restart applied the move as it loaded.  A
 selection's restart under way brings it back itself."
   (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session)
              (romacs-agent--goes-on-p session))
+    (romacs-agent--open-kept session)))
+
+(defun romacs-agent--open-kept (session)
+  "Try SESSION's waiting messages, reporting failures and keeping them queued."
+  (let ((romacs-agent--admitting-item nil))
     (condition-case err (romacs-agent--opened session)
       (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
 

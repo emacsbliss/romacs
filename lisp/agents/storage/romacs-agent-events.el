@@ -151,7 +151,9 @@ its seam (`romacs-agent-events-seam') in SQLite, past it in its journal,
                       " = json_extract(record, '$.out.params.turn.id'), 1))"
                       " or instr(record, '\"type\":\"result\"') or instr(record, '\"type\":\"turn.completed\"')"
                       " or instr(record, '\"type\":\"turn.failed\"')"
-                      " or (instr(record, '\"id\":\"turn/start:') and instr(record, '\"error\":')))")
+                      " or (instr(record, '\"id\":\"turn/start:') "
+                      " and json_extract(record, '$.out.id') glob 'turn/start:*'"
+                      " and json_type(record, '$.out.error') = 'object'))")
            (list (romacs-agent-id session) (or end most-positive-fixnum))))))
 
 (defvar romacs-agent-events--seams (make-hash-table :test #'equal)

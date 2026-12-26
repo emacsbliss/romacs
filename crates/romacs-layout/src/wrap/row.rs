@@ -5,12 +5,14 @@ mod visual;
 mod tests;
 
 use super::draw::settle;
-use super::{AT_ROW_TOP, Ask, Character, Clip, Context, Edges, Fill, Ink, Mode, Op, Pointed,
+use super::inline::{Advance, Boxes};
+use super::{AT_ROW_TOP, Ask, Character, Clip, Context, Edges, Fill, Ink, Lie, Mode, Op, Pointed,
             Restart, Row, Shown, Standing, Started, Walk, Walked};
 use crate::{Metrics, Px, shows_glyphs, tree};
 use romacs_display_protocol::CharCell;
 use romacs_layout_input::{Goal, PointPlace};
 use std::ops::ControlFlow;
+use std::rc::Rc;
 
 struct Progress {
     pen: Standing,
@@ -23,6 +25,8 @@ struct Progress {
     first_in_view: bool,
     settle: bool,
     images: Vec<(usize, f32)>,
+    /// The boxes that keep room on parts of it, and where.
+    boxes: Boxes,
 }
 
 impl Walk<'_> {
@@ -31,7 +35,7 @@ impl Walk<'_> {
         let default = self.default_metrics();
         let mut row = Progress {
             pen: *from, restart: *restart, started: if ask.starting { Started::Never } else { Started::Row },
-            horizon: from.state.at, min_height: default.1, point: None, first_in_view: false, settle: false, images: vec![],
+            horizon: from.state.at, min_height: default.1, point: None, first_in_view: false, settle: false, images: vec![], boxes: Boxes::default(),
         };
         if !ask.starting { self.start_prefix(&mut row, &mut ask); }
         if let Some(levels) = &self.line.levels {
@@ -59,22 +63,20 @@ impl Walk<'_> {
             let item = self.character(&row.pen.state, ch, &mut row.horizon);
             let fit = self.fit(&mut row, &item, ask.starting || byte != from.state.at, &mut ask);
             row.pen.state.advance(&item);
-            let width = match fit {
+            let advance = match fit {
                 ControlFlow::Break(start) => {
                     if below(ask.clip, default.1) { self.mark(row.pen.x, ask.ops.as_deref_mut()); }
                     next = Some(start);
                     break;
                 }
-                ControlFlow::Continue(width) => width,
+                ControlFlow::Continue(advance) => advance,
             };
-            if row.pen.cut.is_none() && self.place(&mut row, &item, width, &mut ask) {
-                return Ok(Walked::At(row.pen));
-            }
-            row.pen.x += width;
+            if row.pen.cut.is_some() { row.pen.x += advance.total(); }
+            else if self.place(&mut row, &item, advance, &mut ask) { return Ok(Walked::At(row.pen)); }
         }
         if ask.until.is_some() { row.pen.state.at = self.line.len(); return Ok(Walked::At(row.pen)); }
         if next.is_none() { self.end_line(&mut row, &mut ask, from.state.at); }
-        Ok(row.finish((self.line, self.context.room), next, ask))
+        Ok(row.finish((self.line, self.context), next, ask))
     }
 
     fn start_prefix(&mut self, row: &mut Progress, ask: &mut Ask) {
@@ -112,26 +114,32 @@ impl Walk<'_> {
         Character { byte, ch, slot, shown, ascent, height, cell, space, step, opening, mixed }
     }
 
-    fn advance_at(&mut self, pen: &Standing, item: &Character) -> f32 {
-        let pos = (pen.x, pen.x + pen.state.continued, pen.x0);
-        self.shown_advance(&item.shown, item.slot, item.space, pos) + item.step.lead + item.step.trail
+    /// ITEM's advance at PEN, with the room boxes keep beside it when it is
+    /// the FIRST glyph of its row and when it is not.
+    fn advance_at(&mut self, pen: &Standing, item: &Character, first: bool) -> Advance {
+        let (before, after) = self.beside(&item.shown, &item.bytes(), (pen.x, first));
+        let x = pen.x + before;
+        let pos = (x, x + pen.state.continued, pen.x0);
+        Advance { before, own: self.shown_advance(&item.shown, item.slot, item.space, pos) + item.step.lead + item.step.trail, after }
     }
 
     /// A break normally finishes the row. At a window start inside a
     /// line it begins the first visible row and the advance is recomputed
     /// from that row's gutter. Word wrap already checked a break byte.
-    fn fit(&mut self, row: &mut Progress, item: &Character, check_word: bool, ask: &mut Ask) -> ControlFlow<Restart, f32> {
+    fn fit(&mut self, row: &mut Progress, item: &Character, check_word: bool, ask: &mut Ask) -> ControlFlow<Restart, Advance> {
         let pen = &mut row.pen;
         let context = self.context;
         let rule = context.mode == Mode::Truncate && self.line.stretch_at(item.byte).is_some_and(|s| s.rule.is_some());
-        let width = tree::rule_fit(self.advance_at(pen, item), pen.x, rule.then_some(context.last_x + context.shift));
-        if pen.cut.is_some() { return ControlFlow::Continue(width); }
+        let mut advance = self.advance_at(pen, item, !pen.has_glyph);
+        advance.own = tree::rule_fit(advance.own, pen.x + advance.before, rule.then_some(context.last_x + context.shift));
+        if pen.cut.is_some() { return ControlFlow::Continue(advance); }
         let breaking = match context.mode {
-            Mode::Word => check_word && self.breaks_at(&mut pen.state.ahead, item.byte, &mut row.horizon),
-            Mode::Window => pen.has_glyph && pen.x + width > context.last_x && !matches!(item.shown, Shown::Inside),
             Mode::Truncate => false,
+            Mode::Window if context.inline().is_none() => pen.has_glyph && pen.x + advance.own > context.last_x && !matches!(item.shown, Shown::Inside),
+            // Only a look ahead tells whether a box fits on the row.
+            Mode::Word | Mode::Window => check_word && self.breaks_at(&mut pen.state.ahead, item.byte, &mut row.horizon),
         };
-        if !breaking && row.started != Started::Never { return ControlFlow::Continue(width); }
+        if !breaking && row.started != Started::Never { return ControlFlow::Continue(advance); }
         // A TAB that does not fit continues from the text area's edge.
         let tab = breaking && matches!(item.shown, Shown::Tab);
         let continued = pen.state.continued + context.taken(if tab { context.last_x } else { pen.x });
@@ -140,14 +148,14 @@ impl Walk<'_> {
         let how = if breaking { Started::Broke } else { Started::Forced };
         row.begin(how, start, self.x0_at(item.byte), self.default_metrics().1);
         self.start_prefix(row, ask);
-        ControlFlow::Continue(self.advance_at(&row.pen, item))
+        ControlFlow::Continue(self.advance_at(&row.pen, item, true))
     }
 
     /// Stop at a horizontal goal, truncate, or draw the character.
-    fn place(&mut self, row: &mut Progress, item: &Character, width: f32, ask: &mut Ask) -> bool {
+    fn place(&mut self, row: &mut Progress, item: &Character, advance: Advance, ask: &mut Ask) -> bool {
         let pen = &mut row.pen;
         let context = self.context;
-        let right = pen.x + width;
+        let (free, width, right) = (pen.x, advance.own, pen.x + advance.total());
         if ask.goal.is_some_and(|goal| match goal {
             Goal::Window(x) => right > x.max(pen.x0 + context.shift),
             Goal::Text(x) => right > pen.x0 + x,
@@ -166,6 +174,10 @@ impl Walk<'_> {
             pen.cut = Some(pen.x);
             if ask.point == Some(item.byte) { row.truncated_point(context, self.line.faces[0].metrics.2, item.ascent); }
         } else {
+            pen.x += advance.before;
+            if let Some(inline) = context.inline().filter(|_| !matches!(item.shown, Shown::Inside)) {
+                row.boxes.meet(inline, &item.bytes(), (free, pen.x), (pen.x + width, right));
+            }
             let panned = matches!(item.shown, Shown::Image(image) if image.image != 0) && right > pen.x0 + context.shift;
             // A space with a height of its own counts there without a width.
             let sized = item.shown.own_height() && Px(pen.x) == Px(pen.x0 + context.shift);
@@ -173,6 +185,7 @@ impl Walk<'_> {
             self.paint(row, item, width, visible, ask);
             row.pen.has_glyph |= !matches!(item.shown, Shown::Stretch(_)) || width > 0.0;
         }
+        row.pen.x = right;
         false
     }
 
@@ -286,6 +299,7 @@ impl Progress {
         self.pen.row_height = height;
         self.pen.has_glyph = false;
         self.pen.baseline.begin_row();
+        self.boxes.clear();
     }
 
     fn truncated_point(&mut self, context: &Context, width: f32, ascent: f32) {
@@ -317,7 +331,7 @@ impl Progress {
         self.point = Some(Pointed { rtl: false, rect, cell, place, room });
     }
 
-    fn finish(self, (line, room): (&super::LineText, romacs_layout_input::Room), next: Option<Restart>, ask: Ask) -> Walked {
+    fn finish(self, (line, context): (&super::LineText, &Context), next: Option<Restart>, ask: Ask) -> Walked {
         let pen = self.pen;
         let needs_glyphs = pen.baseline.mixed || self.settle;
         let unsettled = needs_glyphs && ask.ops.is_none();
@@ -325,16 +339,19 @@ impl Progress {
         let mut settled = None;
         if let Some(ops) = ask.ops {
             if needs_glyphs {
-                let (bottom, ascent) = settle(ops, height, &self.images, (line, room.spacing));
+                let (bottom, ascent) = settle(ops, height, &self.images, (line, context.room.spacing));
                 height = bottom;
                 settled = Some(ascent);
             }
             tree::extend_ops(ops, height, ask.clip.is_none_or(|c| c.y + height > 0.0));
         }
-        let (over, under) = room.sides.ends(self.restart.at == 0, next.is_none());
+        let (over, under) = context.free(self.restart.at == 0, next.is_none());
+        // A box that is cut goes on past the edge.
+        let end = pen.x + if pen.cut.is_some() { context.width } else { 0.0 };
         let row = Row { restart: self.restart, end: next.map_or(line.len(), |r| r.at), horizon: self.horizon,
             min_height: self.min_height, raw_height: pen.row_height + over + under, height: height + over + under, settled, continued: next.is_some(), truncated: pen.cut.is_some(),
-            mixed: pen.baseline.mixed, pen: pen.x, x0: pen.x0, stops: None, spans: None, ops: None };
+            mixed: pen.baseline.mixed, pen: pen.x, x0: pen.x0, stops: None,
+            lie: context.inline().map(|_| Rc::new(Lie { spans: None, boxes: self.boxes.covered(end).collect() })), ops: None };
         Walked::Row { row, next, point: self.point, unsettled, started: self.started }
     }
 }

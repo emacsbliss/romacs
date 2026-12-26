@@ -865,6 +865,14 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should-not (plist-get (romacs-live-tests--update fx) :failed))
       (should (= (funcall 'rlt-xb-f) 2)))))
 
+(ert-deftest romacs-live-survey-uses-the-requested-tree-from-a-git-hook ()
+  (romacs-live-tests--with fx '(("lisp/a.el" . "(provide 'a)"))
+    (let ((src (plist-get fx :src)))
+      (romacs-live-tests--write (expand-file-name "lisp/a.el" src) "(defvar a) (provide 'a)")
+      (let* ((process-environment (cons (concat "GIT_WORK_TREE=" (plist-get fx :build)) process-environment))
+             (survey (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory src)))))
+        (should (equal (mapcar (lambda (entry) (plist-get entry :path)) (plist-get survey :files)) '("lisp/a.el")))))))
+
 (ert-deftest romacs-live-a-file-loaded-after-the-survey-is-checked ()
   ;; Staged by one plan, loaded before the next: its layout is checked then.
   (romacs-live-tests--with fx

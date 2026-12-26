@@ -49,7 +49,11 @@ fn of_subagent(line: &[u8]) -> bool {
 fn ends_turn(line: &[u8]) -> bool {
     line.starts_with(b"{\"out\":")
         && (TURN_ENDS.iter().any(|end| memmem::find(line, end).is_some())
-            || (memmem::find(line, b"\"id\":\"turn/start:").is_some() && memmem::find(line, b"\"error\":").is_some()))
+            || (memmem::find(line, b"\"id\":\"turn/start:").is_some()
+                && serde_json::from_slice::<serde_json::Value>(line).is_ok_and(|record| {
+                    let out = &record["out"];
+                    out["id"].as_str().is_some_and(|id| id.starts_with("turn/start:")) && out["error"].is_object()
+                })))
         && !of_subagent(line)
 }
 
@@ -309,7 +313,7 @@ mod tests {
             r#"{"out":{"method":"turn/completed","params":{"threadId":"b","turn":{"id":"t2","rootTurnId":"t1"}}},"seq":6}"#,
             r#"{"out":{"type":"result","subtype":"success"},"seq":7}"#,
             r#"{"out":{"type":"user","content":[{"type":"tool_result"}]},"seq":8}"#,
-            r#"{"out":{"id":"turn/start:9","result":{"turn":{"id":"t"}}},"seq":9}"#,
+            r#"{"out":{"id":"turn/start:9","result":{"turn":{"id":"t","error":null}}},"seq":9}"#,
             r#"{"out":{"id":"turn/start:9","error":{"message":"refused"}},"seq":10}"#,
             r#"{"out":{"type":"turn.completed"},"seq":11}"#,
             r#"{"out":{"type":"turn.failed","seq":99},"seq":12,"t":1794600000.25}"#,

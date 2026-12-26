@@ -1,6 +1,8 @@
 //! The room boxes keep free around their text (`:pad` and `:gap` of the
 //! `romacs-block` property), as the lines of a text have it.
-use crate::{Block, Extent, Spacing};
+use crate::{Block, Extent, Inline, InlineBox, Spacing};
+use std::ops::Range;
+use std::sync::Arc;
 
 /// Pixels at the four sides of a box or a line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot)]
@@ -66,10 +68,17 @@ pub struct Rooms {
     lines: Vec<(usize, Sides)>,
     /// How far each block's box stands inside its rows.
     outside: Vec<Sides>,
+    /// The lines with a box on a part of them that keeps room, in order.
+    inline: Vec<Inlined>,
 }
 
 /// No line has room.
-pub static NO_ROOMS: Rooms = Rooms { lines: vec![], outside: vec![] };
+pub static NO_ROOMS: Rooms = Rooms { lines: vec![], outside: vec![], inline: vec![] };
+
+/// A line of BYTES, less its newline, the boxes on parts of it and the block
+/// that each of them is of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inlined { pub bytes: Range<usize>, pub boxes: Arc<Inline>, pub blocks: Arc<[usize]> }
 
 /// A block of whole lines: its number, and the first bytes of its first line,
 /// of the one after that, of its last line, and of the one after that.
@@ -95,15 +104,16 @@ impl Rooms {
     /// The room BLOCKS keep in the lines of TEXT.
     #[must_use]
     pub fn of(blocks: &[Block], text: &str) -> Self {
-        let has_room = |block: &Block| block.extent != Extent::Inline && block.room != BoxRoom::default();
-        if !blocks.iter().any(has_room) { return Self::default(); }
+        let has_room = |inline: bool| blocks.iter().any(|block| (block.extent == Extent::Inline) == inline && block.room != BoxRoom::default());
+        let inline = if has_room(true) { inlined(blocks, text) } else { vec![] };
+        if !has_room(false) { return Self { inline, ..Self::default() }; }
         let mut lined: Vec<_> = blocks.iter().enumerate().filter(|(_, block)| block.extent != Extent::Inline)
             .map(|(at, block)| lined(at, block, text)).collect();
         lined.sort_by_key(|block| block.first);
         let mut starts: Vec<_> = lined.iter().flat_map(|block| [block.first, block.second, block.last, block.after]).collect();
         starts.sort_unstable();
         starts.dedup();
-        let mut rooms = Self { lines: Vec::with_capacity(starts.len()), outside: vec![Sides::default(); blocks.len()] };
+        let mut rooms = Self { lines: Vec::with_capacity(starts.len()), outside: vec![Sides::default(); blocks.len()], inline };
         let (mut to_come, mut on) = (lined.iter().peekable(), Vec::<&Lined>::new());
         for line in starts {
             let (ended, mut here): (Vec<_>, Vec<_>) = on.drain(..).partition(|block| block.after <= line);
@@ -112,7 +122,7 @@ impl Rooms {
             let less = |mut sides: Sides| { sides.top = sides.top.saturating_sub(shared); sides };
             rooms.lines.push((line, less(added(&here, line, u8::MAX))));
             for block in here.iter().filter(|block| block.first == line || block.last == line) {
-                let outside = less(added(&here, line, block.block.depth).and(block.at_line(line, block.block.room.gap)));
+                let outside = less(added(&here, line, block.block.depth).and(own_gap(&here, line, block.block.depth)));
                 let kept = &mut rooms.outside[block.at];
                 // A block has its sides on any of its lines, its top on the first alone.
                 *kept = kept.with(outside, u16::max);
@@ -137,9 +147,58 @@ impl Rooms {
     #[must_use]
     pub fn outside(&self, at: usize) -> Sides { self.outside.get(at).copied().unwrap_or_default() }
 
+    /// The boxes on parts of the line that holds BYTE, when one keeps room.
     #[must_use]
     #[inline]
-    pub fn is_empty(&self) -> bool { self.lines.is_empty() }
+    pub fn inline(&self, byte: usize) -> Option<&Inlined> { if self.inline.is_empty() { None } else { self.found_inline(byte) } }
+
+    fn found_inline(&self, byte: usize) -> Option<&Inlined> {
+        let at = self.inline.partition_point(|line| line.bytes.start <= byte).checked_sub(1)?;
+        Some(&self.inline[at]).filter(|line| byte <= line.bytes.end)
+    }
+
+    /// Whether the line that holds BYTE has no room for any box.
+    #[must_use]
+    #[inline]
+    pub fn none_at(&self, byte: usize) -> bool { self.at(byte).is_none() && self.inline(byte).is_none() }
+
+    #[must_use]
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.lines.is_empty() && self.inline.is_empty() }
+}
+
+/// The lines of TEXT with one of BLOCKS on a part of them that keeps room, and
+/// all the blocks on parts of those.
+fn inlined(blocks: &[Block], text: &str) -> Vec<Inlined> {
+    let bytes = text.as_bytes();
+    let parts = || blocks.iter().enumerate().filter(|(_, block)| block.extent == Extent::Inline);
+    let mut roomy: Vec<_> = parts().map(|(_, block)| block).filter(|block| block.room != BoxRoom::default()).collect();
+    roomy.sort_by_key(|block| block.bytes.start);
+    let mut lines: Vec<(Range<usize>, Vec<usize>)> = vec![];
+    for block in roomy {
+        // The first byte of no line yet: many boxes may be on one.
+        let mut next = lines.last().map_or(0, |(line, _)| line.end + 1);
+        if block.bytes.start > next { next += memchr::memrchr(b'\n', &bytes[next..block.bytes.start]).map_or(0, |newline| newline + 1); }
+        while next < block.bytes.end {
+            let line = next..memchr::memchr(b'\n', &bytes[next..]).map_or(bytes.len(), |newline| next + newline);
+            next = line.end + 1;
+            lines.push((line, vec![]));
+        }
+    }
+    for (at, block) in parts() {
+        let first = lines.partition_point(|(line, _)| line.end <= block.bytes.start);
+        for (_, on) in lines[first..].iter_mut().take_while(|(line, _)| line.start < block.bytes.end) { on.push(at); }
+    }
+    lines.into_iter().map(|(line, on)| {
+        let (boxes, order) = Inline::new(&on.iter().map(|&at| part(&blocks[at], &line)).collect::<Vec<_>>());
+        Inlined { bytes: line, boxes: Arc::new(boxes), blocks: order.into_iter().map(|at| on[at]).collect() }
+    }).collect()
+}
+
+/// The part of BLOCK that is on LINE, which ends before its newline.
+fn part(block: &Block, line: &Range<usize>) -> InlineBox {
+    let ends = [block.bytes.start >= line.start && !block.open[0], block.bytes.end <= line.end + 1 && !block.open[1]];
+    InlineBox::new(block.bytes.start.max(line.start) - line.start..block.bytes.end.min(line.end) - line.start, ends, block.room)
 }
 
 fn lined<'a>(at: usize, block: &'a Block, text: &str) -> Lined<'a> {
@@ -162,6 +221,12 @@ fn added(blocks: &[&Lined], line: usize, depth: u8) -> Sides {
         }
     }
     nested.into_iter().fold(Sides::default(), |all, (_, sides)| all.and(sides))
+}
+
+/// The gap that a box of BLOCKS at DEPTH has at LINE, the most of any there: one
+/// that only paints, over the text of one that keeps room, has the gap of that.
+fn own_gap(blocks: &[&Lined], line: usize, depth: u8) -> Sides {
+    blocks.iter().filter(|block| block.block.depth == depth).fold(Sides::default(), |most, block| most.with(block.at_line(line, block.block.room.gap), u16::max))
 }
 
 /// What the gap under the ENDED blocks and the one over those of HERE that

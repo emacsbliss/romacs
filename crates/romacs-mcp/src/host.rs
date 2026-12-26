@@ -53,6 +53,7 @@
 mod host_append;
 use host_append::Host;
 mod host_clear;
+mod host_output;
 mod host_ring;
 
 use serde_json::{Value as Json, json};
@@ -626,6 +627,7 @@ fn run(config: &Config) -> Result<i32, String> {
     let (seq, request) = store.tip(config.seq_floor)?;
     if config.notes_only { return run_notes(config, listener, store, seq); }
     let stderr = OpenOptions::new().create(true).append(true).open(config.dir.join("harness.stderr")).map_err(|e| e.to_string())?;
+    let (running, exit) = UnixStream::pair().map_err(|e| e.to_string())?;
     let mut child = Command::new(&config.argv[0]).args(&config.argv[1..])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr)
         .spawn().map_err(|e| format!("{}: {e}", config.argv[0]))?;
@@ -635,14 +637,14 @@ fn run(config: &Config) -> Result<i32, String> {
     // Output is read on its own thread; the harness's exit is watched
     // here, since a descendant that inherited its stdout may keep that
     // open long after the harness itself ended.
-    let drained = read_output(stdout, shared.clone());
+    let output = read_output(host_output::until_exit(stdout, exit), shared.clone());
     let status = wait_while_kept(&mut child, &config.dir)?;
-    // What the harness wrote before it ended, unless a descendant holds
-    // its stdout open.
-    let _ = drained.recv_timeout(std::time::Duration::from_secs(1));
+    drop(running);
+    let drained = output.join();
     let code = status.code().unwrap_or(128 + std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0));
     shared.lock().exit(code);
     let _ = std::fs::remove_file(&config.socket);
+    drained.map_err(|_| "output reader panicked")?.map_err(|e| e.to_string())?;
     Ok(0)
 }
 
@@ -709,8 +711,7 @@ fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>) -> impl Itera
 
 const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
 
-fn read_output(stdout: std::process::ChildStdout, reading: Arc<Host>) -> std::sync::mpsc::Receiver<()> {
-    let (drained_tx, drained) = std::sync::mpsc::channel();
+fn read_output(stdout: impl std::io::Read + Send + 'static, reading: Arc<Host>) -> std::thread::JoinHandle<std::io::Result<()>> {
     std::thread::spawn(move || {
         let mut reader = BufReader::with_capacity(OUTPUT_READ, stdout);
         let mut line = Vec::new();
@@ -720,19 +721,16 @@ fn read_output(stdout: std::process::ChildStdout, reading: Arc<Host>) -> std::sy
             // sent together, a flood in few writes; a line alone at once.
             loop {
                 line.clear();
-                match reader.read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break 'reading,
-                    Ok(_) => batch.push(output_line(&line)),
-                }
+                if reader.read_until(b'\n', &mut line)? == 0 { break 'reading; }
+                batch.push(output_line(&line));
                 if batch.len() >= OUTPUT_BATCH || !reader.buffer().contains(&b'\n') { break; }
             }
             reading.lock().output(&batch);
             batch.clear();
         }
         if !batch.is_empty() { reading.lock().output(&batch); }
-        let _ = drained_tx.send(());
-    });
-    drained
+        Ok(())
+    })
 }
 
 /// A host with no harness: it keeps the notes its server sends while that
