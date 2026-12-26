@@ -58,3 +58,33 @@ fn insert_file_contents_refuses_to_toggle_a_buffer_sharing_its_text() {
     let expected = r#"("Romacs VM insert-file-contents unibyte toggle of a buffer sharing its text is unsupported" "hook" nil)"#;
     assert_eq!(refused, serde_json::to_string(expected).unwrap());
 }
+
+/// A REPLACE takes a file that is its buffer's text already without
+/// decoding it, and still decodes the others: a signature, CR LF, a byte
+/// that is no text, and any file into a unibyte buffer.
+#[test]
+fn a_replace_keeps_each_files_own_decoding() {
+    let file = std::env::temp_dir().join(format!("romacs-ifc-shape-{}", std::process::id()));
+    let mut vm = gnu_ert_vm::bootstrapped();
+    for (bytes, coding, multibyte, expected) in [
+        ("aλ\nb".as_bytes(), "nil", "t", "(97 955 10 98) utf-8-unix"),
+        ("aλ\nb".as_bytes(), "utf-8", "t", "(97 955 10 98) utf-8-unix"),
+        (b"abc", "nil", "t", "(97 98 99) undecided"),
+        ("aλ\nb".as_bytes(), "nil", "nil", "(97 206 187 10 98) raw-text-unix"),
+        ("\u{feff}aλ\n".as_bytes(), "nil", "t", "(97 955 10) utf-8-with-signature-unix"),
+        ("\u{feff}aλ\n".as_bytes(), "utf-8", "t", "(65279 97 955 10) utf-8-unix"),
+        ("\u{feff}aλ\n".as_bytes(), "utf-8-with-signature", "t", "(97 955 10) utf-8-with-signature-unix"),
+        ("aλ\r\nb\r\n".as_bytes(), "nil", "t", "(97 955 10 98 10) utf-8-dos"),
+        ("aλ\r\nb\r\n".as_bytes(), "utf-8", "t", "(97 955 10 98 10) utf-8-dos"),
+        ("aλ\r\nb\n".as_bytes(), "utf-8-unix", "t", "(97 955 13 10 98 10) utf-8-unix"),
+        (b"a\xce\xbb\xffb\n", "utf-8", "t", "(97 955 4194303 98 10) utf-8-unix"),
+        (b"a\xce\xbb\n", "raw-text", "t", "(97 4194254 4194235 10) raw-text-unix"),
+    ] {
+        std::fs::write(&file, bytes).unwrap();
+        let source = format!("(with-temp-buffer (set-buffer-multibyte {multibyte}) (insert \"aXb\")
+            (let ((coding-system-for-read '{coding})) (insert-file-contents {} nil nil nil t))
+            (format \"%S %s\" (append (buffer-string) nil) last-coding-system-used))", lisp(&file));
+        assert_eq!(eval_display(&mut vm, &source), Ok(format!("{expected:?}")), "{} as {coding}", String::from_utf8_lossy(bytes));
+    }
+    let _ = std::fs::remove_file(&file);
+}
