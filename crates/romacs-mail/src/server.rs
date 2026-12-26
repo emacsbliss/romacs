@@ -564,7 +564,7 @@ impl Client {
             let index = lock::read(&shared.fast_index)?;
             self.with_reader(|conn| {
                 reply.seen = Some(seen_by(conn, &index, query, clock)?);
-                reply.total = limit(params).map(|_| count_direct(conn, &reply)).transpose()?;
+                reply.total = Some(count_direct(conn, &reply)?);
                 Ok(())
             })?;
             reply

@@ -9,7 +9,7 @@ use romacs_mail::db::hits::{thread_hits, thread_matches};
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::message_id;
 use romacs_mail::db::schema::open_writer;
-use romacs_mail::db::search::{execute_count, execute_search};
+use romacs_mail::db::search::{execute_count, execute_search, read_thread_page};
 use crate::support::apply_tags;
 use romacs_mail::db::thread_text;
 use romacs_mail::model::MailConfig;
@@ -89,7 +89,27 @@ fn partial_names_and_composite_queries() {
     let rows: i64 = conn.query_row("SELECT COUNT(*) FROM search_results WHERE search_id = 7", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 1, "a limited search keeps only the newest threads");
     let full = execute_search(&mut conn, &fi, "dash or pizza", NOW, 8, None).unwrap();
-    assert_eq!((full.total, full.terms.clone()), (None, vec!["dash".to_owned(), "pizza".to_owned()]));
+    assert_eq!((full.total, full.terms.clone()), (Some(2), vec!["dash".to_owned(), "pizza".to_owned()]));
+}
+
+/// A list narrowed by a filter is asked for `BASE FILTER`, in brackets only
+/// where a side has an `or` or a dangling operator (`romacs-mail-find-combine-query`):
+/// that is the same mail, words and tags of a thread in one message or in two.
+#[test]
+fn brackets_round_what_has_no_or_say_nothing() {
+    let (_dir, mut conn) = fixture();
+    let fi = FastIndex::load(&conn).unwrap();
+    let sides = ["tag:inbox", "from:ann", "example", "not threading", "threading dash", "\"dash\"", "-tag:inbox", "from:(ann or bob)", "(pizza or threading)", "*"];
+    let mut found = |query: &str| {
+        let reply = execute_search(&mut conn, &fi, query, NOW, 7, None).unwrap();
+        let threads = read_thread_page(&conn, &reply, 100).unwrap().iter().map(|row| row.id).collect::<Vec<_>>();
+        (threads, reply.seen, reply.terms)
+    };
+    for base in sides {
+        for filter in sides {
+            assert_eq!(found(&format!("{base} {filter}")), found(&format!("({base}) and ({filter})")), "{base} | {filter}");
+        }
+    }
 }
 
 fn mailbox_fixture() -> (TempDir, Connection, Vec<i64>) {
@@ -224,7 +244,7 @@ fn an_or_inside_an_and_stays_one_term() {
     let query = "from:carl (pizza or threading)";
     assert_eq!(execute_count(&conn, &fi, query, NOW).unwrap(), 1);
     let full = execute_search(&mut conn, &fi, query, NOW, 9, None).unwrap();
-    assert_eq!(full.total, None);
+    assert_eq!(full.total, Some(1));
     let rows: i64 = conn.query_row("SELECT COUNT(*) FROM search_results WHERE search_id = 9", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 1, "only Carl's lunch thread");
     let bob = parse_query("from:bob (pizza or threading)").unwrap();

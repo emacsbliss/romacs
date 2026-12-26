@@ -140,17 +140,18 @@ fn a_search_cut_to_its_newest_says_not_which_it_showed() {
 }
 
 /// All mail and one tag are read where the index keeps them: how many threads
-/// these have is said beside what is typed as of any other search.
+/// these have is said as of any other search, as one types and of the list.
 #[test]
-fn a_search_with_a_limit_says_how_many_it_finds() {
+fn a_search_says_how_many_it_finds() {
     let mut mail = Mail::new();
     mail.write("two", "");
     mail.rescan();
     for query in ["*", "tag:inbox", "blue"] {
-        let typed = mail.ask("search", &json!({"query": query, "limit": 1}));
-        assert_eq!(typed["result"]["total"], 2, "{typed}");
+        for asked in [json!({"query": query, "limit": 1}), json!({"query": query})] {
+            let reply = mail.ask("search", &asked);
+            assert_eq!(reply["result"]["total"], 2, "{asked}: {reply}");
+        }
     }
-    assert!(mail.ask("search", &json!({"query": "*"}))["result"].get("total").is_none());
     mail.handle.stop();
 }
 
