@@ -295,6 +295,14 @@ Do so for commands evaluated by a program, then for typed ones."
       (should (equal (eshell-remote-command-tests--names default-directory "*printf /tmp/x > /dev/delete")
                      '("/mock:local:/tmp/x"))))))
 
+(ert-deftest eshell-remote-command-timers-see-this-machine ()
+  "What Romacs saves from a timer while a command waits stays here."
+  (eshell-remote-command-tests--with-mock-dir
+    (let* ((there nil) (timer (run-at-time 0.1 nil (lambda () (push (expand-file-name "/x") there)))))
+      (unwind-protect (eshell-remote-command-tests--result "(let ((end (+ (float-time) 0.3))) (while (< (float-time) end) (accept-process-output nil 0.05)))")
+        (cancel-timer timer))
+      (should (equal there '("/x"))))))
+
 (ert-deftest eshell-remote-command-lisp-grep-searches-the-host ()
   (eshell-remote-command-tests--with-mock-dir
     (write-region "text\n" nil (concat tmp "/file") nil 'silent)
