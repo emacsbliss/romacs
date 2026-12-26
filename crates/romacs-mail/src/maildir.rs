@@ -215,6 +215,12 @@ pub fn defer_stale_removals(
     }
 }
 
+/// A delivery after listing can still bear the sampled timestamp. Allow
+/// a whole clock tick even if discovery starts just across a second boundary.
+pub(crate) fn recent_mtime(mtime_sec: i64, scan_started: i64) -> bool {
+    mtime_sec >= scan_started.saturating_sub(1)
+}
+
 /// Read `(mtime_sec, mtime_nsec)` of `path` (or `(0, 0)` on metadata error).
 #[must_use]
 pub fn dir_mtime(path: &Path) -> (i64, i64) {

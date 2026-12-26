@@ -291,11 +291,13 @@ impl Cache {
     }
 
     /// A layout of KEY's line in CONTEXT begun from an earlier version's:
-    /// its rows that read nothing at or after the first difference.
+    /// its rows that read nothing at or after the first difference. None where
+    /// boxes on parts of it keep room: the rows after the difference move with
+    /// the text, and boxes at the bytes they had there do not.
     fn resumed(&self, key: u64, context: &Context) -> Option<(u64, Layout)> {
         let entry = &self.entries[&key];
         let new = &entry.line;
-        if new.text.len() <= RESUME_MIN || !new.simple { return None; }
+        if new.text.len() <= RESUME_MIN || !new.simple || context.inline().is_some() { return None; }
         // A version that shares half of the line with it.
         let (from_key, old_line, old, at, common) = entry.earlier.iter().find_map(|known| {
             let entry = self.entries.get(known)?;
@@ -577,7 +579,7 @@ mod tests {
         let ctx = Context {
             width: 800.0, mode: Mode::Window, last_x: 800.0, glyphs_mark: false,
             special: '\\', left_glyph: '$', dollar: 0.0, tab_width: 8,
-            x0: 0.0, number_cell: 0.0, numbered: false, shift: 0.0, room: romacs_layout_input::Room::default(), ghosts: None,
+            x0: 0.0, number_cell: 0.0, numbered: false, shift: 0.0, room: romacs_layout_input::Room::default(), rare: None,
         };
         let mut layout = super::Layout::empty(ctx, None);
         let heights = [16.0f32, 20.0, 16.0, 24.0, 18.0, 16.0];
@@ -586,7 +588,7 @@ mod tests {
             layout.push(Row {
                 restart: Restart::start((12.0, h)), end: i + 1, horizon: i + 1,
                 min_height: h, raw_height: h, height: h, settled: None, continued: i + 1 < heights.len(),
-                truncated: false, mixed: m, pen: 10.0, x0: 0.0, stops: None, spans: None, ops: None,
+                truncated: false, mixed: m, pen: 10.0, x0: 0.0, stops: None, lie: None, ops: None,
             });
         }
         for idx in 0..=heights.len() {

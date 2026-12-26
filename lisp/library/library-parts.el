@@ -125,15 +125,15 @@ It is given their names, in the order they are played, and nil, or nil and why
 they could not be read."
   (let ((path (plist-get (library-item id) :path)))
     (unless (and path (directory-name-p path)) (user-error "It is no folder of things to play"))
-    (let ((read (library--read id path)))
-      (isolate-on-done
-       (isolate-spawn 'library-scan-probe path (library--extensions) (library--folders) :require '(library-scan))
-       (lambda (job)
-         (let ((probe (condition-case err (isolate-await job) ((error quit) (error-message-string err)))))
-           (with-demoted-errors "Library: %S" (library--identified read (car-safe probe)))
-           (cond ((not (equal path (plist-get (library-item id) :path))) (library-parts-read id then))
-                 ((stringp probe) (funcall then nil probe))
-                 (t (funcall then (cdr probe) nil)))))))))
+    (isolate-on-done
+     (isolate-spawn 'library-scan-probe path (library--extensions) (library--folders) :require '(library-scan))
+     (lambda (job)
+       (let ((probe (condition-case err (isolate-await job) ((error quit) (error-message-string err))))
+             (now (plist-get (library-item id) :path)))
+         (cond ((not (and now (directory-name-p now))) (funcall then nil "It is no longer there"))
+               ((not (equal path now)) (library-parts-read id then))
+               ((stringp probe) (funcall then nil probe))
+               (t (funcall then (cdr probe) nil))))))))
 
 (provide 'library-parts)
 ;;; library-parts.el ends here

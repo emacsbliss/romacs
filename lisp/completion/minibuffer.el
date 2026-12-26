@@ -4229,7 +4229,7 @@ Like `internal-complete-buffer', but removes BUFFER from the completion list."
   "Merge end of COMPLETION with beginning of SUFFIX.
 Simple generalization of the \"merge trailing /\" in completion.
 Return the new suffix."
-  (if (and (not (zerop (length suffix)))
+  (if (and (< point (length completion)) (not (zerop (length suffix)))
            (string-match "\\(.+\\)\n\\1" (concat completion "\n" suffix)
                          ;; Make sure we don't compress things to less
                          ;; than we started with.

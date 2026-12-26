@@ -208,7 +208,7 @@ menu too; the way back is the row above."
     (let ((said (romacs-mail-place-tests--type "t b l u e RET * + h e l d RET")))
       (should-not (romacs-mail-identity-tests--tagged "held"))
       (should (string-search "The filter has no answer" said)))
-    (should (romacs-mail-e2e--wait (lambda () (with-current-buffer buffer (null romacs-mail-search--pending)))))
+    (should (romacs-mail-e2e--wait (lambda () (with-current-buffer buffer (null (romacs-mail-search-state-asked romacs-mail-search--state))))))
     (should-not (romacs-mail-place-tests--type "* + h e l d RET"))
     (should (equal (list two) (romacs-mail-identity-tests--tagged "held")))))
 
@@ -224,7 +224,7 @@ menu too; the way back is the row above."
              (lambda ()
                (with-current-buffer buffer
                  (if list (romacs-mail-search-filter "subject:two") (romacs-mail-tree-filter "tag:none"))
-                 (should (romacs-mail-e2e--wait (lambda () (with-current-buffer buffer (or (not list) (null romacs-mail-search--pending))))))))))
+                 (should (romacs-mail-e2e--wait (lambda () (with-current-buffer buffer (or (not list) (null (romacs-mail-search-state-asked romacs-mail-search--state)))))))))))
         (setq said (romacs-mail-place-tests--type "* + h e l d <f8> RET"))
         (should-not (romacs-mail-identity-tests--tagged "held"))
         (should said)))))

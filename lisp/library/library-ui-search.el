@@ -18,6 +18,7 @@
 (defvar romacs-complete-preselect)
 (defvar romacs-complete-count-format)
 (defvar romacs-complete-position)
+(declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 (defvar library-ui-search-history nil "The searches typed.")
 
 ;;;; What may be typed
@@ -124,9 +125,10 @@ what is after it muted."
 
 (defun library-ui-search--prompt ()
   "The mark as a prompt: a minibuffer shows what `display' says in the strings
-after its text only where its own text has some."
+after its text only where its own text has some.  A blank as wide as itself is
+that, and has the text begin where the field has it, however large."
   (let ((mark (romacs-ui-field-mark)))
-    (put-text-property (1- (length mark)) (length mark) 'display '(space :width 1) mark)
+    (put-text-property (1- (length mark)) (length mark) 'display '(space :relative-width 1) mark)
     mark))
 
 (defvar-keymap library-ui-search-line-map
@@ -257,6 +259,12 @@ AT is where the cursor is in it while it is typed.  WIDTH and UNEVEN are
   "Where this screen's search is typed: (WINDOW . MINIBUFFER), WINDOW being
 the one whose search line that is over; or nil.")
 
+(defun library-ui-search-renew ()
+  "Suggest from what the Library has now in the search typed over this screen."
+  (when-let* ((minibuffer (cdr library-ui-search-reading)))
+    (setq library-ui-search--asked nil library-ui-search--sources nil)
+    (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh minibuffer))))
+
 (defun library-ui-search--read-at (screen reading)
   "Have SCREEN, a buffer, show that its search is typed at READING, or no more."
   (when (buffer-live-p screen)
@@ -286,11 +294,13 @@ nil without one, and while another prompt is over that."
        (romacs-key-hints-after " " (library-ui-search--typed-keys) 'library-ui-muted)))))
 
 (defun library-ui-search-place (window)
-  "Where the search line of the screen in WINDOW is, or nil if out of sight."
+  "Where the search line of the screen in WINDOW is, or nil if out of sight:
+a `romacs-complete-position'."
   (when (window-live-p window)
     (with-current-buffer (window-buffer window)
-      (and (equal (get-text-property (point-min) 'library-ui-stop) '(search))
-           (romacs-ui-box-place (point-min) window)))))
+      (when-let* (((equal (get-text-property (point-min) 'library-ui-stop) '(search)))
+                  (place (romacs-ui-box-place (point-min) window)))
+        `(,@place ,(romacs-ui-space 'l))))))
 
 (defvar-local library-ui-search--overlays nil "What the input is drawn with.")
 
@@ -308,7 +318,7 @@ these it stays beside the text it is at."
   (pcase-let ((`(,beg ,end ,look) part) (blank (propertize " " 'cursor t)))
     (when look
       (let ((beg (+ start beg)) (end (+ start end))
-            (box (library-ui-search--box (substring text beg end) look (frame-char-width))))
+            (box (library-ui-search--box (substring text beg end) look (default-font-width))))
         (library-ui-search--overlay (1- beg) beg 'before-string blank)
         (apply #'library-ui-search--overlay beg end 'after-string blank (text-properties-at 1 box))))))
 
@@ -340,7 +350,7 @@ nil for the last in each window.")
   "The pixels after the column END in the minibuffer's window but for a column,
 if there are any."
   (if (not end) 0
-    (max 0 (- (window-body-width (minibuffer-window) t) (* (1+ end) (frame-char-width))))))
+    (max 0 (- (window-body-width (minibuffer-window) t) (* (1+ end) (default-font-width))))))
 
 (defun library-ui-search--draw-note ()
   "Say at the input's right what the search line says there, while the input
@@ -353,7 +363,7 @@ found is only said of what was searched for."
                    ignored (and (equal (string-trim text) (string-trim (minibuffer-contents-no-properties))) count)
                    width)))
         (when (and (not (string-empty-p note))
-                   (> (- (window-body-width (minibuffer-window)) columns (string-width note)) 3))
+                   (> (- (/ (window-body-width (minibuffer-window) t) (default-font-width)) columns (string-width note)) 3))
           (setq library-ui-search--note (make-overlay (point-max) (point-max)))
           ;; After the blank of a box that ends there.
           (overlay-put library-ui-search--note 'priority -1)
@@ -398,7 +408,7 @@ columns wide."
   (let ((counted (list count width text
                        ;; Where plain spaces have it at rest.
                        (unless (library-ui-uneven-p)
-                         (floor (* (library-ui-search--inner width) (library-ui-scale)))))))
+                         (library-ui-search--inner width)))))
     (setq library-ui-search--count counted)
     (when-let* ((minibuffer (cdr library-ui-search-reading)) ((buffer-live-p minibuffer)))
       (with-current-buffer minibuffer
@@ -422,7 +432,7 @@ columns wide."
     (setq library-ui-search--drawn-as
           (cons (+ (string-width (minibuffer-prompt))
                    ;; As painted: a line that wraps would move what is under it.
-                   (ceiling (string-pixel-width text) (frame-char-width))
+                   (ceiling (string-pixel-width text (current-buffer)) (default-font-width))
                    ;; The blanks in each box.
                    (* 2 (seq-count (lambda (part) (nth 2 part)) parts)))
                 (library-ui-search--words text ignored)))))
@@ -479,6 +489,7 @@ calling SHOW with it and where the cursor is in it, each time that changes.
 HINT returns what the line says while there is none."
   (setq library-ui-search--asked nil library-ui-search--sources nil)
   (let* ((end #'ignore) (window (selected-window)) (screen (current-buffer)) (romacs-complete-count-format nil)
+         (zoom (library-ui-zoom))
          ;; Another prompt over this one has its own keys.
          (prompted (lambda (_frame) (library-ui-search--new-keys screen))))
     (add-hook 'window-buffer-change-functions prompted)
@@ -488,6 +499,7 @@ HINT returns what the line says while there is none."
               (setq-local completion-styles nil ; but the search's own
                           romacs-complete-preselect 'prompt
                           romacs-complete-position (lambda () (library-ui-search-place window)))
+              (unless (= zoom 0) (text-scale-set zoom))
               ;; The magnifier as the field has it, not as a prompt's words.
               (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
                            'face '(:inherit romacs-ui-accent :weight normal))

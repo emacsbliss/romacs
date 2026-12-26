@@ -319,7 +319,7 @@ def without(src, comments):
     return unsafe_census.blanked(src, [(start, end) for start, end, _ in comments])
 
 
-def test_modules(path, src, code):
+def module_edges(path, src, code):
     """The files SRC's (at PATH) test-only `mod NAME;' declarations load:
     NAME.rs and NAME/mod.rs beside a mod.rs, lib.rs or main.rs, else in the
     directory named for PATH, or under the inline modules around it (each
@@ -337,7 +337,7 @@ def test_modules(path, src, code):
                      None)
         return named and named[1]
 
-    found = set()
+    tests, normal = set(), set()
     for m in MOD_DECL.finditer(code):
         enclosing = [(start, name) for start, end, name in inline if start <= m.start() < end]
         within = home
@@ -347,14 +347,26 @@ def test_modules(path, src, code):
             # resolves it before the file's directory is appended.
             base = p.parent if n == 0 and own_path else within
             within = PurePosixPath(posixpath.normpath(str(base / own_path))) if own_path else within / name
-        start = head(code, m.start())
-        attrs = [(a, b) for (a, b) in marked if start <= a and b <= m.start()]
-        if not any(test_attribute(marked[a]) for a in attrs):
-            continue
+        found = tests if inside(test_spans(code), m.start()) else normal
         named = path_of(m.start())
         found |= {posixpath.normpath(str((within if enclosing else p.parent) / named))} if named \
             else {str(within / f'{m[1]}.rs'), str(within / m[1] / 'mod.rs')}
-    return found
+    return dict(test_modules=sorted(tests), modules=sorted(normal))
+
+
+def test_modules(files):
+    """Exclude a child only when every ordinary parent is itself test-only."""
+    parents, ready, tests = {}, set(), set()
+    for path, record in files.items():
+        ready.update(record['test_modules'])
+        for child in record['modules']:
+            parents.setdefault(child, set()).add(path)
+    while ready:
+        path = ready.pop()
+        if path in files and path not in tests and parents.get(path, set()) <= tests:
+            tests.add(path)
+            ready.update(files[path]['modules'])
+    return tests
 
 
 def file_census(src, lexed=None, module=()):
@@ -395,7 +407,7 @@ def census(sources):
     the own files among SOURCES, (path, text) pairs; keys as
     lisp_functions.census makes them, `PATH NAME' then `#K'."""
     sources = [(path, text, unsafe_census.lex(text)) for path, text in sorted(sources) if own(path)]
-    tests = set().union(*(test_modules(path, text, lex[0]) for path, text, lex in sources))
+    tests = test_modules({path: module_edges(path, text, lex[0]) for path, text, lex in sources})
     counts = ('functions', *FLOORS)
     return joined({path: dict(zip(counts, file_census(text, lex, module_path(path))))
                    for path, text, lex in sources if path not in tests})

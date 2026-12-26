@@ -238,14 +238,16 @@ run before it in BEFORE, END the region's: nil for plain code."
        (list at (if (and (< next end) (eq (char-after next) ?\n)) (1+ next) next) class))
       (_ (list at next class)))))
 
-(defun romacs-lexical--defined-name (span)
-  "The name a definition's head, SPAN, defines, as a span, or nil."
+(defun romacs-lexical--defined-name (span end)
+  "The name defined by SPAN before END, as a span, or nil."
   (pcase-let ((`(,from ,to ,_) span))
     (when (string-match-p "\\`\\(?:cl-\\)?def" (buffer-substring-no-properties from to))
       (save-excursion
         (goto-char to)
-        (when (looking-at "[ \t\n]+\\([^] \t\n()\"';]+\\)")
-          (list (match-beginning 1) (match-end 1) 'name))))))
+        (save-restriction
+          (narrow-to-region to end)
+          (when (looking-at "[ \t\n]+\\([^] \t\n()\"';]+\\)")
+            (list (match-beginning 1) (match-end 1) 'name)))))))
 
 (defun romacs-lexical--joined (span spans)
   "SPANS, the newest first, with SPAN after them: one span with the last
@@ -289,7 +291,7 @@ last line start it may be lexed again from, or nil, and DEFINING there."
         (when (and defining span (eq (nth 2 span) 'head)) (setq span nil defining nil))
         (when span
           (setq spans (romacs-lexical--joined span spans))
-          (when-let* ((name (and (eq (nth 2 span) 'form) (romacs-lexical--defined-name span))))
+          (when-let* ((name (and (eq (nth 2 span) 'form) (romacs-lexical--defined-name span end))))
             (push name spans)
             (setq defining t)))
         (when (and keep (memq state '(code bol)))

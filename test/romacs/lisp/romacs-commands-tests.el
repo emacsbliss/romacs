@@ -432,4 +432,21 @@ successive keys, and as simple.el's table over the obarray lists them."
      (garbage-collect)
      (should (< (hash-table-count romacs-completion--snapshots) (+ before 16))))))
 
+(ert-deftest romacs-commands-native-exact-obsolete-name-wins ()
+  (require 'romacs-complete)
+  (romacs-commands-tests--with
+   (defun mx-test-old () (interactive))
+   (defun mx-test-old-other () (interactive))
+   (put 'mx-test-old 'byte-obsolete-info (list nil nil "1.1"))
+   (with-temp-buffer
+     (let* ((minibuffer-completion-predicate (romacs-commands--predicate (current-buffer)))
+            (minibuffer-completion-table (romacs-commands--table minibuffer-completion-predicate (current-buffer)))
+            (completion-styles '(fzf))
+            (completion-category-defaults nil)
+            (completion-category-overrides nil))
+       (insert "mx-test-old")
+       (romacs-complete--update)
+       (call-interactively #'romacs-complete-insert)
+       (should (equal (buffer-string) "mx-test-old"))))))
+
 ;;; romacs-commands-tests.el ends here

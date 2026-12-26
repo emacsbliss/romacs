@@ -67,6 +67,16 @@
      (romacs-compile-passes-tests--pre `(defmacro ,name () 3)))
     (should (equal (romacs-compile-passes-tests--pre call) 3))))
 
+(ert-deftest romacs-compile-inline-skips-quoted-locals ()
+  (let ((name (make-symbol "pass-data"))
+        (lexical-binding t)
+        romacs-compile--emitted romacs-compile--functions romacs-compile--sources)
+    (romacs-compile--file-form
+     (romacs-compile-passes-tests--pre `(defsubst ,name () '(let ((phantom 1)) phantom))))
+    (let ((source (alist-get name romacs-compile--sources)))
+      (should source)
+      (should-not (memq 'phantom (cdr source))))))
+
 (ert-deftest romacs-compile-inline-call-arguments ()
   "Open and frozen calls both evaluate arguments once from left to right."
   (let* ((name 'romacs-compile-passes-tests--pair)

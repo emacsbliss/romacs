@@ -2,6 +2,10 @@
 import os
 import subprocess
 
+# As in vc-git-redirecting-variables. A hook can override even git -C.
+REDIRECTORS = ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+               'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE')
+
 
 def resolves(wt, rev):
     return subprocess.run(['git', 'rev-parse', '--verify', '--quiet', rev], cwd=wt,
@@ -44,3 +48,16 @@ def changed(root, base='beta', *, tree=None):
     if tree is not None:
         return sorted(names(*diff, tree))
     return sorted(names(*diff) | names('ls-files', '-o', '--exclude-standard', '-z'))
+
+
+def renames(status):
+    """{NEW: OLD} of `git diff -z --name-status -M` STATUS: the paths a change moved."""
+    fields, moved, i = status.split('\0'), {}, 0
+    while i < len(fields) and fields[i]:
+        if fields[i].startswith(('R', 'C')):
+            if fields[i].startswith('R'):
+                moved[fields[i + 2]] = fields[i + 1]
+            i += 3
+        else:
+            i += 2
+    return moved

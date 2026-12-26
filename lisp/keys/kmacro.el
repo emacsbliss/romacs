@@ -609,7 +609,7 @@ Displays the selected macro in the echo area.
 The ARG parameter is unused."
   (interactive)
   (unless (kmacro-ring-empty-p)
-    (kmacro-push-ring)
+    (push (kmacro-ring-head) kmacro-ring)
     (let* ((keys (kmacro-get-repeat-prefix))
 	   (len (length kmacro-ring))
 	   (tail (nthcdr (- len 2) kmacro-ring))
@@ -841,9 +841,9 @@ With \\[universal-argument], call second macro in macro ring."
   (interactive "P")
   (cond
    (defining-kbd-macro
-     (if kmacro-call-repeat-key
-	 (kmacro-call-macro arg no-repeat t)
-       (kmacro-end-macro arg)))
+    (let ((count (prefix-numeric-value arg)))
+      (if kmacro-call-repeat-key (kmacro-call-macro count no-repeat t)
+        (kmacro-end-macro count))))
    ((and (eq this-command #'kmacro-view-macro)  ;; We are in repeat mode!
 	 kmacro-view-last-item)
     (funcall (car kmacro-view-last-item) arg))
@@ -1904,9 +1904,9 @@ table."
            (end-lines-forward (if first-line
                                   2
                                 (+ 3 old-pos))))
-      ;; When transposing the first two macros, we don't use
-      ;; `kmacro-swap-ring' here because it is possible for the user to
-      ;; choose to not refresh the table when it is out of date.
+      (unless (cdr tabulated-list-entries)
+        (user-error "Need two macros to transpose"))
+      ;; Use the displayed macros even if the user declined to refresh.
       (kmacro-menu--replace-all
        (let ((res))
          (kmacro-menu--map-ids

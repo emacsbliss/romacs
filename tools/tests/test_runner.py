@@ -204,6 +204,20 @@ class Runner(unittest.TestCase):
         for name in ('HOME', 'XDG_RUNTIME_DIR', 'TMPDIR'):
             self.assertTrue(env[name].startswith(f'{self.root}/cache/rt-'), name)
 
+    def test_worker_budget_reaches_the_build_and_tests(self):
+        """A dedicated runner throttled like a shared host, or a shared host whose job limits were dropped."""
+        cpus = 4 if hasattr(os, 'process_cpu_count') else os.cpu_count() or 1
+        for settings, jobs, builds in ((dict(PYTHON_CPU_COUNT='4'), cpus, cpus),
+                                       (dict(ROMACS_TEST_JOBS='2'), 2, 2),
+                                       (dict(ROMACS_TEST_JOBS='3', CARGO_BUILD_JOBS='1'), 3, 1)):
+            with self.subTest(settings=settings):
+                self.run_test(0, 'only', 'all()', **settings)
+                self.assertIn(f'--test-threads={jobs}', self.calls('nextest')[-1]['args'])
+                self.assertEqual(self.calls('build')[-1]['env']['CARGO_BUILD_JOBS'], str(builds))
+        process = self.start('full', ROMACS_TEST_JOBS='0')
+        self.assertIn('ROMACS_TEST_JOBS', process.communicate(timeout=60)[0])
+        self.assertEqual(process.returncode, 2)
+
     def test_a_failing_test_of_each_suite_fails_the_run_by_name(self):
         """A failure in one suite that another's success, or a later stage, hides."""
         write(self.root, 'tools/tests/test_plant.py', PYTHON_TEST % False)

@@ -297,7 +297,7 @@ impl RenderApp {
         input: StartupInput,
         waker: Option<&winit::event_loop::EventLoopProxy>,
     ) -> bool {
-        if self.process_commands_with_waker(waker) { return true; }
+        if self.startup_error.is_some() || self.process_commands_with_waker(waker) { return true; }
         if focused && !input.tells_gain() { self.handle_native_focus(window, true); }
         for (event, arrival) in input.into_events() {
             if self.admit_window_event(window, &event, arrival.at) {
@@ -429,18 +429,15 @@ impl RenderApp {
         // key carries the time the platform delivered them.
         let emacs_frame_id = self.emacs_frame_for_window_event(window);
         let mut send = |app: &mut Self, key, modifiers| {
+            if ingress.is_some() && let Some(ws) = app.frame_windows.get_by_winit_mut(window) {
+                ws.set_mouse_hidden_for_typing(true);
+            }
             app.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, ingress.take(), arrival.generation);
         };
         match action {
             KeyAction::Composing | KeyAction::Unknown => {}
             KeyAction::Text(text, modifiers) => typed_keys(text, latin).for_each(|key| send(self, key, modifiers)),
-            KeyAction::Control(key, modifiers) => send(self, key, modifiers),
-            KeyAction::Key(key, modifiers) => {
-                if pressed && let Some(ws) = self.frame_windows.get_by_winit_mut(window) {
-                    ws.set_mouse_hidden_for_typing(true);
-                }
-                send(self, key, modifiers);
-            }
+            KeyAction::Control(key, modifiers) | KeyAction::Key(key, modifiers) => send(self, key, modifiers),
         }
     }
 
@@ -459,6 +456,9 @@ impl RenderApp {
                 tracing::debug!("IME Commit: '{text}'");
                 ws.render.clear_ime_preedit();
                 ws.sync_ime_cursor_area();
+                if text.chars().any(|ch| ch != '\0') {
+                    ws.set_mouse_hidden_for_typing(true);
+                }
                 // Typed on arrival, as a native key is, whenever it is read.
                 let emacs_frame_id = self.emacs_frame_for_window_event(window);
                 for ch in text.chars().filter(|ch| *ch != '\0') {
@@ -501,7 +501,7 @@ pub(super) fn transport_modifiers(state: winit::keyboard::ModifiersState) -> u32
 
 #[cfg(test)]
 mod tests {
-    use super::{ElementState, FrontendKey, InputEvent, KeyEvent, NativeWindowId, PhysicalKey, SceneDraw, SubmissionResult, transport_modifiers};
+    use super::{RenderApp, ElementState, FrontendKey, InputEvent, KeyEvent, NativeWindowId, PhysicalKey, SceneDraw, SubmissionResult, transport_modifiers};
     use crate::render_thread::cursor::CursorTarget;
     use crate::render_thread::frame_sched::{
         Cadence, DemandReason, FrameDemand, Invalidation, LoopWake, SceneArrival,
@@ -607,6 +607,44 @@ mod tests {
         app.ime_event(WINDOW, Ime::Preedit(String::new(), None), app.comms.arrival());
         app.keyboard_input(WINDOW, &event, app.comms.arrival());
         assert_eq!(keys(&emacs), [(FrontendKey::Character('a'), false, false)]);
+    }
+
+    #[test]
+    fn pressed_text_control_and_ime_commit_hide_the_pointer_never_release_or_preedit() {
+        let (mut app, _emacs) = app_with_surface();
+        let hidden = |app: &RenderApp| app.frame_windows.get_by_winit(WINDOW).unwrap().mouse_hidden_for_typing;
+        let show = |app: &mut RenderApp| app.frame_windows.get_by_winit_mut(WINDOW).unwrap().set_mouse_hidden_for_typing(false);
+        let key_event = |logical: Key, text: Option<&str>, state| KeyEvent {
+            physical_key: PhysicalKey::Code(KeyCode::KeyA),
+            logical_key: logical.clone(),
+            text: text.map(Into::into),
+            location: KeyLocation::Standard,
+            state,
+            repeat: false,
+            text_with_all_modifiers: None,
+            key_without_modifiers: logical,
+        };
+        let a = key_event(Key::Character("a".into()), Some("a"), ElementState::Pressed);
+        app.keyboard_input(WINDOW, &a, app.comms.arrival());
+        assert!(hidden(&app), "ordinary text press hides pointer");
+
+        show(&mut app);
+        let ctrl_m = key_event(Key::Character("m".into()), Some("\r"), ElementState::Pressed);
+        app.keyboard_input(WINDOW, &ctrl_m, app.comms.arrival());
+        assert!(hidden(&app), "control text press hides pointer");
+
+        show(&mut app);
+        app.keyboard_input(WINDOW, &key_event(Key::Character("a".into()), Some("a"), ElementState::Released), app.comms.arrival());
+        assert!(!hidden(&app), "key release never hides pointer");
+
+        app.ime_event(WINDOW, Ime::Preedit("x".into(), None), app.comms.arrival());
+        app.keyboard_input(WINDOW, &a, app.comms.arrival());
+        assert!(!hidden(&app), "composing press never hides pointer");
+
+        app.ime_event(WINDOW, Ime::Commit(String::new()), app.comms.arrival());
+        assert!(!hidden(&app), "empty IME commit never hides pointer");
+        app.ime_event(WINDOW, Ime::Commit("あ".into()), app.comms.arrival());
+        assert!(hidden(&app), "non-empty IME commit hides pointer");
     }
 
     #[test]

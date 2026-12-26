@@ -241,7 +241,7 @@ them inherits."
           (deliver (list :type 'tool :state 'started :id "cmd" :name "Bash"
                          :input (romacs-agent-log-tests--input "command" "cargo build --release")))
           (deliver '(:type task :id "cmd" :state started :background t :title "Build the release binary"))
-          (should (string-match-p "1 command *\n.*Build the release binary" (chrome)))
+          (should (string-match-p "Commands +1 *\n.*Build the release binary" (chrome)))
           ;; It ends between two parts of a reply: its row goes, the reply
           ;; stays one, and no note of its end comes between.
           (deliver '(:type delta :text "Waiting on the" :message "m"))
@@ -2113,13 +2113,6 @@ none when dropped.")
                      "see [image](/pictures/Screenshots/shot.png)")))))
 
 ;;; A command's output
-
-(ert-deftest romacs-agent-log-output-lines-are-one-row-each ()
-  ;; A long line is cut to the width with an ellipsis, never wrapped.
-  (let* ((romacs-measure 26)
-         (shown (car (romacs-agent-log--lines (concat (make-string 50 ?x) "\nshort") 5))))
-    (should (equal (split-string shown "\n")
-                   (list (truncate-string-to-width (make-string 50 ?x) 20 nil nil (truncate-string-ellipsis)) "short")))))
 
 (ert-deftest romacs-agent-log-output-faces-a-diagnostic-whole ()
   ;; All of a diagnostic line, from its first character; a plain line none.

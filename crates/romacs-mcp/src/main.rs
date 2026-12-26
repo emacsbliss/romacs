@@ -83,8 +83,8 @@ fn reconnecting(args: &[String]) -> Option<reconnect::Config> {
             "--socket" => socket = args.next().map(std::path::PathBuf::from),
             "--server" => socket = server_socket(args.next()?),
             "--session" => session = args.next().cloned(),
-            "--reply-timeout" => reply_timeout = std::time::Duration::from_secs_f64(
-                args.next()?.parse::<f64>().ok().filter(|s| *s > 0.0)?),
+            "--reply-timeout" => reply_timeout = std::time::Duration::try_from_secs_f64(
+                args.next()?.parse::<f64>().ok().filter(|s| *s > 0.0)?).ok()?,
             "--restart-pending" => restart_pending = args.next().map(std::path::PathBuf::from),
             "--reconnect" => {}
             _ => return None,

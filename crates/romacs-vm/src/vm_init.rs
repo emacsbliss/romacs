@@ -285,7 +285,7 @@ impl Vm {
             K::PermanentLocal, K::PermanentLocalHook, K::ChangeMajorModeHook, K::OverridingPlistEnvironment,
             K::DebugOnEvent, K::Sigusr2, K::Sigusr1, K::CurrentMessage, K::MinibufferDepth,
             K::TimerList, K::TimerIdleList, K::RomacsTimerPassBudget, K::UnreadCommandEvents,
-            K::InternalTimerStartIdle, K::RomacsTimerRun, K::SyntaxTable, K::Macro, K::KeyPad,
+            K::InternalTimerStartIdle, K::RomacsTimerRun, K::SyntaxTable, K::Macro, K::KeyPad, K::KeyGap,
         ] {
             self.known_slot(k);
         }

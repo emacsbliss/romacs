@@ -180,16 +180,24 @@ Lisp caller's string can hold) goes to no harness and no store."
                       "text" (romacs-agent-item-text item)
                       "images" (vconcat (romacs-agent-item-images item))
                       "skills" (vconcat (romacs-agent-item-skills item))
-                      "messages" (vconcat (mapcar #'romacs-agent--message-json (romacs-agent-item-messages item)))
+                      "messages" (vconcat (mapcar #'romacs-agent-store--message-object (romacs-agent-item-messages item)))
                       "own" (or (romacs-agent-item-own item) :null)
                       "user" (if (romacs-agent-item-user item) t :false)
                       "sending" (if (memq (romacs-agent-item-held item) '(sending written)) t :false)
                       ;; An interrupt's: still first, and alone, after a restart.
                       "front" (if (romacs-agent-item-front item) t :false)))
 
+(defun romacs-agent-store--message-object (message)
+  "Encode MESSAGE with its queue-only delivery preference."
+  (let ((object (romacs-agent--message-json message)))
+    (when (plist-get message :explicit-queue) (puthash "explicitQueue" t object))
+    object))
+
 (defun romacs-agent-store--queued-message (kept)
   "Restore KEPT with nil text when the queued item supplies it."
   (let ((message (romacs-agent--message-of kept (romacs-agent--driver-sender-fields))))
+    (when (eq (gethash "explicitQueue" kept) t)
+      (setq message (plist-put message :explicit-queue t)))
     (if (equal (plist-get message :text) "")
         (plist-put message :text nil)
       message)))

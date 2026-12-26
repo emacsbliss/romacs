@@ -259,10 +259,10 @@ decoration, its run tagged `romacs-agent-log-prose' by message."
   "Draw TEXT, in FACE, as EVENT's entry of KIND, where EVENT goes."
   (pcase-let ((`(,at . ,depth) (romacs-agent-log--where event)))
     (if at (romacs-agent-log--flush at) (romacs-agent-log--close-stream))
-    (romacs-agent-log--put (romacs-agent-log--indent
-                            (romacs-agent-log--entry (if face (propertize text 'face face) text) kind event)
-                            depth)
-                           at)))
+    (romacs-agent-log--put-row (romacs-agent-log--indent
+                                (romacs-agent-log--entry (if face (propertize text 'face face) text) kind event)
+                                depth)
+                               at)))
 
 (defun romacs-agent-log--note (event text &optional kind)
   "Draw note line TEXT for EVENT, marking it openable when EVENT has `:journal'.
@@ -276,19 +276,18 @@ Its entry's KIND is `note' unless given."
 
 ;;; Tool and task blocks
 
-(defun romacs-agent-log--output-width ()
-  "The columns of a line of a tool's output: with its indent it fills the page."
-  (max 0 (- (romacs-agent-log--page-width) 6)))
+(defun romacs-agent-log--fitted-line (line)
+  "LINE of a tool's output, to be cut to the width there is once it is put."
+  (propertize (romacs-truncate line romacs-agent-log-fit-widest) 'romacs-agent-log-fit #'romacs-agent-log--fit-line))
 
 (defun romacs-agent-log--lines (text limit)
-  "TEXT's first LIMIT lines, each cut to the page, and how many it has:
-\(SHOWN . COUNT)."
-  (pcase-let* ((width (romacs-agent-log--output-width))
-               (`(,lines . ,count)
-                ;; A character is a column at least: read no more of a line
-                ;; than its width needs, and one more for the ellipsis.
-                (romacs-agent-rows-glimpse (or text "") limit (1+ width) " \t\n\r")))
-    (cons (mapconcat (lambda (line) (romacs-truncate line width)) lines "\n") count)))
+  "TEXT's first LIMIT lines, each to be cut to the width there is, and how
+many it has: (SHOWN . COUNT)."
+  (pcase-let ((`(,lines . ,count)
+               ;; A character is a column at least: read no more of a line
+               ;; than its width needs, and one more for the ellipsis.
+               (romacs-agent-rows-glimpse (or text "") limit (1+ romacs-agent-log-fit-widest) " \t\n\r")))
+    (cons (mapconcat #'romacs-agent-log--fitted-line lines "\n") count)))
 
 (defun romacs-agent-log--more (count limit whole)
   "Describe what a LIMIT-line preview leaves out of WHOLE, if anything.
@@ -335,7 +334,7 @@ renderer's, else its name and a brief.  FAILED leaves the fallback mark off."
 (defun romacs-agent-log--one-line (text)
   "TEXT on one line, no longer than any page: it says what a call is, and RET
 shows all of it.  A bounded part of TEXT is read, its end for the outcome."
-  (let* ((limit 240) (size (length text))
+  (let* ((limit romacs-agent-log-fit-widest) (size (length text))
          (row (replace-regexp-in-string "[ \t]*[\n\r]+[ \t]*" " " (substring text 0 (min size 480)) t t)))
     (if (and (<= size 480) (<= (string-width row) limit)) row
       (let ((outcome (romacs-agent-log--outcome (substring text (- size (min size limit))) limit)))
@@ -360,17 +359,35 @@ shows all of it.  A bounded part of TEXT is read, its end for the outcome."
       (cons (length (string-trim-right (truncate-string-to-width row (- limit (romacs-agent-log--row-width outcome) 1))))
             (- (length row) (length outcome))))))
 
+(defun romacs-agent-log--line-cut (line limit)
+  "What LINE leaves out to fit LIMIT columns, (FROM . TO), nil when it fits."
+  (when (> (string-width line) limit)
+    (cons (length (truncate-string-to-width line (1- limit))) (length line))))
+
+(defun romacs-agent-log--box-width (at)
+  "The columns the box of the card at AT, if any, takes of its lines."
+  (let ((pad (get-text-property at 'line-prefix)))
+    (if (stringp pad) (* 2 (string-width pad)) 0)))
+
+(defun romacs-agent-log--fit-line (at width)
+  "Fit the line of output at AT to WIDTH and return its end."
+  (romacs-agent-log--fit-cut at (- width (romacs-agent-log--box-width at)) #'romacs-agent-log--line-cut))
+
 (defun romacs-agent-log--fit-row (at width)
-  "Fit the tool's row at AT to WIDTH and return its end: one line, its
-outcome in it, an ellipsis over what does not fit.  The text stays whole."
+  "Fit the tool's row at AT, its outcome in it, to WIDTH and return its end."
+  (romacs-agent-log--fit-cut at width #'romacs-agent-log--row-cut))
+
+(defun romacs-agent-log--fit-cut (at width out)
+  "Fit the line at AT to WIDTH and return its end: an ellipsis over what OUT
+says to leave out, called with its text and room.  The text stays whole."
   (save-excursion
     (goto-char at)
     (let* ((end (pos-eol))
            (beg (if (get-text-property (pos-bol) 'romacs-agent-log-fit) (pos-bol)
                   (next-single-property-change (pos-bol) 'romacs-agent-log-fit nil end)))
            ;; One column stays free: a row as wide as its window wraps.
-           (cut (romacs-agent-log--row-cut (buffer-substring-no-properties beg end)
-                                           (max 12 (- width 1 (string-width (buffer-substring-no-properties (pos-bol) beg))))))
+           (cut (funcall out (buffer-substring-no-properties beg end)
+                         (max 12 (- width 1 (string-width (buffer-substring-no-properties (pos-bol) beg))))))
            (cut (and cut (cons (+ beg (car cut)) (+ beg (cdr cut)))))
            (from (text-property-any beg end 'romacs-agent-log-cut t))
            (now (and from (cons from (next-single-property-change from 'romacs-agent-log-cut nil end)))))
@@ -392,10 +409,15 @@ Mark FAILED calls in the error face."
     (propertize text 'romacs-agent-log-fit #'romacs-agent-log--fit-row)))
 
 (defun romacs-agent-log--put-row (text &optional block)
-  "Put TEXT, a tool's row and what is under it, at the end or under BLOCK."
+  "Put TEXT, a tool's row and what is under it or either alone, at the end
+or under BLOCK, cut to the width there is."
   (let ((at (marker-position (if block (romacs-agent-log-call-under block) romacs-agent-log--end))))
     (romacs-agent-log--put text block)
-    (romacs-agent-log--fit-row at (romacs-agent-log-fit-known-width))))
+    ;; Most of what is put has nothing to cut.
+    (when (text-property-not-all 0 (length text) 'romacs-agent-log-fit nil text)
+      (save-restriction
+        (widen)
+        (romacs-agent-log-fit--range (cons at (+ at (length text))) (romacs-agent-log-fit-known-width))))))
 
 (defun romacs-agent-log--replace-tool-row (block row &optional failed)
   "Replace BLOCK's row text with ROW, styling it for FAILED."
@@ -473,7 +495,7 @@ show)."
                  (insert line)
                  (skip-chars-backward "\r")
                  (buffer-substring (point) (progn (skip-chars-backward "^\r") (point))))))
-  (romacs-truncate line (romacs-agent-log--output-width)))
+  (romacs-agent-log--fitted-line line))
 
 (defun romacs-agent-log--live-place (pos live under growth)
   "Where POS in LIVE..UNDER will be after GROWTH more lines, from the end."
@@ -521,7 +543,7 @@ its call, in place of those shown before."
       (let ((cursor (romacs-agent-log--live-place (point) live under (- total before)))
             (selection (romacs-agent-log--live-place (mark t) live under (- total before))))
         (delete-region live under)
-        (romacs-agent-log--put (romacs-agent-log--live-text shown total (romacs-agent-log-call-depth block)) block)
+        (romacs-agent-log--put-row (romacs-agent-log--live-text shown total (romacs-agent-log-call-depth block)) block)
         (when-let* ((pos (romacs-agent-log--live-position cursor under (length shown)))) (goto-char pos))
         (when-let* ((pos (romacs-agent-log--live-position selection under (length shown))))
           (set-marker (mark-marker) pos))))))
@@ -613,9 +635,9 @@ RET on it shows all."
           (progn
             (romacs-agent-log--replace-tool-row
              block (romacs-agent-log--call-row (romacs-agent-log-call-name block) (car full) t) t)
-            (romacs-agent-log--put (romacs-agent-log--indent (romacs-agent-log--failed-text output full)
-                                                             (romacs-agent-log-call-depth block))
-                                   block))
+            (romacs-agent-log--put-row (romacs-agent-log--indent (romacs-agent-log--failed-text output full)
+                                                                 (romacs-agent-log-call-depth block))
+                                       block))
         (romacs-agent-log--ended-row block output)
         (when-let* ((sent (romacs-agent-rows-sent (romacs-agent-log-call-name block) (car full))))
           (romacs-agent-log--sent-words block sent full))))

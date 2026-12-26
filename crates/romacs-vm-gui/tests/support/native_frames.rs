@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -231,7 +231,7 @@ impl X11Driver {
 }
 
 pub enum Backend {
-    Wayland { wtype: PathBuf, _seat_holder: Guard },
+    Wayland { wtype: PathBuf, _keyboard: super::display_test::Keyboard },
     X11(Box<X11Driver>),
 }
 
@@ -290,11 +290,9 @@ pub fn start_wayland(root: &Path) -> Option<(DisplaySession, Backend)> {
             "Wayland display tools missing in configured run (ROMACS_DISPLAY_TOOLS is set)");
         return None;
     };
-    let holder = session.isolated_command(root, &wtype.to_string_lossy()).expect("wtype seat holder")
-        .args(["-s", "120000", "-k", "Shift_L"]).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn().expect("spawn wtype seat holder");
+    let keyboard = super::display_test::Keyboard::hold(root, &session, &wtype);
     thread::sleep(Duration::from_millis(200));
-    Some((session, Backend::Wayland { wtype, _seat_holder: Guard(holder) }))
+    Some((session, Backend::Wayland { wtype, _keyboard: keyboard }))
 }
 
 pub fn start_x11(root: &Path) -> Option<(DisplaySession, Backend)> {
@@ -464,15 +462,14 @@ impl Session {
         let log = root.join("editor.log");
         let present_trace = root.join("present-trace.jsonl");
         let file = std::fs::File::create(&log).expect("editor log");
-        let child = display
+        let mut cmd = display
             .isolated_command(&root, super::display_test::editor_binary().to_str().expect("editor path"))
-            .expect("editor command")
-            .args(["-Q", "--loadup", "--trace-scene", "--geometry", "640x480"])
+            .expect("editor command");
+        cmd.args(["-Q", "--loadup", "--trace-scene", "--geometry", "640x480"])
             .args(if scenario == "server" { &["--serve", "frameproof", "--serve-frame"][..] } else { &[] })
             .arg("-l")
             .arg(fixture)
             .env("ROMACS_RUNTIME_ROOT", romacs_infra::workspace_root())
-            .env("ROMACS_WORLD", "off")
             .env("ROMACS_DIAGNOSTICS", "1")
             .env("ROMACS_PRESENT_TRACE", &present_trace)
             .env("ROMACS_NATIVE_FRAMES_DIR", &root)
@@ -480,9 +477,9 @@ impl Session {
             .env("ROMACS_NATIVE_FRAMES_CLASS", backend.class())
             .env("ROMACS_NATIVE_FRAMES_DISPLAY", backend.display_name(&display))
             .stdout(file.try_clone().expect("clone log"))
-            .stderr(file)
-            .spawn()
-            .expect("spawn romacs-vm-gui");
+            .stderr(file);
+        super::display_test::configure_gui_world(&mut cmd);
+        let child = cmd.spawn().expect("spawn romacs-vm-gui");
         Some(Self { _dir: dir, root, display, backend, editor: Guard(child), log, present_trace, label })
     }
 

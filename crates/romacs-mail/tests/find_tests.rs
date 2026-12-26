@@ -30,9 +30,6 @@ fn message(from: &str, to: &str, id: &str, reply_to: Option<&str>, date: &str, s
 /// A Maildir of two threads, indexed: Ann's question and Bob's answer
 /// quoting it; Carl Kamensky's lunch note.
 fn fixture() -> (TempDir, Connection) {
-    let dir = TempDir::new().unwrap();
-    let cur = dir.path().join("mail/Inbox/cur");
-    std::fs::create_dir_all(&cur).unwrap();
     let mails = [
         message("Ann Example <ann@example.org>", "devel@example.org", "q1@example.org", None,
                 "Mon, 01 Dec 2025 10:00:00 +0000", "Which library for lists",
@@ -43,7 +40,14 @@ fn fixture() -> (TempDir, Connection) {
         message("Carl Kamensky <carl@example.org>", "bob@example.org", "l1@example.org", None,
                 "Tue, 02 Dec 2025 12:00:00 +0000", "Lunch", "Pizza at noon?\n"),
     ];
-    for (i, mail) in mails.iter().enumerate() {
+    indexed(mails)
+}
+
+fn indexed(mails: impl IntoIterator<Item = String>) -> (TempDir, Connection) {
+    let dir = TempDir::new().unwrap();
+    let cur = dir.path().join("mail/Inbox/cur");
+    std::fs::create_dir_all(&cur).unwrap();
+    for (i, mail) in mails.into_iter().enumerate() {
         std::fs::write(cur.join(format!("{i}.eml:2,")), mail).unwrap();
     }
     let cfg = MailConfig {
@@ -86,6 +90,96 @@ fn partial_names_and_composite_queries() {
     assert_eq!(rows, 1, "a limited search keeps only the newest threads");
     let full = execute_search(&mut conn, &fi, "dash or pizza", NOW, 8, None).unwrap();
     assert_eq!((full.total, full.terms.clone()), (None, vec!["dash".to_owned(), "pizza".to_owned()]));
+}
+
+fn mailbox_fixture() -> (TempDir, Connection, Vec<i64>) {
+    let people = [
+        ("Alice <Alice@Example.org>", "bob@example.org"),
+        ("Alice Example Org <john@unrelated.test>", "someone@alice.example\r\nCc: org@other.test"),
+        ("alice@example.org.uk", "other@example.org, Alice <alice@example.org>"),
+        ("alice-example@org.test", "nobody@example.org\r\nCc: Alice <ALICE@example.org>"),
+        ("al+ice@example.org", "alice@example.org.uk"),
+        ("al-ice@example.org", "\"alice@example.org, Example\" <bob@example.org>"),
+        ("alice@host", "alice@host.uk"),
+        ("sales*vip@example.org", "bob@example.org"),
+        ("sales-vip@example.org", "bob@example.org"),
+        ("\"ann@example.org,\" <\"a b\"@evil.example>", "bob@example.org"),
+        ("a-b@evil.example", "bob@example.org"),
+        ("Someone <\"a@b\"@evil.example>", "bob@example.org"),
+        ("John <john@unrelated.test>", "bob@example.org"),
+        ("Alice Example Org <john@unrelated.test.uk>", "bob@example.org"),
+        ("Alice Example Org <john-unrelated@test.test>", "bob@example.org"),
+        (r#"Ann <"a<"@example.org>"#, "bob@example.org"),
+    ];
+    let (dir, conn) = indexed(people.into_iter().enumerate().map(|(i, (from, to))| {
+        let id = format!("m{i}@test.org");
+        message(from, to, &id, None, "Mon, 01 Dec 2025 10:00:00 +0000", &id, "hello")
+    }));
+    let ids = (0..people.len()).map(|i| id_of(&conn, &format!("m{i}@test.org"))).collect::<Vec<_>>();
+    (dir, conn, ids)
+}
+
+#[test]
+fn completed_mailboxes_select_only_their_own_mail() {
+    let (_dir, mut conn, ids) = mailbox_fixture();
+    let fi = FastIndex::load(&conn).unwrap();
+    let count = |q: &str| execute_count(&conn, &fi, q, NOW).unwrap();
+    let query = "from:alice@example.org";
+    assert_eq!(count(query), 1);
+    assert_eq!(count("from:\"ALICE@EXAMPLE.ORG\""), 1);
+    assert_eq!(count("from:alice@examp"), 6);
+    let prefix = "from:alice@example.org*";
+    let quoted = r#"from:("alice@example.org"*)"#;
+    assert_eq!(count(prefix), 6);
+    assert_eq!(count(quoted), 6);
+    assert_eq!(count(r#"-from:"alice@example.org"*"#), count("-from:alice@example.org*"));
+    let matches = |q| thread_matches(&fi, &conn, &parse_query(q).unwrap(), NOW, &ids).unwrap();
+    assert_eq!(matches(quoted), matches(prefix));
+    assert_eq!(count("from:al+ice@example.org"), 1);
+    assert_eq!(count("from:sales*vip@example.org"), 1);
+    assert_eq!(count(r#"from:"<a b@evil.example>""#), 0);
+    assert_eq!(count(r#"from:"<\"a b\"@evil.example>""#), 1);
+    assert_eq!(count(r#"from:"\"a b\"@evil.example""#), 1);
+    assert_eq!(count(r#"from:"\"a@b\"@evil.example""#), 1);
+    assert_eq!(count(r#"from:"<\"a<\"@example.org>""#), 1);
+    let named = r#"from:"Alice Example Org <john@unrelated.test>""#;
+    assert_eq!(count(named), 2);
+    assert_eq!(thread_matches(&fi, &conn, &parse_query(named).unwrap(), NOW, &ids).unwrap(), [ids[1], ids[12]]);
+    assert_eq!(count(r#"from:"Alice Example Org""#), 6);
+    assert_eq!(count("to:alice@example.org"), 2);
+    assert_eq!(count("from:<alice@host>"), 1);
+    assert_eq!(count("to:<alice@host>"), 0);
+    assert_eq!(count("(from:alice@example.org or to:alice@example.org) hello -from:alice@example.org.uk"), 2);
+
+    let scoped = parse_query("from:alice@example.org or to:alice@example.org").unwrap();
+    assert_eq!(thread_matches(&fi, &conn, &scoped, NOW, &ids).unwrap(), [ids[0], ids[2], ids[3]]);
+    let tagged = apply_tags(&mut conn, query, &["work".into()], &[], NOW.now, 0, true).unwrap();
+    assert_eq!(tagged.messages_changed, 1);
+    assert_eq!(tagged.changed_threads, [thread_of(&conn, "m0@test.org")]);
+    let tagged = apply_tags(&mut conn, quoted, &["prefix".into()], &[], NOW.now, 0, true).unwrap();
+    assert_eq!(tagged.messages_changed, 6);
+}
+
+#[test]
+fn completed_mailboxes_cannot_rule_out_an_unreadable_sender() {
+    let (_dir, conn) = fixture();
+    let fi = FastIndex::load(&conn).unwrap();
+    let ann = id_of(&conn, "q1@example.org");
+    let bob = id_of(&conn, "a1@example.org");
+    conn.execute("DELETE FROM mailboxes WHERE message_id = ?1", [ann]).unwrap();
+    conn.execute("INSERT INTO mailbox_pending(message_id) VALUES (?1)", [ann]).unwrap();
+
+    let kept = |query: &str| {
+        let expr = parse_query(query).unwrap();
+        thread_matches(&fi, &conn, &expr, NOW, &[ann, bob]).unwrap()
+    };
+    for query in ["not (tag:work and from:bob@example.org)", "not tag:work or not from:bob@example.org"] {
+        assert_eq!(kept(query), [ann, bob]);
+        assert_eq!(execute_count(&conn, &fi, &format!("id:q1@example.org ({query})"), NOW).unwrap(), 1);
+    }
+    assert!(kept("not from:bob@example.org").is_empty());
+    assert_eq!(kept("id:q1@example.org or not from:bob@example.org"), [ann]);
+    assert_eq!(execute_count(&conn, &fi, "dash -from:bob@example.org", NOW).unwrap(), 0);
 }
 
 #[test]

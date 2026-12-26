@@ -98,6 +98,8 @@ NAME defaults to the server's name, else \"default\"."
                  (executable-find "systemd-run")
                  (or (eql 0 (call-process "systemd-run" nil nil nil "--user" "--quiet" "--collect"
                                           "--unit" unit
+                                          ;; One shell's child killed for memory takes no other shell.
+                                          "--property=OOMPolicy=continue"
                                           ;; The user manager's launch markers reach no keeper.
                                           (concat "--property=UnsetEnvironment="
                                                   (string-join (romacs--launch-markers) " "))

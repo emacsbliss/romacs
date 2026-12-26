@@ -275,7 +275,9 @@ or nil when there is neither."
       (warm-restart--take-id (plist-get record :id))
       ;; What a view had unsaved is only printed in it (`warm-restart--prove').
       (unless (plist-get record :unsaved) (warm-restart--hold record))
-      (when (and (plist-get record :file) (plist-get record :blob)) (setq buffer-file-name (plist-get record :file)))
+      (when (and (plist-get record :file) (plist-get record :blob))
+        (setq buffer-file-name (plist-get record :file))
+        (set-visited-file-modtime (if (warm-restart--replaced-p record) -1 (plist-get record :modtime))))
       (set-buffer-modified-p t)
       (setq default-directory (plist-get record :directory))
       (push (list :buffer (plist-get record :name) :text t

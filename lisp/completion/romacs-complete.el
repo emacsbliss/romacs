@@ -249,17 +249,16 @@ The stack trace of an error is shown in the *Messages* buffer."
        ;; input as it wraps at the panel's width.
        (romacs--resize-mini-window)
        (romacs-complete--lay-out)
-       (romacs-complete--preview)))))
+       (romacs-complete--preview romacs-complete--layer)))))
 
 (defun romacs-complete-refresh (minibuffer)
   "Compute MINIBUFFER's candidates anew and show them, when this UI shows
-them: for a table whose candidates change while it is open."
-  (when-let* (((buffer-live-p minibuffer))
-              ((buffer-local-value 'romacs-complete--count-ov minibuffer))
-              (window (get-buffer-window minibuffer t)))
-    (with-selected-window window
-      (setq romacs-complete--input t)
-      (romacs-complete--exhibit))))
+them: for a table whose candidates change while it is open.  Under another
+prompt it does so once that is left."
+  (when (and (buffer-live-p minibuffer) (buffer-local-value 'romacs-complete--count-ov minibuffer))
+    (with-current-buffer minibuffer (setq romacs-complete--input t))
+    (when-let* ((window (get-buffer-window minibuffer t)))
+      (with-selected-window window (romacs-complete--exhibit)))))
 
 (defun romacs-complete--prepare ()
   "Ensure that the state is prepared before running the next command."
@@ -450,17 +449,32 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 
 (defun romacs-complete-directory-enter (&optional arg)
   "Enter directory or exit completion with current candidate.
+Before a later field, accept a valid path or a new file in a valid
+directory as typed unless a candidate was explicitly selected.
 Exit with current input if prefix ARG is given."
   (interactive "P")
   ;; Romacs: RET runs this in every minibuffer, and `romacs-complete--prepare'
   ;; leaves directory commands to the state the last key left; keys typed
   ;; faster than candidates compute leave that state behind the input.
   (romacs-complete--update)
-  (if-let* (((not arg))
-            ((>= romacs-complete--index 0))
-            ((eq 'file (romacs-complete--metadata-get 'category)))
-            ;; Check romacs-complete--base for stepwise file path completion
-            ((not (equal romacs-complete--base "")))
+  (cond
+   ((or arg (< romacs-complete--index 0) (not (eq 'file (romacs-complete--metadata-get 'category))))
+    (romacs-complete-exit arg))
+   ((and (not (eobp)) (not (string-empty-p (romacs-complete--suffix))))
+    ;; An earlier component's default candidate can change an already valid path.
+    (romacs-complete-exit
+     (and (not romacs-complete--lock-candidate)
+          (let ((input (minibuffer-contents-no-properties))
+                (table minibuffer-completion-table)
+                (pred minibuffer-completion-predicate))
+            (or (test-completion input table pred)
+                (when-let* ((dir (file-name-directory input)))
+                  (test-completion dir table pred)))))))
+   (t (romacs-complete--accept-final-field))))
+
+(defun romacs-complete--accept-final-field ()
+  "Enter a directory in the final field, or accept the selected file."
+  (if-let* (((not (equal romacs-complete--base "")))
             (cand (romacs-complete--candidate))
             ((or (string-suffix-p "/" cand)
                  (and (romacs-complete--remote-p cand)
@@ -476,7 +490,7 @@ Exit with current input if prefix ARG is given."
       (progn
         (delete-minibuffer-contents)
         (insert cand))
-    (romacs-complete-exit arg)))
+    (romacs-complete-exit)))
 
 (defun romacs-complete-directory-up (&optional n)
   "Delete N names before point."
@@ -615,7 +629,7 @@ Restore the outer panel before its minibuffer becomes current again."
              (romacs-complete--prompt-record romacs-complete--layer mini))
            (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
                                   (romacs-complete--marked-line))
-           (romacs-complete--preview)))
+           (romacs-complete--preview romacs-complete--layer)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 
 ;;;; Messages (Romacs): toasts (romacs-layer.el)

@@ -28,6 +28,7 @@
 (require 'romacs-markdown-code)
 (require 'romacs-markdown-links)
 (require 'outline)
+(require 'romacs-sides)
 (require 'seq)
 
 (declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
@@ -96,8 +97,8 @@ BACKWARD and LOOKING-AT say."
   "The heading at point's level: its `#'s."
   (save-excursion
     (beginning-of-line)
-    (skip-chars-forward "#")
-    (- (point) (line-beginning-position))))
+    (skip-chars-forward " ")
+    (skip-chars-forward "#")))
 
 (defun romacs-markdown--imenu ()
   "The buffer's headings, for imenu: each title with its position."
@@ -224,6 +225,36 @@ Markdown faces come from `romacs-markdown-faces'.
   (setq-local romacs-markdown-link-at-point-function #'romacs-markdown-link-at)
   (romacs-markdown-setup-link-display))
 
+(defcustom romacs-markdown-view-sides t
+  "Show headings beside a centred Markdown view."
+  :type 'boolean :group 'romacs-markdown :set #'romacs-sides-set-option)
+
+(defvar-local romacs-markdown--places nil "The view's indented Imenu index.")
+
+(defun romacs-markdown--changed (&rest _)
+  "Discard positions from before the view changed."
+  (setq romacs-markdown--places nil)
+  (romacs-sides-refresh))
+
+(defun romacs-markdown--place (heading)
+  "Indent Imenu HEADING by its outline level, including Setext headings."
+  (goto-char (cdr heading))
+  (skip-chars-forward " ")
+  (let ((level (if (looking-at "#") (funcall outline-level)
+                 (forward-line 1)
+                 (if (looking-at " *-") 2 1))))
+    (cons (concat (make-string (* 2 (max 0 (1- level))) ?\s) (car heading)) (cdr heading))))
+
+(defun romacs-markdown--sides (_window _room)
+  "Return the headings in this view, in document order."
+  (when romacs-markdown-view-sides
+    (list (or romacs-markdown--places
+              (setq romacs-markdown--places
+                    (save-excursion
+                      (save-restriction
+                        (widen)
+                        (vconcat (mapcar #'romacs-markdown--place (funcall imenu-create-index-function))))))))))
+
 (defvar-keymap romacs-markdown-view-mode-map
   :doc "Keys of `romacs-markdown-view-mode'."
   :parent romacs-markdown-mode-map
@@ -239,7 +270,9 @@ by hand mostly keeps to.
 
 \\{romacs-markdown-view-mode-map}"
   (setq-local buffer-read-only t
-              romacs-measure 100))
+              romacs-measure 100)
+  (add-hook 'after-change-functions #'romacs-markdown--changed nil t)
+  (romacs-sides-setup #'romacs-markdown--sides))
 
 ;;;###autoload
 (dolist (pattern '("\\.md\\'" "\\.markdown\\'" "\\.mdx\\'" "\\.mkd\\'" "\\.mdown\\'"))

@@ -524,10 +524,10 @@ fn a_focused_child_frame_takes_the_focus_edge_from_the_panes() {
     assert_eq!(chrome(&mut vm).selected, w2);
 }
 
-/// The pane a focused layer belongs to keeps its colours: its own window
+/// The pane a focused layer is anchored to is the active one: its own window
 /// or that of the layer it is over. A layer of the whole frame has none.
 #[test]
-fn the_pane_under_a_focused_layer_is_lit() {
+fn the_pane_under_a_focused_layer_is_active() {
     let (mut vm, w2) = split_session();
     assert_eq!(chrome(&mut vm).lit, w2);
     eval(&mut vm, "(progn (setq c (romacs--create-frame `((parent-frame . ,root) (width . 30) (height . 8)))
@@ -536,7 +536,7 @@ fn the_pane_under_a_focused_layer_is_lit() {
     assert_eq!(chrome(&mut vm).lit, 0, "a layer of the whole frame");
     eval(&mut vm, "(modify-frame-parameters c `((romacs-layer-anchor . ,w1)))");
     let shown = chrome(&mut vm);
-    assert!(shown.lit != 0 && shown.lit != w2 && shown.selected == 0, "the pane under it, though another was selected last");
+    assert!(shown.lit != 0 && shown.lit != w2 && shown.selected == shown.lit, "the pane under it, though another was selected last");
     eval(&mut vm, "(progn (modify-frame-parameters d `((romacs-layer-anchor . ,(frame-selected-window c)))) (select-frame-set-input-focus d))");
     assert_eq!(chrome(&mut vm).lit, shown.lit, "through the layer it is over");
     eval(&mut vm, "(modify-frame-parameters c `((romacs-layer-anchor . ,(frame-selected-window d))))");
@@ -557,8 +557,20 @@ fn a_hosted_minibuffer_prompt_takes_the_focus_edge_from_the_panes() {
     eval(&mut vm, "(romacs--host-minibuffer c)");
     eval(&mut vm, "(progn (setq romacs--minibuf-level 1 romacs--minibuf-selected-window w2) (select-window (minibuffer-window)))");
     let shown = chrome(&mut vm);
-    assert_eq!(shown.selected, 0, "the floating prompt has the focus");
+    assert_eq!((shown.selected, shown.lit), (0, 0), "the floating prompt has the focus");
     assert!(shown.focus.is_some());
+    // Over a window, the prompt leaves it the active one, whichever it came from.
+    for (anchor, over_w2) in [("w2", true), ("w1", false)] {
+        eval(&mut vm, &format!("(modify-frame-parameters c `((romacs-layer-anchor . ,{anchor})))"));
+        let shown = chrome(&mut vm);
+        assert!(shown.selected != 0 && shown.selected == shown.lit && (shown.selected == w2) == over_w2, "over {anchor}");
+    }
+    eval(&mut vm, "(modify-frame-parameters c '((romacs-layer-anchor . nil)))");
+    // From a layer over a window: that keeps its colours, as the layer shows on.
+    eval(&mut vm, "(progn (setq d (romacs--create-frame `((parent-frame . ,root) (minibuffer . ,(minibuffer-window)) (romacs-layer-anchor . ,w2) (width . 30) (height . 8))))
+                          (setq romacs--minibuf-selected-window (frame-selected-window d)))");
+    let shown = chrome(&mut vm);
+    assert_eq!((shown.selected, shown.lit), (0, w2), "a prompt of the whole frame from a layer over w2");
     // Stepping out of the prompt into a pane gives that pane the edge.
     eval(&mut vm, "(select-window w2)");
     assert_eq!(chrome(&mut vm).selected, w2);

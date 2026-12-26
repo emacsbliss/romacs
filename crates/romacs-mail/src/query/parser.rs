@@ -99,6 +99,7 @@ enum Token {
     Word(String),
     Quoted(String),
     Prefixed { key: String, value: String, negated: bool },
+    AddressGroup { key: String, negated: bool },
 }
 
 /// Parse a query string into an `Expr`.
@@ -125,6 +126,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, MailError> {
     let mut tokens = Vec::new();
     let bytes = input.as_bytes();
     let mut i = 0;
+    let mut address_depth = 0_usize;
 
     while i < bytes.len() {
         if bytes[i].is_ascii_whitespace() {
@@ -133,15 +135,19 @@ fn tokenize(input: &str) -> Result<Vec<Token>, MailError> {
         }
         match bytes[i] {
             b'(' => {
+                if address_depth > 0 || matches!(tokens.last(), Some(Token::AddressGroup { .. })) {
+                    address_depth += 1;
+                }
                 tokens.push(Token::LParen);
                 i += 1;
             }
             b')' => {
+                address_depth = address_depth.saturating_sub(1);
                 tokens.push(Token::RParen);
                 i += 1;
             }
             b'"' => {
-                let (quoted, next) = read_quoted(input, i)?;
+                let (quoted, next) = read_quoted(input, i, address_depth > 0)?;
                 tokens.push(Token::Quoted(quoted));
                 i = next;
             }
@@ -155,12 +161,21 @@ fn tokenize(input: &str) -> Result<Vec<Token>, MailError> {
     Ok(tokens)
 }
 
-fn read_quoted(input: &str, start: usize) -> Result<(String, usize), MailError> {
+fn read_quoted(input: &str, start: usize, address: bool) -> Result<(String, usize), MailError> {
     let mut out = String::new();
     let mut chars = input[start + 1..].char_indices();
     while let Some((off, ch)) = chars.next() {
         match ch {
-            '"' => return Ok((out, start + 1 + off + 1)),
+            '"' => {
+                let end = start + off + 2;
+                // An adjacent wildcard modifies a quoted mailbox just as
+                // it does a bare one. A separate '*' still means all mail.
+                if address && input[end..].starts_with('*') {
+                    out.push('*');
+                    return Ok((out, end + 1));
+                }
+                return Ok((out, end));
+            }
             '\\' => {
                 if let Some((_, esc)) = chars.next() {
                     out.push(esc);
@@ -191,8 +206,11 @@ fn read_word_or_prefix(input: &str, start: usize) -> Result<(Token, usize), Mail
         let key = key_str.to_ascii_lowercase();
         if is_known_prefix(&key) {
             let after_colon = start + colon + 1;
+            if matches!(key.as_str(), "from" | "to") && input.as_bytes().get(after_colon) == Some(&b'(') {
+                return Ok((Token::AddressGroup { key, negated }, after_colon));
+            }
             let (value, next) = if input.as_bytes().get(after_colon) == Some(&b'"') {
-                read_quoted(input, after_colon)?
+                read_quoted(input, after_colon, matches!(key.as_str(), "from" | "to"))?
             } else {
                 (rest[colon + 1..end].to_owned(), start + end)
             };
@@ -284,6 +302,7 @@ impl Parser {
                     | Token::Word(_)
                     | Token::Quoted(_)
                     | Token::Prefixed { .. }
+                    | Token::AddressGroup { .. }
             )
         )
     }
@@ -312,6 +331,11 @@ impl Parser {
             Token::Star => Ok(Expr::All),
             Token::Word(w) => Ok(Expr::Term(Term::Text(searchable(w)?))),
             Token::Quoted(p) => Ok(Expr::Term(Term::Phrase(searchable(p)?))),
+            Token::AddressGroup { key, negated } => {
+                let mut expr = self.parse_primary()?;
+                address_group(&mut expr, &key)?;
+                Ok(if negated { Expr::Not(Box::new(expr)) } else { expr })
+            }
             Token::Prefixed { key, value, negated } => {
                 let term = build_prefixed_term(&key, value)?;
                 let expr = Expr::Term(term);
@@ -320,6 +344,27 @@ impl Parser {
             other => Err(MailError::Query(format!("unexpected token in query: {other:?}"))),
         }
     }
+}
+
+/// Make `from:(ann or bob)` the same query as `(from:ann or from:bob)`.
+/// The ordinary parser has already checked the words and grouped the operators.
+fn address_group(expr: &mut Expr, key: &str) -> Result<(), MailError> {
+    match expr {
+        Expr::Term(Term::Text(word) | Term::Phrase(word)) => {
+            let value = std::mem::take(word);
+            *expr = Expr::Term(if key == "from" { Term::From(value) } else { Term::To(value) });
+        }
+        Expr::And(items) | Expr::Or(items) => {
+            for item in items {
+                address_group(item, key)?;
+            }
+        }
+        Expr::Not(inner) => address_group(inner, key)?,
+        Expr::All | Expr::Term(_) => {
+            return Err(MailError::Query(format!("expected a name or address inside {key}:(...)")));
+        }
+    }
+    Ok(())
 }
 
 /// Whether the index can find `c`: a letter or digit, as the full-text
@@ -377,6 +422,19 @@ fn build_prefixed_term(key: &str, value: String) -> Result<Term, MailError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_groups_keep_each_operator_with_its_field() {
+        let grouped = r#"tag:inbox from:("Ann Lee" or bob) -to:(dev and (sales or not support))"#;
+        let expanded = r#"tag:inbox (from:"Ann Lee" or from:bob) not (to:dev and (to:sales or not to:support))"#;
+        assert_eq!(parse_query(grouped).expect("groups"), parse_query(expanded).expect("expanded"));
+        let quoted = r#"-from:"ann@example.org"* to:("dev@example.org"* or sales)"#;
+        let bare = "-from:ann@example.org* (to:dev@example.org* or to:sales)";
+        assert_eq!(parse_query(quoted).expect("quoted prefixes"), parse_query(bare).expect("prefixes"));
+        for bad in ["from:()", "to:(dev or)", "-from:(*)", "from:(ann or tag:deleted)", r#"to:"" (bob)"#] {
+            assert!(parse_query(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn the_index_finds_every_searchable_character() {

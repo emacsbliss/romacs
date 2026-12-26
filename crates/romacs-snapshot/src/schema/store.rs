@@ -17,9 +17,10 @@ impl<V: Value + Schema> Schema for Buffer<V> {
     }
     fn settle(&mut self, _: &mut Settle) {}
     fn copy(&self, c: &mut Copier) -> Self {
-        let chunks = copy_chunks(self.text(), 0).collect();
+        let text = self.text();
+        let piece = rebuild(text.is_multibyte(), copy_chunks(text, 0));
         let props = (!self.props_is_empty()).then(|| self.props().copy(c));
-        rebuild(self, chunks, props)
+        finish(self, Text::new(&piece, text.is_multibyte()), props)
     }
     fn weigh(&self, budget: &mut usize) {
         *budget = budget.saturating_sub(self.text().len_bytes() / 64 + self.props().count());
@@ -28,25 +29,25 @@ impl<V: Value + Schema> Schema for Buffer<V> {
         if p.fields.is_empty() {
             let text = self.text();
             let len = text.len_bytes();
-            let mut chunks = p.made.take().map_or_else(Vec::new, unbox);
-            if p.at < len {
-                for bytes in copy_chunks(text, p.at) {
-                    p.at += bytes.len();
-                    chunks.push(bytes);
-                    if p.at < len && c.tick() {
-                        p.made = Some(Box::new(chunks));
-                        return None;
-                    }
+            let mut made = p.made.take().map_or_else(|| Text::new(&Piece::default(), text.is_multibyte()), unbox);
+            // Each source slice ends on a character boundary. Reindex its
+            // complete internal bytes here, before checking the deadline.
+            for bytes in copy_chunks(text, p.at) {
+                p.at += bytes.len();
+                made.append_piece(&rebuild(text.is_multibyte(), [bytes]));
+                if p.at < len && c.spent() {
+                    p.made = Some(Box::new(made));
+                    return None;
                 }
             }
-            p.field(chunks);
+            p.field(made);
         }
         let props = if self.props_is_empty() {
             None
         } else {
             Some(self.props().copy_step(p.inner(), c)?)
         };
-        Some(rebuild(self, next_field(&mut p.take_fields()), props))
+        Some(finish(self, next_field(&mut p.take_fields()), props))
     }
 }
 
@@ -62,17 +63,17 @@ fn copy_chunks(text: &Text, start: usize) -> impl Iterator<Item = Vec<u8>> {
         })
 }
 
-fn rebuild<V: Value>(source: &Buffer<V>, chunks: Vec<Vec<u8>>, props: Option<Runs<PropSet<V>>>) -> Buffer<V> {
-    let multibyte = source.text().is_multibyte();
-    let piece = if chunks.is_empty() {
-        Piece::default()
-    } else if multibyte {
+fn rebuild(multibyte: bool, chunks: impl IntoIterator<Item = Vec<u8>>) -> Piece {
+    if multibyte {
         Piece::from_internal_chunks(chunks)
             .unwrap_or_else(|_| broken("store buffer held unrepresentable internal bytes"))
     } else {
         Piece::from_raw_chunks(chunks, false)
-    };
-    let mut buffer = Buffer::new(&piece, multibyte);
+    }
+}
+
+fn finish<V: Value>(source: &Buffer<V>, text: Text, props: Option<Runs<PropSet<V>>>) -> Buffer<V> {
+    let mut buffer = Buffer::from_text(text);
     let len = buffer.text().len_bytes();
     if let Some(props) = props {
         buffer.splice_props(0..len, props);
@@ -262,6 +263,37 @@ mod tests {
     }
 
     #[test]
+    fn store_buffer_steps_keep_chunk_seams_and_properties() {
+        let chunks = vec![vec![b'a'; romacs_store::CHUNK_BYTES - 1], vec![b'b'], vec![0x80; 20000],
+                          vec![b'c'; 17], vec![0xff; 37], vec![b'd'; 2]];
+        let raw = Piece::from_raw_chunks(chunks.clone(), false);
+        let mixed = Piece::from_bytes(chunks.concat(), true);
+        let utf8 = Piece::from_string("abλ😀".repeat(50000));
+        for (piece, multibyte) in [(raw, false), (mixed, true), (utf8, true)] {
+            let mut buf = Buffer::new(&piece, multibyte);
+            let len = buf.text().len_bytes();
+            assert!(buf.put_props(1..len, &[(Key(2), TestVal(11), Typed::None)]));
+            let whole = buf.copy(&mut Copier::new());
+            let mut c = Copier::new();
+            c.until(Some(std::time::Instant::now()));
+            let mut p = Partial::default();
+            let mut steps = 1usize;
+            let stepped = loop {
+                if let Some(done) = buf.copy_step(&mut p, &mut c) {
+                    break done;
+                }
+                steps += 1;
+            };
+            let expected = whole.text().chunks(0..len).unwrap().collect::<Vec<_>>();
+            assert_eq!(steps, buf.text().chunks(0..len).unwrap().count());
+            assert_eq!(stepped.text().is_multibyte(), multibyte);
+            assert_eq!(stepped.text().len_bytes(), len);
+            assert_eq!(stepped.text().chunks(0..len).unwrap().collect::<Vec<_>>(), expected);
+            assert_eq!(stepped.props().runs().collect::<Vec<_>>(), whole.props().runs().collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn store_property_runs_resume_after_a_batch() {
         let k_face = Key(3);
         let many = Runs::from_runs((0..500u64).map(|i| {
@@ -285,7 +317,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "store buffer held unrepresentable internal bytes")]
     fn store_chunks_buffer_rejects_unrepresentable_internal_bytes() {
-        let empty: Buffer<()> = Buffer::new(&Piece::default(), true);
-        let _ = rebuild(&empty, vec![vec![0xF8, 0x88, 0x80, 0x80, 0x80]], None);
+        let _ = rebuild(true, [vec![0xF8, 0x88, 0x80, 0x80, 0x80]]);
     }
 }

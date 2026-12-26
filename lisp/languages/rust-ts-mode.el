@@ -489,7 +489,7 @@ See `prettify-symbols-compose-predicate'."
                    "operator"))
          (_ t))))
 
-(defvar rust-ts--flymake-proc nil)
+(defvar-local rust-ts--flymake-proc nil)
 
 (defun rust-ts-flymake--helper (process-name command parser-fn)
   (when (process-live-p rust-ts--flymake-proc)
@@ -506,14 +506,15 @@ See `prettify-symbols-compose-predicate'."
         :command command
         :sentinel
         (lambda (proc _event)
-          (when (and (eq 'exit (process-status proc)) (buffer-live-p source))
-            (unwind-protect
-                (if (with-current-buffer source (eq proc rust-ts--flymake-proc))
-                    (with-current-buffer (process-buffer proc)
-                      (funcall parser-fn proc source))
-                  (flymake-log :debug "Canceling obsolete check %s"
-                               proc))
-              (kill-buffer (process-buffer proc)))))))
+          (when (memq (process-status proc) '(exit signal))
+            (let ((output (process-buffer proc)))
+              (unwind-protect
+                  (when (and (eq 'exit (process-status proc))
+                             (buffer-live-p source) (buffer-live-p output)
+                             (eq proc (buffer-local-value 'rust-ts--flymake-proc source)))
+                    (with-current-buffer output
+                      (funcall parser-fn proc source)))
+                (when (buffer-live-p output) (kill-buffer output))))))))
       (process-send-region rust-ts--flymake-proc (point-min) (point-max))
       (process-send-eof rust-ts--flymake-proc))))
 

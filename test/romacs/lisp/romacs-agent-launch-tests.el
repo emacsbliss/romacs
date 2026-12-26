@@ -215,7 +215,9 @@ ENDED: it has ended before the first look for its supervisor."
       (setf (romacs-agent-state child) 'starting)
       (should-not (funcall poll))
       (romacs-agent--attach child 0)
-      (should-error (funcall poll) :type 'user-error)
+      (let ((romacs-mcp-deferred-finish-function nil) (romacs-mcp-deferred-expected-error nil))
+        (should-error (funcall poll) :type 'user-error)
+        (funcall romacs-mcp-deferred-finish-function t))
       ;; The caller has the failure: no wake besides.
       (romacs-agent-tools--wake child)
       (romacs-agent-tools--flush parent)
@@ -237,10 +239,12 @@ ENDED: it has ended before the first look for its supervisor."
   ;; and the caller having the failure, its end wakes no one besides.
   (romacs-agent-launch-tests--with
     (let ((poll (cadr (romacs-agent-tools--started child (lambda () 'answered) t))))
-      (setf (romacs-agent-state child) 'starting)
+      (setf (romacs-agent-state child) 'starting (romacs-agent-driver-state child) '(:run 1))
       (romacs-agent--raise child (list :type 'exit :status 1 :seq 3))
       (should (eq (romacs-agent-state child) 'ended))
-      (should-error (funcall poll) :type 'user-error)
+      (let ((romacs-mcp-deferred-finish-function nil) (romacs-mcp-deferred-expected-error nil))
+        (should-error (funcall poll) :type 'user-error)
+        (funcall romacs-mcp-deferred-finish-function t))
       (romacs-agent-tools--wake child)
       (romacs-agent-tools--flush parent)
       (should-not delivered))))
@@ -334,6 +338,46 @@ ENDED: it has ended before the first look for its supervisor."
           (should (= writes 2))
           (should (equal (gethash "a" (romacs-agent--read-json file)) 2)))
       (delete-directory root t))))
+
+(ert-deftest romacs-agent-launch-adopting-again-releases-a-waiting-sibling ()
+  (romacs-agent-launch-tests--with
+    (let* ((pid (romacs-agent-id parent))
+           (other (romacs-agent--make :id (romacs-agent--uuid) :harness 'claude :state 'running
+                                      :dir root :options (list :parent pid :wake "all")))
+           (romacs-agent-tools--waking (make-hash-table :test #'equal)) timer)
+      (puthash (romacs-agent-id other) other romacs-agent--sessions)
+      (romacs-agent--index other)
+      (romacs-agent-adopt-session (romacs-agent-id child) pid "all")
+      (romacs-agent--attach child 0)
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_delay _repeat fn &rest args) (setq timer (lambda () (apply fn args))))))
+        (remhash (romacs-agent-id child) romacs-agent-tools--scheduled)
+        (romacs-agent-tools--wake child)
+        (funcall timer)
+        (should-not delivered)
+        (setq timer nil)
+        (romacs-agent-adopt-session (romacs-agent-id other) pid "end")
+        (should timer)
+        (funcall timer)
+        (should delivered)))))
+
+(ert-deftest romacs-agent-launch-failure-wakes-unless-error-sent ()
+  (dolist (sent '(nil t))
+    (romacs-agent-launch-tests--with
+      (let* ((peer (make-pipe-process :name "launcher" :noquery t))
+             (romacs-mcp--peers (list peer))
+             (request (list :peer peer :generation romacs-mcp--generation :message (romacs-mcp--object)))
+             (poll (cadr (romacs-agent-tools--started child #'ignore t))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'cancel-timer) #'ignore)
+                      ((symbol-function 'process-send-string)
+                       (lambda (&rest _) (unless sent (delete-process peer)))))
+              (romacs-agent--attach child 0)
+              (romacs-mcp--poll-one (list request 1 poll t nil nil))
+              (romacs-agent-tools--wake child)
+              (romacs-agent-tools--flush parent)
+              (should (eq (null delivered) sent)))
+          (when (process-live-p peer) (delete-process peer)))))))
 
 (provide 'romacs-agent-launch-tests)
 ;;; romacs-agent-launch-tests.el ends here

@@ -1,5 +1,8 @@
 """tools/compat: the comparison and the ERT protocol reading."""
 import copy
+import json
+import subprocess
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -14,7 +17,7 @@ STATE = {'buffers': [{'name': 'text.txt', 'hash': 'a', 'point': 3}], 'kill': 'x'
 
 def run_record():
     return {
-        'sha256': '0' * 64, 'tree_commit': 'c',
+        'binary': sys.executable, 'sha256': '0' * 64, 'tree_commit': 'c',
         'ert': {
             'units': {
                 'pkg': {'files': ['test/pkg-tests.el']},
@@ -34,6 +37,48 @@ def run_record():
 
 
 class CompareTest(unittest.TestCase):
+    def record(self, data):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name)
+        (path / 'run.json').write_text(json.dumps(data))
+        return path
+
+    def compat(self, *args):
+        return subprocess.run([sys.executable, ROOT / 'tools/compat', *args], capture_output=True, text=True)
+
+    def test_journeys_alone_hold_a_package_to_its_baseline(self):
+        base = run_record()
+        del base['ert']
+        cand = copy.deepcopy(base)
+        cand['journeys']['wayland:pkg-view']['runs'] = [dict(STATE, kill='z')] * 2
+        result = self.compat('compare', self.record(base), self.record(cand))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('MISS unit pkg', result.stdout)
+
+    def test_resume_rejects_relabelled_evidence_before_a_journey(self):
+        data = run_record()
+        data['binary'] = str(Path(sys.executable).resolve())
+        data['tree'] = str(ROOT)
+        data['tree_commit'] = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+        out = self.record(data)
+        result = self.compat('run', '--resume', '--parts', 'journeys', '--journey', 'type-text',
+                             '--out', out, '--binary', sys.executable)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((out / 'world-store').exists())
+        self.assertEqual(json.loads((out / 'run.json').read_text()), data)
+
+    def test_a_late_repeat_changes_the_verdict_and_the_summary(self):
+        data = run_record()
+        base = self.record(data)
+        data['journeys']['wayland:type-text']['runs'].append(dict(STATE, kill='z'))
+        cand = self.record(data)
+        result = self.compat('compare', base, cand)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("flaky on the candidate: .kill: 'x' -> 'z'", result.stdout)
+        self.assertIn("flaky wayland:type-text: .kill: 'x' -> 'z'", self.compat('summary', cand).stdout)
+        self.assertEqual(self.compat('compare', cand, base).returncode, 0)
+
     def test_base_against_itself_misses_nothing(self):
         base = run_record()
         result = compat_compare.compare(base, copy.deepcopy(base))

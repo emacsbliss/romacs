@@ -1,13 +1,12 @@
-//! The people of the index, for completing `from:` and `to:`: every
-//! sender, and everyone the user wrote to, each address once with the
-//! name it goes by most and how many messages it is on.  Built in one
-//! pass, kept in memory; a lookup folds case and accents and matches the
-//! name or the address anywhere.
+//! Ranked, folded names and addresses for compose and field completion.
+//! Only search offers people seen solely on incoming To or Cc lines.
 
+use super::mailbox::FROM;
 use crate::model::MailError;
 use romacs_core::search_fold::fold;
 use rusqlite::Connection;
-use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 use serde::Serialize;
 
 /// A person: their address, the name it goes by most, and how many messages.
@@ -17,123 +16,168 @@ pub struct Address {
     pub name: String,
     /// The address.
     pub address: String,
-    /// Messages from (or, for those written to, to) it.
+    /// Messages from this person plus sent mail to them. For other
+    /// recipients, messages on whose To or Cc line they appear.
     pub count: i64,
 }
 
-/// Every address, most used first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Sender,
+    SentTo,
+    Both,
+    IncomingOnly,
+}
+
+#[derive(Debug)]
+struct Person {
+    entry: Address,
+    role: Role,
+    folded: String,
+}
+
+impl Person {
+    fn new(entry: Address, role: Role) -> Self {
+        let folded = fold(&format!("{}\n{}", entry.name, entry.address)).into_iter().collect();
+        Self { entry, role, folded }
+    }
+}
+
+/// Correspondents first, then other recipients, most used first in each group.
 #[derive(Debug, Default)]
 pub struct Book {
-    people: Vec<(Address, Vec<char>)>,
+    people: Vec<Person>,
+}
+
+fn display_name(name: &str) -> &str {
+    // A relay's "Ann via Bug reports" identifies the poster, not the list.
+    if name.contains(" via") { "" } else { name.trim_matches('"') }
+}
+
+#[derive(Default)]
+struct Contact {
+    senders: BTreeMap<(String, String), i64>,
+    sent: Option<Address>,
+    received: Option<Address>,
+}
+
+impl Contact {
+    fn recipient(&mut self, sent: bool, name: String, address: String) {
+        let slot = if sent { &mut self.sent } else { &mut self.received };
+        let Some(entry) = slot else {
+            *slot = Some(Address { name, address, count: 1 });
+            return;
+        };
+        entry.count += 1;
+        if sent && display_name(&entry.name).is_empty() {
+            entry.name = name;
+        } else if !sent && display_name(&name) > display_name(&entry.name) {
+            entry.address = address;
+            entry.name = name;
+        }
+    }
+
+    fn finish(self) -> Option<Person> {
+        let Some(((_, address), _)) = self.senders.first_key_value() else {
+            let role = if self.sent.is_some() { Role::SentTo } else { Role::IncomingOnly };
+            let mut entry = self.sent.or(self.received)?;
+            let name = display_name(&entry.name);
+            if name.len() != entry.name.len() {
+                let cleaned = name.to_owned();
+                entry.name = cleaned;
+            }
+            return Some(Person::new(entry, role));
+        };
+        let mut entry = Address { name: String::new(), address: address.clone(), count: 0 };
+        let mut best = 0;
+        for ((name, _), count) in self.senders {
+            entry.count += count;
+            let name = display_name(&name);
+            if count > best && !name.is_empty() {
+                name.clone_into(&mut entry.name);
+                best = count;
+            }
+        }
+        let recipient = self.sent.is_some() || self.received.is_some();
+        if let Some(sent) = self.sent {
+            entry.count += sent.count;
+            if entry.name.is_empty() {
+                display_name(&sent.name).clone_into(&mut entry.name);
+            }
+        }
+        Some(Person::new(entry, if recipient { Role::Both } else { Role::Sender }))
+    }
 }
 
 impl Book {
-    /// Read every sender, and the recipients of messages tagged `sent`.
+    /// Read mailboxes in key order so only one person's aliases are held
+    /// at a time. Names on incoming To or Cc lines cannot rename contacts.
     ///
     /// # Errors
-    /// Returns `MailError::Db`.
+    /// Returns `MailError::Db` on a failed read.
     pub fn load(conn: &Connection) -> Result<Self, MailError> {
-        let mut seen: FxHashMap<String, (Address, i64)> = FxHashMap::default();
-        let mut add = |entry: &str, count: i64| {
-            let Some((name, address)) = split_entry(entry) else { return };
-            let slot = seen
-                .entry(address.to_lowercase())
-                .or_insert_with(|| (Address { name: String::new(), address: address.to_owned(), count: 0 }, 0));
-            slot.0.count += count;
-            if !name.is_empty() && count > slot.1 {
-                name.clone_into(&mut slot.0.name);
-                slot.1 = count;
-            }
-        };
-        let mut senders = conn.prepare("SELECT from_addr, COUNT(*) FROM messages GROUP BY from_addr")?;
-        let mut rows = senders.query([])?;
-        while let Some(row) = rows.next()? {
-            add(&row.get::<_, String>(0)?, row.get(1)?);
-        }
-        let mut sent = conn.prepare(
-            "SELECT m.to_addr, m.cc_addr FROM messages m JOIN tags t ON t.message_id = m.id AND t.tag = 'sent'",
+        let sent: FxHashSet<i64> = conn.prepare("SELECT message_id FROM tags WHERE tag='sent'")?
+            .query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+        let mut stmt = conn.prepare(
+            "SELECT address, role, message_id, name, original FROM mailboxes ORDER BY address, role, message_id",
         )?;
-        let mut rows = sent.query([])?;
+        let mut rows = stmt.query([])?;
+        let mut last = String::new();
+        let mut group = Contact::default();
+        let mut people = Vec::new();
         while let Some(row) = rows.next()? {
-            for list in [row.get::<_, String>(0)?, row.get::<_, String>(1)?] {
-                for entry in split_list(&list) {
-                    add(&entry, 1);
-                }
+            let key: String = row.get(0)?;
+            if key != last {
+                people.extend(std::mem::take(&mut group).finish());
+                last = key;
+            }
+            if row.get::<_, i64>(1)? == FROM {
+                *group.senders.entry((row.get(3)?, row.get(4)?)).or_default() += 1;
+            } else {
+                group.recipient(sent.contains(&row.get::<_, i64>(2)?), row.get(3)?, row.get(4)?);
             }
         }
-        let mut people: Vec<(Address, Vec<char>)> = seen
-            .into_values()
-            .map(|(a, _)| {
-                let folded = fold(&format!("{}\n{}", a.name, a.address));
-                (a, folded)
-            })
-            .collect();
-        people.sort_by(|a, b| b.0.count.cmp(&a.0.count).then_with(|| a.0.address.cmp(&b.0.address)));
+        people.extend(group.finish());
+        people.sort_unstable_by(|a, b| {
+            (a.role == Role::IncomingOnly).cmp(&(b.role == Role::IncomingOnly))
+                .then_with(|| b.entry.count.cmp(&a.entry.count))
+                .then_with(|| a.entry.address.cmp(&b.entry.address))
+        });
         Ok(Self { people })
     }
 
-    /// The `limit` most used people whose name or address holds `text`.
+    /// The `limit` most used correspondents whose name or address holds `text`.
     #[must_use]
     pub fn lookup(&self, text: &str, limit: usize) -> Vec<Address> {
-        let needle = fold(text.trim());
+        self.lookup_field(None, text, limit)
+    }
+
+    pub(crate) fn lookup_field(&self, field: Option<&str>, text: &str, limit: usize) -> Vec<Address> {
+        let needle: String = fold(text.trim()).into_iter().collect();
         self.people
             .iter()
-            .filter(|(_, hay)| needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle.as_slice()))
+            .filter(|person| match field {
+                Some("from") => matches!(person.role, Role::Sender | Role::Both),
+                Some("to") => person.role != Role::Sender,
+                _ => person.role != Role::IncomingOnly,
+            })
+            .filter(|person| person.folded.contains(&needle))
             .take(limit)
-            .map(|(a, _)| a.clone())
+            .map(|person| person.entry.clone())
             .collect()
     }
-}
-
-/// `Name <addr>` or a bare `addr` as (name, addr); none without an `@`.
-/// A list's relay name (`Ann via Bug reports`) names the poster, not the
-/// list: the list goes without a name.
-fn split_entry(entry: &str) -> Option<(&str, &str)> {
-    let entry = entry.trim();
-    let (name, address) = match (entry.rfind('<'), entry.ends_with('>')) {
-        (Some(open), true) => (entry[..open].trim().trim_matches('"'), &entry[open + 1..entry.len() - 1]),
-        _ => ("", entry),
-    };
-    let name = if name.contains(" via") { "" } else { name };
-    address.contains('@').then_some((name, address.trim()))
-}
-
-/// The entries of an address list as `mime` formats it (`, ` between):
-/// a piece with no `@` is the start of a name with a comma in it.
-fn split_list(list: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut pending = String::new();
-    for piece in list.split(", ") {
-        if !pending.is_empty() {
-            pending.push_str(", ");
-        }
-        pending.push_str(piece);
-        if pending.contains('@') {
-            out.push(std::mem::take(&mut pending));
-        }
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn entries_and_lists_split() {
-        assert_eq!(split_entry("Ann Example <ann@example.org>"), Some(("Ann Example", "ann@example.org")));
-        assert_eq!(split_entry("bob@example.org"), Some(("", "bob@example.org")));
-        assert_eq!(split_entry("Nobody"), None);
-        assert_eq!(split_entry("Ann via Bug reports <bugs@example.org>"), Some(("", "bugs@example.org")));
-        assert_eq!(split_list("Doe, Jo <jo@example.org>, ann@example.org"), ["Doe, Jo <jo@example.org>", "ann@example.org"]);
-    }
+    use crate::db::mailbox::SCHEMA;
 
     #[test]
     fn lookup_matches_name_or_address_most_used_first() {
         let person = |name: &str, address: &str, count| {
             let a = Address { name: name.into(), address: address.into(), count };
-            let folded = fold(&format!("{name}\n{address}"));
-            (a, folded)
+            Person::new(a, Role::Sender)
         };
         let book = Book { people: vec![person("Kamen Ex", "kx@example.org", 9), person("José Kamens", "jk@example.org", 3), person("Ann", "ann@example.org", 1)] };
         let names: Vec<String> = book.lookup("kamen", 10).into_iter().map(|a| a.name).collect();
@@ -145,13 +189,18 @@ mod tests {
     #[test]
     fn lookup_finds_a_greek_name_without_accents_or_case() {
         let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
         conn.execute_batch(
-            "CREATE TABLE messages (id INTEGER, from_addr TEXT, to_addr TEXT, cc_addr TEXT);
-             CREATE TABLE tags (message_id INTEGER, tag TEXT);
-             INSERT INTO messages VALUES (1, 'Αντώνης Δοκιμή <a@example.org>', '', '');",
+            "CREATE TABLE tags (message_id INTEGER, tag TEXT);
+             INSERT INTO mailboxes VALUES ('a@example.org', 0, 1, 'Αντώνης Δοκιμή', 'a@example.org'),
+             ('bugs@example.org', 0, 2, 'Ann via Bug reports', 'bugs@example.org'),
+             ('list@example.org', 1, 1, 'Alice Doe', 'list@example.org'),
+             ('list@example.org', 1, 2, 'Zoe via List', 'list@example.org');",
         )
         .unwrap();
         let book = Book::load(&conn).unwrap();
+        assert_eq!(book.lookup("bugs", 1)[0].name, "");
+        assert_eq!(book.lookup_field(Some("to"), "alice", 1)[0].address, "list@example.org");
         for typed in ["Αντωνης", "ΑΝΤΩΝΗΣ", "αντώνης δοκ", "Αντω\u{301}νης"] {
             assert_eq!(book.lookup(typed, 10).len(), 1, "{typed}");
         }
