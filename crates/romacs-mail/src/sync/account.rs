@@ -176,7 +176,28 @@ pub fn run_account(
     host: &dyn SyncHost,
     statuses: &Statuses,
 ) {
-    let idle = account_loop(ctx, rx, tx, stop, host, statuses);
+    run_with_folders(ctx, rx, tx, stop, host, statuses, |_| {});
+}
+
+pub(super) fn run_with_folders(
+    ctx: &AccountCtx,
+    rx: &Receiver<Wake>,
+    tx: &Sender<Wake>,
+    stop: &Arc<StopSignal>,
+    host: &dyn SyncHost,
+    statuses: &Statuses,
+    listed: impl Fn(&[FolderJob]),
+) {
+    // A stopped thread's last word would overwrite what replaced it.
+    let set_status = |s: AccountStatus| {
+        let mut map = hold(statuses);
+        if !stop.is_set() {
+            map.insert(s.name.clone(), s);
+        }
+        drop(map);
+        host.status_changed();
+    };
+    let idle = account_loop(ctx, rx, tx, stop, host, set_status, &listed);
     stop.set();
     if let Some(idle) = idle {
         let _ = idle.join();
@@ -189,7 +210,8 @@ fn account_loop(
     tx: &Sender<Wake>,
     stop: &Arc<StopSignal>,
     host: &dyn SyncHost,
-    statuses: &Statuses,
+    set_status: impl Fn(AccountStatus),
+    listed: &impl Fn(&[FolderJob]),
 ) -> Option<JoinHandle<()>> {
     let mut idle = None;
     let mut client = None;
@@ -197,18 +219,9 @@ fn account_loop(
     let mut failures = 0u32;
     let mut wake = Wake::All;
     let mut last = None;
-    // A stopped thread's last word would overwrite what replaced it.
-    let set_status = |s: AccountStatus| {
-        let mut map = hold(statuses);
-        if !stop.is_set() {
-            map.insert(s.name.clone(), s);
-        }
-        drop(map);
-        host.status_changed();
-    };
     while wake != Wake::Stop && !stop.is_set() {
         set_status(account_status(&ctx.name, SyncState::Syncing, None, last));
-        let error = match pass(&mut client, &mut reader, ctx, &wake, host, stop) {
+        let error = match pass(&mut client, &mut reader, ctx, &wake, host, stop, listed) {
             Ok(errors) => {
                 failures = 0;
                 last = Some(now_unix());
@@ -252,6 +265,7 @@ fn pass(
     wake: &Wake,
     host: &dyn SyncHost,
     stop: &StopSignal,
+    listed: &impl Fn(&[FolderJob]),
 ) -> Result<Vec<String>, String> {
     if client.as_mut().is_some_and(|c| c.noop().is_err()) {
         *client = None;
@@ -267,7 +281,9 @@ fn pass(
         None => reader.insert(open_reader(&ctx.index_path).map_err(|e| e.to_string())?),
     };
     let mut errors = Vec::new();
-    for job in list_jobs(c, ctx).map_err(|e| e.to_string())? {
+    let jobs = list_jobs(c, ctx).map_err(|e| e.to_string())?;
+    listed(&jobs);
+    for job in jobs {
         if stop.is_set() {
             break;
         }

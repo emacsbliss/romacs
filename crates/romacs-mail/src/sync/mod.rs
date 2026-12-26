@@ -15,8 +15,8 @@ pub mod store;
 use crate::db::schema::expand_tilde;
 use crate::lock::hold;
 use crate::model::{AccountStatus, MailConfig, MailError, SyncState};
-use crate::net::AccountConfig;
-use account::{AccountCtx, AccountReport, dry_run, run_account};
+use crate::net::{AccountConfig, SyncMode};
+use account::{AccountCtx, AccountReport, dry_run, run_with_folders};
 use crossbeam_channel::{Sender, unbounded};
 use std::collections::BTreeMap;
 use std::net::{Shutdown, TcpStream};
@@ -98,6 +98,7 @@ impl StopSignal {
 }
 
 struct Running {
+    sent: Arc<Mutex<Option<SyncMode>>>,
     account: AccountConfig,
     tx: Sender<Wake>,
     stop: Arc<StopSignal>,
@@ -207,22 +208,42 @@ impl SyncManager {
         let stop = Arc::new(StopSignal::default());
         let host = Arc::clone(&self.host);
         let status = Arc::clone(&self.status);
+        let sent = Arc::new(Mutex::new(None));
         let thread = {
+            let mode = Arc::clone(&sent);
+            let (dir, _) = crate::maildir::resolve_sent_folder(&ctx.root, &account.maildir, account.sent_folder());
             let tx = tx.clone();
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 if let Some(before) = before {
                     let _ = before.join();
                 }
-                run_account(&ctx, &rx, &tx, &stop, host.as_ref(), &status);
+                run_with_folders(&ctx, &rx, &tx, &stop, host.as_ref(), &status, |jobs| {
+                    let mut matches = jobs.iter().filter(|j| j.dir == dir);
+                    *hold(&mode) = match (matches.next(), matches.next()) {
+                        (Some(job), None) => Some(job.mode),
+                        _ => None,
+                    };
+                });
             })
         };
         Running {
+            sent,
             account,
             tx,
             stop,
             thread,
         }
+    }
+
+    /// Only the LIST for the same configuration can resolve a local hierarchy.
+    pub(crate) fn sent_mode(&self, root: &str, account: &AccountConfig) -> Option<SyncMode> {
+        let threads = hold(&self.threads);
+        let running = threads.running.get(&account.name)?;
+        if threads.root != root || &running.account != account {
+            return None;
+        }
+        *hold(&running.sent)
     }
 
     /// Sync an account (all when `None`) now.

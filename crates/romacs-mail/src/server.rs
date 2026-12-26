@@ -653,12 +653,18 @@ fn keep_sent_copy(
     if cfg.readonly {
         return Ok(());
     }
-    if !account.saves_local_sent() {
-        let _ = shared.sync.request(Some(&account.name));
-        return Ok(());
+    if account.imap.is_some() {
+        let mode = shared.sync.sent_mode(&cfg.root, account);
+        if mode != Some(crate::net::SyncMode::PullPush) {
+            let _ = shared.sync.request(Some(&account.name));
+            if mode.is_none() {
+                return Err(MailError::Invalid(format!("cannot confirm the Sent folder for {}", account.name)));
+            }
+            return Ok(());
+        }
     }
     if cfg.root.is_empty() {
-        return Ok(());
+        return Err(MailError::Invalid("no mail root for the Sent copy".into()));
     }
     let root = expand_tilde(&cfg.root);
     let (sent_dir, folder) = resolve_sent_folder(&root, &account.maildir, account.sent_folder());

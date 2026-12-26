@@ -204,3 +204,24 @@ fn accepted_mail_without_its_sent_copy_is_sent_and_kept() {
     assert_eq!(std::fs::read_dir(folder.join("cur")).unwrap().count(), 1);
     handle.stop();
 }
+
+#[test]
+fn ambiguous_sent_folder_keeps_the_accepted_spool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let handle = serve(tmp.path());
+    let account = serde_json::from_value(json!({
+        "name": "Work", "address": "a@example.test", "maildir": "Work", "sent": "INBOX/Sent",
+        "imap": {"host":"imap.example.test","user":"a","port":993,"sync":"two-way",
+                 "folders":[["*",null],["INBOX.Sent","pull-push"]]}
+    })).unwrap();
+    let config = MailConfig { root: tmp.path().to_string_lossy().into_owned(), ..MailConfig::default() };
+    let raw = b"Subject: S\n\nbody\n";
+    let spool = tmp.path().join("spool.eml");
+    std::fs::write(&spool, raw).unwrap();
+    let copied = super::keep_sent_copy(&config, &account, raw, &handle.shared);
+    let reply = super::accepted(Some("sent@example.test".into()), copied, &spool);
+    assert_eq!(reply["message_id"], "sent@example.test");
+    assert!(reply["sent_copy_error"].is_string(), "{reply}");
+    assert_eq!(std::fs::read(&spool).unwrap(), raw);
+    handle.stop();
+}
