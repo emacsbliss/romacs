@@ -2,7 +2,7 @@
 //! A writer from before mailboxes leaves its new messages queued for the next upgrade.
 
 use crate::db::files::{par_map, paths, read_headers};
-use crate::db::index::parse_one_file;
+use crate::db::index::{ParsedFile, parse_one_file};
 use crate::db::name::name;
 use crate::mime::{Mailboxes, ParsedForIndex, headers_for_index};
 use crate::model::MailError;
@@ -144,26 +144,34 @@ impl Indexed {
     }
 }
 
-/// A message can have several files of one size. Only replace its row if
-/// every possible original was readable and none still accounts for it.
-pub(super) fn original_survives(conn: &Connection, id: i64) -> Result<bool, MailError> {
+/// Prefer a surviving copy with the indexed envelope and mailboxes. Even
+/// that copy may have a different body. Return it ready to reindex, along
+/// with whether the address book needs refreshing.
+pub(super) fn survivor(
+    conn: &Connection,
+    id: i64,
+    copies: impl Iterator<Item = ParsedFile>,
+) -> Result<Option<(ParsedFile, bool)>, MailError> {
     let mut stmt = conn.prepare_cached(&format!("SELECT {COLUMNS} FROM messages m WHERE m.id = ?1"))?;
     let row = stmt.query_row([id], Indexed::row)?;
-    for path in &row.paths {
-        let Some((identity, parsed)) = row.header(path) else { return Ok(true) };
-        if row.matches(&identity, &parsed) && same_mailboxes(conn, id, &parsed.mailboxes)? {
-            return Ok(true);
+    let pending = conn.prepare_cached("SELECT 1 FROM mailbox_pending WHERE message_id = ?1")?.exists([id])?;
+    let mut fallback = None;
+    for file in copies {
+        if file.name != row.name {
+            continue;
         }
+        if file.size == row.size && row.matches(&file.name, &file.parsed)
+            && (pending || same_mailboxes(conn, id, &file.parsed.mailboxes)?) {
+            return Ok(Some((file, pending)));
+        }
+        fallback.get_or_insert((file, true));
     }
-    Ok(false)
+    Ok(fallback)
 }
 
 /// Compare the first spelling and first nonempty name for each address,
 /// including addresses hidden by the single displayed To or Cc field.
 fn same_mailboxes(conn: &Connection, id: i64, boxes: &Mailboxes) -> Result<bool, MailError> {
-    if conn.prepare_cached("SELECT 1 FROM mailbox_pending WHERE message_id = ?1")?.exists([id])? {
-        return Ok(true);
-    }
     let mut expected = FxHashMap::default();
     for (role, original, name) in entries(boxes) {
         let slot = expected.entry((role, original.to_lowercase())).or_insert((original, name));
