@@ -270,6 +270,19 @@ fn a_filtered_remapping_follows_the_window() {
     assert_eq!(height(&|_, _| false), Datum::Int(100));
 }
 
+/// A remapping of `default` to a height alone counts once for text in
+/// `default`, whatever faces are over it: a region or a mark moves no glyph.
+#[test]
+fn the_default_under_other_faces_is_the_default_shown() {
+    let mut view = live(100, &[("bold", "(:weight bold)")]);
+    remap(&mut view, "((default (:height 1.5)))").unwrap();
+    for face in ["default", "(bold default)", "(bold (default))", "bold"] {
+        let reference = parse_face_ref(&d(face)).unwrap();
+        let shown = view.realize_ref(&reference);
+        assert_eq!(attrs_get(&shown, A::Height), Datum::Int(150), "{face}");
+    }
+}
+
 /// `default` and `mode-line` remapped onto faces that inherit them, as
 /// solaire-mode does: the inheritance leads back to the remapped face, which
 /// is no loop.

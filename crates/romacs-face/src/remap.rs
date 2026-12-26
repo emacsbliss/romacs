@@ -400,12 +400,20 @@ impl LiveView {
         )
     }
 
-    /// A text-property face reference made absolute by the C merge.
+    /// A text-property face reference made absolute by the C merge. The
+    /// default under its other faces is the one they are merged over: a
+    /// remapping's relative height counts once.
     pub fn realize_ref(&self, face_ref: &FaceRef) -> Attrs {
+        let mut layers = &face_ref.0[..];
+        while let [above @ .., Layer::Named(name)] = layers
+            && self.canonical(name) == "default"
+        {
+            layers = above;
+        }
         render(
             self,
             &self.resolved,
-            Task::Layers(&face_ref.0),
+            Task::Layers(layers),
             &self.default_realized,
         )
     }
