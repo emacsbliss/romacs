@@ -609,7 +609,7 @@ Displays the selected macro in the echo area.
 The ARG parameter is unused."
   (interactive)
   (unless (kmacro-ring-empty-p)
-    (kmacro-push-ring)
+    (push (kmacro-ring-head) kmacro-ring)
     (let* ((keys (kmacro-get-repeat-prefix))
 	   (len (length kmacro-ring))
 	   (tail (nthcdr (- len 2) kmacro-ring))
