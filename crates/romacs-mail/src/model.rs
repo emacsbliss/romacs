@@ -48,6 +48,9 @@ pub enum MailError {
     /// Not the mail any more that was shown (`kind: "changed"`).
     #[error("this mail has changed since it was shown: look at it again, nothing was changed")]
     Changed,
+    /// A search its client gave up by `cancel` (`kind: "given_up"`).
+    #[error("the search was given up")]
+    GivenUp,
     /// Unsupported RPC method (`kind: "unsupported"`).
     #[error("{0}")]
     Unsupported(String),
@@ -105,6 +108,7 @@ impl MailError {
             Self::NotFound(_) => "not_found",
             Self::Invalid(_) | Self::Json(_) => "invalid",
             Self::Changed => "changed",
+            Self::GivenUp => "given_up",
             Self::Unsupported(_) => "unsupported",
             Self::Refused(_) => "refused",
             Self::Auth(_) => "auth",

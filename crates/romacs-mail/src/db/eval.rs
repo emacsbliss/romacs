@@ -6,6 +6,7 @@
 use crate::db::bitset::Bitset;
 use crate::db::fast_index::FastIndex;
 use crate::db::name;
+use crate::db::spelling::spelled;
 use crate::model::MailError;
 use crate::query::compiler::{compute_excl_mask, exact_mailbox, try_pure_fts_match};
 use crate::query::date::parse_date_range;
@@ -28,7 +29,7 @@ pub struct Clock {
 /// # Errors
 /// Returns `MailError::Query` on a bad date, `MailError::Db` on `SQLite` failure.
 pub fn matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, exclude: bool) -> Result<Bitset, MailError> {
-    let mut set = eval(fi, conn, &mailbox_logic(expr), clock)?;
+    let mut set = eval(fi, conn, &spelled(conn, &mailbox_logic(expr))?, clock)?;
     if exclude {
         fi.remove_excluded(&mut set, compute_excl_mask(expr));
     }
@@ -338,7 +339,7 @@ fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -
         }
         Term::Id(mid) => name::named(conn, mid)?.into_iter().filter_map(|(id, _)| usize::try_from(id).ok()).collect(),
         // A text term with no word in it finds nothing.
-        Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) => Bitset::default(),
+        Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) | Term::Match(_) => Bitset::default(),
     })
 }
 
@@ -369,17 +370,19 @@ fn thread_by_id(fi: &FastIndex, conn: &Connection, mid: &str) -> Result<Option<i
 pub struct Scoped<'a> {
     fi: &'a FastIndex,
     conn: &'a Connection,
-    expr: Cow<'a, Expr>,
+    expr: Expr,
     clock: Clock,
     excl_mask: u8,
 }
 
 impl<'a> Scoped<'a> {
     /// Ask about `expr`, excluding as `matching` does with `exclude`.
-    #[must_use]
-    pub fn new(fi: &'a FastIndex, conn: &'a Connection, expr: &'a Expr, clock: Clock, exclude: bool) -> Self {
+    ///
+    /// # Errors
+    /// Returns `MailError::Db` on `SQLite` failure.
+    pub fn new(fi: &'a FastIndex, conn: &'a Connection, expr: &Expr, clock: Clock, exclude: bool) -> Result<Self, MailError> {
         let excl_mask = if exclude { compute_excl_mask(expr) } else { 0 };
-        Self { fi, conn, expr: mailbox_logic(expr), clock, excl_mask }
+        Ok(Self { fi, conn, expr: spelled(conn, &mailbox_logic(expr))?, clock, excl_mask })
     }
 
     /// Whether message `id` matches.
@@ -440,7 +443,7 @@ impl<'a> Scoped<'a> {
                 self.fi.date_within(i, range.start, range.end)
             }
             Term::Id(mid) => name::named(self.conn, mid)?.iter().any(|(message, _)| *message == id),
-            Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) => false,
+            Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) | Term::Match(_) => false,
         })
     }
 

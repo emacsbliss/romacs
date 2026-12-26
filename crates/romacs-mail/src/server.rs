@@ -22,6 +22,7 @@ use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
 use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
+use given_up::{GivenUp, Searches};
 use retire::{Retirement, Session};
 use waiting::Waiting;
 use rusqlite::Connection;
@@ -37,6 +38,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 mod find;
+mod given_up;
 mod identity;
 mod parts;
 mod rescan;
@@ -100,6 +102,7 @@ struct SearchCmd {
     clock: Clock,
     replace: Option<i64>,
     limit: Option<usize>,
+    given_up: GivenUp,
     reply: Reply<SearchReply>,
 }
 
@@ -190,13 +193,20 @@ impl SharedState {
     }
 
     fn write<T>(&self, command: impl FnOnce(Reply<T>) -> WriteCmd) -> Result<T, MailError> {
+        self.queue(command)?()
+    }
+
+    /// Have the writer do `command` after all it has been given: the result
+    /// is what waits for it.
+    fn queue<T>(
+        &self,
+        command: impl FnOnce(Reply<T>) -> WriteCmd,
+    ) -> Result<impl FnOnce() -> Result<T, MailError> + use<T>, MailError> {
         let (reply, result) = bounded(1);
         self.writer_tx
             .send(command(reply))
             .map_err(|_| writer_unavailable())?;
-        result
-            .recv()
-            .map_err(|_| MailError::Internal("writer dropped reply".into()))?
+        Ok(move || result.recv().map_err(|_| MailError::Internal("writer dropped reply".into()))?)
     }
 
     fn config(&self) -> MailConfig {
@@ -398,6 +408,7 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         reader,
         named: Cell::new(false),
         jobs: RefCell::default(),
+        searches: RefCell::default(),
     };
     client.serve(stream);
     lock::hold(&client.shared.clients).retain(|other| !other.same_channel(&client.out));
@@ -444,6 +455,7 @@ struct Client {
     named: Cell<bool>,
     /// Its requests answered in the background.
     jobs: RefCell<Vec<JoinHandle<()>>>,
+    searches: RefCell<Searches>,
 }
 
 impl Client {
@@ -488,7 +500,11 @@ impl Client {
                 Ok(json!({ "retiring": shared.retirement.asks(params) }))
             }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
-            "search" => self.query(&req.method, params).and_then(|query| self.search(query, params)),
+            "search" => return self.search(&req),
+            "cancel" => {
+                self.searches.borrow().give_up(&params["id"]);
+                Ok(json!({}))
+            }
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -514,11 +530,15 @@ impl Client {
         handler: fn(&Value, &SharedState) -> Result<Value, MailError>,
     ) -> bool {
         let shared = Arc::clone(&self.shared);
+        self.answer_later(req.id, move || handler(&req.params, &shared))
+    }
+
+    fn answer_later(&self, id: Value, answer: impl FnOnce() -> Result<Value, MailError> + Send + 'static) -> bool {
         let out = self.out.clone();
         let mut jobs = self.jobs.borrow_mut();
         jobs.retain(|job| !job.is_finished());
         jobs.push(thread::spawn(move || {
-            reply(&out, &req.id, handler(&req.params, &shared));
+            reply(&out, &id, answer());
         }));
         true
     }
@@ -553,22 +573,48 @@ impl Client {
         Ok(change)
     }
 
-    fn search(&self, query: &str, params: &Value) -> Result<Value, MailError> {
-        let shared = &self.shared;
-        let replace = params["replace"].as_i64();
-        let clock = clock(params);
-        let result = if let Some(mut reply) = direct_search(&parse_query(query)?) {
-            if let Some(old) = replace {
-                let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
-            }
-            let index = lock::read(&shared.fast_index)?;
-            reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock))?);
-            reply
-        } else {
-            let (query, limit) = (query.to_owned(), limit(params));
-            shared.write(|reply| WriteCmd::MaterializeSearch(SearchCmd { query, clock, replace, limit, reply }))?
-        };
-        Ok(serde_json::to_value(result)?)
+    /// The writer has the search before the next request is read, which can
+    /// be to `cancel` it: only the wait is in the background.
+    fn search(&self, req: &RpcRequest) -> bool {
+        let params = &req.params;
+        let asked = self.query(&req.method, params).and_then(|query| match direct_search(&parse_query(query)?) {
+            Some(reply) => self.list(reply, query, params).map(Err),
+            None => self.materialize(&req.id, query, params).map(Ok),
+        });
+        match asked {
+            Ok(Ok(wait)) => self.answer_later(req.id.clone(), move || Ok(serde_json::to_value(wait()?)?)),
+            Ok(Err(list)) => reply(&self.out, &req.id, Ok(list)),
+            Err(err) => reply(&self.out, &req.id, Err(err)),
+        }
+    }
+
+    /// `reply`, a list the index has of its own.
+    fn list(&self, mut reply: SearchReply, query: &str, params: &Value) -> Result<Value, MailError> {
+        if let Some(old) = params["replace"].as_i64() {
+            let _ = self.shared.writer_tx.send(WriteCmd::DropSearch(old));
+        }
+        let index = lock::read(&self.shared.fast_index)?;
+        reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock(params)))?);
+        Ok(serde_json::to_value(reply)?)
+    }
+
+    fn materialize(
+        &self,
+        id: &Value,
+        query: &str,
+        params: &Value,
+    ) -> Result<impl FnOnce() -> Result<SearchReply, MailError> + use<>, MailError> {
+        let given_up = self.searches.borrow_mut().begin(id);
+        self.shared.queue(|reply| {
+            WriteCmd::MaterializeSearch(SearchCmd {
+                query: query.to_owned(),
+                clock: clock(params),
+                replace: params["replace"].as_i64(),
+                limit: limit(params),
+                given_up,
+                reply,
+            })
+        })
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {

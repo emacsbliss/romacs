@@ -44,6 +44,8 @@ pub enum Term {
     Text(String),
     /// `"quoted phrase"`.
     Phrase(String),
+    /// The FTS5 `MATCH` of a full-text term, as `db::spelling` has it: never typed.
+    Match(String),
 }
 
 impl Expr {

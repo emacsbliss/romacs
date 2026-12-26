@@ -15,6 +15,7 @@ pub mod notmuch;
 pub mod schema;
 pub mod search;
 pub mod show;
+pub(crate) mod spelling;
 pub mod split;
 pub mod tag;
 pub mod tags;

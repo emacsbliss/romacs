@@ -54,10 +54,11 @@ pub fn direct_search(expr: &Expr) -> Option<SearchReply> {
     }
 }
 
-/// The one FTS5 `MATCH` expression `expr` is, when it is only text terms.
+/// The one FTS5 `MATCH` expression `expr` is, when it is only full text,
+/// already spelled (`db::spelling`).
 pub(crate) fn try_pure_fts_match(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Term(t) => term_to_fts(t),
+        Expr::Term(Term::Match(text)) => Some(text.clone()),
         Expr::And(items) => {
             let mut clauses = Vec::with_capacity(items.len());
             // FTS5's AND binds tighter than OR: an OR among the children
@@ -74,7 +75,7 @@ pub(crate) fn try_pure_fts_match(expr: &Expr) -> Option<String> {
             }
             Some(clauses.join(" OR "))
         }
-        Expr::All | Expr::Not(_) => None,
+        Expr::All | Expr::Not(_) | Expr::Term(_) => None,
     }
 }
 
@@ -133,56 +134,35 @@ pub(crate) fn exact_mailbox(term: &Term) -> Option<(&str, i64)> {
     Some((address, role))
 }
 
-fn term_to_fts(term: &Term) -> Option<String> {
+/// What a term finds by full text.
+pub(crate) struct FullText<'a> {
+    /// The one column it is about.
+    pub(crate) column: Option<&'static str>,
+    /// The words typed.
+    pub(crate) text: &'a str,
+    /// Whether words beginning with the last one count.
+    pub(crate) prefix: bool,
+}
+
+/// The full text `term` asks for, if it does and has a word in it.
+pub(crate) fn full_text(term: &Term) -> Option<FullText<'_>> {
     if exact_mailbox(term).is_some() {
         return None;
     }
-    match term {
-        Term::From(v) => format_fts_column("from_addr", &address_prefix(v)),
-        Term::To(v) => format_fts_column("to_addr", &address_prefix(v)),
-        Term::Subject(v) => format_fts_column("subject", v),
-        Term::Text(v) => format_fts_text(v),
-        Term::Phrase(v) => format_fts_phrase(v),
-        Term::Tag(_) | Term::Date(_) | Term::Folder(_) | Term::Id(_) | Term::Thread(_) | Term::ThreadOf(_) => None,
-    }
-}
-
-/// A `from:`/`to:` value as a prefix: a partial name or address finds
-/// the people it starts (`from:kamen` finds Kamens), as one types it.
-fn address_prefix(raw: &str) -> String {
-    let alnum = raw.chars().filter(|c| c.is_alphanumeric()).count();
-    if raw.ends_with('*') || alnum < ADDRESS_PREFIX_MIN {
-        raw.to_owned()
-    } else {
-        format!("{raw}*")
-    }
-}
-
-fn format_fts_column(col: &str, raw: &str) -> Option<String> {
-    let inner = format_fts_text(raw)?;
-    Some(format!("{col} : {inner}"))
-}
-
-fn format_fts_text(raw: &str) -> Option<String> {
-    let prefix_star = raw.ends_with('*');
-    let stripped = raw.trim_end_matches('*');
-    if !stripped.chars().any(char::is_alphanumeric) {
-        return None;
-    }
-    let escaped = stripped.replace('"', "\"\"");
-    if prefix_star {
-        Some(format!("\"{escaped}\"*"))
-    } else {
-        Some(format!("\"{escaped}\""))
-    }
-}
-
-fn format_fts_phrase(raw: &str) -> Option<String> {
-    if !raw.chars().any(char::is_alphanumeric) {
-        return None;
-    }
-    let escaped = raw.replace('"', "\"\"");
-    Some(format!("\"{escaped}\""))
+    let (column, raw) = match term {
+        Term::From(v) => (Some("from_addr"), v),
+        Term::To(v) => (Some("to_addr"), v),
+        Term::Subject(v) => (Some("subject"), v),
+        Term::Text(v) | Term::Phrase(v) => (None, v),
+        Term::Match(_) | Term::Tag(_) | Term::Date(_) | Term::Folder(_) | Term::Id(_) | Term::Thread(_) | Term::ThreadOf(_) => return None,
+    };
+    let starred = !matches!(term, Term::Phrase(_)) && raw.ends_with('*');
+    let text = if starred { raw.trim_end_matches('*') } else { raw };
+    let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
+    // A partial name or address finds the people it starts (`from:kamen`
+    // finds Kamens), as one types it.
+    let person = matches!(term, Term::From(_) | Term::To(_));
+    (letters > 0).then_some(FullText { column, text, prefix: starred || person && letters >= ADDRESS_PREFIX_MIN })
 }
 
 fn collect_named_tags<'a>(expr: &'a Expr, out: &mut FxHashSet<&'a str>) {
