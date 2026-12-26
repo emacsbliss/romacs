@@ -216,6 +216,12 @@
             (should (equal (romacs-keeper-test--unit-of session) (concat unit ".service")))
             (should-not (equal (romacs-keeper-test--unit-of keeper) (concat unit ".service")))
             (should (equal (romacs-keeper-test--unit-of child) (romacs-keeper-test--unit-of keeper)))
+            ;; systemd stops a unit whole when one process of it is killed for memory, unless told.
+            (should (equal (with-temp-buffer
+                             (call-process "systemctl" nil t nil "--user" "show" "--property=OOMPolicy" "--value"
+                                           (romacs-keeper-test--unit-of keeper))
+                             (string-trim (buffer-string)))
+                           "continue"))
             (call-process "systemctl" nil nil nil "--user" "kill" "--signal=KILL" (concat unit ".service"))
             (let ((deadline (+ (float-time) 10)))
               (while (and (file-directory-p (format "/proc/%d" session)) (< (float-time) deadline)) (sleep-for 0.05)))
