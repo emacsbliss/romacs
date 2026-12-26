@@ -118,6 +118,7 @@ fn cmd_index(args: &[String]) -> Result<(), MailError> {
         accounts: Vec::new(),
         extra: serde_json::Map::new(),
     };
+    let _lock = romacs_mail::server::lock_offline(&index_path)?;
     let mut conn = open_writer(&index_path)?;
     let stats = index_maildir(&mut conn, &cfg, |done, total| {
         if done == 0 || done == total || done % 50_000 == 0 {
@@ -151,6 +152,7 @@ fn cmd_import_notmuch(args: &[String]) -> Result<(), MailError> {
         }
         i += 1;
     }
+    let _lock = romacs_mail::server::lock_offline(&index_path)?;
     let mut conn = open_writer(&index_path)?;
     let stats = match file_path {
         Some(path) => import_notmuch_dump(&mut conn, BufReader::new(File::open(path)?))?,
@@ -177,6 +179,7 @@ fn cmd_train(args: &[String]) -> Result<(), MailError> {
         }
         i += 1;
     }
+    let _lock = romacs_mail::server::lock_offline(&index_path)?;
     let mut conn = open_writer(&index_path)?;
     conn.busy_timeout(std::time::Duration::from_mins(1))?;
     let stats = train_initial(&mut conn)?;

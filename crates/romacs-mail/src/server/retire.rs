@@ -52,16 +52,33 @@ fn file_id(path: &Path) -> Option<(u64, u64)> {
     std::fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
 }
 
-/// The lock of the one daemon that may write `index` and send, held for as
-/// long as the file is open; `None` when one already answers at `socket`.
-/// One that retires holds it until its last request is answered.
-pub(super) fn become_the_daemon(index: &Path, socket: &Path) -> Result<Option<File>, MailError> {
+fn index_lock(index: &Path) -> Result<File, MailError> {
     if let Some(parent) = index.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let mut name = index.as_os_str().to_owned();
     name.push(".lock");
-    let file = File::options().create(true).truncate(false).write(true).open(name)?;
+    Ok(File::options().create(true).truncate(false).write(true).open(name)?)
+}
+
+/// Hold the daemon's index lock for the lifetime of an offline writer.
+///
+/// # Errors
+/// Returns an error if another writer holds the lock or the file cannot be locked.
+pub fn lock_offline(index: &Path) -> Result<File, MailError> {
+    let file = index_lock(index)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(MailError::Invalid(format!("mail index in use: {}", index.display()))),
+        Err(TryLockError::Error(err)) => Err(err.into()),
+    }
+}
+
+/// The lock of the one daemon that may write `index` and send, held for as
+/// long as the file is open; `None` when one already answers at `socket`.
+/// One that retires holds it until its last request is answered.
+pub(super) fn become_the_daemon(index: &Path, socket: &Path) -> Result<Option<File>, MailError> {
+    let file = index_lock(index)?;
     let answers = || UnixStream::connect(socket).is_ok();
     loop {
         if answers() {

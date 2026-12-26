@@ -22,6 +22,7 @@ use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
 use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
+pub use retire::lock_offline;
 use retire::{Retirement, Session};
 use waiting::Waiting;
 use rusqlite::Connection;
