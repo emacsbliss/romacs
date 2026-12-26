@@ -84,7 +84,7 @@ struct Pending {
     from: String,
     to: String,
     cc: String,
-    size: u64,
+    size: i64,
     paths: Vec<String>,
 }
 
@@ -95,7 +95,7 @@ impl Pending {
     fn read(&self) -> Option<Mailboxes> {
         let mut matched = None;
         for path in &self.paths {
-            if std::fs::metadata(path).ok()?.len() != self.size {
+            if i64::try_from(std::fs::metadata(path).ok()?.len()).ok()? != self.size {
                 return None;
             }
             let mut parsed = headers_for_index(&read_headers(path)?);

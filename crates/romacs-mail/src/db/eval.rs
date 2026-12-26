@@ -421,14 +421,14 @@ impl<'a> Scoped<'a> {
                 }
                 true
             }
-            Expr::Term(term) => self.term_has(term, i)?,
+            Expr::Term(term) => self.term_has(term, id, i)?,
         })
     }
 
-    fn term_has(&self, term: &Term, i: usize) -> Result<bool, MailError> {
+    fn term_has(&self, term: &Term, id: i64, i: usize) -> Result<bool, MailError> {
         if let Some((address, role)) = exact_mailbox(term) {
             let sql = "SELECT 1 FROM mailboxes WHERE address = ?1 AND role = ?2 AND message_id = ?3";
-            return Ok(self.conn.prepare_cached(sql)?.exists((address.to_lowercase(), role, i))?);
+            return Ok(self.conn.prepare_cached(sql)?.exists((address.to_lowercase(), role, id))?);
         }
         Ok(match term {
             Term::Tag(tag) => self.fi.has_tag(i, tag),
@@ -439,7 +439,7 @@ impl<'a> Scoped<'a> {
                 let range = parse_date_range(spec, self.clock.now, self.clock.utc_offset)?;
                 self.fi.date_within(i, range.start, range.end)
             }
-            Term::Id(mid) => name::named(self.conn, mid)?.iter().any(|(message, _)| usize::try_from(*message) == Ok(i)),
+            Term::Id(mid) => name::named(self.conn, mid)?.iter().any(|(message, _)| *message == id),
             Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) => false,
         })
     }
