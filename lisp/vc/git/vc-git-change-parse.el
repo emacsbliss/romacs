@@ -15,6 +15,56 @@
 (require 'subr-x)
 (require 'vc-git)
 
+;;;; Porcelain v2
+
+(defun vc-git--status-header (line status)
+  "STATUS, a plist, with what LINE, a porcelain v2 `# ' header, says."
+  (pcase (split-string line " ")
+    (`("#" "branch.oid" ,oid) (plist-put status :oid (unless (equal oid "(initial)") oid)))
+    (`("#" "branch.head" ,head) (plist-put status :branch (unless (equal head "(detached)") head)))
+    (`("#" "branch.upstream" ,upstream) (plist-put status :upstream upstream))
+    (`("#" "branch.ab" ,ahead ,behind)
+     (plist-put (plist-put status :ahead (abs (string-to-number ahead))) :behind (abs (string-to-number behind))))
+    (`("#" "stash" ,count) (plist-put status :stash-count (string-to-number count)))
+    (_ status)))
+
+(defconst vc-git--status-record
+  "\\`[12] \\(..\\) [^ ]+ \\([0-7]+\\) \\([0-7]+\\) \\([0-7]+\\) \\([^ ]+\\) \\([^ ]+\\) "
+  "XY, modes and object names before a porcelain v2 path or rename score.")
+
+(defun vc-git--porcelain (text &optional strict)
+  "Decode git status --porcelain=v2 -z TEXT into headers and :files.
+A file is (KIND XY PATH OLD MH MI MW HEAD INDEX), with only the first
+three fields for untracked and ignored paths.  Keep modes in octal
+and paths verbatim.  With STRICT, return nil for incomplete records
+or missing branch headers."
+  (let ((tokens (split-string text "\0" t)) status files invalid)
+    (while tokens
+      (let* ((token (pop tokens)) (kind (aref token 0)))
+        (cond
+         ((string-prefix-p "# " token) (setq status (vc-git--status-header token status)))
+         ((string-match-p "\\`[?!] [^\0]" token)
+          (push (list kind (make-string 2 kind) (substring token 2)) files))
+         ((string-match "\\`u \\(..\\) [^ ]+ \\([0-7]+\\) [^ ]+ [^ ]+ \\([0-7]+\\) \\(?:[^ ]+ \\)\\{3\\}" token)
+          (push (list kind (match-string 1 token) (substring token (match-end 0)) nil
+                      (match-string 2 token) nil (match-string 3 token)) files))
+         ((string-match vc-git--status-record token)
+          (let* ((rename (= kind ?2))
+                 (start (match-end 0))
+                 (score-end (and rename (string-search " " token start)))
+                 (path (if score-end (1+ score-end) start))
+                 (old (and rename (pop tokens))))
+            (if (or (= path (length token)) (and rename (not (and old score-end))))
+                (setq invalid t)
+              (push (list kind (match-string 1 token) (substring token path) old
+                          (match-string 2 token) (match-string 3 token) (match-string 4 token)
+                          (match-string 5 token) (match-string 6 token)) files))))
+         (t (setq invalid t)))))
+    (when (or (not strict)
+              (and (not invalid) (string-prefix-p "# branch.oid " text) (string-suffix-p "\0" text)
+                   (plist-member status :oid) (plist-member status :branch)))
+      (plist-put status :files (nreverse files)))))
+
 ;;;; The files changed
 
 (defconst vc-git--change-diff '("diff" "--no-ext-diff" "--no-color" "-M" "--src-prefix=a/" "--dst-prefix=b/")

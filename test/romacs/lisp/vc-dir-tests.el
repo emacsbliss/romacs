@@ -78,6 +78,32 @@
          (vc-dir-tests--cleanup before scratch)
          (delete-directory scratch t)))))
 
+(ert-deftest vc-dir-git-subdirectory-status ()
+  (vc-dir-tests--with-repo
+    (let ((dir (expand-file-name "sub/" root)))
+      (vc-dir-tests--write root "a.txt" "outside")
+      (vc-dir-tests--write dir "lost" "text")
+      (vc-dir-tests--write dir "same" "other")
+      (vc-dir-tests--git dir "add" ".")
+      (vc-dir-tests--git dir "commit" "-qm" "more")
+      (vc-dir-tests--git dir "mv" "b.txt" " R100 new")
+      (delete-file (expand-file-name "lost" dir))
+      (vc-dir-tests--write dir ".gitignore" "skip
+")
+      (vc-dir-tests--write dir "skip" "ignored")
+      (let* ((all (vc-dir-status-files dir nil 'Git))
+             (moved (assoc " R100 new" all))
+             (part (vc-dir-status-files dir '("lost" "same" "skip") 'Git)))
+        (should-not (assoc "a.txt" all))
+        (should (eq 'removed (cadr (assoc "b.txt" all))))
+        (should (eq 'added (cadr moved)))
+        (should (equal "b.txt" (vc-git-extra-fileinfo->orig-name (nth 2 moved))))
+        (should (= #o100644 (vc-git-extra-fileinfo->new-perm (nth 2 moved))))
+        (should (eq 'up-to-date (cadr (assoc "same" part))))
+        (should (eq 'ignored (cadr (assoc "skip" part))))
+        (should (eq 'missing (cadr (assoc "lost" all))))
+        (should (eq 'missing (cadr (assoc "lost" (vc-dir-status-files dir '("lost") 'Git)))))))))
+
 (ert-deftest vc-dir-refresh-hook-defined ()
   (should (boundp 'vc-dir-refresh-hook))
   (should (stringp (documentation-property 'vc-dir-refresh-hook
