@@ -442,3 +442,20 @@ fn org_fontify_stops_plain_links_before_closing_quotes() {
         (get-text-property 11 'help-echo))"#;
     assert_eq!(eval(&mut vm, code), "LINK: https://x.org/a");
 }
+
+#[test]
+fn org_fontify_preserves_unquoted_url_apostrophes() {
+    let mut vm = Vm::new();
+    for url in ["https://fr.wikipedia.org/wiki/L'%C3%89tranger", "https://x.org/getbytitle('Docs')/items"] {
+        let code = format!(
+            r#"(progn
+                (set-buffer (get-buffer-create " *org-unquoted-url*"))
+                (erase-buffer)
+                (insert {url:?})
+                (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+                  (romacs-org--fontify-region (point-min) (point-max) nil))
+                (get-text-property 3 'help-echo))"#
+        );
+        assert_eq!(eval(&mut vm, &code), format!("LINK: {url}"));
+    }
+}

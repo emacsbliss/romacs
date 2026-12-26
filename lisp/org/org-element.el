@@ -4056,7 +4056,8 @@ Assume point is at the beginning of the link."
               explicit-type-p t
               path (match-string-no-properties 2)
               link-end (match-end 0))
-        (when-let* ((close (string-match "'[^[:alnum:]_]" path)))
+        (when-let* (((eq (char-before begin) ?'))
+                    (close (string-match "'[^[:alnum:]_]" path)))
           (setq link-end (+ close (- link-end (length path)))
                 path (substring path 0 close)))
         (setq raw-link (buffer-substring-no-properties begin link-end)))

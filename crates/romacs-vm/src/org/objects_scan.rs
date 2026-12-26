@@ -132,6 +132,7 @@ pub(super) fn try_plain_link(
     let Some(start) = find_plain_link_start(bytes, colon, cfg) else {
         return Ok(None);
     };
+    let quoted = start > 0 && bytes[start - 1] == b'\'';
     let path_start = colon + 1;
     if bytes[path_start].is_ascii_whitespace() || matches!(bytes[path_start], b'(' | b')' | b'<' | b'>' | b'[' | b']') {
         return Ok(None);
@@ -143,7 +144,7 @@ pub(super) fn try_plain_link(
         if b.is_ascii_whitespace() || matches!(b, b'<' | b'>' | b'[' | b']' | b'"') {
             break;
         }
-        if b == b'\'' && !starts_link_word(&bytes[end + 1..]) {
+        if quoted && b == b'\'' && !starts_link_word(&bytes[end + 1..]) {
             break;
         }
         if b == b'(' {

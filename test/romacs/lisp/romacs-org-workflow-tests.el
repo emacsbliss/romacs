@@ -272,13 +272,15 @@
 
 (ert-deftest romacs-org-quoted-plain-link ()
   (with-temp-buffer
-    (insert "{'url': 'https://x.org/a'}\n'https://x.org/O'Brien'.\nhttps://x.org/b'}next")
+    (insert "{'url': 'https://x.org/a'}\n'https://x.org/O'Brien'.\n'https://x.org/b'}next\n"
+            "https://fr.wikipedia.org/wiki/L'%C3%89tranger\nhttps://x.org/getbytitle('Docs')/items")
     (org-mode)
     (goto-char (point-min))
-    (dolist (path '("a" "O'Brien" "b"))
+    (dolist (url '("https://x.org/a" "https://x.org/O'Brien" "https://x.org/b"
+                   "https://fr.wikipedia.org/wiki/L'%C3%89tranger"
+                   "https://x.org/getbytitle('Docs')/items"))
       (search-forward "https:")
-      (should (equal (org-element-property :raw-link (org-element-context))
-                     (concat "https://x.org/" path))))))
+      (should (equal (org-element-property :raw-link (org-element-context)) url)))))
 
 (ert-deftest romacs-org-formula-currency-in-range ()
   (with-temp-buffer
