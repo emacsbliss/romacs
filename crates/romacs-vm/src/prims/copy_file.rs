@@ -127,7 +127,7 @@ pub(super) fn copy_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> N
     if let Some(call) = handler(cx, file, "copy-file", args.clone())? { return call; }
     if let Some(call) = handler(cx, newname, "copy-file", args)? { return call; }
     utf8_file_names(cx, "filesave")?;
-    // HOST(fs::symlink_metadata, pure): `copy-file' asks about a name that is taken
+    // `copy-file' asks about a name that is taken
     if ok_if_already_exists.integer_value().is_some() && host::symlink_metadata(&target).is_ok() {
         return Ok(ask_to_replace(cx, "copy-file", "copy", &[file, newname, Value::TRUE, keep_time, preserve_uid_gid, preserve_permissions]));
     }

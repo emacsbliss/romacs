@@ -179,7 +179,7 @@ fn rename_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     match Leaf::filesave_rename(&source, &target, replace) {
         Ok(()) => Ok(Step::Done(Value::NIL)),
         // This comes before the kernel looks whether the name is taken.
-        // HOST(fs::symlink_metadata, pure): `rename-file' to another file system asks about a name that is taken
+        // `rename-file' to another file system asks about a name that is taken
         Err(e) if e.raw_os_error() == Some(libc::EXDEV) && (replace || host::symlink_metadata(&target).is_err()) => {
             across_devices(cx, source_value, target_value, if replace { Value::TRUE } else { Value::NIL }, &source)
         }
