@@ -28,22 +28,21 @@ fn editor_smoke(
     let fixture = romacs_infra::crate_root!().join("tests/fixtures/display-smoke.el");
     let log_path = root.join("editor.log");
     let log = std::fs::File::create(&log_path).unwrap();
-    let mut child = session
-        .isolated_command(root, "timeout")
-        .unwrap()
-        .args(["--kill-after=5", "90"])
+    let mut command = session.isolated_command(root, "timeout").unwrap();
+    command.args(["--kill-after=5", "90"])
         .arg(binary)
         .args(["-Q", "--loadup", "--geometry", "640x480", "-l"])
         .arg(fixture)
         .env("ROMACS_RUNTIME_ROOT", workspace)
-        .env("ROMACS_WORLD", "off")
         .env("ROMACS_SMOKE_CLASS", class)
         .env("ROMACS_SMOKE_DISPLAY", display)
         .env("ROMACS_SMOKE_WTYPE", display_test::wtype())
         .stdout(log.try_clone().unwrap())
-        .stderr(log)
-        .spawn()
-        .expect("launch editor smoke");
+        .stderr(log);
+    // Cold on purpose: the only X11 window that boots from source (quit_in_host_lisp.rs has Wayland's).
+    let cold = class == "GdkX11Display";
+    if cold { command.env("ROMACS_WORLD", "off"); } else { display_test::configure_gui_world(&mut command); }
+    let mut child = command.spawn().expect("launch editor smoke");
     let ready = root.join("display-smoke-ready");
     let started = Instant::now();
     let resize_result = loop {
@@ -64,13 +63,27 @@ fn editor_smoke(
     assert!(
         status.success(),
         "{class} editor exited {status}\n{}",
-        std::fs::read_to_string(log_path).unwrap_or_default()
+        std::fs::read_to_string(&log_path).unwrap_or_default()
     );
+    let log = std::fs::read_to_string(&log_path).unwrap();
+    if cold { assert!(log.contains("\"mode\":\"source\""), "not a boot from source: {log}"); } else { assert_shared_world(&log); }
     resize_result.expect("request native resize");
     assert_eq!(
         std::fs::read_to_string(root.join("display-smoke-result")).unwrap(),
         "inserted, pasted, resized\n"
     );
+}
+
+/// The session of LOG restored the shared world as it was built, and no
+/// session sharing it compiles Lisp beside it. One that finds the world stale
+/// (its builder's environment differed) says it is preparing one, builds it
+/// again and then restores that, so `restored` alone would not tell.
+fn assert_shared_world(log: &str) {
+    let Some(store) = display_test::gui_world_store() else { return };
+    assert!(log.contains("\"mode\":\"restored\"") && !log.contains("\"event\":\"preparing\"")
+            && !log.contains("\"mode\":\"source\""), "the shared world did not serve this session: {log}");
+    let compiled = store.with_file_name("lisp");
+    assert!(!compiled.exists(), "a session compiled Lisp: remove {} once that is fixed", compiled.display());
 }
 
 #[test]
@@ -143,8 +156,9 @@ fn live_command(root: &Path, display: &DisplaySession) -> std::process::Command 
     command.args(["--foreground", "--kill-after=5", "90"]).arg(display_test::editor_binary())
         .args(["--loadup", "--geometry", "640x480"])
         .env("ROMACS_RUNTIME_ROOT", romacs_infra::workspace_root())
-        .env("ROMACS_WORLD", "off").env("ROMACS_DIAGNOSTICS", "1")
+        .env("ROMACS_DIAGNOSTICS", "1")
         .stdout(log.try_clone().unwrap()).stderr(log);
+    display_test::configure_gui_world(&mut command);
     command
 }
 
@@ -154,6 +168,16 @@ fn launch(root: &Path, display: &DisplaySession, server: bool) -> std::process::
     if server { command.args(["--serve", "loss", "--serve-frame"]); }
     command
 }
+
+/// Writes `focused` once the window has the keyboard. A Wayland window has it
+/// only from its first frame on, with a `Keyboard` held on its seat, and a key
+/// typed before goes nowhere.
+const NOTE_FOCUS: &str = r#"(progn
+  (defun smoke-note-focus ()
+    (when (eq (frame-focus-state) t) (write-region "focused" nil "focused" nil 'silent)))
+  (add-function :after after-focus-change-function #'smoke-note-focus)
+  (add-hook 'minibuffer-setup-hook #'smoke-note-focus)
+  (smoke-note-focus))"#;
 
 fn until_ready(child: &mut std::process::Child, mut ready: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(70);
@@ -174,7 +198,8 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
         r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
     let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
-    let mut child = launch(root, &display, true).arg("--eval").arg(r#"(progn
+    let _keyboard = display_test::Keyboard::hold(root, &display, &wtype);
+    let mut child = launch(root, &display, true).args(["--eval", NOTE_FOCUS, "--eval"]).arg(r#"(progn
       (setq romacs-server-exit-with-last-frame nil)
       (add-hook 'romacs-server-window-closed-hook
         (lambda ()
@@ -186,7 +211,7 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
             (kill-emacs 0)))))
       (run-at-time 0 nil (lambda () (read-from-minibuffer "Answer? "))))"#).spawn().unwrap();
     let log = || std::fs::read_to_string(root.join("editor.log")).unwrap_or_default();
-    let ready = until_ready(&mut child, || log().contains("\"minibuffer\":\"Answer? \""));
+    let ready = until_ready(&mut child, || log().contains("\"minibuffer\":\"Answer? \"") && root.join("focused").exists());
     let close = display.isolated_command(root, "timeout").unwrap().arg("5").arg(wtype)
         .args(["-M", "ctrl", "-k", "F12", "-m", "ctrl"]).status();
     let status = child.wait().unwrap();
@@ -195,16 +220,17 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
 }
 
 /// The window's close runs no `kill-emacs`, but ends the workers as it
-/// does. CLOSE closes the window, its width given.
-fn close_ends_a_stopped_worker(root: &Path, display: &DisplaySession, close: impl FnOnce(u32) -> Result<(), Box<dyn std::error::Error>>) {
+/// does. CLOSE closes the window, its width given: with `by_key` by a typed
+/// key, so only once the window has the keyboard.
+fn close_ends_a_stopped_worker(root: &Path, display: &DisplaySession, by_key: bool, close: impl FnOnce(u32) -> Result<(), Box<dyn std::error::Error>>) {
     let read = |name| std::fs::read_to_string(root.join(name)).unwrap_or_default();
     let worker = StoppedWorker::guard(root);
-    let mut child = launch(root, display, false).args(["--eval", r#"(run-at-time 0.5 nil (lambda ()
+    let mut child = launch(root, display, false).args(["--eval", NOTE_FOCUS, "--eval", r#"(run-at-time 0.5 nil (lambda ()
         (add-hook 'kill-emacs-hook (lambda () (write-region "ran" nil "hook")))
         (load (getenv "ROMACS_SMOKE_WORKER") nil t)
         (write-region (format "%d\n" (frame-pixel-width)) nil "ready" nil 'silent)))"#])
         .env("ROMACS_SMOKE_WORKER", stopped_worker::fixture()).spawn().unwrap();
-    let ready = until_ready(&mut child, || read("ready").ends_with('\n'));
+    let ready = until_ready(&mut child, || read("ready").ends_with('\n') && (!by_key || root.join("focused").exists()));
     let closed = if ready { close(read("ready").trim().parse().unwrap()) } else { Err("never ready".into()) };
     if closed.is_err() { let _ = child.kill(); }
     let status = child.wait().unwrap();
@@ -221,7 +247,8 @@ fn closing_the_wayland_window_ends_a_retired_worker_that_does_not_run() {
     let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
         r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
     let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
-    close_ends_a_stopped_worker(root, &display, |_| {
+    let _keyboard = display_test::Keyboard::hold(root, &display, &wtype);
+    close_ends_a_stopped_worker(root, &display, true, |_| {
         let status = display.isolated_command(root, "timeout")?.arg("5").arg(wtype)
             .args(["-M", "ctrl", "-k", "F12", "-m", "ctrl"]).status()?;
         if status.success() { Ok(()) } else { Err(format!("wtype close binding exited {status}").into()) }
@@ -234,7 +261,7 @@ fn closing_the_x11_window_ends_a_retired_worker_that_does_not_run() {
     let root = dir.path();
     let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
     let (name, authority) = display_test::x11_display_and_authority(&display);
-    close_ends_a_stopped_worker(root, &display, |width| {
+    close_ends_a_stopped_worker(root, &display, false, |width| {
         let (x, screen) = display_test::connect_x11(name, &authority)?;
         let window = display_test::find_viewable_window(&x, screen, width)?;
         let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> { Ok(x.intern_atom(false, name)?.reply()?.atom) };
@@ -469,7 +496,7 @@ fn init_read(root: &Path, display: &DisplaySession, cleanup: &str) -> std::proce
     std::fs::write(root.join("original"), "old\n").unwrap();
     let config = root.join("config/romacs");
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("init.el"), format!(r#"{MODIFY}
+    std::fs::write(config.join("init.el"), format!(r#"{MODIFY} {NOTE_FOCUS}
       (add-hook 'minibuffer-setup-hook (lambda () (write-region "reading" nil "reading" nil 'silent)))
       (unwind-protect (read-from-minibuffer "Init answer: ") {cleanup})"#)).unwrap();
     command.args(["--serve", "loss", "--serve-frame"]);
@@ -518,9 +545,7 @@ fn wayland_traced_init_can_finish_and_save_with_stalled_stderr() {
     let root = dir.path();
     let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
     let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
-    // Keep a keyboard on labwc's seat from before the window maps.
-    let mut seat = display.isolated_command(root, &wtype.to_string_lossy()).unwrap()
-        .args(["-s", "120000", "-k", "Shift_L"]).spawn().unwrap();
+    let keyboard = display_test::Keyboard::hold(root, &display, &wtype);
     let (mut reader, writer) = std::io::pipe().unwrap();
     let mut child = init_read(root, &display, "nil").arg("--trace-latency")
         .stderr(writer.try_clone().unwrap()).spawn().unwrap();
@@ -530,7 +555,7 @@ fn wayland_traced_init_can_finish_and_save_with_stalled_stderr() {
         if let Err(error) = reader.read_to_end(&mut log) {
             assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
         }
-        String::from_utf8_lossy(&log).contains("\"minibuffer\":\"Init answer: \"")
+        String::from_utf8_lossy(&log).contains("\"minibuffer\":\"Init answer: \"") && root.join("focused").exists()
     });
     let socket = root.join("romacs/loss/server.sock");
     let armed = prompted && root.join("armed").exists() && !socket.exists();
@@ -541,8 +566,7 @@ fn wayland_traced_init_can_finish_and_save_with_stalled_stderr() {
     let deadline = Instant::now() + Duration::from_secs(5);
     until_ready(&mut child, || socket.exists() || Instant::now() >= deadline);
     let listening = socket.exists() && !root.join("hook").exists() && !root.join("saved").exists();
-    let _ = seat.kill();
-    seat.wait().unwrap();
+    drop(keyboard);
     lose_with_stalled_stderr(root, display, reader.into(), &writer, child);
     assert!(armed && answer.success() && listening, "prompted={prompted}, armed={armed}, Return={answer}, listening={listening}");
 }

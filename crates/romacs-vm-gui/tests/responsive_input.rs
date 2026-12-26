@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -206,7 +206,7 @@ impl X11Keys {
 }
 
 enum Keys {
-    Wayland { wtype: PathBuf, _seat_holder: Guard },
+    Wayland { wtype: PathBuf, _keyboard: display_test::Keyboard },
     X11(Box<X11Keys>),
 }
 
@@ -250,16 +250,9 @@ fn start_wayland(root: &Path) -> Option<(DisplaySession, Keys)> {
         "<action name=\"Maximize\"/></windowRule></windowRules></labwc_config>",
     );
     let (session, wtype) = display_test::start_labwc_or_skip(root, config)?;
-    let holder = session
-        .isolated_command(root, &wtype.to_string_lossy())
-        .expect("wtype seat holder")
-        .args(["-s", "60000", "-k", "Shift_L"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn wtype seat holder");
+    let keyboard = display_test::Keyboard::hold(root, &session, &wtype);
     thread::sleep(Duration::from_millis(200));
-    Some((session, Keys::Wayland { wtype, _seat_holder: Guard(holder) }))
+    Some((session, Keys::Wayland { wtype, _keyboard: keyboard }))
 }
 
 fn start_x11(root: &Path) -> Option<(DisplaySession, Keys)> {
@@ -268,8 +261,8 @@ fn start_x11(root: &Path) -> Option<(DisplaySession, Keys)> {
     Some((session, Keys::X11(Box::new(keys))))
 }
 
-/// How long MODE's editor may take to boot from source and write `ready`: a
-/// worker mode's boots its worker from source too before that.
+/// How long MODE's editor may take to boot, from source with `ROMACS_WORLD=off`,
+/// and write `ready`: a worker mode's boots its worker too before that.
 fn setup_limit(mode: &str) -> Duration {
     let worker = mode == "worker-order" || mode.starts_with("journey-eval");
     Duration::from_secs(if worker { 60 } else { 25 })
@@ -306,11 +299,11 @@ impl Session {
         cmd.args(["-Q", "--loadup", "--geometry", "800x600", "-l"])
             .arg(fixture)
             .env("ROMACS_RUNTIME_ROOT", romacs_infra::workspace_root())
-            .env("ROMACS_WORLD", "off")
             .env("ROMACS_RESP_DIR", &root)
             .env("ROMACS_RESP_MODE", mode)
             .stdout(file.try_clone().expect("clone log"))
             .stderr(file);
+        display_test::configure_gui_world(&mut cmd);
         if mode.starts_with("journey-image") {
             cmd.env("ROMACS_TEST_IMAGE_HOLD", root.join("image-hold"));
         }

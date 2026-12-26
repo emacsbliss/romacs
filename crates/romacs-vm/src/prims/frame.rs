@@ -284,6 +284,13 @@ fn position_param(cx: &Leaf<'_>, value: Value, room: i64) -> Option<i32> {
     i32::try_from(n).ok()
 }
 
+/// The room `romacs-input-room` asks for, (ABOVE . BELOW) in pixels: none
+/// for another value.
+fn input_room(cx: &Leaf<'_>, value: Value) -> [u32; 2] {
+    let pixels = |v: Value| v.integer_value().and_then(|n| u16::try_from(n).ok()).map_or(0, u32::from);
+    cx.pair(value).map_or([0; 2], |(above, below)| [pixels(above), pixels(below)])
+}
+
 /// The geometry PAIRS ask for, from GEOMETRY.
 fn requested_geometry(cx: &mut Leaf<'_>, parent: Value, mut geometry: ChildGeometry, pairs: &[(Value, Value)]) -> std::result::Result<ChildGeometry, Fault> {
     let lookup = |cx: &mut Leaf<'_>, name: &str| { let key = cx.intern(name); pairs.iter().find(|(k, _)| *k == key).map(|&(_, v)| v) };
@@ -292,6 +299,7 @@ fn requested_geometry(cx: &mut Leaf<'_>, parent: Value, mut geometry: ChildGeome
     let border = ["child-frame-border-width", "internal-border-width"].iter()
         .find_map(|name| lookup(cx, name).and_then(Value::integer_value).and_then(|n| u32::try_from(n).ok()));
     if let Some(border) = border { geometry.border = border; }
+    if let Some(room) = lookup(cx, "romacs-input-room") { geometry.input_room = input_room(cx, room); }
     if let Some(width) = lookup(cx, "width").and_then(|v| size_param(cx, v, column, parent_width)) { geometry.width = width; }
     if let Some(height) = lookup(cx, "height").and_then(|v| size_param(cx, v, line, parent_height)) { geometry.height = height; }
     let outer = |extent: u32| i64::from(extent + 2 * geometry.border);
@@ -355,7 +363,7 @@ fn romacs_create_frame(cx, parms: Value) {
     if cx.windows().frame_live_p(parent) == Value::NIL { return Err(Fault::Wrong("frame-live-p", parent)); }
     let (column, line) = (char_size(cx, true)?, char_size(cx, false)?);
     // GNU's default frame size, 80 columns by 36 lines.
-    let start = ChildGeometry { left: 0, top: 0, width: 80 * column, height: 36 * line, border: 0 };
+    let start = ChildGeometry { left: 0, top: 0, width: 80 * column, height: 36 * line, border: 0, input_room: [0; 2] };
     let geometry = requested_geometry(cx, parent, start, &pairs)?;
     // Its faces are its parent's until something sets one on it alone
     // (`face_own').

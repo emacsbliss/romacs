@@ -39,18 +39,16 @@
 ;; moment its window loses focus or is hidden.  Where motion
 ;; is not allowed an animation still gets a still frame when it becomes
 ;; visible or its window resizes, and a display that draws animations still
-;; gets its element, not moving: on a GPU the landing draws its still frame
-;; there.
+;; gets its element, held still.
 ;;
 ;; `romacs-animate-statistics' reports the evaluator time FRAME-FNs take.
-;; lisp/ui/romacs-landing.el, the *Romacs* landing, is the first client.
 
 ;;; Code:
 
 (defcustom romacs-animation t
-  "How Romacs's own pages animate, the *Romacs* landing first.
+  "How Romacs's own pages animate.
 t: they move.  `reduced' and nil: they stand still, each in its still
-frame (on a GPU the landing's lit mark, posed).  Batch sessions and a
+frame.  Batch sessions and a
 display on a software renderer (headless test displays) draw no motion
 either way, unless the environment variable ROMACS_LAYER_ANIMATION is 1."
   :type '(choice (const :tag "Motion" t)

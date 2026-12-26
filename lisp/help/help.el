@@ -727,7 +727,7 @@ to display (default, the current buffer).  BUFFER can be a buffer
 or a buffer name."
   (interactive)
   (let ((help-buffer-under-preparation t))
-    (or buffer (setq buffer (current-buffer)))
+    (setq buffer (or (get-buffer (or buffer (current-buffer))) (user-error "No buffer %s" buffer)))
     (help-setup-xref (list #'describe-bindings prefix buffer)
 		     (called-interactively-p 'interactive))
     (with-help-window (help-buffer)

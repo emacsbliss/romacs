@@ -123,6 +123,7 @@ fn bitmap_emoji_faces_have_no_layered_color_source() {
     let mut rasterizer = ColorGlyphRasterizer::new();
     // Embedded color strikes belong to Swash's source chain; this rasterizer
     // must report "not mine" instead of painting from the wrong table.
+    assert!(!rasterizer.has_color_sources(&exact(&asset)));
     assert_eq!(
         rasterizer.rasterize(&exact(&asset), &request(0, 32.0)),
         None

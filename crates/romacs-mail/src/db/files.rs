@@ -120,18 +120,17 @@ pub fn load_dir_mtimes(conn: &Connection) -> Result<FxHashMap<String, (i64, i64)
 ///
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
-pub fn save_dir_mtimes(conn: &mut Connection, subdirs: &[MaildirSubdir]) -> Result<(), MailError> {
+pub fn save_dir_mtimes(conn: &mut Connection, subdirs: &[MaildirSubdir], started: i64) -> Result<(), MailError> {
     let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare_cached(
             "INSERT OR REPLACE INTO dirs (path, mtime_sec, mtime_nsec) VALUES (?1, ?2, ?3)",
         )?;
         for sub in subdirs {
-            stmt.execute(params![
-                sub.dir_path.to_string_lossy().as_ref(),
-                sub.mtime_sec,
-                sub.mtime_nsec
-            ])?;
+            // A negative nanosecond never equals a filesystem timestamp.
+            // Replace even a previously trusted entry so we check again.
+            let ns = if crate::maildir::recent_mtime(sub.mtime_sec, started) { -1 } else { sub.mtime_nsec };
+            stmt.execute(params![sub.dir_path.to_string_lossy().as_ref(), sub.mtime_sec, ns])?;
         }
     }
     tx.commit()?;

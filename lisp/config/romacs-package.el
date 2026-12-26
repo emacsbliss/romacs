@@ -35,7 +35,7 @@
   '(package-archives package-archive-priorities package-pinned-packages package-user-dir
     package-gnupghome-dir package-directory-list package-load-list package-check-signature
     package-selected-packages package-vc-selected-packages package-install-upgrade-built-in
-    package-retention-policy url-proxy-services)
+    package-retention-policy package-review-policy url-proxy-services)
   "The options a worker installs under, as the session has them.")
 
 (defun romacs-package--selected-file ()
@@ -182,19 +182,29 @@ toast that outlasts their typing."
                                  (romacs-package--bindings))))
 
 (defvar romacs-package--queue nil
-  "The (COMMAND PREFIX . ARGS) waiting for a worker; one runs at a time, as they share
+  "The (COMMAND PREFIX ORIGINAL POLICY . ARGS) waiting for dispatch; one runs at a time, as they share
 the package directory and the selected list.")
 
 (defvar romacs-package--running nil
-  "The future of the job a worker is running, or nil.")
+  "A worker future, `review' during a foreground job, or nil.")
 
 (defun romacs-package--next ()
   "Start the next waiting job, unless one is running."
   (when (and romacs-package--queue (not romacs-package--running))
-    (pcase-let ((`(,command ,prefix . ,args) (pop romacs-package--queue)))
-      (setq romacs-package--running (romacs-package--spawn command args prefix))
-      (isolate-on-done romacs-package--running
-                       (lambda (done) (romacs-package--finish done command args))))))
+    (pcase-let ((`(,command ,prefix ,original ,policy . ,args) (pop romacs-package--queue)))
+      ;; Only package-unpack knows which dependencies need review.  Give
+      ;; it a user whenever the request or the current policy asks for one.
+      (if (or policy package-review-policy)
+          (let ((this-command nil) ; nested installs must finish before deletion
+                (current-prefix-arg prefix)
+                (package-review-policy (or policy package-review-policy)))
+            (setq romacs-package--running 'review)
+            (unwind-protect (apply original args)
+              (setq romacs-package--running nil)
+              (romacs-package--next)))
+        (setq romacs-package--running (romacs-package--spawn command args prefix))
+        (isolate-on-done romacs-package--running
+                         (lambda (done) (romacs-package--finish done command args)))))))
 
 (defun romacs-package--finish (done command args)
   "DONE, the future of COMMAND on ARGS, ended: take in the disk, whatever it
@@ -217,7 +227,7 @@ left, and say how it went."
   (and after-init-time (not noninteractive) (fboundp 'isolate-main-p) (isolate-main-p)))
 
 (defun romacs-package--dispatch (command original &rest args)
-  "The user running COMMAND in a session gets a worker, else ORIGINAL runs."
+  "Serialize interactive COMMAND in a session, else run ORIGINAL with ARGS."
   (if (not (and (romacs-package--session-p)
                 (or (eq this-command command)
                     (eq command 'package-menu--perform-transaction))))
@@ -227,7 +237,9 @@ left, and say how it went."
       (unless (or (null (car args)) (yes-or-no-p "Refresh the lists and upgrade all packages? "))
         (user-error "Nothing done"))
       (setq args nil))
-    (setq romacs-package--queue (append romacs-package--queue (list (cons command (cons current-prefix-arg args)))))
+    (setq romacs-package--queue
+          (append romacs-package--queue
+                  (list (cl-list* command current-prefix-arg original package-review-policy args))))
     (romacs-package--next)
     nil))
 

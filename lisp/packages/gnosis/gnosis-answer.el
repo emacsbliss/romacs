@@ -270,5 +270,10 @@ Blank sections mean nil.  Reject non-list and multiline list items."
            (unless (string-empty-p (string-trim text))
              (split-string (string-trim text "[\n\r]+" "[\n\r]+") "\n" t)))))
 
+(defun gnosis-answer-cloze-position (input answers match)
+  "Index of INPUT in ANSWERS, preferring exact matches before calling MATCH."
+  (or (cl-position-if (lambda (answer) (gnosis-answer-match-p answer input nil 0)) answers)
+      (cl-position-if (lambda (answer) (funcall match answer input)) answers)))
+
 (provide 'gnosis-answer)
 ;;; gnosis-answer.el ends here

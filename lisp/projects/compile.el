@@ -2564,6 +2564,7 @@ Runs `compilation-mode-hook' with `run-mode-hooks' (which see).
   (use-local-map compilation-mode-map)
   ;; Let windows scroll along with the output.
   (setq-local window-point-insertion-type t)
+  (setq-local switch-to-buffer-preserve-window-point nil)
   (setq-local tool-bar-map compilation-mode-tool-bar-map)
   (setq major-mode 'compilation-mode ; FIXME: Use define-derived-mode.
 	mode-name (or name-of-mode "Compilation"))

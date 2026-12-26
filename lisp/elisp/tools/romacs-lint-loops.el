@@ -190,6 +190,7 @@ HELD marks a `with' clause, which runs once."
 (defun romacs-lint-loops--skip-clause (tokens nested report)
   "The rest of `cl-loop' TOKENS after their first clause.
 NESTED and REPORT are as for `romacs-lint-loops--skip-condition'."
+  (when (memq (car tokens) '(for as with repeat)) (funcall report 'clause (car tokens)))
   (pcase (car tokens)
     ((or 'if 'when 'unless) (romacs-lint-loops--skip-condition tokens nested report))
     ((or 'do 'doing) (cl-member-if-not #'consp (cdr tokens)))
@@ -201,7 +202,6 @@ NESTED and REPORT are as for `romacs-lint-loops--skip-condition'."
 (defun romacs-lint-loops--skip-arm (tokens nested report)
   "The rest of `cl-loop' TOKENS after the clauses a condition covers.
 NESTED and REPORT are as for `romacs-lint-loops--skip-condition'."
-  (when (memq (car tokens) '(for as with repeat)) (funcall report 'clause (car tokens)))
   (let ((rest (romacs-lint-loops--skip-clause tokens nested report)))
     (while (eq (car rest) 'and)
       (setq rest (romacs-lint-loops--skip-clause (cdr rest) nested report)))

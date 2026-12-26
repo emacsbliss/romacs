@@ -2373,19 +2373,21 @@ the previous reports for TOKEN.")
 (defvar-local eglot--suggestion-overlay (make-overlay 0 0)
   "Overlay for `eglot-code-action-suggestion'.")
 
+(defun eglot--linepos-functions (server)
+  "SERVER's (CURRENT . MOVE) functions, nil for the default ones."
+  (pcase (plist-get (eglot--capabilities server) :positionEncoding)
+    ("utf-32" '(eglot-utf-32-linepos . eglot-move-to-utf-32-linepos))
+    ("utf-8" '(eglot-utf-8-linepos . eglot-move-to-utf-8-linepos))))
+
 (define-minor-mode eglot--managed-mode
   "Mode for source buffers managed by some Eglot project."
   :init-value nil :lighter nil :keymap eglot-mode-map :interactive nil
   (cond
    (eglot--managed-mode
-    (pcase (plist-get (eglot--capabilities (eglot-current-server))
-                      :positionEncoding)
-      ("utf-32"
-       (eglot--setq-saving eglot-current-linepos-function #'eglot-utf-32-linepos)
-       (eglot--setq-saving eglot-move-to-linepos-function #'eglot-move-to-utf-32-linepos))
-      ("utf-8"
-       (eglot--setq-saving eglot-current-linepos-function #'eglot-utf-8-linepos)
-       (eglot--setq-saving eglot-move-to-linepos-function #'eglot-move-to-utf-8-linepos)))
+    (pcase (eglot--linepos-functions (eglot-current-server))
+      (`(,current . ,move)
+       (eglot--setq-saving eglot-current-linepos-function current)
+       (eglot--setq-saving eglot-move-to-linepos-function move)))
     (add-hook 'after-change-functions #'eglot--after-change nil t)
     (add-hook 'before-change-functions #'eglot--before-change nil t)
     (add-hook 'kill-buffer-hook #'eglot--managed-mode-off nil t)
@@ -4475,6 +4477,8 @@ list ((FILENAME EDITS VERSION)...)."
               (if existing-buf
                   (insert-buffer-substring existing-buf)
                 (insert-file-contents path))
+              (when-let* ((functions (eglot--linepos-functions server)))
+                (setq-local eglot-move-to-linepos-function (cdr functions)))
               (eglot--apply-text-edits edits nil t)
               (diff-no-select (or existing-buf path) (current-buffer) nil t diff)
               (when existing-buf

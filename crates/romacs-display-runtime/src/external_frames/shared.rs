@@ -96,6 +96,7 @@ struct Bindings {
     surfaces: HashMap<u32, Key>,
     /// The textures belong to their bindings and retire under the same lock.
     textures: HashMap<Key, PageTexture>,
+    gpu: Option<Gpu>,
     last_epoch: u64,
 }
 
@@ -123,7 +124,6 @@ struct Streams {
 
 #[derive(Default)]
 pub(crate) struct Shared {
-    gpu: Mutex<Option<Gpu>>,
     streams: Mutex<Streams>,
     bindings: Mutex<Bindings>,
     mail: Mutex<Mail>,
@@ -134,15 +134,21 @@ pub(crate) struct Shared {
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> { mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
 
+/// Both the binding and the device may have changed during import.
+fn accepts(current: Option<Binding>, gpu: Option<u64>, binding: Binding, generation: u64) -> bool {
+    current == Some(binding) && gpu == Some(generation)
+}
+
 impl Shared {
     /// The renderer's device from now on; `None` while it is lost. The
     /// textures of the last one go.
     pub fn set_gpu(&self, gpu: Option<Gpu>) {
-        *lock(&self.gpu) = gpu;
-        lock(&self.bindings).textures.clear();
+        let mut bindings = lock(&self.bindings);
+        bindings.gpu = gpu;
+        bindings.textures.clear();
     }
 
-    pub(super) fn gpu(&self) -> Option<Gpu> { lock(&self.gpu).clone() }
+    pub(super) fn gpu(&self) -> Option<Gpu> { lock(&self.bindings).gpu.clone() }
 
     /// A new stream id, not yet attached.
     pub fn new_stream(&self) -> StreamId {
@@ -229,7 +235,8 @@ impl Shared {
     /// texture is new to the render thread.
     pub(super) fn deliver(&self, key: Key, kept: PageTexture, fresh: bool) -> bool {
         let mut bindings = lock(&self.bindings);
-        if bindings.keys.get(&key) != Some(&kept.binding) {
+        let generation = bindings.gpu.as_ref().map(|gpu| gpu.generation);
+        if !accepts(bindings.keys.get(&key).copied(), generation, kept.binding, kept.generation) {
             return false;
         }
         let mut mail = lock(&self.mail);
@@ -317,5 +324,15 @@ mod tests {
         shared.renew(StreamId(1));
         assert!(!shared.is_current(key(1, 1), one));
         assert!(shared.is_current(key(2, 1), two));
+    }
+
+    #[test]
+    fn delivery_rejects_textures_from_a_lost_or_superseded_gpu() {
+        let binding = Binding { surface: 40, epoch: 1 };
+        let delivery = |gpu| accepts(Some(binding), gpu, binding, 1);
+        assert!(delivery(Some(1)));
+        assert!(!delivery(None), "device lost");
+        assert!(!delivery(Some(2)), "superseded generation");
+        assert!(!accepts(Some(binding), Some(1), Binding { epoch: 2, ..binding }, 1));
     }
 }

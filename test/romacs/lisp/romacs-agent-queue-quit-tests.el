@@ -67,7 +67,10 @@ function of no arguments: what happens once the transport took it."
   ;; messages may have gone, so they are written, never resent.
   (let ((session (romacs-agent-queue-quit-tests--session "40940940-0001-4000-8000-000000000001"))
         (sent nil))
-    (romacs-agent-queue-quit-tests--writing sent (lambda () (signal 'quit nil))
+    (cl-letf (((symbol-function 'process-send-string)
+               (lambda (_ wire)
+                 (push (json-parse-string (gethash "write" (json-parse-string wire))) sent)
+                 (signal 'quit nil))))
       (should (eq (romacs-agent-queue-quit-tests--dispatch session) 'quit)))
     (romacs-agent-queue-quit-tests--written-once session sent)))
 
@@ -116,6 +119,19 @@ function of no arguments: what happens once the transport took it."
         (should (= (romacs-agent-queue-length session) 3))
         (romacs-agent--dispatch session)))
     (romacs-agent-queue-quit-tests--written-once session sent)))
+
+(ert-deftest romacs-agent-queue-quit-encoding-keeps-the-turn ()
+  (let ((session (romacs-agent-queue-quit-tests--session "40940940-0005-4000-8000-000000000005"))
+        (encode (symbol-function 'romacs-agent--json)))
+    (cl-letf (((symbol-function 'romacs-agent--json)
+               (lambda (object)
+                 (if (and (hash-table-p object) (gethash "romacsQueued" object))
+                     (signal 'quit nil)
+                   (funcall encode object)))))
+      (should (eq (romacs-agent-queue-quit-tests--dispatch session) 'quit)))
+    (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session))
+                   '("text m-1" "text m-2" "text m-3")))
+    (should-not (cl-some #'romacs-agent-item-held (romacs-agent-queue session)))))
 
 (provide 'romacs-agent-queue-quit-tests)
 ;;; romacs-agent-queue-quit-tests.el ends here

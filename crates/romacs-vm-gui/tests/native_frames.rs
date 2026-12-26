@@ -439,7 +439,7 @@ fn run_hidden_eval(label: &'static str, start: fn(&Path) -> Option<(DisplaySessi
     s.send(Key::Return);
     let submitted = s.wait_kv("eval-submitted", timeout);
     assert_state(label, "RET", &submitted, &[("expr", EVAL_EXPR), ("values", "nil")]);
-    // The worker boots without a world, from source, as the editor did for `ready`.
+    // The worker boots as the editor did: from the shared world, or from source without one.
     let busy = s.wait_kv("eval-busy", Duration::from_secs(25));
     assert_state(label, "worker busy", &busy, &[("job_done", "nil"), ("frame1_visible", "t"), ("values", "nil")]);
 

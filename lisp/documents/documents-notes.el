@@ -16,26 +16,28 @@
 (require 'cl-lib)
 
 (declare-function documents-query "documents" (query))
+(declare-function documents-current-page "documents" ())
+(declare-function documents-kept-notes "documents" ())
 (declare-function documents-goto-page "documents" (page &optional y center))
 (declare-function documents-keep-note "documents" (page &rest note))
 (declare-function documents-cancel "documents" ())
 (declare-function documents--follow "documents" (plist))
-(defvar documents--page)
 (defvar documents--selection)
-(defvar documents--notes)
 
 ;;;###autoload
 (defun documents-copy ()
   "Copy the text selected with the pointer, else the page's text."
   (interactive nil documents-mode)
-  (kill-new (or (plist-get documents--selection :text) (documents-query (list 'text documents--page))))
+  (kill-new (or (plist-get documents--selection :text) (documents-query (list 'text (documents-current-page)))))
   (message (if documents--selection "Copied the selection" "Copied the page's text")))
 
 ;;;###autoload
 (defun documents-page-text ()
   "Show the page's text in a buffer of its own, to read or copy from."
   (interactive nil documents-mode)
-  (let ((text (documents-query (list 'text documents--page))) (page documents--page) (origin (current-buffer)))
+  (let* ((page (documents-current-page))
+         (text (documents-query (list 'text page)))
+         (origin (current-buffer)))
     (with-current-buffer (get-buffer-create "*Document text*")
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -49,7 +51,7 @@
 (defun documents-follow-link ()
   "Choose a link of the page and follow it."
   (interactive nil documents-mode)
-  (let* ((links (cl-loop for (_rect . target) in (documents-query (list 'links documents--page))
+  (let* ((links (cl-loop for (_rect . target) in (documents-query (list 'links (documents-current-page)))
                          collect (cons (or (plist-get target :uri) (format "Page %d" (plist-get target :page))) target)))
          (chosen (completing-read "Link: " (or links (user-error "The page has no links")) nil t)))
     (documents--follow (cdr (assoc chosen links)))))
@@ -59,16 +61,18 @@
   "Keep NOTE on the text selected with the pointer, or on the page."
   (interactive "sNote: " documents-mode)
   (let ((selection documents--selection))
-    (documents-keep-note (or (plist-get selection :page) documents--page)
+    (when (and (not selection) (string-blank-p note))
+      (user-error "Write a note or select a passage first"))
+    (documents-keep-note (or (plist-get selection :page) (documents-current-page))
                          :quote (plist-get selection :text) :areas (plist-get selection :rects)
-                         :note (unless (string-empty-p note) note))
+                         :note (unless (string-blank-p note) note))
     (documents-cancel)))
 
 ;;;###autoload
 (defun documents-goto-note ()
   "Choose one of the document's notes and go to it."
   (interactive nil documents-mode)
-  (let* ((notes (cl-loop for note in documents--notes
+  (let* ((notes (cl-loop for note in (documents-kept-notes)
                          collect (cons (format "%d  %s  %s" (plist-get note :page) (or (plist-get note :note) "")
                                                (truncate-string-to-width
                                                 (string-replace "\n" " " (or (plist-get note :quote) "")) 60 nil nil t))

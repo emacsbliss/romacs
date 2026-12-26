@@ -2,7 +2,8 @@
 //! before the process exits, `romacs-exit: {"reason": R, "detail": D,
 //! "status": N}`, which a launcher keeping stderr records (romacs-sessions
 //! shows it). Once a session starts ([`install`]): a Rust panic on any
-//! thread is said on stderr and written to a crash report in
+//! thread is reported on stderr and in a crash report, except when the
+//! main thread finds that the X11 display has gone. Reports go to
 //! `$XDG_STATE_HOME/romacs/crashes`, and an ERROR-level tracing event (winit's
 //! lost Wayland connection, wgpu's lost device) is said on stderr as
 //! `romacs-error: {"target": T, "message": M}`, the last one kept for the
@@ -108,6 +109,8 @@ pub fn install() {
     if INSTALLED.swap(true, Ordering::Relaxed) { return; }
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        #[cfg(target_os = "linux")]
+        crate::display_loss::on_panic(info);
         default(info);
         let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
         let site = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();

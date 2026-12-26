@@ -87,9 +87,9 @@ impl Pass<'_, '_> {
         if self.ctx.width == 0 { return Ok(span); }
         loop {
             if y_limit.is_some_and(|limit| span.height >= limit) { break; }
-            // FROM inside a prefixed line inherits its actual row breaks.
+            // FROM inside a line with prefixes, or room in it, inherits its actual row breaks.
             // GNU subtracts the starting x only for a single-row range.
-            let head = if !row_start && span.end == from && !self.view.prefixes().is_empty() {
+            let head = if !row_start && span.end == from && !(self.view.prefixes().is_empty() && self.view.rooms().inline(from).is_none()) {
                 line_start(self.view, from)
             } else { span.end };
             let mut handle = if row_start && span.end == from { self.read_rows(kept, head, to)? } else { self.read_line(kept, head, to, false, None)? };

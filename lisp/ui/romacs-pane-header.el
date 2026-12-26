@@ -330,7 +330,10 @@ The modified glyph is a bullet, which reads at any size; `*' in ASCII."
                                     (romacs-pane-header--glyph name)))
                                 '(narrow modified read-only region record overwrite branch)))
         romacs-pane-header--icon-epoch (1+ romacs-pane-header--icon-epoch))
-  (dolist (b (buffer-list)) (with-current-buffer b (romacs-pane-header--refresh-mode-icon)))
+  (dolist (b (buffer-list))
+    (with-current-buffer b
+      (romacs-pane-header--refresh-mode-icon)
+      (romacs-pane-header--fire 'flymake-mode-hook)))
   (force-mode-line-update t))
 
 (defun romacs-pane-header--on-var (_symbol _value _operation where)

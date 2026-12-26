@@ -18,7 +18,7 @@ pub(crate) const DEFAULT_FRINGE: u32 = 8;
 pub(crate) const FRAME_LIST: &str = "#:vm2-frame-list";
 mod geometry;
 pub(super) use geometry::TopGeometry;
-pub(crate) use geometry::{ChildGeometry, PaneHeaderLineMode, PaneHeaderParams, PaneHeaderStyle};
+pub(crate) use geometry::{ChildGeometry, HostedInput, MiniHeight, PaneHeaderLineMode, PaneHeaderParams, PaneHeaderStyle};
 mod buffers;
 mod roots; pub use roots::NativeRoot;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,8 +65,9 @@ pub(super) struct Frame {
     pub alpha_background: f32,
     /// Whether this child frame hosts the minibuffer window
     /// (`romacs--host-minibuffer`): the window sits on the top edge of its
-    /// text area and its root window takes the rest.
-    pub hosts_minibuffer: bool,
+    /// text area, under the room asked for, and its root window takes the
+    /// rest.
+    pub input: HostedInput,
     /// GNU `FRAME_LEFT_FRINGE_WIDTH` and `FRAME_RIGHT_FRINGE_WIDTH`: the
     /// pixels a window without its own fringe widths gives each fringe on
     /// a window-system frame, 8 until `left-fringe` or `right-fringe` sets
@@ -94,7 +95,7 @@ impl Frame {
         Self {
             root, selected: root, minibuffer, terminal, parameters, live: true, id, parent, buffers,
             left: 0, top: 0, width: 0, height: 0, border: 0, visible: parent == Value::NIL, z: id.cast_signed(), focus: Value::NIL,
-            alpha_background: 1.0, hosts_minibuffer: false, fringes: [DEFAULT_FRINGE; 2], tab_bar_lines: 0, dividers: [0; 2],
+            alpha_background: 1.0, input: HostedInput::default(), fringes: [DEFAULT_FRINGE; 2], tab_bar_lines: 0, dividers: [0; 2],
             pane_header: PaneHeaderParams::default(), native: TopGeometry::default(), iconified: false,
         }
     }
@@ -381,7 +382,7 @@ impl Vm {
         if !target.live { return Ok(()); }
         let parent = target.parent;
         let top_level = parent == Value::NIL;
-        if !top_level && target.hosts_minibuffer {
+        if !top_level && target.input.hosted {
             self.host_minibuffer(self.top_frame(frame), None)?;
         }
         let children: Vec<_> = self.frame_list().filter(|&f| self.frame(f).is_ok_and(|f| f.parent == frame)).collect();
@@ -408,13 +409,13 @@ impl Vm {
     /// to the top-level frame, so its rectangle uses that frame's origin.
     pub(super) fn set_child_geometry(&mut self, frame: Value, request: ChildGeometry) -> Result<()> {
         let cell = CellSize { line: self.window_state.line.max(1), column: self.window_state.column.max(1) };
-        let host = if self.frame(frame)?.hosts_minibuffer {
+        let host = if self.frame(frame)?.input.hosted {
             let top = self.frame(self.top_frame(frame))?;
-            Some((top.minibuffer, top.native.mini_lines.max(1) * cell.line))
+            Some((top.minibuffer, top.native.mini.pixels(cell.line)))
         } else { None };
         let fringes = self.frame_fringes(frame)?;
         let child = self.frame_mut(frame)?;
-        let area = child.place_child(request, cell, fringes, host.map_or(0, |(_, height)| height));
+        let area = child.place_child(request, cell, fringes, host.map_or(0, |(_, height)| request.input_height(height)));
         let root = child.root;
         let mut geometry = vec![];
         if area.height >= cell.line {
@@ -499,12 +500,12 @@ impl Vm {
     /// The live child frame of top-level frame ROOT hosting its
     /// minibuffer window.
     pub(crate) fn minibuffer_host(&self, root: Value) -> Option<Value> {
-        self.frame_list().find(|&f| self.frame(f).is_ok_and(|x| x.live && x.hosts_minibuffer) && self.top_frame(f) == root)
+        self.frame_list().find(|&f| self.frame(f).is_ok_and(|x| x.live && x.input.hosted) && self.top_frame(f) == root)
     }
     /// The minibuffer window FRAME shows for its top-level frame, with
     /// FRAME's origin there.
     pub(crate) fn minibuffer_hosted_by(&self, frame: Value) -> Result<Option<(Value, (i32, i32))>> {
-        if !self.frame(frame)?.hosts_minibuffer { return Ok(None); }
+        if !self.frame(frame)?.input.hosted { return Ok(None); }
         Ok(Some((self.frame(self.top_frame(frame))?.minibuffer, self.frame_origin(frame)?)))
     }
     /// Let child frame HOST of top-level frame ROOT show ROOT's minibuffer
@@ -514,8 +515,8 @@ impl Vm {
     pub(super) fn host_minibuffer(&mut self, root: Value, host: Option<Value>) -> Result<()> {
         let old = self.minibuffer_host(root);
         if old == host { return Ok(()); }
-        if let Some(frame) = old { self.frame_mut(frame)?.hosts_minibuffer = false; }
-        if let Some(frame) = host { self.frame_mut(frame)?.hosts_minibuffer = true; }
+        if let Some(frame) = old { self.frame_mut(frame)?.input.hosted = false; }
+        if let Some(frame) = host { self.frame_mut(frame)?.input.hosted = true; }
         for frame in old.into_iter().chain(host) {
             let geometry = self.child_geometry(frame)?;
             self.set_child_geometry(frame, geometry)?;
@@ -524,12 +525,11 @@ impl Vm {
         self.display_state.invalidate();
         Ok(())
     }
-    /// Keep a hosting FRAME's top in place as the minibuffer window's lines
+    /// Keep a hosting FRAME's top in place as the minibuffer window's rows
     /// change: the frame grows or shrinks by the difference downward.
     pub(super) fn refit_minibuffer_host(&mut self, frame: Value) -> Result<()> {
         let top = self.top_frame(frame);
-        let line = self.window_state.line.max(1);
-        let wanted = i64::from(self.top_geometry(top)?.mini_lines.max(1) * line);
+        let wanted = i64::from(self.top_geometry(top)?.mini.pixels(self.window_state.line.max(1)));
         let delta = wanted - i64::from(self.window(self.frame(top)?.minibuffer)?.height);
         let mut geometry = self.child_geometry(frame)?;
         geometry.height = u32::try_from(i64::from(geometry.height) + delta).unwrap_or(0);

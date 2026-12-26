@@ -518,7 +518,8 @@ What is not found within a moment is pending."
 
 (defun romacs-search-narrow ()
   "Keep the pattern, and take terms that must be on a match's line too.
-A term after ! must not be there; one with a capital respects case."
+A term after ! must not be there; one with a capital respects case, and
+accents make no difference."
   (interactive)
   (let ((session romacs-search--session))
     (romacs-search--renew session)
