@@ -4,7 +4,7 @@ use super::{Fault, Kind, Leaf, Next, Step, Value};
 use super::directory::{Completion, POLL, complete_directory, completion_entries, list_directory};
 use super::file_error::io_fault;
 use crate::prim::leaf::Span;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 /// File names decode as UTF-8 only; other file-name codings are refused.
@@ -104,7 +104,42 @@ fn finish_try_completion(cx: &mut Leaf<'_>, args: &[Value], candidates: Vec<Cand
 
 const COMPLETION_LOOP: &str = "romacs--file-name-completion";
 
-/// SAVED holds FILE and, only for `file-name-completion`, PREDICATE.
+// Return completions of FILE in DIRECTORY matching ACCESS.
+// ACCESS is file-executable-p, file-readable-p or nil for no access test.
+// Include directories only when DIRECTORIES is non-nil.  Return t for a
+// file name handler or another predicate so Lisp can perform the tests.
+defsubr! { name = "romacs--command-completions", gnu = "romacs:files", effect = Global,
+fn command_completions(cx, file: Value, directory: Value, access: Value, directories: Value) -> Next {
+    completion_expanding(cx, directory, vec![file, access, directories])
+}}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Filter {
+    access: Option<i32>,
+    exclude_dirs: bool,
+}
+
+impl Filter {
+    fn from_args(cx: &mut Leaf<'_>, saved: &[Value]) -> Option<Self> {
+        let [_, access, directories] = *saved else { return Some(Self::default()); };
+        let access = if access == Value::NIL { None }
+            else if access == cx.intern("file-executable-p") { Some(libc::X_OK) }
+            else if access == cx.intern("file-readable-p") { Some(libc::R_OK) }
+            else { return None; };
+        Some(Self { access, exclude_dirs: directories == Value::NIL })
+    }
+
+    pub(super) fn accepts(self, path: &Path, entry: &Completion, directory: bool) -> bool {
+        if self.exclude_dirs && directory { return false; }
+        self.access.is_none_or(|mode| {
+            let name = path.join(std::ffi::OsStr::from_bytes(&entry.raw));
+            Leaf::filesave_access(name.as_os_str(), mode).is_ok()
+        })
+    }
+}
+
+/// SAVED holds FILE alone, FILE and a try-completion predicate, or FILE,
+/// ACCESS and DIRECTORIES for command completion.
 fn completion_expanding(cx: &mut Leaf<'_>, directory: Value, saved: Vec<Value>) -> Next {
     if cx.string_bytes(directory)?.contains(&0) { return Err(Fault::Wrong("filenamep", directory)); }
     super::fileio::expanding(cx, directory, completion_expanded, saved)
@@ -114,7 +149,7 @@ fn completion_expanding(cx: &mut Leaf<'_>, directory: Value, saved: Vec<Value>) 
 /// scan can park, with its Lisp arguments kept on the waiting turn.
 fn completion_expanded(cx: &mut Leaf<'_>, directory: Value, saved: &[Value]) -> Next {
     let file = saved[0];
-    let predicate = saved.get(1).copied();
+    let predicate = match *saved { [_, pred] => Some(pred), _ => None };
     let operation = if predicate.is_some() { "file-name-completion" } else { "file-name-all-completions" };
     let mut path = cx.file_name_bytes(directory)?;
     let symbol = cx.intern(operation);
@@ -122,10 +157,12 @@ fn completion_expanded(cx: &mut Leaf<'_>, directory: Value, saved: &[Value]) -> 
         cx.string_view(name)?;
         let handler = super::fileio::find_file_name_handler(cx, name, symbol)?;
         if handler != Value::NIL {
+            if saved.len() == 3 { return Ok(Step::Done(Value::TRUE)); }
             let args = [symbol, file, directory].into_iter().chain(predicate).collect();
             return Ok(Step::Call { f: handler, args, then: super::RETURNED, saved: vec![] });
         }
     }
+    let Some(filter) = Filter::from_args(cx, saved) else { return Ok(Step::Done(Value::TRUE)); };
     utf8_file_names(cx, operation)?;
     let fold = cx.variable_or_nil("completion-ignore-case")?;
     let mut args = vec![directory, file, fold];
@@ -143,14 +180,14 @@ fn completion_expanded(cx: &mut Leaf<'_>, directory: Value, saved: &[Value]) -> 
     if cx.parks_file_io(operation) {
         // A nonempty folded prefix needs the buffer's case table before
         // probing a possible symlink. An empty prefix always matches.
-        if prefix.is_empty() || fold == Value::NIL { return complete_directory(cx, path, prefix, &args); }
+        if prefix.is_empty() || fold == Value::NIL { return complete_directory(cx, path, prefix, filter, &args); }
         cx.count_in_place(operation, Some("case-table"));
     }
     // An invalid regexp ends the listing at the first name that needs one.
     let sure = if cx.variable_or_nil("completion-regexp-list")? == Value::NIL { usize::MAX } else { 0 };
     cx.quittable(|cx| {
         let entries = completion_entries(&path, sure, cx.native_stop()).map_err(|e| io_fault(cx, "Opening directory", directory, &e))?;
-        complete_names(cx, &args, &path, &prefix, entries)
+        complete_names(cx, &args, &path, &prefix, filter, entries)
     })
 }
 
@@ -167,7 +204,7 @@ struct Candidate {
 /// ARGS: directory, file, fold, then for try-completion its predicate and
 /// ignored extensions. The worker has already applied the byte prefix and
 /// resolved links. In place, do both as each name arrives.
-pub(super) fn complete_names(cx: &mut Leaf<'_>, args: &[Value], path: &Path, prefix: &[u8],
+pub(super) fn complete_names(cx: &mut Leaf<'_>, args: &[Value], path: &Path, prefix: &[u8], filter: Filter,
                              entries: impl IntoIterator<Item = std::io::Result<Completion>>) -> Next {
     let [directory, file, fold] = args[..3] else { unreachable!() };
     let fold = fold != Value::NIL;
@@ -201,7 +238,7 @@ pub(super) fn complete_names(cx: &mut Leaf<'_>, args: &[Value], path: &Path, pre
         };
         if args.len() > 3 {
             candidates.push(Candidate { name: cx.string_bytes(value)?, value, directoryp, regexps: accepted });
-        } else if accepted {
+        } else if accepted && filter.accepts(path, &entry, directoryp) {
             let shown = if directoryp {
                 entry.raw.push(b'/');
                 cx.file_name_value(entry.raw)

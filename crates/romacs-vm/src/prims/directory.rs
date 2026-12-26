@@ -4,6 +4,7 @@
 //! syntax or category table, the whole loop is one worker job while the
 //! turn parks. Other patterns match in the VM, handing named attributes
 //! to the worker after matching. Where the turn cannot park, all runs in place.
+use super::filename::Filter;
 use super::{Fault, Leaf, Next, Step, Value};
 use super::file_error::io_fault;
 use super::savejourney::{Attributes, attribute_list, attributes_read, read_attributes};
@@ -212,7 +213,7 @@ impl Answer {
                 Ok(Step::Done(attribute_list(cx, Some(row), Some((users, groups)))?))
             }
             Ok(Contents::Completions(path, entries)) => cx.quittable(|cx| {
-                super::filename::complete_names(cx, args, &path, &[], entries)
+                super::filename::complete_names(cx, args, &path, &[], Filter::default(), entries)
             }),
             Err(failed) => Err(fault(cx, failed, args, gave_up)),
         }
@@ -228,11 +229,8 @@ pub(super) struct Completion {
 impl Completion {
     pub(super) fn is_directory(&self, path: &Path) -> bool {
         self.directory.unwrap_or_else(|| {
-            let mut probe = path.as_os_str().as_bytes().to_vec();
-            probe.push(b'/');
-            probe.extend_from_slice(&self.raw);
-            probe.push(b'/');
-            Leaf::filesave_access(OsStr::from_bytes(&probe), libc::F_OK).is_ok()
+            let probe = path.join(OsStr::from_bytes(&self.raw)).join("");
+            Leaf::filesave_access(probe.as_os_str(), libc::F_OK).is_ok()
         })
     }
 }
@@ -253,7 +251,7 @@ pub(super) fn completion_entries(path: &Path, sure: usize, stop: NativeStop) -> 
 
 /// A byte prefix needs no case table. Keep a read failure after preceding
 /// names so a regexp error on one of them still wins when the turn resumes.
-pub(super) fn complete_directory(cx: &mut Leaf<'_>, path: PathBuf, prefix: Vec<u8>, args: &[Value]) -> Next {
+pub(super) fn complete_directory(cx: &mut Leaf<'_>, path: PathBuf, prefix: Vec<u8>, filter: Filter, args: &[Value]) -> Next {
     cx.directory_job(move |stop| {
         #[cfg(test)]
         wait_tests::hold(&path, stop);
@@ -270,8 +268,9 @@ pub(super) fn complete_directory(cx: &mut Leaf<'_>, path: PathBuf, prefix: Vec<u
                 Err(error) => { hits.push(Err(error)); break; }
             };
             if !entry.raw.starts_with(&prefix) { continue; }
-            entry.directory = Some(entry.is_directory(&path));
-            hits.push(Ok(entry));
+            let directory = entry.is_directory(&path);
+            entry.directory = Some(directory);
+            if filter.accepts(&path, &entry, directory) { hits.push(Ok(entry)); }
         }
         Answer(Ok(Contents::Completions(path, hits)))
     }, args)

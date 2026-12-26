@@ -97,6 +97,7 @@
 
 (require 'comint)
 (require 'pcomplete)
+(require 'command-completion)
 (eval-when-compile (require 'files-x)) ;with-connection-local-variables
 (require 'subr-x)
 (eval-when-compile (require 'cl-lib))
@@ -1390,34 +1391,16 @@ Returns t if successful."
 	  (and comint-completion-fignore
                (mapconcat (lambda (x) (concat (regexp-quote x) "\\'"))
 			  comint-completion-fignore "\\|")))
-	 (dir "") (comps-in-dir ())
-	 (file "") (abs-file-name "") (completions ())
-	 (seen (make-hash-table :test #'equal)))
-    ;; Go thru each dir in the search path, finding completions.
-    (while path-dirs
-      (setq dir (file-name-as-directory (comint-directory (or (car path-dirs) ".")))
-	    comps-in-dir (and (file-accessible-directory-p dir)
-			      (condition-case nil
-                                  (file-name-all-completions filenondir dir)
-                                ;; Systems such as Android sometimes
-                                ;; put inaccessible directories in
-                                ;; PATH.
-                                (permission-denied nil))))
-      ;; Go thru each completion found, to see whether it should be used.
-      (while comps-in-dir
-	(setq file (car comps-in-dir)
-	      abs-file-name (concat dir file))
-	(when (and (not (gethash file seen))
-		 (not (and ignored-extensions
-			   (string-match ignored-extensions file)))
-		 (or (string-equal dir cwd)
-		     (not (file-directory-p abs-file-name)))
-		 (or (null shell-completion-execonly)
-		     (file-executable-p abs-file-name)))
-	  (puthash file t seen)
-	  (push file completions))
-	(setq comps-in-dir (cdr comps-in-dir)))
-      (setq path-dirs (cdr path-dirs)))
+         (access (and shell-completion-execonly #'file-executable-p))
+         (seen (make-hash-table :test #'equal))
+         completions)
+    (dolist (path path-dirs)
+      (let ((dir (file-name-as-directory (comint-directory (or path ".")))))
+        (when (file-accessible-directory-p dir)
+          (setq completions
+                (nconc (command-completion-files
+                        filenondir dir cwd access seen ignored-extensions t)
+                       completions)))))
     ;; OK, we've got a list of completions.
     (list
      start end
