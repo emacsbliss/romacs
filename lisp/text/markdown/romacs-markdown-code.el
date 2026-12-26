@@ -430,9 +430,20 @@ return result text, or nil when evaluation is disabled or declined."
       "^[ \t]*$"
     (concat "^" (regexp-quote (string-trim-right prefix)) "[ \t]*$")))
 
-(defun romacs-markdown-code--next-results (after prefix depth)
-  "If the next non-blank block after AFTER is a `results' fence at DEPTH,
-return (BEG . END) covering its lines; otherwise nil."
+(defun romacs-markdown-code--same-container-p (start next depth)
+  "Whether fences at START and NEXT of equal DEPTH share a list item or quote."
+  (or (zerop depth)
+      (pcase-let ((`(,beg . ,end) (romacs-markdown--block-at start)))
+        (and (< next end)
+             (seq-some (pcase-lambda (`(,kind ,from ,to . ,props))
+                         (and (memq kind '(item quote))
+                              (= (plist-get props :depth) (1- depth))
+                              (<= from start next) (< next to)))
+                       (romacs-markdown-blocks beg end))))))
+
+(defun romacs-markdown-code--next-results (after prefix code)
+  "Bounds of the next non-blank block after AFTER if it holds results for CODE.
+Skip blanks with PREFIX and require the same enclosing item or quote."
   (save-excursion
     (goto-char after)
     (let ((blank-re (romacs-markdown-code--blank-line-re prefix)))
@@ -443,7 +454,10 @@ return (BEG . END) covering its lines; otherwise nil."
         (skip-chars-forward " \t>")
         (when-let* ((next (romacs-markdown-code-at (point)))
                     ((equal (plist-get next :language) "results"))
+                    (depth (plist-get code :depth))
                     ((equal (plist-get next :depth) depth))
+                    ((romacs-markdown-code--same-container-p
+                      (plist-get code :start) (plist-get next :start) depth))
                     ((= (save-excursion (goto-char (plist-get next :start)) (line-beginning-position))
                         line-bol)))
           (let ((stop (plist-get next :end)))
@@ -456,13 +470,12 @@ return (BEG . END) covering its lines; otherwise nil."
   "Insert or replace the `results' fence after CODE with OUTPUT."
   (save-excursion
     (let* ((prefix (plist-get code :prefix))
-           (depth (plist-get code :depth))
            (fence-text (romacs-markdown-code--results-fence output prefix))
            (blank (if (string-empty-p prefix) "\n" (concat (string-trim-right prefix) "\n")))
            (eol (progn (goto-char (plist-get code :end)) (line-end-position)))
            (has-nl (< eol (point-max)))
            (after (if has-nl (1+ eol) eol))
-           (existing (and has-nl (romacs-markdown-code--next-results after prefix depth))))
+           (existing (and has-nl (romacs-markdown-code--next-results after prefix code))))
       (if existing
           (replace-region-contents after (cdr existing) (concat blank fence-text))
         (let ((need-after (and (< after (point-max))

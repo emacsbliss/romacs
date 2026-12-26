@@ -3621,26 +3621,26 @@ characters."
 		    (if backward
 			(not (or (bobp) (and limit (<= (point) limit))))
 		      (not (or (eobp) (and limit (>= (point) limit)))))
-		    ;; Use the next match if it is already known;
-		    ;; otherwise, search for a match after moving forward
-		    ;; one char if progress is required.
+		    ;; A lookahead can extend past the region.  Retry
+		    ;; with LIMIT for a possible shorter match there.
 		    (setq real-match-data
-			  (cond ((consp match-again)
-				 (goto-char (if backward
-						(nth 0 match-again)
-					      (nth 1 match-again)))
+			  (cond ((and (consp match-again)
+				      (or (null limit)
+					  (if backward (>= (car match-again) limit)
+					    (<= (cadr match-again) limit))))
+				 (goto-char (if backward (car match-again) (cadr match-again)))
 				 (replace-match-data
 				  nil real-match-data match-again))
-				;; MATCH-AGAIN non-nil means accept an
-				;; adjacent match.
-				(match-again
-				 (and
-				  (replace-search search-string limit
-						  regexp-flag delimited-flag
-						  case-fold-search backward)
-				  ;; For speed, use only integers and
-				  ;; reuse the list used last time.
-				  (replace-match-data nil real-match-data)))
+				;; An empty bounded retry must advance like
+				;; an empty lookahead.  Initial matches may be empty.
+				((and match-again
+				      (not (replace-search search-string limit
+							   regexp-flag delimited-flag
+							   case-fold-search backward)))
+				 nil)
+				((and match-again (or (eq match-again t)
+						      (/= (match-beginning 0) (match-end 0))))
+				 (replace-match-data nil real-match-data))
 				((and (if backward
 					  (> (1- (point)) (point-min))
 					(< (1+ (point)) (point-max)))

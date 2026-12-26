@@ -90,6 +90,31 @@
             (should (isolate-future-done-p submitted)))
         (when (and worker (isolate-live-p worker)) (isolate-kill worker))))))
 
+(ert-deftest romacs-compute-full-preparation-queue-leaves-no-zygote ()
+  ;; The first submission prepares the worker.  The second makes it fork.
+  (let ((isolate-zygotes t) (isolate-queue-limit 1) (isolate-pool-size 1))
+    (isolate-kill-all)
+    (unwind-protect
+        (progn
+          (should-error (isolate-spawn 'identity 42) :type 'isolate-queue-full)
+          (should (zerop (hash-table-count romacs--isolate-zygotes))))
+      (isolate-kill-all))))
+
+(ert-deftest romacs-compute-idle-worker-must-match-the-live-image ()
+  (let ((isolate-zygotes nil) (isolate-pool-size 1))
+    (isolate-kill-all)
+    (unwind-protect
+        (let ((worker (isolate-warm nil)))
+          (while (> (isolate-pending worker) 0) (romacs--isolate-pump 0.05))
+          (should (eq (isolate-idle-worker nil) worker))
+          (let ((romacs--live-image-features nil) (isolate-boot 'world) (isolate-world '("store" . "key"))
+                (romacs--live-image-refused nil))
+            (cl-letf (((symbol-function 'romacs--live-image-generation) (lambda () 7))
+                      ((symbol-function 'romacs--live-image-state) (lambda () '(:last (:generation 7)))))
+              (should-not (isolate-idle-worker nil))
+              (should-not (isolate-live-p worker)))))
+      (isolate-kill-all))))
+
 (ert-deftest romacs-compute-resubmit-checks-room ()
   ;; The single available place in the new worker is its preparation.
   (let ((isolate-zygotes nil) (isolate-pool-size 1) (isolate-queue-limit 1))

@@ -28,7 +28,7 @@
 asked, and the map that takes its answers there, or nil.")
 (declare-function romacs-checkpoint--clear "romacs-checkpoint-write" ())
 (defun romacs-gui-dirty-p ()
-  (and buffer-file-name (buffer-modified-p)))
+  (and (or buffer-file-name buffer-offer-save) (buffer-modified-p)))
 (defun romacs-gui-echo (text)
   "Show TEXT in the echo area, unlogged.
 It is the echo area's message, which the host shows and keeps until the
@@ -53,6 +53,7 @@ that leaves nothing for a `y' to consent to."
            (cond ((and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
                   "Running terminals exist; close processes and discard changes?")
                  ((and mail (not dirty)) "Quit Romacs anyway?")
+                 ((eq dirty 'offered) "Modified buffers exist; discard unsaved changes?")
                  (t "Modified file buffers exist; discard unsaved changes?"))
            " (\\`y'/\\`n'; \\`C-g' cancels)"))))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
@@ -110,13 +111,13 @@ answer, ends the wait for that, not the quit."
   (when romacs-gui-quit-requested (kill-emacs)))
 (declare-function romacs-mail-sending-p "romacs-mail-send" ())
 (defun romacs-gui-quit ()
-  "Ask before quitting with modified files, running terminals or outgoing mail."
+  "Ask before quitting with unsaved changes, running terminals or outgoing mail."
   (interactive)
   (let ((buffers (buffer-list)) (dirty nil)
         (mail (and (not noninteractive) (fboundp 'romacs-mail-sending-p) (romacs-mail-sending-p))))
     (while buffers
       (with-current-buffer (car buffers)
-        (when (and buffer-file-name (romacs-gui-dirty-p)) (setq dirty t)))
+        (when (romacs-gui-dirty-p) (setq dirty (if buffer-file-name (or dirty t) 'offered))))
       (setq buffers (cdr buffers)))
     (if (or dirty mail (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p)))
         (romacs-gui-confirm-quit mail dirty)

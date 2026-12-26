@@ -1464,5 +1464,21 @@ deletions regardless of which window is selected."
           (romacs-list-rows-redraw t)
           (should (= (get-text-property (save-excursion (goto-char (window-point w1)) (pos-bol)) 'romacs-list-id) 10)))))))
 
+(ert-deftest romacs-list-rows-settles-distant-windows-with-and-without-undo ()
+  (dolist (undo '(nil t))
+    (let ((source (romacs-rows-sequence (romacs-list-rows-tests--rows 300))))
+      (romacs-list-rows-tests--with source
+        (romacs-list-rows-grow)
+        (let ((two (split-window-below)) (ask (romacs-rows-source-ask source)) (requests 0))
+          (set-window-point two (romacs-list--find 100))
+          (when undo (buffer-enable-undo))
+          (setf (romacs-rows-source-ask source)
+                (lambda (&rest args)
+                  (when (> (cl-incf requests) 2) (ert-fail "Repeated settlement request"))
+                  (apply ask args)))
+          (revert-buffer nil t)
+          (should (= requests (if undo 1 2)))
+          (unless undo (should (= (get-text-property (window-point two) 'romacs-list-id) 100))))))))
+
 (provide 'romacs-list-rows-tests)
 ;;; romacs-list-rows-tests.el ends here

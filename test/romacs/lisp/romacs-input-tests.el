@@ -869,5 +869,29 @@ layer it was asked from is anchored to."
         ;; Not kept from a pane that has the room, either.
         (should (= (plist-get (laid (1- most) (+ 12 card)) :header) 0))))))
 
+(ert-deftest romacs-input-draft-follows-owner-between-equal-frames ()
+  (let* ((romacs-input--sessions nil)
+         (owner (generate-new-buffer " *draft owner*"))
+         (comp (generate-new-buffer " *draft input*"))
+         (a (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 160) (height . 100))))
+         (b (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 160) (height . 100))))
+         (session (romacs-input-create :owner owner :buffer comp :pill-fn (lambda () "draft"))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
+                  ((symbol-function 'romacs-input-active-p) #'always))
+          (set-window-buffer (frame-root-window a) owner)
+          (set-window-buffer (frame-root-window b) owner)
+          (romacs-input-sync-pill session (frame-root-window a))
+          (should (eq (frame-parameter (romacs-input-session-pill-frame session) 'romacs-layer-anchor) (frame-root-window a)))
+          (set-window-buffer (frame-root-window a) (current-buffer))
+          (romacs-input--follow)
+          (should (eq (romacs-input-session-window session) (frame-root-window b)))
+          (should (eq (frame-parameter (romacs-input-session-pill-frame session) 'romacs-layer-anchor) (frame-root-window b))))
+      (romacs-input-destroy session)
+      (delete-frame b)
+      (delete-frame a)
+      (kill-buffer comp)
+      (kill-buffer owner))))
+
 (provide 'romacs-input-tests)
 ;;; romacs-input-tests.el ends here

@@ -133,4 +133,17 @@
         (romacs-pane-header--refresh-mode-icon)
         (should (string-prefix-p (string #xFE038 ?\s) romacs-pane-header--mode-icon))))))
 
+(ert-deftest romacs-pane-header-refreshes-diagnostics-on-icon-change ()
+  (let ((before romacs-icons-ascii))
+    (unwind-protect
+        (with-temp-buffer
+          (setopt romacs-icons-ascii nil)
+          (cl-letf (((symbol-function 'romacs-problems-counts) (lambda () '(1 0 0))))
+            (romacs-pane-header-test--with-mode
+              (setopt romacs-icons-ascii t)
+              (should (string-match-p "!" (romacs-pane-header--diagnostics)))
+              (should (equal (symbol-value 'romacs-pane-header--seg-diagnostics)
+                             (romacs-pane-header--diagnostics))))))
+      (setopt romacs-icons-ascii before))))
+
 ;;; romacs-pane-header-wiring-tests.el ends here

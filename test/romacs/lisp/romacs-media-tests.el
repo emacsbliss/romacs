@@ -285,5 +285,22 @@
               (should (length= sent 1))))
         (dolist (buffer (buffer-list)) (unless (memq buffer buffers) (kill-buffer buffer)))))))
 
+(ert-deftest romacs-media-quit-after-fullscreen-handoff ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let ((a (generate-new-buffer " *first player*")) (b (generate-new-buffer " *next player*")))
+      (unwind-protect
+          (progn
+            (dolist (player (list a b))
+              (switch-to-buffer player)
+              (romacs-media-mode)
+              (call-interactively (key-binding "f")))
+            (call-interactively (key-binding "q"))
+            (should (buffer-live-p a))
+            (should (eq (window-buffer) a))
+            (should-not (buffer-live-p b)))
+        (dolist (player (list a b))
+          (when (buffer-live-p player) (kill-buffer player)))))))
+
 (provide 'romacs-media-tests)
 ;;; romacs-media-tests.el ends here
