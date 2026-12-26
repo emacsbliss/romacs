@@ -489,10 +489,15 @@ on RET."
   "Draw SESSION's EVENT in the current chat, wherever the user narrowed it."
   (save-restriction
     (widen)
-    (romacs-agent-log-work-comes event)
-    (let ((call (romacs-agent-log--block (plist-get event :id))))
-      (romacs-agent-log--draw-event session event)
-      (romacs-agent-log-work-came event call))))
+    (if (and (plist-get event :unconfirmed) (memq romacs-agent-log--root-kind '(turn interrupted)))
+        ;; A late acknowledgement adds a recallable row, not a new turn.
+        (let ((ended romacs-agent-log--root-kind))
+          (romacs-agent-log--draw-event session event)
+          (romacs-agent-log--ended-in ended))
+      (romacs-agent-log-work-comes event)
+      (let ((call (romacs-agent-log--block (plist-get event :id))))
+        (romacs-agent-log--draw-event session event)
+        (romacs-agent-log-work-came event call)))))
 
 (defun romacs-agent-log--draw-event (session event)
   "Draw SESSION's EVENT in the current chat, all of it in reach."

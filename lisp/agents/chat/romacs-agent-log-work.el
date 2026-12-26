@@ -448,7 +448,7 @@ before, until something says otherwise."
           ;; A page begins at what woke the agent, and says no end of the turn before.
           ((eq type 'arrival) (setq romacs-agent-log-work--led t romacs-agent-log-work--loose nil))
           ((pcase type
-             ('input (not (and (plist-get event :unconfirmed) (memq romacs-agent-log--root-kind '(turn interrupted)))))
+             ('input t)
              ('done (or midway (plist-get event :interrupted)))
              ((or 'delta 'thinking) (not (string-blank-p (or (plist-get event :text) ""))))
              ('tool (or midway (eq (plist-get event :state) 'started)))
