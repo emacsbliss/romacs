@@ -2900,6 +2900,26 @@ remembered past the text it was the answer for, people found are."
           (should (equal (typed "to:bob ") nil))
           (should (equal (typed "to:bob") '("bob"))))))))
 
+;; Red when a style of the user's is tried too while Mail's own has no answer
+;; yet: it asks the daemon again, for less than was typed.
+(ert-deftest romacs-mail-find-asks-by-its-own-style-alone ()
+  (let* ((asked nil) (tried nil) (try (lambda (string &rest _) (push string tried) nil))
+         (completion-styles-alist (cons (list 'romacs-mail-tests try try "") completion-styles-alist))
+         (completion-styles '(romacs-mail-tests)))
+    (cl-letf (((symbol-function 'romacs-mail-request) (lambda (_ params &rest _) (push (gethash "text" params) asked))))
+      (with-temp-buffer
+        (use-local-map (make-sparse-keymap))
+        (local-set-key [f5] (lambda () (interactive) (romacs-mail-find-read-query "Query: " "to:an")))
+        (switch-to-buffer (current-buffer))
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (local-set-key [f6] (lambda () (interactive)
+                                    (completion-all-completions (minibuffer-contents) minibuffer-completion-table nil
+                                                                (- (point) (minibuffer-prompt-end))
+                                                                (completion--field-metadata (minibuffer-prompt-end))))))
+          (execute-kbd-macro (kbd "<f5> <f6> RET")))))
+    (should (equal (list asked tried) '(("an") nil)))))
+
 (ert-deftest romacs-mail-find-completes-the-last-term ()
   (should (equal (romacs-mail-find--term-at "from:ann tag:in" 15) '(9 . 15)))
   (should (equal (romacs-mail-find--term-at "subject:\"a b" 12) '(0 . 12)))

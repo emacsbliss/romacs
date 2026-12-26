@@ -345,7 +345,8 @@ ALLOW-EMPTY is non-nil.  RET takes the query as typed; a completion is
 taken with the completion UI's insert."
   (minibuffer-with-setup-hook
       (lambda ()
-        (setq-local romacs-complete-preselect 'prompt)
+        (setq-local romacs-complete-preselect 'prompt
+                    completion-styles nil) ; but the table's own, also while that has no answer
         (setq romacs-mail-find--note (and field ""))
         (romacs-mail-find-status "")
         (unless field (romacs-mail-find--hint-while-empty))
