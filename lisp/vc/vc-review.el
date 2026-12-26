@@ -339,41 +339,55 @@ no longer shows it."
   (vc-review--show (vc-review--row)))
 
 (defun vc-review--show (row)
-  "Show the change of ROW's branch, from where it left the trunk to its
-tip, as a review of ROW (`vc-review--opened')."
-  (let ((root (vc-review--row-root row))
-        (target (plist-get row :target))
-        (buffer (current-buffer))
-        (trunk vc-review--trunk))
-    (vc-request 'vc-review--showing
-                (lambda (base error)
-                  (if error
-                      (message "No common ancestor of %s and %s: %s" trunk target error)
-                    (vc-review--opened (vc-change-show root base target) buffer row trunk)))
-                vc-review--backend 'change-merge-base root trunk target)))
+  "Show ROW's change against the trunk, remembering this list."
+  (vc-review-show-row 'vc-review--showing vc-review--backend (vc-review--row-root row)
+                      vc-review--trunk row (current-buffer)))
 
-(defun vc-review--opened (view list row trunk)
-  "VIEW, a change view, shows ROW's change against TRUNK, a row of the
-review LIST: its files are recorded for ROW's progress, and it lands,
-drops or moves on to the next work to review (`vc-review-change-mode')."
-  (with-current-buffer view
-    (setq vc-change-progress-name (plist-get row :target)
-          vc-review--origin (list :list list :id (plist-get row :id) :branch (vc-review--branch-of row) :trunk trunk))
-    (vc-review-change-mode)
-    (vc-change-record-progress))
-  view)
+(defun vc-review--row-commit (row)
+  "The commit listed for ROW, or a user error."
+  (or (plist-get row :head) (user-error "No commit for %s" (plist-get row :target))))
+
+(defun vc-review--title (trunk row)
+  "A stable title for ROW against TRUNK, even after its tip moves."
+  (format "%s..%s" trunk (or (vc-review--branch-of row) "detached")))
+
+(defun vc-review-show-row (slot backend root trunk row &optional list)
+  "Review ROW's commit against TRUNK in ROOT through BACKEND.
+Keep the merge-base request in SLOT.  With a review LIST, enable its
+land, drop and next actions in the change view."
+  (let ((head (vc-review--row-commit row)) (target (plist-get row :target)))
+    (vc-request
+     slot
+     (lambda (base error)
+       (if error
+           (message "No common ancestor of %s and %s: %s" trunk target error)
+         (with-current-buffer (vc-change-show root base head (vc-review--title trunk row))
+           (setq vc-change-progress-name target)
+           (when list
+             (setq vc-review--origin (list :list list :id (plist-get row :id)
+                                           :branch (vc-review--branch-of row) :trunk trunk))
+             (vc-review-change-mode))
+           (vc-change-record-progress))))
+     backend 'change-merge-base root (or (plist-get row :trunk-id) trunk) head)))
+
+(autoload 'vc-status--show-change "vc-status-commit")
 
 (defun vc-review-show-uncommitted ()
   "Show the uncommitted changes of the row's worktree: HEAD to the files."
   (interactive nil vc-review-mode)
-  (vc-change-show (vc-review--worktree-of (vc-review--row)) "HEAD" :worktree))
+  (vc-status--show-change (vc-review--worktree-of (vc-review--row)) "HEAD" :worktree nil))
+
+(defun vc-review-log-row (root trunk row)
+  "Show the log of ROW in ROOT against the listed TRUNK."
+  (vc-log-graph-show root (list :revisions (list (vc-review--row-commit row))
+                                :exclude (list (or (plist-get row :trunk-id) trunk)))
+                     (vc-review--title trunk row)))
 
 (defun vc-review-log ()
   "Show the log graph of the row's branch since it left the trunk."
   (interactive nil vc-review-mode)
-  (let* ((row (vc-review--row)) (target (plist-get row :target)))
-    (vc-log-graph-show (vc-review--row-root row) (list :revisions (list target) :exclude (list vc-review--trunk))
-                       (format "%s..%s" vc-review--trunk target))))
+  (let ((row (vc-review--row)))
+    (vc-review-log-row (vc-review--row-root row) vc-review--trunk row)))
 
 (defun vc-review-dired ()
   "Visit the row's worktree in Dired."
@@ -505,7 +519,7 @@ another, or its commit is not the one this view shows."
            (user-error "This work is no longer on branch %s; reopen the view"
                        (or (plist-get vc-review--origin :branch) "(detached)")))
           ((not (equal (plist-get row :head) (vc-change-target-id)))
-           (user-error "%s moved on since; refresh the list and this view" (plist-get row :target)))
+           (user-error "%s moved on since; refresh the list and reopen the review" (plist-get row :target)))
           (t row))))
 
 (defun vc-review-change-land ()

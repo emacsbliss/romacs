@@ -352,7 +352,49 @@ once and starts no other."
         (should (equal stopped '(work)))
         (should-not (plist-get vc-review--work :error))
         (funcall base "base" nil)
-        (should (equal (cdr shown) '("base" "lone")))))))
+        (should (equal (cdr shown) '("base" "eee" "beta..lone")))))))
+
+(defun vc-review-tests--open (buffer tree command)
+  "Open TREE from review BUFFER with COMMAND and wait for its files."
+  (switch-to-buffer buffer)
+  (should (romacs-list-goto (list 'worktree (directory-file-name (file-truename tree)))))
+  (funcall command)
+  (let ((end (+ (float-time) 20)))
+    (while (and (or (buffer-local-value 'vc-review--showing buffer)
+                    (vc-change-busy-p (window-buffer (selected-window))))
+                (< (float-time) end))
+      (accept-process-output nil 0.05)))
+  (with-current-buffer (window-buffer (selected-window))
+    (should (derived-mode-p 'vc-change-mode))
+    (should-not (vc-change-busy-p))
+    (current-buffer)))
+
+(ert-deftest vc-review-reopens-the-listed-commit-and-current-disk ()
+  (vc-review-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)) (default-directory repo)
+          (end (+ (float-time) 20)) buffer committed disk)
+      (vc-review-tests--git repo "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-review-tests--commit tree "b.txt" "first change")
+      (save-window-excursion
+        (unwind-protect
+            (progn
+              (vc-review)
+              (setq buffer (current-buffer))
+              (while (and vc-review--loading (< (float-time) end)) (accept-process-output nil 0.05))
+              (setq committed (vc-review-tests--open buffer tree #'vc-review-show))
+              (vc-review-tests--commit tree "c.txt" "second change")
+              (with-current-buffer buffer
+                (vc-review-refresh)
+                (while (and vc-review--loading (< (float-time) end)) (accept-process-output nil 0.05)))
+              (should (eq committed (vc-review-tests--open buffer tree #'vc-review-show)))
+              (with-current-buffer committed
+                (should (equal (vc-change-target-id) (vc-review-tests--git tree "rev-parse" "HEAD")))
+                (should (equal (mapcar (lambda (f) (plist-get f :file)) vc-change--files) '("b.txt" "c.txt"))))
+              (setq disk (vc-review-tests--open buffer tree #'vc-review-show-uncommitted))
+              (write-region "new" nil (expand-file-name "a.txt" tree) nil 'silent)
+              (should (eq disk (vc-review-tests--open buffer tree #'vc-review-show-uncommitted)))
+              (with-current-buffer disk (should (equal (plist-get (car vc-change--files) :file) "a.txt"))))
+          (mapc #'kill-buffer (delq nil (list disk committed buffer))))))))
 
 (ert-deftest vc-review-opens-on-a-repository-and-logs-a-branch ()
   (vc-review-tests--with-repo
@@ -373,7 +415,9 @@ once and starts no other."
                     (save-window-excursion
                       (set-window-buffer (selected-window) log)
                       (with-current-buffer log
-                        (should (equal vc-log-graph--scope '(:revisions ("feat") :exclude ("main"))))
+                        (should (equal vc-log-graph--scope
+                                       (list :revisions (list (vc-review-tests--git tree "rev-parse" "HEAD"))
+                                             :exclude (list (vc-review-tests--git repo "rev-parse" "HEAD")))))
                         (while (and (or (not (vc-log-graph--feed-done vc-log-graph--feed)) romacs-list-rows--ticket)
                                     (< (float-time) end))
                           (accept-process-output nil 0.05))
@@ -388,7 +432,7 @@ once and starts no other."
                     (should (romacs-list-goto (list 'worktree (directory-file-name (file-truename tree)))))
                     (vc-review-show))
                   (while (and (not shown) (< (float-time) end)) (accept-process-output nil 0.05)))
-                (should (equal (nth 2 shown) "feat"))
+                (should (equal (nth 2 shown) (vc-review-tests--git tree "rev-parse" "HEAD")))
                 (should (stringp (nth 1 shown)))))
           (kill-buffer buffer))))))
 
@@ -405,7 +449,7 @@ once and starts no other."
   (funcall callback
            (list :worktrees (cons '(:path "/r" :main t :branch "beta")
                                   (cl-loop for i below 60
-                                           collect (list :path (format "/w/%02d" i) :branch (format "b%02d" i)
+                                           collect (list :path (format "/w/%02d" i) :branch (format "b%02d" i) :head (format "id%02d" i)
                                                          :ahead 1 :behind 0 :time (- 1000 i) :subject "work")))
                  :branches '((:name "lone" :head "eee" :ahead 2 :behind 1 :time 5 :subject "alone")))))
 
@@ -528,10 +572,11 @@ dirty, an even one clean."
         (goto-char (point-min))
         (romacs-list-goto '(branch "lone"))
         (vc-review-show)
-        (should (equal shown (list vc-review--root (format "base:%s:beta:lone" vc-review--root) "lone")))
+        (should (equal shown (list vc-review--root (format "base:%s:beta:eee" vc-review--root) "eee" "beta..lone")))
         (romacs-list-goto '(worktree "/w/05"))
-        (vc-review-show-uncommitted)
-        (should (equal shown '("/w/05" "HEAD" :worktree)))
+        (cl-letf (((symbol-function 'vc-change-refresh) #'ignore))
+          (vc-review-show-uncommitted))
+        (should (equal shown '("/w/05" "HEAD" :worktree nil)))
         (romacs-list-goto '(branch "lone"))
         (should-error (vc-review-show-uncommitted) :type 'user-error)))))
 
@@ -644,10 +689,10 @@ dirty, an even one clean."
         (romacs-list-goto '(worktree "/w/05"))
         (vc-review-show)
         ;; The first answer comes after the second action: dropped.
-        (funcall (cdr (assoc "lone" answers)) "base" nil)
+        (funcall (cdr (assoc "eee" answers)) "base" nil)
         (should-not shown)
-        (funcall (cdr (assoc "b05" answers)) "base" nil)
-        (should (equal shown '("/w/05" "base" "b05")))
+        (funcall (cdr (assoc "id05" answers)) "base" nil)
+        (should (equal shown '("/w/05" "base" "id05" "beta..b05")))
         (setq shown nil)
         (vc-review-show))
       ;; The list is gone: its answer is dropped.
