@@ -66,7 +66,12 @@
                              (list (expand-file-name "proj/src/new.rs") "~/proj/src/new.rs"))))
             (make-directory "proj/src2")
             (should (equal (funcall read-path "proj/src/main.rs" "M-b M-b M-b C-n RET")
-                           (expand-file-name "proj/src2/main.rs")))))
+                           (expand-file-name "proj/src2/main.rs")))
+            (make-directory "lisp")
+            (should (equal (cl-loop for completion-styles in '((fzf) (orderless))
+                                    append (list (funcall read-path "li sp/README.md" "M-b M-b C-b RET")
+                                                 (funcall read-path "li sp/README.md" "M-b M-b C-b TAB M-RET")))
+                           (make-list 4 (expand-file-name "lisp/README.md"))))))
       (unless was-on (romacs-complete-mode -1))
       (delete-directory dir t))))
 
