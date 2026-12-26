@@ -51,6 +51,36 @@ fn rows_match_whatever_accents_they_or_the_words_have() {
     }
 }
 
+/// One word with a capital respects case while another ignores it, in the
+/// rows that have the letters again as in those that had them first.
+#[test]
+fn a_letter_keeps_its_case_every_time_it_is_read() {
+    let texts = ["Άλφα Êcole", "άλφα êcole", "Αλφα Ecole", "αλφα ecole"];
+    let rows: Vec<_> = texts.iter().cycle().take(8).enumerate().map(|(id, text)| format!("({id} {text:?})")).collect();
+    let rows = rows.join(" ");
+    for (query, ids) in [
+        ("Άλφα cole", "(0 2 4 6)"), ("Αλφα cole", "(0 2 4 6)"), ("Êcole λφα", "(0 2 4 6)"), ("Ecole λφα", "(0 2 4 6)"),
+        ("!Άλφα cole", "(1 3 5 7)"), ("!Ecole λφα", "(1 3 5 7)"), ("Άλφα êcole", "(0 2 4 6)"), ("ΑΛΦΑ cole", "nil"),
+        ("άλφα ecole", "(0 1 2 3 4 5 6 7)"),
+    ] {
+        assert_eq!(run(&format!("(mapcar 'car (romacs-match-rows '({rows}) {query:?} '(1)))")), ids, "{query}");
+    }
+}
+
+/// An accent stored as a character of its own is one to completion too,
+/// though the text has no other: a letter's, a vector's arrow, an emoji's.
+#[test]
+fn a_mark_of_its_own_is_an_accent() {
+    let texts = ["ω\u{301}_max", "e\u{301}_max", "ω\u{20d7}_max", "e\u{20d7}_max", "❤\u{fe0f}_max"].map(|text| format!("\"{text}\"")).join(" ");
+    for (word, found) in [
+        ("ω_max", "(1 0 1 0 0)"), ("ώ_max", "(1 0 1 0 0)"), ("e_max", "(0 1 0 1 0)"), ("e\u{20d7}_max", "(0 1 0 1 0)"), ("❤_max", "(0 0 0 0 1)"),
+    ] {
+        for matches in [format!("(romacs-match-rows (list (list text)) \"{word}\" '(0))"), format!("(romacs--fzf-filter (list text) \"'{word}\" 'smart nil)")] {
+            assert_eq!(run(&format!("(mapcar (lambda (text) (length {matches})) '({texts}))")), found, "{matches}");
+        }
+    }
+}
+
 #[test]
 fn some_rows_are_looked_at() {
     assert_eq!(native("alpha", "2"), "(300 4 10)");
