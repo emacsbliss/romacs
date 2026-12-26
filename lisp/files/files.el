@@ -7150,11 +7150,11 @@ Revert from auto-save file? ")))
                 file-name auto-save-p)
                ;; Undo knows the unmodified text by the file's time alone.
                ;; If the new version has the old one's, no text before it
-               ;; is the file's: 0 is the time of no version.
+               ;; is the file's: nil is the time of no version.
                (when (and old-time (listp buffer-undo-list)
                           (time-equal-p old-time (visited-file-modtime)))
                  (dolist (entry buffer-undo-list)
-                   (when (eq (car-safe entry) t) (setcdr entry 0))))
+                   (when (eq (car-safe entry) t) (setcdr entry nil))))
                ;; Recompute the truename in case changes in symlinks
                ;; have changed the truename.
                (setq buffer-file-truename

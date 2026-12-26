@@ -170,10 +170,11 @@ Point goes where auto-revert puts it."
     (should (equal written "written\n"))))
 
 (defun changed-file-question--put (file text)
-  "Make TEXT the contents of FILE as another program does, always at one time."
+  "Make TEXT the contents of FILE as another program does, always at one time.
+The time is 1970's first, as in a reproducible archive."
   (let ((temp (concat file ".new")))
     (write-region text nil temp nil 'silent)
-    (set-file-times temp 1000)
+    (set-file-times temp 0)
     (rename-file temp file t)))
 
 (defvar changed-file-question--asked nil "The questions asked, last first.")
