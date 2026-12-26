@@ -1,5 +1,5 @@
 //! The `--loadup` sessions of this executable's tests, restored from a world
-//! (src/test_world.rs, whose tests run here too: this executable builds
+//! (`src/test_world.rs`, whose tests run here too: this executable builds
 //! worlds of its own and restores them). A test of the boot itself takes
 //! `startup::initialize_loadup` instead.
 use romacs_vm::Vm;

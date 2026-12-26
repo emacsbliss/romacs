@@ -13,7 +13,7 @@
 //! same.
 //!
 //! Shared by the library's unit tests (lib.rs), the program's (main.rs) and
-//! the integration tests (tests/test_world.rs), each executable with worlds
+//! the integration tests (`tests/test_world.rs`), each executable with worlds
 //! of its own. The module that declares it supplies `loadup`, `startup` and
 //! `test_home`.
 use super::loadup::Loadup;
