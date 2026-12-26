@@ -632,6 +632,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-archive-thread ()
   "Archive every message of the thread."
   (interactive nil romacs-mail-tree-mode)
+  (romacs-mail-point-check)
   (romacs-mail-tag-named (romacs-mail-tree--messages romacs-mail-tree--rows) '("archived") '("inbox" "unread") t))
 (defun romacs-mail-tree-archive-thread-then-exit ()
   "Archive every message of the thread, then quit."

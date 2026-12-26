@@ -744,7 +744,7 @@ had first."
     romacs-mail-show-quit romacs-mail-jump romacs-mail-sync romacs-mail-compose romacs-mail-tag-jump
     ;; The thread the whole buffer is of, wherever point is.
     romacs-mail-show-archive-thread romacs-mail-show-archive-thread-then-exit romacs-mail-show-toggle-view
-    romacs-mail-tree-archive-thread romacs-mail-tree-archive-thread-then-exit romacs-mail-tree-toggle-view)
+    romacs-mail-tree-toggle-view)
   "The mail views' commands that act on no mail at point.")
 
 (defun romacs-mail-place-tests--commands (map)
