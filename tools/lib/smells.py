@@ -275,15 +275,32 @@ def warning_name(diagnostic: dict) -> str | None:
     return UNNAMED_WARNING + ' '.join(diagnostic['message'].splitlines())
 
 
+def clippy_failure(reason: str, lines: list[str]) -> ValueError:
+    """Keep the original failure even if Cargo's last message was cut short."""
+    errors = []
+    for line in lines:
+        if not line.startswith('{'):
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        match message:
+            case {'reason': 'compiler-message', 'message': {'level': 'error'} as error}:
+                if text := error.get('rendered') or error.get('message'):
+                    errors.append(text.rstrip('\n'))
+    return ValueError('\n'.join([reason, *errors]))
+
+
 def lint_census(root, lines):
-    """{crate: Counter of warning names} from cargo's JSON message LINES. A warning is
+    """Warning counts by crate and the corresponding rendered diagnostics. A warning is
     its lint, message and primary spans, each with the call site it was expanded
     from, so one warning compiled by two targets counts once and a warning inside
     a shared macro counts once per call. LINES must end in a successful build."""
     root = os.path.realpath(root)
     dirs = {Path(root, d).resolve(): n for d, n in unsafe_census.packages(root).items()}
     vendor = Path(root, unsafe_census.VENDOR).resolve()
-    seen, counts, finished = set(), {}, False
+    seen, counts, finished = {}, {}, False
     for line in lines:
         if not line.startswith('{'):
             continue
@@ -301,13 +318,13 @@ def lint_census(root, lines):
         key = (name, diagnostic['message'], spans)
         if key in seen:
             continue
-        seen.add(key)
+        seen[key] = diagnostic.get('rendered')
         crate = dirs.get(Path(message['manifest_path']).parent.resolve(), '?')
         counts.setdefault(crate, Counter())[name] += 1
     if not finished:
-        raise ValueError('the clippy messages do not end in a successful build; '
-                         'a failed or cut-off build counts nothing')
-    return counts
+        raise clippy_failure('the clippy messages do not end in a successful build; '
+                             'a failed or cut-off build counts nothing', lines)
+    return counts, [text.rstrip('\n') for text in seen.values() if text]
 
 
 # The files in a checkout's clippy tree that name the checkout and the
@@ -400,11 +417,13 @@ def run_clippy(root):
             done = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, text=True, env=env)
     else:
         done = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, text=True, env=env)
+    lines = done.stdout.splitlines()
     if done.returncode:
         killed = done.returncode < 0 or done.returncode > 128
         why = '; it was killed, perhaps at its memory cap: ROMACS_CLIPPY_MEM raises it' if killed else ''
-        raise ValueError(f'`{" ".join(CLIPPY)}` failed with {done.returncode}; a failed build counts nothing{why}')
-    return done.stdout.splitlines()
+        reason = f'`{" ".join(CLIPPY)}` failed with {done.returncode}; a failed build counts nothing{why}'
+        raise clippy_failure(reason, lines)
+    return lines
 
 
 def tracked(root):
@@ -475,11 +494,11 @@ def measure_sources(root: Path | str) -> dict:
     return {'crates': crates, 'unsafe': unsafe, 'strays': strays, 'layout': layout(root, strays)}
 
 
-def measure(root: Path | str, clippy_json: Path | str | None = None) -> dict:
-    """Candidate source counts and warnings for check and report."""
+def measure(root: Path | str, clippy_json: Path | str | None = None) -> tuple[dict, list[str]]:
+    """Candidate counts for check and report, and diagnostics for check."""
     lines = Path(clippy_json).read_text().splitlines() if clippy_json else run_clippy(root)
-    by_crate = lint_census(root, lines)
-    return {**measure_sources(root), 'lints_by_crate': by_crate, 'lints': sum(by_crate.values(), Counter())}
+    by_crate, warnings = lint_census(root, lines)
+    return {**measure_sources(root), 'lints_by_crate': by_crate, 'lints': sum(by_crate.values(), Counter())}, warnings
 
 
 def summary(now):
@@ -756,10 +775,12 @@ def main():
         elif args.command == 'check-functions':
             found = functions_held_to_base(args.root, args.base)
         else:
-            now = measure(args.root, args.clippy_json)
+            now, warnings = measure(args.root, args.clippy_json)
             if args.command == 'report':
                 print(report(now, working_records(args.root, kept_records()[0])[0]))
                 return 0
+            for warning in warnings:
+                print(warning, file=sys.stderr)
             found = rules(args.root, now) + held_to_base(args.root, args.base, summary(now)) \
                 + functions_held_to_base(args.root, args.base)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

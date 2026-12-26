@@ -61,10 +61,10 @@ class FileSmellsTest(unittest.TestCase):
         self.assertEqual(smell('// SMELL(primitive): far\n\ndefsubr! { name = "a" }\n')[1], 1)
 
 
-def message(manifest, code, at=None, level='warning', text='m'):
+def message(manifest, code, at=None, level='warning', text='m', rendered=None):
     return json.dumps({'reason': 'compiler-message', 'manifest_path': manifest,
                        'message': {'level': level, 'code': code and {'code': code}, 'message': text,
-                                   'spans': [at or span()]}})
+                                   'spans': [at or span()], 'rendered': rendered}})
 
 
 def span(file='src/lib.rs', line=1, called_from=None):
@@ -152,7 +152,7 @@ class LintCensusTest(unittest.TestCase):
         self.a, self.b = str(Path(self.root) / 'a/Cargo.toml'), str(Path(self.root) / 'b/Cargo.toml')
 
     def census(self, *lines):
-        return smells.lint_census(self.root, [*lines, FINISHED])
+        return smells.lint_census(self.root, [*lines, FINISHED])[0]
 
     def test_one_count_per_diagnostic_credited_to_its_package(self):
         self.assertEqual(self.census(message(self.a, 'clippy::doc_markdown'),
@@ -494,12 +494,14 @@ class ClippyTreeTest(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs['env']['CARGO_TARGET_DIR'], str(tree))
 
     def test_a_failed_command_never_supplies_counts(self):
-        done = subprocess.CompletedProcess([], 101, stdout=FINISHED)
+        error = message('Cargo.toml', 'E0308', level='error', rendered='error[E0308]\n --> x.rs:7:3\n')
+        done = subprocess.CompletedProcess([], 101, stdout=f'Checking pkg\n{error}\n{FINISHED}')
         with mock.patch.dict(os.environ, {'ROMACS_CLIPPY_TARGET_DIR': ''}), \
                 mock.patch.object(build_scope, 'scope_available', return_value=False), \
                 mock.patch.object(smells.subprocess, 'run', return_value=done), \
-                self.assertRaisesRegex(ValueError, 'failed with 101'):
+                self.assertRaisesRegex(ValueError, 'failed with 101') as failure:
             smells.run_clippy(self.home)
+        self.assertEqual(str(failure.exception).splitlines()[1:], ['error[E0308]', ' --> x.rs:7:3'])
 
     def test_a_scope_that_fails_after_its_launch_is_not_run_again(self):
         done = subprocess.CompletedProcess([], 1, stdout='')
@@ -765,18 +767,15 @@ class TwoLanesTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.cache)
         self.manifest = str(self.repo / 'crates/romacs-vm/Cargo.toml')
         self.supplied = Path(self.cache) / 'clippy.jsonl'
-        self.clippy = mock.Mock(return_value=[FINISHED])
         run = subprocess.run
 
         def git_only(command, **kwargs):
             self.assertEqual(command[0], 'git', command)
             return run(command, **kwargs)
 
-        for patch in (mock.patch.dict(os.environ, {'ROMACS_SMELLS_CACHE': self.cache, 'ROMACS_BASE': 'trunk'}),
-                      mock.patch.object(smells, 'run_clippy', self.clippy),
-                      mock.patch.object(subprocess, 'run', git_only)):
-            patch.start()
-            self.addCleanup(patch.stop)
+        self.enterContext(mock.patch.dict(os.environ, ROMACS_SMELLS_CACHE=self.cache, ROMACS_BASE='trunk'))
+        self.clippy = self.enterContext(mock.patch.object(smells, 'run_clippy', return_value=[FINISHED]))
+        self.enterContext(mock.patch.object(subprocess, 'run', git_only))
         self.write('Cargo.toml', '[workspace]\nmembers = ["crates/romacs-vm"]\n')
         self.write('crates/romacs-vm/Cargo.toml', '[package]\nname = "romacs-vm"\n[lints]\nworkspace = true\n')
         self.write('crates/romacs-vm/src/lib.rs', 'const PRIMITIVES: &[(&str, Primitive)] = &[\n    ("car", Primitive::Car),\n];\n')
@@ -854,7 +853,7 @@ class TwoLanesTest(unittest.TestCase):
 
     def test_every_warning_fails_with_or_without_supplied_json(self):
         codes = ['clippy::doc_markdown', 'clippy::new_lint', 'clippy::single_range_in_vec_init', 'dead_code']
-        warnings = [message(self.manifest, code) for code in codes]
+        warnings = [message(self.manifest, code, rendered=f'{code} at src/lib.rs:1:1\n') for code in codes]
         self.clippy.return_value = [*warnings, *warnings, FINISHED]
         self.supplied.write_text('\n'.join(self.clippy.return_value))
         for flags in ([], ['--clippy-json', str(self.supplied)]):
@@ -862,6 +861,7 @@ class TwoLanesTest(unittest.TestCase):
                 status, problems = self.check(*flags)
                 self.assertEqual(status, 1, problems)
                 self.assertEqual([problem.split(';')[0] for problem in problems],
+                                 [f'{code} at src/lib.rs:1:1' for code in codes] +
                                  [f'smells: lint {code}: 1, none allowed' for code in codes])
         self.clippy.assert_called_once_with(str(self.repo))
 
