@@ -356,4 +356,14 @@ enabled now back after it."
       (romacs-theme-preview--session (romacs-theme-preview--show 'dracula))
       (should (equal custom-enabled-themes before)))))
 
+(ert-deftest romacs-theme-preview-rereads-the-system-palette ()
+  (romacs-preview-test--themes (directory)
+    (let ((romacs-theme-system-file (expand-file-name "colors.toml" directory)))
+      (dolist (color '("#101418" "#201418"))
+        (with-temp-file romacs-theme-system-file
+          (insert (format "mode = \"dark\"\nbackground = \"%s\"\nforeground = \"#d8dee9\"\n" color)))
+        (romacs-theme-preview--session
+          (romacs-theme-preview--show 'system)
+          (should (equal (face-background 'default) color)))))))
+
 ;;; romacs-custom-theme-preview-tests.el ends here
