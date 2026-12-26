@@ -40,21 +40,21 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
 - A folder that is another source's own is not looked into: `library-scan--apart`.
 - A screen's command takes its item's id before it asks. Parts have one order, `library-parts-in-order`, and
-  one next, `library-part-to-go-on`. One done is until the user starts it (`begun`). Its place is always saved.
+  one next, `library-part-to-go-on`. `library-part-after` alone says what becomes of one: only its player tells
+  a time, only the user or its end that it is done. All saves go by `library--save-in-turn`, in their order.
 
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/library-ui-tests.el`, the screen by its keys, and on
-`library-tests.el` and `library-moves-tests.el` in `test/romacs/lisp/library`. The last does
-random things to files during scans: `LIBRARY_SEED=N` runs the seed it tells alone. The probes
-`library-rows.el` and `library-scan.el` in `crates/romacs-vm-gui/harness/scaling/probes`
-hold the cost of a key and of a piece of a scan.
+those in `test/romacs/lisp/library`. `library-moves-tests.el` does random things during scans
+(`LIBRARY_SEED=N` for one seed), `library-places-tests.el` every short order of what opens, plays,
+saves and marks (`LIBRARY_PLACES=3` for longer ones). The probes `library-rows.el` and
+`library-scan.el` in `crates/romacs-vm-gui/harness/scaling/probes` hold the cost of a key and of a scan.
 
 ## Traps
 
 - Tags hang on paths, and a trigger moves them. `counts` is kept by triggers too:
   delete and update rows in SQL and never write `counts`.
 - A saved place holds `library-scan-mark` for the item's path, so it moves with it.
-- SQLite waits for the disk where one does not expect it: for what a statement may
-  undo (`temp_store`), in a checkpoint, in the first write after one, and to cut
-  the log then (`journal_size_limit`).
+- SQLite waits for the disk where one does not expect it: for what a statement may undo
+  (`temp_store`), in a checkpoint, in the first write after one, and to cut the log then (`journal_size_limit`).

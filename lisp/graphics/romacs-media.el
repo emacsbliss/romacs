@@ -120,6 +120,10 @@ Going on while PAUSED is no playing."
         (setq romacs-media--played t)
         (run-hook-with-args 'romacs-media-played-functions romacs-media--source)))))
 
+(defun romacs-media-tell-again ()
+  "Have `romacs-media-played-functions' told once more of what plays."
+  (setq romacs-media--played nil))
+
 (defun romacs-media--failed (reason)
   (romacs-media-bar-close)
   (setq romacs-media--surface nil romacs-media--playback nil)
@@ -409,13 +413,14 @@ PLAYLIST, a list of files, plays from the one at FIRST, or 0."
 ;;;###autoload
 (defun romacs-media-bookmark-record ()
   "A bookmark of what plays and how far it is.
-What has all but ended begins again.  In a playlist `part' is the index of
+What has all but ended begins again.  Without a `duration' it has not loaded,
+and its time is where it is to begin.  In a playlist `part' is the index of
 what plays and `parts-count' how many there are."
   (let ((ended (and romacs-media--duration (> romacs-media--time (* 0.98 romacs-media--duration)))))
     `(,(file-name-nondirectory romacs-media--source)
       (,(if (string-match-p "\\`https?://" romacs-media--source) 'location 'filename) . ,romacs-media--source)
       (time . ,(if ended 0 romacs-media--time))
-      ,@(and romacs-media--duration (not ended) `((duration . ,romacs-media--duration)))
+      ,@(and romacs-media--duration `((duration . ,romacs-media--duration)))
       ,@(and romacs-media--playlist `((part . ,romacs-media--index) (parts-count . ,(length romacs-media--playlist))))
       (handler . romacs-media-bookmark-jump))))
 

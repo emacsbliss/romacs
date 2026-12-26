@@ -425,6 +425,14 @@ that for an overlay: it keeps none, so nothing moves."
   ;; Each has a surface, the card's: that of an overlay lies where it is.
   (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :edge edge) (list :pad romacs-ui-row-room))))
 
+(defun romacs-ui-only-row (id &optional face edge)
+  "The `romacs-block' of a card that is the row ID alone, with the room that one
+of more rows has.  FACE and EDGE are as in `romacs-ui-inner-row': the outline
+of the row is the card's own."
+  (pcase-let ((room (romacs-ui-space 'xs)) (`(,sides . ,ends) romacs-ui-row-room))
+    (apply #'romacs-ui-box :id id :radius 10 :face (or face 'romacs-ui-surface)
+           (if face (list :edge edge) (list :edge t :pad (cons (+ room sides) (+ room ends)))))))
+
 (defun romacs-ui-item-chip (id face &optional edge)
   "The `romacs-block' of the chip ID, something to open, in FACE and outlined
 with EDGE.  It keeps clear of those on the rows over and under it."

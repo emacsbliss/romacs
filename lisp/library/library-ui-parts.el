@@ -88,24 +88,31 @@ long it is, or nil when it was never played."
      :main t)))
 
 (defun library-ui-parts--next-name (part item groups)
-  "What to call PART of ITEM, which has GROUPS, where no season is told."
+  "What to call PART of ITEM, which has GROUPS, where no season is told.
+Of a show of one season it is by its number alone."
   (let* ((group (seq-find (lambda (group) (assoc part (cdr group))) groups))
          (name (or (cdr (assoc part (cdr group))) (library-parts-named part)))
-         (label (library-parts-label name (eq (plist-get item :type) 'series)))
+         (label (library-parts-label (if (and groups (null (cdr groups))) (cons nil (cdr name)) name) (eq (plist-get item :type) 'series)))
          (title (library-ui-parts--titled name item)))
     (cond ((null label) (if (cdr groups) (concat (library-parts-group-name (car group)) " · " title) title))
           ((equal (caddr name) "") label)
           (t (concat label "  " title)))))
 
-(defun library-ui-parts--continue (part item groups kept)
+(defun library-ui-parts--fitting (name time columns)
+  "NAME, cut to a line of COLUMNS that TIME, a text or nil, ends."
+  ;; Three part the time from it.
+  (romacs-truncate name (max 12 (- columns (if time (+ 3 (string-width time)) 0)))))
+
+(defun library-ui-parts--continue (part item groups kept columns)
   "What to go on with: PART of ITEM, or, while that is nil, what it will be.
-GROUPS are the parts there are and KEPT what is known of them.  Which it is
-is asked again when it is opened, as it may have been played on since."
-  (let ((facts (gethash part kept)))
+GROUPS are the parts there are and KEPT what is known of them, and a row has
+COLUMNS.  Which it is is asked again when it is opened, as it may have been
+played on since."
+  (let* ((facts (gethash part kept)) (time (library-ui-parts--time facts)) (name (and part (library-ui-parts--next-name part item groups))))
     (romacs-page-section
      'next (if (if part (and (equal part (caadar groups)) (zerop (or (cadr facts) 0))) (hash-table-empty-p kept)) "Start" "Continue") 'rows
-     (list (if part (romacs-page-item 'next (library-ui-parts--next-name part item groups) :action '(go-on)
-                                      :note (library-ui-parts--time facts) :help "Play")
+     (list (if part (romacs-page-item 'next (library-ui-parts--fitting name time columns) :action '(go-on)
+                                      :note time :help (concat "Play " name))
              (romacs-page-item 'next (library-ui--muted "Reading the folder…") :action '(go-on) :help "Play"))))))
 
 (defun library-ui-parts--group (group kept shown)
@@ -123,27 +130,31 @@ is asked again when it is opened, as it may have been played on since."
 Its number takes DIGITS columns, and all of it COLUMNS at most."
   (pcase-let* ((`(,part ,_ ,number ,title) name) (facts (gethash part kept)) (done (car facts))
                (lead (if (or (= digits 0) (equal title "")) "" (concat (string-pad (or number "") digits nil t) "  ")))
-               (whole (library-ui-parts--titled (cdr name) item)) (time (library-ui-parts--time facts))
-               ;; Three are the mark's, and what parts the time from it takes as many.
-               (room (- columns 3 (string-width lead) (if time (+ 3 (string-width time)) 0))))
+               (whole (library-ui-parts--titled (cdr name) item)) (time (library-ui-parts--time facts)))
     (romacs-page-item part
                       (concat (library-ui--muted lead)
-                              (propertize (romacs-truncate whole (max 12 room))
+                              ;; Three are the mark's.
+                              (propertize (library-ui-parts--fitting whole time (- columns 3 (string-width lead)))
                                           'face (cond (current '(bold romacs-ui-accent)) (done 'library-ui-muted) (t 'default))))
                       :action (cons 'play part) :note time :help (concat "Play " whole)
                       :icon (romacs-truncate (cond (done (library-ui--icon 'library-done 'romacs-ui-success))
                                                    (current (library-ui--icon 'library-current 'romacs-ui-accent)) (t ""))
                                              2 ?\s))))
 
-(defun library-ui-parts--parts (group item kept next told columns)
+(defun library-ui-parts--digits (groups)
+  "The columns the longest number in GROUPS takes, for the names in each to
+begin at one place."
+  (seq-max (cons 0 (mapcar (lambda (name) (length (caddr name))) (apply #'append (mapcar #'cdr groups))))))
+
+(defun library-ui-parts--parts (group item kept next told digits columns)
   "The parts of ITEM in GROUP, (NAME . PARTS), or nil if there are none.
 NEXT is the one to go on with, and NAME nil if there are no others.
-Without any it is TOLD why, or that they are still to come.  A row has COLUMNS."
-  (let ((digits (seq-max (cons 0 (mapcar (lambda (name) (length (caddr name))) (cdr group))))))
-    (romacs-page-section 'parts (or (car group) (capitalize (library-ui-parts-noun item))) 'rows
-                         (mapcar (lambda (name) (library-ui-parts--part name item kept (equal (car name) next) digits columns)) (cdr group))
-                         :note (and (car group) (cdr group) (romacs-counted (length (cdr group)) (cadr (library-ui-parts--words item))))
-                         :empty (or told t))))
+Without any it is TOLD why, or that they are still to come.  A row has
+COLUMNS, and its number DIGITS of them."
+  (romacs-page-section 'parts (or (car group) (capitalize (library-ui-parts-noun item))) 'rows
+                       (mapcar (lambda (name) (library-ui-parts--part name item kept (equal (car name) next) digits columns)) (cdr group))
+                       :note (and (car group) (cdr group) (romacs-counted (length (cdr group)) (cadr (library-ui-parts--words item))))
+                       :empty (or told t)))
 
 (defun library-ui-parts--page (item groups kept next shown told columns)
   "The page of ITEM: GROUPS, `library-parts-grouped'', or nil while they are
@@ -151,11 +162,12 @@ still to come or as TOLD why.  KEPT is `library-parts-kept''s, NEXT the part to
 go on with and SHOWN the group that shows.  A row has COLUMNS."
   (let ((group (assoc shown groups)))
     (list (library-ui-parts--about item groups kept told)
-          (when (or next (not told)) (library-ui-parts--continue next item groups kept))
+          (when (or next (not told)) (library-ui-parts--continue next item groups kept columns))
           (when (cdr groups)
             (romacs-page-section 'groups (concat (capitalize (car (library-ui-parts--words item))) "s") 'chips
                                  (mapcar (lambda (each) (library-ui-parts--group each kept (eq each group))) groups)))
-          (library-ui-parts--parts (cons (and (cdr groups) (library-parts-group-name shown)) (cdr group)) item kept next told columns))))
+          (library-ui-parts--parts (cons (and (cdr groups) (library-parts-group-name shown)) (cdr group)) item kept next told
+                                   (library-ui-parts--digits groups) columns))))
 
 ;;;; Drawing it
 
@@ -184,7 +196,7 @@ what is next."
   "Draw the page of ITEM."
   (let ((kept (library-parts-kept item)) (left (library-part-left item)) (groups library-ui-parts--groups))
     ;; What was left is what is next, also before there is more to choose from.
-    (setq library-ui-parts--next (library-part-to-go-on item (if groups (library-parts-order groups) (and left (null (car (gethash left kept))) (list left)))
+    (setq library-ui-parts--next (library-part-to-go-on item (if groups (library-parts-order groups) (and left (not (library-parts-finished-p (gethash left kept))) (list left)))
                                                         kept left)
           library-ui-parts--group (library-ui-parts--shown) library-ui-parts--known item library-ui-parts--columns (romacs-page-row-columns)
           mode-name (capitalize (library-ui-parts-noun item)))
@@ -266,12 +278,10 @@ that plays this item, if there are more."
   "Play this item at FIELDS, a link's, or where to go on, for this window.
 It comes beside a player there is on its frame, and else here, whatever is
 selected then, unless this window shows the page no more."
-  ;; What plays now is left where it is, not where it was last saved.
-  (library-save-all)
   (let* ((buffer (current-buffer)) (window (selected-window)) (id library-ui-parts--id) (playing (setq library-ui-parts--playing (list id))))
     (library-open id fields
                   ;; For this page beside it to tell of it at once, but selected again.
-                  (lambda (&rest _) (run-with-timer 0 nil (lambda () (library-save-all) (library--tell-left id))))
+                  (lambda (&rest _) (run-with-timer 0 nil #'library--tell-left id))
                   (lambda ()
                     (and (window-live-p window) (eq (window-buffer window) buffer)
                          (eq playing (buffer-local-value 'library-ui-parts--playing buffer))
@@ -281,7 +291,7 @@ selected then, unless this window shows the page no more."
   "Play PART, the one selected, from where it was left, and those after it.
 Beside a player it plays there, and else in place of the page."
   (interactive (list (library-ui-parts--selected)) library-ui-parts-mode)
-  (library-ui-parts--play (format "filename=%s&time=%s" (url-hexify-string (concat "./" part)) (or (cadr (library-ui-parts--kept part)) 0))))
+  (library-ui-parts--play (concat "filename=" (url-hexify-string (concat "./" part)))))
 
 (defun library-ui-parts--choose (group)
   "Show the parts in GROUP, each selection staying in its section."
@@ -398,7 +408,7 @@ text was given here.  With KILL, a prefix, this page goes."
    " " `(,@(unless (romacs-desktop-view-recipe) '((romacs-page-open . "play")))
          ,@(and (cdr library-ui-parts--groups)
                 `(((library-ui-parts-previous-group library-ui-parts-next-group) . ,(car (library-ui-parts--words library-ui-parts--known)))))
-         (library-ui-parts-quit . "back") (library-ui-parts-done . "done") (library-ui-parts-done-to-here . "done to here"))
+         (library-ui-parts-quit . "back") (library-ui-parts-done . "done") (library-ui-parts-done-to-here . "to here"))
    'library-ui-muted))
 
 (define-derived-mode library-ui-parts-mode special-mode "Parts"

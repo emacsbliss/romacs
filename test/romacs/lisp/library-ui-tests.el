@@ -1267,9 +1267,9 @@ esac
   '("Season 0/A.Show.S00E01.Extra.mkv" "Season 1/A.Show.S01E01.One.mkv" "Season 1/A.Show.S01E02.Two.mkv"
     "Season 2/A.Show.S02E01.Three.mkv" "Season 2/A.Show.S02E02.Four.mkv" "Season 10/A.Show.S10E01.Last.mkv"))
 
-(defun library-ui-tests--left (id part time saved)
-  "Have the item ID be left in PART, TIME of 100 seconds into it, at SAVED."
-  (library--write-place `((filename . ,(concat library-scan-mark part)) (time . ,time) (duration . 100) (part . 1) (parts-count . 6)) saved id))
+(defun library-ui-tests--left (id part time &optional begun)
+  "Have the item ID be left in PART, TIME of 100 seconds into it, or be BEGUN."
+  (library--write-place `((filename . ,(concat library-scan-mark part)) (time . ,time) (duration . 100) (part . 1) (parts-count . 6)) (library--now) id begun))
 
 (defmacro library-ui-tests--on-show (parts &rest body)
   "BODY on the results that have a show of PARTS, the id of which is ID.
@@ -1286,7 +1286,7 @@ list, calls for its parts that wait if it is not nil at first."
                   (lambda (id &optional fields _ still) (setq asked (cons id (and fields (list fields))) wanted still))))
          ,@body))))
 
-(defun library-ui-tests--part-link (part time) (format "filename=%s&time=%s" (url-hexify-string (concat "./" part)) time))
+(defun library-ui-tests--part-link (part) (concat "filename=" (url-hexify-string (concat "./" part))))
 
 (defun library-ui-tests--section (title)
   "What the page says from TITLE, which a count may follow, to the end, its
@@ -1296,12 +1296,12 @@ spaces, and what parts a note from its text, as one."
     (re-search-forward (concat "^" title "\\(?:  [0-9]+ [a-z]+\\)?$"))
     (replace-regexp-in-string "[\N{NO-BREAK SPACE} ·]+" " " (buffer-substring-no-properties (point) (point-max)))))
 
-(defun library-ui-tests--played-on (id part time saved)
+(defun library-ui-tests--played-on (id part time)
   "Have PART of the item ID be played for TIME in this window, then go back."
   (let ((player (generate-new-buffer "player")))
     (switch-to-buffer player)
     (romacs--run-window-change-functions)
-    (library-ui-tests--left id part time saved)
+    (library-ui-tests--left id part time)
     (quit-window t)
     (romacs--run-window-change-functions)
     (set-buffer (window-buffer))))
@@ -1310,7 +1310,7 @@ spaces, and what parts a note from its text, as one."
   "RET RET goes on where a show was left, a season has its own episodes, and
 quitting is back at the show among the results."
   (library-ui-tests--on-show library-ui-tests--show-parts
-    (library-ui-tests--left id "Season 1/A.Show.S01E02.Two.mkv" 30 1.0)
+    (library-ui-tests--left id "Season 1/A.Show.S01E02.Two.mkv" 30)
     (library-ui "type:series,film")
     ;; Whole, where a row has room for it.
     (should (string-match-p "A Show .*S1 E2 · 0:30 " (library-ui-results-line (library-item id) (library-ui-results--layout nil 120))))
@@ -1333,9 +1333,9 @@ quitting is back at the show among the results."
     (library-ui-tests--keys "]")
     (should (string-match-p "\\`Seasons\n" (buffer-substring-no-properties (window-start) (point-max))))
     (library-ui-tests--keys "RET")
-    (should (equal (cadr asked) (library-ui-tests--part-link "Season 10/A.Show.S10E01.Last.mkv" 0)))
+    (should (equal (cadr asked) (library-ui-tests--part-link "Season 10/A.Show.S10E01.Last.mkv")))
     (library-ui-tests--keys "]" "RET")
-    (should (equal (cadr asked) (library-ui-tests--part-link "Season 0/A.Show.S00E01.Extra.mkv" 0)))
+    (should (equal (cadr asked) (library-ui-tests--part-link "Season 0/A.Show.S00E01.Extra.mkv")))
     (should-error (library-ui-tests--keys "]") :type 'user-error)
     (library-ui-tests--keys "q")
     (should (derived-mode-p 'library-ui-mode))
@@ -1361,11 +1361,11 @@ quitting is back at the show among the results."
     (should-not (car (gethash (car library-ui-tests--show-parts) (library-parts-kept (library-item id)))))
     (should (string-match-p "S2 E2 Four" (library-ui-tests--section "Continue")))
     ;; Played on into another season, that one shows, and the part it is in.
-    (library-ui-tests--played-on id "Season 10/A.Show.S10E01.Last.mkv" 9 (+ (float-time) 9))
+    (library-ui-tests--played-on id "Season 10/A.Show.S10E01.Last.mkv" 9)
     (should (string-match-p "S10 E1 Last 0:09 of 1:40" (library-ui-tests--section "Continue")))
     (should (string-match-p "1 Last 0:09 of 1:40" (library-ui-tests--section "Season 10")))
     (library-ui-tests--keys "RET")
-    (should (equal (cadr asked) (library-ui-tests--part-link "Season 10/A.Show.S10E01.Last.mkv" 9.0)))
+    (should (equal (cadr asked) (library-ui-tests--part-link "Season 10/A.Show.S10E01.Last.mkv")))
     (library-ui-tests--keys "C-u D")
     (should-not (string-match-p "done" (buffer-string)))))
 
@@ -1386,7 +1386,7 @@ plays nothing."
 (ert-deftest library-ui-only-what-has-many-parts-has-a-page ()
   "What is played through goes on at once, and so does a show from Home's cards."
   (library-ui-tests--on-show library-ui-tests--show-parts
-    (library-ui-tests--left id "Season 1/A.Show.S01E02.Two.mkv" 30 1.0)
+    (library-ui-tests--left id "Season 1/A.Show.S01E02.Two.mkv" 30)
     (pcase-dolist (`(,query . ,path) '(("type:film" . "/demo/film/") ("type:audiobook" . "/demo/book/")))
       (library-ui query)
       (library-ui-tests--keys "RET")
@@ -1431,21 +1431,16 @@ plays nothing."
           (setq time 300)
           (library-save-all)
           (should (equal (next) "S1 E2 Two"))
-          (library--part-begun id one time (float-time))
+          (library-ui-tests--left id one 0 'begun)
           (library-save-all)
           (library-ui-parts--heard id)
           (should (equal (next) "S1 E1 One 5:00 of 16:40"))
-          ;; The player goes on by itself: a save shows that, and what is
-          ;; pressed finds it without one.
+          ;; The player goes on by itself, which a save shows.
           (library-part-done id (list one))
           (setq one two time 5)
           (library-save-all)
           (should (equal (next) "S1 E2 Two 0:05 of 16:40"))
           (should (equal (romacs-page-selected-name) '(parts "Season 1/A.Show.S01E01.One.mkv")))
-          (setq one "Season 2/A.Show.S02E01.Three.mkv" time 9)
-          (library-ui-tests--keys "M-<" "RET")
-          (should (equal asked (list id)))
-          (should (equal (next) "S2 E1 Three 0:09 of 16:40"))
           (should (library-ui-tests--section "Season 1")))))))
 
 ;; Defect: the selection goes to an episode as the player goes on to the next.
@@ -1473,7 +1468,7 @@ plays nothing."
                                 when (car facts) collect part)))
       (let* ((one "Season 1/A.Show.S01E01.One.mkv") (two "Season 1/A.Show.S01E02.Two.mkv")
              (all (list one two "Season 2/A.Show.S02E01.Three.mkv" "Season 2/A.Show.S02E02.Four.mkv")))
-        (library-ui-tests--left id two 30 1.0)
+        (library-ui-tests--left id two 30)
         (setq read (list #'ignore))
         (library-ui "a show")
         (library-ui-tests--keys "RET")
@@ -1553,17 +1548,23 @@ plays nothing."
     (cl-flet ((row (id) (library-ui-results-line (library-item id) (library-ui-results--layout nil 120))))
       (let ((part "Season 1/A.Show.S01E02.Two.mkv") (film (library-ui-tests--id "/demo/film/"))
             (mark (library-ui--icon 'library-done)))
-        (library-ui-tests--left id part 95 1.0)
+        (library-ui-tests--left id part 95)
         (library-part-done id (list part))
         (should (string-match-p (concat "S1 E2 " (regexp-quote mark) " +2004") (row id)))
         (library-ui)
         (should (string-match-p (concat "S1 E2 " (regexp-quote mark) " · ") (buffer-string)))
         (should (equal (substring-no-properties (library-ui-preview--place (library-item id))) "Finished S1 E2"))
         ;; Started again it has a time, and so has the one file of a film, which goes on there.
-        (library--part-begun id part 0 (float-time))
-        (library-ui-tests--left id part 20 (+ (float-time) 9))
+        (library-ui-tests--left id part 0 'begun)
+        (library-ui-tests--left id part 20)
         (should (string-match-p "S1 E2 · 0:20" (row id)))
-        (library--write-place `((filename . ,(concat library-scan-mark "Film.mkv")) (time . 95) (duration . 100)) 1.0 film)
+        ;; That it was done is not forgotten: the page has both.
+        (library-ui-parts id)
+        (set-buffer (window-buffer))
+        (should (string-match-p "· 1 done" (buffer-string)))
+        (should (string-match-p (concat "^" (regexp-quote mark) " +2 Two 0:20 of 1:40") (library-ui-tests--section "Season 1")))
+        (should (string-match-p "S1 E2 Two 0:20" (library-ui-tests--section "Continue")))
+        (library--write-place `((filename . ,(concat library-scan-mark "Film.mkv")) (time . 95) (duration . 100)) (library--now) film)
         (library-part-done film '("Film.mkv"))
         (should (string-match-p "1:35 of 1:40" (row film)))))))
 
@@ -1588,7 +1589,7 @@ plays nothing."
   "As long as its narrowest window has room for, at any size of its text."
   (let ((long "Season 1/A.Show.S01E01.The.One.With.A.Name.That.Goes.On.And.On.Until.No.Window.Has.Room.For.All.Of.It.mkv"))
     (library-ui-tests--on-show (list long)
-      (library-ui-tests--left id long 30 1.0)
+      (library-ui-tests--left id long 30)
       (library-ui "a show")
       (library-ui-tests--keys "RET")
       ;; A column is a pixel here, and the room beside a row is in pixels.
@@ -1597,22 +1598,37 @@ plays nothing."
           (setq wide (+ 68 room))
           (run-hook-with-args 'window-size-change-functions (selected-window))
           (should (string-match-p row (library-ui-tests--section "Episodes")))
-          (should (<= (string-width (car (string-lines (library-ui-tests--section "Episodes") t))) room))
-          (should (string-search "All Of It" (library-ui-tests--section "Continue"))))))))
+          ;; A show of one season does not tell that.
+          (dolist (section '("Episodes" "Continue"))
+            (let ((line (car (string-lines (library-ui-tests--section section) t))))
+              (should (string-match-p "1 The One .* 0:30 of 1:40\\'" line))
+              (should-not (string-search "S1" line))
+              (should (<= (string-width line) room)))))))))
+
+;; Defect: a season of few episodes has their names elsewhere than the others.
+(ert-deftest library-ui-show-has-names-in-one-column ()
+  (library-ui-tests--on-show (cons "Season 0/A.Show.S00E01.Name.mkv" (cl-loop for n from 1 to 10 collect (format "Season 1/A.Show.S01E%02d.Name.mkv" n)))
+    (library-ui "a show")
+    (library-ui-tests--keys "RET" "M->")
+    (cl-flet ((column () (save-excursion (goto-char (point-min)) (re-search-forward "^Season\\|^Specials") (re-search-forward " Name") (current-column))))
+      (let ((first (column)))
+        (library-ui-tests--keys "]")
+        (should (library-ui-tests--section "Specials"))
+        (should (= (column) first))))))
 
 ;; Defect: beside the player that finished an episode, a screen still says it plays.
 (ert-deftest library-ui-screens-in-sight-follow-a-player ()
   "Without what it was, a bar."
   (library-ui-tests--on-show library-ui-tests--show-parts
     (let ((part "Season 1/A.Show.S01E02.Two.mkv"))
-      (library-ui-tests--left id part 95 1.0)
+      (library-ui-tests--left id part 85)
       (dolist (text '("type:series" nil))
         (library-part-done id (list part) t)
         (library-ui text)
-        (should (string-search "S1 E2 · 1:35" (buffer-string)))
+        (should (string-search "S1 E2 · 1:25" (buffer-string)))
         (library-part-done id (list part))
         (library-ui-tests--settle)
-        (should-not (string-search "S1 E2 · 1:35" (buffer-string)))
+        (should-not (string-search "S1 E2 · 1:25" (buffer-string)))
         (should (string-search "S1 E2" (buffer-string))))
       (should-not (library-ui--progress (library-item id))))))
 
@@ -1662,7 +1678,7 @@ plays nothing."
       (should (equal (funcall desktop-save-buffer nil) saved))
       (funcall (pop read) library-ui-tests--show-parts nil)
       (library-ui-tests--keys "RET")
-      (should (equal (cadr asked) (library-ui-tests--part-link "Season 2/A.Show.S02E02.Four.mkv" 0)))
+      (should (equal (cadr asked) (library-ui-tests--part-link "Season 2/A.Show.S02E02.Four.mkv")))
       (should (equal (funcall desktop-save-buffer nil) saved))
       ;; One not shown since is the show's page, with its season, and no other is made.
       (clrhash library-ui-parts--chosen)

@@ -38,6 +38,15 @@
        (romacs-page-show ,sections)
        ,@body)))
 
+;; Defect: a box in a box, where one item is all there is.
+(ert-deftest romacs-page-outlines-an-only-row-as-its-card ()
+  (romacs-page-tests--with (list (romacs-page-tests--rows '(1)) (romacs-page-tests--chips "ash"))
+    (cl-flet ((radii () (mapcar (lambda (box) (plist-get (cdr box) :radius)) (let ((box (get-text-property (point) 'romacs-block))) (if (eq (car box) 'romacs-block) (list box) box))))
+              (selected () (plist-get (cdr (overlay-get (seq-find (lambda (overlay) (overlay-get overlay 'romacs-block)) (overlays-at (point))) 'romacs-block)) :radius)))
+      (should (equal (delq nil (radii)) (list (selected))))
+      (romacs-page-replace (romacs-page-tests--rows '(1) '(2)))
+      (should (= (length (delq nil (radii))) 2)))))
+
 (defun romacs-page-tests--boxes ()
   "The selected items as they show: ((WINDOW NAME FOCUSED) ...)."
   (cl-loop for overlay in (sort (overlays-in (point-min) (point-max)) :key #'overlay-start)

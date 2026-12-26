@@ -106,11 +106,11 @@ and other groups before those as their parts are found."
 
 (defun library-parts-next (parts kept left)
   "The one of PARTS, in the order they are shown, to go on with, or nil.
-It is the one LEFT, unless that is done; else the first that is not done
+It is the one LEFT, unless that is finished; else the first that is not done
 after the one done last, looked for from the start again after the end; else,
 all being done, the one after that.  KEPT is `library-parts-kept''s."
   (cl-flet ((kept (part) (gethash part kept)))
-    (if (and (member left parts) (null (car (kept left)))) left
+    (if (and (member left parts) (not (library-parts-finished-p (kept left)))) left
       (let ((last nil))
         (dolist (part parts)
           (when-let* ((done (car (kept part)))) (when (>= done (or (car (kept last)) 0)) (setq last part))))
@@ -136,6 +136,38 @@ One of no season is, as \"E4\", in a SERIES alone."
            (0 (concat "Special " number))
            (season (format "S%d E%s" season number))))))
 
+;;;; What is kept of them, pure
+
+;; A player alone tells a time, and of what it plays alone.  What is done, and
+;; that the user started a part, says nothing of one, nor a time of those.
+(defun library-part-after (facts event at)
+  "What is kept of a part, FACTS, after EVENT AT a time.
+FACTS are (DONE TIME DURATION SAVED BEGUN): when it was last done, where a
+player left it, and of how much, when that was, and when the user started it.
+EVENT is `begin' when the user starts it, (left TIME DURATION) when a player
+tells where in it it is, `done' or `undone'.  What comes late undoes nothing
+that is newer."
+  (pcase-let ((`(,done ,time ,duration ,saved ,begun) facts))
+    (pcase-exhaustive event
+      ('begin (list done time duration saved (max at (or begun 0))))
+      ('done (list (max at (or done 0)) time duration saved begun))
+      ('undone (list nil time duration saved begun))
+      (`(left ,now ,whole) (if (< at (or saved 0)) facts (list done now whole at begun))))))
+
+(defun library-part-told (facts goes-on)
+  "What FACTS (`library-part-after') tell of a part: (DONE TIME DURATION AGAIN).
+TIME is where it goes on.  In an item that GOES-ON after a part that is the
+start of one left in its last tenth.  AGAIN is whether it was started again
+since it was done."
+  (pcase-let ((`(,done ,time ,duration ,_ ,begun) facts))
+    (list done (and time (not (and goes-on duration (>= time (* 0.9 duration)))) time) duration
+          (and done begun (>= begun done)))))
+
+(defun library-parts-finished-p (told)
+  "Whether the part of which TOLD (`library-part-told') is over: done, and not
+started again since."
+  (and (car told) (not (nth 3 told))))
+
 ;;;; What is kept of them
 
 (defvar library-left-functions nil
@@ -146,37 +178,54 @@ done, is saved.")
   "Tell `library-left-functions' of the item ID, whatever they make of it."
   (with-demoted-errors "Library: %S" (run-hook-with-args 'library-left-functions id)))
 
-(defconst library-parts--facts
-  "CASE WHEN ifnull(at, 0) <= done THEN done END,
-   CASE WHEN done IS NULL OR at > done OR time < 0.9 * duration THEN time END, duration"
-  "The facts `library-parts-kept' has of a part, in SQL, of `library-parts--all'.")
+(defvar library--stamp 0 "What `library--now' said last.")
 
-(defconst library-parts--all "parts LEFT JOIN begun USING (id, part)" "What is kept of every part, in SQL.")
+(defun library--now ()
+  "The time now, to save something at: later each time it is asked."
+  (setq library--stamp (max (float-time) (+ library--stamp 1e-5))))
+
+(defun library--past (time)
+  "TIME, when something was saved, or nil if that is still to come: a clock was
+wrong then, and what it said keeps nothing from being saved."
+  (and time (<= time (1+ (float-time))) time))
+
+(defun library-part-named (file path)
+  "Which part of the item at PATH, a folder, FILE names, or nil if none.
+FILE is a whole name, or one in that folder."
+  (when (and (stringp file) (directory-name-p path))
+    (let ((whole (expand-file-name file path)))
+      (and (string-prefix-p path whole) (not (equal path whole)) (substring whole (length path))))))
 
 (defun library-part-left (item)
   "The part ITEM was left in, or nil."
-  (let ((path (plist-get item :path)) (file (alist-get 'filename (plist-get item :place))))
-    (and (stringp file) (directory-name-p path) (string-prefix-p path file) (not (equal path file))
-         (substring file (length path)))))
+  (library-part-named (alist-get 'filename (plist-get item :place)) (plist-get item :path)))
+
+(defun library--parts-facts (item)
+  "What is kept of the parts of ITEM, a table of `library-part-after''s FACTS by
+part."
+  (let ((facts (make-hash-table :test #'equal)) (left (library-part-left item)))
+    (pcase-dolist (`(,part ,done ,time ,duration ,saved ,begun)
+                   (library--select "SELECT part, done, time, duration, saved, at FROM parts LEFT JOIN begun USING (id, part) WHERE id = ?" (plist-get item :id)))
+      (puthash part (list done time duration (library--past saved) begun) facts))
+    ;; It may have been left there before places of parts were kept.
+    (let-alist (plist-get item :place)
+      (when (and left .time .duration (null (nth 1 (gethash left facts))))
+        (puthash left (list (car (gethash left facts)) .time .duration nil (nth 4 (gethash left facts))) facts)))
+    facts))
+
+(defun library--goes-on-p (item)
+  "Whether ITEM goes on with another part after one that is done."
+  (and (library-type-parts (plist-get item :type)) t))
 
 (defun library-parts-kept (item)
-  "What is kept of the parts of ITEM, a table by part.
-Each is (DONE TIME DURATION).
-DONE is when it was, or nil if it was started again since, and TIME, where it
-goes on, and DURATION are seconds, or nil.  A TIME near its end is none."
-  (let ((kept (make-hash-table :test #'equal)) (left (library-part-left item)))
-    (pcase-dolist (`(,part . ,facts)
-                   (library--select (format "SELECT part, %s FROM %s WHERE id = ?" library-parts--facts library-parts--all) (plist-get item :id)))
-      (puthash part facts kept))
-    ;; It may have been left there before places of parts were kept.
-    (unless (or (null left) (car (gethash left kept)) (cadr (gethash left kept)))
-      (let-alist (plist-get item :place) (puthash left (list (car (gethash left kept)) .time .duration) kept)))
+  "What is kept of the parts of ITEM, a table of `library-part-told' by part."
+  (let ((kept (library--parts-facts item)) (goes-on (library--goes-on-p item)))
+    (maphash (lambda (part facts) (puthash part (library-part-told facts goes-on) kept)) kept)
     kept))
 
 (defun library-part-finished-p (item)
-  "Whether the part ITEM was left in is done, and not started again since."
-  (when-let* ((left (library-part-left item)))
-    (caar (library--select (format "SELECT %s FROM %s WHERE id = ? AND part = ?" library-parts--facts library-parts--all) (plist-get item :id) left))))
+  "Whether the part ITEM was left in is over (`library-parts-finished-p')."
+  (when-let* ((left (library-part-left item))) (library-parts-finished-p (gethash left (library-parts-kept item)))))
 
 (defun library-part-text (item)
   "What the part ITEM was left in is called, as \"S1 E4\", \"lesson 5\" or its
@@ -187,52 +236,61 @@ title, or nil if it was left in none or has no others."
           (and (> (or (alist-get 'parts-count (plist-get item :place)) 1) 1)
                (if number (format "%s %s" (or (cadr (library-type-parts type)) "part") number) title))))))
 
-(defun library-part-done (id parts &optional undo)
-  "Have PARTS of the item ID be done, or with UNDO not; where they were left stays."
-  (let ((id (library--id id)))
+(defun library--note-part (id facts part event at)
+  "Keep of PART of the item ID, of which the FACTS are known, what EVENT AT a
+time makes of it (`library-part-after')."
+  (pcase-let ((`(,done ,time ,duration ,saved ,begun) (puthash part (library-part-after (gethash part facts) event at) facts)))
+    (library--do "INSERT OR REPLACE INTO parts (id, part, done, time, duration, saved) VALUES (?, ?, ?, ?, ?, ?)" id part done time duration saved)
+    (when begun (library--do "INSERT OR REPLACE INTO begun (id, part, at) VALUES (?, ?, ?)" id part begun))))
+
+(defun library-part-done (id parts &optional undo at)
+  "Have PARTS of the item ID be done, or with UNDO not; where they were left stays.
+AT is when, by default now."
+  (let ((id (library--id id)) (at (or at (library--now))))
     (with-sqlite-transaction (library--database)
-      (dolist (part parts)
-        (library--do "INSERT INTO parts (id, part, done) VALUES (?1, ?2, ?3) ON CONFLICT (id, part) DO UPDATE SET done = excluded.done"
-                     id part (unless undo (float-time)))))
+      (let ((facts (library--parts-facts (library-item id))))
+        (dolist (part parts) (library--note-part id facts part (if undo 'undone 'done) at))))
     (library--tell-left id)))
 
-(defun library--part-played (id part at)
-  "Have PART of the item ID be done, as it played to its end AT that time.
-It has no place to go on from then.  Written late, it undoes nothing newer."
-  (library--do "INSERT INTO parts (id, part, done, saved) VALUES (?1, ?2, ?3, ?3)
-                  ON CONFLICT (id, part) DO UPDATE SET done = max(ifnull(done, 0), ?3), saved = max(ifnull(saved, 0), ?3),
-                    time = CASE WHEN saved > ?3 THEN time END"
-               id part at)
-  (library--tell-left id))
+(defun library--player-part (place)
+  "The part PLACE, as it is saved, says a player was in, or nil.
+A document in the folder is none."
+  (let-alist place
+    (and .time (stringp .filename) (string-prefix-p library-scan-mark .filename) (not (equal .filename library-scan-mark))
+         (substring .filename (length library-scan-mark)))))
 
-(defun library--part-begun (id part time at)
-  "Note that the user started PART of the item ID AT that time, from TIME.
-If it was done it no longer is, until it is once more.  That a player goes on
-to it by itself, or how long it plays, says nothing of that."
+(defun library--loading-p (place)
+  "Whether PLACE is of a player that has not loaded: one that knows how much
+there is to play tells that.  Its time is where it is to begin, and none."
+  (let-alist place (and .time (null .duration))))
+
+(defun library--at-its-own-time (place told)
+  "PLACE, in a part of which TOLD (`library-part-told'), at the time of that."
+  (pcase-let ((`(,_ ,time ,duration) told) (place (copy-alist place)))
+    (setf (alist-get 'time place) (or time 0)
+          (alist-get 'duration place nil t) (and time duration))
+    place))
+
+(defun library--write-left (item facts place at)
+  "Save that ITEM, now kept, was at PLACE AT a time, unless it was opened since.
+Of a part it is at the time that FACTS, those of its parts, have of that."
+  (let* ((path (plist-get item :path)) (opened (library--past (plist-get item :opened))) (newer (>= at (or opened 0)))
+         (place (if newer place (library-scan-swap (plist-get item :place) path library-scan-mark))) (part (library--player-part place)))
+    (when part (setq place (library--at-its-own-time place (library-part-told (gethash part facts) (library--goes-on-p item)))))
+    (library--do "UPDATE items SET place = ?, opened = ?, digest = ifnull(digest, '') WHERE id = ?"
+                 (and place (prin1-to-string place)) (if newer at opened) (plist-get item :id))))
+
+(defun library--write-place (place at id &optional begun)
+  "Save that a buffer had the item ID at PLACE AT a time, or, with BEGUN, that
+the user started it there then, which says no time (`library-part-after')."
   (with-sqlite-transaction (library--database)
-    (library--do "INSERT INTO begun VALUES (?1, ?2, ?3) ON CONFLICT (id, part) DO UPDATE SET at = max(at, ?3)" id part at)
-    (library--do "UPDATE parts SET time = ?3, saved = ?4 WHERE id = ?1 AND part = ?2 AND ifnull(saved, 0) <= ?4" id part time at)))
-
-(defun library--part-loading (id place)
-  "PLACE, of the item ID, or if its part is still loading where that goes on.
-One that is done starts from its beginning."
-  (let-alist place
-    (if (or .duration (null .part) (not (stringp .filename))) place
-      (pcase (library--select (format "SELECT time FROM %s WHERE id = ? AND part = ? AND (done IS NULL OR at > done) AND time IS NOT NULL" library-parts--all)
-                              id (string-remove-prefix library-scan-mark .filename))
-        (`((,time)) `((time . ,time) ,@(assq-delete-all 'time (copy-sequence place))))
-        (_ place)))))
-
-(defun library--write-part (id place saved)
-  "Save PLACE, of the item ID, as its part's own, left at the time SAVED.
-That is whatever was marked, and over all that was left earlier.  One still
-loading or at its end has no duration to tell, and is none."
-  (let-alist place
-    (when (and .duration (stringp .filename) (string-prefix-p library-scan-mark .filename) (not (equal .filename library-scan-mark)))
-      (library--do "INSERT INTO parts (id, part, time, duration, saved) VALUES (?1, ?2, ?3, ?4, ?5)
-                      ON CONFLICT (id, part) DO UPDATE SET time = excluded.time, duration = excluded.duration, saved = excluded.saved
-                      WHERE excluded.saved >= ifnull(parts.saved, 0)"
-                   id (substring .filename (length library-scan-mark)) .time .duration saved))))
+    (when-let* ((item (library-item id)))
+      (let ((facts (library--parts-facts item)) (part (library--player-part place)))
+        (cond ((null part)) (begun (library--note-part id facts part 'begin at))
+              ((not (library--loading-p place))
+               (library--note-part id facts part (let-alist place (list 'left .time .duration)) at)))
+        (library--write-left item facts place at))))
+  (library--tell-left id))
 
 ;;;; What there is of them
 

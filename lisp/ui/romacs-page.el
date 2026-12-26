@@ -136,17 +136,18 @@ One that is too long comes a space after it, and wraps."
                   'help-echo (romacs-page-item-help item))
     text))
 
-(defun romacs-page--row (item key column)
+(defun romacs-page--row (item key column only)
   "ITEM as a row of the card of the section KEY, its keys at COLUMN.
-Each row has a box of its own, for a selection to lie in the card."
+Each row has a box of its own, for a selection to lie in the card, but for the
+ONLY one, whose box is the card."
   (let ((keys (romacs-page-item-key item)) (title (romacs-page--title item)) (stand '(space :width romacs-page--growth)))
     (propertize (romacs-page--with-note
                  (if (member keys '(nil "")) title
                    (concat title (make-string (- column (string-width title)) ?\s)
                            (romacs-page--styled keys 'romacs-ui-caption-key)))
                  (concat (romacs-page--note item) "\n") 'romacs-page--growth)
-                'romacs-block (romacs-ui-inner-row (list key (romacs-page-item-id item))) 'line-prefix stand 'wrap-prefix stand
-                'romacs-page-stop (and (romacs-page-item-action item) 'row))))
+                'romacs-block (funcall (if only #'romacs-ui-only-row #'romacs-ui-inner-row) (list key (romacs-page-item-id item))) 'line-prefix stand 'wrap-prefix stand
+                'romacs-page-stop (and (romacs-page-item-action item) (if only 'only-row 'row)))))
 
 (defun romacs-page-row-columns ()
   "The columns the text of a row has in the narrowest window of this buffer."
@@ -157,10 +158,10 @@ Each row has a box of its own, for a selection to lie in the card."
 (defun romacs-page--rows (items key)
   "ITEMS as the rows of one card, the section KEY's.
 Their keys are in one column, after the longest name."
-  (let ((column (+ 3 (seq-max (mapcar (lambda (item) (string-width (romacs-page--title item))) items)))))
+  (let ((column (+ 3 (seq-max (mapcar (lambda (item) (string-width (romacs-page--title item))) items)))) (only (null (cdr items))))
     (mapcar (lambda (item)
-              (romacs-ui-block (romacs-ui-on-block (romacs-page--live (romacs-page--row item key column) item)
-                                                   (romacs-ui-rows-card (list 'card key)))
+              (romacs-ui-block (let ((row (romacs-page--live (romacs-page--row item key column only) item)))
+                                 (if only row (romacs-ui-on-block row (romacs-ui-rows-card (list 'card key)))))
                                :id (list 'margin key) :pad (cons (romacs-ui-space 'l) 0)))
             items)))
 
@@ -175,8 +176,9 @@ Their keys are in one column, after the longest name."
     (if (not (or (romacs-page-item-action item) (eq (romacs-page-item-state item) 'pending))) text
       ;; In a multibyte text: else it would put a byte there.
       (propertize (romacs-page--unbroken (concat "\N{NO-BREAK SPACE}" text "\N{NO-BREAK SPACE}"))
-                  'romacs-block (romacs-ui-item-chip (romacs-page-item-id item)
-                                                     (romacs-ui-surface-face (car (memq (romacs-page-item-tone item) '(accent)))))
+                  'romacs-block (let ((accent (car (memq (romacs-page-item-tone item) '(accent)))))
+                                  ;; Its fill alone may be all but the page's own colour.
+                                  (romacs-ui-item-chip (romacs-page-item-id item) (romacs-ui-surface-face accent) (and accent t)))
                   'romacs-page-stop (and (romacs-page-item-action item) 'chip)))))
 
 (defun romacs-page--chip-bytes (item chip)
@@ -486,10 +488,10 @@ else the last, or nil on a page without any.  It is stored nowhere."
 when FOCUSED.  A chip always is, else by a quiet line: it lies on the page
 itself, whose colour its fill has in a light theme."
   (when-let* ((at (romacs-page-selected)))
-    (let ((row (eq (get-text-property at 'romacs-page-stop) 'row)) (end (romacs-page--end at)))
+    (let* ((stop (get-text-property at 'romacs-page-stop)) (row (memq stop '(row only-row))) (end (romacs-page--end at)))
       ;; What parts a chip from the next is no part of it.
       (list at (if (get-text-property (1- end) 'romacs-page-stop) end (previous-single-property-change end 'romacs-page-stop))
-            (funcall (if row #'romacs-ui-inner-row #'romacs-ui-item-chip)
+            (funcall (pcase stop ('row #'romacs-ui-inner-row) ('only-row #'romacs-ui-only-row) (_ #'romacs-ui-item-chip))
                      (get-text-property at 'romacs-page-item)
                      (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused) (or focused (not row)))))))
 
