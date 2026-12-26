@@ -304,19 +304,19 @@ where it was, with what changed in the Library since."
   (interactive nil library-ui-mode)
   (library-ui--read-back)
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
-        (places (library-ui--places)) (let-go #'ignore) (done nil))
+        (places (library-ui--places)) (done nil))
     (cl-flet ((there (function)
                 (lambda (&rest arguments)
                   (when (buffer-live-p screen) (with-current-buffer screen (apply function arguments))))))
       (unwind-protect
-          (progn
-            (setq let-go (romacs-desktop-view-hold (romacs-desktop-view-current)))
-            (library-ui--reach-search)
-            (let ((text (string-trim
-                         (library-ui-search-read (or text (library-ui--screen-text before))
-                                                 (there #'library-ui--typed) (there #'library-ui--placeholder)))))
-              (unless (equal text (string-trim (library-ui--screen-text before))) (setq done text))))
-        (funcall let-go)
+          (romacs-desktop-view-hold
+           (romacs-desktop-view-current)
+           (lambda ()
+             (library-ui--reach-search)
+             (let ((text (string-trim
+                          (library-ui-search-read (or text (library-ui--screen-text before))
+                                                  (there #'library-ui--typed) (there #'library-ui--placeholder)))))
+               (unless (equal text (string-trim (library-ui--screen-text before))) (setq done text)))))
         (unless done (funcall (there #'library-ui--back) before places)))
       (when done (funcall (there #'library-ui--typed) done nil)))))
 
@@ -576,7 +576,7 @@ that: its keys are the search's."
 (defun library-ui--search-typed ()
   "Show that this screen's search is typed, or no more."
   ;; What only a search that has ended says (`library-ui--none').
-  (setq buffer-invisibility-spec (if romacs-ui-field-reading '(t library-ui-search) '(t)))
+  (setq buffer-invisibility-spec (if romacs-ui-field-readings '(t library-ui-search) '(t)))
   (romacs-list-highlight))
 
 (defun library-ui--none ()

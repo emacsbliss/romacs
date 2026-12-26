@@ -99,18 +99,21 @@ of MODE.  REFRESH is the command named to try again when FILL fails."
   romacs-desktop-view--recipe)
 
 (defvar-local romacs-desktop-view--held nil
-  "The recipe this buffer is saved by while something is typed over it, or nil.")
+  "The recipes this buffer is saved by while something is typed over it, each
+in a list of its own, the last one first; or nil.")
 
-(defun romacs-desktop-view-hold (recipe)
-  "Save this buffer by RECIPE, what `romacs-desktop-view-current' said of it,
-whatever it shows meanwhile, until the function this returns is called; within
-another hold that one goes on then.  A recipe still to be read is kept, and
-read by no `romacs-desktop-view-refill' until after."
-  (let ((buffer (current-buffer)) (outer romacs-desktop-view--held))
-    (setq romacs-desktop-view--held recipe)
-    (lambda ()
+(defun romacs-desktop-view-hold (recipe function)
+  "Call FUNCTION, this buffer meanwhile saved by RECIPE, what
+`romacs-desktop-view-current' said of it, whatever it shows.  A recipe still
+to be read is kept, and read by no `romacs-desktop-view-refill' until after.
+Other holds, whichever ends first, go on."
+  (let ((buffer (current-buffer)) (hold (list recipe)))
+    (unwind-protect
+        (progn (push hold romacs-desktop-view--held)
+               (funcall function))
       (when (buffer-live-p buffer)
-        (with-current-buffer buffer (setq romacs-desktop-view--held outer))))))
+        (with-current-buffer buffer
+          (setq romacs-desktop-view--held (delq hold romacs-desktop-view--held)))))))
 
 (defun romacs-desktop-view-settle ()
   "Drop this buffer's recipe, its view now showing the data, unless held."
@@ -178,7 +181,7 @@ What it was a view of stays its recipe."
 (defun romacs-desktop-view-current ()
   "This buffer's recipe: the one it is still read by or held at, else its live
 state's, asked for with point where a window that shows it has it."
-  (or romacs-desktop-view--recipe romacs-desktop-view--held
+  (or romacs-desktop-view--recipe (caar romacs-desktop-view--held)
       (save-excursion
         (when-let* ((window (get-buffer-window nil t))) (goto-char (window-point window)))
         (funcall (romacs-desktop-view--of-mode :save)))))

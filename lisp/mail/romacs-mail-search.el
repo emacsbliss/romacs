@@ -26,6 +26,7 @@
 (require 'romacs-mail-find)
 (require 'romacs-mail-search-format)
 (require 'romacs-mail-search-state)
+(require 'romacs-mail-search-typing)
 (require 'romacs-working)
 (require 'romacs-rows)
 (require 'romacs-list-rows)
@@ -69,9 +70,6 @@ a list while asked, that ask's own, or `none'.")
   "Threads a search shows while its query is typed: the newest.")
 (defvar-local romacs-mail-search--follower nil
   "Function called as `romacs-mail-search--state' changes while a query is typed.")
-(defvar romacs-mail-search--preview nil
-  "The search buffer shown while a query is typed, for the search to keep.")
-
 (defvar-local romacs-mail-search--before nil "How the list was before a filter that was given up, as a recipe has it.")
 
 ;;; Rows read, and why they matched
@@ -671,97 +669,65 @@ persists in the image, as `romacs-option-save' does."
 
 ;;; Searching as the query is typed
 
-(defun romacs-mail-search--way-back (window)
-  "A function that shows in WINDOW what it shows now, where it is now."
-  (let ((buffer (window-buffer window)) (start (window-start window)) (at (window-point window)))
-    ;; A page writes only what changed of it while it is out of sight.
-    (when (buffer-local-value 'romacs-ui-field-reach-function buffer)
-      (with-current-buffer buffer (setq start (copy-marker start) at (copy-marker at))))
-    (lambda ()
-      (when (and (window-live-p window) (buffer-live-p buffer))
-        (unless (eq (window-buffer window) buffer) (set-window-buffer window buffer))
-        (set-window-start window start t)
-        (set-window-point window at)))))
-
-(defun romacs-mail-search--show-preview (preview window field)
-  "Show PREVIEW, a list whose rows are there, in WINDOW, unless it does.
-With FIELD, the one the query is typed in stays where it is, over the rows."
-  (when (and (window-live-p window) (not (eq (window-buffer window) preview)))
-    (let ((place (and field (romacs-ui-field-place window))))
-      (set-window-buffer window preview)
+(defun romacs-mail-search--show-preview (typing)
+  "Show the preview of TYPING, whose rows are there, unless its window does, or
+is for something else.  A field stays where it is, over the rows."
+  (let* ((window (romacs-mail-search-typing-window typing)) (field (romacs-mail-search-typing-field typing))
+         (place (and field (romacs-ui-field-place window))) (preview (romacs-mail-search-typing-preview typing)))
+    (when (romacs-mail-search-typing-show typing preview)
       (with-current-buffer preview
         (when field (romacs-list-rows-frame 'head (romacs-ui-field-again place window)))
         (romacs-mail-search--fit-columns)
         (romacs-list-rows-redraw)
         (set-window-start window (point-min) t)))))
 
-(defun romacs-mail-search--typed (query preview window field)
-  "Have PREVIEW, a list, show what QUERY finds as typed so far in this
-minibuffer, or nothing of an empty one.  WINDOW shows it from its first answer
-on, with FIELD at its top.  A page with that field stays until there are
-threads."
+(defun romacs-mail-search--typed (typing query)
+  "Show what QUERY finds, as TYPING has it so far in this minibuffer, from its
+first answer on, or nothing of an empty one.  A page with the field stays
+until there are threads."
   (let ((minibuffer (current-buffer)))
-    (with-current-buffer preview
+    (with-current-buffer (romacs-mail-search-typing-list typing #'romacs-mail-search-mode)
       (romacs-mail-search--follow
        minibuffer
        (lambda ()
-         (unless (and field (eql 0 (romacs-mail-search-state-total romacs-mail-search--state)))
-           (romacs-mail-search--show-preview preview window field))))
-      (if (string-empty-p query) (romacs-mail-search--become (romacs-mail-search-state-dropped romacs-mail-search--state))
-        (romacs-mail-search--run query nil t)))))
+         (unless (and (romacs-mail-search-typing-field typing)
+                      (eql 0 (romacs-mail-search-state-total romacs-mail-search--state)))
+           (romacs-mail-search--show-preview typing))))
+      (if (not (string-empty-p query)) (romacs-mail-search--run query nil t)
+        (romacs-mail-search--become (romacs-mail-search-state-dropped romacs-mail-search--state))
+        (romacs-mail-search-typing-back typing)))))
 
 (defun romacs-mail-search-read (prompt &optional initial)
   "Read a query with PROMPT (INITIAL its start), showing its threads as it
 is typed in the window it was asked from.  Where that shows a page with a
 field it is typed there, and the page stays until threads are found.  The
 list is left for `romacs-mail-search' to keep, and the window put back."
-  (let* ((window (selected-window)) (page (current-buffer)) (back (romacs-mail-search--way-back window))
-         (recipe (and romacs-ui-field-reach-function (romacs-desktop-view-current))) (field (romacs-ui-field-reach))
-         (let-go #'ignore) (preview nil) (done nil))
-    (when (buffer-live-p romacs-mail-search--preview) (kill-buffer romacs-mail-search--preview))
-    (cl-flet ((typed (query)
-                (when (window-live-p window)
-                  (unless (buffer-live-p preview)
-                    (setq preview (generate-new-buffer "*romacs-mail-search*"))
-                    (with-current-buffer preview (romacs-mail-search-mode))
-                    (when field
-                      (romacs-ui-field-read-in preview (buffer-local-value 'romacs-ui-field-reading page))))
-                  (romacs-mail-search--typed query preview window field)
-                  (when (string-empty-p query) (funcall back)))))
-      (unwind-protect
-          (prog1 (if (not field) (romacs-mail-read-query prompt initial #'typed t)
-                   (setq let-go (romacs-desktop-view-hold recipe))
-                   (romacs-mail-read-query prompt initial #'typed t t))
-            (setq done t romacs-mail-search--preview preview))
-        (funcall back)
-        (funcall let-go)
-        (when (and field (buffer-live-p page)) (with-current-buffer page (romacs-desktop-view-refill)))
-        (if done (romacs-ui-field-read-in preview nil)
-          (when (buffer-live-p preview) (kill-buffer preview)))))))
+  (romacs-mail-search-typing-read
+   (lambda (typing)
+     (romacs-mail-read-query prompt initial (apply-partially #'romacs-mail-search--typed typing) t
+                             (romacs-mail-search-typing-field typing)))))
 
 (defun romacs-mail-search--adopt-preview (query name)
   "The list shown while QUERY was typed, named NAME and showing all of
 QUERY's threads, or nil when there is none to keep.  What it shows of another
 query is only what is painted until the answer comes."
-  (let ((preview romacs-mail-search--preview))
-    (setq romacs-mail-search--preview nil)
-    (when (buffer-live-p preview)
-      (if (get-buffer name)
-          (progn (kill-buffer preview) nil)
-        (with-current-buffer preview
-          (setq romacs-mail-search--follower nil)
-          (romacs-list-rows-frame 'head nil)
-          (let ((state (romacs-mail-search-state-adopted romacs-mail-search--state query)))
-            (unless state
-              ;; The daemon goes on keeping this list's rows in the one place.
-              (let ((slot romacs-mail-search--slot))
-                (romacs-mail-search-mode)
-                (setq romacs-mail-search--slot slot)))
-            (romacs-mail-search--become (or state (romacs-mail-search-state-new :base query)))
-            (rename-buffer name)
-            (when (or (null state) (romacs-mail-search-state-partial state))
-              (romacs-mail-search--run query))))
-        preview))))
+  (when-let* ((preview (romacs-mail-search-typing-take)))
+    (if (get-buffer name)
+        (progn (kill-buffer preview) nil)
+      (with-current-buffer preview
+        (setq romacs-mail-search--follower nil)
+        (romacs-list-rows-frame 'head nil)
+        (let ((state (romacs-mail-search-state-adopted romacs-mail-search--state query)))
+          (unless state
+            ;; The daemon goes on keeping this list's rows in the one place.
+            (let ((slot romacs-mail-search--slot))
+              (romacs-mail-search-mode)
+              (setq romacs-mail-search--slot slot)))
+          (romacs-mail-search--become (or state (romacs-mail-search-state-new :base query)))
+          (rename-buffer name)
+          (when (or (null state) (romacs-mail-search-state-partial state))
+            (romacs-mail-search--run query))))
+      preview)))
 
 ;;;###autoload
 (defun romacs-mail-search (query)

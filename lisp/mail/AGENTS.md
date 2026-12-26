@@ -6,7 +6,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 - `lisp/mail/romacs-mail.el` owns options, `romacs-mail-account` expansion to
   wire JSON, the non-blocking socket (`romacs-mail-runtime.el` says where) and the read-only SQLite connection.
-  Modes with `romacs-mail-keep-index-open` can still page rows after disconnect.
+  Modes with `romacs-mail-keep-index-open` can still page rows after disconnect, but not a search's that the daemon keeps by number.
 - `lisp/mail/romacs-mail-look.el` owns `romacs-mail-glyphs`, dates, sender names, match marks,
   tag chips, notices and theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar.
   `romacs-mail-author-palette` separates senders of one hue in a thread.
@@ -18,7 +18,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   `count`, daemon Tags and accounts: news replaces the section it is about; a saved search's `:key`
   works under `j` (a popup of the searches), never as a top-level key.
 - `lisp/mail/romacs-mail-search.el` pages threads in `romacs-list-rows-mode`, rows drawn by `lisp/mail/romacs-mail-search-format.el`; `lisp/mail/romacs-mail-search-state.el` has what it is asked and shows as one value.
-  `s` previews as typed: over the home's field until threads are found and then the list's, else over the header line. `/` and `l` filter, `L` clears. `lisp/mail/romacs-mail-find.el` reads queries
+  `s` previews as typed (`lisp/mail/romacs-mail-search-typing.el`: its window, page and preview as one value): over the home's field until threads are found and then the list's, else over the header line. `/` and `l` filter, `L` clears. `lisp/mail/romacs-mail-find.el` reads queries
   (`addresses`, `tag:`, `date:`), cutting them only as `tokenize` in `crates/romacs-mail/src/query/parser.rs` does, holds the index's tags and folders, and shares chips and hits with the tree.
 - `lisp/mail/romacs-mail-show.el` opens single messages flat, others per `romacs-mail-thread-view`, and fetches `part`.
   `lisp/mail/romacs-mail-message.el` owns tags, headings, cached `mm-decode`/EPG bodies and folds.

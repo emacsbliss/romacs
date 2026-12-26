@@ -290,10 +290,11 @@ columns wide."
                        (unless (library-ui-uneven-p)
                          (floor (* (library-ui-search--inner width) (library-ui-scale)))))))
     (setq library-ui-search--count counted)
-    (when-let* ((minibuffer (cdr romacs-ui-field-reading)) ((buffer-live-p minibuffer)))
-      (with-current-buffer minibuffer
-        (setq library-ui-search--count counted)
-        (romacs-ui-field-draw-note)))))
+    (pcase-dolist (`(,_ . ,minibuffer) romacs-ui-field-readings)
+      (when (buffer-live-p minibuffer)
+        (with-current-buffer minibuffer
+          (setq library-ui-search--count counted)
+          (romacs-ui-field-draw-note))))))
 
 (defun library-ui-search--draw-text (text)
   "Draw TEXT, the input, as the search line has it, and return the columns of

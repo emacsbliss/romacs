@@ -25,24 +25,26 @@
 
 ;;;; Where one types
 
-(defvar-local romacs-ui-field-reading nil
-  "Where this buffer's field is typed in: (WINDOW . MINIBUFFER), WINDOW being
-the one whose field that is over; or nil.")
+(defvar-local romacs-ui-field-readings nil
+  "Where this buffer's field is typed in, the last first: (WINDOW . MINIBUFFER)
+each, WINDOW being the one whose field that is over; or nil.")
 
 (defvar-local romacs-ui-field-reading-hook nil
   "Run in a buffer once its field is typed in, and once it no longer is.")
 
-(defun romacs-ui-field-read-in (buffer reading)
-  "Have BUFFER show that its field is typed in at READING, or no more."
+(defun romacs-ui-field-read-in (buffer reading &optional done)
+  "Have BUFFER show that its field is typed in at READING, a pair as in
+`romacs-ui-field-readings', or, when DONE, no more there."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (setq romacs-ui-field-reading reading)
+      (setq romacs-ui-field-readings (delete reading romacs-ui-field-readings))
+      (unless done (push reading romacs-ui-field-readings))
       (run-hooks 'romacs-ui-field-reading-hook)
       (force-mode-line-update))))
 
 (defun romacs-ui-field-typed-p (window)
   "Whether the field of WINDOW, which shows this buffer, is typed in."
-  (and window (eq window (car romacs-ui-field-reading))))
+  (and window (assq window romacs-ui-field-readings) t))
 
 (defun romacs-ui-field-place (window)
   "Where the field at the top of WINDOW's buffer is, or nil if out of sight."
@@ -84,11 +86,10 @@ typed stays where it is.  Of no PLACE it is one across the window."
 (defun romacs-ui-field-keys (face)
   "The keys of what is typed over the selected window, in FACE, for its header
 line; nil without that, and while another prompt is over it."
-  (pcase romacs-ui-field-reading
-    ((and `(,(pred (eq (selected-window))) . ,minibuffer)
-          (guard (when-let* ((active (active-minibuffer-window))) (eq minibuffer (window-buffer active)))))
-     (with-current-buffer minibuffer
-       (romacs-key-hints-after " " (romacs-ui-field--ask :keys) face)))))
+  (when-let* ((active (active-minibuffer-window)) (minibuffer (window-buffer active))
+              ((eq (selected-window) (car (rassq minibuffer romacs-ui-field-readings)))))
+    (with-current-buffer minibuffer
+      (romacs-key-hints-after " " (romacs-ui-field--ask :keys) face))))
 
 ;;;; How it is drawn
 
@@ -284,8 +285,9 @@ functions, each called in the minibuffer and each optional:
           either is painted
 
 Whoever shows another buffer in the window meanwhile tells that of the read
-\(`romacs-ui-field-read-in'), which ends in both."
-  (let* ((end #'ignore) (window (selected-window)) (buffer (current-buffer)) (romacs-complete-count-format nil)
+\(`romacs-ui-field-read-in'), and of its end."
+  (let* ((end #'ignore) (window (selected-window)) (buffer (current-buffer)) (reading nil)
+         (romacs-complete-count-format nil)
          ;; Another prompt over this one has its own keys.
          (prompted (lambda (_frame) (romacs-ui-field--new-keys window))))
     (add-hook 'window-buffer-change-functions prompted)
@@ -300,12 +302,12 @@ Whoever shows another buffer in the window meanwhile tells that of the read
               ;; The magnifier as the field has it, not as a prompt's words.
               (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
                            'face '(:inherit romacs-ui-accent :weight normal))
-              (romacs-ui-field-read-in buffer (cons window (current-buffer)))
+              (romacs-ui-field-read-in buffer (setq reading (cons window (current-buffer))))
               (setq end (romacs-ui-field--follow window)))
           (completing-read (romacs-ui-field--prompt) table nil nil text history))
       (remove-hook 'window-buffer-change-functions prompted)
-      (funcall end)
-      (romacs-ui-field-read-in buffer nil))))
+      (romacs-ui-field-read-in buffer reading t)
+      (funcall end))))
 
 (provide 'romacs-ui-field-read)
 ;;; romacs-ui-field-read.el ends here

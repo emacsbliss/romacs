@@ -326,6 +326,95 @@ page stays until something is, and the cursor is after a query had again."
   (set-window-buffer (selected-window) buffer)
   (romacs--run-window-change-functions))
 
+(defmacro romacs-mail-home-tests--with-search (&rest body)
+  "Run BODY on Mail's home in WINDOW, the one there is, its tags `mid' and `work'.
+\(search KEYS DO ...) types a search by KEYS, where <f5> waits until its list is
+there and each <f6> does the next DO, a function.  An error ends no search: the
+rest of KEYS would go, and the prompt wait for ever."
+  (declare (indent 0))
+  `(let ((romacs-mail-find-live-delay 0) (romacs-mail-query-history nil) (enable-recursive-minibuffers t)
+         (romacs-mail--tag-counts '(("mid" . 1) ("work" . 2))))
+     (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+       (save-window-excursion
+         (delete-other-windows)
+         (romacs-mail)
+         (should (romacs-mail-tests--wait (lambda () (and (romacs-mail-connected-p) (romacs-mail-status)))))
+         (setq romacs-mail--tag-counts '(("mid" . 1) ("work" . 2)))
+         (romacs-mail-home--draw)
+         (let ((window (selected-window)) (home (current-buffer)) (dos nil) (wrong nil))
+           (cl-labels ((preview () (get-buffer "*romacs-mail-search*"))
+                       (found () (and (preview) (with-current-buffer (preview) (romacs-list-shown-rows))))
+                       (key (do) (lambda () (interactive) (condition-case err (funcall do) (error (push err wrong)))))
+                       (search (keys &rest does)
+                         ;; One within another has its keys in the same map.
+                         (setq dos (append does dos))
+                         (minibuffer-with-setup-hook
+                             (lambda ()
+                               (local-set-key [f5] (key (lambda () (should (romacs-mail-tests--wait #'found)))))
+                               (local-set-key [f6] (key (lambda () (funcall (pop dos))))))
+                           (condition-case nil (execute-kbd-macro (kbd keys)) (quit nil)))
+                         (should-not wrong))
+                       (left () (list (preview) (buffer-local-value 'romacs-desktop-view--held home)
+                                      (with-current-buffer home (romacs-ui-field-typed-p window)))))
+             (ignore #'search #'left)
+             ,@body))))))
+
+;; Red when what the user showed there is replaced, or a list, a hold or a
+;; reading outlives a search whose window or list went its own way.
+(ert-deftest romacs-mail-home-a-search-ends-whole-whatever-became-of-its-window ()
+  (romacs-mail-home-tests--with-search
+    (cl-flet ((ended (buffer) (should (equal (cons (window-buffer window) (left)) (list buffer nil nil nil)))
+                     (set-window-dedicated-p window nil)
+                     (set-window-buffer window home)))
+      ;; It shows another buffer, before threads are found and after.
+      (search "s <f6> x <f5> C-g" (lambda () (set-window-buffer window "*Messages*")))
+      (ended (get-buffer "*Messages*"))
+      (search "s x <f5> <f6> y <f5> C-g" (lambda () (set-window-buffer window "*Messages*")))
+      (ended (get-buffer "*Messages*"))
+      ;; It may show no other, from the start or since the list shows.
+      (set-window-dedicated-p window t)
+      (search "s x <f5> <f6> C-g" (lambda () (should (eq (window-buffer window) home))))
+      (ended home)
+      (search "s x <f5> <f6> C-g" (lambda () (should (eq (window-buffer window) (preview))) (set-window-dedicated-p window t)))
+      (should (window-dedicated-p window))
+      (ended home)
+      (search "s x <f5> <f6> C-g" (lambda () (kill-buffer (preview))))
+      (ended home)
+      (search "s x <f5> <f6> RET" (lambda () (kill-buffer (preview))))
+      (ended (get-buffer "*romacs-mail-search: x*")))))
+
+;; Red when Home comes back on the tag that was put before the selected one.
+(ert-deftest romacs-mail-home-a-search-leaves-its-item-selected ()
+  (romacs-mail-home-tests--with-search
+    (romacs-page-goto 'tags "tag:work")
+    (search "s x <f5> <f6> C-g"
+            (lambda ()
+              (with-current-buffer home
+                (setq romacs-mail--tag-counts '(("mid" . 1) ("urgent" . 1) ("work" . 2)))
+                (romacs-mail-home--draw))))
+    (should (string-search "urgent" (buffer-string)))
+    (should (equal (romacs-page-selected-name window) '(tags "tag:work")))))
+
+;; Red when a search in a second window ends the first one's too: its keys, what
+;; it is saved by, or that its field is typed in.
+(ert-deftest romacs-mail-home-a-search-within-another-leaves-that-one ()
+  (romacs-mail-home-tests--with-search
+    (let ((two (split-window)) (seen nil))
+      (cl-flet ((look () (push (with-current-buffer home
+                                 (list (romacs-ui-field-typed-p window) (romacs-ui-field-typed-p two) (and romacs-desktop-view--held t)
+                                       (and (with-selected-window window (romacs-ui-field-keys nil)) t)))
+                               seen)))
+        (dolist (end '("C-g" "RET"))
+          (set-window-buffer two home)
+          (search "s <f6> <f6> <f6> C-g" #'look
+                  (lambda ()
+                    (with-selected-window two
+                      (search (concat "s <f6> x <f5> " end) #'look)))
+                  #'look)
+          (should (equal (nreverse seen) '((t nil t t) (t t t nil) (t nil t t))))
+          (setq seen nil)
+          (should (equal (left) '(nil nil nil))))))))
+
 (ert-deftest romacs-mail-home-asks-again-once-shown-or-after-a-burst ()
   "Mail that changes while the view is covered is counted when it shows, and
 several changes at once are one round of counts and tags."

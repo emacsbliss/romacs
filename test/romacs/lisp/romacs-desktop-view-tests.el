@@ -242,10 +242,11 @@ the second quits (crates/romacs-vm-gui/tests/quit_in_host_lisp.rs)."
       (warm-restart--activate)
       (romacs-desktop-view-tests--show buffer)
       (with-current-buffer buffer
-        (let ((let-go (romacs-desktop-view-hold (romacs-desktop-view-current))))
-          (call-interactively (key-binding "g"))
-          (should (length= romacs-desktop-view-tests--filled 1))
-          (funcall let-go))
+        (romacs-desktop-view-hold
+         (romacs-desktop-view-current)
+         (lambda ()
+           (call-interactively (key-binding "g"))
+           (should (length= romacs-desktop-view-tests--filled 1))))
         (call-interactively (key-binding "g"))
         (should (length= romacs-desktop-view-tests--filled 2))))))
 

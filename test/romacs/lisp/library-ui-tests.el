@@ -800,6 +800,27 @@ cursor is on."
       (should (equal seen '((nil t) (nil t))))
       (should (library-ui-tests--boxed-p one)))))
 
+;; Defect: a search in a second window ends the first one's: its keys, that it is
+;; typed in, or what a restart meanwhile saves.
+(ert-deftest library-ui-a-search-within-another-leaves-that-one ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (library-ui-tests--keys "/ type:book RET")
+    (let* ((enable-recursive-minibuffers t) (screen (current-buffer)) (one (selected-window)) (two (split-window-below))
+           (recipe (romacs-desktop-view-current)) (seen nil))
+      (cl-flet ((look () (push (with-current-buffer screen
+                                 (list (romacs-ui-field-typed-p one) (romacs-ui-field-typed-p two)
+                                       (equal (romacs-desktop-view-current) recipe)
+                                       (and (with-selected-window one (romacs-ui-field-keys nil)) t)))
+                               seen)))
+        (minibuffer-with-setup-hook
+            (:append (lambda ()
+                       (local-set-key [f5] (lambda () (interactive) (look)))
+                       (local-set-key [f6] (lambda () (interactive)
+                                             (with-selected-window two (library-ui-tests--keys "/ SPC 0 1 <f5> C-g"))))))
+          (library-ui-tests--keys "/ SPC 0 2 <f5> <f6> <f5> C-g"))
+        (should (equal (nreverse seen) '((t nil t t) (t t t nil) (t nil t t))))
+        (should-not (or (romacs-ui-field-typed-p one) romacs-desktop-view--held))))))
+
 ;; Defect: the header names keys that do nothing, as TAB with nothing to complete;
 ;; or the page such as are now typed, or no more once the search is closed.
 (ert-deftest library-ui-a-search-says-what-can-be-pressed ()

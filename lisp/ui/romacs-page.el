@@ -625,6 +625,20 @@ point's own under nil."
   (cons (cons nil (romacs-page--place (point)))
         (mapcar (lambda (window) (cons window (romacs-page--place (window-point window)))) (get-buffer-window-list nil nil t))))
 
+(defun romacs-page-view (window)
+  "Where WINDOW shows this page, for `romacs-page-view-back'."
+  (cl-flet ((spot (at) (cons (romacs-page--place at) (copy-marker at))))
+    (list (spot (window-point window)) (spot (window-start window)))))
+
+(defun romacs-page-view-back (window view)
+  "Have WINDOW, which shows this page, show it where VIEW has it: on the same
+items, however the page changed meanwhile, as when that does in sight."
+  (cl-flet ((now (spot) (if (car spot) (romacs-page--back (car spot) (marker-position (cdr spot)) (point-min) (point-max))
+                          (cdr spot))))
+    (pcase-let ((`(,point ,start) view))
+      (set-window-start window (now start) t)
+      (set-window-point window (now point)))))
+
 (defun romacs-page-goto-from (places key id)
   "Move to the item of the section KEY that ID names, for one that came late:
 point, and each window, that is still where PLACES (`romacs-page-places')
