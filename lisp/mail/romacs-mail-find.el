@@ -528,8 +528,7 @@ be long, is said after the input, which stays where it was."
 
 (defconst romacs-mail-find--plain
   (format "\\`-?\\(?:%s:\\)?[[:alnum:]][[:alnum:]._@+/-]*\\*?\\'" (regexp-opt romacs-mail-find--fields t))
-  "What matches a word, or a key with one, that is a term of its own whatever is
-beside it.")
+  "A single term that can stand beside others without grouping.")
 
 (defun romacs-mail-find--plain-p (query)
   "Whether QUERY is nothing but plain terms, blanks between them."
@@ -538,16 +537,17 @@ beside it.")
                  (split-string query " " t))))
 
 (defun romacs-mail-find--torn-p (query)
-  "Whether a bracket in QUERY, out of quotes, closes none that it opened."
-  (let ((depth 0))
-    (seq-some (lambda (char) (pcase char (?\( (cl-incf depth) nil) (?\) (< (cl-decf depth) 0))))
-              (replace-regexp-in-string "\"\\(?:[^\"\\]\\|\\\\\\(?:.\\|\n\\)\\)*\"" "" query))))
+  "Whether QUERY has an unmatched quote or parenthesis."
+  (let ((depth 0) (at 0) next)
+    (while (and at (>= depth 0) (setq next (string-match-p "[()\"]" query at)))
+      (if (eq (aref query next) ?\")
+          (setq at (romacs-mail-find--quote-end query next))
+        (cl-incf depth (if (eq (aref query next) ?\() 1 -1))
+        (setq at (1+ next))))
+    (or (null at) (/= depth 0))))
 
 (defun romacs-mail-find--in-brackets (query)
-  "QUERY as a part of one that all of its parts narrow: in brackets, but for
-plain terms, which mean the same without.  One that would end these brackets
-itself, as `a) or (b' would, is no part: the bracket that closes nothing is said
-before it, where nothing in it can open that one, for the daemon to refuse."
+  "Group QUERY unless plain.  Force refusal before a torn part can join another."
   (cond ((romacs-mail-find--plain-p query) query)
         ((romacs-mail-find--torn-p query) (concat ") " query))
         ((concat "(" query ")"))))
