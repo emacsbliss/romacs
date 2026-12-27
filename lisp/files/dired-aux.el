@@ -2412,21 +2412,20 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
 	to-dir (file-name-as-directory (expand-file-name to-dir)))
   (dired-fun-in-all-buffers from-dir nil
 			    #'dired-rename-subdir-1 from-dir to-dir)
-  ;; Update visited file name of all affected buffers
-  (let ((expanded-from-dir (expand-file-name from-dir))
-	(blist (buffer-list)))
-    (while blist
-      (with-current-buffer (car blist)
-	(if (and buffer-file-name
-		 (dired-in-this-tree-p buffer-file-name expanded-from-dir))
-	    (let ((modflag (buffer-modified-p))
-		  (to-file (replace-regexp-in-string
-			    (concat "^" (regexp-quote from-dir))
-			    to-dir
-			    buffer-file-name)))
-	      (set-visited-file-name to-file)
-	      (set-buffer-modified-p modflag))))
-      (setq blist (cdr blist)))))
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and buffer-file-name (dired-in-this-tree-p buffer-file-name from-dir))
+        (let ((modified (buffer-modified-p))
+              (to-file (concat to-dir (substring buffer-file-name (length from-dir)))))
+          ;; A member's synthetic name follows the directory.  Starting
+          ;; a new visit here would detach it from its archive.
+          (if (bound-and-true-p tar-superior-buffer)
+              (progn
+                (setq buffer-file-name to-file buffer-file-truename (abbreviate-file-name to-file))
+                (when (string-prefix-p from-dir default-directory)
+                  (setq default-directory (concat to-dir (substring default-directory (length from-dir))))))
+            (set-visited-file-name to-file)
+            (set-buffer-modified-p modified)))))))
 
 (defun dired-rename-subdir-1 (dir to)
   ;; Rename DIR to TO in headerlines and dired-subdir-alist, if DIR or
