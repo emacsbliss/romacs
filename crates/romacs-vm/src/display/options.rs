@@ -7,6 +7,16 @@ use romacs_display_protocol::px;
 use romacs_face::{LispGraph, NodeView};
 use romacs_layout_input::{BandStretches, CursorKinds, FaceHandle, FrameChrome, Hscroll, Row, TextSlice, UnderlineRules, WindowSnapshot};
 
+/// Only a reason to try the publication. Its bytes may be stale and
+/// AT need not even be a character boundary in them.
+fn long_line_at(bytes: &[u8], at: usize) -> bool {
+    let min = romacs_layout_input::Publication::MIN;
+    let left = at.saturating_sub(min);
+    let Some(before) = bytes.get(left..at) else { return false };
+    let start = memchr::memrchr(b'\n', before).map_or(left, |i| left + i + 1);
+    bytes.get(at..start + min).is_some_and(|rest| !rest.contains(&b'\n'))
+}
+
 impl Vm {
     /// BUFFER's text as display reads it, a unibyte buffer's through its
     /// mirror (`mirror_shown` brings that up to date).
@@ -422,12 +432,16 @@ impl Vm {
         -> Result<Option<(std::sync::Arc<WindowSnapshot>, usize)>> {
         use romacs_layout_input::Query;
         let Some(table) = table else { return Ok(None) };
-        if !matches!(q, Query::Rows { .. } | Query::PositionAt { .. } | Query::XOf { .. } | Query::RowEnd { .. }) { return Ok(None); }
+        let pos = match q {
+            Query::Rows { from: pos, .. } | Query::RowEnd { from: pos, .. }
+            | Query::PositionAt { row_start: pos, .. } | Query::XOf { pos } => pos,
+            _ => return Ok(None),
+        };
         let id = self.window(window)?.id;
         let state = &self.display_state;
         let Some(old) = state.previous.get(&id) else { return Ok(None) };
-        let min = romacs_layout_input::Publication::MIN;
-        if old.text.utf8.len() < min || old.wrap == romacs_layout_input::LineWrap::Truncate
+        if old.text.utf8.len() < romacs_layout_input::Publication::MIN || old.wrap == romacs_layout_input::LineWrap::Truncate
+            || !pos.checked_sub(state.base(id)).is_some_and(|at| long_line_at(old.text.utf8.as_bytes(), at))
             || state.segments(id).is_some() || !old.blocks.is_empty()
             || state.shown.get(&id).is_none_or(|s| s.region.is_some() || s.table != table.id()) {
             return Ok(None);
