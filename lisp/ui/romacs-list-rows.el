@@ -78,6 +78,7 @@ the mark, at once: what that needs has been asked for, and no quit comes."
         (let ((romacs-list-rows--printed printed)) (romacs-list-rows--insert page))
         (delete-region (romacs-list-rows--from) old)))
     (romacs-list-rows--arrive)
+    (when (eq romacs-list-rows--jump 'end) (setq romacs-list-rows--jump nil))
     (setq romacs-list-drawn-width width
           romacs-list-rows--printed printed
           romacs-list-rows--due nil
@@ -335,7 +336,7 @@ on ANCHOR's other side matches."
   (romacs-list-rows--cancel)
   (widen)
   (let ((draw (lambda () (romacs-list-rows--show anchor place :id id :gone gone :first first :around around :again again :seen seen)))
-        (done nil))
+        (retry (and id (cdr romacs-list-rows--due))) done)
     (setq romacs-list-rows--due (cons draw (or again (setq again draw))) romacs-list-rows--named nil)
     (when (eq romacs-list-rows--rests t) (setq romacs-list-rows--rests nil))
     (unwind-protect
@@ -366,7 +367,8 @@ on ANCHOR's other side matches."
       ;; Once the page is drawn, what follows it goes on.
       (cond ((or done (null romacs-list-rows--due)))
             ((eq romacs-list-rows--jump 'end) (romacs-list-rows--drop-jump))
-            (t (setq romacs-list-rows--rests t)))))
+            (t (when retry (setq romacs-list-rows--due (cons retry retry)))
+               (setq romacs-list-rows--rests t)))))
   (romacs-list-rows--schedule))
 
 (defun romacs-list-rows-show (source &optional view keep)
@@ -616,7 +618,6 @@ the other windows go to the rows they are on now, once those come."
     (setq romacs-list-rows--jump (and romacs-list-rows--ends (not romacs-list-rows--due) 'end))
     (romacs-list-rows--show
      end (lambda ()
-           (setq romacs-list-rows--jump nil)
            (if (eq end 'first) (romacs-list-rows--top)
              (romacs-list-rows--to-last)
              (romacs-list-rows--place (point)))
@@ -713,7 +714,6 @@ When the source has it no more, call GONE and stay, or show the first page."
                           (when romacs-list-rows--due ; One was before.
                             (setq romacs-list-rows--due (cons #'romacs-list-rows-redraw #'romacs-list-rows-redraw)))
                           (funcall gone))))
-           (unless romacs-list-rows--due (setq romacs-list-rows--jump nil))
            (funcall there)))))
 
 (defun romacs-list-rows--count-to (n)

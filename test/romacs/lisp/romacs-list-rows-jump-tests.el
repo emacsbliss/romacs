@@ -163,6 +163,24 @@ HEAD or none, LIMIT of them text at most."
             (romacs-list-rows-goto 1)
             (should (= (point) start))))))))
 
+(ert-deftest romacs-list-rows-a-landed-jump-leaves-the-next-redraw-alone ()
+  "The next command must not cancel a redraw as if it were the completed jump."
+  (romacs-list-rows-jump-tests--with 300 'vector nil nil 100
+    (romacs-list-rows-grow)
+    (let ((ask (romacs-rows-source-ask romacs-list-rows--source)) (deliver nil))
+      (setf (romacs-rows-source-ask romacs-list-rows--source)
+            (lambda (view anchor n land)
+              (if (eq (car-safe anchor) 'at) (progn (setq deliver land) 'ticket)
+                (funcall ask view anchor n land))))
+      (romacs-list-rows-goto 145)
+      (funcall deliver '(:rows [["id-00144" "found"]] :first 144 :last 144))
+      (should (equal (romacs-list-rows-jump-tests--text) "found"))
+      (setq deliver nil)
+      (romacs-list-rows-redraw)
+      (run-hooks 'pre-command-hook)
+      (funcall deliver '(:rows [["id-00144" "renewed"]] :first 144 :last 144))
+      (should (equal (romacs-list-rows-jump-tests--text) "renewed")))))
+
 ;;; What is cut short
 
 ;; Defect: a jump cut short as it counts its row, or reads its page, has moved
@@ -175,6 +193,17 @@ HEAD or none, LIMIT of them text at most."
      (lambda (on before after this other)
        (should (equal before after))
        (should (equal (list this other) on))))))
+
+(ert-deftest romacs-list-rows-a-cut-find-does-not-replace-a-refresh ()
+  "After quitting a find, the next refresh must update the original row."
+  (romacs-list-rows-jump-tests--with 300 'vector nil nil 100
+    (romacs-list-rows-goto 5)
+    (let ((source romacs-list-rows--source))
+      (romacs-rows-replace source (vconcat (cl-loop for i below 300 collect (vector (format "id-%05d" i) (format "new %d" i)))))
+      (cl-letf (((romacs-rows-source-ask source) (lambda (&rest _) (signal 'quit nil))))
+        (should (eq 'cut (condition-case nil (romacs-list-rows-find "id-00144" 144) (quit 'cut)))))
+      (romacs-list-rows-grow)
+      (should (equal (romacs-list-rows-jump-tests--text) "new 4")))))
 
 ;; Defect: a row deleted between its count and its page sends the jump to the first.
 (ert-deftest romacs-list-rows-a-jump-to-a-row-gone-stays ()
