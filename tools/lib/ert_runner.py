@@ -74,7 +74,7 @@ COMPANION_SUITES = {program: frozenset(f'romacs-agent-{name}-tests.el' for name 
     (AGENT_HOST, ('dead-host', 'dead-peer', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
     ('romacs-mcp', ('dead-host', 'dead-peer', 'launch', 'refusals', 'relay', 'results')))}
 COMPANION_SUITES[MAIL] = frozenset(('romacs-agent-mail-tests.el', *(
-    f'romacs-mail-{name}-tests.el' for name in ('cut', 'e2e', 'identity', 'place', 'place-window', 'search-field', 'seen'))))
+    f'romacs-mail-{name}-tests.el' for name in ('cut', 'e2e', 'identity', 'place', 'place-window', 'search-field', 'seen', 'show'))))
 # Each package of them, with where a program not beside the host may be.
 COMPANION_PACKAGES = (('romacs-mcp', 'on PATH', (AGENT_HOST, 'romacs-mcp')), (MAIL, f'in {MAIL_SETTING}', (MAIL,)))
 STORAGE_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
