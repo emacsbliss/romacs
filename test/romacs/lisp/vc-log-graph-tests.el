@@ -610,6 +610,26 @@ TARGET) once its files are listed, and the files."
             (should-not (seq-some (lambda (m) (string-match-p "signal\\|Log:" m)) said)))
         (kill-buffer buffer)))))
 
+(ert-deftest vc-log-graph-asked-for-again-is-current-and-keeps-its-place ()
+  "Also when its window showed something else meanwhile.  On the newest
+commit, its place is the newest."
+  (vc-log-graph-tests--with-repo
+    (dotimes (i 120) (vc-log-graph-tests--commit root "a.txt" (format "%d\n" i) (format "commit %d" i)))
+    (vc-log-graph-tests--in-log (save-window-excursion (vc-log-graph-show root nil "head"))
+      (dolist (step '((bury "commit 100" "newer" "commit 100") (stay "commit 100" "newest" "commit 100")
+                      (bury "newest" "latest" "latest") (stay "latest" "last" "last")))
+        (pcase-let ((`(,window ,from ,new ,at) step))
+          (vc-log-graph-tests--goto from)
+          (set-window-point (selected-window) (point))
+          (when (eq window 'bury) (switch-to-buffer "*scratch*"))
+          (vc-log-graph-tests--commit root "a.txt" new new)
+          (should (eq log (vc-log-graph-show root nil "head")))
+          (vc-log-graph-tests--settle log)
+          (should (eq log (window-buffer)))
+          (should (string-search new (buffer-string)))
+          (goto-char (window-point))
+          (should (string-search at (buffer-substring (pos-bol) (pos-eol)))))))))
+
 (ert-deftest vc-log-graph-goes-to-the-end-once-read ()
   (vc-log-graph-tests--with-repo
     (dotimes (i 120) (vc-log-graph-tests--commit root "a.txt" (format "%d\n" i) (format "commit %d" i)))

@@ -288,6 +288,12 @@ some sources give none, it is found as rows come."
 again in another session, or nil."
   (romacs-list-rows--spot (get-buffer-window nil t)))
 
+(defun romacs-list-rows-at-first-p ()
+  "Whether the list's window, or point without one, is on its first row."
+  (and (not (plist-get romacs-list-rows--ends :less))
+       (let ((window (get-buffer-window nil t)))
+         (<= (if window (romacs-list-rows--bol window) (pos-bol)) (romacs-list-rows--from)))))
+
 (defun romacs-list-rows--key (row)
   "The KEY of ROW, point's, where the source gives one for any row."
   (when-let* ((key (romacs-rows-source-key romacs-list-rows--source)))
