@@ -135,7 +135,7 @@ fn tile_edges_and_motion_agree_on_cut_and_short_titles() {
 /// A selection over the first character must not hide their padding.
 #[test]
 fn count_slots_inside_the_enclosing_boxes_and_limit_before_motion() {
-    let mut h = hosted_with(Some((1264, 680)));
+    let mut h = super::windowed();
     h.eval(r#"(progn (delete-other-windows) (erase-buffer)
         (dotimes (_ 48) (insert (make-string 24 ?a) "\n"))
         (put-text-property 1 (point-max) 'romacs-block

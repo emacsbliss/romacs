@@ -102,7 +102,7 @@ impl Lined<'_> {
 
 impl Rooms {
     /// Sides of a stack of boxes enclosing the same source position,
-    /// before the display lines for Rooms::of have been assembled.
+    /// before the display lines for `Rooms::of` have been assembled.
     #[must_use]
     pub fn enclosing(blocks: &[Block]) -> Sides {
         boxes(blocks, false).fold(Sides::default(), |sides, (_, block)| sides.and(block.room.pad).and(block.room.gap))

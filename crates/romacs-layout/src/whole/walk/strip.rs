@@ -33,7 +33,7 @@ fn subwindow(source: &WindowSnapshot, bytes: Range<usize>, width: u32) -> Window
         }.into(),
         width, height: 100_000, start_byte: 0, point_byte: source.point_byte.clamp(bytes.start, bytes.end) - bytes.start,
         bidi: bidi.with_inhibit_bpa(source.bidi.inhibit_bpa()).with_objects(source.bidi.objects().iter().filter_map(extract)),
-        chrome: WindowChrome { line_glyphs: [Some('…'), None], ..WindowChrome::default() },
+        chrome: WindowChrome { left_fringe: 1, right_fringe: 1, line_glyphs: [Some('…'), None], ..WindowChrome::default() },
         wrap: LineWrap::Truncate, hscroll: Hscroll::default(), vscroll_px: 0,
         images: source.images.iter().filter_map(|i| Some(InlineImage { byte: local(i.byte)?, ..*i })).collect(),
         stretches: source.stretches.iter().filter_map(|s| Some(Stretch { byte: local(s.byte)?, ..*s })).collect(),
@@ -72,17 +72,25 @@ impl Walk<'_> {
                         line: Range<usize>, shape: &StripShape) -> Result<(), String> {
         self.direct(frame, None);
         self.pen.shift = 0.0;
-        let cells = self.cells(line.start, shape);
+        let mut cells = self.cells(line.start, shape);
         let mut heights = vec![self.metrics[0].1; usize::from(shape.rows)];
         let mut scratch = (**frame).clone();
-        for cell in &cells {
-            let (height, _) = cell.draw(self.chrome, &mut FrameGlyphBuilder::new(&mut scratch), resolver, no_font, 0.0)?;
+        for cell in &mut cells {
+            // A window with fringes can use every pixel for text. Only
+            // if it truncated do we need an in-text mark and a new height.
+            let mut probe = FrameGlyphBuilder::new(&mut scratch);
+            let (mut height, cut, _) = cell.draw(self.chrome, &mut probe, resolver, no_font, 0.0)?;
+            if cut {
+                cell.window.chrome.left_fringe = 0;
+                cell.window.chrome.right_fringe = 0;
+                height = cell.draw(self.chrome, &mut probe, resolver, no_font, 0.0)?.0;
+            }
             heights[cell.band] = heights[cell.band].max(height);
         }
         let point = self.chrome.snapshot.point_byte;
         for cell in &cells {
             let y = self.pen.y + f32::from(shape.pad.top) + heights[..cell.band].iter().sum::<f32>();
-            let (_, cursor) = cell.draw(self.chrome, frame, resolver, no_font, y)?;
+            let (_, _, cursor) = cell.draw(self.chrome, frame, resolver, no_font, y)?;
             if (line.start + cell.start..=line.end).contains(&point) && let Some(rect) = cursor {
                 self.tile_cursor(cell, y, rect, point == line.end);
             }
@@ -96,8 +104,9 @@ impl Walk<'_> {
 
     fn tile_cursor(&mut self, cell: &Cell, y: f32, rect: CursorRect, at_eol: bool) {
         let (x, dy, width, height, ascent, mut glyph, rtl) = rect;
-        let width = width.min(cell.width);
         let origin = cell.left + cell.inset;
+        let mut width = width.min(cell.width);
+        if glyph.is_none() { width = width.min((cell.left + cell.width - origin - x).max(1.0)); }
         let x = (origin + x).clamp(cell.left, cell.left + cell.width - width);
         if let Some(glyph) = &mut glyph {
             glyph.x += origin;
@@ -114,7 +123,7 @@ impl Walk<'_> {
 
 impl Cell {
     fn draw(&self, outer: &Chrome<'_>, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver, no_font: &NoFont, y: f32)
-        -> Result<(f32, Option<CursorRect>), String> {
+        -> Result<(f32, bool, Option<CursorRect>), String> {
         let left = outer.area.x + self.left;
         let clip = Rect::new(left, outer.area.y, self.width, outer.area.height);
         frame.set_draw_context(outer.window, GlyphRowRole::Text, Some(clip));
@@ -127,6 +136,7 @@ impl Cell {
             FrameGlyph::Char { byte: Some(b), .. } | FrameGlyph::Shaped { byte: Some(b), .. } => *b += offset,
             _ => {}
         });
-        Ok((end.rows[0].height, cursor))
+        let cut = end.point.is_some_and(|p| p.truncated_left || p.truncated_right);
+        Ok((end.rows[0].height, cut, cursor))
     }
 }
