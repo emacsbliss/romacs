@@ -61,27 +61,47 @@ Call in a worker.  Return a result plist or signal a user error for bad input."
     (romacs-agent-research-search--read
      db (plist-get request :id) (or (plist-get request :offset) 0))))
 
-(defun romacs-agent-research-search--excerpt (pattern field)
-  "Return context around the first literal PATTERN in FIELD, if present."
-  (let* ((case-fold-search t)
-         (at (string-match-p pattern field)))
-    (when at
-      (let ((start (max 0 (- at 40))))
-        (substring field start (min (length field) (+ start 200)))))))
+(defun romacs-agent-research-search--match (pattern text evidence)
+  "Return (FIELD . POSITION) for the first match of PATTERN in TEXT or EVIDENCE."
+  (let ((case-fold-search t))
+    (or (when-let* ((at (string-match-p pattern text))) (cons text at))
+        (when-let* ((at (string-match-p pattern evidence))) (cons evidence at)))))
 
-(defun romacs-agent-research-search--hit (row pattern)
-  "Return a search item when ROW matches PATTERN in either field."
-  (pcase-let* ((`(,id ,kind ,text ,evidence ,successor) row)
-               (excerpt (or (romacs-agent-research-search--excerpt pattern text)
-                            (romacs-agent-research-search--excerpt pattern evidence))))
-    (when excerpt
-      (append (list :id id :kind kind :excerpt excerpt)
+(defun romacs-agent-research-search--excerpt (text match)
+  "Return context around MATCH, or the start of TEXT for a historical hit."
+  (let ((field (or (car match) text))
+        (start (max 0 (- (or (cdr match) 0) 40))))
+    (substring field start (min (length field) (+ start 200)))))
+
+(defun romacs-agent-research-search--prior-match (db prior pattern)
+  "Walk back from PRIOR in DB to the newest entry matching PATTERN."
+  (let (matched)
+    (while (and prior (not matched))
+      (pcase-let ((`(,text ,evidence ,previous)
+                   (car (sqlite-select db "SELECT text,evidence,supersedes FROM entries WHERE id=?"
+                                       (list prior)))))
+        (if (romacs-agent-research-search--match pattern text evidence)
+            (setq matched prior)
+          (setq prior previous))))
+    matched))
+
+(defun romacs-agent-research-search--hit (db row pattern)
+  "Return ROW's item if it or a predecessor in DB matches PATTERN."
+  (pcase-let* ((`(,id ,kind ,text ,evidence ,successor ,prior) row)
+               (match (romacs-agent-research-search--match pattern text evidence))
+               (source (and (not match) prior
+                            (romacs-agent-research-search--prior-match db prior pattern))))
+    (when (or match source)
+      (append (list :id id :kind kind :excerpt (romacs-agent-research-search--excerpt text match))
+              (when source (list :matchedId source))
               (when successor (list :supersededBy successor))))))
 
 (defun romacs-agent-research-search--search (db pattern cursor history)
   "Stream matches for PATTERN from DB, resuming after CURSOR within HISTORY."
   (let ((rows (sqlite-select
-               db (concat "SELECT e.id,e.kind,e.text,e.evidence,s.id FROM entries e
+               db (concat "SELECT e.id,e.kind,e.text,e.evidence,s.id,"
+                          (if history "NULL" "e.supersedes")
+                          " FROM entries e
                            LEFT JOIN entries s ON s.supersedes=e.id WHERE "
                           (if history "1" "s.id IS NULL")
                           (when cursor " AND e.seq <= (SELECT seq FROM entries WHERE id=?)")
@@ -91,17 +111,18 @@ Call in a worker.  Return a result plist or signal a user error for bad input."
         (progn
           (when cursor
             (let ((row (sqlite-next rows)))
-              (unless (and (equal (car row) cursor) (romacs-agent-research-search--hit row pattern))
+              (unless (and (equal (car row) cursor)
+                           (romacs-agent-research-search--hit db row pattern))
                 (user-error "Invalid or stale research cursor"))))
-          (romacs-agent-research-search--matches rows pattern))
+          (romacs-agent-research-search--matches db rows pattern))
       (sqlite-finalize rows))))
 
-(defun romacs-agent-research-search--matches (rows pattern)
-  "Page matching ROWS for PATTERN, reserving room for a continuation.
+(defun romacs-agent-research-search--matches (db rows pattern)
+  "Page matching ROWS from DB for PATTERN, reserving room for a continuation.
 A 200-character excerpt fits even at six JSON bytes per character."
   (let ((items []) row more cursor)
     (while (and (not more) (setq row (sqlite-next rows)))
-      (when-let* ((item (romacs-agent-research-search--hit row pattern)))
+      (when-let* ((item (romacs-agent-research-search--hit db row pattern)))
         (let* ((next (vconcat items (list item)))
                (page (list :items next :cursor (car row))))
           (if (<= (string-bytes (json-serialize page)) romacs-agent-research-search--page-bytes)
