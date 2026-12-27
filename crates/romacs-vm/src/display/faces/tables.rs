@@ -1,7 +1,7 @@
 //! Each cache and in-progress redisplay owns one reference to a palette.
 //! The table itself stays on the VM thread, even during a nested redisplay.
 use super::FaceTable;
-use crate::display::{DisplayState, ShownText};
+use crate::display::{DisplayState, ShownText, read_copy::ReadCopy};
 use romacs_face::{Attribute, AttrsBuilder, Base, BoundedDatum, Slot as FaceSlot, Value as FaceValue};
 use std::collections::{BTreeMap, HashMap};
 
@@ -25,6 +25,18 @@ impl TableRef {
     }
 }
 
+/// A remapping and the window parameters its filtered layers tested.
+#[derive(romacs_snapshot::Snapshot)]
+pub(super) struct Remapped {
+    pub(super) revision: u64,
+    pub(super) alist: BoundedDatum,
+    /// The copied words are comparable only until a collection moves them.
+    pub(super) collections: u64,
+    pub(super) read: Option<ReadCopy>,
+    pub(super) filters: Vec<(std::sync::Arc<str>, Option<romacs_face::Datum>)>,
+    pub(super) table: TableRef,
+}
+
 /// Caches and nested redisplays hold counted ids. Dropping a cache frees
 /// just the tables no one still uses, without a second list of retired ids.
 #[derive(romacs_snapshot::Snapshot)]
@@ -40,7 +52,7 @@ pub(crate) struct Tables {
     pub(super) by_frame: HashMap<(u64, Option<u64>), TableRef>,
     /// Eight most recently created remappings, keyed by revision, alist,
     /// window filter values and the table's frame.
-    pub(super) remapped: Vec<(u64, BoundedDatum, Vec<Option<romacs_face::Datum>>, TableRef)>,
+    pub(super) remapped: Vec<Remapped>,
 }
 
 impl Default for Tables {
@@ -149,6 +161,39 @@ mod table_tests {
     use super::{FACE_TABLE_LIMIT, TableRef};
     use crate::Vm;
     use romacs_layout_input::{Face, FaceHandle};
+
+    #[test]
+    fn a_remapped_string_can_change_in_place() {
+        let mut vm = Vm::new();
+        vm.set_gc_stress(0);
+        vm.eval_source_raw(r##"(progn (setq ink (copy-sequence "#0000ff"))
+            (setq face-remapping-alist (list (list 'default (list :foreground ink) 'default))))"##).unwrap();
+        let colour = |vm: &mut Vm| {
+            let window = vm.selected_window_value().unwrap();
+            vm.shown_face(window, "default").unwrap().foreground
+        };
+        assert_eq!(colour(&mut vm), [0, 0, 255]);
+        vm.eval_source_raw("(aset ink 1 ?f)").unwrap();
+        assert_eq!(colour(&mut vm), [240, 0, 255]);
+    }
+
+    #[test]
+    fn a_collection_keeps_the_remapped_table_and_refreshes_its_words() {
+        let mut vm = Vm::new();
+        vm.eval_source_raw("(setq face-remapping-alist '((default (:weight bold) default)))").unwrap();
+        let table = |vm: &mut Vm| {
+            let window = vm.selected_window_value().unwrap();
+            vm.window_faces(window).unwrap().id()
+        };
+        let before = table(&mut vm);
+        vm.collect_garbage();
+        assert_eq!(table(&mut vm), before);
+        let slot = vm.slot("face-remapping-alist");
+        let alist = vm.variable_value(slot).unwrap();
+        let entry = &vm.display_state.faces.remapped[0];
+        assert_eq!(entry.collections, vm.gc.stats.collections);
+        assert!(vm.reads_as(alist, entry.read.as_ref().unwrap()));
+    }
 
     /// Distinct faces added to TABLE until it holds N.
     fn fill(vm: &Vm, table: &TableRef, n: usize) {

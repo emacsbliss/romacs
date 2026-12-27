@@ -3,7 +3,7 @@ use romacs_vm::{HostEvent, HostFrame, HostInput, Vm};
 
 /// A host whose display shows any number of top-level frames, and which
 /// is never asked for input.
-struct Display;
+pub(super) struct Display;
 
 impl HostInput for Display {
     fn input_pending(&mut self) -> bool {
