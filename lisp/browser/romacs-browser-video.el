@@ -23,7 +23,7 @@
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
 (autoload 'romacs-browser-video-start "romacs-browser-video-jobs")
 (autoload 'romacs-browser-video-formats "romacs-browser-video-jobs")
-(declare-function romacs-browser-video-start "romacs-browser-video-jobs" (page url title &optional format-id route))
+(declare-function romacs-browser-video-start "romacs-browser-video-jobs" (page url title &optional format-id route validate))
 (declare-function romacs-browser-video-formats "romacs-browser-video-jobs" (url callback &optional route))
 
 (defgroup romacs-browser-video nil
@@ -158,7 +158,8 @@ manifest."
                   (nreverse out))))
     (when (= (length unique) 1)
       (let* ((entry (car unique)) (url (plist-get entry :url)))
-        (when (and (stringp url) (string-prefix-p "blob:" url t))
+        (when (and (not (plist-get entry :locationChanged))
+                   (stringp url) (string-prefix-p "blob:" url t))
           (if (plist-get entry :main)
               (when (romacs-browser-video--parse-http top-url)
                 (list :url top-url :kind "page" :playing t))
@@ -296,14 +297,20 @@ embedded player frame and current page extractors."
   (let ((history-add-new-input nil))
     (assoc (completing-read prompt alist nil t nil t (caar alist)) alist)))
 
-(defun romacs-browser-video--start-source (page doc source title format-id &optional auto)
-  "Mark SOURCE attempted and start its download with the derived route."
-  (let ((url (plist-get source :url))
-        (route (romacs-browser-video--source-route source auto)))
+(defun romacs-browser-video--start-source (page doc source title format-id &optional auto top-url)
+  "Mark SOURCE attempted and start its download with derived route."
+  (let* ((url (plist-get source :url))
+         (route (romacs-browser-video--source-route source auto))
+         (validate (and (not auto) romacs-browser-download-prompt
+                        (lambda (fresh)
+                          (and (listp fresh)
+                               (eql (plist-get fresh :document) doc)
+                               (or (null top-url) (equal (plist-get fresh :url) top-url))
+                               (romacs-browser-video--source-current-p source fresh))))))
     (romacs-browser-video--mark-attempted page doc url)
-    (if route
-        (romacs-browser-video-start page url title format-id route)
-      (romacs-browser-video-start page url title format-id))))
+    (cond (validate (romacs-browser-video-start page url title format-id route validate))
+          (route (romacs-browser-video-start page url title format-id route))
+          (t (romacs-browser-video-start page url title format-id)))))
 
 (defun romacs-browser-video--probe-formats (source callback)
   "Request available formats for SOURCE via CALLBACK with its route."
@@ -326,7 +333,7 @@ embedded player frame and current page extractors."
                           (user-error "Page changed while inspecting video sources"))))
     (pcase (romacs-browser-video--resolve-playing snap)
       (`(:status ok :source ,src)
-       (prog1 (romacs-browser-video--start-source page snap-doc src (plist-get state :title) nil)
+       (prog1 (romacs-browser-video--start-source page snap-doc src (plist-get state :title) nil nil snap-url)
          (message "%s" (propertize "Started video download" 'face 'romacs-browser-video-status))))
       (`(:status ambiguous . ,_)
        (user-error (substitute-command-keys
@@ -400,7 +407,7 @@ embedded player frame and current page extractors."
                                 ((eq romacs-browser-video--pending token)))
                       (when (and assoc-url (equal assoc-url (romacs-browser-video--associated-playing-url source (cdr now))))
                         (romacs-browser-video--mark-attempted page snap-doc assoc-url))
-                      (romacs-browser-video--start-source page snap-doc source (plist-get (car now) :title) (cdr picked))
+                      (romacs-browser-video--start-source page snap-doc source (plist-get (car now) :title) (cdr picked) nil snap-url)
                       (message "%s" (propertize "Started video download" 'face 'romacs-browser-video-status)))
                   (message "Could not load video formats"))))
           (when (eq romacs-browser-video--pending token) (setq romacs-browser-video--pending nil)))))))

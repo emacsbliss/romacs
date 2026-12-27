@@ -101,7 +101,21 @@
                 :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
                            :frameUrl "https://player.example/embed/9")]))))
     (should (equal res '(:status ok :source (:frame "f2" :url "https://player.example/embed/9" :kind "frame" :playing t)))))
-  ;; No fallback on unsafe frameUrl, multiple playing blobs, or uncaptured direct URL.
+  ;; No fallback on :locationChanged, unsafe frameUrl, multiple playing blobs, or uncaptured direct URL (IQ-1).
+  (should (eq (plist-get (romacs-browser-video--resolve-playing
+                          '(:url "https://www.youtube.com/watch?v=ep2" :document 3 :sources []
+                            :playing [(:frame "f1" :url "blob:https://www.youtube.com/1" :main t
+                                       :locationChanged t
+                                       :frameUrl "https://www.youtube.com/watch?v=ep2")]))
+                         :status)
+              'none))
+  (should (eq (plist-get (romacs-browser-video--resolve-playing
+                          '(:url "https://blog.example/post" :document 3 :sources []
+                            :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                                       :locationChanged t
+                                       :frameUrl "https://player.example/embed/9")]))
+                         :status)
+              'none))
   (should (eq (plist-get (romacs-browser-video--resolve-playing
                           '(:url "https://blog.example/post" :document 3 :sources []
                             :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
@@ -208,6 +222,34 @@
           (funcall cb '((:id "136" :label "720p")))
           (should (equal (car starts)
                          (list romacs-browser-page "https://www.youtube.com/watch?v=abc" "Clip" "136" 'page)))
+          ;; IQ-2: prompted Save As passes 6th VALIDATE predicate checking doc, URL, and selected frame/traffic.
+          (let ((romacs-browser-download-prompt t)
+                (frame-snap (list :url url1 :document 1
+                                  :sources [(:frame "f2" :url "https://cdn.example/f2.m3u8" :kind "hls")]
+                                  :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                                             :frameUrl "https://player.example/embed/1")])))
+            (setq cur-url url1 cur-doc 1 cb nil starts nil cur-snap (lambda () frame-snap))
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_p col &rest _)
+                         (or (cl-find-if (lambda (s) (string-search "Embedded player" s)) (mapcar #'car col))
+                             (caar col)))))
+              (romacs-browser-video-choose)
+              (funcall cb '((:id "720" :label "720p"))))
+            (let ((validate (nth 5 (car starts))))
+              (should (functionp validate))
+              (should (funcall validate frame-snap))
+              (should-not (funcall validate (list :url url1 :document 1 :sources []
+                                                  :playing [(:frame "f2" :url "blob:https://player.example/2" :main nil
+                                                             :frameUrl "https://player.example/embed/2")])))
+              (should-not (funcall validate (list :url url1 :document 2 :sources [] :playing (plist-get frame-snap :playing)))))
+            ;; Traffic candidate validator rejects snapshot after its frame source disappears.
+            (setq cb nil starts nil)
+            (romacs-browser-video-choose)
+            (funcall cb '((:id "720" :label "720p")))
+            (let ((validate (nth 5 (car starts))))
+              (should (functionp validate))
+              (should (funcall validate frame-snap))
+              (should-not (funcall validate (list :url url1 :document 1 :sources [] :playing [])))))
           ;; B-05: navigating/removing iframe aborts stale embedded frame or traffic target even when top doc unchanged.
           (let ((frame-snap (list :url url1 :document 1
                                   :sources [(:frame "f2" :url "https://cdn.example/f2.m3u8" :kind "hls")]
