@@ -48,7 +48,7 @@ pub fn window(width: u32, height: u32, text: TextSlice, faces: Vec<Face>) -> Win
         id: 1,
         width,
         height,
-        text,
+        text: text.into(),
         faces: faces.into(),
         start_byte: 0,
         point_byte: 0,
