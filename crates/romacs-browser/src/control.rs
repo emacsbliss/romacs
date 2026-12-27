@@ -219,6 +219,18 @@ mod tests {
     }
 
     #[test]
+    fn v8_skips_private_open_and_continues_with_normal_open() {
+        use romacs_browser_proto::{CLASS, NAME, control_class};
+        let viewport = Viewport { width: 8, height: 8, scale: 1.0 };
+        let private = Request::OpenPrivate { page: 1, url: "about:blank".into(), viewport, hidden: false, load: 1 };
+        let normal = Request::Open { page: 2, url: "about:blank".into(), viewport, hidden: false, load: 1 };
+        let requests = [private, normal];
+        let v8 = romacs_record::ClassRange::new(CLASS, NAME, WATCHED_VERSION..=WATCHED_VERSION);
+        assert_eq!(heard(v8, &requests), requests[1..]);
+        assert_eq!(heard(control_class(), &requests), requests);
+    }
+
+    #[test]
     fn a_page_an_older_session_shows_is_watched() {
         let open = |page, hidden| Request::Open { page, url: "about:blank".into(), viewport: Viewport { width: 8, height: 8, scale: 1.0 }, hidden, load: 1 };
         let hidden = |page, hidden| Request::Hidden { page, hidden };
