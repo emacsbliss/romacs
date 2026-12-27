@@ -81,6 +81,48 @@ fn a_mark_of_its_own_is_an_accent() {
     }
 }
 
+/// A list's filter: a capital typed, accented or not, finds any case.
+#[test]
+fn case_is_ignored_when_asked() {
+    for (query, ids) in [
+        ("ΛΌΓΟΣ", "(300)"), ("Λογος", "(300)"), ("λογοσ", "(300)"), ("Naïve", "(9)"), ("NAIVE wórd", "(9)"),
+        ("ALPHA", "(1 300 4 10)"), ("Álpha !ΛΌΓΟΣ", "(1 4 10)"), ("^300 ΛΌΓΟΣ", "(300)"), ("^300 ΛΌΓΟΣ$", "nil"), ("TWO$", "(4)"),
+    ] {
+        assert_eq!(native(query, "nil nil t"), ids, "{query}");
+    }
+    let greek = r#"'((0 "ΚΑΡΔΙΆ") (1 "Καρδιά") (2 "καρδια") (3 "ΝΌΣΟΣ") (4 "νόσος"))"#;
+    for (query, ids) in [("καρδιά", "(0 1 2)"), ("ΚΑΡΔΙΆ", "(0 1 2)"), ("Ά", "(0 1 2)"), ("νοσος", "(3 4)"), ("ΝΟΣΟΣ", "(3 4)")] {
+        assert_eq!(run(&format!("(mapcar 'car (romacs-match-rows {greek} {query:?} '(1) nil nil t))")), ids, "{query}");
+    }
+}
+
+/// Final or not or capital, a sigma is one letter to a list's filter, to a
+/// regexp and to a search.
+#[test]
+fn the_three_sigmas_are_one_letter_everywhere() {
+    for typed in ["λογοσ", "λογος", "ΛΟΓΟΣ"] {
+        for text in ["λογοσ", "λογος", "ΛΟΓΟΣ"] {
+            let found = run(&format!("(let ((case-fold-search t))
+                (list (length (romacs-match-rows '(({text:?})) {typed:?} '(0) nil nil t)) (string-match {typed:?} {text:?})
+                      (progn (erase-buffer) (insert {text:?}) (goto-char 1) (search-forward {typed:?} nil t))))"));
+            assert_eq!(found, "(1 0 6)", "{typed} in {text}");
+        }
+    }
+}
+
+/// Letters whose capitals are two or three characters.
+#[test]
+fn a_letter_with_two_marks_is_found_in_any_case() {
+    for letters in [["\u{390}", "\u{1fd3}", "ϊ", "ι", "Ϊ", "Ϊ\u{301}", "Ι\u{308}\u{301}"], ["\u{3b0}", "\u{1fe3}", "ϋ", "υ", "Ϋ", "Ϋ\u{301}", "Υ\u{308}\u{301}"]] {
+        let rows = letters.map(|text| format!("(\"χ{text}ω\")")).concat();
+        for typed in letters {
+            for typed in [format!("χ{typed}ω"), format!("Χ{typed}Ω")] {
+                assert_eq!(run(&format!("(length (romacs-match-rows '({rows}) \"{typed}\" '(0) nil nil t))")), "7", "{typed}");
+            }
+        }
+    }
+}
+
 #[test]
 fn some_rows_are_looked_at() {
     assert_eq!(native("alpha", "2"), "(300 4 10)");

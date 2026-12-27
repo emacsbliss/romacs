@@ -134,18 +134,28 @@
 
 ;;; Every window put back
 
-(ert-deftest romacs-list-rows-reach-has-the-rows-motion-is-to-pass ()
+(ert-deftest romacs-list-rows-motion-has-the-rows-it-is-to-pass ()
   "Those that are not text yet, as many as there are, and not all of them."
   (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 5000))
     (romacs-list-rows-frame 'foot "\nafter\n")
     (romacs-list-goto 0)
-    (romacs-list-rows-reach 400)
     (romacs-list-next 400)
     (should (eql (plist-get (romacs-list-row) :id) 400))
     (should (< (car (romacs-list-rows-held)) 2000))
-    (romacs-list-rows-reach 9999)
     (romacs-list-next 9999)
-    (should (eql (plist-get (romacs-list-row) :id) 4999))))
+    (should (eql (plist-get (romacs-list-row) :id) 4999)))
+  ;; Both ways, with none kept ahead, and over rows it does not stop on.
+  (let ((romacs-list-rows-ahead 0))
+    (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 3000))
+      (setq-local romacs-list-stop-function (lambda (row) (< 2000 (aref row 0))))
+      (romacs-list-rows-tests--ids)
+      (romacs-list-goto 59)
+      (romacs-list-next)
+      (should (eql (plist-get (romacs-list-row) :id) 2001))
+      (setq-local romacs-list-stop-function #'always)
+      (romacs-list-rows-last)
+      (romacs-list-previous 2999)
+      (should (eql (plist-get (romacs-list-row) :id) 0)))))
 
 (ert-deftest romacs-list-rows-windows-go-back-to-their-rows ()
   "After other rows, each still there: also the first of them deleted."

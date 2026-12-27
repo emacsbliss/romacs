@@ -234,6 +234,7 @@ START is the position to search from; if unspecified, it is
 one more than the current position."
   (when (and (stringp string)
              (not (string= string "")))
+    (run-hooks 'romacs-text-search-hook)
     (let* ((orig (point))
            (start (or start
                       (if forward
@@ -715,6 +716,7 @@ This function does nothing if `evil-ex-search-interactive' or
   "Search forward or backward COUNT times for the current Ex search pattern.
 The search pattern is determined by `evil-ex-search-pattern', and the
 direction by `evil-ex-search-direction'."
+  (run-hooks 'romacs-text-search-hook)
   (setq evil-ex-search-start-point (point)
         evil-ex-last-was-search t
         count (or count 1))
@@ -999,6 +1001,7 @@ current search result."
 
 (defun evil-ex-start-search (direction count)
   "Start a new search in a certain DIRECTION."
+  (run-hooks 'romacs-text-search-hook)
   (setq evil-ex-search-count count
         evil-ex-search-direction direction
         evil-ex-search-start-point (point)

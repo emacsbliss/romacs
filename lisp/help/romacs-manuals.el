@@ -59,9 +59,9 @@ A QUIET one lists its manuals only when filtered.")
   "Those of ROWS that match FILTER, best first: a list of four lists.
 They are those named so, those whose name starts so, those whose name
 has it, and the others.  A FILTER of more than a word has no best."
-  (let ((found (romacs-match-rows rows filter '(1 2 3))))
+  (let ((found (romacs-match-rows rows filter '(1 2 3) nil nil t)))
     (if (not (string-match-p "\\`[[:alnum:]_.+-]+\\'" filter)) (list nil nil nil found)
-      (mapcar (lambda (query) (romacs-match-rows found (string-replace "W" filter query) '(1)))
+      (mapcar (lambda (query) (romacs-match-rows found (string-replace "W" filter query) '(1) nil nil t))
               '("^W$" "^W !^W$" "W !^W" "!W")))))
 
 (defun romacs-manuals--count (n)

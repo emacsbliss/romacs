@@ -98,17 +98,18 @@ fn edit(cx: &mut Leaf<'_>, saved: &[Value], rows: crate::prim::leaf::PrintedRows
 // matches, in order.  QUERY is words, all of which a row must have, in fzf's
 // extended syntax as its exact mode reads it: 'word matches fuzzily, ^word
 // and word$ at the line's ends, !word not at all, a | b either.  A word with
-// an upper-case letter respects case.  A row's line is its CELLS, a list of
+// an upper-case letter respects case, but with IGNORE-CASE none does.  A row's line is its CELLS, a list of
 // indices, with spaces between; a cell neither string nor integer is empty.
 // Accents, in either, make no difference (romacs-core's fzf/accents.rs).
 // Only COUNT rows from START are looked at.
 defsubr! { name = "romacs-match-rows", gnu = "romacs:list", effect = Reads,
-fn romacs_match_rows(cx, rows: Value, query: Value, cells: Value; optional start: Value, count: Value) {
+fn romacs_match_rows(cx, rows: Value, query: Value, cells: Value; optional start: Value, count: Value, ignore_case: Value) {
     let natural = |v: Value, other: usize| match v.integer_value() {
         Some(n) => usize::try_from(n).map_err(|_| Fault::Wrong("natnump", v)),
         None if v == Value::NIL => Ok(other),
         None => Err(Fault::Wrong("natnump", v)),
     };
-    let kept = cx.match_rows(rows, query, cells, natural(start, 0)?, natural(count, usize::MAX)?)?;
+    let case_mode = if ignore_case == Value::NIL { cx.intern("smart") } else { Value::TRUE };
+    let kept = cx.match_rows(rows, (query, case_mode), cells, natural(start, 0)?, natural(count, usize::MAX)?)?;
     Ok(cx.list(&kept))
 }}

@@ -30,7 +30,6 @@ What is asked for since does not count until it is drawn.")
 (defvar-local romacs-mail-tree--places nil "Each shown row's `romacs-mail-tree-place', as `romacs-mail-tree--visible'.")
 (defvar-local romacs-mail-tree--index nil "Hash table from a shown message id to its index in `romacs-mail-tree--visible'.")
 (defvar-local romacs-mail-tree--descendant-counts nil "Hash table from message id to reply count in `romacs-mail-tree--rows'.")
-(defvar-local romacs-mail-tree--formatted nil "Vector of the shown rows as list rows, each nil until a page asks for it.")
 (defvar-local romacs-mail-tree--source nil "The source of the shown rows, nil while they are drawn.")
 (defvar-local romacs-mail-tree--format nil "Function making shown row I a list row.")
 (defvar-local romacs-mail-tree--summary-cache nil "`romacs-mail-tree--summary' of rows until changed.")
@@ -219,13 +218,14 @@ Unless QUIET, report when the row is not shown, as under a filter."
       nil)))
 
 (defun romacs-mail-tree--id-at-point ()
-  "Return the message id of the row at point, or nil."
+  "Return the message id of the row shown at point, or nil.
+A command acts on `romacs-list-row', which is none while rows are to come."
   (get-text-property (pos-bol) 'romacs-list-id))
 
 (defun romacs-mail-tree--row-at-point ()
   "Return the row hash at point, or signal `user-error'."
-  (or (and romacs-mail-tree--by-id (not (romacs-list-pending-p))
-           (gethash (romacs-mail-tree--id-at-point) romacs-mail-tree--by-id))
+  (or (and romacs-mail-tree--by-id
+           (gethash (plist-get (romacs-list-row) :id) romacs-mail-tree--by-id))
       (user-error "No message on this line")))
 
 (defun romacs-mail-tree--visible-index (&optional id)
@@ -297,26 +297,6 @@ Without a match, open on the first unread row or the first row."
 
 ;;; Lazy paging and redisplay
 
-(defun romacs-mail-tree--lazy-source (rows format index)
-  "A source over the vector ROWS, row I made a list row by (FORMAT I) on demand.
-INDEX has the place of each by its id.  The list rows are kept in
-`romacs-mail-tree--formatted'."
-  (let* ((cache (make-vector (length rows) nil))
-         (inner (romacs-rows-sequence cache :id 0)))
-    (setq romacs-mail-tree--formatted cache)
-    (romacs-rows-source
-     (lambda (view anchor n land)
-       (let* ((anchor (pcase anchor (`(at ,id . ,key) `(at nil . ,(gethash id index key))) (_ anchor)))
-              (page (funcall (romacs-rows-source-ask inner) view anchor n land))
-              (start (plist-get page :start)))
-         (dotimes (k (plist-get page :n))
-           (let ((i (+ start k)))
-             (unless (aref cache i) (aset cache i (funcall format i)))))
-         page))
-     ;; `romacs-mail-tree--refresh-in-place' says what changes.
-     :id 0 :current #'always
-     :key (romacs-rows-source-key inner))))
-
 (defun romacs-mail-tree--formatter (visible width places)
   "Return a function making shown row I of VISIBLE a list row, WIDTH wide,
 its graph drawn at its one of PLACES."
@@ -370,7 +350,10 @@ its graph drawn at its one of PLACES."
           romacs-mail-tree--width width
           romacs-list-rows-columns (romacs-mail-tree--columns-for (romacs-mail-tree--narrow-p width))
           romacs-mail-tree--format (romacs-mail-tree--formatter visible width romacs-mail-tree--places))
-    (let ((source (romacs-mail-tree--lazy-source visible romacs-mail-tree--format index)))
+    ;; A row is made as a page asks for it; `romacs-mail-tree--refresh-in-place' says what changes.
+    (let* ((format romacs-mail-tree--format)
+           (source (romacs-rows-sequence (vconcat (mapcar (lambda (row) (gethash "id" row)) visible))
+                                         :make (lambda (ids) (mapcar (lambda (id) (funcall format (gethash id index))) ids)))))
       (romacs-list-rows-show source nil keep)
       (setq romacs-mail-tree--source source)))
   (romacs-mail-find-mark-row)
@@ -397,10 +380,8 @@ its graph drawn at its one of PLACES."
   "Draw the shown rows again from their rows' current state, each in its place.
 With IDS, only the rows of those message ids changed.  Each is formatted
 again when a page asks for it."
-  (let* ((visible romacs-mail-tree--visible) (formatted romacs-mail-tree--formatted)
-         (one (lambda (i id)
-                (aset visible i (gethash id romacs-mail-tree--by-id (aref visible i)))
-                (aset formatted i nil))))
+  (let* ((visible romacs-mail-tree--visible)
+         (one (lambda (i id) (aset visible i (gethash id romacs-mail-tree--by-id (aref visible i))))))
     (if ids
         (dolist (id ids) (when-let* ((i (gethash id romacs-mail-tree--index))) (funcall one i id)))
       (dotimes (i (length visible)) (funcall one i (gethash "id" (aref visible i))))))

@@ -724,5 +724,23 @@ nothing having been searched for that."
             (search-forward "No matching threads")
             (should (equal (+ (romacs-ui-space 'l) (/ room 2)) (left (match-beginning 0))))))))))
 
+;; Defect: the field, asked for after a jump to the end, is over threads from the
+;; middle, and goes out of sight as those before them come.
+(ert-deftest romacs-mail-search-field-after-a-jump-is-over-the-first-threads ()
+  (romacs-mail-search-field-tests--with 260
+    (let ((romacs-list-rows--walk 50) (romacs-list-rows-ahead 60) (seen nil) (first (progn (goto-char (romacs-list-rows--from)) (romacs-mail-point-name))))
+      (romacs-list-rows-redraw t)
+      (romacs-mail-search-field-tests--type "M->")
+      (should (plist-get romacs-list-rows--ends :less))
+      (romacs-mail-search-field-tests--type
+       "E <f6> C-g"
+       (lambda ()
+         (with-current-buffer (window-buffer (minibuffer-selected-window))
+           (cl-loop repeat 50 while (romacs-list-rows--growable-p) do (romacs-list-rows--turn (current-buffer)))
+           (let ((window (minibuffer-selected-window)))
+             (setq seen (list (romacs-list-rows-headed-p window) (plist-get romacs-list-rows--ends :less)
+                              (save-excursion (goto-char (romacs-list-rows--from)) (car (funcall romacs-mail-point-function)))))))))
+      (should (equal seen (list t nil first))))))
+
 (provide 'romacs-mail-search-field-tests)
 ;;; romacs-mail-search-field-tests.el ends here
