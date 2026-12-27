@@ -503,13 +503,17 @@ def _lock_held(lock: Path) -> bool:
         return False
 
 
+#: The highest X display labwc tries for its Xwayland (wlroots' xwayland/sockets.c).
+LAST_X_DISPLAY = 32
+
+
 def unlocked_x_displays(tmp: Path = Path('/tmp'), sockets: Path = Path('/proc/net/unix')) -> list[str]:
-    """X displays that serve clients but whose lock file no live process holds."""
+    """X displays labwc could take that serve clients but whose lock file no live process holds."""
     prefix = f'{tmp}/.X11-unix/X'
     paths = {line.split()[-1] for line in sockets.read_text().splitlines()}
     numbers = sorted(int(path[len(prefix):]) for path in paths
                      if path.startswith(prefix) and path[len(prefix):].isdigit())
-    return [f':{n}' for n in numbers if not _lock_held(tmp / f'.X{n}-lock')]
+    return [f':{n}' for n in numbers if n <= LAST_X_DISPLAY and not _lock_held(tmp / f'.X{n}-lock')]
 
 
 def require_locked_x_displays() -> None:
