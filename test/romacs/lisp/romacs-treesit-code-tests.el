@@ -318,5 +318,23 @@ and verify exact face equivalence with scratch after every chunk."
           (push mode missing))))
     (should-not missing)))
 
+(ert-deftest romacs-treesit-code-tests-nodes-inside-a-raw-byte ()
+  "A backslash before a raw byte colours its own string only.
+The grammar takes the byte's first half with the backslash, so two nodes
+meet inside a character."
+  (with-temp-buffer
+    (insert "const α = 1;\nconst s = `x\\\377y`;\n")
+    (js-ts-mode)
+    (font-lock-ensure)
+    (should (eq (get-text-property 1 'face) 'font-lock-keyword-face))
+    (search-backward "\\")
+    (let ((escape (treesit-node-at (point))))
+      (should (= (treesit-node-start escape) (point)))
+      (should (= (treesit-node-end escape) (1+ (point))))
+      (should (equal (treesit-node-text escape t) "\\")))
+    (should (equal (treesit-query-capture
+                    'javascript '(((escape_sequence) @it (:equal @it "\\"))) nil nil t)
+                   (list (treesit-node-at (point)))))))
+
 (provide 'romacs-treesit-code-tests)
 ;;; romacs-treesit-code-tests.el ends here
