@@ -480,6 +480,13 @@ Anything less might crash Romacs.")
   (* window-safe-min-width
      (frame-char-size (window-normalize-window window) t)))
 
+(defcustom romacs-page-defaults t
+  "Whether text and programming modes start with a centred page.
+Set this to nil for the whole window.  For a single mode or buffer,
+set `romacs-measure' locally instead."
+  :type 'boolean
+  :group 'windows)
+
 (defcustom romacs-measure nil
   "The most columns a window as wide as its frame gives this buffer's lines.
 The buffer’s font sets the column width.  A wider window centres the
@@ -493,6 +500,12 @@ its buffer, `(setq-local romacs-measure 72)'."
   :safe (lambda (value) (or (null value) (natnump value)))
   :local t
   :group 'windows)
+
+(defun romacs-set-page-default (columns)
+  "Request COLUMNS at mode entry unless a default width was chosen.
+A derived mode, mode hook or file can still set `romacs-measure' to nil."
+  (when (and romacs-page-defaults (null romacs-measure))
+    (setq-local romacs-measure columns)))
 
 (defun window-measure-room (&optional window measure)
   "Return the pixels WINDOW keeps beside its text, past fringes and margins.

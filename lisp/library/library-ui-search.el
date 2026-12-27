@@ -227,7 +227,7 @@ IGNORED and COUNT, a text.  UNEVEN says that wider windows show it as well
                     (uneven (romacs-ui-field-at-right right 0))
                     (t (concat (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s) right)))))
     (propertize
-     (romacs-page-field-over (concat left end "\n") nil)
+     (romacs-page-field-over (concat left end "\n"))
      'keymap library-ui-search-line-map 'mouse-face 'highlight 'pointer 'hand 'help-echo "Search the Library")))
 
 (defun library-ui-search-head (text query width &optional at count uneven)

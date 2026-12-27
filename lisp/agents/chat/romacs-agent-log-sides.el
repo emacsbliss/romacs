@@ -89,17 +89,33 @@
 
 (defun romacs-agent-log-sides--name (row)
   "Name the worker in ROW."
-  (romacs-agent-log-sides--title (or (plist-get row :title) (plist-get row :tool) "Delegated thread")))
+  (romacs-agent-log-sides--title (romacs-agent-log-threads-title row (and (plist-get row :tool) "Subagent"))))
+
+(defun romacs-agent-log-sides--worker-items (rows)
+  "Imenu entries for ROWS, distinguishing repeated labels by worker ID."
+  (let ((counts (make-hash-table :test #'equal)) items)
+    (dolist (row rows)
+      (let* ((name (romacs-agent-log-sides--name row))
+             (worker (romacs-agent-log-activity--id row))
+             (id (if (consp worker) (cdr worker) worker))
+             (short (romacs-agent--short id)))
+        (cl-incf (gethash name counts 0))
+        (cl-incf (gethash (cons name short) counts 0))
+        (push (list name worker id short) items)))
+    ;; Prefix the ID so Imenu truncates the title first.  Some harnesses
+    ;; give every tool call the same eight-character prefix.
+    (cl-loop for (name worker id short) in (nreverse items)
+             for label = (cond ((= 1 (gethash name counts)) name)
+                               ((= 1 (gethash (cons name short) counts)) (concat short " " name))
+                               (t (concat id " " name)))
+             collect (list label 0 #'romacs-agent-log-sides--visit-item worker))))
 
 (defun romacs-agent-log-sides--imenu ()
   "Offer the same places by keyboard, even in a narrow window."
   ;; Imenu truncates its labels and detaches its markers on rescan.
   (append (mapcar (lambda (item) (cons (romacs-agent-log-sides--title (car item)) (copy-marker (cdr item)))) (romacs-agent-log-sides--asks))
           (cl-loop for (title . rows) in (romacs-agent-log-sides--workers)
-                   collect (cons title (cl-loop for row in rows
-                                                collect (list (romacs-agent-log-sides--name row) 0
-                                                              #'romacs-agent-log-sides--visit-item
-                                                              (romacs-agent-log-activity--id row)))))))
+                   collect (cons title (romacs-agent-log-sides--worker-items rows)))))
 
 (defun romacs-agent-log-sides--task (objective width)
   "Show OBJECTIVE in at most four lines of WIDTH under a quiet heading."

@@ -319,6 +319,30 @@
     (puthash "description" description (gethash "input" tool))
     out))
 
+(ert-deftest romacs-agent-log-sides-choose-second-unnamed-worker ()
+  "Imenu completion must resolve the second of two identical worker titles."
+  (romacs-agent-log-tests--with
+    (draw :type 'input :text "Audit")
+    (let ((rows '((:tool "alpha12345" :state "running" :subagent t :started 1)
+                  (:tool "bravo12345" :state "running" :subagent t :started 2)
+                  (:tool "bravo12367" :state "running" :subagent t :started 3)
+                  (:tool "other" :state "running" :subagent t :started 4 :title "Review")))
+          (imenu-use-popup-menu nil) (imenu-flatten nil) (last-nonmenu-event ?i)
+          choices)
+      (setf (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) rows))
+      (romacs-agent-log--activity-refresh)
+      (goto-char (point-min))
+      (let ((completing-read-function
+             (lambda (_ table &rest _)
+               (setq choices (all-completions "" table))
+               (if (member "Subagents" choices) "Subagents" (cadr choices)))))
+        (call-interactively #'imenu))
+      (should (equal (romacs-agent-log-activity--at-point) "bravo12345"))
+      (should (string-search "alpha123" (car choices)))
+      (should (string-search "bravo123" (cadr choices)))
+      (should-not (equal (cadr choices) (nth 2 choices)))
+      (should (equal (nth 3 choices) "Review")))))
+
 (ert-deftest romacs-agent-log-sides-stop-on-unnamed-workers ()
   "Motion in either direction and RET must reach the first worker, even without a title."
   (dolist (name '("" " \t "))
@@ -343,6 +367,9 @@
             (setf (romacs-agent-round-at session) 1
                   (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) rows))
             (romacs-agent-log--activity-refresh)
+            (let ((group (if native "Subagents" "Threads")))
+              (should (equal (mapcar #'car (cdr (assoc group (funcall imenu-create-index-function))))
+                             (list (if native "Subagent" "Delegated thread") "Named"))))
             (dolist (key '("C-n" "C-p"))
               (romacs-agent-log-sides-tests--find (if (equal key "C-p") "Named" (if native "Subagents" "Threads")))
               (execute-kbd-macro (kbd key))
@@ -380,7 +407,7 @@
              (down (list 'down-mouse-1 (list (selected-window) at '(0 . 0) 0))))
         (dolist (pos (list nil (list (selected-window) nil) (list (selected-window) 'mode-line)
                            (list (selected-frame) nil)))
-          (romacs-gesture-hold down '(session . "zoom") (list (selected-window) (current-buffer)))
+          (romacs-gesture-hold down '(session . "zoom") (list (selected-window) (current-buffer) nil))
           (should romacs--gesture)
           (romacs-agent-log-worker-click (list 'mouse-1 pos))
           (should-not romacs--gesture))))))
@@ -623,6 +650,21 @@
           (should (= (mark) (+ title anchor)))
           (should (= (point) (if tip (+ title tip) (point-max)))))))))
 
+(ert-deftest romacs-agent-log-sides-keep-focus-across-refill ()
+  "A background redraw must show focus without waiting for another command."
+  (romacs-agent-log-sides-tests--live
+    (let ((deliver (romacs-agent-log-sides-tests--delayed-call session)))
+      (romacs-agent-log-sides-tests--find "Subagents")
+      (execute-kbd-macro (kbd "C-n"))
+      (cl-flet ((focus ()
+                  (list (romacs-agent-log-activity--at-point) cursor-type
+                        (seq-some (lambda (ov) (plist-get (cdr (overlay-get ov 'romacs-block)) :id))
+                                  (overlays-at (point))))))
+        (let ((before (focus)))
+          (should (equal before '("measure" nil "measure")))
+          (funcall deliver t)
+          (should (equal (focus) before)))))))
+
 (ert-deftest romacs-agent-log-sides-keep-selection-across-refill ()
   "Keep both ends of a worker selection through a full ring redraw."
   (pcase-dolist (`(,anchor ,tip) '((1 5) (5 1) (1 nil) (nil 5)))
@@ -647,11 +689,12 @@
           (transient-mark-mode t) (other '(:tool "other" :state "running" :subagent t :title "Replacement")))
       (push-mark (1+ (point)) t t)
       (forward-char 5)
-      (let ((line (line-number-at-pos)) (natural (copy-marker (mark))))
+      (should (region-active-p))
+      (let ((line (line-number-at-pos)))
         (setf (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) (list other)))
         (funcall deliver t)
         (should (equal (mapcar (lambda (r) (plist-get r :tool)) (romacs-agent-log-activity-subagents)) '("other")))
-        (should (= (mark) natural))
+        (should-not (region-active-p))
         (let ((fallback (save-excursion (goto-char (point-min)) (forward-line (1- line)) (point))))
           (should (= (point) (romacs-agent-log-work-at fallback))))))))
 

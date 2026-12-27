@@ -813,13 +813,25 @@ mini-window, terminals and batch have no room.
 
 ** Reading width (=romacs-measure=)
 
-A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
-as wide as its frame, alone or in a stack, keeps its lines within that many
-columns and centres them, to the pixel.  With another window beside it, a side
-window too, its text takes all the room it has.  This holds for every mode:
-=window-full-width-p= tells which windows centre.  A click in the room left
-over at either side places point or selects on the row beside it and does
-nothing else: the row's links, buttons and keymaps do not reach there.
+Text modes, including Org and Markdown source, start with a centred page
+of 100 columns.  Programming modes start with 120.  Lists, Dired and diffs
+use the whole window.  A mode that sets its own width keeps it.
+
+Put =(setq romacs-page-defaults nil)= in =init.el= to turn off both
+defaults.  They apply when the major mode starts.  To opt out for one
+mode, use its hook, for example
+=(add-hook 'org-mode-hook (lambda () (setq-local romacs-measure nil)))=.
+In an open buffer, =(setq-local romacs-measure nil)= gives the text the
+whole window immediately.  A number instead of nil sets the page width.
+A file can also set =romacs-measure= as a local variable.
+
+Org fits displayed tables to the page.  Wide Markdown source rows wrap
+like other text.  Use the buffer setting above for more room while editing.
+A window as wide as its frame, alone or in a stack, centres the page to
+the pixel.  With another window beside it, even a side window, its text
+takes all the room it has.  =window-full-width-p= tells which windows
+centre.  A click in the space on either side places point or selects on
+the adjacent row.  The row's links, buttons and keymaps stop at its edge.
 =window-margins= still answers the widths the window was given.
 =window-width= counts the text's columns, =window-total-width= the whole
 window's.  Code that fits a window to its text adds only the free room
@@ -982,8 +994,8 @@ page again once its text is zoomed, and shows sections of items:
   it.  The caller gives the completion table, and functions for the hint of an
   empty field, the note at its right and the keys, which the header line shows
   by =romacs-ui-field-keys=.  Another buffer that shows what is found has the
-  field at the same place as the head of its list, by =romacs-page-field-over=,
-  and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
+  field at the same place as the head of its list, by =romacs-page-field-over=
+  and the page's own =romacs-measure=, and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
   Library do.
 - =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
   =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
@@ -1360,18 +1372,25 @@ list's banner and the mail home.
   =─= text; =romacs-list-rule= and =romacs-agent-rule= inherit =romacs-ui-rule=.
   =romacs-list-empty-mark= puts =romacs-ui-mark=, the breathing Romacs mark, before
   a list's empty text: the agents board's "All settled" carries it.  The
-  board shows a session in one line: a dot in its state's colour, its title,
-  and small at the right what it does and since when.  What needs you is on
-  top whatever its project: what asks and what failed or never started, on
-  the only cards there are (the warning and the error surface), then what
-  finished and awaits a new prompt or settlement.  Reading a result dims
-  it and leaves it in =Needs you=.  A thread finishing on the board stays
-  in =Working= for two seconds in case it resumes automatically.  Questions,
-  approvals and failures show at once.  The header says when nothing needs
-  you.  Below, each project has a bold heading and folds; its counts show once it is
-  folded, as its rows say them while it is open.  Titles are in
-  the text's own weight, dim at rest.  The selected row has an outline, the
-  only outline there is, so a fill always means state.  Rows change in
+  board gives every selectable entry two lines.  A session's mark and
+  title sit opposite its time.  A solid dot marks work and a hollow one
+  marks rest.  In =Needs you= the project sits at the right of the second
+  line, opposite the request, failure or model.  An unread result shows
+  =review= beside the model.  Hovering reveals shortened text.  Project
+  groups show activity at the right.  The footer shows =ctx= and the
+  context percentage when the key hints leave room.
+  =Needs you= counts all sessions awaiting a response, another prompt
+  or settlement.  This
+  includes requests, failures, sessions that never started and finished
+  sessions.  Reading a result dims it and leaves it in place.  A thread
+  finishing on the board stays in its project for two seconds in case it
+  resumes automatically.  Questions, approvals and failures show at once
+  on warning and error surfaces.  Folded, =Needs you= breaks the total
+  into waiting, failed and ready sessions.  Both read and unread results
+  are ready.  Folded projects distinguish idle sessions awaiting a first
+  prompt from workers whose turns are done.
+  Quiet titles dim and use a lighter weight on light backgrounds.
+  Only the selected row has an outline.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,
   together, and never within =romacs-agent-board-still-seconds= of a key.  Live
   session state keeps =romacs-working='s spinners, its one indication.

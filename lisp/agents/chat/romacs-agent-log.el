@@ -536,8 +536,7 @@ When MODE is one of those symbols, set it directly."
   "Open the worker or round menu only if EVENT releases on the pressed action."
   (declare (completion ignore))
   (interactive "e" romacs-agent-log-mode)
-  (let* ((pos (cadr event))
-         (window (posn-window pos))
+  (let* ((pos (cadr event)) (window (posn-window pos))
          (buffer (and (window-live-p window) (window-buffer window)))
          (at (and buffer (not (posn-area pos)) (posn-point pos)))
          (menu (and (integerp at) (get-text-property at 'romacs-agent-log-round-action buffer)))
@@ -548,7 +547,8 @@ When MODE is one of those symbols, set it directly."
         (when row
           (romacs-gesture-hold event row shown)
           (mouse-drag-region event))
-      (when (romacs-gesture-choose-p event row row shown)
+      (when (and (romacs-gesture-choose-p event row row shown)
+                 (or (not menu) (eql round (romacs-agent-round-at (buffer-local-value 'romacs-agent-log--session buffer)))))
         (posn-set-point pos)
         (call-interactively (or (command-remapping #'romacs-agent-log-open) #'romacs-agent-log-open))))))
 

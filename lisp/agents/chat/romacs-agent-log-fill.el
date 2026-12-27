@@ -35,7 +35,7 @@
 (defun romacs-agent-log--activity-anchor (pos)
   "Keep a stable row identity at POS.  Local markers cannot survive a refill."
   (let ((anchor (romacs-agent-log-activity--anchor pos)))
-    (unless (markerp (car anchor)) anchor)))
+    (if (markerp (car anchor)) (progn (set-marker (car anchor) nil) nil) anchor)))
 
 (defun romacs-agent-log--pos-anchor (pos)
   "Encode buffer position POS as an anchor surviving a transcript refill."
@@ -142,8 +142,12 @@ each window's scroll position and point, and the active mark on a surviving row.
     (romacs-agent-log--separator t)
     (romacs-agent-log--activity-refresh)
     (romacs-agent-log--restore-windows saved)
-    (when-let* ((pos (romacs-agent-log-activity--resolve selection)))
-      (set-marker (mark-marker) pos))
+    (when selection
+      (if-let* ((pos (romacs-agent-log-activity--resolve selection)))
+          (set-marker (mark-marker) pos)
+        (deactivate-mark)))
+    (romacs-agent-log-activity--show-cursor)
+    (romacs-list-highlight)
     (romacs-agent-log--header-show)))
 
 (defun romacs-agent-log--fill-live (session)

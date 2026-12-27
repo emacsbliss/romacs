@@ -157,7 +157,7 @@ and tag chips when collapsed."
             "\n")))
 
 (defun romacs-mail-show--insert-tags (msg)
-  "Insert a line of MSG's tags as chips, when it has any."
+  "Insert a line of MSG's tags, when it has any."
   (when-let* ((tags (romacs-mail-message-tags msg)))
     (insert "  " (propertize "Tags: " 'face 'romacs-mail-header-label)
             (romacs-mail-format-tags tags) "\n")))
