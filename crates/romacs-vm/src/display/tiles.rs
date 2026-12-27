@@ -21,6 +21,8 @@ pub(super) struct Source {
     bounds: Range<usize>,
 }
 
+struct Spec { min: u16, max: u16, gap: u16, pad: Sides, rows: u16 }
+
 struct Run {
     source: Source,
     columns: u16,
@@ -88,7 +90,7 @@ impl Vm {
     fn tile_run(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Run>> {
         let Some((source, value)) = self.tile_source(window, buffer, at)? else { return Ok(None) };
         self.note_read(value);
-        let Some((min, gap, pad, rows)) = self.tile_spec(value) else { return Ok(None) };
+        let Some(Spec { min, max, gap, pad, rows }) = self.tile_spec(value) else { return Ok(None) };
         // A fold can consume a separator. Keep the entire run under
         // ordinary visibility and line motion until it is unfolded.
         if !self.char_property_absent(buffer, Key::INVISIBLE.symbol(), source.bytes.clone()) { return Ok(None); }
@@ -96,8 +98,8 @@ impl Vm {
         let [height, cell] = self.default_cell(&table);
         let line = height.max(1) + self.window_spacing(window, buffer)?.total();
         let body = self.window_body_size(window)?;
-        let columns = (u64::from(body.0) + u64::from(gap)) / (u64::from(min) * u64::from(cell) + u64::from(gap));
-        let columns = u16::try_from(columns.max(1)).unwrap_or(u16::MAX);
+        let sides = self.enclosing_sides(window, buffer, source.bytes.start)?;
+        let columns = StripShape::capacity(body.0, sides, cell, min, max, gap);
         let pixels = line.saturating_mul(rows.into()).saturating_add(u32::from(pad.top) + u32::from(pad.bottom));
         if pixels > body.1 || pixels.saturating_add(4 * line) > body.1 && pixels > self.window_text_body_height(window)? {
             return Ok(None);
@@ -105,21 +107,22 @@ impl Vm {
         Ok(Some(Run { source, columns, rows, pad, gap, lines: (pixels / line) as usize }))
     }
 
-    fn tile_spec(&self, value: Value) -> Option<(u16, u16, Sides, u16)> {
+    fn tile_spec(&self, value: Value) -> Option<Spec> {
         let mut plist = self.list_prefix(value).take(16);
-        let (mut min, mut gap, mut pad, mut rows) = (None, 0, Sides::default(), 1);
+        let mut spec = Spec { min: 0, max: u16::MAX, gap: 0, pad: Sides::default(), rows: 1 };
         let count = |v: Value| u16::try_from(v.integer_value()?).ok();
         while let Some(key) = plist.next() {
             let item = plist.next()?;
             match self.block_symbol(key)? {
-                ":min" => min = count(item),
-                ":gap" => gap = count(item)?,
-                ":pad" => pad = self.block_sides(item)?,
-                ":rows" => rows = count(item)?,
+                ":min" => spec.min = count(item)?,
+                ":max" => spec.max = count(item)?,
+                ":gap" => spec.gap = count(item)?,
+                ":pad" => spec.pad = self.block_sides(item)?,
+                ":rows" => spec.rows = count(item)?,
                 _ => return None,
             }
         }
-        Some((min.filter(|&n| n > 0 && rows > 0)?, gap, pad, rows))
+        (spec.min > 0 && spec.max > 0 && spec.rows > 0).then_some(spec)
     }
 
     pub(crate) fn tile_row(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Range<usize>>> {

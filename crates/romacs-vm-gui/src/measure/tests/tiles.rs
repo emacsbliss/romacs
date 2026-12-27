@@ -130,3 +130,28 @@ fn tile_edges_and_motion_agree_on_cut_and_short_titles() {
         assert_eq!(h.eval("(line-number-at-pos)"), (index + 2).to_string());
     }
 }
+
+/// A fifth slot fits only if we forget one of the enclosing boxes.
+/// A selection over the first character must not hide their padding.
+#[test]
+fn count_slots_inside_the_enclosing_boxes_and_limit_before_motion() {
+    let mut h = hosted_with(Some((1264, 680)));
+    h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+        (dotimes (_ 48) (insert (make-string 24 ?a) "\n"))
+        (put-text-property 1 (point-max) 'romacs-block
+          '((romacs-block :pad (8 . 0)) (romacs-block :gap (8 . 0))
+            (romacs-block :extent tile :face highlight)))
+        (overlay-put (make-overlay 1 25) 'romacs-block
+          '(romacs-block :extent tile :face region :motion selection))
+        (goto-char 1))"#);
+    let cell: u32 = h.eval("(frame-char-width)").parse().unwrap();
+    let line = h.eval("(frame-char-height)").parse().unwrap();
+    let body: u32 = h.eval("(window-body-width nil t)").parse().unwrap();
+    h.width = h.width - body + 5 * 24 * cell + 4 * 6 + 20;
+    h.vm.set_frame_geometry(h.width, h.height, line, cell).unwrap();
+    for (cap, expected) in [("", 4), (":max 3", 3), (":max 4", 4), (":max 5", 4)] {
+        h.eval(&format!("(put-text-property 1 (point-max) 'romacs-tiles '(:min 24 :gap 6 {cap}))"));
+        assert_eq!(columns(&mut h), expected, "{cap}");
+        assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion 1) (line-number-at-pos))"), (expected + 1).to_string());
+    }
+}
