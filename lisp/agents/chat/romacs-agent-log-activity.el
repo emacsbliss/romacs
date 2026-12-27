@@ -131,9 +131,9 @@ row, so the thread's own summary says it."
 changes all the time.")
 
 (defun romacs-agent-log-activity--card (group)
-  "The card shared by the heading and rows of GROUP, if live."
+  "The card shared by GROUP and its rows, including failures still shown."
   (when (or (eq group 'Subagents)
-            (and (eq group 'Threads) (not (romacs-agent-log-threads-over-p romacs-agent-log-activity--threads))))
+            (and (eq group 'Threads) (romacs-agent-log-threads-listed romacs-agent-log-activity--threads)))
     'romacs-agent-workers))
 
 (defun romacs-agent-log-activity--pad (&optional cell)
@@ -402,7 +402,7 @@ Dead or stale entries are pruned."
   (or (plist-get row :tool) (cons 'session (romacs-agent-log-threads-id row))))
 
 (defun romacs-agent-log-activity--field (group text)
-  "Seal TEXT on the card of GROUP, leaving commands and final counts plain."
+  "Seal TEXT on the card of GROUP, leaving commands and standalone counts plain."
   (romacs-agent-log--separator-field
    (if-let* ((id (romacs-agent-log-activity--card group)))
        (let ((box (romacs-ui-card-look nil :id id)))
@@ -509,7 +509,7 @@ Dead or stale entries are pruned."
   (when (> (romacs-agent-log-threads-total threads) 0)
     (let* ((romacs-agent-log-activity--threads threads)
            (width (romacs-agent-log-activity--columns 'Threads))
-           (pad (when (romacs-agent-log-threads-over-p threads)
+           (pad (unless (romacs-agent-log-activity--card 'Threads)
                   (romacs-agent-log-activity--pad (romacs-agent-log-threads-cell-width))))
            (more (romacs-agent-log-threads-more threads width)))
       (cl-flet ((counted (key text)
@@ -547,7 +547,7 @@ The view opens at AT for its first entry."
         (setq node (romacs-agent-log-activity--put ewoc node key text row))))))
 
 (defun romacs-agent-log-activity--part ()
-  "Keep the live card together, separate other sections and close an empty view."
+  "Keep the worker card together, separate other sections and close an empty view."
   (when-let* ((ewoc (car romacs-agent-log-activity--view)))
     (let ((above nil))
       (dolist (title '(Threads Subagents Commands))

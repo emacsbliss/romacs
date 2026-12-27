@@ -129,6 +129,39 @@
         (should-not (romacs-agent-log-sides-tests--card "Commands"))
         (should-not (assoc "Subagents" (funcall imenu-create-index-function)))))))
 
+(ert-deftest romacs-agent-log-sides-keep-failures-with-subagents ()
+  "Join actionable rows until only a successful summary remains."
+  (romacs-agent-log-tests--with
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (draw :type 'input :text "Look into the redraw")
+      (romacs-agent-log-activity-cursor-setup)
+      (romacs-agent-log-sides-tests--crew session)
+      (let ((crew (romacs-agent-crew session)) (threads romacs-agent-log-activity--threads))
+        (cl-flet ((finish (state)
+                    (let ((row (list :id "zoom" :title "Zoom" :key 'settled :inactive state :ended 5)))
+                      (romacs-agent-crew-change crew (list (cons (romacs-agent-crew-key row) row))))
+                    (romacs-agent-log--activity-refresh)
+                    (should (eq threads romacs-agent-log-activity--threads))
+                    (let ((bounds (romacs-agent-log-activity-bounds))
+                          (cold (romacs-agent-test-activity-lines (romacs-agent-crew-all crew) (romacs-agent-log-fit-known-width) 1)))
+                      (should (equal-including-properties (buffer-substring (car bounds) (cdr bounds))
+                                                          (romacs-agent-log--separator-field (concat cold "\n")))))))
+          (finish 'failed)
+          (should-not (assoc "Threads" (funcall imenu-create-index-function)))
+          (dolist (word '("Threads" "Zoom" "Subagents"))
+            (should (eq (romacs-agent-log-sides-tests--card word t) 'romacs-agent-workers)))
+          (romacs-agent-log-sides-tests--find "Zoom")
+          (should-not (get-text-property (pos-bol) 'romacs-film))
+          (execute-kbd-macro (kbd "C-n"))
+          (should (looking-at-p "Measure"))
+          (execute-kbd-macro (kbd "C-p"))
+          (should (looking-at-p "Zoom"))
+          (should (eq (key-binding (kbd "RET")) #'romacs-agent-log-open))
+          (finish 'completed)
+          (should-not (romacs-agent-log-sides-tests--card "all done"))
+          (should (eq (romacs-agent-log-sides-tests--card "Subagents") 'romacs-agent-workers)))))))
+
 (ert-deftest romacs-agent-log-sides-step-between-workers ()
   "Single steps cross the internal label.  Text selection can stop on it."
   (romacs-agent-log-tests--with

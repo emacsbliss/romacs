@@ -17,7 +17,7 @@ background commands in ROWS within WIDTH, from a cold read."
              (section (romacs-agent-log-activity--thread-entries threads))
              (mapcar (lambda (group)
                        (section (romacs-agent-log-activity--group-entries (list group))
-                                (and (eq (car group) 'Subagents) (not (romacs-agent-log-threads-over-p threads)))))
+                                (and (eq (car group) 'Subagents) (romacs-agent-log-threads-listed threads))))
                      (romacs-agent-log-activity--groups rows))))))
 
 (defun romacs-agent-test-collaboration (session step)

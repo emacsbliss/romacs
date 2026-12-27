@@ -165,20 +165,22 @@ where both can keep their minimum width."
   "The room before a line's words that has no mark."
   (propertize " " 'display `(space :align-to ,(romacs-agent-log-threads--distance romacs-agent-log-threads--title-column))))
 
-(defun romacs-agent-log-threads--menu-label (text width)
-  "Show that TEXT opens the round menu if the cue fits in WIDTH."
-  (let ((cue " ▾"))
+(defun romacs-agent-log-threads--menu-label (text width &optional inline)
+  "Show that TEXT opens the round menu if the cue fits in WIDTH.
+An INLINE count needs no space between its last digit and the cue."
+  (let ((cue (if inline "▾" " ▾")))
     (if (and width (<= (+ (string-width text) (string-width cue)) width))
         (concat text (propertize cue 'face 'romacs-ui-rule-label))
       text)))
 
-(defun romacs-agent-log-threads--label (group count)
-  "Name GROUP with its COUNT.  Keep the round's tag clear of the focus outline."
+(defun romacs-agent-log-threads--label (group count &optional inline)
+  "Name GROUP with its COUNT, INLINE or in a tag clear of the focus outline."
   (let ((number (number-to-string count)))
     (concat (propertize (symbol-name group) 'face (if (eq group 'Commands) 'romacs-ui-muted 'romacs-ui-section-heading))
-            " " (if (eq group 'Threads)
-                    (romacs-ui-tag number :look 'muted :bleed (cons 0 (- (min 4 (romacs-ui-zoomed 4)))))
-                  (romacs-ui-tag number :look 'muted)))))
+            " " (cond (inline (propertize number 'face 'romacs-ui-muted))
+                      ((eq group 'Threads)
+                       (romacs-ui-tag number :look 'muted :bleed (cons 0 (- (min 4 (romacs-ui-zoomed 4))))))
+                      (t (romacs-ui-tag number :look 'muted))))))
 
 (defun romacs-agent-log-threads-heading (group count)
   "Label the harness's COUNT rows in GROUP, keeping Commands separate."
@@ -344,24 +346,31 @@ a new one.  `moved' when that changes which rows there are or their order,
 
 (defun romacs-agent-log-threads--summary (label total done width pad)
   "Fit LABEL and DONE of TOTAL within WIDTH columns, after PAD pixels.
-Leave a cell after the result.  Drop the cue before shortening the result."
+Leave a cell after the result.  Use an inline count before shortening it."
   (let* ((all (= done total))
          (meta (cond (all "all done") ((> done 0) (format "%d done" done))))
          (cell (romacs-agent-log-threads-cell-width))
          (unit (romacs-agent-log-threads--distance 1 cell))
          (edge (if meta `(- right ,unit) 'right))
          (rule (concat " " (romacs-ui-rule :align-to edge :meta meta :unit unit)))
-         (room (- width (ceiling pad cell) (string-width rule) (if meta 1 0))))
-    (if (and meta (< room (string-width label)))
-        (let* ((short (if all "done" (concat (number-to-string done) (romacs-agent-glyph 'ok))))
-               (tail (1+ (string-width short)))
-               (target (romacs-agent-log-threads--distance tail cell))
-               (space (- width (string-width label) tail 1)))
-          (setq pad (min pad (* cell (max 0 space)))
-                rule (concat (propertize " " 'display `(space :align-to (- right ,target)))
-                             (propertize short 'face 'romacs-ui-rule-label))))
-      (setq label (romacs-agent-log-threads--menu-label label room)))
-    (concat (propertize " " 'display `(space :width (,pad))) label rule)))
+         (available (- width (ceiling pad cell)))
+         (room (- available (string-width rule) (if meta 1 0)))
+         (inline (< room (+ (string-width label) 2)))
+         (title (if inline (romacs-agent-log-threads--label 'Threads total t) label))
+         (marked (+ (string-width title) (if inline 1 2))))
+    (when (and meta (< room marked))
+      ;; Replace the rule by a single stretch, keeping a gap and a trailing cell.
+      (when (> (string-width meta) (- available marked 2))
+        (setq meta (if all "done" (concat (number-to-string done) (romacs-agent-glyph 'ok)))))
+      (let* ((tail (1+ (string-width meta)))
+             (target (romacs-agent-log-threads--distance tail cell))
+             (space (- width tail 1)))
+        (setq pad (min pad (* cell (max 0 (- space marked))))
+              room (- space (ceiling pad cell))
+              rule (concat (propertize " " 'display `(space :align-to (- right ,target)))
+                           (propertize meta 'face 'romacs-ui-rule-label)))))
+    (concat (and (> pad 0) (propertize " " 'display `(space :width (,pad))))
+            (romacs-agent-log-threads--menu-label title room inline) rule)))
 
 (defun romacs-agent-log-threads-head (threads width &optional pad)
   "Count THREADS within WIDTH columns.  After the round, stand in PAD pixels."
