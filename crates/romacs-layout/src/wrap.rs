@@ -9,6 +9,7 @@
 //! loop, so a row's geometry is the same number whoever asks.
 mod draw;
 pub(crate) mod inline;
+pub(crate) use row::Tile;
 mod prefix;
 mod row;
 mod stops;
@@ -285,6 +286,7 @@ pub(crate) struct Row {
 }
 
 impl Row {
+    pub(crate) fn tiles(&self) -> &[Tile] { self.lie.as_ref().map_or(&[], |lie| &lie.tiles) }
     pub(crate) fn bytes(&self) -> usize {
         std::mem::size_of::<Row>() + self.ops.as_ref().map_or(0, |row| row.bytes())
             + self.lie.as_ref().map_or(0, |lie| lie.bytes())
@@ -296,6 +298,7 @@ impl Row {
 /// the order of their bytes.
 #[derive(Debug)]
 pub(crate) struct Lie {
+    pub(crate) tiles: Box<[row::Tile]>,
     /// The visible logical runs of a reordered row, relative to its start.
     pub(crate) spans: Option<Box<[std::ops::Range<usize>]>>,
     /// The boxes that keep room on parts of it.
@@ -305,6 +308,7 @@ pub(crate) struct Lie {
 impl Lie {
     fn bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.spans.as_deref().map_or(0, std::mem::size_of_val) + std::mem::size_of_val(&*self.boxes)
+            + self.tiles.iter().map(row::Tile::bytes).sum::<usize>()
     }
 }
 
@@ -330,6 +334,8 @@ impl Clip {
 /// and width of the character it shows on, unclipped, and its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pointed {
+    /// Top of the inner line, relative to the row.
+    pub(crate) offset: f32,
     pub(crate) rtl: bool,
     pub(crate) rect: (f32, f32, f32, f32),
     pub(crate) cell: Option<CharCell>,
@@ -344,7 +350,7 @@ impl Pointed {
     pub(crate) fn cursor(&self, row: &Row, context: &Context) -> (f32, f32) {
         let (over, under) = context.ends(row);
         let (y, height) = self.room.trim(row.settled.map_or((0.0, self.rect.2), |ascent| settled_cursor(self.rect, ascent, row.height - over - under)));
-        (over + y, height)
+        (over + self.offset + y, height)
     }
 }
 

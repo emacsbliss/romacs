@@ -142,6 +142,7 @@ impl<'a> Pass<'a> {
             let snapshot = self.snapshot;
             let mut shown = vec![Shows::default(); snapshot.faces.len()];
             // The continuation and truncation glyphs, in the default face.
+            if !snapshot.strips.is_empty() { shown[0].add_char('…'); }
             shown[0].add_text("\\$");
             // Every line: those above the window start's, then the rest.
             let mut above = Lines::from(snapshot, 0);
@@ -218,6 +219,19 @@ struct Placed {
 }
 
 impl Placed {
+    fn paint(self, frame: &mut FrameGlyphBuilder<'_>, placing: &frozen::Window, pass: &Pass<'_>, fonts: &mut Fonts<'_>) {
+        let (ox, oy) = (placing.area.x, placing.area.y);
+        let slots = pass.slots(&self.seen);
+        let rtl = self.seen.rtl;
+        let origin = (if rtl { ox + self.shift } else { ox - self.shift }, oy + self.y);
+        let cut = (self.shift > 0.0, !self.row.continued && self.row.truncated);
+        let cut = if rtl { (cut.1, cut.0) } else { cut };
+        for tile in self.row.tiles() {
+            placing.place_tile(frame, tile, slots, origin.1, fonts);
+        }
+        if let Some(row) = self.row.ops { frozen::place(frame, (row, slots), (origin, cut.0, cut.1), placing, fonts); }
+    }
+
     /// The row as a block's box needs it, in a text AREA, no
     /// prefix before it when BARE.
     fn line(&self, area: Rect, bare: bool, (sides, inline): (Sides, Option<&Inlined>)) -> crate::blocks::Line {
@@ -232,6 +246,7 @@ impl Placed {
             room: crate::blocks::Around { sides, over, under },
             origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
             row: row.ops.clone(), reordered: row.lie.as_ref().is_some_and(|lie| lie.spans.is_some()),
+            tiles: row.lie.clone(),
             parts: inline.zip(row.lie.as_deref()).map(|(line, row)| crate::blocks::Parts::new(line, row)),
         }
     }
@@ -283,6 +298,7 @@ pub(crate) fn validate(snapshot: &WindowSnapshot) -> Result<bool, String> {
     if snapshot.width == 0 { return Ok(true); }
     crate::validate_runs(&snapshot.text, snapshot.faces.len())?;
     validate_prefixes(snapshot)?;
+    validate_strips(snapshot)?;
     if !romacs_layout_input::blocks_fit(&snapshot.blocks, text, snapshot.faces.len()) { return Err("invalid block".into()); }
     if snapshot.stretches.windows(2).any(|w| w[0].byte >= w[1].byte)
         || snapshot.stretches.iter().any(|s| text.as_bytes().get(s.byte) != Some(&b' ')) {
@@ -308,6 +324,19 @@ pub(crate) fn validate(snapshot: &WindowSnapshot) -> Result<bool, String> {
         return Err("invalid extend face".into());
     }
     Ok(false)
+}
+
+fn validate_strips(snapshot: &WindowSnapshot) -> Result<(), String> {
+    let text = &snapshot.text.utf8;
+    let mut next = 0;
+    for strip in &snapshot.strips {
+        let start = strip.start;
+        if start < next || start > 0 && text.as_bytes().get(start - 1) != Some(&b'\n') { return Err("invalid strip start".into()); }
+        let line = text.get(start..).ok_or("strip outside text")?.split('\n').next().unwrap_or_default();
+        if !strip.shape.fits(line) { return Err("invalid strip shape".into()); }
+        next = start + line.len() + 1;
+    }
+    Ok(())
 }
 
 fn validate_prefixes(snapshot: &WindowSnapshot) -> Result<(), String> {
@@ -401,13 +430,10 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
         frame.glows.lights.extend(lights);
     }
     for placed in view.placed {
-        let rtl = placed.seen.rtl;
-        let origin = (if rtl { ox + placed.shift } else { ox - placed.shift }, oy + placed.y);
-        let cut = (placed.shift > 0.0, !placed.row.continued && placed.row.truncated);
-        let cut = if rtl { (cut.1, cut.0) } else { cut };
-        if let Some(row) = placed.row.ops { frozen::place(frame, (row, pass.slots(&placed.seen)), (origin, cut.0, cut.1), &placing, kept.fonts); }
-        if let Some(x) = placed.scroll_mark {
-            crate::glyph(frame, layout.geom.left_glyph, ox + x, oy + placed.y, spaced, FaceId::new(face_base));
+        let mark = placed.scroll_mark.map(|x| (ox + x, oy + placed.y));
+        placed.paint(frame, &placing, &pass, kept.fonts);
+        if let Some((x, y)) = mark {
+            crate::glyph(frame, layout.geom.left_glyph, x, y, spaced, FaceId::new(face_base));
         }
     }
     let chrome = crate::chrome::Chrome { snapshot, rooms: &pass.rooms, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
@@ -453,7 +479,9 @@ fn context_of(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, seen: &
     // A slot whose face no character of the window shows in answers no
     // metrics; only a line with a slot that shows no character can have one.
     let mut ghosts = None;
-    if kept.cache.line(seen.key).ghostly {
+    let line = kept.cache.line(seen.key);
+    let shift = if line.strip.is_some() { 0.0 } else { shift };
+    if line.ghostly {
         let slots = pass.slots(seen).to_vec();
         let mut bits = vec![0u64; slots.len().div_ceil(64)];
         for (slot, &index) in slots.iter().enumerate().skip(1) {

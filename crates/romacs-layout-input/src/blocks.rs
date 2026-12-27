@@ -15,6 +15,8 @@ pub enum Extent {
     Fit,
     /// A box a row, over the row's part of the text.
     Inline,
+    /// One box per occupied tile, including padding.
+    Tile,
 }
 
 /// What a block does that keeps still text as it is.

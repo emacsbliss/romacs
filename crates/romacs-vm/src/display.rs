@@ -33,6 +33,7 @@ mod read_copy;
 mod redisplay;
 mod region;
 mod shown_text;
+mod tiles;
 mod spacing;
 
 pub use display_trigger::{DisplayAcceptance, Staleness};
@@ -119,6 +120,8 @@ pub(super) struct DisplayState {
     conversion: Option<publish::Conversion>,
     #[snapshot(fresh)]
     walks: BTreeMap<u64, shown_rows::Walk>,
+    #[snapshot(fresh)]
+    tile_sources: BTreeMap<u64, tiles::Source>,
     #[snapshot(fresh)]
     films: films::Films,
     #[snapshot(fresh)]
@@ -301,6 +304,7 @@ impl DisplayState {
         self.shown.remove(&id);
         self.laid.remove(&id);
         self.walks.remove(&id);
+        self.tile_sources.remove(&id);
         self.segments.remove(&id);
         self.bases.remove(&id);
         self.check_told.remove(&id);

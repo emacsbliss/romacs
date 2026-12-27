@@ -99,6 +99,8 @@ builtin_keys! {
     ROMACS_BLOCK = "romacs-block";
     ROMACS_FILM = "romacs-film";
     ROMACS_GLOW = "romacs-glow";
+    ROMACS_TILES = "romacs-tiles";
+    ROMACS_TILE_BREAK = "romacs-tile-break";
 }
 
 const _: () = assert!(Key::BUILTIN.len() + 2 <= 32, "built-in keys must keep exact store mask bits");

@@ -220,7 +220,7 @@ impl Vm {
             to = self.shown_text(buffer)?.newline_after(run_end, zv).map_or(zv, |nl| nl + 1);
             self.native_poll_text()?;
         }
-        Ok(to)
+        self.tile_row_end(window, buffer, to)
     }
 
     fn shown_row_goal(&mut self, window: Value, buffer: Value, from: usize, goal_x: f32) -> Result<Option<usize>> {
@@ -235,7 +235,7 @@ impl Vm {
 
     /// Explicit shown spans start at the line head for shaping. The
     /// window's marker can be further along, after display substitutions.
-    pub(crate) fn query_start_byte(&self, window: Value, buffer: Value, shown: Option<&ShownText>, q: Query) -> Result<Option<usize>> {
+    pub(crate) fn query_start_byte(&mut self, window: Value, buffer: Value, shown: Option<&ShownText>, q: Query) -> Result<Option<usize>> {
         if !matches!(q, Query::XOf { .. } | Query::Visual { .. }) { return Ok(None); }
         let (_, start) = self.motion_bounds(window, buffer)?;
         Ok(match shown {
@@ -245,7 +245,7 @@ impl Vm {
         })
     }
 
-    fn motion_bounds(&self, window: Value, buffer: Value) -> Result<(usize, usize)> {
+    fn motion_bounds(&mut self, window: Value, buffer: Value) -> Result<(usize, usize)> {
         let start = self.window(window)?.start;
         let offset = if self.marker(start)?.buffer == buffer {
             // A unibyte buffer and its display mirror agree on characters, not bytes.
@@ -254,7 +254,8 @@ impl Vm {
             CharOffset(0)
         };
         let b = self.shown_text(buffer)?;
-        Ok((b.accessible().start.0, b.byte_of_char(offset)?.0))
+        let (begv, at) = (b.accessible().start.0, b.byte_of_char(offset)?.0);
+        Ok((begv, self.tile_row_start(window, buffer, at)?))
     }
 
     /// RUN with WINDOW showing BUFFER (`wset_buffer`) for a question.
@@ -513,7 +514,8 @@ impl Vm {
     pub(crate) fn visible_line_motion(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, hide: bool) -> Result<(usize, i64)> {
         let (at, moved) = self.line_motion(buffer, pt, lines)?;
         let invisible = self.known_symbol(Known::Invisible);
-        if !hide || self.char_property_absent(buffer, invisible, pt.min(at).saturating_sub(1)..pt.max(at)) { return Ok((at, moved)); }
+        let clear = !hide || self.char_property_absent(buffer, invisible, pt.min(at).saturating_sub(1)..pt.max(at));
+        if clear && !self.holds_tiles(buffer) { return Ok((at, moved)); }
         let (begv, zv) = { let r = self.shown_text(buffer)?.accessible(); (r.start.0, r.end.0) };
         let (mut at, mut moved) = (pt, 0);
         while moved != lines {
@@ -534,7 +536,7 @@ impl Vm {
     /// shows; none when every newline to ZV is hidden.
     fn next_visible_line(&mut self, window: Value, buffer: Value, mut at: usize, zv: usize) -> Result<Option<usize>> {
         while let Some(newline) = self.shown_text(buffer)?.newline_after(at, zv) {
-            if !self.hides_at(window, buffer, newline)? { return Ok(Some(newline + 1)); }
+            if !self.hides_at(window, buffer, newline)? { return self.tile_row_end(window, buffer, newline + 1).map(Some); }
             at = self.hidden_run_end(window, buffer, newline, zv)?;
             self.native_poll_text()?;
         }
@@ -553,7 +555,7 @@ impl Vm {
             start = line_start(self, run)?.1;
             self.native_poll_text()?;
         }
-        Ok(start)
+        self.tile_row_start(window, buffer, start)
     }
 
     /// Whether WINDOW hides the character at AT of BUFFER.
@@ -631,7 +633,7 @@ impl Vm {
     }
 
     fn rows_are_lines(&mut self, window: Value, buffer: Value, at: std::ops::Range<usize>) -> Result<bool> {
-        if self.window_line_wrap(window, buffer)? != LineWrap::Truncate || self.window(window)?.display_table != Value::NIL { return Ok(false); }
+        if self.window_line_wrap(window, buffer)? != LineWrap::Truncate || self.window(window)?.display_table != Value::NIL || self.holds_tiles(buffer) { return Ok(false); }
         if self.display_table_shows(buffer)? || !matches!(self.buffer_known(buffer, Known::SelectiveDisplay)?, Value::NIL | Value::UNBOUND) { return Ok(false); }
         let around = {
             let b = self.shown_text(buffer)?;
