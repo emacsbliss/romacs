@@ -1,6 +1,5 @@
 //! Row motion and scrolling by measured row heights.
 use super::{Kept, LineHandle, Pass, Wrapped, line_start, px};
-use crate::window;
 use romacs_layout_input::{MotionRows, Row, SpanRows};
 
 impl Pass<'_, '_> {
@@ -117,7 +116,6 @@ impl Pass<'_, '_> {
                         // A prefix, or a box's room, gives the final empty row real geometry.
                         continue;
                     }
-                    span.widest = span.widest.max(window::gutter(self.ctx.line_numbers, self.geom.numbers_cell, span.end).0);
                     span.rows.push(Row { start: span.end, y: span.height, height: self.metrics0.1 });
                     span.height += self.metrics0.1;
                 }

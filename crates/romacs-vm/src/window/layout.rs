@@ -166,28 +166,6 @@ impl Vm {
         self.window_sides_at(v, width)
     }
 
-    /// `window_sides` were V WIDTH wide.
-    pub(crate) fn window_sides_at(&mut self, v: Value, width: u32) -> Result<Sides> {
-        let w = self.window(v)?;
-        let buffer = w.buffer;
-        let measure = if w.live() { self.measure_showing(v, buffer, width)? } else { None };
-        Ok(self.own_sides(v)?.centred(width, measure))
-    }
-
-    /// The pixels V, WIDTH wide and showing BUFFER, keeps its lines within
-    /// (`romacs-measure`, in canonical columns), where the buffer asks for
-    /// that. Beside another window text takes all its window has, and in a
-    /// batch session, which nobody reads.
-    pub(crate) fn measure_showing(&mut self, v: Value, buffer: Value, width: u32) -> Result<Option<u32>> {
-        let w = self.window(v)?;
-        if w.mini || !self.ui.window_system_open() { return Ok(None); }
-        if width < self.window(self.frame(w.frame)?.root)?.width { return Ok(None); }
-        let slot = self.known_slot(Known::RomacsMeasure);
-        let columns = self.value_in_buffer_or_nil(slot, buffer)?;
-        let columns = columns.integer_value().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
-        Ok(columns.map(|n| n.saturating_mul(self.window_state.column)))
-    }
-
     /// V's sides as it was given them: its own margins and fringes, and its divider.
     pub(crate) fn own_sides(&self, v: Value) -> Result<Sides> {
         let fringes = self.window_fringe_widths(v)?;
@@ -196,6 +174,7 @@ impl Vm {
         Ok(Sides {
             margins: Sides::margin_pixels([w.left_margin, w.right_margin], self.window_state.column),
             room: [0; 2],
+            numbers: 0,
             fringes,
             fringes_outside_margins: w.fringes.outside_margins,
             divider,

@@ -76,7 +76,6 @@ fn window(rng: &mut Rng) -> WindowSnapshot {
     window.text.face_runs.retain(|run| !run.bytes.is_empty());
     for flip in &mut window.wrap_flips { *flip = floor(*flip); }
     window.wrap_flips.dedup();
-    for label in window.line_numbers.iter_mut().flat_map(|numbers| &mut numbers.labels) { label.0 = floor(label.0); }
     (window.start_byte, window.point_byte) = (floor(window.start_byte), floor(window.point_byte));
     window.bidi = if rng.chance(20) { BidiPolicy::fixed(rng.chance(50)) } else { BidiPolicy::default() };
     if rng.chance(60) { nest(rng, &text, 0..text.len(), 0, &mut window.blocks); }
@@ -177,7 +176,7 @@ pub(super) fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, bod
     let frame = frame(vec![]);
     let ctx = WindowCtx { bidi: window.bidi.clone(), window_id: window.id, width: window.width, body_height, vscroll_px: window.vscroll_px,
         hscroll: window.hscroll, wrap: window.wrap, tab_width: window.tab_width, left_fringe: window.chrome.left_fringe,
-        right_fringe: window.chrome.right_fringe, line_glyphs: [None; 2], line_numbers: window.line_numbers.as_ref(), spacing: window.spacing,
+        right_fringe: window.chrome.right_fringe, line_glyphs: [None; 2], spacing: window.spacing,
         faces: &window.faces, start_byte: Some(window.start_byte), point_byte: Some(window.point_byte), font_selection: frame.font_selection,
         font_alternatives: &frame.font_alternatives, fontsets: &frame.fontsets, no_font: &frame.no_font };
     let Ok(reply) = engine.query(&view, &ctx, &OneColumn, query) else { panic!("{query:?} is refused") };
@@ -233,8 +232,6 @@ fn a_place_is_asked_for_and_clicked_where_it_is_drawn() {
         let mut rng = Rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1);
         let mut window = window(&mut rng);
         window.start_byte = window.text.utf8[..window.start_byte].rfind('\n').map_or(0, |at| at + 1);
-        // A label inside a line has no width of its own in a question.
-        window.line_numbers = None;
         let bounds: Vec<_> = window.text.utf8.char_indices().map(|(at, _)| at).filter(|&at| at >= window.start_byte).collect();
         spans_what_is_drawn(&mut engine, &window, seed);
         for _ in 0..12 {
@@ -308,7 +305,8 @@ fn the_room_of_a_chip_never_takes_the_last_cell() {
 fn a_long_chip(text: &str) -> romacs_display_protocol::FrameGlyphBuffer {
     let mut window = plain(text);
     window.width = 160;
-    window.line_numbers = Some(LineNumbers { columns: 4, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, "  1 ".into(), false)] });
+    window.chrome.left_margin = 40;
+    window.line_numbers = Some(LineNumbers { beside: 8, width: 40, ground: true, face: FaceHandle(0), current: FaceHandle(0), count: romacs_layout_input::Count::Rows(1) });
     window.blocks = vec![Block { rail: Some(FaceHandle(1)), edge: true, radius: 0.0, ..chip(text.floor_char_boundary(5)..text.len() - 5, BoxRoom { pad: Sides { left: 2, top: 12, right: 2, bottom: 2 }, ..BoxRoom::default() }) }];
     let Ok((frame, _)) = crate::test_fonts::engine().layout_frame(&std::rc::Rc::new(frame(vec![window])), 1, None) else { panic!("the window is refused") };
     frame

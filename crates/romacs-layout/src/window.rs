@@ -19,7 +19,7 @@ use romacs_display_protocol::frame_glyphs::BoxLight;
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
-use romacs_layout_input::{FaceHandle, Inlined, LineNumbers, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, Inlined, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
 
 /// What a layout works with beside its snapshot: the lines kept, the
 /// faces realised, and the fonts.
@@ -172,7 +172,7 @@ fn merge(shown: &mut [Shows], line: &LineText, slots: &[u32]) {
 }
 
 /// A row as a window shows it: the line it is of, the wrapped row, its
-/// glyphs' top and the row's, and the scroll and gutter of its line.
+/// glyphs' top and the row's, and the scroll and inset of its line.
 struct Placed {
     seen: Seen,
     row: Wrapped,
@@ -297,20 +297,6 @@ fn validate_prefixes(snapshot: &WindowSnapshot) -> Result<(), String> {
     Ok(())
 }
 
-/// Line numbers take each row's first glyphs, its line's label or as many
-/// blanks, in cells of their face: the gutter's width at BYTE, the label
-/// when a row starting there starts its line, whether it is point's line.
-#[inline]
-pub(crate) fn gutter(line_numbers: Option<&LineNumbers>, cell: f32, byte: usize) -> (f32, Option<&str>, bool) {
-    let Some(numbers) = line_numbers else { return (0.0, None, false) };
-    let at = numbers.labels.partition_point(|(b, ..)| *b <= byte);
-    match at.checked_sub(1).map(|i| &numbers.labels[i]) {
-        Some((b, label, current)) if *b == byte => (px::count(label.len()) * cell, Some(label.as_str()), *current),
-        Some((_, label, current)) => (px::count(label.len()) * cell, None, *current),
-        None => (px::of(numbers.columns) * cell, None, false),
-    }
-}
-
 /// What a layout does beside reporting rows. Only a whole paint allocates
 /// face ids, starting after the last face of the previous window.
 pub(crate) enum Paint<'a> {
@@ -335,14 +321,10 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
     let header = band_height(&snapshot.header_line, snapshot.header_line_face)?;
     let mode = band_height(&snapshot.mode_line, snapshot.mode_line_face)?;
     let body_height = (px::of(snapshot.height) - header - mode).max(0.0);
-    let numbers_cell = match &snapshot.line_numbers {
-        Some(numbers) => window_metrics(pass, numbers.face.0 as usize, published, kept)?.2,
-        None => 0.0,
-    };
     let geom = WrapGeom::new(
         snapshot.width, snapshot.wrap, snapshot.hscroll, (snapshot.tab_width, snapshot.spacing),
         [snapshot.chrome.left_fringe, snapshot.chrome.right_fringe], snapshot.chrome.line_glyphs,
-        numbers_cell, &default, kept,
+        &default, kept,
     );
     // Point's line uses the horizontal scroll of point's row.
     let point_line = snapshot.text.utf8[..snapshot.point_byte].rfind('\n').map_or(0, |at| at + 1);
@@ -414,11 +396,11 @@ pub(crate) fn spaced(spacing: Spacing, (ascent, height, cell, space): Metrics) -
 /// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, and the light on them, on the rows PLACED
 /// there. Only a byte inside a row is looked for by walking it.
 fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
-    let beside = |placed: &Placed| frame.geom.beside(snapshot.line_numbers.as_ref(), placed.seen.start, pass.rooms.at(placed.seen.start));
-    let Some(gutter) = placed.first().map(|first| beside(first).0) else { return Ok((vec![], vec![])) };
-    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), (beside(placed).1, pass.rooms.inline(placed.seen.start)))).collect();
+    let beside = |placed: &Placed| frame.geom.beside(pass.rooms.at(placed.seen.start));
+    if placed.is_empty() { return Ok((vec![], vec![])); }
+    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), (beside(placed), pass.rooms.inline(placed.seen.start)))).collect();
     let outside: Vec<_> = (0..snapshot.blocks.len()).map(|at| pass.rooms.outside(at)).collect();
-    crate::blocks::boxes(snapshot, &outside, (window, area, gutter), &lines, &mut |at, byte| {
+    crate::blocks::boxes(snapshot, &outside, (window, area), &lines, &mut |at, byte| {
         let Placed { seen, row, .. } = &placed[at];
         let context = context_of(snapshot, frame, pass, seen, kept)?;
         let shown = Shown { seen: *seen, layout: 0, context, point: None, body: frame.body_height, paint: false };
@@ -450,7 +432,7 @@ fn context_of(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, seen: &
         }
         ghosts = bits.iter().any(|&word| word != 0).then(|| bits.into_boxed_slice());
     }
-    let context = frame.geom.context(snapshot.line_numbers.as_ref(), (seen.start, &pass.rooms), shift, ghosts);
+    let context = frame.geom.context((seen.start, &pass.rooms), shift, ghosts);
     Ok(frame.geom.directed(context, seen.rtl))
 }
 

@@ -119,7 +119,7 @@ impl Source<'_, '_> {
     fn joins_sequence(&self, c: u32, origin: Origin) -> bool {
         use romacs_layout_input::cluster::{is_composition_joiner, joins};
         let Some(joiner) = char::from_u32(c).filter(|&j| is_composition_joiner(j)) else { return false };
-        let Some(prev) = self.slots.last().and_then(|s| s.elem) else { return false };
+        let Some(prev) = self.slots.last().copied() else { return false };
         let Shape::Glyph(c) = prev.shape else { return false };
         if prev.object != origin.string || prev.ellipsis.is_some() || !char::from_u32(c).is_some_and(|p| joins(p, joiner)) {
             return false;

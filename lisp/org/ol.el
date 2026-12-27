@@ -1154,7 +1154,7 @@ according to the value of `org-display-remote-inline-images'."
                       (/ (or (and (bound-and-true-p visual-fill-column-mode)
                                   (or visual-fill-column-width auto-fill-function))
                              (when auto-fill-function fill-column)
-                             (- (window-text-width) (line-number-display-width)))
+                             (window-text-width))
                          (float (window-total-width)))))
           width)))
      ((numberp org-image-actual-width)

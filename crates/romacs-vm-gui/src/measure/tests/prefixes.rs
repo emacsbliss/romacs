@@ -110,7 +110,7 @@ fn first_x(paint: &Paint, i: usize) -> i64 {
 
 #[test]
 fn visual_wrap_and_explicit_left_share_the_editable_origin() {
-    let mut h = hosted();
+    let mut h = windowed();
     let indent = 17 + 2 * h.eval("(frame-char-width)").parse::<i64>().unwrap();
     for numbered in ["nil", "t"] {
         for anchor in ["", "left"] {
@@ -119,7 +119,9 @@ fn visual_wrap_and_explicit_left_share_the_editable_origin() {
                 (set (make-local-variable 'wrap-prefix) '(space :align-to (+ {anchor} (17) (2 . width))))
                 (insert (make-string 500 ?x)) (goto-char 1) (set-window-start nil 1))"));
             let paint = h.paint();
-            assert_eq!(first_x(&paint, 0) > 0, numbered == "t");
+            let left = h.eval("(car (window-edges nil t nil t))").parse::<i64>().unwrap();
+            assert_eq!(first_x(&paint, 0), left);
+            assert_eq!(left > 0, numbered == "t");
             assert_eq!(first_x(&paint, 1) - first_x(&paint, 0), indent, "{numbered} {anchor}");
             assert_eq!(h.eval("(progn (vertical-motion 2) (point))"), (paint.rows[2].start + 1).to_string());
         }

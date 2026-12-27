@@ -7,8 +7,8 @@ mod visual;
 
 use super::*;
 use romacs_layout_input::{
-    MotionRows, PlacedPos, PointPlace, SpanRows, Decor, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState, FontsetState,
-    Hscroll, LineNumbers, LineWrap, NoFont, OneColumn, SliceView, TextSlice,
+    MotionRows, PlacedPos, PointPlace, SpanRows, Decor, Face, FaceRun, FontAlternativeState, FontSelectionState, FontsetState,
+    Hscroll, LineWrap, NoFont, OneColumn, SliceView, TextSlice,
 };
 use std::cell::Cell;
 use std::ops::Range;
@@ -19,7 +19,6 @@ struct CtxHold {
     alts: FontAlternativeState,
     fontsets: Arc<FontsetState>,
     no_font: NoFont,
-    line_numbers: Option<LineNumbers>,
 }
 
 impl CtxHold {
@@ -30,7 +29,7 @@ impl CtxHold {
                 pixel_size: 16.0, weight: 400, italic: false, width: 5, decor: Decor::default(),
             }],
             alts: FontAlternativeState::default(), fontsets: Arc::new(FontsetState::default()),
-            no_font: NoFont::default(), line_numbers: None,
+            no_font: NoFont::default(),
         }
     }
     fn ctx(&self, width: u32, body_height: f32, wrap: LineWrap, hscroll: Hscroll) -> WindowCtx<'_> {
@@ -38,7 +37,7 @@ impl CtxHold {
             bidi: romacs_layout_input::BidiPolicy::default(),
             window_id: 1, width, body_height, vscroll_px: 0, hscroll, wrap, tab_width: 8,
             left_fringe: 8, right_fringe: 8, line_glyphs: [None; 2],
-            line_numbers: self.line_numbers.as_ref(), spacing: romacs_layout_input::Spacing::default(), faces: &self.faces, start_byte: None, point_byte: None,
+            spacing: romacs_layout_input::Spacing::default(), faces: &self.faces, start_byte: None, point_byte: None,
             font_selection: FontSelectionState::default(), font_alternatives: &self.alts,
             fontsets: &self.fontsets, no_font: &self.no_font,
         }
@@ -199,19 +198,15 @@ fn truncated_hscroll_x_of_visible_and_position_at_xy() {
 }
 
 #[test]
-fn line_numbers_shift_gutter_and_x() {
+fn goals_and_positions_count_from_the_text_edge() {
     let mut engine = LayoutEngine::cells(10, 10);
-    let mut hold = CtxHold::new();
-    hold.line_numbers = Some(LineNumbers {
-        columns: 3, face: FaceHandle(0), current: FaceHandle(0),
-        labels: vec![(0, " 1 ".into(), true), (4, " 2 ".into(), false)],
-    });
+    let hold = CtxHold::new();
     let text = plain_slice("abc\ndef");
     let view = SliceView::new(&text);
     let ctx = hold.ctx(100, 100.0, LineWrap::Window, Hscroll::default());
     let p = q_x(&mut engine, &view, &ctx, 1);
-    assert_eq!((p.gutter, p.x), (30.0, 40.0));
-    assert_eq!(q_pos(&mut engine, &view, &ctx, 0, Goal::Window(45.0)), 1);
+    assert_eq!((p.left, p.x), (0.0, 10.0));
+    assert_eq!(q_pos(&mut engine, &view, &ctx, 0, Goal::Window(15.0)), 1);
 }
 
 #[test]

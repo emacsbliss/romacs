@@ -199,6 +199,11 @@ is one."
                  (const :tag "Move to another match" t))
   :version "28.1")
 
+(defvar romacs-text-search-hook nil
+  "Run in a buffer whose text is about to be searched: by Isearch, `occur',
+`how-many' or Evil.  One that has text of only part of what it shows has the
+rest come (romacs-list-rows.el).  After a quit there nothing is searched.")
+
 (defvar isearch-mode-hook nil
   "Function(s) to call after starting up an incremental search.")
 
@@ -1254,6 +1259,7 @@ Also display the on-screen keyboard if necessary.
 The arg REGEXP-FUNCTION, if non-nil, should be a function.  It is
 used to set the value of `isearch-regexp-function'."
 
+  (run-hooks 'romacs-text-search-hook)
   ;; Initialize global vars.
   (setq isearch-forward forward
 	isearch-regexp (or regexp
@@ -1434,8 +1440,7 @@ The last thing is to trigger a new round of lazy highlighting."
 		      ;; pos-visible-in-window-group-p returns non-nil, but
 		      ;; the X coordinate it returns is 1 pixel beyond
 		      ;; the last visible one.
-		      ;; Line numbers stand before the first column.
-		      (>= (- (car visible-p) (line-number-display-width t))
+		      (>= (car visible-p)
                           (* (window-max-chars-per-line) (window-font-width)))
                       (< (car visible-p) 0))
 		  (set-window-hscroll (selected-window) current-scroll)))))

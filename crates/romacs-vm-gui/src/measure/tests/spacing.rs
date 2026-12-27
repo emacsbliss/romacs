@@ -2,16 +2,6 @@
 //! click lands and how far a command moves follow the rows as painted.
 use super::*;
 
-/// A frame of 20 lines on a window system, which alone has line spacing,
-/// without fringes: x counts from the window's edge as it is painted.
-fn windowed() -> Hosted {
-    let mut h = hosted();
-    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
-    assert!(h.vm.open_display());
-    h.eval("(modify-frame-parameters nil '((left-fringe . 0) (right-fringe . 0)))");
-    h
-}
-
 fn heights(paint: &Paint) -> Vec<i64> { paint.rows.iter().map(|row| px::truncate(row.height)).collect() }
 
 #[test]
@@ -122,15 +112,16 @@ fn a_face_s_font_is_the_frame_s_asked_about() {
 #[test]
 fn a_zoomed_line_has_the_columns_beside_its_number() {
     let mut h = windowed();
-    h.eval("(progn (require 'isearch) (erase-buffer) (insert (make-string 60 ?m)) (goto-char 1)
+    h.eval("(progn (require 'isearch) (delete-other-windows) (erase-buffer) (insert (make-string 100 ?m)) (goto-char 1)
         (setq truncate-lines t display-line-numbers t isearch-start-hscroll 0 isearch-other-end nil
               isearch-lazy-highlight nil isearch-message-function #'ignore))");
-    for zoom in ["1.44", "2.0"] {
+    for zoom in ["1.0", "1.44", "2.0"] {
         h.eval(&format!("(progn (setq-local face-remapping-alist '((default (:height {zoom}) default))) (goto-char 1) (set-window-hscroll nil 0))"));
         let paint = h.paint();
         let (left, _, width, _) = paint.cursor.unwrap();
         // The last column is the truncation mark's.
-        let columns = px::truncate((px::of(paint.window_width) - left) / width) - 1;
+        assert!(left >= width * 4.0);
+        let columns = px::truncate(px::of(paint.window_width) / width) - 1;
         assert_eq!(h.eval("(window-max-chars-per-line)"), columns.to_string(), "{zoom}");
         for (point, hscroll) in [(columns, "0"), (columns + 1, "20")] {
             assert_eq!(h.eval(&format!("(progn (goto-char {point}) (set-window-hscroll nil 20) (isearch-update) (window-hscroll))")), hscroll, "{zoom}: {point}");
@@ -368,8 +359,7 @@ fn a_cut_row_is_not_counted_as_shown() {
 }
 
 /// A page over a truncated line reads what the window shows of it, however
-/// long it is. Painting reads all of one with a line number, so a page up,
-/// which lays out the window it leads to, does too.
+/// long it is, including when a number stands beside it.
 #[test]
 fn a_page_reads_no_more_of_a_long_line_than_shows() {
     let mut h = windowed();
@@ -383,7 +373,7 @@ fn a_page_reads_no_more_of_a_long_line_than_shows() {
         assert!(down < 200_000, "down, numbers {numbers}: {down} bytes");
         h.paint();
         let up = read(&mut h, "(scroll-down)");
-        assert!(up < if numbers == "t" { 2_200_000 } else { 200_000 }, "up, numbers {numbers}: {up} bytes");
+        assert!(up < 200_000, "up, numbers {numbers}: {up} bytes");
         h.paint();
     }
 }

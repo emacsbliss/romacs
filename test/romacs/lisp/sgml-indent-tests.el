@@ -23,6 +23,40 @@
                          "  <textarea\nrows=2>\n    d\n</textarea>\n"
                          "  <i>\n    e\n  </i>\n</div>\n"))))
 
+(ert-deftest sgml-indent-tests-html-ts-keeps-preformatted-text ()
+  "Reindent markup without changing even nested lines or closing whitespace."
+  (require 'mhtml-ts-mode)
+  (let ((body "\n \tα\n   \n <b>\n β\n</b>\n     </PRE>\n")
+        (area "\n    界\n  </textarea>\n")
+        (open "<div>\n<pre>\n<i>\n x  \n</i>\n"))
+    (dolist (mode '(html-ts-mode mhtml-ts-mode))
+      (should (equal (sgml-indent-tests--reindent
+                      mode (concat "<ul>\n<li>\n<PRE\nclass='x'>" body
+                                   "<textarea>" area "<p>x</p>\n</li>\n</ul>\n"))
+                     (concat "<ul>\n  <li>\n    <PRE\n      class='x'>" body
+                             "    <textarea>" area "    <p>x</p>\n  </li>\n</ul>\n")))
+      (should (equal (sgml-indent-tests--reindent mode open) open))
+      (dolist (close '("</pre>\n</div>" ""))
+        (with-temp-buffer
+          (insert open close)
+          (funcall mode)
+          (goto-char (point-min))
+          (search-forward "<pre>\n")
+          (narrow-to-region (point) (search-forward "</i>"))
+          (goto-char (point-min))
+          (search-forward "x  ")
+          (newline nil t)
+          (should (equal (buffer-string) "<i>\n x  \n\n</i>"))))
+      (with-temp-buffer
+        (insert open)
+        (funcall mode)
+        (goto-char (point-min))
+        (search-forward "x  ")
+        (indent-for-tab-command)
+        (should (equal (buffer-string) open))
+        (newline nil t)
+        (should (equal (buffer-string) "<div>\n<pre>\n<i>\n x  \n\n</i>\n"))))))
+
 (defun sgml-indent-tests--calls (function mode text &optional unfontified)
   "Count calls to FUNCTION, without arguments, to indent TEXT's last line.
 MODE is the major mode.  With UNFONTIFIED leave font lock off."

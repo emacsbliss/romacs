@@ -277,9 +277,8 @@ the window."
         (should (eq (funcall on (selected-window)) (car items)))
         (should (eq (funcall on right) (cadr items)))))))
 
-;; Defect: line numbers take columns of the window, and what was cut to all
-;; of them wrapped.
-(ert-deftest romacs-agent-log-width-line-numbers-leave-fewer-columns ()
+;; A scroll across a digit boundary must leave the queued row fitted.
+(ert-deftest romacs-agent-log-width-line-numbers-keep-their-columns ()
   (romacs-agent-log-width-tests--shown
     (setf (romacs-agent-queue session) (list (romacs-agent-item (make-string 300 ?q) :kind 'next)))
     (let ((inhibit-read-only t)) (goto-char (point-min)) (dotimes (_ 1200) (insert "said\n")))
@@ -291,19 +290,20 @@ the window."
         (delete-other-windows)
         (set-window-buffer (split-window-right 40) "*scratch*")
         (switch-to-buffer chat)
-        (let* ((window (selected-window)) (columns (window-max-chars-per-line)))
+        (let ((window (selected-window)))
           (romacs--run-window-change-functions)
           (cl-flet ((lost (numbers start)
                       (setq display-line-numbers numbers)
                       (set-window-start window start)
                       (set-window-point window start)
+                      (romacs--run-window-change-functions)
                       (run-hook-with-args 'pre-redisplay-functions window)
                       (save-excursion
                         (goto-char (text-property-not-all (point-min) (point-max) 'romacs-agent-log-queued nil))
-                        (- columns (string-width (buffer-substring (point) (pos-eol)))))))
-            ;; One column stays free; a number takes its digits and two more.
+                        (- (window-max-chars-per-line) (string-width (buffer-substring (point) (pos-eol)))))))
+            ;; One column stays free, with or without a number.
             (should (equal (list (lost nil 1) (lost 'relative 1) (lost t 5001) (lost t 1) (lost nil 1))
-                           '(1 5 7 5 1)))))))))
+                           '(1 1 1 1 1)))))))))
 
 (ert-deftest romacs-agent-log-width-a-held-message-fits-the-narrowest-chat ()
   (should (= (string-width (string-trim-right (romacs-agent-log-queue-held-rows (list (make-string 30 ?h)) 19) "\n")) 19)))

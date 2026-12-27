@@ -68,6 +68,28 @@ fn a_region_s_end_moves_over_text_of_every_kind_without_converting_it() {
     assert_eq!(selected(&mut h), ["", ""], "from the text's end to itself");
 }
 
+/// Moving the region changes both its colour and the relative numbers,
+/// without converting the text again, including a display string.
+#[test]
+fn the_region_moves_beside_numbers_without_rebuilding() {
+    let mut h = with_text(r#"
+      (insert "one\ntwo\nthree\nfour")
+      (put-text-property 15 19 'display "IV")
+      (goto-char 1) (push-mark 1 t t)
+      (setq-local display-line-numbers 'relative line-move-visual t)"#);
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.paint();
+    let rebuilt = count(&mut h, "windows-rebuilt");
+    for (point, shown) in [(9, "one\ntwo\n"), (5, "one\n"), (1, "")] {
+        h.eval(&format!("(goto-char {point})"));
+        let paint = h.paint();
+        assert!(paint.glyphs.iter().any(|g| g.5 == GlyphRowRole::LineNumber));
+        assert_eq!(selected(&mut h)[0], shown);
+        assert_eq!(count(&mut h, "windows-rebuilt"), rebuilt, "point {point}");
+    }
+}
+
 /// Light under the region, on a card and over a line with a mark in it: it
 /// stays as the region comes, moves and goes, and no move converts the text.
 #[test]

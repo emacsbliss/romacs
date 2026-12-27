@@ -347,9 +347,9 @@
       (let ((other (vconcat (list (perf-ui-tests--mail-row 1 0) (perf-ui-tests--mail-row 2 1)))))
         (should (= (romacs-mail-tree--fold-count other 1) 1)))
       ;; Indexed refresh-in-place forgets only the requested visible IDs.
-      (let ((by-id (make-hash-table :test #'eql))
-            (index (make-hash-table :test #'eql))
-            (formatted (make-vector (length rows) 'cached)))
+      (let* ((by-id (make-hash-table :test #'eql)) (made nil)
+             (index (make-hash-table :test #'eql))
+             (source (romacs-rows-sequence [10 11 12 13 14 15 16 17] :make (lambda (ids) (push ids made) (mapcar #'list ids)))))
         (dotimes (i (length rows))
           (let ((id (gethash "id" (aref rows i))))
             (puthash id (aref rows i) by-id)
@@ -357,12 +357,11 @@
         (setq-local romacs-mail-tree--visible (copy-sequence rows))
         (setq-local romacs-mail-tree--by-id by-id)
         (setq-local romacs-mail-tree--index index)
-        (setq-local romacs-mail-tree--formatted formatted)
-        (setq-local romacs-mail-tree--source nil)
-        (cl-letf (((symbol-function 'romacs-rows-changed) #'ignore))
-          (romacs-mail-tree--refresh-in-place '(12 999 16)))
-        (dotimes (i (length rows))
-          (should (eq (aref formatted i) (if (memq i '(2 6)) nil 'cached))))))))
+        (setq-local romacs-mail-tree--source source)
+        (romacs-rows-ask source nil 'first 8 #'ignore)
+        (romacs-mail-tree--refresh-in-place '(12 999 16))
+        (romacs-rows-ask source nil 'first 8 #'ignore)
+        (should (equal made '((12 16) (10 11 12 13 14 15 16 17))))))))
 
 ;;;; isolate-worker
 

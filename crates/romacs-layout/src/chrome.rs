@@ -8,7 +8,7 @@ use crate::{CursorRect, Glyphless, Metrics, add_cursor, advance, bars, box_step,
 use romacs_display_protocol::frame_glyphs::{GlyphRowRole, StretchLook};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, Color, DisplayWindowId, FaceId, FrameGlyph,
                               FrameGlyphBuilder, Rect};
-use romacs_layout_input::{Decor, FaceHandle, Rooms, Row, Sides, Stretch, StretchWidth, TextSlice, WindowSnapshot, stretch_advance};
+use romacs_layout_input::{Count, Decor, FaceHandle, Rooms, Row, Sides, Stretch, StretchWidth, TextSlice, WindowSnapshot, stretch_advance};
 
 pub(crate) struct Chrome<'a> {
     pub snapshot: &'a WindowSnapshot,
@@ -53,45 +53,61 @@ impl Chrome<'_> {
         Ok(next.max(self.glyphless.published_end()))
     }
 
-    /// The line number's width, label and current-line status at BYTE.
-    pub(crate) fn gutter(&self, byte: usize) -> (f32, Option<&str>, bool) {
-        let numbers = self.snapshot.line_numbers.as_ref();
-        let cell = numbers.map_or(0.0, |n| self.metrics[n.face.0 as usize].2);
-        crate::window::gutter(numbers, cell, byte)
-    }
-
     /// The room around BYTE's line, as far as it fits.
-    pub(crate) fn sides(&self, byte: usize) -> Sides {
-        let line = self.snapshot.text.utf8[..byte].rfind('\n').map_or(0, |at| at + 1);
-        self.rooms.at(byte).within(self.area.width - self.gutter(line).0 - self.metrics[0].2)
-    }
+    pub(crate) fn sides(&self, byte: usize) -> Sides { self.rooms.at(byte).within(self.area.width - self.metrics[0].2) }
 
-    /// Where the text of a row of BYTE's line starts. A number inside the line
-    /// can be wider than the line's own, and still leaves a cell.
-    pub(crate) fn text_left(&self, byte: usize) -> f32 {
-        let (gutter, Sides { left, right, .. }) = (self.gutter(byte).0, self.sides(byte));
-        gutter + f32::from(left).min((self.area.width - f32::from(right) - gutter - self.metrics[0].2).max(0.0))
-    }
+    /// Where the text of a row of BYTE's line starts.
+    pub(crate) fn text_left(&self, byte: usize) -> f32 { f32::from(self.sides(byte).left) }
 
-    /// A continuation row keeps its line number's face and width, in blanks.
+    /// Each row's number, right-aligned beside the text.
     fn line_numbers(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row]) {
         let Some(numbers) = &self.snapshot.line_numbers else { return };
-        frame.set_draw_context(self.window, GlyphRowRole::LineNumber, Some(self.area));
-        for row in rows.iter().filter(|r| r.y < self.area.height && r.y + r.height > 0.0) {
-            let (gutter, label, current) = self.gutter(row.start);
+        let beside = px::of(numbers.beside);
+        let area = Rect { x: self.area.x - px::of(numbers.width), width: px::of(numbers.width) - beside, ..self.area };
+        frame.set_draw_context(self.window, GlyphRowRole::LineNumber, Some(area));
+        let base = self.snapshot.faces[numbers.face.0 as usize].background;
+        if numbers.ground && base != self.snapshot.faces[0].background
+            && let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+            strip(frame, area, first, last, color(base));
+        }
+        let own = match &numbers.count {
+            Count::Lines { point, .. } => *point,
+            Count::Rows(_) => rows.partition_point(|row| row.start <= self.snapshot.point_byte).saturating_sub(1),
+        };
+        for (at, row) in rows.iter().enumerate() {
+            if row.y >= area.height || row.y + row.height <= 0.0 { continue; }
+            let (current, number) = match &numbers.count {
+                Count::Lines { starts, from, .. } => {
+                    let Ok(i) = starts.binary_search_by_key(&row.start, |line| line.0) else { continue };
+                    (i == own, from.map_or(starts[i].1, |n| relative(i, own, n)))
+                }
+                Count::Rows(from) => (at == own, relative(at, own, *from)),
+            };
             let index = if current { numbers.current.0 } else { numbers.face.0 };
-            let id = FaceId::new(self.face_base + index);
-            let (ascent, height, cell, _) = spaced(self.snapshot.spacing, self.metrics[index as usize]);
-            let blanks = if label.is_none() { px::cells(gutter / cell) } else { 0 };
-            // A label stands with the text its line's first row starts with.
-            let top = row.y + if label.is_some() { f32::from(self.rooms.at(row.start).top) + self.rooms.inline(row.start).map_or(0.0, |line| line.boxes.ends(true).0) } else { 0.0 };
-            let mut at = 0.0;
-            for ch in label.unwrap_or_default().chars().chain(std::iter::repeat_n(' ', blanks)) {
-                if at >= self.area.width { break; }
-                let width = advance(frame, id, ch, cell);
-                glyph_of(frame, ch, self.area.x + at, self.area.y + top, width, (ascent, height), id);
-                at += width;
-            }
+            let ground = self.snapshot.faces[index as usize].background;
+            if numbers.ground && current && ground != base { strip(frame, area, row, row, color(ground)); }
+            self.label(frame, rows, at, index, number, self.area.x - beside);
+        }
+    }
+
+    fn label(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row], at: usize, index: u32, number: i64, right: f32) {
+        let id = FaceId::new(self.face_base + index);
+        let row = &rows[at];
+        let starts = |row: &Row| row.start == 0 || self.snapshot.text.utf8.as_bytes()[row.start - 1] == b'\n';
+        let (ascent, height, cell, _) = spaced(self.snapshot.spacing, self.metrics[index as usize]);
+        let label = number.to_string();
+        let width: f32 = label.chars().map(|ch| advance(frame, id, ch, cell)).sum();
+        // A label stands on the baseline of its row's text, whose font
+        // is taken to be as deep for its height as the label's.
+        let first = starts(row);
+        let (over, under) = self.sides(row.start).ends(first, rows.get(at + 1).is_none_or(starts));
+        let (above, below) = self.rooms.inline(row.start).map_or((0.0, 0.0), |line| line.boxes.ends(first));
+        let top = row.y + over + above + (row.height - over - above - under - below - height) * ascent / height;
+        let mut x = right - width;
+        for ch in label.chars() {
+            let width = advance(frame, id, ch, cell);
+            glyph_of(frame, ch, x, self.area.y + top, width, (ascent, height), id);
+            x += width;
         }
     }
 
@@ -174,6 +190,17 @@ impl Chrome<'_> {
     }
 }
 
+/// Distance in the units being counted, or the label for point itself.
+fn relative(at: usize, own: usize, current: i64) -> i64 {
+    if at == own { current } else { i64::try_from(at.abs_diff(own)).unwrap_or(i64::MAX) }
+}
+
+fn strip(frame: &mut FrameGlyphBuilder<'_>, area: Rect, first: &Row, last: &Row, ground: Color) {
+    let top = first.y.max(0.0);
+    let bottom = (last.y + last.height).min(area.height);
+    if bottom > top { frame.add_background(area.x, area.y + top, area.width, bottom - top, ground); }
+}
+
 /// A band's :align-to is measured from the left edge of the text area.
 fn band_advance(width: StretchWidth, x: f32, text_left: f32) -> f32 {
     let width = match width {
@@ -202,28 +229,36 @@ mod tests {
     use romacs_display_protocol::{FrameGlyphBuffer, Px};
     use romacs_layout_input::LineNumbers;
 
+    /// A wrapped line's rows count where keys move by rows, and its first
+    /// row alone counts where they move by lines.
     #[test]
-    fn continuation_blanks_keep_the_current_face_and_stop_at_the_window_edge() {
+    fn numbers_say_how_far_a_key_goes() {
         let mut snapshot = crate::metrics_snapshot(&crate::test_fonts::face("monospace", 16.0));
-        snapshot.faces.push(snapshot.faces[0].clone());
-        snapshot.line_numbers = Some(LineNumbers {
-            columns: 3, face: FaceHandle(0), current: FaceHandle(1), labels: vec![(0, " 8 ".into(), true)],
-        });
-        let chrome = Chrome {
-            snapshot: &snapshot, rooms: &romacs_layout_input::NO_ROOMS, window: DisplayWindowId::new(1), area: Rect::new(2.0, 3.0, 21.0, 20.0), face_base: 4,
-            metrics: &[(8.0, 10.0, 10.0, 10.0), (8.0, 10.0, 5.0, 5.0)], glyphless: &Glyphless::default(),
+        snapshot.text.utf8 = "a\nbb bb bb\nc\nd".into();
+        snapshot.point_byte = 9;
+        snapshot.chrome.left_margin = 40;
+        let rows: Vec<Row> = [0, 2, 5, 8, 11, 13].into_iter().zip(0u8..).map(|(start, n)| Row { start, y: f32::from(n) * 10.0, height: 10.0 }).collect();
+        let mut shown = |count| {
+            snapshot.line_numbers = Some(LineNumbers { beside: 4, width: 36, ground: true, face: FaceHandle(0), current: FaceHandle(0), count });
+            let chrome = Chrome {
+                snapshot: &snapshot, rooms: &romacs_layout_input::NO_ROOMS, window: DisplayWindowId::new(1), area: Rect::new(40.0, 0.0, 60.0, 60.0), face_base: 4,
+                metrics: &[(8.0, 10.0, 10.0, 10.0)], glyphless: &Glyphless::default(),
+            };
+            let mut frame = FrameGlyphBuffer::with_size(100.0, 60.0);
+            chrome.line_numbers(&mut FrameGlyphBuilder::new(&mut frame), &rows);
+            let mut labels = vec![String::new(); rows.len()];
+            for glyph in frame.glyphs() {
+                if let FrameGlyph::Char { char, x, y, .. } = glyph {
+                    assert!(x < 36.0, "beside the text");
+                    labels[rows.iter().position(|row| Px(row.y) == Px(y)).unwrap()].push(char);
+                }
+            }
+            labels.join(",")
         };
-        let rows = [Row { start: 0, y: 0.0, height: 10.0 }, Row { start: 1, y: 10.0, height: 10.0 }];
-        let mut frame = FrameGlyphBuffer::with_size(32.0, 32.0);
-        chrome.line_numbers(&mut FrameGlyphBuilder::new(&mut frame), &rows);
-        let chars: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph {
-            FrameGlyph::Char { char, face_id, x, y, .. } => Some((char, face_id, Px(x), Px(y))),
-            _ => None,
-        }).collect();
-        assert_eq!(chars.len(), 8);
-        assert!(chars.iter().all(|c| c.1 == FaceId::new(5)));
-        assert_eq!(chars.iter().map(|c| c.0).collect::<String>(), " 8      ");
-        assert_eq!(chars[7], (' ', FaceId::new(5), Px(22.0), Px(13.0)));
+        let starts = vec![(0, 1), (2, 2), (11, 3), (13, 4)];
+        assert_eq!(shown(Count::Lines { point: 1, starts: starts.clone(), from: None }), "1,2,,,3,4");
+        assert_eq!(shown(Count::Rows(2)), "3,2,1,2,1,2");
+        assert_eq!(shown(Count::Lines { point: 1, starts, from: Some(2) }), "1,2,,,1,2");
     }
 
     #[test]

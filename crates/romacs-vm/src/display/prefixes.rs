@@ -24,7 +24,7 @@ impl Vm {
         } else { limit })
     }
 
-    pub(super) fn row_prefixes(&mut self, window: Value, buffer: Value, labels: Option<crate::prim::LineLabels>, width: Option<u32>, shown: &mut ShownText) -> Result<()> {
+    pub(super) fn row_prefixes(&mut self, window: Value, buffer: Value, width: Option<u32>, shown: &mut ShownText) -> Result<()> {
         let defaults = self.prefix_defaults(buffer)?;
         let keys = [Key::LINE_PREFIX, Key::WRAP_PREFIX].map(Key::symbol);
         let limit = shown.range.end;
@@ -64,7 +64,7 @@ impl Vm {
             if start < end {
                 let [line, wrap] = values.map(|v| -> Result<_> {
                     if let Some(prefix) = cache.get(&v.0) { return Ok(prefix.clone()); }
-                    let prefix = self.row_prefix(window, labels, width, shown, v)?.map(Arc::new);
+                    let prefix = self.row_prefix(window, width, shown, v)?.map(Arc::new);
                     cache.insert(v.0, prefix.clone());
                     Ok(prefix)
                 });
@@ -76,7 +76,7 @@ impl Vm {
         Ok(())
     }
 
-    fn row_prefix(&mut self, window: Value, labels: Option<crate::prim::LineLabels>, width: usize, shown: &mut ShownText, value: Value) -> Result<Option<Prefix>> {
+    fn row_prefix(&mut self, window: Value, width: usize, shown: &mut ShownText, value: Value) -> Result<Option<Prefix>> {
         if value == Value::NIL { return Ok(None); }
         let mut spec = value;
         if let Some(text) = self.object_if(value).and_then(PropertyText::of) {
@@ -90,7 +90,7 @@ impl Vm {
         if self.cons_pair_if(spec).is_some() {
             self.note_read(spec);
             let specs = self.list_value(&[spec]);
-            let widths = crate::prim::Leaf::new(self).row_stretches(window, specs, labels).map_err(crate::forwarded::fault_text)?;
+            let widths = crate::prim::Leaf::new(self).band_stretches(window, specs).map_err(crate::forwarded::fault_text)?;
             if let Some(width) = widths.into_iter().next().flatten() { return Ok(Some(Prefix::Space(width))); }
         }
         let string = if self.str_view(spec).is_some() { spec } else { value };

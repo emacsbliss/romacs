@@ -34,7 +34,8 @@ others.")
 (defvar-local romacs-list-rows--spots nil
   "What is to go to a row that has not come yet: each (WHERE . SPOT), WHERE a
 window, or for the mark a marker where the mark was left, SPOT as
-`romacs-list-rows--spot' has it and, for a window, where it is until then.")
+`romacs-list-rows--spot' has it and, for a window, where it is until then and
+the row it falls back on once its own is known to be no more, or nil.")
 (defvar-local romacs-list-rows--moved nil "What had moved when the list was drawn: each (WHERE . SPOT).")
 (defvar-local romacs-list-rows--asked nil
   "Where the windows and the mark were when the list was asked for: what
@@ -92,16 +93,6 @@ windows on them, stay as they are, and so does what shows TEXT already."
   "Whether WINDOW, which shows this list, starts with its head."
   (and (< (window-start window) (romacs-list-rows--from)) (= (window-vscroll window t) 0)))
 
-(defun romacs-list-rows-show-head ()
-  "Have the selected window, which shows this list, start with its head.  If it
-did not, point goes to the first row there is text of, but the head shows even
-where that has no room."
-  (unless (romacs-list-rows-headed-p (selected-window))
-    (set-window-vscroll nil 0 t)
-    (set-window-start nil (point-min))
-    (goto-char (romacs-list-rows--from))
-    (romacs-list--to-stop)))
-
 (defun romacs-list-rows--to-last ()
   "Move to the last row there is text of that row motion stops on."
   (goto-char (romacs-list-rows--to))
@@ -116,6 +107,17 @@ it, to the row next to it; over the first row show the head."
             ((>= (point) (romacs-list-rows--to)) (romacs-list-rows--to-last)))
       (when (and (= (pos-bol) from) (eq (window-buffer) (current-buffer)) (> (window-start) from))
         (set-window-start nil (point-min) t)))))
+
+(defun romacs-list-rows--page-size ()
+  "The rows a list's first page has: what its windows show, twice."
+  (min (max 1 romacs-list-rows-limit)
+       (* 2 (apply #'max 30 (mapcar #'window-body-height (romacs-list-windows (current-buffer)))))))
+
+(defun romacs-list-rows--laid-out-p ()
+  "Whether the list is text, laid out as it would be now."
+  (let ((width (romacs-list-columns (current-buffer))))
+    (and romacs-list-rows--ends (eql romacs-list-drawn-width width)
+         (equal romacs-list-rows--printed (romacs-list-rows--spec romacs-list-rows-columns width)))))
 
 ;;; Places
 
@@ -198,14 +200,30 @@ shows the list no more."
   (pcase-let ((`(,where ,_ ,_ ,_ ,_ ,at) spot))
     (and at (or (not (romacs-list-rows--here-p where)) (/= at (window-point where))))))
 
+(defun romacs-list-rows--fall-back (waiting)
+  "Put the window of WAITING, one of `romacs-list-rows--spots' whose row does
+not show, on the row it falls back on, or on the first."
+  (pcase-let ((`(,window ,_ ,_ ,_ ,_ ,_ ,fallback) waiting))
+    (romacs-list-rows--put window (cdr waiting)
+                           (save-excursion
+                             (goto-char (or fallback (romacs-list-rows--from)))
+                             (romacs-list--to-stop)
+                             (pos-bol)))))
+
 (defun romacs-list-rows--wait (spots)
-  "Have the windows and the mark of SPOTS wait for their rows, from where
-they are.  While more rows may come, a window has no current row there
-\(`romacs-list-pending'); past all of them it stays, for others to show."
-  (setq romacs-list-rows--spots
-        (mapcar (pcase-lambda (`(,where ,id ,key ,line ,column ,at))
-                  `(,where ,id ,key ,line ,column ,@(when (windowp where) (list (set-marker (or at (make-marker)) (window-point where))))))
-                spots))
+  "Have the windows and the mark of SPOTS wait for their rows.  While more
+rows may come a window has no current row (`romacs-list-pending'), and its
+point is on none, past them all: nobody chose what is there.  With no more to
+come it falls back on another, but goes on waiting, for others to show."
+  (let ((more (or (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less))))
+    (setq romacs-list-rows--spots
+          (mapcar (pcase-lambda ((and waiting `(,where ,id ,key ,line ,column ,at ,fallback)))
+                    (if (not (windowp where)) (list where id key line column)
+                      (cond ((or (eq romacs-list-pending t) (not (romacs-list-rows--here-p where))))
+                            (more (set-window-point where (romacs-list-rows--to)))
+                            (t (romacs-list-rows--fall-back waiting)))
+                      (list where id key line column (set-marker (or at (make-marker)) (window-point where)) fallback)))
+                  spots)))
   ;; While the whole list waits, none has.
   (unless (eq romacs-list-pending t)
     (setq romacs-list-pending
@@ -223,7 +241,7 @@ EXHAUST, drop unfound windows once an unfiltered source has both `:more' and
                        (when-let* ((at (romacs-list-rows--find (car spot) from to)))
                          (if (markerp where) (progn (set-marker (mark-marker) (romacs-list-rows--put nil spot at)) (set-marker where nil))
                            (romacs-list-rows--put where spot at)) t)
-                       (and done (windowp where))))
+                       (and done (windowp where) (romacs-list-rows--fall-back whole))))
                  romacs-list-rows--spots))))
 
 (defun romacs-list-rows--await (spots)
@@ -309,6 +327,13 @@ earliest when all windows fit inside `romacs-list-rows-limit'), and the mark's."
                   ,@(when (and (mark t) (not (seq-some (lambda (spot) (markerp (car spot))) waiting)))
                       (list (cons 'mark (save-excursion (goto-char (mark t)) (romacs-list-rows--spot)))))
                   ,@(seq-remove (lambda (spot) (memq (car spot) windows)) waiting)))))
+
+(defun romacs-list-rows--others ()
+  "The spots of the mark and of every window but the one a command moves:
+the selected one, or without it all that show the list."
+  (let* ((windows (romacs-list-windows (current-buffer)))
+         (moved (if (memq (selected-window) windows) (list (selected-window)) (cons nil windows))))
+    (seq-remove (lambda (spot) (memq (car spot) moved)) (romacs-list-rows--window-spots))))
 
 (defun romacs-list-rows-spots ()
   "Where each window showing the list is, for `romacs-list-rows-show' to put

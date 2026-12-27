@@ -31,6 +31,16 @@ struct Hosted { vm: Vm, engine: Rc<RefCell<romacs_layout::LayoutEngine>>, width:
 
 fn hosted() -> Hosted { hosted_with(None) }
 
+/// A frame of 20 lines on a window system, which alone has line spacing,
+/// without fringes: x counts from the window's edge as it is painted.
+fn windowed() -> Hosted {
+    let mut h = hosted();
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.eval("(modify-frame-parameters nil '((left-fringe . 0) (right-fringe . 0)))");
+    h
+}
+
 fn hosted_with(size: Option<(u32, u32)>) -> Hosted { hosted_in(size, None) }
 
 /// `hosted`, on a frame of SIZE pixels where given, else 60 columns by

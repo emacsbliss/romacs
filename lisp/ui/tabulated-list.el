@@ -514,7 +514,8 @@ shows in `mode-line-process'."
     (mapcar #'car (romacs-match-rows
                    (mapcar (lambda (entry) (cons entry (mapcar #'tabulated-list--text (cadr entry)))) entries)
                    tabulated-list--filter
-                   (number-sequence 1 (length tabulated-list-format))))))
+                   (number-sequence 1 (length tabulated-list-format))
+                   nil nil t))))
 
 (defun tabulated-list--set-filter (text)
   "Show the entries matching TEXT, all of them when it is empty."

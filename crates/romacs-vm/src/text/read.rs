@@ -402,6 +402,10 @@ impl TextBody {
             .map(CharOffset)
             .ok_or_else(|| "index out of range".into())
     }
+    /// The character that holds byte B of the text, which may lie inside it.
+    pub(crate) fn char_holding(&self, b: ByteOffset) -> CharOffset {
+        self.char_of_byte(b).unwrap_or_else(|_| CharOffset(self.store.text().char_of_byte(b.0)))
+    }
     pub(crate) fn boundary(&self, b: ByteOffset) -> Result<()> {
         if self.cursor.borrow_mut().is_boundary(self.store.text(), b.0) {
             Ok(())

@@ -501,6 +501,8 @@ known! {
     SelectiveDisplay = "selective-display",
     FaceRemappingAlist = "face-remapping-alist",
     DisplayLineNumbers = "display-line-numbers",
+    DisplayLineNumbersWidth = "display-line-numbers-width",
+    DisplayLineNumbersCurrentAbsolute = "display-line-numbers-current-absolute",
     AutoHscrollMode = "auto-hscroll-mode",
     CurrentLine = "current-line",
     GlyphlessCharDisplay = "glyphless-char-display",
@@ -542,6 +544,7 @@ known! {
     LineSpacing = "line-spacing",
     ScrollConservatively = "scroll-conservatively",
     // simple.el `line-move' (prim/leaf/line_move.rs).
+    Visual = "visual",
     LineMoveVisual = "line-move-visual",
     LineMoveIgnoreInvisible = "line-move-ignore-invisible",
     GoalColumn = "goal-column",
