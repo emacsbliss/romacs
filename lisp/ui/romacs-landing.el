@@ -236,13 +236,17 @@ BELOW over what is under it."
     (romacs-page-section key nil 'chips
       (list (romacs-page-item key (if (or air below) (romacs-ui-block text :pad (list 0 (or air 0) 0 (or below 0))) text) :action nil)))))
 
+(defun romacs-landing--panorama (whole)
+  "The pixels that the panorama, WHOLE or the low one, is high when 540 wide."
+  (if whole 170 136))
+
 (defun romacs-landing--illustration (room air whole)
   "The static panorama for ROOM pixels, or a text title without images.
 AIR pixels are over it.  One that is not WHOLE is a fifth lower."
   (let ((file (expand-file-name (if whole "images/romacs-landing.png" "images/romacs-landing-low.png") data-directory)))
     (if-let* (((display-images-p)) ((file-readable-p file))
               (image (create-image file 'png nil :scale 1 :width room
-                                   :height (max 1 (round (* room (if whole 170 136)) 540)) :ascent 'center)))
+                                   :height (max 1 (round (* room (romacs-landing--panorama whole)) 540)) :ascent 'center)))
         (romacs-landing--line 'art (propertize " " 'display image) nil air)
       (romacs-landing--line 'art "ROMACS" 'romacs-landing-headline air))))
 
@@ -278,18 +282,13 @@ AIR pixels are over it.  One that is not WHOLE is a fifth lower."
   "The pixels that the text up to END is higher than WINDOW, or 0."
   (max 0 (- (romacs-landing--high window end) (window-body-height window t))))
 
-(defun romacs-landing--from-top (window scrolled)
-  "Show the page in WINDOW from its top, or SCROLLED pixels under that."
-  (set-window-start window (point-min) t)
-  (set-window-vscroll window scrolled t))
-
 (defun romacs-landing--settle (window new)
   "Show the page in WINDOW from its top if all of it fits, or scrolled from there
 by no more than it lacks.  Any other scroll is the user's, but not of a NEW one:
 its first margins had the display scroll."
   (let ((over (romacs-landing--over window (point-max))))
-    (cond ((or new (= over 0)) (romacs-landing--from-top window 0))
-          ((and (= (window-start window) (point-min)) (> (window-vscroll window t) over)) (romacs-landing--from-top window over)))))
+    (cond ((or new (= over 0)) (romacs-page-from-top window))
+          ((and (= (window-start window) (point-min)) (> (window-vscroll window t) over)) (romacs-page-from-top window over)))))
 
 (defun romacs-landing--make-room (window)
   "Scroll WINDOW by the pixels it lacks for the styles, and return how many.
@@ -297,7 +296,7 @@ By lines all of the panorama would be gone.  Where that takes what is selected
 there out of sight it stays as it is, and the result is nil."
   (let ((over (romacs-landing--over window (or romacs-landing--end (point-max)))))
     (when (<= over (romacs-landing--high window (save-excursion (goto-char (window-point window)) (pos-bol))))
-      (romacs-landing--from-top window over)
+      (romacs-page-from-top window over)
       over)))
 
 (defun romacs-landing--open-styles (window)
@@ -346,11 +345,30 @@ One that is not the FIRST stays on its item, and where the user scrolled it."
 spaced.  What the page shows has no part in it."
   (>= height (romacs-ui-zoomed 1140)))
 
+(defun romacs-landing--roomy-p (height)
+  "Whether windows HEIGHT pixels high have room for the whole panorama over two
+shortcuts to a row, which make more rows than four."
+  (>= height (romacs-ui-zoomed 1210)))
+
+(defun romacs-landing--columns (columns width height)
+  "How many of COLUMNS, of WIDTH pixels, the page takes in windows HEIGHT high.
+With two shortcuts to a row it is no wider than leaves its panorama, which is
+higher the wider it is, the room that the rest does not take, the key styles
+with that whether they show or not.  A window too low for one of 56 columns,
+under which more lines wrap, has it as wide as it can be, and scrolls."
+  (let* ((unit (frame-char-width)) (sides (* 2 (romacs-ui-space 'l))) (roomy (romacs-landing--roomy-p height))
+         (rest (romacs-ui-zoomed (cond (roomy 972) ((romacs-landing--tall-p height) 959) (t 820))))
+         (fitting (/ (+ sides (/ (* 540 (- height rest)) (romacs-landing--panorama roomy))) unit)))
+    (if (or (< fitting (romacs-ui-zoomed 56))
+            (= 4 (romacs-landing--across (- width sides) (append romacs-landing--apps romacs-landing--tools))))
+        columns
+      (min columns fitting))))
+
 (defun romacs-landing--sections (room height)
   "The sections of the page for ROOM by HEIGHT pixels."
   (let* ((tall (romacs-landing--tall-p height)) (air (romacs-ui-space (if tall 'l 'm)))
          (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer))))))
-         (roomy (>= height (romacs-ui-zoomed 1210)))
+         (roomy (romacs-landing--roomy-p height))
          ;; A heading is nearer to what it is of than to what is over it.  There is
          ;; less of that for spaced lines, or the more rows of a narrow page.
          (apart (cond ((or roomy (and wide (not tall))) (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))))
@@ -419,56 +437,69 @@ spaced.  What the page shows has no part in it."
               (get-buffer-window-list (current-buffer) 'nomini 'visible)))
 
 (defvar-local romacs-landing--margins nil
-  "Entries (WINDOW ORIGINAL APPLIED EDGES) for panes padded by this launcher.")
+  "Entries (WINDOW ORIGINAL APPLIED) for panes padded by this launcher.")
+
+(defconst romacs-landing--min-margins (cons 0 0)
+  "The `min-margins' of a window this page is centred in: it has room to be
+split, as the margins get smaller.  A split gives the new window both.")
 
 (defun romacs-landing--inherited-margin (window margins)
   "Find the padded pane split to create WINDOW with MARGINS."
-  (when (and (car margins) (not (memq window (car romacs-landing--drawn))))
-    (pcase-let ((`(,x ,y ,right ,bottom) (window-pixel-edges window)))
-      (cl-loop for entry in romacs-landing--margins
-               for (source _ applied (x0 y0 x1 y1)) = entry
-               when (and (equal applied margins) (window-live-p source)
-                         (eq (window-frame source) (window-frame window))
-                         (<= x0 x right x1) (<= y0 y bottom y1))
-               return entry))))
+  (when (eq (window-parameter window 'min-margins) romacs-landing--min-margins)
+    (seq-find (lambda (entry) (equal (nth 2 entry) margins)) romacs-landing--margins)))
 
 (defun romacs-landing--pane (window)
-  "Return WINDOW, its unpadded width and its original margins."
+  "Return WINDOW, its unpadded width, its original margins and that width in pixels."
   (let* ((margins (window-margins window))
          (saved (or (assq window romacs-landing--margins)
                     (romacs-landing--inherited-margin window margins)))
          (base (if (equal margins (nth 2 saved)) (cadr saved) margins))
          (pad (- (or (car margins) 0) (or (car base) 0))))
-    (list window (+ (window-body-width window) (* 2 pad)) base)))
+    (list window (+ (window-body-width window) (* 2 pad)) base (+ (window-body-width window t) (* 2 pad (frame-char-width))))))
 
-(defun romacs-landing--centre (windows)
-  "Centre the shared launcher in WINDOWS."
-  (let* ((panes (mapcar #'romacs-landing--pane windows))
-         (width (min 100 (apply #'min (mapcar #'cadr panes)))))
+(defun romacs-landing--set-min-margins (window on)
+  "Have WINDOW say if ON that its margins may be smaller, else not any more.
+What another has it say stays."
+  (let ((now (window-parameter window 'min-margins)))
+    (cond ((and on (not now)) (set-window-parameter window 'min-margins romacs-landing--min-margins))
+          ((and (not on) (eq now romacs-landing--min-margins)) (set-window-parameter window 'min-margins nil)))))
+
+(defun romacs-landing--release-windows ()
+  "Take `min-margins' from the windows that show something else by now."
+  (walk-windows (lambda (window)
+                  (unless (buffer-local-value 'romacs-landing--drawn (window-buffer window)) (romacs-landing--set-min-margins window nil)))
+                'nomini t))
+
+(defun romacs-landing--centre (windows height)
+  "Centre the shared launcher in WINDOWS, the lowest of them HEIGHT pixels high."
+  (let* ((panes (mapcar #'romacs-landing--pane windows)) (most (min 100 (apply #'min (mapcar #'cadr panes))))
+         ;; Whole columns are taken from both sides, which leaves some a little less.
+         (pixels (apply #'min (mapcar (pcase-lambda (`(,_ ,available ,_ ,pixels)) (- pixels (* 2 (/ (- available most) 2) (frame-char-width)))) panes)))
+         (width (romacs-landing--columns most pixels height)))
     (setq romacs-landing--margins
           (seq-filter (lambda (entry)
                         (let ((w (car entry)))
                           (and (not (memq w windows)) (window-live-p w)
                                (eq (window-buffer w) (current-buffer)))))
                       romacs-landing--margins))
-    (pcase-dolist (`(,window ,available ,base) panes)
+    (pcase-dolist (`(,window ,available ,base ,_) panes)
       (let* ((pad (/ (- available width) 2))
              (desired (if (zerop pad) base
                         (cons (+ pad (or (car base) 0)) (+ pad (or (cdr base) 0))))))
         (unless (equal desired (window-margins window))
           (set-window-margins window (car desired) (cdr desired)))
+        (romacs-landing--set-min-margins window (> pad 0))
         (when (> pad 0)
-          (push (list window base desired (window-pixel-edges window))
-                romacs-landing--margins))))))
+          (push (list window base desired) romacs-landing--margins))))))
 
 (defun romacs-landing--draw ()
   "Lay out the page once for all visible panes."
   (when-let* ((windows (romacs-landing--panes)))
     (with-selected-window (car windows)
       (unless (eq (cadr romacs-landing--drawn) romacs-editing-style) (romacs-landing--bind-style))
-      (romacs-landing--centre windows)
-      (let* ((width (apply #'min (mapcar (lambda (w) (window-body-width w t)) windows)))
-             (height (apply #'min (mapcar (lambda (w) (window-body-height w t)) windows)))
+      (let* ((height (apply #'min (mapcar (lambda (w) (window-body-height w t)) windows)))
+             (width (progn (romacs-landing--centre windows height)
+                           (apply #'min (mapcar (lambda (w) (window-body-width w t)) windows))))
              (room (max 1 (- width (* 2 (romacs-ui-space 'l))))))
         (setq-local line-spacing (if (romacs-landing--tall-p height) 0.22 0))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
@@ -487,13 +518,15 @@ spaced.  What the page shows has no part in it."
         (romacs-landing--draw)))))
 
 (defun romacs-landing--resize (window)
-  "Reflow the page when WINDOW changes dimensions."
+  "Reflow the page when WINDOW changes dimensions, or shows another buffer."
+  (romacs-landing--release-windows)
   (when (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
     (romacs-landing--draw)))
 
 (defun romacs-landing--cleanup ()
   "Release the welcome page's hooks and draft buffers."
   (remove-hook 'post-command-hook #'romacs-landing--refresh-style)
+  (dolist (window (get-buffer-window-list nil 'nomini t)) (romacs-landing--set-min-margins window nil))
   (dolist (entry romacs-landing--drafts)
     (when (buffer-live-p (cdr entry)) (kill-buffer (cdr entry)))))
 

@@ -224,6 +224,50 @@
        (romacs-landing--draw)
        (should-not (car (window-margins other)))))))
 
+;; Defects: a window too small to split for the margins that centre the page;
+;; what lets it, left in a window with another buffer, or in a split's new one.
+(ert-deftest romacs-landing-lets-a-window-with-margins-split ()
+  (let ((other (generate-new-buffer "other")))
+    (unwind-protect
+        (romacs-landing-tests--visit
+         (lambda ()
+           (let ((wide (split-window-right 12)))
+             (romacs-landing--draw)
+             (should (> (* 2 (car (window-margins wide))) (/ (window-total-width wide) 2)))
+             (let ((page (current-buffer)) (new (split-window-right nil wide)))
+               ;; As redisplay says it, which batch has none of.
+               (cl-flet ((show (window buffer)
+                           (set-window-buffer window buffer)
+                           (with-current-buffer page (run-hook-with-args 'window-buffer-change-functions window)))
+                         (free (window) (window-parameter window 'min-margins)))
+                 (show new other)
+                 (should-not (free new))
+                 (delete-window new)
+                 (show wide page)
+                 (should (free wide))
+                 (show wide other)
+                 (should-not (free wide))
+                 (show wide page)
+                 (should (free wide))
+                 ;; The page is killed.
+                 (romacs-landing--cleanup)
+                 (should-not (free wide)))))))
+      (kill-buffer other))))
+
+;; Defect: the page moves, or changes, as the styles open in a window that two
+;; shortcuts to a row were too high for; a page narrower than it has to be.
+(ert-deftest romacs-landing-is-no-wider-than-leaves-the-styles-room ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 10))
+               ;; Four to a row from 830 pixels on.
+               ((symbol-function 'romacs-landing--across) (lambda (room _) (if (>= room 830) 4 2))))
+       (cl-flet ((columns (n height) (romacs-landing--columns n (* 10 n) height)))
+         (dolist (case '((60 982 60) (76 982 67) (84 982 67) (87 982 87) (84 1142 75) (84 1217 81) (84 1363 84)
+                         ;; Too low for any.
+                         (84 862 84)))
+           (should (= (columns (car case) (cadr case)) (nth 2 case)))))))))
+
 (ert-deftest romacs-landing-respects-existing-pane-margins ()
   (romacs-landing-tests--visit
    (lambda ()
@@ -265,6 +309,20 @@
          (delete-other-windows child)
          (romacs-landing--draw)
          (should (= (or (car (window-margins child)) 0) left)))))))
+
+;; Defect: the padding taken for the user's own margins, and doubled, as the
+;; windows change twice before the page is drawn.
+(ert-deftest romacs-landing-removes-inherited-padding-of-a-window-that-grew ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let ((other (split-window-right 30)))
+       (romacs-landing--draw)
+       (should (car (window-margins other)))
+       (delete-other-windows other)
+       (let ((child (split-window-right -30 other)))
+         (dolist (_ '(1 2))
+           (romacs-landing--draw)
+           (should-not (car (window-margins child)))))))))
 
 (ert-deftest romacs-landing-changing-pane-order-does-not-redraw-the-mark ()
   (romacs-landing-tests--visit
