@@ -24,7 +24,8 @@
 (require 'romacs-agent-selection)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)
-(require 'romacs-ui)
+(require 'romacs-truncate)
+(require 'romacs-ui-card)
 (require 'romacs-working)
 
 (defconst romacs-agent-log-threads-cap 8
@@ -137,37 +138,73 @@ something."
                 text)))
     ;; The caller can add a face to the result, even when it fits.
     (if (<= (string-width line) width) (copy-sequence line)
-      (truncate-string-to-width line width nil nil (truncate-string-ellipsis)))))
+      (let* ((dots (truncate-string-ellipsis))
+             (room (- width (string-width dots))))
+        (if (< room 0) (romacs-truncate-head line width)
+          (concat (string-trim-right (romacs-truncate-head line room)) dots))))))
 
-(defun romacs-agent-log-threads--title (row)
-  "Thread ROW's title."
-  (or (plist-get row :title) "Delegated thread"))
+(defun romacs-agent-log-threads-title (row &optional fallback)
+  "Title of worker ROW, using FALLBACK or the delegated thread label when blank."
+  (let ((title (plist-get row :title)))
+    (if (string-blank-p (or title "")) (or fallback "Delegated thread") title)))
 
 (defun romacs-agent-log-threads--line-room (width)
-  "The columns a title and a state share on a line WIDTH columns wide: two
-are free between them."
-  (max 2 (- width romacs-agent-log-threads--title-column 2)))
+  "Room for title and state in WIDTH, leaving three columns between them
+where both can keep their minimum width."
+  (max 2 (- width romacs-agent-log-threads--title-column (if (> width 20) 3 2))))
+
+(defun romacs-agent-log-threads-cell-width ()
+  "Pixel width of a cell in this chat, using the frame's unless remapped."
+  (if (assq 'default face-remapping-alist) (default-font-width) (frame-char-width)))
+
+(defun romacs-agent-log-threads--distance (columns &optional cell)
+  "COLUMNS of buffer text at CELL pixels for `:align-to', which counts frame columns."
+  (let ((cell (or cell (romacs-agent-log-threads-cell-width))))
+    (if (= cell (frame-char-width)) columns (list (* columns cell)))))
 
 (defun romacs-agent-log-threads--stand-in ()
   "The room before a line's words that has no mark."
-  (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column)))
+  (propertize " " 'display `(space :align-to ,(romacs-agent-log-threads--distance romacs-agent-log-threads--title-column))))
 
-(defun romacs-agent-log-threads-heading (title count &optional meta)
-  "The heading of the section TITLE of COUNT rows, META at its right edge."
-  (concat (romacs-agent-log-threads--stand-in) (propertize title 'face 'romacs-ui-muted)
-          " " (romacs-ui-tag (number-to-string count) :look 'muted) " " (romacs-ui-rule :align-to 'right :meta meta) "\n"))
+(defun romacs-agent-log-threads--menu-label (text width &optional inline)
+  "Show that TEXT opens the round menu if the cue fits in WIDTH.
+An INLINE count needs no space between its last digit and the cue."
+  (let ((cue (if inline "▾" " ▾")))
+    (if (and width (<= (+ (string-width text) (string-width cue)) width))
+        (concat text (propertize cue 'face 'romacs-ui-rule-label))
+      text)))
 
-(defun romacs-agent-log-threads-row (mark title state kept width &optional inset)
+(defun romacs-agent-log-threads--label (group count &optional inline)
+  "Name GROUP with its COUNT, INLINE or in a tag clear of the focus outline."
+  (let ((number (number-to-string count)))
+    (concat (propertize (symbol-name group) 'face (if (eq group 'Commands) 'romacs-ui-muted 'romacs-ui-section-heading))
+            " " (cond (inline (propertize number 'face 'romacs-ui-muted))
+                      ((eq group 'Threads)
+                       (romacs-ui-tag number :look 'muted :bleed (cons 0 (- (min 4 (romacs-ui-zoomed 4))))))
+                      (t (romacs-ui-tag number :look 'muted))))))
+
+(defun romacs-agent-log-threads-heading (group count)
+  "Label the harness's COUNT rows in GROUP, keeping Commands separate."
+  (let ((commands (eq group 'Commands)))
+    (concat (and commands (romacs-agent-log-threads--stand-in))
+            (romacs-agent-log-threads--label group count)
+            (and commands (concat " " (romacs-ui-rule :align-to 'right))) "\n")))
+
+(defun romacs-agent-log-threads-row (mark title state kept width)
   "A worker's line WIDTH columns wide: MARK, two columns, TITLE, and STATE
 at the right edge.  TITLE leaves KEPT columns for STATE, which has all that
-TITLE does not take.  Leave INSET columns at the right of a layer."
+TITLE does not take."
   (let* ((room (if (string-empty-p state) (- width romacs-agent-log-threads--title-column) (romacs-agent-log-threads--line-room width)))
-         ;; A title keeps eight columns.
-         (title (romacs-agent-log-threads-clip title (max 1 (- room (max 0 (min kept (- room 8)))))))
+         ;; A title keeps eight columns unless lending one or two shows
+         ;; a short state in full, such as "Asks you".
+         (left (- room kept))
+         (budget (if (and (<= kept 8) (>= left 6)) left (max 8 left)))
+         (title (romacs-agent-log-threads-clip title (max 1 (min room budget))))
          (state (romacs-agent-log-threads-clip state (- room (string-width title)))))
     (concat mark (romacs-agent-log-threads--stand-in) (propertize title 'romacs-agent-log-thread-title t)
             (unless (string-empty-p state)
-              (concat (propertize " " 'display `(space :align-to (- right ,(+ (or inset 0) (string-width state))))) state))
+              (concat (propertize " " 'display `(space :align-to (- right ,(romacs-agent-log-threads--distance (string-width state)))))
+                      state))
             "\n")))
 
 (defun romacs-agent-log-threads--face (row)
@@ -192,12 +229,38 @@ mark says.  At its limit it says until when if that fits COLUMNS."
     (propertize (romacs-agent-glyph (pcase face ('romacs-agent-approval 'chip-you) ('romacs-agent-error 'failure) (_ 'chip-rests)))
                 'face face)))
 
-(defun romacs-agent-log-threads-line (row mark width &optional side-title)
-  "Thread ROW's line WIDTH columns wide, after MARK if it is at work.
-With SIDE-TITLE, show that title beside the page with a trailing inset."
-  (let* ((title (or side-title (romacs-agent-log-threads--title row)))
+(defun romacs-agent-log-threads-line (row mark width)
+  "Thread ROW's line WIDTH columns wide, after MARK if it is at work."
+  (let* ((title (romacs-agent-log-threads-title row))
          (state (romacs-agent-log-threads--state row mark (- (romacs-agent-log-threads--line-room width) (string-width title)))))
-    (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width (and side-title 1))))
+    (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width)))
+
+(defun romacs-agent-log-threads--note (text face)
+  "TEXT in FACE over the note's, after the dot that parts it from what it follows."
+  (let ((note (copy-sequence text)))
+    (add-face-text-property 0 (length note) face t note)
+    (concat (propertize " · " 'face 'romacs-agent-log-note) note)))
+
+(defun romacs-agent-log-threads-menu-line (title activity prefix width face &optional activity-face model)
+  "Draw TITLE in FACE and ACTIVITY after PREFIX, within WIDTH, wrapping
+under TITLE in a narrower window.
+With ACTIVITY-FACE, make room for the inactive state word before the title.
+MODEL comes last, and only where all of it fits in what these leave."
+  (let* ((room (max 1 (- width (string-width (or prefix "")) 1)))
+         (title-width (if (> room 14) (min 40 (/ room 2)) room))
+         (name (romacs-agent-log-threads-clip
+                title (if (and activity-face activity)
+                          (max 1 (min title-width (- room 3 (string-width activity)))) title-width)))
+         (action (- room (string-width name) 3))
+         (note-face (or activity-face 'romacs-agent-log-note))
+         (doing (and activity (> action 2) (romacs-agent-log-threads-clip activity action)))
+         (left (- action (if doing (+ (string-width doing) 3) 0))))
+    (concat (propertize (concat prefix (propertize name 'face face)
+                                (and doing (romacs-agent-log-threads--note doing note-face))
+                                (and model (<= (string-width model) left)
+                                     (romacs-agent-log-threads--note model note-face)))
+                        'help-echo (string-join (delq nil (list title activity model)) " · ")
+                        'wrap-prefix (make-string (string-width (or prefix "")) ?\s)))))
 
 ;;; The round
 
@@ -282,16 +345,39 @@ a new one.  `moved' when that changes which rows there are or their order,
 
 ;;; What is said of all of them
 
-(defun romacs-agent-log-threads-head (threads)
-  "The heading of THREADS: how many, and who waits or how they ended."
-  (let ((total (romacs-agent-log-threads-total threads)) (asking (romacs-agent-log-threads-count threads 'asks))
-        (done (romacs-agent-log-threads-count threads 'done)))
-    (romacs-agent-log-threads-heading
-     "Threads" total
-     (cond ((> asking 0) (propertize (format "%d waiting on you" asking) 'face 'romacs-working-waiting))
-           ((not (romacs-agent-log-threads-over-p threads)) nil)
-           ((= done total) "all done")
-           ((> done 0) (format "%d done" done))))))
+(defun romacs-agent-log-threads--summary (label total done width)
+  "Fit LABEL and DONE of TOTAL in the card's WIDTH columns.
+Use an inline count before shortening the result."
+  (let* ((all (= done total))
+         (meta (cond (all "all done") ((> done 0) (format "%d done" done))))
+         (cell (romacs-agent-log-threads-cell-width))
+         (unit (romacs-agent-log-threads--distance 1 cell))
+         (edge (if meta `(- right ,unit) 'right))
+         (rule (concat " " (romacs-ui-rule :align-to edge :meta meta :unit unit)))
+         (room (- width (string-width rule) (if meta 1 0)))
+         (inline (< room (+ (string-width label) 2)))
+         (title (if inline (romacs-agent-log-threads--label 'Threads total t) label))
+         (marked (+ (string-width title) (if inline 1 2))))
+    (when (and meta (< room marked))
+      ;; Keep a gap.  At the limit the card itself supplies the right inset.
+      (when (> (string-width meta) (- width marked 2))
+        (setq meta (if all "done" (concat (number-to-string done) (romacs-agent-glyph 'ok)))))
+      (let* ((size (string-width meta))
+             (tail (if (<= (+ marked size 2) width) (1+ size) size))
+             (target (romacs-agent-log-threads--distance tail cell)))
+        (setq room (- width tail 1)
+              rule (concat (propertize " " 'display `(space :align-to (- right ,target)))
+                           (propertize meta 'face 'romacs-ui-rule-label)))))
+    (concat (romacs-agent-log-threads--menu-label title room inline) rule)))
+
+(defun romacs-agent-log-threads-head (threads width)
+  "Count THREADS within the card's WIDTH columns."
+  (let* ((total (romacs-agent-log-threads-total threads))
+         (label (romacs-agent-log-threads--label 'Threads total)))
+    (concat (if (romacs-agent-log-threads-over-p threads)
+                (romacs-agent-log-threads--summary label total (romacs-agent-log-threads-count threads 'done) width)
+              (romacs-agent-log-threads--menu-label label width))
+            "\n")))
 
 (defun romacs-agent-log-threads--hidden (threads)
   "How many of THREADS without a row there are of each kind, as (KIND . N).
@@ -305,17 +391,18 @@ Once all ended the first line counts those that are done."
 (defun romacs-agent-log-threads-more (threads width)
   "The last line of THREADS, WIDTH columns wide, for those without a row:
 how many of each kind, nil for none.  Those that wait for something else
-are held up: the first line has who waits for the user."
+are held up.  Those who need the user always have a row."
   (when-let* ((hidden (romacs-agent-log-threads--hidden threads)))
-    (let ((line (romacs-agent-log-threads-clip
-                 (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
-                         (mapconcat (pcase-lambda (`(,kind . ,n))
-                                      (let ((words (format "%d %s" n (if (eq kind 'waiting) "held up" kind))))
-                                        (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
-                                    hidden ", "))
-                 (max 1 (- width romacs-agent-log-threads--title-column)))))
+    (let* ((mixed (cdr hidden))
+           (counts (mapconcat (pcase-lambda (`(,kind . ,n))
+                                (let ((words (format (if mixed "%d %s" "%d more %s") n (if (eq kind 'waiting) "held up" kind))))
+                                  (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
+                              hidden ", "))
+           (room (max 1 (- width romacs-agent-log-threads--title-column)))
+           (line (romacs-agent-log-threads-clip
+                  (concat (and mixed (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))) counts) room)))
       (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
-      (concat (romacs-agent-log-threads--stand-in) line "\n"))))
+      (concat (romacs-agent-log-threads--stand-in) (romacs-agent-log-threads--menu-label line room) "\n"))))
 
 (provide 'romacs-agent-log-threads)
 ;;; romacs-agent-log-threads.el ends here
