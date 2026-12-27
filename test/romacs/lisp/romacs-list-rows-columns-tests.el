@@ -5,6 +5,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'face-remap)
 (require 'romacs-list-rows-columns)
 (require 'romacs-pane-header)
 
@@ -206,6 +207,15 @@
         (should (= (get-text-property (window-point one) 'romacs-list-id) 1))
         (should (= (count-lines (window-start one) (point-max)) (window-body-height one)))
         (should (= (get-text-property (window-point two) 'romacs-list-id) 200))))))
+
+(ert-deftest romacs-list-rows-table-zoom-remaps-both-lines ()
+  (with-temp-buffer
+    (romacs-list-rows-table-mode)
+    (text-scale-set 2)
+    (should (assq 'header-line face-remapping-alist))
+    (should (equal (cadr (assq 'header-line face-remapping-alist))
+                   (cadr (assq 'default face-remapping-alist))))
+    (should (eq bidi-paragraph-direction 'left-to-right))))
 
 (provide 'romacs-list-rows-columns-tests)
 ;;; romacs-list-rows-columns-tests.el ends here
