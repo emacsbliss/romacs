@@ -704,7 +704,8 @@ being deleted."
 (defun ansi-color--batch (scan start limit state)
   "Apply quiet runs of SCAN.  Return the first pending run.
 User callbacks and observable edits stay in order."
-  (let ((spans (aref scan 1)))
+  (let ((spans (aref scan 1))
+        (end (min limit (point-max))))
     (or (and enable-multibyte-characters
              (or (not state)
                  (and (memq ansi-color-apply-face-function
@@ -713,15 +714,14 @@ User callbacks and observable edits stay in order."
                       (not (advice--p (symbol-function ansi-color-apply-face-function)))
                       (eq buffer-undo-list t)))
              (consp (romacs--line-events-check spans 0 nil))
+             (not (text-property-not-all start end 'read-only nil))
              ;; Mode switches and resets in unstyled text only need stripping.
              (if (or (not state)
                      (and (= (length (aref scan 3)) 1)
                           (not (ansi-color--face-vec-face state))))
                  (and (romacs--line-events-delete spans 0) (/ (length spans) 3))
-               (setq limit (min limit (point-max)))
-               (unless (or (text-property-not-all start limit 'read-only nil)
-                           (text-property-not-all start limit 'modification-hooks nil)
-                           (overlays-in start limit))
+               (unless (or (text-property-not-all start end 'modification-hooks nil)
+                           (overlays-in start end))
                  (ansi-color--paint-groups scan start state))))
         0)))
 
@@ -749,7 +749,8 @@ User callbacks and observable edits stay in order."
   (goto-char start)
   (when (< limit (point))
     (error "Invalid search bound (wrong side of point)"))
-  (unless (= start (point)) (set-marker start (point)))
+  ;; Output beyond a narrowing must resume there after widening.
+  (when (< start (point)) (set-marker start (point)))
   ;; The original end marker participates in undo.  Only a fragment
   ;; reaching that marker can continue in the next chunk.
   (let* ((end (min limit (point-max)))

@@ -78,10 +78,45 @@
       (ansi-color-apply-on-region 1 (point-max))
       (let ((beg (point)))
         (insert "6mλ\e[0m.")
+        ;; Cross the 128-escape boundary with another styled word.
+        (dotimes (_ 64) (insert "\e[1mx\e[0m"))
+        ;; Replaying the first group would silently delete this suffix.
+        (insert (make-string 600 ?-))
         (ansi-color-apply-on-region beg (point-max)))
       (widen)
-      (should (equal (buffer-string) "old|λ."))
+      (should (equal (buffer-string) (concat "old|λ." (make-string 64 ?x) (make-string 600 ?-))))
+      (should (eq (get-text-property 70 'font-lock-face) 'ansi-color-bold))
       (should (equal (get-text-property 5 'font-lock-face) '(:foreground "#FF0000")))
       (should-not (get-text-property 6 'font-lock-face)))))
+
+(ert-deftest ansi-color-strip-around-read-only-prompt ()
+  "A protected prompt between two escapes must survive stripping."
+  (dolist (strip '(ansi-color-filter-region ansi-color-apply-on-region))
+    (with-temp-buffer
+      (insert "out\e[0m$ \e[Knext")
+      (put-text-property 8 10 'read-only t)
+      (funcall strip 1 (point-max))
+      (should (equal (buffer-string) "out$ next"))
+      (should (get-text-property 4 'read-only)))))
+
+(ert-deftest ansi-color-resume-after-narrowing-above-output ()
+  "A hidden output chunk must not move the active colour into older text."
+  (with-temp-buffer
+    (let ((ansi-color-apply-face-function #'ansi-color-apply-text-property-face))
+      (insert "old text\n\e[1mone")
+      (ansi-color-apply-on-region 1 (point-max))
+      (let ((beg (point)))
+        (insert " two\e[0m")
+        (let ((end (point)))
+          (save-restriction
+            (narrow-to-region 1 4)
+            (should-error (ansi-color-apply-on-region beg end) :type 'args-out-of-range))
+          (goto-char end)
+          (insert " plain")
+          (ansi-color-apply-on-region end (point-max)))
+        (should (equal (buffer-string) "old text\none two plain"))
+        (should-not (get-text-property 5 'font-lock-face))
+        (should (eq (get-text-property beg 'font-lock-face) 'ansi-color-bold))
+        (should-not (get-text-property (1- (point-max)) 'font-lock-face))))))
 
 ;;; ansi-color-tests.el ends here
