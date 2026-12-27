@@ -254,6 +254,15 @@ Without a match, open on the first unread row or the first row."
             (setq best i newest date)))))
     (or best (romacs-mail-tree--find-unread visible -1 1) 0)))
 
+(defun romacs-mail-tree--drawn-p ()
+  "Whether the tree's current selection of rows is on display."
+  (and romacs-mail-tree--source (not (romacs-list-pending-p))))
+
+(defun romacs-mail-tree--viewer-match (step id)
+  "Find the match STEP from ID, refusing an undrawn tree even for a known ID."
+  (unless (romacs-mail-tree--drawn-p) (user-error "Refresh the thread before moving between messages"))
+  (romacs-mail-tree--matching-index step id))
+
 (defun romacs-mail-tree--move-to-index (index)
   "Move to the shown row at INDEX, or say there is none."
   (if index

@@ -300,7 +300,7 @@ tree has not read it, or found it gone."
 (defun romacs-mail-tree-last-matching-p (tree &optional id)
   "Return non-nil when no matching message follows ID in TREE."
   (with-current-buffer tree
-    (null (romacs-mail-tree--matching-index 1 id))))
+    (null (romacs-mail-tree--viewer-match 1 id))))
 
 (defun romacs-mail-tree--viewer-ops (tree)
   "Return the callbacks of a message buffer opened from TREE as it shows now."
@@ -315,7 +315,7 @@ tree has not read it, or found it gone."
   "Move TREE to the next matching message after ID (previous when N < 0).
 Show it in VIEWER (else TREE's message buffer); return its id, or nil."
   (with-current-buffer tree
-    (let ((next (romacs-mail-tree--matching-index (if (< n 0) -1 1) id)))
+    (let ((next (romacs-mail-tree--viewer-match (if (< n 0) -1 1) id)))
       (if (null next)
           (progn (message "No such message") nil)
         (let ((next-id (gethash "id" (aref romacs-mail-tree--visible next)))
@@ -381,7 +381,7 @@ Falls back to TREE's row at point when ID is nil."
 (defun romacs-mail-tree--messages (rows)
   "The query of ROWS, refusing a tree still to be drawn or truncated."
   (romacs-mail-tree--thread)
-  (when (or (null romacs-mail-tree--source) (romacs-list-pending-p) romacs-mail-tree--cut) (romacs-mail-refuse-all))
+  (when (or romacs-mail-tree--cut (not (romacs-mail-tree--drawn-p))) (romacs-mail-refuse-all))
   (romacs-mail-names-terms (mapcar #'romacs-mail-name rows)))
 
 (defun romacs-mail-tree--target (&optional id)
