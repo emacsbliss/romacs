@@ -73,6 +73,44 @@ MARK is the bar of a row in a card, or whether another is outlined."
            when (eq (plist-get box :motion) 'selection)
            collect (list (overlay-get overlay 'window) (plist-get box :id) (or (plist-get box :rail) (plist-get box :edge)))))
 
+(ert-deftest romacs-page-explicit-view-wins-on-return ()
+  (romacs-page-tests--with (list (romacs-page-tests--chips "ash" "elm"))
+    (romacs--run-window-change-functions)
+    (romacs-page-goto 'trees "elm")
+    (let ((page (current-buffer)) (view (romacs-page-view (selected-window))))
+      (romacs-page-first)
+      (switch-to-buffer "*scratch*")
+      (romacs--run-window-change-functions)
+      (switch-to-buffer page)
+      (romacs-page-view-back (selected-window) view)
+      (romacs--run-window-change-functions)
+      (should (equal (romacs-page-selected-name) '(trees "elm"))))))
+
+(ert-deftest romacs-page-return-stays-inside-a-shorter-chip ()
+  (cl-flet ((tags (count) (list (romacs-page-section 'tags nil 'chips
+                                                       (list (romacs-page-item 'mid "mid" :note count) (romacs-page-item 'work "work"))))))
+    (romacs-page-tests--with (tags "1.0k")
+      (romacs--run-window-change-functions)
+      (goto-char (1- (search-forward "1.0k")))
+      (let ((page (current-buffer)))
+        (switch-to-buffer "*scratch*")
+        (romacs--run-window-change-functions)
+        (with-current-buffer page (romacs-page-show (tags "1")))
+        (switch-to-buffer page)
+        (romacs--run-window-change-functions)
+        (should (equal (romacs-page-selected-name) '(tags mid)))))))
+
+(ert-deftest romacs-page-late-item-wins-over-a-pending-return ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'cards '(1 "One") '(2 "Two")))
+    (romacs--run-window-change-functions)
+    (let ((page (current-buffer)))
+      (switch-to-buffer "*scratch*")
+      (romacs--run-window-change-functions)
+      (switch-to-buffer page)
+      (romacs-page-goto-from (romacs-page-places) 'cards 2)
+      (romacs--run-window-change-functions)
+      (should (equal (romacs-page-selected-name) '(cards 2))))))
+
 ;;;; What is written
 
 ;; Defect: a layout for one window, the narrowest or the first found.

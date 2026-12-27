@@ -4531,6 +4531,10 @@ This may be a useful alternative binding for \\[delete-other-windows]
 ;; 'switch-to-prev-buffer' pushes the buffer it just replaced on it,
 ;; 'switch-to-next-buffer' pops the last pushed buffer from it.
 
+(defvar-local window-split-functions nil
+  "Functions called in the inherited buffer when a split copies a window.
+Each receives the live source window and its new copy.")
+
 (defvar-local window-record-buffer-functions nil
   "Functions called with WINDOW in the buffer it is about to leave.
 They run even for buffers omitted from window history.")
@@ -5613,6 +5617,17 @@ PARENT divided by their number plus 1."
       (setq sibling (window-next-sibling sibling)))
     (/ size (1+ number))))
 
+(defun window--inherit-split (window refer new)
+  "Inherit the margins of WINDOW and notify the buffer copied into NEW.
+REFER is as in `split-window'.  A revived window keeps its own view."
+  (when-let* ((margins (window-parameter window 'min-margins)))
+    (set-window-parameter new 'min-margins margins))
+  (when (and (not (consp refer)) (not (eq refer new))
+             (buffer-local-value 'window-split-functions (window-buffer new)))
+    (let ((source (or refer (and (window-live-p window) window) (frame-selected-window (window-frame window)))))
+      (with-current-buffer (window-buffer new)
+        (run-hook-with-args 'window-split-functions source new)))))
+
 (defun split-window (&optional window size side pixelwise refer)
   "Make a new window adjacent to WINDOW.
 WINDOW must be a valid window and defaults to the selected one.
@@ -5937,11 +5952,7 @@ changed by this function."
 	      (set-window-parameter (window-parent new) 'window-atom t))
 	    (set-window-parameter new 'window-atom t)))
 
-          ;; Make the new window inherit the `min-margins' parameter of
-          ;; WINDOW (Bug#44483).
-          (let ((min-margins (window-parameter window 'min-margins)))
-            (when min-margins
-              (set-window-parameter new 'min-margins min-margins)))
+          (window--inherit-split window refer new)
 
           ;; Sanitize sizes unless SIZE was specified.
 	  (unless size

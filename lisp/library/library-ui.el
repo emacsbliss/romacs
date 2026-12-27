@@ -137,7 +137,8 @@ as it was left, or the start, or from there the card of an item, its id."
   (library-ui-search-counted nil (library-ui-width) "")
   (let ((entered (library-ui--enter-home)) (put (library-ui-home-put)))
     (romacs-page-show (library-ui-home-page (library-ui--facts)))
-    (cond ((or entered (eq places 'left)) (romacs-page-return))
+    (when (get-buffer-window nil t) (setq library-ui--hidden nil))
+    (cond ((eq places 'left) (romacs-page-return nil entered))
           ((eq places 'here) (mapc #'romacs-page-start put))
           (t (mapc #'romacs-page-start (or (get-buffer-window-list nil nil t) '(nil))))))
   (when (stringp places) (romacs-page-goto-from (romacs-page-places) 'continue (cons 'card places))))
@@ -339,7 +340,9 @@ WHOLE is `library-ui-preview-lines''s."
     (cond ((or (romacs-desktop-view-recipe) (not (equal search before)))
            (setf (library-ui--screen-text library-ui--now) text)
            (setf (library-ui--screen-results library-ui--now) (not (string-empty-p search)))
-           (library-ui--draw))
+           (if (library-ui--results-p) (library-ui--draw)
+             (library-ui--facts t)
+             (library-ui--draw 'left)))
           ((library-ui--results-p)
            (setf (library-ui--screen-text library-ui--now) text
                  (library-ui--screen-query library-ui--now) (library-query text))
@@ -363,6 +366,7 @@ where it was, with what changed in the Library since.  While a search is still
 typed over this screen in another window, that is what it shows."
   (interactive nil library-ui-mode)
   (library-ui--read-back)
+  (when (and (not (library-ui--results-p)) (library-ui--empty-p)) (user-error "Your library is empty"))
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
         (places (library-ui--places)) (done nil))
     (unless (library-ui--results-p) (setq places 'left) (romacs-page-leave))

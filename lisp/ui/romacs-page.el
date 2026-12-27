@@ -151,6 +151,13 @@ says where they are, but reading it to there costs all that is before.")
   (when-let* ((at (min at (1- (point-max)))) ((>= at (point-min))) (name (get-text-property at 'romacs-page-item)))
     (cons name (- at (romacs-page--start at)))))
 
+(defun romacs-page--content-end (at)
+  "End of the item at AT, excluding the separator after a stop."
+  (let ((end (romacs-page--end at)))
+    (if (and (get-text-property at 'romacs-page-stop) (not (get-text-property (1- end) 'romacs-page-stop)))
+        (previous-single-property-change end 'romacs-page-stop)
+      end)))
+
 (defun romacs-page--back (place at beg end)
   "Where PLACE is, now that BEG to END were written, or AT, where its text
 went, or by that the last item of its section when that ends there.
@@ -159,7 +166,7 @@ With nil AT return nil for an item that is gone."
     ('end end)
     (`((,key . ,id) . ,offset)
      (if-let* ((start (romacs-page--find (cons key id))))
-         (min (+ start offset) (1- (romacs-page--end start)))
+         (min (+ start offset) (1- (romacs-page--content-end start)))
        (if (and at (> at beg) (not (eq (get-text-property at 'romacs-page-section) key))
                 (eq (get-text-property (1- at) 'romacs-page-section) key))
            (romacs-page--start (1- at))
@@ -276,10 +283,9 @@ or a tile one of its own, all quiet unless FOCUSED.  A chip's fill has the
 colour of the page it lies on in a light theme.  None is where the field is
 typed in: the keys are that one's."
   (when-let* (((not (romacs-ui-field-typed-p window))) (at (romacs-page-selected)))
-    (let* ((stop (get-text-property at 'romacs-page-stop)) (end (romacs-page--end at)) (id (get-text-property at 'romacs-page-item))
+    (let* ((stop (get-text-property at 'romacs-page-stop)) (id (get-text-property at 'romacs-page-item))
            (face (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused)))
-      ;; What parts a chip from the next is no part of it.
-      (list at (if (get-text-property (1- end) 'romacs-page-stop) end (previous-single-property-change end 'romacs-page-stop))
+      (list at (romacs-page--content-end at)
             (pcase stop
               ('row (romacs-ui-inner-row id face (if focused 'romacs-ui-accent 'romacs-ui-muted)))
               ('only-row (romacs-ui-only-row id face))
@@ -449,8 +455,7 @@ saved place, even when made by the function refreshing the page on return."
   (when-let* ((at (romacs-page--find (list key id))))
     (goto-char at)
     (when-let* ((window (get-buffer-window nil t)))
-      (romacs-page--live-views (list window))
-      (set-window-point window at))
+      (romacs-page--put window at))
     (romacs-list-highlight)
     at))
 
@@ -467,8 +472,20 @@ point's own under nil."
   "Read the views of live windows, consuming those of RETURNED."
   (let ((live (seq-filter (lambda (entry) (window-live-p (car entry))) romacs-page--left)))
     (setq romacs-page--left (if returned (seq-remove (lambda (entry) (memq (car entry) returned)) live) live))
-    (unless romacs-page--left (remove-hook 'window-configuration-change-hook #'romacs-page--live-views t))
+    (unless romacs-page--left
+      (remove-hook 'window-configuration-change-hook #'romacs-page--live-views t)
+      (remove-hook 'window-split-functions #'romacs-page--split t))
     live))
+
+(defun romacs-page--split (source new)
+  "Give NEW the view of SOURCE when splitting a window away from the page."
+  (when-let* ((view (alist-get source (romacs-page--live-views))))
+    (push (cons new view) romacs-page--left)))
+
+(defun romacs-page--put (window at)
+  "Place WINDOW explicitly AT, superseding any saved view."
+  (when romacs-page--left (romacs-page--live-views (list window)))
+  (set-window-point window at))
 
 (defun romacs-page-view (window)
   "The selection and start of WINDOW, for `romacs-page-view-back'.
@@ -487,34 +504,39 @@ When RETURNING to the page, start over if the selected item is gone."
               (let ((at (unless exact (marker-position (cdr spot)))))
                 (if (car spot) (romacs-page--back (car spot) at (point-min) (point-max)) at))))
     (if-let* ((point (now (car view) returning)))
-        (progn (set-window-start window (now (cadr view)) t) (set-window-point window point))
+        (progn (set-window-start window (now (cadr view)) t) (romacs-page--put window point))
       (romacs-page-start window))))
 
 (defun romacs-page-leave (&optional window)
   "Remember WINDOW, or all shown windows before another view takes the page.
 A search can bring its field into sight before replacing the page."
-  (let ((left (romacs-page--live-views (and window (list window)))))
+  (when (romacs-page-shown-p)
+    (romacs-page--live-views)
     (dolist (pane (if window (list window) (get-buffer-window-list nil nil t)))
-      (when (or window (not (assq pane left))) (push (cons pane (romacs-page-view pane)) romacs-page--left))))
-  (when romacs-page--left (add-hook 'window-configuration-change-hook #'romacs-page--live-views nil t)))
+      (when (and (eq (window-buffer pane) (current-buffer))
+                 (not (and (romacs-ui-field-typed-p pane) (assq pane romacs-page--left))))
+        (setf (alist-get pane romacs-page--left) (romacs-page-view pane))))
+    (when romacs-page--left
+      (add-hook 'window-configuration-change-hook #'romacs-page--live-views nil t)
+      (add-hook 'window-split-functions #'romacs-page--split nil t))))
 
 (defun romacs-page-start (window)
   "Show the first card or first item in WINDOW, or at point for nil."
   (let ((at (or (text-property-any (point-min) (point-max) 'romacs-page-stop 'card)
                 (romacs-page--stop-after (point-min)) (point-min))))
-    (when window (romacs-page-from-top window) (set-window-point window at))
+    (when window (romacs-page-from-top window) (romacs-page--put window at))
     (when (or (null window) (eq window (selected-window))) (goto-char at))))
 
-(defun romacs-page-return (&optional window)
+(defun romacs-page-return (&optional window fresh)
   "Restore WINDOW by item, or all windows after another view gives way.
-A split made in that view shares the original window's place."
+On a FRESH page, start windows without a saved place at the first card."
   (when (or (null window) (and (window-live-p window) (eq (window-buffer window) (current-buffer))))
     (let* ((windows (if window (list window) (get-buffer-window-list nil nil t)))
-           (left (romacs-page--live-views windows))
-           (original (seq-some (lambda (pane) (alist-get pane left)) windows)))
-      (when (or original (not window))
+           (left (romacs-page--live-views windows)))
+      (when (or fresh (seq-some (lambda (pane) (assq pane left)) windows))
         (dolist (pane (or windows '(nil)))
-          (if original (romacs-page-view-back pane (alist-get pane left original) t) (romacs-page-start pane)))
+          (if-let* ((view (alist-get pane left))) (romacs-page-view-back pane view t)
+            (when fresh (romacs-page-start pane))))
         (romacs-list-highlight)))))
 
 (defun romacs-page-goto-from (places key id)
@@ -524,7 +546,7 @@ has it, a window shown since where that has point.  Nil if there is none."
   (when-let* ((at (romacs-page--find (list key id))))
     (cl-flet ((waits (window now) (equal (romacs-page--place now) (alist-get window places (alist-get nil places)))))
       (dolist (window (get-buffer-window-list nil nil t))
-        (when (waits window (window-point window)) (set-window-point window at)))
+        (when (waits window (window-point window)) (romacs-page--put window at)))
       (when (waits nil (point)) (goto-char at)))
     (romacs-list-highlight)
     t))
