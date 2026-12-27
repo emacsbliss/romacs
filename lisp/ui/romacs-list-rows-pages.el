@@ -37,6 +37,30 @@ rows there."
       (romacs-rows-cancel romacs-list-rows--source page)
       nil)))
 
+(defun romacs-list-rows--joined (one next)
+  "The pages ONE and NEXT, of the rows after it, as one."
+  (cl-flet ((rows (page) (let ((at (or (plist-get page :start) 0)))
+                           (seq-subseq (plist-get page :rows) at (+ at (romacs-list-rows--size page))))))
+    `(:rows ,(append (rows one) (rows next) nil) :first ,(plist-get one :first) :last ,(plist-get next :last)
+            :less ,(plist-get one :less) :more ,(plist-get next :more) :stamp ,(plist-get one :stamp))))
+
+(defun romacs-list-rows--around (page around)
+  "PAGE with up to BEFORE rows more before it, and AFTER in all from its first
+on, AROUND being (BEFORE . AFTER): those that come at once, of its state.  Its
+own first row is then the one :at."
+  (let ((before (or (car around) 0)) (after (min (or (cdr around) 0) romacs-list-rows-limit)) (got t))
+    (cl-flet ((more (anchor n)
+                (let ((other (romacs-list-rows--look anchor n)))
+                  (setq got (and other (> (romacs-list-rows--size other) 0) (equal (plist-get other :stamp) (plist-get page :stamp)) other)))))
+      (while (and got (< 0 (romacs-list-rows--size page) after) (plist-get page :more))
+        (when (more `(after . ,(romacs-list-rows--end page t)) (- after (romacs-list-rows--size page)))
+          (setq page (romacs-list-rows--joined page got))))
+      (setq before (min before (- romacs-list-rows-limit (romacs-list-rows--size page))))
+      (when (and (> before 0) (> (romacs-list-rows--size page) 0) (plist-get page :less)
+                 (more `(before . ,(romacs-list-rows--end page nil)) before))
+        (setq page `(:at ,(romacs-list-rows--size got) ,@(romacs-list-rows--joined got page)))))
+    page))
+
 (defun romacs-list-rows--nth-of (page at)
   "The (ID . KEY) of PAGE's row at the index AT."
   (if (= at (1- (romacs-list-rows--size page))) (romacs-list-rows--end page t)

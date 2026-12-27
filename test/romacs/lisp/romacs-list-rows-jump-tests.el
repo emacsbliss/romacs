@@ -56,7 +56,7 @@ HEAD or none, LIMIT of them text at most."
       (dolist (head '(nil t))
         (dolist (shown '(100 101 400))
           (let* ((rows (if filter (* 2 shown) shown))
-                 (jumps '(1 20 99 100 101 130 250 399 400 401 9999 20 250 last 20 last 130 1))
+                 (jumps '(0 -7 1 20 99 100 101 130 250 399 400 401 9999 20 250 last 20 last 130 1))
                  (said (lambda (limit)
                          (romacs-list-rows-jump-tests--with rows shape filter head limit
                            (mapcar (lambda (n)
@@ -101,21 +101,100 @@ HEAD or none, LIMIT of them text at most."
     (narrow-to-region (point-min) (pos-bol 11))
     (should (equal (romacs-list-rows-jump-tests--partly) ""))))
 
-;; Defect: C-g while the row is looked for leaves point, the text or a draw
-;; still to come elsewhere.
-(ert-deftest romacs-list-rows-a-jump-quit-leaves-all-as-it-was ()
-  (dolist (start '(5 last))
-    (dolist (in '(romacs-list-rows--nth romacs-list-rows--start))
-      (ert-info ((format "from %s, in %s" start in))
-        (romacs-list-rows-jump-tests--with 3500 'fresh nil t 100
-          (if (eq start 'last) (progn (romacs-list-rows-last) (romacs-list-rows-grow 'less)) (romacs-list-rows-goto 200) (romacs-list-rows-goto 5) (romacs-list-rows-grow 'more))
-          (let ((state (lambda () (list (point) (window-point) (buffer-string) romacs-list-rows--ends (romacs-list-pending-p)))) (before nil))
-            (setq before (funcall state))
-            (cl-letf (((symbol-function in) (lambda (&rest _) (signal 'quit nil))))
-              (should (eq 'quit (condition-case nil (romacs-list-rows-goto 1500) (quit 'quit)))))
-            (let ((this-command #'ignore)) (run-hooks 'pre-command-hook 'post-command-hook))
-            (should-not romacs-list-rows--due)
-            (should (equal (funcall state) before))))))))
+;;; What is cut short
+
+(defun romacs-list-rows-jump-tests--state ()
+  "What a jump cut short leaves as it was."
+  (list (point) (buffer-string) romacs-list-rows--ends (romacs-list-pending-p)
+        (mapcar (lambda (window) (list (window-point window) (window-start window))) (window-list))))
+
+(defun romacs-list-rows-jump-tests--acts-on (window)
+  "The id of the row a command in WINDOW, typed now, acts on, or nil."
+  (with-selected-window window
+    (let ((this-command #'ignore))
+      (run-hooks 'pre-command-hook)
+      (prog1 (plist-get (romacs-list-row) :id) (run-hooks 'post-command-hook)))))
+
+(defun romacs-list-rows-jump-tests--cut (rows on command signal nth)
+  "Have COMMAND run in a list of 180 rows of a source, at most ROWS of them
+text, the last, its windows ON two rows, and its request NTH end in
+SIGNAL.  Return (CUT BEFORE AFTER THIS OTHER): whether it did, the states, and
+the ids a command then acts on in each window."
+  (romacs-list-rows-jump-tests--with 180 'fresh nil t 100
+    (let* ((source romacs-list-rows--source) (ask (romacs-rows-source-ask source)) (requests -1000000)
+           (this (selected-window)) (other (split-window)) (before nil) (cut nil))
+      (setq-local romacs-list-rows-limit rows)
+      (romacs-list-rows-last)
+      (romacs-list-rows-grow 'less)
+      (setq-local romacs-list-rows-limit 100)
+      (cl-loop for window in (list this other) for id in on
+               do (set-window-point window (romacs-list--find id))
+               (set-window-start window (save-excursion (goto-char (window-point window)) (pos-bol -1))))
+      (goto-char (window-point this))
+      (cl-flet ((counted (old) (lambda (&rest args) (when (= (cl-incf requests) nth) (signal signal '("cut"))) (apply old args))))
+        (setf (romacs-rows-source-ask source) (counted ask)
+              (romacs-rows-source-nth source)
+              (counted (lambda (_view n) (let ((at (1- (min n 180)))) (cons (format "id-%05d" at) at))))))
+      (setq before (romacs-list-rows-jump-tests--state) requests 0)
+      (condition-case nil (call-interactively command) ((quit error) (setq cut t)))
+      (list cut before (romacs-list-rows-jump-tests--state)
+            (romacs-list-rows-jump-tests--acts-on this) (romacs-list-rows-jump-tests--acts-on other)))))
+
+(defun romacs-list-rows-jump-tests--each-cut (rows command check)
+  "Cut COMMAND short at each request it makes, by a quit and by an error, and
+call CHECK with the ids the windows were on and what came of it."
+  (dolist (signal '(quit error))
+    (dolist (on '(("id-00175" "id-00125") ("id-00125" "id-00175")))
+      (cl-loop for nth from 1 for got = (romacs-list-rows-jump-tests--cut rows on command signal nth)
+               while (car got)
+               do (should (< nth 100))
+               (ert-info ((format "%s at request %d, windows on %s" signal nth on)) (apply check on (cdr got)))
+               finally (should (> nth 1))))))
+
+;; Defect: a jump or a draw cut short has replaced the text already, and a
+;; window is on a row it did not choose, which the next command deletes.
+(ert-deftest romacs-list-rows-a-jump-cut-short-changes-nothing ()
+  (pcase-dolist (`(,what . ,command)
+                 `(("row 3" . ,(lambda () (interactive) (romacs-list-rows-goto 3)))
+                   ("row 60" . ,(lambda () (interactive) (romacs-list-rows-goto 60)))
+                   ("find" . ,(lambda () (interactive) (romacs-list-rows-find "id-00030" 30)))
+                   ("a draw" . ,(lambda () (interactive) (romacs-list-rows-redraw t)))
+                   ("a filter" . ,(lambda () (interactive) (romacs-list-rows--filter "keep" (romacs-list-rows--window-spots t))))
+                   ("a row read anew" . ,(lambda ()
+                                           (interactive)
+                                           (romacs-rows-changed romacs-list-rows--source '("id-00125" "id-00175"))
+                                           (romacs-list-rows--freshen t)))))
+    (ert-info (what)
+      (romacs-list-rows-jump-tests--each-cut
+       100 command (lambda (on before after this other)
+                     (should (equal before after))
+                     (should (equal (list this other) on)))))))
+
+;; Defect: the same where rows come a slice at a time, or an end is shown: no
+;; window is ever on a row it was not on, but the one that jumped, at the end.
+(ert-deftest romacs-list-rows-growth-cut-short-leaves-each-window-on-its-row ()
+  (pcase-dolist (`(,what ,rows ,end . ,command)
+                 `(("the start" 100 ("id-00000") . romacs-list-rows-first)
+                   ("the last" 60 ("id-00000" "id-00179") . ,(lambda () (interactive) (romacs-list-rows-first) (romacs-list-rows-last)))
+                   ("growth" 60 nil . ,(lambda () (interactive) (romacs-list-rows-grow)))
+                   ("a search" 60 nil . ,(lambda () (interactive) (romacs-text-search-begin)))
+                   ("a row above" 60 nil . ,(lambda () (interactive) (romacs-list-rows-goto 3)))))
+    (ert-info (what)
+      (romacs-list-rows-jump-tests--each-cut
+       rows command (lambda (on _before _after this other)
+                      (should (member this (cons (car on) end)))
+                      (should (member other (list (cadr on) nil))))))))
+
+;; Defect: a row deleted between its count and its page sends the jump to the first.
+(ert-deftest romacs-list-rows-a-jump-to-a-row-gone-stays ()
+  (romacs-list-rows-jump-tests--with 3500 'fresh nil t 100
+    (romacs-list-rows-grow)
+    (romacs-list-rows-goto 5)
+    (setf (romacs-rows-source-nth romacs-list-rows--source) (lambda (&rest _) '("gone" . 1500)))
+    (let ((before (romacs-list-rows-jump-tests--state)))
+      (romacs-list-rows-goto 1501)
+      (should (equal (romacs-list-rows-jump-tests--state) before))
+      (should-not romacs-list-rows--due))))
 
 (provide 'romacs-list-rows-jump-tests)
 ;;; romacs-list-rows-jump-tests.el ends here
