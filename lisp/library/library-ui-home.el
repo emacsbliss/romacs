@@ -103,10 +103,10 @@ BAR says that it has a line for how far it was read."
   (let ((icon (library-ui--icon (plist-get item :type) 'romacs-ui-accent))
         (title (plist-get item :title))
         (left (delq nil
-                    (list (library-place-text item) (library-ui--ago (plist-get item :opened)))))
-        (progress (library-progress item)))
+                    `(,@(split-string (or (library-ui--place-text item) "") " · " t) ,(library-ui--ago (plist-get item :opened)))))
+        (progress (library-ui--progress item)))
     (list :lines `(,(concat icon (if (string-empty-p icon) "" " ") (propertize title 'face 'bold))
-                   ,(library-ui--muted (if left (string-join left " · ") " "))
+                   ,(library-ui--muted (if left (library-ui--fitting left (max 8 (- width 4))) " "))
                    ,@(and bar (list (if progress (romacs-ui-progress progress (library-ui-drawn-width (max 8 (- width 4)))) ""))))
           :props (library-ui-home--props (cons 'card (plist-get item :id))
                                          (format "Open %s" title)))))
@@ -120,7 +120,7 @@ BAR says that it has a line for how far it was read."
 Not in UNEVEN windows: a card's right edge is as far from the window's in
 each, and in a wider one the cards would run into each other."
   (let ((card (cdr (romacs-ui-cards-layout (length items) width nil nil nil nil (and uneven 1))))
-        (bar (seq-some #'library-progress items)))
+        (bar (seq-some #'library-ui--progress items)))
     (library-ui--roomy
      (romacs-ui-cards (mapcar (lambda (item) (library-ui-home--card item card bar)) items)
                       :width width :max-columns (if uneven 1 3) :id 'continue))))

@@ -213,7 +213,7 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
     (romacs-authenticator-mode . romacs-evil-views-bottom-map)
     (romacs-pass-menu-mode . romacs-evil-views-bottom-map)
     (library-ui-mode . romacs-evil-views-page-map)
-    (library-ui-parts-mode . romacs-evil-views-bottom-map)
+    (library-ui-parts-mode . romacs-evil-views-page-map)
     (romacs-term-attention-mode . romacs-evil-views-term-attention-map)
     (messages-buffer-mode . romacs-evil-views-top-bottom-map))
   "Alist pairing view modes with navigation keymap variables.

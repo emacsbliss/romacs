@@ -21,6 +21,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-document-faces)
 (require 'romacs-theme)
 (require 'romacs-faces)
 
@@ -101,6 +102,9 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 
 (defface romacs-ui-heading '((t :inherit (variable-pitch romacs-ui-section-heading) :height 1.2))
   "The heading of a section of a page.")
+
+(defface romacs-ui-title '((t :inherit (romacs-document-title-size variable-pitch romacs-ui-section-heading)))
+  "What a page is of, over its sections.")
 
 (defface romacs-ui-caption '((t :inherit romacs-ui-muted :height 0.9))
   "A quiet line of a page.")

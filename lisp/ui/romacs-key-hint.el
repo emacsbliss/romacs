@@ -160,11 +160,12 @@ keyboard has it (`romacs-key-hint--names')."
       (setq text (romacs-key-hint--replace (car name) (cdr name) text)))))
 
 (defun romacs-key-hint--piece (spec face)
-  "SPEC, a command or (COMMAND . LABEL), as `KEY label', or nil when unbound."
+  "SPEC, a command, (COMMAND . LABEL) or (COMMANDS . LABEL), as `KEY label', or
+nil when unbound."
   (let* ((command (if (consp spec) (car spec) spec))
-         (key (romacs-key-hint-key command)))
-    (when key
-      (concat (propertize (romacs-key-hint-description key) 'face 'help-key-binding)
+         (keys (delq nil (mapcar #'romacs-key-hint-key (ensure-list command)))))
+    (when keys
+      (concat (mapconcat (lambda (key) (propertize (romacs-key-hint-description key) 'face 'help-key-binding)) keys " ")
               " "
               (propertize (if (consp spec) (cdr spec) (romacs-key-hint-label command))
                           'face face)))))
@@ -185,6 +186,7 @@ keyboard has it (`romacs-key-hint--names')."
   "A hint line `KEY label · KEY label' for COMMANDS in the current buffer.
 Each element of COMMANDS is a command, labelled by its popup description
 in the buffer's keymaps (`romacs-key-hint-label'), or (COMMAND . LABEL).
+A list of commands for COMMAND has all their keys before the one LABEL.
 Its key is the first one that runs it in the buffer now, in
 `help-key-binding'; a command no key runs drops out.  Labels and
 SEPARATOR (default \" · \") are in FACE.  With MAX-COLS, only the
