@@ -544,7 +544,7 @@ Powered by tree-sitter."
     (setq-local treesit-aggregated-outline-predicate
 		mhtml-ts-mode--treesit-aggregated-outline-predicate)
 
-    (treesit-major-mode-setup)
+    (html-ts-mode--setup)
 
     ;; This is sort of a prog-mode as well as a text mode.
     (run-mode-hooks 'prog-mode-hook)

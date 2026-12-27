@@ -58,6 +58,120 @@
   :safe 'integerp
   :group 'html)
 
+(defun html-ts-mode--next-preformatted (from limit &optional error-node)
+  "Find the next whitespace-sensitive body between FROM and LIMIT.
+With ERROR-NODE, only consider unclosed tags directly under that node."
+  (save-restriction
+    (widen)
+    (save-excursion
+      (save-match-data
+        (goto-char from)
+        (let ((case-fold-search t)
+              (regexp (concat "<" (regexp-opt sgml-whitespace-sensitive-tags)
+                              "[ \t\r\n>]"))
+              body)
+          (while (and (not body) (re-search-forward regexp limit t))
+            ;; Check candidates against the HTML tree to exclude comments,
+            ;; attribute values and embedded source.
+            (let* ((node (treesit-node-at (match-beginning 0) treesit-primary-parser))
+                   (tag (treesit-node-parent node))
+                   (parent (treesit-node-parent tag)))
+              (when (and (equal (treesit-node-type tag) "start_tag")
+                         (or (not error-node) (treesit-node-eq parent error-node)))
+                (let ((last (treesit-node-child parent -1)))
+                  (setq body (cons (treesit-node-end tag)
+                                   (if (equal (treesit-node-type last) "end_tag")
+                                       (treesit-node-start last)
+                                     (treesit-node-end parent))))))))
+          body)))))
+
+(defun html-ts-mode--indent-region (beg end)
+  "Indent BEG to END, advancing through preformatted bodies once.
+Only the next body needs markers as earlier batches change indentation."
+  (let ((body (html-ts-mode--next-preformatted (point-min) end))
+        (indent treesit-indent-function))
+    (if (not body)
+        (treesit-indent-region beg end)
+      (let* ((start (copy-marker (car body)))
+             (stop (copy-marker (cdr body)))
+             (limit (copy-marker end t))
+             (treesit-indent-function
+              (lambda (node parent bol)
+                (while (and body (> bol stop))
+                  (setq body (html-ts-mode--next-preformatted stop limit))
+                  (when body
+                    (move-marker start (car body))
+                    (move-marker stop (cdr body))))
+                (if (and body (<= start bol))
+                    (cons nil nil)
+                  (funcall indent node parent bol)))))
+        (unwind-protect (treesit-indent-region beg end)
+          (dolist (marker (list start stop limit))
+            (move-marker marker nil)))))))
+
+(defvar-local html-ts-mode--unclosed-body nil
+  "Last error span searched for an unclosed tag and its body start, if any.")
+
+(defun html-ts-mode--unclosed-start (node)
+  "Find the first sensitive body directly under error NODE.
+Electric indentation asks about both sides of a newline.  Keep only
+positions, so an edit cannot leave a previous parse tree pinned."
+  (let* ((beg (treesit-node-start node))
+         (end (treesit-node-end node))
+         (key (list (buffer-chars-modified-tick) treesit-primary-parser
+                    beg end
+                    (regexp-opt sgml-whitespace-sensitive-tags))))
+    (unless (equal key (car html-ts-mode--unclosed-body))
+      (setq html-ts-mode--unclosed-body
+            (cons key (car (html-ts-mode--next-preformatted beg end node)))))
+    (cdr html-ts-mode--unclosed-body)))
+
+(defun html-ts-mode--preformatted-p (pos)
+  "Whether POS lies in whitespace-sensitive HTML content."
+  (save-restriction
+    (widen)
+    (treesit-parent-until
+     (treesit-node-at pos treesit-primary-parser)
+     (lambda (node)
+       (pcase (treesit-node-type node)
+         ("element"
+          (let ((tag (treesit-node-child node 0))
+                (end (treesit-node-child node -1)))
+            (and (equal (treesit-node-type tag) "start_tag")
+                 (<= (treesit-node-end tag) pos)
+                 (or (not (equal (treesit-node-type end) "end_tag"))
+                     (<= pos (treesit-node-start end)))
+                 (assoc-string (treesit-node-text (treesit-node-child tag 0 t) t)
+                               sgml-whitespace-sensitive-tags t))))
+         ;; With an unclosed tag the parser may leave its body as siblings.
+         ("ERROR"
+          (let ((start (html-ts-mode--unclosed-start node)))
+            (and start (<= start pos))))))
+     t)))
+
+(defun html-ts-mode--indent-line ()
+  "Leave preformatted lines alone."
+  (let* ((indent treesit-indent-function)
+         (treesit-indent-function
+          (lambda (node parent bol)
+            (if (html-ts-mode--preformatted-p bol)
+                (cons nil nil)
+              (funcall indent node parent bol)))))
+    (treesit-indent)))
+
+(defun html-ts-mode--electric-indent (char)
+  "Keep electric indentation from stripping spaces before a newline."
+  (when (and (eq char ?\n)
+             (memq (char-before (1- (point))) '(?\s ?\t))
+             (html-ts-mode--preformatted-p (1- (point))))
+    'no-indent))
+
+(defun html-ts-mode--setup ()
+  "Set up tree-sitter with HTML-aware line and region indentation."
+  (treesit-major-mode-setup)
+  (setq-local indent-region-function #'html-ts-mode--indent-region)
+  (setq-local indent-line-function #'html-ts-mode--indent-line))
+
 (defvar html-ts-mode--indent-rules
   `((html
      ((parent-is "fragment") column-0 0)
@@ -173,6 +287,7 @@ Return nil if there is no name or if NODE is not a defun node."
   (setq treesit-primary-parser (treesit-parser-create 'html))
 
   ;; Indent.
+  (add-hook 'electric-indent-functions #'html-ts-mode--electric-indent nil t)
   (setq-local treesit-simple-indent-rules html-ts-mode--indent-rules)
 
   ;; Navigation.
@@ -199,7 +314,7 @@ Return nil if there is no name or if NODE is not a defun node."
   (kill-local-variable 'outline-heading-end-regexp)
   (kill-local-variable 'outline-level)
 
-  (treesit-major-mode-setup)
+  (html-ts-mode--setup)
 
   (setq-local show-paren-data-function #'html-ts-mode--show-paren-data))
 

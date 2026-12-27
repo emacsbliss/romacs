@@ -31,7 +31,7 @@ pub(crate) enum PendingIo {
     Pipe(prims::write_pipe::Output),
 }
 pub(crate) use leaf::{
-    CallOutput, CallSpec, CompletionWalks, Elements, FaceKey, FaceKeys, FaceProps, Kind, Leaf, LineLabels, NearParen,
+    CallOutput, CallSpec, CompletionWalks, Elements, FaceKey, FaceKeys, FaceProps, Kind, Leaf, NearParen,
     Resolved, Shown, ShownKind, SyntaxOp, SyntaxOutcome, Target, TextSizeArgs,
 };
 #[cfg(test)]

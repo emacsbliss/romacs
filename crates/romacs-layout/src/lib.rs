@@ -482,6 +482,13 @@ fn window_cursor(placed: &PlacedWindowSnapshot, cursor: Option<(u64, Color)>) ->
 /// height, ascent, and the character it shows on, its x the window's, and its direction.
 type CursorRect = (f32, f32, f32, f32, f32, Option<CharCell>, bool);
 
+/// Space separating the left fringe from the text, also used by a
+/// right-to-left cursor on the fringe.
+fn before_text(snapshot: &WindowSnapshot) -> f32 {
+    px::of(if snapshot.chrome.outside_margins { snapshot.chrome.left_margin }
+           else { snapshot.line_numbers.as_ref().map_or(0, |n| n.width) })
+}
+
 /// A newline beyond the reading end of a full row uses the adjoining
 /// fringe. Clip from the outside so the edge next to the text stays fixed.
 fn cursor_span(snapshot: &WindowSnapshot, x: f32, width: f32) -> Option<(f32, f32)> {
@@ -492,9 +499,8 @@ fn cursor_span(snapshot: &WindowSnapshot, x: f32, width: f32) -> Option<(f32, f3
     if x >= right || x + width <= left && x < left { return None; }
     let end = (x + width).min(right);
     let x = x.max(left);
-    let offset = if !chrome.outside_margins { 0.0 }
-        else if end <= 0.0 { -px::of(chrome.left_margin) }
-        else if x >= edge { px::of(chrome.right_margin) }
+    let offset = if end <= 0.0 { -before_text(snapshot) }
+        else if x >= edge && chrome.outside_margins { px::of(chrome.right_margin) }
         else { 0.0 };
     Some((x + offset, end - x))
 }

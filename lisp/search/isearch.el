@@ -1434,8 +1434,7 @@ The last thing is to trigger a new round of lazy highlighting."
 		      ;; pos-visible-in-window-group-p returns non-nil, but
 		      ;; the X coordinate it returns is 1 pixel beyond
 		      ;; the last visible one.
-		      ;; Line numbers stand before the first column.
-		      (>= (- (car visible-p) (line-number-display-width t))
+		      (>= (car visible-p)
                           (* (window-max-chars-per-line) (window-font-width)))
                       (< (car visible-p) 0))
 		  (set-window-hscroll (selected-window) current-scroll)))))

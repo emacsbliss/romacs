@@ -389,10 +389,9 @@ impl GuiFrameRenderState {
     /// What it draws moving, and what it plays where `PLAYS_MOVE`, asks of its
     /// window's clock, with the documents GLIDING; nothing before it has a
     /// frame to draw.
-    pub(in crate::render_thread) fn motion(&mut self, plays_move: bool, gliding: &HashSet<u32>) -> Motion {
-        let pointer = self.pointer();
+    pub(in crate::render_thread) fn motion(&self, plays_move: bool, gliding: &HashSet<u32>) -> Motion {
         if self.present_mapping().is_none() { return Motion::default(); }
-        self.beside(gliding).into_iter().fold(self.compositor.motion(pointer, plays_move), |all, (_, motion)| all.and(motion))
+        self.beside(gliding).into_iter().fold(self.compositor.motion(plays_move), |all, (_, motion)| all.and(motion))
     }
 
     /// What the movers the compositor does not hold ask: the busy mark, and
@@ -483,7 +482,7 @@ impl GuiFrameRenderState {
         // Every draw, so one that shows the settled colours owes no more.
         self.compositor.face_transitions.paint(&mut frame, sample.frame_time().into_instant());
         self.compositor.afterglow.draw_at(sample.frame_time());
-        self.compositor.text_animations.paint(&mut frame);
+        self.compositor.logo.paint(&mut frame);
         Some(frame)
     }
 }

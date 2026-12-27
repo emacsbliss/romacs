@@ -28,8 +28,8 @@ on a real GPU: there the rule's light moves, and a frame may name `motion'
 (the window's motion clock, motion_clock.rs) instead or beside it.  Any
 other frame the render thread asked for itself (an effect left standing, a
 platform redraw) fails the state it shows up in, and so does `motion' in
-the idle and blink states, or in any on a software renderer, which draws no
-text animation.
+the idle and blink states, or in any on a software renderer, which plays no
+film or light.
 
 The chat is a session made in place, with no harness behind it: its state
 is `running', which is all the live rule and its timer read.
@@ -188,7 +188,7 @@ def measured(binary, args, output, report):
         report['renderer'] = next((line for line in log.read_text(errors='replace').splitlines()
                                    if line.startswith('romacs: gpu ')), None)
 
-        # A real GPU alone draws text animations; a session that does not name
+        # A real GPU alone plays films and lights; a session that does not name
         # its renderer is allowed none.
         gpu_drawn = report['renderer'] is not None and 'type=Cpu' not in report['renderer']
 

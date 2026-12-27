@@ -96,10 +96,6 @@ pub(crate) static C_SPECIALS: &[CVariable] = &[
     CVariable { name: "display-hourglass", gnu: "xdisp.c:39312", kind: Kind::Bool(true) },
     CVariable { name: "display-line-numbers", gnu: "xdisp.c:39155", kind: Kind::Lisp(Init::Nil) },
     CVariable { name: "display-line-numbers-current-absolute", gnu: "xdisp.c:39196", kind: Kind::Lisp(Init::True) },
-    CVariable { name: "display-line-numbers-major-tick", gnu: "xdisp.c:39246", kind: Kind::Int(0) },
-    CVariable { name: "display-line-numbers-minor-tick", gnu: "xdisp.c:39253", kind: Kind::Int(0) },
-    CVariable { name: "display-line-numbers-offset", gnu: "xdisp.c:39209", kind: Kind::Int(0) },
-    CVariable { name: "display-line-numbers-widen", gnu: "xdisp.c:39203", kind: Kind::Bool(false) },
     CVariable { name: "display-line-numbers-width", gnu: "xdisp.c:39186", kind: Kind::Lisp(Init::Nil) },
     CVariable { name: "display-raw-bytes-as-hex", gnu: "xdisp.c:39451", kind: Kind::Bool(false) },
     CVariable { name: "double-click-fuzz", gnu: "keyboard.c:13909", kind: Kind::Int(3) },
@@ -378,8 +374,8 @@ pub(crate) static C_SPECIALS: &[CVariable] = &[
 /// (`Fmake_variable_buffer_local` in buffer.c, syntax.c, xdisp.c, ...).
 pub(super) const AUTOMATICALLY_LOCAL: &[&str] = &["syntax-propertize--done", "case-symbols-as-words", "deactivate-mark", "lexical-binding",
     "comment-end-can-be-escaped", "display-fill-column-indicator", "display-fill-column-indicator-character",
-    "display-fill-column-indicator-column", "display-line-numbers", "display-line-numbers-offset",
-    "display-line-numbers-widen", "display-line-numbers-width", "expose-hidden-buffer", "fontification-functions",
+    "display-fill-column-indicator-column", "display-line-numbers",
+    "display-line-numbers-width", "expose-hidden-buffer", "fontification-functions",
     "line-prefix", "make-window-start-visible", "treesit-language-remap-alist", "wrap-prefix"];
 
 /// `C_SPECIALS` that GNU leaves bound but not special: lread.c:5559 clears

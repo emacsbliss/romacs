@@ -9,7 +9,7 @@ use romacs_renderer_wgpu::{GlyphPicture, SnapshotSize, cost};
 
 /// How a child is drawn over the root.
 #[derive(Clone, Copy)]
-struct Look {
+pub(super) struct Look {
     scale: f32,
     x: f32,
     width: f32,
@@ -18,11 +18,11 @@ struct Look {
     cursor: bool,
 }
 
-const PLAIN: Look = Look { scale: 1.0, x: 6.0, width: 60.0, radius: 0.0, alpha: 1.0, cursor: false };
+pub(super) const PLAIN: Look = Look { scale: 1.0, x: 6.0, width: 60.0, radius: 0.0, alpha: 1.0, cursor: false };
 
 /// A child 60 by 40 of LINES, each ending in a rule and a tree connector, a filled box cursor on its first character
 /// and a bar on another window's, with IDENTITY as its layout identity.
-fn child(lines: &[&str], identity: u64) -> FrameGlyphBuffer {
+pub(super) fn child(lines: &[&str], identity: u64) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(60.0, 40.0);
     (frame.char_width, frame.char_height, frame.layout_identity) = (8.0, 16.0, identity);
     frame.background = Color::rgb(0.1, 0.3, 0.2);
@@ -47,7 +47,7 @@ fn child(lines: &[&str], identity: u64) -> FrameGlyphBuffer {
 
 /// FRAME drawn as LOOK over a plain root, through PICTURE when given; the
 /// pixels, whether it was a replay, the glyphs walked and bytes uploaded.
-fn draw(h: &mut Harness, picture: Option<&mut GlyphPicture>, frame: &FrameGlyphBuffer, look: Look) -> (Vec<u8>, [u64; 3]) {
+pub(super) fn draw(h: &mut Harness, picture: Option<&mut GlyphPicture>, frame: &FrameGlyphBuffer, look: Look) -> (Vec<u8>, [u64; 3]) {
     h.renderer.set_scale_factor(look.scale);
     let mut root = FrameGlyphBuffer::with_size(px::of(W) / look.scale, px::of(H) / look.scale);
     root.background = Color::rgb(0.4, 0.1, 0.1);

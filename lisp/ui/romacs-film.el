@@ -34,8 +34,68 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'romacs-animate)
 (require 'romacs-key-hint)
+
+;;;; Whether things move
+
+(defcustom romacs-animation t
+  "How Romacs's own pages animate.
+t: they move.  `reduced' and nil: they stand still, each in its still
+frame.  Batch sessions and a display on a software renderer (headless
+test displays) draw no motion either way, unless the environment
+variable ROMACS_LAYER_ANIMATION is 1."
+  :type '(choice (const :tag "Motion" t)
+                 (const :tag "Still frames" reduced)
+                 (const :tag "None" nil))
+  :group 'romacs)
+
+(defvar romacs-animate--display nil
+  "Whether the display animates, as it last said (`romacs--display-animates').")
+
+;; SMELL(impure-predicate): romacs-animate--display, the answer while the display cannot say
+(defun romacs-animate--display-p ()
+  "Whether the display draws animation frame by frame.
+Not in batch, nor on a software rasterizer, every headless harness's,
+unless the environment variable ROMACS_LAYER_ANIMATION is 1
+\=(`romacs--display-animates').  While the display cannot say, its last
+answer stands."
+  (and (not noninteractive)
+       (let ((animates (romacs--display-animates)))
+         (unless (eq animates 'unknown) (setq romacs-animate--display animates))
+         (eq romacs-animate--display t))))
+
+(defun romacs-animate-motion-p ()
+  "Whether animations move here: `romacs-animation' is t, motion is not
+reduced (`romacs-motion-reduced', or the desktop's) and the display draws
+animation (`romacs-animate--display-p')."
+  (and (eq romacs-animation t) (not (bound-and-true-p romacs-motion-reduced))
+       (romacs-animate--display-p)))
+
+(defun romacs-animate--root-frame (frame)
+  "FRAME's top-level frame: FRAME itself when it has no parent."
+  (let ((parent (frame-parent frame)))
+    (while parent
+      (setq frame parent parent (frame-parent frame)))
+    frame))
+
+(defun romacs-animate--focused-p ()
+  "Whether the selected frame has focus, or no focus change reached it yet."
+  ;; `frame-parameters' lists them all, and only it tells no focus change
+  ;; from focus lost.
+  (or (frame-parameter nil 'last-focus-update)
+      (not (assq 'last-focus-update (frame-parameters)))))
+
+(defun romacs-animate-seen-p (pos)
+  "Whether the user can see POS of this buffer move: a window shows it, by
+its last redisplay, and the selected frame has focus."
+  (and (romacs-animate--focused-p)
+       (let ((root (romacs-animate--root-frame (selected-frame))))
+         (cl-some (lambda (window)
+                    (and (eq (romacs-animate--root-frame (window-frame window)) root)
+                         (<= (window-start window) pos (window-end window))))
+                  (get-buffer-window-list nil 'nomini 'visible)))))
+
+;;;; Films
 
 ;;;###autoload
 (cl-defun define-film (name &key columns frames (still 0))
@@ -117,9 +177,9 @@ for one that is dearer or misdrawn, and leave NAME as it was.  Return NAME."
 selected frame: its `:buffer', the `:film', the `:columns' that show it, and
 whether it `:plays' or rests on its still.
 `:frames' is ((MOVER . FRAMES)...): the frames drawn since the session began, in
-all windows, in which each of these moved: `text' animations, `films', `lights' on
-boxes, `faces' easing into another, the `glow' a selection left, `layers' that open or close,
-the `busy' mark and `documents' that scroll.  `:time' is when that was, as
+all windows, in which each of these moved: the loading screen's `logo', `films',
+`lights' on boxes, `faces' easing into another, the `glow' a selection left,
+`layers' that open or close, the `busy' mark and `documents' that scroll.  `:time' is when that was, as
 `float-time'.
 With SINCE, what an earlier call returned, `:moved' is the same for the frames
 drawn since that call, without those that did not move.  Two calls a second

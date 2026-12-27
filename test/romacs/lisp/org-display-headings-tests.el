@@ -14,7 +14,6 @@
 (defvar org-display-table)
 (defvar org-romacs-native-engine)
 (defvar romacs-spell-exclude-faces)
-(defvar romacs-org-motion--beacon-timer)
 
 (defmacro org-display-headings-tests--with (text &rest body)
   "Run BODY in a presented Org buffer holding TEXT."
@@ -134,9 +133,13 @@
   (let ((romacs-spell-exclude-faces nil))
     (org-display-headings-tests--with "* One\ntext\n* Two\nmore\n"
       (let* ((base (current-buffer))
-             (timer (run-at-time 1000 nil #'ignore))
-             (clone (progn (setq romacs-org-motion--beacon-timer timer)
-                           (clone-indirect-buffer nil nil))))
+             (light (cl-letf (((symbol-function 'romacs-animate-motion-p) #'always))
+                      ;; Org started with point in the second section.
+                      (romacs-org-chrome--post-command)
+                      (search-forward "* Two")
+                      (romacs-org-chrome--post-command)
+                      romacs-org-chrome--light))
+             (clone (clone-indirect-buffer nil nil)))
         (unwind-protect
             (progn
               (with-current-buffer clone
@@ -144,16 +147,14 @@
                 (org-display-headings-tests--present nil)
                 (org-display-headings-tests--present t)
                 (org-display-headings-tests--present nil))
-              (should (memq timer timer-list))
-              (should (eq (buffer-local-value 'romacs-org-motion--beacon-timer base) timer))
+              (should (eq (overlay-buffer light) base))
+              (should (= (overlay-start light) (buffer-local-value 'romacs-org-chrome--active-l1 base)))
               (should (eq (buffer-local-value 'romacs-org-chrome--installed base) base))
               (should (marker-buffer (buffer-local-value 'romacs-org-chrome--active-l1 base)))
               (should (org-display-headings-tests--chrome-p))
               (should (memq #'romacs-org-chrome--post-command post-command-hook))
               (should (equal (org-display-headings-tests--styled-p base) '(t t)))
               (should (equal (org-display-headings-tests--styled-p clone) '(nil nil))))
-          (setq romacs-org-motion--beacon-timer nil)
-          (cancel-timer timer)
           (kill-buffer clone))))))
 
 (defconst org-display-headings-tests--prose

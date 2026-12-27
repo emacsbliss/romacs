@@ -138,7 +138,7 @@ impl Roots {
         let ends = Rc::from(ends);
         if let Some(window) = self.windows.get_mut(&snapshot.id) {
             window.accepted = Some(accepted);
-            let frame = Frame { snapshot, selected: None, animations: Vec::new() };
+            let frame = Frame { snapshot, selected: None };
             window.pending = Some(presentation);
             window.shown = Some(Shown { frame, ends: Rc::clone(&ends), presentation, tab_bar });
         }
@@ -309,7 +309,7 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         let result = vm.frame_snapshot_of(id, root.width, root.height);
         if vm.root_size(id).is_none() { continue; }
         let snapshot = result?;
-        let frame = Frame { snapshot: Rc::new(snapshot), selected: None, animations: vm.text_animations()? };
+        let frame = Frame { snapshot: Rc::new(snapshot), selected: None };
         let accepted = vm.display_acceptance()?;
         if !lost && host.borrow().roots.keep_peer(vm, id, Some(&frame))? {
             if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) { w.accepted = Some(accepted); }
@@ -527,7 +527,7 @@ mod tests {
         roots.opened(id);
         roots.prompt_peer(painted, 1, ends, vec![], vm.display_acceptance().unwrap());
 
-        let frame = |vm: &mut Vm| Frame { snapshot: snapshot(vm), selected: None, animations: vec![] };
+        let frame = |vm: &mut Vm| Frame { snapshot: snapshot(vm), selected: None };
         for rebuild in [false, true] {
             vm.eval_source("(set-window-buffer nil (current-buffer))").unwrap();
             assert_eq!(end(&mut vm), limit, "the reset must discard the painted end");

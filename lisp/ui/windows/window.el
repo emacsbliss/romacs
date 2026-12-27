@@ -482,8 +482,9 @@ Anything less might crash Romacs.")
 
 (defcustom romacs-measure nil
   "The most columns a window as wide as its frame gives this buffer's lines.
-A wider one centres the text and leaves the rest empty beside its
-margins, which keep the widths they were given.  A window with another
+The buffer’s font sets the column width.  A wider window centres the
+text and uses the space beside it for line numbers, keeping the
+margins at the widths they were given.  A window with another
 beside it gives its lines all the room it has.  `window-width' and
 `window-body-width' count the text's columns, `window-total-width' the
 whole window's.  Nil gives lines the whole window.  A mode sets it in
@@ -494,19 +495,24 @@ its buffer, `(setq-local romacs-measure 72)'."
   :group 'windows)
 
 (defun window-measure-room (&optional window measure)
-  "Return the pixels `romacs-measure' leaves empty beside WINDOW's text.
-MEASURE is one to have in its place: what it would leave there.
-WINDOW must be a live window and defaults to the selected one.  Zero
-when its buffer has no measure, or the window is no wider than that or
-has another beside it.
-Code that divides or resizes windows adds it to `window-body-width',
-which counts only the text."
-  (setq window (window-normalize-window window t))
-  (with-current-buffer (window-buffer window)
-    (if-let* ((measure (or measure romacs-measure)))
-        (- (let ((romacs-measure nil)) (window-body-width window t))
-           (let ((romacs-measure measure)) (window-body-width window t)))
-      0)))
+  "Return the pixels WINDOW keeps beside its text, past fringes and margins.
+With MEASURE nil, count both line numbers and the space left free
+by `romacs-measure'.  With t, return (FREE-LEFT NUMBERS FREE-RIGHT).
+With an integer MEASURE, return just the free pixels a page of that
+many columns would leave on both sides, excluding line numbers.
+WINDOW must be a live window and defaults to the selected one.
+Use `window--free-room' when sizing a window for its text."
+  (if (integerp measure)
+      (let ((window (window-normalize-window window t)))
+        (with-current-buffer (window-buffer window)
+          (let ((romacs-measure measure))
+            (window--free-room window))))
+    (romacs--window-room window measure)))
+
+(defun window--free-room (window)
+  "Return the pixels WINDOW can give back to its text on either side."
+  (pcase-let ((`(,left ,_ ,right) (romacs--window-room window t)))
+    (+ left right)))
 
 (defcustom window-min-width 10
   "The minimum total width, in columns, of any window.
@@ -2136,8 +2142,7 @@ the font."
   (with-selected-window (window-normalize-window window t)
     (let* ((window-width (window-body-width window t))
 	   (font-width (window-font-width window face))
-	   ;; Line numbers may be in another font: they take pixels.
-	   (ncols (/ (- window-width (line-number-display-width t)) font-width))
+	   (ncols (/ window-width font-width))
            (fringes (window-fringes window))
            (lfringe (car fringes))
            (rfringe (nth 1 fringes)))
@@ -7808,7 +7813,7 @@ Return WINDOW if BUFFER and WINDOW are live."
 	      (let ((width (+ (frame-text-width frame)
                               (* (frame-char-width frame) (cadr size))
                               (- (window-body-width window t))
-                              (- (window-measure-room window))))
+                              (- (window--free-room window))))
                     (height (+ (frame-text-height frame)
                                (* (frame-char-height frame) (cddr size))
                                (- (window-body-height window t)))))
@@ -7877,7 +7882,7 @@ Return WINDOW if BUFFER and WINDOW are live."
          ((and (consp width) (eq (car width) 'body-columns))
 	  (let* ((delta (- (* (frame-char-width frame) (cdr width))
                            (window-body-width window t)
-                           (window-measure-room window))))
+                           (window--free-room window))))
 	    (and (window--resizable-p window delta t 'safe nil nil nil t)
 		 (window-combined-p window t)
 	         (window-resize window delta t 'safe t)))
@@ -10135,7 +10140,7 @@ for `fit-frame-to-buffer'."
            (text-height (frame-text-height frame))
            ;; WINDOW's body size.
            (body-width (+ (window-body-width window t)
-                          (window-measure-room window)))
+                          (window--free-room window)))
            (body-height (window-body-height window t))
            ;; The difference between FRAME's outer size and WINDOW's
            ;; body size.
@@ -10446,7 +10451,7 @@ accessible position."
 				  (if pixelwise 1 char-height))))
                          (- (* total-width (if pixelwise 1 char-width))
                             (window-body-width window t)
-                            (window-measure-room window)))))
+                            (window--free-room window)))))
 	  (unless pixelwise
 	    (setq width (/ (+ width char-width -1) char-width)))
           (setq width (max min-width (min max-width width)))

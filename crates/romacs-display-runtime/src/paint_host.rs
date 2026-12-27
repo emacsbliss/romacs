@@ -274,30 +274,35 @@ impl PaintSender {
     /// # Errors
     /// The root geometry or presentation is invalid, or the paint cannot be queued.
     pub fn submit(&self, frame: FrameGlyphBuffer) -> Result<(), String> {
-        self.submit_scene(frame, Vec::new(), Vec::new(), false)
+        self.submit_scene(frame, Vec::new(), false)
     }
 
-    /// Queue a top-level frame, the child frames shown over it, lowest
-    /// first, and the text animations drawn over it, as one paint: each
-    /// child's parent is the frame or a child before it, and each carries
-    /// the frame's presentation. A child or an animation the frame's last
-    /// scene showed and this one does not is removed. INPUT when the scene
-    /// is the first to show a native key's effect: the renderer draws it
-    /// as it arrives rather than at the display's next refresh.
+    /// Queue the loading screen's frame with the LOGO that moves over it.
+    ///
+    /// # Errors
+    /// As `submit`.
+    pub fn submit_loading(&self, frame: FrameGlyphBuffer, logo: Option<romacs_display_protocol::launch_logo::LaunchLogo>) -> Result<(), String> {
+        self.submit_paint(crate::thread_comm::PaintScene { logo, ..frame.into() })
+    }
+
+    /// Queue a top-level frame and the child frames shown over it, lowest
+    /// first, as one paint: each child's parent is the frame or a child
+    /// before it, and each carries the frame's presentation. A child the
+    /// frame's last scene showed and this one does not is removed. INPUT
+    /// when the scene is the first to show a native key's effect: the
+    /// renderer draws it as it arrives rather than at the display's next
+    /// refresh.
     ///
     /// # Errors
     /// The scene has invalid geometry, ancestry or presentation IDs, or cannot be queued.
-    pub fn submit_scene(
-        &self,
-        frame: FrameGlyphBuffer,
-        children: Vec<FrameGlyphBuffer>,
-        text_animations: Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>,
-        input: bool,
-    ) -> Result<(), String> {
+    pub fn submit_scene(&self, frame: FrameGlyphBuffer, children: Vec<FrameGlyphBuffer>, input: bool) -> Result<(), String> {
+        self.submit_paint(crate::thread_comm::PaintScene { children, input, ..frame.into() })
+    }
+
+    fn submit_paint(&self, scene: crate::thread_comm::PaintScene) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.submit_scene");
-        validate_frame(&frame)?;
-        validate_children(&frame, &children)?;
-        let scene = crate::thread_comm::PaintScene { root: frame, children, text_animations, input };
+        validate_frame(&scene.root)?;
+        validate_children(&scene.root, &scene.children)?;
         self.try_send(RenderCommand::Paint(Box::new(scene)))
     }
 
