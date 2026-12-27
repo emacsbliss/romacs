@@ -32,21 +32,27 @@
 
 ;;; Windows
 
+(defun romacs-agent-log--activity-anchor (pos)
+  "Keep a stable row identity at POS.  Local markers cannot survive a refill."
+  (let ((anchor (romacs-agent-log-activity--anchor pos)))
+    (unless (markerp (car anchor)) anchor)))
+
 (defun romacs-agent-log--pos-anchor (pos)
   "Encode buffer position POS as an anchor surviving a transcript refill."
   (cond ((>= pos romacs-agent-log--input)
          (cons 'composer (- pos romacs-agent-log--input)))
         ((get-text-property pos 'romacs-agent-log-at)
          (cons 'at (get-text-property pos 'romacs-agent-log-at)))
-        (t (cons 'line (line-number-at-pos pos)))))
+        (t (list 'line (line-number-at-pos pos) (romacs-agent-log--activity-anchor pos)))))
 
 (defun romacs-agent-log--resolve-anchor (anchor)
   "Resolve ANCHOR from `romacs-agent-log--pos-anchor' in the refilled chat."
   (pcase anchor
     (`(composer . ,off) (min (point-max) (+ romacs-agent-log--input (max 0 off))))
     (`(at . ,coord) (romacs-agent-log-work-at (or (romacs-agent-log--find-at coord) (point-min))))
-    (`(line . ,n)
-     (romacs-agent-log-work-at (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point))))
+    (`(line ,n ,row)
+     (or (romacs-agent-log-activity--resolve row)
+         (romacs-agent-log-work-at (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point)))))
     (_ (point-max))))
 
 (defun romacs-agent-log--save-windows ()
@@ -126,8 +132,9 @@ Then goes on with what the session was sent meanwhile."
 (defun romacs-agent-log--redraw (fill)
   "Draw the current chat afresh, by calling FILL.
 Preserves the composer draft, the prompts whose records have not come,
-and each window's scroll position and point."
-  (let ((saved (romacs-agent-log--save-windows)))
+each window's scroll position and point, and the active mark on a surviving row."
+  (let ((saved (romacs-agent-log--save-windows))
+        (selection (and (region-active-p) (romacs-agent-log--activity-anchor (mark)))))
     (romacs-agent-log-ahead-over
       (romacs-agent-log--clear)
       (funcall fill))
@@ -135,6 +142,8 @@ and each window's scroll position and point."
     (romacs-agent-log--separator t)
     (romacs-agent-log--activity-refresh)
     (romacs-agent-log--restore-windows saved)
+    (when-let* ((pos (romacs-agent-log-activity--resolve selection)))
+      (set-marker (mark-marker) pos))
     (romacs-agent-log--header-show)))
 
 (defun romacs-agent-log--fill-live (session)

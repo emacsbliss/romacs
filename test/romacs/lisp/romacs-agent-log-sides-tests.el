@@ -577,6 +577,25 @@
       (delete-process pipe)
       (setf (romacs-agent-connection session) nil))))
 
+(defun romacs-agent-log-sides-tests--refill (reply)
+  "Answer REPLY after the host dropped the requested record and advanced a page."
+  (let* ((romacs-agent-log-ring-records 2)
+         (meta (romacs-mcp--object "heldSeq" 2 "seq" 5 "state" "running"))
+         (text (romacs-mcp--object "type" "text" "text" "First line.\nSecond line.\nThird line.\nFinal line."))
+         (message (romacs-mcp--object "id" "m5" "role" "assistant" "content" (vector text)))
+         (page (list (romacs-mcp--object "seq" 4 "out" (romacs-agent-log-sides-tests--launch-agent "other" "Filling page"))
+                     (romacs-mcp--object "seq" 5 "out" (romacs-mcp--object "type" "assistant" "message" message))))
+         query)
+    (cl-letf (((symbol-function 'romacs-agent--request-ring)
+               (lambda (_ ask then) (setq query ask reply then) t)))
+      (funcall reply (list :meta meta :next #'ignore))
+      (should (plist-get query :meta-only))
+      (funcall reply (list :meta meta :next #'ignore))
+      (should (plist-get query :page))
+      (funcall reply (list :meta meta :next (lambda () (pop page)))))
+    (should-not romacs-agent-log--awaited)
+    (should (string-search "Final line." (buffer-string)))))
+
 (defun romacs-agent-log-sides-tests--delayed-call (session)
   "Show SESSION's worker and return the function that delivers its call."
   (let* ((romacs-agent-ui--children-timer 'coalesced)
@@ -586,9 +605,10 @@
                (lambda (_ _query then) (setq reply then) t)))
       (romacs-agent-log-sides-tests--replay session record))
     (romacs-agent-log-sides-tests--find "Measure")
-    (lambda ()
-      (funcall reply (list :meta (romacs-mcp--object "heldSeq" 1 "seq" 1 "state" "running")
-                           :next (lambda () (pop page)))))))
+    (lambda (&optional refill)
+      (if refill (romacs-agent-log-sides-tests--refill reply)
+        (funcall reply (list :meta (romacs-mcp--object "heldSeq" 1 "seq" 1 "state" "running")
+                             :next (lambda () (pop page))))))))
 
 (ert-deftest romacs-agent-log-sides-link-appears-with-delayed-call ()
   (romacs-agent-log-sides-tests--live
@@ -621,6 +641,38 @@
                                                                 (if tip (region-end) (+ title 5)))))
           (should (= (mark) (+ title anchor)))
           (should (= (point) (if tip (+ title tip) (point-max)))))))))
+
+(ert-deftest romacs-agent-log-sides-keep-selection-across-refill ()
+  "Keep both ends of a worker selection through a full ring redraw."
+  (pcase-dolist (`(,anchor ,tip) '((1 5) (5 1) (1 nil) (nil 5)))
+    (romacs-agent-log-sides-tests--live
+      (let ((deliver (romacs-agent-log-sides-tests--delayed-call session))
+            (transient-mark-mode t))
+        (save-excursion (goto-char (point-max)) (insert "draft text"))
+        (set-window-start (selected-window) (point-min))
+        (push-mark (if anchor (+ (point) anchor) (+ romacs-agent-log--input 3)) t t)
+        (goto-char (if tip (+ (point) tip) (+ romacs-agent-log--input 3)))
+        (funcall deliver t)
+        (let ((title (save-excursion (romacs-agent-log-sides-tests--find "Measure"))))
+          (should (region-active-p))
+          (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "draft text"))
+          (should (= (mark) (if anchor (+ title anchor) (+ romacs-agent-log--input 3))))
+          (should (= (point) (if tip (+ title tip) (+ romacs-agent-log--input 3)))))))))
+
+(ert-deftest romacs-agent-log-sides-departed-selection-on-refill ()
+  "Do not give a new worker the old one's point or mark."
+  (romacs-agent-log-sides-tests--live
+    (let ((deliver (romacs-agent-log-sides-tests--delayed-call session))
+          (transient-mark-mode t) (other '(:tool "other" :state "running" :subagent t :title "Replacement")))
+      (push-mark (1+ (point)) t t)
+      (forward-char 5)
+      (let ((line (line-number-at-pos)) (natural (copy-marker (mark))))
+        (setf (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) (list other)))
+        (funcall deliver t)
+        (should (equal (mapcar (lambda (r) (plist-get r :tool)) (romacs-agent-log-activity-subagents)) '("other")))
+        (should (= (mark) natural))
+        (let ((fallback (save-excursion (goto-char (point-min)) (forward-line (1- line)) (point))))
+          (should (= (point) (romacs-agent-log-work-at fallback))))))))
 
 (ert-deftest romacs-agent-log-sides-link-ends-with-the-call ()
   (romacs-agent-log-sides-tests--live
