@@ -1350,32 +1350,20 @@ See the variable `Man-notify-method' for the different notification behaviors."
     (goto-char (point-min))
     (while (search-forward "­" nil t) (replace-match "-"))))
 
-(defun Man-fontify-manpage ()
-  "Convert overstriking and underlining to the correct fonts.
-Same for the ANSI bold and normal escape sequences."
-  (interactive nil man-common)
+(defun Man--fontify-overstrikes ()
+  ;; SGR pages need none of these searches, even on a section revisited
+  ;; by the process filter.  Check after removing ANSI and OSC escapes.
   (goto-char (point-min))
-  ;; Fontify ANSI escapes.
-  (let ((ansi-color-apply-face-function #'ansi-color-apply-text-property-face)
-	(ansi-color-basic-faces-vector Man-ansi-color-basic-faces-vector))
-    (ansi-color-apply-on-region (point-min) (point-max)))
-  (let ((ansi-osc-handlers Man-ansi-osc-handlers))
-    (ansi-osc-apply-on-region (point-min) (point-max)))
-  ;; Other highlighting.
-  (let ((buffer-undo-list t))
-    (if (< (buffer-size) (position-bytes (point-max)))
-	;; Multibyte characters exist.
-	(progn
-	  (goto-char (point-min))
-	  (while (and (search-forward "__\b\b" nil t) (not (eobp)))
-	    (delete-char -4)
-            (put-text-property (point) (1+ (point))
-                               'font-lock-face 'Man-underline))
-	  (goto-char (point-min))
-	  (while (search-forward "\b\b__" nil t)
-	    (delete-char -4)
-            (put-text-property (1- (point)) (point)
-                               'font-lock-face 'Man-underline))))
+  (when (search-forward "\b" nil t)
+    (when (< (buffer-size) (position-bytes (point-max)))
+      (goto-char (point-min))
+      (while (and (search-forward "__\b\b" nil t) (not (eobp)))
+        (delete-char -4)
+        (put-text-property (point) (1+ (point)) 'font-lock-face 'Man-underline))
+      (goto-char (point-min))
+      (while (search-forward "\b\b__" nil t)
+        (delete-char -4)
+        (put-text-property (1- (point)) (point) 'font-lock-face 'Man-underline)))
     (goto-char (point-min))
     (while (and (re-search-forward "_\b\\([^_]\\)" nil t) (not (eobp)))
       (replace-match "\\1")
@@ -1388,8 +1376,7 @@ Same for the ANSI bold and normal escape sequences."
     (while (re-search-forward "\\([^_]\\)\\(\b+\\1\\)+" nil t)
       (replace-match "\\1")
       (put-text-property (1- (point)) (point) 'font-lock-face 'Man-overstrike))
-    ;; Special case for "__": is it an underlined underscore or a bold
-    ;; underscore?  Look at the face after it to know.
+    ;; An overstruck underscore takes its face from the next character.
     (goto-char (point-min))
     (while (search-forward "_\b_" nil t)
       (delete-char -2)
@@ -1403,13 +1390,23 @@ Same for the ANSI bold and normal escape sequences."
     (while (re-search-forward "[-|]\\(\b[-|]\\)+" nil t)
       (replace-match "+")
       (put-text-property (1- (point)) (point) 'font-lock-face 'bold))
-    ;; When the header is longer than the manpage name, groff tries to
-    ;; condense it to a shorter line interspersed with ^H.  Remove ^H with
-    ;; their preceding chars (but don't put Man-overstrike).  (Bug#5566)
+    ;; Groff also overprints long headers to shorten them (Bug#5566).
     (goto-char (point-min))
-    (while (re-search-forward ".\b" nil t) (delete-char -2))
+    (while (re-search-forward ".\b" nil t) (delete-char -2))))
+
+(defun Man-fontify-manpage ()
+  "Convert overstriking and underlining to the correct fonts.
+Same for the ANSI bold and normal escape sequences."
+  (interactive nil man-common)
+  (goto-char (point-min))
+  (let ((ansi-color-apply-face-function #'ansi-color-apply-text-property-face)
+	(ansi-color-basic-faces-vector Man-ansi-color-basic-faces-vector))
+    (ansi-color-apply-on-region (point-min) (point-max)))
+  (let ((ansi-osc-handlers Man-ansi-osc-handlers))
+    (ansi-osc-apply-on-region (point-min) (point-max)))
+  (let ((buffer-undo-list t))
+    (Man--fontify-overstrikes)
     (goto-char (point-min))
-    ;; Try to recognize common forms of cross references.
     (Man-highlight-references)
     (Man-softhyphen-to-minus)
     (goto-char (point-min))
