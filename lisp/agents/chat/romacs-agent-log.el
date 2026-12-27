@@ -48,15 +48,14 @@
   "Draw SESSION's EVENT in its chat, once: a record drawn already is not.
 Its header says what SESSION says after it, drawn or not, but in a chat
 not filled yet while SESSION replays (`romacs-agent--replaying-p')."
-  (when-let* ((buffer (gethash (romacs-agent-id session) romacs-agent-log--chats))
+  (when-let* ((id (romacs-agent-id session))
+              (buffer (gethash id romacs-agent-log--chats))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (when (and romacs-agent-log-sides (eq (plist-get event :type) 'changed))
-        (romacs-sides-refresh))
-      (cond ((eq romacs-agent-log--filled t) (romacs-agent-log--draw-live session event))
-            ;; Not drawn yet: its fill will draw this.  A copy a journal
-            ;; is replayed into names the same chat, and says nothing here;
-            ;; nor a replay, whose end's batch draws headers once.
+      (cond ((eq romacs-agent-log--filled t)
+             (when (or (eq session romacs-agent-log--session) (eq session (romacs-agent-loaded id)))
+               (romacs-agent-log--draw-live session event)))
+            ;; A replay's final batch draws the header once.
             ((and (eq romacs-agent-log--session session) (not (romacs-agent--replaying-p session)))
              (unless (memq (plist-get event :type) romacs-agent--increments)
                (romacs-agent-log--header-show)))))))
@@ -197,8 +196,8 @@ and its clock going while its turn runs."
     (romacs-agent-log--tick-start)))
 
 (defun romacs-agent-log--headers-refresh ()
-  "Refresh the activity view and header of every shown chat, and of any
-buried chat that still displays live activity."
+  "Refresh shown chats and their sides after a UI batch.
+Keep the activity and header of buried chats with live workers current."
   (let ((seen nil))
     (dolist (window (window-list-1 nil 'nomini 'visible))
       (let ((buffer (window-buffer window)))
@@ -207,7 +206,9 @@ buried chat that still displays live activity."
           (push buffer seen)
           (with-current-buffer buffer
             (romacs-agent-log--activity-refresh)
-            (romacs-agent-log--header-show)))))
+            (romacs-agent-log--header-show)
+            (when (and romacs-agent-log-sides (eq romacs-agent-log--source romacs-agent-log-local))
+              (romacs-sides-refresh))))))
     (dolist (buffer (romacs-agent-log-activity-buffers))
       (when (and (not (memq buffer seen))
                  (buffer-live-p buffer)
@@ -438,17 +439,16 @@ the session."
   (romacs-agent-log-sides-move (- n)))
 
 (defun romacs-agent-log--visit-worker (worker)
-  "Visit WORKER's thread or the subagent's call in this chat."
+  "Visit WORKER's thread, open call or, for activity alone, its live row."
   (if (consp worker)
       (if-let* ((child (romacs-agent-get (cdr worker))))
           (romacs-agent-show child)
         (user-error "That delegated thread is no longer available"))
-    (if-let* ((call (romacs-agent-log--block worker))
-              (start (romacs-agent-log-call-start call)))
+    (if-let* ((start (romacs-agent-log-activity--call-start worker)))
         (let ((head (romacs-agent-log-work-at start)))
           (unless (= start head) (romacs-agent-log-work-toggle head))
           (romacs-sides-jump start))
-      (user-error "This subagent has no open call in the transcript"))))
+      (when-let* ((at (romacs-agent-log-activity--resolve (list worker 0 t)))) (goto-char at)))))
 
 (defun romacs-agent-log-copy-job-unit ()
   "Copy the full unit name from the watched job row at point."
@@ -532,6 +532,7 @@ When MODE is one of those symbols, set it directly."
 
 (defun romacs-agent-log-worker-click (event)
   "Visit the thread or subagent clicked in EVENT."
+  (declare (completion ignore))
   (interactive "e" romacs-agent-log-mode)
   (posn-set-point (event-start event))
   (romacs-agent-log-open))

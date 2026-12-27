@@ -36,11 +36,16 @@
   (setq imenu--index-alist nil)
   (when (and prompts romacs-agent-log-sides) (romacs-sides-refresh)))
 
+(defun romacs-agent-log-sides--words (text)
+  "First words of TEXT on one line, without bindings or empty labels."
+  (when (stringp text)
+    (let ((words (substring-no-properties text 0 (min 240 (length text)))))
+      (unless (string-blank-p words)
+        (replace-regexp-in-string "[[:space:]]+" " " words)))))
+
 (defun romacs-agent-log-sides--title (text)
-  "First words of TEXT, in one line, without any of its bindings."
-  (let ((words (substring-no-properties text 0 (min 240 (length text)))))
-    (if (string-blank-p words) "Attachment"
-      (replace-regexp-in-string "[[:space:]]+" " " words))))
+  "The label for a prompt or worker described by TEXT."
+  (or (romacs-agent-log-sides--words text) "Attachment"))
 
 (defun romacs-agent-log-sides--asks ()
   "Read prompt positions once per batch of asks, never for a streamed reply."
@@ -119,21 +124,10 @@
                       ((eq romacs-agent-log--source romacs-agent-log-local))
                       ((not romacs-agent-log--replaying))
                       (session romacs-agent-log--session)
-                      ((not (eq (romacs-agent-state session) 'history)))
+                      ((romacs-agent-log--running-p session))
                       ((romacs-agent--live-p session))
-                      (objective (plist-get (romacs-agent-options session) :objective))
-                      ((not (string-blank-p objective))))
-            (romacs-agent-log-sides--task objective room)))))
-
-(defun romacs-agent-log-sides--caught-up (session)
-  "Show SESSION's task once its records are live."
-  (when-let* ((chat (gethash (romacs-agent-id session) romacs-agent-log--chats))
-              ((buffer-live-p chat)))
-    (with-current-buffer chat
-      (when (and romacs-agent-log-sides (eq session romacs-agent-log--session))
-        (romacs-sides-refresh)))))
-
-(add-hook 'romacs-agent-caught-up-functions #'romacs-agent-log-sides--caught-up)
+                      (objective (romacs-agent-log-sides--words (plist-get (romacs-agent-options session) :objective))))
+            (romacs-agent-log-sides--task (string-trim objective) room)))))
 
 (defun romacs-agent-log-sides-setup (visit)
   "Follow asks and activity in this chat.  VISIT opens a worker."

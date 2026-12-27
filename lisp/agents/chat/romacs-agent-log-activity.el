@@ -425,16 +425,25 @@ Dead or stale entries are pruned."
        (romacs-ui-on-block text (append (romacs-ui-card-look nil :id id)
                                         (list :pad (cons (romacs-agent-log-activity--pad) 0))))))))
 
+(defun romacs-agent-log-activity--call-start (worker)
+  "Where WORKER's call opens, if its harness gave it a call in this chat."
+  (when-let* ((call (romacs-agent-log--block worker))
+              (start (romacs-agent-log-call-start call))
+              ((eq (marker-buffer start) (current-buffer))))
+    start))
+
 (defun romacs-agent-log-activity--line-text (row)
   "The sealed line of ROW, for insertion or replacement."
   (let* ((tool (plist-get row :tool))
          (group (if tool (romacs-agent-log-activity--group row) 'Threads))
          (line (if tool (romacs-agent-log-activity--worker-line row)
                  (romacs-agent-log-activity--thread-line row))))
-    (romacs-agent-log-activity--field
-     group (if (eq group 'Commands) line
-             (propertize line 'romacs-agent-log-worker (romacs-agent-log-activity--id row)
-                         'keymap romacs-agent-log-worker-map 'mouse-face 'highlight 'pointer 'hand)))))
+    (unless (eq group 'Commands)
+      (put-text-property 0 (length line) 'romacs-agent-log-worker (romacs-agent-log-activity--id row) line)
+      (when (or (not tool) (romacs-agent-log-activity--call-start tool))
+        (add-text-properties 0 (length line)
+                             (list 'keymap romacs-agent-log-worker-map 'mouse-face 'highlight 'pointer 'hand) line)))
+    (romacs-agent-log-activity--field group line)))
 
 (defun romacs-agent-log-activity--replace (ewoc node text row)
   "Have NODE in EWOC say ROW, and redraw it if its sealed TEXT differs."
