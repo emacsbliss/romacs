@@ -603,13 +603,13 @@ fn the_loops_unchanged_frame_is_not_repainted() {
     let mut shared = Shared { presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default() };
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 7, tab_bar: vec![] });
     let again = crate::render::frame(&mut vm, 1200, 800).unwrap();
-    assert_eq!(shared.unchanged(&again.snapshot, selected, &again.animations), Some(vec![]));
-    assert_eq!(shared.unchanged(&again.snapshot, selected + 1, &again.animations), None, "another selected window");
+    assert_eq!(shared.unchanged(&again.snapshot, selected), Some(vec![]));
+    assert_eq!(shared.unchanged(&again.snapshot, selected + 1), None, "another selected window");
     vm.eval_source("(insert \"x\")").unwrap();
     let changed = crate::render::frame(&mut vm, 1200, 800).unwrap();
-    assert_eq!(shared.unchanged(&changed.snapshot, selected, &changed.animations), None, "a changed frame");
+    assert_eq!(shared.unchanged(&changed.snapshot, selected), None, "a changed frame");
     shared.presentation = 8;
-    assert_eq!(shared.unchanged(&again.snapshot, selected, &again.animations), None, "a presentation since");
+    assert_eq!(shared.unchanged(&again.snapshot, selected), None, "a presentation since");
 }
 
 /// A paint showing no window selected (Lisp selected one on a hidden
@@ -624,7 +624,7 @@ fn a_paint_with_none_selected_stays_on_screen() {
     let mut shared = Shared { presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default() };
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 7, tab_bar: vec![] });
     assert!(shared.on_screen().is_some_and(|frame| crate::render::frames_alike(frame, &again.snapshot)));
-    assert_eq!(shared.unchanged(&again.snapshot, selected, &again.animations), None);
+    assert_eq!(shared.unchanged(&again.snapshot, selected), None);
 }
 
 /// A native model's event during a Lisp read reaches the read, which

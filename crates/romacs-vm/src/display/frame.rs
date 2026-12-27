@@ -6,7 +6,6 @@ use crate::{Result, Value, Vm, data::Object, prim};
 use romacs_display_protocol::px;
 use romacs_layout_input::{Face, FaceHandle, Style};
 
-mod animation;
 
 impl crate::frame::Frame {
     fn parameter(&self, key: Value) -> Option<Value> {

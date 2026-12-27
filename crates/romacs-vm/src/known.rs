@@ -590,7 +590,6 @@ known! {
     FrameTitleFormat = "frame-title-format",
     SystemName = "system-name",
     MultipleFrames = "multiple-frames",
-    AnimateElements = "romacs-animate--elements",
     FontifyAfterFrame = "romacs-fontify-after-frame",
     FontificationFunctions = "fontification-functions",
     // Startup-captured core slots (previously ad-hoc `*_slot` fields on `Vm`).

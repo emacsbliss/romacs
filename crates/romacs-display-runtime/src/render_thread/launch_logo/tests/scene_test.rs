@@ -1,11 +1,12 @@
 use super::*;
 use romacs_display_protocol::face::BoxVerticalEdges;
 use romacs_display_protocol::frame_glyphs::DisplaySlotId;
+use romacs_display_protocol::launch_logo::LogoColours;
 use romacs_display_protocol::types::DisplayWindowId;
 
 /// A frame whose window WINDOW shows ROWS rows of COLS cells, 9 by 22
 /// pixels, from (5, 20).
-pub(super) fn frame(window: u64, rows: u32, cols: u16) -> FrameGlyphBuffer {
+pub(in super::super) fn frame(window: u64, rows: u32, cols: u16) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::new();
     frame.char_width = 9.0;
     for row in 0..rows {
@@ -34,36 +35,47 @@ pub(super) fn frame(window: u64, rows: u32, cols: u16) -> FrameGlyphBuffer {
     frame
 }
 
-fn logo(window: u64, top: i32) -> TextAnimation {
-    TextAnimation { window, top, cols: 10, rows: 4, anchor: None, rise: None, row_byte: None, fps: 25, moving: true, still: false,
-                    kind: TextAnimationKind::Logo { cell_aspect: 0.4, epoch: 0, colours: LogoColours::default() } }
+fn logo(window: u64) -> LaunchLogo {
+    LaunchLogo { window, cols: 110, rows: 36, still: false, colours: LogoColours::default() }
 }
 
-#[test]
-fn a_block_is_placed_from_its_window_s_text_cells() {
-    let block = block(&frame(1, 6, 12), &logo(1, 0)).expect("a block");
-    assert_eq!(block.origin, kurbo::Point::new(5.0, 20.0));
-    assert_eq!(block.cell, Size::new(9.0, 22.0));
-    assert_eq!((block.window, block.face), (DisplayWindowId::new(1), FaceId::new(3)));
+impl Scene {
+    /// One that draws, as after a frame.
+    pub(in super::super) fn shown() -> Self {
+        let view = romacs_logo::View { cols: 110, rows: 36, cell_aspect: 0.45 };
+        Self { shown: mark::geometry(view, Size::new(9.0, 20.0)), ..Self::new() }
+    }
+
+    /// Where it draws LOGO in FRAME.
+    pub(in super::super) fn placement(&self, frame: &FrameGlyphBuffer, logo: &LaunchLogo) -> Option<Rect> {
+        Some(self.shown?.placement + block(frame, logo)?.origin.to_vec2())
+    }
 }
 
+/// The scene goes over the logo's own cells and those alone go: the words
+/// under them, and another window's text, stay.
 #[test]
-fn a_block_scrolled_above_its_window_starts_above_it() {
-    let block = block(&frame(1, 6, 12), &logo(1, -2)).expect("its last rows show");
-    assert_eq!(block.origin, kurbo::Point::new(5.0, 20.0 - 2.0 * 22.0));
-}
-
-#[test]
-fn a_block_needs_a_text_cell_of_its_own_window() {
-    assert_eq!(block(&frame(2, 6, 12), &logo(1, 0)), None, "another window's text");
-    assert_eq!(block(&frame(1, 6, 12), &logo(1, -6)), None, "scrolled out of view");
+fn a_logo_is_placed_from_its_window_s_cells_and_takes_their_place() {
+    let whole = frame(1, 40, 110);
+    let at = block(&whole, &logo(1)).expect("a block");
+    assert_eq!((at.origin, at.cell), (kurbo::Point::new(5.0, 20.0), Size::new(9.0, 22.0)));
+    assert_eq!(block(&whole, &logo(2)), None, "another window's text");
+    let view = crate::render_thread::launch_logo::LogoView::moving();
+    let mut painted = std::sync::Arc::new(FrameGlyphBuffer { layout_identity: 7, ..whole.clone() });
+    view.paint(&mut painted);
+    let rows: Vec<_> = painted.glyphs().filter_map(|glyph| match glyph {
+        FrameGlyph::Char { slot_id, .. } => Some(slot_id.row),
+        _ => None,
+    }).collect();
+    assert!(rows.len() == 4 * 110 && rows.iter().all(|row| *row >= 36), "the words under the logo stay");
+    assert!(painted.wordmark.is_some() && painted.len() == rows.len() + 1, "one glyph shows the mark");
+    assert_eq!(painted.layout_identity, 0, "a retained root must not stand in for it");
 }
 
 #[test]
 fn pointer_tilt_tracks_the_mark_and_holds_while_paused() {
     let mut tilt = Tilt::default();
     let at = Some(Point::new(375.0, 145.0));
-    assert!(!tilt.leans(at), "not drawn yet");
     tilt.mark = Some((Rect::new(100.0, 100.0, 400.0, 300.0), None));
     let pose = tilt.sample(0.04, at);
     assert!(pose[0] > 0.0 && pose[0] < 8.0 && pose[1] < 0.0);
@@ -72,21 +84,14 @@ fn pointer_tilt_tracks_the_mark_and_holds_while_paused() {
     assert!(away[0] > 0.0 && away[0] < pose[0]);
 }
 
+/// A pointer over what the window clips away of the mark is elsewhere.
 #[test]
-fn the_mark_leans_to_the_pointer_and_stands_once_it_is_there() {
-    let mark = Rect::new(100.0, 100.0, 400.0, 300.0);
-    let mut tilt = Tilt { mark: Some((mark, None)), ..Tilt::default() };
+fn the_mark_leans_to_a_pointer_that_sees_it() {
+    let clipped = |clip| Tilt { mark: Some((Rect::new(100.0, 100.0, 400.0, 300.0), clip)), ..Tilt::default() };
     let at = Some(Point::new(375.0, 145.0));
-    assert!(tilt.leans(at) && !tilt.leans(None) && !tilt.leans(Some(Point::new(30.0, 40.0))));
-    let mut frames = 0_u8;
-    while tilt.leans(at) {
-        frames += 1;
-        tilt.sample(f64::from(frames) / 60.0, at);
-        assert!(frames < 60, "it stands within a second");
-    }
-    assert!(tilt.leans(None), "and turns back once the pointer leaves");
-    tilt.mark = Some((mark, Some(romacs_display_protocol::Rect::new(100.0, 100.0, 50.0, 50.0))));
-    assert!(tilt.leans(at), "a pointer over what its window clips away is elsewhere");
+    let level = |goal: [f32; 2]| goal.iter().all(|angle| angle.abs() < 1e-6);
+    assert!(!level(clipped(None).goal(at)));
+    assert!(level(clipped(Some(romacs_display_protocol::Rect::new(100.0, 100.0, 50.0, 50.0))).goal(at)));
 }
 
 fn draw_placement(app: &mut crate::render_thread::RenderApp, id: u64, scale: f64) -> (u32, u32) {
@@ -97,7 +102,7 @@ fn draw_placement(app: &mut crate::render_thread::RenderApp, id: u64, scale: f64
     app.prepare_frame_state_for_render(id);
     let compositor = &mut app.frame_windows.get_mut(id).unwrap().render.compositor;
     let mut frame = compositor.current_frame.clone().unwrap();
-    compositor.text_animations.paint(&mut frame);
+    compositor.logo.paint(&mut frame);
     let placement = frame.glyphs().find_map(|glyph| match glyph {
         FrameGlyph::Surface { window_id, surface_id, .. } if window_id.get().cast_unsigned() == id => Some(surface_id.get()),
         _ => None,
@@ -119,8 +124,7 @@ fn a_secondary_root_draws_and_frees_its_own_placements() {
         let render = &mut app.frame_windows.get_mut(id).unwrap().render;
         render.populate_glyph_atlas(renderer.device(), 1.0);
         render.set_current_frame(Some(frame(id, 36, 110)));
-        let animation = TextAnimation { cols: 110, rows: 36, ..logo(id, 0) };
-        render.compositor.text_animations.install(vec![(id, animation)], None);
+        render.compositor.logo.install(Some(logo(id)), None);
     }
     app.renderer = Some(renderer);
     let (second, wide) = draw_placement(&mut app, 9, 2.0);
@@ -145,18 +149,17 @@ fn a_secondary_root_draws_and_frees_its_own_placements() {
 fn scene_inputs_survive_peer_rescaling_and_rebuild_after_device_loss() {
     let renderer = || romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
     let mut gpu = renderer();
-    let mut scene = PageScene::new();
-    let animation = TextAnimation { cols: 110, rows: 36, ..logo(7, 0) };
+    let mut scene = Scene::new();
     let frame = frame(7, 36, 110);
     let Surfaces { field, mark } = scene.surfaces;
-    let draw = |scene: &mut PageScene, gpu: &mut WgpuRenderer| {
-        scene.prepare(&frame, &animation, 0.1, None, 1.5, gpu);
+    let draw = |scene: &mut Scene, gpu: &mut WgpuRenderer| {
+        scene.prepare(&frame, &logo(7), 0.1, None, 1.5, gpu);
         gpu.process_shader_surfaces();
     };
     let sizes = |gpu: &WgpuRenderer| [field, mark].map(|id| gpu.surface_geometry(id).unwrap().1);
     draw(&mut scene, &mut gpu);
     let expected = sizes(&gpu);
-    assert_eq!(expected[0].1, landing::field_size().1 * 3 / 2);
+    assert_eq!(expected[0].1, mark::field_size().1 * 3 / 2);
     gpu.set_scale_factor(2.0);
     assert_eq!(sizes(&gpu), expected, "another root cannot resize these inputs");
     drop(gpu);
@@ -172,41 +175,10 @@ fn scene_inputs_survive_peer_rescaling_and_rebuild_after_device_loss() {
 #[test]
 fn a_refused_mark_holds_no_surface_and_shows_no_scene() {
     let mut gpu = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
-    let mut scene = PageScene::new();
-    let sources = (landing::field_wgsl(), "not a shader");
+    let mut scene = Scene::new();
+    let sources = (mark::field_wgsl(), "not a shader");
     assert!(!scene.ensure_surfaces(sources, (400, 400), 1.0, &mut gpu));
     assert!(scene.failed && !gpu.has_shader_surfaces());
-    let (frame, animation) = (frame(7, 36, 110), TextAnimation { cols: 110, rows: 36, ..logo(7, 0) });
-    assert!(scene.picture(&frame, &animation, 0.1, &block(&frame, &animation).unwrap()).is_none());
-}
-
-/// The wordmark is drawn after the panes' dims, which the mark is under: it
-/// takes the unselected pane's dim into its own colour.
-#[test]
-fn the_wordmark_in_an_unselected_pane_is_as_dim_as_the_pane() {
-    use romacs_display_protocol::frame_glyphs::Pane;
-    let pane = |x, dim| Pane { bounds: romacs_display_protocol::Rect::new(x, 0.0, 500.0, 800.0), radius: 0.0, edge: None, dim };
-    let mut frame = FrameGlyphBuffer::new();
-    frame.background = Color::BLACK;
-    frame.panes = vec![pane(0.0, 0.0), pane(500.0, 0.5)];
-    let word = |x| dimmed(&frame, romacs_display_protocol::Rect::new(x, 100.0, 100.0, 40.0), [255, 255, 255]);
-    assert_eq!(word(100.0), [255; 3], "the selected pane is not dimmed");
-    assert_eq!(word(600.0), [188; 3], "half the light, as sRGB");
-}
-
-/// The loading screen starts after the landing's entrance: its letters are
-/// in while its mark turns, and do not rise again.
-#[test]
-fn the_loading_screens_word_is_whole_from_its_first_frame() {
-    let frame = frame(7, 36, 110);
-    let word = |kind| {
-        let animation = TextAnimation { cols: 110, rows: 36, kind, ..logo(7, 0) };
-        let at = block(&frame, &animation).unwrap();
-        let mut scene = PageScene::new();
-        scene.shown = landing::geometry(romacs_logo::View { cols: 110, rows: 36, cell_aspect: 0.45 }, at.cell, false);
-        scene.picture(&frame, &animation, 0.0, &at).unwrap().word
-    };
-    let colours = LogoColours::default();
-    assert!(word(TextAnimationKind::LaunchLogo { colours }).still);
-    assert!(!word(TextAnimationKind::Logo { cell_aspect: 0.45, epoch: 0, colours }).still, "the page's letters rise");
+    scene.prepare(&frame(7, 36, 110), &logo(7), 0.1, None, 1.0, &mut gpu);
+    assert!(!scene.shows() && !gpu.has_shader_surfaces(), "and it is not tried again");
 }

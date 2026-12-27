@@ -1,7 +1,6 @@
 use super::*;
 use super::look::screen_face;
 use super::screen::{rgb, wrapped};
-use romacs_display_protocol::text_animation::TextAnimationKind;
 use romacs_layout_input::{Face, FaceHandle, StretchWidth};
 
 /// The screen's face in the default face's font, 14 points of Iosevka
@@ -232,20 +231,14 @@ fn the_launch_scene_covers_only_the_logo_and_stops_for_reduced_motion_or_failure
     let mut shown = Shown { reduced: false, scale: 1.0, label: "Loading your init", filled: 0.25, steps: &[], error: None };
     let (screen, logo) = snapshot(&look(None), (800, 600), (20, 10), &shown);
     let logo = logo.expect("the logo fits");
-    assert!(logo.kind.scened() && logo.moving && !logo.still);
-    assert_eq!(logo.fps, 0, "software and GPU refusal keep the laid-out still");
+    assert!(!logo.still);
     let text = &screen.windows[0].snapshot.text.utf8;
     assert_eq!(text.lines().nth(logo.rows as usize + 1).unwrap().trim(), shown.label);
-    shown.label = "Restoring buffers";
-    shown.scale = 0.8;
-    let (_, resized) = snapshot(&look(None), (600, 400), (20, 10), &shown);
-    assert!(logo.continues(&resized.unwrap()), "resize and progress keep the clock");
     for (reduced, error) in [(true, None), (false, Some("Startup error"))] {
         shown.reduced = reduced;
         shown.error = error;
         let (_, frozen) = snapshot(&look(None), (800, 600), (20, 10), &shown);
-        let frozen = frozen.unwrap();
-        assert!(frozen.still && !frozen.moving);
+        assert!(frozen.unwrap().still);
     }
     assert!(snapshot(&look(None), (800, 80), (20, 10), &shown).1.is_none());
 }
@@ -259,12 +252,11 @@ fn a_restart_s_screen_is_in_the_colours_it_was_given() {
     let drawn = |colours, reduced| {
         let shown = Shown { reduced, scale: 1.0, label: "Restoring windows 6/12", filled: 0.5, steps: &steps, error: None };
         let (screen, logo) = snapshot(&look(colours), (1280, 900), (20, 10), &shown);
-        let TextAnimationKind::LaunchLogo { colours } = logo.unwrap().kind else { panic!("no logo") };
-        (screen.windows[0].snapshot.faces.clone(), colours)
+        (screen.windows[0].snapshot.faces.clone(), logo.unwrap().colours)
     };
     let (faces, logo) = drawn(Some(LIGHT), true);
     let (ground, text, mark) = ([0xef, 0xf1, 0xf5], [0x4c, 0x4f, 0x69], [0x1e, 0x66, 0xf5]);
-    assert_eq!((logo.mark, logo.ribbon, logo.word), (mark, Some(mark), text));
+    assert_eq!((logo.mark, logo.word), (mark, text));
     assert!(faces.iter().all(|face| face.background == ground), "one ground: {faces:?}");
     assert!(faces.iter().any(|face| face.foreground == mark), "the bar's and the still mark's");
     // The words, the bar's track, its fill and a failed step stand off a
