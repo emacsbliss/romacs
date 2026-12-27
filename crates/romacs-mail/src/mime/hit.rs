@@ -2,8 +2,7 @@
 //! words, clipped around the first, with each word's place in it.
 //! Words match as full-text search has them (whole, a trailing `*` a
 //! prefix), or, for a filter typed live, anywhere in a word.  Neither case
-//! nor accents count, where FTS5's `remove_diacritics` drops only Latin
-//! accents: a mark may show on a word the search itself would not find.
+//! nor accents count, as they do not to the search (`db::spelling`).
 
 use crate::mime::snippet::SNIPPET_CHARS;
 use romacs_core::search_fold::{fold, source_span, sources};

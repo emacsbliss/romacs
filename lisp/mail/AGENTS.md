@@ -12,7 +12,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - `lisp/mail/romacs-mail-commands.el`: shared commands (tags, `k`, `c` stash, raw,
   pipe, save, `s`, jump, sync); views set the buffer-local
   `romacs-mail-target-function`; `lisp/mail/romacs-mail-point.el`: the mail they act on;
-  `lisp/mail/romacs-mail-view.el`: what a view shows and asks the daemon, which gives up what it asked before.
+  `lisp/mail/romacs-mail-view.el`: what a view shows and asks the daemon, which gives up a search it asked before.
 - `lisp/mail/romacs-mail-tag.el`: tag changes, for the mail that showed: by name, or a list's `seen`.
 - `lisp/mail/romacs-mail-home.el`: the `romacs-mail` home, a page (`lisp/ui/romacs-page.el`) of saved searches, async
   `count`, daemon Tags and accounts: news replaces the section it is about; a saved search's `:key`

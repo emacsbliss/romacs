@@ -169,6 +169,11 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
           (setq sent nil)
           (ask 'kaf)
           (should (equal (mapcar #'cadr sent) '("search"))))
+        ;; The daemon can give up nothing else.
+        (setq sent nil)
+        (with-temp-buffer
+          (dotimes (_ 2) (romacs-mail-view-request "tree" (romacs-agent-rpc-object) #'ignore)))
+        (should (equal (mapcar #'cadr sent) '("tree" "tree")))
         ;; Nor is another view's.
         (setq sent nil)
         (with-temp-buffer (ask 'other))

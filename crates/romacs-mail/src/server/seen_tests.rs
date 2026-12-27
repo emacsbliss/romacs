@@ -223,19 +223,20 @@ fn a_search_is_given_up_before_it_is_answered() {
     let shared = std::sync::Arc::clone(&mail.handle.shared);
     let busy = shared.fast_index.write().unwrap();
     let mut send = |request: Value| std::io::Write::write_all(mail.socket.get_mut(), format!("{request}\n").as_bytes()).unwrap();
-    for id in ["typed", "whole"] {
+    for id in [json!("typed"), json!("whole"), Value::Null] {
         send(json!({"id": id, "method": "search", "params": {"query": "blue"}}));
     }
+    assert_eq!(mail.ask("cancel", &json!({}))["result"], json!({}));
     assert_eq!(mail.ask("cancel", &json!({"id": "typed"}))["result"], json!({}));
     drop(busy);
     let mut kinds = std::collections::BTreeMap::new();
-    while kinds.len() < 2 {
+    while kinds.len() < 3 {
         let reply: Value = serde_json::from_str(&super::tests::line(&mut mail.socket)).unwrap();
-        if let Some(id) = reply["id"].as_str() {
-            kinds.insert(id.to_owned(), reply["error"]["data"]["kind"].clone());
+        if reply.get("id").is_some() {
+            kinds.insert(reply["id"].to_string(), reply["error"]["data"]["kind"].clone());
         }
     }
-    assert_eq!(json!(kinds), json!({"typed": "given_up", "whole": null}));
+    assert_eq!(json!(kinds), json!({"\"typed\"": "given_up", "\"whole\"": null, "null": null}));
     mail.handle.stop();
 }
 

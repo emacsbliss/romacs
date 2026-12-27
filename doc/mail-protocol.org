@@ -263,7 +263,7 @@ that =id=: the daemon stops work on it or never starts it, and answers it with
 an error of =kind= =given_up=, unless it was done.  Other searches go on, and
 any other =id= means nothing.  Lisp asks this of a view's search when the next
 one is typed.  A =search= waits its turn in the background, so its reply can
-come after those to later requests.
+come after those to later requests.  Without an =id= nothing is given up.
 
 ** release ={search}=
 → ={}=.  Drop the rows of the slot =search=, once this client's searches

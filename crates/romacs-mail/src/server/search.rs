@@ -37,8 +37,9 @@ impl Searches {
         given_up
     }
 
+    /// Nobody waits for the search asked with `id`. Without one it is nobody's.
     pub(super) fn give_up(&self, id: &Value) {
-        for (_, given_up) in self.0.iter().filter(|(asked, _)| asked == id) {
+        for (_, given_up) in self.0.iter().filter(|(asked, _)| asked == id && !id.is_null()) {
             given_up.store(true, Ordering::Relaxed);
         }
     }

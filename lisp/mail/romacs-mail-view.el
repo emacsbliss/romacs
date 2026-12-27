@@ -4,7 +4,7 @@
 ;;; Commentary:
 ;; A view of mail, such as a list or a thread, says here what it shows, and
 ;; asks the daemon through `romacs-mail-view-request': only the answer to what
-;; it asked last is for it, and what it asked before is given up.
+;; it asked last is for it, and a search it asked before is given up.
 
 ;;; Code:
 
@@ -34,7 +34,7 @@ request's method, or says too which of several of one method it is.")
   (and (assoc method romacs-mail-view--asked) t))
 
 (defun romacs-mail--cancel (conn id)
-  "Have the daemon at CONN stop work on request ID, nil when none was sent."
+  "Have the daemon at CONN stop work on the search ID, nil when none was sent."
   (when (and (integerp id) (romacs-mail-connected-p) (eq conn romacs-mail--conn)
              (romacs-mail-find-capable-p "cancel"))
     (romacs-mail-request "cancel" (romacs-agent-rpc-object "id" id))))
@@ -43,11 +43,11 @@ request's method, or says too which of several of one method it is.")
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
 A reply to a request before the last by KEY, METHOD unless given, or to a
 mode before this, is not for it: DROPPED, unless nil, gets that RESULT.
-The request before by KEY is cancelled."
+A `search' before by KEY is cancelled."
   (let* ((view (current-buffer)) (key (or key method)) (request (list key))
          (before (cdr (alist-get key romacs-mail-view--asked nil nil #'equal))))
     (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
-    (romacs-mail--cancel (car before) (cdr before))
+    (when (equal method "search") (romacs-mail--cancel (car before) (cdr before)))
     (let ((id (romacs-mail-request
                method params
                (lambda (result err)
