@@ -27,7 +27,13 @@ impl Leaf<'_> {
             if limit > end || start >= limit || limit - start > LARGE_SECTION_BYTES {
                 continue;
             }
-            let body = read_byte_slice(&text, start..limit, None)?;
+            let body = match read_byte_slice(&text, start..limit, Some(&stop)) {
+                Ok(body) => body,
+                Err(error) => {
+                    self.vm.native_poll()?;
+                    return Err(error);
+                }
+            };
             let clocks = intervals(&body, &cfg.org, &mut poll).map_err(|_| self.org_handle_interrupted())?;
             for clock in clocks {
                 poll.tick().map_err(|_| self.org_handle_interrupted())?;

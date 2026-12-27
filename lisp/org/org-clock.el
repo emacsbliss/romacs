@@ -2076,6 +2076,8 @@ PROPNAME lets you set a custom text property instead of :org-clock-minutes."
           (when (and lines (or (/= tick (buffer-chars-modified-tick))
                                (and headline-filter (not (org-romacs-engine--skip-cache-hooks-p)))))
             (setq lines nil))
+          ;; Narrowing may leave a final heading without its space.
+          (while (and lines (> (caar lines) (point))) (pop lines))
           (let* ((line (and (eq (caar lines) (point)) (pop lines)))
                  (element (unless line (save-match-data (org-element-at-point))))
                  (element-type (if line (if (cdr line) 'clock 'headline)

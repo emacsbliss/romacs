@@ -27,5 +27,22 @@
       (should (get-text-property 1 :org-clock-force-headline-inclusion))
       (should (= org-clock-file-total-minutes 90)))))
 
+(ert-deftest org-clock-sum-partial-last-heading-keeps-earlier-batch ()
+  "A trailing star hidden from the regexp must not strand earlier clocks."
+  (with-temp-buffer
+    (dotimes (_ 8)
+      (insert "* Task\nCLOCK: [2026-01-05 Mon 09:00]--[2026-01-05 Mon 09:30] =>  0:30\n"))
+    (insert "* Last\n")
+    (org-mode)
+    (narrow-to-region 1 (1+ (line-beginning-position 0)))
+    (let ((read-element (symbol-function 'org-element-at-point)) (fallbacks 0))
+      (cl-letf (((symbol-function 'org-element-at-point)
+                 (lambda (&rest args)
+                   (cl-incf fallbacks)
+                   (apply read-element args))))
+        (org-clock-sum))
+      (should (= org-clock-file-total-minutes 240))
+      (should (zerop fallbacks)))))
+
 (provide 'org-clock-sum-tests)
 ;;; org-clock-sum-tests.el ends here
