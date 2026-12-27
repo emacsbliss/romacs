@@ -1,6 +1,6 @@
 //! The daemon's only writable connection, search slots and Maildir rescan schedule.
 
-use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan};
+use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan, search};
 use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
 use crate::db::search::{drop_search_result, execute_search};
@@ -99,8 +99,11 @@ impl Writer {
             self.next_search_id += 1;
             id
         });
-        let result = lock::read(&self.shared.fast_index)
-            .and_then(|index| execute_search(&mut self.conn, &index, &cmd.query, cmd.clock, id, cmd.limit));
+        let result = lock::read(&self.shared.fast_index).and_then(|index| {
+            search::unless(&cmd.given_up, &mut self.conn, |conn| {
+                execute_search(conn, &index, &cmd.query, cmd.clock, id, cmd.limit)
+            })
+        });
         let _ = cmd.reply.send(result);
     }
 

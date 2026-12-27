@@ -37,7 +37,7 @@ pub struct ThreadHit {
 /// # Errors
 /// Returns `MailError::Query` or `MailError::Db`.
 pub fn thread_matches(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, ids: &[i64]) -> Result<Vec<i64>, MailError> {
-    let scoped = Scoped::new(fi, conn, expr, clock, true);
+    let scoped = Scoped::new(fi, conn, expr, clock, true)?;
     let mut out = Vec::new();
     for &id in ids {
         if scoped.matches(id)? {
@@ -81,7 +81,7 @@ type Found = (i64, i64, String, String, Vec<String>);
 
 /// Each of `threads`' newest message `expr` matches.
 fn newest_matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, threads: &[i64]) -> Result<Vec<Found>, MailError> {
-    let scoped = Scoped::new(fi, conn, expr, clock, true);
+    let scoped = Scoped::new(fi, conn, expr, clock, true)?;
     let mut stmt = conn.prepare_cached(
         "SELECT id, name, from_addr FROM messages WHERE thread_id = ?1 ORDER BY date DESC, id DESC",
     )?;
