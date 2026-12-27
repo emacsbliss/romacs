@@ -599,6 +599,16 @@ mod tests {
     }
 
     #[test]
+    fn joined_snapshots_can_outgrow_a_buffer() {
+        let mut runs = Runs::from_runs([(1, 'a'), (1, 'b')]);
+        for _ in 0..(usize::BITS - 2).min(34) {
+            runs.join(runs.clone());
+        }
+        let last = runs.len() - 1;
+        assert_eq!(runs.at(last), Some((&'b', last..last + 1)));
+    }
+
+    #[test]
     fn reusing_string_runs_stays_shallow_through_insertions_and_deletions() {
         let unit = Runs::from_runs([(1, 'a'), (1, 'b')]);
         let letters = [Runs::new(1, 'a'), Runs::new(1, 'b')];

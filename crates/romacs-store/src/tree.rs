@@ -185,13 +185,13 @@ thread_local! {
 
 const PRIORITY_STEP: u32 = 0x9E37_79B9;
 
-/// Scale the high word into 0..n. A buffer holds fewer than 2^32 bytes
-/// and every item occupies at least one.
+/// Scale a 32-bit draw into 0..n. Shared run maps can exceed the buffer
+/// byte limit, so the product needs 32 bits beyond the item count.
 fn rank(n: usize) -> usize {
     let seed = NEXT_DRAW.get();
     NEXT_DRAW.set(seed.wrapping_add(PRIORITY_STEP));
     let draw = mix_priority(seed);
-    usize::try_from((u64::from(draw) * n as u64) >> 32).unwrap_or(0)
+    usize::try_from((u128::from(draw) * n as u128) >> 32).unwrap_or(0)
 }
 
 /// The anchor and overlay trees recompute each priority from its arena slot.
