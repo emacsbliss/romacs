@@ -7,6 +7,7 @@
 (require 'cl-lib)
 (require 'romacs-browser-mode)
 (require 'romacs-browser-eww)
+(require 'romacs-pane-header)
 (require 'savehist)
 (require 'browse-url)
 (require 'warm-restart-kept-out)
@@ -129,7 +130,7 @@
         (delete-file savehist-file)))))
 
 (ert-deftest romacs-browser-private-queued-dialog ()
-  "A dialog still belongs to the private page when its buffer has gone."
+  "A live private page keeps prompt input and permission choices local."
   (romacs-browser-private-tests--pages
     (let ((romacs-browser-dialogs--queue nil) (romacs-browser-dialogs--asking t)
           (romacs-browser-dialogs--timer nil) (minibuffer-history nil)
@@ -139,7 +140,7 @@
       (romacs-browser--deliver romacs-browser-page 'prompt '(:prompt 1 :type prompt :message "Input"))
       (romacs-browser--deliver romacs-browser-page 'prompt
                                '(:prompt 2 :type permission :origin "https://site" :permissions ("camera")))
-      (kill-buffer (current-buffer))
+      (romacs-browser "about:blank")
       (setq romacs-browser-dialogs--asking nil)
       (cl-letf (((symbol-function 'romacs-browser-answer)
                  (lambda (id ok values) (push (list id ok values) answers)))
@@ -151,6 +152,32 @@
           (romacs-browser-dialogs--next)))
       (should (equal answers '((2 nil nil) (1 t ("private-marker")))))
       (should-not minibuffer-history))))
+
+(ert-deftest romacs-browser-private-queued-dialog-after-close ()
+  "Refuse stale questions before asking, even after the closed event."
+  (romacs-browser-private-tests--pages
+    (let* ((romacs-browser-dialogs--queue nil) (romacs-browser-dialogs--asking t)
+           (romacs-browser-dialogs--timer nil)
+           (buffer (romacs-browser-private "about:blank"))
+           (page romacs-browser-page)
+           asked answers
+           (romacs-browser-dialogs-ask-function
+            (lambda (id _) (push id asked) (list t))))
+      (romacs-browser--deliver page 'prompt '(:prompt 1 :type prompt))
+      (romacs-browser--deliver page 'prompt '(:prompt 2 :type permission))
+      (romacs-browser--deliver 99 'prompt '(:prompt 3 :type confirm))
+      (kill-buffer buffer)
+      (setq romacs-browser-dialogs--asking nil)
+      (cl-letf (((symbol-function 'romacs-browser-answer)
+                 (lambda (id ok &optional _) (push (list id ok) answers)))
+                ((symbol-function 'romacs-browser-dialogs--schedule) #'ignore))
+        (let ((noninteractive nil))
+          (romacs-browser-dialogs--next)
+          (romacs-browser--deliver page 'closed nil)
+          (romacs-browser-dialogs--next)
+          (romacs-browser-dialogs--next)))
+      (should (equal asked '(99)))
+      (should (equal answers '((3 t) (2 nil) (1 nil)))))))
 
 (ert-deftest romacs-browser-private-download ()
   "A download must not announce or retain a private URL even after its page closes."
@@ -179,7 +206,7 @@
       (should-not (romacs-browser-page-buffer page))
       (romacs-browser--deliver page 'download '(:download 1 :status canceled :url "" :path "" :received 0))
       (should (equal (romacs-browser-downloads--describe (car romacs-browser-downloads))
-                     "Private download canceled")))))
+                     "Download canceled")))))
 
 (ert-deftest romacs-browser-private-browse-url ()
   "M-x browse-url keeps the private answer out of both histories."
@@ -232,6 +259,25 @@
         (should (equal external '("private-marker" "private-marker")))
         (should (equal minibuffer-history '("private-marker")))))))
 
+(ert-deftest romacs-browser-private-external-without-launcher ()
+  "An unavailable external browser cannot silently open another private pane."
+  (romacs-browser-private-tests--pages
+    (let ((browse-url-browser-function #'romacs-browser-browse-url)
+          (browse-url-secondary-browser-function #'browse-url-default-browser)
+          (browse-url--inhibit-pgtk t) (system-type 'gnu/linux)
+          (url "https://private.example/"))
+      (romacs-browser-private "about:blank")
+      (cl-letf (((symbol-function 'browse-url-can-use-xdg-open) #'ignore)
+                ((symbol-function 'executable-find) #'ignore)
+                ((symbol-function 'romacs-browser-cef-runtime) #'always))
+        (let ((err (should-error (browse-url-with-browser-kind 'external url) :type 'user-error)))
+          (should (string-match-p "external browser" (error-message-string err))))
+        (should (= (length opens) 1))
+        (romacs-browser "about:blank")
+        (browse-url-default-browser "https://regular.example/")
+        (should (equal (caar opens) "https://regular.example/"))
+        (should (= (length (car opens)) 6))))))
+
 (ert-deftest romacs-browser-private-site-adblock ()
   "A private page cannot add its host to the shared blocking policy."
   (romacs-browser-private-tests--pages
@@ -242,6 +288,91 @@
         (let ((err (should-error (call-interactively (key-binding (kbd "C-c C-a"))) :type 'user-error)))
           (should-not (string-search "private.example" (error-message-string err))))
         (should (equal romacs-browser-adblock-disabled-sites '("ordinary.example")))))))
+
+(ert-deftest romacs-browser-private-download-needs-a-destination ()
+  "A private download always asks, and cannot save unattended."
+  (let* ((romacs-browser-downloads--live (make-hash-table))
+         (romacs-browser-download-prompt nil)
+         (romacs-browser-download-directory (make-temp-file "private-download" t))
+         (chosen (expand-file-name "chosen" romacs-browser-download-directory))
+         (question '(:private t :prompt 5 :type download :download 1 :name "suggested"))
+         answers)
+    (unwind-protect
+        (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) chosen))
+                  ((symbol-function 'romacs-browser-answer)
+                   (lambda (_id ok values) (push (cons ok values) answers))))
+          (let ((noninteractive t)) (romacs-browser-dialogs--settle 1 question))
+          (let ((noninteractive nil)) (romacs-browser-dialogs--settle 1 question))
+          (should (equal answers (list (list t chosen) '(nil)))))
+      (delete-directory romacs-browser-download-directory t))))
+
+(ert-deftest romacs-browser-private-programmatic-browse-url ()
+  "Private pages must bypass even a matching custom URL handler."
+  (romacs-browser-private-tests--pages
+    (let* ((url "https://private.example/")
+           (browse-url-handlers '(("." . list))))
+      (romacs-browser-private "about:blank")
+      (browse-url url)
+      (should (equal (caar opens) url))
+      (should (nth 6 (car opens)))
+      (romacs-browser "about:blank")
+      (should (equal (browse-url url t) (list url t))))))
+
+(ert-deftest romacs-browser-private-late-prompt ()
+  "Reject released and dead owners before claims, but allow never-owned pages."
+  (romacs-browser-private-tests--pages
+    (let* ((buffer (romacs-browser-private "about:blank"))
+           (page romacs-browser-page)
+           (romacs-browser-dialogs--queue nil) (romacs-browser-dialogs--asking t)
+           claimed answered
+           (romacs-browser-dialogs-claim-functions (list (lambda (id _) (push id claimed) nil))))
+      (kill-buffer buffer)
+      (puthash 2 buffer romacs-browser--buffers)
+      (cl-letf (((symbol-function 'romacs-browser-answer)
+                 (lambda (id ok &optional _) (push (list id ok) answered))))
+        (dolist (id (list page 2 3))
+          (romacs-browser--deliver id 'prompt (list :type 'prompt :prompt id))))
+      (should (equal claimed '(3)))
+      (should (equal answered '((2 nil) (1 nil))))
+      (should (equal (mapcar #'car romacs-browser-dialogs--queue) '(3))))))
+
+(ert-deftest romacs-browser-private-synchronous-refusal ()
+  "Repeated synchronous refusals leave no orphan browser buffers."
+  (romacs-browser-private-tests--pages
+    (let (attempts)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-browser--open)
+                     (lambda (&rest _) (push (current-buffer) attempts) (error "Refused"))))
+            (dotimes (_ 2) (should-error (romacs-browser-private "about:blank")))
+            (should (= (length attempts) 2))
+            (should-not (seq-some #'buffer-live-p attempts)))
+        (dolist (buffer attempts) (when (buffer-live-p buffer) (kill-buffer buffer)))))))
+
+(ert-deftest romacs-browser-private-header ()
+  "Private pages keep a visible label when focused under the default pane policy."
+  (romacs-browser-private-tests--pages
+    (romacs-browser-private "about:blank")
+    (should (eq romacs-pane-header 'embed))
+    (should (string-match-p "Private" (buffer-name)))
+    (romacs-browser "about:blank")
+    (should (eq romacs-pane-header 'auto))))
+
+(ert-deftest romacs-browser-private-normal-caller ()
+  "Preserve one-argument wrappers around ordinary page creation."
+  (romacs-browser-private-tests--pages
+    (let ((make (symbol-function 'romacs-browser-make-buffer)))
+      (cl-letf (((symbol-function 'romacs-browser-make-buffer) (lambda (url) (funcall make url))))
+        (romacs-browser "about:blank")
+        (should (= (length (car opens)) 6))))))
+
+(ert-deftest romacs-browser-downloads-interrupted-before-url ()
+  "An ordinary download interrupted before its URL arrives has a neutral label."
+  (let ((romacs-browser-downloads nil)
+        (romacs-browser-downloads--by-id (make-hash-table))
+        (romacs-browser-downloads--live (make-hash-table)))
+    (romacs-browser-downloads-update 1 '(:download 1 :status interrupted :url "" :path ""))
+    (should (equal (romacs-browser-downloads--describe (car romacs-browser-downloads))
+                   "Download interrupted"))))
 
 (provide 'romacs-browser-private-tests)
 ;;; romacs-browser-private-tests.el ends here

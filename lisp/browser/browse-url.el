@@ -870,7 +870,8 @@ The variables `browse-url-browser-function',
 `browse-url-default-handlers' determine which browser function to use.
 
 Interactively, prompt for a URL, defaulting to the URL at or before point.
-On a private page, use `romacs-browser-private' instead, without fallback.
+On a private page, interactive and Lisp calls use `romacs-browser-private'
+without consulting handlers or falling back to an external browser.
 
 The additional ARGS are passed to the browser function.  See the
 doc strings of the actual functions, starting with
@@ -884,9 +885,9 @@ invert the prefix arg instead."
   ;; M-x records the interactive arguments before running the command.
   (interactive (if (bound-and-true-p romacs-browser-private-p) '(:private)
                  (browse-url-interactive-arg "URL: ")))
-  (if (eq url :private)
-      (romacs-browser-private)
-    (browse-url--dispatch url (or args (list browse-url-new-window-flag)))))
+  (cond ((eq url :private) (romacs-browser-private))
+        ((bound-and-true-p romacs-browser-private-p) (romacs-browser-private url))
+        (t (browse-url--dispatch url (or args (list browse-url-new-window-flag))))))
 
 (defun browse-url--dispatch (url args)
   "Transform URL and pass it with ARGS to the selected browser."
@@ -967,7 +968,8 @@ for that kind.  Choosing `external' sends the URL to a separate browser."
     (let ((browse-url-browser-function (browse-url--kind-handler kind url))
           (browse-url-handlers nil)
           (browse-url-default-handlers nil))
-      (browse-url url arg))))
+      (if (eq kind 'external) (browse-url--dispatch url (list arg))
+        (browse-url url arg)))))
 
 (defun browse-url--kind-handler (kind url)
   "Select a handler of KIND for URL or report that none is available."
@@ -1058,14 +1060,14 @@ instead of `browse-url-new-window-flag'."
     ((executable-find browse-url-kde-program) 'browse-url-kde)
     ((executable-find browse-url-chrome-program) 'browse-url-chrome)
     ((executable-find browse-url-xterm-program) 'browse-url-text-xterm)
+    ((bound-and-true-p romacs-browser-private-p) (user-error "No external browser found"))
     ((bound-and-true-p romacs-browser--in-fallback)
      (user-error "No CEF runtime in `romacs-browser-cef-path', and no external browser found"))
     (t #'romacs-browser-browse-url))
    url args))
 
-(function-put 'browse-url-default-browser 'browse-url-browser-kind
-              ;; Well, most probably external if we ignore the Romacs browser.
-              'external)
+;; Only regular pages can fall back to the internal browser.
+(function-put 'browse-url-default-browser 'browse-url-browser-kind 'external)
 
 ;; The default `browse-url-browser-function': Romacs's runtime files are
 ;; autoloaded after loadup, which a GNU batch session does not run.
