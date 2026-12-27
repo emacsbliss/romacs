@@ -913,6 +913,12 @@ of characters marked =romacs-tile-break= separates successive lines.
 Short tiles keep the space of the missing lines.  Each line has its own
 text direction and truncates with an ellipsis.
 
+=C-a= and =C-e= go to the ends of the tile's source line, even beyond an
+ellipsis.  Repeating them or using =beginning-of-visual-line= and
+=end-of-visual-line= stays in that tile.  With =line-move-visual= on,
+=C-n= and =C-p= move by a row of tiles at the same horizontal position.
+With it off, they move by source line, one tile at a time.
+
 Use =:extent tile= on a =romacs-block= to paint a tile or select it
 without moving its text.  A click in a gap belongs to the tile on its
 left.  Empty slots belong to the last tile.  Give the run its own lines

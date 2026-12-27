@@ -124,6 +124,16 @@ impl Vm {
         run.row(self.shown_text(buffer)?, at).map(Some)
     }
 
+    /// Edges for point commands, including text beyond the ellipsis.
+    pub(crate) fn tile_line(&mut self, window: Value, at: usize) -> Result<Option<Range<usize>>> {
+        let buffer = self.window(window)?.buffer;
+        let Some(row) = self.tile_row(window, buffer, at)? else { return Ok(None) };
+        let text = self.shown_text(buffer)?;
+        let start = crate::window::line_start(text, row.start, at);
+        let end = text.newline_after(at, row.end).unwrap_or(row.end);
+        Ok(Some(start..end))
+    }
+
     pub(crate) fn tile_row_start(&mut self, window: Value, buffer: Value, at: usize) -> Result<usize> {
         Ok(self.tile_row(window, buffer, at)?.map_or(at, |row| row.start))
     }

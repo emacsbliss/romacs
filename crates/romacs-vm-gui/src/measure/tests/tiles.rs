@@ -90,3 +90,39 @@ fn hit_the_painted_cursor_after_a_resize_and_selection() {
         assert_eq!(h.eval(&form), "t");
     }
 }
+
+/// A Greek word exercises the wrapped non-ASCII query path. The title
+/// runs beyond the ellipsis but its source end is still the target.
+#[test]
+fn tile_edges_and_motion_agree_on_cut_and_short_titles() {
+    let mut h = hosted_with(Some((1212, 680)));
+    h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+        (setq noninteractive nil truncate-lines nil truncate-partial-width-windows nil
+              line-move-visual t goal-column nil last-command nil this-command 'next-line)
+        (dotimes (n 24) (insert (cond ((= n 1) "Άνεμος") ((= n 0) (make-string 90 ?a)) (t "Wind")) "\n"))
+        (put-text-property 1 (point-max) 'romacs-tiles '(:min 20 :gap 5))
+        (goto-char 1))"#);
+    let stride = columns(&mut h);
+    assert!(stride >= 3);
+    h.eval("(romacs--line-move 1 nil)");
+    h.paint();
+    assert_eq!(h.eval("(line-number-at-pos)"), (stride + 1).to_string());
+    h.eval("(romacs--line-move -1 nil)");
+    h.paint();
+    assert_eq!(h.eval("(point)"), "1");
+    for index in [0, stride / 2, stride - 1] {
+        h.eval(&format!("(progn (goto-char 1) (forward-line {index}) (forward-char 1))"));
+        let start = h.eval("(line-beginning-position)");
+        let end = h.eval("(line-end-position)");
+        for command in ["move-end-of-line", "move-beginning-of-line", "end-of-visual-line", "beginning-of-visual-line"] {
+            let goal = if command.contains("end") { &end } else { &start };
+            for _ in 0..2 {
+                h.eval(&format!("({command} 1)"));
+                h.paint();
+                assert_eq!(&h.eval("(point)"), goal, "tile {index}: {command}");
+            }
+        }
+        h.eval("(let ((line-move-visual nil)) (romacs--line-move 1 nil))");
+        assert_eq!(h.eval("(line-number-at-pos)"), (index + 2).to_string());
+    }
+}
