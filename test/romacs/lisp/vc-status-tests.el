@@ -1321,7 +1321,7 @@ that holds the git whose command line has the word `hold' names, until
             (vc-status-tests--settle)
             (should (= stopped 0))
             (funcall answer "base" nil)
-            (should (equal opened (list (list tree "base" "work"))))
+            (should (equal opened (list (list tree "base" (string-trim (vc-status-tests--git tree "rev-parse" "HEAD"))))))
             ;; Another review asked for, then the buffer killed: neither opens the first.
             (ask)
             (ask)

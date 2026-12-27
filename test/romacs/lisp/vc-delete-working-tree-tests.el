@@ -66,4 +66,52 @@
         (should-not vc-ops-tests--questions)
         (should (equal "work" (vc-ops-tests--read tree "a.txt")))))))
 
+(ert-deftest vc-delete-working-tree-refuses-nested-worktree ()
+  (vc-ops-tests--with-repo
+    (let* ((tree (expand-file-name "tree/" scratch))
+           (inner (expand-file-name "nested/" tree)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (vc-ops-tests--write tree ".gitignore" "nested/\n")
+      (should (file-in-directory-p tree scratch))
+      (let ((failure (vc-ops-tests--do
+                      (lambda (_)
+                        (vc-ops-tests--git root "worktree" "add" "-q" "--detach" inner)
+                        (vc-ops-tests--write inner "a.txt" "mine")
+                        t)
+                      #'vc-delete-working-tree 'Git tree)))
+        (should (string-match-p "nested" (or failure "")))
+        (should (equal "mine" (vc-ops-tests--read inner "a.txt")))))))
+
+(ert-deftest vc-delete-working-tree-keeps-submodule-commits ()
+  (vc-ops-tests--with-repo
+    (let* ((tree (expand-file-name "tree/" scratch))
+           (sub (expand-file-name "lib/" tree)))
+      (vc-ops-tests--git root "-c" "protocol.file.allow=always" "submodule" "add" "-q" origin "lib")
+      (vc-ops-tests--git root "commit" "-qm" "submodule")
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (vc-ops-tests--git tree "-c" "protocol.file.allow=always" "submodule" "update" "-q" "--init")
+      (vc-ops-tests--commit sub "a.txt" "mine" "local")
+      (vc-ops-tests--git tree "commit" "-qam" "bump")
+      (vc-ops-tests--write tree "other" "edit")
+      (should (file-in-directory-p tree scratch))
+      (should (string-match-p "submodule" (or (vc-ops-tests--do t #'vc-delete-working-tree 'Git tree) "")))
+      (should-not vc-ops-tests--questions)
+      (should (equal "mine" (vc-ops-tests--read sub "a.txt"))))))
+
+(ert-deftest vc-delete-working-tree-remote ()
+  (vc-ops-tests--with-repo
+    (let* ((tree (expand-file-name "tree/" scratch))
+           (there (concat "/mock:h:" tree))
+           (far (concat "/mock:h:" root))
+           asked)
+      (vc-ops-tests--git root "worktree" "add" "-q" "--detach" tree)
+      (vc-ops-tests--write tree "a.txt" "changed")
+      (should (file-in-directory-p (file-local-name there) scratch))
+      (let ((default-directory far))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (question) (setq asked question) t)))
+          (vc-delete-working-tree 'Git there)
+          (vc-ops-tests--wait far))
+        (should (and asked (string-match-p "1 changed" asked)))
+        (should-not (file-exists-p tree))))))
+
 ;;; vc-delete-working-tree-tests.el ends here
