@@ -9,6 +9,7 @@
 
 (require 'subr-x)
 (require 'romacs-agent-research)
+(require 'romacs-agent-rpc)
 (require 'romacs-key-hint)
 
 (defvar-local romacs-agent-research-view--cwd nil)
@@ -20,18 +21,37 @@
 (defun romacs-agent-research-view--link (id label)
   (propertize label 'romacs-research-id id 'face 'link 'help-echo id))
 
+(defun romacs-agent-research-view--linkify (text)
+  "Propertize Org `[[id:HEX]]' links and bare 64-hex IDs in TEXT."
+  (let ((case-fold-search nil))
+    (replace-regexp-in-string
+     "\\[\\[id:[0-9a-f]\\{64\\}\\]\\(?:\\[[^]\n]+\\]\\)?\\]\\|\\b[0-9a-f]\\{64\\}\\b"
+     (lambda (match)
+       (let ((id (if (string-prefix-p "[[id:" match)
+                     (substring match 5 69)
+                   match)))
+         (romacs-agent-research-view--link id match)))
+     text t t)))
+
 (defun romacs-agent-research-view--row (item)
-  (let ((id (plist-get item :id)))
-    (propertize
-     (concat (romacs-agent-research-view--link id (substring id 0 10))
-             (format "  %-8s  " (plist-get item :kind))
-             (when (plist-get item :supersededBy) (propertize "[superseded] " 'face 'warning))
-             (replace-regexp-in-string "[\n\r]+" " " (plist-get item :excerpt)))
-     'romacs-research-id id)))
+  (let* ((id (plist-get item :id))
+         (matched (plist-get item :matchedId)))
+    (concat (propertize
+             (concat (romacs-agent-research-view--link id (substring id 0 10))
+                     (format "  %-8s  " (plist-get item :kind))
+                     (when (plist-get item :supersededBy)
+                       (propertize "[superseded] " 'face 'warning)))
+             'romacs-research-id id)
+            (when matched
+              (concat (romacs-agent-research-view--link
+                       matched (format "[matched %s]" (substring matched 0 10)))
+                      (propertize " " 'romacs-research-id id)))
+            (propertize
+             (replace-regexp-in-string "[\n\r]+" " " (plist-get item :excerpt))
+             'romacs-research-id id))))
 
 (defun romacs-agent-research-view--entry (page)
-  (let ((case-fold-search nil)
-        (harness (plist-get page :harness))
+  (let ((harness (plist-get page :harness))
         (session (plist-get page :session))
         (old (plist-get page :supersedes))
         (new (plist-get page :supersededBy)))
@@ -42,9 +62,7 @@
             (when new (romacs-agent-research-view--link new (concat "Superseded by " (substring new 0 10) "\n")))
             (when old (romacs-agent-research-view--link old (concat "Supersedes " (substring old 0 10) "\n")))
             "\n"
-            (replace-regexp-in-string
-             "\\b[0-9a-f]\\{64\\}\\b" (lambda (id) (romacs-agent-research-view--link id id))
-             (plist-get page :text) t t))))
+            (romacs-agent-research-view--linkify (plist-get page :text)))))
 
 (defun romacs-agent-research-view--hints (page body)
   (romacs-key-hints
@@ -177,6 +195,35 @@
     (unless id (user-error "No journal reference here"))
     (romacs-agent-research-view--request (list :op "read" :id id))))
 
+(defun romacs-agent-research-view--same-payload-p (draft kind text evidence supersedes)
+  "Return non-nil when DRAFT has the same payload and target."
+  (and draft
+       (equal (plist-get draft :kind) kind)
+       (equal (plist-get draft :text) text)
+       (equal (plist-get draft :evidence) evidence)
+       (equal (plist-get draft :supersedes) supersedes)))
+
+(defun romacs-agent-research-view--partial-draft (draft kind text supersedes)
+  "Save TEXT into a draft, keeping prior evidence and key only if unchanged."
+  (let* ((evidence (plist-get draft :evidence))
+         (same (romacs-agent-research-view--same-payload-p
+                draft kind text evidence supersedes)))
+    (append (list :op "record" :kind kind :text text :evidence evidence)
+            (when (and same (plist-get draft :requestId))
+              (list :requestId (plist-get draft :requestId)))
+            (when supersedes (list :supersedes supersedes)))))
+
+(defun romacs-agent-research-view--record-request (draft kind text evidence supersedes new-id)
+  "Build a record request, reusing DRAFT's `:requestId' only when unchanged."
+  (let ((request-id (if (and (romacs-agent-research-view--same-payload-p
+                              draft kind text evidence supersedes)
+                             (plist-get draft :requestId))
+                        (plist-get draft :requestId)
+                      (funcall new-id))))
+    (append (list :op "record" :kind kind :text text :evidence evidence
+                  :requestId request-id)
+            (when supersedes (list :supersedes supersedes)))))
+
 (defun romacs-agent-research-view--recover (id)
   "Ask before moving unsaved work to a different target ID."
   (let* ((draft romacs-agent-research-view--draft)
@@ -195,18 +242,19 @@
          (draft (romacs-agent-research-view--recover id))
          (kind (completing-read "Kind: " '("finding" "decision" "failure") nil t
                                 nil nil (or (plist-get draft :kind) (plist-get entry :kind) "finding")))
-         (text (read-string (if entry "Replacement: " "Entry: ") (plist-get draft :text) t))
-         (request (append (list :op "record" :kind kind :text text :evidence (plist-get draft :evidence))
-                          (when id (list :supersedes id)))))
+         (text (read-string (if entry "Replacement: " "Entry: ") (plist-get draft :text) t)))
     ;; Keep the entered text even if the evidence prompt is quit.
-    (unless (string-blank-p text) (setq romacs-agent-research-view--draft request))
+    (unless (string-blank-p text)
+      (setq romacs-agent-research-view--draft
+            (romacs-agent-research-view--partial-draft draft kind text id)))
     (let ((evidence (read-string "Evidence (revision, scope, method, references): "
                                  (plist-get draft :evidence) t)))
-      (unless (string-blank-p evidence)
-        (setq romacs-agent-research-view--draft (plist-put request :evidence evidence)))
       (when (or (string-blank-p text) (string-blank-p evidence))
         (user-error "Both entry and evidence are required"))
-      (romacs-agent-research-view--request request))))
+      (let ((request (romacs-agent-research-view--record-request
+                      draft kind text evidence id #'romacs-agent--uuid)))
+        (setq romacs-agent-research-view--draft request)
+        (romacs-agent-research-view--request request)))))
 
 (defun romacs-agent-research-add ()
   "Record a new entry with evidence."
