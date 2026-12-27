@@ -6,6 +6,7 @@
 (require 'ert)
 (require 'romacs-mail)
 (require 'romacs-mail-search-state)
+(require 'romacs-mail-view)
 
 (defun romacs-mail-search-state-tests--after (steps)
   "The state after STEPS, from that of a preview: each (EVENT . ARGUMENTS), or a
@@ -143,7 +144,6 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
       (should (equal (list steps (and state (list (romacs-mail-search-state-base state) (romacs-mail-search-state-shown state))))
                      (list steps (and adopted (list base (list query filter nil)))))))))
 
-(provide 'romacs-mail-search-state-tests)
 ;; Red when each key's search is worked through before the last one's.
 (ert-deftest romacs-mail-search-of-the-last-key-gives-up-that-before ()
   (let* ((conn (romacs-mail--conn-make :hello (romacs-agent-rpc-object "capabilities" ["search" "cancel"])))
@@ -174,4 +174,5 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
         (with-temp-buffer (ask 'other))
         (should (equal (mapcar #'cadr sent) '("search")))))))
 
+(provide 'romacs-mail-search-state-tests)
 ;;; romacs-mail-search-state-tests.el ends here

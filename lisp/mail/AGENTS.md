@@ -8,11 +8,11 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   wire JSON, the non-blocking socket (`romacs-mail-runtime.el` says where) and the read-only SQLite connection.
   Modes with `romacs-mail-keep-index-open` can still page rows after disconnect, but not a search's that the daemon keeps by number.
 - `lisp/mail/romacs-mail-look.el` owns `romacs-mail-glyphs`, dates, sender names, match marks,
-  tag chips, notices and theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar.
-  `romacs-mail-author-palette` separates senders of one hue in a thread.
+  tag chips, notices and theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar. `romacs-mail-author-palette` separates senders of one hue in a thread.
 - `lisp/mail/romacs-mail-commands.el`: shared commands (tags, `k`, `c` stash, raw,
   pipe, save, `s`, jump, sync); views set the buffer-local
-  `romacs-mail-target-function`; `lisp/mail/romacs-mail-point.el`: the mail they act on.
+  `romacs-mail-target-function`; `lisp/mail/romacs-mail-point.el`: the mail they act on;
+  `lisp/mail/romacs-mail-view.el`: what a view shows and asks the daemon, which gives up what it asked before.
 - `lisp/mail/romacs-mail-tag.el`: tag changes, for the mail that showed: by name, or a list's `seen`.
 - `lisp/mail/romacs-mail-home.el`: the `romacs-mail` home, a page (`lisp/ui/romacs-page.el`) of saved searches, async
   `count`, daemon Tags and accounts: news replaces the section it is about; a saved search's `:key`

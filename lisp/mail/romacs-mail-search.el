@@ -30,6 +30,7 @@
 (require 'romacs-mail-search-slot)
 (require 'romacs-mail-search-state)
 (require 'romacs-mail-search-typing)
+(require 'romacs-mail-view)
 (require 'romacs-working)
 (require 'romacs-rows)
 (require 'romacs-list-rows)

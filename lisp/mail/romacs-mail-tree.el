@@ -15,7 +15,6 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'keymap-popup)
-(require 'romacs-mail)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
@@ -23,6 +22,7 @@
 (require 'romacs-mail-show)
 (require 'romacs-mail-tree-format)
 (require 'romacs-mail-tree-rows)
+(require 'romacs-mail-view)
 (require 'romacs-list-rows)
 
 (declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
