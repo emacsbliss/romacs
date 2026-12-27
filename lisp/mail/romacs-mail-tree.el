@@ -253,9 +253,9 @@ tree has not read it, or found it gone."
                     (by-id romacs-mail-tree--by-id)
                     (changed (romacs-mail-tree--update-snippets by-id snippets))
                     (_ romacs-mail-tree--source))
-          (if (and (null (romacs-mail-tree--answer))
+          (if (and (romacs-mail-tree--filter-ready-p) (null (romacs-mail-tree--answer))
                    (romacs-mail-tree--text-terms (romacs-mail-tree--filter)))
-              (romacs-mail-tree--redisplay t)
+              (romacs-mail-tree--refresh-filter)
             (romacs-mail-tree--refresh-in-place changed)))))))
 
 (add-hook 'romacs-mail-snippets-functions #'romacs-mail-tree--on-snippets)
