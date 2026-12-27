@@ -631,7 +631,7 @@ READ consumes the output, returning a table or nil while a second
 query runs.  Pass completed entries or a failure message to UPDATE."
   (erase-buffer)
   (let* (errors
-         (pipe (make-pipe-process :name "vc-dir stderr" :noquery t :sentinel #'ignore
+         (pipe (make-pipe-process :name " vc-dir stderr" :noquery t :sentinel #'ignore
                                   :filter (lambda (_ text) (push text errors))))
          (proc (condition-case err
                    (apply #'vc-git-command (list (current-buffer) pipe) 'async files args)

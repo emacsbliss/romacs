@@ -379,8 +379,10 @@ land, drop and next actions in the change view."
 
 (defun vc-review-log-row (root trunk row)
   "Follow ROW's branch against TRUNK in ROOT, or its commit if detached."
-  (vc-log-graph--show nil root (list :revisions (list (plist-get row :target)) :exclude (list trunk))
-                      (vc-review--title trunk row) t))
+  (let ((tip (if-let* ((branch (vc-review--branch-of row))) (list :branch branch)
+               (list :revisions (list (vc-review--row-commit row)))))
+        (base (if (plist-get row :trunk-id) (list :exclude-branch trunk) (list :exclude (list trunk)))))
+    (vc-log-graph--show nil root (append tip base) (vc-review--title trunk row) t)))
 
 (defun vc-review-log ()
   "Show the log graph of the row's branch since it left the trunk."

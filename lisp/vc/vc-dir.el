@@ -1775,7 +1775,12 @@ backend-specific headers."
        (lambda (entries &optional more-to-come)
          (with-current-buffer buffer
            (if (stringp entries)
-               (progn (setq mode-line-process nil) (message "%s" entries))
+               (let ((lines (string-lines entries)))
+                 (setq mode-line-process nil)
+                 (when (nthcdr 3 lines)
+                   (require 'vc-ops-core)
+                   (vc-ops-show-output dir "VC-Dir" entries))
+                 (message "%s" (string-join (seq-take lines 3) "\n")))
              (vc-dir-update entries buffer nil (and files (not more-to-come)))
              (unless more-to-come
                (if-let* ((remaining (and (not files) (ewoc-collect vc-ewoc 'vc-dir-fileinfo->needs-update))))

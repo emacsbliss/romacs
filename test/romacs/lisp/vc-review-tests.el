@@ -420,12 +420,12 @@ once and starts no other."
               (while (and (not vc-review--work) (< (float-time) end)) (accept-process-output nil 0.05))
               (should (equal vc-review--trunk "main"))
               (should (romacs-list-goto (list 'worktree (directory-file-name (file-truename tree)))))
+              (vc-review-tests--git repo "tag" "feat" "HEAD")
+              (vc-review-tests--git tree "tag" "main" "HEAD")
               (let ((log (save-window-excursion (vc-review-log))))
                 (unwind-protect
                     (save-window-excursion
                       (set-window-buffer (selected-window) log)
-                      (should (equal (buffer-local-value 'vc-log-graph--scope log)
-                                     '(:revisions ("feat") :exclude ("main"))))
                       (should (string-match-p "feature work" (vc-review-tests--log-text log)))
                       (should-not (string-match-p "trunk work" (vc-review-tests--log-text log)))
                       (vc-review-tests--commit tree "c.txt" "second change")
