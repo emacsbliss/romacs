@@ -12751,7 +12751,8 @@ This function may modify the match data."
   (let ((hashed (make-hash-table :test #'equal))
         (org-romacs-engine--read-only-cache-map
          (and (equal org-comment-string "COMMENT")
-              (equal org-outline-regexp-bol "^\\*+ "))))
+              (equal org-outline-regexp-bol "^\\*+ ")
+              'mapc)))
     (org-element-cache-map
      (lambda (el)
        (dolist (tag (org-element-property :tags el))
