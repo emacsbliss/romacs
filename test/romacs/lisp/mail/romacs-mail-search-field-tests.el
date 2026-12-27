@@ -423,10 +423,15 @@ deletes that mail or, with SAID, first says that it is another's turn."
     (should (equal (list 50 "*" nil) (list (length (romacs-list-shown-rows)) (romacs-mail-search-field-tests--field) (romacs-mail-search-filtered-p))))))
 
 (defun romacs-mail-search-field-tests--kept-p (rows)
-  "Whether the daemon keeps ROWS rows of searches, once it did what it was told."
-  (cl-flet ((kept () (caar (romacs-mail-identity-tests--rows "select count(*) from search_results"))))
-    (romacs-mail-e2e--wait (lambda () (equal rows (kept))) 2)
-    (equal rows (kept))))
+  "Whether the daemon keeps ROWS rows of searches, once it did what it was told.
+It keeps those of a preview for a moment: only a number that stays is its last."
+  (let ((times 0))
+    (romacs-mail-e2e--wait
+     (lambda ()
+       (or (= times 5)
+           (progn (setq times (if (equal rows (caar (romacs-mail-identity-tests--rows "select count(*) from search_results"))) (1+ times) 0))
+                  nil)))
+     3)))
 
 ;; Red when the rows of a preview given up, taken, or answered too late, or of a
 ;; list that is closed, stay in the index until the daemon ends.
