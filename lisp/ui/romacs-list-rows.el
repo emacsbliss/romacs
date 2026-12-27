@@ -128,21 +128,26 @@ said changed meanwhile, as rows it had passed may, is due once it is done."
     (prog1 (let ((romacs-list-rows--heard heard)) (funcall read))
       (dolist (ids (cdr heard)) (romacs-list-rows--changed (current-buffer) ids)))))
 
-(defun romacs-list-rows--ask (anchor n then)
-  "Ask for N rows at ANCHOR and call THEN with the page, in this buffer,
-now or when it comes.  Non-nil when its rows came now."
-  (romacs-list-rows--hearing (lambda () (romacs-list-rows--ask-now anchor n then))))
+(defun romacs-list-rows--ask (anchor n then &optional cut)
+  "Ask at ANCHOR for N rows (nil for a page) and call THEN now or later.
+Call CUT if the request or delivery is cut short.  Non-nil for rows here now."
+  (let ((run (if (not cut) #'funcall
+               (lambda (fn arg)
+                 (let (done)
+                   (unwind-protect (prog1 (funcall fn arg) (setq done t))
+                     (unless done (funcall cut))))))))
+    (funcall run #'romacs-list-rows--hearing (lambda () (romacs-list-rows--ask-now anchor n then run)))))
 
-(defun romacs-list-rows--ask-now (anchor n then)
-  "`romacs-list-rows--ask' for N rows at ANCHOR and THEN."
+(defun romacs-list-rows--ask-now (anchor n then run)
+  "Ask for N rows at ANCHOR for THEN, using RUN again for a later delivery."
   (let* ((buffer (current-buffer)) (asked (list nil))
          (take (lambda (page)
                  ;; With none yet, what shows stays: the source lands another page,
                  ;; or says its rows changed.
                  (let ((none (romacs-list-rows--none-yet-p page anchor)))
                    (setq romacs-list-rows--ticket (and none asked))
-                   (unless none (funcall then page)))))
-         (page (romacs-rows-ask romacs-list-rows--source romacs-list-rows--view anchor n
+                   (unless none (funcall then page) t))))
+         (page (romacs-rows-ask romacs-list-rows--source romacs-list-rows--view anchor (or n (romacs-list-rows--page-size))
                                 (lambda (page)
                                   (when (buffer-live-p buffer)
                                     (with-current-buffer buffer
@@ -150,15 +155,13 @@ now or when it comes.  Non-nil when its rows came now."
                                       (when (eq romacs-list-rows--ticket asked)
                                         ;; A narrowed list takes none: it is asked for again.
                                         (if (buffer-narrowed-p) (setq romacs-list-rows--ticket nil)
-                                          (funcall take page)
+                                          (funcall run take page)
                                           (romacs-list-rows--go-on))
                                         (romacs-list-rows--schedule))))))))
-    (cond ((romacs-rows-page-p page)
-           (funcall take page)
-           (not (romacs-list-rows--none-yet-p page anchor)))
-          (t (setcar asked page)
-             (setq romacs-list-rows--ticket asked)
-             nil))))
+    (if (romacs-rows-page-p page) (funcall take page)
+      (setcar asked page)
+      (setq romacs-list-rows--ticket asked)
+      nil)))
 
 (defun romacs-list-rows--cancel ()
   "Stop waiting for a page and growing."
@@ -336,39 +339,36 @@ on ANCHOR's other side matches."
   (romacs-list-rows--cancel)
   (widen)
   (let ((draw (lambda () (romacs-list-rows--show anchor place :id id :gone gone :first first :around around :again again :seen seen)))
-        (retry (and id (cdr romacs-list-rows--due))) done)
+        (retry (and id (cdr romacs-list-rows--due))))
     (setq romacs-list-rows--due (cons draw (or again (setq again draw))) romacs-list-rows--named nil)
     (when (eq romacs-list-rows--rests t) (setq romacs-list-rows--rests nil))
-    (unwind-protect
-        (progn
-          (romacs-list-rows--ask
-           anchor (romacs-list-rows--page-size)
-           (lambda (page)
-             (let ((none (= (romacs-list-rows--size page) 0)))
-               (cond ((and id (not (equal id (car (romacs-list-rows--end page nil)))))
-                      (if gone (funcall gone) (romacs-list-rows--show 'first first)))
-                     ((and none (romacs-list-rows--further page anchor))
-                      (setcar romacs-list-rows--due
-                              (lambda ()
-                                (romacs-list-rows--show (romacs-list-rows--further page anchor) place
-                                                        :first first :around around :again again :seen seen))))
-                     ((and none (not seen) (not (plist-get page :more)) (memq (car-safe anchor) '(at after)))
-                      (romacs-list-rows--show 'last (lambda ()
-                                                      (goto-char (romacs-list-rows--to))
-                                                      (unless (bobp) (forward-line -1))
-                                                      (funcall (or first #'romacs-list-rows--place) (point)))
-                                              :again again))
-                     (t (let ((page (if (and seen (consp anchor))
-                                        `(,(if (romacs-list-rows--backward-p anchor) :more :less) nil ,@page)
-                                      page)))
-                          (romacs-list-rows--start (romacs-list-rows--around page around) place)))))))
-          (setq done t))
-      (unless done (run-hooks 'romacs-list-rows-cut-hook))
-      ;; Once the page is drawn, what follows it goes on.
-      (cond ((or done (null romacs-list-rows--due)))
-            ((eq romacs-list-rows--jump 'end) (romacs-list-rows--drop-jump))
-            (t (when retry (setq romacs-list-rows--due (cons retry retry)))
-               (setq romacs-list-rows--rests t)))))
+    (romacs-list-rows--ask
+     anchor nil
+     (lambda (page)
+       (let ((none (= (romacs-list-rows--size page) 0)))
+         (cond ((and id (not (equal id (car (romacs-list-rows--end page nil)))))
+                (if gone (funcall gone) (romacs-list-rows--show 'first first)))
+               ((and none (romacs-list-rows--further page anchor))
+                (setcar romacs-list-rows--due
+                        (lambda ()
+                          (romacs-list-rows--show (romacs-list-rows--further page anchor) place
+                                                  :first first :around around :again again :seen seen))))
+               ((and none (not seen) (not (plist-get page :more)) (memq (car-safe anchor) '(at after)))
+                (romacs-list-rows--show 'last (lambda ()
+                                                (goto-char (romacs-list-rows--to))
+                                                (unless (bobp) (forward-line -1))
+                                                (funcall (or first #'romacs-list-rows--place) (point)))
+                                        :again again))
+               (t (let ((page (if (and seen (consp anchor))
+                                  `(,(if (romacs-list-rows--backward-p anchor) :more :less) nil ,@page)
+                                page)))
+                    (romacs-list-rows--start (romacs-list-rows--around page around) place))))))
+     (lambda ()
+       (run-hooks 'romacs-list-rows-cut-hook)
+       (when romacs-list-rows--due ; Once the page is drawn, what follows it goes on.
+         (if (eq romacs-list-rows--jump 'end) (romacs-list-rows--drop-jump)
+           (when retry (setq romacs-list-rows--due (cons retry retry)))
+           (setq romacs-list-rows--rests t))))))
   (romacs-list-rows--schedule))
 
 (defun romacs-list-rows-show (source &optional view keep)

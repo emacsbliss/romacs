@@ -213,14 +213,27 @@ HEAD or none, LIMIT of them text at most."
 
 (ert-deftest romacs-list-rows-a-cut-find-does-not-replace-a-refresh ()
   "After quitting a find, the next refresh must update the original row."
-  (romacs-list-rows-jump-tests--with 300 'vector nil nil 100
-    (romacs-list-rows-goto 5)
-    (let ((source romacs-list-rows--source))
-      (romacs-rows-replace source (vconcat (cl-loop for i below 300 collect (vector (format "id-%05d" i) (format "new %d" i)))))
-      (cl-letf (((romacs-rows-source-ask source) (lambda (&rest _) (signal 'quit nil))))
-        (should (eq 'cut (condition-case nil (romacs-list-rows-find "id-00144" 144) (quit 'cut)))))
+  (dolist (timing '(request now later))
+    (romacs-list-rows-jump-tests--with 300 'vector nil nil 100
+      (romacs-list-rows-goto 5)
       (romacs-list-rows-grow)
-      (should (equal (romacs-list-rows-jump-tests--text) "new 4")))))
+      (let* ((source romacs-list-rows--source) (ask (romacs-rows-source-ask source)) late)
+        (cl-letf (((romacs-rows-source-ask source)
+                   (lambda (view anchor n land)
+                     (when (eq anchor 'first) ; The source changes as the jump counts.
+                       (romacs-rows-replace source (vconcat (cl-loop for i below 300 collect (vector (format "id-%05d" i) (format "new %d" i))))))
+                     (cond ((eq (car-safe anchor) (if (eq timing 'request) 'at 'before)) (signal 'quit nil))
+                           ((and (eq timing 'later) (eq (car-safe anchor) 'at))
+                            (setq late (lambda () (funcall land (funcall ask view anchor n land))))
+                            'ticket)
+                           (t (funcall ask view anchor n land))))))
+          (should (eq 'cut (condition-case nil
+                               (progn (execute-kbd-macro (kbd "C-u 145 M-g g")) (when late (funcall late)))
+                             (quit 'cut)))))
+        (run-hooks 'pre-command-hook)
+        (romacs-list-rows-grow)
+        (ert-info ((format "Delivery: %s" timing))
+          (should (equal (romacs-list-rows-jump-tests--text) "new 4")))))))
 
 ;; Defect: a row deleted between its count and its page sends the jump to the first.
 (ert-deftest romacs-list-rows-a-jump-to-a-row-gone-stays ()
