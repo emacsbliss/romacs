@@ -177,7 +177,6 @@ fn settings(profile: &Path) -> Settings {
         no_sandbox: 0,
         root_cache_path: path(profile),
         cache_path: path(profile),
-        log_file: CefString::from("/dev/null"),
         log_severity: LogSeverity::DISABLE,
         ..Settings::default()
     }
@@ -229,6 +228,16 @@ fn append_feature(command_line: &CommandLine, switch: &str, feature: &str) {
     command_line.append_switch_with_value(Some(&switch), Some(&CefString::from(next.as_str())));
 }
 
+/// Command-line switches override Settings, including in child processes.
+/// No process can log a URL once a private page joins this helper.
+fn disable_native_logs(command_line: &CommandLine) {
+    for name in ["enable-logging", "log-file", "log-severity", "log-net-log"] {
+        command_line.remove_switch(Some(&CefString::from(name)));
+    }
+    command_line.append_switch(Some(&CefString::from("disable-logging")));
+    command_line.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("disable")));
+}
+
 wrap_app! {
     struct HelperApp;
     impl App {
@@ -242,8 +251,9 @@ wrap_app! {
         /// Overlay scrollbars stay hidden at rest and appear only while
         /// scrolling, without reserving a permanent layout gutter.
         fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
-            let browser = process_type.is_none_or(|kind| kind.to_string().is_empty());
-            if let (true, Some(command_line)) = (browser, command_line) {
+            let Some(command_line) = command_line else { return };
+            disable_native_logs(command_line);
+            if process_type.is_none_or(|kind| kind.to_string().is_empty()) {
                 for switch in ["disable-smooth-scrolling", "disable-chrome-login-prompt"] {
                     command_line.append_switch(Some(&CefString::from(switch)));
                 }
