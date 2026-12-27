@@ -192,8 +192,9 @@ still visiting it: with neither, it is reported, not restored empty."
     (error "%s no longer exists" (plist-get record :file)))
   (let* ((enable-local-variables :safe) (large-file-warning-threshold nil)
          (text (warm-restart--carried-text record blobs))
-         ;; Any binary file's buffer is unibyte; one visited literally has no mode.
-         (literal (and (plist-get record :unibyte) (eq (plist-get record :mode) 'fundamental-mode)))
+         ;; Older images only have the mode to distinguish a literal visit.
+         (literal (if (plist-member record :literal) (plist-get record :literal)
+                    (and (plist-get record :unibyte) (eq (plist-get record :mode) 'fundamental-mode))))
          (file-mode (not (or literal (plist-get record :transcript-of))))
          (before (buffer-list))
          (buffer (if (and (not warm-restart--defer) (not text) file-mode)

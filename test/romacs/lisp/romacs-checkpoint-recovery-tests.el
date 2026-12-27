@@ -149,4 +149,25 @@
         (should (equal (rct--bytes copy)
                        (encode-coding-string (concat "café\n" edit "\n") expected)))))))
 
+(ert-deftest romacs-checkpoint-recovery-saved-raw-bytes ()
+  "Only a literal visit skips decompression and line-ending conversion."
+  (dolist (coding '(no-conversion literal raw-text-dos raw-text-mac))
+    (rct--with
+      (let* ((bytes (unibyte-string 0 255 13 10))
+             (name (if (memq coding '(no-conversion literal)) "raw.bin.gz" "raw.bin"))
+             (file (let ((coding-system-for-write 'no-conversion)) (rct--file name bytes)))
+             (literal (eq coding 'literal))
+             (visitor (let ((coding-system-for-read (unless literal coding)))
+                        (find-file-noselect file nil literal))))
+        (with-current-buffer visitor
+          (set-buffer-multibyte nil)
+          (goto-char (point-max))
+          (insert "edited\n")
+          (rct--crash)
+          (save-buffer))
+        (rct--forget visitor)
+        (let ((result (car (romacs-checkpoint-recover))))
+          (should (eq (plist-get (car (plist-get result :records)) :action) 'already-saved))
+          (should-not (get-buffer (concat name " (recovered)"))))))))
+
 ;;; romacs-checkpoint-recovery-tests.el ends here
