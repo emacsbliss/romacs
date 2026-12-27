@@ -150,6 +150,7 @@ impl Vm {
         let old_start = self.marker_position_value(start_marker)?.integer_value().unwrap_or(1);
         let text = self.shown_text(buffer)?;
         let (start_byte, point_byte) = (byte_at(text, old_start)?, byte_at(text, old_point)?);
+        let start_byte = self.tile_row_start(window, buffer, start_byte)?;
         let start_byte = self.settle_window_start(window, buffer, start_byte, text_height)?;
         let never_centre = self.buffer_known(buffer, Known::ScrollConservatively)?.integer_value().unwrap_or(0) > 100;
         let margin_px = self.scroll_margin_pixels(window, text_height)?;

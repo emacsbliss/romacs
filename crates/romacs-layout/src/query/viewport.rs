@@ -161,7 +161,7 @@ impl Pass<'_, '_> {
             let wins = row_bottom > click_y || row_bottom >= body || (!vis.row.continued && handle.next_line_start(view, zv).is_none());
             if !wins { return ControlFlow::Continue(()); }
             let shift = handle.shift(kept);
-            let hit = handle.goal(&vis.row, Goal::Window(click_x + shift), kept);
+            let hit = handle.goal(&vis.row, Goal::At(click_x + shift, click_y - vis.y), kept);
             ControlFlow::Break(hit.and_then(|at| place_on_row(handle, &vis, handle.start + at, body, kept)))
         })?.transpose()
     }

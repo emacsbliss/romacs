@@ -118,7 +118,7 @@ impl Visual {
             truncated_right: if self.rtl { scrolled } else { cut },
             coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: self.rtl.then_some(width), right: context.room.sides.right.into(),
         };
-        Pointed { rtl: self.rtl, rect: (at, width, pen.row_height, ascent), cell: cell.filter(|_| in_view), place, room: context.room.spacing }
+        Pointed { offset: 0.0, rtl: self.rtl, rect: (at, width, pen.row_height, ascent), cell: cell.filter(|_| in_view), place, room: context.room.spacing }
     }
 
     fn mark_x(&self, context: &Context, row: &Progress, continued: bool) -> f32 {

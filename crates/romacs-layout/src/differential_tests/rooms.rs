@@ -11,13 +11,13 @@ fn sides(rng: &mut Rng) -> Sides {
 }
 
 /// A box on BYTES, part of a line, that keeps ROOM.
-fn chip(bytes: std::ops::Range<usize>, room: BoxRoom) -> Block {
+pub(super) fn chip(bytes: std::ops::Range<usize>, room: BoxRoom) -> Block {
     Block { bytes, depth: 1, face: Some(FaceHandle(0)), edge: false, rail: None, extent: Extent::Inline, radius: 4.0, left: 0.0, inset_right: 0.0,
         bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None, open: [false; 2], moves: None }
 }
 
 /// Plain TEXT from its start in a wide window.
-fn plain(text: &str) -> WindowSnapshot {
+pub(super) fn plain(text: &str) -> WindowSnapshot {
     let mut window = snapshot(&mut Rng(5), 1);
     (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: text.into(), face_runs: vec![], raw: vec![], extends: vec![] }.into(), 0, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
@@ -172,7 +172,7 @@ pub(super) fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, bod
     // A question is asked of the boxes that keep room alone.
     let blocks: Vec<_> = window.blocks.iter().filter(|block| block.room != BoxRoom::default()).cloned().collect();
     let rooms = Rooms::of(&blocks, &window.text.utf8);
-    let view = SliceView { prefixes: &window.prefixes, rooms: &rooms, ..SliceView::with_elements(&window.text, &window.stretches, &window.images, &window.wrap_flips) };
+    let view = SliceView { strips: &window.strips, prefixes: &window.prefixes, rooms: &rooms, ..SliceView::with_elements(&window.text, &window.stretches, &window.images, &window.wrap_flips) };
     let frame = frame(vec![]);
     let ctx = WindowCtx { bidi: window.bidi.clone(), window_id: window.id, width: window.width, body_height, vscroll_px: window.vscroll_px,
         hscroll: window.hscroll, wrap: window.wrap, tab_width: window.tab_width, left_fringe: window.chrome.left_fringe,

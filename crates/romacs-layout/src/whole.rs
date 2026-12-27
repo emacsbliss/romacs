@@ -77,6 +77,7 @@ fn window_faces(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, re
     }
     // A display table's truncation and continuation glyphs show in the default face.
     face_text[0].extend(snapshot.chrome.line_glyphs.iter().flatten());
+    if !snapshot.strips.is_empty() { face_text[0].push('…'); }
     // Each band's own face sets its height even where no character uses it.
     let band_faces: Vec<usize> = bands.iter().filter(|(band, _)| band.is_some()).map(|(_, face)| face.0 as usize)
         .chain(fringe::bitmap_faces(&snapshot.chrome))

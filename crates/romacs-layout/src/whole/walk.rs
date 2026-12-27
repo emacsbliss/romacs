@@ -3,6 +3,7 @@
 //! word breaks, tab stops and stretches.
 
 mod visual;
+mod strip;
 mod prefix;
 pub(super) fn prefix_width(scripts: &Prefixes, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, row: usize, wrap: bool, last: f32) -> f32 {
     prefix::items(scripts, chrome, frame, row, wrap, last, false).iter().map(|(_, width)| width).sum()
@@ -151,18 +152,23 @@ pub(super) fn layout(chrome: &Chrome<'_>, frame: &mut FrameGlyphBuilder<'_>, res
     walk.prefixes = scripts.prefixes(snapshot, resolver)?;
     for line in text[start..].split('\n') {
         if walk.pen.drawing && walk.top() >= chrome.area.height && start < text.len() { break; }
-        let script = scripts.window(snapshot, start, line, resolver)?;
-        walk.direct(frame, script.as_ref().map(|s| s.levels.rtl()));
-        walk.prefix(frame, start, false);
-        if let Some(script) = script {
-            if !walk.visual(frame, resolver, line, &script)? { break; }
-        } else if !walk.plain(frame, resolver, start, line) { break; }
+        let strip = romacs_layout_input::strip_at(&snapshot.strips, start);
+        if let Some(shape) = strip {
+            walk.strip(frame, resolver, no_font, start..start + line.len(), shape)?;
+        } else {
+            let script = scripts.window(snapshot, start, line, resolver)?;
+            walk.direct(frame, script.as_ref().map(|s| s.levels.rtl()));
+            walk.prefix(frame, start, false);
+            if let Some(script) = script {
+                if !walk.visual(frame, resolver, line, &script)? { break; }
+            } else if !walk.plain(frame, resolver, start, line) { break; }
+        }
         let end = start + line.len();
         if end == text.len() { break; }
         walk.starting(end, '\n');
         if walk.top() >= chrome.area.height { break; }
         walk.end.end = end + 1;
-        if snapshot.point_byte == end && walk.direction.is_none() { walk.end_of_line(false); }
+        if strip.is_none() && snapshot.point_byte == end && walk.direction.is_none() { walk.end_of_line(false); }
         walk.newline(frame, end);
         start = end + 1;
     }
@@ -291,7 +297,7 @@ impl<'a> Walk<'a> {
     fn newline(&mut self, frame: &mut FrameGlyphBuilder<'_>, byte: usize) {
         let snapshot = self.chrome.snapshot;
         if self.pen.drawing {
-            if self.chrome.area.height > 0.0
+            if self.chrome.area.height > 0.0 && romacs_layout_input::strip_at(&snapshot.strips, self.pen.start).is_none()
                 && let Ok(i) = snapshot.text.extends.binary_search_by_key(&byte, |e| e.byte) {
                 self.extend(frame, snapshot.text.extends[i].face.0);
             }
@@ -317,12 +323,13 @@ impl<'a> Walk<'a> {
     fn finish(&mut self, frame: &mut FrameGlyphBuilder<'_>) {
         let snapshot = self.chrome.snapshot;
         let len = snapshot.text.utf8.len();
-        if self.direction.is_none() && snapshot.point_byte == len && self.end.end == len { self.end_of_line(self.pen.start == len); }
+        let ordinary = romacs_layout_input::strip_at(&snapshot.strips, self.pen.start).is_none();
+        if ordinary && self.direction.is_none() && snapshot.point_byte == len && self.end.end == len { self.end_of_line(self.pen.start == len); }
         if self.direction.is_none() && let Some(place) = self.end.point.as_mut().filter(|_| self.pen.start <= snapshot.point_byte) {
             place.truncated_right |= self.pen.cut.is_some();
         }
         if self.end.end == len {
-            if self.pen.y < self.chrome.area.height && let Some(extend) = snapshot.text.extends.last().filter(|e| e.byte == len) {
+            if ordinary && self.pen.y < self.chrome.area.height && let Some(extend) = snapshot.text.extends.last().filter(|e| e.byte == len) {
                 self.extend(frame, extend.face.0);
             }
             // The final row holds the text's end position too.

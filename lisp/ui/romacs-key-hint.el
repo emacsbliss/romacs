@@ -59,7 +59,7 @@ It changes when a key is rebound or a different set of maps is active."
   (let ((table (cdr (cdr romacs-key-hint--kept))))
     (or (gethash key table) (puthash key (funcall make) table))))
 
-(defun romacs-key-hint--typed-p (key)
+(defun romacs-key-hint-typed-p (key)
   "Whether KEY is typed on a keyboard: no menu, bar, remap or mouse event."
   (let ((i 0) (len (length key)) (ok t))
     (while (and ok (< i len))
@@ -90,7 +90,7 @@ It changes when a key is rebound or a different set of maps is active."
     (while (and candidates (not found))
       (let ((key (car candidates)))
         (when (and (or (stringp key) (vectorp key))
-                   (romacs-key-hint--typed-p key)
+                   (romacs-key-hint-typed-p key)
                    (eq (romacs-key-hint--binding key maps) command))
           (setq found key)))
       (setq candidates (cdr candidates)))
@@ -104,7 +104,7 @@ characters comes before one with a function key: C-x C-f, not <open>."
   (let ((maps (romacs-key-hint--maps)))
     (or (romacs-key-hint--advertised command maps)
         (let ((keys (seq-filter (lambda (key)
-                                  (and (romacs-key-hint--typed-p key)
+                                  (and (romacs-key-hint-typed-p key)
                                        (eq (romacs-key-hint--binding key maps) command)))
                                 (where-is-internal command maps))))
           (or (seq-find (lambda (key) (seq-every-p #'integerp key)) keys)

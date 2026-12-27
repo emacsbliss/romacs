@@ -117,7 +117,7 @@ pub(crate) struct Published {
 
 fn text_only(window: &WindowSnapshot) -> bool {
     window.stretches.is_empty() && window.images.is_empty() && window.wrap_flips.is_empty()
-        && window.prefixes.is_empty() && window.films.is_empty() && window.bidi.objects().is_empty()
+        && window.strips.is_empty() && window.prefixes.is_empty() && window.films.is_empty() && window.bidi.objects().is_empty()
 }
 
 pub(crate) struct Cache {
@@ -404,7 +404,7 @@ impl Cache {
         let entry = self.extend(key, layout, |rows| rows.len() > index, faces, fonts)?;
         let lay = &mut entry.layouts[layout];
         let Some(row) = lay.rows.get_mut(index) else { return Ok(None) };
-        if row.ops.is_some() || paint.is_none_or(|clip| !clip.keeps(row)) { return Ok(Some(row.clone())); }
+        if row.ops.is_some() || !row.tiles().is_empty() || paint.is_none_or(|clip| !clip.keeps(row)) { return Ok(Some(row.clone())); }
         let mut walk = Walk { line: &entry.line, context: &lay.context, faces, fonts: fonts.reborrow() };
         let standing = walk.standing(&row.restart, false);
         let (mut drawn, _, _, _) = drawn(&mut walk, &standing, &row.restart, &Ask::default(), true)?;

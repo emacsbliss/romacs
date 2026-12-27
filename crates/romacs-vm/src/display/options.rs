@@ -439,7 +439,7 @@ impl Vm {
         let Some(old) = state.previous.get(&id) else { return Ok(None) };
         if old.text.utf8.len() < romacs_layout_input::Publication::MIN || old.wrap == romacs_layout_input::LineWrap::Truncate
             || !pos.checked_sub(state.base(id)).is_some_and(|at| long_line_at(old.text.utf8.as_bytes(), at))
-            || state.segments(id).is_some() || !old.blocks.is_empty()
+            || state.segments(id).is_some() || !old.blocks.is_empty() || !old.strips.is_empty()
             || state.shown.get(&id).is_none_or(|s| s.region.is_some() || s.table != table.id()) {
             return Ok(None);
         }
@@ -473,6 +473,7 @@ impl Vm {
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             spacing: self.window_spacing(window, buffer)?, cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
+            strips: std::mem::take(&mut shown.strips),
             prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: None, chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
         };
         let frame = romacs_layout_input::FrameSnapshot {
@@ -487,6 +488,7 @@ impl Vm {
         let end = self.host_lay_out(&frame, buffer)?;
         let snap = frame.windows.into_iter().next().ok_or("layout host laid out no window")?.snapshot;
         let snap = std::sync::Arc::unwrap_or_clone(snap);
+        shown.strips = snap.strips;
         (shown.text, shown.stretches, shown.images, shown.wrap_flips, shown.prefixes, shown.films) = (snap.text.into(), snap.stretches, snap.images, snap.wrap_flips, snap.prefixes, snap.films);
         Ok(Some((end, shown)))
     }

@@ -47,7 +47,7 @@ impl<'a> Index<'a> {
     fn new(found: &'a [Made<'a>], lines: usize) -> Self {
         let mut index = Self { chips: FxHashMap::default(), over: vec![vec![]; lines] };
         for made in found {
-            if made.block.extent == Extent::Inline {
+            if matches!(made.block.extent, Extent::Inline | Extent::Tile) {
                 index.chips.entry(&made.block.bytes).or_default().push(made);
             } else if made.block.face.is_some() || made.block.rail.is_some() {
                 for on in &mut index.over[made.rows.clone()] { on.push(made); }

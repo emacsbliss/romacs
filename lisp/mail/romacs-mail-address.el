@@ -70,7 +70,7 @@ NAMES, a hash table, is given the name of each address found."
     (lambda (string pred action)
       (pcase action
         ('metadata
-         `(metadata (category . romacs-mail-query)
+         `(metadata (category . romacs-mail-address)
                     (display-sort-function . identity)
                     (affixation-function
                      . ,(lambda (cands) (romacs-mail-find--people-rows cands names typed)))))
@@ -87,25 +87,41 @@ NAMES, a hash table, is given the name of each address found."
              ('t (if pred (seq-filter pred all) all))
              ('lambda (and (member string all) t)))))))))
 
+(defun romacs-mail-address--style-all (string table pred _point)
+  "Offer TABLE's matches for the whole recipient STRING, subject to PRED."
+  (all-completions string table pred))
+
+(add-to-list 'completion-styles-alist
+             '(romacs-mail-address--style romacs-mail-find--style-try romacs-mail-address--style-all
+                                          "Recipients as matched by the address book."))
+(add-to-list 'completion-category-defaults '(romacs-mail-address (styles romacs-mail-address--style)))
+
 (defun romacs-mail-address-read (prompt &optional initial)
   "Read a person of the mail index with PROMPT, INITIAL the text to start.
 Return them as a header entry, or the text typed when it names nobody."
   (let* ((names (make-hash-table :test #'equal))
-         (chosen (string-trim (completing-read prompt (romacs-mail-address--table names)
-                                               nil nil initial t))))
+         (chosen (minibuffer-with-setup-hook
+                     (lambda () (setq-local completion-styles nil))
+                   (string-trim (completing-read prompt (romacs-mail-address--table names)
+                                                 nil nil initial t)))))
     (romacs-mail-address-format (gethash chosen names) chosen)))
 
-(defun romacs-mail-address--complete (start end)
-  "Replace the entry between markers START and END with a person read.
-A mail alias before point expands instead.  Return t: completion was done."
+(defun romacs-mail-address--complete (bounds)
+  "Replace the recipient at BOUNDS if the draft stays unchanged while reading.
+A mail alias before point expands instead.  Return t when done."
   (unless (expand-abbrev)
-    (let ((entry (romacs-mail-address-read "Recipient: " (buffer-substring-no-properties start end))))
+    (let* ((source (current-buffer))
+           (tick (buffer-chars-modified-tick))
+           (start (car bounds)) (end (cdr bounds))
+           (entry (romacs-mail-address-read "Recipient: " (buffer-substring-no-properties start end))))
       (unless (string-empty-p entry)
+        (unless (and (eq source (current-buffer))
+                     (= tick (buffer-chars-modified-tick))
+                     (equal bounds (romacs-mail-address--bounds)))
+          (user-error "Draft or recipient changed during completion"))
         (goto-char start)
         (delete-region start end)
         (insert entry))))
-  (set-marker start nil)
-  (set-marker end nil)
   t)
 
 (defun romacs-mail-address-at-point ()
@@ -113,8 +129,7 @@ A mail alias before point expands instead.  Return t: completion was done."
 The answer is a function: only a command that asks to complete opens the
 prompt, never one that looks for a preview."
   (when-let* ((bounds (romacs-mail-address--bounds)))
-    (lambda ()
-      (romacs-mail-address--complete (copy-marker (car bounds)) (copy-marker (cdr bounds) t)))))
+    (lambda () (romacs-mail-address--complete bounds))))
 
 (provide 'romacs-mail-address)
 ;;; romacs-mail-address.el ends here

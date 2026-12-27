@@ -237,13 +237,13 @@ impl Vm {
         if let Some(levels) = reader.levels.get(&value.0) { return Ok(levels.clone()); }
         self.note_read(value);
         let mut levels = vec![];
-        for spec in self.block_specs(value) { levels.push(self.block_level(spec, shown)); }
+        for spec in self.block_specs(value) { levels.push(self.block_level(spec, Some(shown))); }
         reader.levels.insert(value.0, levels.clone());
         Ok(levels)
     }
 
     /// The level SPEC, a `(romacs-block . PLIST)`, asks for.
-    fn block_level(&mut self, spec: Value, shown: &mut ShownText) -> Level {
+    fn block_level(&mut self, spec: Value, shown: Option<&mut ShownText>) -> Level {
         let plist = self.cons_pair_if(spec).filter(|(car, _)| *car == Key::ROMACS_BLOCK.symbol()).and_then(|(_, plist)| self.list_values(plist).ok());
         let members = self.block_members(plist.as_deref().unwrap_or_default());
         let mut look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
@@ -256,7 +256,7 @@ impl Vm {
         Level { value: spec, id: members[0].unwrap_or(Value::NIL), look }
     }
 
-    fn block_symbol(&self, value: Value) -> Option<&str> {
+    pub(super) fn block_symbol(&self, value: Value) -> Option<&str> {
         self.symbol_names.get(value.index_if(7)?.checked_sub(1)?).map(String::as_str)
     }
 
@@ -272,11 +272,12 @@ impl Vm {
 
     /// The box MEMBERS describe; none when one is malformed, or it neither
     /// paints nor keeps room.
-    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule, pad, gap, _]: &Members, shown: &mut ShownText) -> Option<Block> {
+    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule, pad, gap, _]: &Members, shown: Option<&mut ShownText>) -> Option<Block> {
         let extent = match extent.map(|v| self.block_symbol(v)) {
             None | Some(Some("full")) => Extent::Full,
             Some(Some("fit")) => Extent::Fit,
             Some(Some("inline")) => Extent::Inline,
+            Some(Some("tile")) => Extent::Tile,
             Some(_) => return None,
         };
         let radius = radius.map_or(Some(RADIUS), |v| self.block_size(v))?;
@@ -289,7 +290,10 @@ impl Vm {
         let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
         let sides = |given: Option<Value>| given.map_or(Some(Sides::default()), |given| self.block_sides(given));
         let room = BoxRoom { pad: sides(pad)?, gap: sides(gap)? };
-        let [face, rail, rule] = [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown)));
+        let [face, rail, rule] = match shown {
+            Some(shown) => [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown))),
+            None => [None; 3],
+        };
         (face.is_some() || rail.is_some() || rule.is_some() || room != BoxRoom::default()).then_some(Block {
             bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, room, columns, rule, open: [false; 2], moves: None,
         })

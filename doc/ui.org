@@ -969,6 +969,54 @@ of one in the current buffer, more where its text is zoomed.  Its headings and
 quiet lines are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
 =romacs-ui-caption-key=.
 
+** Tiles
+
+Give consecutive whole lines the same =romacs-tiles= text property to
+show them side by side.  Each window fits as many tiles as its text area
+allows, with at least one per row.  The buffer still has one line per
+tile.  Resizing and zooming can change the count.  Line numbers leave
+less room inside each tile.
+
+#+begin_src emacs-lisp
+(let ((start (point)))
+  (dolist (name '("Rain" "Mist" "Snow"))
+    (insert name (propertize " " 'romacs-tile-break t) "Tomorrow\n"))
+  (put-text-property start (point) 'romacs-tiles
+                     '(:min 18 :gap 12 :pad (10 . 6) :rows 2)))
+#+end_src
+
+=:min= gives the minimum width in default-face columns, including padding.
+An optional positive integer =:max= caps the number of tiles in a row.
+The slots still share all the available width.
+=:gap= separates tiles horizontally and rows vertically, in pixels.
+=:pad= has the same forms as a box's padding.  Both default to zero.
+=:rows= reserves that many lines inside each tile, one by default.  For an
+image, reserve enough lines for its height and any text below it.  The
+pane height check uses the reservation before images are measured.  A run
+of characters marked =romacs-tile-break= separates successive lines.
+Short tiles keep the space of the missing lines.  Each line has its own
+text direction.  Only a line wider than the space inside the padding
+loses text to an ellipsis.
+
+=C-a= and =C-e= go to the ends of the tile's source line, even beyond an
+ellipsis.  Repeating them or using =beginning-of-visual-line= and
+=end-of-visual-line= stays in that tile.  With =line-move-visual= on,
+=C-n= and =C-p= move by a row of tiles at the same horizontal position.
+With it off, they move by source line, one tile at a time.
+
+Use =:extent tile= on a =romacs-block= to paint a tile or select it
+without moving its text.  A click in a gap belongs to the tile on its
+left.  Empty slots belong to the last tile.  Give the run its own lines.
+Boxes enclosing the run may nest.  Their side padding and gaps reduce
+the available width.  Keep them the same throughout the run, since the
+first character determines this space.  A display table, a replacement
+of a separator or an extra newline in an overlay string can change the
+line boundaries, so they suspend tiling for the run.  Compound display
+specifications also suspend tiling, except for single images and spaces.
+If a tile's reserved height exceeds the pane, or the run contains an
+invisible span, its lines use ordinary text layout until they can be
+shown again.
+
 ** Blocks
 
 The =romacs-block= property, on text or an overlay, draws a rounded box
@@ -984,7 +1032,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:edge=        | Non-nil draws a one device pixel outline in =:face='s foreground              |
 | =:rail=        | A face whose foreground draws a 3px bar down the left side                   |
 | =:radius=      | Corner radius in logical pixels, 8 by default                                |
-| =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
+| =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row behind the characters, =tile= for the entire tile |
 | =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
 | =:pad=         | Pixels the box keeps free around its text: =N=, =(H . V)= or =(LEFT TOP RIGHT BOTTOM)= (below) |

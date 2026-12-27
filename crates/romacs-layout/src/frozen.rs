@@ -134,3 +134,14 @@ pub(crate) fn place(frame: &mut FrameGlyphBuilder<'_>, (row, slots): (Arc<Displa
     }
     frame.place_row(placed);
 }
+
+impl Window {
+    /// Each inner row is clipped to its slot, including overhanging ink.
+    pub(crate) fn place_tile(&self, frame: &mut FrameGlyphBuilder<'_>, tile: &crate::wrap::Tile, slots: &[u32], y: f32, fonts: &mut Fonts<'_>) {
+        let area = Rect::new(self.area.x + tile.x, self.area.y, tile.width, self.area.height);
+        let window = Self { area, room: ink::Room::default(), ..*self };
+        for (dy, row) in &tile.rows {
+            place(frame, (row.clone(), slots), ((area.x, y + dy), false, false), &window, fonts);
+        }
+    }
+}

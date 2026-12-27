@@ -84,7 +84,7 @@ impl LineHandle {
             return Ok(ascii_step(self.end - self.start, from, forward, skip));
         }
         let (line, _) = self.sample(0, kept);
-        if line.levels.is_none() {
+        if line.levels.is_none() && !line.strip.as_ref().is_some_and(|strip| strip.reordered()) {
             return grapheme_step(&line.text, from, forward, skip);
         }
         let right = forward != line.rtl();

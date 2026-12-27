@@ -251,7 +251,11 @@ fn load_known_from_sent(conn: &Connection) -> Result<FxHashSet<String>, MailErro
 }
 
 fn query_spam_candidates(conn: &Connection) -> Result<Vec<(i64, PathBuf)>, MailError> {
-    let folders = folders_where(conn, |folder| folder_role(folder) == FolderRole::Spam)?;
+    // A folder is evidence only when all managed copies are in Junk.
+    let (exports, mut folders): (Vec<_>, Vec<_>) = folders(conn)?.into_iter().partition(|f| is_archive_export_folder(f));
+    folders.retain(|f| folder_role(f) == FolderRole::Spam);
+    let spam = numbered(folders.len());
+    folders.extend(exports);
     let sql = format!(
         "SELECT m.id, m.from_addr
          FROM messages m
@@ -259,8 +263,9 @@ fn query_spam_candidates(conn: &Connection) -> Result<Vec<(i64, PathBuf)>, MailE
              SELECT message_id FROM tags WHERE tag = 'spam'
              UNION
              SELECT f.message_id FROM files f
-             WHERE f.folder IN ({})
-               AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.message_id = f.message_id AND t.tag = 'sent')
+             WHERE f.folder IN ({spam})
+               AND NOT EXISTS (SELECT 1 FROM files other WHERE other.message_id = f.message_id AND other.folder NOT IN ({}))
+               AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.message_id = f.message_id AND t.tag IN ('sent', 'inbox', 'archived'))
          )
          ORDER BY m.date DESC, m.id ASC LIMIT {MAX_TRAIN}",
         numbered(folders.len())
