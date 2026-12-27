@@ -324,9 +324,14 @@ a worker's row, a round action or a hidden draft's pill."
 (defun romacs-agent-log-activity--row-at-point (focused &optional _window)
   "The worker or round action for `romacs-list-select-setup', calmer unless FOCUSED."
   (when-let* ((id (romacs-agent-log-activity--at-point t)))
-    (list (pos-bol) (1+ (pos-eol))
-          (if focused (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)
-            (romacs-ui-band id 'romacs-ui-surface-selected-unfocused)))))
+    (let ((end (pos-eol))
+          (box (if focused (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)
+                 (romacs-ui-band id 'romacs-ui-surface-selected-unfocused))))
+      ;; The newline carries the card alone, clear of the count's inline tag.
+      (when (and focused (eq (plist-get (cdr (get-text-property end 'romacs-block)) :id) 'romacs-agent-workers))
+        (setf (plist-get (cdr box) :bleed)
+              (cons (- (romacs-ui-space 'xs)) (cdr (plist-get (cdr box) :bleed)))))
+      (list (pos-bol) (1+ end) box))))
 
 (defun romacs-agent-log-activity--untrack ()
   "Remove the current buffer from tracked active-activity buffers."
@@ -489,7 +494,7 @@ Dead or stale entries are pruned."
   (let ((line (romacs-agent-log-threads-heading (symbol-name title) (length rows) (eq title 'Commands))))
     (romacs-agent-log-activity--field
      title (if (and (eq title 'Subagents) (romacs-agent-log-activity--card 'Threads))
-               (romacs-ui-block line :pad (list 0 (romacs-ui-space 'xs) 0 0))
+               (romacs-ui-block line :pad (list 0 (romacs-ui-space 'm) 0 0))
              line))))
 
 ;;; What it says, as entries: (KEY TEXT ROW) each
@@ -503,11 +508,12 @@ Dead or stale entries are pruned."
   "What THREADS say, if there are any."
   (when (> (romacs-agent-log-threads-total threads) 0)
     (let* ((romacs-agent-log-activity--threads threads)
-           (more (romacs-agent-log-threads-more threads (romacs-agent-log-activity--columns 'Threads))))
+           (width (romacs-agent-log-activity--columns 'Threads))
+           (more (romacs-agent-log-threads-more threads width)))
       (cl-flet ((counted (key text)
                   (list key (romacs-agent-log-activity--field
                              'Threads (propertize text 'keymap romacs-agent-log-round-map 'romacs-agent-log-round-action key)))))
-        (append (list (counted 'Threads (romacs-agent-log-threads-head threads)))
+        (append (list (counted 'Threads (romacs-agent-log-threads-head threads width)))
                 (mapcar #'romacs-agent-log-activity--row-entry (romacs-agent-log-threads-shown threads))
                 (when more (list (counted 'more more))))))))
 

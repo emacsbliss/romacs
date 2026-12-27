@@ -165,12 +165,24 @@ where both can keep their minimum width."
   "The room before a line's words that has no mark."
   (propertize " " 'display `(space :align-to ,(romacs-agent-log-threads--distance romacs-agent-log-threads--title-column))))
 
-(defun romacs-agent-log-threads-heading (title count separate &optional meta)
-  "Label COUNT rows with TITLE.  A SEPARATE section keeps its rule and META."
-  (concat (and separate (romacs-agent-log-threads--stand-in))
-          (propertize title 'face (if separate 'romacs-ui-muted 'romacs-ui-section-heading))
-          " " (romacs-ui-tag (number-to-string count) :look 'muted)
-          (and separate (concat " " (romacs-ui-rule :align-to 'right :meta meta))) "\n"))
+(defun romacs-agent-log-threads--menu-label (text width)
+  "Show that TEXT opens the round menu if the cue fits in WIDTH."
+  (let ((cue " ▾"))
+    (if (and width (<= (+ (string-width text) (string-width cue)) width))
+        (concat text (propertize cue 'face 'romacs-ui-rule-label))
+      text)))
+
+(defun romacs-agent-log-threads-heading (title count separate &optional meta menu-width)
+  "Label COUNT rows with TITLE.  A SEPARATE section keeps its rule and META.
+For a round menu, allow MENU-WIDTH columns for the whole line."
+  (let* ((label (concat (propertize title 'face (if separate 'romacs-ui-muted 'romacs-ui-section-heading))
+                        " " (romacs-ui-tag (number-to-string count) :look 'muted)))
+         (rule (and separate (concat " " (romacs-ui-rule :align-to 'right :meta meta))))
+         (room (if (and menu-width rule)
+                   (- menu-width romacs-agent-log-threads--title-column (string-width rule))
+                 menu-width)))
+    (concat (and separate (romacs-agent-log-threads--stand-in))
+            (romacs-agent-log-threads--menu-label label room) rule "\n")))
 
 (defun romacs-agent-log-threads-row (mark title state kept width)
   "A worker's line WIDTH columns wide: MARK, two columns, TITLE, and STATE
@@ -324,8 +336,8 @@ a new one.  `moved' when that changes which rows there are or their order,
 
 ;;; What is said of all of them
 
-(defun romacs-agent-log-threads-head (threads)
-  "Count THREADS and say how the round ended.  Every request has its own row."
+(defun romacs-agent-log-threads-head (threads &optional width)
+  "Count THREADS and say how the round ended.  Show a menu cue if WIDTH allows."
   (let ((total (romacs-agent-log-threads-total threads))
         (over (romacs-agent-log-threads-over-p threads))
         (done (romacs-agent-log-threads-count threads 'done)))
@@ -333,7 +345,8 @@ a new one.  `moved' when that changes which rows there are or their order,
      "Threads" total over
      (when over
        (cond ((= done total) "all done")
-             ((> done 0) (format "%d done" done)))))))
+             ((> done 0) (format "%d done" done))))
+     width)))
 
 (defun romacs-agent-log-threads--hidden (threads)
   "How many of THREADS without a row there are of each kind, as (KIND . N).
@@ -354,11 +367,11 @@ are held up.  Those who need the user always have a row."
                                 (let ((words (format (if mixed "%d %s" "%d more %s") n (if (eq kind 'waiting) "held up" kind))))
                                   (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
                               hidden ", "))
+           (room (max 1 (- width romacs-agent-log-threads--title-column)))
            (line (romacs-agent-log-threads-clip
-                  (concat (and mixed (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))) counts)
-                  (max 1 (- width romacs-agent-log-threads--title-column)))))
+                  (concat (and mixed (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))) counts) room)))
       (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
-      (concat (romacs-agent-log-threads--stand-in) line "\n"))))
+      (concat (romacs-agent-log-threads--stand-in) (romacs-agent-log-threads--menu-label line room) "\n"))))
 
 (provide 'romacs-agent-log-threads)
 ;;; romacs-agent-log-threads.el ends here
