@@ -710,7 +710,7 @@ shows is the message: its thread is not archived unseen."
 ;;; Where the daemon is found
 
 (ert-deftest romacs-mail-e2e-helper-path ()
-  (ert-with-temp-directory default-directory
+  (ert-with-temp-directory default-directory :suffix "-rmail"
     (let* ((cwd (file-truename "romacs-mail")) (invocation-directory (expand-file-name "host/"))
            (process-environment (list "ROMACS_MAIL_PROGRAM" (concat "PATH=" invocation-directory))))
       (make-directory invocation-directory)
