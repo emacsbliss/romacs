@@ -195,7 +195,7 @@ class ToolEnvironment(unittest.TestCase):
         for missing, setting in (('rustc', 'ROMACS_TOOLCHAIN_BIN'), ('Xvfb', 'ROMACS_DISPLAY_TOOLS')):
             with self.subTest(missing=missing):
                 shutil.rmtree(self.root / 'profile', ignore_errors=True)
-                tools, _ = self.flake(*({'cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY} - {missing}))
+                tools, _ = self.flake(*({'cargo', 'rustc', 'cargo-clippy', 'cargo-nextest', 'sccache', *DISPLAY} - {missing}))
                 rust, display = (tools, on_path) if missing == 'Xvfb' else (on_path, tools)
                 # .envrc puts the profile on PATH, by a link of its own.
                 (self.root / 'link').unlink(missing_ok=True)
@@ -203,11 +203,11 @@ class ToolEnvironment(unittest.TestCase):
                 for before in ('', f'{tools}:', f'{self.root}/link/bin/:{tools}:'):
                     with self.subTest(before=before):
                         found = self.job(PATH=f'{before}{on_path}:{os.defpath}')
-                        for name in ('cargo', 'rustc', 'weston', 'Xvfb'):
+                        for name in ('cargo', 'rustc', 'cargo-clippy', 'weston', 'Xvfb'):
                             # romacs-infra uses the explicit display pin, even with other tools on PATH.
                             graphical = name in ('weston', 'Xvfb')
                             path = found['ROMACS_DISPLAY_TOOLS' if graphical else 'PATH']
-                            for search in (found['shell_path'], path):
+                            for search in ((found['shell_path'], path) if name != 'cargo-clippy' else (path,)):
                                 chosen = Path(shutil.which(name, path=search)).resolve()
                                 self.assertEqual(chosen, Path(display if graphical else rust) / name)
                         self.assertEqual((found[setting], found['nextest']), (on_path, ['profile/bin'] * 2))

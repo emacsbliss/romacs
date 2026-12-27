@@ -8,6 +8,10 @@
                                 -p PACKAGE, once for each, builds that package's Rust tests, not all, and every program
     tools/test compile          build every test and program, run nothing
 
+    tools/test ert [OPTIONS]    run or list ERT suites on a supplied or prebuilt host
+    tools/test preflight        check the worktree, including uncommitted changes (--no-tests for source checks)
+
+Run ert or preflight with --help for their options. For full, changed, quick, only and compile:
 By default each stage uses one worker per available CPU. On a shared host set ROMACS_TEST_JOBS
 to a positive worker count. CARGO_BUILD_JOBS overrides that count for Cargo alone.
 
@@ -55,7 +59,8 @@ STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 SUITES = ('rust', 'ert', 'python')  # The stages that run tests.
 MEMORY = '14G'  # Clippy of the workspace alone takes 8.7 GiB.
 # The programs a run needs, each with the setting of tools/lib/tool_env.py that names it or its directory.
-BUILDERS = {'cargo': 'ROMACS_TOOLCHAIN_BIN', 'cargo-clippy': 'ROMACS_TOOLCHAIN_BIN',
+BUILDERS = {'cargo': 'ROMACS_TOOLCHAIN_BIN', 'rustc': 'ROMACS_TOOLCHAIN_BIN',
+            'cargo-clippy': 'ROMACS_TOOLCHAIN_BIN',
             'cargo-nextest': 'ROMACS_NEXTEST_BIN', 'sccache': 'ROMACS_SCCACHE'}
 DISPLAYS = {**dict.fromkeys(('weston', 'Xvfb', 'xauth', 'xdpyinfo'), 'ROMACS_DISPLAY_TOOLS'),
             'labwc': 'ROMACS_TEST_LABWC', 'wtype': 'ROMACS_TEST_WTYPE'}
@@ -104,11 +109,13 @@ def programs(wanted, missing):
     """{setting: path} of the programs WANTED, by the setting or on PATH."""
     env = {}
     for name, setting in wanted.items():
-        path = Path(os.environ.get(setting) or shutil.which(name) or '/nowhere').absolute()
+        chosen = os.environ.get(setting) or env.get(setting)
+        path = Path(chosen or shutil.which(name) or '/nowhere').absolute()
         path = path / name if path.is_dir() else path
-        if not os.access(path, os.X_OK):
+        if os.access(path, os.X_OK):
+            env.setdefault(setting, str(path.parent if setting.endswith(('_BIN', '_TOOLS')) else path))
+        else:
             missing.append(f'{name} (install it or set {setting})')
-        env[setting] = str(path.parent if setting.endswith(('_BIN', '_TOOLS')) else path)
     return env
 
 
@@ -383,6 +390,15 @@ def slow_tests():
     return ' + '.join(['none()', *(f"({rule['filter']})" for rule in rules if 'slow-timeout' in rule)])
 
 
+def quick_filter(rust, paths):
+    """Keep the headless tests of bootstrap Lisp even on a Lisp-only edit."""
+    selected = [rust] if rust else []
+    selected.extend(impact.bootstrap_tests(paths))
+    if not selected:
+        return ''
+    return ' + '.join([f"(({' + '.join(selected)}) - group(graphics) - ({slow_tests()}))", *owned(paths)])
+
+
 def filters(what):
     """The Nextest expressions among WHAT `only' runs."""
     return [name for name in what if not name.endswith(('.el', '.py'))]
@@ -404,7 +420,7 @@ def plan(run, args, paths):
                 python_tests.unowned(ROOT, python, focused=True), [])
     every = {package['name'] for package in run.packages}
     python = python_tests.unowned(ROOT, python_tests.test_files(ROOT, paths))
-    if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
+    if run.mode == 'full':  # Oracle tests run only on request.
         return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
     packages, run.related, notes = reached(paths, run.mode == 'quick')
     lisp = ert_files.every(ROOT) if packages is None else sorted(set().union(*run.related.values()))
@@ -414,10 +430,10 @@ def plan(run, args, paths):
             and packages & run.dependents({'romacs-vm'})):
         rust += ' + ' + impact.test_file('romacs-vm::panic_boundary', ROOT)
     if run.mode == 'quick':
-        rust = rust and ' + '.join([f'(({rust}) - group(graphics) - ({slow_tests()}))', *owned(paths)])
+        rust = quick_filter(rust, paths)
         if (rust or lisp) and not any(path.endswith('.py') or path.startswith('tools/') for path in paths):
             python = []
-        notes += ['not run: the display and slow Rust tests, and those that boot the Lisp that changed'
+        notes += ['not run: the display and slow Rust tests'
                   + ('' if python else ', the Python tests')]
     touched = every & {path.split('/')[1] for path in paths if path.startswith('crates/')}
     lint = run.clippy(every if any(map(BUILD.match, paths)) else touched)
@@ -479,6 +495,13 @@ def arguments():
 
 
 def main():
+    # A test can itself request ERT on the host it has built, while holding the result directory.
+    if sys.argv[1:2] == ['ert']:
+        import ert_runner
+        return ert_runner.main(sys.argv[2:])
+    if sys.argv[1:2] == ['preflight']:
+        import preflight
+        return preflight.main(sys.argv[2:])
     args = arguments()
     out = args.result.absolute()
     out.mkdir(parents=True, exist_ok=True)
