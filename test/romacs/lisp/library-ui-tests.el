@@ -494,6 +494,20 @@ and unseen."
       (library-ui-tests--keys "/ book RET")
       (should (equal (library-ui-tests--result-count) '(100 . t))))))
 
+;; Defect: past the most results that show, a jump counts items not found, or
+;; every row on its way, which takes seconds in a large Library.
+(ert-deftest library-ui-a-jump-past-the-results-that-show-is-to-that-one ()
+  (let ((library-ui-filter-limit 50))
+    (library-ui-tests--with (append (library-ui-tests--books 1200) (cl-loop for i below 200 collect (list (format "demo:a%d" i) (format "Atlas %03d" i))))
+      (library-ui-tests--keys "/ book RET")
+      (let ((lines 0) (line (symbol-function 'library-ui-results-line)))
+        (cl-letf (((symbol-function 'library-ui-results-line) (lambda (&rest args) (cl-incf lines) (apply line args))))
+          (let ((titles (sort (mapcar #'cadr (library-ui-tests--books 1200)) #'string<)))
+            (dolist (n '(1000 9999 20))
+              (romacs-list-rows-goto n)
+              (should (string-search (concat (nth (1- (min n 1200)) titles) " ") (concat (buffer-substring-no-properties (pos-bol) (pos-eol)) " "))))))
+        (should (< lines 400))))))
+
 ;;;; Places
 
 (ert-deftest library-ui-quitting-a-search-goes-back ()

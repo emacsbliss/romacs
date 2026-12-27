@@ -33,5 +33,21 @@
     (should (eq (get-text-property 4 'face shown) 'library-ui-match))
     (should (eq (get-text-property 9 'face shown) 'library-ui-match))))
 
+(ert-deftest library-results-a-vanished-path-has-no-numbered-row ()
+  "An item can disappear between counting paths and looking up the id."
+  (let ((library-database (make-temp-file "library-results-")) (library--connection nil))
+    (unwind-protect
+        (let* ((id (library-add "demo:book" "Book" :type 'book))
+               (nth (romacs-rows-source-nth (library-ui-results-source (library-query ""))))
+               (item (symbol-function 'library-item)))
+          (should (equal id (car (funcall nth nil 1))))
+          (cl-letf (((symbol-function 'library-item)
+                     (lambda (path)
+                       (sqlite-execute (library--database) "DELETE FROM items WHERE path = ?" (list path))
+                       (funcall item path))))
+            (should-not (funcall nth nil 1))))
+      (when library--connection (sqlite-close (cdr library--connection)))
+      (delete-file library-database))))
+
 (provide 'library-results-tests)
 ;;; library-results-tests.el ends here

@@ -113,7 +113,7 @@ GONE are rows that are no more then."
 (ert-deftest romacs-list-rows-growth-cut-short-puts-no-window-on-another-row ()
   (pcase-dolist (`(,what ,ends . ,command)
                  `(("growth" nil . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000) (romacs-list-rows-grow)))
-                   ("a search" nil . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000) (run-hooks 'romacs-text-search-hook)))
+                   ("a search" nil . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000) (romacs-text-search-begin)))
                    ("a row by its number" nil . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000) (romacs-list-rows-goto 3)))
                    ("the first row, near" ("id-00000")
                     . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000 romacs-list-rows-ahead 1000) (romacs-list-rows-first)))
@@ -132,6 +132,23 @@ GONE are rows that are no more then."
      (lambda (on _before _after this other)
        (should (member this (cons (car on) ends)))
        (should (member other (list (cadr on) nil)))))))
+
+;; Defect: a source that changes between two requests of one draw has rows of
+;; both its states in the list, some twice or missing.
+(ert-deftest romacs-list-rows-a-draw-has-rows-of-one-state ()
+  (romacs-list-rows-held-tests--with
+    (let* ((ask (romacs-rows-source-ask romacs-list-rows--source)) (requests 0))
+      (romacs-list-rows-grow)
+      (goto-char (romacs-list--find 200))
+      (set-window-point (selected-window) (point))
+      (set-window-start (selected-window) (pos-bol -5))
+      (setf (romacs-rows-source-ask romacs-list-rows--source)
+            (lambda (&rest args)
+              (append (list :stamp (cl-incf requests)) (apply ask args))))
+      (romacs-list-rows-redraw t)
+      (should (> requests 1))
+      ;; Those of the first page's state alone: the others come as it grows.
+      (should (equal (plist-get romacs-list-rows--ends :first) '(200 . 200))))))
 
 ;; Defect: a jump takes the windows for moved since a draw cut short before it,
 ;; and puts its own back on the row it left, or on none.
