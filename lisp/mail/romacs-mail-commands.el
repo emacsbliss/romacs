@@ -370,8 +370,11 @@ has a number, `a.png (2)', when one before it is named so too."
 
 (defun romacs-mail-saved-search-key (entry)
   "Saved search ENTRY's jump key, when it is one a keyboard can type, else nil."
-  (let ((key (plist-get entry :key)))
-    (and (stringp key) (key-valid-p key) (romacs-key-hint--typed-p (key-parse key)) key)))
+  (when-let* ((key (plist-get entry :key))
+              ((stringp key)) ((key-valid-p key))
+              (events (key-parse key)))
+    ;; In a keymap t catches even quit, and nil names no physical key.
+    (and (not (seq-some #'booleanp events)) (romacs-key-hint--typed-p events) key)))
 
 (defun romacs-mail--jump-control-p (key controls)
   "Whether KEY starts with a popup control or would take its prefix."
