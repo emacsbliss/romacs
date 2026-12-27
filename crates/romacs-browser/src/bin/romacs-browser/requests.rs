@@ -64,7 +64,7 @@ wrap_task! {
 /// runs.
 pub fn post(request: Request) { cef::post_task(ThreadId::UI, Some(&mut Carry::new(request))); }
 
-fn browser(page: u64) -> Option<Rc<Browser>> {
+pub fn browser(page: u64) -> Option<Rc<Browser>> {
     state::with(|helper| helper.pages.get(&page).and_then(|entry| entry.browser.clone())).flatten()
 }
 
@@ -266,8 +266,9 @@ fn open(page: u64, url: &str, viewport: Viewport, hidden: bool, load: u32, profi
     let (window, settings) = windowless(painting);
     let mut page_client = client::client(page, context.is_some(), blocker_state, page_host, blocked_count);
     let open_url = if bootstrap { "about:blank" } else { url };
+    let mut info = crate::render::extra_info(context.is_some());
     let made = cef::browser_host_create_browser_sync(
-        Some(&window), Some(&mut page_client), Some(&CefString::from(open_url)), Some(&settings), None, context.as_mut(),
+        Some(&window), Some(&mut page_client), Some(&CefString::from(open_url)), Some(&settings), info.as_mut(), context.as_mut(),
     );
     finish_open(page, url, &initial_host, bootstrap, hidden, made);
 }
@@ -465,6 +466,10 @@ fn page_zoom(page: u64, request: u64, params: &str) {
 }
 
 fn call(page: u64, request: u64, method: &str, params: &str) {
+    if method == "Romacs.video.sources" {
+        crate::video::reply(page, request);
+        return;
+    }
     if method.starts_with("Romacs.adblock.") {
         adblock_cef::handle_rpc(page, request, method, params);
         return;
