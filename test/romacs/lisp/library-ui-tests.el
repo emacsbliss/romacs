@@ -18,6 +18,7 @@
 (require 'gnosis-nodes)
 (require 'gnosis-links)
 (require 'org-id)
+(require 'romacs-complete)
 (require 'romacs-editing-style)
 (require 'romacs-evil-views)
 
@@ -1773,6 +1774,79 @@ is marked done meanwhile stays so until it is started again."
         (should (equal ns (sort (copy-sequence ns) #'<)))
         (should (equal (car counts) "400 results"))
         (should-not (seq-find (lambda (said) (and (string-search "400" said) (string-search "+" said))) counts))))))
+
+(defun library-ui-tests--search-snapshot ()
+  "Capture current search minibuffer text, offset, candidates, and whether
+point lies strictly after every drawn chip overlay."
+  (romacs-complete--update)
+  (let* ((start (minibuffer-prompt-end))
+         (pt (point))
+         (outside-chips (cl-every (lambda (ov)
+                                    (or (not (overlay-get ov 'after-string))
+                                        (> pt (overlay-end ov))))
+                                  romacs-ui-field--overlays)))
+    (list (minibuffer-contents-no-properties) (- pt start)
+          (append romacs-complete--candidates nil) outside-chips)))
+
+(ert-deftest library-ui-search-term-completion-adds-space-naturally ()
+  "Library search completion adds trailing spaces for finished values, drills
+into field prefixes, respects delimiters and quoting, and matches single-match
+`library-ui-search--try'."
+  (library-ui-tests--with '(("demo:book" "Book One" :type book :source "My Books")
+                            ("demo:series" "Show One" :type series :source "x)Notes:")
+                            ("demo:film" "Film One" :type film :source "Shelf"))
+    (let ((snaps nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+            (romacs-complete-mode 1)
+            (minibuffer-with-setup-hook
+                (:append (lambda ()
+                           (local-set-key [f5] (lambda () (interactive)
+                                                 (push (library-ui-tests--search-snapshot) snaps)))))
+              ;; ty TAB -> "type:" (no space, values offered); se TAB -> "type:series " (outside chip, prefixes offered); RET submits trimmed.
+              (library-ui-tests--keys "/ ty TAB <f5> se TAB <f5> RET")
+              (should (equal (library-ui--screen-text library-ui--now) "type:series"))
+              ;; DEL after "type:series " deletes only the space.
+              (library-ui-tests--keys "/ C-a C-k ty TAB se TAB DEL <f5> C-g")
+              ;; Comma list: at EOL adds space; before ,film keeps no space and point before comma.
+              (library-ui-tests--keys "/ C-a C-k type:book,se TAB <f5> C-g")
+              (library-ui-tests--keys "/ C-a C-k type:b,film C-b C-b C-b C-b C-b TAB <f5> C-g")
+              ;; Quoted source with spaces -> space outside closing quote; source ending in `:' gets space.
+              (library-ui-tests--keys "/ C-a C-k in:\"my TAB <f5> C-g")
+              (library-ui-tests--keys "/ C-a C-k in:x) TAB <f5> C-g")
+              ;; Prefix attached to quote gets no space; trailing whitespace advances without doubling.
+              (library-ui-tests--keys "/ C-a C-k \"hello\"ty TAB <f5> C-g")
+              (library-ui-tests--keys "/ C-a C-k type:se SPC C-b TAB <f5> C-g")
+              ;; <down> RET on prefix stays open and drills into values.
+              (library-ui-tests--keys "/ C-a C-k ty <down> RET <f5> se <down> RET")
+              (should (equal (library-ui--screen-text library-ui--now) "type:series"))))
+        (romacs-complete-mode -1))
+      (pcase-let ((`(,after-ty ,after-se ,after-del ,comma-eol ,comma-mid
+                     ,quoted-src ,colon-src ,attached-prefix ,trail-space ,ret-drill)
+                   (nreverse snaps)))
+        (should (equal (take 2 after-ty) '("type:" 5)))
+        (should (member "series" (nth 2 after-ty)))
+        (should (equal (take 2 after-se) '("type:series " 12)))
+        (should (nth 3 after-se))
+        (should (member "tag:" (nth 2 after-se)))
+        (should (equal (take 2 after-del) '("type:series" 11)))
+        (should (equal (take 2 comma-eol) '("type:book,series " 17)))
+        (should (equal (take 2 comma-mid) '("type:book,film" 9)))
+        (should (equal (take 2 quoted-src) '("in:\"My Books\" " 14)))
+        (should (equal (take 2 colon-src) '("in:x)Notes: " 12)))
+        (should (equal (take 2 attached-prefix) '("\"hello\"type:" 12)))
+        (should (equal (take 2 trail-space) '("type:series " 12)))
+        (should (equal (take 2 ret-drill) '("type:" 5)))
+        (should (member "series" (nth 2 ret-drill))))
+      ;; Single-match `library-ui-search--try' agrees with `romacs-complete-insert'.
+      (pcase-dolist (`(,text ,at ,expected)
+                     '(("ty" 2 ("type:" . 5))
+                       ("type:se" 7 ("type:series " . 12))
+                       ("type:b,film" 6 ("type:book,film" . 9))
+                       ("type:se " 7 ("type:series " . 12))
+                       ("in:x)" 5 ("in:x)Notes: " . 12))
+                       ("\"hello\"ty" 9 ("\"hello\"type:" . 12))))
+        (should (equal (library-ui-search--try text #'library-ui-search--table nil at) expected))))))
 
 (provide 'library-ui-tests)
 ;;; library-ui-tests.el ends here

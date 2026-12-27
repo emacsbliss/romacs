@@ -110,5 +110,66 @@ group or outside of one."
       (dolist (row all) (should (eq (get-text-property 0 'face (car row)) 'romacs-ui-accent)))
       (should (equal (rows '("from:" "to:")) (take 2 all))))))
 
+(ert-deftest romacs-mail-find-term-completion-trailing-space ()
+  "Completing a finished mail term at EOL adds a space; prefixes, closing
+delimiters, and mid-query terms do not."
+  (cl-letf (((symbol-function 'romacs-mail-known-tags) (lambda () '("my tag" "inbox"))))
+    (pcase-dolist (`(,query ,people ,expected-text ,expected-point)
+                   '(("from:|" (("from" "" "Ann" "ax@example.org")) "from:ax@example.org " 21)
+                     ("fr|" nil "from:" 6)
+                     ("tag:\"x\"fr|" nil "tag:\"x\"from:" 13)
+                     ("tag:\"my|" nil "tag:\"my tag\" " 14)
+                     ("from:(ann or bo|b)" (("from" "bo" "Bob" "bob@example.org")) "from:(ann or bob@example.org)" 29)
+                     ("from:(ali| or bob)" (("from" "ali" "Alice" "alice@example.org")) "from:(alice@example.org or bob)" 24)
+                     ("from:An| to:bob" (("from" "An" "Ann" "ax@example.test")) "from:ax@example.test to:bob" 21)))
+      (with-temp-buffer
+        (let ((minibuffer-completion-table (romacs-mail-find--table))
+              (minibuffer-completion-predicate nil)
+              (completion-styles '(romacs-mail-find--style)))
+          (setq romacs-mail-find--people (make-hash-table :test #'equal))
+          (pcase-dolist (`(,key ,typed ,name ,addr) people)
+            (puthash (cons key typed) (vector (romacs-agent-rpc-object "name" name "address" addr))
+                     romacs-mail-find--people))
+          (insert query)
+          (search-backward "|")
+          (delete-char 1)
+          (romacs-complete--update)
+          (romacs-complete-insert)
+          (ert-info (query)
+            (should (equal (buffer-string) expected-text))
+            (should (= (point) expected-point))))))))
+
+(ert-deftest romacs-mail-find-prefix-ret-drills-down-and-compose-has-no-space ()
+  "RET on prompt submits typed text; <down> RET on a prefix stays open;
+Compose recipient completion adds no trailing space."
+  (require 'romacs-mail-address)
+  (let ((people (make-hash-table :test #'equal)))
+    (puthash (cons "from" "An")
+             (vector (romacs-agent-rpc-object "name" "Ann" "address" "ax@example.org"))
+             people)
+    (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+      (unwind-protect
+          (progn
+            (romacs-complete-mode 1)
+            (let ((executing-kbd-macro t) (unread-command-events (listify-key-sequence "fr\r")))
+              (should (equal (romacs-mail-find-read-query "Find: ") "fr")))
+            (minibuffer-with-setup-hook (lambda () (setq romacs-mail-find--people people))
+              (let ((executing-kbd-macro t)
+                    (unread-command-events (listify-key-sequence (vconcat "fr" [down ?\r] "An" [down ?\r]))))
+                (should (equal (romacs-mail-find-read-query "Find: ") "from:ax@example.org")))))
+        (romacs-complete-mode -1))))
+  (with-temp-buffer
+    (let* ((names (make-hash-table :test #'equal))
+           (minibuffer-completion-table (romacs-mail-address--table names))
+           (minibuffer-completion-predicate nil)
+           (completion-styles '(romacs-mail-find--style)))
+      (setq romacs-mail-find--people (make-hash-table :test #'equal))
+      (puthash (cons nil "An") (vector (romacs-agent-rpc-object "name" "Ann" "address" "ax@example.org"))
+               romacs-mail-find--people)
+      (insert "An")
+      (romacs-complete--update)
+      (romacs-complete-insert)
+      (should (equal (buffer-string) "ax@example.org")))))
+
 (provide 'romacs-mail-find-tests)
 ;;; romacs-mail-find-tests.el ends here

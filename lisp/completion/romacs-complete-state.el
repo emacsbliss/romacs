@@ -308,10 +308,34 @@ MISSING means the default is absent from the candidates for empty input."
                                           minibuffer-completion-predicate after))))
     (substring after end)))
 
-(defun romacs-complete-insert ()
+(defun romacs-complete-join-term (cand tail prefix-p &optional exiting)
+  "Return (BEFORE . AFTER) for inserting CAND before TAIL in a term query.
+PREFIX-P means CAND is an unfinished field prefix, which takes no space.
+Otherwise a trailing space is added at end-of-line unless EXITING is
+non-nil or CAND already ends in a space; a whitespace-only TAIL advances
+point past one blank without adding another."
+  (cond
+   (prefix-p (cons cand tail))
+   ((string-empty-p tail)
+    (cons (if (or exiting (string-suffix-p " " cand)) cand (concat cand " ")) ""))
+   ((string-match-p "\\`[[:space:]]+\\'" tail)
+    (if exiting
+        (cons cand tail)
+      (cons (concat cand (substring tail 0 1)) (substring tail 1))))
+   (t (cons cand tail))))
+
+(defun romacs-complete--term-prefix-selected-p ()
+  "Return non-nil when the selected candidate is an unfinished term prefix."
+  (when-let* ((prefix-fn (romacs-complete--metadata-get 'romacs-complete-term-prefix-p))
+              ((>= romacs-complete--index 0))
+              ((< romacs-complete--index romacs-complete--total)))
+    (funcall prefix-fn (aref romacs-complete--candidates romacs-complete--index))))
+
+(defun romacs-complete-insert (&optional exiting)
   "Insert current candidate in minibuffer.
 It takes the place of the field at point, as the completion table's
-boundaries end it; the input after that field stays."
+boundaries end it; the input after that field stays.
+When EXITING is non-nil, term-completion tables omit any trailing space."
   (interactive)
   (when (> romacs-complete--total 0)
     (let* ((romacs-complete--index (max 0 romacs-complete--index))
@@ -322,10 +346,18 @@ boundaries end it; the input after that field stays."
            (tail (if (and (string-prefix-p "/" suffix) (string-suffix-p "/" cand)
                           (eq 'file (romacs-complete--metadata-get 'category)))
                      (substring suffix 1)
-                   (completion--merge-suffix cand pt suffix))))
-      (delete-minibuffer-contents)
-      (insert cand)
-      (save-excursion (insert tail)))))
+                   (completion--merge-suffix cand pt suffix)))
+           (prefix-fn (romacs-complete--metadata-get 'romacs-complete-term-prefix-p)))
+      (pcase-let ((`(,before . ,after)
+                   (if prefix-fn
+                       (romacs-complete-join-term
+                        cand tail
+                        (funcall prefix-fn (aref romacs-complete--candidates romacs-complete--index))
+                        exiting)
+                     (cons cand tail))))
+        (delete-minibuffer-contents)
+        (insert before)
+        (save-excursion (insert after))))))
 
 (provide 'romacs-complete-state)
 ;;; romacs-complete-state.el ends here
