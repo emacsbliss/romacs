@@ -2364,10 +2364,8 @@ fn check_sync_after_export(conn: &mut Connection, cfg: &MailConfig, mail_root: &
     assert!(message_tags(conn, "archive-then-sync@example.org").is_empty());
 
     let synced_inbox = write_msg(mail_root, "Acct/Inbox/cur", "2000.1:2,FR", sync_raw);
-    let mut commit = SyncCommit {
-        new_files: vec![synced_inbox.clone()],
-        ..folder_commit("INBOX", 1, 1)
-    };
+    let mut commit = folder_commit("INBOX", 1, 1);
+    commit.new_files.push(synced_inbox.clone());
     let out = apply_commit(conn, cfg, &mut commit).expect("commit");
     assert_eq!(out.inbox_arrivals, 1);
     assert_eq!(
@@ -2433,10 +2431,8 @@ fn check_managed_sync_after_export(conn: &mut Connection, cfg: &MailConfig, mail
     write_msg(mail_root, "emacs-devel-archive/cur", "hash4:2,S", via_arch_raw);
     index_maildir(conn, cfg, |_, _| {}).expect("index export first");
     let synced_arch = write_msg(mail_root, "Acct/Archive/cur", "4000.1:2,FS", via_arch_raw);
-    let mut commit = SyncCommit {
-        new_files: vec![synced_arch.clone()],
-        ..folder_commit("Archive", 2, 1)
-    };
+    let mut commit = folder_commit("Archive", 2, 1);
+    commit.new_files.push(synced_arch.clone());
     apply_commit(conn, cfg, &mut commit).expect("commit arch");
     assert_eq!(
         message_tags(conn, "export-then-managed-then-inbox@example.org"),
@@ -2461,12 +2457,16 @@ fn check_junk_rescue(conn: &mut Connection, cfg: &MailConfig, mail_root: &Path) 
     assert_eq!(message_tags(conn, "junk-rescue@example.org"), vec!["inbox", "unread"]);
     let rescued = romacs_mail::spam::train_initial(conn).expect("train after rescue");
     assert_eq!(rescued.spam, 0);
-    let query = "id:junk-rescue@example.org";
-    apply_tags(conn, query, &["archived".into()], &["inbox".into(), "unread".into()], 1_800_000_000, 0, false).expect("archive");
-    let archived = romacs_mail::spam::train_initial(conn).expect("train after archive");
-    assert_eq!((archived.spam, archived.ham), (0, rescued.ham + 1));
-    apply_tags(conn, query, &["spam".into()], &[], 1_800_000_000, 0, false).expect("mark spam");
-    assert_eq!(romacs_mail::spam::train_initial(conn).expect("train after correction").spam, 1);
+    for (add, remove, spam, ham) in [
+        (vec!["deleted".into()], vec!["inbox".into()], 0, rescued.ham),
+        (vec![], vec!["deleted".into(), "unread".into()], 0, rescued.ham + 1),
+        (vec!["archived".into()], vec![], 0, rescued.ham + 1),
+        (vec!["spam".into()], vec![], 1, rescued.ham),
+    ] {
+        apply_tags(conn, "id:junk-rescue@example.org", &add, &remove, 1_800_000_000, 0, false).expect("tag rescued mail");
+        let trained = romacs_mail::spam::train_initial(conn).expect("retrain");
+        assert_eq!((trained.spam, trained.ham), (spam, ham), "after adding {add:?} and removing {remove:?}");
+    }
 }
 
 fn check_export_renames(conn: &mut Connection, cfg: &MailConfig, mail_root: &Path, archive_path: &Path) {
