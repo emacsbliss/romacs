@@ -12,6 +12,9 @@ use romacs_layout_input::cluster::{cluster_end, is_composition_joiner};
 use romacs_layout_input::{FaceRun, FilmRun, InlineImage, Slice, Stretch, TextView, WindowSnapshot};
 use std::borrow::Cow;
 pub(crate) mod prefixes;
+pub(crate) mod strip;
+use romacs_layout_input::{StripShape, strip_at};
+use std::sync::Arc;
 pub(crate) use prefixes::{Decoration, PrefixRun, Script as PrefixScript};
 use std::cell::OnceCell;
 use std::hash::{Hash, Hasher};
@@ -91,6 +94,7 @@ pub(crate) struct LineText {
     /// Whether a slot of it but the default shows no character: its face
     /// may show none in a window either, and then answers no metrics.
     pub(crate) ghostly: bool,
+    pub(crate) strip: Option<Box<strip::Strip>>,
 }
 
 /// A character no simple line holds: one that reorders (right to left
@@ -147,6 +151,7 @@ impl LineText {
             + (self.raw.len() + self.flips.len()) * std::mem::size_of::<usize>()
             + self.stretches.len() * std::mem::size_of::<Stretch>() + self.images.len() * std::mem::size_of::<InlineImage>()
             + self.films.len() * std::mem::size_of::<FilmRun>()
+            + self.strip.as_ref().map_or(0, |strip| strip.bytes())
     }
 }
 
@@ -170,6 +175,7 @@ pub(crate) struct LineView {
     pub(crate) flips: Vec<usize>,
     prefixes: Vec<PrefixRun>,
     films: Vec<FilmRun>,
+    strip: Option<Arc<StripShape>>,
     pub(crate) extend: Option<u16>,
     pub(crate) newline: Option<u16>,
 }
@@ -256,6 +262,7 @@ impl LineView {
         let ViewSpan { start, end, has_newline, direction, objects } = span;
         self.reset(start, end, has_newline, table, kept.faces, kept.fonts)?;
         self.direction = direction;
+        self.strip = strip_at(text_view.strips(), start).cloned();
         self.set_objects(objects);
         self.read_prefixes(text_view.prefixes(), table, kept.faces, kept.fonts)?;
         slices.clear();
@@ -298,6 +305,7 @@ impl LineView {
         let mut hasher = rustc_hash::FxHasher::default();
         hasher.write(text.as_bytes());
         self.direction.hash(&mut hasher);
+        if let Some(shape) = &self.strip { shape.hash(&mut hasher); }
         self.objects.hash(&mut hasher);
         self.runs.hash(&mut hasher);
         for face in &self.faces { hasher.write_usize(Rc::as_ptr(face) as usize); }
@@ -315,6 +323,7 @@ impl LineView {
         line.direction == self.direction && *line.objects == *self.objects && *line.text == *text && *line.runs == *self.runs && (line.extend, line.newline) == (self.extend, self.newline)
             && line.faces.len() == self.faces.len() && line.faces.iter().zip(&self.faces).all(|(a, b)| Rc::ptr_eq(a, b))
             && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.prefixes == *self.prefixes && *line.films == *self.films
+            && line.strip.as_ref().map(|strip| &strip.shape) == self.strip.as_ref()
     }
 
     /// A contextual line with its final visible byte limited for measurement.
@@ -329,15 +338,17 @@ impl LineView {
     /// This line, owned, its characters TEXT.
     pub(crate) fn own(&self, text: &str) -> Result<LineText, String> {
         let mut line = LineText {
-            prefixes: self.prefixes.as_slice().into(), films: self.films.as_slice().into(), extent: text.len(), direction: self.direction, levels: self.direction.levels(text, &self.objects)?,
+            prefixes: self.prefixes.as_slice().into(), films: self.films.as_slice().into(), extent: text.len(), direction: self.direction,
+            levels: if self.strip.is_none() { self.direction.levels(text, &self.objects)? } else { None },
             objects: self.objects.as_slice().into(), shaped: OnceCell::new(),
             text: text.into(), runs: self.runs.as_slice().into(), faces: self.faces.as_slice().into(), raw: self.raw.as_slice().into(),
             stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(),
             extend: self.extend, newline: self.newline, shows: Box::default(), simple: true, boxed: self.faces.iter().any(|face| face.boxed().is_some()),
-            ghostly: false,
+            ghostly: false, strip: None,
         };
         (line.shows, line.simple) = shows(&line)?;
-        line.simple &= line.levels.is_none();
+        line.simple &= line.levels.is_none() && self.strip.is_none();
+        if let Some(shape) = &self.strip { line.strip = Some(line.split(shape)?); }
         line.ghostly = line.shows.iter().skip(1).any(|shows| !shows.used);
         romacs_layout_input::cancel::check()?;
         Ok(line)
@@ -497,6 +508,7 @@ impl<'a> Lines<'a> {
         let reach = newline.map_or(end, |at| at + 1);
         view.reset(start, end, newline.is_some(), table, faces, fonts)?;
         view.direction = Direction::new(&snapshot.bidi, snapshot.bidi.at(start));
+        view.strip = strip_at(&snapshot.strips, start).cloned();
         view.set_objects(snapshot.bidi.objects());
         view.read_prefixes(&snapshot.prefixes, table, faces, fonts)?;
         while let Some(run) = text.face_runs.get(self.run).filter(|run| run.bytes.start < reach) {

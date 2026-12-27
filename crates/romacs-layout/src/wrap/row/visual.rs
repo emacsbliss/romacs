@@ -59,7 +59,7 @@ impl Walk<'_> {
         let next = (visual.end < self.line.len()).then(|| self.continuation(&row.pen));
         if let Some(goal) = ask.goal {
             let x = match goal {
-                Goal::Window(x) => x,
+                Goal::Window(x) | Goal::At(x, _) => x,
                 Goal::Text(x) => row.pen.x0 + x,
             };
             row.pen.state.at = visual.hit(x, next.is_some())?;
@@ -73,7 +73,7 @@ impl Walk<'_> {
         let mut result = row.finish((self.line, self.context), next, ask);
         if let Walked::Row { row, unsettled: false, .. } = &mut result {
             if keep_stops { row.stops = Some(Rc::new(visual.stops(row.continued)?)); }
-            row.lie = Some(Rc::new(Lie { spans: Some(coverage.spans().into()), boxes: visual.boxes }));
+            row.lie = Some(Rc::new(Lie { tiles: Box::default(), spans: Some(coverage.spans().into()), boxes: visual.boxes }));
         }
         Ok(result)
     }

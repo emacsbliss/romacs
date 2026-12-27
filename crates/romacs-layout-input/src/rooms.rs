@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 /// Pixels at the four sides of a box or a line.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, romacs_snapshot::Snapshot)]
 pub struct Sides {
     pub left: u16,
     pub top: u16,
@@ -169,7 +169,7 @@ impl Rooms {
 /// Those of BLOCKS on parts of lines (INLINE) or on whole ones, by number. A
 /// light is no box: it neither nests nor parts the gaps of those it is on.
 fn boxes(blocks: &[Block], inline: bool) -> impl Iterator<Item = (usize, &Block)> {
-    blocks.iter().enumerate().filter(move |(_, block)| (block.extent == Extent::Inline) == inline && block.lit().is_none())
+    blocks.iter().enumerate().filter(move |(_, block)| block.extent != Extent::Tile && (block.extent == Extent::Inline) == inline && block.lit().is_none())
 }
 
 /// The lines of TEXT with one of BLOCKS on a part of them that keeps room, and

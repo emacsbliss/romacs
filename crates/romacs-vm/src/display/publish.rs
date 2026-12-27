@@ -403,7 +403,7 @@ impl Vm {
             spacing: self.window_spacing(window, buffer)?,
             cursor_off: self.window(window)?.cursor_off,
             cursor: self.window_cursor_kinds(window, buffer)?,
-            stretches, images, wrap_flips, prefixes, blocks, films, line_numbers, chrome,
+            stretches, images, wrap_flips, prefixes, strips: vec![], blocks, films, line_numbers, chrome,
             underline_rules: self.buffer_underline_rules(buffer),
             band_stretches, header_line_rule,
         };

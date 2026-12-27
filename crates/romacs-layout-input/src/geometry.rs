@@ -32,6 +32,8 @@ pub struct WindowEnd {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Goal {
     Window(f32),
+    /// Window x and distance below the top of the row.
+    At(f32, f32),
     Text(f32),
 }
 

@@ -34,6 +34,7 @@ pub(crate) struct Line {
     pub(crate) reordered: bool,
     /// The boxes that keep room on parts of its line, as they lie on it.
     pub(crate) parts: Option<Parts>,
+    pub(crate) tiles: Option<std::rc::Rc<Lie>>,
 }
 
 /// The boxes on parts of a line, and those of them on one row, each with the
@@ -53,6 +54,18 @@ impl Parts {
 struct Part { across: (f32, f32), down: (f32, f32), open: [bool; 2] }
 
 impl Line {
+    fn slots(&self, bytes: &Range<usize>) -> impl Iterator<Item = Part> {
+        self.tiles.iter().flat_map(|lie| &lie.tiles).filter_map(move |tile| {
+            let from = self.bytes.start + tile.bytes.start;
+            let to = self.bytes.start + tile.bytes.end;
+            let left = self.origin + tile.x;
+            (from < bytes.end && bytes.start < to).then_some(Part {
+                across: (left, left + tile.width), open: [false; 2],
+                down: (self.top + self.room.over, self.bottom - self.room.under - tile.below),
+            })
+        })
+    }
+
     /// The parts of block AT on it, when they are known from the row.
     fn part(&self, at: usize) -> Option<impl Iterator<Item = Part>> {
         let parts = self.parts.as_ref()?;
@@ -107,6 +120,12 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
             found.push(Made { block, shape: made, rows: first..end });
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
+        if block.extent == Extent::Tile {
+            for part in lines[first..end].iter().flat_map(|line| line.slots(&block.bytes)) {
+                add(grown(block.bleed, part.across, part.down), part.open, true);
+            }
+            continue;
+        }
         if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
                 if let Some(parts) = line.part(number) {
@@ -127,7 +146,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
         let rows = tall((block, outside), lines, first..end);
         let width = match block.extent {
             Extent::Fit => fitted((block, outside), area, first..end, lines, edge)?,
-            Extent::Full | Extent::Inline => (area.x + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right),
+            Extent::Full | Extent::Inline | Extent::Tile => (area.x + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right),
         };
         if width.0 >= width.1 { continue; }
         let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, first..end)), width, rows), area);
