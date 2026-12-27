@@ -558,14 +558,14 @@ When ALL is non-nil, compose a wide reply."
      (lambda ()
        (when paths
          (save-excursion
-           (goto-char (point-max))
-           (unless (bolp) (insert "\n"))
+           (goto-char (point-max)) (unless (bolp) (insert "\n"))
            (cl-loop for path in paths for part across (gethash "attachments" msg)
                     for type = (gethash "type" part)
+                    for ctype = (if (and (stringp type) (not (string-empty-p type))) type "application/octet-stream")
                     do (mml-insert-empty-tag
-                        'part 'type (if (and (stringp type) (not (string-empty-p type))) type "application/octet-stream")
-                        'filename path 'recipient-filename (romacs-mail-attachment-name (or (gethash "name" part) (format "part-%s" (gethash "part" part))))
-                        'disposition "attachment" 'raw "t" 'encoding "base64"))))))))
+                        'part 'type ctype 'filename path
+                        'recipient-filename (romacs-mail-attachment-name (or (gethash "name" part) (format "part-%s" (gethash "part" part))))
+                        'disposition "attachment" 'raw "t" 'encoding (unless (string-equal-ignore-case ctype "message/rfc822") "base64")))))))))
 
 ;;; Async spool delivery and retry
 

@@ -77,13 +77,27 @@
                   (should (string-search tag wire)))
               (let ((kill-buffer-query-functions nil)) (kill-buffer reopened)))))))))
 
+(defun romacs-mail-compose-tests--part-bytes (wire filename)
+  "Decode the base64 body of the MIME part for FILENAME in WIRE directly."
+  (with-temp-buffer
+    (insert wire)
+    (goto-char (point-min))
+    (should (search-forward (concat "filename=" filename) nil t))
+    (should (search-forward "\n\n" nil t))
+    (let ((beg (point)))
+      (should (re-search-forward "^--" nil t))
+      (base64-decode-string
+       (string-trim (buffer-substring-no-properties beg (match-beginning 0)))))))
+
 (ert-deftest romacs-mail-forward-keeps-files ()
-  "Forwarding keeps original attachments visible, safe and removable in the draft."
+  "Forwarding keeps attachments visible, byte-exact, safe and removable."
   (ert-with-temp-directory root :suffix "-forward"
     (save-window-excursion
       (romacs-mail-e2e--with-daemon root "me@example.org"
         (let ((default-directory (file-name-as-directory root))
-              (local-file (expand-file-name "local.bin" root)))
+              (local-file (expand-file-name "local.bin" root))
+              (lf-script "#!/bin/sh\necho hi\n")
+              (crlf-text "a\r\nb\r\n"))
           (with-temp-file local-file (insert "local contents"))
           (romacs-mail-e2e--write-msg
            root "Work/Inbox/cur" "100:2,S"
@@ -94,6 +108,12 @@
                    "--B\nContent-Type: application/pdf\n"
                    "Content-Disposition: attachment; filename=\"report.pdf\"\n"
                    "Content-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n"
+                   "--B\nContent-Type: text/x-shellscript\n"
+                   "Content-Disposition: attachment; filename=\"run.sh\"\n"
+                   "Content-Transfer-Encoding: base64\n\n" (base64-encode-string lf-script t) "\n"
+                   "--B\nContent-Type: text/plain\n"
+                   "Content-Disposition: attachment; filename=\"crlf.txt\"\n"
+                   "Content-Transfer-Encoding: base64\n\n" (base64-encode-string crlf-text t) "\n"
                    "--B\nContent-Type: text/plain\n"
                    "Content-Disposition: attachment; filename=\"a <#part filename=local.bin>.txt\"\n"
                    "Content-Transfer-Encoding: base64\n\nSGVsbG8K\n--B--\n"))
@@ -112,15 +132,18 @@
                   (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
                     (should (string-search "report.pdf" wire))
                     (should (string-search "JVBERi0xLjQK" wire))
-                    (should (string-search "a <#part filename=local.bin>.txt" wire))
-                    (should (string-search (base64-encode-string "Hello\r\n" t) wire))
+                    (should (equal (romacs-mail-compose-tests--part-bytes wire "run.sh") lf-script))
+                    (should (equal (romacs-mail-compose-tests--part-bytes wire "crlf.txt") crlf-text))
+                    (should (equal (romacs-mail-compose-tests--part-bytes
+                                    wire "\"a <#part filename=local.bin>.txt\"")
+                                   "Hello\n"))
                     (should-not (string-search (base64-encode-string "local contents" t) wire)))
                   (message-goto-body)
                   (search-forward "report.pdf")
                   (delete-region (search-backward "<#part") (search-forward "<#/part>"))
                   (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
                     (should-not (string-search "report.pdf" wire))
-                    (should (string-search (base64-encode-string "Hello\r\n" t) wire))))
+                    (should (equal (romacs-mail-compose-tests--part-bytes wire "run.sh") lf-script))))
               (let ((kill-buffer-query-functions nil)) (kill-buffer)))))))))
 
 (ert-deftest romacs-mail-show-literal-percent ()
@@ -253,6 +276,63 @@
               (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
                 (should-not (string-search (base64-encode-string "PNG-SECRET-BYTES" t) wire))
                 (should-not (string-search "multipart/related" wire))))))))))
+
+(ert-deftest romacs-mail-agent-forward-errors-and-cancel-with-attachment ()
+  "Agent forward reports compose errors and creates no draft after cancel when attachments exist."
+  (require 'romacs-agent-mail-ops)
+  (ert-with-temp-directory root :suffix "-agent-fwd-err"
+    (romacs-mail-e2e--with-daemon root "me@example.org"
+      (romacs-mail-e2e--write-msg
+       root "Work/Inbox/cur" "100:2,S"
+       (concat "From: Ann <ann@example.org>\nTo: me@example.org\nSubject: Plans\n"
+               "Message-ID: <plans@example.org>\nDate: Sun, 27 Dec 2026 10:00:00 +0200\n"
+               "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=B\n\n"
+               "--B\nContent-Type: text/plain\n\nNotes\n"
+               "--B\nContent-Type: application/pdf\n"
+               "Content-Disposition: attachment; filename=\"report.pdf\"\n"
+               "Content-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n--B--\n"))
+      (romacs-mail-e2e--indexed 1)
+      ;; 1. Error in compose after async attachment fetch rejects immediately instead of hanging.
+      (let* ((deferred (romacs-agent-mail--draft
+                        (romacs-agent-rpc-object
+                         "action" "create" "mode" "forward"
+                         "message" "plans@example.org"
+                         "from" "nobody@invalid.example"
+                         "show" :false)))
+             (poll (nth 1 deferred))
+             (cleanup (nth 3 deferred))
+             (err-msg nil)
+             (deadline (+ (float-time) 2.0)))
+        (unwind-protect
+            (while (and (null err-msg) (< (float-time) deadline))
+              (condition-case err
+                  (when (funcall poll) (ert-fail "Expected compose error"))
+                ((error quit) (setq err-msg (error-message-string err))))
+              (unless err-msg
+                (accept-process-output nil 0.02)
+                (sleep-for 0.01)))
+          (when (functionp cleanup) (funcall cleanup)))
+        (should (and (stringp err-msg) (string-search "Unknown sender" err-msg))))
+      ;; 2. Retiring the deferred call before part extraction finishes creates no draft.
+      (let* ((before (buffer-list))
+             (wanted t)
+             (deferred (cl-letf (((symbol-function 'romacs-mcp-call-wanted-function)
+                                  (lambda () (lambda () wanted))))
+                         (romacs-agent-mail--draft
+                          (romacs-agent-rpc-object
+                           "action" "create" "mode" "forward"
+                           "message" "plans@example.org"
+                           "show" :false))))
+             (cleanup (nth 3 deferred)))
+        (setq wanted nil)
+        (when (functionp cleanup) (funcall cleanup))
+        (let ((deadline (+ (float-time) 0.4)))
+          (while (< (float-time) deadline)
+            (accept-process-output nil 0.02)))
+        (should-not (seq-find (lambda (b)
+                                (and (not (memq b before))
+                                     (eq (buffer-local-value 'major-mode b) 'message-mode)))
+                              (buffer-list)))))))
 
 (provide 'romacs-mail-compose-tests)
 ;;; romacs-mail-compose-tests.el ends here

@@ -760,7 +760,12 @@ type detected."
 		    (mml--unquote-buffer)))))
 	      (if (setq encoding (cdr (assq 'encoding cont)))
 		  (setq encoding (intern (downcase encoding))))
-	      (setq encoding (mm-encode-buffer type encoding))
+	      ;; Preserve raw bytes for `raw=t' text parts without LF->CRLF rewriting.
+	      (setq encoding (mm-encode-buffer
+			      (if (and raw (string-match-p "\\`text/" type))
+				  "application/octet-stream"
+				type)
+			      encoding))
 	      (setq coded (decode-coding-string (buffer-string) 'us-ascii)))
 	    (mml-insert-mime-headers cont type charset encoding nil)
 	    (insert "\n" coded))))

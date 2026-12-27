@@ -438,7 +438,9 @@ ADMIT is checked before the fetch goes out."
                 (require 'romacs-mail-commands)
                 (romacs-mail-with-attachments
                  msg (lambda (m paths)
-                       (let ((romacs-agent-mail--forward-paths paths)) (funcall on-msg m)))
+                       (condition-case failure
+                           (let ((romacs-agent-mail--forward-paths paths)) (funcall on-msg m))
+                         ((error quit) (funcall on-err (error-message-string failure)))))
                  on-err))
                (t (funcall on-msg msg)))))
      on-err admit)))
@@ -470,11 +472,12 @@ ADMIT is checked before the fetch goes out."
         romacs-agent-mail--rpc-timeout
         (lambda (resolve reject waiting-p)
           (cl-flet ((finish (orig-msg)
-                      (let* ((buf (romacs-agent-mail--build-compose mode arguments orig-msg))
-                             (summary (romacs-agent-mail--compose-summary buf)))
-                        (when show (romacs-display-buffer-beside buf))
-                        (puthash "shown" (if show t :false) summary)
-                        (funcall resolve summary))))
+                      (when (funcall waiting-p)
+                        (let* ((buf (romacs-agent-mail--build-compose mode arguments orig-msg))
+                               (summary (romacs-agent-mail--compose-summary buf)))
+                          (when show (romacs-display-buffer-beside buf))
+                          (puthash "shown" (if show t :false) summary)
+                          (funcall resolve summary)))))
             (if (equal mode "compose")
                 (finish nil)
               (romacs-agent-mail--fetch-target-message arguments #'finish reject waiting-p (equal mode "forward")))))
