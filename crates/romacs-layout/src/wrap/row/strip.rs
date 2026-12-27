@@ -48,8 +48,8 @@ impl Grid<'_> {
         let pad = self.shape.pad.within((width - self.cell).max(0.0));
         let width = width - f32::from(pad.right);
         Context {
-            x0: pad.left.into(), width, last_x: width - self.mark, shift: 0.0, dollar: 0.0,
-            glyphs_mark: true, special: '…', left_glyph: '…', mode: Mode::Truncate,
+            x0: pad.left.into(), width, last_x: width, shift: 0.0, dollar: 0.0,
+            glyphs_mark: false, special: '…', left_glyph: '…', mode: Mode::Truncate,
             rare: self.outer.rare.as_ref().and_then(|rare| crate::wrap::Rare::of(None, rare.ghosts.clone())),
             room: Room { spacing: self.outer.room.spacing, ..Room::default() }, ..self.outer.clone()
         }
@@ -105,11 +105,9 @@ impl Walk<'_> {
             for (i, (range, line)) in ranges.iter().zip(&mut lines).enumerate() {
                 let end = ranges.get(i + 1).map_or(tile.bytes.end, |next| next.start);
                 let at = point.filter(|p| (range.start..end).contains(p)).map(|p| p.min(range.end) - range.start);
-                let mut walk = Walk { line, context: &context, faces: self.faces, fonts: self.fonts.reborrow() };
-                let start = first(line);
                 let mut ops = vec![];
                 let ask = Ask { point: at, ops: Some(&mut ops), ..Ask::default() };
-                let Walked::Row { row, point: cursor, .. } = walk.row(&walk.standing(&start, false), &start, ask)? else { unreachable!() };
+                let Walked::Row { row, point: cursor, .. } = self.band(line, &context, grid.mark, ask)? else { unreachable!() };
                 heights[i] = heights[i].max(row.height);
                 if let Some(mut cursor) = cursor {
                     (cursor.offset, cursor.rect.2) = cursor.cursor(&row, &context);
@@ -122,6 +120,22 @@ impl Walk<'_> {
             tiles.push(tile);
         }
         Ok(Bands { heights, point: result, tiles })
+    }
+
+    /// Try the full width first. Only a band that overflows has to
+    /// give up space to the ellipsis. Use that same limit for clicks.
+    fn band(&mut self, line: &LineText, context: &Context, mark: f32, mut ask: Ask) -> Result<Walked, String> {
+        let start = first(line);
+        let mut walk = Walk { line, context, faces: self.faces, fonts: self.fonts.reborrow() };
+        let from = walk.standing(&start, false);
+        let trial = Ask { point: ask.point, ops: ask.ops.as_deref_mut(), ..Ask::default() };
+        let result = walk.row(&from, &start, trial)?;
+        if !matches!(&result, Walked::Row { row, .. } if row.truncated) {
+            return if ask.goal.is_some() { walk.row(&from, &start, ask) } else { Ok(result) };
+        }
+        if let Some(ops) = &mut ask.ops { ops.clear(); }
+        let marked = Context { last_x: context.width - mark, glyphs_mark: true, ..context.clone() };
+        Walk { context: &marked, ..walk }.row(&from, &start, ask)
     }
 
     fn tile_hit(&mut self, strip: &Strip, grid: &Grid, goal: Goal) -> Result<usize, String> {
@@ -143,10 +157,8 @@ impl Walk<'_> {
         }
         let line = &strip.lines[tiles[..n].iter().map(Vec::len).sum::<usize>() + band];
         let context = grid.context(tile.width);
-        let mut walk = Walk { line, context: &context, faces: self.faces, fonts: self.fonts.reborrow() };
-        let start = first(line);
         let ask = Ask { goal: Some(Goal::Window(x - tile.x)), ..Ask::default() };
-        let hit = match walk.row(&walk.standing(&start, false), &start, ask)? {
+        let hit = match self.band(line, &context, grid.mark, ask)? {
             Walked::At(pen) => pen.state.at,
             Walked::Row { .. } => line.len(),
         };
@@ -161,7 +173,9 @@ fn first(line: &LineText) -> Restart {
 
 impl Tile {
     fn position(&self, mut p: Pointed, outer: &Context, start: usize, at_eol: bool) -> Pointed {
-        p.rect.1 = p.rect.1.min(self.width);
+        // A full line leaves only the edge for its end cursor.
+        let room = if p.cell.is_none() { (self.width - p.rect.0).max(1.0) } else { self.width };
+        p.rect.1 = p.rect.1.min(room).min(self.width);
         let x = self.x + p.rect.0.clamp(0.0, self.width - p.rect.1);
         p.rect.0 = x;
         p.room = Spacing::default();

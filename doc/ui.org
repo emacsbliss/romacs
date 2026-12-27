@@ -918,7 +918,8 @@ The slots still share all the available width.
 =:rows= reserves that many lines inside each tile, one by default.  A run
 of characters marked =romacs-tile-break= separates successive lines.
 Short tiles keep the space of the missing lines.  Each line has its own
-text direction and truncates with an ellipsis.
+text direction.  Only a line wider than the space inside the padding
+loses text to an ellipsis.
 
 =C-a= and =C-e= go to the ends of the tile's source line, even beyond an
 ellipsis.  Repeating them or using =beginning-of-visual-line= and
