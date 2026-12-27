@@ -46,6 +46,39 @@
 
 (setq keymap-popup-backend #'keymap-popup-backend-side-window) ; A batch run draws no layers.
 
+(defun romacs-mail-seen-tests--replace-tree-fetch ()
+  "Refresh before the pending tree fetch answers and wait for the replacement."
+  (should (romacs-mail-view-asked-p "tree"))
+  (romacs-mail-tree-refresh)
+  (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "tree"))))))
+
+(ert-deftest romacs-mail-seen-tree-refresh-during-reopen ()
+  "A replacement fetch draws the whole thread after reopening clears the filter."
+  (romacs-mail-e2e--with-seeded-tree root
+    (let ((tree (current-buffer)))
+      (romacs-mail-tree-filter "tag:unread")
+      (should (= 1 (length romacs-mail-tree--visible)))
+      (should (eq tree (romacs-mail-tree romacs-mail-tree--thread-id)))
+      (romacs-mail-seen-tests--replace-tree-fetch)
+      (should-not (romacs-mail-tree--filter))
+      (should (= 2 (length romacs-mail-tree--visible))))))
+
+(ert-deftest romacs-mail-seen-tree-refresh-during-search-open ()
+  "Only the opening selects the newest hit.  A refresh gives no leave to act."
+  (romacs-mail-e2e--with-seeded-tree root
+    (should (equal "e2e-root-1" (romacs-mail-place-tests--here)))
+    (romacs-mail-point-seen)
+    (romacs-mail-tree romacs-mail-tree--thread-id "subject:alpha")
+    (romacs-mail-seen-tests--replace-tree-fetch)
+    (should (equal "e2e-reply-1" (romacs-mail-place-tests--here)))
+    (should-error (romacs-mail-point) :type 'user-error)
+    (romacs-mail-tree-previous-matching)
+    (romacs-mail-point-seen)
+    (romacs-mail-tree-refresh)
+    (romacs-mail-seen-tests--replace-tree-fetch)
+    (should (equal "e2e-root-1" (romacs-mail-place-tests--here)))
+    (should (romacs-mail-point))))
+
 ;;; Tags
 
 (ert-deftest romacs-mail-seen-refresh-during-open-marks-once ()

@@ -141,13 +141,13 @@ tree has not read it, or found it gone."
     (if (cdr names) (vconcat names) (car names))))
 
 (defun romacs-mail-tree--fetch (&optional first)
-  "Fetch this tree's rows; FIRST selects the opening row."
-  (let ((query romacs-mail-tree--query))
+  "Select the opening row on FIRST or a refresh replacing that fetch."
+  (let ((query romacs-mail-tree--query) (first (or first (romacs-mail-view-asked-p "tree" 'open))))
     (romacs-mail-view-request
-     "tree" (apply #'romacs-agent-rpc-object
-                   "thread" (romacs-mail-tree--names)
+     "tree" (apply #'romacs-agent-rpc-object "thread" (romacs-mail-tree--names)
                    (and query (list "query" query "utc_offset" (romacs-mail-utc-offset))))
-     (lambda (result err) (romacs-mail-tree--take result err first query)))))
+     (lambda (result err) (romacs-mail-tree--take result err first query))
+     nil nil (and first 'open))))
 
 (defun romacs-mail-tree--take (result err first query)
   "Show the reply RESULT, or say ERR; FIRST and QUERY as `-take-reply' has them."

@@ -29,9 +29,10 @@ request's method, or says too which of several of one method it is.")
   "Take no reply to what this view last asked by KEY."
   (setf (alist-get key romacs-mail-view--asked nil t #'equal) nil))
 
-(defun romacs-mail-view-asked-p (method)
-  "Whether this view waits for the answer to what it last asked by METHOD."
-  (and (assoc method romacs-mail-view--asked) t))
+(defun romacs-mail-view-asked-p (method &optional purpose)
+  "Whether this view awaits METHOD, for PURPOSE if given."
+  (when-let* ((request (alist-get method romacs-mail-view--asked nil nil #'equal)))
+    (or (null purpose) (eq purpose (car request)))))
 
 (defun romacs-mail--cancel (conn id)
   "Have the daemon at CONN stop work on the search ID, nil when none was sent."
@@ -46,12 +47,13 @@ request's method, or says too which of several of one method it is.")
     (romacs-mail-view-forget "search")
     (romacs-mail--cancel (car asked) (cdr asked))))
 
-(defun romacs-mail-view-request (method params callback &optional key dropped)
+(defun romacs-mail-view-request (method params callback &optional key dropped purpose)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
 A reply to a request before the last by KEY, METHOD unless given, or to a
 mode before this, is not for it: DROPPED, unless nil, gets that RESULT.
-A `search' before by KEY is cancelled."
-  (let* ((view (current-buffer)) (key (or key method)) (request (list key))
+A `search' before by KEY is cancelled.  PURPOSE is a symbol identifying
+what this request is for until it is answered or forgotten."
+  (let* ((view (current-buffer)) (key (or key method)) (request (list purpose))
          (before (cdr (alist-get key romacs-mail-view--asked nil nil #'equal))))
     (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
     (when (equal method "search") (romacs-mail--cancel (car before) (cdr before)))
