@@ -46,7 +46,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 `tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
 `romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-home-tests.el`, `...-identity-tests.el`,
-`...-search-field-tests.el`, `...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (`ROMACS_MAIL_PROGRAM`).
+`...-search-field-tests.el`, `...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (the helper beside the host or in `ROMACS_MAIL_PROGRAM`, never on `PATH`).
 
 ## Traps
 

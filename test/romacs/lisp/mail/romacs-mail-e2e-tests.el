@@ -93,11 +93,11 @@ On a busy machine an answer can come after the next question."
               (string-match-p "serve" (buffer-string))))))
 
 (defun romacs-mail-e2e--program ()
-  "Return the `romacs-mail' built with this host, never an installed one, or skip."
+  "Return the `romacs-mail' built with this host, never an installed one."
   (let ((prog (or (getenv "ROMACS_MAIL_PROGRAM") (let ((exec-path nil)) (romacs-mail--program)))))
     (if (romacs-mail-e2e--daemon-p prog)
         prog
-      (ert-skip "No romacs-mail beside this host: build it with -p romacs-mail"))))
+      (error "No romacs-mail beside this host or in ROMACS_MAIL_PROGRAM: build it with -p romacs-mail"))))
 
 (defmacro romacs-mail-e2e--with-daemon (mail-root allow-rcpt &rest body)
   "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT.

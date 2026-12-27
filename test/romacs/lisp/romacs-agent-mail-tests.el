@@ -141,12 +141,12 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
            "Are we still meeting Saturday morning at the trailhead?\r\n")))
 
 (defun romacs-agent-mail-tests--program ()
-  "Return the `romacs-mail' daemon executable path, or skip the current test."
+  "Return the `romacs-mail' built with this host, never an installed one."
   (require 'romacs-mail)
-  (let ((prog (or (getenv "ROMACS_MAIL_PROGRAM") (romacs-mail--program))))
+  (let ((prog (or (getenv "ROMACS_MAIL_PROGRAM") (let ((exec-path nil)) (romacs-mail--program)))))
     (if (and (stringp prog) (file-executable-p prog))
         prog
-      (ert-skip "romacs-mail daemon binary not found"))))
+      (error "No romacs-mail beside this host or in ROMACS_MAIL_PROGRAM: build it with -p romacs-mail"))))
 
 (defmacro romacs-agent-mail-tests--with-daemon (mail-root allow-rcpt &rest body)
   "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT."
