@@ -3,6 +3,7 @@
 //! -- FILE::` runs one file. A new file adds its line here, which
 //! `tools/lib/test_modules.py` holds to the directory.
 
+mod accent_tests;
 mod find_tests;
 mod identity_tests;
 mod index_recovery_tests;

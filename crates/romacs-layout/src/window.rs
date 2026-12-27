@@ -81,11 +81,45 @@ impl<'a> Pass<'a> {
         }
     }
 
+    fn begin(snapshot: &'a WindowSnapshot, paint: &Paint, kept: &mut Kept) -> Result<Option<Self>, String> {
+        if matches!(paint, Paint::Cursor(_)) && let Some(pass) = Self::cursor(snapshot, kept)? {
+            return Ok(Some(pass));
+        }
+        if validate(snapshot)? { return Ok(None); }
+        let head = snapshot.text.utf8[..snapshot.start_byte].rfind('\n').map_or(0, |at| at + 1);
+        Ok(Some(Self::new(snapshot, head)))
+    }
+
+    /// A retained frame already validated the text, face runs and
+    /// geometry. Only the new point needs a boundary check.
+    fn cursor(snapshot: &'a WindowSnapshot, kept: &mut Kept) -> Result<Option<Self>, String> {
+        let Some(hit) = kept.cache.published(snapshot) else { return Ok(None) };
+        if hit.window_start != snapshot.start_byte { return Ok(None); }
+        if !snapshot.text.utf8.is_char_boundary(snapshot.point_byte) { return Err("invalid cursor byte".into()); }
+        let (key, start, end) = (hit.key, hit.start, hit.end);
+        let mut pass = Self::new(snapshot, hit.from);
+        pass.slots.extend_from_slice(&hit.slots);
+        let newline = end < snapshot.text.utf8.len();
+        let line = Seen { key, rtl: kept.cache.line(key).rtl(), start, end, newline, slots: (0, pass.slots.len()) };
+        // Keep the visible lines above the cached one in their normal order.
+        while pass.lines.at() < start {
+            if pass.line(pass.seen.len(), kept)?.is_none() { return Ok(None); }
+        }
+        pass.seen.push(line);
+        pass.lines.after(end);
+        Ok(Some(pass))
+    }
+
     /// Line N from the window start's line, read now if not yet.
     fn line(&mut self, n: usize, kept: &mut Kept) -> Result<Option<Seen>, String> {
         while self.seen.len() <= n {
             if !self.lines.next(&mut self.view, &mut self.table, kept.faces, kept.fonts)? { return Ok(None); }
             let seen = see(&self.view, self.snapshot, &mut self.slots, kept)?;
+            // A retained frame can get equal text in a new publication.
+            // A cursor miss must bind that publication too.
+            if (seen.start..=seen.end).contains(&self.snapshot.point_byte) {
+                kept.cache.publish(self.snapshot, seen.key, self.from, seen.start..seen.end, &self.view.indexes);
+            }
             self.seen.push(seen);
         }
         Ok(Some(self.seen[n]))
@@ -232,7 +266,6 @@ struct View {
 struct Frame {
     body_height: f32,
     geom: WrapGeom,
-    point_line: usize,
 }
 
 /// SNAPSHOT's checks before anything is laid out; true for a window
@@ -355,20 +388,16 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
         [snapshot.chrome.left_fringe, snapshot.chrome.right_fringe], snapshot.chrome.line_glyphs,
         &default, kept,
     );
-    // Point's line uses the horizontal scroll of point's row.
-    let point_line = snapshot.text.utf8[..snapshot.point_byte].rfind('\n').map_or(0, |at| at + 1);
-    Ok((Frame { body_height, geom, point_line }, header, default.metrics))
+    Ok((Frame { body_height, geom }, header, default.metrics))
 }
 
 /// Lay SNAPSHOT's window out and report its rows (`WindowEnd`), painting
 /// as PAINT says at OX, TOP with ink reaching into PADDING beside its box.
 pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kept: &mut Kept, (ox, top): (f32, f32), padding: ink::Room,
                             cursor: Option<(bool, Color)>) -> Result<WindowEnd, String> {
-    if validate(snapshot)? {
+    let Some(mut pass) = Pass::begin(snapshot, &paint, kept)? else {
         return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
-    }
-    let line_start = snapshot.text.utf8[..snapshot.start_byte].rfind('\n').map_or(0, |at| at + 1);
-    let mut pass = Pass::new(snapshot, line_start);
+    };
     let published = match &mut paint {
         Paint::Whole(frame, next) => Some(pass.publish(frame, **next, kept)?),
         Paint::No | Paint::Cursor(_) => None,
@@ -446,7 +475,7 @@ fn window_metrics(pass: &mut Pass, index: usize, published: Option<&[Metrics]>, 
 
 /// The context SEEN's line is laid out in for this window.
 fn context_of(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, seen: &Seen, kept: &mut Kept) -> Result<Context, String> {
-    let shift = px::of(if seen.start == frame.point_line { snapshot.hscroll.point_row } else { snapshot.hscroll.rows });
+    let shift = px::of(if (seen.start..=seen.end).contains(&snapshot.point_byte) { snapshot.hscroll.point_row } else { snapshot.hscroll.rows });
     // A slot whose face no character of the window shows in answers no
     // metrics; only a line with a slot that shows no character can have one.
     let mut ghosts = None;

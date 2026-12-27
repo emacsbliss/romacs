@@ -1133,7 +1133,7 @@ That is, remove a non kept file from the recent list."
 (defun recentf--matches (files filter)
   "Those of FILES whose names FILTER matches, as in any list
 \(`romacs-match-rows')."
-  (mapcar #'car (romacs-match-rows (mapcar #'list files) filter '(0))))
+  (mapcar #'car (romacs-match-rows (mapcar #'list files) filter '(0) nil nil t)))
 
 (defun recentf--elements (files filter)
   "The menu elements a list of FILES shows, those matching FILTER.

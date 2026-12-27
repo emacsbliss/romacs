@@ -44,7 +44,9 @@ ELSEWHERE = {
 # ran and whether any failed. A skipped test did not run, one with a skipped subtest did, and a file that
 # cannot be loaded has a failure but no test.
 CHILD = '''
-import json, os, sys, unittest
+import json, os, signal, sys, unittest
+# Background shells can leave SIGINT ignored across exec, even in programs a test starts.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 report, name = sys.argv[1:]
 sys.argv[1:], sys.path[0] = [name], os.getcwd()
 

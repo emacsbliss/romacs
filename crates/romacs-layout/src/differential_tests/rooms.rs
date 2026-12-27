@@ -19,7 +19,7 @@ pub(super) fn chip(bytes: std::ops::Range<usize>, room: BoxRoom) -> Block {
 /// Plain TEXT from its start in a wide window.
 pub(super) fn plain(text: &str) -> WindowSnapshot {
     let mut window = snapshot(&mut Rng(5), 1);
-    (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: text.into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);
+    (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: text.into(), face_runs: vec![], raw: vec![], extends: vec![] }.into(), 0, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
     (window.hscroll, window.vscroll_px, window.width, window.wrap) = (Hscroll::default(), 0, 800, LineWrap::Window);
     window
@@ -114,7 +114,7 @@ fn boxes_on_a_long_line_lie_as_whole_through_edits() {
     let mut window = snapshot(&mut Rng(41), 1);
     (window.hscroll, window.height, window.width, window.start_byte, window.point_byte, window.vscroll_px) = (Hscroll::default(), 700, 600, 0, 0, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
-    window.text = TextSlice { utf8: "some words of a reply ".repeat(60), face_runs: vec![], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: "some words of a reply ".repeat(60), face_runs: vec![], raw: vec![], extends: vec![] }.into();
     let pad = Sides { left: 9, top: 4, right: 9, bottom: 4 };
     window.blocks = (0..12).map(|at| chip(at * 100 + 45..at * 100 + 63, BoxRoom { pad, gap: pad })).collect();
     for step in 0..12u64 {

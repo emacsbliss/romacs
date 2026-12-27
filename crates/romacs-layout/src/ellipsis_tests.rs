@@ -30,7 +30,7 @@ fn ellipsis_from(family: &str) -> Arc<FontsetState> {
 
 fn frame(utf8: &str, family: &str, fontsets: Arc<FontsetState>) -> FrameSnapshot {
     let snapshot = WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
-        id: 1, width: 300, height: 100, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1, text: text(utf8),
+        id: 1, width: 300, height: 100, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1, text: text(utf8).into(),
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),
         stretches: vec![], images: vec![], wrap_flips: vec![], strips: vec![], prefixes: vec![], spacing: romacs_layout_input::Spacing::default(), blocks: vec![], films: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face(family)].into() };
@@ -59,7 +59,7 @@ fn ellipsis_family(frame: &FrameGlyphBuffer) -> String {
 fn measure(engine: &mut LayoutEngine, snapshot: &FrameSnapshot) -> Vec<(u32, u32)> {
     let window = &snapshot.windows[0].snapshot;
     let input = MeasureInput { font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(),
-        fontsets: snapshot.fontsets.clone(), no_font: NoFont::default(), faces: window.faces.clone(), text: window.text.clone() };
+        fontsets: snapshot.fontsets.clone(), no_font: NoFont::default(), faces: window.faces.clone(), text: window.text.clone().into() };
     engine.measure(&input, &OneColumn).unwrap().glyphs
 }
 

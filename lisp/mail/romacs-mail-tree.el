@@ -15,7 +15,6 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'keymap-popup)
-(require 'romacs-mail)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
@@ -23,6 +22,7 @@
 (require 'romacs-mail-show)
 (require 'romacs-mail-tree-format)
 (require 'romacs-mail-tree-rows)
+(require 'romacs-mail-view)
 (require 'romacs-list-rows)
 
 (declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
@@ -361,7 +361,7 @@ Falls back to TREE's row at point when ID is nil."
 
 (defun romacs-mail-tree--at-point ()
   "The row at point, as `romacs-mail-point-function' gives it."
-  (when-let* ((id (romacs-mail-tree--id-at-point)) (row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
+  (when-let* ((id (plist-get (romacs-list-row) :id)) (row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
     (list id row (concat (romacs-mail-tree--name row) ", " (gethash "subject" row)))))
 
 (defun romacs-mail-tree--view-context ()

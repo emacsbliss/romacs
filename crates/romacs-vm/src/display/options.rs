@@ -7,6 +7,16 @@ use romacs_display_protocol::px;
 use romacs_face::{LispGraph, NodeView};
 use romacs_layout_input::{BandStretches, CursorKinds, FaceHandle, FrameChrome, Hscroll, Row, TextSlice, UnderlineRules, WindowSnapshot};
 
+/// Only a reason to try the publication. Its bytes may be stale and
+/// AT need not even be a character boundary in them.
+fn long_line_at(bytes: &[u8], at: usize) -> bool {
+    let min = romacs_layout_input::Publication::MIN;
+    let left = at.saturating_sub(min);
+    let Some(before) = bytes.get(left..at) else { return false };
+    let start = memchr::memrchr(b'\n', before).map_or(left, |i| left + i + 1);
+    bytes.get(at..start + min).is_some_and(|rest| !rest.contains(&b'\n'))
+}
+
 impl Vm {
     /// BUFFER's text as display reads it, a unibyte buffer's through its
     /// mirror (`mirror_shown` brings that up to date).
@@ -407,6 +417,36 @@ impl Vm {
         self.window_mut(window)?.viewport.current = true;
         Ok(())
     }
+    /// One validity check for both cursor redisplay and motion.
+    pub(super) fn published_key(&mut self, id: u64, window: Value, width: u32, height: u32) -> Result<Option<super::ShownKey>> {
+        let Some(key) = self.shown_key_if_headed(id, window, width, height)? else { return Ok(None) };
+        let current = self.display_state.shown.get(&id).is_some_and(|s| {
+            s.key == key && s.reported_start == key.start && s.text_revision == self.text_revision(key.buffer)
+        });
+        Ok((current && self.read_as_published(id)).then_some(key))
+    }
+
+    /// A plain query may borrow complete lines of the last paint. A
+    /// substituted or clipped view has a different coordinate system.
+    pub(crate) fn motion_publication(&mut self, window: Value, size: (u32, u32), table: Option<&TableRef>, q: romacs_layout_input::Query)
+        -> Result<Option<(std::sync::Arc<WindowSnapshot>, usize)>> {
+        use romacs_layout_input::Query;
+        let Some(table) = table else { return Ok(None) };
+        let (Query::Rows { from: pos, .. } | Query::RowEnd { from: pos, .. }
+            | Query::PositionAt { row_start: pos, .. } | Query::XOf { pos }) = q else { return Ok(None) };
+        let id = self.window(window)?.id;
+        let state = &self.display_state;
+        let Some(old) = state.previous.get(&id) else { return Ok(None) };
+        if old.text.utf8.len() < romacs_layout_input::Publication::MIN || old.wrap == romacs_layout_input::LineWrap::Truncate
+            || !pos.checked_sub(state.base(id)).is_some_and(|at| long_line_at(old.text.utf8.as_bytes(), at))
+            || state.segments(id).is_some() || !old.blocks.is_empty()
+            || state.shown.get(&id).is_none_or(|s| s.region.is_some() || s.table != table.id()) {
+            return Ok(None);
+        }
+        let Some(_) = self.published_key(id, window, size.0, size.1)? else { return Ok(None) };
+        let state = &self.display_state;
+        Ok(Some((state.previous[&id].clone(), state.base(id))))
+    }
     /// Lay out WINDOW as it paints itself (with its bands and vertical scroll),
     /// returning its `WindowEnd` and `ShownText`. None without a layout host
     /// or until a host lays frames out (paint's path).
@@ -429,11 +469,12 @@ impl Vm {
             underline_rules: UnderlineRules::default(),
             band_stretches: BandStretches { header_line: header_stretches, mode_line: mode_stretches }, header_line_rule,
             id, width, height, start_byte: shown.start_byte, point_byte: shown.point_byte, buffer_version: 0,
-            text: std::mem::replace(&mut shown.text, empty), mode_line, mode_line_face, header_line, header_line_face,
+            text: std::mem::replace(&mut shown.text, empty).into(), mode_line, mode_line_face, header_line, header_line_face,
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             spacing: self.window_spacing(window, buffer)?, cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
-            strips: std::mem::take(&mut shown.strips), prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: None, chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
+            strips: std::mem::take(&mut shown.strips),
+            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: None, chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
         };
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,
@@ -448,7 +489,7 @@ impl Vm {
         let snap = frame.windows.into_iter().next().ok_or("layout host laid out no window")?.snapshot;
         let snap = std::sync::Arc::unwrap_or_clone(snap);
         shown.strips = snap.strips;
-        (shown.text, shown.stretches, shown.images, shown.wrap_flips, shown.prefixes, shown.films) = (snap.text, snap.stretches, snap.images, snap.wrap_flips, snap.prefixes, snap.films);
+        (shown.text, shown.stretches, shown.images, shown.wrap_flips, shown.prefixes, shown.films) = (snap.text.into(), snap.stretches, snap.images, snap.wrap_flips, snap.prefixes, snap.films);
         Ok(Some((end, shown)))
     }
     /// Whether `lay_out_window` lays WINDOW out.

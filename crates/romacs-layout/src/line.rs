@@ -505,6 +505,13 @@ impl<'a> Lines<'a> {
             extend: text.extends.partition_point(|e| e.byte < from) }
     }
 
+    /// Continue after a line supplied by the cache, seeking the first
+    /// overlapping run instead of consuming the preceding runs.
+    pub(crate) fn after(&mut self, end: usize) {
+        if end == self.snapshot.text.utf8.len() { self.done = true; }
+        else { *self = Self::from(self.snapshot, end + 1); }
+    }
+
     /// Read the next line into VIEW, its faces realised through TABLE;
     /// false after the line the text ends in.
     pub(crate) fn next(&mut self, view: &mut LineView, table: &mut Table, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<bool, String> {

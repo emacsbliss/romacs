@@ -70,7 +70,7 @@ pub fn frame_metrics(face: &Face) -> Result<(u32, u32), String> {
 fn metrics_snapshot(face: &Face) -> WindowSnapshot {
     WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
         id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 0,
-        text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }, mode_line: None,
+        text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }.into(), mode_line: None,
         mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], strips: vec![], prefixes: vec![], spacing: romacs_layout_input::Spacing::default(), blocks: vec![], films: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()].into(),
     }

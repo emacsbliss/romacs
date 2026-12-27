@@ -49,7 +49,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
 fn window_faces(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver,
                 face_base: u32, no_font: &NoFont) -> Result<(Vec<Metrics>, Glyphless), String> {
     let bands = [(&snapshot.header_line, snapshot.header_line_face), (&snapshot.mode_line, snapshot.mode_line_face)];
-    let mut slices = vec![(&snapshot.text, 0)];
+    let mut slices = vec![(&*snapshot.text, 0)];
     slices.extend(bands.iter().filter_map(|(band, face)| Some(((*band).as_ref()?, face.0))));
     let mut face_text = face_text(snapshot.faces.len(), &slices)?;
     for run in &snapshot.prefixes {

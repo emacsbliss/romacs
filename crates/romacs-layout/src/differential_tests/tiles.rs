@@ -35,7 +35,7 @@ fn page(seed: u64) -> WindowSnapshot {
         text.push('\n');
     }
     if rng.chance(50) { text.push_str("End"); }
-    page.text = TextSlice { face_runs: runs(&mut rng, &text, page.faces.len()), utf8: text, raw: vec![], extends: vec![] };
+    page.text = TextSlice { face_runs: runs(&mut rng, &text, page.faces.len()), utf8: text, raw: vec![], extends: vec![] }.into();
     page.width = *rng.pick(&[1212, 558, 320, 100]);
     page.start_byte = if rng.chance(30) { page.strips[0].start } else { 0 };
     page.line_numbers = None;

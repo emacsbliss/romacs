@@ -4,7 +4,9 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-mail)
 (require 'romacs-mail-search-state)
+(require 'romacs-mail-view)
 
 (defun romacs-mail-search-state-tests--after (steps)
   "The state after STEPS, from that of a preview: each (EVENT . ARGUMENTS), or a
@@ -141,6 +143,41 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
            (state (romacs-mail-search-state-adopted (romacs-mail-search-state-tests--after steps) query base filter)))
       (should (equal (list steps (and state (list (romacs-mail-search-state-base state) (romacs-mail-search-state-shown state))))
                      (list steps (and adopted (list base (list query filter nil)))))))))
+
+;; Red when each key's search is worked through before the last one's.
+(ert-deftest romacs-mail-search-of-the-last-key-gives-up-that-before ()
+  (let* ((conn (romacs-mail--conn-make :hello (romacs-agent-rpc-object "capabilities" ["search" "cancel"])))
+         (romacs-mail--conn conn) (sent nil) (shown nil))
+    (cl-letf (((symbol-function 'romacs-mail--socket-live-p) #'always)
+              ((symbol-function 'romacs-agent-rpc-send)
+               (lambda (_rpc request)
+                 (push (list (gethash "id" request) (gethash "method" request) (gethash "id" (gethash "params" request))) sent))))
+      (romacs-mail--ready conn)
+      (cl-flet ((ask (key) (romacs-mail-view-request "search" (romacs-agent-rpc-object) (lambda (&rest _) (push key shown))))
+                (answered (id) (romacs-mail--receive conn (romacs-agent-rpc-object "id" id "result" (romacs-agent-rpc-object)))))
+        (setq sent nil)
+        (with-temp-buffer
+          (ask 'k) (ask 'ka)
+          (should (equal (mapcar #'cadr sent) '("search" "cancel" "search")))
+          (pcase-let ((`((,last "search" ,_) (,_ "cancel" ,cancelled) (,first "search" ,_)) sent))
+            (should (equal cancelled first))
+            (answered first)
+            (should-not shown)
+            (answered last)
+            (should (equal shown '(ka))))
+          ;; That one was answered: there is nothing to give up.
+          (setq sent nil)
+          (ask 'kaf)
+          (should (equal (mapcar #'cadr sent) '("search"))))
+        ;; The daemon can give up nothing else.
+        (setq sent nil)
+        (with-temp-buffer
+          (dotimes (_ 2) (romacs-mail-view-request "tree" (romacs-agent-rpc-object) #'ignore)))
+        (should (equal (mapcar #'cadr sent) '("tree" "tree")))
+        ;; Nor is another view's.
+        (setq sent nil)
+        (with-temp-buffer (ask 'other))
+        (should (equal (mapcar #'cadr sent) '("search")))))))
 
 (provide 'romacs-mail-search-state-tests)
 ;;; romacs-mail-search-state-tests.el ends here

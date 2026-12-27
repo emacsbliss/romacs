@@ -382,7 +382,7 @@ land, drop and next actions in the change view."
   (let ((tip (if-let* ((branch (vc-review--branch-of row))) (list :branch branch)
                (list :revisions (list (vc-review--row-commit row)))))
         (base (if (plist-get row :trunk-id) (list :exclude-branch trunk) (list :exclude (list trunk)))))
-    (vc-log-graph--show nil root (append tip base) (vc-review--title trunk row) t)))
+    (vc-log-graph--show nil root (append tip base) (vc-review--title trunk row))))
 
 (defun vc-review-log ()
   "Show the log graph of the row's branch since it left the trunk."

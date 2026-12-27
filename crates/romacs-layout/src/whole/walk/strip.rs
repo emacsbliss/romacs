@@ -30,7 +30,7 @@ fn subwindow(source: &WindowSnapshot, bytes: Range<usize>, width: u32) -> Window
             utf8: text.utf8[bytes.clone()].into(), extends: vec![],
             face_runs: text.face_runs.iter().filter_map(|r| Some(FaceRun { bytes: extract(&r.bytes)?, face: r.face })).collect(),
             raw: text.raw.iter().copied().filter_map(local).collect(),
-        },
+        }.into(),
         width, height: 100_000, start_byte: 0, point_byte: source.point_byte.clamp(bytes.start, bytes.end) - bytes.start,
         bidi: bidi.with_inhibit_bpa(source.bidi.inhibit_bpa()).with_objects(source.bidi.objects().iter().filter_map(extract)),
         chrome: WindowChrome { line_glyphs: [Some('…'), None], ..WindowChrome::default() },

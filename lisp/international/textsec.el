@@ -24,13 +24,16 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'uni-confusable)
-(require 'ucs-normalize)
 (require 'idna-mapping)
 (require 'puny)
 (require 'mail-parse)
 (require 'url)
 
+(autoload 'ucs-normalize-NFD-string "ucs-normalize")
+(autoload 'ucs-normalize-NFC-string "ucs-normalize")
+(autoload 'ucs-normalize-NFKC-string "ucs-normalize")
+
+(defvar uni-confusable-table)
 (defvar textsec--char-scripts nil)
 
 ;;;###autoload
@@ -121,10 +124,10 @@ The return value is a symbol.
 Levels are (in decreasing order of restrictiveness) `ascii-only',
 `single-script', `highly-restrictive', `moderately-restrictive',
 `minimally-restrictive' and `unrestricted'."
-  (let ((scripts (textsec-covering-scripts string)))
+  (let* ((ascii (string-match "\\`[[:ascii:]]+\\'" string))
+         (scripts (unless ascii (textsec-covering-scripts string))))
   (cond
-   ((string-match "\\`[[:ascii:]]+\\'" string)
-    'ascii-only)
+   (ascii 'ascii-only)
    ((textsec-single-script-p string)
     'single-script)
    ((or (null (seq-difference scripts '(latin han hiragana katakana)))
@@ -206,6 +209,7 @@ characters belong to different decimal systems."
 This algorithm is described in:
 
   https://www.unicode.org/reports/tr39/#Confusable_Detection"
+  (require 'uni-confusable)
   (ucs-normalize-NFD-string
    (apply #'concat
           (seq-map (lambda (char)

@@ -2359,26 +2359,24 @@ of length zero has the same meaning as specifying nil."
 
 (defun define-translation-table (symbol &rest args)
   "Define SYMBOL as the name of translation table made by ARGS.
-This sets up information so that the table can be used for
-translations in a CCL program.
+Register the table for translation, including in CCL programs.
 
 If the first element of ARGS is a char-table whose purpose is
 `translation-table', just define SYMBOL to name it.  (Note that this
 function does not bind SYMBOL.)
 
-Any other ARGS should be suitable as arguments of the function
-`make-translation-table' (which see).
+A single function argument receives SYMBOL on first use by
+`translate-region' and should define and return the actual table.
+Other ARGS are passed to `make-translation-table'.
 
-This function sets properties `translation-table' and
-`translation-table-id' of SYMBOL to the created table itself and the
-identification number of the table respectively.  It also registers
-the table in `translation-table-vector'."
+Store the table and its index in `translation-table-vector' on
+SYMBOL as `translation-table' and `translation-table-id' respectively."
   (declare (indent defun))
-  (let ((table (if (and (char-table-p (car args))
-			(eq (char-table-subtype (car args))
-			    'translation-table))
-		   (car args)
-		 (apply 'make-translation-table args)))
+  (let ((table (cond ((and (char-table-p (car args))
+                           (eq (char-table-subtype (car args)) 'translation-table))
+                      (car args))
+                     ((and (null (cdr args)) (functionp (car args))) (car args))
+                     (t (apply 'make-translation-table args))))
 	(len (length translation-table-vector))
 	(id 0)
 	(done nil))
@@ -2420,6 +2418,7 @@ It returns the number of characters changed."
 	   (intern table))))
   (if (symbolp table)
       (let ((val (get table 'translation-table)))
+        (when (functionp val) (setq val (funcall val table)))
 	(or (char-table-p val)
 	    (error "Invalid translation table name: %s" table))
 	(setq table val)))

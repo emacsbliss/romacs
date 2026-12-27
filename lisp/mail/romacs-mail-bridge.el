@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'romacs-mail)
+(require 'romacs-mail-view)
 
 (declare-function romacs-mail-show--compute-body-data "romacs-mail-message" (msg &optional no-decrypt))
 (declare-function romacs-mail-show--body-key "romacs-mail-message" (msg))
