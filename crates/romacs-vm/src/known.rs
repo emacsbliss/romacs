@@ -569,6 +569,7 @@ known! {
     PaneHeaderDerived = "romacs-pane-header--derived",
     PreRedisplayFunction = "pre-redisplay-function",
     PreRedisplayFunctions = "pre-redisplay-functions",
+    PreRedisplayDefinition = "romacs--pre-redisplay-definition",
     RunPreRedisplayFunctions = "redisplay--pre-redisplay-functions",
     UpdateRegionHighlight = "redisplay--update-region-highlight",
     HighlightRegionFunction = "redisplay-highlight-region-function",
