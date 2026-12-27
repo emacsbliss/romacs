@@ -31,7 +31,6 @@
 (defvar romacs-mail-readonly)
 (defvar romacs-mail-accounts)
 (defvar romacs-mail--conn)
-(declare-function romacs-mail--program "romacs-mail" ())
 (declare-function romacs-mail--error "romacs-mail" (kind message))
 (declare-function romacs-mail--ready "romacs-mail" (conn))
 (defvar romacs-mail--was-connected)
@@ -140,18 +139,10 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
            "Date: Fri, 04 Dec 2026 12:00:00 +0000\r\n\r\n"
            "Are we still meeting Saturday morning at the trailhead?\r\n")))
 
-(defun romacs-agent-mail-tests--program ()
-  "Return the `romacs-mail' built with this host, never an installed one."
-  (require 'romacs-mail)
-  (let ((prog (or (getenv "ROMACS_MAIL_PROGRAM") (let ((exec-path nil)) (romacs-mail--program)))))
-    (if (and (stringp prog) (file-executable-p prog))
-        prog
-      (error "No romacs-mail beside this host or in ROMACS_MAIL_PROGRAM: build it with -p romacs-mail"))))
-
 (defmacro romacs-agent-mail-tests--with-daemon (mail-root allow-rcpt &rest body)
   "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT."
   (declare (indent 2) (debug t))
-  `(let* ((prog (romacs-agent-mail-tests--program))
+  `(let* ((prog (romacs-mail-e2e--program))
           (tmp (romacs-test-socket-directory "rmail-agent-e2e-"))
           (run-dir (expand-file-name "run" tmp))
           (data-dir (expand-file-name "data" tmp))

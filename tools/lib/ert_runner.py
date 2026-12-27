@@ -201,6 +201,9 @@ def host_environment(home, runtime_dir, binary, store, compiled=False):
     env.update(HOME=str(home), TMPDIR=str(home), XDG_RUNTIME_DIR=runtime_dir,
                ROMACS_TEST_RUNTIME_ROOT=runtime_dir,
                ROMACS_COMPILED_LISP='on' if compiled and store else 'off')
+    env.pop(MAIL_SETTING, None)
+    if named := mail_program():
+        env[MAIL_SETTING] = str(named)
     if store is None:
         env['ROMACS_WORLD'] = 'off'
         env.pop('ROMACS_WORLD_STORE', None)
@@ -321,24 +324,35 @@ def companion_rebuild(binary, packages=('romacs-mcp',)):
     return f'in the tree that built the host, cargo build --locked --profile {profile} -p {" -p ".join(packages)} --bins'
 
 
+def mail_program():
+    """The helper MAIL_SETTING names, wherever a suite runs, or None. An empty name is none."""
+    named = os.environ.get(MAIL_SETTING)
+    return Path(named).absolute() if named else None
+
+
+def runs(program):
+    return program.is_file() and os.access(program, os.X_OK)
+
+
 def companion_fault(files, binary):
     """Why FILES cannot run on the Romacs BINARY for want of the programs beside it, which
     building the editor alone does not build, or None. Found as `romacs-agent--found-program'
     finds them, but for MAIL: one on PATH is an installed Romacs's, and can be older than this Lisp."""
     if binary.name != HOST:
         return None
-    names = {p.name for p in files}
+    names, named = {p.name for p in files}, mail_program()
 
     def found(program):
         beside = binary.parent / program
         if program == MAIL:
-            named = os.environ.get(MAIL_SETTING) or beside
-            return named if os.access(named, os.X_OK) else None
-        return beside if os.access(beside, os.X_OK) else shutil.which(program)
+            return named or (beside if runs(beside) else None)
+        return beside if runs(beside) else shutil.which(program)
 
     missing = {program: names & suites for program, suites in COMPANION_SUITES.items()
                if names & suites and not found(program)}
-    if missing:
+    if named and not runs(named) and (needing := names & COMPANION_SUITES[MAIL]):
+        fault, packages = f'{MAIL_SETTING} names {named}, which is no program: unset it for the one beside the host', [MAIL]
+    elif missing:
         needing = set().union(*missing.values())
         lacking = [(package, place, [p for p in programs if p in missing]) for package, place, programs in COMPANION_PACKAGES]
         packages = [package for package, _, programs in lacking if programs]

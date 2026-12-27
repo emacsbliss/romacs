@@ -959,7 +959,7 @@ ERT-SCOREBOARD {"event":"done"}
         """A host that builds no world, and for a file says SAID after a failed test's report."""
         (self.home / 'said').write_text(f'{said}\n{self.REPORT}')
         return self.script(self.bin / name, f"""case "$*" in *--world-build*) exit 1;; esac
-echo ran >> '{self.ran}'
+echo "${{ROMACS_MAIL_PROGRAM-unset}}" >> '{self.ran}'
 cat '{self.home / 'said'}'
 exit 1""")
 
@@ -1021,6 +1021,20 @@ exit 1""")
         self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=str(installed)))
         self.script(self.bin / 'romacs-mail', 'exit 0')
         self.assert_ran(self.invoke(host, suite))
+
+    def test_a_mail_suite_is_given_the_helper_that_was_checked(self):
+        # Its host runs elsewhere, and to it an empty name is one.
+        host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
+        named = self.script(self.home / 'named', 'exit 0')
+        self.assert_refused(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=''), 'romacs-mail is neither beside', 'romacs-mail')
+        self.script(self.bin / 'romacs-mail', 'exit 0')
+        self.assert_refused(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=str(self.path)), f'{self.path}, which is no', 'romacs-mail')
+        relative = os.path.relpath(named, ROOT)
+        for setting, given in ((relative, str(ROOT / relative)), ('', 'unset')):
+            with self.subTest(setting=setting):
+                self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=setting))
+                self.assertEqual(self.ran.read_text().split(), [given])
+            self.ran.unlink(missing_ok=True)
 
     def test_tests_named_by_a_selector_run_without_a_companion(self):
         # One of them is of a build that lacks it.
