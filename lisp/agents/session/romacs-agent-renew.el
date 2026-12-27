@@ -169,19 +169,6 @@ A submitted journal entry still folds for an intentional resume."
   (when (romacs-agent--held-p session)
     (user-error "Session %s is renewing or rolling back already" (romacs-agent-title session))))
 
-(defun romacs-agent-renew--items (session events)
-  "The items of SESSION's conversation, its EVENTS (`romacs-agent-events'),
-for a brief: from its last renewal on, that renewal's brief first; with
-none, its whole thread, an imported transcript's part with it."
-  (if-let* ((tail (cl-loop for rest on events
-                           with last = nil
-                           when (eq (plist-get (car rest) :type) 'renewed) do (setq last rest)
-                           finally return last)))
-      (let ((brief (plist-get (car tail) :brief)))
-        (append (and (stringp brief) (not (string-blank-p brief)) (list (list :role 'context :text (string-trim brief))))
-                (romacs-agent-handoff-items (cdr tail))))
-    (romacs-agent-handoff-items (romacs-agent-handoff-thread session events))))
-
 (defun romacs-agent-renew--await (session token then)
   "Call THEN once SESSION's renew note is folded, while TOKEN holds it."
   (letrec ((waiter (lambda (seen event)
@@ -239,7 +226,8 @@ RENEWED means the turns counted may all precede the last renewal."
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
            (brief (if (plist-get target :clear) ""
-                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0))
+                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
+                               (not (eq (plist-get (romacs-agent-driver-state session) :rolled-back) 'cleared)))
                       (user-error "No transcript or summary for renewal. The conversation is unchanged"))
                     (romacs-agent-handoff-brief
                      (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
@@ -394,12 +382,12 @@ A worker VM reads the records to where they end now."
     ;; to the current one, even when an earlier run left a journal.
     (setf (romacs-agent-harness session) (intern (gethash "harness" manifest)))
     (if (romacs-agent--ring-host-p session)
-        (list nil (romacs-agent-handoff-native-items session) nil)
+        (list nil (romacs-agent-handoff-native-items session t) nil)
       (let* ((note (romacs-agent-renew--last-note session))
              (from (and note (romacs-agent-renew--place-of session (gethash "seq" note))))
              (events (romacs-agent-events session end from)))
         (list (romacs-agent-renew--compaction events)
-              (or (romacs-agent-renew--items session events)
+              (or (romacs-agent-handoff-conversation events session)
                   (and (not note) (romacs-agent-handoff-native-items session)))
               (and note t))))))
 

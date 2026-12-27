@@ -16,6 +16,8 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-state)
+(require 'romacs-agent-ring)
 (require 'seq)
 (require 'romacs-quantity)
 (require 'romacs-truncate)
@@ -124,8 +126,7 @@ every sender."
 (defun romacs-agent-handoff-items (events)
   "A thread's EVENTS (`romacs-agent-events') as a brief's items: each
 request (a delegated task's wake as context), each tool call started at
-the top, and each turn's reply: its end's text, else the last message it
-streamed (an imported transcript has no turn ends, only messages)."
+the top, and each turn's last complete message and any distinct result."
   (let ((items nil) (streamed nil) (reply nil))
     (cl-flet ((close-turn ()
                 (when (and reply (not (string-empty-p (string-trim reply))))
@@ -149,7 +150,9 @@ streamed (an imported transcript has no turn ends, only messages)."
           ('tool (when (and (eq (plist-get event :state) 'started) (not (plist-get event :parent)))
                    (push (list :role 'tool :text (romacs-agent-handoff-tool-line event)) items)))
           ('done (let ((text (plist-get event :text)))
-                   (when (and (stringp text) (not (string-empty-p text))) (setq reply text)))
+                   (when (and (stringp text) (not (string-empty-p text)))
+                     (when (and reply (not (equal reply text))) (close-turn))
+                     (setq reply text)))
                  (when streamed (setq reply (or reply (apply #'concat (reverse streamed)))))
                  (close-turn))))
       (close-turn))
@@ -158,7 +161,7 @@ streamed (an imported transcript has no turn ends, only messages)."
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
 
 (defun romacs-agent-handoff--transcript (harness transcript)
-  "Read TRANSCRIPT through HARNESS, keeping the first request with the latest turns."
+  "Read TRANSCRIPT through HARNESS, keeping the first and latest requests."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
     (append (and (cdr read)
@@ -173,12 +176,49 @@ JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
             (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session)) imported))
           journal-events))
 
-(defun romacs-agent-handoff-native-items (session)
-  "Read the current conversation through SESSION's transcript driver."
-  (when-let* ((harness (romacs-agent-harness session))
-              (find (romacs-agent--harness-get session :log-path))
-              (path (funcall find session)))
-    (romacs-agent-handoff-items (romacs-agent-handoff--transcript harness (list :path path)))))
+(defun romacs-agent-handoff-conversation (events &optional session)
+  "Take EVENTS from their last renewal or incoming handoff, its brief first.
+For a journal, SESSION supplies any imported history before the first turn."
+  (if-let* ((tail (cl-loop for rest on events
+                           with last = nil
+                           when (or (eq (plist-get (car rest) :type) 'renewed) (plist-get (car rest) :handoff))
+                           do (setq last rest)
+                           finally return last)))
+      (let* ((handoff (plist-get (car tail) :handoff))
+             (brief (or handoff (plist-get (car tail) :brief))))
+        (append (and (stringp brief) (not (string-blank-p brief)) (list (list :role 'context :text (string-trim brief))))
+                (romacs-agent-handoff-items (if handoff tail (cdr tail)))))
+    (romacs-agent-handoff-items (if session (romacs-agent-handoff-thread session events) events))))
+
+(defun romacs-agent-handoff--ring (session)
+  "Read the latest page of SESSION's live ring, including its log boundary."
+  (when (file-exists-p (romacs-agent-host-socket session))
+    (or (romacs-agent-ring-page (lambda (query then) (funcall then (romacs-agent--fetch-ring session query)))
+                                nil 200 #'identity)
+        (error "Could not read the latest turns from the session host"))))
+
+(defun romacs-agent-handoff--replay (session snap)
+  "Decode the records of SNAP still waiting for SESSION's transcript."
+  (let* ((copy (romacs-agent-replay-copy session nil (romacs-agent-harness session)))
+         (events nil)
+         (romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+    (when (plist-get snap :after)
+      (push '(:type gap :text "earlier live activity left out") events))
+    (dolist (record (plist-get snap :records))
+      (romacs-agent-replay-record copy record))
+    (nreverse events)))
+
+(defun romacs-agent-handoff-native-items (session &optional live)
+  "Read SESSION's current transcript and any LIVE turns beyond its end."
+  (let* ((snap (and live (romacs-agent-handoff--ring session)))
+         (meta (plist-get snap :meta))
+         (end (and meta (romacs-agent--value (gethash "logEnd" meta))))
+         (path (or (and meta (romacs-agent--value (gethash "logPath" meta)))
+                   (when-let* ((find (romacs-agent--harness-get session :log-path))) (funcall find session))))
+         (logged (and path (not (eql end 0))
+                      (romacs-agent-handoff--transcript (romacs-agent-harness session) (list :path path :size end))))
+         (tail (and snap (romacs-agent-handoff--replay session snap))))
+    (romacs-agent-handoff-conversation (append logged tail))))
 
 (provide 'romacs-agent-handoff)
 ;;; romacs-agent-handoff.el ends here

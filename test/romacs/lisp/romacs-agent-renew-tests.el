@@ -1023,7 +1023,7 @@ and the worker's answer is what the editor's own read gave."
           (let ((answer (romacs-agent-renew--thread dir place))
                 (events (romacs-agent-events session)))
             (should (equal answer (list (romacs-agent-renew--compaction events)
-                                        (romacs-agent-renew--items session events) nil)))
+                                        (romacs-agent-handoff-conversation events session) nil)))
             (should (cl-find "build the parser" (cadr answer) :key (lambda (item) (plist-get item :text)) :test #'equal))
             (cl-letf (((symbol-function 'isolate-await) (lambda (_) answer)))
               (funcall (car (last (car jobs))) (car jobs))))))
