@@ -56,7 +56,7 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
                            (_ key))))
 
 (defun romacs-agent-board--group-rank (key summary)
-  "Group of priority KEY on opening and redraw.  Reading keeps SUMMARY's result in place."
+  "Group rank of KEY for SUMMARY, stable across reads and redraws."
   (romacs-agent-board--rank (or (and (memq key '(idle ended detached)) (romacs-agent-board--result summary)) key)))
 
 (defun romacs-agent-board--group (row)
