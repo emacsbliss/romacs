@@ -869,8 +869,8 @@ The variables `browse-url-browser-function',
 `browse-url-secondary-browser-function', `browse-url-handlers', and
 `browse-url-default-handlers' determine which browser function to use.
 
-Interactively, this command prompts for a URL, defaulting to the
-URL at or before point.
+Interactively, prompt for a URL, defaulting to the URL at or before point.
+On a private page, use `romacs-browser-private' instead, without fallback.
 
 The additional ARGS are passed to the browser function.  See the
 doc strings of the actual functions, starting with
@@ -942,46 +942,42 @@ Optional prefix argument ARG non-nil inverts the value of the option
 (defun browse-url-with-browser-kind (kind url &optional arg)
   "Browse URL with a browser of the given browser KIND.
 
-KIND is either `internal' or `external'.  In order to find an
-appropriate browser for the given KIND, first consult the `browse-url-handlers'
-and `browse-url-default-handlers' lists.  If no handler is found, try the
-functions `browse-url-browser-function',
+KIND is `internal' or `external'.  Consult `browse-url-handlers' and
+`browse-url-default-handlers' first, then `browse-url-browser-function',
 `browse-url-secondary-browser-function', `browse-url-default-browser'
 and `romacs-browser-browse-url', in that order.
 
-When called interactively, the default browser kind is the
-opposite of the browser kind of `browse-url-browser-function'."
+Interactively, default to the opposite kind of `browse-url-browser-function'.
+On a private page, default to `internal' and use `romacs-browser-private'
+for that kind.  Choosing `external' sends the URL to a separate browser."
   (interactive
-   (let* ((url-arg (browse-url-interactive-arg "URL: "))
-          ;; Default to the inverse kind of the default browser.
-          (default (if (eq (browse-url--browser-kind
-                            browse-url-browser-function (car url-arg))
-                           'internal)
-                       "external"
-                     "internal"))
-          (k (intern (completing-read
-                      (format-prompt "Browser kind" default)
-                      '(internal external)
-                      nil t nil nil
-                      default))))
-     (cons k url-arg)))
-  (let ((function (browse-url-select-handler url kind)))
-    (unless function
-      (setq function
-            (seq-find
-             (lambda (fun)
-               (eq kind (browse-url--browser-kind fun url)))
-             (append (list browse-url-browser-function
-                           browse-url-secondary-browser-function
-                           #'browse-url-default-browser)
-                     (unless (bound-and-true-p romacs-browser--in-fallback)
-                       (list #'romacs-browser-browse-url))))))
-    (unless function
-      (user-error "No CEF runtime in `romacs-browser-cef-path', and no other browser"))
-    (let ((browse-url-browser-function function)
+   (let* ((private (bound-and-true-p romacs-browser-private-p))
+          (args (if private (list :private (xor browse-url-new-window-flag current-prefix-arg))
+                  (browse-url-interactive-arg "URL: ")))
+          (default (if (and (not private)
+                            (eq (browse-url--browser-kind browse-url-browser-function (car args)) 'internal))
+                       "external" "internal")))
+     (cons (intern (completing-read (format-prompt "Browser kind" default)
+                                    '(internal external) nil t nil private default))
+           args)))
+  (if (and (eq kind 'internal) (or (eq url :private) (bound-and-true-p romacs-browser-private-p)))
+      (romacs-browser-private (unless (eq url :private) url))
+    (when (eq url :private)
+      (setq url (read-string "External browser URL: " nil t)))
+    (let ((browse-url-browser-function (browse-url--kind-handler kind url))
           (browse-url-handlers nil)
           (browse-url-default-handlers nil))
       (browse-url url arg))))
+
+(defun browse-url--kind-handler (kind url)
+  "Select a handler of KIND for URL or report that none is available."
+  (or (browse-url-select-handler url kind)
+      (seq-find (lambda (fun) (eq kind (browse-url--browser-kind fun url)))
+                (append (list browse-url-browser-function browse-url-secondary-browser-function
+                              #'browse-url-default-browser)
+                        (unless (bound-and-true-p romacs-browser--in-fallback)
+                          (list #'romacs-browser-browse-url))))
+      (user-error "No CEF runtime in `romacs-browser-cef-path', and no other browser")))
 
 ;;;###autoload
 (defun browse-url-at-mouse (event)

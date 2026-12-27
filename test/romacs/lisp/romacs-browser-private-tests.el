@@ -201,6 +201,37 @@
           (should (equal minibuffer-history '("private-marker")))
           (should (equal (browse-url "about:blank" nil) '("about:blank" nil))))))))
 
+(ert-deftest romacs-browser-private-browse-url-with-kind ()
+  "Default to private browsing and hand off only an explicit external choice."
+  (romacs-browser-private-tests--pages
+    (let ((command-history nil) (minibuffer-history nil) (last-nonmenu-event nil)
+          (browse-url-browser-function #'romacs-browser-browse-url)
+          (browse-url-secondary-browser-function #'browse-url-firefox)
+          (romacs-browser-cef-path nil)
+          (kind "internal") default external)
+      (romacs-browser-private "about:blank")
+      (cl-letf (((symbol-function 'read-string) #'romacs-browser-private-tests--answer)
+                ((symbol-function 'completing-read)
+                 (lambda (_prompt _table &rest args) (setq default (nth 4 args)) kind))
+                ((symbol-function 'browse-url-firefox) (lambda (url &rest _) (push url external))))
+        (command-execute 'browse-url-with-browser-kind 'record)
+        (should-not (string-search "private-marker" (prin1-to-string command-history)))
+        (should-not minibuffer-history)
+        (should (equal default "internal"))
+        (should-not external)
+        (should (nth 6 (car opens)))
+        (should (equal (caar opens) (romacs-browser-url-from-input "private-marker")))
+        (setq kind "external")
+        (command-execute 'browse-url-with-browser-kind 'record)
+        (should (equal external '("private-marker")))
+        (should-not (string-search "private-marker" (prin1-to-string command-history)))
+        (should-not minibuffer-history)
+        (romacs-browser "about:blank")
+        (command-execute 'browse-url-with-browser-kind 'record)
+        (should (equal default "external"))
+        (should (equal external '("private-marker" "private-marker")))
+        (should (equal minibuffer-history '("private-marker")))))))
+
 (ert-deftest romacs-browser-private-site-adblock ()
   "A private page cannot add its host to the shared blocking policy."
   (romacs-browser-private-tests--pages
