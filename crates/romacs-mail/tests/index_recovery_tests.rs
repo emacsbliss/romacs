@@ -207,3 +207,45 @@ fn an_old_unreadable_directory_does_not_hold_up_a_later_deletion() {
     assert_eq!(pass.files_removed, 1);
     assert!(threaded(&conn).is_empty());
 }
+
+#[test]
+fn an_extra_copy_keeps_the_read_mark_but_a_flag_rename_changes_it() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("Mail");
+    let config = write_mail(&root, 1);
+    let mut conn = index(tmp.path(), "index.sqlite");
+    let unread = root.join("Inbox/cur/0:2,");
+    let read = root.join("Inbox/cur/0:2,S");
+    std::fs::rename(&unread, &read).expect("read");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("index");
+    let copy = root.join("All/new/1:2,");
+    std::fs::create_dir_all(root.join("All/new")).expect("mkdir");
+    std::fs::copy(&read, &copy).expect("deliver another copy");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("rescan");
+    assert_eq!(conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0)).expect("files"), 2);
+    assert_eq!(threaded(&conn)[0].3, 0, "another delivery marked the mail unread");
+    assert!(read.exists() && copy.exists());
+    std::fs::rename(&read, &unread).expect("mark unread elsewhere");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("flag change");
+    assert_eq!(threaded(&conn)[0].3, 1);
+}
+
+#[test]
+fn a_flag_rename_across_two_scans_still_marks_the_message_read() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path().join("Mail");
+    let config = write_mail(&root, 1);
+    let mut conn = index(tmp.path(), "index.sqlite");
+    let new = root.join("Inbox/new/0");
+    let read = root.join("Inbox/cur/0:2,S");
+    std::fs::create_dir_all(root.join("Inbox/new")).expect("mkdir");
+    std::fs::rename(root.join("Inbox/cur/0:2,"), &new).expect("delivery");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("index");
+    assert_eq!(threaded(&conn)[0].3, 1);
+    std::fs::hard_link(&new, &read).expect("link");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("during rename");
+    std::fs::remove_file(new).expect("unlink");
+    let pass = index_maildir(&mut conn, &config, |_, _| {}).expect("after rename");
+    assert_eq!(pass.files_removed, 1);
+    assert_eq!(threaded(&conn)[0].3, 0, "the flag rename was mistaken for a second delivery");
+}
