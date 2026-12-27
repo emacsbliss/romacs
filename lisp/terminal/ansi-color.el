@@ -521,22 +521,26 @@ and one for the final run.  TAIL counts incomplete escape characters."
   (setcar (cdr target) (cadr source))
   (setcar (cddr target) (caddr source)))
 
-(defun ansi-color--paint (scan state start end &optional string)
-  "Apply SCAN's runs through END to STRING or the stripped region.
-Resolve each distinct style once with this buffer's current palette."
-  (let* ((spans (aref scan 1))
-         (indices (aref scan 2))
-         (faces (vconcat (mapcar #'ansi-color--face-vec-face (aref scan 3))))
-         (i 0))
-    (while (< i (length indices))
-      (let ((stop (if (< (* 3 i) (length spans)) (aref spans (* 3 i)) end))
+(defun ansi-color--paint (scan faces start end i stop &optional string)
+  "Apply runs I through STOP (exclusive) of SCAN to STRING or the region."
+  (let ((spans (aref scan 1))
+        (indices (aref scan 2)))
+    (while (< i stop)
+      (let ((limit (if (< (* 3 i) (length spans)) (aref spans (* 3 i)) end))
             (face (aref faces (aref indices i))))
-        (when (and face (< start stop))
+        (when (and face (< start limit))
           (if string
-              (put-text-property start stop 'font-lock-face face string)
-            (funcall ansi-color-apply-face-function start stop face)))
-        (setq start stop i (1+ i))))
-    (ansi-color--save-state state (aref (aref scan 3) (aref indices (1- i))))))
+              (put-text-property start limit 'font-lock-face face string)
+            (funcall ansi-color-apply-face-function start limit face)))
+        (setq start limit i (1+ i))))
+    start))
+
+(defun ansi-color--faces (scan)
+  "Resolve each distinct style once with the current palette."
+  (vconcat (mapcar #'ansi-color--face-vec-face (aref scan 3))))
+
+(defun ansi-color--state-at (scan i)
+  (aref (aref scan 3) (aref (aref scan 2) i)))
 
 (defun ansi-color--string (string apply-faces)
   (let* ((context (ansi-color--ensure-context 'ansi-color-context nil))
@@ -545,7 +549,12 @@ Resolve each distinct style once with this buffer's current palette."
          (text (aref scan 0))
          (tail (aref scan 4)))
     (when state
-      (ansi-color--paint scan state 0 (length text) text))
+      (if (= (length (aref scan 3)) 1)
+          (when-let* ((face (ansi-color--face-vec-face state)))
+            (put-text-property 0 (length text) 'font-lock-face face text))
+        (let ((n (length (aref scan 2))))
+          (ansi-color--paint scan (ansi-color--faces scan) 0 (length text) 0 n text)
+          (ansi-color--save-state state (ansi-color--state-at scan (1- n))))))
     (setcar (cdr context) (if (zerop tail) "" (substring text (- tail))))
     (if (zerop tail) text (substring text 0 (- tail)))))
 
@@ -606,11 +615,12 @@ code.  It is usually stored as the car of the variable
                nil 'default)))
        faces))
 
-    (let ((i 8))
-      (while (> i 0)
-        (setq i (1- i))
-        (when (aref basic-faces i)
-          (push (aref ansi-color-basic-faces-vector i) faces))))
+    (unless (zerop (bool-vector-count-population basic-faces))
+      (let ((i 8))
+        (while (> i 0)
+          (setq i (1- i))
+          (when (aref basic-faces i)
+            (push (aref ansi-color-basic-faces-vector i) faces)))))
     ;; Avoid some long-lived conses in the common case.
     (if (cdr faces)
         faces
@@ -691,25 +701,62 @@ If PRESERVE-SEQUENCES is t, the sequences are hidden instead of
 being deleted."
   (ansi-color--region begin end t preserve-sequences))
 
-(defun ansi-color--batch (spans start end state)
-  "Delete SPANS together only where no hook can observe reordering."
-  (and (> (length spans) 0)
-       enable-multibyte-characters
-       (or (not state)
-           (and (memq ansi-color-apply-face-function
-                      '(ansi-color-apply-text-property-face
-                        ansi-color-apply-overlay-face shell-apply-ansi-color))
-                (not (advice--p (symbol-function ansi-color-apply-face-function)))
-                (eq buffer-undo-list t)
-                (not (text-property-not-all start end 'read-only nil))
-                (not (text-property-not-all start end 'modification-hooks nil))
-                (not (overlays-in start end))))
-       (consp (romacs--line-events-check spans 0 nil))
-       (romacs--line-events-delete spans 0)))
+(defun ansi-color--batch (scan start limit state)
+  "Apply quiet runs of SCAN.  Return the first pending run.
+User callbacks and observable edits stay in order."
+  (let ((spans (aref scan 1)))
+    (or (and enable-multibyte-characters
+             (or (not state)
+                 (and (memq ansi-color-apply-face-function
+                            '(ansi-color-apply-text-property-face
+                              ansi-color-apply-overlay-face shell-apply-ansi-color))
+                      (not (advice--p (symbol-function ansi-color-apply-face-function)))
+                      (eq buffer-undo-list t)))
+             (consp (romacs--line-events-check spans 0 nil))
+             ;; Mode switches and resets in unstyled text only need stripping.
+             (if (or (not state)
+                     (and (= (length (aref scan 3)) 1)
+                          (not (ansi-color--face-vec-face state))))
+                 (and (romacs--line-events-delete spans 0) (/ (length spans) 3))
+               (setq limit (min limit (point-max)))
+               (unless (or (text-property-not-all start limit 'read-only nil)
+                           (text-property-not-all start limit 'modification-hooks nil)
+                           (overlays-in start limit))
+                 (ansi-color--paint-groups scan start state))))
+        0)))
+
+(defun ansi-color--paint-groups (scan start state)
+  "Hold quit only from deleting a bounded group to committing its restart state."
+  (let* ((spans (aref scan 1))
+         (n (/ (length spans) 3))
+         (faces (ansi-color--faces scan))
+         (i 0))
+    (while (and (< i n)
+                (let* ((stop (min n (+ i 128)))
+                       (group (if (<= n 128) spans (substring spans (* 3 i) (* 3 stop))))
+                       (inhibit-quit t))
+                  (when (romacs--line-events-delete group 0)
+                    (set-marker start (ansi-color--paint scan faces (marker-position start)
+                                                        nil i stop))
+                    (ansi-color--save-state state (ansi-color--state-at scan stop))
+                    (setq i stop))))
+      (romacs--maybe-quit))
+    i))
 
 (defun ansi-color--scan-region (start limit state preserve)
-  (ansi-color--scan (buffer-substring-no-properties start limit)
-                    state (marker-position start) preserve))
+  ;; Like re-search-forward, check the bound against the accessible
+  ;; point before clipping it.  Substring would silently swap the ends.
+  (goto-char start)
+  (when (< limit (point))
+    (error "Invalid search bound (wrong side of point)"))
+  (unless (= start (point)) (set-marker start (point)))
+  ;; The original end marker participates in undo.  Only a fragment
+  ;; reaching that marker can continue in the next chunk.
+  (let* ((end (min limit (point-max)))
+         (scan (ansi-color--scan (buffer-substring-no-properties (point) end)
+                                 state (point) preserve)))
+    (when (< end limit) (aset scan 4 0))
+    scan))
 
 (defun ansi-color--region (begin end apply-faces preserve)
   (let* ((context (ansi-color--ensure-context 'ansi-color-context-region begin))
@@ -717,54 +764,53 @@ being deleted."
          (start (cadr context))
          (limit (copy-marker end)))
     (save-excursion
-      (goto-char start)
       (let* ((scan (ansi-color--scan-region start limit state preserve))
-             (tail (aref scan 4)))
-        (if (and (not preserve) (ansi-color--batch (aref scan 1) start limit state))
-            (when state
-              (ansi-color--paint scan state (marker-position start) (- limit tail)))
-          (setq tail (ansi-color--edit scan start limit state preserve)))
+             (len (length (aref scan 1)))
+             (i (if (or preserve (zerop len)) 0
+                  (* 3 (ansi-color--batch scan start limit state))))
+             (tail (if (< i len) (ansi-color--edit scan start limit state preserve i)
+                     (aref scan 4)))
+             (face (and state (ansi-color--face-vec-face state)))
+             ;; Commit a trailing batch face and its restart marker together.
+             (inhibit-quit (or inhibit-quit (and face (> i 0) (= i len)))))
+        (when state
+          (funcall ansi-color-apply-face-function start
+                   (if (zerop tail) limit (goto-char (- limit tail))) face))
         (set-marker start (cond ((> tail 0) (- limit tail))
-                                ((and state (ansi-color--face-vec-face state)) limit)))))
+                                (face limit)))))
     (when state (set-marker limit nil))))
 
-(defun ansi-color--edit (scan start limit state preserve)
-  "Apply SCAN in order, including empty runs and the last marker pair.
+(defun ansi-color--edit (scan start limit state preserve i)
+  "Apply SCAN from span offset I in order, including empty runs.
 Return the unfinished sequence length.  If a hook edits the text,
 resume scanning at START instead of deleting at stale positions."
-  (let ((i 0))
-    (while (< i (length (aref scan 1)))
-      (let* ((spans (aref scan 1))
-             (beg (aref spans i))
-             (end (aref spans (1+ i)))
-             (from (marker-position start))
-             (tick (buffer-chars-modified-tick)))
-        (goto-char end)
-        (when state
-          (set-marker start end)
-          (funcall ansi-color-apply-face-function from beg
-                   (ansi-color--face-vec-face state))
-          (ansi-color--save-state state (aref (aref scan 3)
-                                              (aref (aref scan 2) (1+ (/ i 3))))))
-        (let ((changed (/= tick (buffer-chars-modified-tick))))
-          (if preserve
-              (overlay-put (make-overlay beg end) 'invisible t)
-            ;; A deletion advances the modification tick by the bit
-            ;; length of its size, as in replace--flush-lines-loop.
-            (setq tick (+ (buffer-modified-tick) 1 (logb (- end beg))))
-            (delete-region beg end))
-          (if (or changed (/= tick (buffer-chars-modified-tick)))
-              (progn
-                (unless state (set-marker start (point)))
-                (setq scan (ansi-color--scan-region start limit state preserve)
-                      i 0))
-            (setq i (+ i 3))))))
-    (let ((tail (aref scan 4)))
+  (while (< i (length (aref scan 1)))
+    (let* ((spans (aref scan 1))
+           (beg (aref spans i))
+           (end (aref spans (1+ i)))
+           (from (marker-position start))
+           (tick (buffer-chars-modified-tick)))
+      (goto-char end)
       (when state
-        (funcall ansi-color-apply-face-function start
-                 (if (zerop tail) limit (goto-char (- limit tail)))
-                 (ansi-color--face-vec-face state)))
-      tail)))
+        (set-marker start end)
+        (funcall ansi-color-apply-face-function from beg
+                 (ansi-color--face-vec-face state))
+        (ansi-color--save-state state (ansi-color--state-at scan (1+ (/ i 3)))))
+      (let ((changed (/= tick (buffer-chars-modified-tick))))
+        (if preserve
+            (overlay-put (make-overlay beg end) 'invisible t)
+          ;; A deletion advances the modification tick by the bit
+          ;; length of its size, as in replace--flush-lines-loop.
+          ;; A before-change property edit per deletion can force quadratic rescans.
+          (setq tick (+ (buffer-modified-tick) 1 (logb (- end beg))))
+          (delete-region beg end))
+        (if (or changed (/= tick (buffer-chars-modified-tick)))
+            (progn
+              (unless state (set-marker start (point)))
+              (setq scan (ansi-color--scan-region start limit state preserve)
+                    i 0))
+          (setq i (+ i 3))))))
+  (aref scan 4))
 
 (defun ansi-color-apply-overlay-face (beg end face)
   "Make an overlay from BEG to END, and apply face FACE.
@@ -909,7 +955,7 @@ old codes.  Finally, the so changed list of codes is returned."
     (when codes
       (let* ((seq (concat "\e[" (string-join (nreverse codes) ";") "m"))
              (scan (ansi-color--scan seq face-vec)))
-        (ansi-color--save-state face-vec (aref (aref scan 3) (aref (aref scan 2) 1))))))
+        (ansi-color--save-state face-vec (ansi-color--state-at scan 1)))))
   nil)
 
 (defun ansi-color-make-color-map ()

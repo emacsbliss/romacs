@@ -85,23 +85,24 @@ impl vte::Perform for Dispatch {
     fn terminated(&self) -> bool { self.done }
 
     fn csi_dispatch(&mut self, params: &vte::Params, extra: &[u8], ignore: bool, action: char) {
+        // A private mode switch still gets stripped. Private SGR needs
+        // ansi-color's parameter regexp, since vte discards the prefix.
+        if action != 'm' { self.done = true; return; }
         if ignore || !extra.is_empty() { return; }
         // ansi-color takes only the digits immediately before each ';' or 'm'.
         let codes = || params.iter().filter_map(|p| p.last().copied());
         if codes().any(|n| n == u16::MAX) { return; }
-        if action == 'm' {
-            let mut codes = codes().map(u32::from);
-            while let Some(code) = codes.next() { self.style.apply(code, &mut codes); }
-        }
+        let mut codes = codes().map(u32::from);
+        while let Some(code) = codes.next() { self.style.apply(code, &mut codes); }
         self.done = true;
     }
 }
 
 fn ordinary(bytes: &[u8], style: Style) -> Option<(usize, Style)> {
-    if !bytes.starts_with(b"\x1b[") { return None; }
     let mut event = Dispatch { style, done: false };
     let n = vte::Parser::new().advance_until_terminated(&mut event, &bytes[..bytes.len().min(128)]);
-    (event.done && bytes[2..n - 1].iter().all(|b| (b'0'..=b';').contains(b)))
+    let last = if bytes[n - 1] == b'm' { b';' } else { b'?' };
+    (event.done && bytes[2..n - 1].iter().all(|b| (b'0'..=last).contains(b)))
         .then_some((n, event.style))
 }
 
@@ -204,13 +205,20 @@ impl Scanner {
     fn next(&mut self, cx: &mut Leaf<'_>, bytes: &[u8], start: usize) -> R<Option<Range<usize>>> {
         let mut at = start;
         for chunk in bytes[start..].chunks(crate::quit::KERNEL_CHUNK) {
-            if let Some(offset) = memchr::memchr(27, chunk) {
-                at += offset;
-                if let Some((len, style)) = ordinary(&bytes[at..], self.style) {
-                    self.style = style;
-                    return Ok(Some(at..at + len));
+            for offset in memchr::memchr_iter(27, chunk) {
+                let pos = at + offset;
+                let rest = &bytes[pos..];
+                // OSC, charset switches and other non-CSI bytes are text.
+                if rest.len() > 1 && rest[1] != b'[' { continue; }
+                if rest.len() == 1 || (rest.len() <= 128 && rest[2..].iter().all(|b| (b'0'..=b'?').contains(b))) {
+                    self.tail = rest.len();
+                    return Ok(None);
                 }
-                return self.compatible(cx, bytes, at);
+                if let Some((len, style)) = ordinary(rest, self.style) {
+                    self.style = style;
+                    return Ok(Some(pos..pos + len));
+                }
+                return self.compatible(cx, bytes, pos);
             }
             at += chunk.len();
             if chunk.len() == crate::quit::KERNEL_CHUNK { cx.native_poll()?; }
