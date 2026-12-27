@@ -327,8 +327,9 @@ a worker's row, a round action or a hidden draft's pill."
     (let* ((end (pos-eol))
            ;; The newline carries the card alone, clear of the count's inline tag.
            (card (and focused (cdr (get-text-property end 'romacs-block))))
-           (box (if focused (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)
-                  (romacs-ui-band id 'romacs-ui-surface-selected-unfocused))))
+           (box (cond ((not focused) (romacs-ui-band id 'romacs-ui-surface-selected-unfocused))
+                      ((eq id 'Threads) (romacs-ui-row-box id 'romacs-list-row))
+                      (t (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)))))
       (when (eq (plist-get card :id) 'romacs-agent-workers)
         (let ((inset (min (romacs-ui-space 'xs) (/ (car (plist-get card :pad)) 2))))
           (setf (plist-get (cdr box) :bleed)
