@@ -115,14 +115,14 @@ to say as well what there is not, so that every item takes as many lines."
                 (and (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
                 (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))
 
-(defconst library-ui-preview--room 12 "The pixels over the text of the card, and under it.")
+(defconst library-ui-preview--ends 12 "The pixels over the text of the card, and under it.")
 
 (defun library-ui-preview-card (lines)
   "LINES, `library-ui-preview-lines'', on a card."
   (let ((l (romacs-ui-space 'l)))
     (romacs-ui-block
      (romacs-ui-block (concat (string-join lines "\n") "\n") :id 'library-preview :face 'romacs-ui-surface
-                      :edge t :rail 'romacs-ui-accent :radius 8 :pad (cons l library-ui-preview--room))
+                      :edge t :rail 'romacs-ui-accent :radius 8 :pad (cons l library-ui-preview--ends))
      :id 'library-preview-margin :pad (cons l 0))))
 
 ;;;; In a layer
@@ -139,7 +139,7 @@ to say as well what there is not, so that every item takes as many lines."
 
 (defconst library-ui-preview--gap 20 "The pixels under the card in its layer.")
 
-(defconst library-ui-preview--air (+ library-ui-preview--gap (* 2 library-ui-preview--room))
+(defconst library-ui-preview--air (+ library-ui-preview--gap (* 2 library-ui-preview--ends))
   "The pixels of the card's layer that no line has: the gap under the card,
 and the room in it.")
 
