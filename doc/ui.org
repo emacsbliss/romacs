@@ -1373,9 +1373,13 @@ list's banner and the mail home.
   =romacs-list-empty-mark= puts =romacs-ui-mark=, the breathing Romacs mark, before
   a list's empty text: the agents board's "All settled" carries it.  The
   board gives every selectable entry two lines.  A session's mark and
-  title sit opposite its time.  Below, the request or model comes first,
-  then the project where the heading does not name it.  The activity or
-  =review= for an unread result sits at the right.  =Needs you= counts
+  title sit opposite its time.  A solid dot marks work and a hollow one
+  marks rest.  Requests and failures have the project at the right of the
+  second line.  Hovering shows both parts in full.  Other rows show the
+  model and, where no heading names it, the project.  The activity or
+  =review= for an unread result sits at the right.  The footer shows
+  =ctx= and the context percentage when the key hints leave room.
+  =Needs you= counts
   all sessions awaiting a response, another prompt or settlement.  This
   includes requests, failures, sessions that never started and finished
   sessions.  Reading a result dims it and leaves it in place.  A thread

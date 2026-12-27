@@ -58,7 +58,7 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
 (defun romacs-agent-board--group (row)
   "Keep a read result at its former rank while the board stays open."
   (romacs-agent-board--rank
-   (or (and (memq (plist-get row :key) '(idle ended)) (romacs-agent-board--handoff row))
+   (or (and (memq (plist-get row :key) '(idle ended detached)) (romacs-agent-board--handoff row))
        (romacs-agent-board--row-priority row))))
 
 (defun romacs-agent-board--grouped (rows)
@@ -96,6 +96,13 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
       (and (>= (- (float-time) moved-at) romacs-agent-board-still-seconds)
            (not (romacs-agent-board--picking-p)))))
 
+(defun romacs-agent-board--result (summary)
+  "The result of SUMMARY's latest prompt, if it ended and belongs to the user."
+  (when (and summary (not (romacs-agent-summary-parent summary)) (not (romacs-agent-summary-cancelled summary))
+             (>= (or (romacs-agent-summary-done-seq summary) 0)
+                 (max 1 (or (romacs-agent-summary-input-seq summary) 0))))
+    (if (romacs-agent-summary-failed summary) 'failed 'completed)))
+
 (defun romacs-agent-board--handoff (row)
   "Why ROW needs the user, independent of whether the reply was read.
 A delegated thread hands its result to its parent."
@@ -103,11 +110,7 @@ A delegated thread hands its result to its parent."
     (pcase (romacs-agent-board--row-priority row)
       ((and key (or 'approval 'question 'failed 'unstarted)) key)
       ('completed (unless (and summary (romacs-agent-summary-parent summary)) 'completed))
-      ((or 'idle 'ended)
-       (when (and summary (not (romacs-agent-summary-parent summary)) (not (romacs-agent-summary-cancelled summary))
-                  (>= (or (romacs-agent-summary-done-seq summary) 0)
-                      (max 1 (or (romacs-agent-summary-input-seq summary) 0))))
-         (if (romacs-agent-summary-failed summary) 'failed 'completed))))))
+      ((or 'idle 'ended 'detached) (romacs-agent-board--result summary)))))
 
 (defun romacs-agent-board--needs-you-p (row)
   "Whether ROW waits for the user's next decision."

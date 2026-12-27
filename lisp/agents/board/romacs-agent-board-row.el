@@ -158,13 +158,13 @@ line of small text."
 
 (defun romacs-agent-board-state (row)
   "ROW's mark, its word on hover: its state's (`romacs-agent-ui--marks'), but
-a dot while it works, is held up or rests.  A worker that waits for the user
-makes it ROW's.  Empty when words stand for marks."
+a solid dot while at work or held up and a hollow one at rest.
+A worker waiting for the user lends its mark to ROW.  Empty without glyphs."
   (let* ((key (romacs-agent-board--row-priority row)) (kind (romacs-agent-ui--chip-kind key)))
     (cond ((not romacs-agent-glyphs) "")
           ((eq (plist-get row :kind) 'history) (propertize (romacs-agent-glyph 'board-history) 'face 'romacs-agent-dim))
           ((not (memq kind '(idle working limited))) (romacs-agent-ui--mark kind))
-          (t (propertize (romacs-agent-glyph 'board-mark)
+          (t (propertize (romacs-agent-glyph (if (eq kind 'idle) 'chip-rests 'board-mark))
                          'face (nth 2 (assq kind romacs-agent-ui--marks))
                          'help-echo (nth 2 (romacs-agent-ui--state-of key)))))))
 
@@ -199,16 +199,16 @@ waits on; nil when its mark says it all.  Without marks, its state's word
 stands for them, but in Settled, where all have one."
   (let* ((key (plist-get row :key)) (summary (plist-get row :summary))
          (state (romacs-agent-ui--state-of key (and summary (romacs-agent-summary-watch-unit summary))))
-         (text (if (romacs-agent-board--tone row) (romacs-agent-board--asked-tool row)
-                 (or (romacs-agent-board--workers row)
-                     (pcase key
-                       ('working (if-let* ((tool (romacs-agent-summary-active-tool summary)))
-                                     (romacs-agent-rows-name tool t)
-                                   (if romacs-agent-glyphs "thinking" "working")))
-                       ('watching (nth 2 state))
-                       ((and 'completed (guard (romacs-agent-board--handoff row))) "review")
-                       ((or 'waiting 'queued 'limited) (symbol-name key))
-                       (_ (unless (or romacs-agent-glyphs romacs-agent-board--settled) (nth 2 state))))))))
+         (text
+          (or (romacs-agent-board--workers row)
+              (pcase key
+                ('working (if-let* ((tool (romacs-agent-summary-active-tool summary)))
+                              (romacs-agent-rows-name tool t)
+                            (if romacs-agent-glyphs "thinking" "working")))
+                ('watching (nth 2 state))
+                ((and 'completed (guard (romacs-agent-board--handoff row))) "review")
+                ((or 'waiting 'queued 'limited) (symbol-name key))
+                (_ (unless (or romacs-agent-glyphs romacs-agent-board--settled) (nth 2 state)))))))
     ;; Only news and limits repeat the colour of the mark.
     (when text
       (propertize text 'face (pcase key
@@ -251,12 +251,6 @@ the model is not known; its account on hover."
 request comes first, as it is what `romacs-agent-board-approve' allows."
   (and (plist-get row :worker-asks) (not (memq (plist-get row :key) '(approval question)))))
 
-(defun romacs-agent-board--asked-tool (row)
-  "The name of the tool ROW asks to run, or nil."
-  (when-let* (((not (romacs-agent-board--worker-asks-p row)))
-              (tool (cadr (romacs-agent-summary-ask (plist-get row :summary)))))
-    (romacs-agent-rows-name tool)))
-
 (defun romacs-agent-board--reply (row)
   "The first line of ROW's last reply, as plain text, or nil."
   (when-let* ((summary (plist-get row :summary)) (said (romacs-agent-summary-said summary)))
@@ -270,11 +264,12 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
 
 (defun romacs-agent-board--ask (row)
   "What ROW asks of the user, or why it stopped, in a line."
-  (let ((summary (plist-get row :summary)) (key (plist-get row :key)))
-    (cond ((romacs-agent-board--worker-asks-p row) (concat "a worker asks: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
+  (let* ((summary (plist-get row :summary)) (key (plist-get row :key)) (ask (romacs-agent-summary-ask summary)))
+    (cond ((romacs-agent-board--worker-asks-p row) (concat "worker: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
           ((and (memq key '(failed unstarted))
                 (or (romacs-agent-summary-failure-reason summary) (romacs-agent-board--reply row))))
-          ((cddr (romacs-agent-summary-ask summary)))
+          ((and (cddr ask) (not (string-blank-p (cddr ask))) (cddr ask)))
+          ((cadr ask) (romacs-agent-rows-name (cadr ask) t))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "Review plan")
           (t (nth 2 (romacs-agent-ui--state-of key))))))
 
@@ -291,13 +286,21 @@ last said, or nil."
   (if (plist-get row :summary) (romacs-agent-board-instance row)
     (nth 2 (romacs-agent-ui--state-of 'history))))
 
+(defun romacs-agent-board--request-line (row width)
+  "ROW's request or failure, reserving up to a third of WIDTH for its project."
+  (let* ((request (romacs-agent-board--one-line (romacs-agent-board--ask row)))
+         (project (plist-get row :project))
+         (right (romacs-agent-board--cut (romacs-agent-board--small project 'romacs-ui-card-note) (/ width 3)))
+         (room (- (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)) (string-width right) 2))
+         (left (romacs-agent-board--cut (romacs-agent-board--small request) room)))
+    (propertize (romacs-agent-board--align-right (concat romacs-agent-board--indent left) right width t)
+                'help-echo (concat request " · " project))))
+
 (defun romacs-agent-board--note (row)
-  "The ask or model of ROW and optional project as (MAIN . PROJECT)."
-  (let* ((tone (romacs-agent-board--tone row))
-         (text (romacs-agent-board--one-line (if tone (romacs-agent-board--ask row) (romacs-agent-board--runs-on row)))))
-    (cons (romacs-agent-board--small text (unless tone 'romacs-ui-card-note))
-          (when (or tone (romacs-agent-board--names-project-p row))
-            (propertize (concat " · " (plist-get row :project)) 'face 'romacs-agent-board-meta)))))
+  "The model and optional project of ROW as (MODEL . PROJECT)."
+  (cons (romacs-agent-board--small (romacs-agent-board--one-line (romacs-agent-board--runs-on row)) 'romacs-ui-card-note)
+        (when (romacs-agent-board--names-project-p row)
+          (propertize (concat " · " (plist-get row :project)) 'face 'romacs-agent-board-meta))))
 
 (defun romacs-agent-board--note-in (note room)
   "Fit NOTE in ROOM.  Omit the separator if no project name fits."
@@ -386,7 +389,7 @@ it does at the right, where a tool that comes and goes moves nothing."
          (most (max (min romacs-agent-board--doing-columns (/ width 3))
                     (min romacs-agent-board--doing-most
                          (- whole 2 (string-width (car note)) (string-width (or (cdr note) ""))))))
-         (columns (cond ((eq (romacs-agent-board--row-priority row) 'working) most)
+         (columns (cond ((eq (plist-get row :key) 'working) most)
                         (doing (min most (string-width doing))) (t 0)))
          (room (- whole columns (if (zerop columns) 0 2))))
     (romacs-agent-board--align-right
@@ -397,8 +400,10 @@ it does at the right, where a tool that comes and goes moves nothing."
   "Thread or transcript ROW, WIDTH columns wide, on its card.
 That shows only when it needs the user, but is what light on the row fills."
   (let ((tone (romacs-agent-board--tone row)))
-    (romacs-ui-on-block (concat (romacs-agent-board--title-line row width) "\n" (romacs-agent-board--note-line row width))
-                        (romacs-agent-board--box row (if tone (romacs-ui-surface-face tone) 'default)))))
+    (romacs-ui-on-block
+     (concat (romacs-agent-board--title-line row width) "\n"
+             (if tone (romacs-agent-board--request-line row width) (romacs-agent-board--note-line row width)))
+     (romacs-agent-board--box row (if tone (romacs-ui-surface-face tone) 'default)))))
 
 (defun romacs-agent-board--attention-text (count)
   "The header and folded heading for COUNT sessions in Needs you."

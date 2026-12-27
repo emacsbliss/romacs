@@ -50,6 +50,10 @@ section, a fold's as (more N), a thread's as its id."
         (setf (romacs-agent-summary-done-seq (plist-get stopped :summary)) 3
               (romacs-agent-summary-cancelled (plist-get stopped :summary)) t)
         (should-not (romacs-agent-board--needs-you-p stopped)))
+      (let ((lost (row "lost" 'detached)))
+        (setf (romacs-agent-summary-done-seq (plist-get lost :summary)) 3
+              (romacs-agent-summary-input-seq (plist-get lost :summary)) 4)
+        (should-not (romacs-agent-board--needs-you-p lost)))
       (let ((needs (seq-filter #'romacs-agent-board--needs-you-p rows)))
         (should (= (plist-get (car (romacs-agent-board--section 'needs needs '((needs . closed)) nil)) :needs) 3))))))
 

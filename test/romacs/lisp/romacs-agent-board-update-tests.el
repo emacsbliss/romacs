@@ -165,7 +165,8 @@ state root of its own: a board reads and settles what is on disk too."
 
 (ert-deftest romacs-agent-board-reading-keeps-the-next-result-in-place ()
   "Only reopening sorts unread replies ahead of read ones.  Failures keep rank."
-  (pcase-dolist (`(,state ,failed ,harness) '((idle t claude) (unstarted t codex) (ended nil agy) (idle nil codex)))
+  (pcase-dolist (`(,state ,failed ,harness) '((idle t claude) (unstarted t codex) (ended nil agy) (idle nil codex)
+                                             (detached nil claude) (detached t agy)))
     (ert-info ((format "%s, failed %s" state failed))
       (romacs-agent-board-update-tests--with
         (let ((first (romacs-agent-board-update-tests--add "first" harness 20))
@@ -182,6 +183,7 @@ state root of its own: a board reads and settles what is on disk too."
             (romacs-agent-board--redraw t)
             (check '("first" "next"))
             (should (equal (plist-get (romacs-list-row) :id) "first"))
+            (unless failed (should (equal (romacs-agent-board-doing (romacs-list-row)) "review")))
             (romacs-agent-mark-seen first)
             (romacs-agent-board-update-tests--flush)
             (check '("first" "next"))

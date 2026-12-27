@@ -51,17 +51,37 @@ WIDTH columns wide."
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
 
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
-  "A project must not displace a request, or a long tool name its label."
+  "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with
     (draw 36)
     (romacs-list-goto "approval-long")
-    (dolist (width '(32 36 55))
-      (should (string-search "approve" (romacs-agent-board--footer-string width (romacs-list-row)))))
+    (dolist (width '(30 32 36 55))
+      (let ((footer (romacs-agent-board--footer-string width (romacs-list-row))))
+        (should (string-search "approve" footer))
+        (when (<= width 36) (should-not (string-search "ctx" footer)))
+        (when (>= width 32) (should (string-search "settle" footer)))))
     (let ((note (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))
-      (should (string-search "cargo test --workspace" note))
-      (should-not (string-search " · " note)))
+      (should (string-match-p "cargo test .*…  +a-project.*…$" note))
+      (search-forward "cargo" (cdr (romacs-list-row-bounds)))
+      (let ((help (get-text-property (point) 'help-echo)))
+        (should (string-search "--test-threads 4" help))
+        (should (string-search "a-project-with-quite-a-long-name" help))))
+    (let ((row (romacs-list-row)))
+      (setf (romacs-agent-summary-ask (plist-get row :summary)) '("r" "Bash"))
+      (should (string-match-p "^ +Bash  +a-project" (cadr (romacs-agent-board-gallery-tests--lines row)))))
     (romacs-list-goto "tool-long")
     (should (string-search "instances" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))))
+
+(ert-deftest romacs-agent-board-gallery-filter-opens-on-a-match ()
+  "A folded heading must give way to a thread when the filter unfolds it."
+  (romacs-agent-board-gallery-tests--with
+    (draw 55)
+    (romacs-list-goto "approval")
+    (romacs-agent-board-toggle-fold)
+    (should (plist-get (romacs-list-row) :closed))
+    (setq romacs-agent-board--words '("ship"))
+    (romacs-agent-board--show-view)
+    (should (equal (plist-get (romacs-list-row) :id) "approval"))))
 
 (ert-deftest romacs-agent-board-gallery-reopens-past-a-heading ()
   "A drawer whose saved point was at the top opens on a full entry."
@@ -209,7 +229,7 @@ WIDTH columns wide."
     (draw 55)
     (romacs-list-goto "percent")
     (should (string-search "/ 40%% " header-line-format))
-    (should (string-suffix-p " 71%%" (string-trim-right (romacs-agent-board--footer))))))
+    (should (string-suffix-p " ctx 71%%" (string-trim-right (romacs-agent-board--footer))))))
 
 (provide 'romacs-agent-board-gallery-tests)
 ;;; romacs-agent-board-gallery-tests.el ends here
