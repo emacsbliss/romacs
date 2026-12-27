@@ -189,6 +189,24 @@ the draft is refused with.  Defined by `romacs-agent-define-slash-command'.")
 DOC says what it does, HANDLER runs it."
   (setf (alist-get name romacs-agent-slash-commands nil nil #'equal) (list handler doc)))
 
+(defun romacs-agent--feedback (session report)
+  "Send the local chat's confirmed REPORT on SESSION's current attachment."
+  (let ((send (romacs-agent--harness-get session :feedback)))
+    (unless send (user-error "Feedback is available in Codex chats only"))
+    (unless report (user-error "Confirm /feedback in a local Codex chat"))
+    (pcase-let ((`(,connection ,thread ,category ,text ,logs) report))
+      (unless (and (romacs-agent--control-ready-p session connection)
+                   (romacs-agent--ready-p session) (romacs-agent--harness-live-p session)
+                   (not (romacs-agent-cancelled session))
+                   (equal thread (romacs-agent-harness-session session)))
+        (user-error "Codex thread changed or disconnected. Review your feedback and try again"))
+      (let ((line (funcall send session category text logs)))
+        (romacs-agent--line session line
+                            (romacs-mcp--object "id" (gethash "id" line) "method" (gethash "method" line))))
+      "Sending feedback to OpenAI…")))
+
+(romacs-agent-define-slash-command "feedback" "Send feedback to OpenAI" #'romacs-agent--feedback)
+
 (defun romacs-agent-slash-command (text)
   "The slash command TEXT, a draft, is, as (NAME HANDLER . ARGS), or nil:
 a defined name after its slash, then nothing or whitespace.  Any other text
@@ -204,7 +222,8 @@ SESSION, in place of sending it: the answer accepts the draft, saying
 what was done, or refuses it with the command's error."
   (pcase-let ((`(,name ,handler . ,args) command))
     (condition-case err
-        (let ((said (funcall handler session args)))
+        (let* ((input (if (eq handler #'romacs-agent--feedback) (plist-get intent :feedback) args))
+               (said (funcall handler session input)))
           (append (list :draft-id (plist-get intent :draft-id) :status 'accepted :command name)
                   (and (stringp said) (list :message said))))
       (user-error (romacs-agent-submit-refused intent 'invalid (error-message-string err))))))

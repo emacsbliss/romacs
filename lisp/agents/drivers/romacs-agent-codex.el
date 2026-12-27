@@ -426,6 +426,16 @@ steers): each (TEXT IMAGES MESSAGES), oldest first."
                       (unless (romacs-agent--codex-other-thread-p own method params)
                         (romacs-agent--codex-notification-context session method params))))))))
 
+(defun romacs-agent--codex-feedback (session category text logs)
+  "Build a Codex feedback upload for SESSION with CATEGORY, TEXT and optional LOGS."
+  (let ((thread (romacs-agent-harness-session session)))
+    (unless (and thread (equal thread (plist-get (romacs-agent-driver-state session) :thread)))
+      (user-error "Resume this Codex thread before sending feedback"))
+    (romacs-agent-driver-rpc-request
+     "feedback/upload" (romacs-agent-request-id session)
+     (romacs-mcp--object "threadId" thread "classification" category "reason" text
+                         "includeLogs" (if logs t :false)))))
+
 ;;; Account usage
 
 (defun romacs-agent--codex-usage-timeout (session id)
@@ -494,6 +504,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :renew #'ignore
   :manual-renew-only t
   :credentials-stamp #'romacs-agent--codex-credentials-stamp
+  :feedback #'romacs-agent--codex-feedback
   :usage-request #'romacs-agent--codex-usage-request
   :select #'romacs-agent--codex-select
   :skills-probe #'romacs-agent--codex-skills-probe

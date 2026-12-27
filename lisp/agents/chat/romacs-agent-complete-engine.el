@@ -38,16 +38,18 @@ Alist of NAME (string without leading `/') to a plist:
   (and (stringp name)
        (alist-get name romacs-agent-composer-slash-commands nil nil #'equal)))
 
-(defun romacs-agent-complete--submitted (session indexed)
+(defun romacs-agent-complete--submitted (session facts)
   "Commands submitted to SESSION, with the same summaries as its header."
   (let (rows)
     (dolist (entry romacs-agent-composer-slash-commands)
       (unless (and (equal (car entry) "compact")
-                   (or indexed (romacs-agent-brief session)
+                   (or (plist-get facts :indexed) (romacs-agent-brief session)
                        (not (romacs-agent--harness-get session :compact-input))))
         (push (list (concat "/" (car entry)) (plist-get (cdr entry) :summary)) rows)))
     (dolist (entry (bound-and-true-p romacs-agent-slash-commands))
-      (unless (romacs-agent-composer-slash-spec (car entry))
+      (unless (or (romacs-agent-composer-slash-spec (car entry))
+                  (and (equal (car entry) "feedback")
+                       (not (and (plist-get facts :local) (romacs-agent--harness-get session :feedback)))))
         (push (list (concat "/" (car entry)) (nth 2 entry)) rows)))
     rows))
 
@@ -69,7 +71,7 @@ Alist of NAME (string without leading `/') to a plist:
       (append
        (when (and existing (plist-get facts :at-start)
                   (not appends) (not (plist-get facts :has-native-images)))
-         (romacs-agent-complete--submitted session (plist-get facts :indexed)))
+         (romacs-agent-complete--submitted session facts))
        (when (and existing (plist-get facts :line-start)
                   (not appends) (not (plist-get facts :has-directive))
                   (not (plist-get (romacs-agent-options session) :parent)))

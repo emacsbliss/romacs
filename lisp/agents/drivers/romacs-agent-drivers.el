@@ -191,6 +191,9 @@ instances) is derived again when it changes.")
       program is asked its account's usage with no session, as
       :models-probe, its :read's answer (:report EVENT), a `rate-limit'
       snapshot, or (:error TEXT).  The harness signs in by itself;
+  :feedback (SESSION CATEGORY TEXT LOGS)   optional: a control request to
+      report TEXT about the current thread, with diagnostics only when LOGS
+      is non-nil.  Decode its reply as a status, independent of the turn;
   :usage-request (SESSION)   optional: the line asking SESSION's live
       harness for its account's usage, its answer decoded as a
       `rate-limit' snapshot; nil when it cannot be asked yet.  Asked in
