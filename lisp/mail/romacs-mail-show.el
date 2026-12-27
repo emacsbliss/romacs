@@ -102,7 +102,7 @@ a bad-signature warning gets priority."
 (defun romacs-mail-show--window-width ()
   "Return target column width for fitting message header strips: that of the
 narrowest window, as all show the same text."
-  (let ((windows (get-buffer-window-list nil nil t)))
+  (let ((windows (get-buffer-window-list nil nil 'visible)))
     (max 20 (- (if windows (apply #'min (mapcar #'window-max-chars-per-line windows)) (frame-width)) 4))))
 
 (defun romacs-mail-show--build-header-line (msg expanded sig-status sig-info max-w)
@@ -419,7 +419,7 @@ just asked.  The index there is now has numbers of its own."
     (when (and romacs-mail-show--messages
                (not romacs-mail-show--rendering)
                romacs-mail-show--last-width
-               (get-buffer-window)
+               (get-buffer-window nil 'visible)
                (/= (romacs-mail-show--window-width) romacs-mail-show--last-width))
       (romacs-mail-show--render))))
 
@@ -734,7 +734,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
   (romacs-set-page-default romacs-mail-find-measure)
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
-  (add-hook 'window-configuration-change-hook #'romacs-mail-show--resized nil t)
+  (add-hook 'romacs-window-left-hook #'romacs-mail-show--resized nil t)
   (add-hook 'text-scale-mode-hook #'romacs-mail-show--resized nil t)
   (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start romacs-mail-point-keep-function #'romacs-mail-desktop-keep-place)
   (romacs-mail-point-guard #'romacs-mail-show--at-point))

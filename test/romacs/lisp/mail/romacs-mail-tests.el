@@ -1210,7 +1210,7 @@ the one that took its number has its own.")
           (should (= drawn 1))
           ;; A narrower window left: the size of this one is the same.
           (setq width 80)
-          (run-hooks 'window-configuration-change-hook)
+          (run-hooks 'romacs-window-left-hook)
           (should (= drawn 2)))))))
 
 ;; Defect: each of two windows has the message cut to itself, the last one winning.

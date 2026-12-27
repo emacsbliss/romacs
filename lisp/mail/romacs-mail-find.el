@@ -656,7 +656,7 @@ using `…'."
 (defun romacs-mail-find-buffer-metrics (buf)
   "Return (WIDTH . CHAR-PX) for mail list BUF: its columns and the pixels
 each takes in the list's font, nil without a window system."
-  (let* ((win (and (buffer-live-p buf) (get-buffer-window buf)))
+  (let* ((win (and (buffer-live-p buf) (get-buffer-window buf 'visible)))
          (width (if (buffer-live-p buf) (romacs-list-columns buf) 100))
          (char-px (and win (display-graphic-p (window-frame win))
                        (window-font-width win))))
