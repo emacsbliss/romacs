@@ -98,6 +98,67 @@ instead, and the second, with NEXT, on the row after its own."
       (let ((romacs-mail-place-tests--do (lambda () (romacs-list-rows-redraw t))))
         (romacs-mail-cut-tests--each "a draw" '(84 9) "<f8>")))))
 
+(defun romacs-mail-cut-tests--interrupt-filter ()
+  "Quit the first page of the unread filter, leaving the old rows on screen."
+  (cl-letf (((symbol-function 'romacs-rows-ask) (lambda (&rest _) (signal 'quit nil))))
+    (should (condition-case nil (progn (romacs-mail-tree-filter "tag:unread") nil) (quit t))))
+  (should (romacs-list-pending-p)))
+
+(defun romacs-mail-cut-tests--resume-tree ()
+  "Quit the first page of a filter that hides the reply, then resume by key."
+  (romacs-mail-tag-message "start@example.org" '("unread") nil)
+  (should (equal '("start") (romacs-mail-identity-tests--tagged "unread")))
+  (switch-to-buffer (romacs-mail-identity-tests--open "subject:plans" t))
+  (romacs-mail-place-tests--go "reply")
+  (let ((target (romacs-mail--target)))
+    (romacs-mail-cut-tests--interrupt-filter)
+    (should (romacs-mail-place-tests--type "RET"))
+    (should (romacs-mail-place-tests--type "A"))
+    (should-error (romacs-mail-tag-all '(("early")) target) :type 'user-error))
+  (should-not (romacs-mail-place-tests--type "M-<"))
+  (should (equal "start" (romacs-mail-place-tests--here))))
+
+(ert-deftest romacs-mail-cut-resumed-tree-reads-at-point ()
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (romacs-mail-cut-tests--resume-tree)
+    (should-not (romacs-mail-place-tests--type "RET"))
+    (set-buffer (window-buffer))
+    (should (derived-mode-p 'romacs-mail-show-mode))
+    (should (romacs-mail-e2e--wait (lambda () (equal "start" (romacs-mail-place-tests--here)))))
+    (should-not (rassq 'error e2e-toasts))
+    (should-not (romacs-mail-identity-tests--tagged "unread"))))
+
+(ert-deftest romacs-mail-cut-viewer-waits-for-the-tree-filter ()
+  "The viewer must not skip the first reply or archive on an undrawn filter."
+  (romacs-mail-identity-tests--with
+      (append romacs-mail-identity-tests--mine '(("102" "last" "Re: Plans" "In-Reply-To: <start@example.org>")))
+    (romacs-mail-tag-message "last@example.org" '("unread") nil)
+    (should (equal '("last") (romacs-mail-identity-tests--tagged "unread")))
+    (let* ((tree (romacs-mail-identity-tests--open "subject:plans" t))
+           (other (cadr (romacs-mail-place-tests--two tree "start" "start"))))
+      (should (equal '("start" "reply" "last") (mapcar #'romacs-mail-cut-tests--short romacs-mail-tree--visible)))
+      (should-not (romacs-mail-place-tests--type "RET"))
+      (set-buffer (window-buffer))
+      (should (romacs-mail-e2e--wait (lambda () (equal "start" (romacs-mail-place-tests--here)))))
+      (with-selected-window other
+        (romacs-mail-cut-tests--interrupt-filter)
+        (should (equal '("start" "last") (mapcar #'romacs-mail-cut-tests--short romacs-mail-tree--visible))))
+      (dolist (key '("n" "p" "x"))
+        (should (romacs-mail-place-tests--type key)))
+      (should (equal "start" (romacs-mail-place-tests--here)))
+      (should-not (romacs-mail-identity-tests--tagged "archived"))
+      (should (equal '("last") (romacs-mail-identity-tests--tagged "unread")))
+      (with-selected-window other (should-not (romacs-mail-place-tests--type "M-<")))
+      (should-not (romacs-mail-place-tests--type "n"))
+      (should (romacs-mail-e2e--wait (lambda () (equal "last" (romacs-mail-place-tests--here)))))
+      (should-not (romacs-mail-identity-tests--tagged "unread")))))
+
+(ert-deftest romacs-mail-cut-resumed-tree-tags-only-matches ()
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (romacs-mail-cut-tests--resume-tree)
+    (should-not (romacs-mail-place-tests--type "* + h e l d RET"))
+    (should (equal '("start") (romacs-mail-identity-tests--tagged "held")))))
+
 ;; Defect: a draw that moved point and failed, or a window then selected, counts
 ;; as the user having seen the mail there.
 (ert-deftest romacs-mail-cut-short-a-draw-shows-no-mail ()

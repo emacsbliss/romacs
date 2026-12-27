@@ -300,7 +300,7 @@ tree has not read it, or found it gone."
 (defun romacs-mail-tree-last-matching-p (tree &optional id)
   "Return non-nil when no matching message follows ID in TREE."
   (with-current-buffer tree
-    (null (romacs-mail-tree--matching-index 1 id))))
+    (null (romacs-mail-tree--viewer-match 1 id))))
 
 (defun romacs-mail-tree--viewer-ops (tree)
   "Return the callbacks of a message buffer opened from TREE as it shows now."
@@ -315,7 +315,7 @@ tree has not read it, or found it gone."
   "Move TREE to the next matching message after ID (previous when N < 0).
 Show it in VIEWER (else TREE's message buffer); return its id, or nil."
   (with-current-buffer tree
-    (let ((next (romacs-mail-tree--matching-index (if (< n 0) -1 1) id)))
+    (let ((next (romacs-mail-tree--viewer-match (if (< n 0) -1 1) id)))
       (if (null next)
           (progn (message "No such message") nil)
         (let ((next-id (gethash "id" (aref romacs-mail-tree--visible next)))
@@ -373,16 +373,16 @@ Falls back to TREE's row at point when ID is nil."
 
 (defun romacs-mail-tree--all ()
   "The query of all the tree shows, for `*', or a refusal."
-  ;; Until it is answered what shows is not what was asked for.
   (when (and (romacs-mail-tree--filter) (not (romacs-mail-tree--filter-ready-p))) (romacs-mail-refuse-all t))
-  (when (or (null romacs-mail-tree--source) (romacs-list-rows-filter-text)) (romacs-mail-tree--thread) (romacs-mail-refuse-all))
+  (when (romacs-list-rows-filter-text) (romacs-mail-refuse-all))
   (romacs-mail-tree--messages (if romacs-mail-tree--narrowed (seq-filter #'romacs-mail-tree--matching-p romacs-mail-tree--visible)
                                 romacs-mail-tree--rows)))
 
 (defun romacs-mail-tree--messages (rows)
-  "The query of the messages ROWS of this tree, or a refusal when it was cut."
+  "The query of ROWS, refusing a tree still to be drawn or truncated."
   (romacs-mail-tree--thread)
-  (if romacs-mail-tree--cut (romacs-mail-refuse-all) (romacs-mail-names-terms (mapcar #'romacs-mail-name rows))))
+  (when (or romacs-mail-tree--cut (not (romacs-mail-tree--drawn-p))) (romacs-mail-refuse-all))
+  (romacs-mail-names-terms (mapcar #'romacs-mail-name rows)))
 
 (defun romacs-mail-tree--target (&optional id)
   "What the shared mail commands act on: message ID's row, else the one at point."
