@@ -1027,8 +1027,8 @@ exit 1""")
     def test_a_mail_suite_is_given_the_helper_that_was_checked(self):
         host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
         self.assert_refused(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=''), 'romacs-mail is neither beside', 'romacs-mail')
-        self.script(self.bin / 'romacs-mail', 'exit 1')
-        for bad, test in ((self.path, 't'), (self.bin / 'missing/../romacs-mail', 'a')):
+        decoy = self.script(self.bin / 'romacs-mail', 'exit 1')
+        for bad, test in ((self.path, 't'), (self.bin / 'missing/../romacs-mail', 'a'), (f'{decoy}/', 't'), (f'{decoy}/.', 'a')):
             self.assert_refused(self.invoke(host, suite, '--selector', test, ROMACS_MAIL_PROGRAM=str(bad)), f'{bad}, which is no', 'romacs-mail')
         named = self.script(self.home / 'romacs-mail', 'exit 0').resolve()
         (self.bin / 'current').symlink_to(self.path)
