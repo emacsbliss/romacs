@@ -45,8 +45,13 @@ section, a fold's as (more N), a thread's as its id."
                  (list (row "w" 'working) (row "d" 'completed) (row "child" 'completed "w")
                        (row "never" 'unstarted) (row "ask" 'approval) (row "read" 'idle)))))
       (should (equal (romacs-agent-board-project-tests--shown rows)
-                     '((needs nil) "ask" "d" "never" ("/one"(1 0 2)) "w" "child" "read")))
-      (should (equal (romacs-agent-board--asks (seq-filter #'romacs-agent-board--needs-you-p rows)) '(1 1 1))))))
+                     '((needs nil) "ask" "never" "d" ("/one"(1 0 2)) "w" "child" "read")))
+      (let ((stopped (row "stopped" 'ended)))
+        (setf (romacs-agent-summary-done-seq (plist-get stopped :summary)) 3
+              (romacs-agent-summary-cancelled (plist-get stopped :summary)) t)
+        (should-not (romacs-agent-board--needs-you-p stopped)))
+      (let ((needs (seq-filter #'romacs-agent-board--needs-you-p rows)))
+        (should (= (plist-get (car (romacs-agent-board--section 'needs needs '((needs . closed)) nil)) :needs) 3))))))
 
 (ert-deftest romacs-agent-board-project-folds-what-ended-but-the-newest ()
   (let ((romacs-agent-board-finished-limit 2)

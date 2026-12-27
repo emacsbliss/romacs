@@ -173,14 +173,14 @@ so on the user's state root a test would reach their real ones."
 (ert-deftest romacs-agent-board-parent-drilldown-lists-children-flat ()
   (romacs-agent-board-tests--with
     (dotimes (i 5)
-      (mk (format "c%02d" i) (format "link %d" i) 'idle (- 100 i)
+      (mk (format "c%02d" i) (format "link %d" i) 'idle (- 100 i) :done-seq (if (= i 4) 2 0)
           :options (and (> i 0) (list :parent (format "c%02d" (1- i))))))
     (should (equal (romacs-agent-board-tests--ids (rows)) '("c00")))
     (let* ((child-rows (rows :words '("parent:c03")))
            (lines (split-string (substring-no-properties (romacs-agent-board--line (car child-rows) 80)) "\n")))
       (should (equal (romacs-agent-board-tests--ids child-rows) '("c04")))
       (should (= (string-width (car lines)) 79))
-      (should (string-search "link 4" (car lines))))))
+      (should (and (string-search "link 4" (car lines)) (string-search "Completed" (cadr lines)))))))
 
 (ert-deftest romacs-agent-board-a-thread-shows-in-its-own-section ()
   (romacs-agent-board-tests--with

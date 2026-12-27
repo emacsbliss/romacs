@@ -50,6 +50,19 @@ WIDTH columns wide."
                     (should (string-match-p "[[:alnum:]]" (cadr lines)))
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
 
+(ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
+  "A project must not displace a request, or a long tool name its label."
+  (romacs-agent-board-gallery-tests--with
+    (draw 36)
+    (romacs-list-goto "approval-long")
+    (dolist (width '(32 36 55))
+      (should (string-search "approve" (romacs-agent-board--footer-string width (romacs-list-row)))))
+    (let ((note (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))
+      (should (string-search "cargo test --workspace" note))
+      (should-not (string-search " · " note)))
+    (romacs-list-goto "tool-long")
+    (should (string-search "instances" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))))
+
 (ert-deftest romacs-agent-board-gallery-reopens-past-a-heading ()
   "A drawer whose saved point was at the top opens on a full entry."
   (romacs-agent-board-gallery-tests--with
@@ -145,6 +158,9 @@ WIDTH columns wide."
           (cl-loop for row in (romacs-list-shown-rows)
                    when (eq (plist-get row :kind) 'section) collect (cons (plist-get row :section) 'closed)))
     (draw 32)
+    (should (string-search "10 need you" header-line-format))
+    (should (equal (string-trim (cadr (romacs-agent-board-gallery-tests--lines (car (romacs-list-shown-rows)))))
+                   "10 need you"))
     (dolist (row (romacs-list-shown-rows))
       (let ((lines (romacs-agent-board-gallery-tests--lines row)))
         ;; A box of the size a thread has.
@@ -164,10 +180,12 @@ WIDTH columns wide."
       (when (romacs-agent-board--stop-p row)
         (romacs-list-goto (plist-get row :id))
         (let ((footer (substring-no-properties (romacs-agent-board--footer))))
-          (should (string-match-p "\\` RET \\(?:open\\|show\\)  \\(?:s settle\\|/ filter\\)  " footer))
+          (if (eq (plist-get row :kind) 'section)
+              (should (string-prefix-p " RET unfold  / filter  " footer))
+            (should (string-match-p "\\` RET \\(?:open\\|show\\)  \\(?:s settle\\|/ filter\\)  " footer)))
           ;; What only some rows have comes between.
           (unless (or (plist-get row :worker-asks) (memq (plist-get row :key) '(approval question)))
-            (should (string-prefix-p ". project" (substring footer 21)))))))))
+            (should (string-prefix-p ". project" (substring footer (if (eq (plist-get row :kind) 'section) 23 21))))))))))
 
 ;; Defect: kept from the draw before, a row still names the one project shown.
 (ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()

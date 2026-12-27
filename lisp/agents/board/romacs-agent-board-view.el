@@ -366,24 +366,18 @@ Each row is a plist of :kind (`thread', `history' or `more'),
 ;;; Header
 
 (defun romacs-agent-board--summary (width rows)
-  "Count asks and unread results in ROWS, then other work, for WIDTH columns.
-A read result keeps its place but no longer counts.  A worker asking
-through its parent counts once, in place of the parent's work."
+  "Count ROWS in Needs you, then other work, for WIDTH columns.
+Use the sections on screen even while a move is held."
   (let ((needs 0) (working 0) (count romacs-agent-board--more-sessions))
     (dolist (row rows)
-      (let ((key (romacs-agent-board--row-priority row)))
-        (cond ((or (memq key '(approval question failed))
-                   (and (eq key 'completed) (romacs-agent-board--handoff row)))
-               (cl-incf needs))
-              ((memq key romacs-agent-ui--live-keys) (cl-incf working))))
+      (cond ((eq (plist-get row :section) 'needs) (cl-incf needs))
+            ((memq (plist-get row :key) romacs-agent-ui--live-keys) (cl-incf working)))
       (when (memq (plist-get row :kind) '(thread history)) (cl-incf count)))
-    (let ((attention (cond ((> needs 0)
-                            (propertize (format "%d need%s you" needs (if (= needs 1) "s" ""))
-                                        'face 'romacs-agent-approval))
-                           ((and rows (>= width 48)
-                                 (not (or romacs-agent-board--settled romacs-agent-board--words
-                                          romacs-agent-board--project (romacs-agent-board--reading-p))))
-                            (propertize "nothing needs you" 'face 'romacs-popup-also))))
+    (let ((attention (when (or (> needs 0)
+                               (and rows (>= width 48)
+                                    (not (or romacs-agent-board--settled romacs-agent-board--words
+                                             romacs-agent-board--project (romacs-agent-board--reading-p)))))
+                       (romacs-agent-board--attention-text needs)))
           (activity (cond ((> working 0) (propertize (format "%d working" working) 'face 'romacs-ui-card-note))
                           ((zerop needs) (propertize (romacs-counted count "session") 'face 'romacs-popup-also)))))
       (string-join (delq nil (list attention activity)) (propertize " · " 'face 'romacs-popup-also)))))

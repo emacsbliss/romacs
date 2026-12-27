@@ -54,6 +54,21 @@
   "The box of the board's item at point, when no state fills it."
   :group 'romacs-agent)
 
+(defun romacs-agent-board--derive (&rest _)
+  "Keep quiet titles legible on both the drawer and its selection."
+  (when-let* ((glass (romacs-color-hex (face-background 'romacs-layer-glass nil t)))
+              (selected (romacs-color-hex (face-background 'romacs-agent-board-row nil t))))
+    (let* ((light (romacs-ui-faces-light-p glass))
+           (source (if light 'romacs-ui-row-muted 'romacs-ui-card-note))
+           (ink (romacs-color-hex (face-foreground source nil t))))
+      (when ink
+        (romacs-faces-derive 'romacs-agent-board-settled
+                             (list :weight (if light 'light 'normal)
+                                   :foreground (romacs-color-floor-on ink (list glass selected) 4.5)))))))
+
+(add-hook 'romacs-chrome-faces-functions #'romacs-agent-board--derive 90)
+(romacs-agent-board--derive)
+
 (defconst romacs-agent-board--context-threshold 60
   "Minimum context fill percentage the board says of the thread at point.")
 
@@ -143,12 +158,12 @@ line of small text."
 
 (defun romacs-agent-board-state (row)
   "ROW's mark, its word on hover: its state's (`romacs-agent-ui--marks'), but
-a dot while it works or is held up.  A worker that waits for the user
+a dot while it works, is held up or rests.  A worker that waits for the user
 makes it ROW's.  Empty when words stand for marks."
   (let* ((key (romacs-agent-board--row-priority row)) (kind (romacs-agent-ui--chip-kind key)))
     (cond ((not romacs-agent-glyphs) "")
           ((eq (plist-get row :kind) 'history) (propertize (romacs-agent-glyph 'board-history) 'face 'romacs-agent-dim))
-          ((not (memq kind '(working limited))) (romacs-agent-ui--mark kind))
+          ((not (memq kind '(idle working limited))) (romacs-agent-ui--mark kind))
           (t (propertize (romacs-agent-glyph 'board-mark)
                          'face (nth 2 (assq kind romacs-agent-ui--marks))
                          'help-echo (nth 2 (romacs-agent-ui--state-of key)))))))
@@ -191,13 +206,15 @@ stands for them, but in Settled, where all have one."
                                      (romacs-agent-rows-name tool t)
                                    (if romacs-agent-glyphs "thinking" "working")))
                        ('watching (nth 2 state))
-                       ('completed (when (romacs-agent-board--handoff row) "review"))
+                       ((and 'completed (guard (romacs-agent-board--handoff row))) "review")
                        ((or 'waiting 'queued 'limited) (symbol-name key))
                        (_ (unless (or romacs-agent-glyphs romacs-agent-board--settled) (nth 2 state))))))))
-    ;; Its mark says its state in colour, so its words are quiet, but for a
-    ;; limit: nothing goes on there until the user or a clock does something.
-    (and text (propertize text 'face (if (eq key 'limited) '(romacs-agent-limited romacs-agent-board-small)
-                                       'romacs-agent-board-meta)))))
+    ;; Only news and limits repeat the colour of the mark.
+    (when text
+      (propertize text 'face (pcase key
+                               ('limited '(romacs-agent-limited romacs-agent-board-small))
+                               ('completed '(romacs-agent-done romacs-agent-board-small))
+                               (_ 'romacs-agent-board-meta))))))
 
 (defun romacs-agent-board-context (row)
   "How full ROW's context is when it meets the display threshold.
@@ -383,19 +400,22 @@ That shows only when it needs the user, but is what light on the row fills."
     (romacs-ui-on-block (concat (romacs-agent-board--title-line row width) "\n" (romacs-agent-board--note-line row width))
                         (romacs-agent-board--box row (if tone (romacs-ui-surface-face tone) 'default)))))
 
-(defconst romacs-agent-board--count-words
-  '((:counts ("working" romacs-agent-running) ("limited" romacs-agent-limited) ("done" romacs-ui-card-note))
-    (:asks ("waiting" romacs-agent-approval) ("failed" romacs-agent-failed) ("done" romacs-agent-done)))
-  "What the counts of a section say, in which face: a project's `:counts',
-and `:asks', those of what needs the user.")
+(defun romacs-agent-board--attention-text (count)
+  "The header and folded heading for COUNT sessions in Needs you."
+  (if (zerop count) (propertize "nothing needs you" 'face 'romacs-popup-also)
+    (propertize (format "%d need%s you" count (if (= count 1) "s" "")) 'face 'romacs-agent-approval)))
 
 (defun romacs-agent-board--counts-text (row)
   "What is in the section ROW, small, each count in its state's colour."
-  (string-join (cl-loop with key = (if (plist-get row :asks) :asks :counts)
-                        for n in (plist-get row key)
-                        for (word face) in (cdr (assq key romacs-agent-board--count-words))
-                        when (> n 0) collect (romacs-agent-board--small (format "%d %s" n word) face))
-               (romacs-agent-board--small " · " 'romacs-ui-card-note)))
+  (if-let* ((needs (plist-get row :needs)))
+      (let ((text (romacs-agent-board--attention-text needs)))
+        (add-face-text-property 0 (length text) 'romacs-agent-board-small t text)
+        text)
+    (string-join (cl-loop for n in (plist-get row :counts)
+                          for (word face) in '(("working" romacs-agent-running) ("limited" romacs-agent-limited)
+                                               ("done" romacs-ui-card-note))
+                          when (> n 0) collect (romacs-agent-board--small (format "%d %s" n word) face))
+                 (romacs-agent-board--small " · " 'romacs-ui-card-note))))
 
 (defun romacs-agent-board--first (mark title width)
   "MARK and TITLE of what is no thread, in WIDTH columns, where a thread has them."
@@ -417,7 +437,7 @@ and `:asks', those of what needs the user.")
   "The heading of the section ROW, WIDTH columns wide, under a blank line
 but for the first, right under the header's rule.  Folded, it is an entry
 that says what is in it."
-  (let ((name (propertize (if (eq (plist-get row :section) 'needs) "Your turn" (or (plist-get row :project) ""))
+  (let ((name (propertize (if (eq (plist-get row :section) 'needs) "Needs you" (or (plist-get row :project) ""))
                           'face 'romacs-agent-board-heading 'help-echo (plist-get row :cwd))))
     (concat (if (plist-get row :first) "" "\n")
             (if (romacs-agent-board--heading-p row)

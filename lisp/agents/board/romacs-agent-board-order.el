@@ -5,7 +5,7 @@
 
 ;;; Commentary:
 ;; Busy threads change many times a second.  Their rows change in place:
-;; a row moves only when its thread comes to another group (Your turn,
+;; a row moves only when its thread comes to another group (needs you,
 ;; failed, at work, done, idle), all such moves together, and none while
 ;; the user picks a row.  A project's section keeps its place whatever goes
 ;; on in it.  Opening or reverting the board, or another view, sorts it
@@ -50,6 +50,7 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
   "The rank of KEY's group: all that asks is one, and all at work."
   (romacs-agent-ui--rank (pcase key
                            ('question 'approval)
+                           ('unstarted 'failed)
                            ((or 'waiting 'queued 'watching) 'working)
                            ('nil 'settled)
                            (_ key))))
@@ -57,7 +58,7 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
 (defun romacs-agent-board--group (row)
   "Keep a read result at its former rank while the board stays open."
   (romacs-agent-board--rank
-   (or (and (eq (plist-get row :key) 'idle) (romacs-agent-board--handoff row))
+   (or (and (memq (plist-get row :key) '(idle ended)) (romacs-agent-board--handoff row))
        (romacs-agent-board--row-priority row))))
 
 (defun romacs-agent-board--grouped (rows)
@@ -102,8 +103,8 @@ A delegated thread hands its result to its parent."
     (pcase (romacs-agent-board--row-priority row)
       ((and key (or 'approval 'question 'failed 'unstarted)) key)
       ('completed (unless (and summary (romacs-agent-summary-parent summary)) 'completed))
-      ('idle
-       (when (and summary (not (romacs-agent-summary-parent summary))
+      ((or 'idle 'ended)
+       (when (and summary (not (romacs-agent-summary-parent summary)) (not (romacs-agent-summary-cancelled summary))
                   (>= (or (romacs-agent-summary-done-seq summary) 0)
                       (max 1 (or (romacs-agent-summary-input-seq summary) 0))))
          (if (romacs-agent-summary-failed summary) 'failed 'completed))))))
@@ -131,13 +132,13 @@ it follows in ROWS; what needs the user is always first."
                (held (and places (equal held-view view)))
                (was (make-hash-table :test #'equal))
                (still (if held (romacs-agent-board--held rows (mapcar #'car places)) rows))
-               (grouped (if held (romacs-agent-board--grouped still) rows)))
+               (grouped (romacs-agent-board--grouped still)))
     (when held (pcase-dolist (`(,id . ,section) places) (puthash id section was)))
     (cl-flet ((own (row) (romacs-agent-board--own-section row))
               (kept (row) (or (gethash (plist-get row :id) was) (romacs-agent-board--own-section row))))
-      (let* ((moves (not (and (cl-every #'eq still grouped)
-                              (cl-every (lambda (row) (equal (own row) (kept row))) still))))
-             (move (and moves (romacs-agent-board--may-move-p moved-at)))
+      (let* ((moves (and held (or (not (cl-every #'eq still grouped))
+                                  (cl-some (lambda (row) (not (equal (own row) (kept row)))) still))))
+             (move (or (not held) (and moves (romacs-agent-board--may-move-p moved-at))))
              (shown (mapcar (lambda (row) (append row (list :section (if move (own row) (kept row)))))
                             (if move grouped still))))
         (when (and moves (not move)) (romacs-agent-board--move-later))
@@ -163,7 +164,7 @@ it follows in ROWS; what needs the user is always first."
                                           (when (romacs-list-windows buffer) (funcall function))))))))))
 
 (defvar romacs-agent-board--return-seconds 2
-  "Seconds an ordinary finish may resume before it returns to Your turn.")
+  "Seconds an ordinary finish may resume before it returns to Needs you.")
 
 (defvar-local romacs-agent-board--return-timer nil
   "Redraw when the first thread waiting to return is due.")

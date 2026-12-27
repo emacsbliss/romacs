@@ -1375,16 +1375,16 @@ list's banner and the mail home.
   board gives every selectable entry two lines.  A session's mark and
   title sit opposite its time.  Below, the request or model comes first,
   then the project where the heading does not name it.  The activity or
-  =review= for an unread result sits at the right.  The =Your turn= group
-  holds requests, failures and finished sessions.  Only requests and
-  unread results count toward the header's total needing attention.
-  Reading a result dims it and leaves it in place.  A thread finishing
-  on the board stays in its project for two seconds in case it resumes
-  automatically.  Questions, approvals and failures show at once, on
-  warning and error surfaces.  Each project has a bold heading and folds.
-  A folded heading shows counts in place of its rows.  Titles use the
-  text's own weight and dim at rest.  The selected row has an outline, the
-  only outline there is, so a fill always means state.  Rows change in
+  =review= for an unread result sits at the right.  =Needs you= counts
+  all sessions awaiting a response, another prompt or settlement.  This
+  includes requests, failures, sessions that never started and finished
+  sessions.  Reading a result dims it and leaves it in place.  A thread
+  finishing on the board stays in its project for two seconds in case it
+  resumes automatically.  Questions, approvals and failures show at once
+  on warning and error surfaces.  Folded, =Needs you= repeats the header
+  count and each project lists its working, limited and finished totals.
+  Quiet titles dim and use a lighter weight on light backgrounds.
+  Only the selected row has an outline.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,
   together, and never within =romacs-agent-board-still-seconds= of a key.  Live
   session state keeps =romacs-working='s spinners, its one indication.

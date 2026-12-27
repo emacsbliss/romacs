@@ -70,7 +70,7 @@
     (with-temp-buffer
       (romacs-agent-board-mode)
       (romacs-agent-board--render (current-buffer) 100)
-      (should (string-match-p "Your turn[^z-a]*Plan fixture[^z-a]*Review plan" (buffer-string)))
+      (should (string-match-p "Needs you[^z-a]*Plan fixture[^z-a]*Review plan" (buffer-string)))
       ;; "answer" opens the chat: the driver has no request to allow.
       (let ((shown nil))
         (cl-letf (((symbol-function 'romacs-agent-show) (lambda (session &rest _) (push session shown))))

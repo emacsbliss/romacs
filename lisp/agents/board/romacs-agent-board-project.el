@@ -67,12 +67,6 @@ recorded, which the abbreviation may not expand back to.")
   (mapcar (lambda (keys) (cl-count-if (lambda (row) (memq (plist-get row :key) keys)) rows))
           (list romacs-agent-ui--live-keys '(limited) romacs-agent-board--over-keys)))
 
-(defun romacs-agent-board--asks (rows)
-  "How many of ROWS wait for the user, failed and ended, as (WAITING FAILED DONE)."
-  (let ((keys (mapcar #'romacs-agent-board--handoff rows)))
-    (mapcar (lambda (group) (cl-count-if (lambda (key) (memq key group)) keys))
-            '((approval question) (failed unstarted) (completed)))))
-
 (defun romacs-agent-board--folded (section rows fold keep)
   "ROWS of SECTION, those that ended past the limit in one row at the end.
 FOLD `open' shows them all; the row KEEP, by its id, never goes."
@@ -98,7 +92,7 @@ FOLD `open' shows them all; the row KEEP, by its id, never goes."
                 :recorded (and project (romacs-agent-board--recorded project))
                 :cwd (plist-get project :cwd) :project (plist-get project :project)
                 :counts (and project (romacs-agent-board--counts rows))
-                :asks (unless project (romacs-agent-board--asks rows)))
+                :needs (unless project (length rows)))
           (unless (eq fold 'closed)
             (if project (romacs-agent-board--folded section rows fold keep) rows)))))
 

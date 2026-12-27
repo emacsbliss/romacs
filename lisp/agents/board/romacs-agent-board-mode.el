@@ -500,7 +500,7 @@ after it."
             ;; point moves.
             (list (pcase kind
                     ('nil nil)
-                    ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "open" "fold")))
+                    ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "unfold" "fold")))
                     ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "hide" "show")))
                     (_ '(romacs-agent-board-open . "open")))
                   (pcase kind
@@ -529,7 +529,11 @@ it, and how full the thread's context is."
                   ('nil (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
                   (_ "")))
          (limit (max 8 (- width (string-width right) 3)))
-         (left (romacs-key-hints specs 'romacs-ui-card-note limit "  ")))
+         ;; Drop settle before the response to a request when all three
+         ;; bindings won't fit.  Keep the usual positions otherwise.
+         (compact (and (eq (car-safe (nth 2 specs)) 'romacs-agent-board-approve)
+                       (> (string-width (romacs-key-hints (seq-take specs 3) nil nil "  ")) limit)))
+         (left (romacs-key-hints (if compact (cons (car specs) (cddr specs)) specs) 'romacs-ui-card-note limit "  ")))
     (romacs-agent-board--band (concat " " left) right width)))
 
 (defun romacs-agent-board--footer ()
