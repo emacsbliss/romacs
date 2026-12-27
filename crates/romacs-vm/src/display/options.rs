@@ -432,11 +432,8 @@ impl Vm {
         -> Result<Option<(std::sync::Arc<WindowSnapshot>, usize)>> {
         use romacs_layout_input::Query;
         let Some(table) = table else { return Ok(None) };
-        let pos = match q {
-            Query::Rows { from: pos, .. } | Query::RowEnd { from: pos, .. }
-            | Query::PositionAt { row_start: pos, .. } | Query::XOf { pos } => pos,
-            _ => return Ok(None),
-        };
+        let (Query::Rows { from: pos, .. } | Query::RowEnd { from: pos, .. }
+            | Query::PositionAt { row_start: pos, .. } | Query::XOf { pos }) = q else { return Ok(None) };
         let id = self.window(window)?.id;
         let state = &self.display_state;
         let Some(old) = state.previous.get(&id) else { return Ok(None) };
