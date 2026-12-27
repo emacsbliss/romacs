@@ -534,10 +534,9 @@ impl Vm {
     fn checked_reply(&mut self, window: Value, reply: Option<Reply>, prefixes: Option<RefCell<Vec<Range<usize>>>>,
                      faces: Option<(Vec<Vec<Value>>, Seen)>) -> Result<(Option<Reply>, Vec<Vec<Value>>)> {
         if let Some(reads) = prefixes {
-            for span in reads.into_inner() {
-                if self.glyph_substitution(window, span)?.unwrap_or(true) {
-                    return Ok((None, vec![]));
-                }
+            let spans = reads.into_inner();
+            if !spans.is_empty() && self.glyph_substitution(window, &spans)?.unwrap_or(true) {
+                return Ok((None, vec![]));
             }
         }
         let Some((missing, seen)) = faces else { return Ok((reply, vec![])) };

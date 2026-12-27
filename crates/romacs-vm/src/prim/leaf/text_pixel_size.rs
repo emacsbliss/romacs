@@ -239,11 +239,11 @@ impl Leaf<'_> {
         Value::integer(moved).map_err(Fault::Error)
     }
 
-    /// Whether WINDOW's buffer bytes FROM..TO show other glyphs than their
+    /// Whether WINDOW's buffer bytes in SPANS show other glyphs than their
     /// characters (`text_shows_glyphs`).
-    pub(crate) fn window_text_shows_glyphs(&mut self, window: Value, from: usize, to: usize) -> std::result::Result<bool, Fault> {
+    pub(crate) fn window_text_shows_glyphs(&mut self, window: Value, spans: &[std::ops::Range<usize>]) -> std::result::Result<bool, Fault> {
         let buffer = self.windows().text_area(window, "redisplay")?.buffer;
-        self.with_buffer(buffer, |leaf| leaf.text_shows_glyphs(from, to))
+        self.with_buffer(buffer, |leaf| leaf.text_shows_glyphs(spans))
     }
 
     /// `Fvertical_motion` (indent.c:2207): move point LINES screen lines (or,
