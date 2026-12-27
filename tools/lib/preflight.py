@@ -415,6 +415,7 @@ COMPANIONS = {
     'romacs-attach': ('romacs-attach-tool',),
     'romacs-keeper': ('romacs-keeper',),
     'romacs-browser': ('romacs-browser',),
+    'romacs-mail': ('romacs-mail',),
 }
 
 
