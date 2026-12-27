@@ -1557,7 +1557,6 @@ the one that took its number has its own.")
         (made nil))
     (with-temp-buffer
       (romacs-mail-tree-mode)
-      (setq romacs-mail-tree--thread-id 7)
       (cl-letf* ((format-row (symbol-function 'romacs-mail-tree--format-row))
                  ((symbol-function 'romacs-mail-tree--format-row)
                   (lambda (row &rest more) (push (gethash "id" row) made) (apply format-row row more))))
@@ -1567,12 +1566,16 @@ the one that took its number has its own.")
           (romacs-mail-tree--apply rows t)
           (should (equal (romacs-mail-tree--id-at-point) "m590@example.org"))
           (should (< (length made) 200))
-          (setq made nil)
-          (romacs-mail-tree--on-snippets
-           (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "m589@example.org" "come late" "m3@example.org" "far away")))
-          (romacs-list-rows--freshen t)
-          (should (equal (sort made #'string<) '("m3@example.org" "m589@example.org")))
-          (should (string-search "come late" (buffer-string)))
+          (cl-flet ((update (text)
+                      (setq made nil)
+                      (romacs-mail-tree--on-snippets
+                       (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "m589@example.org" text "m3@example.org" "far away")))
+                      (romacs-list-rows--freshen t)
+                      (sort made #'string<)))
+            (should (equal (update "come late") '("m3@example.org" "m589@example.org")))
+            (should-not (update "come late"))
+            (should (equal (update "edited") '("m589@example.org"))))
+          (should (string-search "edited" (buffer-string)))
           (romacs-mail-tree--goto "m3@example.org" t)
           (should (string-search "far away" (buffer-string))))))))
 
@@ -2375,25 +2378,22 @@ change, and a message buffer acts on its stepped message before its body comes."
                 (should (equal (save-excursion (goto-char (window-point win))
                                                (romacs-mail-tree--id-at-point))
                                "m5@example.org"))))
-            ;; Snippets come after the rows: each fills its row in place,
-            ;; the selection kept, and a refetch keeps them.
+            ;; A refetch keeps late snippets and changes which tags are common.
             (fake-send-event "snippets" (romacs-agent-rpc-object
                                          "thread" 7 "snippets" (romacs-agent-rpc-object "m1@example.org" "Late snippet.")))
-            (should (romacs-mail-tests--wait
-                     (lambda () (with-current-buffer tree
-                                  (romacs-list-rows-redraw)
-                                  (string-match-p "Late snippet\\." (buffer-string))))))
-            (with-current-buffer tree
-              (should (equal (save-excursion (goto-char (window-point (get-buffer-window tree)))
-                                             (romacs-mail-tree--id-at-point))
-                             "m5@example.org")))
-            (fake-send-event "changed" (romacs-agent-rpc-object "threads" [7]))
-            (should (romacs-mail-tests--wait
-                     (lambda () (with-current-buffer tree
-                                  (romacs-list-rows-redraw)
-                                  (and (string-match-p "Late snippet\\." (buffer-string))
-                                       (cl-some (lambda (r) (equal (car r) "tree")) fake-requests))))))
-            (should (with-current-buffer tree (string-match-p "Late snippet\\." (buffer-string))))))))))
+            (should (romacs-mail-tests--wait (lambda () (romacs-list-rows--freshen t) (string-search "Late snippet." (buffer-string)))))
+            (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
+            (puthash "snippet" "" (aref rows 0))
+            (seq-doseq (row rows) (puthash "tags" ["project"] row))
+            (dolist (shared '(t nil))
+              (unless shared (puthash "tags" [] (aref rows 0)))
+              (let ((before romacs-mail-tree--rows))
+                (fake-send-event "changed" (romacs-agent-rpc-object "threads" [7]))
+                (should (romacs-mail-tests--wait (lambda () (not (eq before romacs-mail-tree--rows))))))
+              (romacs-list-rows--freshen t)
+              (should (eq shared (not (string-search "project" (buffer-string)))))
+              (should (string-search "Late snippet." (buffer-string)))
+              (should (equal (romacs-mail-tree--id-at-point) "m5@example.org")))))))))
 
 (defun romacs-mail-tests--list-header ()
   "The header line over this list once its field is scrolled off, which says what
