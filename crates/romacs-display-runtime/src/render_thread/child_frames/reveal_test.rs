@@ -81,7 +81,7 @@ fn only_a_new_appearance_reveals_and_updates_keep_the_reveal() {
     assert_eq!(frames.frames[&7].reveal, Reveal::Settled);
     assert!(!frames.animating());
     // Removed, faded out and shown again, it is new.
-    frames.note_drawn(ChildDraw::Live(7), sample(start.plus(REVEAL)), None);
+    frames.note_drawn(ChildDraw::Live(7), sample(start.plus(REVEAL)));
     frames.remove_frame(7);
     let dismissed = start.plus(REVEAL.mul_f32(2.0));
     assert!(advance(&mut frames, dismissed), "its ghost fades");

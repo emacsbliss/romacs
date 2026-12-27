@@ -24,7 +24,7 @@
 ;;   `romacs-list-stop-function'    whether point stops on a row: not on a
 ;;                                  heading among a source's rows
 ;;   `romacs-list-empty-function'   the text shown with no rows
-;;   `romacs-list-empty-mark'       an animation ID: a Romacs mark before it
+;;   `romacs-list-empty-mark'       whether the Romacs mark goes before it
 ;;   `romacs-list-hint-function'    the last line, WIDTH wide
 ;;   `romacs-list-banner'           whether it has a banner
 ;;   `romacs-list-live-function'    whether ROWS have something live: the
@@ -50,7 +50,6 @@
 
 (declare-function romacs-truncate "romacs-truncate" (string width &optional padding))
 (declare-function romacs-working-mark "romacs-working" (cols &optional face silent))
-(declare-function romacs-ui-mark-insert "romacs-ui-motion" (id &rest args))
 (defvar hl-line-face)
 (defvar hl-line-sticky-flag)
 
@@ -98,8 +97,7 @@ window waits for.  Returns non-nil once it is there.")
 indented to it.")
 
 (defvar-local romacs-list-empty-mark nil
-  "An animation ID, or nil: with one, the text shown when there is no row
-follows a compact Romacs mark animated under that ID.")
+  "Whether the Romacs mark goes before the text shown when there is no row.")
 
 (defvar-local romacs-list-hint-function nil
   "The list's last line, a function of its width giving it, or nil for none.")
@@ -282,13 +280,10 @@ both fit."
 
 (defun romacs-list--insert-empty ()
   "Insert the text shown when there is no row, after a blank line and the
-list's mark when it has one (`romacs-list-empty-mark'); its lines after
+mark when it has one (`romacs-list-empty-mark'); its lines after
 the first start where the first's text does."
   (when romacs-list-empty-mark
-    (require 'romacs-ui-motion)
-    (insert "\n ")
-    (romacs-ui-mark-insert romacs-list-empty-mark :cols 2 :rows 1)
-    (insert " "))
+    (insert "\n " (romacs-ui-mark) " "))
   (let ((indent (concat "\n" (make-string (current-column) ?\s))))
     (insert (string-replace "\n" indent (funcall romacs-list-empty-function)) "\n")))
 

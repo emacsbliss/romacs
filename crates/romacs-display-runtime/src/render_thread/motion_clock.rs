@@ -28,23 +28,14 @@ const EVERY_REFRESH: NonZeroU32 = NonZeroU32::MAX;
 pub(crate) struct Motion {
     /// Frames a second, for what moves all the time.
     rate: Option<NonZeroU32>,
-    /// What holds still and then moves on.
-    hold: Option<Hold>,
     /// When something changes that knows its own ticks of the grid.
     change: Option<Change<EventTime>>,
 }
 
-/// Still UNTIL then, at RATE frames a second after.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Hold {
-    until: EventTime,
-    rate: NonZeroU32,
-}
-
 impl Motion {
-    /// A loop registered at FPS, 0 for none.
-    pub(super) fn looping(fps: u32) -> Self {
-        Self { rate: NonZeroU32::new(fps.min(LOOP_RATE)), ..Self::default() }
+    /// Frames at the loops' rate, for what moves without end.
+    pub(super) fn looping() -> Self {
+        Self { rate: NonZeroU32::new(LOOP_RATE), ..Self::default() }
     }
 
     /// A frame at every refresh, whatever the display: for what ends.
@@ -57,24 +48,15 @@ impl Motion {
         Self { change: Some(change), ..Self::default() }
     }
 
-    /// The same, holding still UNTIL then.
-    pub(super) fn holding(self, until: EventTime) -> Self {
-        Self { rate: None, hold: self.rate.map(|rate| Hold { until, rate }), ..self }
-    }
-
     /// Whether a frame drawn AT moves it: what holds still past then does not.
     pub(super) fn moves_by(self, at: EventTime) -> bool {
-        self.rate.is_some() || self.hold.is_some_and(|hold| hold.until <= at) || self.change.is_some_and(|change| change.next <= at)
+        self.rate.is_some() || self.change.is_some_and(|change| change.next <= at)
     }
 
     /// Both motions, drawn by the same frames.
     pub(super) fn and(self, other: Self) -> Self {
-        let hold = match (self.hold, other.hold) {
-            (Some(a), Some(b)) => Some(Hold { until: a.until.min(b.until), rate: a.rate.max(b.rate) }),
-            (a, b) => a.or(b),
-        };
         let change = self.change.into_iter().chain(other.change).reduce(Change::first);
-        Self { rate: self.rate.max(other.rate), hold, change }
+        Self { rate: self.rate.max(other.rate), change }
     }
 }
 
@@ -144,26 +126,20 @@ impl MotionClock {
     }
 
     /// When MOTION next needs a frame on an HZ display: the tick after the
-    /// last frame's, the one after a hold ends, or a change's own, and later for
-    /// loops where frames come late. What moves at every refresh asks at once
+    /// last frame's, or a change's own, and later for loops where frames come late. What moves at every refresh asks at once
     /// where the window HOLDS a redraw to the display's own: a timer that wakes
     /// late would lose one. It stays the same until another frame is drawn.
     pub(super) fn due(&mut self, motion: Motion, holds: bool, hz: NonZeroU32) -> Option<EventTime> {
         let (start, last) = self.start.zip(self.last)?;
         if holds && motion.rate == Some(EVERY_REFRESH) { return Some(last); }
-        let next = |after: EventTime, cap| {
-            let grid = Grid::new(hz, cap);
-            start.plus(grid.start(grid.tick(after.saturating_since(start)) + 1))
-        };
-        let ticks = motion.rate.map(|rate| next(last, rate));
-        let hold = motion.hold.map(|hold| next(hold.until.max(last), hold.rate));
-        let ends = [motion.rate, motion.hold.map(|hold| hold.rate)].into_iter().flatten().any(|rate| rate.get() > LOOP_RATE);
         let (grid, since) = self.grid_at(last, hz);
         let tick = |at: EventTime| grid.tick(at.saturating_since(start));
         let from = grid.tick(since);
-        let steady = ticks.into_iter().chain(hold).min().map(|due| {
+        let steady = motion.rate.map(|rate| {
+            let own = Grid::new(hz, rate);
+            let due = start.plus(own.start(own.tick(last.saturating_since(start)) + 1));
             let wait = tick(due).saturating_sub(from);
-            if ends { due } else { due.max(start.plus(grid.start(from + self.pace.ticks(wait)))) }
+            if rate.get() > LOOP_RATE { due } else { due.max(start.plus(grid.start(from + self.pace.ticks(wait)))) }
         });
         let change = motion.change.map(|change| start.plus(self.pace.change(change.map(|at| at.saturating_since(start)), grid, from)));
         let due = steady.into_iter().chain(change).min()?;

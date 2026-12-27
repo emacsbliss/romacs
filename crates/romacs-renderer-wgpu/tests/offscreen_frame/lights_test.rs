@@ -93,3 +93,37 @@ fn light_out_of_sight_asks_for_nothing() {
         assert_eq!(asked(light(seen, once), true), Ask::default(), "on a frame that is leaving");
     }
 }
+
+/// Light on a layer mixes with what shows there by its own strength, however
+/// clear the layer, drawn straight over the root or through a picture.
+/// Defect: it took the layer's opacity, so a clear layer showed none.
+#[test]
+fn light_on_a_layer_is_as_strong_however_clear_the_layer_is() {
+    use super::child_replay_test::{PLAIN, child, draw as draw_child};
+    let mut h = try_harness().expect("light needs a GPU adapter");
+    let linear = |pixels: &[u8], x, y| {
+        let [r, g, b, _] = px(pixels, x, y).map(|v| f32::from(v) / 255.0);
+        let color = Color::rgb(r, g, b).srgb_to_linear();
+        [color.r, color.g, color.b]
+    };
+    for alpha in [0.0, 0.53, 1.0] {
+        let mut shown = child(&["mWiw"], 0);
+        shown.background_alpha = alpha;
+        let (dark, _) = draw_child(&mut h, None, &shown, PLAIN);
+        let glow = Arc::new(Glow::new(MS * 300, &[(0.0, 0.6), (1.0, 0.6)]).unwrap());
+        shown.glows.lights = vec![BoxLight { lit: Lit { glow, once: None }, ..light(Rect::new(4.0, 4.0, 40.0, 30.0), None) }];
+        let (lit, _) = draw_child(&mut h, None, &shown, PLAIN);
+        let (before, after) = (linear(&dark, 30, 32), linear(&lit, 30, 32));
+        for (at, own) in [RAIL.r, RAIL.g, RAIL.b].into_iter().enumerate() {
+            let expected = 0.6 * own + 0.4 * before[at];
+            assert!((after[at] - expected).abs() < 0.02, "at {alpha}, {before:?} lit is {after:?}");
+        }
+        let far = Rect::new(50.0, 38.0, 1.0, 1.0);
+        let inner = romacs_display_protocol::frame_glyphs::TextBlock { depth: 1, clip: far, ..block(far) };
+        shown.blocks = vec![inner].into();
+        assert!(alpha.eq(&1.0) || romacs_renderer_wgpu::renderer::PreparedChildFrame::needs_picture(&shown, 1.0));
+        let (pictured, _) = draw_child(&mut h, None, &shown, PLAIN);
+        let same = (4..36).flat_map(|y| (6..56).map(move |x| (x, y))).all(|(x, y)| px(&lit, x, y).iter().zip(px(&pictured, x, y)).all(|(a, b)| a.abs_diff(b) <= 2));
+        assert!(same, "at {alpha}, through a picture it is otherwise");
+    }
+}

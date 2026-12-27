@@ -2578,6 +2578,42 @@ See also `multi-occur'."
                'help-echo regexp)
             (query-replace-descr regexp))))
 
+(defun occur--fill (regexp nlines active-bufs occur-buf)
+  "Fill OCCUR-BUF from ACTIVE-BUFS and return the match count."
+  (if (stringp nlines)
+      ;; Treat nlines as a regexp to collect.
+      (let ((count 0))
+        (dolist (boo active-bufs)
+          (with-current-buffer
+              (if (overlayp boo) (overlay-buffer boo) boo)
+            (save-excursion
+              (goto-char
+               (if (overlayp boo) (overlay-start boo) (point-min)))
+              (let ((end (if (overlayp boo) (overlay-end boo))))
+                (while (re-search-forward regexp end t)
+                  ;; Insert the replacement regexp.
+                  (let ((str (match-substitute-replacement
+                              nlines)))
+                    (if str
+                        (with-current-buffer occur-buf
+                          (insert str)
+                          (setq count (1+ count))
+                          (or (zerop (current-column))
+                              (insert "\n"))))))))))
+        count)
+    ;; Perform normal occur.
+    (occur-engine
+     regexp active-bufs occur-buf
+     (or nlines list-matching-lines-default-context-lines)
+     (if (and case-fold-search search-upper-case)
+         (isearch-no-upper-case-p regexp t)
+       case-fold-search)
+     list-matching-lines-buffer-name-face
+     (if (face-differs-from-default-p list-matching-lines-prefix-face)
+         list-matching-lines-prefix-face)
+     list-matching-lines-face
+     (not (eq occur-excluded-properties t)))))
+
 (defun occur-1 (regexp nlines bufs &optional buf-name)
   ;; BUFS is a list of buffer-or-overlay!
   (unless (and regexp (not (equal regexp "")))
@@ -2610,362 +2646,235 @@ See also `multi-occur'."
     ;; If we just renamed that buffer, we will make a new one here.
     (setq occur-buf (get-buffer-create buf-name))
 
-    (with-current-buffer occur-buf
-      ;; Make the default-directory of the *Occur* buffer match that of
-      ;; the buffer where the occurrences come from
-      (setq default-directory source-buffer-default-directory)
-      (setq overlay-arrow-position nil)
-      (if (stringp nlines)
-	  (fundamental-mode) ;; This is for collect operation.
-	(occur-mode))
-      (let ((inhibit-read-only t)
-	    ;; Don't generate undo entries for creation of the initial contents.
-	    (buffer-undo-list t)
-	    (occur--final-pos nil))
-	(erase-buffer)
-	(let ((count
-	       (if (stringp nlines)
-                   ;; Treat nlines as a regexp to collect.
-		   (let ((count 0))
-		     (dolist (boo active-bufs)
-		       (with-current-buffer
-                           (if (overlayp boo) (overlay-buffer boo) boo)
-			 (save-excursion
-			   (goto-char
-                            (if (overlayp boo) (overlay-start boo) (point-min)))
-                           (let ((end (if (overlayp boo) (overlay-end boo))))
-			     (while (re-search-forward regexp end t)
-                               ;; Insert the replacement regexp.
-			       (let ((str (match-substitute-replacement
-                                           nlines)))
-			         (if str
-				     (with-current-buffer occur-buf
-				       (insert str)
-				       (setq count (1+ count))
-				       (or (zerop (current-column))
-					   (insert "\n"))))))))))
-                     count)
-		 ;; Perform normal occur.
-		 (occur-engine
-		  regexp active-bufs occur-buf
-		  (or nlines list-matching-lines-default-context-lines)
-		  (if (and case-fold-search search-upper-case)
-		      (isearch-no-upper-case-p regexp t)
-		    case-fold-search)
-		  list-matching-lines-buffer-name-face
-		  (if (face-differs-from-default-p list-matching-lines-prefix-face)
-		      list-matching-lines-prefix-face)
-		  list-matching-lines-face
-		  (not (eq occur-excluded-properties t))))))
-	  (let* ((bufcount (length active-bufs))
-		 (diff (- (length bufs) bufcount)))
-	    (message "Searched %d %s%s; %s %s%s"
-		     bufcount
-		     (ngettext "buffer" "buffers" bufcount)
-		     (if (zerop diff) "" (format " (%d killed)" diff))
-		     (if (zerop count) "no" (format "%d" count))
-		     (ngettext "match" "matches" count)
-		     ;; Don't display regexp if with remaining text
-		     ;; it is longer than window-width.
-		     (if (> (+ (length (or (get-text-property 0 'isearch-string regexp)
-					   regexp))
-			       42)
-			    (window-width))
-			 "" (occur-regexp-descr regexp))))
-          (unless (eq bufs (nth 2 occur-revert-arguments))
-            (occur--garbage-collect-revert-args))
-	  (setq occur-revert-arguments (list regexp nlines bufs))
-          (if (= count 0)
-              (kill-buffer occur-buf)
-            (display-buffer occur-buf '(nil (category . occur)))
-            (when occur--final-pos
-              (set-window-point
-               (get-buffer-window occur-buf 'all-frames)
-               occur--final-pos))
-            (setq next-error-last-buffer occur-buf)
-            (setq buffer-read-only t)
-            (set-buffer-modified-p nil)
-            (run-hooks 'occur-hook)))))))
+    (let ((occur--final-pos nil)
+          count)
+      ;; Keep the previous results, mode and revert arguments intact on quit.
+      (with-temp-buffer
+        (let ((inhibit-read-only t))
+          (setq count (occur--fill regexp nlines active-bufs (current-buffer))))
+        (let ((output (current-buffer))
+              (pos (point))
+              (coding buffer-file-coding-system))
+          (with-current-buffer occur-buf
+            (setq default-directory source-buffer-default-directory
+                  overlay-arrow-position nil)
+            (if (stringp nlines) (fundamental-mode) (occur-mode))
+            (unless (eq buffer-undo-list t) (buffer-enable-undo output))
+            (buffer-swap-text output)
+            (goto-char pos)
+            (when coding (set-buffer-file-coding-system coding)))))
+      (with-current-buffer occur-buf
+        (let* ((bufcount (length active-bufs))
+               (diff (- (length bufs) bufcount)))
+          (message "Searched %d %s%s; %s %s%s"
+                   bufcount
+                   (ngettext "buffer" "buffers" bufcount)
+                   (if (zerop diff) "" (format " (%d killed)" diff))
+                   (if (zerop count) "no" (format "%d" count))
+                   (ngettext "match" "matches" count)
+                   ;; Don't display regexp if with remaining text
+                   ;; it is longer than window-width.
+                   (if (> (+ (length (or (get-text-property 0 'isearch-string regexp)
+                                         regexp))
+                             42)
+                          (window-width))
+                       "" (occur-regexp-descr regexp))))
+        (unless (eq bufs (nth 2 occur-revert-arguments))
+          (occur--garbage-collect-revert-args))
+        (setq occur-revert-arguments (list regexp nlines bufs))
+        (if (= count 0)
+            (kill-buffer occur-buf)
+          (display-buffer occur-buf '(nil (category . occur)))
+          (when occur--final-pos
+            (set-window-point
+             (get-buffer-window occur-buf 'all-frames)
+             occur--final-pos))
+          (setq next-error-last-buffer occur-buf)
+          (setq buffer-read-only t)
+          (set-buffer-modified-p nil)
+          (run-hooks 'occur-hook))))))
+
+(defun occur--rows (regexp limit)
+  "Search from point to LIMIT, grouping REGEXP targets by source lines."
+  (let (rows)
+    (while (and (< (point) limit) (re-search-forward regexp limit t))
+      ;; The first hit fixes the row.  Later hits may not extend it
+      ;; through another newline into the next independently numbered row.
+      (let* ((beg (save-excursion
+                    (goto-char (match-beginning 0))
+                    (line-beginning-position)))
+             (end (line-end-position))
+             (bound (min limit end))
+             targets)
+        (while
+            (progn
+              (push (cons (copy-marker (match-beginning 0)) (point-marker)) targets)
+              (and (< (point) bound)
+                   (or (/= (match-beginning 0) (point))
+                       (progn (forward-char 1) (< (point) bound)))
+                   (re-search-forward regexp bound t))))
+        (push (list beg end (nreverse targets)) rows)
+        (goto-char end)
+        (forward-line 1)))
+    (nreverse rows)))
+
+(defun occur--line (beg end keep-props current)
+  (let ((text (occur-engine-line beg end keep-props)))
+    (when (and current (<= beg current end))
+      (save-excursion
+        (goto-char current)
+        (let ((from (- current beg))
+              (to (- (line-end-position) beg)))
+          (add-face-text-property from to list-matching-lines-current-line-face nil text)
+          (put-text-property from to 'current-line t text))))
+    text))
+
+(defun occur--prefix (text face)
+  (if face (propertize text 'font-lock-face face) text))
+
+(defun occur--match-row (beg end targets number prefix-face match-face keep-props current)
+  (let ((text (occur--line beg end keep-props current))
+        (prefix (occur--prefix (format "%7d:" number) prefix-face)))
+    (dolist (span targets)
+      (let ((from (- (car span) beg))
+            (to (- (cdr span) beg)))
+        (put-text-property from to 'occur-match t text)
+        (when match-face
+          (add-face-text-property from to match-face nil text))))
+    ;; Occur Edit allows insertion immediately after the protected prefix.
+    (add-text-properties 0 (length prefix)
+                         '(occur-prefix t front-sticky t rear-nonsticky t read-only t)
+                         prefix)
+    (concat
+     (string-replace
+      "\n" (propertize (occur--prefix "\n       :" prefix-face) 'occur-target targets)
+      (propertize (concat prefix text)
+                  'occur-target targets 'follow-link t 'mouse-face 'highlight
+                  'help-echo "mouse-2: go to this occurrence"))
+     (propertize "\n" 'occur-target targets))))
+
+(defun occur--context-line (out current keep-props face)
+  (let ((text (occur--line (point) (line-end-position) keep-props current)))
+    (with-current-buffer out
+      (insert (occur--prefix "       :" face) text "\n"))))
+
+(defun occur--context (out start limit current keep-props face)
+  (goto-char start)
+  (while (< (point) limit)
+    (occur--context-line out current keep-props face)
+    (forward-line 1)))
+
+(defun occur--gap (out prev next nlines current keep-props face)
+  "Emit context between PREV row's end and NEXT row's beginning once."
+  (let* ((start (if prev (min (1+ prev) (point-max)) (point-min)))
+         (limit (or next (point-max)))
+         (after (if (and prev (> nlines 0))
+                    (progn (goto-char start) (forward-line nlines) (min limit (point)))
+                  start))
+         (before (if next
+                     (progn (goto-char next) (forward-line (- (abs nlines)))
+                            (point))
+                   limit)))
+    (occur--context out start after current keep-props face)
+    (when (and current (<= after current)
+               (or (< current before)
+                   (and (not next) (= current (point-max))
+                        (not (equal prev current)))))
+      (goto-char current)
+      (occur--context-line out current keep-props face))
+    (when (and prev next (/= nlines 0) (<= after before))
+      (with-current-buffer out (insert (occur--prefix "-------\n" face))))
+    (occur--context out (max after before) limit current keep-props face)))
+
+(defun occur--render (rows out nlines current prefix-face match-face keep-props)
+  (let ((number 1) (position (point-min)) (matches 0) prev)
+    (dolist (row rows)
+      (let ((beg (car row)) (end (cadr row)) (targets (caddr row)))
+        (setq number (+ number (count-lines position beg))
+              position beg
+              matches (+ matches (length targets)))
+        (when (or current (/= nlines 0))
+          (occur--gap out prev beg nlines current keep-props prefix-face))
+        (let ((text (occur--match-row beg end (unless (= beg end) targets) number prefix-face
+                                      match-face keep-props current)))
+          (with-current-buffer out (insert text)))
+        (setq prev end)))
+    (when (or current (> nlines 0))
+      (occur--gap out prev nil nlines current keep-props prefix-face))
+    matches))
+
+(defun occur--count (matches lines)
+  (concat (format "%d %s" matches (ngettext "match" "matches" matches))
+          (unless (= lines matches)
+            (format " in %d %s" lines (ngettext "line" "lines" lines)))))
+
+(defun occur--title (text face)
+  (let ((beg (point)))
+    (insert text)
+    (when face (add-face-text-property beg (point) face))))
+
+(defun occur--section (regexp source out nlines multi title-face prefix-face
+                               match-face keep-props)
+  (let* ((region (overlayp source))
+         (origin (and region (overlay-get source 'occur--orig-point)))
+         (current (when (and list-matching-lines-jump-to-current-line (not multi))
+                    (save-excursion
+                      (when origin (goto-char origin))
+                      (line-beginning-position))))
+         (limit (if region (overlay-end source) (point-max)))
+         (header (with-current-buffer out (point))))
+    (goto-char (if region (overlay-start source) (point-min)))
+    (let* ((rows (occur--rows regexp limit))
+           (lines (length rows))
+           (matches (occur--render rows out nlines current prefix-face
+                                   match-face keep-props))
+           (name (buffer-name)))
+      (when rows
+        (with-current-buffer out
+          (goto-char header)
+          (occur--title
+           (propertize
+            (format "%s%s in buffer: %s%s\n"
+                    (occur--count matches lines)
+                    (if multi "" (occur-regexp-descr regexp)) name
+                    (if region
+                        (format " within region: %d-%d" (overlay-start source) limit)
+                      ""))
+            'read-only t)
+           title-face)
+          (goto-char (point-min))
+          (when current
+            (setq occur--final-pos
+                  (or (previous-single-property-change (point-max) 'current-line)
+                      (point-max)))
+            (goto-char occur--final-pos))))
+      (cons lines matches))))
 
 (defun occur-engine (regexp buffers out-buf nlines case-fold
-			    title-face prefix-face match-face keep-props)
-  ;; BUFFERS is a list of buffer-or-overlay!
-  (with-current-buffer out-buf
-    (let ((global-lines 0)    ;; total count of matching lines
-	  (global-matches 0)  ;; total count of matches
-	  (coding nil)
-	  (case-fold-search case-fold)
-	  (multi-occur-p (cdr buffers)))
-      ;; Map over all the buffers
-      (dolist (boo buffers)
-	(when (if (overlayp boo) (overlay-buffer boo) (buffer-live-p boo))
-	  (with-current-buffer (if (overlayp boo) (overlay-buffer boo) boo)
-            (let ((inhibit-field-text-motion t)
-                  (lines 0)               ; count of matching lines
-	          (matches 0)             ; count of matches
-		  (headerpt (with-current-buffer out-buf (point)))
-		  (orig-line (if (not (overlayp boo))
-				 (line-number-at-pos)
-			       (line-number-at-pos
-				(overlay-get boo 'occur--orig-point)))))
-	      (save-excursion
-                ;; begin searching in the buffer
-		(goto-char (if (overlayp boo) (overlay-start boo) (point-min)))
-                (forward-line 0)
-	        (let* ((limit (if (overlayp boo) (overlay-end boo) (point-max)))
-                       (start-line (line-number-at-pos))
-		       (curr-line start-line) ; line count
-		       (orig-line-shown-p)
-		       (prev-line nil)        ; line number of prev match endpt
-		       (prev-after-lines nil) ; context lines of prev match
-		       (matchbeg 0)
-		       (origpt nil)
-		       (begpt nil)
-		       (endpt nil)
-                       markers            ; list of (BEG-MARKER . END-MARKER)
-		       (curstring "")
-		       (ret nil)
-	               ;; The following binding is for when case-fold-search
-	               ;; has a local binding in the original buffer, in which
-	               ;; case we cannot bind it globally and let that have
-	               ;; effect in every buffer we search.
-                       (case-fold-search case-fold))
-	          (or coding
-		      ;; Set CODING only if the current buffer locally
-		      ;; binds buffer-file-coding-system.
-		      (not (local-variable-p 'buffer-file-coding-system))
-		      (setq coding buffer-file-coding-system))
-		  (while (< (point) limit)
-		    (setq origpt (point))
-		    (when (setq endpt (re-search-forward regexp limit t))
-		      (setq lines (1+ lines)) ;; increment matching lines count
-		      (setq matchbeg (match-beginning 0))
-		      ;; Get beginning of first match line and end of the last.
-		      (save-excursion
-		        (goto-char matchbeg)
-		        (setq begpt (line-beginning-position))
-		        (goto-char endpt)
-		        (setq endpt (line-end-position)))
-		      ;; Sum line numbers up to the first match line.
-		      (setq curr-line (+ curr-line (count-lines origpt begpt)))
-                      (setq markers nil)
-		      (setq curstring (occur-engine-line begpt endpt keep-props))
-		      ;; Highlight the matches
-		      (let ((len (length curstring))
-			    (start 0))
-		        ;; Count empty lines that don't use next loop (Bug#22062).
-		        (when (zerop len)
-			  (setq matches (1+ matches)))
-			(when (and list-matching-lines-jump-to-current-line
-				   (not multi-occur-p))
-			  (or orig-line (setq orig-line 1))
-			  (or nlines (setq nlines (line-number-at-pos (point-max))))
-			  (when (= curr-line orig-line)
-			    (add-face-text-property
-			     0 len list-matching-lines-current-line-face nil curstring)
-			    (add-text-properties 0 len '(current-line t) curstring))
-			  (when (and (>= orig-line (- curr-line nlines))
-				     (<= orig-line (+ curr-line nlines)))
-			    ;; Shown either here or will be shown by occur-context-lines
-			    (setq orig-line-shown-p t)))
-		        (while (and (< start len)
-				    (string-match regexp curstring start))
-                          (push (cons (set-marker (make-marker)
-                                                  (+ begpt (match-beginning 0)))
-                                      (set-marker (make-marker)
-                                                  (+ begpt (match-end 0))))
-                                markers)
-			  (setq matches (1+ matches))
-			  (add-text-properties
-			   (match-beginning 0) (match-end 0)
-			   '(occur-match t) curstring)
-			  (when match-face
-			    ;; Add `match-face' to faces copied from the buffer.
-			    (add-face-text-property
-			     (match-beginning 0) (match-end 0)
-			     match-face nil curstring))
-			  ;; Avoid infloop (Bug#7593).
-			  (let ((end (match-end 0)))
-			    (setq start (if (= start end) (1+ start) end)))))
-                      (setq markers (nreverse markers))
-		      ;; Generate the string to insert for this match
-		      (let* ((match-prefix
-			      ;; Using 7 digits aligns tabs properly.
-			      (apply #'propertize (format "%7d:" curr-line)
-				     (append
-				      (when prefix-face
-				        `(font-lock-face ,prefix-face))
-				      `(occur-prefix t
-				                     ;; Allow insertion of text
-				                     ;; at the end of the prefix
-				                     ;; (for Occur Edit mode).
-				                     front-sticky t
-						     rear-nonsticky t
-                                                     read-only t
-						     occur-target ,markers
-						     follow-link t
-				                     help-echo "mouse-2: go to this occurrence"))))
-			     (match-str
-			      ;; We don't put `mouse-face' on the newline,
-			      ;; because that loses.  And don't put it
-			      ;; on context lines to reduce flicker.
-			      (propertize curstring
-					  'occur-target markers
-					  'follow-link t
-					  'help-echo
-					  "mouse-2: go to this occurrence"))
-			     (out-line
-			      ;; Add non-numeric prefix to all non-first lines
-			      ;; of multi-line matches.
-                              (concat
-			       (string-replace
-			        "\n"
-			        (if prefix-face
-				    (propertize
-				     "\n       :" 'font-lock-face prefix-face
-                                     'occur-target markers)
-                                  (propertize
-				   "\n       :" 'occur-target markers))
-                                ;; Add mouse face in one section to
-                                ;; ensure the prefix and the string
-                                ;; get a contiguous highlight.
-			        (propertize (concat match-prefix match-str)
-                                            'mouse-face 'highlight))
-			       ;; Add markers at eol, but no mouse props.
-			       (propertize "\n" 'occur-target markers)))
-			     (data
-			      (if (= nlines 0)
-				  ;; The simple display style
-				  out-line
-			        ;; The complex multi-line display style.
-			        (setq ret (occur-context-lines
-					   out-line nlines keep-props begpt
-					   endpt curr-line prev-line
-					   prev-after-lines prefix-face
-					   orig-line multi-occur-p))
-			        ;; Set first elem of the returned list to `data',
-			        ;; and the second elem to `prev-after-lines'.
-			        (setq prev-after-lines (nth 1 ret))
-			        (nth 0 ret)))
-			     (orig-line-str
-			      (when (and list-matching-lines-jump-to-current-line
-					 (null orig-line-shown-p)
-					 (> curr-line orig-line))
-				(setq orig-line-shown-p t)
-				(save-excursion
-				  (goto-char (point-min))
-				  (forward-line (1- orig-line))
-				  (occur-engine-line (line-beginning-position)
-						     (line-end-position) keep-props)))))
-		        ;; Actually insert the match display data
-		        (with-current-buffer out-buf
-			  (when orig-line-str
-			    (add-face-text-property
-			     0 (length orig-line-str)
-			     list-matching-lines-current-line-face nil orig-line-str)
-			    (add-text-properties 0 (length orig-line-str)
-						 '(current-line t) orig-line-str)
-			    (insert (car (occur-engine-add-prefix
-					  (list orig-line-str) prefix-face))))
-			  (insert data)))
-		      (goto-char endpt))
-		    (if endpt
-		        (progn
-			  ;; Sum line numbers between first and last match lines.
-			  (setq curr-line (+ curr-line (count-lines begpt endpt)
-					     ;; Add 1 for empty last match line
-					     ;; since count-lines returns one
-					     ;; line less.
-					     (if (and (bolp) (eolp)) 1 0)))
-			  ;; On to the next match...
-			  (forward-line 1))
-		      (goto-char (point-max)))
-		    (setq prev-line (1- curr-line)))
-		  ;; Flush remaining context after-lines.
-		  (when prev-after-lines
-		    (with-current-buffer out-buf
-		      (insert (apply #'concat (occur-engine-add-prefix
-					       prev-after-lines prefix-face)))))
-		  (when (and list-matching-lines-jump-to-current-line
-			     (null orig-line-shown-p))
-		    (setq orig-line-shown-p t)
-		    (let ((orig-line-str
-			   (save-excursion
-			     (goto-char (point-min))
-			     (forward-line (1- orig-line))
-			     (occur-engine-line (line-beginning-position)
-						(line-end-position) keep-props))))
-		      (add-face-text-property
-		       0 (length orig-line-str)
-		       list-matching-lines-current-line-face nil orig-line-str)
-		      (add-text-properties 0 (length orig-line-str)
-					   '(current-line t) orig-line-str)
-		      (with-current-buffer out-buf
-			(insert (car (occur-engine-add-prefix
-			              (list orig-line-str) prefix-face))))))))
-	      (when (not (zerop lines)) ;; is the count zero?
-	        (setq global-lines (+ global-lines lines)
-		      global-matches (+ global-matches matches))
-	        (with-current-buffer out-buf
-		  (goto-char headerpt)
-		  (let ((beg (point))
-		        end)
-		    (insert (propertize
-			     (format "%d %s%s%s in buffer: %s%s\n"
-				     matches
-				     (ngettext "match" "matches" matches)
-				     ;; Don't display the same number of lines
-				     ;; and matches in case of 1 match per line.
-				     (if (= lines matches)
-				         "" (format " in %d %s"
-						    lines
-						    (ngettext "line" "lines" lines)))
-				     ;; Don't display regexp for multi-buffer.
-				     (if (> (length buffers) 1)
-				         "" (occur-regexp-descr regexp))
-				     (buffer-name (if (overlayp boo) (overlay-buffer boo) boo))
-				     (if (overlayp boo)
-					 (format " within region: %d-%d"
-						 (overlay-start boo)
-						 (overlay-end boo))
-				       ""))
-			     'read-only t))
-		    (setq end (point))
-		    (when title-face
-		      (add-face-text-property beg end title-face))
-		    (goto-char (if (and list-matching-lines-jump-to-current-line
-					(not multi-occur-p))
-				   (setq occur--final-pos
-					 (and (goto-char (point-max))
-					      (or (previous-single-property-change (point) 'current-line)
-						  (point-max))))
-				 (point-min))))))))))
-      ;; Display total match count and regexp for multi-buffer.
-      (when (and (not (zerop global-lines)) (> (length buffers) 1))
-	(goto-char (point-min))
-	(let ((beg (point))
-	      end)
-	  (insert (format "%d %s%s total%s:\n"
-			  global-matches
-			  (ngettext "match" "matches" global-matches)
-			  ;; Don't display the same number of lines
-			  ;; and matches in case of 1 match per line.
-			  (if (= global-lines global-matches)
-			      "" (format " in %d %s"
-					 global-lines
-					 (ngettext "line" "lines" global-lines)))
-			  (occur-regexp-descr regexp)))
-	  (setq end (point))
-	  (when title-face
-	    (add-face-text-property beg end title-face)))
-	(goto-char (point-min)))
-      (if coding
-	  ;; CODING is buffer-file-coding-system of the first buffer
-	  ;; that locally binds it.  Let's use it also for the output
-	  ;; buffer.
-	  (set-buffer-file-coding-system coding))
-      ;; Return the number of matches
-      global-matches)))
+                            title-face prefix-face match-face keep-props)
+  (let ((lines 0) (matches 0) (multi (cdr buffers)) coding)
+    (dolist (source buffers)
+      (let ((buffer (if (overlayp source) (overlay-buffer source) source)))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer
+            (when (and (not coding) (local-variable-p 'buffer-file-coding-system))
+              (setq coding buffer-file-coding-system))
+            (save-excursion
+              (let* ((inhibit-field-text-motion t)
+                     (case-fold-search case-fold)
+                     (counts (occur--section regexp source out-buf nlines multi
+                                             title-face prefix-face match-face keep-props)))
+                (setq lines (+ lines (car counts))
+                      matches (+ matches (cdr counts)))))))))
+    (with-current-buffer out-buf
+      (when (and multi (> lines 0))
+        (goto-char (point-min))
+        (occur--title (format "%s total%s:\n" (occur--count matches lines)
+                              (occur-regexp-descr regexp))
+                      title-face)
+        (goto-char (point-min)))
+      (when coding (set-buffer-file-coding-system coding)))
+    matches))
 
 (defun occur-engine-line (beg end &optional keep-props)
   (if (and keep-props font-lock-mode)
@@ -2976,112 +2885,6 @@ See also `multi-occur'."
 	 0 (length str) occur-excluded-properties str)
 	str)
     (buffer-substring-no-properties beg end)))
-
-(defun occur-engine-add-prefix (lines &optional prefix-face)
-  (mapcar
-   (lambda (line)
-     (concat (if prefix-face
-                 (propertize "       :" 'font-lock-face prefix-face)
-               "       :")
-             line "\n"))
-   lines))
-
-(defun occur-accumulate-lines (count &optional keep-props pt)
-  (save-excursion
-    (when pt
-      (goto-char pt))
-    (let ((forwardp (> count 0))
-	  result beg end moved)
-      (while (not (or (zerop count)
-		      (if forwardp
-			  (eobp)
-			(and (bobp) (not moved)))))
-	(setq count (+ count (if forwardp -1 1)))
-	(setq beg (line-beginning-position)
-	      end (line-end-position))
-	(push (occur-engine-line beg end keep-props) result)
-	(setq moved (= 0 (forward-line (if forwardp 1 -1)))))
-      (nreverse result))))
-
-;; Generate context display for occur.
-;; OUT-LINE is the line where the match is.
-;; NLINES and KEEP-PROPS are args to occur-engine.
-;; CURR-LINE is line count of the current match,
-;; PREV-LINE is line count of the previous match,
-;; PREV-AFTER-LINES is a list of after-context lines of the previous match.
-;; Generate a list of lines, add prefixes to all but OUT-LINE,
-;; then concatenate them all together.
-(defun occur-context-lines (out-line nlines keep-props begpt endpt
-				     curr-line prev-line prev-after-lines
-				     &optional prefix-face
-				     orig-line multi-occur-p)
-  ;; Find after- and before-context lines of the current match.
-  (let ((before-lines
-	 (nreverse (cdr (occur-accumulate-lines
-			 (- (1+ (abs nlines))) keep-props begpt))))
-	(after-lines
-	 (cdr (occur-accumulate-lines
-	       (1+ nlines) keep-props endpt)))
-	separator)
-
-    (when (and list-matching-lines-jump-to-current-line
-	       (not multi-occur-p))
-      (when (and (>= orig-line (- curr-line nlines))
-		 (< orig-line curr-line))
-	(let ((curstring (nth (- (length before-lines) (- curr-line orig-line)) before-lines)))
-	  (add-face-text-property
-	   0 (length curstring)
-	   list-matching-lines-current-line-face nil curstring)
-	  (add-text-properties 0 (length curstring)
-			       '(current-line t) curstring)))
-      (when (and (<= orig-line (+ curr-line nlines))
-		 (> orig-line curr-line))
-	(let ((curstring (nth (- orig-line curr-line 1) after-lines)))
-	  (add-face-text-property
-	   0 (length curstring)
-	   list-matching-lines-current-line-face nil curstring)
-	  (add-text-properties 0 (length curstring)
-			       '(current-line t) curstring))))
-
-    ;; Combine after-lines of the previous match
-    ;; with before-lines of the current match.
-
-    (when prev-after-lines
-      ;; Don't overlap prev after-lines with current before-lines.
-      (if (>= (+ prev-line (length prev-after-lines))
-	      (- curr-line (length before-lines)))
-	  (setq prev-after-lines
-                (take (- curr-line prev-line (length before-lines) 1)
-                      prev-after-lines))
-	;; Separate non-overlapping context lines with a dashed line.
-	(setq separator "-------\n")))
-
-    (when prev-line
-      ;; Don't overlap current before-lines with previous match line.
-      (if (<= (- curr-line (length before-lines))
-	      prev-line)
-	  (setq before-lines
-		(nthcdr (- (length before-lines)
-			   (- curr-line prev-line 1))
-			before-lines))
-	;; Separate non-overlapping before-context lines.
-	(unless (> nlines 0)
-	  (setq separator "-------\n"))))
-
-    (list
-     ;; Return a list where the first element is the output line.
-     (apply #'concat
-	    (append
-	     (if prev-after-lines
-		 (occur-engine-add-prefix prev-after-lines prefix-face))
-	     (if separator
-		 (list (if prefix-face
-			   (propertize separator 'font-lock-face prefix-face)
-			 separator)))
-	     (occur-engine-add-prefix before-lines prefix-face)
-	     (list out-line)))
-     ;; And the second element is the list of context after-lines.
-     (if (> nlines 0) after-lines))))
 
 (defun occur-word-at-mouse (event)
   "Display an occur buffer for the word at EVENT."

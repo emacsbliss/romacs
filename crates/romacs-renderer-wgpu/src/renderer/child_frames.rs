@@ -106,17 +106,17 @@ impl<'a> PreparedChildFrame<'a> {
             // Panes and busy marks belong to the root.
             panes: _, busy_logo_text_area: _, busy_logo_owner_areas: _,
             busy_logo_foreground: _, busy_caption: _, busy_plate: _,
-            // Cursor and motion ink blend over.
-            window_cursors: _, cursor_blinked_off: _, motion_overlays: _,
+            // Cursors blend over, and the wordmark belongs to the root.
+            window_cursors: _, cursor_blinked_off: _, wordmark: _,
         } = child;
-        // What a selection leaves glowing is drawn beside a selected box
-        // alone, and that box needs a picture itself.
-        let Glows { selections: _, lights } = glows;
+        // Light blends over. What a selection leaves glowing is drawn beside
+        // a selected box alone, and that box needs a picture itself.
+        let Glows { selections: _, lights: _ } = glows;
         if super::is_opaque(*background_alpha) {
             return false;
         }
-        // Rounded backgrounds and light replace even in an ink_only pass.
-        if !rounded_fills.is_empty() || !lights.is_empty() {
+        // Rounded backgrounds replace even in an ink_only pass.
+        if !rounded_fills.is_empty() {
             return true;
         }
         let content = !rows.is_empty() || !blocks.is_empty();
@@ -440,8 +440,6 @@ impl WgpuRenderer {
             };
             self.render_child_content(target, child, glyph_atlas, cursor_visible, &content, picture);
         }
-        // Overlays go into the picture, so they fade with its text.
-        self.render_child_motion_overlays(target, surface, child, offset, clip_in_root);
         if let ChildComposition::Picture { picture, alpha } = composition {
             self.composite_child(view, picture.bind_group(), logical, alpha);
         }

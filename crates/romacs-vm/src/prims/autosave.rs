@@ -67,24 +67,6 @@ fn auto_save_failure_time(cx; optional time: Value) {
     Value::integer(failure).map_err(Fault::Error)
 }}
 
-// Internal: the list file do-auto-save writes with stdio, TEXT's bytes in
-// FILE, created or truncated as fopen "w" does; a file that cannot be
-// opened is not written.
-defsubr! { name = "romacs--write-auto-save-list", gnu = "fileio.c:6378", effect = Global,
-fn write_auto_save_list(cx, file: Value, text: Value) {
-    use std::io::Write;
-    let path = cx.string_text(file)?;
-    let bytes = cx.string_view(text)?.bytes().to_vec();
-    let mut options = crate::host::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    if let Ok(mut out) = crate::host::open_output(&path, &options) {
-        // HOST(escape): writes the auto-save file
-        let _ = out.write_all(&bytes);
-        let _ = Leaf::fileio_close_output(out);
-    }
-    Ok(Value::NIL)
-}}
-
 // Internal: the loop's `BUF_AUTOSAVE_MODIFF (b) = BUF_MODIFF (b)' for the
 // current buffer, leaving its saved state and failure time alone.
 defsubr! { name = "romacs--auto-saved-tick", gnu = "fileio.c:6480", effect = Global,

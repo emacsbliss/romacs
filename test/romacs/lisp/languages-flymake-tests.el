@@ -3,6 +3,7 @@
 (require 'ert)
 (require 'rust-ts-mode)
 (require 'python)
+(require 'ruby-mode)
 
 (ert-deftest rust-ts-flymake-checks-belong-to-their-source ()
   (let ((rust-ts-flymake-command '("cat")))
@@ -18,11 +19,13 @@
   (let* ((command '("sh" "-c" "cat >/dev/null; kill -KILL $$"))
          (rust-ts-flymake-command command)
          (python-flymake-command command))
-    (dolist (backend '(rust-ts-flymake python-flymake))
+    (dolist (language '(rust python ruby))
       (with-temp-buffer
-        (funcall backend #'ignore)
-        (let* ((proc (if (eq backend 'rust-ts-flymake)
-                         rust-ts--flymake-proc python--flymake-proc))
+        (let* ((proc (pcase language
+                       ('rust (rust-ts-flymake #'ignore) rust-ts--flymake-proc)
+                       ('python (python-flymake #'ignore) python--flymake-proc)
+                       ('ruby (ruby-flymake--helper "ruby-flymake" command #'ignore)
+                              ruby--flymake-proc)))
                (output (process-buffer proc)))
           (while (accept-process-output proc 2))
           (should (eq (process-status proc) 'signal))

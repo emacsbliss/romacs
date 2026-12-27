@@ -117,7 +117,7 @@
 
 ;;; Code:
 
-(require 'cc-mode)
+(require 'c-ts-compat)
 (require 'cl-lib)
 
 (defgroup hide-ifdef nil
@@ -257,12 +257,12 @@ Effective only if `hide-ifdef-expand-reinclusion-guard' is t."
 
 (or (assq 'hide-ifdef-hiding minor-mode-alist)
     (setq minor-mode-alist
-          (cons '(hide-ifdef-hiding " Hiding")
-                minor-mode-alist)))
+          (cons '(hide-ifdef-hiding " Hiding") minor-mode-alist)))
 
-;; Fix c-mode syntax table so we can recognize whole symbols.
 (defvar hide-ifdef-syntax-table
-  (let ((st (copy-syntax-table c-mode-syntax-table)))
+  (let ((st (if (bound-and-true-p c-mode-syntax-table)
+                (copy-syntax-table c-mode-syntax-table)
+              (c-ts-compat-make-syntax-table))))
     (modify-syntax-entry ?_ "w" st)
     (modify-syntax-entry ?& "." st)
     (modify-syntax-entry ?\| "." st)

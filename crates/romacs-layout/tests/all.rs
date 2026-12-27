@@ -21,5 +21,4 @@ mod hscroll;
 mod ink;
 mod layout;
 mod mode_line;
-mod text_animation;
 mod window_tree;
