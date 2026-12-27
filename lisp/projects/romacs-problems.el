@@ -18,8 +18,8 @@
 ;; its `flymake-diagnostic' property, the name packages read.  How a mark
 ;; looks is its source's to say (`romacs-problem-properties').
 ;;
-;; Flymake (flymake.el) is a protocol over this: its backends are sources
-;; and its diagnostics are problems.
+;; `romacs-problems-check' schedules the checks.  The backends packages
+;; register with Flymake are sources and their diagnostics are problems.
 
 ;;; Code:
 
@@ -45,10 +45,11 @@ has not said this yet."
 
 (cl-defstruct romacs-problems--store
   "What BUFFER's sources found and what it shows.
+RUNS maps registered checkers to their current runs, even before a reply.
 FOUND maps each source to its items, here and elsewhere.  SHOWN is
 whether the buffer marks problems.  AWAY is whether any found was ever in
 another file.  COUNTS caches `romacs-problems-counts'."
-  buffer shown away counts (found (make-hash-table :test #'eq)))
+  buffer shown away counts (runs (make-hash-table :test #'eq)) (found (make-hash-table :test #'eq)))
 
 (defvar-local romacs-problems--store nil
   "This buffer's `romacs-problems--store', or nil before the first.
@@ -72,7 +73,8 @@ A clone's copies of its base's marks go, whose problems are the base's."
           (save-restriction
             (widen)
             (dolist (mark (overlays-in (point-min) (point-max)))
-              (when (overlay-get mark 'flymake-diagnostic) (delete-overlay mark)))))
+              (when (or (overlay-get mark 'flymake-diagnostic) (overlay-get mark 'flymake--eol-overlay))
+                (delete-overlay mark)))))
         (setq romacs-problems--store (make-romacs-problems--store :buffer (current-buffer))))))
 
 ;;;; Reading
@@ -330,9 +332,11 @@ They replace all it found before.  KEEP says what stays: all if t, and if
 a function those it is non-nil for, given a problem and its mark or nil.
 A problem said before stays the same one unless something in it is new.
 Return the buffers whose marks changed."
-  (let* (;; First: to find a remote file's buffer may let another report in.
-         (groups (romacs-problems--by-buffer problems source))
-         (store (romacs-problems--here))
+  (romacs-problems--replace source (romacs-problems--by-buffer problems source) keep))
+
+(defun romacs-problems--replace (source groups keep)
+  "Apply SOURCE's resolved GROUPS with the KEEP policy of `romacs-problems-publish'."
+  (let* ((store (romacs-problems--here))
          (found (romacs-problems--store-found store))
          (before (gethash source found))
          (stays-p (lambda (item)
@@ -348,6 +352,14 @@ Return the buffers whose marks changed."
              (items (nconc new kept)))
         (dolist (item gone) (when (romacs-problems--item-gone item) (romacs-problems--unmark item)))
         (if items (puthash source items found) (remhash source found))))))
+
+(defun romacs-problems--forget (store sources)
+  "Remove SOURCES' findings from STORE together, including foreign marks."
+  (let ((found (romacs-problems--store-found store)))
+    (romacs-problems--batch
+      (dolist (source sources)
+        (mapc #'romacs-problems--unmark (gethash source found))
+        (remhash source found)))))
 
 ;;;; A buffer's marks as a whole
 
@@ -391,6 +403,7 @@ Again it marks those of other buffers that lost to one since cleared."
 (defun romacs-problems-hide ()
   "Forget what this buffer's sources found, and mark nothing in it."
   (let* ((store (romacs-problems--here)) (found (romacs-problems--store-found store)))
+    (setf (romacs-problems--store-runs store) (make-hash-table :test #'eq))
     (romacs-problems--batch
       (maphash (lambda (_source items) (mapc #'romacs-problems--unmark items)) found)
       (clrhash found)
