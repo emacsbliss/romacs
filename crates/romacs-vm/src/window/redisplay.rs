@@ -34,7 +34,7 @@ pub(crate) fn line_start(text: &TextBody, begv: usize, at: usize) -> usize {
 }
 
 /// How many newlines TEXT holds in FROM..TO, LIMIT at most.
-pub(crate) fn newlines(text: &TextBody, from: usize, to: usize, limit: usize) -> usize {
+fn newlines(text: &TextBody, from: usize, to: usize, limit: usize) -> usize {
     if from >= to { return 0; }
     text.newlines_after(from, to, limit).count
 }

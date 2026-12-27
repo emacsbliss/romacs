@@ -1,7 +1,7 @@
-//! How a GPU blends an overlay's fills, read back from a real target.
+//! How a GPU blends a mask pass's fills and a word, read back from a real target.
 
 use super::*;
-use romacs_display_protocol::text_animation::LogoColours;
+use romacs_display_protocol::Color;
 
 /// The texture SIZE pixels wide, of the renderer's colour format, cleared
 /// to black, as an attachment.
@@ -84,9 +84,9 @@ fn a_word_past_the_largest_raster_is_drawn_whole() {
     let mut renderer = crate::gpu_policy::test_gpu::renderer(64, 16).expect("GPU required");
     let target = black_target(&renderer, (width, height));
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let kind = TextAnimationKind::Logo { cell_aspect: 0.5, epoch: 0, colours: LogoColours { word: [255; 3], ..LogoColours::default() } };
-    let word = MotionOverlay { kind, rect: Rect::new(10.0, 10.0, 7000.0, 650.0), clip: None, strike: 0.0, moved: 0.0, still: true };
-    renderer.render_motion_overlays(&view, (width, height), &[word], ((0.0, 0.0), None));
+    let clip = Rect::new(0.0, 0.0, px::of(width), px::of(height));
+    let word = Wordmark { rect: Rect::new(10.0, 10.0, 7000.0, 650.0), clip, colour: [255; 3] };
+    renderer.render_wordmark(&view, (width, height), &word);
     let bytes = crate::gpu_policy::test_gpu::read_texture(
         renderer.device(), renderer.queue(), &target, std::time::Duration::from_mins(1),
     );

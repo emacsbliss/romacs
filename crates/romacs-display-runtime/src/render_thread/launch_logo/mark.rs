@@ -1,13 +1,12 @@
-//! The *Romacs* landing's mark: a lit, turning object (`landing_mark.wgsl`,
-//! reading the mark's distance field from `landing_field.wgsl`), and where it
-//! and the wordmark under it lie in a block of text cells.  It draws nothing
-//! where the mark is not, so the page's own background shows through at the
-//! frame's opacity.  Every motion is a function of the landing's age, which
-//! the shader takes as uniforms (`uniforms`).  Each plays once and ends in
-//! the still frame, which reduced motion shows at once; on the loading screen
-//! the turn and the light go on ([`Turn`]).
+//! The logo's mark: a lit, turning object (`mark.wgsl`, reading the mark's
+//! distance field from `field.wgsl`) between two ribbons, and where it and
+//! the wordmark under it lie in a block of text cells.  It draws nothing
+//! where the mark is not, so the window's own background shows through at
+//! the frame's opacity.  Every motion is a function of the time the logo has
+//! moved, which the shader takes as uniforms (`uniforms`), and goes on for as
+//! long as the logo shows; reduced motion has the mark in its pose.
 //!
-//! Pure: geometry and an age in, uniforms and WGSL out.  The mark's outlines
+//! Pure: geometry and a time in, uniforms and WGSL out.  The mark's outlines
 //! and where a view puts it and the wordmark come from romacs-logo, so this
 //! rendition and the braille one sit in the same places.
 
@@ -15,52 +14,55 @@ use romacs_display_protocol::px;
 use std::sync::OnceLock;
 
 use kurbo::{Affine, BezPath, PathEl, Rect, Shape, Size};
-use romacs_display_protocol::text_animation::{LETTER_RISE, LogoColours, ease_in_out};
-use romacs_logo::landing::{ENTRANCE_MS, MOTION_MS};
+use romacs_display_protocol::launch_logo::LogoColours;
 use romacs_renderer_wgpu::shader_surface::SurfaceUniformInit;
 
-/// Eight surface slots. The last carries the two independently variable
-/// colours as a single vector.
-pub(super) type SurfaceValues = [[f32; 4]; 8];
+/// The mark's yaw and pitch in degrees, how far its light has crossed it, the
+/// margin round it in logical pixels, and its key light with the ribbons'
+/// colour, both packed.
+pub(super) type SurfaceValues = [[f32; 4]; 5];
 
-pub(super) fn surface_layout() -> [SurfaceUniformInit; 8] {
+pub(super) fn surface_layout() -> [SurfaceUniformInit; 5] {
     std::array::from_fn(|i| SurfaceUniformInit {
-        name: format!("u{i}"), value: [0.0; 4], components: if i == 7 { 2 } else { 1 },
+        name: format!("u{i}"), value: [0.0; 4], components: if i == 4 { 2 } else { 1 },
     })
 }
 
-/// The uniforms drawing GEOMETRY in COLOURS AGE seconds into the motion, its
-/// mark turning as TURN says; without an age, the still frame's.
-pub(super) fn uniforms(g: &Geometry, colours: LogoColours, turn: Turn, age: Option<f64>) -> SurfaceValues {
-    let [yaw, pitch, light, entrance] = age.map_or([YAW.1, PITCH.1, 1.0, 1.0], |age| pose(turn, age));
+/// The uniforms drawing GEOMETRY in COLOURS, MOVED seconds into the motion;
+/// those of the pose without a time.
+pub(super) fn uniforms(g: &Geometry, colours: LogoColours, moved: Option<f64>) -> SurfaceValues {
+    let [yaw, pitch, light] = moved.map_or([YAW.1, PITCH.1, 1.0], pose);
     let one = |value| [value, 0.0, 0.0, 0.0];
-    [
-        one(yaw), one(pitch), one(light), one(entrance),
-        one(px::narrow(g.dot.width)), one(px::narrow(g.dot.height)), one(px::narrow(g.margin)),
-        [packed(key_light(colours.mark)), ribbon(colours), 0.0, 0.0],
-    ]
+    let ribbons = packed(colours.mark.map(|c| f32::from(c) / 255.0));
+    [one(yaw), one(pitch), one(light), one(px::narrow(g.margin)), [packed(key_light(colours.mark)), ribbons, 0.0, 0.0]]
 }
 
-/// The mark's yaw, its pitch, how far its light has crossed it and how much
-/// of it is assembled, AGE seconds into the motion.
-fn pose(turn: Turn, age: f64) -> [f32; 4] {
-    let swing = |(from, to): (f32, f32), ms| from + (to - from) * px::narrow(ease_in_out(turn.leg(age, ms, true)));
-    [
-        swing(YAW, 9000),
-        swing(PITCH, MOTION_MS),
-        px::narrow(turn.leg(age, 7000, false)),
-        px::narrow(Turn::Once.leg(age, ENTRANCE_MS, false)),
-    ]
+/// The mark's yaw and pitch, MOVED seconds into the motion, and how far its
+/// light has crossed it.  The turn swings back the way it came, the light
+/// starts over.
+fn pose(moved: f64) -> [f32; 3] {
+    let legs = |seconds: f64| (moved + STARTS_AT) / seconds;
+    let swing = |(from, to): (f32, f32), seconds| {
+        let leg = legs(seconds);
+        let along = if leg % 2.0 >= 1.0 { 1.0 - leg.fract() } else { leg.fract() };
+        from + (to - from) * px::narrow(ease_in_out(along))
+    };
+    [swing(YAW, 9.0), swing(PITCH, 13.0), px::narrow(legs(7.0).fract())]
 }
 
-fn ribbon(colours: LogoColours) -> f32 {
-    colours.ribbon.map_or(-1.0, |rgb| packed(rgb.map(|c| f32::from(c) / 255.0)))
+/// How far along its turn the mark is on the first frame, in seconds: already
+/// turning, its light a good way across it.
+const STARTS_AT: f64 = 2.8;
+
+/// How far T of a motion from 0 to 1 is, slow at both ends.
+fn ease_in_out(t: f64) -> f64 {
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
 
 /// The turn: yaw and pitch in degrees, each swinging between two values.
 const YAW: (f32, f32) = (12.0, -7.0);
 const PITCH: (f32, f32) = (-6.0, 4.0);
-/// The margin around the mark the glow reaches into, in mark heights.
+/// The clear margin around the mark, in mark heights.
 const MARGIN: f64 = 0.17;
 
 /// The smallest mark worth drawing as an object, in logical pixels; a
@@ -70,9 +72,9 @@ const MIN_MARK: f64 = 48.0;
 /// The distance field's surface size in logical pixels: its height.
 const FIELD_HEIGHT: u32 = 640;
 
-/// Where the landing draws in a block of text cells, in logical pixels.
+/// Where the logo draws in a block of text cells, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Geometry {
+pub(super) struct Geometry {
     /// The placement within the block.
     pub placement: Rect,
     /// The mark's shader box within the block; the mark is this box
@@ -81,8 +83,6 @@ pub(crate) struct Geometry {
     pub margin: f64,
     /// The wordmark's box within the block.
     pub word: Rect,
-    /// The braille dot pitch: half a cell wide, a quarter high.
-    pub dot: Size,
 }
 
 impl Geometry {
@@ -91,9 +91,9 @@ impl Geometry {
     }
 }
 
-/// The landing in a VIEW whose cells are CELL logical pixels, or `None`
-/// when it would be too small to draw.
-pub(crate) fn geometry(view: romacs_logo::View, cell: Size, ribbons: bool) -> Option<Geometry> {
+/// The logo in a VIEW whose cells are CELL logical pixels, or `None` when it
+/// would be too small to draw.
+pub(super) fn geometry(view: romacs_logo::View, cell: Size) -> Option<Geometry> {
     if !view.valid() || cell.width < 1.0 || cell.height < 1.0 {
         return None;
     }
@@ -109,50 +109,17 @@ pub(crate) fn geometry(view: romacs_logo::View, cell: Size, ribbons: bool) -> Op
     let cols = f64::from(u16::try_from(view.cols).ok()?);
     let rows = f64::from(u16::try_from(view.rows).ok()?);
     let block = Rect::new(0.0, 0.0, cols * cell.width, rows * cell.height);
-    let sides = if ribbons {
-        (0.5 * (block.width() - mark.width())).min(mark.height() * 1.1).max(margin)
-    } else {
-        margin
-    };
+    let sides = (0.5 * (block.width() - mark.width())).min(mark.height() * 1.1).max(margin);
     let shader = mark.inflate(sides, margin);
-    let placement = shader.union(word.inflate(2.0, f64::from(LETTER_RISE) + 2.0)).intersect(block).expand();
+    let placement = shader.union(word.inflate(2.0, 2.0)).intersect(block).expand();
     if placement.is_zero_area() {
         return None;
     }
-    Some(Geometry {
-        placement,
-        mark: shader,
-        margin,
-        word,
-        dot: Size::new(cell.width / 2.0, cell.height / 4.0),
-    })
-}
-
-/// How long the mark turns under its light.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Turn {
-    /// Into its pose, once: the page's.
-    Once,
-    /// For as long as it shows: the loading screen's, while work goes on.
-    Forever,
-}
-
-impl Turn {
-    /// How far through a motion MS milliseconds long AGE seconds are, from 0
-    /// to 1.  One that goes on starts over at its end, or, BACK and forth,
-    /// returns the way it came every other time.
-    fn leg(self, age: f64, ms: u64, back: bool) -> f64 {
-        let legs = age / std::time::Duration::from_millis(ms).as_secs_f64();
-        match self {
-            Self::Once => legs.min(1.0),
-            Self::Forever if back && legs % 2.0 >= 1.0 => 1.0 - legs.fract(),
-            Self::Forever => legs.fract(),
-        }
-    }
+    Some(Geometry { placement, mark: shader, margin, word })
 }
 
 /// The distance field's surface size in logical pixels.
-pub(crate) fn field_size() -> (u32, u32) {
+pub(super) fn field_size() -> (u32, u32) {
     let (half, _) = halves();
     (px::extent64((f64::from(FIELD_HEIGHT) * half.0 / half.1).round()), FIELD_HEIGHT)
 }
@@ -161,7 +128,7 @@ pub(crate) fn field_size() -> (u32, u32) {
 /// MARK at its full brightness, so it keeps the mark lit on any theme and
 /// takes the theme's hue.  The stock accent gives the warm light the mark
 /// was drawn with.
-pub(crate) fn key_light(mark: [u8; 3]) -> [f32; 3] {
+pub(super) fn key_light(mark: [u8; 3]) -> [f32; 3] {
     let peak = f32::from(mark.into_iter().max().unwrap_or(0)).max(1.0);
     mark.map(|c| 1.0 - KEY_TINT * (1.0 - f32::from(c) / peak))
 }
@@ -170,8 +137,8 @@ pub(crate) fn key_light(mark: [u8; 3]) -> [f32; 3] {
 const KEY_TINT: f32 = 0.43;
 
 /// RGB, each from 0 to 1, as one uniform: 8 bits a channel, 0xRRGGBB, which
-/// an f32 holds exactly (`landing_mark.wgsl` `key_light` unpacks it).
-pub(crate) fn packed(rgb: [f32; 3]) -> f32 {
+/// an f32 holds exactly (`mark.wgsl` `key_light` unpacks it).
+pub(super) fn packed(rgb: [f32; 3]) -> f32 {
     let [r, g, b] = rgb.map(romacs_display_protocol::Color::channel);
     f32::from(u16::from_be_bytes([r, g])) * 256.0 + f32::from(b)
 }
@@ -230,8 +197,8 @@ fn vec2(name: &str, (x, y): (f64, f64)) -> String {
     format!("const {name}: vec2<f32> = vec2<f32>({x:.5}, {y:.5});\n")
 }
 
-/// The distance field's WGSL: `landing_field.wgsl` after the mark's segments.
-pub(crate) fn field_wgsl() -> &'static str {
+/// The distance field's WGSL: `field.wgsl` after the mark's segments.
+pub(super) fn field_wgsl() -> &'static str {
     static SOURCE: OnceLock<String> = OnceLock::new();
     SOURCE.get_or_init(|| {
         let (r, crescent) = mark_outlines();
@@ -247,21 +214,21 @@ pub(crate) fn field_wgsl() -> &'static str {
             nr = r.len(),
             half = vec2("FIELD_HALF", field),
             list = all.join(",\n"),
-            body = include_str!("landing_field.wgsl"),
+            body = include_str!("field.wgsl"),
         )
     })
 }
 
-/// The lit mark's WGSL: `landing_mark.wgsl` after the extents it shares with
+/// The lit mark's WGSL: `mark.wgsl` after the extents it shares with
 /// the field.
-pub(crate) fn mark_wgsl() -> &'static str {
+pub(super) fn mark_wgsl() -> &'static str {
     static SOURCE: OnceLock<String> = OnceLock::new();
     SOURCE.get_or_init(|| {
         let (mark, field) = halves();
-        format!("{}{}{}", vec2("FIELD_HALF", field), vec2("MARK_HALF", mark), include_str!("landing_mark.wgsl"))
+        format!("{}{}{}", vec2("FIELD_HALF", field), vec2("MARK_HALF", mark), include_str!("mark.wgsl"))
     })
 }
 
 #[cfg(test)]
-#[path = "tests/landing_test.rs"]
+#[path = "tests/mark_test.rs"]
 mod tests;

@@ -53,7 +53,6 @@ mod scissor;
 mod snapshot_pool;
 pub(crate) use snapshot_pool::{SnapshotPool, SnapshotResources};
 pub use snapshot_pool::{SnapshotLease, SnapshotSize, texture_bytes};
-mod motion;
 mod rule;
 mod stats;
 mod svg_mask;
@@ -188,7 +187,7 @@ impl WgpuRenderer {
             submissions: frame_submission::FrameSubmissions::default(),
             films: films::FramePlay::default(),
             lights: lights::FrameLights::default(),
-            caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: std::collections::VecDeque::default(), word_masks: std::collections::VecDeque::default() },
+            caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: std::collections::VecDeque::default(), word_mask: None },
             root_gpu_timer,
             pane_quads: 0,
             arenas: VertexArenas::new(),

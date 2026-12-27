@@ -1,5 +1,5 @@
 // The Romacs mark's distance field, rendered once into a shader surface the
-// lit mark (landing_mark.wgsl) samples as iChannel0.  Rust prepends the
+// lit mark (mark.wgsl) samples as iChannel0.  Rust prepends the
 // mark's outlines as SEGMENTS (object space: the mark's height spans y -1 to
 // 1, y up; the R's segments first, R_SEGMENTS of them, then the crescent's)
 // and FIELD_HALF, the half extent the texture covers.
@@ -10,7 +10,7 @@
 // round-trips: what this writes is what a sampler reads back.
 
 // Give the fine setting four times the precision at the silhouette.
-// The inverse in landing_mark.wgsl restores the ray march's distances.
+// The inverse in mark.wgsl restores the ray march's distances.
 const FIELD_RANGE: f32 = 0.35;
 
 fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {

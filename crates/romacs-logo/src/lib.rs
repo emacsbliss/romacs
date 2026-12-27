@@ -2,25 +2,18 @@
 //! (crates/romacs-display-runtime/assets/window-icon.svg), over the
 //! wordmark's geometric outlines (assets/wordmark.svg), drawn as
 //! braille cells: each cell's 2 by 4 dots are those the outlines cover,
-//! filled even-odd.  A band of light sweeps across the letters every
-//! [`SWEEP`] seconds and faint dots drift up behind them.  Braille
+//! filled even-odd, over faint dots.  Braille
 //! rasterising follows drawille's dot layout (asciimoo/drawille, MIT); no
 //! code is taken from it.
 //!
-//! The *Romacs* landing (lisp/ui/romacs-landing.el) shows a still frame from
-//! `romacs--logo-frame`, the render thread draws its motion, and the GUI
-//! host draws it while a first start prepares its world.
+//! The GUI host shows it while a first start prepares its world, and the
+//! render thread draws the same outlines over it where a GPU allows it.
 #![forbid(unsafe_code)]
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub mod landing;
-
 /// One cell: its character and, unless it is empty, its colour as RGB.
 pub type Cell = (char, Option<u32>);
-
-/// Seconds between the starts of two sweeps of light.
-pub const SWEEP: f64 = 6.0;
 
 const WORD: u32 = 0xd8_d8_d8;
 const MARK: &str = include_str!("../../romacs-display-runtime/assets/window-icon.svg");
@@ -187,7 +180,6 @@ fn bounds(polygons: &[Polygon]) -> (f64, f64, f64, f64) {
 /// of the shape most of them belong to (0 none).
 struct Layout {
     view: View,
-    placement: Placement,
     cells: Vec<(u8, u32)>,
     /// The lit cells' extent: first and last column and row.
     extent: (f64, f64, f64, f64),
@@ -282,44 +274,39 @@ fn lay_out(view: View) -> Layout {
     }).collect::<Vec<_>>();
     let lit = cells.iter().enumerate().filter(|(_, (bits, _))| *bits != 0).map(|(i, _)| (coordinate(i % view.cols), coordinate(i / view.cols)));
     let extent = lit.fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(c0, c1, r0, r1), (c, r)| (c0.min(c), c1.max(c), r0.min(r), r1.max(r)));
-    Layout { view, placement: placed, cells, extent }
+    Layout { view, cells, extent }
 }
 
 /// A braille cell's dots, column, row and bit (drawille's layout).
 const BRAILLE: [(usize, usize, u8); 8] =
     [(0, 0, 0x01), (0, 1, 0x02), (0, 2, 0x04), (1, 0, 0x08), (1, 1, 0x10), (1, 2, 0x20), (0, 3, 0x40), (1, 3, 0x80)];
 
-/// VIEW's frame T seconds into its motion, row by row: the letters lit
-/// by the sweep, faint dots drifting up through the empty cells.  VIEW
-/// must be [`View::valid`].
+/// VIEW as cells, row by row: a light rests at the mark's first corner, and
+/// faint dots lie in the empty cells.  VIEW must be [`View::valid`].
 #[must_use]
-pub fn frame(view: View, t: f64) -> Vec<Cell> {
+pub fn frame(view: View) -> Vec<Cell> {
     let layout = layout(view);
-    // The band runs across the letters' extent, not the whole view.
     let (c0, c1, r0, r1) = layout.extent;
     let (width, height) = (((c1 - c0).max(1.0)) * view.cell_aspect, (r1 - r0).max(1.0));
-    // The band crosses the diagonal once a period, briefly off its ends.
-    let band = (t / SWEEP).fract() * 1.2 - 0.1;
     let mut cells: Vec<Cell> = layout.cells.iter().enumerate().map(|(i, &(bits, colour))| {
         if bits == 0 { return (' ', None); }
         let (row, col) = (coordinate(i / view.cols) - r0, coordinate(i % view.cols) - c0);
         let along = (col * view.cell_aspect + 0.55 * row) / (width + 0.55 * height);
-        let light = (-((along - band) / 0.11).powi(2)).exp();
+        let light = (-((along + 0.1) / 0.11).powi(2)).exp();
         let light = (light * 6.0).round() / 6.0;
         (char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' '), Some(lit(colour, light)))
     }).collect();
     let count = (view.cols * view.rows / 30).max(6);
     let (dots_w, dots_h) = (view.cols * 2, view.rows * 4);
     for particle in 0..count {
-        let (across, speed, phase) = (hash(particle, 1), hash(particle, 2), hash(particle, 3));
+        let (across, shade, rise) = (hash(particle, 1), hash(particle, 2), hash(particle, 3));
         let x = raster_index(across * coordinate(dots_w)) % dots_w;
-        let rise = (phase + t * (3.0 + 6.0 * speed) / coordinate(dots_h)).fract();
         let y = dots_h - 1 - raster_index(rise * coordinate(dots_h)).min(dots_h - 1);
         let cell = (y / 4) * view.cols + x / 2;
         if cells[cell].1.is_some() && layout.cells[cell].0 != 0 { continue; }
         let bit = BRAILLE.iter().find(|(dx, dy, _)| *dx == x % 2 && *dy == y % 4).map_or(0, |b| b.2);
         let bits = cells[cell].0 as u32 - if cells[cell].0 == ' ' { 0x20 } else { 0x2800 };
-        let grey = 0x30 + channel_level((speed * 3.0).floor()) * 0x10;
+        let grey = 0x30 + channel_level((shade * 3.0).floor()) * 0x10;
         cells[cell] = (char::from_u32(0x2800 + (bits | u32::from(bit))).unwrap_or(' '), Some(grey * 0x01_01_01));
     }
     cells
@@ -343,17 +330,6 @@ fn hash(particle: usize, salt: u64) -> f64 {
     (x >> 11) as f64 / (1u64 << 53) as f64
 }
 
-/// CELLS as rows of COLS joined by newlines.
-#[must_use]
-pub fn text(cells: &[Cell], cols: usize) -> String {
-    let mut out = String::with_capacity(cells.len() * 3 + cells.len() / cols);
-    for (i, (c, _)) in cells.iter().enumerate() {
-        if i > 0 && i % cols == 0 { out.push('\n'); }
-        out.push(*c);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,25 +350,12 @@ mod tests {
 
     #[test]
     fn the_frame_draws_the_r_crescent_and_wordmark_at_rest() {
-        let cells = frame(view(), 0.0);
+        let cells = frame(view());
         assert_eq!(cells.len(), 120 * 40);
         let count = |c: u32| cells.iter().filter(|(_, colour)| *colour == Some(c)).count();
         assert!(count(RED) > 300, "red cells {}", count(RED));
         assert!(count(BLUE) > 40, "blue cells {}", count(BLUE));
         assert!(count(WORD) > 60, "wordmark cells {}", count(WORD));
         assert!(cells.iter().all(|(c, colour)| (*c == ' ') == colour.is_none()));
-    }
-
-    #[test]
-    fn the_light_moves_and_the_frame_repeats() {
-        let at = |t| frame(view(), t);
-        assert_ne!(at(0.0), at(SWEEP * 0.4));
-        let lit = at(SWEEP * 0.4).iter().filter(|(_, c)| c.is_some_and(|c| c != RED && c != BLUE && c != WORD && (c >> 16) > 0x60)).count();
-        assert!(lit > 20, "cells in the band {lit}");
-    }
-
-    #[test]
-    fn text_joins_rows() {
-        assert_eq!(text(&[('a', None), ('b', None), ('c', None), ('d', None)], 2), "ab\ncd");
     }
 }

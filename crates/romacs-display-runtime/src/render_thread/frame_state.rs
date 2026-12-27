@@ -12,7 +12,7 @@ impl RenderApp {
         self.render_dirty_models();
         self.draw_documents(frame);
         romacs_display_protocol::meter::spent(super::frame_cost::SCENES, || {
-            self.prepare_page_scenes(frame);
+            self.prepare_logo(frame);
             self.process_shader_surfaces();
         });
         self.synchronize_image_residency();

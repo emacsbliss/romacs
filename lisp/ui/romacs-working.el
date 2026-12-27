@@ -25,7 +25,6 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'romacs-animate)
 (require 'romacs-film)
 (require 'romacs-theme)
 (require 'romacs-chrome)

@@ -5,7 +5,7 @@
 use crate::support;
 use romacs_display_protocol::{Color, FrameGlyph, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::{Block, BoxRoom, Count, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Count, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, RuleStyle, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -237,6 +237,17 @@ fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
     }
 }
 
+/// An Org rule is one placeholder with a hairline many columns wide.
+/// Defect: light took it for a dot and lit a disc as large as the window.
+#[test]
+fn a_rule_is_lit_along_its_row() {
+    let (line, column) = romacs_layout::frame_metrics(&faces()[0]).unwrap();
+    let across = 10 * column;
+    let rule = Stretch { byte: 0, width: StretchWidth::Width { width: i64::from(across), zero_ok: true }, tree: None, rule: Some(RuleStyle::Hairline) };
+    let (frame, _) = lay_out(&mut LayoutEngine::new().unwrap(), &WindowSnapshot { stretches: vec![rule], ..window(" \n", 4, vec![light(0..1)]) });
+    assert_eq!(frame.glows.lights.iter().map(|light| light.bounds).collect::<Vec<_>>(), [Rect::new(0.0, 0.0, support::px(across), support::px(line))]);
+}
+
 /// Light has no shape of its own: it takes that of the box its text has in
 /// each window, all of it or the lines it covers, that of the chip on the
 /// same text, and with no box that of the text. It moves nothing.
@@ -244,7 +255,7 @@ fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
 fn a_light_takes_the_shape_of_the_box_its_text_has() {
     let lay = |snapshot: &WindowSnapshot| lay_out(&mut LayoutEngine::new().unwrap(), snapshot);
     let text = "ab\ncd ef gh\nij\nkl\n";
-    let ((line, _), (tall, wide)) = (cell(), romacs_layout::frame_metrics(&faces()[0]).unwrap());
+    let ((line, column), (tall, wide)) = (cell(), romacs_layout::frame_metrics(&faces()[0]).unwrap());
     let card = Block { bleed: (0.0, [-2.0; 2]), ..block(3..15, Extent::Full) };
     let chip = Block { depth: 1, radius: 3.0, ..block(6..8, Extent::Inline) };
     let still = lay(&window(text, 6, vec![card.clone(), chip.clone()]));
@@ -259,6 +270,9 @@ fn a_light_takes_the_shape_of_the_box_its_text_has() {
     assert_eq!(on(9..11), [(at([6.0, 8.0, 1.0, 2.0]), Px(4.0), Some(Px(8.0)))], "a word of it");
     assert_eq!(on(6..8), [(at([3.0, 5.0, 1.0, 2.0]), Px(3.0), None)], "the chip");
     assert_eq!(on(0..2), [(at([0.0, 2.0, 0.0, 1.0]), Px(4.0), None)], "no box");
+    let across = 0.75 * line;
+    let disc = Rect::new((column - across) / 2.0, (line - across) / 2.0, across, across);
+    assert_eq!(on(0..1), [(cells(disc), Px(across / 2.0), None)], "a disc around a dot");
     // A window half as wide wraps the text and has a box of its own.
     let narrow = |blocks| lay(&WindowSnapshot { blocks, ..support::window(6 * wide, 8 * tall, support::slice(text), faces()) }).0;
     let frame = narrow(vec![card.clone(), light(3..15)]);

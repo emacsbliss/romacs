@@ -8,7 +8,7 @@ use crate::render_thread::cursor::CursorTarget;
 
 impl RenderApp {
     pub(super) fn ingest_paint(&mut self, scene: crate::thread_comm::PaintScene) {
-        let crate::thread_comm::PaintScene { root: mut frame, children, text_animations, input } = scene;
+        let crate::thread_comm::PaintScene { root: mut frame, children, logo, input } = scene;
         // Startup paints name the initial frame before the adoption command arrives.
         let root = frame.frame_placement.frame().get();
         let id = if root == crate::paint_host::INITIAL_FRAME && self.frame_windows.primary_frame_id().is_none() {
@@ -32,9 +32,9 @@ impl RenderApp {
         super::frame_stats::note_scene_commit(
             romacs_display_protocol::frame_time::observe_platform_now(),
         );
-        // The frame names the animations drawn over it: the last frame's
-        // are gone with it.
-        window.render.compositor.text_animations.install(text_animations, self.renderer.as_mut());
+        // The frame says whether a logo is drawn over it: the last frame's is
+        // gone with it.
+        window.render.compositor.logo.install(logo, self.renderer.as_mut());
         // A key's effect stays in every newer scene of this window until drawn.
         let carried = matches!(window.scene, super::state::SceneDraw::Arrived { input: true });
         window.scene = super::state::SceneDraw::Arrived { input: input || carried };

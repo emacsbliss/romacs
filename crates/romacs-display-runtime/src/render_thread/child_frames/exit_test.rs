@@ -52,7 +52,7 @@ fn pass(frames: &mut ChildFrameManager, at: EventTime) {
     let (mut drawn, mut unseen) = (Vec::new(), Vec::new());
     for item in frames.drawing_order() {
         let shows = frames.drawn(item, late(at)).is_some_and(|(entry, (alpha, dy))| alpha > 0.0 && entry.risen_clip(dy).is_some());
-        if shows { drawn.push((item, None)) } else { unseen.push(item) }
+        if shows { drawn.push(item) } else { unseen.push(item) }
     }
     frames.note_pass(late(at), drawn, &unseen);
 }
@@ -376,9 +376,10 @@ fn a_frame_shown_and_hidden_again_before_a_draw_keeps_its_frozen_picture() {
     advance(&mut frames, now);
     let mut painted = child(9);
     painted.width = 77.0;
-    frames.note_pass(late(now), vec![(ChildDraw::Live(9), Some(painted.clone()))], &[]);
+    frames.update_frame(painted.clone());
+    frames.note_pass(late(now), vec![ChildDraw::Live(9)], &[]);
     frames.remove_frame(9);
-    assert!(frames.exiting[&9].entry.frame == painted, "its animations frozen in it");
+    assert!(frames.exiting[&9].entry.frame == painted, "as it was drawn");
     advance(&mut frames, now);
     pass(&mut frames, now.plus(ms(10)));
     let last = ghost_look(&frames, 9, late(now.plus(ms(10))));

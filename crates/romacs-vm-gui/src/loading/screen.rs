@@ -3,7 +3,7 @@
 use super::look::Look;
 use super::{BAR, ERROR_ROWS, FAILED_COLOUR, FAILED_STAGE, Step, filled_cells};
 use romacs_display_protocol::px;
-use romacs_display_protocol::text_animation::{TextAnimation, TextAnimationKind};
+use romacs_display_protocol::launch_logo::LaunchLogo;
 use romacs_layout_input::{
     BandStretches, CursorKinds, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
     FrameChrome, FrameSnapshot, Hscroll, LineWrap, NoFont, PlacedWindowSnapshot, RuleStyle, Stretch, StretchWidth, TextSlice,
@@ -91,9 +91,9 @@ impl Screen {
         }
     }
 
-    fn logo(&mut self, rows: u32, cell_aspect: f64, still: bool, look: &Look) -> TextAnimation {
+    fn logo(&mut self, rows: u32, cell_aspect: f64, still: bool, look: &Look) -> LaunchLogo {
         let view = romacs_logo::View { cols: self.cols as usize, rows: rows as usize, cell_aspect };
-        let cells = romacs_logo::frame(view, 0.0);
+        let cells = romacs_logo::frame(view);
         for (i, (ch, colour)) in cells.into_iter().enumerate() {
             if i > 0 && i % view.cols == 0 { self.text.push('\n'); }
             let start = self.text.len();
@@ -103,10 +103,7 @@ impl Screen {
         self.text.push_str("\n\n");
         // The scene runs on the window's motion clock. On software, in a small
         // window or if the GPU refuses it, keep the still text above.
-        TextAnimation {
-            window: 1, top: 0, cols: self.cols, rows, anchor: None, rise: None, row_byte: None,
-            fps: 0, moving: !still, still, kind: TextAnimationKind::LaunchLogo { colours: look.logo },
-        }
+        LaunchLogo { window: 1, cols: self.cols, rows, still, colours: look.logo }
     }
 
     /// Start a row of WIDTH columns in the middle, to the pixel: whole
@@ -180,7 +177,7 @@ impl Screen {
 
 /// SHOWN in a WIDTH by HEIGHT window of CELL (line height, character
 /// width) cells: the logo, and under it the words over the bar.
-pub(super) fn snapshot(look: &Look, (width, height): (u32, u32), cell: (u32, u32), shown: &Shown<'_>) -> (FrameSnapshot, Option<TextAnimation>) {
+pub(super) fn snapshot(look: &Look, (width, height): (u32, u32), cell: (u32, u32), shown: &Shown<'_>) -> (FrameSnapshot, Option<LaunchLogo>) {
     let Shown { reduced, scale, label, filled, steps, error } = *shown;
     let still = reduced || error.is_some();
     let (line, char_width) = (cell.0.max(1), cell.1.max(1));
