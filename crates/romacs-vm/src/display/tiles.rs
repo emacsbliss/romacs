@@ -10,12 +10,13 @@ use romacs_layout_input::{Sides, Strip, StripShape};
 use romacs_store::Dir::{Backward, Forward};
 use std::ops::Range;
 
-/// The last run in a window. Only the source boundaries and first line
-/// number survive between questions. Read the plist and geometry afresh.
+/// The last run in a window. Cache text positions only, reading the
+/// tile plist, category properties and geometry afresh for each question.
 #[derive(Clone, romacs_snapshot::Snapshot)]
 pub(super) struct Source {
     bytes: Range<usize>,
     first: usize,
+    category: Option<usize>,
     buffer: u64,
     shows: u64,
     modified: u64,
@@ -86,7 +87,8 @@ impl Vm {
             return Ok(None);
         }
         let first = text.line_of_byte(ByteOffset(start))?;
-        let source = Source { bytes: start..end, first, bounds, buffer: buffer_id, shows, modified };
+        let category = self.tile_category(buffer, start..end)?;
+        let source = Source { bytes: start..end, first, category, bounds, buffer: buffer_id, shows, modified };
         self.display_state.tile_sources.insert(id, source.clone());
         Ok(Some((source, value)))
     }
@@ -95,7 +97,7 @@ impl Vm {
         let Some((source, value)) = self.tile_source(window, buffer, at)? else { return Ok(None) };
         self.note_read(value);
         let Some(Spec { min, max, gap, pad, rows }) = self.tile_spec(value) else { return Ok(None) };
-        if !self.tile_separators(window, buffer, source.bytes.clone())? { return Ok(None); }
+        if !self.tile_separators(window, buffer, &source)? { return Ok(None); }
         let table = self.window_faces(window)?;
         let [height, cell] = self.default_cell(&table);
         let line = height.max(1) + self.window_spacing(window, buffer)?.total();
@@ -109,20 +111,31 @@ impl Vm {
         Ok(Some(Run { source, columns, rows, pad, gap, lines: (pixels / line) as usize }))
     }
 
+    /// If all text buttons use the same category, remember one position
+    /// that carries it. Never retain the symbol or its mutable properties.
+    fn tile_category(&mut self, buffer: Value, bytes: Range<usize>) -> Result<Option<usize>> {
+        let key = store_key(Key::CATEGORY);
+        let props = self.shown_text(buffer)?.store().props();
+        let Some(first) = props.prop_unlike_by(Forward, bytes.clone(), key, |p| p.is_none()) else { return Ok(None) };
+        let mut at = first;
+        while at < bytes.end {
+            self.native_poll_text()?;
+            let props = self.shown_text(buffer)?.store().props();
+            let category = props.at(first).and_then(|(set, _)| set.get(key));
+            let end = bytes.end.min(at.saturating_add(65_536));
+            let other = props.prop_unlike_by(Forward, at..end, key, |p| p.is_none_or(|v| category.is_some_and(|c| c.value == v.value)));
+            if other.is_some() { return Ok(None); }
+            at = end;
+        }
+        Ok(Some(first))
+    }
+
     /// Decide for the whole run, including off-screen tiles, before
     /// either motion or publication starts counting lines as slots.
-    fn tile_separators(&mut self, window: Value, buffer: Value, bytes: Range<usize>) -> Result<bool> {
+    fn tile_separators(&mut self, window: Value, buffer: Value, source: &Source) -> Result<bool> {
+        let bytes = source.bytes.clone();
         if self.window(window)?.display_table != Value::NIL || self.display_table_shows(buffer)? { return Ok(false); }
-        let strings = [Key::BEFORE_STRING, Key::AFTER_STRING];
-        let mask = self.keys_overlay_mask(buffer, &strings);
-        if mask != 0 {
-            for key in strings {
-                for (value, _) in self.overlay_values_in(buffer, bytes.clone(), key.symbol(), window, mask)? {
-                    self.note_string(value);
-                    if self.str_view(value).is_some_and(|s| s.bytes.contains(&b'\n')) { return Ok(false); }
-                }
-            }
-        }
+        if self.tile_string_break(window, buffer, &bytes)? { return Ok(false); }
         let invisible = Key::INVISIBLE.symbol();
         let display = Key::DISPLAY.symbol();
         if self.char_property_absent(buffer, invisible, bytes.clone()) && self.char_property_absent(buffer, display, bytes.clone()) {
@@ -133,6 +146,13 @@ impl Vm {
         let mut keys = self.deciding_keys(invisible)?;
         keys.extend(self.deciding_keys(display)?);
         let text = self.shown_text(buffer)?;
+        if let Some(at) = source.category
+            && self.keys_overlay_mask(buffer, &keys) == 0 && self.textget_variables().1 == Value::NIL
+            && keys.iter().all(|&k| k == Key::CATEGORY || !text.store().props().has_prop_key(store_key(k)))
+            && self.char_property_at_byte(buffer, at, display, Some(window))?.0 == Value::NIL
+        {
+            return Ok(!self.hides_at(window, buffer, at)?);
+        }
         let mut pos = text.char_of_byte(ByteOffset(bytes.start))?.position();
         let end = text.char_of_byte(ByteOffset(bytes.end))?.position();
         let mut at = bytes.start;
@@ -146,6 +166,23 @@ impl Vm {
             at = next;
         }
         Ok(true)
+    }
+
+    fn tile_string_break(&mut self, window: Value, buffer: Value, bytes: &Range<usize>) -> Result<bool> {
+        let strings = [Key::BEFORE_STRING, Key::AFTER_STRING];
+        let mask = self.keys_overlay_mask(buffer, &strings);
+        if mask == 0 { return Ok(false); }
+        for key in strings {
+            for (value, _) in self.overlay_values_in(buffer, bytes.clone(), key.symbol(), window, mask)? {
+                self.native_poll_text()?;
+                if let Some(string) = self.str_view(value) {
+                    let newline = string.bytes.contains(&b'\n');
+                    self.note_string(value);
+                    if newline { return Ok(true); }
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn changes_separator(&mut self, buffer: Value, bytes: Range<usize>, value: Value) -> Result<bool> {
@@ -212,20 +249,18 @@ impl Vm {
         let end = self.shown_text(buffer)?.accessible().end.0;
         while at < end && rows > 0 {
             self.native_poll_text()?;
-            let run = self.tile_run(window, buffer, at)?;
-            let (limit, columns, cost) = match run {
-                Some(run) => (run.source.bytes.end, usize::from(run.columns), run.lines),
-                None => {
-                    let mut edge = next_change(self.shown_text(buffer)?, at, end);
-                    if !self.char_property_absent(buffer, Key::INVISIBLE.symbol(), at..edge) {
-                        edge = self.hidden_run_end(window, buffer, at, edge)?;
-                        if self.hides_at(window, buffer, at)? {
-                            at = edge;
-                            continue;
-                        }
+            let (limit, columns, cost) = if let Some(run) = self.tile_run(window, buffer, at)? {
+                (run.source.bytes.end, usize::from(run.columns), run.lines)
+            } else {
+                let mut edge = next_change(self.shown_text(buffer)?, at, end);
+                if !self.char_property_absent(buffer, Key::INVISIBLE.symbol(), at..edge) {
+                    edge = self.hidden_run_end(window, buffer, at, edge)?;
+                    if self.hides_at(window, buffer, at)? {
+                        at = edge;
+                        continue;
                     }
-                    (edge, 1, 1)
                 }
+                (edge, 1, 1)
             };
             let text = self.shown_text(buffer)?;
             let wanted = rows.div_ceil(cost).saturating_mul(columns);

@@ -197,6 +197,10 @@ fn a_text_button_keeps_its_slot_until_it_is_hidden() {
         (insert-text-button "More" 'romacs-tiles (get-text-property (point) 'romacs-tiles))
         (goto-char 1))"#);
     assert_eq!(columns(&mut h), count);
+    h.eval("(progn (put 'folded 'invisible t) (put-text-property 80 82 'category 'folded))");
+    assert_eq!(columns(&mut h), 0);
+    h.eval("(remove-text-properties 80 82 '(category nil))");
+    assert_eq!(columns(&mut h), count);
     h.eval("(put-text-property 20 24 'invisible t)");
     assert_eq!(columns(&mut h), 0);
 }
@@ -208,7 +212,7 @@ fn separator_changes_have_one_layout_for_paint_and_motion() {
     let observed = [
         r#"(put-text-property 26 27 'display "")"#,
         r#"(overlay-put (make-overlay 41 45) 'before-string "extra\n")"#,
-        r#"(progn (setq buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 10 [36]))"#,
+        "(progn (setq buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 10 [36]))",
     ].map(|change| {
         let mut h = page(80);
         h.eval(change);
