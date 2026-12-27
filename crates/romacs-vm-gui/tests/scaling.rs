@@ -57,8 +57,7 @@ fn batch_probes_pass(shard: u32) {
         "SCALING_PROBES:\n{stdout}{}", String::from_utf8_lossy(&output.stderr));
 }
 
-/// The shards, by name: .config/nextest.toml, tools/gate and
-/// `tools/lib/nonincremental_tests.txt` name them too.
+/// `.config/nextest.toml` and `tools/lib/nonincremental_tests.txt` also name these shards.
 #[cfg(target_os = "linux")]
 #[test]
 fn batch_probes_scale_within_their_budgets_0() { batch_probes_pass(0); }

@@ -44,9 +44,9 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 ## Tests
 
-`tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
-`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-home-tests.el`, `...-identity-tests.el`,
-`...-search-field-tests.el`, `...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (the helper beside the host or in `ROMACS_MAIL_PROGRAM`, never on `PATH`).
+Run `tools/test ert --module mail` for `test/romacs/lisp/mail`. In `romacs-mail-tests.el`
+bind `romacs-mail-tests--capabilities` for new requests to the fake daemon. See
+`romacs-mail-place-tests.el` for draw and command. The helper is beside the host or in `ROMACS_MAIL_PROGRAM`, never on `PATH`.
 
 ## Traps
 

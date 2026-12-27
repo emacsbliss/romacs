@@ -30,9 +30,9 @@ a Lean project.
   command would leave Flymake's first check for the next key.
 
 ## Tests
-- `python3 tools/test-ert --file test/romacs/lisp/lean-mode-tests.el`; with
-  `--selector t` and an installed toolchain it also drives a real server.
-- The agents' side: `python3 tools/test-ert --file test/romacs/lisp/romacs-agent-mcp-servers-tests.el`.
+- `tools/test ert --file test/romacs/lisp/lean-mode-tests.el`.
+  Add `--selector t` with an installed toolchain to drive a real server.
+- For agents run `tools/test ert --file test/romacs/lisp/romacs-agent-mcp-servers-tests.el`.
 
 ## Decisions
 - Our own mode on Eglot, not upstream's lean4-mode, which needs lsp-mode: one

@@ -36,8 +36,8 @@ face runs, block structure and table grids, and keeps a buffer's block index.
 - A sync a C-g stops keeps the change dirty, a lost label the whole document.
 
 ## Tests
-- `python3 tools/dev-loop romacs-vm --profile gate -E 'test(markdown)'`.
-- On a built host, `python3 tools/test-ert --file
+- `tools/test only -p romacs-vm 'test(markdown)'`.
+- On a built host, `tools/test ert --file
   test/romacs/lisp/romacs-markdown-tests.el --file
   test/romacs/lisp/romacs-markdown-mode-tests.el --file
   test/romacs/lisp/romacs-agent-markdown-tests.el`.

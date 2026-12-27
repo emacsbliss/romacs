@@ -7,7 +7,7 @@
 //! keeps the files of the mail it was made from, and each other file goes in
 //! anew, as one that arrives does.
 
-use crate::db::files::{par_map, read_headers};
+use crate::db::files::{FileSource, par_map, read_headers};
 use crate::db::index::{
     IndexStats, ParsedFile, Tagger, forget_message, insert_file_row, insert_incremental_file, insert_new, mail_named,
     parse_one_file,
@@ -246,7 +246,7 @@ fn separate(tx: &Connection, row: &Row, threads: &mut Vec<i64>) -> Result<(), Ma
             Some((id, _)) if made.contains(&item.name) => insert_file_row(tx, &item, id)?,
             Some(_) => {
                 let tagger = Tagger::new(&MailConfig::default(), indexer_tags);
-                threads.extend(insert_incremental_file(tx, &mut item, &tagger, false, &mut IndexStats::default())?);
+                threads.extend(insert_incremental_file(tx, &mut item, &tagger, FileSource::Migration, &mut IndexStats::default())?);
             }
             None => {
                 let tags = tags_for(&item.name, &tags, &flags, left_tags(tx, &item.name)?);

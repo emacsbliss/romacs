@@ -3,8 +3,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; The tool against a tree whose tools/dev-check is a script that says how
-;; it was called: the arguments reach it, and its exit is the verdict.
+;; Capture the command, environment and report for a tree's preflight
+;; without starting a unit.
 
 ;;; Code:
 
@@ -308,12 +308,12 @@ timeout.  Check that scheduled Lisp runs during a pending request."
       (delete-directory dir t))))
 
 (defun romacs-mcp-dev-tests--tree (status)
-  "A new directory whose tools/dev-check prints its call and exits with STATUS."
+  "A new directory whose tools/test prints its call and exits with STATUS."
   (let ((tree (file-name-as-directory (make-temp-file "romacs-mcp-dev-tests-" t))))
     (make-directory (expand-file-name "tools" tree))
-    (with-temp-file (expand-file-name "tools/dev-check" tree)
+    (with-temp-file (expand-file-name "tools/test" tree)
       (insert (format "#!/bin/sh\necho \"args:$*\"\necho \"target:$CARGO_TARGET_DIR\"\necho \"in:$(pwd -P)\"\nexit %d\n" status)))
-    (set-file-modes (expand-file-name "tools/dev-check" tree) #o755)
+    (set-file-modes (expand-file-name "tools/test" tree) #o755)
     tree))
 
 (defmacro romacs-mcp-dev-tests--starting (started &rest body)
@@ -339,13 +339,27 @@ and the report at once."
               (should (equal (gethash "report" answer) report))
               (should (eq (gethash "watched" answer) :false))
               (should (string-match-p (regexp-quote report) (gethash "next" answer)))
-              (should (equal command (list (expand-file-name "tools/dev-check" tree)
+              (should (equal command (list (expand-file-name "tools/test" tree) "preflight"
                                            "--binary" (expand-file-name invocation-name invocation-directory)
                                            "--trunk" "main" "--no-tests")))
               (should (equal directory tree))
               (should (equal (seq-filter (lambda (e) (string-prefix-p "CARGO_TARGET_DIR=" e)) environment)
                              '("CARGO_TARGET_DIR=/somewhere/target")))
               (should (member (concat "PATH=" (getenv "PATH")) environment)))))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-mcp-dev-tests-prefers-the-old-trees-check ()
+  "An older tools/test exists but has no preflight subcommand."
+  (let* ((romacs-mcp-dev-watch-function nil)
+         (tree (romacs-mcp-dev-tests--tree 0))
+         (legacy (expand-file-name "tools/dev-check" tree)))
+    (unwind-protect
+        (romacs-mcp-dev-tests--starting started
+          (with-temp-file legacy (insert "#!/bin/sh\nexit 0\n"))
+          (set-file-modes legacy #o755)
+          (romacs-mcp-dev--check (romacs-mcp--object "worktree" tree))
+          (should (equal (nth 2 started)
+                         (list legacy "--binary" (expand-file-name invocation-name invocation-directory)))))
       (delete-directory tree t))))
 
 (ert-deftest romacs-mcp-dev-tests-a-task-calling-is-told-and-given-the-report ()
@@ -376,7 +390,7 @@ refuses are left out."
              (lambda (name &optional _remote)
                (should (equal name "mv"))
                "/test tools/mv")))
-    (should (equal (romacs-mcp-dev--unit-argv "u" "/r.txt" '("/t/tools/dev-check" "--binary" "/b$x") "/t/" '("A=1"))
+    (should (equal (romacs-mcp-dev--unit-argv "u" "/r.txt" '("/t/tools/test" "preflight" "--binary" "/b$x") "/t/" '("A=1"))
                    `("--user" "--collect" "--slice=romacs-build" "--expand-environment=no"
                      "--unit=u" "--working-directory=/t/" "--property=StandardOutput=truncate:/r.txt"
                      "--property=StandardError=inherit"
@@ -384,18 +398,18 @@ refuses are left out."
                      "--property=RuntimeDirectoryPreserve=yes"
                      "--property=ExecStopPost=-:/bin/sh -c 'd=\"$RUNTIME_DIRECTORY\"; echo \"$SERVICE_RESULT $EXIT_CODE $EXIT_STATUS $INVOCATION_ID\" > \"$d/.$$.tmp\" && exec \"$1\" -f \"$d/.$$.tmp\" \"$d/u.service\"' sh \"/test tools/mv\""
                      ,(concat "--property=UnsetEnvironment=" (string-join (romacs--launch-markers) " "))
-                     "--setenv=A=1" "--" "/t/tools/dev-check" "--binary" "/b$x")))))
+                     "--setenv=A=1" "--" "/t/tools/test" "preflight" "--binary" "/b$x")))))
 
 (ert-deftest romacs-mcp-dev-tests-launches-without-mv ()
   ;; The exit record is best effort: without mv the unit starts, unrecorded.
   (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) nil)))
-    (let ((argv (romacs-mcp-dev--unit-argv "u" "/r.txt" '("/t/tools/dev-check") "/t/" nil)))
+    (let ((argv (romacs-mcp-dev--unit-argv "u" "/r.txt" '("/t/tools/test" "preflight") "/t/" nil)))
       (should (member "--unit=u" argv))
       (should-not (cl-some (lambda (word) (string-match-p "ExecStopPost\\|RuntimeDirectory" word)) argv)))))
 
 (ert-deftest romacs-mcp-dev-tests-refuses-an-unsafe-unit-name ()
   (should-error
-   (romacs-mcp-dev--unit-argv "u;echo" "/r.txt" '("/t/tools/dev-check") "/t/" nil)
+   (romacs-mcp-dev--unit-argv "u;echo" "/r.txt" '("/t/tools/test" "preflight") "/t/" nil)
    :type 'user-error))
 
 (ert-deftest romacs-mcp-dev-tests-launch-captures-invocation-or-reports-refusal ()
@@ -412,15 +426,15 @@ refuses are left out."
                     (set-file-modes (expand-file-name "systemd-run" bin) #o755)))
           (let ((id "122534cba7c64808aefa06d661fec7c8"))
             (fake 0 (concat "Running as unit: u.service; invocation ID: " id))
-            (should (equal (romacs-mcp-dev--start "u" report '("/t/tools/dev-check") "/t/" '("A=1"))
+            (should (equal (romacs-mcp-dev--start "u" report '("/t/tools/test" "preflight") "/t/" '("A=1"))
                            id)))
           (should (file-directory-p (file-name-directory report)))
           (should (equal (with-temp-buffer (insert-file-contents calls) (split-string (buffer-string) "\n" t))
-                         (romacs-mcp-dev--unit-argv "u" report '("/t/tools/dev-check") "/t/" '("A=1"))))
+                         (romacs-mcp-dev--unit-argv "u" report '("/t/tools/test" "preflight") "/t/" '("A=1"))))
           (fake 0 "Running as unit: u.service")
-          (should-not (romacs-mcp-dev--start "u" report '("/t/tools/dev-check") "/t/" nil))
+          (should-not (romacs-mcp-dev--start "u" report '("/t/tools/test" "preflight") "/t/" nil))
           (fake 1 "Unit u.service was already loaded")
-          (let ((said (cadr (should-error (romacs-mcp-dev--start "u" report '("/t/tools/dev-check") "/t/" nil)
+          (let ((said (cadr (should-error (romacs-mcp-dev--start "u" report '("/t/tools/test" "preflight") "/t/" nil)
                                           :type 'user-error))))
             (should (string-match-p (regexp-quote report) said))
             (should (string-match-p "already loaded" said))))
@@ -468,9 +482,10 @@ tools/lib/agents_md.py prints for the branch's paths."
   "A tree without the check is refused, with what to do."
   (let ((tree (file-name-as-directory (make-temp-file "romacs-mcp-dev-tests-" t))))
     (unwind-protect
-        (should (string-match-p "merge the trunk into the branch"
-                                (cadr (should-error (romacs-mcp-dev--check (romacs-mcp--object "worktree" tree))
-                                                    :type 'user-error))))
+        (let ((message (cadr (should-error (romacs-mcp-dev--check (romacs-mcp--object "worktree" tree))
+                                           :type 'user-error))))
+          (should (string-prefix-p (format "No tools/test under %s:" tree) message))
+          (should (string-match-p "merge the trunk into the branch" message)))
       (delete-directory tree t))))
 
 (ert-deftest romacs-mcp-dev-tests-lint-wakes-off-the-clock ()

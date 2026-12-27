@@ -36,7 +36,7 @@ many buffers per grammar, and fontification by visible region.
   or a grammar pin in `crates/romacs-grammars` changes.
 - `tools/treesit-query-diff` for query compiler and cursor changes. Run it
   as described in `tools/lib/treesit-query/README.md`.
-- `python3 tools/dev-loop romacs-vm --profile gate -E 'test(treesit)'` for
+- `tools/test only -p romacs-vm 'test(treesit)'` for
   the callers.
 
 ## Decisions

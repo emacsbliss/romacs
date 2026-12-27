@@ -223,7 +223,7 @@ fn configure_store(store: PathBuf, writable: bool, defer_misses: bool, compiling
     let Ok(exe) = std::env::current_exe() else { return };
     // The tree the Lisp lies in, by its true name (DIR is canonical): the
     // directory holding it as `lisp/` beside `etc/`, as every runtime tree
-    // does, however it was named (ROMACS_LISP_DIR, as tools/test-ert names
+    // does, however it was named (ROMACS_LISP_DIR, as tools/test ert names
     // it, or the executable's place). Artifacts and the compile identity name
     // its files relative to it (`compiled_lisp::Config::root`). A Lisp tree
     // with no such tree around it: every file by its path.
