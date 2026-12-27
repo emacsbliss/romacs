@@ -110,8 +110,7 @@ A manually resized column keeps its new width."
   "A paged list with a sortable header below the pane header.
 Set `romacs-list-rows-columns' and call `romacs-list-rows-show'."
   :interactive nil
-  (setq-local text-scale-remap-header-line t
-              bidi-paragraph-direction 'left-to-right
+  (setq-local bidi-paragraph-direction 'left-to-right
               romacs-pane-header t
               romacs-list-rows--header-function #'romacs-list-rows--header))
 

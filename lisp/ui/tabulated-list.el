@@ -364,7 +364,7 @@ COLUMNS have the form of `tabulated-list-format', KEY that of
 
 (defun tabulated-list--header-space (count x)
   "COUNT spaces to column X, in the grid font for pointer measurement."
-  (propertize (make-string count ?\s) 'display `(space :align-to (+ header-line-indent-width ,x))))
+  (propertize (make-string count ?\s) 'display `(space :align-to (+ header-line-indent-width (,x . width)))))
 
 (defun tabulated-list--header-cell (col x right last key buttons)
   "The label for COL at X and its width, with the sort mark if it fits."
@@ -735,7 +735,7 @@ right-aligned one takes Lisp, which lends it what the next has spare."
               :ltr t
               ,@(if next-x
                     `(:gap ,(or (plist-get props :pad-right) 1) :elide display
-                      :pad (display (space :align-to ,next-x))
+                      :pad (display (space :align-to (,next-x . width)))
                       ,@(and (plist-get (nthcdr 3 next) :right-align) '(:borrow t)))
                   '(:cut nil))))))
 
@@ -908,7 +908,7 @@ Return the column number after insertion."
       (let ((shift (- width label-width)))
         ;; Romacs: aligned by `display' only past a cell that ran over.
         (insert (if tabulated-list--overflow
-                    (propertize (make-string shift ?\s) 'display `(space :align-to ,(+ x shift)))
+                    (propertize (make-string shift ?\s) 'display `(space :align-to (,(+ x shift) . width)))
                   (make-string shift ?\s)))
         (setq width (- width shift))
         (setq x (+ x shift))))
@@ -922,7 +922,7 @@ Return the column number after insertion."
         (let ((spaces (make-string (+ (max pad-right 0) (- width (min width label-width))) ?\s)))
           ;; Romacs: all its spaces align it, as native ones do, unless
           ;; it ran over.
-          (insert (if (<= label-width width) (propertize spaces 'display `(space :align-to ,next-x)) spaces))))
+          (insert (if (<= label-width width) (propertize spaces 'display `(space :align-to (,next-x . width))) spaces))))
       (put-text-property opoint (point) 'tabulated-list-column-name (car format))
       next-x)))
 
@@ -1173,7 +1173,6 @@ as the ewoc pretty-printer."
   (setq-local revert-buffer-function #'tabulated-list-revert)
   (setq-local glyphless-char-display
               (tabulated-list-make-glyphless-char-display-table))
-  (setq-local text-scale-remap-header-line t)
   (setq-local tabulated-list--original-order nil)
   ;; Avoid messing up the entries' display just because the first
   ;; column of the first entry happens to begin with a R2L letter.
