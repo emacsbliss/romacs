@@ -1,6 +1,10 @@
 ;;; romacs-agent-research-tools.el --- Project research for agent sessions -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Obtain project scope from the caller and check it again on delivery.
+;; The same worker accepts requests from the interactive journal.
+
 ;;; Code:
 
 (require 'isolate)

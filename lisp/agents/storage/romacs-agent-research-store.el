@@ -156,33 +156,33 @@
   "Run research REQUEST for SESSION and HARNESS in CWD's project under ROOT.
 For reads call QUERY-FN with the synchronized SQLite database and REQUEST.
 Run in a worker.  Return the query result or the recorded ID and successor."
-  (let* ((project (romacs-agent-research-store--project cwd))
-         (directory (expand-file-name (secure-hash 'sha256 project) root))
-         (file (expand-file-name "index.sqlite" directory))
-         (record (equal (plist-get request :op) "record"))
-         (inhibit-eol-conversion t))
-    (when (or (file-symlink-p directory) (file-symlink-p file))
-      (user-error "Unexpected link in research journal"))
-    (make-directory directory t)
-    (set-file-modes directory #o700)
-    (condition-case nil
-        (let ((db (or (sqlite-open file) (user-error "Cannot open research index"))))
-          (unwind-protect
-              (progn
-                (set-file-modes file #o600)
-                (sqlite-execute db "PRAGMA busy_timeout = 250")
-                ;; Resolve reader contention before publishing an irrevocable file.
-                (sqlite-execute db (if record "BEGIN EXCLUSIVE" "BEGIN IMMEDIATE"))
-                (let* ((seq (romacs-agent-research-store--sync db directory project))
-                       (entry (and record
-                                   (romacs-agent-research-store--request project seq session harness request)))
-                       (result (and entry (romacs-agent-research-store--record db directory entry))))
-                  (sqlite-execute db "COMMIT")
-                  (or result (funcall query-fn db request))))
-            (sqlite-close db)))
-      (sqlite-locked-error (user-error "Research journal busy, retry"))
-      (sqlite-error (user-error "Cannot update research index"))
-      (file-error (user-error "Cannot access research journal")))))
+  (condition-case nil
+      (let* ((project (romacs-agent-research-store--project cwd))
+             (directory (expand-file-name (secure-hash 'sha256 project) root))
+             (file (expand-file-name "index.sqlite" directory))
+             (record (equal (plist-get request :op) "record"))
+             (inhibit-eol-conversion t))
+        (when (or (file-symlink-p directory) (file-symlink-p file))
+          (user-error "Unexpected link in research journal"))
+        (make-directory directory t)
+        (set-file-modes directory #o700)
+          (let ((db (or (sqlite-open file) (user-error "Cannot open research index"))))
+            (unwind-protect
+                (progn
+                  (set-file-modes file #o600)
+                  (sqlite-execute db "PRAGMA busy_timeout = 250")
+                  ;; Resolve reader contention before publishing an irrevocable file.
+                  (sqlite-execute db (if record "BEGIN EXCLUSIVE" "BEGIN IMMEDIATE"))
+                  (let* ((seq (romacs-agent-research-store--sync db directory project))
+                         (entry (and record
+                                     (romacs-agent-research-store--request project seq session harness request)))
+                         (result (and entry (romacs-agent-research-store--record db directory entry))))
+                    (sqlite-execute db "COMMIT")
+                    (or result (funcall query-fn db request))))
+              (sqlite-close db))))
+    (sqlite-locked-error (user-error "Research journal busy, retry"))
+    (sqlite-error (user-error "Cannot update research index"))
+    (file-error (user-error "Cannot access research journal"))))
 
 (provide 'romacs-agent-research-store)
 ;;; romacs-agent-research-store.el ends here

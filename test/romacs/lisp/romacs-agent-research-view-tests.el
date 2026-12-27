@@ -117,7 +117,8 @@
            (funcall reply nil "Missing reference")
            (should (string-match-p "Missing reference" header-line-format))
            (should (search-backward "αβγ"))
-           (romacs-agent-research-test--key "b")))))
+           (romacs-agent-research-test--key "b")
+           (should (equal (nth 3 sent) '(:op "search" :query "trace")))))))
     (funcall reply '(:items []) nil)))
 
 (provide 'romacs-agent-research-view-tests)

@@ -1,6 +1,10 @@
 ;;; romacs-agent-research-view.el --- Project research journal  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Browse a project from its directory.  Edits publish a correction
+;; while keeping both the earlier evidence and a link to its successor.
+
 ;;; Code:
 
 (require 'subr-x)
@@ -81,7 +85,10 @@
      (setq romacs-agent-research-view--draft nil)
      (romacs-agent-research-view--request (list :op "read" :id (plist-get result :id))))
     ("search"
-     (setq romacs-agent-research-view--search request)
+     ;; A page cursor belongs to Next only.  Back and refresh restart
+     ;; the filter even if another writer has since corrected the cursor.
+     (unless (plist-get request :cursor)
+       (setq romacs-agent-research-view--search request))
      (romacs-agent-research-view--draw result))
     ("read"
      (if-let* ((offset (plist-get request :offset)))
@@ -100,7 +107,7 @@
     (with-current-buffer buffer
       (when (eq ticket romacs-agent-research-view--pending)
         (setq romacs-agent-research-view--pending nil
-              header-line-format (and failure (propertize failure 'face 'error)))
+              header-line-format (and failure (propertize (string-replace "%" "%%" failure) 'face 'error)))
         (unless failure (romacs-agent-research-view--receive (car ticket) result))))))
 
 (defun romacs-agent-research-view--check-idle ()
@@ -139,12 +146,12 @@
            (unless (plist-get romacs-agent-research-view--search :history) '(:history t)))))
 
 (defun romacs-agent-research-back ()
-  "Return to the last page of search results."
+  "Return to the first page of the last search."
   (interactive nil romacs-agent-research-mode)
   (romacs-agent-research-view--request romacs-agent-research-view--search))
 
 (defun romacs-agent-research-refresh ()
-  "Reload the current entry or results page."
+  "Reload the current entry or restart the search."
   (interactive nil romacs-agent-research-mode)
   (if-let* ((id (plist-get romacs-agent-research-view--page :id)))
       (romacs-agent-research-view--request (list :op "read" :id id))

@@ -61,6 +61,18 @@
           (should (eq t (gethash "isError" (romacs-agent-research-tools-tests--search))))
           (should-not sent)
           (puthash "owner" session romacs-agent--sessions)
+          (let* ((id (make-string 64 ?a))
+                 (read (romacs-mcp--call
+                        (romacs-mcp--object "name" "romacs_research_read"
+                                            "arguments" (romacs-mcp--object "id" id "offset" 0)) t)))
+            (should (equal (nth 3 sent) (list :op "read" :id id :offset 0)))
+            (funcall reply nil "Unknown research ID")
+            (should-error (funcall (nth 1 read)) :type 'user-error)
+            (romacs-mcp--call
+             (romacs-mcp--object "name" "romacs_research_record" "arguments"
+                                 (romacs-mcp--object "kind" "finding" "text" "Changed"
+                                                     "evidence" "v2" "supersedes" id)) t)
+            (should (equal (plist-get (nth 3 sent) :supersedes) id)))
           (let* ((noninteractive nil) (call (romacs-agent-research-tools-tests--search)))
             (should (equal sent '("/project" "owner" "claude" (:op "search" :query ""))))
             (should-not (funcall (nth 1 call)))

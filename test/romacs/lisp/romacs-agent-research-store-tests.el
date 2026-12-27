@@ -113,6 +113,13 @@
         (with-temp-file first (json-insert (plist-put record :text "edited")))
         (should-error (romacs-agent-research-store-tests--write root request) :type 'user-error)))))
 
+(ert-deftest romacs-agent-research-store-unavailable ()
+  "A regular file instead of the storage directory must give a bounded refusal."
+  (ert-with-temp-file file
+    (should-error (romacs-agent-research-store-tests--write
+                   file romacs-agent-research-store-tests--finding nil (file-name-directory file))
+                  :type 'user-error)))
+
 (ert-deftest romacs-agent-research-store-record-validation ()
   "Validate UTF-8 bytes and request fields even without MCP."
   (ert-with-temp-directory root :suffix "-research"

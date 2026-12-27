@@ -97,7 +97,7 @@
               (setq offset next)))
           (should (equal body (apply #'concat (nreverse parts))))
           (should-error (romacs-agent-research-search-test--run
-                         dir (list :op "read" :id id :offset (1+ (length body))))
+                         dir (list :op "read" :id id :offset (length body)))
                         :type 'user-error))
       (delete-directory dir t))))
 
