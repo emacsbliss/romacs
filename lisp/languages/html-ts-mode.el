@@ -58,6 +58,41 @@
   :safe 'integerp
   :group 'html)
 
+(defun html-ts-mode--preformatted-p (pos)
+  "Whether POS lies in whitespace-sensitive HTML content."
+  (let ((sensitive
+         (lambda (tag)
+           (and (equal (treesit-node-type tag) "start_tag")
+                (<= (treesit-node-end tag) pos)
+                (assoc-string (treesit-node-text (treesit-node-child tag 0 t) t)
+                              sgml-whitespace-sensitive-tags t)))))
+    (treesit-parent-until
+     ;; At EOF, trailing whitespace can lie outside an unclosed element.
+     ;; Use the adjacent token in the HTML tree, even in embedded code.
+     (treesit-node-at pos treesit-primary-parser)
+     (lambda (node)
+       (pcase (treesit-node-type node)
+         ("element"
+          (and (funcall sensitive (treesit-node-child node 0))
+               (let ((end (treesit-node-child node -1)))
+                 (or (not (equal (treesit-node-type end) "end_tag"))
+                     (<= pos (treesit-node-start end))))))
+         ;; Unclosed tags can be siblings of their contents during editing.
+         ("ERROR" (cl-some sensitive (treesit-node-children node t)))))
+     t)))
+
+(defun html-ts-mode--preserve-indent (_node _parent bol &rest _)
+  "Leave preformatted lines alone, including spaces before a closing tag."
+  (when (html-ts-mode--preformatted-p bol)
+    (cons nil nil)))
+
+(defun html-ts-mode--electric-indent (char)
+  "Keep electric indentation from stripping spaces before a newline."
+  (when (and (eq char ?\n)
+             (memq (char-before (1- (point))) '(?\s ?\t))
+             (html-ts-mode--preformatted-p (1- (point))))
+    'no-indent))
+
 (defvar html-ts-mode--indent-rules
   `((html
      ((parent-is "fragment") column-0 0)
@@ -173,6 +208,9 @@ Return nil if there is no name or if NODE is not a defun node."
   (setq treesit-primary-parser (treesit-parser-create 'html))
 
   ;; Indent.
+  (add-function :before-until (local 'treesit-indent-function)
+                #'html-ts-mode--preserve-indent)
+  (add-hook 'electric-indent-functions #'html-ts-mode--electric-indent nil t)
   (setq-local treesit-simple-indent-rules html-ts-mode--indent-rules)
 
   ;; Navigation.
