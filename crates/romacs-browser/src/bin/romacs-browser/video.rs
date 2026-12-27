@@ -47,6 +47,7 @@ struct Evidence {
     links: playlist::Links,
     files: BTreeSet<String>,
     playing: BTreeMap<i32, Playback>,
+    blob_locations: BTreeMap<String, Option<String>>,
     reported_playback: bool,
     overflow: bool,
 }
@@ -169,10 +170,12 @@ impl Frames {
         let Some(entry) = frames.entry(id) else { return };
         let Ok(mut evidence) = entry.data.lock() else { return };
         evidence.playing.remove(&player);
-        if web(&url) || url.strip_prefix("blob:").is_some_and(web) {
+        let blob = url.strip_prefix("blob:").is_some_and(web);
+        if web(&url) || blob {
             if evidence.playing.len() == MAX_ITEMS {
                 evidence.overflow = true;
             } else {
+                let location = if blob { evidence.first_location(&url, location) } else { location };
                 evidence.reported_playback = true;
                 evidence.playing.insert(player, Playback { src: url, location });
             }
@@ -352,6 +355,14 @@ impl Capture {
 }
 
 impl Evidence {
+    // Looping and resuming both emit playing again, even after a history change.
+    fn first_location(&mut self, blob: &str, location: Option<String>) -> Option<String> {
+        if let Some(first) = self.blob_locations.get(blob) { return first.clone() }
+        if self.blob_locations.len() == MAX_ITEMS { return None }
+        self.blob_locations.insert(blob.to_owned(), location.clone());
+        location
+    }
+
     fn link(&mut self, links: playlist::Links) {
         for variant in links.variants {
             if self.links.variants.len() == playlist::MAX_LINKS { break }
@@ -360,16 +371,17 @@ impl Evidence {
             }
             self.links.variants.insert(variant);
         }
+        self.links.incomplete |= links.incomplete;
         for segment in links.segments {
             self.files.remove(&segment);
-            if self.links.segments.len() < playlist::MAX_LINKS {
-                self.links.segments.insert(segment);
-            }
+            self.links.segment(segment);
         }
+        if self.links.incomplete { self.files.clear(); }
     }
 
     fn record(&mut self, url: String, kind: &'static str) {
         if kind == "file" {
+            if self.links.incomplete { return }
             if self.files.len() < MAX_FILES && !self.sources.contains_key(&url) && !self.links.segments.contains(&url) {
                 self.files.insert(url);
             }

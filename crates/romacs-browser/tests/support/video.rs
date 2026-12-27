@@ -1,5 +1,6 @@
 //! Loopback playback and document lifetime, including a manifest fetched by an embed.
 
+use std::fmt::Write;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -45,7 +46,19 @@ fn respond(head: &str) -> String {
         }
         Some("/audio.m3u8") => ("text/plain", "#EXTM3U\n"),
         Some("/child.m3u8") => ("text/plain", "#EXTM3U\n#EXT-X-MAP:URI=\"header.mp4\"\n#EXTINF:2,\nvideo_0001.mp4\n"),
-        Some("/header.mp4" | "/video_0001.mp4") => ("video/mp4", "segment"),
+        Some("/late.m3u8") => {
+            let mut body = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:4\n");
+            for i in 1..=150 {
+                writeln!(body, "#EXTINF:4,\nvideo_{i:04}.mp4").expect("playlist");
+            }
+            return http_response("200 OK", "Content-Type: application/vnd.apple.mpegurl\r\n", &body);
+        }
+        Some("/large.m3u8") => {
+            let body = format!("#EXTM3U\n{}#EXTINF:4,\nvideo_0150.mp4\n", "#padding\n".repeat(8192));
+            return http_response("200 OK", "Content-Type: application/vnd.apple.mpegurl\r\n", &body);
+        }
+        Some("/empty.m3u8") => ("application/vnd.apple.mpegurl", ""),
+        Some("/header.mp4" | "/video_0001.mp4" | "/video_0150.mp4") => ("video/mp4", "segment"),
         Some("/file.webm" | "/chunk.webm") => ("video/webm", "segment"),
         Some("/blank") => ("text/html", "<p>done"),
         _ => return http_response("404 Not Found", "", ""),
@@ -100,6 +113,11 @@ fn video_snapshot_tracks_embed_playback_only_in_the_current_document() {
     let changed = snapshot(&mut session, 1).expect("same-document navigation");
     assert!(changed["playing"][0]["frameUrl"] == format!("{url}watch"));
     assert!(changed["playing"][0]["locationChanged"] == true);
+    session.evaluate(6, "frames[0].v.pause(); true");
+    wait_for(&mut session, |v| v["playing"] == json!([]));
+    session.evaluate(7, "frames[0].v.play(); true");
+    let resumed = wait_for(&mut session, |v| v["playing"][0]["url"] == video["url"]);
+    assert!(resumed["playing"][0]["locationChanged"] == true);
     session.evaluate(3, "((v) => { v.remove(); v.pause() })(frames[0].v); true");
     let paused = wait_for(&mut session, |v| v["playing"] == json!([]));
     assert!(paused["players"] == json!([{ "frame": video["frame"], "frameUrl": format!("{url}watch") }]));
@@ -136,6 +154,21 @@ fn video_snapshot_isolates_a_player_from_a_noisy_iframe() {
         document.body.appendChild(noisy); true");
     session.until("player fetch", |push| matches!(push, Push::State { state, .. } if state.title == "ready"));
     let first = snapshot(&mut session, 1).expect("player");
+    for list in ["late", "large", "empty"] {
+        session.evaluate(3, &format!(r"
+            noisy.onload = () => noisy.contentWindow.eval(`(async () => {{
+                for (const name of ['file.webm', '{list}.m3u8', 'video_0150.mp4'])
+                    await (await fetch(name)).text();
+                top.document.title = '{list}';
+            }})()`);
+            noisy.src = 'blank?{list}'; true"));
+        session.until("late segment", |push| matches!(push, Push::State { state, .. } if state.title == list));
+        let late = snapshot(&mut session, 1).expect("late playlist");
+        let rows = late["sources"].as_array().expect("sources");
+        assert_eq!(rows.len(), 3, "{list}");
+        assert!(rows.iter().any(|s| s["url"] == format!("{url}{list}.m3u8") && s["kind"] == "hls"));
+        assert!(rows.iter().any(|s| s["url"] == format!("{url}file.webm") && s["kind"] == "video"));
+    }
     session.evaluate(2, r"
         noisy.contentWindow.eval(`Promise.all(Array.from({length: 35}, (_, i) => fetch('top.mpd?' + i).then(r=>r.text())))
             .then(()=>top.document.title='done')`); true");

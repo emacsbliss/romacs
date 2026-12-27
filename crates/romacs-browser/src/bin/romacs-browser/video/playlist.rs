@@ -14,6 +14,18 @@ pub const MAX_LINKS: usize = 128;
 pub struct Links {
     pub variants: BTreeSet<String>,
     pub segments: BTreeSet<String>,
+    pub incomplete: bool,
+}
+
+impl Links {
+    // This bound applies both to a single playlist and to all its reloads.
+    pub fn segment(&mut self, url: String) {
+        if self.segments.len() == MAX_LINKS {
+            self.incomplete |= !self.segments.contains(&url);
+        } else {
+            self.segments.insert(url);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -23,30 +35,38 @@ impl Body {
     pub fn filter(&self) -> ResponseFilter { Playlist::new(self.clone()) }
 
     pub fn links(&self, url: &str) -> Links {
-        let mut links = Links::default();
+        let mut links = Links { incomplete: true, ..Links::default() };
         let Ok(bytes) = self.0.lock() else { return links };
         let Ok(text) = std::str::from_utf8(&bytes) else { return links };
         if !text.trim_start_matches('\u{feff}').starts_with("#EXTM3U") || bytes.len() == LIMIT { return links }
+        links.incomplete = false;
         let mut stream = false;
         for line in text.lines().map(str::trim) {
             if line.is_empty() || (line.starts_with('#') && !line.starts_with("#EXT")) {
                 continue;
             }
             let variant = std::mem::take(&mut stream);
-            let (target, uri) = match line.split_once(':') {
+            let (segment, uri) = match line.split_once(':') {
                 Some(("#EXT-X-STREAM-INF", _)) => {
                     stream = true;
                     continue;
                 }
-                Some(("#EXT-X-MEDIA" | "#EXT-X-I-FRAME-STREAM-INF", attrs)) => (&mut links.variants, attribute(attrs)),
-                Some(("#EXT-X-MAP", attrs)) => (&mut links.segments, attribute(attrs)),
+                Some(("#EXT-X-MEDIA" | "#EXT-X-I-FRAME-STREAM-INF", attrs)) => (false, attribute(attrs)),
+                Some(("#EXT-X-MAP", attrs)) => (true, attribute(attrs)),
                 _ if line.starts_with('#') => continue,
-                _ if variant => (&mut links.variants, Some(line)),
-                _ if line.split(['?', '#']).next().is_some_and(super::media_file) => (&mut links.segments, Some(line)),
+                _ if variant => (false, Some(line)),
+                _ if line.split(['?', '#']).next().is_some_and(super::media_file) => (true, Some(line)),
                 _ => continue,
             };
-            if target.len() < MAX_LINKS && let Some(url) = uri.and_then(|uri| resolve(url, uri)) {
-                target.insert(url);
+            if segment {
+                if !links.incomplete {
+                    match uri.and_then(|uri| resolve(url, uri)) {
+                        Some(url) => links.segment(url),
+                        None => links.incomplete = true,
+                    }
+                }
+            } else if links.variants.len() < MAX_LINKS && let Some(url) = uri.and_then(|uri| resolve(url, uri)) {
+                links.variants.insert(url);
             }
         }
         links
