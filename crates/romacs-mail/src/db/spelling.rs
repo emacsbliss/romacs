@@ -23,7 +23,7 @@ const UNSEEN: usize = 32;
 
 /// And of those this many. A phrase of many words that mails have in more
 /// spellings than that, all at one place of it, is not found in every one.
-const MOST: usize = 64;
+const MOST: usize = 256;
 
 /// `expr` with each full-text term as the `MATCH` for all its spellings, so
 /// that evaluation, which may ask per message, looks none up again.

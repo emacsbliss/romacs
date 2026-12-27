@@ -238,7 +238,7 @@ spellings of a word its list of words has and asks for all of them.  Hence:
 - A word is split where the index splits it, at the marks that are no accents
   and at some vowel points, as of pointed Hebrew.  It is found as it is
   written there.
-- A phrase that mails have in more than 64 spellings is looked for in 64 of
+- A phrase that mails have in more than 256 spellings is looked for in 256 of
   them and as typed.  No mail without the phrase is ever found by it.
 
 Partial names and addresses still match word by word, with an implicit
