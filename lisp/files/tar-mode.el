@@ -95,9 +95,13 @@ This information is useful, but it takes screen space away from file names."
 (put 'tar-superior-buffer 'permanent-local t)
 (put 'tar-superior-descriptor 'permanent-local t)
 
+(defvar-local tar--compression nil
+  "Compression method used to decode this member, if any.")
+(put 'tar--compression 'permanent-local t)
+
 (defvar tar-archive-from-tar nil
   "Non-nil if an arc-mode archive file is a member of a tar archive.")
-(put tar-archive-from-tar 'permanent-local t)
+(put 'tar-archive-from-tar 'permanent-local t)
 
 ;; Only the byte buffer is saved.  Keep the listing multibyte for file names.
 (defvar-local tar-data-buffer nil
@@ -358,7 +362,10 @@ BLOCK's link type is \"L\" and that entry's link target when \"K\"."
 The records start at DATA-START."
   ;; Read every attribute before the next header's parse can refill the
   ;; shared vector that `tar-parse-pax-extended-header' returns.
-  (let* ((attrs (tar-parse-pax-extended-header data-start bytes))
+  (let* ((sparse (save-excursion
+                   (goto-char data-start)
+                   (re-search-forward "\\(?:\\=\\|^\\)[0-9]+ GNU\\.sparse\\." (+ data-start bytes) t)))
+         (attrs (tar-parse-pax-extended-header data-start bytes))
          (gid (pax-header-gid attrs))
          (gname (pax-header-gname attrs))
          (linkpath (pax-header-linkpath attrs))
@@ -369,6 +376,8 @@ The records start at DATA-START."
          (uname (pax-header-uname attrs))
          (header (tar-header-block-tokenize (+ data-start (tar-roundup-512 bytes)) coding
                                             'ignore-trailing-slash)))
+    ;; Like GNU type S, the stored payload needs a hole map to decode it.
+    (when sparse (setf (tar-header-link-type header) (- ?S ?0)))
     (when gid (setf (tar-header-gid header) gid))
     (when gname (setf (tar-header-gname header) gname))
     (when linkpath (setf (tar-header-link-name header) linkpath))
@@ -728,6 +737,7 @@ See also: variables `tar-update-datestamp' and `tar-anal-blocksize'.
   ;; buffer for the summary.
   (cl-assert (not (tar-data-swapped-p)))
   (setq-local revert-buffer-function #'tar-mode-revert)
+  (add-hook 'after-set-visited-file-name-hook #'tar--visit-file nil t)
   ;; Recovery always gets a separate file, even when visited auto-save
   ;; was requested before the mode was selected.
   (setq-local auto-save-visited-file-name nil)
@@ -762,33 +772,39 @@ See also: variables `tar-update-datestamp' and `tar-anal-blocksize'.
 This mode arranges for \"saving\" this buffer to write the data
 into the tar-file buffer that it came from.  The changes will
 actually appear on disk when you save the tar-file's buffer."
-  ;; Don't do this, because it is redundant and wastes mode line space.
-  ;; :lighter " TarFile"
   :lighter nil
-  (or (and (boundp 'tar-superior-buffer) tar-superior-buffer)
-      (error "This buffer is not an element of a tar file"))
-  (cond (tar-subfile-mode
-	 (add-hook 'write-file-functions #'tar-subfile-save-buffer nil t)
-	 ;; turn off auto-save.
-	 (auto-save-mode -1)
-	 (setq buffer-auto-save-file-name nil))
-	(t
-	 (remove-hook 'write-file-functions #'tar-subfile-save-buffer t))))
+  (unless tar-superior-buffer (error "This buffer is not an element of a tar file"))
+  (if tar-subfile-mode
+      (progn
+        (add-hook 'write-file-functions #'tar-subfile-save-buffer nil t)
+        (add-hook 'after-set-visited-file-name-hook #'tar--visit-file nil t)
+        (auto-save-mode -1))
+    (remove-hook 'write-file-functions #'tar-subfile-save-buffer t)))
 
+(defun tar--visit-file ()
+  "Follow a new file visit after its member writer has been removed."
+  (when tar-superior-buffer
+    (setq tar-subfile-mode nil tar-superior-buffer nil tar-superior-descriptor nil
+          tar--compression nil)
+    (kill-local-variable 'tar-archive-from-tar)
+    (when (derived-mode-p 'archive-mode)
+      (add-hook 'write-contents-functions #'archive-write-file nil t)))
+  ;; A new visit also clears the buffer's revert function.
+  (when (derived-mode-p 'tar-mode)
+    (setq-local revert-buffer-function #'tar-mode-revert)))
 
-;; Revert the buffer and recompute the dired-like listing.
+(put 'tar--visit-file 'permanent-local-hook t)
+
 (defun tar-mode-revert (&optional no-auto-save no-confirm)
+  "Rebuild the listing only after a confirmed revert."
   (unwind-protect
       (let ((revert-buffer-function nil))
-        (if (tar-data-swapped-p) (tar-swap-data))
-        ;; FIXME: If we ask for confirmation, the user will be temporarily
-        ;; looking at the raw data.
-        (revert-buffer no-auto-save no-confirm 'preserve-modes)
-        ;; Recompute the summary.
-        (if (buffer-live-p tar-data-buffer) (kill-buffer tar-data-buffer))
-        (tar-mode))
+        (when (tar-data-swapped-p) (tar-swap-data))
+        (when (revert-buffer no-auto-save no-confirm 'preserve-modes)
+          (when (buffer-live-p tar-data-buffer) (kill-buffer tar-data-buffer))
+          (tar-mode)
+          t))
     (unless (tar-data-swapped-p) (tar-swap-data))))
-
 
 (defun tar-next-line (arg)
   "Move cursor vertically down ARG lines and to the start of the filename."
@@ -942,10 +958,6 @@ return nil.  Otherwise point is returned."
       (tar-goto-file short))
     next))
 
-(defvar-local tar--compression nil
-  "Compression method used to decode this member, if any.")
-(put 'tar--compression 'permanent-local t)
-
 (defun tar-extract (&optional other-window-p)
   "In Tar mode, extract this entry of the tar file into its own buffer."
   (interactive)
@@ -954,17 +966,10 @@ return nil.  Otherwise point is returned."
 	 (name (tar-header-name descriptor))
          (tar-buffer (current-buffer))
          (compression (and auto-compression-mode (jka-compr-get-compression-info name)))
-         (tarname (buffer-name))
          (read-only-p (or buffer-read-only view-p))
-         (new-buffer-file-name (expand-file-name
-                                ;; `:' is not allowed on Windows
-                                (concat tarname "!"
-                                        (if (string-search "/" name)
-                                            name
-                                          ;; Make sure `name' contains a /
-                                          ;; so set-auto-mode doesn't try
-                                          ;; to look at `tarname' for hints.
-                                          (concat "./" name)))))
+         ;; Keep the parent out of the basename used to choose a mode.
+         (new-buffer-file-name
+          (expand-file-name (concat (buffer-name) "!" (unless (string-search "/" name) "./") name)))
          (buffer (get-file-buffer new-buffer-file-name))
          (just-created nil))
     (unless (and buffer (eq descriptor (buffer-local-value 'tar-superior-descriptor buffer)))
@@ -972,18 +977,11 @@ return nil.  Otherwise point is returned."
       (setq just-created t)
       (with-current-buffer buffer
         (goto-char (point-min))
-        (setq buffer-file-name new-buffer-file-name)
-        (setq buffer-file-truename
-              (abbreviate-file-name buffer-file-name))
-        (archive-try-jka-compr)       ;Pretty ugly hack :-(
-        ;; Force buffer-file-coding-system to what
-        ;; decode-coding-region actually used.
+        (setq buffer-file-name new-buffer-file-name
+              buffer-file-truename (abbreviate-file-name buffer-file-name))
+        (archive-try-jka-compr)
         (set-buffer-file-coding-system last-coding-system-used t)
-        ;; Set the default-directory to the dir of the
-        ;; superior buffer.
-        (setq default-directory
-              (with-current-buffer tar-buffer
-                default-directory))
+        (setq default-directory (buffer-local-value 'default-directory tar-buffer))
         (set-buffer-modified-p nil)
         (normal-mode)                   ; pick a mode.
         (when (derived-mode-p 'archive-mode)
@@ -1433,12 +1431,13 @@ to make your changes permanent."
   "Align the data before handing the save to the file writer."
   (unless (and (tar-data-swapped-p) (eq files--contents-buffer tar-data-buffer))
     (error "Missing archive data"))
-  (when (and buffer-file-name (bound-and-true-p jka-compr-really-do-compress)
-             (not tar-superior-buffer)
-             (not (eq (find-file-name-handler buffer-file-name 'write-region) 'jka-compr-handler)))
-    (error "Compression is disabled for %s" buffer-file-name))
+  (when (and buffer-file-name (jka-compr-get-compression-info buffer-file-name))
+    (unless (eq (find-file-name-handler buffer-file-name 'write-region) 'jka-compr-handler)
+      (error "Compression is disabled for %s" buffer-file-name))
+    (setq-local jka-compr-really-do-compress t))
   (tar-pad-to-blocksize)
-  (when tar-superior-buffer (tar-subfile-save-buffer)))
+  ;; Only the current visit's write-file-functions choose the destination.
+  nil)
 
 (defun tar-pad-to-blocksize ()
   "Keep two zero blocks after the last member and align the archive."

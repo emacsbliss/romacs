@@ -351,4 +351,51 @@ match data's positions."
                          (encode-coding-string "κόσμε" 'utf-8-unix))))
       (delete-file file))))
 
+(defun romacs-inherited-archive--write-out (name data)
+  "Open NAME in a tar and write its DATA to an independent file."
+  (let* ((dir (make-temp-file "write-out" t))
+         (file (expand-file-name "outer.tar" dir))
+         (copy (expand-file-name name dir))
+         (tar-anal-blocksize nil)
+         parent child)
+    (unwind-protect
+        (save-window-excursion
+          (write-region (romacs-inherited-archive--tar name data) nil file nil 'silent)
+          (switch-to-buffer (setq parent (find-file-noselect file)))
+          (tar-extract)
+          (setq child (current-buffer))
+          (write-file copy)
+          (should (file-exists-p copy))
+          (should (equal data (romacs-inherited-archive--bytes copy)))
+          (should-not (buffer-modified-p parent))
+          (should-not tar-superior-buffer))
+      (dolist (buffer (list child parent))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-inherited-archive-write-out ()
+  "Save As must write only the archive bytes and leave the parent alone."
+  (romacs-inherited-archive--write-out
+   ;; One file a containing abc, generated with zip -X.
+   "i.zip" (base64-decode-string
+            "UEsDBBQACAAIADYlm10AAAAAAAAAAAMAAAABAAAAYUtMSgYAUEsHCMJBJDUFAAAAAwAAAFBLAQIe
+AxQACAAIADYlm13CQSQ1BQAAAAMAAAABAAAAAAAAAAEAAACkgQAAAABhUEsFBgAAAAABAAEALwAAADQAAAAAAA=="))
+  (romacs-inherited-archive--write-out
+   "i.tar" (romacs-inherited-archive--tar "page" "abc")))
+
+(ert-deftest romacs-inherited-archive-sparse ()
+  "A pax sparse map is not ordinary file content."
+  (let ((records (romacs-inherited-archive-tests--pax
+                  "GNU.sparse.major" "1" "GNU.sparse.minor" "0"
+                  "GNU.sparse.name" "s" "GNU.sparse.realsize" "65536")))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert (romacs-inherited-archive-tests--archive
+               `((:name "PaxHeader/s" :magic ,romacs-inherited-archive-tests--posix :type "x"
+                  :size ,(romacs-inherited-archive-tests--size records))
+                 ,records (:name "GNUSparseFile.0/s") "0\n" ,(make-string 1024 0))))
+      (tar-mode)
+      (should (string-match-p "sparse" (error-message-string (should-error (tar-get-descriptor))))))))
+
 ;;; romacs-inherited-archive-tests.el ends here
