@@ -290,8 +290,10 @@ cannot be made, as when another session claimed it first."
   "Whether RECORD's file, a local one, is read and holds its text."
   (let ((file (plist-get record :file)) (hash (plist-get record :hash)))
     (and file hash (romacs-checkpoint--local-p file)
-         (equal hash (or (romacs-checkpoint--file-hash file record)
-                         (error "Cannot read or decode %s to verify its contents" file))))))
+         (if-let* ((actual (romacs-checkpoint--file-hash file record)))
+             (equal hash actual)
+           (when (plist-get record :file-view)
+             (error "Cannot read or decode %s to verify its contents" file))))))
 
 (defun romacs-checkpoint--here-saved-p ()
   "Whether the current buffer's file, a local one, is read and holds its text."
@@ -316,7 +318,7 @@ cannot be made, as when another session claimed it first."
     (if (eq action 'check-hash)
         (if-let* ((hash (romacs-checkpoint--file-hash file record)))
             (romacs-checkpoint--content-action (list :hash hash) (plist-get record :hash))
-          'unreadable)
+          (if (plist-get record :file-view) 'unreadable 'conflict-beside))
       action)))
 
 (defun romacs-checkpoint--visited-file (buffer)
@@ -439,7 +441,8 @@ NAMES the unsaved buffers it never held."
                                 records))
                (why (if-let* ((problem (car (warm-restart--verify records buffers t))))
                         (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason))
-                      (or (cl-some (lambda (r) (plist-get r :error)) results)
+                      (or (cl-loop for record in records for result in results
+                                   thereis (and (plist-get record :file-view) (plist-get result :error)))
                           (romacs-checkpoint--let-go image records)))))
     (list :file (or (romacs-checkpoint--image-file image) claim) :records results :ok (not why) :error why
           :left-out (cl-loop for e in (plist-get form :lost) when (plist-get e :unsaved)
