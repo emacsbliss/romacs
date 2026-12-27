@@ -34,6 +34,8 @@ zero-hook typing when the Elisp element cache is empty, and fast local
 (defvar org-romacs-engine--read-only-cache-map nil
   "Non-nil inside read-only callers like `org-scan-tags' where native
 headline mapping is safe without exposing cached element identity.
+Use `mapc' when the callback reads only its node, returns nil and
+neither moves point nor edits the buffer.
 For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 
 (defvar org-not-done-keywords)
