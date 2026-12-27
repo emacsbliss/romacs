@@ -212,7 +212,8 @@ fn glyph_validation_vm(motion: bool) -> (Vm, crate::Value) {
 /// One read per line, omitting the newlines. No single read reaches a poll.
 fn check_short_lines(vm: &mut Vm, window: crate::Value) -> crate::Result<()> {
     let spans = (0..64).map(|i| i * 81..i * 81 + 80).collect();
-    vm.checked_reply(window, Some(Reply::PositionAt(63 * 81)), Some(std::cell::RefCell::new(spans)), None).map(|_| ())
+    let buffer = vm.window(window)?.buffer;
+    vm.checked_reply(buffer, Some(Reply::PositionAt(63 * 81)), Some(std::cell::RefCell::new(spans)), None).map(|_| ())
 }
 
 /// Press C-g partway through validation, after the host has returned its
@@ -246,4 +247,22 @@ fn glyph_validation_stops_redisplay_outside_quit_scope() {
     let (mut vm, window) = glyph_validation_vm(true);
     let result = cancel::with_probe(|| true, || check_short_lines(&mut vm, window));
     assert_eq!(result.unwrap_err(), cancel::STOPPED);
+}
+
+#[test]
+fn glyph_validation_uses_the_read_buffer_and_refuses_a_detached_host() {
+    let (mut vm, window) = glyph_validation_vm(false);
+    let buffer = vm.window(window).unwrap().buffer;
+    vm.set_layout_host(Some(Box::new(ProjectProbe)));
+    vm.display_apply_layout(&[]).unwrap();
+    // The read buffer starts with λ, the current buffer with a control.
+    vm.eval_source(r#"(progn (set-buffer (get-buffer-create "other")) (insert "\001x"))"#).unwrap();
+    let other = vm.buffer_cell();
+    let span = 0..2;
+    let reads = std::slice::from_ref(&span);
+    assert_eq!(vm.glyph_substitution(other, reads).unwrap(), Some(true));
+    assert_eq!(vm.glyph_substitution(buffer, reads).unwrap(), Some(false));
+    assert_eq!(vm.buffer_cell(), other);
+    vm.set_layout_host(None);
+    assert_eq!(vm.glyph_substitution(buffer, reads).unwrap(), None);
 }

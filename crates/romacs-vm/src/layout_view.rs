@@ -513,7 +513,7 @@ impl Vm {
         });
         let Answer { reply, prefixes, faces, lines } = self.layout_result(result)?;
         if let Some(lines) = lines && self.keeps_room(window, buffer, &[lines])? { return Ok((None, vec![])); }
-        self.checked_reply(window, reply, prefixes, faces)
+        self.checked_reply(buffer, reply, prefixes, faces)
     }
 
     /// REPLY of VIEW, a plain one of TEXT; none where a line it read has a
@@ -531,11 +531,11 @@ impl Vm {
         Answer { reply, prefixes: view.prefixes.take(), faces: view.face_queries(), lines: reads.filter(|_| !clipped).and_then(|reads| reads.boxed(text)) }
     }
 
-    fn checked_reply(&mut self, window: Value, reply: Option<Reply>, prefixes: Option<RefCell<Vec<Range<usize>>>>,
+    fn checked_reply(&mut self, buffer: Value, reply: Option<Reply>, prefixes: Option<RefCell<Vec<Range<usize>>>>,
                      faces: Option<(Vec<Vec<Value>>, Seen)>) -> Result<(Option<Reply>, Vec<Vec<Value>>)> {
         if let Some(reads) = prefixes {
             let spans = reads.into_inner();
-            if !spans.is_empty() && self.glyph_substitution(window, &spans)?.unwrap_or(true) {
+            if !spans.is_empty() && self.glyph_substitution(buffer, &spans)?.unwrap_or(true) {
                 return Ok((None, vec![]));
             }
         }

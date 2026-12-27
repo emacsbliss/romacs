@@ -511,8 +511,9 @@ impl Vm {
 
     /// An ordinary iterator refusal leaves the choice of fallback to
     /// the caller. A quit or a redisplay stop must leave the query.
-    pub(crate) fn glyph_substitution(&mut self, window: Value, spans: &[std::ops::Range<usize>]) -> Result<Option<bool>> {
-        match crate::prim::Leaf::new(self).window_text_shows_glyphs(window, spans) {
+    pub(crate) fn glyph_substitution(&mut self, buffer: Value, spans: &[std::ops::Range<usize>]) -> Result<Option<bool>> {
+        if self.display_state.hosted && !self.ui.has_layout() { return Ok(None); }
+        match crate::prim::Leaf::new(self).buffer_text_shows_glyphs(buffer, spans) {
             Ok(found) => Ok(Some(found)),
             Err(fault) => self.iterator_refused(&fault).map(|()| None),
         }
@@ -618,7 +619,7 @@ impl Vm {
                 it.all(|(slice, _)| plain_bytes(slice.as_bytes()))
             });
             if !plain || self.display_table_shows(buffer)? {
-                found = self.glyph_substitution(window, std::slice::from_ref(&shown))?.unwrap_or(false);
+                found = self.glyph_substitution(buffer, std::slice::from_ref(&shown))?.unwrap_or(false);
             }
         }
         Ok(found)

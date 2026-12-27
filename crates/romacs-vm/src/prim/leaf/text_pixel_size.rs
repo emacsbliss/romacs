@@ -239,10 +239,10 @@ impl Leaf<'_> {
         Value::integer(moved).map_err(Fault::Error)
     }
 
-    /// Whether WINDOW's buffer bytes in SPANS show other glyphs than their
-    /// characters (`text_shows_glyphs`).
-    pub(crate) fn window_text_shows_glyphs(&mut self, window: Value, spans: &[std::ops::Range<usize>]) -> std::result::Result<bool, Fault> {
-        let buffer = self.windows().text_area(window, "redisplay")?.buffer;
+    /// Read display settings in the buffer that supplied SPANS.
+    pub(crate) fn buffer_text_shows_glyphs(&mut self, buffer: Value, spans: &[std::ops::Range<usize>]) -> std::result::Result<bool, Fault> {
+        self.vm.require_live_buffer(buffer).map_err(Fault::Error)?;
+        self.vm.mirror_shown(buffer).map_err(Fault::Error)?;
         self.with_buffer(buffer, |leaf| leaf.text_shows_glyphs(spans))
     }
 
