@@ -92,7 +92,6 @@
              launched pending launched-model)
          (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'romacs-agent-session-tests--close)
                    ((symbol-function 'romacs-agent--stop-then) (lambda (_ then) (setq pending then)))
-                   ((symbol-function 'romacs-agent--ring-launch-p) #'ignore)
                    ((symbol-function 'romacs-agent--launch)
                     (lambda (s _argv)
                       (romacs-agent--set-stopped s nil)
@@ -295,8 +294,7 @@
       (romacs-agent-session-tests--with from
         (let ((ask (romacs-agent-session-tests--ask from)) outcome)
           (setf (romacs-agent-options session) (list :mode ask :plan t :plan-from ask))
-          (cl-letf (((symbol-function 'romacs-agent--ring-launch-p) #'ignore)
-                    ((symbol-function 'romacs-agent--launch) #'ignore))
+          (cl-letf (((symbol-function 'romacs-agent--launch) #'ignore))
             (romacs-agent-switch-harness session (symbol-name to) "new" nil nil (lambda (v) (setq outcome v)))
             (romacs-agent-session-tests--wait (lambda () outcome)))
           (should (eq (car outcome) :done))
@@ -319,10 +317,9 @@
 
 (ert-deftest romacs-agent-session-switch-refuses-unknown-policy ()
   (romacs-agent-session-tests--with 'claude
-    (cl-letf (((symbol-function 'romacs-agent--ring-launch-p) #'ignore))
-      (setf (romacs-agent-options session) '(:plan t :plan-from "unknown"))
-      (should-error (romacs-agent-switch-harness session "codex") :type 'user-error)
-      (should-not (romacs-agent--held-p session)))))
+    (setf (romacs-agent-options session) '(:plan t :plan-from "unknown"))
+    (should-error (romacs-agent-switch-harness session "codex") :type 'user-error)
+    (should-not (romacs-agent--held-p session))))
 
 (ert-deftest romacs-agent-session-switch-configured-codex-plan ()
   (dolist (policy '(("on-request readOnly user" . "default") ("never workspaceWrite user" . "acceptEdits")))
@@ -330,8 +327,7 @@
       (setf (romacs-agent-permission-mode session) (car policy))
       (romacs-agent-set-plan session t)
       (let (outcome)
-        (cl-letf (((symbol-function 'romacs-agent--ring-launch-p) #'ignore)
-                  ((symbol-function 'romacs-agent--launch) #'ignore))
+        (cl-letf (((symbol-function 'romacs-agent--launch) #'ignore))
           (romacs-agent-switch-harness session "claude" nil nil nil (lambda (v) (setq outcome v)))
           (romacs-agent-session-tests--wait (lambda () outcome)))
         (should (eq (car outcome) :done))
