@@ -1,0 +1,1 @@
+Identify simple.el's pre-redisplay definitions before skipping idle hook dispatch.
