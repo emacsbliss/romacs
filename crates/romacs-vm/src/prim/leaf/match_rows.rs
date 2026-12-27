@@ -17,14 +17,14 @@ fn decimal(n: i64, buffer: &mut Vec<u8>) {
 
 impl Leaf<'_> {
     /// The rows of ROWS, COUNT of them from START, whose CELLS (their
-    /// indices) QUERY matches.  A press quits.
-    pub(crate) fn match_rows(&mut self, rows: Value, query: Value, cells: Value, start: usize, count: usize) -> R<Vec<Value>> {
+    /// indices) QUERY, its words and their case mode as `fzf_query` takes
+    /// them, matches.  A press quits.
+    pub(crate) fn match_rows(&mut self, rows: Value, query: (Value, Value), cells: Value, start: usize, count: usize) -> R<Vec<Value>> {
         self.quittable(|cx| cx.matching_rows(rows, query, cells, start, count))
     }
 
-    fn matching_rows(&mut self, rows: Value, query: Value, cells: Value, start: usize, count: usize) -> R<Vec<Value>> {
-        let case_mode = self.intern("smart");
-        let (query, mut fold) = self.fzf_query(query, case_mode, Mode::Exact)?;
+    fn matching_rows(&mut self, rows: Value, (words, case_mode): (Value, Value), cells: Value, start: usize, count: usize) -> R<Vec<Value>> {
+        let (query, mut fold) = self.fzf_query(words, case_mode, Mode::Exact)?;
         let cells = self.elements(cells)?.iter()
             .map(|&n| n.index_value().ok_or_else(|| Fault::Wrong("natnump", n)))
             .collect::<R<Vec<_>>>()?;

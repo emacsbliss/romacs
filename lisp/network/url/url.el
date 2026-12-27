@@ -28,12 +28,7 @@
 
 ;;; Code:
 
-
-(require 'mailcap)
-
-(eval-when-compile
-  (require 'mm-decode)
-  (require 'mm-view))
+(eval-when-compile (require 'mm-decode)) ; mm-handle-undisplayer
 
 (require 'url-vars)
 (require 'url-cookie)
@@ -57,9 +52,6 @@
 This is to avoid conflict with user settings if URL is dumped with
 Romacs."
   (unless url-setup-done
-
-    (mailcap-parse-mailcaps)
-    (mailcap-parse-mimetypes)
 
     ;; Register all the authentication schemes we can handle
     (url-register-auth-scheme "basic" nil 4)

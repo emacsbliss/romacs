@@ -47,11 +47,12 @@ impl Leaf<'_> {
         let (begv_byte, zv_byte) = ts::visible_bytes(self.ts_text(buffer)?);
         Ok(Region { begv_byte, zv_byte })
     }
-    /// `BUF_BYTEPOS_TO_CHARPOS` for a 1-based byte.
+    /// `BUF_BYTEPOS_TO_CHARPOS` for a 1-based byte. A node can start or end
+    /// inside a raw byte: a grammar takes a backslash and one byte after it.
     pub(super) fn ts_char(&self, buffer: Value, byte: i64) -> R<i64> {
         let text = self.ts_text(buffer)?;
         let byte = ts::zero_based(byte).min(text.len_bytes());
-        Ok(text.char_of_byte(ByteOffset(byte)).map_or(1, CharOffset::position))
+        Ok(text.char_holding(ByteOffset(byte)).position())
     }
     /// `BUF_CHARPOS_TO_BYTEPOS` for a 1-based character.
     pub(super) fn ts_byte(&self, buffer: Value, pos: i64) -> R<i64> {

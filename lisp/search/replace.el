@@ -1905,6 +1905,7 @@ the previous match.  Hence, it ignores matches that overlap
 a previously found match."
   (interactive
    (keep-lines-read-args "How many matches for regexp"))
+  (run-hooks 'romacs-text-search-hook)
   (save-excursion
     (if rstart
         (if rend
@@ -2617,6 +2618,8 @@ See also `multi-occur'."
   ;; BUFS is a list of buffer-or-overlay!
   (unless (and regexp (not (equal regexp "")))
     (error "Occur doesn't work with the empty regexp"))
+  (dolist (buffer bufs)
+    (when (buffer-live-p buffer) (with-current-buffer buffer (run-hooks 'romacs-text-search-hook))))
   (unless buf-name
     (setq buf-name "*Occur*"))
   (let (occur-buf

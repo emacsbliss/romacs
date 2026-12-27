@@ -199,6 +199,11 @@ is one."
                  (const :tag "Move to another match" t))
   :version "28.1")
 
+(defvar romacs-text-search-hook nil
+  "Run in a buffer whose text is about to be searched: by Isearch, `occur',
+`how-many' or Evil.  One that has text of only part of what it shows has the
+rest come (romacs-list-rows.el).  After a quit there nothing is searched.")
+
 (defvar isearch-mode-hook nil
   "Function(s) to call after starting up an incremental search.")
 
@@ -1254,6 +1259,7 @@ Also display the on-screen keyboard if necessary.
 The arg REGEXP-FUNCTION, if non-nil, should be a function.  It is
 used to set the value of `isearch-regexp-function'."
 
+  (run-hooks 'romacs-text-search-hook)
   ;; Initialize global vars.
   (setq isearch-forward forward
 	isearch-regexp (or regexp

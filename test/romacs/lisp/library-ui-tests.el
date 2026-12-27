@@ -1758,5 +1758,21 @@ is marked done meanwhile stays so until it is started again."
       (should (eq (current-buffer) restored))
       (should (library-ui-tests--section "Season 2")))))
 
+;; Defect: after a jump to the end the results are counted from a page's again.
+(ert-deftest library-ui-a-count-does-not-go-back ()
+  (library-ui-tests--with (library-ui-tests--books 400)
+    (let ((romacs-list-rows--walk 50) (counts nil))
+      (library-ui-tests--keys "/ book RET")
+      (library-ui--redraw)
+      (cl-letf* ((drawn (symbol-function 'library-ui-results-count))
+                 ((symbol-function 'library-ui-results-count) (lambda (&rest args) (let ((said (apply drawn args))) (when said (push said counts)) said))))
+        (romacs-list-rows-last)
+        (library-ui-tests--settle)
+        (romacs-list-rows-grow))
+      (let ((ns (mapcar (lambda (said) (string-to-number said)) (reverse counts))))
+        (should (equal ns (sort (copy-sequence ns) #'<)))
+        (should (equal (car counts) "400 results"))
+        (should-not (seq-find (lambda (said) (and (string-search "400" said) (string-search "+" said))) counts))))))
+
 (provide 'library-ui-tests)
 ;;; library-ui-tests.el ends here

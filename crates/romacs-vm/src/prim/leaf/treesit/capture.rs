@@ -189,7 +189,11 @@ impl Leaf<'_> {
         let end = ts::zero_based(beg + i64::from(n.node.end()));
         let s = start.min(text.len_bytes());
         let e = end.min(text.len_bytes()).max(s);
-        let bytes = text.internal(ByteOffset(s)..ByteOffset(e)).map(std::borrow::Cow::into_owned).unwrap_or_default();
+        // The characters `ts_char` says it spans.
+        let held = |byte| text.byte_of_char(text.char_holding(ByteOffset(byte)));
+        let bytes = text.internal(ByteOffset(s)..ByteOffset(e))
+            .or_else(|_| text.internal(held(s)?..held(e)?))
+            .map_err(Fault::Error)?.into_owned();
         Ok((bytes, (buffer, start)))
     }
 
