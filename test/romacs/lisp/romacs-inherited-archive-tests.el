@@ -261,4 +261,94 @@ match data's positions."
           (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
       (delete-file file))))
 
+(defun romacs-inherited-archive--tar (name bytes)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (tar-header-serialize (tar-new-regular-file-header name (length bytes)) t)
+            bytes (make-string (+ 1024 (mod (- (length bytes)) 512)) 0))
+    (buffer-string)))
+
+(defun romacs-inherited-archive--filter (program bytes &rest args)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert bytes)
+    (let ((coding-system-for-read 'no-conversion) (coding-system-for-write 'no-conversion))
+      (should (zerop (apply #'call-process-region (point-min) (point-max) program t t nil args))))
+    (buffer-string)))
+
+(defun romacs-inherited-archive--bytes (file)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (buffer-string)))
+
+(defun romacs-inherited-archive--edit (member &optional nested)
+  (let* ((dir (make-temp-file "member" t))
+         (file (expand-file-name "outer.tar" dir))
+         (make-backup-files nil)
+         (data (if nested (romacs-inherited-archive--tar "page" "old") "old"))
+         (gzip (string-suffix-p ".gz" member))
+         (bytes (if gzip (romacs-inherited-archive--filter "gzip" data "-c") data))
+         buffers)
+    (unwind-protect
+        (save-window-excursion
+          (write-region (romacs-inherited-archive--tar member bytes) nil file nil 'silent)
+          (switch-to-buffer (find-file-noselect file))
+          (push (current-buffer) buffers)
+          (dotimes (_ (if nested 2 1))
+            (tar-extract)
+            (push (current-buffer) buffers))
+          (erase-buffer)
+          (insert "manual page\n")
+          (cl-letf (((symbol-function 'y-or-n-p) #'always)
+                    ((symbol-function 'yes-or-no-p) #'always))
+            (dolist (b buffers) (with-current-buffer b (save-buffer))))
+          (should (equal (directory-files dir nil "^[^.#]") '("outer.tar")))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally file)
+            (let* ((size (tar-header-size (tar-header-block-tokenize 1 nil)))
+                   (saved (buffer-substring 513 (+ 513 size)))
+                   (plain (if gzip (romacs-inherited-archive--filter "gzip" saved "-dc") saved)))
+              (should (equal "manual page\n" (if nested (substring plain 512 524) plain))))))
+      (dolist (b buffers)
+        (when (buffer-live-p b) (with-current-buffer b (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-inherited-archive-compressed-member ()
+  (romacs-inherited-archive--edit "m.1.gz"))
+
+(ert-deftest romacs-inherited-archive-nested ()
+  (romacs-inherited-archive--edit "inner.tar" t)
+  (romacs-inherited-archive--edit "inner.tar.gz" t))
+
+(ert-deftest romacs-inherited-archive-compressed-parent ()
+  "The first member name looks like bzip2 data."
+  (let ((file (make-temp-file "archive" nil ".tar.bz2")))
+    (unwind-protect
+        (progn
+          (let ((jka-compr-inhibit t))
+            (write-region (romacs-inherited-archive--filter "bzip2" (romacs-inherited-archive--tar "BZh" "a") "-c")
+                          nil file nil 'silent))
+          (with-current-buffer (find-file-noselect file)
+            (tar-chmod-entry #o700)
+            (save-buffer)
+            (kill-buffer))
+          (let ((data (romacs-inherited-archive--bytes file)))
+            (should (equal (substring (romacs-inherited-archive--filter "bzip2" data "-dc") 0 3) "BZh"))))
+      (delete-file file))))
+
+(ert-deftest romacs-inherited-archive-greek ()
+  (let ((file (make-temp-file "archive" nil ".tar")))
+    (unwind-protect
+        (progn
+          (write-region (romacs-inherited-archive--tar "other" "a") nil file nil 'silent)
+          (with-current-buffer (find-file-noselect file)
+            (tar-new-entry "κόσμε" 0)
+            (save-buffer)
+            (kill-buffer))
+          (should (equal (substring (romacs-inherited-archive--bytes file) 0 10)
+                         (encode-coding-string "κόσμε" 'utf-8-unix))))
+      (delete-file file))))
+
 ;;; romacs-inherited-archive-tests.el ends here

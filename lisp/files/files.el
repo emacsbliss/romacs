@@ -236,6 +236,19 @@ have fast storage with limited space, such as a RAM disk."
 (defvar file-name-invalid-regexp "[\000]"
   "Regexp recognizing file names that aren't allowed by the filesystem.")
 
+(defvar-local files--contents-buffer nil
+  "Unibyte buffer holding a file view's contents, or nil for ordinary text.
+A view marks itself modified on every change to those bytes.  Use with
+`file-precious-flag' set to `require-rename'.")
+
+(defun files--contents-bytes ()
+  "The bytes to save for a file view, or nil to write this buffer."
+  (when files--contents-buffer
+    (with-current-buffer files--contents-buffer
+      (when (or enable-multibyte-characters (buffer-narrowed-p))
+        (error "Expected a complete unibyte file"))
+      (buffer-substring-no-properties (point-min) (point-max)))))
+
 (defcustom file-precious-flag nil
   "Non-nil means protect against I/O errors while saving files.
 Some modes set this non-nil in particular buffers.
@@ -6151,6 +6164,8 @@ Before and after saving the buffer, this function runs
 ;; This returns a value (MODES EXTENDED-ATTRIBUTES BACKUPNAME), like
 ;; backup-buffer.
 (defun basic-save-buffer-2 ()
+  (when (and files--contents-buffer (not (eq file-precious-flag 'require-rename)))
+    (error "Saving a file view requires replacement by rename"))
   (let (tempsetmodes setmodes)
     (if (not (file-writable-p buffer-file-name))
 	(let ((dir (file-name-directory buffer-file-name)))
