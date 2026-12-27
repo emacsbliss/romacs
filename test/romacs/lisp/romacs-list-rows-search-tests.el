@@ -81,5 +81,35 @@
           (romacs-list-rows-search-tests--type "<f7> 2 5 0 0 RET"))
         (should (= (plist-get (romacs-list-row) :id) 2500))))))
 
+;; Defect: a search of a list at the most rows it holds says a row is not there,
+;; and not that there are more.
+(ert-deftest romacs-list-rows-a-search-of-a-part-says-so ()
+  (pcase-dolist (`(,how . ,search)
+                 `(("isearch" . ,(lambda () (let ((said nil))
+                                              (isearch-forward nil t)
+                                              (isearch-process-search-string "title 2500" "title 2500")
+                                              (setq said (isearch-message-suffix))
+                                              (isearch-done)
+                                              said)))
+                   ("how-many" . ,(lambda () (how-many "title 2500" nil nil t)))
+                   ("occur" . ,(lambda () (occur "title 2500")))
+                   ("evil /" . ,(lambda () (condition-case err (evil-search "title 2500" t) (error (error-message-string err)))))
+                   ("evil / there" . ,(lambda () (evil-search "title 0500" t)))
+                   ("evil ex n" . ,(lambda ()
+                                     (setq evil-ex-search-pattern (evil-ex-make-search-pattern "title 2500") evil-ex-search-direction 'forward)
+                                     (condition-case err (evil-ex-search 1) (error (error-message-string err)))))
+                   ("evil ex /" . ,(lambda ()
+                                     (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "title 2500")))
+                                       (condition-case err (evil-ex-start-search 'forward 1) (error (error-message-string err))))))))
+    (dolist (limit '(1000 1000000))
+      (ert-info ((format "%s %d" how limit))
+        (romacs-list-rows-held-tests--with
+          (setq-local romacs-list-rows-limit limit)
+          (let ((says nil))
+            (cl-letf (((symbol-function 'message) (lambda (&rest args) (when (car args) (push (apply #'format args) says)))))
+              (let ((said (funcall search))) (when (stringp said) (push said says))))
+            (should (eq (= limit 1000)
+                        (and (seq-some (lambda (text) (string-match-p "Searched the 1000 rows shown: there are more" text)) says) t)))))))))
+
 (provide 'romacs-list-rows-search-tests)
 ;;; romacs-list-rows-search-tests.el ends here

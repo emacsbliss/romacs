@@ -7,8 +7,8 @@
 ;; A list (romacs-list.el) of the rows of a source (romacs-rows.el), however
 ;; many.  Its buffer holds one stretch of them as text: the page at point at
 ;; once, then more at either end while Romacs is idle, in slices no key waits
-;; for, a good way past every window (romacs-list-rows-held.el).  A mode derived from `romacs-list-rows-mode'
-;; sets, buffer-locally,
+;; for, a good way past every window (romacs-list-rows-held.el).  A mode
+;; derived from `romacs-list-rows-mode' sets, buffer-locally,
 ;;
 ;;   `romacs-list-rows-columns'  its columns
 ;;
@@ -28,6 +28,7 @@
 (require 'romacs-list-rows-spot)
 (require 'romacs-list-rows-held)
 (require 'romacs-list-rows-wait)
+(require 'romacs-list-rows-pages)
 
 (defcustom romacs-list-rows-search-limit 2000
   "The most rows a list has where searching it searches its text."
@@ -113,23 +114,6 @@ until it returns non-nil, or `end' while the page at an end is looked for.")
     (romacs-list-rows--say)
     ;; No command follows a window put on its row, or the last row's coming.
     (when (or (length< romacs-list-rows--spots waiting) (cdr (romacs-list-rows-held))) (romacs-list-highlight))))
-
-(defun romacs-list-rows--backward-p (anchor)
-  "Whether the rows of a page at ANCHOR are those before it."
-  (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
-
-(defun romacs-list-rows--none-yet-p (page anchor)
-  "Whether PAGE says its source has no row for ANCHOR yet."
-  (and (= (romacs-list-rows--size page) 0)
-       (if (romacs-list-rows--backward-p anchor)
-           (and (plist-get page :less) (not (plist-get page :first)))
-         (and (plist-get page :more) (not (plist-get page :last))))))
-
-(defun romacs-list-rows--further (page anchor)
-  "The anchor to look on from past PAGE, asked for at ANCHOR, if there may be
-rows there."
-  (pcase-let ((`(,to ,past ,end) (if (romacs-list-rows--backward-p anchor) '(before :less :first) '(after :more :last))))
-    (when-let* (((plist-get page past)) (key (plist-get page end))) `(,to nil . ,key))))
 
 (defun romacs-list-rows--hearing (read)
   "Return what READ does, which reads rows and draws them.  What their source
@@ -294,8 +278,9 @@ when they are.  A quit leaves point and the windows where they were."
     (not (or romacs-list-rows--due (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less)))))
 
 (defun romacs-list-rows--to-search ()
-  "Have every row be text before a command searches that."
-  (romacs-list-rows--bring "to search them"))
+  "Have every row be text before a command searches that: nil, or what to say
+when more are missing, for `romacs-text-search-functions'."
+  (unless (romacs-list-rows--bring "to search them") (romacs-list-rows--partly "Searched")))
 
 (defun romacs-list-rows--reach (step)
   "The list's `romacs-list-reach-function', called with STEP."
@@ -729,17 +714,24 @@ No text yet, its page is shown; with more windows, it is grown to if it can."
               ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots))) t)
            (funcall there)))))
 
+(defun romacs-list-rows--count-to (n)
+  "Move to row N, or the last, past the most rows the list has as text, by
+showing its page.  Non-nil if its rows come at once."
+  (when-let* ((row (romacs-list-rows--nth n))) (romacs-list-rows-find (car row) (cdr row))))
+
 (defun romacs-list-rows-goto (n)
   "Move to row N, counted from 1."
   (interactive "NRow: " romacs-list-rows-mode)
   (romacs-list-rows--push-mark)
   (romacs-list-rows--until
    (lambda ()
-     (unless (plist-get romacs-list-rows--ends :less)
+     (if (plist-get romacs-list-rows--ends :less)
+         (and (romacs-list-rows--full-p) (romacs-list-rows--count-to n))
        (romacs-list-rows--until
         (lambda ()
           (goto-char (romacs-list-rows--from))
-          (and (= (forward-line (1- n)) 0) (get-text-property (point) 'romacs-list-row)))
+          (or (and (= (forward-line (1- n)) 0) (get-text-property (point) 'romacs-list-row))
+              (and (romacs-list-rows--full-p) (plist-get romacs-list-rows--ends :more) (romacs-list-rows--count-to n))))
         'more)
        (unless (get-text-property (pos-bol) 'romacs-list-row) (forward-line -1))
        t))
@@ -750,8 +742,7 @@ No text yet, its page is shown; with more windows, it is grown to if it can."
   (interactive nil romacs-list-rows-mode)
   (let ((whole (romacs-list-rows--bring "to mark them")))
     (call-interactively #'mark-whole-buffer)
-    (unless whole
-      (message "Marked the %d rows shown: there are more" (or (plist-get romacs-list-rows--ends :rows) 0)))))
+    (unless whole (message "%s" (romacs-list-rows--partly "Marked")))))
 
 (defun romacs-list-rows-last-or (n)
   "Move to row N, or without one to the last."
@@ -782,7 +773,7 @@ No text yet, its page is shown; with more windows, it is grown to if it can."
               romacs-list-redraw-function #'romacs-list-rows-redraw
               romacs-list-reach-function #'romacs-list-rows--reach
               romacs-list-shown-function #'romacs-list-rows--shown)
-  (add-hook 'romacs-text-search-hook #'romacs-list-rows--to-search nil t)
+  (add-hook 'romacs-text-search-functions #'romacs-list-rows--to-search nil t)
   (add-hook 'pre-command-hook #'romacs-list-rows--drop-jump nil t)
   (add-hook 'pre-command-hook #'romacs-list-rows--pop-mark nil t)
   (add-hook 'post-command-hook #'romacs-list-rows--stay -20 t)

@@ -1905,38 +1905,38 @@ the previous match.  Hence, it ignores matches that overlap
 a previously found match."
   (interactive
    (keep-lines-read-args "How many matches for regexp"))
-  (run-hooks 'romacs-text-search-hook)
-  (save-excursion
-    (if rstart
-        (if rend
-            (progn
-              (goto-char (min rstart rend))
-              (setq rend (max rstart rend)))
-          (goto-char rstart)
-          (setq rend (point-max)))
-      (if (and interactive (use-region-p))
-	  (setq rstart (region-beginning)
-		rend (region-end))
-	(setq rstart (point)
-	      rend (point-max)))
-      (goto-char rstart))
-    (let ((count 0)
-	  (case-fold-search
-	   (if (and case-fold-search search-upper-case)
-	       (isearch-no-upper-case-p regexp t)
-	     case-fold-search)))
-      (while (and (< (point) rend)
-		  (re-search-forward regexp rend t))
-        ;; Ensure forward progress on zero-length matches like "^$".
-        (when (and (= (match-beginning 0) (match-end 0))
-                   (not (eobp)))
-          (forward-char 1))
-	(setq count (1+ count)))
-      (when interactive (message (ngettext "%d occurrence"
-					   "%d occurrences"
-					   count)
-				 count))
-      count)))
+  (let ((partly (romacs-text-search-begin)))
+    (save-excursion
+      (if rstart
+          (if rend
+              (progn
+                (goto-char (min rstart rend))
+                (setq rend (max rstart rend)))
+            (goto-char rstart)
+            (setq rend (point-max)))
+        (if (and interactive (use-region-p))
+            (setq rstart (region-beginning)
+                  rend (region-end))
+          (setq rstart (point)
+                rend (point-max)))
+        (goto-char rstart))
+      (let ((count 0)
+            (case-fold-search
+             (if (and case-fold-search search-upper-case)
+                 (isearch-no-upper-case-p regexp t)
+               case-fold-search)))
+        (while (and (< (point) rend)
+                    (re-search-forward regexp rend t))
+          ;; Ensure forward progress on zero-length matches like "^$".
+          (when (and (= (match-beginning 0) (match-end 0))
+                     (not (eobp)))
+            (forward-char 1))
+          (setq count (1+ count)))
+        (when interactive (message (ngettext "%d occurrence%s"
+                                             "%d occurrences%s"
+                                             count)
+                                   count partly))
+        count))))
 
 
 (easy-menu-define occur-menu-map nil
@@ -2618,11 +2618,10 @@ See also `multi-occur'."
   ;; BUFS is a list of buffer-or-overlay!
   (unless (and regexp (not (equal regexp "")))
     (error "Occur doesn't work with the empty regexp"))
-  (dolist (buffer bufs)
-    (when (buffer-live-p buffer) (with-current-buffer buffer (run-hooks 'romacs-text-search-hook))))
   (unless buf-name
     (setq buf-name "*Occur*"))
-  (let (occur-buf
+  (let ((partly (mapconcat (lambda (buffer) (if (buffer-live-p buffer) (with-current-buffer buffer (romacs-text-search-begin)) "")) bufs))
+        occur-buf
 	(active-bufs
          (delq nil (mapcar (lambda (boo)
 			       (when (or (buffer-live-p boo)
@@ -2666,7 +2665,7 @@ See also `multi-occur'."
       (with-current-buffer occur-buf
         (let* ((bufcount (length active-bufs))
                (diff (- (length bufs) bufcount)))
-          (message "Searched %d %s%s; %s %s%s"
+          (message "Searched %d %s%s; %s %s%s%s"
                    bufcount
                    (ngettext "buffer" "buffers" bufcount)
                    (if (zerop diff) "" (format " (%d killed)" diff))
@@ -2678,7 +2677,8 @@ See also `multi-occur'."
                                          regexp))
                              42)
                           (window-width))
-                       "" (occur-regexp-descr regexp))))
+                       "" (occur-regexp-descr regexp))
+                   partly))
         (unless (eq bufs (nth 2 occur-revert-arguments))
           (occur--garbage-collect-revert-args))
         (setq occur-revert-arguments (list regexp nlines bufs))

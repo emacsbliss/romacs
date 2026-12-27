@@ -199,10 +199,18 @@ is one."
                  (const :tag "Move to another match" t))
   :version "28.1")
 
-(defvar romacs-text-search-hook nil
-  "Run in a buffer whose text is about to be searched: by Isearch, `occur',
+(defvar romacs-text-search-functions nil
+  "Called in a buffer whose text is about to be searched: by Isearch, `occur',
 `how-many' or Evil.  One that has text of only part of what it shows has the
-rest come (romacs-list-rows.el).  After a quit there nothing is searched.")
+rest come (romacs-list-rows.el), or returns what to say of that.  After a quit
+there nothing is searched.")
+
+(defun romacs-text-search-begin ()
+  "Have all the text there is to search here; return what a search adds to its
+answer, empty unless some is missing (`romacs-text-search-functions')."
+  (if-let* ((partly (run-hook-with-args-until-success 'romacs-text-search-functions))) (format "  [%s]" partly) ""))
+
+(defvar isearch-partly "" "What Isearch adds to its message of text it cannot search.")
 
 (defvar isearch-mode-hook nil
   "Function(s) to call after starting up an incremental search.")
@@ -1259,7 +1267,7 @@ Also display the on-screen keyboard if necessary.
 The arg REGEXP-FUNCTION, if non-nil, should be a function.  It is
 used to set the value of `isearch-regexp-function'."
 
-  (run-hooks 'romacs-text-search-hook)
+  (setq isearch-partly (romacs-text-search-begin))
   ;; Initialize global vars.
   (setq isearch-forward forward
 	isearch-regexp (or regexp
@@ -3589,7 +3597,7 @@ the word mode."
 		      (if isearch-error
 			  (concat " [" isearch-error "]")
 			"")
-		      (or isearch-message-suffix-add ""))
+		      (or isearch-message-suffix-add "") isearch-partly)
 	 isearch-message-properties))
 
 (defun isearch-lazy-count-format (&optional suffix-p)
