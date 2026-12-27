@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 pub(super) enum Window {
     Opening(Opening),
     Ready,
+    /// A server lost its launch window. Lisp still owns the queued close.
+    Closed,
     Unavailable,
     /// Windowless, or handed over to the command loop.
     Session,
@@ -18,30 +20,62 @@ impl Window {
                  native: &Receiver<()>) -> Result<bool, String> {
         let Self::Opening(reply) = self else { return Ok(matches!(self, Self::Ready)); };
         let result = wait(reply, host, input, native, Instant::now() + Duration::from_secs(30));
-        *self = if matches!(result, Ok(true)) { Self::Ready } else { Self::Unavailable };
-        result
+        *self = Self::Unavailable;
+        *self = result?;
+        Ok(matches!(self, Self::Ready))
     }
+}
+
+// Keep the close in arrival order for the server's Lisp policy after
+// listen. An application quit, or a standalone close, ends startup.
+fn stop(event: InputEvent, host: &mut prompt::Shared, closed: &mut bool) -> bool {
+    if prompt::application_quit(&event) { return true; }
+    if prompt::closes(&event) {
+        if host.server.is_none() { return true; }
+        *closed = true;
+    }
+    host.enqueue(event);
+    false
 }
 
 // finish_startup can fill the bounded input channel before settle_ready
 // answers. Keep its events for the first reader, without dispatching Lisp.
 fn wait(reply: &Opening, host: &mut prompt::Shared, input: &Receiver<InputEvent>,
-        native: &Receiver<()>, deadline: Instant) -> Result<bool, String> {
+        native: &Receiver<()>, deadline: Instant) -> Result<Window, String> {
+    let (mut retired, mut closed) = (false, false);
     loop {
-        if crate::termination_pending() { return Ok(false); }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() { return Err("launch surface timed out".into()); }
-        match reply.try_recv() {
-            Ok(Ok(())) => return Ok(true),
-            Ok(Err(error)) if error == romacs_display_runtime::paint_host::STARTUP_CLOSED => return Ok(false),
-            Ok(Err(error)) => return Err(format!("launch surface: {error}")),
-            Err(TryRecvError::Disconnected) => return Err("launch surface disconnected".into()),
-            Err(TryRecvError::Empty) => {}
+        if crate::termination_pending() { return Ok(Window::Unavailable); }
+        if Instant::now() >= deadline { return Err("launch surface timed out".into()); }
+        let answer = (!retired).then(|| reply.try_recv());
+        // The reply and input travel separately. A queued close behind
+        // earlier input takes precedence over teardown or disconnection.
+        for event in input.try_iter().take(input.len()) {
+            if stop(event, host, &mut closed) { return Ok(Window::Unavailable); }
+        }
+        match answer {
+            Some(Ok(Ok(()))) => {
+                host.closed = closed;
+                return Ok(Window::Ready);
+            }
+            Some(Ok(Err(error))) if error == romacs_display_runtime::paint_host::STARTUP_CLOSED => {
+                if host.server.is_none() { return Ok(Window::Unavailable); }
+                retired = true;
+            }
+            Some(Ok(Err(error))) => return Err(format!("launch surface: {error}")),
+            Some(Err(TryRecvError::Disconnected)) => return Err("launch surface disconnected".into()),
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+        // Only the renderer can certify that driver work has stopped.
+        if retired && closed {
+            host.closed = true;
+            return Ok(Window::Closed);
         }
         // A failed bootstrap may have no session waker installed.
-        match host_wait::wait(input, native, Some(left.min(crate::FAILED_SIGNAL_LOOK)), &[]) {
-            host_wait::Wake::Input(event) if prompt::closes(&event) || prompt::application_quit(&event) => return Ok(false),
-            host_wait::Wake::Input(event) => host.enqueue(event),
+        let left = deadline.saturating_duration_since(Instant::now());
+        let wake = host_wait::wait(input, native, Some(left.min(crate::FAILED_SIGNAL_LOOK)), &[]);
+        romacs_vm_gui::watchdog::resume_startup();
+        match wake {
+            host_wait::Wake::Input(event) => if stop(event, host, &mut closed) { return Ok(Window::Unavailable); },
             host_wait::Wake::Closed => return Err("launch surface input disconnected".into()),
             host_wait::Wake::Native | host_wait::Wake::Process | host_wait::Wake::Timeout => {}
         }

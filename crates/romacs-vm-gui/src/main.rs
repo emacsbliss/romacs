@@ -326,7 +326,7 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     // keeps its native geometry and asks for the surface reply too.
     let early_window = if live && (!serving || session.server.frame) {
         let title = if serving { "romacs" } else { title };
-        launch::Window::Opening(sender.realize(romacs_display_runtime::paint_host::INITIAL_FRAME, width, height, title.into())?)
+        launch::Window::Opening(host.launch(&sender, title.into())?)
     } else { launch::Window::Session };
     let evaluator = Evaluator { session, display, size: (width, height), quit, early_window };
     let worker = spawn_evaluator(move || evaluator.start(sender, store, &result_tx, start, input_epoch))?;

@@ -3,7 +3,7 @@
 //! (`host_wait::wait` calls [`working`] and [`waiting`]), and where its
 //! loop takes input between passes without waiting ([`input_taken`]):
 //! whatever it runs in between (a command, a timer, process output, a server's
-//! request, startup itself) is one span of work.  A span past the
+//! request, part of startup) is one span of work.  A span past the
 //! threshold (`ROMACS_STALL_MS`, one second) is a stall: [`waiting`] keeps
 //! its start and end, so none is missed however short its excess.  A thread
 //! of its own looks ten times a second: while a stall lasts it takes a
@@ -287,13 +287,13 @@ impl Meters {
         if let Some(n) = self.major_faults { line["major_faults"] = n.into(); }
     }
 }
-/// The stall being watched, and startup's span's start: the watchdog's
+/// The stall being watched, and the last startup span's start: the watchdog's
 /// thread looks at them, and so does the session's last take of the
 /// records (`look_now`).
 static WATCHED: Mutex<Watched> = Mutex::new(Watched { stall: None, busy: busy::Watch::NONE, startup: 0 });
 
 /// What the watchdog watches: the stall going on, the busy stretch going
-/// on, and startup's span's start.
+/// on, and the last startup span's start.
 struct Watched {
     stall: Option<Stall>,
     busy: busy::Watch,
@@ -322,6 +322,15 @@ pub fn key_taken(ingress: EventTime) {
         for stall in &mut *ENDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             stall.key_taken(ingress);
         }
+    }
+}
+
+/// The launch gate resumed startup. The wait itself stayed outside both
+/// spans. Earlier startup stalls may still be queued for the sampler.
+pub fn resume_startup() {
+    let since = SINCE.load(Ordering::Relaxed);
+    if since != 0 {
+        WATCHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).startup = since;
     }
 }
 
@@ -644,7 +653,7 @@ fn take_ended(watched: &mut Option<Stall>, now: impl FnOnce() -> Option<u64>) ->
 }
 
 /// One look: record the ready stalls, then watch the span running.
-/// STALL is the one being watched, STARTUP startup's span's start.
+/// STALL is the one being watched, STARTUP the last startup span's start.
 fn look(stall: &mut Option<Stall>, busy: &mut busy::Watch, startup: u64, flush: bool) {
     // An answer asked during a span that has ended belongs to that span.
     if let Some(watched) = stall.as_mut() { watched.collect(); }
@@ -652,7 +661,7 @@ fn look(stall: &mut Option<Stall>, busy: &mut busy::Watch, startup: u64, flush: 
         let mut done = ended.watched.take().unwrap_or_default();
         // A poll may have answered between the first collect and the enqueue.
         done.collect();
-        let line = record(&done, ended.end - ended.since, ended.since == startup, Some(&ended));
+        let line = record(&done, ended.end - ended.since, ended.since <= startup, Some(&ended));
         crate::stderr::diagnostic_line(&format!("romacs-stall: {line}"));
         romacs_vm::host::note_stall(line);
     }
@@ -661,7 +670,7 @@ fn look(stall: &mut Option<Stall>, busy: &mut busy::Watch, startup: u64, flush: 
 
 /// The record of what runs in SPAN, read whole at its tick: the stall
 /// going on, watched in STALL, or else the busy stretch BUSY watches.
-/// STARTUP is startup's span's start.
+/// STARTUP is the last startup span's start.
 fn running(stall: &mut Option<Stall>, busy: &mut busy::Watch, startup: u64, span: span::Span) -> Option<String> {
     // The evaluator can clear SINCE before it queues the ended span,
     // or end it just after take_ended. Leave its samples for the next
@@ -676,7 +685,7 @@ fn running(stall: &mut Option<Stall>, busy: &mut busy::Watch, startup: u64, span
     *busy = busy::Watch::NONE;
     let watched = stall.get_or_insert_with(|| Stall { since, ..Stall::default() });
     watch(watched, span, ran);
-    let line = record(watched, ran, since == startup, None);
+    let line = record(watched, ran, since <= startup, None);
     if said(&mut watched.said, ran) { crate::stderr::diagnostic_line(&format!("romacs-stall: {line}")); }
     Some(line)
 }
@@ -744,7 +753,7 @@ pub fn start(threshold: Duration, input_epoch: Instant) {
     romacs_vm::host::inspect_watch();
     if let Err(error) = romacs_vm::host::stall_sample_watch() { crate::stderr::line(&format!("romacs: stall sampler: {error}")); }
     working();
-    WATCHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).startup = SINCE.load(Ordering::Relaxed);
+    resume_startup();
     *TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Meters::now(), 0, now()));
     romacs_vm::host::on_stall_take(look_now, totals);
 }

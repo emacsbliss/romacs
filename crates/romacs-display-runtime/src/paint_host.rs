@@ -121,6 +121,17 @@ impl PaintHost {
         ))
     }
 
+    /// Request the launch surface before the evaluator starts. A server may
+    /// continue windowless after cancellation, once its driver work ends.
+    ///
+    /// # Errors
+    /// The window request could not be queued.
+    pub fn launch(&mut self, sender: &PaintSender, title: String)
+        -> Result<crossbeam_channel::Receiver<Result<(), String>>, String> {
+        self.render.launching_server = self.render.keep_alive_without_frames;
+        sender.realize(INITIAL_FRAME, self.size.width, self.size.height, title)
+    }
+
     /// Let the render thread take the quit character out of band while the
     /// evaluator is busy, and show that it is.
     pub fn set_input_interrupt(&mut self, hook: std::sync::Arc<dyn crate::thread_comm::InputInterrupt>) {

@@ -498,6 +498,7 @@ impl ThreadComms {
             monitors_wanted: true,
             external_bindings: Arc::default(),
             keep_alive_without_frames: false,
+            launching_server: false,
             pixel_policy: crate::render_thread::PixelPolicy::Physical,
             maximize_primary: false,
             cmd_rx: self.cmd_rx,
@@ -558,6 +559,7 @@ pub(crate) struct RenderComms {
     pub(crate) external_bindings: Arc<crate::external_frames::Shared>,
     /// Daemon root, rather than the primary native frame, owns display lifetime.
     pub keep_alive_without_frames: bool,
+    pub launching_server: bool,
     pub cmd_rx: CommandReceiver,
     pub input_tx: Sender<InputEvent>,
     pub facts_tx: Sender<Fact>,

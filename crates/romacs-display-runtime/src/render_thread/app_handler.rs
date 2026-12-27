@@ -55,6 +55,9 @@ impl ApplicationHandler for RenderApp {
                 }
                 self.comms
                     .send_input(crate::thread_comm::InputEvent::WindowClose { emacs_frame_id: 0 });
+                let frame = self.frame_windows.primary_event_frame_id();
+                self.frame_windows.reject_ready(frame, crate::paint_host::STARTUP_CLOSED);
+                self.send_answers(event_loop);
                 self.lifecycle_flags
                     .request_shutdown(super::state::RenderShutdownReason::StartupCancelled);
                 self.handle_exiting();

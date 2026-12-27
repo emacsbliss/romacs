@@ -148,10 +148,13 @@ impl<'a> Session<'a> {
         // A startup prompt used this presentation. Reserve the next one
         // before opening the server invalidates the prompt's snapshot.
         if host.borrow().painted.is_some() { next_presentation(host)?; }
-        if matches!(early_window, launch::Window::Ready) {
-            *early_window = launch::Window::Session;
-            host.borrow_mut().begin_window(prompt::ServerState::Shown);
+        let keyboard = matches!(early_window, launch::Window::Ready);
+        match early_window {
+            launch::Window::Ready => host.borrow_mut().begin_window(prompt::ServerState::Shown),
+            launch::Window::Closed => host.borrow_mut().begin_window(prompt::ServerState::Closing),
+            _ => {}
         }
+        *early_window = launch::Window::Session;
         // The session's first paint takes the window from the launch screen,
         // which a restart keeps until its layout is (prompt/discard.rs).
         if !host.borrow().screen_waits() { host.borrow_mut().end_loading(); }
@@ -169,7 +172,6 @@ impl<'a> Session<'a> {
         if live && host.borrow().roots.active() { live_presentation.changed(); }
         // A windowless daemon listens immediately. The oracle transport
         // has already waited for presentation activation.
-        let keyboard = live && (self.options.server.name.is_none() || self.options.server.frame);
         host.borrow_mut().on_launch(keyboard.then_some(self.sender), (live || writable.is_some()).then_some(move || world::settle(writable)))?;
         let view = View { presentation: live_presentation, width, height };
         // A live command's wait parks its turn. The loop resumes it when

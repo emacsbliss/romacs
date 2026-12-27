@@ -141,7 +141,8 @@ impl CommandLoop<'_> {
 
     fn handle_close(&mut self, vm: &mut Vm, root: u64) -> Result<Option<exit::Exit>, String> {
         let host = self.session.host;
-        if self.session.options.live && root != 0 {
+        let retired = host.borrow_mut().take_launch_close();
+        if !retired && self.session.options.live && root != 0 {
             let Some(closed) = run_non_command(vm, host, self.view.lend(), self.session.sender, |vm| {
                 roots::close(vm, root)
             })? else {
@@ -154,7 +155,7 @@ impl CommandLoop<'_> {
             }
         }
         // A server's closed window may report its end twice.
-        if !host.borrow().window_shown() { return Ok(None); }
+        if !retired && !host.borrow().window_shown() { return Ok(None); }
         if !self.session.options.live || close_window(vm, host, self.view.lend())? {
             return Ok(Some(window_closed()));
         }

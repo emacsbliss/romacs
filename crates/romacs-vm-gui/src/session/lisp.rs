@@ -24,8 +24,18 @@ pub(super) fn initialize(
     let (started, font) = start(vm, carry)?;
     startup::mark_phase("session-lisp");
     if matches!(window, crate::launch::Window::Opening(_)) {
-        if !window.ready(&mut session.host.borrow_mut(), session.sender.input(), &session.native_ready)? { return Ok(None); }
-        startup::mark_phase("surface-ready");
+        let mut host = session.host.borrow_mut();
+        if window.ready(&mut host, session.sender.input(), &session.native_ready)? {
+            startup::mark_phase("surface-ready");
+        } else if matches!(window, crate::launch::Window::Closed) {
+            host.end_loading();
+            host.discard = None;
+            if let Some(server) = &mut host.server { server.state = prompt::ServerState::Starting { frame: false }; }
+            startup::mark_phase("surface-closed");
+        } else {
+            return Ok(None);
+        }
+        if host.closed { vm.acknowledge_terminal_close(); }
     }
     if let Err(error) = echo::install(vm) { diagnostic_line(&format!("romacs: echo area: {error}")); }
     // This process's command log, from before the init (lisp/session/romacs-usage-log.el).

@@ -95,6 +95,8 @@ pub struct ServerWindow {
 pub enum ServerState {
     Starting { frame: bool },
     Hidden,
+    /// Already retired by the renderer. Its queued close still belongs to Lisp.
+    Closing,
     Opening { root: u64, ready: crate::Opening, watched: bool },
     Shown,
 }
@@ -235,9 +237,17 @@ impl Shared {
         self.painted.as_ref().map(|(frame, ..)| &**frame)
     }
 
+    /// Let Lisp handle the launch frame’s close once, after listen.
+    pub fn take_launch_close(&mut self) -> bool {
+        let Some(server) = &mut self.server else { return false };
+        if !matches!(server.state, ServerState::Closing) { return false; }
+        server.state = ServerState::Hidden;
+        true
+    }
+
     /// Whether a window has been requested, including one still opening.
     pub fn window_shown(&self) -> bool {
-        self.server.as_ref().is_none_or(|server| !matches!(server.state, ServerState::Hidden | ServerState::Starting { frame: false }))
+        self.server.as_ref().is_none_or(|server| !matches!(server.state, ServerState::Hidden | ServerState::Closing | ServerState::Starting { frame: false }))
     }
 }
 
