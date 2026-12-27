@@ -29,6 +29,22 @@
   (goto-char (or (text-property-any (point-min) (point-max) 'romacs-page-action command)
                  (ert-fail (list "Missing command" command)))))
 
+(ert-deftest romacs-landing-release-keeps-the-focused-action ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (romacs-landing-tests--at 'romacs-landing-chat)
+     (romacs-landing--show-release romacs-landing--end "1.10.0")
+     (should (eq (get-text-property (point) 'romacs-page-action) 'romacs-landing-chat))
+     (goto-char (point-min))
+     (should (search-forward "Romacs 1.10.0 is available." nil t))
+     (should-not (get-text-property (1- (point)) 'romacs-page-action)))))
+
+(ert-deftest romacs-landing-only-newer-stable-releases ()
+  (let ((tag "https://github.com/romacs-org/romacs/releases/tag/v"))
+    (should (equal "1.10.0" (romacs-release--newer "1.9.0" (concat tag "1.10.0"))))
+    (dolist (version '("1.9.0" "1.8.9" "1.10.0-rc.1" "1.10.0/extra"))
+      (should-not (romacs-release--newer "1.9.0" (concat tag version))))))
+
 (ert-deftest romacs-landing-owns-keys-with-independent-evil ()
   (require 'evil)
   (let ((original romacs-editing-style)
