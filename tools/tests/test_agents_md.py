@@ -48,12 +48,12 @@ class Problems(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         for name in ('crates/a/tests/held.rs', 'crates/a/tests/suite/main.rs', 'crates/a/tests/bin/helper.rs', 'crates/a/src/lib.rs',
-                     'crates/romacs-vm-gui/harness/popup_live.py', 'tools/gate', 'Cargo.lock', 'etc/DOC'):
+                     'crates/romacs-vm-gui/harness/popup_live.py', 'tools/test', 'Cargo.lock', 'etc/DOC'):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text('')
         (self.root / 'crates/a/Cargo.toml').write_text('[package]\nname = "a"\n\n[[test]]\nname = "declared"\npath = "elsewhere.rs"\n')
         self.tree = agents_md.Tree(targets=agents_md.make_targets('gate-small:\n'),
-                                   names=frozenset({'held.rs', 'lib.rs', 'Cargo.lock', 'Cargo.toml', 'gate', 'DOC'}),
+                                   names=frozenset({'held.rs', 'lib.rs', 'Cargo.lock', 'Cargo.toml', 'test', 'DOC'}),
                                    extensions=frozenset({'.rs', '.lock', '.toml', '.py'}),
                                    placeholders=frozenset({'FILE', 'MODULE'}))
 
@@ -61,7 +61,7 @@ class Problems(unittest.TestCase):
         return agents_md.problems(self.root, file, text, self.tree)
 
     def test_what_exists_is_no_problem(self):
-        text = ('`tools/gate`, `crates/a/`, `etc/DOC`, `Cargo.lock`, `lib.rs`, `make gate-small`, `cargo test -p a --test held`, '
+        text = ('`tools/test`, `crates/a/`, `etc/DOC`, `Cargo.lock`, `lib.rs`, `make gate-small`, `cargo test -p a --test held`, '
                 '`cargo test -p a --test suite`, `cargo test -p a --test declared`, `popup_live`, `origin/beta`, '
                 '`crates/a/tests/FILE.rs`, `make check-MODULE`, `cargo test -p a --test FILE`, `Vm.field`, `0.0.20`\n')
         self.assertEqual(self.problems('AGENTS.md', text), [])
@@ -112,8 +112,8 @@ class Over(unittest.TestCase):
     def test_a_path_is_taken_from_the_root_whatever_way_it_was_given(self):
         root = Path('/somewhere/tree')
         self.assertEqual(agents_md.relative(root, 'tools/../lisp/session/x.el'), 'lisp/session/x.el')
-        self.assertEqual(agents_md.relative(root, '/somewhere/tree/tools/gate'), 'tools/gate')
-        self.assertIsNone(agents_md.relative(root, '/elsewhere/tools/gate'))
+        self.assertEqual(agents_md.relative(root, '/somewhere/tree/tools/test'), 'tools/test')
+        self.assertIsNone(agents_md.relative(root, '/elsewhere/tools/test'))
         self.assertIsNone(agents_md.relative(root, '../tree2/x'))
 
     def test_notes_cover_tracked_edits_and_new_files_without_a_local_trunk(self):
@@ -148,7 +148,7 @@ class Over(unittest.TestCase):
         (root / 'AGENTS.md').write_text('# Root\n')
         (root / 'tools/AGENTS.md').write_text('# tools\nThe checks.\n')
         self.assertEqual(agents_md.files(root), ['AGENTS.md', 'tools/AGENTS.md'])
-        self.assertEqual(agents_md.notes(root, ['tools/gate']), '== tools/AGENTS.md\n# tools\nThe checks.')
+        self.assertEqual(agents_md.notes(root, ['tools/test']), '== tools/AGENTS.md\n# tools\nThe checks.')
         self.assertEqual(agents_md.notes(root, ['README.md']), 'no module AGENTS.md stands over these paths; the root AGENTS.md holds')
         self.assertEqual(agents_md.notes(root, ['tools/../README.md', str(root / 'tools/x.py')]), '== tools/AGENTS.md\n# tools\nThe checks.')
         # A tracked file that was deleted, staged or not, is no file of the tree.
@@ -156,7 +156,7 @@ class Over(unittest.TestCase):
         subprocess.run(['git', 'add', 'tools/gone.py'], cwd=root, check=True)
         (root / 'tools/gone.py').unlink()
         self.assertNotIn('gone.py', agents_md.tree(root, []).names)
-        held = agents_md.tree(root, ['a `FILE` and `tools/gate`'])
+        held = agents_md.tree(root, ['a `FILE` and `tools/test`'])
         self.assertEqual((held.placeholders, 'AGENTS.md' in held.names, '.md' in held.extensions), (frozenset({'FILE'}), True, True))
 
 

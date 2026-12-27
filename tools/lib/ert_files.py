@@ -1,24 +1,19 @@
-"""Run ERT files for tools/test with the file runner of tools/test-ert, until that command goes."""
+"""Select ERT files for tools/test and account for their results."""
 import os
 from types import SimpleNamespace
 
-import compat_ert
+import ert_runner as runner
 from ert_report import ReportError, parse_report
 import impact
 
 CRASHED = 'abnormal ERT process exit'  # What parse_report says of a host that ended by a signal or an error.
-
-
-def every(root):
-    """Every ERT file under ROOT."""
-    return compat_ert.test_ert(root).all_suites()
+every = runner.all_suites
 
 
 def related(root, paths):
     """{the Lisp and mapped sources among PATHS that exist: the ERT files that test each}."""
     named = {root / path for path in impact.quick_ert(paths)}
-    return impact.ert_suites({path for path in named if path.is_file()}, root / 'lisp',
-                             [root / tests for tests in impact.ERT_ROOTS])
+    return impact.ert_suites({path for path in named if path.is_file()}, root / 'lisp', runner.suite_roots(root))
 
 
 def rows(output, status):
@@ -47,7 +42,6 @@ def outcome(root, result):
 
 def run(root, files, binary, store, logs, jobs, interrupted, related):
     """The sum of the `outcome' of each of FILES on BINARY, with this tree's Lisp and worlds kept in STORE."""
-    runner = compat_ert.test_ert(root)
     options = SimpleNamespace(store=store, logs=logs, jobs=jobs, timeout=runner.TIMEOUT_DEFAULT,
                               selector=runner.SELECTOR_DEFAULT, compiled=False)
     tree = dict(ROMACS_LISP_DIR=str(root / 'lisp'), ROMACS_RUNTIME_ROOT=str(root))

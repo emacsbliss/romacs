@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; A host can die after its socket took a connection and before the first
-;; write to it.  Run: tools/test-ert --file FILE.
+;; write to it.  Run: tools/test ert --file FILE.
 
 ;;; Code:
 

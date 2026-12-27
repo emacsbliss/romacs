@@ -33,7 +33,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - Never block on the daemon: async RPCs; startup is detached `make-process` + retry. One from another install retires (`client`).
 - Mail is named as `doc/mail-protocol.org` says, in queries through `romacs-mail-term` alone; the index's numbers only match events and list rows, none kept past the index they are of.
   A view draws first, then becomes what it drew in one step: a quit leaves the old view or the new one. Commands send `change` with the names shown, a list's `*` its `query` with `seen`: never for what came since.
-- Commands get the mail at point from `romacs-mail-point` alone: it asks when that is not the one its window had as a command last finished there (under a menu, one that moved to another mail). A view calls `romacs-mail-point-drawn` once drawn; a command whose answer moves point calls `romacs-mail-view-await`. One that rids a view of its mail goes on by `romacs-mail-next-function`, in the same command; a thread and an opened message have none, as they still show it. What is typed over a view and given up has it back by `romacs-mail-point-keep`, by the mail's name, and shows no other. Limits: coming back to a view (register, window configuration) counts as seeing where point is; Lisp that moves point and then acts calls `romacs-mail-point-seen` between.
+- Commands get the mail at point from `romacs-mail-point` alone: it asks when that is not the one its window had as a command last finished there (under a menu, one that moved to another mail). A view calls `romacs-mail-point-drawn` once drawn; a command whose answer moves point calls `romacs-mail-view-await`. One that rids a view of its mail goes on by `romacs-mail-next-function`, in the same command; a thread and an opened message have none, as they still show it. What is typed over a view and given up has it back by `romacs-mail-point-keep`, by the mail's name, and shows no other; nor does a draw cut short (`romacs-list-rows-cut-hook`). Limits: coming back to a view (register, window configuration) counts as seeing where point is; Lisp that moves point and then acts calls `romacs-mail-point-seen` between.
 - Pass `search`'s SQL (`from`, `where`, `args`, `thread`) on unchanged: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
   `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account` forms in user init.
@@ -44,9 +44,9 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 
 ## Tests
 
-`tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
-`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-home-tests.el`, `...-identity-tests.el`,
-`...-search-field-tests.el`, `...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (`ROMACS_MAIL_PROGRAM`).
+Run `tools/test ert --module mail` for `test/romacs/lisp/mail`. In `romacs-mail-tests.el`
+bind `romacs-mail-tests--capabilities` for new requests to the fake daemon. See
+`romacs-mail-place-tests.el` for draw and command, `romacs-mail-seen-tests.el` for `ROMACS_MAIL_PROGRAM`.
 
 ## Traps
 

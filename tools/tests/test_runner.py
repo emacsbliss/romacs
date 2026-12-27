@@ -123,8 +123,7 @@ def populate(root):
     for path, runner in python_tests.ELSEWHERE.items():
         write(root, path, 'import unittest\n')
         write(root, runner, (ROOT / runner).read_text())
-    for name in ('test', 'test-ert'):
-        shutil.copy(ROOT / 'tools' / name, root / 'tools' / name)
+    shutil.copy(ROOT / 'tools/test', root / 'tools/test')
     write(root, 'tools/fetch-test-fixtures', '')
     write(root, 'tools/romacs-lint', 'import sys\nprint("linted", *sys.argv[3:])\n')
     (root / 'tools/lib').symlink_to(ROOT / 'tools/lib')
@@ -641,7 +640,7 @@ class InProcess(unittest.TestCase):
         for path in ('Cargo.lock', '.config/nextest.toml', 'crates/romacs-json/Cargo.toml', 'crates/vendor/mupdf/build.rs', 'etc/a', 'lisp/bundled.json', 'tools/test',
                      'test/romacs/lisp/romacs-browser-resources/stub-helper.py'):
             self.assertIsNone(self.tool.reached([path, 'doc/testing.md'], False)[0], path)
-        self.assertEqual(self.tool.reached(['doc/testing.md', 'tools/tests/gate_test.py'], False)[:2], (set(), {}))
+        self.assertEqual(self.tool.reached(['doc/testing.md', 'tools/tests/test_runner.py'], False)[:2], (set(), {}))
         packages, lisp, _ = self.tool.reached(['lisp/vc/vc.el', 'crates/romacs-json/src/lib.rs'], False)
         self.assertEqual(packages, {'romacs-vm', 'romacs-json'})
         self.assertIn(ROOT / 'test/romacs/lisp/vc-blame-tests.el', lisp[ROOT / 'lisp/vc/vc.el'])

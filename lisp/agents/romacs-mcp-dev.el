@@ -3,7 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; romacs_dev_check starts a source tree's own `tools/dev-check' (the merge
+;; romacs_dev_check starts a source tree's own `tools/test preflight' (the merge
 ;; forecast with the trunk, the generated-file check, the lint of the
 ;; Lisp the branch touches, run by this Romacs, and the Rust tests the change
 ;; can reach) as a systemd --user unit in the romacs-build slice, and
@@ -48,12 +48,14 @@ the command loop waits behind it, twenty times a second.")
 
 (defun romacs-mcp-dev--command (worktree arguments)
   "The command that checks WORKTREE as the tool call's ARGUMENTS ask."
-  (let ((tool (expand-file-name "tools/dev-check" worktree))
+  (let ((legacy (expand-file-name "tools/dev-check" worktree))
+        (tool (expand-file-name "tools/test" worktree))
         (trunk (gethash "trunk" arguments)))
-    (unless (file-executable-p tool)
-      (user-error "No tools/dev-check under %s: merge the trunk into the branch" worktree))
-    ;; The lint's host is this Romacs: it is the machine the branch is held to.
-    (append (list tool "--binary" (expand-file-name invocation-name invocation-directory))
+    ;; Older trees already have tools/test but it lacks preflight.
+    (append (cond ((file-executable-p legacy) (list legacy))
+                  ((file-executable-p tool) (list tool "preflight"))
+                  (t (user-error "No tools/test under %s: merge the trunk into the branch" worktree)))
+            (list "--binary" (expand-file-name invocation-name invocation-directory))
             (and trunk (list "--trunk" trunk))
             (and (eq (gethash "tests" arguments) :false) (list "--no-tests")))))
 
@@ -90,7 +92,7 @@ test log is one too."
           (substring (secure-hash 'sha1 (directory-file-name worktree)) 0 8)))
 
 (defun romacs-mcp-dev--report (unit)
-  "The file UNIT's report goes to, beside the test logs of tools/dev-check."
+  "The file UNIT's report goes to, beside the preflight test logs."
   (expand-file-name (concat unit ".txt")
                     (expand-file-name "romacs/dev-check" (or (getenv "XDG_CACHE_HOME") "~/.cache"))))
 
@@ -256,7 +258,7 @@ name and the empty query are answered at once."
    #'romacs-live-mcp-update)
   (romacs-mcp-register-tool
    "romacs_live_test"
-   "Run the ERT suites of the Lisp this Romacs runs live (romacs_live_update's ledger), from the source tree it came from, with the tree's own runner (tools/test-ert): each suite file in its own process with a private HOME, files in parallel, as the merge queue's Lisp check runs them; nothing runs in this session. worktree: the source tree (default: the last update's worktree); modules: library names (default: the ledger's), each running NAME-tests.el and NAME-*-tests.el or its package's suites. Answers when done: summary, passed, files (file, status, tests), failed (test names), logs (each file's output)."
+   "Run the ERT suites of the Lisp this Romacs runs live (romacs_live_update's ledger), from the source tree it came from, with the tree's own runner (tools/test ert): each suite file in its own process with a private HOME, files in parallel, as the merge queue's Lisp check runs them; nothing runs in this session. worktree: the source tree (default: the last update's worktree); modules: library names (default: the ledger's), each running NAME-tests.el and NAME-*-tests.el or its package's suites. Answers when done: summary, passed, files (file, status, tests), failed (test names), logs (each file's output)."
    (romacs-mcp--schema '(("instance" . "string") ("worktree" . "string") ("modules" . "array")) nil)
    #'romacs-live-test-mcp))
 

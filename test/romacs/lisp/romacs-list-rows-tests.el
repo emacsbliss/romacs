@@ -1484,8 +1484,8 @@ deletions regardless of which window is selected."
                   (when (> (cl-incf requests) 2) (ert-fail "Repeated settlement request"))
                   (apply ask args)))
           (revert-buffer nil t)
-          (should (= requests (if undo 1 2)))
-          (unless undo (should (= (get-text-property (window-point two) 'romacs-list-id) 100))))))))
+          (should (= requests 2))
+          (should (= (get-text-property (window-point two) 'romacs-list-id) 100)))))))
 
 ;; Defect: a row a filter had passed, said to be changed while later ones were
 ;; made, stays in the list, or out of it.

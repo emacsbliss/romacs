@@ -323,20 +323,13 @@ class FocusERT(unittest.TestCase):
         self.assertFalse(list(self.cache.iterdir()))
 
 
-class QuickTools(unittest.TestCase):
-    def test_makefile_quick_checks_include_the_receipt_environment(self):
-        self.assertEqual(impact.python_files(['Makefile'], quick=True), [
-            'tools/tests/test_gate_changed.py', 'tools/tests/test_gate_evidence.py',
-            'tools/tests/test_module_ert.py'])
-
-
 class Native(unittest.TestCase):
     def test_what_a_mac_compiles_differently_is_native(self):
         for name in ('crates/romacs-vm/src/host/darwin.rs', 'crates/romacs-browser/src/bin/romacs-browser/application.m',
                      'crates/romacs-vm/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'tools/check-macos'):
             with self.subTest(name=name):
                 self.assertRegex(name, impact.NATIVE)
-        for name in ('lisp/browser/romacs-browser.el', 'README.md', 'tools/dev-check', 'crates/romacs-vm/AGENTS.md'):
+        for name in ('lisp/browser/romacs-browser.el', 'README.md', 'tools/lib/preflight.py', 'crates/romacs-vm/AGENTS.md'):
             with self.subTest(name=name):
                 self.assertNotRegex(name, impact.NATIVE)
 
@@ -372,21 +365,9 @@ class Select(unittest.TestCase):
             self.assertEqual((answer['filter'], answer['harnesses']), ('', {}))
             self.assertEqual(answer['python'], [f'tools/tests/test_{suite}.py'])
 
-    def test_lint_runner_has_a_quick_suite_only(self):
-        self.assertEqual(impact.python_files(['tools/romacs-lint'], quick=True), ['tools/tests/test_romacs_lint.py'])
-        self.assertTrue(self.select('tools/romacs-lint')['everything'])
-
-    def test_a_change_to_the_build_cap_runs_the_suites_of_its_callers(self):
-        self.assertEqual(impact.python_files(['tools/lib/build_scope.py'], quick=True), [
-            'tools/tests/test_check_macos.py', 'tools/tests/test_dev_check.py', 'tools/tests/test_smells.py'])
-
-    def test_a_change_to_git_queries_runs_their_callers_in_the_edit_loop(self):
-        paths = ['tools/lib/git_changes.py']
-        self.assertEqual(impact.python_files(paths, quick=True), [
-            'tools/tests/test_agents_md.py', 'tools/tests/test_dev_check.py',
-            'tools/tests/test_gate_changed.py', 'tools/tests/test_impact.py',
-            'tools/tests/test_romacs_lint.py', 'tools/tests/test_smells.py'])
-        self.assertTrue(self.select(*paths)['everything'])
+    def test_unmapped_lint_and_git_helpers_reach_everything(self):
+        for path in ('tools/romacs-lint', 'tools/lib/git_changes.py'):
+            self.assertTrue(self.select(path)['everything'])
 
     def test_install_checks_both_consumers_and_host_tests_use_their_owner(self):
         installer = ['tools/tests/test_install.py', 'tools/tests/test_install_cef.py',
@@ -395,13 +376,7 @@ class Select(unittest.TestCase):
         self.assertEqual(impact.python_files(['tools/tests/install_helpers.py']), installer)
         paths = impact.quick_paths(['crates/romacs-vm-gui/harness/test_find_file_live.py'])
         self.assertEqual(paths, {'crates/romacs-vm-gui/tests/find_file.rs'})
-        self.assertFalse(impact.python_files(paths, quick=True))
-
-    def test_the_ert_report_and_its_observer_have_quick_suites(self):
-        self.assertEqual(impact.python_files(['tools/lib/ert_report.py'], quick=True),
-                         ['tools/tests/test_ert_report.py', 'tools/tests/test_module_ert.py'])
-        self.assertEqual(impact.python_files(['tools/lib/romacs-real-ert-reporter.el'], quick=True),
-                         ['tools/tests/test_module_ert.py'])
+        self.assertFalse(impact.python_files(paths))
 
     def test_the_source_rules_are_reached_by_every_crate_they_read(self):
         lint = (ROOT / 'crates/romacs-vm-test-build/tests/host_boundary_lint.rs').read_text()
@@ -413,82 +388,8 @@ class Select(unittest.TestCase):
                                                      'lisp/vm/x.el', 'doc/testing.md']))
 
     def test_every_mapped_suite_exists(self):
-        named = {f'tools/tests/{name}.py' for names in impact.QUICK_TOOLS.values() for name in names}
-        named.update(f'tools/tests/{name}.py' for _, name in impact.QUICK_LAYOUT)
-        named.update(suite for suites in impact.PYTHON_ONLY.values() for suite in suites)
+        named = {suite for suites in impact.PYTHON_ONLY.values() for suite in suites}
         self.assertEqual([path for path in sorted(named) if not (ROOT / path).is_file()], [])
-
-    def test_quick_uses_direct_targets_and_keeps_unmapped_paths_visible(self):
-        paths = ['crates/romacs-vm/src/gc.rs', 'crates/romacs-vm-gui/tests/scaling.rs']
-        plan, missing = impact.quick_runs(paths, self.root, self.metadata)
-        self.assertEqual(missing, [])
-        names = sorted(rule.partition('::')[2] for rule in impact.SOURCE_RULES)
-        rule_flags = [flag for name in names for flag in ('--test', name)]
-        rule_filter = ' | '.join(f'binary_id(=romacs-vm-test-build::{name})' for name in names)
-        self.assertEqual(plan, [('romacs-vm', ['--lib'], 'all()'),
-                                ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all) & test(/^(scaling)::/)'),
-                                ('romacs-vm-test-build', rule_flags, rule_filter)])
-
-    def test_quick_runs_the_changed_crates_beside_the_workspaces_cargo_files(self):
-        crate = ['crates/romacs-vm/Cargo.toml', 'crates/romacs-vm/src/gc.rs']
-        plan, _ = impact.quick_runs(crate, self.root, self.metadata)
-        self.assertIn('romacs-vm', [package for package, _, _ in plan])
-        for extra, missing in ((['Cargo.lock'], []), (['Cargo.toml'], ['Cargo.toml']), (['Cargo.lock', 'Cargo.toml'], ['Cargo.toml'])):
-            with self.subTest(extra=extra):
-                self.assertEqual(impact.quick_runs(crate + extra, self.root, self.metadata), (plan, missing))
-        # Without its crate's manifest the lock file moved another dependency.
-        self.assertEqual(impact.quick_runs(crate[1:] + ['Cargo.lock'], self.root, self.metadata), (plan, ['Cargo.lock']))
-        self.assertEqual(impact.quick_runs(['Cargo.lock'], self.root, self.metadata), ([], ['Cargo.lock']))
-        # So does any other path that reaches everything.
-        self.assertEqual(impact.quick_runs([*crate, '.github/workflows/pr.yml'], self.root, self.metadata),
-                         (plan, ['.github/workflows/pr.yml']))
-
-    def test_quick_runs_the_test_files_where_no_unit_test_can_judge(self):
-        with tempfile.TemporaryDirectory() as home:
-            root = Path(home)
-            for path, text in {'src/lib.rs': '#[test]\nfn t() {}\n', 'src/bin/helper/main.rs': '', 'src/bin/helper/page.rs': ''}.items():
-                (root / 'crates/web' / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / 'crates/web' / path).write_text(text)
-            targets = [{'name': 'web', 'kind': ['lib'], 'test': True, 'src_path': str(root / 'crates/web/src/lib.rs')},
-                       {'name': 'helper', 'kind': ['bin'], 'test': False, 'src_path': str(root / 'crates/web/src/bin/helper/main.rs')},
-                       {'name': 'drive', 'kind': ['test'], 'test': True, 'src_path': str(root / 'crates/web/tests/drive.rs')}]
-            package = {'id': 'web', 'name': 'web', 'manifest_path': str(root / 'crates/web/Cargo.toml'), 'dependencies': [], 'targets': targets}
-            metadata = {'workspace_root': home, 'workspace_members': ['web'], 'packages': [package]}
-            # No VM in this workspace to hold the structural rules.
-            self.enterContext(patch.object(impact, 'STRUCTURAL', ()))
-            whole = [('web', ['--tests'], 'all()')]
-            self.assertEqual(impact.quick_runs(['crates/web/src/bin/helper/page.rs'], root, metadata), (whole, []))
-            self.assertEqual(impact.quick_runs(['crates/web/src/lib.rs'], root, metadata), ([('web', ['--lib'], 'all()')], []))
-            (root / 'crates/web/src/lib.rs').write_text('')
-            self.assertEqual(impact.quick_runs(['crates/web/src/lib.rs'], root, metadata), (whole, []))
-            package['targets'] = targets[:1]
-            self.assertEqual(impact.quick_runs(['crates/web/src/lib.rs'], root, metadata), ([], ['web']))
-
-    def test_quick_rename_uses_only_the_live_folded_module(self):
-        gone = 'crates/romacs-vm/tests/previous.rs'
-        self.assertEqual(impact.quick_runs([gone], self.root, self.metadata), ([], []))
-        live = 'crates/romacs-vm/tests/quit_async.rs'
-        plan, missing = impact.quick_runs([gone, live], self.root, self.metadata)
-        self.assertEqual(missing, [])
-        self.assertEqual(plan, [('romacs-vm', ['--test', 'all'],
-                                 'binary_id(=romacs-vm::all) & test(/^(quit_async)::/)')])
-        other = 'crates/romacs-vm-gui/tests/previous.rs'
-        self.assertEqual(impact.quick_runs([live, other], self.root, self.metadata), (plan, []))
-
-    def test_quick_builds_only_the_targets_it_names(self):
-        names = ['crates/romacs-vm/' + path for path in
-                 ('src/request_code.rs', 'tests/quit_async.rs', 'tests/pane_header.rs', 'tests/plain.rs')]
-        plan, missing = impact.quick_runs(names, self.root, self.metadata)
-        self.assertEqual(missing, [])
-        by_package = {package: (flags, rule) for package, flags, rule in plan}
-        self.assertEqual(set(by_package), {'romacs-vm', 'romacs-vm-test-build'})
-        flags, rule = by_package['romacs-vm']
-        self.assertEqual(flags, ['--lib', '--test', 'all', '--test', 'gnu', '--test', 'plain'])
-        for term in ('kind(lib)', '::all)', '::gnu)', '::plain)', 'quit_async', 'pane_header'):
-            self.assertIn(term, rule)
-        self.assertNotIn('lisp_tree_compiles', rule)
-        for name in impact.SOURCE_RULES:
-            self.assertIn(f'binary_id(={name})', by_package['romacs-vm-test-build'][1])
 
     def test_a_crates_source_reaches_its_tests_and_its_dependents(self):
         found = self.select('crates/romacs-vm/src/gc.rs')
@@ -543,13 +444,12 @@ class Select(unittest.TestCase):
         self.assertEqual((unfolded['files'], unfolded['filter'], impact.runs(unfolded, self.root)), ({}, '', []))
 
     def test_a_file_that_counts_and_the_allocator_it_uses_run_in_counting(self):
-        for name, quick, rest in (
-                ('counted.rs', 'binary_id(=romacs-vm::counting) & test(/^(counted)::/)', impact.test_file('romacs-vm::counted', self.root)),
-                ('support/counting_alloc.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)'),
-                ('counting/main.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)')):
+        for name, rest in (
+                ('counted.rs', impact.test_file('romacs-vm::counted', self.root)),
+                ('support/counting_alloc.rs', 'binary_id(romacs-vm::counting)'),
+                ('counting/main.rs', 'binary_id(romacs-vm::counting)')):
             path = f'crates/romacs-vm/tests/{name}'
-            self.assertEqual(impact.quick_runs([path], self.root, self.metadata), ([('romacs-vm', ['--test', 'counting'], quick)], []))
-            for kwargs in ({}, {'direct': True}, {'landing': True}):
+            for kwargs in ({}, {'landing': True}):
                 with self.subTest(path=path, **kwargs):
                     self.assertEqual(impact.runs(self.select(path, **kwargs), self.root, structural=False),
                                      [('romacs-vm', ['--test', 'counting'], rest)])
@@ -576,19 +476,14 @@ class Select(unittest.TestCase):
         metadata = impact.metadata_of(ROOT)
         rule = '((binary_id(romacs-layout::all)) & test(/^blocks::/))'
         self.assertIn(('romacs-layout', ['--tests'], rule), impact.runs(impact.select([path], ROOT, metadata), ROOT))
-        self.assertEqual(impact.quick_runs([path], ROOT, metadata)[0],
-                         [('romacs-layout', ['--test', 'all'], 'binary_id(=romacs-layout::all) & test(/^(blocks)::/)')])
 
     def assert_runs_whole(self, path, root, metadata, package):
         """Every mode runs the whole `all` target of PACKAGE for PATH."""
         whole = f'binary_id({package}::all)'
-        for kwargs in ({}, {'direct': True}, {'landing': True}):
+        for kwargs in ({}, {'landing': True}):
             with self.subTest(path=path, **kwargs):
                 found = {name: rule for name, _, rule in impact.runs(impact.select([path], root, metadata, **kwargs), root)}
                 self.assertIn(whole, found.get(package, '').split(' | '))
-        with self.subTest(path=path, mode='quick'):
-            quick = {name: (flags, rule) for name, flags, rule in impact.quick_runs([path], root, metadata)[0]}
-            self.assertEqual(quick.get(package), (['--test', 'all'], f'binary_id(={package}::all)'))
 
     def test_a_handwritten_list_and_its_helpers_run_the_whole_target(self):
         metadata = impact.metadata_of(ROOT)
@@ -640,7 +535,7 @@ class Select(unittest.TestCase):
         orphan_consumer.write_text('#[path = "../../../romacs-vm/tests/support/orphan.rs"]\nmod orphan;\n')
         for path in (src_consumer, test_consumer, orphan_consumer):
             self.addCleanup(path.unlink)
-        for kwargs in ({}, {'direct': True}, {'landing': True}):
+        for kwargs in ({}, {'landing': True}):
             found = self.select('crates/romacs-vm/tests/support/twin.rs', **kwargs)
             self.assertIn('romacs-vm-gui', found['packages'], kwargs)
         # No local test names orphan.rs: a cross-crate consumer must not drop the owning-package fallback.
@@ -878,16 +773,10 @@ class Select(unittest.TestCase):
                 self.assertEqual(impact.runs(found, self.root), [])
 
     def test_what_cannot_be_mapped_runs_everything(self):
-        for path in ('Cargo.lock', 'tools/gate', 'tools/lib/gate_evidence.py', 'tools/lib/impact.py', 'tools/lib/ert_index.py', 'rust-toolchain.toml'):
+        for path in ('Cargo.lock', 'tools/test', 'tools/lib/ert_runner.py', 'tools/lib/preflight.py', 'tools/lib/impact.py', 'tools/lib/ert_index.py', 'rust-toolchain.toml'):
             with self.subTest(path):
                 found = self.select('crates/romacs-vm/tests/quit_async.rs', path)
                 self.assertEqual((found['everything'], found['filter'], found['reasons']), (True, None, [path]))
-        self.assertEqual(impact.python_files(['tools/lib/gate_evidence.py'], quick=True),
-                         ['tools/tests/test_dev_receipt.py', 'tools/tests/test_gate_evidence.py'])
-        self.assertEqual(impact.python_files(['tools/lib/stage_usage.py'], quick=True),
-                         ['tools/tests/gate_test.py', 'tools/tests/test_stage_usage.py'])
-        self.assertEqual(impact.python_files(['tools/lib/ert_index.py'], quick=True),
-                         ['tools/tests/test_impact.py', 'tools/tests/test_module_ert.py'])
 
     def test_the_command_prints_the_same_answer(self):
         found = subprocess.run([sys.executable, '-B', str(ROOT / 'tools/lib/impact.py'), 'select', '--root',
