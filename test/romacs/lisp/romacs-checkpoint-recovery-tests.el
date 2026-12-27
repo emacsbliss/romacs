@@ -149,6 +149,25 @@
         (should (equal (rct--bytes copy)
                        (encode-coding-string (concat "café\n" edit "\n") expected)))))))
 
+(ert-deftest romacs-checkpoint-recovery-unibyte-edit-of-utf-16 ()
+  "Writing a recovered byte buffer as UTF-16 would replace high bytes with spaces."
+  (rct--with
+    (let* ((coding 'utf-16le-with-signature-dos)
+           (file (let ((coding-system-for-write coding)) (rct--file "draft.txt" "δοκιμή\n")))
+           (visitor (let ((coding-system-for-read coding)) (find-file-noselect file)))
+           (copy (expand-file-name "copy.bin" rct-root))
+           (bytes (with-current-buffer visitor
+                    (toggle-enable-multibyte-characters)
+                    (insert (unibyte-string 0 255 10))
+                    (buffer-string))))
+      (rct--crash)
+      (rct--forget visitor)
+      (rct--file "draft.txt" "changed\n")
+      (romacs-checkpoint-recover)
+      (with-current-buffer "draft.txt (recovered)" (write-file copy))
+      (should (equal (rct--bytes copy) bytes))
+      (should (equal (rct--bytes file) "changed\n")))))
+
 (ert-deftest romacs-checkpoint-recovery-saved-raw-bytes ()
   "Only a literal visit skips decompression and line-ending conversion."
   (dolist (coding '(no-conversion literal raw-text-dos raw-text-mac))
