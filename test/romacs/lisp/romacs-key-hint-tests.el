@@ -48,6 +48,15 @@
       (should (eq (get-text-property 0 'face line) 'help-key-binding))
       (should (eq (get-text-property 2 'face line) 'shadow)))))
 
+(ert-deftest romacs-key-hints-give-commands-one-label ()
+  "Those of a pair share it, and one that no key runs is left out."
+  (romacs-key-hint-tests--in (romacs-key-hint-tests--map)
+    (should (equal (substring-no-properties
+                    (romacs-key-hints '(((romacs-key-hint-tests-search romacs-key-hint-tests-open) . "both")
+                                        ((romacs-key-hint-tests-unbound romacs-key-hint-tests-open) . "one")
+                                        ((romacs-key-hint-tests-unbound) . "none"))))
+                   "s RET both · RET one"))))
+
 (ert-deftest romacs-key-hints-never-show-a-shadowed-key ()
   (let ((local (make-sparse-keymap)))
     (set-keymap-parent local (romacs-key-hint-tests--map))

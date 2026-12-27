@@ -27,17 +27,20 @@
   '((book :label "Book" :plural "Books" :icon library-book)
     (paper :label "Paper" :plural "Papers" :icon library-paper :names ("article"))
     (film :label "Film" :plural "Films" :icon library-film :names ("movie"))
-    (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv"))
-    (course :label "Course" :plural "Courses" :icon library-course)
-    (audiobook :label "Audiobook" :plural "Audiobooks" :icon library-audiobook)
-    (music :label "Music" :plural "Music" :icon library-music :names ("album"))
+    (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv") :parts ("season" "episode") :page t)
+    (course :label "Course" :plural "Courses" :icon library-course :parts ("folder" "lesson") :page t)
+    (audiobook :label "Audiobook" :plural "Audiobooks" :icon library-audiobook :parts ("folder" "chapter"))
+    (music :label "Music" :plural "Music" :icon library-music :names ("album") :parts ("folder" "track"))
     (manual :label "Manual" :plural "Manuals" :icon library-manual)
     (web :label "Web page" :plural "Web pages" :icon library-web :names ("page"))
     (video :label "Video" :plural "Videos" :icon library-video :names ("clip")))
   "The types of items, in the order they are shown: each (TYPE . PLIST).
 :label and :plural name it, :icon is an icon role or a string such as an
 emoji, and :names are other names a search may use for it.  Its label and
-plural are names of it too."
+plural are names of it too.  :parts is for one whose folders hold many things
+to play: what the folders in it, and those things, are called, one of each.
+Such an item goes on with the next of them once one is done.
+With :page such an item opens on a page of them, and else goes on at once."
   :type '(alist :key-type symbol :value-type plist)
   :group 'library)
 
@@ -46,6 +49,10 @@ plural are names of it too."
   (or (plist-get (alist-get type library-types) prop)
       (if (eq prop :icon) 'document
         (if type (capitalize (symbol-name type)) "Other"))))
+
+(defun library-type-parts (type)
+  "What the folders in an item of TYPE, and what is in them, are called, or nil."
+  (plist-get (alist-get type library-types) :parts))
 
 ;;;; Names
 

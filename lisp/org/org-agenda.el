@@ -5741,8 +5741,7 @@ displayed in agenda view."
 	       (warntime (org-entry-get (point) "APPT_WARNTIME" 'selective))
 	       (done? (member todo-state org-done-keywords)))
 	  ;; Possibly skip done tasks.
-	  (when (and done? org-agenda-skip-timestamp-if-done)
-	    (throw :skip t))
+	  (when (and done? org-agenda-skip-timestamp-if-done) (throw :skip t))
 	  ;; S-exp entry doesn't match current day: skip it.
 	  (when (and sexp-entry (not (org-diary-sexp-entry sexp-entry "" date)))
 	    (throw :skip nil))
@@ -5785,8 +5784,9 @@ displayed in agenda view."
 	    (when (and org-agenda-skip-timestamp-if-deadline-is-shown
 		       (assq (point) deadline-position-alist))
 	      (throw :skip nil))
-	    (let* ((category (org-get-category pos))
-                   (effort (org-entry-get pos org-effort-property))
+	    (let* ((node (or (org-element-at-point pos) pos))
+                   (category (org-get-category node))
+                   (effort (org-entry-get node org-effort-property))
                    (effort-minutes (when effort (save-match-data (org-duration-to-minutes effort))))
 		   (inherited-tags
 		    (or (eq org-agenda-show-inherited-tags 'always)
@@ -6222,7 +6222,40 @@ deadline warnings.  Org evaluates all nonliteral timestamps itself."
                         (t (max org-deadline-past-days 0))))
             (future (if (or scheduled (not todayp)) 0 (abs org-deadline-warning-days))))
         ;; Local time conversion can normalize a skipped civil date.
-        (vector scheduled (- current past 1) (+ current future 1))))))
+        (vector scheduled (- current past 1) (+ current future 1)
+                (unless todayp (apply-partially #'org-agenda--other-planning-day-p current)))))))
+
+(defun org-agenda--other-planning-day-p (current heading)
+  "Reject a lone plain stamp below HEADING outside CURRENT after local conversion."
+  (and (eolp) (= (match-beginning 0) (line-beginning-position))
+       (= heading (line-beginning-position 0))
+       (not org-agenda-skip-function) (not org-agenda-skip-function-global)
+       (let ((s (match-string-no-properties 1)))
+         (and s (string-match-p
+                 (rx bos (= 4 digit) "-" (= 2 digit) "-" (= 2 digit)
+                     (opt " " (+ (in "a-zA-Z"))) (opt " " (= 2 digit) ":" (= 2 digit)) eos) s)
+              (ignore-errors (/= current (org-time-string-to-absolute s)))))))
+
+(defun org-agenda--planning-match-p (stamp with-hour)
+  "Return non-nil for active STAMP, requiring a time if WITH-HOUR."
+  (and stamp (memq (org-element-property :type stamp) '(diary active active-range))
+       (or (not with-hour) (org-element-property :hour-start stamp)
+           (org-element-property :hour-end stamp))))
+
+(defun org-agenda--planning-position (el regexp)
+  "Return the timestamp position matching REGEXP on EL's planning line."
+  (save-excursion
+    (goto-char (org-element-contents-begin el))
+    (re-search-forward regexp (line-end-position))
+    (1- (match-beginning 1))))
+
+(defun org-agenda--planning-entry (el tick)
+  "Use EL only while still on the same heading after agenda callbacks."
+  (if (and (= tick (buffer-chars-modified-tick))
+           (= (point) (org-element-begin el))
+           (eq (current-buffer) (org-element-property :buffer el))
+           (not (buffer-narrowed-p)))
+      el (point)))
 
 (defun org-agenda--get-deadlines (&optional with-hour)
   "Return the deadline information for agenda display.
@@ -6247,40 +6280,16 @@ specification like [h]h:mm."
          deadline-items)
     (org-element-cache-map
      (lambda (el)
-       (when (and (org-element-property :deadline el)
-                  ;; Only consider active timestamp values.
-                  (memq (org-element-property
-                         :type
-                         (org-element-property :deadline el))
-                        '(diary active active-range))
-                  (or (not with-hour)
-                      (org-element-property
-                       :hour-start
-                       (org-element-property :deadline el))
-                      (org-element-property
-                       :hour-end
-                       (org-element-property :deadline el))))
+       (when (org-agenda--planning-match-p (org-element-property :deadline el) with-hour)
          (goto-char (org-element-contents-begin el))
          (catch :skip
-	   (org-agenda-skip el)
-	   (let* ((s (substring (org-element-property
-                                 :raw-value
-                                 (org-element-property :deadline el))
-                                1 -1))
-	          (pos (save-excursion
-                         (goto-char (org-element-contents-begin el))
-                         ;; We intentionally leave NOERROR
-                         ;; argument in `re-search-forward' nil.  If
-                         ;; the search fails here, something went
-                         ;; wrong and we are looking at
-                         ;; non-matching headline.
-                         (re-search-forward regexp (line-end-position))
-                         (1- (match-beginning 1))))
+           (let* ((tick (buffer-chars-modified-tick))
+                  (stamp (progn (org-agenda-skip el) (org-element-property :deadline el)))
+                  (s (substring (org-element-property :raw-value stamp) 1 -1))
+                  (pos (org-agenda--planning-position el regexp))
 	          (todo-state (org-element-property :todo-keyword el))
 	          (done? (eq 'done (org-element-property :todo-type el)))
-                  (sexp? (eq 'diary
-                             (org-element-property
-                              :type (org-element-property :deadline el))))
+                  (sexp? (eq 'diary (org-element-property :type stamp)))
 	          ;; DEADLINE is the deadline date for the entry.  It is
 	          ;; either the base date or the last repeat, according
 	          ;; to `org-agenda-prefer-last-repeat'.
@@ -6348,7 +6357,7 @@ specification like [h]h:mm."
 	       (throw :skip nil))
 	     (save-excursion
                (goto-char (org-element-begin el))
-	       (let* ((category (org-get-category))
+	       (let* ((category (org-get-category (org-agenda--planning-entry el tick)))
                       (effort (save-match-data (or (get-text-property (point) 'effort)
                                                    (org-element-property (intern (concat ":" (upcase org-effort-property))) el))))
                       (effort-minutes (when effort (save-match-data (org-duration-to-minutes effort))))
@@ -6392,7 +6401,7 @@ specification like [h]h:mm."
 		      (face (org-agenda-deadline-face
 			     (- 1 (/ (float diff) (max warning-days 1)))))
 		      (upcoming? (and today? (> deadline today)))
-		      (warntime (org-entry-get (point) "APPT_WARNTIME" 'selective)))
+		      (warntime (org-entry-get (org-agenda--planning-entry el tick) "APPT_WARNTIME" 'selective)))
 	         (org-add-props item props
 		   'org-marker (org-agenda-new-marker pos)
 		   'org-hd-marker (org-agenda-new-marker (line-beginning-position))
@@ -6465,40 +6474,16 @@ scheduled items with an hour specification like [h]h:mm."
          scheduled-items)
     (org-element-cache-map
      (lambda (el)
-       (when (and (org-element-property :scheduled el)
-                  ;; Only consider active timestamp values.
-                  (memq (org-element-property
-                         :type
-                         (org-element-property :scheduled el))
-                        '(diary active active-range))
-                  (or (not with-hour)
-                      (org-element-property
-                       :hour-start
-                       (org-element-property :scheduled el))
-                      (org-element-property
-                       :hour-end
-                       (org-element-property :scheduled el))))
+       (when (org-agenda--planning-match-p (org-element-property :scheduled el) with-hour)
          (goto-char (org-element-contents-begin el))
          (catch :skip
-           (org-agenda-skip el)
-           (let* ((s (substring (org-element-property
-                                 :raw-value
-                                 (org-element-property :scheduled el))
-                                1 -1))
-                  (pos (save-excursion
-                         (goto-char (org-element-contents-begin el))
-                         ;; We intentionally leave NOERROR
-                         ;; argument in `re-search-forward' nil.  If
-                         ;; the search fails here, something went
-                         ;; wrong and we are looking at
-                         ;; non-matching headline.
-                         (re-search-forward regexp (line-end-position))
-                         (1- (match-beginning 1))))
+           (let* ((tick (buffer-chars-modified-tick))
+                  (stamp (progn (org-agenda-skip el) (org-element-property :scheduled el)))
+                  (s (substring (org-element-property :raw-value stamp) 1 -1))
+                  (pos (org-agenda--planning-position el regexp))
                   (todo-state (org-element-property :todo-keyword el))
 	          (donep (eq 'done (org-element-property :todo-type el)))
-	          (sexp? (eq 'diary
-                             (org-element-property
-                              :type (org-element-property :scheduled el))))
+	          (sexp? (eq 'diary (org-element-property :type stamp)))
 	          ;; SCHEDULE is the scheduled date for the entry.  It is
 	          ;; either the bare date or the last repeat, according
 	          ;; to `org-agenda-prefer-last-repeat'.
@@ -6607,7 +6592,7 @@ scheduled items with an hour specification like [h]h:mm."
 	       (throw :skip nil))
 	     (save-excursion
                (goto-char (org-element-begin el))
-	       (let* ((category (org-get-category))
+	       (let* ((category (org-get-category (org-agenda--planning-entry el tick)))
                       (effort (save-match-data
                                 (or (get-text-property (point) 'effort)
                                     (org-element-property (intern (concat ":" (upcase org-effort-property))) el))))
@@ -6661,7 +6646,7 @@ scheduled items with an hour specification like [h]h:mm."
 			          (todayp 'org-scheduled-today)
 			          (t 'org-scheduled)))
 		      (habitp (and habitp (org-habit-parse-todo (org-element-begin el))))
-		      (warntime (org-entry-get (point) "APPT_WARNTIME" 'selective)))
+		      (warntime (org-entry-get (org-agenda--planning-entry el tick) "APPT_WARNTIME" 'selective)))
 	         (org-add-props item props
 		   'undone-face face
 		   'face (if donep 'org-agenda-done face)

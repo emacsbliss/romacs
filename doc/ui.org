@@ -859,8 +859,18 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
   one is: the display wraps and aligns it in each.  =romacs-measure= says how
   wide it gets.
 - What is selected is the item at point, else the next.  Nothing stores it.
-  It is outlined, and calmer in a window without the focus.
+  A row in a card has a fill and a bar at its left, a chip or an only row an
+  outline, all calmer in a window without the focus.
   Up and down go by the rows a window has.
+- A command types in the page's field with =romacs-ui-field-read=
+  (=lisp/ui/romacs-ui-field-read.el=), once =romacs-ui-field-reach= says there is
+  one: a minibuffer over the field, drawn as it is, with its candidates under
+  it.  The caller gives the completion table, and functions for the hint of an
+  empty field, the note at its right and the keys, which the header line shows
+  by =romacs-ui-field-keys=.  Another buffer that shows what is found has the
+  field at the same place as the head of its list, by =romacs-ui-field-again=,
+  and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
+  Library do.
 - =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
   =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
   that comes late, =romacs-page-goto-from= moves what was not moved since.

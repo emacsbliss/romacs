@@ -29,17 +29,17 @@
 (defvar-local romacs-media--playlist nil)
 (defvar-local romacs-media--index 0)
 (defvar-local romacs-media--first 0 "The index in the playlist of the first item the player was given.")
-(defvar-local romacs-media--time 0 "Seconds into what plays, or where it is to begin.")
-(defvar-local romacs-media--duration nil "The seconds what plays has, or nil if not known.")
-(defvar-local romacs-media--begin nil "Whether it is still to go to `romacs-media--time'.")
+(defvar-local romacs-media--time 0 "Seconds into what plays, as the player told last.")
+(defvar-local romacs-media--duration nil "The seconds what plays has, or nil while the player told nothing of it.")
+(defvar-local romacs-media--wanted nil
+  "Where in what plays the player is to go, (SECONDS . ASKED), or nil.
+ASKED is when it was asked to, or nil while it is still to be.")
 
-(defvar romacs-media-played-functions nil
-  "Functions told of a file, in the player's buffer, once it plays past nine
-tenths of it.")
-(defvar romacs-media-leave-hook nil
-  "Run in the player's buffer before it leaves an item of a playlist.
-A bookmark made here still is of the item that is left.")
-(defvar-local romacs-media--played nil "Whether `romacs-media-played-functions' were told of what plays.")
+(defvar romacs-media-report-functions nil
+  "Functions told, in the player's buffer, whenever it says where it is: that
+TIME, of DURATION, and HOW: `first' of what it began to play, `paused' or nil.
+A bookmark made here is of that.  They are told nil thrice once it fails, before
+a bookmark can no longer be made.")
 
 (defun romacs-media--track (id)
   (unless (equal id "no") id))
@@ -85,6 +85,8 @@ A bookmark made here still is of the item that is left.")
     (romacs-media--track-at index)
     (romacs-media-bar-close)
     (romacs-media--show "Opening…"))
+  ;; What played before that plays no more.
+  (when (alist-get 'track-error status) (run-hook-with-args 'romacs-media-report-functions nil nil nil))
   (romacs-media--timed (alist-get 'time status) (alist-get 'duration status) (alist-get 'pause status))
   (let ((summary (romacs-media--summary status)))
     (unless (equal summary romacs-media--playback)
@@ -107,20 +109,48 @@ A bookmark made here still is of the item that is left.")
         (romacs-media--show text))))))
 
 (defun romacs-media--timed (time duration &optional paused)
-  "Note that TIME of DURATION has played, first going where it is to begin.
-Going on while PAUSED is no playing."
-  (when (and time duration)
-    (let ((before romacs-media--time))
-      (if (not romacs-media--begin) (setq romacs-media--time time)
-        (setq romacs-media--begin nil)
-        (romacs-media-client-command "seek" (number-to-string romacs-media--time) "absolute"))
-      (setq romacs-media--duration duration)
-      ;; What plays goes on a little at a time.
-      (when (and (not (or romacs-media--played paused)) (> duration 0) (< 0 (- romacs-media--time before) 10) (>= romacs-media--time (* 0.9 duration)))
-        (setq romacs-media--played t)
-        (run-hook-with-args 'romacs-media-played-functions romacs-media--source)))))
+  "Note that the player says it is at TIME of DURATION, or PAUSED there.
+That is no place in what plays while it is still on its way to another."
+  (when (and time duration (romacs-media--there-p time duration))
+    (let ((how (cond ((romacs-media--begins-p time) 'first) (paused 'paused))))
+      (setq romacs-media--time time romacs-media--duration duration)
+      (run-hook-with-args 'romacs-media-report-functions time duration how))))
+
+(defun romacs-media--ended-p ()
+  "Whether what plays has all but ended, as the player told last."
+  (and romacs-media--duration (> romacs-media--time (* 0.98 romacs-media--duration))))
+
+(defun romacs-media--begins-p (time)
+  "Whether what the player tells first of what plays is that it is at TIME.
+From its end back in its first tenth, that plays again."
+  (or (null romacs-media--duration) (and (romacs-media--ended-p) (< time (* 0.1 romacs-media--duration)))))
+
+(defun romacs-media--there-p (time duration)
+  "Whether the player, at TIME of DURATION, is where it is wanted, or at the end
+if that is beyond, asking it to go there once.
+If it isn't after five seconds, it stays where it is: not all can be sent."
+  (pcase romacs-media--wanted
+    ('nil t)
+    (`(,seconds) (romacs-media--seek seconds) nil)
+    (`(,seconds . ,asked)
+     (when (or (< (abs (- time (min seconds duration))) 5) (> (- (float-time) asked) 5)) (setq romacs-media--wanted nil) t))))
+
+(defun romacs-media--seek (seconds)
+  "Ask the player to go to SECONDS, and wait for it to say that it is there."
+  (setq romacs-media--wanted (cons seconds (float-time)))
+  (romacs-media-client-command "seek" (number-to-string seconds) "absolute"))
+
+(defun romacs-media--go (seconds how)
+  "Have the player go to SECONDS, or as many on if HOW is \"relative\", not \"absolute\".
+While it is on its way to another place, or still to be, that is from there."
+  (pcase romacs-media--wanted
+    ('nil (romacs-media-client-command "seek" (number-to-string seconds) how))
+    (`(,there . ,asked)
+     (let ((to (if (equal how "relative") (max 0 (+ there seconds)) seconds)))
+       (if asked (romacs-media--seek to) (setq romacs-media--wanted (list to)))))))
 
 (defun romacs-media--failed (reason)
+  (run-hook-with-args 'romacs-media-report-functions nil nil nil)
   (romacs-media-bar-close)
   (setq romacs-media--surface nil romacs-media--playback nil)
   ;; It has no place to save over the last good one.
@@ -131,7 +161,7 @@ Going on while PAUSED is no playing."
 (defun romacs-media--open (&rest _)
   (romacs-media-bar-close)
   (romacs-media-client-close)
-  (setq romacs-media--surface nil romacs-media--playback nil)
+  (setq romacs-media--surface nil romacs-media--playback nil romacs-media--duration nil)
   (setq-local bookmark-make-record-function #'romacs-media-bookmark-record)
   (when buffer-file-name
     (setq romacs-media--source buffer-file-name)
@@ -152,9 +182,8 @@ Going on while PAUSED is no playing."
     (error (romacs-media--failed (error-message-string err)))))
 
 (defun romacs-media--track-at (index)
-  (when romacs-media--duration (run-hooks 'romacs-media-leave-hook))
-  (setq romacs-media--index index romacs-media--time 0 romacs-media--duration nil romacs-media--begin nil
-        romacs-media--played nil romacs-media--source (aref romacs-media--playlist index))
+  (setq romacs-media--index index romacs-media--time 0 romacs-media--duration nil romacs-media--wanted nil
+        romacs-media--source (aref romacs-media--playlist index))
   (rename-buffer (format "*Media %d/%d · %s*" (1+ index) (length romacs-media--playlist)
                          (file-name-nondirectory romacs-media--source)) t))
 
@@ -188,7 +217,7 @@ Going on while PAUSED is no playing."
   "Seek forward COUNT five-second steps, default one."
   (interactive "p" romacs-media-mode)
   (romacs-media-bar-reveal)
-  (romacs-media-client-command "seek" (number-to-string (* 5 (or count 1))) "relative"))
+  (romacs-media--go (* 5 (or count 1)) "relative"))
 
 (defun romacs-media-seek-backward (&optional count)
   "Seek backward COUNT five-second steps, default one."
@@ -200,7 +229,7 @@ Going on while PAUSED is no playing."
   (interactive (list (read-number "Go to time (seconds): ")) romacs-media-mode)
   (when (< seconds 0) (user-error "Time must be nonnegative"))
   (romacs-media-bar-reveal)
-  (romacs-media-client-command "seek" (number-to-string seconds) "absolute"))
+  (romacs-media--go seconds "absolute"))
 
 (defun romacs-media-volume-up (&optional count)
   "Raise playback volume by COUNT five-point steps, default one."
@@ -409,15 +438,17 @@ PLAYLIST, a list of files, plays from the one at FIRST, or 0."
 ;;;###autoload
 (defun romacs-media-bookmark-record ()
   "A bookmark of what plays and how far it is.
-What has all but ended begins again.  In a playlist `part' is the index of
+What has all but ended begins again.  Until the player said where it is there
+is no `duration', and the time is where it is to begin.  In a playlist `part' is the index of
 what plays and `parts-count' how many there are."
-  (let ((ended (and romacs-media--duration (> romacs-media--time (* 0.98 romacs-media--duration)))))
+  (let ((ended (romacs-media--ended-p)))
     `(,(file-name-nondirectory romacs-media--source)
       (,(if (string-match-p "\\`https?://" romacs-media--source) 'location 'filename) . ,romacs-media--source)
-      (time . ,(if ended 0 romacs-media--time))
-      ,@(and romacs-media--duration (not ended) `((duration . ,romacs-media--duration)))
+      (time . ,(cond (ended 0) (romacs-media--duration romacs-media--time) (t (or (car romacs-media--wanted) 0))))
+      ,@(and romacs-media--duration `((duration . ,romacs-media--duration)))
       ,@(and romacs-media--playlist `((part . ,romacs-media--index) (parts-count . ,(length romacs-media--playlist))))
-      (handler . romacs-media-bookmark-jump))))
+      ;; Made anew, as all of a bookmark is: more is added to its end.
+      ,(cons 'handler #'romacs-media-bookmark-jump))))
 
 ;;;###autoload
 (defun romacs-media-bookmark-jump (bookmark)
@@ -428,12 +459,12 @@ Its `parts', files, are what it is one of: all of them are the playlist."
            (old (current-buffer)) (here (romacs-media--showing source .parts)))
       (set-buffer (or here (romacs-media--player source (not (or .parts .location)) .parts part)))
       (cond ((null here))
-            ((and part (/= part romacs-media--index)) (romacs-media--play-from part))
-            ;; It failed.  One that is being visited opens by itself.
+            ;; One without a picture failed, or is still to open.
+            ((and part (not (and romacs-media--surface (= part romacs-media--index)))) (romacs-media--play-from part))
+            ;; One that is being visited opens by itself.
             ((not (or romacs-media--surface (eq here old))) (romacs-media--open)))
-      (if (and here romacs-media--surface romacs-media--duration) (romacs-media-client-command "seek" (number-to-string time) "absolute")
-        (setq romacs-media--begin (or (and here t) (> time 0))))
-      (setq romacs-media--time time))))
+      (if (and here romacs-media--surface romacs-media--duration) (romacs-media--seek time)
+        (setq romacs-media--wanted (and (or here (> time 0)) (list time)))))))
 
 (defun romacs-media--showing (source parts)
   "The media buffer of SOURCE, or of the playlist PARTS if any, or nil."

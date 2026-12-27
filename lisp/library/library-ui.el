@@ -77,8 +77,6 @@ selected item, `few' under a few results alone, or nil."
   "How long the head over the results is, and what it was drawn of last; or nil.")
 (defvar-local library-ui--told nil "What the preview was drawn of last, or nil for nothing.")
 (defvar-local library-ui--telling nil "Whether the preview shows.")
-(defvar-local library-ui--typed-over nil
-  "What it is typed over (`library-ui--recipe'), while a search is typed.")
 
 (defun library-ui--results-p ()
   "Whether the screen shows what a search finds, and not Home."
@@ -100,7 +98,7 @@ selected item, `few' under a few results alone, or nil."
   "Draw the screen, its windows at PLACES or, without any, at the start.
 What a restart brought back is kept until then, and while a search is typed."
   (if (library-ui--results-p) (library-ui--draw-results places) (library-ui--draw-home places))
-  (unless library-ui--typed-over (romacs-desktop-view-settle))
+  (romacs-desktop-view-settle)
   (force-mode-line-update))
 
 (defvar-local library-ui--uneven nil "Whether what is shown was drawn for uneven windows.")
@@ -168,17 +166,27 @@ What a restart brought back is kept until then, and while a search is typed."
 
 (defun library-ui--update (id)
   "Show what changed (`library-ui--changed') on this screen."
-  (unless (library-ui--refill)
+  (unless (romacs-desktop-view-refill)
     (pcase-let (((cl-struct library-ui--screen results text query source) library-ui--now))
-      (setf (library-ui--screen-facts library-ui--now) nil)
+      ;; That a part is done is no part of the item the preview tells of.
+      (setf (library-ui--screen-facts library-ui--now) nil library-ui--told nil)
       (if (not (and id results source (equal query (library-query text))))
           (library-ui--draw (library-ui--places))
         (setf (library-ui--screen-stored library-ui--now) (library-count-stored query))
         (romacs-rows-changed source (list id))))))
 
+(defun library-ui--heard (id)
+  "Have each screen in sight tell where the item ID now is, as one plays on
+beside it.  The others do once they are shown."
+  (dolist (buffer (buffer-list))
+    (when (and (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'library-ui-mode) (get-buffer-window buffer t))
+      (with-current-buffer buffer (library-ui--update id)))))
+
+(add-hook 'library-left-functions #'library-ui--heard)
+
 (defun library-ui--redraw (&optional anew)
   "Draw the screen in its windows as they are now, from facts read ANEW if so."
-  (unless (library-ui--refill)
+  (unless (romacs-desktop-view-refill)
     (when anew (setf (library-ui--screen-facts library-ui--now) nil))
     (library-ui--draw (library-ui--places))))
 
@@ -269,7 +277,7 @@ has the card there, and among several it is over the one whose item it tells."
   "What to tell of ITEM on a card in a window WIDTH columns wide.
 WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (- width 8))
-                                      `(,@(and (directory-name-p (plist-get item :path)) '((library-ui-episodes . "episodes")))
+                                      `(,@(and (directory-name-p (plist-get item :path)) `((library-ui-episodes . ,(library-ui-parts-noun item))))
                                         (library-ui-cite . "cite") (library-ui-done . "done")
                                         (library-ui-tag . "tag"))
                                       whole)))
@@ -292,7 +300,7 @@ WHOLE is `library-ui-preview-lines''s."
 
 (defun library-ui--reach-search ()
   "Bring the selected window to its start if its search line is out of sight."
-  (unless (library-ui-search-place (selected-window))
+  (unless (romacs-ui-field-place (selected-window))
     (if (library-ui--results-p) (romacs-list-rows-show-first) (library-ui-first))))
 
 (defun library-ui--placeholder ()
@@ -304,31 +312,32 @@ WHOLE is `library-ui-preview-lines''s."
   "Search the Library, from TEXT or what is searched now: what is found
 shows as it is typed, in the place of the search line.
 Quitting, or searching for the same again, shows what was shown, each window
-where it was, with what changed in the Library since."
+where it was, with what changed in the Library since.  While a search is still
+typed over this screen in another window, that is what it shows."
   (interactive nil library-ui-mode)
   (library-ui--read-back)
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
-        (places (library-ui--places)) (outer library-ui--typed-over) (done nil))
+        (places (library-ui--places)) (done nil))
     (cl-flet ((there (function)
                 (lambda (&rest arguments)
                   (when (buffer-live-p screen) (with-current-buffer screen (apply function arguments))))))
       (unwind-protect
-          (progn
-            (setq library-ui--typed-over (romacs-desktop-view-current))
-            (library-ui--reach-search)
-            (let ((text (string-trim
-                         (library-ui-search-read (or text (library-ui--screen-text before))
-                                                 (there #'library-ui--typed) (there #'library-ui--placeholder)))))
-              (unless (equal text (string-trim (library-ui--screen-text before))) (setq done text))))
-        ;; Within another search of this screen, that is still being typed.
-        (funcall (there (lambda () (setq library-ui--typed-over outer))))
-        (unless done (funcall (there #'library-ui--back) before places)))
-      (when done (funcall (there #'library-ui--typed) done nil)))))
+          (romacs-desktop-view-hold
+           (romacs-desktop-view-current)
+           (lambda ()
+             (library-ui--reach-search)
+             (let ((text (string-trim
+                          (library-ui-search-read (or text (library-ui--screen-text before))
+                                                  (there #'library-ui--typed) (there #'library-ui--placeholder)))))
+               (unless (equal text (string-trim (library-ui--screen-text before))) (setq done text)))))
+        (unless done (funcall (there #'library-ui--back) before places))
+        (when done (funcall (there #'library-ui--typed) done nil))
+        (funcall (there #'romacs-ui-field-tell-again))))))
 
 (defun library-ui--back (before places)
   "Show BEFORE, a `library-ui--screen', again, the windows at PLACES; or what
 a restart brought back, if that is still to be shown."
-  (unless (library-ui--refill)
+  (unless (romacs-desktop-view-refill)
     (setf (library-ui--screen-facts before) (library-ui--screen-facts library-ui--now)
           library-ui--now before)
     (library-ui--draw places)))
@@ -404,11 +413,13 @@ a restart brought back, if that is still to be shown."
                                              (format "%s" value))))))
 
 (defun library-ui-open ()
-  "Open the item selected where it was left, or what is selected on Home."
+  "Open the item selected where it was left, or what is selected on Home.
+A show, or another item of many parts, opens on the page of those."
   (interactive nil library-ui-mode)
   (if-let* ((stop (get-text-property (point) 'library-ui-stop)))
       (library-ui--open-stop stop)
-    (library-open (library-ui--id))))
+    (let ((id (library-ui--id)))
+      (if (library-ui-parts-p (library-ui--item)) (library-ui-parts id) (library-open id)))))
 
 (defun library-ui-open-clicked (event)
   "Open what EVENT, a click, is on.  The search line takes no selection."
@@ -432,7 +443,7 @@ a restart brought back, if that is still to be shown."
     (message "The window is too low for the preview")))
 
 (defun library-ui-episodes (id)
-  "List the episodes, lessons or chapters of the item ID, the one selected."
+  "Show the episodes, lessons or chapters of the item ID, the one selected."
   (interactive (list (library-ui--id)) library-ui-mode)
   (library-ui-parts id))
 
@@ -567,7 +578,7 @@ line: the name's icon, lock and box, and the gaps between them.")
 (defun library-ui--header ()
   "The header line: the search once it is out of sight, and the keys to know,
 which are the search's while that is typed."
-  (let ((hints (or (library-ui-search-keys)
+  (let ((hints (or (romacs-ui-field-keys 'library-ui-muted)
                    (romacs-key-hints-after " " (library-ui--keys) 'library-ui-muted))))
     (if-let* ((search (library-ui--header-search hints)))
         (concat " " search "  " hints)
@@ -576,7 +587,13 @@ which are the search's while that is typed."
 (defun library-ui--selection-box (row window)
   "The box of ROW when selected in WINDOW, nil where a search is typed over
 that: its keys are the search's."
-  (unless (eq window (car library-ui-search-reading)) (library-ui-results-box row)))
+  (unless (romacs-ui-field-typed-p window) (library-ui-results-box row)))
+
+(defun library-ui--search-typed ()
+  "Show that this screen's search is typed, or no more."
+  ;; What only a search that has ended says (`library-ui--none').
+  (setq buffer-invisibility-spec (if romacs-ui-field-readings '(t library-ui-search) '(t)))
+  (romacs-list-highlight))
 
 (defun library-ui--none ()
   "What the list says when it has no row, and no search is typed: its keys."
@@ -629,6 +646,7 @@ closed."
               romacs-list-rows-filter-command #'library-ui-filter
               header-line-format '((:eval (library-ui--header))))
   (add-hook 'romacs-list-rows-held-hook #'library-ui--held nil t)
+  (add-hook 'romacs-ui-field-reading-hook #'library-ui--search-typed nil t)
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)
   (add-hook 'post-command-hook #'library-ui--sync nil t)
   (add-hook 'text-scale-mode-hook #'library-ui--redraw nil t)
@@ -652,11 +670,10 @@ closed."
 
 (defun library-ui--recipe ()
   "What a restart keeps of the screen: (SEARCH . ID), SEARCH nil on Home, ID
-the selected item's or nil.  While a search is typed, what it is typed over."
-  (or library-ui--typed-over
-      (if (library-ui--results-p)
-          (cons (string-trim (library-ui--screen-text library-ui--now)) (plist-get (library-ui-results-item) :id))
-        (cons nil (pcase (library-ui-home-stop) (`(card . ,id) id))))))
+the selected item's or nil."
+  (if (library-ui--results-p)
+      (cons (string-trim (library-ui--screen-text library-ui--now)) (plist-get (library-ui-results-item) :id))
+    (cons nil (pcase (library-ui-home-stop) (`(card . ,id) id)))))
 
 (defun library-ui--fill (search id)
   "Show again what SEARCH finds, or Home when it is no text, each window on the
@@ -671,16 +688,11 @@ item ID, or on the first when that is not there any more."
      (if (not results) id
        (when-let* ((id) (key (library-row-key (library-query search) id))) (list id key (/ (library-ui-height) 2) 0))))))
 
-(defun library-ui--refill ()
-  "Whether a restart brought this screen back and it is still to be shown,
-which it is now if it waits for no window.  Not while a search is typed over it."
-  (and (not library-ui--typed-over) (romacs-desktop-view-refill)))
-
 (defun library-ui--read-back ()
-  "`library-ui--refill', also for a window that has it already: what tells it
-of that may have been stopped."
+  "`romacs-desktop-view-refill', also for a window that has it already: what
+tells it of that may have been stopped."
   (when (get-buffer-window nil t) (romacs-desktop-view-claim))
-  (library-ui--refill))
+  (romacs-desktop-view-refill))
 
 (romacs-desktop-view-define 'library-ui-mode
   :save #'library-ui--recipe :fill #'library-ui--fill :refresh #'library-ui-refresh)

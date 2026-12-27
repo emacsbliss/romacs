@@ -72,6 +72,10 @@ SubtreeArray ts_stack_pop_error(Stack *self, StackVersion version);
 // Remove any pending trees from the top of the given version of the stack.
 StackSliceArray ts_stack_pop_pending(Stack *self, StackVersion version);
 
+// Whether the last subtree on the given version of the stack, extras aside, is a `symbol`, or may
+// be one because several paths lead back to it.
+bool ts_stack_may_end_with(const Stack *self, StackVersion version, TSSymbol symbol);
+
 // Remove all trees from the given version of the stack.
 StackSliceArray ts_stack_pop_all(Stack *self, StackVersion version);
 
