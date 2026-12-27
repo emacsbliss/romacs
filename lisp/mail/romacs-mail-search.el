@@ -132,7 +132,7 @@ list is shown."
   "Draw what is as wide as this list's windows are, or as large: its field, what
 is said without rows and, when they are cut to other columns, its rows."
   (romacs-mail-search--draw-field)
-  (when (or (romacs-mail-search--none-p) (and romacs-mail-search--source (romacs-mail-search--fit-columns)))
+  (when (or (romacs-mail-search--none-p) (and romacs-mail-search--source (romacs-mail-search--misfit-p)))
     (romacs-list-rows-redraw)))
 
 (defun romacs-mail-search--reach-field ()
@@ -214,7 +214,6 @@ Until they do, the list is no query's."
                         query (romacs-mail-search--readable) (and terms hits)
                         (lambda (found) (when (eq hits romacs-mail-search--hits) (romacs-rows-changed romacs-mail-search--source found))))))
     (setq romacs-mail-search--shown nil)
-    (romacs-mail-search--fit-columns)
     (romacs-mail-desktop-show-rows source how (lambda (name) (romacs-mail-search--number db thread name)))
     source))
 
@@ -598,22 +597,23 @@ persists in the image, as `romacs-option-save' does."
   (romacs-mail-search-slot-track)
   (add-hook 'romacs-list-highlight-hook (lambda () (when romacs-mail-search--shown (romacs-mail-point-drawn))) nil t)
   (add-hook 'window-size-change-functions #'romacs-mail-search--resized nil t)
+  (add-hook 'window-configuration-change-hook #'romacs-mail-search--reconfigured nil t)
   (add-hook 'text-scale-mode-hook #'romacs-mail-search--fit nil t)
   (romacs-mail-find-track-row))
 
 (put 'romacs-mail-search-mode 'romacs-mail-keep-index-open t)
 (add-hook 'romacs-mail-search-mode-hook #'romacs-mail-find-disable-hl-line)
-(defvar-local romacs-mail-search--fitted nil "What the rows were last cut to, as `romacs-mail-find-buffer-metrics' has it.")
-(defun romacs-mail-search--fit-columns ()
-  "Note the columns this list has for its rows, and their pixels, which change
-alone as its text is zoomed; non-nil when either did."
-  (let ((metrics (romacs-mail-find-buffer-metrics (current-buffer))))
-    (unless (equal metrics romacs-mail-search--fitted)
-      (setq romacs-mail-search--fitted metrics) t)))
+(defun romacs-mail-search--misfit-p ()
+  "Whether the rows are cut to other columns than this list has, or to as many
+of another size, as before its text was zoomed."
+  (not (equal romacs-mail-search--fitted (romacs-mail-find-buffer-metrics (current-buffer)))))
 (defun romacs-mail-search--resized (window)
   "Fit the list in WINDOW, whose size changed, to what that has now."
   (with-current-buffer (window-buffer window)
     (when romacs-mail-search--state (romacs-mail-search--fit))))
+(defun romacs-mail-search--reconfigured ()
+  "Fit this list once a narrower window shows it no more: no size changed then."
+  (when (and romacs-mail-search--source (romacs-mail-search--misfit-p)) (romacs-mail-search--fit)))
 
 ;;; Across a restart
 
@@ -642,7 +642,6 @@ is for something else.  The field stays where it is, over the rows."
     (when (romacs-mail-search-typing-show typing preview)
       (with-current-buffer preview
         (romacs-mail-search--draw-field)
-        (romacs-mail-search--fit-columns)
         (romacs-list-rows-redraw)
         (set-window-start window (point-min) t))
       (romacs-mail-search-typing-refit typing))))

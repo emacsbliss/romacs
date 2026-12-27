@@ -664,11 +664,11 @@ kept readable at CONTRAST."
             (mod (sxhash-equal tag) (length romacs-mail--palette-faces)))))
 
 (defun romacs-mail-tag-dot (tag)
-  "A dot in the colour of TAG."
-  (propertize "●" 'face (romacs-mail-tag-face tag)))
+  "A dot in the colour of TAG: small, a column wide in any font, and not the
+one of an unread mail."
+  (propertize "•" 'face (romacs-mail-tag-face tag)))
 
-(defconst romacs-mail-tag-chip-cols 18
-  "Widest a tag is with its dot: a longer one's name ends in `…'.")
+(defconst romacs-mail-tag-chip-cols 18 "Widest a tag is with its dot: a longer one's name ends in `…'.")
 (defconst romacs-mail--chip-least 5 "Fewest columns a cut tag takes: its dot, a space, two letters, `…'.")
 (defconst romacs-mail--tag-gap "  " "What parts two tags.")
 

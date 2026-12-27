@@ -46,12 +46,9 @@ there."
                        'keymap keymap 'pointer 'hand 'help-echo "Edit this search"))))
 
 (defun romacs-mail-search-field-none ()
-  "What a list without rows says, from its field's left edge on, or from the
-left where it has none, as while that is typed in a prompt."
+  "What a list without rows says, from its field's left edge on."
   (romacs-ui-block (propertize "No matching threads." 'face 'romacs-mail-muted)
-                   :id 'none :pad (list (if (eq romacs-mail-search-typing-over 'prompt) (romacs-ui-space 'l)
-                                          (romacs-ui-space 'l))
-                                        0 0 0)))
+                   :id 'none :pad (list (romacs-ui-space 'l) 0 0 0)))
 
 (defun romacs-mail-search-field--named-p (base width)
   "Whether the name this list's tab has says BASE and is whole beside a header

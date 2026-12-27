@@ -742,20 +742,26 @@ nothing having been searched for that."
         (should (equal (romacs-mail-search-field-tests--field) "*"))
         (should (equal (cdr (romacs-mail-search-field-tests--view)) (cdr before)))))))
 
-;; Red when rows stay cut to the columns the list had before another window came
-;; beside it, their tags then past its edge, or when those it had again after are
-;; not used.
-(ert-deftest romacs-mail-search-field-rows-are-cut-to-the-columns-there-are ()
+;; Red when rows stay cut for a narrower window that shows the list no more, whose
+;; leaving changes no size, or, zoomed, are where the smaller text had them: a
+;; page's columns are then as many.
+(ert-deftest romacs-mail-search-field-rows-are-cut-to-what-shows-them ()
   (romacs-mail-identity-tests--with (list (list "100" "m100" (make-string 200 ?x)))
     (romacs-mail-search-field-tests--list "*")
-    (cl-flet ((shown (columns)
-                (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_) columns)))
-                  (romacs-mail-search--resized (selected-window))
-                  (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
-                  (cl-count ?x (aref (plist-get (car (romacs-list-shown-rows)) :cells) 4)))))
-      (let ((alone (shown 117)))
-        (should (= (- alone 5) (shown 112)))
-        (should (= alone (shown 117)))))))
+    (let ((list (current-buffer)))
+      (cl-flet ((subject () (romacs--run-window-change-functions)
+                         (with-current-buffer list (aref (plist-get (car (romacs-list-shown-rows)) :cells) 4))))
+        (split-window-right 30)
+        (let ((both (cl-count ?x (subject))))
+          (switch-to-buffer (get-buffer-create "*scratch*"))
+          (should (< both (cl-count ?x (subject)))))
+        (switch-to-buffer list)
+        (delete-other-windows)
+        (let* ((before (subject)) (at (text-property-not-all 0 (length before) 'display nil before))
+               (columns (car (romacs-mail-find-buffer-metrics list))))
+          (cl-letf (((symbol-function 'romacs-mail-find-buffer-metrics) (lambda (_) (cons columns 2))))
+            (run-hooks 'text-scale-mode-hook)
+            (should-not (equal (get-text-property at 'display before) (get-text-property at 'display (subject))))))))))
 
 ;; Defect: the field, asked for after a jump to the end, is over threads from the
 ;; middle, and goes out of sight as those before them come.

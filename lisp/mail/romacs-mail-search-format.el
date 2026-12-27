@@ -80,7 +80,7 @@ highlighted excerpt.  Narrow rows give up tags and count for that excerpt."
          (title (romacs-mail-search--subject-and-hit
                  (romacs-mail-find-subject subject unread-p) total text budget narrow char-px))
          (body (concat author (propertize " " 'display `(space :align-to ,(romacs-mail-find-align column char-px))) title
-                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips char-px)) chips))
+                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips-w char-px)) chips))
          (state (romacs-ui-state-slots
                  (list (and unread-p (romacs-mail-glyph 'unread 'romacs-mail-unread-mark))
                        (romacs-mail-find-secondary-mark tags attach))))
@@ -88,6 +88,9 @@ highlighted excerpt.  Narrow rows give up tags and count for that excerpt."
                      :total total :unread unread :tags tags :attach attach :mails (nth 9 raw))))
     (vector id state (propertize (romacs-mail-compact-date newest) 'face 'romacs-mail-date)
             author body chips meta sql-key)))
+
+(defvar-local romacs-mail-search--fitted nil
+  "What this list's rows were last cut to, as `romacs-mail-find-buffer-metrics' has it.")
 
 (defun romacs-mail-search--format-page (page key-fn &optional buf hidden hits)
   "Return PAGE with its `:rows' formatted using KEY-FN for BUF and HIDDEN tags.
@@ -101,6 +104,7 @@ HITS maps a thread id to why it matched."
          (first-key (plist-get page :first))
          ;; Measured as the list shows them.
          (formatted (with-current-buffer (if (buffer-live-p buf) buf (current-buffer))
+                      (setq romacs-mail-search--fitted metrics)
                       (vconcat
                        (seq-map-indexed
                         (lambda (raw idx)

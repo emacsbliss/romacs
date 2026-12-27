@@ -691,11 +691,11 @@ The list is the current buffer."
 the frame's columns, so pixels where the list's font is another."
   (if (memql char-px (list nil (frame-char-width))) columns (list (* columns char-px))))
 
-(defun romacs-mail-find-chips-pad (chips char-px &optional spaces)
-  "Align CHIPS to the right, with SPACES fallback spaces.  CHAR-PX is the font
-cell width: a dot can be wider than that, so CHIPS are measured."
-  (let ((width (if char-px (list (+ (romacs-mail-find-pixel-width chips) char-px)) (1+ (string-width chips)))))
-    (propertize (make-string (or spaces 1) ?\s) 'display `(space :align-to (- right ,width)))))
+(defun romacs-mail-find-chips-pad (width char-px &optional spaces)
+  "Align WIDTH columns of chips to the right, with SPACES fallback spaces.
+CHAR-PX is the font cell width."
+  (propertize (make-string (or spaces 1) ?\s)
+              'display `(space :align-to (- right ,(romacs-mail-find-align (1+ width) char-px)))))
 
 ;;; Hit lines
 

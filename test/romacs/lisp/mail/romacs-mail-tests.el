@@ -1286,7 +1286,7 @@ the one that took its number has its own.")
                     (romacs-mail-format-tags-bounded
                      '("inbox" "unread" "flagged" "replied" "zeta" "alpha" "beta") hidden 16))))
     (should-not (string-match-p "inbox\\|unread\\|flagged\\|replied" tags-str))
-    (should (string-match-p "● alpha" tags-str))
+    (should (string-match-p "• alpha" tags-str))
     ;; No room for zeta: beta gives way so the rest is counted, never lost.
     (should (string-match-p " alpha +\\+2\\'" tags-str)))
   ;; Too narrow for a chip: a count, else nothing.
@@ -1317,7 +1317,7 @@ the one that took its number has its own.")
     (should (<= (string-width authors) 23))
     (should (string-suffix-p "…" authors))
     (should (equal (list (aref row 0) (plist-get meta :thread)) '(7 "m7@example.org")))
-    (should (string-match-p "● work\\'" (substring-no-properties subj)))
+    (should (string-match-p "• work\\'" (substring-no-properties subj)))
     (let ((disp-pos (text-property-not-all 0 (length subj) 'display nil subj)))
       (should disp-pos)
       (should (equal (get-text-property disp-pos 'display subj)
@@ -1799,14 +1799,14 @@ last reply; a selected row lights the rails and branches up to its root."
     ;; Unread is signalled by the filled tree node, not duplicated in the gutter.
     (should-not (string-match-p (concat (romacs-mail-glyph 'unread)) (aref reply 1)))
     ;; Tags not on every message chip at the right edge; state/common tags do not.
-    (should (string-match-p "\\`╰─● ▸ 1 Side topic · Side\\. +● project\\'" (substring-no-properties (aref side 4))))
+    (should (string-match-p "\\`╰─● ▸ 1 Side topic · Side\\. +• project\\'" (substring-no-properties (aref side 4))))
     ;; The chips sit at the window's right edge, whatever the graph's width.
     (let* ((cell (aref side 4))
            (pad (seq-find (lambda (i) (eq (car-safe (get-text-property i 'display cell)) 'space))
                           (number-sequence 0 (1- (length cell)))))
            (chips (substring cell (next-single-property-change pad 'display cell))))
       (should (equal (get-text-property pad 'display cell) `(space :align-to (- right ,(1+ (string-width chips))))))
-      (should (string-match-p "\\`● project\\'" (string-trim-left chips))))
+      (should (string-match-p "\\`• project\\'" (string-trim-left chips))))
     (should-not (string-match-p "inbox\\|unread" (substring-no-properties (aref side 4))))
     (let ((at (string-search "Side topic" (aref side 4))))
       (should (memq 'romacs-mail-match (ensure-list (get-text-property at 'face (aref side 4))))))
@@ -1832,16 +1832,16 @@ last reply; a selected row lights the rails and branches up to its root."
 the same order at every width."
   (let ((chips (substring-no-properties
                 (romacs-mail-format-tags-bounded '("a-very-long-list-tag-name" "short") nil 20))))
-    (should (string-match-p "\\`● a-very.*… +\\+1\\'" chips))
+    (should (string-match-p "\\`• a-very.*… +\\+1\\'" chips))
     (should (<= (string-width chips) 20)))
   (let ((chips (substring-no-properties
                 (romacs-mail-format-tags-bounded '("a-long-tag-name" "alpha") nil 16))))
-    (should (string-match-p "\\`● a-lo.*… +\\+1\\'" chips))
+    (should (string-match-p "\\`• a-lo.*… +\\+1\\'" chips))
     (should-not (string-match-p "alpha" chips))
     (should (<= (string-width chips) 16)))
   (let ((chips (substring-no-properties
                 (romacs-mail-format-tags-bounded '("b-long-tag-name" "c-long-tag-name" "alpha") nil 22))))
-    (should (string-match-p "\\`● alpha +● b-.*… +\\+1\\'" chips))
+    (should (string-match-p "\\`• alpha +• b-.*… +\\+1\\'" chips))
     (should (<= (string-width chips) 22)))
   ;; Wide enough: all of them, in order.
   (let ((chips (substring-no-properties

@@ -231,7 +231,7 @@ each CHAR-PX wide."
                  (romacs-mail-truncate-width snippet body-room))))
     (if show-chips
         (concat lead body
-                (romacs-mail-find-chips-pad chips char-px (max 2 (- room lead-w (string-width body) chips-w)))
+                (romacs-mail-find-chips-pad chips-w char-px (max 2 (- room lead-w (string-width body) chips-w)))
                 chips)
       (concat lead body))))
 
