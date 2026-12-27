@@ -384,15 +384,21 @@ ID is as `romacs-ui-card's.  Ends in a newline."
 ;;;; A page's
 
 (defconst romacs-ui-spaces '((xs . 6) (s . 8) (m . 12) (l . 16) (xl . 24))
-  "The pixels of each space a page has between and inside its boxes.")
-
-(defun romacs-ui-space (name)
-  "The pixels of the space NAME, of `romacs-ui-spaces'."
-  (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name)))
+  "The pixels of each space a page has between and inside its boxes, beside
+text of the frame's size.")
 
 (defun romacs-ui-zoom ()
   "The steps this buffer's text is larger than the frame's (`text-scale-set')."
   (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
+
+(defun romacs-ui-zoomed (pixels)
+  "PIXELS beside text of the frame's size, as many times larger as this buffer's
+text is: as its font has it, and not as it was asked for."
+  (if (= (romacs-ui-zoom) 0) pixels (round (* pixels (default-font-width)) (frame-char-width))))
+
+(defun romacs-ui-space (name)
+  "The pixels of the space NAME, of `romacs-ui-spaces', in this buffer's text."
+  (romacs-ui-zoomed (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name))))
 
 (defun romacs-ui-field (line id around &optional columns)
   "LINE, a whole one, as a field to type in, a box that ID names.
@@ -418,9 +424,10 @@ UNIT is how wide a column of the text is and MARGINS what is kept free after
 it, all as `:align-to' has them.  One that is too long wraps."
   (concat (propertize "· " 'display `(space :align-to (- right (,(string-width note) . ,unit) ,@margins))) note))
 
-(defconst romacs-ui-row-room '(14 . 4)
+(defun romacs-ui-row-room ()
   "The pixels a row of a card keeps free inside its outline, (SIDES . ENDS).
-An icon is drawn up to two past its place, and stands clear of it by the rest.")
+An icon is drawn up to two past its place, and stands clear of it by the rest."
+  (cons (romacs-ui-zoomed 14) (romacs-ui-space 'xs)))
 
 (defun romacs-ui-rows-card (id)
   "The `romacs-block' of a card, which ID names, of rows (`romacs-ui-inner-row').
@@ -432,20 +439,34 @@ Their boxes stand in from its edge a little, on all sides alike."
 keeps free around its text.  In FACE, with a bar in the face RAIL at its left,
 the box over all of that for an overlay: it keeps none, so nothing moves."
   ;; Each has a surface, the card's: that of an overlay lies where it is.
-  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :rail rail) (list :pad romacs-ui-row-room))))
+  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :rail rail) (list :pad (romacs-ui-row-room)))))
 
 (defun romacs-ui-only-row (id &optional face)
   "The `romacs-block' of a card that is the row ID alone, with the room that one
 of more rows has.  In FACE it is the box over that for an overlay: the outline
 of the row is the card's own."
-  (pcase-let ((room (romacs-ui-space 'xs)) (`(,sides . ,ends) romacs-ui-row-room))
+  (pcase-let ((room (romacs-ui-space 'xs)) (`(,sides . ,ends) (romacs-ui-row-room)))
     (apply #'romacs-ui-box :id id :radius 10 :face (or face 'romacs-ui-surface) :edge t
            (unless face (list :pad (cons (+ room sides) (+ room ends)))))))
 
+(defun romacs-ui-chip-gap ()
+  "The pixels between two chips, which a space parts: as wide as that."
+  (default-font-width))
+
 (defun romacs-ui-item-chip (id face &optional edge)
   "The `romacs-block' of the chip ID, something to open, in FACE and outlined
-with EDGE.  It keeps clear of those on the rows over and under it."
-  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3) :gap '(0 . 4)))
+with EDGE.  It is one piece, with room around its text, and as far from those on
+the rows over and under it as from the next one, after a space.  Its corners get
+smaller with its text, and not larger."
+  (romacs-ui-box :id id :face face :edge edge :radius (min 9 (romacs-ui-zoomed 9)) :extent 'inline
+                 :pad (cons (romacs-ui-space 's) (romacs-ui-space 'xs)) :gap (list 0 (romacs-ui-chip-gap) 0 0)))
+
+(defun romacs-ui-over-chip (chip id face)
+  "The box ID in FACE, outlined, for an overlay over CHIP, a
+`romacs-ui-item-chip': as large and as round, and with no room of its own, so
+nothing moves."
+  (romacs-ui-box :id id :face face :edge t :radius (plist-get (cdr chip) :radius) :extent 'inline
+                 :bleed (plist-get (cdr chip) :pad)))
 
 ;;;; Rows
 

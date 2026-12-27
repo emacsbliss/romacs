@@ -173,7 +173,7 @@ Both encodings use the same request id and turn uuid."
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
          (turn-uuid nil))
-    (romacs-agent--decorate-input-record record request)
+    (romacs-agent--decorate-input-record record request (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'switch))
     (let ((wire (if (functionp compact) (funcall compact record)
                   (let* ((body (if brief (concat brief (car prompt)) (car prompt)))
                          (romacs-agent--message-images images)

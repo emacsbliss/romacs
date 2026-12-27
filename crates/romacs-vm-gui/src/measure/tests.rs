@@ -15,6 +15,7 @@ mod elements;
 mod fontification;
 mod line_move;
 mod motion;
+mod pages;
 mod prefixes;
 mod publication;
 mod region;

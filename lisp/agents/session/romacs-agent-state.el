@@ -451,7 +451,10 @@ A new run can be the first evidence that the earlier supervisor died."
         ;; A cleared conversation has no brief to carry.
         (romacs-agent-brief session) (let ((brief (plist-get event :brief)))
                                        (and (stringp brief) (not (string-empty-p brief)) brief))
-        (romacs-agent-renewing session) (or (plist-get event :seq) t)))
+        (romacs-agent-renewing session)
+        (if-let* ((harness (plist-get event :harness)))
+            (append (list :harness harness) (plist-get event :selection))
+          t)))
 
 (defun romacs-agent--apply-event (session event)
   "Apply a public EVENT to SESSION."
