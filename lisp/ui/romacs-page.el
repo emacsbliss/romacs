@@ -512,14 +512,15 @@ When RETURNING to the page, start over if the selected item is gone."
         (progn (set-window-start window (now (cadr view)) t) (romacs-page--put window point))
       (romacs-page-start window))))
 
-(defun romacs-page-leave (&optional window)
+(defun romacs-page-leave (&optional window keep)
   "Remember WINDOW, or all shown windows before another view takes the page.
-A search can bring its field into sight before replacing the page."
+With KEEP, retain views saved before bringing a search field into sight,
+even if the field reader has already closed."
   (when (romacs-page-shown-p)
     (romacs-page--live-views)
     (dolist (pane (if window (list window) (get-buffer-window-list nil nil t)))
       (when (and (eq (window-buffer pane) (current-buffer))
-                 (not (and (romacs-ui-field-typed-p pane) (assq pane romacs-page--left))))
+                 (not (and (or keep (romacs-ui-field-typed-p pane)) (assq pane romacs-page--left))))
         (setf (alist-get pane romacs-page--left) (romacs-page-view pane))))
     (when romacs-page--left
       (add-hook 'window-configuration-change-hook #'romacs-page--live-views nil t)

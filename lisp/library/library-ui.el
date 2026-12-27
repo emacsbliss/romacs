@@ -122,10 +122,10 @@ Return nil if it is one already."
     (romacs-page-mode)
     t))
 
-(defun library-ui--leave-home ()
-  "Have the screen be a list again, if it is a page, with nothing in it."
+(defun library-ui--leave-home (keep)
+  "Switch from Home to an empty list.  KEEP preserves pre-search views."
   (when romacs-page-mode
-    (romacs-page-leave)
+    (romacs-page-leave nil keep)
     (romacs-page-mode -1)
     (setq-local line-spacing library-ui--spacing)
     (let ((inhibit-read-only t)) (with-silent-modifications (erase-buffer)))))
@@ -144,8 +144,9 @@ as it was left, or the start, or from there the card of an item, its id."
   (when (stringp places) (romacs-page-goto-from (romacs-page-places) 'continue (cons 'card places))))
 
 (defun library-ui--draw-results (places)
-  "Draw what the search finds now, its windows at PLACES."
-  (library-ui--leave-home)
+  "Draw results at PLACES.  With `left', keep the views saved before the
+search and show results from the start."
+  (library-ui--leave-home (eq places 'left))
   (cl-symbol-macrolet ((query (library-ui--screen-query library-ui--now))
                        (source (library-ui--screen-source library-ui--now)))
     ;; None while it fails: what the query says is not what the rows before are of.
@@ -154,7 +155,7 @@ as it was left, or the start, or from there the card of an item, its id."
           source (library-ui-results-source query)
           (library-ui--screen-stored library-ui--now) (library-count-stored query))
     (setq library-ui--headed nil)
-    (romacs-list-rows-show source nil places)
+    (romacs-list-rows-show source nil (unless (eq places 'left) places))
     ;; No row was found yet, or the list would have said how many.
     (unless library-ui--headed (library-ui--draw-head nil))))
 
@@ -340,9 +341,8 @@ WHOLE is `library-ui-preview-lines''s."
     (cond ((or (romacs-desktop-view-recipe) (not (equal search before)))
            (setf (library-ui--screen-text library-ui--now) text)
            (setf (library-ui--screen-results library-ui--now) (not (string-empty-p search)))
-           (if (library-ui--results-p) (library-ui--draw)
-             (library-ui--facts t)
-             (library-ui--draw 'left)))
+           (unless (library-ui--results-p) (library-ui--facts t))
+           (library-ui--draw 'left))
           ((library-ui--results-p)
            (setf (library-ui--screen-text library-ui--now) text
                  (library-ui--screen-query library-ui--now) (library-query text))
