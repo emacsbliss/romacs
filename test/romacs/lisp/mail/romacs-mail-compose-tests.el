@@ -139,5 +139,37 @@
                                                  (get-buffer-window (current-buffer))
                                                  (current-buffer))))))))
 
+(ert-deftest romacs-mail-first-draft-auto-saves ()
+  "The first mail draft in an empty home creates the auto-save directory and saves."
+  (require 'romacs-defaults)
+  (ert-with-temp-directory home :suffix "-mail-home"
+    (let* ((process-environment (cons (concat "HOME=" home) process-environment))
+           (user-emacs-directory (expand-file-name ".romacs/" home))
+           (directory (expand-file-name "auto-save/" user-emacs-directory))
+           (message-auto-save-directory (expand-file-name "Mail/drafts/" home))
+           (romacs-mail-accounts '(("me" :address "me@example.org" :name "Me")))
+           (was romacs-defaults-mode))
+      (unwind-protect
+          (progn
+            (when was (romacs-defaults-mode -1))
+            (mapc #'custom-reevaluate-setting romacs-defaults--session-options)
+            (romacs-defaults-mode 1)
+            (should-not (file-exists-p directory))
+            (save-window-excursion
+              (romacs-mail-compose "ann@example.org" "Plans")
+              (unwind-protect
+                  (let ((file buffer-auto-save-file-name))
+                    (should (string-prefix-p directory file))
+                    (message-goto-body)
+                    (insert "Keep this draft")
+                    (do-auto-save t t)
+                    (should (file-readable-p file))
+                    (with-temp-buffer
+                      (insert-file-contents file)
+                      (should (search-forward "Keep this draft" nil t))))
+                (let ((kill-buffer-query-functions nil)) (kill-buffer)))))
+        (romacs-defaults-mode -1)
+        (when was (romacs-defaults-mode 1))))))
+
 (provide 'romacs-mail-compose-tests)
 ;;; romacs-mail-compose-tests.el ends here

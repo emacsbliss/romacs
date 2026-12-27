@@ -6387,7 +6387,8 @@ Two messages can start in the same second."
     ;; Save the draft in a regular file in `message-auto-save-directory',
     ;; with a time-based suffix so that several drafts can coexist.
     (setq buffer-file-name (message--free-draft-name))
-    (setq buffer-auto-save-file-name (make-auto-save-file-name))
+    (let ((auto-save-visited-file-name nil))
+      (auto-save-mode 1))
     (clear-visited-file-modtime)
     (setq buffer-file-coding-system message-draft-coding-system)))
 
