@@ -7696,6 +7696,18 @@ buffer position at the beginning of an entry and PATH is a list
 of strings describing the outline path for that entry, in reverse
 order.")
 
+(defun org--outline-path-heading (heading &optional element)
+  "Clean HEADING for an outline path, using ELEMENT or the headline at point."
+  (let ((title (if heading
+                   (org-trim
+                    (org-link-display-format
+                     (replace-regexp-in-string
+                      "\\[[0-9]+%\\]\\|\\[[0-9]+/[0-9]+\\]" "" heading)))
+                 "")))
+    (if (org-element-property :commentedp (or element (org-element-at-point)))
+        (replace-regexp-in-string (format "^%s[ \t]*" org-comment-string) "" title)
+      title)))
+
 (defun org--get-outline-path-1 (&optional use-cache)
   "Return outline path to current headline.
 
@@ -7706,17 +7718,10 @@ optional argument USE-CACHE is non-nil, make use of a cache.  See
 Assume buffer is widened and point is on a headline."
   (or (and use-cache (cdr (assq (point) org-outline-path-cache)))
       (let ((p (point))
-	    (heading (let ((case-fold-search nil))
-		       (looking-at org-complex-heading-regexp)
-		       (if (not (match-end 4)) ""
-			 ;; Remove statistics cookies.
-			 (org-trim
-			  (org-link-display-format
-			   (replace-regexp-in-string
-			    "\\[[0-9]+%\\]\\|\\[[0-9]+/[0-9]+\\]" ""
-			    (match-string-no-properties 4))))))))
-        (when (org-element-property :commentedp (org-element-at-point))
-          (setq heading (replace-regexp-in-string (format "^%s[ \t]*" org-comment-string) "" heading)))
+            (heading (org--outline-path-heading
+                      (let ((case-fold-search nil))
+                        (looking-at org-complex-heading-regexp)
+                        (match-string-no-properties 4)))))
 	(if (org-up-heading-safe)
 	    (let ((path (cons heading (org--get-outline-path-1 use-cache))))
 	      (when use-cache

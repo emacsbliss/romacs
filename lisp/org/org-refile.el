@@ -30,6 +30,8 @@
 
 (require 'org)
 
+(defvar org-romacs-engine--read-only-cache-map)
+
 (declare-function org-inlinetask-remove-END-maybe "org-inlinetask" ())
 
 (defgroup org-refile nil
@@ -270,6 +272,38 @@ When `org-refile-use-cache' is nil, just return POS."
 			   org-refile-cache))))
       (and set (org-refile-cache-check-set set) set)))))
 
+(defun org-refile--map-targets (desc re func)
+  "Call FUNC with the heading and optional path of each target in DESC matching RE."
+  (if (and org-refile-use-outline-path
+           (not org-refile-target-verify-function)
+           (or (eq desc t) (eq (car desc) :maxlevel))
+           (fboundp 'org-romacs-engine--active-p)
+           (org-romacs-engine--active-p)
+           (org-romacs-engine--cache-empty-p))
+      ;; These selectors include all ancestors.  Keep only the open subtrees.
+      (let ((org-romacs-engine--read-only-cache-map t) path)
+        (org-element-cache-map
+         (lambda (el)
+           (goto-char (org-element-begin el))
+           (while (and path (<= (caar path) (point))) (pop path))
+           (looking-at org-complex-heading-regexp)
+           (let ((heading (match-string-no-properties 4)))
+             (push (cons (org-element-end el) (org--outline-path-heading heading el)) path)
+             (when heading (funcall func heading (nreverse (mapcar #'cdr path)))))
+           nil)
+         :granularity 'headline :next-re re :fail-re re))
+    (while (re-search-forward re nil t)
+      (forward-line 0)
+      (let ((case-fold-search nil))
+        (looking-at org-complex-heading-regexp))
+      (let ((begin (point)) (heading (match-string-no-properties 4)))
+        (when (and (or (not org-refile-target-verify-function)
+                       (funcall org-refile-target-verify-function))
+                   heading)
+          (funcall func heading (and org-refile-use-outline-path (org-get-outline-path t t))))
+        ;; The verification function may have moved point.
+        (when (= (point) begin) (end-of-line))))))
+
 (defun org-refile-get-targets (&optional default-buffer)
   "Produce a table with refile targets."
   (let ((case-fold-search nil)
@@ -363,35 +397,21 @@ When `org-refile-use-cache' is nil, just return POS."
 			       (list (buffer-name
 				      (buffer-base-buffer))))
 			      (_ nil))))
-		  (while (re-search-forward descre nil t)
-		    (forward-line 0)
-		    (let ((case-fold-search nil))
-		      (looking-at org-complex-heading-regexp))
-		    (let ((begin (point))
-			  (heading (match-string-no-properties 4)))
-		      (unless (or (and
-				   org-refile-target-verify-function
-				   (not
-				    (funcall org-refile-target-verify-function)))
-				  (not heading))
-		        (let ((re (format org-complex-heading-regexp-format
-					  (regexp-quote heading)))
-			      (target
-			       (if (not org-refile-use-outline-path)
-                                   (org-link-display-format heading)
-			         (mapconcat
-				  #'identity
-				  (append
-				   base
-				   (mapcar (lambda (s) (replace-regexp-in-string
-						        "/" "\\/" s nil t))
-					   (org-get-outline-path t t)))
-				  "/"))))
-			  (push (list target f re (org-refile-marker (point)))
-			        tgs)))
-		      (when (= (point) begin)
-		        ;; Verification function has not moved point.
-		        (end-of-line))))))))
+                  (org-refile--map-targets
+                   desc descre
+                   (lambda (heading path)
+                     (let ((re (format org-complex-heading-regexp-format
+                                       (regexp-quote heading)))
+                           (target
+                            (if (not org-refile-use-outline-path)
+                                (org-link-display-format heading)
+                              (mapconcat #'identity
+                                         (append base
+                                                 (mapcar (lambda (s)
+                                                           (replace-regexp-in-string "/" "\\/" s nil t))
+                                                         path))
+                                         "/"))))
+                       (push (list target f re (org-refile-marker (point))) tgs))))))))
 	    (when org-refile-use-cache
 	      (org-refile-cache-put tgs (buffer-file-name) descre))
 	    (setq targets (append tgs targets))))))
