@@ -15,7 +15,7 @@
 > [!WARNING]
 > **Romacs is not a replacement for GNU Emacs.** It feels like Emacs because I like Emacs. Your config and packages may not work here.
 >
-> The plan is to never leave. If a computer can do it, I want to do it in Romacs, whether that's simulating a galaxy, exploring a brain scan or playing Doom. Write it in any language and use Elisp as the glue. It also edits text, if you're into that.
+> The plan is to never leave. If a computer can do it, I want to do it in Romacs, whether that's simulating a galaxy, exploring a brain scan or playing Sekiro. Write it in any language and use Elisp as the glue. It also edits text, if you're into that.
 
 <p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://romacs.org/extensions">Extensions</a> · <a href="etc/manual.org">Manual</a> · <a href="doc/benchmarks.md">Benchmarks</a></p>
 
@@ -35,13 +35,15 @@ Agents can also hand work to each other. Have Claude Code write a patch and Code
 
 Write an extension in whatever language suits the job and connect it to Romacs with Elisp.
 
-[![Freedoom running in a Romacs buffer](https://romacs.org/screenshots/romacs-doom.png)](https://romacs.org/screenshots/romacs-doom.png)
+[![Sekiro running in a Romacs buffer beside its Elisp keybindings](https://raw.githubusercontent.com/romacs-org/romacs-game-host/e703221d331cd2244a28e9514b5ff6a2163450a4/docs/sekiro.png)](https://raw.githubusercontent.com/romacs-org/romacs-game-host/e703221d331cd2244a28e9514b5ff6a2163450a4/docs/sekiro.png)
 
-[Doom](https://github.com/romacs-org/romacs-doom) is a C program drawing into a buffer. The controls are Elisp, so you can rebind them in the middle of a fight.
+[romacs-game-host](https://github.com/romacs-org/romacs-game-host) lets you launch Steam games from the Romacs Library and change their controls in Elisp while playing.
+
+Feel free to bind `C-d` to deflect. Or have your agent deflect for you.
 
 [Jabber](https://github.com/romacs-org/romacs-jabber) keeps your XMPP connections alive in Elixir. The roster and chat buffers are Elisp. Whatever stupid thing you evaluate in `*scratch*`, you stay connected.
 
-Here's [the protocol](doc/external-surfaces.org) for drawing into a buffer, in case you want to beat me to `M-x elden-ring`.
+Here's [the protocol](doc/external-surfaces.org) for drawing into a buffer.
 
 ## Under the hood
 
