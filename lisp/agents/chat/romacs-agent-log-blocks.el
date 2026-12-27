@@ -548,19 +548,18 @@ its call, in place of those shown before."
         (when-let* ((pos (romacs-agent-log--live-position selection under (length shown))))
           (set-marker (mark-marker) pos))))))
 
-(defun romacs-agent-log--tool (event)
-  "Draw tool EVENT: its call as it starts, its output under it as it ends."
+(defun romacs-agent-log--tool (event block)
+  "Draw tool EVENT for BLOCK, nil before the call opens."
   (pcase (plist-get event :state)
     ('started (romacs-agent-log--tool-started event))
     ((or 'completed 'failed)
-     (let ((block (romacs-agent-log--block (plist-get event :id))))
-       (when romacs-agent-log--current
-         (remhash (plist-get event :id) romacs-agent-log--current)
-         (when (zerop (hash-table-count romacs-agent-log--current))
-           (setq romacs-agent-log--current nil)))
-       (if (and block (not (romacs-agent-log-call-ended block)))
-           (romacs-agent-log--tool-ended block event)
-         (romacs-agent-log--tool-unseen event))))))
+     (when romacs-agent-log--current
+       (remhash (plist-get event :id) romacs-agent-log--current)
+       (when (zerop (hash-table-count romacs-agent-log--current))
+         (setq romacs-agent-log--current nil)))
+     (if (and block (not (romacs-agent-log-call-ended block)))
+         (romacs-agent-log--tool-ended block event)
+       (romacs-agent-log--tool-unseen event)))))
 
 (defun romacs-agent-log--work-apart ()
   "Have a blank line between words, the agent's or a quote's, and work it
@@ -693,12 +692,10 @@ SUBAGENT progress belongs to the live view."
                                            (plist-get event :summary))))
                    (concat ": " summary))))))))
 
-(defun romacs-agent-log--task (session event)
-  "Draw SESSION's task EVENT, what work under a call says
-of itself, under that call; with its call gone, at the end.  Its work
-over, a call already ended closes; one still running closes as it ends."
-  (let* ((block (romacs-agent-log--task-block event))
-         (state (plist-get event :state))
+(defun romacs-agent-log--task (session event block)
+  "Draw SESSION's task EVENT under BLOCK or at the end if it is gone.
+When the task ends, close an ended call or wait for its result."
+  (let* ((state (plist-get event :state))
          (subagent (or (plist-get event :subagent)
                        (and block (romacs-agent-log--block-subagent block))
                        (plist-get (romacs-agent-ui-worker session (plist-get event :id)) :subagent)))
@@ -717,6 +714,17 @@ over, a call already ended closes; one still running closes as it ends."
       (if (romacs-agent-log-call-ended block)
           (romacs-agent-log--close-block block)
         (setf (romacs-agent-log-call-task-ended block) t)))))
+
+(defun romacs-agent-log--draw-call (session event)
+  "Draw SESSION's tool or task EVENT.  Return the ID of a call opened or closed.
+A task can identify its call by task ID alone and outlive its tool result."
+  (let* ((task (eq (plist-get event :type) 'task))
+         (block (if task (romacs-agent-log--task-block event)
+                  (romacs-agent-log--block (plist-get event :id))))
+         (id (if block (romacs-agent-log-call-id block) (plist-get event :id))))
+    (if task (romacs-agent-log--task session event block)
+      (romacs-agent-log--tool event block))
+    (unless (eq (null block) (null (romacs-agent-log--block id))) id)))
 
 (defun romacs-agent-log--tool-output (event)
   "Draw EVENT, output a call streams as it runs, under its call; before

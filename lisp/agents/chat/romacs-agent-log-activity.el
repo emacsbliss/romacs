@@ -425,13 +425,6 @@ Dead or stale entries are pruned."
        (romacs-ui-on-block text (append (romacs-ui-card-look nil :id id)
                                         (list :pad (cons (romacs-agent-log-activity--pad) 0))))))))
 
-(defun romacs-agent-log-activity--call-start (worker)
-  "Where WORKER's call opens, if its harness gave it a call in this chat."
-  (when-let* ((call (romacs-agent-log--block worker))
-              (start (romacs-agent-log-call-start call))
-              ((eq (marker-buffer start) (current-buffer))))
-    start))
-
 (defun romacs-agent-log-activity--line-text (row)
   "The sealed line of ROW, for insertion or replacement."
   (let* ((tool (plist-get row :tool))
@@ -440,7 +433,7 @@ Dead or stale entries are pruned."
                  (romacs-agent-log-activity--thread-line row))))
     (unless (eq group 'Commands)
       (put-text-property 0 (length line) 'romacs-agent-log-worker (romacs-agent-log-activity--id row) line)
-      (when (or (not tool) (romacs-agent-log-activity--call-start tool))
+      (when (or (not tool) (romacs-agent-log--call-start tool))
         (add-text-properties 0 (length line)
                              (list 'keymap romacs-agent-log-worker-map 'mouse-face 'highlight 'pointer 'hand) line)))
     (romacs-agent-log-activity--field group line)))
@@ -733,6 +726,22 @@ when EWOC deletes and reinserts that row."
       (when (and pos (/= pos (window-point win))) (set-window-point win pos))))
   (romacs-list-highlight))
 
+(defun romacs-agent-log-activity--refresh-nodes (nodes)
+  "Redraw NODES without disturbing the windows on the activity."
+  (let ((saved (romacs-agent-log-activity--anchors)))
+    (save-excursion
+      (dolist (node nodes)
+        (romacs-agent-log-activity--redraw node (nth 3 (ewoc-data node)))))
+    (when saved (romacs-agent-log-activity--restore saved))))
+
+(defun romacs-agent-log-activity-call-changed (id)
+  "Refresh a live subagent's link when its call ID appears or closes."
+  (when-let* ((romacs-agent-log-activity--nodes)
+              (node (gethash id romacs-agent-log-activity--nodes))
+              ((plist-get (nth 3 (ewoc-data node)) :subagent)))
+    (romacs-agent-log--writing
+      (romacs-agent-log-activity--refresh-nodes (list node)))))
+
 (defun romacs-agent-log-activity-set (session at)
   "Show SESSION's active workers at AT, inside a chat write."
   (let* ((crew (romacs-agent-crew session)) (version (if crew (romacs-agent-crew-version crew) 0))
@@ -779,11 +788,7 @@ Whether any is at work, so that this is to be asked again."
                        (romacs-agent-log-activity--show-news node now)))))
                romacs-agent-log-activity--nodes))
     (when stale
-      (let ((saved (romacs-agent-log-activity--anchors)))
-        (save-excursion
-          (dolist (node stale)
-            (romacs-agent-log-activity--redraw node (nth 3 (ewoc-data node)))))
-        (when saved (romacs-agent-log-activity--restore saved)))
+      (romacs-agent-log-activity--refresh-nodes stale)
       (romacs-agent-log-foot-keep-down))
     working))
 

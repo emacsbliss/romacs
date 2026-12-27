@@ -444,11 +444,13 @@ the session."
       (if-let* ((child (romacs-agent-get (cdr worker))))
           (romacs-agent-show child)
         (user-error "That delegated thread is no longer available"))
-    (if-let* ((start (romacs-agent-log-activity--call-start worker)))
+    (if-let* ((start (romacs-agent-log--call-start worker)))
         (let ((head (romacs-agent-log-work-at start)))
           (unless (= start head) (romacs-agent-log-work-toggle head))
           (romacs-sides-jump start))
-      (when-let* ((at (romacs-agent-log-activity--resolve (list worker 0 t)))) (goto-char at)))))
+      (if (equal worker (romacs-agent-log-activity--at-point))
+          (user-error "This subagent has no tool call in this chat")
+        (when-let* ((at (romacs-agent-log-activity--resolve (list worker 0 t)))) (goto-char at))))))
 
 (defun romacs-agent-log-copy-job-unit ()
   "Copy the full unit name from the watched job row at point."
@@ -531,13 +533,22 @@ When MODE is one of those symbols, set it directly."
     buffer))
 
 (defun romacs-agent-log-worker-click (event)
-  "Visit the thread or subagent clicked in EVENT."
+  "Visit a worker only if EVENT releases the button on the worker pressed."
   (declare (completion ignore))
   (interactive "e" romacs-agent-log-mode)
-  (posn-set-point (event-start event))
-  (romacs-agent-log-open))
-
-(keymap-set romacs-agent-log-worker-map "<mouse-1>" #'romacs-agent-log-worker-click)
+  (let* ((pos (cadr event))
+         (window (posn-window pos))
+         (buffer (and (window-live-p window) (window-buffer window)))
+         (at (and (not (posn-area pos)) (posn-point pos)))
+         (worker (and buffer (integerp at) (get-text-property at 'romacs-agent-log-worker buffer)))
+         (shown (list window buffer)))
+    (if (memq 'down (event-modifiers event))
+        (when worker
+          (romacs-gesture-hold event worker shown)
+          (mouse-drag-region event))
+      (when (romacs-gesture-choose-p event worker worker shown)
+        (posn-set-point pos)
+        (romacs-agent-log--visit-worker worker)))))
 
 (defun romacs-agent-log-open ()
   "Open the work, worker, earlier turns, journal, reasoning, tool or link at point."
@@ -676,18 +687,6 @@ it out."
 
 ;;; Keys and mode
 
-(defun romacs-agent-log--typing-command (command)
-  "Yield COMMAND to a modal navigation map, including on approval rows."
-  (unless (romacs-agent-log--navigating-p) command))
-
-(defun romacs-agent-log--text-key (map key command)
-  "Bind KEY in text-property MAP, yielding printable keys to navigation."
-  (keymap-set map key
-              (if (or (= (length key) 1) (equal key "SPC")
-                      (equal key "<remap> <self-insert-command>"))
-                  `(menu-item "" ,command :filter romacs-agent-log--typing-command)
-                command)))
-
 (dolist (binding
          '(("<remap> <self-insert-command>" . romacs-agent-log-type)
            ("<remap> <yank>" . romacs-agent-log-yank-to-composer)
@@ -709,6 +708,8 @@ it out."
            ("g" . romacs-agent-log-composer)))
   (romacs-agent-log--text-key romacs-agent-log-transcript-map (car binding) (cdr binding)))
 
+(keymap-set romacs-agent-log-worker-map "<down-mouse-1>" #'romacs-agent-log-worker-click)
+(keymap-set romacs-agent-log-worker-map "<mouse-1>" #'romacs-agent-log-worker-click)
 (romacs-agent-log--text-key romacs-agent-log-plan-map "y" #'romacs-agent-log-proceed)
 
 (dolist (binding
