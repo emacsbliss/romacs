@@ -173,5 +173,48 @@
       (should (equal (plist-get misc :resume-command) "claude --resume x"))
       (should-not (plist-get misc :resume-directory)))))
 
+(ert-deftest romacs-term-events-batch-survives-early-exits ()
+  "A throw, error or quit in one terminal event still applies the rest
+of the batch in order and lets the exit propagate outward."
+  (let ((b1 (generate-new-buffer " *term-1*"))
+        (b2 (generate-new-buffer " *term-2*"))
+        (b3 (generate-new-buffer " *term-3*")))
+    (unwind-protect
+        (progn
+          (dolist (buf (list b1 b2 b3))
+            (with-current-buffer buf (setq-local romacs-term-session 7)))
+          (dolist (how '(throw quit error))
+            (let* ((seen nil)
+                   (queued (list (cons b1 '(:status (:state working)))
+                                 (cons b2 '(:status (:state blocked)))
+                                 (cons b3 '(:status (:state done)))))
+                   (romacs-term-status-change-functions
+                    (list (lambda (_old new)
+                            (push (cons (current-buffer) (plist-get new :state)) seen)
+                            (when (eq (current-buffer) b1)
+                              (cond ((eq how 'throw) (throw 'top-level 'left))
+                                    ((eq how 'quit) (signal 'quit nil)))))))
+                   (orig-update (symbol-function 'force-mode-line-update)))
+              (cl-letf (((symbol-function 'romacs--term-drain-events)
+                         (lambda () (prog1 queued (setq queued nil))))
+                        ((symbol-function 'force-mode-line-update)
+                         (lambda (&optional all)
+                           (funcall orig-update all)
+                           (when (and (eq how 'error) (eq (current-buffer) b1))
+                             (error "boom")))))
+                (pcase how
+                  ('throw (should (eq (catch 'top-level (romacs-term--on-events)) 'left)))
+                  ('quit (should (eq (condition-case nil (progn (romacs-term--on-events) nil) (quit 'quitted))
+                                     'quitted)))
+                  ('error (should-error (romacs-term--on-events) :type 'error))))
+              (should (equal (nreverse seen)
+                             (if (eq how 'error)
+                                 (list (cons b2 'blocked) (cons b3 'done))
+                               (list (cons b1 'working) (cons b2 'blocked) (cons b3 'done)))))
+              (should (eq (plist-get (buffer-local-value 'romacs-term-program-status b3) :state) 'done)))))
+      (kill-buffer b1)
+      (kill-buffer b2)
+      (kill-buffer b3))))
+
 (provide 'romacs-term-events-tests)
 ;;; romacs-term-events-tests.el ends here
