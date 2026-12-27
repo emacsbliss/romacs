@@ -319,22 +319,52 @@
       (should (equal (browse-url url t) (list url t))))))
 
 (ert-deftest romacs-browser-private-late-prompt ()
-  "Reject released and dead owners before claims, but allow never-owned pages."
+  "Reject prompts after retry, release or death, but allow never-owned pages."
   (romacs-browser-private-tests--pages
     (let* ((buffer (romacs-browser-private "about:blank"))
            (page romacs-browser-page)
            (romacs-browser-dialogs--queue nil) (romacs-browser-dialogs--asking t)
            claimed answered
            (romacs-browser-dialogs-claim-functions (list (lambda (id _) (push id claimed) nil))))
-      (kill-buffer buffer)
-      (puthash 2 buffer romacs-browser--buffers)
       (cl-letf (((symbol-function 'romacs-browser-answer)
                  (lambda (id ok &optional _) (push (list id ok) answered))))
-        (dolist (id (list page 2 3))
+        (cl-letf (((symbol-function 'romacs-browser-page-state)
+                   (lambda (_) '(:dead t :url "https://private.example/"))))
+          (romacs-browser-reload))
+        (romacs-browser--deliver page 'prompt '(:type prompt :prompt 1))
+        (romacs-browser--deliver page 'closed nil)
+        (should (eq (romacs-browser-page-buffer romacs-browser-page) buffer))
+        (kill-buffer buffer)
+        (puthash 3 buffer romacs-browser--buffers)
+        (dolist (id '(2 3 4))
           (romacs-browser--deliver id 'prompt (list :type 'prompt :prompt id))))
-      (should (equal claimed '(3)))
-      (should (equal answered '((2 nil) (1 nil))))
-      (should (equal (mapcar #'car romacs-browser-dialogs--queue) '(3))))))
+      (should (equal claimed '(4)))
+      (should (equal answered '((3 nil) (2 nil) (1 nil))))
+      (should (equal (mapcar #'car romacs-browser-dialogs--queue) '(4))))))
+
+(ert-deftest romacs-browser-private-popup-alert-before-closed ()
+  "A vanished private popup cannot announce its alert between batches."
+  (romacs-browser-private-tests--pages
+    (let* ((romacs-browser--events nil)
+           (romacs-browser-dialogs--queue nil) (romacs-browser-dialogs--timer nil)
+           (batches '(((9 popup :popup-page 10 :private t)
+                       (10 prompt :prompt 1 :type alert :message "Secret"))
+                      ((10 prompt-gone :prompt 1) (10 closed))))
+           claimed asked logged answered
+           (romacs-browser-dialogs-claim-functions (list (lambda (id _) (push id claimed) nil)))
+           (romacs-browser-dialogs-ask-function
+            (lambda (id plist) (push id asked) (romacs-browser-dialogs-ask id plist))))
+      (cl-letf (((symbol-function 'romacs-browser-page-state) #'ignore)
+                ((symbol-function 'romacs-browser--take-events) (lambda () (pop batches)))
+                ((symbol-function 'romacs-browser-answer)
+                 (lambda (id ok &optional _) (push (list id ok) answered)))
+                ((symbol-function 'message) (lambda (&rest args) (push args logged))))
+        (let ((romacs-browser-dialogs--asking t)) (romacs-browser--deliver-batch))
+        (let ((noninteractive nil)) (romacs-browser-dialogs--next))
+        (romacs-browser--deliver-batch))
+      (should (equal (list claimed asked logged) '(nil nil nil)))
+      (should (equal answered '((1 nil))))
+      (should-not (romacs-browser--released-page-p 10)))))
 
 (ert-deftest romacs-browser-private-synchronous-refusal ()
   "Repeated synchronous refusals leave no orphan browser buffers."
