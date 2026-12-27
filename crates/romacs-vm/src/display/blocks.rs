@@ -104,7 +104,12 @@ impl Vm {
         if self.boxless(buffer) || !self.keeps_room(window, buffer, &seen(shown))? { return Ok(()); }
         let mut reader = self.block_reader(window, buffer)?;
         reader.part = Part::Room;
-        let found = self.pieces(&mut reader, shown)?;
+        let mut found = self.pieces(&mut reader, shown)?;
+        // Zero-room boxes affect a query only by separating vertical gaps.
+        // Without any, leave them out before sorting and projecting the pieces.
+        if !found.iter().any(|piece| piece.look.room.gap.top != 0 || piece.look.room.gap.bottom != 0) {
+            found.retain(|piece| piece.look.room != BoxRoom::default());
+        }
         shown.blocks = self.shown_blocks(&reader, found, shown)?;
         Ok(())
     }

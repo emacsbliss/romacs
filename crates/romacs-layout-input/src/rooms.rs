@@ -120,19 +120,20 @@ impl Rooms {
         starts.sort_unstable();
         starts.dedup();
         let mut rooms = Self { lines: Vec::with_capacity(starts.len()), outside: vec![Sides::default(); blocks.len()], inline };
-        let (mut to_come, mut on) = (lined.iter().peekable(), Vec::<&Lined>::new());
+        let mut to_come = lined.iter().peekable();
+        let mut here = Vec::<&Lined>::new();
+        let mut ended = Vec::new();
         for line in starts {
-            let (ended, mut here): (Vec<_>, Vec<_>) = on.drain(..).partition(|block| block.after <= line);
+            ended.clear();
+            here.retain(|&block| {
+                if block.after <= line { ended.push(block); }
+                block.after > line
+            });
             while let Some(block) = to_come.next_if(|block| block.first <= line) { here.push(block); }
             let shared = shared_gap(&ended, &here, line);
-            let less = |mut sides: Sides| { sides.top = sides.top.saturating_sub(shared); sides };
-            rooms.lines.push((line, less(added(&here, line, u8::MAX))));
-            for block in here.iter().filter(|block| block.first == line || block.last == line) {
-                let outside = less(added(&here, line, block.block.depth).and(own_gap(&here, line, block.block.depth)));
-                let kept = &mut rooms.outside[block.at];
-                *kept = kept.with(block.at_line(line, outside), u16::max);
-            }
-            on = here;
+            here.sort_unstable_by_key(|block| block.block.depth);
+            let sides = line_sides(&here, line, shared, &mut rooms.outside);
+            rooms.lines.push((line, sides));
         }
         rooms
     }
@@ -219,24 +220,26 @@ fn lined<'a>(at: usize, block: &'a Block, text: &str) -> Lined<'a> {
     Lined { at, block, first: line_start(block.bytes.start), second: next_line(block.bytes.start), last: line_start(end), after: next_line(end) }
 }
 
-/// The room those of BLOCKS that nest less than DEPTH add to LINE: the most
-/// of any at each depth, as two may share a line.
-fn added(blocks: &[&Lined], line: usize, depth: u8) -> Sides {
-    let mut nested: Vec<(u8, Sides)> = vec![];
-    for block in blocks.iter().filter(|block| block.block.depth < depth) {
-        let adds = block.adds(line);
-        match nested.iter_mut().find(|(depth, _)| *depth == block.block.depth) {
-            Some((_, most)) => *most = most.with(adds, u16::max),
-            None => nested.push((block.block.depth, adds)),
+/// Walk LINE from the outside in. Boxes at one depth share the largest
+/// gap there, and add the largest combined padding and gap to deeper boxes.
+fn line_sides(blocks: &[&Lined], line: usize, shared: u16, outside: &mut [Sides]) -> Sides {
+    let less = |mut sides: Sides| { sides.top = sides.top.saturating_sub(shared); sides };
+    let mut total = Sides::default();
+    for level in blocks.chunk_by(|a, b| a.block.depth == b.block.depth) {
+        let mut gap = Sides::default();
+        let mut adds = Sides::default();
+        for block in level {
+            gap = gap.with(block.at_line(line, block.block.room.gap), u16::max);
+            adds = adds.with(block.adds(line), u16::max);
         }
+        let inset = less(total.and(gap));
+        for block in level.iter().filter(|block| block.first == line || block.last == line) {
+            let kept = &mut outside[block.at];
+            *kept = kept.with(block.at_line(line, inset), u16::max);
+        }
+        if level[0].block.depth < u8::MAX { total = total.and(adds); }
     }
-    nested.into_iter().fold(Sides::default(), |all, (_, sides)| all.and(sides))
-}
-
-/// The gap that a box of BLOCKS at DEPTH has at LINE, the most of any there: one
-/// that only paints, over the text of one that keeps room, has the gap of that.
-fn own_gap(blocks: &[&Lined], line: usize, depth: u8) -> Sides {
-    blocks.iter().filter(|block| block.block.depth == depth).fold(Sides::default(), |most, block| most.with(block.at_line(line, block.block.room.gap), u16::max))
+    less(total)
 }
 
 /// What the gap under the ENDED blocks and the one over those of HERE that
