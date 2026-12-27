@@ -16,6 +16,10 @@ use romacs_store::Typed;
 /// shortcut so short lines incur no tree descent or cache churn.
 const COLUMN_PREFIX_MIN_BYTES: usize = 256;
 
+/// A screen of 50 wrapped rows at 160 four-byte characters per row.
+/// Larger jumps use the forward walk, which skips printable ASCII chunks.
+const MAX_RETREAT_BYTES: usize = 32 * 1024;
+
 /// Count BYTES scanned by `TextBody::column_range` (test builds only).
 #[inline]
 fn note_column_scanned_bytes(bytes: usize) {
@@ -68,21 +72,22 @@ fn retreat_column(
     stop: Option<&crate::quit::NativeStop>,
 ) -> Result<PrefixReuse> {
     let fallback = PrefixReuse::Continue(prefix.start, 0);
-    let mut origin = None;
-    let mut delta = 0;
-    for (slice, _) in text.chunks(end..prefix.end).map_err(|_| "index out of range")? {
-        if stop.is_some_and(crate::quit::NativeStop::due) {
-            return Ok(PrefixReuse::Stopped);
-        }
-        let Slice::Utf8(s) = slice else { return Ok(fallback); };
-        if origin.is_none() && s.as_bytes().contains(&b'\t') {
-            let Some(width) = width_since_tab(text, end, rule) else { return Ok(fallback) };
-            origin = Some(width);
-        }
-        note_column_scanned_bytes(s.len());
-        let start = origin.unwrap_or(0);
-        delta = rule.advance(start + delta, s) - start;
+    if stop.is_some_and(crate::quit::NativeStop::due) {
+        return Ok(PrefixReuse::Stopped);
     }
+    let chunks = || text.chunks(end..prefix.end).map_err(|_| "index out of range");
+    let mut origin = 0;
+    if chunks()?.any(|(s, _)| matches!(s, Slice::Utf8(s) if s.as_bytes().contains(&b'\t'))) {
+        let Some(width) = width_since_tab(text, end, rule) else { return Ok(fallback) };
+        origin = width;
+    }
+    let mut column = origin;
+    for (slice, _) in chunks()? {
+        let Slice::Utf8(s) = slice else { return Ok(fallback); };
+        note_column_scanned_bytes(s.len());
+        column = rule.advance(column, s);
+    }
+    let delta = column - origin;
     Ok(prefix.column.checked_sub(delta).map_or(fallback, PrefixReuse::Done))
 }
 
@@ -263,9 +268,7 @@ impl TextBody {
             }
             return Ok(PrefixReuse::Continue(prefix.end, prefix.column));
         }
-        // A single wrapped row can be hundreds of UTF-8 bytes. Walk
-        // the shorter side of the cached column, regardless of encoding.
-        if prefix.end - r_end > r_end - prefix.start {
+        if prefix.end - r_end > MAX_RETREAT_BYTES.min(r_end - prefix.start) {
             return Ok(PrefixReuse::Continue(prefix.start, 0));
         }
         let result = retreat_column(self.store.text(), prefix, r_end, rule, stop)?;

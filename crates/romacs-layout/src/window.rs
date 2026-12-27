@@ -115,14 +115,11 @@ impl<'a> Pass<'a> {
         while self.seen.len() <= n {
             if !self.lines.next(&mut self.view, &mut self.table, kept.faces, kept.fonts)? { return Ok(None); }
             let seen = see(&self.view, self.snapshot, &mut self.slots, kept)?;
-            // Keep the first line when the window begins deep in its
-            // tail, but never displace a cached point line on the way.
-            let point = self.snapshot.point_byte;
-            if (seen.start..=seen.end).contains(&point)
+            // Remember a visible tail only if this window start has no
+            // hint. Crossing a blank line must not evict the paragraph.
+            if (seen.start..=seen.end).contains(&self.snapshot.point_byte)
                 || self.seen.is_empty() && seen.end - seen.start >= Publication::MIN
-                    && kept.cache.published(self.snapshot).is_none_or(|hit| {
-                        hit.window_start != self.snapshot.start_byte || !(hit.start..=hit.end).contains(&point)
-                    })
+                    && kept.cache.published(self.snapshot).is_none_or(|hit| hit.window_start != self.snapshot.start_byte)
             {
                 kept.cache.publish(self.snapshot, seen.key, self.from, seen.start..seen.end, &self.view.indexes);
             }

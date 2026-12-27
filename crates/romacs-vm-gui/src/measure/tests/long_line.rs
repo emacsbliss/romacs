@@ -694,6 +694,19 @@ fn published_motion_reads_no_long_line_after_paint() {
         for sample in ["ab", "αλφάβητο", "café界😀"] {
             check_published_motion(h, reads, twin, sample);
         }
+        // The window starts in a long tail. A visit to the blank
+        // line must not evict the paragraph we are about to re-enter.
+        h.eval(r#"(progn (erase-buffer) (insert (make-string 6000 ?a) "\n\n" (make-string 12000 ?b))
+            (goto-char 6003) (set-window-start nil 5801))"#);
+        h.paint();
+        assert_eq!(h.eval("(progn (vertical-motion -1) (point))"), "6002");
+        h.paint();
+        assert_eq!(h.eval("(progn (vertical-motion 1) (point))"), "6003");
+        reads.set(0);
+        twin.agrees(&h.eval("(list (vertical-motion 1) (point))"), "re-entered paragraph");
+        if !twin.is_twin() {
+            assert!(reads.get() <= 2, "re-entering the paragraph read {} bytes", reads.get());
+        }
     });
 }
 
