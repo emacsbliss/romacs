@@ -321,3 +321,49 @@ fn horizontal_scroll_keeps_the_first_tile_under_its_cursor() {
     let hit = h.eval(&format!("(posn-point (posn-at-x-y {x} {y}))"));
     assert_eq!((here, hit), (format!("({x} . {y})"), h.eval("(point)")));
 }
+
+fn laid_blocks(h: &mut Hosted) -> Vec<romacs_display_protocol::frame_glyphs::TextBlock> {
+    h.paint();
+    let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let (frame, _) = h.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot), 1, None).unwrap();
+    frame.blocks.as_ref().clone()
+}
+
+/// Real Lisp `(romacs-block :extent tile ... :rule (FACE . SHARE))` paints a
+/// lower-edge progress bar clipped inside each tile's rounded box, preserves
+/// anonymous face plists for both hairlines and shares, and rejects malformed
+/// rules without painting.
+#[test]
+fn tile_rule_progress_light_parses_shares_plists_and_rejects_malformed() {
+    let mut h = hosted_with(Some((640, 320)));
+    h.eval(r##"(progn
+      (delete-other-windows) (erase-buffer)
+      (defface tile-card '((t :background "#20242c" :foreground "#607080")) "")
+      (defface tile-accent '((t :foreground "#40a0ff")) "")
+      (setq word-wrap t truncate-lines nil)
+      (insert (propertize "Card A\n" 'romacs-block '(romacs-block :id a :extent tile :face tile-card :radius 10 :rule (tile-accent . 0.42))))
+      (insert (propertize "Card B\n" 'romacs-block '(romacs-block :id b :extent tile :face tile-card :edge t :radius 10 :rule ((:foreground "#ff0000") . 0.75))))
+      (put-text-property 1 (point-max) 'romacs-tiles '(:min 16 :gap 12 :rows 1 :pad (8 . 6)))
+      (goto-char 1) (set-window-start nil 1))"##);
+    let blocks = laid_blocks(&mut h);
+    let (cards, bars): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|b| b.depth == 0);
+    assert_eq!((cards.len(), bars.len()), (2, 2));
+    for ((card, bar), (share, edged)) in cards.iter().zip(&bars).zip([(0.42_f32, false), (0.75, true)]) {
+        assert!((bar.bounds.width - card.bounds.width * share).abs() < 0.05, "{bar:?} vs {card:?}");
+        assert!((bar.bounds.y - (card.bounds.bottom() - 3.0)).abs() < 0.05);
+        assert!((bar.bounds.height - 3.0).abs() < 0.05);
+        assert_eq!(bar.within, Some(romacs_display_protocol::RoundBox { bounds: card.bounds, radius: card.radius, edge: edged }));
+    }
+    // Anonymous face plist without a share remains a hairline rule.
+    h.eval(r##"(progn (erase-buffer)
+      (insert (propertize "Row\n" 'romacs-block '(romacs-block :face tile-card :rule (:foreground "#ff0000")))))"##);
+    let hairline = laid_blocks(&mut h);
+    assert_eq!(hairline.len(), 2);
+    assert!(hairline[1].bounds.height < 0.1 && (hairline[1].bounds.width - hairline[0].bounds.width).abs() < 0.05);
+    // Malformed shares draw nothing and keep no room on the room pass.
+    for bad in ["(tile-accent . 1.5)", "(tile-accent . -0.1)", "(tile-accent . \"bad\")", "(nil . 0.5)"] {
+        h.eval(&format!(r#"(progn (erase-buffer)
+          (insert (propertize "Bad\n" 'romacs-block '(romacs-block :face tile-card :pad 8 :rule {bad}))))"#));
+        assert!(laid_blocks(&mut h).is_empty(), "malformed :rule {bad} must draw nothing");
+    }
+}

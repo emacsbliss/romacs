@@ -72,6 +72,10 @@ pub struct RoundBox {
 }
 
 impl TextBlock {
+    /// Past any nested box's depth: hairlines, column dividers, and lower-edge
+    /// progress bars.
+    pub const RULE_DEPTH: u8 = 8;
+
     /// What shows of the box; none outside its text area.
     #[must_use]
     pub fn shown(&self) -> Option<Rect> {
