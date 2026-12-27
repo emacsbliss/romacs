@@ -43,6 +43,26 @@
         (funcall end)
         (should (equal exits '(nil t)))))))
 
+;; Its answers are keys, so a question with no window strands the text.
+(defvar romacs-gui-pending)
+(defvar romacs-gui-quit-requested)
+(ert-deftest romacs-server-a-closed-window-comes-back-to-ask-about-unsaved-text ()
+  (unless (fboundp 'romacs-gui-quit) (load "romacs-startup" nil t))
+  (dolist (visible '(nil t))
+    (with-temp-buffer
+      (setq buffer-file-name (expand-file-name "unsaved" temporary-file-directory))
+      (insert "text")
+      (let ((romacs-server-exit-with-last-frame t) (romacs-gui-pending nil) (romacs-gui-quit-requested nil)
+            (shown visible) (shows 0))
+        (cl-letf (((symbol-function 'romacs--native-window)
+                   (lambda (action) (when (eq action 'show) (setq shown t shows (1+ shows))) shown)))
+          (should-not (romacs-server-window-closed))
+          (should romacs-gui-pending)
+          ;; Showing a visible window would raise it.
+          (should (= shows (if visible 0 1)))
+          (romacs-gui-answer-no))
+        (set-buffer-modified-p nil)))))
+
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
   (let ((id 7) (params (romacs-agent-rpc-object "save" "ask")) held replies questions)
     (cl-letf (((symbol-function 'romacs--native-window)
