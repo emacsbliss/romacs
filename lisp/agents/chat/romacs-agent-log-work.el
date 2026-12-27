@@ -722,7 +722,7 @@ the chat's first turn or nil, and what is before any."
           (romacs-agent-log-work-calls under) 0 (romacs-agent-log-work-steps under) 0)
     (dolist (item (nreverse items)) (romacs-agent-log-work--add under item))
     (let ((more (romacs-agent-log-tally-join (romacs-agent-log-work-tally above) tally)) (end (romacs-agent-log-work-end under)))
-      (when (and more (romacs-agent-log-work-done under)) (romacs-agent-log-work--retell under))
+      (when-let* (more (done (romacs-agent-log-work-done under))) (romacs-agent-log-work--retell under done))
       (if end (romacs-agent-log-work--finish under end)
         (setq romacs-agent-log-work--came 'words) (romacs-agent-log-work--keep under))))
   (romacs-agent-log-work--lay-out under))
@@ -772,21 +772,21 @@ which each has in both; those that go on are UNDER's."
   (cl-callf append (romacs-agent-log-work-inputs under) (romacs-agent-log-work-inputs above))
   (cl-callf append (romacs-agent-log-work-unseen under) (romacs-agent-log-work-unseen above)))
 
-(defun romacs-agent-log-work--retell (work)
-  "Say anew what came of WORK, a turn that is over: more is known of it."
+(defun romacs-agent-log-work--retell (work &optional done)
+  "Redraw WORK's outcome at completion DONE when joining pages, or after a late call."
   (let* ((told (seq-find (pcase-lambda (`(,start . ,_)) (eq (get-text-property start 'romacs-agent-log-entry) 'outcome))
                          (romacs-agent-log-work-shows work)))
          (rows (romacs-agent-log-tally-rows (romacs-agent-log-work-tally work) (expand-file-name default-directory))))
     (romacs-agent-log--writing
       (save-excursion
         (if told (progn (goto-char (car told)) (delete-region (point) (cadr told)))
-          (let ((romacs-agent-log--end (romacs-agent-log-work-end work)))
-            (goto-char romacs-agent-log--end)
-            (cond ((romacs-agent-log--blank-p) (backward-char))
-                  ((romacs-agent-log-work-done work) (insert-before-markers (romacs-agent-log--sealed "\n")) (backward-char)))
+          (let ((end (romacs-agent-log-work-end work)))
+            (goto-char end)
+            (cond ((let ((romacs-agent-log--end end)) (romacs-agent-log--blank-p)) (backward-char))
+                  (done (romacs-agent-log--apart-at end)))
             (insert (romacs-agent-log--sealed "\n"))))
         (let ((at (copy-marker (point))))
-          (insert (romacs-agent-log--sealed (romacs-agent-log-work--outcome rows (romacs-agent-log-work-done work))))
+          (insert (romacs-agent-log--sealed (romacs-agent-log-work--outcome rows done)))
           (romacs-agent-log-fit--range (cons at (point)) (romacs-agent-log-fit-known-width))
           (when (< (romacs-agent-log-work-end work) (point)) (set-marker (romacs-agent-log-work-end work) (point)))
           (cl-callf2 delq told (romacs-agent-log-work-shows work))
