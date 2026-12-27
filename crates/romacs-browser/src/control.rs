@@ -8,7 +8,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 
-use romacs_browser_proto::{Push, Request, WATCHED_VERSION};
+use romacs_browser_proto::{PRIVATE_VERSION, Push, Request, WATCHED_VERSION};
 use romacs_record::record::MAX_PAYLOAD;
 use romacs_record::{Decoder, Hello, Record};
 
@@ -114,6 +114,9 @@ impl Receiver {
                 continue;
             }
             if let Ok(Some(request)) = Request::decode(record.kind, &record.payload) {
+                if self.version < PRIVATE_VERSION && matches!(request, Request::OpenPrivate { .. }) {
+                    continue;
+                }
                 if self.version < WATCHED_VERSION {
                     self.implied = implied(&request);
                 }

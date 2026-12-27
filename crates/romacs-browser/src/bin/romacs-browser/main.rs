@@ -32,6 +32,9 @@ mod state;
 mod watch;
 
 use std::ffi::{CString, OsString, c_char};
+use std::fs::File;
+use std::io::{self, Write};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -96,29 +99,50 @@ fn browser(ours: &args::Args, mut cef_argv: Vec<OsString>) -> i32 {
         None => cef_argv.extend(args::HEADLESS.map(OsString::from)),
     }
     widevine(&ours.profile);
+    let mut diagnostics = match isolate_stderr() {
+        Ok(file) => file,
+        Err(error) => {
+            eprintln!("init-failed: cannot isolate Chromium stderr: {error}");
+            return exit::INIT;
+        }
+    };
     let main_args = CefArgs::new(cef_argv);
     if cef::initialize(Some(main_args.get()), Some(&settings(&ours.profile)), Some(&mut HelperApp::new()), null_mut()) != 1 {
-        eprintln!("{}", init_failure(cef::get_exit_code(), &ours.profile));
+        let _ = writeln!(diagnostics, "{}", init_failure(cef::get_exit_code(), &ours.profile));
         return exit::INIT;
     }
     match gui {
-        Some(gui) => run(sender, Some(gui.frames), receiver),
-        None => run(sender, None, receiver),
+        Some(gui) => run(sender, diagnostics, Some(gui.frames), receiver),
+        None => run(sender, diagnostics, None, receiver),
     }
     0
 }
 
+/// Even with logging disabled, CEF sends fatal messages to stderr.
+/// The session saves that stream. Keep a close-on-exec copy for our
+/// diagnostics and give Chromium and its subprocesses a sink.
+fn isolate_stderr() -> io::Result<File> {
+    // HOST(acquisition): preserve the session's diagnostic pipe.
+    let diagnostics = io::stderr().as_fd().try_clone_to_owned()?;
+    // HOST(acquisition): discard native diagnostics that can include page URLs.
+    let sink = File::options().write(true).open("/dev/null")?;
+    // HOST(escape): redirect the helper before Chromium starts its processes.
+    rustix::stdio::dup2_stderr(sink)?;
+    Ok(File::from(diagnostics))
+}
+
 /// Run CEF's loop with the helper's state until the helper ends, then shut
 /// CEF down.
-fn run(sender: control::Sender, frames: Option<romacs_browser::frames::Frames>, receiver: control::Receiver) {
-    state::install(sender, frames);
+fn run(sender: control::Sender, diagnostics: File, frames: Option<romacs_browser::frames::Frames>, receiver: control::Receiver) {
+    state::install(sender, diagnostics, frames);
     let (cef_version, chromium) = abi::versions(ffi::version_info());
     state::with(|helper| helper.push(&Push::Ready { cef: cef_version, chromium, api: abi::API.unsigned_abs() }));
     std::thread::spawn(move || read(receiver));
     cef::run_message_loop();
     let helper = state::remove();
-    if let Some(counts) = helper.as_ref().and_then(|helper| helper.frames.as_ref()).map(|frames| frames.counts) {
-        eprintln!("frames: sent={} acked={} dropped={}", counts.sent, counts.acked, counts.dropped);
+    if let Some(helper) = &helper && let Some(frames) = &helper.frames {
+        let counts = frames.counts;
+        helper.diagnostic(format_args!("frames: sent={} acked={} dropped={}", counts.sent, counts.acked, counts.dropped));
     }
     drop(helper);
     cef::shutdown();
@@ -153,8 +177,8 @@ fn settings(profile: &Path) -> Settings {
         no_sandbox: 0,
         root_cache_path: path(profile),
         cache_path: path(profile),
-        log_file: path(&profile.join("cef.log")),
-        log_severity: LogSeverity::WARNING,
+        log_file: CefString::from("/dev/null"),
+        log_severity: LogSeverity::DISABLE,
         ..Settings::default()
     }
 }
@@ -169,7 +193,7 @@ fn init_failure(code: i32, profile: &Path) -> String {
     if code == cef::sys::cef_resultcode_t::CEF_RESULT_CODE_INVALID_SANDBOX_STATE as i32 {
         return format!("init-failed: the sandbox could not start (CEF result {code})");
     }
-    format!("init-failed: libcef refused to initialise (CEF result {code}); its log is {}", profile.join("cef.log").display())
+    format!("init-failed: libcef refused to initialise (CEF result {code})")
 }
 
 /// CEF's view of a command line: C strings the arguments point into.

@@ -359,7 +359,7 @@ wrap_life_span_handler! {
             })
         }
         fn on_before_popup_aborted(&self, _browser: Option<&mut Browser>, popup_id: ::std::os::raw::c_int) {
-            state::with(|helper| helper.popup_aborted(self.page, popup_id));
+            state::with(|helper| helper.discard_popups(self.page, Some(popup_id)));
         }
         /// A session's page is made inside the call that opens it
         /// (`requests.rs`); a page's popup here.
@@ -369,18 +369,24 @@ wrap_life_span_handler! {
             }
         }
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            let (gone, downloads, quit) = state::with(|helper| {
-                let downloads = helper.close_downloads(self.page);
-                helper.opener_closed(self.page);
-                (helper.closed(self.page), downloads, helper.ending && helper.pages.is_empty())
-            })
-            .unwrap_or_default();
-            crate::prompts::cancel_all(gone.map(|entry| entry.prompts).unwrap_or_default());
-            crate::downloads::cancel_all(downloads);
-            if quit {
-                cef::quit_message_loop();
-            }
+            closed(self.page);
         }
+    }
+}
+
+/// A failed creation needs the same cleanup as CEF's final callback.
+/// Return all handles from the borrow before canceling or releasing any.
+pub fn closed(page: u64) {
+    let (gone, downloads, pending, quit) = state::with(|helper| {
+        let downloads = helper.close_downloads(page);
+        let pending = helper.discard_popups(page, None);
+        (helper.closed(page), downloads, pending, helper.ending && helper.pages.is_empty())
+    }).unwrap_or_default();
+    drop(pending);
+    crate::prompts::cancel_all(gone.map(|entry| entry.prompts).unwrap_or_default());
+    crate::downloads::cancel_all(downloads);
+    if quit {
+        cef::quit_message_loop();
     }
 }
 

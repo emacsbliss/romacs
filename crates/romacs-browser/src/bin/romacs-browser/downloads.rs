@@ -5,6 +5,8 @@
 //! once its page closed: the close cancels the page's downloads, each
 //! pushed as canceled.
 
+use std::rc::Rc;
+
 // cef-rs's wrap macros name its traits and types unqualified.
 use cef::*;
 use romacs_browser_proto::{Ask, Download, DownloadAction, DownloadStatus, Push, prompt::bounded};
@@ -53,7 +55,7 @@ fn download(item: &DownloadItem) -> Download {
 
 /// Cancel PAGE's downloads, which left the state with their page:
 /// CONTROLS, the controls they held.
-pub fn cancel_all(controls: Vec<DownloadItemCallback>) {
+pub fn cancel_all(controls: Vec<Rc<DownloadItemCallback>>) {
     for control in controls {
         control.cancel();
     }
@@ -62,7 +64,7 @@ pub fn cancel_all(controls: Vec<DownloadItemCallback>) {
 impl state::Helper {
     /// PAGE closed: its downloads leave, each said canceled; the controls
     /// they held, for the caller to cancel them outside the borrow.
-    pub fn close_downloads(&mut self, page: u64) -> Vec<DownloadItemCallback> {
+    pub fn close_downloads(&mut self, page: u64) -> Vec<Rc<DownloadItemCallback>> {
         let mut controls = Vec::new();
         for (download, control) in self.downloads.close(page) {
             self.push(&Push::Download { page, download });
@@ -74,7 +76,7 @@ impl state::Helper {
     /// DOWNLOAD of PAGE changed, CONTROL controlling it: push it. The
     /// control it replaces, for the caller to release, and whether to
     /// cancel the download now.
-    fn download_updated(&mut self, page: u64, download: Download, control: Option<DownloadItemCallback>) -> (Option<DownloadItemCallback>, bool) {
+    fn download_updated(&mut self, page: u64, download: Download, control: Option<Rc<DownloadItemCallback>>) -> (Option<Rc<DownloadItemCallback>>, bool) {
         self.push(&Push::Download { page, download: download.clone() });
         self.downloads.updated(page, download, control)
     }
@@ -102,7 +104,7 @@ wrap_download_handler! {
         fn on_download_updated(&self, _browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>,
                                callback: Option<&mut DownloadItemCallback>) {
             let Some(item) = download_item.filter(|item| item.is_valid() != 0) else { return };
-            let (download, control) = (download(item), callback.map(|callback| callback.clone()));
+            let (download, control) = (download(item), callback.map(|callback| Rc::new(callback.clone())));
             let kept = control.clone();
             let (released, cancel) = state::with(|helper| helper.download_updated(self.page, download, kept)).unwrap_or((None, false));
             drop(released);
