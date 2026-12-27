@@ -49,11 +49,12 @@ point, if there is one.  A view that still shows such mail has none.")
 (defvar romacs-mail-query-history nil "Mail queries read.")
 (defvar romacs-mail-tag-history nil "Mail tags read.")
 
-(defun romacs-mail-read-query (prompt &optional initial on-change allow-empty)
+(defun romacs-mail-read-query (prompt &optional initial on-change allow-empty field)
   "Read a mail query with PROMPT, completing each term; INITIAL is its start.
 ON-CHANGE hears the query as it is typed (`romacs-mail-find-read-query'),
-including empty input when ALLOW-EMPTY is non-nil."
-  (romacs-mail-find-read-query prompt initial on-change allow-empty))
+including empty input when ALLOW-EMPTY is non-nil.  FIELD has it typed in
+the field at the top of the selected window."
+  (romacs-mail-find-read-query prompt initial on-change allow-empty field))
 
 (defun romacs-mail-read-tags (prompt candidates)
   "Read tags with PROMPT, completing over CANDIDATES; a leading +/- is dropped."
@@ -363,7 +364,7 @@ has a number, `a.png (2)', when one before it is named so too."
   "Search the threads tagged TAG, read with completion."
   (interactive (list (completing-read "Search tag: " (romacs-mail-known-tags) nil nil nil
                                       'romacs-mail-tag-history)))
-  (romacs-mail-search (concat "tag:" tag)))
+  (romacs-mail-search (romacs-mail-find-term "tag:" tag)))
 
 (defun romacs-mail-saved-search-key (entry)
   "Saved search ENTRY's jump key, when it is one a keyboard can type, else nil."

@@ -79,7 +79,7 @@
 ;; [tab-bar] key binds in the active keymaps (tab_bar_items,
 ;; build_desired_tab_bar_string), which tab-bar.el's keymap filter makes,
 ;; and a click runs the binding of [tab-bar EVENT] with a position whose
-;; column `tab-bar--event-to-item' maps back to an item over the same walk.
+;; column `tab-bar--event-to-item' maps back to an item in the rendered row.
 
 (defun romacs--tab-bar-items ()
   "The tab bar's menu items, (KEY CAPTION BINDING), in their order."
@@ -98,9 +98,16 @@
        map))
     (nreverse items)))
 
+(defvar romacs--tab-bar-rows (make-hash-table :test 'eq :weakness 'key)
+  "Each frame's most recently rendered items, in display order.")
+
 (defun romacs--tab-bar-string ()
   "The tab bar's row: its items' captions, concatenated."
-  (apply #'concat (mapcar (lambda (item) (nth 1 item)) (romacs--tab-bar-items))))
+  (let* ((frame (selected-frame))
+         (items (romacs--tab-bar-items))
+         (row (apply #'concat (mapcar (lambda (item) (nth 1 item)) items))))
+    (puthash frame items romacs--tab-bar-rows)
+    row))
 
 (defun romacs--tab-bar-click (column type)
   "Run the tab bar's binding for a mouse event of TYPE at COLUMN of its row.

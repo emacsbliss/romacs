@@ -591,199 +591,88 @@ or an empty string if none."
      (vc-git-file-type-as-string old-perm new-perm)
      (vc-git-rename-as-string state extra))))
 
-(cl-defstruct (vc-git-dir-status-state
-               (:copier nil)
-               (:conc-name vc-git-dir-status-state->))
-  ;; Current stage.
-  stage
-  ;; List of files still to be processed.
-  files
-  ;; Update function to be called at the end.
-  update-function
-  ;; Hash table of entries for files we've computed so far.
-  (hash (make-hash-table :test 'equal)))
-
-(defsubst vc-git-dir-status-update-file (state filename file-state file-info)
-  (puthash filename (list file-state file-info)
-           (vc-git-dir-status-state->hash state))
-  (setf (vc-git-dir-status-state->files state)
-        (delete filename (vc-git-dir-status-state->files state))))
-
-(defun vc-git-after-dir-status-stage (git-state)
-  "Process sentinel for the various dir-status stages."
-  (let (next-stage
-        (files (vc-git-dir-status-state->files git-state)))
-    ;; First stage is always update-index.
-    ;;   After that, if no commits yet, ls-files-added.
-    ;;   Otherwise (there are commits), diff-index then ls-files-missing.
-    ;;     After ls-files-missing, if FILES non-nil, ls-files-up-to-date.
-    ;;     After ls-files-missing, if FILES     nil, ls-files-conflict.
-    ;; Then always ls-files-unknown.
-    ;; Finally, if FILES non-nil, ls-files-ignored.
-    (goto-char (point-min))
-    (pcase (vc-git-dir-status-state->stage git-state)
-      ('update-index
-       (setq next-stage (if (vc-git--empty-db-p) 'ls-files-added 'diff-index)))
-      ('ls-files-added
-       (setq next-stage 'ls-files-unknown)
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} 0\t\\([^\0]+\\)\0" nil t)
-         (let ((new-perm (string-to-number (match-string 1) 8))
-               (name (match-string 2)))
-           (vc-git-dir-status-update-file
-            git-state name 'added
-            (vc-git-create-extra-fileinfo 0 new-perm)))))
-      ('ls-files-up-to-date
-       (setq next-stage 'ls-files-unknown)
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} \\([0-3]\\)\t\\([^\0]+\\)\0" nil t)
-         (let* ((perm (string-to-number (match-string 1) 8))
-                (state (match-string 2))
-                (name (match-string 3))
-                (file-info (vc-git-create-extra-fileinfo perm perm)))
-           (if (equal state "0")
-               (unless (gethash name (vc-git-dir-status-state->hash git-state))
-                 ;; `diff-index' stage has not produced a more precise info.
-                 (vc-git-dir-status-update-file
-                  git-state name 'up-to-date file-info))
-             ;; `diff-index' assigns `edited' status to conflicted
-             ;; files, so we can't do the above in both cases.
-             (vc-git-dir-status-update-file
-              git-state name 'conflict file-info)))))
-      ('ls-files-conflict
-       (setq next-stage 'ls-files-unknown)
-       ;; It's enough to look for "3" to notice a conflict.
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} 3\t\\([^\0]+\\)\0" nil t)
-         (let ((perm (string-to-number (match-string 1) 8))
-               (name (match-string 2)))
-           (vc-git-dir-status-update-file
-            git-state name 'conflict
-            (vc-git-create-extra-fileinfo perm perm)))))
-      ('ls-files-missing
-       (setq next-stage (if files 'ls-files-up-to-date 'ls-files-conflict))
-       (while (re-search-forward "\\([^\0]*?\\)\0" nil t 1)
-         (vc-git-dir-status-update-file git-state (match-string 1) 'missing
-                                        (vc-git-create-extra-fileinfo 0 0))))
-      ('ls-files-unknown
-       (when files (setq next-stage 'ls-files-ignored))
-       (while (re-search-forward "\\([^\0]*?\\)\0" nil t 1)
-         (vc-git-dir-status-update-file git-state (match-string 1) 'unregistered
-                                        (vc-git-create-extra-fileinfo 0 0))))
-      ('ls-files-ignored
-       (while (re-search-forward "\\([^\0]*?\\)\0" nil t 1)
-         (vc-git-dir-status-update-file git-state (match-string 1) 'ignored
-                                        (vc-git-create-extra-fileinfo 0 0))))
-      ('diff-index
-       ;; This is output from 'git diff-index' without --cached.
-       ;; Therefore this stage compares HEAD and the working tree and
-       ;; ignores the index (cf. git-diff-index(1) "RAW OUTPUT FORMAT").
-       ;; In particular that means it cannot distinguish between
-       ;; `removed' (deletion staged) and `missing' (deleted only in
-       ;; working tree).  Set them all to `removed' and then do
-       ;; `ls-files-missing' as the next stage to possibly change some
-       ;; of those just set to `removed', to `missing'.
-       (setq next-stage 'ls-files-missing)
-       (while (re-search-forward
-               ":\\([0-7]\\{6\\}\\) \\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} [0-9a-f]\\{40,64\\} \\(\\([ADMUT]\\)\0\\([^\0]+\\)\\|\\([CR]\\)[0-9]*\0\\([^\0]+\\)\0\\([^\0]+\\)\\)\0"
-               nil t 1)
-         (let ((old-perm (string-to-number (match-string 1) 8))
-               (new-perm (string-to-number (match-string 2) 8))
-               (state (or (match-string 4) (match-string 6)))
-               (name (or (match-string 5) (match-string 7)))
-               (new-name (match-string 8)))
-           (if new-name                 ; Copy or rename.
-               (if (eq ?C (string-to-char state))
-                   (vc-git-dir-status-update-file
-                    git-state new-name 'added
-                    (vc-git-create-extra-fileinfo old-perm new-perm
-                                                  'copy name))
-                 (vc-git-dir-status-update-file
-                  git-state name 'removed
-                  (vc-git-create-extra-fileinfo 0 0 'rename new-name))
-                 (vc-git-dir-status-update-file
-                  git-state new-name 'added
-                  (vc-git-create-extra-fileinfo old-perm new-perm
-                                                'rename name)))
-             (vc-git-dir-status-update-file
-              git-state name (pcase (string-to-char state)
-                               (?M 'edited)
-                               (?A 'added)
-                               (?C 'added)
-                               (?D 'removed)
-                               (?U 'edited)  ;; FIXME
-                               (?T 'edited)) ;; FIXME
-              (vc-git-create-extra-fileinfo old-perm new-perm)))))))
-    ;; If we had files but now we don't, it's time to stop.
-    (when (and files (not (vc-git-dir-status-state->files git-state)))
-      (setq next-stage nil))
-    (setf (vc-git-dir-status-state->stage git-state) next-stage)
-    (setf (vc-git-dir-status-state->files git-state) files)
-    (if next-stage
-        (vc-git-dir-status-goto-stage git-state)
-      (funcall (vc-git-dir-status-state->update-function git-state)
-               (let ((result nil))
-                 (maphash (lambda (key value)
-                            (push (cons key value) result))
-                          (vc-git-dir-status-state->hash git-state))
-                 result)
-               nil))))
-
-;; Follows vc-git-command (or vc-do-async-command), which uses vc-do-command
-;; from vc-dispatcher.
 (declare-function vc-exec-after "vc-dispatcher" (code &optional okstatus proc))
-;; Follows vc-exec-after.
 (declare-function vc-set-async-update "vc-dispatcher" (process-buffer))
 
-(declare-function vc-dir-maybe-narrow-and-show-more-button "vc-dir")
+(declare-function vc-dir-show-more-button "vc-dir")
 
-(defun vc-git-dir-status-goto-stage (git-state)
-  ;; TODO: Look into reimplementing this using `git status --porcelain=v2'.
+(defun vc-git--dir-entries (status prefix)
+  "Index STATUS entries relative to the subdirectory PREFIX."
+  (let ((entries (make-hash-table :test 'equal)))
+    (pcase-dolist (`(,kind ,xy ,path ,old ,mh ,_mi ,mw . ,_) (plist-get status :files))
+      (let* ((name (string-remove-prefix prefix path))
+             (from (and old (string-remove-prefix prefix old)))
+             (move (and old (if (string-search "R" xy) 'rename 'copy)))
+             (state (cond ((eq kind ??) 'unregistered)
+                          ((eq kind ?!) 'ignored)
+                          ((eq kind ?u) 'conflict)
+                          ((eq (aref xy 1) ?D) 'missing)
+                          ((eq (aref xy 0) ?D) 'removed)
+                          ((or move (string-search "A" xy)) 'added)
+                          (t 'edited)))
+             (before (if (and mh (not (eq state 'missing))) (string-to-number mh 8) 0))
+             (after (if mw (string-to-number mw 8) 0)))
+        (when (eq move 'rename)
+          (puthash from (list from 'removed (vc-git-create-extra-fileinfo 0 0 'rename name)) entries))
+        (puthash name (list name state (vc-git-create-extra-fileinfo before after move from)) entries)))
+    entries))
+
+(defun vc-git--dir-unchanged (entries)
+  "Add tracked paths missing from ENTRIES from this buffer's ls-files."
+  (goto-char (point-min))
+  (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]+ 0\t\\([^\0]+\\)\0" nil t)
+    (let ((perm (string-to-number (match-string 1) 8)) (name (match-string 2)))
+      (unless (gethash name entries)
+        (puthash name (list name 'up-to-date (vc-git-create-extra-fileinfo perm perm)) entries)))))
+
+(defun vc-git--dir-query (files args update read)
+  "Run Git ARGS on FILES in VC-Dir's cancellable buffer.
+READ consumes the output, returning a table or nil while a second
+query runs.  Pass completed entries or a failure message to UPDATE."
+  (erase-buffer)
+  (let* (errors
+         (pipe (make-pipe-process :name " vc-dir stderr" :noquery t :sentinel #'ignore
+                                  :filter (lambda (_ text) (push text errors))))
+         (proc (condition-case err
+                   (apply #'vc-git-command (list (current-buffer) pipe) 'async files args)
+                 (t (delete-process pipe) (signal (car err) (cdr err))))))
+    (set-process-query-on-exit-flag proc nil)
+    (vc-exec-after
+     (lambda ()
+       (let ((result
+              (condition-case err
+                  (if (and (eq (process-status proc) 'exit) (zerop (process-exit-status proc)))
+                      (funcall read)
+                    (vc-git--drain pipe)
+                    (format "Git %s failed: %s" (car args) (string-trim (apply #'concat (nreverse errors)))))
+                (error (error-message-string err)))))
+         (when result
+           (funcall update (if (stringp result) result (hash-table-values result)) nil))))
+     nil proc)))
+
+(defun vc-git-dir-status-files (dir files update-function)
+  "Report Git status relative to DIR to UPDATE-FUNCTION.
+For explicit FILES include ignored and unchanged paths too."
   (require 'vc-dir)
-  (cl-flet ((git-cmd (&rest args)
-              (set-process-query-on-exit-flag
-               (apply #'vc-git-command (current-buffer) 'async args)
-               nil)))
-    (let ((files (vc-git-dir-status-state->files git-state))
-          (allowed-exit 1)
-          (limit vc-dir-process-output-limit))
-      (erase-buffer)
-      (pcase (vc-git-dir-status-state->stage git-state)
-        ('update-index
-         (if files
-             (progn (git-cmd files "add" "--refresh" "--")
-                    ;; git-add exits 128 if some of FILES are untracked;
-                    ;; we can ignore that (bug#79999).
-                    (setq allowed-exit 128))
-           (git-cmd nil "update-index" "--refresh")))
-        ('ls-files-added
-         (git-cmd files "ls-files" "-z" "-c" "-s" "--"))
-        ('ls-files-up-to-date
-         (git-cmd files "ls-files" "-z" "-c" "-s" "--"))
-        ('ls-files-conflict
-         (git-cmd files "ls-files" "-z" "-u" "--"))
-        ('ls-files-missing
-         (git-cmd files "ls-files" "-z" "-d" "--"))
-        ('ls-files-unknown
-         (git-cmd files "ls-files" "-z" "-o" "--exclude-standard" "--"))
-        ('ls-files-ignored
-         (git-cmd files "ls-files" "-z" "-o" "-i" "--directory"
-                  "--no-empty-directory" "--exclude-standard" "--"))
-        ;; --relative added in Git 1.5.5.
-        ('diff-index
-         (git-cmd files "diff-index" "--relative" "-z" "-M" "HEAD" "--")))
-      (vc-run-delayed-success allowed-exit
-        (let ((vc-dir-process-output-limit limit))
-          (vc-dir-maybe-narrow-and-show-more-button
-           "(reported states may be incorrect)")
-          (vc-git-after-dir-status-stage git-state))))))
-
-(defun vc-git-dir-status-files (_dir files update-function)
-  "Return a list of (FILE STATE EXTRA) entries for DIR."
-  ;; Further things that would have to be fixed later:
-  ;; - how to handle unregistered directories
-  ;; - how to support vc-dir on a subdir of the project tree
-  (vc-git-dir-status-goto-stage
-   (make-vc-git-dir-status-state :stage 'update-index
-                                 :files files
-                                 :update-function update-function)))
+  (let* ((real (file-name-as-directory (file-truename dir)))
+         (relative (file-relative-name real (vc-git-root real)))
+         (prefix (if (equal relative "./") "" relative))
+         (limit (and (not files) vc-parent-buffer vc-dir-process-output-limit)))
+    (vc-git--dir-query
+     (or files '("."))
+     (list "status" "--porcelain=v2" "--branch" "--no-ahead-behind" "-z" "--renames"
+           "--ignore-submodules=none" "--untracked-files=all" (and files "--ignored") "--")
+     update-function
+     (lambda ()
+       (let* ((status (or (vc-git--porcelain (buffer-string) t limit)
+                          (error "Incomplete worktree status")))
+              (entries (vc-git--dir-entries status prefix)))
+         (when (plist-get status :limited)
+           (with-current-buffer vc-parent-buffer (vc-dir-show-more-button)))
+         (if (null files) entries
+           (vc-git--dir-query files '("ls-files" "-z" "-s" "--") update-function
+                              (lambda () (vc-git--dir-unchanged entries) entries))
+           nil))))))
 
 (defun vc-git-working-branch ()
   "Return the name of the current branch, or nil if HEAD is detached."

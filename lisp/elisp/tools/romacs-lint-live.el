@@ -78,7 +78,7 @@ only then does it know what the file uses."
                  (setq index (romacs-help-index-then
                               (lambda ()
                                 (when (buffer-live-p buffer)
-                                  (with-current-buffer buffer (when flymake-mode (flymake-start))))))))
+                                  (with-current-buffer buffer (when flymake-mode (romacs-problems-start))))))))
                ;; Without the index, a library may define it.
                (and (hash-table-p index) (not (gethash name index)))))))))
 
@@ -187,7 +187,7 @@ MOVE gives where a range of TEXT is now."
               (range (funcall move beg (plist-get finding :end))))
     (when (equal (plist-get finding :rule) "read")
       (setq range (romacs-lint-live--head (car range))))
-    (flymake-make-diagnostic (current-buffer) (car range) (cadr range)
+    (romacs-problems-diagnostic (current-buffer) (car range) (cadr range)
                              (if (equal (plist-get finding :level) "error") :error :warning)
                              (romacs-lint-live--message
                               finding text (or (nth 2 range) (buffer-substring-no-properties (car range) (cadr range)))))))

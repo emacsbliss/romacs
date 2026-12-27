@@ -79,8 +79,7 @@ pub(super) fn configure(vm: &mut Vm) {
     }
     if let Err(error) = load(vm, &path) {
         diagnostic_line(&format!("romacs: init failed: {error}"));
-        // As GNU's startup says it (startup.el `startup--load-user-init-file'):
-        // a *Warnings* buffer the first frame shows, with the
+        // Say it in a *Warnings* buffer the first frame shows, with the
         // backtrace a button away, and the launch screen's init
         // stage failed (lisp/session/romacs-init-load.el).
         let warned = vm.eval_source(&format!("(romacs-init-failed {})", startup::lisp_string(&error)));

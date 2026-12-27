@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-live-tests)
+(require 'romacs-replace-file)
 
 (defun romacs-live-ledger-tests--lib (name value)
   "The text of library NAME, whose function NAME-f gives VALUE."
@@ -204,21 +205,21 @@ CHECK before each copy is written; the report."
   (require (intern (concat name "-b")))
   (pcase-dolist (`(,path . ,text) (romacs-live-ledger-tests--pair name 2))
     (romacs-live-tests--edit fixture path text))
-  (cl-letf* ((make (symbol-function 'make-temp-file))
-             ((symbol-function 'make-temp-file) (lambda (&rest args) (funcall check) (apply make args))))
+  (cl-letf* ((write (symbol-function 'romacs-replace-file-private))
+             ((symbol-function 'romacs-replace-file-private) (lambda (&rest args) (funcall check) (apply write args))))
     (romacs-live-tests--update fixture)))
 
 (ert-deftest romacs-live-ledger-a-library-required-during-copy-loads-again ()
   (romacs-live-tests--with fx
       `(("lisp/rll-during.el" . ,(romacs-live-ledger-tests--lib "rll-during" 1)))
-    (let ((path "lisp/rll-during.el") (make (symbol-function 'make-temp-file)))
+    (let ((path "lisp/rll-during.el") (write (symbol-function 'romacs-replace-file-private)))
       (romacs-live-tests--edit fx path (romacs-live-ledger-tests--lib "rll-during" 2))
-      (cl-letf (((symbol-function 'make-temp-file)
-                 (lambda (prefix &rest args)
-                   (when (string-prefix-p romacs-live-directory prefix)
+      (cl-letf (((symbol-function 'romacs-replace-file-private)
+                 (lambda (file &rest args)
+                   (when (string-prefix-p romacs-live-directory file)
                      (require 'rll-during)
                      (should (= (funcall 'rll-during-f) 1)))
-                   (apply make prefix args))))
+                   (apply write file args))))
         (romacs-live-tests--update fx))
       (should (= (funcall 'rll-during-f) 2))
       (should (eq (plist-get (romacs-live--entry path) :state) 'loaded)))))

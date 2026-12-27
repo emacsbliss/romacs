@@ -211,21 +211,26 @@ the board left as it is."
   "Return the relay URL when PLACE uses a WebSocket."
   (and (consp place) (not (plist-get place :ssh)) (plist-get place :url)))
 
+(defun romacs-agent-remote--detach (source)
+  "Detach SOURCE's client before closing it so its sentinel cannot retry."
+  (let ((client (romacs-agent-remote-client source)))
+    (setf (romacs-agent-remote-client source) nil)
+    (romacs-agent-summary-forget-source source)
+    (when client (romacs-agent-client-close client))))
+
 (defun romacs-agent-remote--open (source)
   "Connect SOURCE to its machine's service afresh, by its place: a socket,
 an ssh pipe, or a relay URL through `romacs-relay connect'.  A connection
 that cannot be made, or that ends as it is made, is one that ended: it is
 tried again (`romacs-agent-remote--again'), what failed said."
   (romacs-agent-remote--cancel-retry source)
-  (let ((old (romacs-agent-remote-client source)) (place (romacs-agent-remote-place source))
+  (let ((place (romacs-agent-remote-place source))
         (dial (list nil)) handed-off)
     (unwind-protect
         (condition-case err
             (progn
-              ;; Detach OLD before closing it so its sentinel cannot retry.
-              (setf (romacs-agent-remote-client source) nil (romacs-agent-remote-retry source) nil
-                    (romacs-agent-remote-dial source) dial)
-              (when old (romacs-agent-client-close old))
+              (setf (romacs-agent-remote-retry source) nil (romacs-agent-remote-dial source) dial)
+              (romacs-agent-remote--detach source)
               (let* ((ssh (and (consp place) (plist-get place :ssh)))
                      (control (and ssh (romacs-agent-remote--control-dir)))
                      (url (romacs-agent-remote--url place)))
@@ -348,11 +353,13 @@ one attempt waits at a time."
                                    (when (romacs-agent-remote--kept-p source)
                                      (romacs-agent-remote--open source)))))))
 
-(defun romacs-agent-remote--rows-changed (client _changed _removed)
+(defun romacs-agent-remote--rows-changed (client changed removed)
   "CLIENT's list changed: the board shows it when it shows that machine.
 Once the list is whole its machine answers, and a connection that ends is
 tried again soon."
   (when-let* ((source (romacs-agent-remote--of client)))
+    ;; Rebuild changed mirrors on demand through the usual summary reader.
+    (romacs-agent-summary-forget-ids source changed removed)
     (when-let* ((welcome (romacs-agent-client-server client))
                 (server (gethash "server" welcome)) ((hash-table-p server))
                 (failure (gethash "init_failure" server)) ((stringp failure))
@@ -392,7 +399,7 @@ shows this editor's own sessions again when it showed SOURCE's."
     (when (eq source romacs-agent-remote--source)
       (setq romacs-agent-remote--source nil romacs-agent-board-source romacs-agent-log-local))
     (setf (romacs-agent-remote-dial source) nil)
-    (when (romacs-agent-remote-client source) (romacs-agent-client-close (romacs-agent-remote-client source)))
+    (romacs-agent-remote--detach source)
     (when (process-live-p (romacs-agent-remote-relay source)) (delete-process (romacs-agent-remote-relay source)))
     (romacs-agent-board--refresh)))
 

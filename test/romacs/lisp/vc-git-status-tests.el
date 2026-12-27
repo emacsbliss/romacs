@@ -141,6 +141,34 @@ only there."
       (accept-process-output nil 0.05))
     result))
 
+(ert-deftest vc-git-remote-bracket-path-keeps-the-index ()
+  (vc-git-status-tests--with-repo
+    (let ((far (concat "/mock:h:" root))
+          (paths '("[ab].txt")))
+      (dolist (file '("a.txt" "b.txt" "[ab].txt"))
+        (write-region "new" nil (expand-file-name file root) nil 'silent))
+      (should-error (vc-git-status-tests--wait (lambda (k) (vc-git-stage far paths k))) :type 'user-error)
+      (should (equal (vc-git-status-tests--git root "diff" "--cached" "--name-only") ""))
+      (vc-git-status-tests--git root "add" "-A")
+      ;; Only the index now holds this version of a.txt.
+      (write-region "disk" nil (expand-file-name "a.txt" root) nil 'silent)
+      (let ((index (vc-git-status-tests--git root "write-tree")))
+        (should-error (vc-git-status-tests--wait (lambda (k) (vc-git-unstage far paths k))) :type 'user-error)
+        (should (equal index (vc-git-status-tests--git root "write-tree")))))))
+
+(ert-deftest vc-git-remote-rebase-cannot-ignore-the-plan ()
+  (vc-git-status-tests--with-repo
+    (let ((far (concat "/mock:h:" root))
+          (base (string-trim (vc-git-status-tests--git root "rev-parse" "HEAD"))))
+      ;; Without the plan's GIT_SEQUENCE_EDITOR this silently keeps the commit.
+      (vc-git-status-tests--git root "config" "sequence.editor" "true")
+      (vc-git-status-tests--git root "commit" "--allow-empty" "-qm" "drop me")
+      (let ((head (string-trim (vc-git-status-tests--git root "rev-parse" "HEAD"))))
+        (should-error (vc-git-status-tests--wait
+                       (lambda (k) (vc-git-ops-rebase-interactive far base head "main" (list (list 'drop head)) k)))
+                      :type 'user-error)
+        (should (equal head (string-trim (vc-git-status-tests--git root "rev-parse" "HEAD"))))))))
+
 (ert-deftest vc-git-status-of-a-repository ()
   (vc-git-status-tests--with-repo
     (write-region "2\n" nil (expand-file-name "a.txt" root) nil 'silent)

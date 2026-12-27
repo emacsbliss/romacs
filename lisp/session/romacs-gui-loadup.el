@@ -6,16 +6,16 @@
 ;; --loadup runs romacs-loadup-bootstrap.el, the GNU-loadup chain the batch
 ;; package runner preloads, as that runner does: in batch, as GNU's dump
 ;; preloads.  The bundled packages' autoloads load next, then this file:
-;; the steps of startup.el's `command-line' an interactive session on a
-;; hosted display takes and batch does not.  Each is commented where it
-;; happens.  The GUI's own Romacs layers and the user's init follow.
+;; the startup steps an interactive session on a hosted display takes and
+;; batch does not.  Each is commented where it happens.  The GUI's own
+;; Romacs layers and the user's init follow.
 
 ;;; Code:
 
-;; The per-process steps of startup.el's `command-line' an interactive
-;; session takes on its display.  They supersede the batch steps the chain
-;; took (`romacs-batch-startup'): a VM restored from a world takes these
-;; instead (`romacs-startup-function', `romacs-world-restart').
+;; The per-process startup steps an interactive session takes on its
+;; display.  They supersede the batch steps the chain took
+;; (`romacs-batch-startup'): a VM restored from a world takes these instead
+;; (`romacs-startup-function', `romacs-world-restart').
 (defun romacs-gui--startup-ellipsis ()
   "Truncate with `…', one column wide as `string-width' counts it: the
 layout shows it in Romacs Icons' one-column ellipsis where a monospace
@@ -40,7 +40,7 @@ follows; `romacs-gui-loadup-after-init' ends initialization."
         ;; from the command line, and only batch keeps it.
         (setq noninteractive nil)
         (romacs-gui--startup-ellipsis)
-        ;; frame.el frame-initialize: a window session has no terminal frame.
+        ;; A window session has no terminal frame.
         (setq terminal-frame nil)
         (romacs--messages-buffer-start)
         ;; startup.el normal-top-level (startup.el:584): the command line is
@@ -52,8 +52,7 @@ follows; `romacs-gui-loadup-after-init' ends initialization."
         ;; init sets the same value.
         (setq user-emacs-directory (romacs-init-directory))
         (romacs--startup-environment)
-        ;; startup.el command-line (startup.el:1600, 1620): window-system
-        ;; initialization and `frame-initialize' put the session on its display.
+        ;; Window-system initialization puts the session on its display.
         ;; The host opened its display before this file loaded, so the frame is
         ;; a `pgtk' frame there (VM2-WIN5) and `initial-window-system' and
         ;; `window-system' name it, as GNU's C sets them; without a display
@@ -92,9 +91,8 @@ follows; `romacs-gui-loadup-after-init' ends initialization."
         ;; A list an earlier Romacs kept in the home directory joins the
         ;; per-user directory that now holds it.
         (romacs--migrate-project-list (expand-file-name "projects.eld" "~") project-list-file)
-        ;; faces.el x-create-frame-with-faces (faces.el:2243), by way of
-        ;; `frame-initialize': the frame's display parameters, then every
-        ;; face computed for this display, each new-frame default kept.
+        ;; As faces.el x-create-frame-with-faces: the frame's display
+        ;; parameters, then every face computed for this display, each new-frame default kept.
         ;; The world computed the faces on the headless display, where a
         ;; spec for a colour or graphic display (region's :extend, a
         ;; button's :box) never matches.
@@ -120,7 +118,7 @@ Set `romacs-startup-function' to `romacs-gui-startup', invoke it, and
 recompute display-dependent faces for the selected frame."
   (setq romacs-startup-function #'romacs-gui-startup)
   (romacs-gui-startup)
-  ;; faces.el face-set-after-frame-default, by way of `frame-initialize':
+  ;; faces.el face-set-after-frame-default:
   ;; the frame's faces for this display.  A face declared before the chain
   ;; (the Rum palette, the launch font) keeps its own spec.
   (frame-set-background-mode (selected-frame)))
@@ -167,12 +165,11 @@ then report each library the init loads on the launch screen until
 ;; lisp/session/romacs-init-load.el (required above).
 
 (defun romacs-gui-loadup-after-init ()
-  "What `command-line' does once the init file has loaded, up to the files.
-The GUI calls this after the user's init: the end of startup.el
-`command-line' (startup.el:1717-1724), `after-init-hook',
+  "Finish startup once the init file has loaded, up to the files.
+The GUI calls this after the user's init: `after-init-hook',
 `delayed-warnings-hook' and *scratch*'s `initial-major-mode', then the
-start of `command-line-1' (startup.el:2736).  The GUI visits the file
-arguments next with `romacs-gui-visit-file-noselect', then calls
+start of `command-line-1'.  The GUI visits the file arguments
+next with `romacs-gui-visit-file-noselect', then calls
 `romacs-gui-loadup-command-line-1'."
   (remove-hook 'after-load-functions #'romacs-gui-loadup--init-loaded)
   (unless (eq romacs-editing-style 'emacs)

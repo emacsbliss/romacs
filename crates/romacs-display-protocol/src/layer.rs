@@ -25,13 +25,15 @@ pub struct Layer {
     pub ground: Option<Ground>,
 }
 
-/// A plate in the page's colour behind a layer's whole rectangle and past
-/// its foot, so no text of the page shows round its corners or between it
-/// and the page's end.
+/// A plate in the page's colour behind a layer's whole rectangle, past its
+/// foot and its sides, so no text of the page shows round its corners or
+/// between it and the page's end or edges.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ground {
     /// How far it goes below the layer, in logical pixels.
     pub below: f32,
+    /// How far it goes beside the layer, left and right, in logical pixels.
+    pub beside: [f32; 2],
     /// Whether the page's last device pixel is its pane's outline, which
     /// stays.
     pub outlined: bool,

@@ -67,6 +67,26 @@
       (should (= (plist-get (romacs-list-row) :id) 499))
       (romacs-list-rows-tests--same (romacs-list-rows-frame-tests--rows-text) rows))))
 
+;; Red when a head put over a list that shows leaves point over its first row,
+;; where no command has one.
+(ert-deftest romacs-list-rows-a-head-put-over-the-first-row-leaves-point-on-it ()
+  (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 9))
+    (let ((two (split-window-below)))
+      (unwind-protect
+          (progn
+            (romacs-list-goto 0)
+            (set-window-point two (romacs-list--find 4))
+            (cl-flet ((ids () (list (plist-get (romacs-list-row) :id)
+                                    (get-text-property (window-point) 'romacs-list-id) (get-text-property (window-point two) 'romacs-list-id))))
+              (romacs-list-rows-frame 'head "\nfind\n\n")
+              (should (equal (ids) '(0 0 4)))
+              (romacs-list-rows-frame 'head nil)
+              (set-window-point two (point-min))
+              (romacs-list-goto 4)
+              (romacs-list-rows-frame 'head "\nfind\n\n")
+              (should (equal (ids) '(4 4 0)))))
+        (delete-window two)))))
+
 (ert-deftest romacs-list-rows-point-leaves-the-head-and-the-foot ()
   "A click may put it there; then the row next to it is point's."
   (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 9))

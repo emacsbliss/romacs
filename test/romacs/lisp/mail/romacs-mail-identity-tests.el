@@ -115,7 +115,7 @@ a daemon with an empty index that the editor finds by itself."
 (defun romacs-mail-identity-tests--open (query &optional tree)
   "The thread QUERY finds, opened from its list, flat unless TREE."
   (romacs-mail-identity-tests--search query 1)
-  (goto-char (point-min))
+  (goto-char (romacs-list-rows--from))
   (let ((romacs-mail-thread-view (if tree 'tree 'flat))) (romacs-mail-search-show-thread))
   (set-buffer (window-buffer))
   (should (romacs-mail-e2e--wait
@@ -125,7 +125,7 @@ a daemon with an empty index that the editor finds by itself."
 
 (defun romacs-mail-identity-tests--at (text)
   "Put point on the line of TEXT here."
-  (goto-char (point-min))
+  (goto-char (romacs-list-rows--from))
   (should (search-forward text nil t))
   (beginning-of-line)
   (romacs-mail-point-seen))
@@ -174,12 +174,12 @@ a daemon with an empty index that the editor finds by itself."
     (romacs-mail-identity-tests--with (list start)
       (index (list reply))
       (let ((tree (romacs-mail-identity-tests--open "from:ann" t)))
-        (goto-char (point-min))
+        (goto-char (romacs-list-rows--from))
         (romacs-mail-point-seen)
         (romacs-mail-identity-tests--interrupted 'romacs-list-rows-show
           (rebuild (list reply) (list start)))
         (set-buffer tree)
-        (goto-char (point-min))
+        (goto-char (romacs-list-rows--from))
         (romacs-mail-identity-tests--refusing (romacs-mail-delete))
         (should-not (member "reply" (romacs-mail-identity-tests--tagged "deleted")))))))
 
@@ -406,7 +406,7 @@ shown as the second's."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (dolist (tree '(nil t))
       (with-current-buffer (romacs-mail-identity-tests--open "subject:plans" tree)
-        (goto-char (point-min))
+        (goto-char (romacs-list-rows--from))
         (romacs-mail-point-seen)
         (should (string-match-p "\\`<[^<>]+@example\\.org>\\'" (plist-get (plist-get (romacs-mail--target) :stash) :id)))))))
 
@@ -456,7 +456,7 @@ a search leaves out what it does not list."
     (romacs-mail-tag-message "reply@example.org" '("deleted") nil)
     (should (romacs-mail-identity-tests--tagged "deleted"))
     (with-current-buffer (romacs-mail-identity-tests--search "subject:plans" 1)
-      (goto-char (point-min))
+      (goto-char (romacs-list-rows--from))
       (should (romacs-list-rows-grow))
       (romacs-mail-tag-all '(("listed"))))
     (should (equal '("start") (romacs-mail-identity-tests--tagged "listed")))))
@@ -480,7 +480,7 @@ a search leaves out what it does not list."
                        ("flat" ,(lambda () (romacs-mail-identity-tests--open "subject:plans")) ,(lambda () (romacs-mail-tag-all '(("flat")))))
                        ("archived" ,(lambda () (romacs-mail-identity-tests--open "subject:plans" t)) romacs-mail-tree-archive-thread)))
         (with-current-buffer (funcall open)
-          (goto-char (point-min))
+          (goto-char (romacs-list-rows--from))
           (romacs-mail-point-seen)
           (romacs-mail-identity-tests--late (concat "late-" tag) (funcall act))
           (should (equal shown (romacs-mail-identity-tests--tagged tag)))
@@ -521,14 +521,14 @@ a search leaves out what it does not list."
   "Archived by a row drawn before it came, the row comes back with it."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (with-current-buffer (romacs-mail-identity-tests--search "tag:inbox" 1)
-      (goto-char (point-min))
+      (goto-char (romacs-list-rows--from))
       (romacs-mail-point-seen)
       (romacs-mail-identity-tests--late "late" (romacs-mail-archive))
       (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "archived")))
       (should (equal '("late") (romacs-mail-identity-tests--tagged "inbox")))
       (should (romacs-mail-e2e--wait
                (lambda ()
-                 (goto-char (point-min))
+                 (goto-char (romacs-list-rows--from))
                  (and (romacs-list-rows-grow) (length= (romacs-list-shown-rows) 1)
                       (string-search "late" (plist-get (nth 1 (funcall romacs-mail-point-function)) :mails)))))))))
 
@@ -538,7 +538,7 @@ a search leaves out what it does not list."
     ;; One is read straight from the index, one from a slot.
     (dolist (query '("tag:inbox" "subject:plans"))
       (with-current-buffer (romacs-mail-identity-tests--search query 1)
-        (goto-char (point-min))
+        (goto-char (romacs-list-rows--from))
         (romacs-mail-point-seen)
         (should (romacs-list-rows-grow))
         (let ((said nil) (tag (concat "all-" (substring query 0 3))))
@@ -557,7 +557,7 @@ a search leaves out what it does not list."
   "Also one read straight from the index, which needs no search to draw."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (with-current-buffer (romacs-mail-identity-tests--search "tag:inbox" 1)
-      (goto-char (point-min))
+      (goto-char (romacs-list-rows--from))
       (romacs-mail-point-seen)
       (let ((seen romacs-mail-search--seen))
         (index '(("200" "late" "Re: Plans" "In-Reply-To: <reply@example.org>")))
@@ -608,7 +608,7 @@ a search leaves out what it does not list."
     (with-current-buffer (romacs-mail-identity-tests--search "subject:private" 1)
       (romacs-mail-search--run "subject:more" nil t)
       (should (romacs-mail-e2e--wait (lambda () (romacs-mail-search-state-partial romacs-mail-search--state))))
-      (goto-char (point-min))
+      (goto-char (romacs-list-rows--from))
       (romacs-mail-point-seen)
       (should (string-search "Not all of this shows" (cadr (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error))))
       (should-not (romacs-mail-identity-tests--tagged "all"))
@@ -616,7 +616,7 @@ a search leaves out what it does not list."
       (romacs-mail-search-refresh)
       (should (romacs-mail-e2e--wait (lambda () (not (or (romacs-mail-search-state-asked romacs-mail-search--state) (romacs-mail-search-state-partial romacs-mail-search--state))))))
       (should (romacs-list-rows-grow))
-      (goto-char (point-min))
+      (goto-char (romacs-list-rows--from))
       (romacs-mail-point-seen)
       (romacs-mail-tag-all '(("all")))
       (should (length= (romacs-mail-identity-tests--tagged "all") (1+ romacs-mail-search-live-limit))))))
@@ -775,6 +775,8 @@ The editor has asked for its mail, by `romacs-mail-connect'."
        (romacs-mail-disconnect)
        (delete-process daemon-proc)
        (delete-file sock)
+       ;; The daemon may be writing still as it ends.
+       (sqlite-pragma writer "busy_timeout = 5000")
        (sqlite-execute writer "update messages set name = null")
        (sqlite-execute writer "begin immediate")
        (setq e2e-toasts nil)

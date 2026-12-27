@@ -69,11 +69,13 @@
       (should (eq view (vc-change-marks-read file)))
       (should-not (gethash '("new" . "2") (plist-get view :reviewed))))))
 
-;; Making the temporary file can let another turn run: its mark is kept.
+;; Preparing the directory can let another turn run: its mark is kept.
 (ert-deftest romacs-marks-read-keeps-a-mark-made-during-a-write ()
   (romacs-marks-read-tests--with-file
-    (let ((make (symbol-function 'make-temp-file)) (nested nil))
+    (let ((make (symbol-function 'make-directory)) (nested nil))
       (cl-letf (((symbol-function 'make-temp-file)
+                 (lambda (&rest _) (error "A temporary-file wait can lose a peer's mark")))
+                ((symbol-function 'make-directory)
                  (lambda (&rest args)
                    (unless nested
                      (setq nested t)

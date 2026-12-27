@@ -92,9 +92,36 @@
 (ert-deftest flymake-report-of-a-removed-backend-goes ()
   (flymake-report-tests--with "one two three"
     (flymake-report-tests--say '((1 4 :error "a")))
-    (setq-local flymake-diagnostic-functions nil)
-    (flymake-start)
-    (should-not (flymake-diagnostics))))
+    (let ((first flymake-report-tests--report)
+          (late (list (flymake-make-diagnostic (current-buffer) 5 8 :error "late"))))
+      (setq-local flymake-diagnostic-functions nil)
+      (flymake-start)
+      (should-not (flymake-diagnostics))
+      (funcall first late)
+      (should (equal '(0 0 0) (romacs-problems-counts)))
+      (setq-local flymake-diagnostic-functions '(flymake-report-tests--backend))
+      (flymake-start)
+      (funcall first late :force t)
+      (should-not (flymake-diagnostics))
+      (setq-local flymake-diagnostic-functions nil)
+      (flymake-start)
+      (funcall flymake-report-tests--report late :force t)
+      (should-not (flymake-running-backends))
+      (should-not (flymake-diagnostics)))))
+
+(ert-deftest flymake-report-superseded-during-file-lookup ()
+  "A file lookup can admit a new run before the old one marks anything."
+  (flymake-report-tests--with "one two three"
+    (let ((old flymake-report-tests--report)
+          (away (flymake-make-diagnostic (expand-file-name "elsewhere.h" temporary-file-directory) '(1 . 1) nil :error "old")))
+      (cl-letf (((symbol-function 'find-buffer-visiting)
+                 (lambda (&rest _)
+                   (flymake-start)
+                   (flymake-report-tests--say '((5 8 :warning "new")))
+                   nil)))
+        (funcall old (list away)))
+      (should (equal '("new") (flymake-report-tests--texts)))
+      (should-not (romacs-problems-elsewhere)))))
 
 (ert-deftest flymake-report-panic-keeps-the-marks ()
   (flymake-report-tests--with "one two three"
@@ -266,14 +293,14 @@
     (flymake-mode -1)
     (flymake-report-tests--say '((1 4 :error "a")))
     (should-not (overlays-in 1 (point-max)))
-    (should-not (memq 'flymake--keep-annotations after-change-functions))
-    (should-not (memq 'flymake--update-current-eol-overlay post-command-hook))))
+    (should-not (memq 'romacs-problems--keep-annotations after-change-functions))
+    (should-not (memq 'romacs-problems--update-current-eol-overlay post-command-hook))))
 
 (ert-deftest flymake-report-annotations-stay-on-their-lines ()
   "Breaking a line leaves the annotation with its text; nothing runs without one."
   (flymake-report-tests--with "one two\nthree"
     (flymake-report-tests--say '((1 4 :error "a")))
-    (should-not (memq 'flymake--keep-annotations after-change-functions))
+    (should-not (memq 'romacs-problems--keep-annotations after-change-functions))
     (setq-local flymake-inline-diagnostics 'short)
     (flymake-start)
     (flymake-report-tests--say '((1 4 :error "b")))
@@ -283,7 +310,21 @@
     (flymake-start)
     (flymake-report-tests--say '((1 4 :error "c")))
     (should-not (flymake-report-tests--annotations))
-    (should-not (memq 'flymake--keep-annotations after-change-functions))))
+    (should-not (memq 'romacs-problems--keep-annotations after-change-functions))))
+
+(ert-deftest flymake-report-navigation-counts-backwards-with-filter ()
+  "A count on previous must skip notes and wrap by the requested number."
+  (flymake-report-tests--with "one two three four"
+    (flymake-report-tests--say '((1 4 :error "a") (5 8 :note "b")
+                                 (9 14 :warning "c") (15 19 :error "d")))
+    (let ((flymake-wrap-around t))
+      (goto-char 15)
+      (flymake-goto-prev-error 2 '(:error :warning))
+      (should (= (point) 1))
+      (flymake-goto-prev-error 2 '(:error :warning))
+      (should (= (point) 9))
+      (flymake-goto-next-error 2)
+      (should (= (point) 1)))))
 
 (provide 'flymake-report-tests)
 ;;; flymake-report-tests.el ends here

@@ -642,6 +642,18 @@ before what comes next is there already.  A narrowing hides neither."
   "End the transcript in a blank line, unless it does."
   (unless (romacs-agent-log--blank-p) (romacs-agent-log--put "\n")))
 
+(defun romacs-agent-log--apart-at (end)
+  "Extend the turn ending at marker END by one blank line.
+If the next round supplied it, its entry now starts on the next character."
+  (cond ((= end romacs-agent-log--end) (romacs-agent-log--apart))
+        ((not (eq (char-after end) ?\n))
+         (save-excursion (goto-char end) (insert (romacs-agent-log--sealed "\n"))))
+        ((get-text-property end 'romacs-agent-log-round)
+         (add-text-properties (1+ end) (+ end 2)
+                              (list 'romacs-agent-log-round t 'romacs-agent-log-entry (get-text-property end 'romacs-agent-log-entry)))
+         (set-text-properties end (1+ end) (text-properties-at 0 (romacs-agent-log--sealed "\n")))))
+  (set-marker end (1+ end)))
+
 (defun romacs-agent-log--mark-end (kind event)
   "Have the blank line that ends the transcript be EVENT's entry of KIND,
 which has nothing to say."

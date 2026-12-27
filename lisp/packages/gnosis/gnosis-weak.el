@@ -139,48 +139,15 @@ one plist per node, in first-seen order: `:node', `:title', `:themata'
 score, or 0) and `:items', the weak themata sorted weakest first.  Each item
 has `:thema', `:keimenon', `:due-day' and the `gnosis-weak-thema-score'
 keys.  ROWS are not modified."
-  (let ((threshold (or threshold gnosis-weak-threshold))
-        (nodes (make-hash-table :test #'equal))
-        ;; Many themata share a last review day; date arithmetic dominates.
-        (elapsed (make-hash-table :test #'eql))
-        order)
-    (pcase-dolist (`(,node ,thema ,stability ,difficulty ,last-day ,lapses
-                           ,due-day ,keimenon ,title . ,_rest)
-                   rows)
-      (let ((entry (or (gethash node nodes)
-                       (progn (push node order)
-                              (puthash node (list :node node :title title
-                                                  :themata 0 :unscored 0 :items nil)
-                                       nodes)))))
-        (if-let* ((score (and last-day
-                              (gnosis-weak-thema-score
-                               stability difficulty
-                               (with-memoization (gethash last-day elapsed)
-                                 (gnosis-weak--elapsed-days last-day today))
-                               lapses))))
-            (progn
-              (setq entry (plist-put entry :themata (1+ (plist-get entry :themata))))
-              (when (>= (plist-get score :score) threshold)
-                (setq entry (plist-put entry :items
-                                       (cons (append (list :thema thema
-                                                           :keimenon (gnosis-weak--snippet keimenon)
-                                                           :due-day due-day)
-                                                     score)
-                                             (plist-get entry :items))))))
-          (setq entry (plist-put entry :unscored (1+ (plist-get entry :unscored)))))
-        (puthash node entry nodes)))
-    (mapcar (lambda (node)
-              (let* ((entry (gethash node nodes))
-                     (items (sort (copy-sequence (plist-get entry :items))
-                                  (lambda (a b) (> (plist-get a :score)
-                                                   (plist-get b :score))))))
-                (list :node node :title (plist-get entry :title)
-                      :themata (plist-get entry :themata)
-                      :unscored (plist-get entry :unscored)
-                      :weak (length items)
-                      :score (if items (plist-get (car items) :score) 0.0)
-                      :items items)))
-            (nreverse order))))
+  (car (gnosis-weak--summaries rows today threshold 'weak)))
+
+(defun gnosis-weak--finalize (entry items)
+  "Project scored ITEMS and counts in ENTRY as a weakness plist."
+  (let ((scored (plist-get entry :ret-n)))
+    (list :node (plist-get entry :node) :title (plist-get entry :title)
+          :themata scored :unscored (- (plist-get entry :total) scored)
+          :weak (length items) :score (or (plist-get (car items) :score) 0.0)
+          :items items)))
 
 (defun gnosis-weak--mastery-state (weak due reviewed practised)
   "Return the topic mastery state symbol for WEAK, DUE, REVIEWED, PRACTISED."
@@ -196,14 +163,13 @@ keys.  ROWS are not modified."
         :practised 0 :due 0 :on-track 0 :ret-sum 0.0 :ret-n 0
         :min-ret nil :items nil))
 
-(defun gnosis-weak--mastery-step (entry row today threshold elapsed)
+(defun gnosis-weak--step (entry row today threshold elapsed output)
   "Fold one thema ROW into topic mastery accumulator ENTRY for TODAY.
-THRESHOLD is the weakness cutoff and ELAPSED is a day-delta cache."
+THRESHOLD is the weakness cutoff and ELAPSED caches day deltas for OUTPUT."
   (pcase-let* ((`(,_node ,thema ,stability ,difficulty ,last-day ,lapses
                          ,due-day ,keimenon ,_title . ,rest)
                 row)
-               (reps (if rest (or (nth 0 rest) 0) (if last-day 1 0)))
-               (practised-p (and (cdr rest) (not (zerop (or (nth 1 rest) 0)))))
+               (reps (if rest (or (car rest) 0) (if last-day 1 0)))
                (score (and last-day
                            (gnosis-weak-thema-score
                             stability difficulty
@@ -211,35 +177,35 @@ THRESHOLD is the weakness cutoff and ELAPSED is a day-delta cache."
                               (gnosis-weak--elapsed-days last-day today))
                             lapses)))
                (weak-p (and score (>= (plist-get score :score) threshold)))
-               (due-p (and (> reps 0) due-day (<= due-day today))))
+               (reviewed (and (not (eq output 'weak)) (> reps 0))))
     (cl-incf (plist-get entry :total))
-    (when score
-      (let ((ret (plist-get score :retrievability)))
-        (cl-incf (plist-get entry :ret-sum) ret)
-        (cl-incf (plist-get entry :ret-n))
-        (when (or (null (plist-get entry :min-ret)) (< ret (plist-get entry :min-ret)))
-          (plist-put entry :min-ret ret))))
-    (cond
-     ((zerop reps)
-      (cl-incf (plist-get entry (if practised-p :practised :unseen))))
-     (t
-      (cl-incf (plist-get entry :reviewed))
-      (when weak-p
-        (plist-put entry :items
-                   (cons (append (list :thema thema
-                                       :keimenon (gnosis-weak--snippet keimenon)
-                                       :due-day due-day)
-                                 score)
-                         (plist-get entry :items))))
-      (when due-p (cl-incf (plist-get entry :due)))
-      (unless (or weak-p due-p) (cl-incf (plist-get entry :on-track)))))
-    entry))
+    (when score (cl-incf (plist-get entry :ret-n)))
+    (when (and weak-p (or reviewed (not (eq output 'mastery))))
+      (push (cons reviewed (append (list :thema thema :keimenon (gnosis-weak--snippet keimenon)
+                                         :due-day due-day)
+                                   score))
+            (plist-get entry :items)))
+    (unless (eq output 'weak)
+      (gnosis-weak--mastery-step entry score reviewed (not (zerop (or (cadr rest) 0)))
+                                 weak-p (and reviewed due-day (<= due-day today))))))
 
-(defun gnosis-weak--mastery-finalize (entry)
-  "Convert mutable topic accumulator ENTRY into a plain mastery plist."
-  (let* ((items (sort (copy-sequence (plist-get entry :items))
-                      (lambda (a b) (> (plist-get a :score) (plist-get b :score)))))
-         (weak (length items))
+(defun gnosis-weak--mastery-step (entry score reviewed practised-p weak-p due-p)
+  "Accumulate retention and review state in ENTRY."
+  (when score
+    (let ((ret (plist-get score :retrievability)))
+      (cl-incf (plist-get entry :ret-sum) ret)
+      (when (or (null (plist-get entry :min-ret)) (< ret (plist-get entry :min-ret)))
+        (plist-put entry :min-ret ret))))
+  (if reviewed
+      (progn
+        (cl-incf (plist-get entry :reviewed))
+        (when due-p (cl-incf (plist-get entry :due)))
+        (unless (or weak-p due-p) (cl-incf (plist-get entry :on-track))))
+    (cl-incf (plist-get entry (if practised-p :practised :unseen)))))
+
+(defun gnosis-weak--mastery-finalize (entry items)
+  "Convert topic accumulator ENTRY and reviewed ITEMS into a mastery plist."
+  (let* ((weak (length items))
          (due (plist-get entry :due))
          (reviewed (plist-get entry :reviewed))
          (practised (plist-get entry :practised))
@@ -269,19 +235,36 @@ THRESHOLD defaults to `gnosis-weak-threshold'.  Each returned plist has
 `:weak', `:on-track'), `:score', `:retention' (mean predicted FSRS
 retrievability on TODAY), `:min-retention', and `:items'.  Pure function;
 ROWS are not modified."
+  (cdr (gnosis-weak--summaries rows today threshold 'mastery)))
+
+(defun gnosis-weak--summaries (rows today threshold output)
+  "Fold ROWS once for TODAY and THRESHOLD into (WEAK . MASTERY).
+OUTPUT selects `weak', `mastery' or `both'.  Only reviewed items count
+toward mastery.  Keep the two projections independently mutable."
   (let ((threshold (or threshold gnosis-weak-threshold))
         (nodes (make-hash-table :test #'equal))
         (elapsed (make-hash-table :test #'eql))
-        order)
+        order weak mastery)
     (dolist (row rows)
       (let* ((node (car row))
-             (entry (or (gethash node nodes)
-                        (progn (push node order)
-                               (puthash node (gnosis-weak--mastery-entry node (nth 8 row))
-                                        nodes)))))
-        (puthash node (gnosis-weak--mastery-step entry row today threshold elapsed) nodes)))
-    (mapcar (lambda (node) (gnosis-weak--mastery-finalize (gethash node nodes)))
-            (nreverse order))))
+             (entry (with-memoization (gethash node nodes)
+                      (let ((new (gnosis-weak--mastery-entry node (nth 8 row))))
+                        (push new order)
+                        new))))
+        (gnosis-weak--step entry row today threshold elapsed output)))
+    (dolist (entry order)
+      (let ((items (sort (plist-get entry :items)
+                         (lambda (a b) (> (plist-get (cdr a) :score)
+                                          (plist-get (cdr b) :score))))))
+        (unless (eq output 'mastery)
+          (push (gnosis-weak--finalize entry (mapcar #'cdr items)) weak))
+        (unless (eq output 'weak)
+          (push (gnosis-weak--mastery-finalize
+                 entry (cl-loop for (reviewed . item) in items when reviewed
+                                collect (if (eq output 'both) (copy-sequence item) item)))
+                mastery))))
+    (cons weak mastery)))
+
 
 ;;; Query
 
@@ -357,10 +340,8 @@ none of them waits for the database."
 (defvar-local gnosis-weak--timer nil
   "Pending idle timer for this buffer's indicators, or nil.")
 
-(defvar gnosis-weak--views nil
-  "Live buffers with `gnosis-weak-mode' enabled.
-While non-nil, `gnosis-weak--after-change' observes edits in every buffer,
-so editing through a view without indicators still re-anchors the others.")
+(defvar gnosis-weak--views (make-hash-table :test #'eq)
+  "Enabled views grouped by the base buffer whose text they share.")
 
 (defvar-local gnosis-weak--pending nil
   "Indicator work awaiting idle time: nil, `place' or `refresh'.
@@ -532,18 +513,12 @@ indicators; never read the database."
         (pcase-dolist (`(,id . ,anchor) (or anchors (gnosis-weak--buffer-nodes)))
           (gnosis-weak--place-one id anchor keys))))))
 
-(defun gnosis-weak--cache-mastery (nodes)
-  "Return a hash table of topic mastery plists in NODES by ID."
+(defun gnosis-weak--cache (nodes &optional all)
+  "Index weak NODES by ID, or every node when ALL is set."
   (let ((table (make-hash-table :test #'equal)))
     (dolist (node nodes table)
-      (puthash (plist-get node :node) node table))))
-
-(defun gnosis-weak--cache (nodes)
-  "Return a hash table of the weak members of NODES by ID."
-  (let ((weak (make-hash-table :test #'equal)))
-    (dolist (node nodes weak)
-      (when (> (plist-get node :weak) 0)
-        (puthash (plist-get node :node) node weak)))))
+      (when (or all (> (plist-get node :weak) 0))
+        (puthash (plist-get node :node) node table)))))
 
 (defun gnosis-weak-refresh (&optional buffer)
   "Recompute weak-spot and mastery indicators in BUFFER, defaulting to current.
@@ -557,10 +532,10 @@ Mode hooks call this from an idle timer instead; see
                (ids (delete-dups (mapcar #'car anchors)))
                (today (gnosis--today-int))
                (rows (and ids (gnosis-weak--rows ids)))
-               (nodes (and rows (gnosis-weak-aggregate rows today)))
-               (mastery (and rows (gnosis-topic-mastery rows today))))
+               (summaries (and rows (gnosis-weak--summaries rows today nil 'both)))
+               (nodes (car summaries)))
           (setq gnosis-weak--nodes (gnosis-weak--cache nodes)
-                gnosis-weak--mastery (gnosis-weak--cache-mastery mastery))
+                gnosis-weak--mastery (gnosis-weak--cache (cdr summaries) t))
           (gnosis-weak--place anchors)
           (setq gnosis-weak--refreshed-at (float-time))
           nodes)
@@ -637,19 +612,20 @@ Base and indirect buffers share text but not overlays, and the edited
 view may have no indicators, so re-anchor each enabled view sharing the
 edited text."
   (let ((base (or (buffer-base-buffer) (current-buffer))))
-    (dolist (buffer gnosis-weak--views)
+    (dolist (buffer (gethash base gnosis-weak--views))
       (when (and (buffer-live-p buffer)
-                 (eq base (or (buffer-base-buffer buffer) buffer))
                  (buffer-local-value 'gnosis-weak-mode buffer))
         (with-current-buffer buffer (gnosis-weak--reanchor beg end))))))
 
 (defun gnosis-weak--register (on)
   "Add the current buffer to the enabled views when ON, else remove it.
 Observe edits globally only while some view is enabled."
-  (setq gnosis-weak--views
-        (seq-filter #'buffer-live-p (delq (current-buffer) gnosis-weak--views)))
-  (when on (push (current-buffer) gnosis-weak--views))
-  (if gnosis-weak--views
+  (let* ((base (or (buffer-base-buffer) (current-buffer)))
+         (views (delq (current-buffer) (gethash base gnosis-weak--views))))
+    (when on (push (current-buffer) views))
+    (if views (puthash base views gnosis-weak--views)
+      (remhash base gnosis-weak--views)))
+  (if (> (hash-table-count gnosis-weak--views) 0)
       ;; After Org's own change handlers, so its element cache is current.
       (add-hook 'after-change-functions #'gnosis-weak--after-change 90)
     (remove-hook 'after-change-functions #'gnosis-weak--after-change)))
@@ -671,9 +647,11 @@ runs only the base buffer's work."
 
 (defun gnosis-weak--refresh-all (&rest _)
   "Schedule a refresh in every buffer showing weak-spot indicators."
-  (dolist (buffer (buffer-list))
-    (when (buffer-local-value 'gnosis-weak-mode buffer)
-      (with-current-buffer buffer (gnosis-weak--schedule 'refresh)))))
+  (maphash (lambda (_base views)
+             (dolist (buffer views)
+               (when (buffer-live-p buffer)
+                 (with-current-buffer buffer (gnosis-weak--schedule 'refresh)))))
+           gnosis-weak--views))
 
 (defun gnosis-weak--window-refresh (window)
   "Schedule a refresh of WINDOW's buffer when shown again after a second."

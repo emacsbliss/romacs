@@ -36,7 +36,7 @@
 (defvar-local library-ui-parts--columns nil "The columns a row had as last drawn (`romacs-page-row-columns').")
 (defvar-local library-ui-parts--reading nil "The read under way, an object of its own, or nil.")
 (defvar-local library-ui-parts--playing nil "What was last asked to be played from here, an object of its own.")
-(defvar-local library-ui-parts--from nil "What it was opened from, (BUFFER . SIZE), SIZE its text's (`library-ui-zoom').")
+(defvar-local library-ui-parts--from nil "What it was opened from, (BUFFER . SIZE), SIZE its text's (`romacs-ui-zoom').")
 
 (defun library-ui-parts-p (item)
   "Whether ITEM opens on a page of its parts: a folder of a type that does."
@@ -407,7 +407,7 @@ What those are the folder says: not while it is read."
   "Go back to what it was opened from, the results, which take the size the
 text was given here.  With KILL, a prefix, this page goes."
   (interactive "P" library-ui-parts-mode)
-  (pcase-let ((window (selected-window)) (size (library-ui-zoom)) (`(,buffer . ,opened) library-ui-parts--from))
+  (pcase-let ((window (selected-window)) (size (romacs-ui-zoom)) (`(,buffer . ,opened) library-ui-parts--from))
     (quit-window kill)
     ;; A window split off the one it was opened in never showed them.
     (when (and (buffer-live-p buffer) (eq window (selected-window)) (not (eq (window-buffer) buffer)))
@@ -522,13 +522,13 @@ What was asked for when it was open before is given up."
   (romacs-desktop-view-settle)
   (setq library-ui-parts--id id library-ui-parts--group nil library-ui-parts--from from
         library-ui-parts--playing nil)
-  (unless (= (cdr from) (library-ui-zoom)) (text-scale-set (cdr from)))
+  (unless (= (cdr from) (romacs-ui-zoom)) (text-scale-set (cdr from)))
   (library-ui-parts--draw))
 
 (defun library-ui-parts (id)
   "Show the page of the item ID, a folder: its episodes, lessons or chapters.
 What to go on with is selected, and its text is as large as here."
-  (let ((item (library--item-or-lose id)) (from (cons (current-buffer) (library-ui-zoom))))
+  (let ((item (library--item-or-lose id)) (from (cons (current-buffer) (romacs-ui-zoom))))
     (unless (directory-name-p (plist-get item :path)) (user-error "%s has no parts" (plist-get item :title)))
     (with-current-buffer (library-ui-parts--buffer item)
       (library-ui-parts--open-anew (plist-get item :id) from)
