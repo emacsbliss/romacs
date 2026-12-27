@@ -100,7 +100,7 @@ impl Vm {
 impl crate::window::Windows<'_> {
     pub(crate) fn line_string_at(&mut self, window: Value, header: bool, x: Value) -> std::result::Result<Value, Fault> {
         let window = self.live(window)?;
-        let x = self.vm.number_value(x).ok_or(Fault::Wrong("numberp", x))?;
+        let x = self.vm.number_value(x).ok_or_else(|| Fault::Wrong("numberp", x))?;
         self.vm.line_string_at(window, header, x).map_err(Fault::Error)
     }
 }
