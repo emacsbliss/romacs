@@ -1017,6 +1017,8 @@ exit 1""")
     def test_a_mail_suite_takes_the_helper_beside_the_host_or_named_but_none_on_path(self):
         host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
         installed = self.script(self.path / 'romacs-mail', 'exit 0')
+        cut = self.suite('romacs-mail-cut-tests.el')
+        self.assert_refused(self.invoke(host, cut), 'romacs-mail is neither beside', 'romacs-mail')
         self.assert_refused(self.invoke(host, suite), 'romacs-mail is neither beside', 'romacs-mail')
         self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=str(installed)))
         self.script(self.bin / 'romacs-mail', 'exit 0')
