@@ -20,9 +20,13 @@
       (user-error "Research requires an existing local project"))
     (file-truename project)))
 
+(defconst romacs-agent-research-store--nonblank
+  "[^\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+  "Match a character outside Unicode White_Space, independent of buffer syntax.")
+
 (defun romacs-agent-research-store--string (value field limit)
   (unless (and (stringp value) (<= (string-bytes value) limit)
-               (string-match-p "[^ \t\r\n\f\v]" value)
+               (string-match-p romacs-agent-research-store--nonblank value)
                (not (string-match-p (if (multibyte-string-p value)
                                         "[^\000-\ud7ff\ue000-\U0010ffff]"
                                       "[^\000-\177]") value)))
@@ -155,6 +159,7 @@ Run in a worker.  Return the query result or the recorded ID and successor."
   (let* ((project (romacs-agent-research-store--project cwd))
          (directory (expand-file-name (secure-hash 'sha256 project) root))
          (file (expand-file-name "index.sqlite" directory))
+         (record (equal (plist-get request :op) "record"))
          (inhibit-eol-conversion t))
     (when (or (file-symlink-p directory) (file-symlink-p file))
       (user-error "Unexpected link in research journal"))
@@ -166,9 +171,10 @@ Run in a worker.  Return the query result or the recorded ID and successor."
               (progn
                 (set-file-modes file #o600)
                 (sqlite-execute db "PRAGMA busy_timeout = 250")
-                (sqlite-execute db "BEGIN IMMEDIATE")
+                ;; Resolve reader contention before publishing an irrevocable file.
+                (sqlite-execute db (if record "BEGIN EXCLUSIVE" "BEGIN IMMEDIATE"))
                 (let* ((seq (romacs-agent-research-store--sync db directory project))
-                       (entry (and (equal (plist-get request :op) "record")
+                       (entry (and record
                                    (romacs-agent-research-store--request project seq session harness request)))
                        (result (and entry (romacs-agent-research-store--record db directory entry))))
                   (sqlite-execute db "COMMIT")
