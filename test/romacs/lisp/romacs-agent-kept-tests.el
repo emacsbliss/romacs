@@ -213,10 +213,7 @@
     (setf (romacs-agent-seq session) 6)
     (should (romacs-agent--ring-launch-p session))
     (let ((romacs-agent-providers (list (cons "agy" root))))
-      (should (string-search "memory alone"
-                             (cadr (should-error (romacs-agent-renew--check-switch
-                                                  session '(:provider "agy" :harness agy))
-                                                 :type 'user-error))))))
+      (romacs-agent-renew--check-switch session '(:provider "agy" :harness agy))))
   (romacs-agent-kept-tests--write dir (romacs-agent-kept-tests--claude))
   (should-not (romacs-agent--ring-launch-p session)))
 
