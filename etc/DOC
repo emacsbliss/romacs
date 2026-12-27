@@ -20142,9 +20142,6 @@ Use this instead of calling `ctags' directly, as `ctags' may have been
 renamed to comply with executable naming restrictions on the system.Vetags-program-name
 Name of the `etags' program.
 Use this instead of calling `etags' directly, as `etags' may have been
-renamed to comply with executable naming restrictions on the system.Vhexl-program-name
-Name of the `hexl' program.
-Use this instead of calling `hexl' directly, as `hexl' may have been
 renamed to comply with executable naming restrictions on the system.Vemacsclient-program-name
 Name of the `emacsclient' program.
 Use this instead of calling `emacsclient' directly, as `emacsclient'

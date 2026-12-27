@@ -72,21 +72,17 @@ package's handler made, nor one found after a wait.")
 
 ;;;; Restoring a buffer
 
-(declare-function hexl-mode "hexl" (&optional arg))
-
 (defun warm-restart--set-mode (record &optional force)
   "Put the current buffer in RECORD's major mode (even when already active if
-FORCE).  A file's is the one `normal-mode' gave it, but for a Hexl view,
-whose carried text is the dump.  A shell's mode gives `fundamental-mode'
-and marks it a transcript (`warm-restart--transcript-of') for images
-written before transcripts."
+FORCE).  A file's is the one `normal-mode' gave it.  A shell's mode gives
+`fundamental-mode' and marks it a transcript
+\(`warm-restart--transcript-of') for images written before transcripts."
   (let ((mode (plist-get record :mode)))
     (cond ((warm-restart--shell-mode-p mode)
            (fundamental-mode)
            (setq warm-restart--transcript-of mode)
            (unless (warm-restart--transcript-name-p (buffer-name))
              (rename-buffer (warm-restart--transcript-name (buffer-name) #'get-buffer))))
-          ((and (eq mode 'hexl-mode) (plist-get record :blob)) (hexl-mode 0))
           ((eq (plist-get record :strategy) 'file))
           ((or force (not (eq major-mode mode))) (funcall mode)))))
 

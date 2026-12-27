@@ -2684,9 +2684,8 @@ the various files."
 		(unless (or (eq (null rawfile) (null find-file-literally))
 			    nonexistent
 			    ;; It is confusing to ask whether to visit
-			    ;; non-literally if they have the file in
-			    ;; hexl-mode or image-mode.
-			    (memq major-mode '(hexl-mode image-mode)))
+			    ;; non-literally if image-mode has the file.
+			    (eq major-mode 'image-mode))
 		  (if (buffer-modified-p)
 		      (if (let ((help-form
 				 (format-message
