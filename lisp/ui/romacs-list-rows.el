@@ -4,15 +4,11 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A list (romacs-list.el) of the rows of a source (romacs-rows.el), however
-;; many.  Its buffer holds one stretch of them as text: the page at point at
-;; once, then more at either end while Romacs is idle, in slices no key waits
-;; for, a good way past every window (romacs-list-rows-held.el).  A mode
-;; derived from `romacs-list-rows-mode' sets, buffer-locally,
-;;
-;;   `romacs-list-rows-columns'  its columns
-;;
-;; and shows a source with `romacs-list-rows-show'.
+;; A list holds a stretch of its source as text.  The first page comes
+;; at once, more at either end while idle (romacs-list-rows-held.el).
+;; Derive from `romacs-list-rows-mode' or, for a table with a header,
+;; `romacs-list-rows-table-mode' (romacs-list-rows-columns.el).  Set
+;; `romacs-list-rows-columns' and call `romacs-list-rows-show'.
 ;;
 ;; The stretch is of one state of the source: its pages :stamp'ed anew, or its
 ;; rows said to be changed (`romacs-rows-changed'), it is drawn again, every
@@ -69,6 +65,7 @@ until it returns non-nil, or `end' while the page at an end is looked for.")
 the mark, at once: what that needs has been asked for, and no quit comes."
   (let* ((width (romacs-list-columns (current-buffer)))
          (printed (romacs-list-rows--spec romacs-list-rows-columns width))
+         (header (and romacs-list-rows--header-function (funcall romacs-list-rows--header-function printed)))
          (old (romacs-list-rows--to))
          (moved (romacs-list-rows--moves))
          (inhibit-quit t))
@@ -77,6 +74,7 @@ the mark, at once: what that needs has been asked for, and no quit comes."
         (goto-char old)
         (let ((romacs-list-rows--printed printed)) (romacs-list-rows--insert page))
         (delete-region (romacs-list-rows--from) old)))
+    (when header (setq header-line-format header))
     (romacs-list-rows--arrive)
     (when (eq romacs-list-rows--jump 'end) (setq romacs-list-rows--jump nil))
     (setq romacs-list-drawn-width width
@@ -389,9 +387,10 @@ window's (`romacs-list-rows-spots')."
 (defun romacs-list-rows--use (source view)
   "Make SOURCE, VIEW of it, the list's rows, none of them shown yet."
   (setq mode-line-process (funcall romacs-list-filter-lighter-function (plist-get view :filter)))
-  (setq romacs-list-rows--source source romacs-list-rows--view view romacs-list-rows--ends nil
+  (romacs-list-rows--request-view view)
+  (setq romacs-list-rows--source source romacs-list-rows--ends nil
         romacs-list-rows--spots nil romacs-list-rows--jump nil romacs-list-rows--rests nil romacs-list-rows--due nil
-        romacs-list-rows--asked nil romacs-list-rows--named nil)
+        romacs-list-rows--named nil)
   (romacs-list-rows--pend)
   (let ((buffer (current-buffer)))
     (romacs-rows-listen source buffer (lambda (ids) (romacs-list-rows--changed buffer ids)))))
@@ -543,16 +542,17 @@ the list again when one came, went or moved, or they are too many to look for."
 ;;; The filter
 
 (defun romacs-list-rows--filter (text spots)
-  "Show the rows matching TEXT, all when it is empty: the row of SPOTS in
-its place if it does, else from the first.  On an error, as before.  The
-region, whose rows these are no more, is not active."
-  (let ((filter (and (not (string-empty-p text)) text))
-        (view romacs-list-rows--view) (process mode-line-process)
+  "Show the rows matching TEXT, keeping the rows of SPOTS if they match."
+  (let ((view (plist-put (copy-sequence romacs-list-rows--view) :filter (and (not (string-empty-p text)) text))))
+    (romacs-list-rows--set-view (plist-put view :cells (mapcar #'cadr romacs-list-rows-columns)) spots)))
+
+(defun romacs-list-rows--set-view (next spots)
+  "Show NEXT at SPOTS or the first row.  Restore the old view on failure."
+  (let ((view romacs-list-rows--view) (process mode-line-process)
         (due romacs-list-rows--due) (rests romacs-list-rows--rests) (asked romacs-list-rows--asked)
         (pending romacs-list-pending) (done nil))
-    (setq romacs-list-rows--view (plist-put (plist-put (copy-sequence view) :filter filter)
-                                            :cells (mapcar #'cadr romacs-list-rows-columns))
-          mode-line-process (funcall romacs-list-filter-lighter-function filter))
+    (setq mode-line-process (funcall romacs-list-filter-lighter-function (plist-get next :filter)))
+    (romacs-list-rows--request-view next)
     (deactivate-mark)
     (romacs-list-rows--pend)
     (unwind-protect (progn (romacs-list-rows--show-spots spots t) (setq done t))
@@ -560,8 +560,8 @@ region, whose rows these are no more, is not active."
       (unless (or done (not (eq romacs-list-pending t)))
         (unless (eq pending t) (romacs-list-rows--arrive) (setq romacs-list-pending pending))
         ;; A page asked for then was given back: it is asked for again.
-        (setq romacs-list-rows--view view mode-line-process process
-              romacs-list-rows--due due romacs-list-rows--rests rests romacs-list-rows--asked asked)
+        (romacs-list-rows--request-view view asked)
+        (setq mode-line-process process romacs-list-rows--due due romacs-list-rows--rests rests)
         (romacs-list-rows--schedule)))))
 
 (defvar-local romacs-list-rows-filter-command nil

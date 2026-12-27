@@ -302,9 +302,13 @@ some sources give none, it is found as rows come."
 again in another session, or nil."
   (romacs-list-rows--spot (get-buffer-window nil t)))
 
+(defun romacs-list-rows--request-view (view &optional asked)
+  "Use VIEW with new window positions, or restore its pending request ASKED."
+  (setq romacs-list-rows--view view romacs-list-rows--asked asked))
+
 (defun romacs-list-rows-view ()
-  "The current list's view, its row filter, for `romacs-list-rows-show' to
-show another source the same way."
+  "The current list's view, including its row filter and order.
+Pass it to `romacs-list-rows-show' to show another source the same way."
   romacs-list-rows--view)
 
 (defun romacs-list-rows-at-first-p ()

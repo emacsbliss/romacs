@@ -14,6 +14,7 @@
 (require 'romacs-list)
 (require 'romacs-rows)
 (require 'romacs-truncate)
+(require 'tabulated-list)
 
 (defconst romacs-list-rows--widest 10000 "The most columns a column fills.")
 
@@ -21,26 +22,50 @@
   "The list's columns: each (NAME CELL WIDTH . PROPS).  CELL is the index
 in a row of the column's cell: a string, an integer or nil.  WIDTH is its
 columns, or `fill' for what the others leave, or nil, the last, for as many as
-it takes.  PROPS are :align, `right' or `left', and :face.")
+it takes.  PROPS are :align, `right' or `left', :face and :gap, the
+spaces before the next column (default 1).  In `romacs-list-rows-table-mode'
+give each column a distinct name and, to make it sortable, a :sort key
+as the source's :order takes it.")
 
 (defvar-local romacs-list-rows--source nil "The source whose rows the list shows.")
 (defvar-local romacs-list-rows--printed nil "The columns as `romacs-insert-rows' takes them.")
 
+(defvar-local romacs-list-rows--header-function nil
+  "Function of the fitted columns returning the table's header line.")
+
+(defun romacs-list-rows--help-echo (window object pos)
+  "Show the full text of the cell at POS in OBJECT in WINDOW."
+  (with-current-buffer (if (bufferp object) object (window-buffer window))
+    (let* ((string (and (stringp object) object))
+           (name (get-text-property pos 'tabulated-list-column-name string))
+           (row (get-text-property pos 'romacs-list-row string))
+           (column (assoc name romacs-list-rows-columns)))
+      (when (and row column)
+        (format "%s: %s" name (or (elt row (cadr column)) ""))))))
+
 (defun romacs-list-rows--spec (columns width)
   "COLUMNS, WIDTH in all, as `romacs-insert-rows' takes them."
-  (let* ((fixed (mapcar (lambda (c) (and (not (eq (nth 2 c) 'fill)) (nth 2 c) (min romacs-list-rows--widest (nth 2 c)))) columns))
-         (rest (max 8 (- width (apply #'+ (delq nil (copy-sequence fixed))) (1- (length columns))))))
-    (vconcat (cl-mapcar (lambda (column w)
-                          (let ((props (nthcdr 3 column)))
-                            (vector (nth 1 column) (if (eq (nth 2 column) 'fill) rest w) (plist-get props :align)
-                                    (and (plist-get props :face) (list 'face (plist-get props :face))))))
-                        columns fixed))))
+  (let ((left width) fill fitted)
+    (while columns
+      (pcase-let* ((`(,name ,cell ,size . ,props) (pop columns))
+                   (gap (if columns (min romacs-list-rows--widest (max 0 (or (plist-get props :gap) 1))) 0))
+                   (fixed (and (numberp size) (min romacs-list-rows--widest size)))
+                   (face (plist-get props :face))
+                   (options `(:gap ,gap ,@(when romacs-list-rows--header-function
+                                           `(:whole (tabulated-list-column-name ,name)
+                                             :under (help-echo romacs-list-rows--help-echo)))))
+                   (column (vector cell fixed (plist-get props :align) (and face (list 'face face)) options)))
+        (when (eq size 'fill) (push column fill))
+        (cl-decf left (+ (or fixed 0) gap))
+        (push column fitted)))
+    (dolist (column fill) (aset column 1 (max 8 left)))
+    (vconcat (nreverse fitted))))
 
 (defun romacs-list-rows--properties ()
   "The properties of a row's whole line, as `romacs-insert-rows' takes them."
   `((romacs-list-id . ,(romacs-rows-source-id romacs-list-rows--source)) (romacs-list-row . t)))
 
-(defun romacs-list-rows--cell (text width align face)
+(defun romacs-list-rows--cell (text width align face options)
   "TEXT in WIDTH columns as `romacs-insert-rows' prints a cell."
   (let* ((text (string-replace "\n" " " (string-replace "\t" " " (cond ((stringp text) text) ((null text) "") (t (format "%s" text))))))
          (text (copy-sequence text)))
@@ -49,7 +74,12 @@ it takes.  PROPS are :align, `right' or `left', and :face.")
     (when (and width (> (string-width text) width)) (setq text (romacs-truncate text width)))
     (let ((pad (make-string (max 0 (- (or width 0) (string-width text))) ?\s)))
       (when face (put-text-property 0 (length text) 'face face text))
-      (if (eq align 'right) (concat pad text) (concat text pad)))))
+      (when-let* ((under (plist-get options :under)))
+        (setq text (tabulated-list--under text under)))
+      (let ((cell (concat (if (eq align 'right) (concat pad text) (concat text pad))
+                          (make-string (plist-get options :gap) ?\s))))
+        (add-text-properties 0 (length cell) (plist-get options :whole) cell)
+        cell))))
 
 (defun romacs-list-rows--line (row)
   "ROW's line, in Lisp: what `romacs-insert-rows' would insert.  A row that
@@ -57,9 +87,9 @@ cannot be printed says why."
   (let ((id (romacs-rows-id romacs-list-rows--source row)))
     (propertize
      (concat (condition-case err
-                 (mapconcat (pcase-lambda (`[,cell ,width ,align ,props])
-                              (romacs-list-rows--cell (elt row cell) width align (cadr props)))
-                            romacs-list-rows--printed " ")
+                 (mapconcat (pcase-lambda (`[,cell ,width ,align ,props ,options])
+                              (romacs-list-rows--cell (elt row cell) width align (cadr props) options))
+                            romacs-list-rows--printed "")
                (error (string-replace "\n" " " (format "%S: %s" id (error-message-string err)))))
              "\n")
      'romacs-list-id id 'romacs-list-row row)))
