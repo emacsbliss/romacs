@@ -38,12 +38,16 @@ impl Run {
         found.last.filter(|_| found.count == n).map_or(limit, |lf| lf + 1)
     }
 
-    fn row(&self, text: &Text, at: usize) -> Result<Range<usize>> {
+    fn row(&self, text: &Text, at: usize) -> Range<usize> {
+        // Rank gives the column. Find just its preceding separators.
+        // Asking for the absolute line's byte would also walk unrelated
+        // newlines between the chunk boundary and this strip.
         let rank = text.store_text().line_of_byte(at) - self.source.first;
-        let columns = usize::from(self.columns);
-        let first = self.source.first + rank / columns * columns;
-        let start = text.byte_of_line(first)?.0.max(self.source.bytes.start);
-        Ok(start..self.end(text, start))
+        let before = rank % usize::from(self.columns);
+        let limit = self.source.bytes.start;
+        let found = text.newlines_before(at, limit, before + 1);
+        let start = found.last.filter(|_| found.count > before).map_or(limit, |lf| lf + 1);
+        start..self.end(text, start)
     }
 }
 
@@ -121,7 +125,7 @@ impl Vm {
     pub(crate) fn tile_row(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Range<usize>>> {
         if !self.holds_tiles(buffer) || self.window(window)?.mini { return Ok(None); }
         let Some(run) = self.tile_run(window, buffer, at)? else { return Ok(None) };
-        run.row(self.shown_text(buffer)?, at).map(Some)
+        Ok(Some(run.row(self.shown_text(buffer)?, at)))
     }
 
     /// Edges for point commands, including text beyond the ellipsis.
@@ -169,12 +173,13 @@ impl Vm {
 
     pub(super) fn expand_tiles(&mut self, window: Value, buffer: Value, question: &mut super::shown_rows::Question, rows: Option<usize>) -> Result<()> {
         let start = self.tile_row_start(window, buffer, question.start_byte)?;
-        let from = self.tile_row_start(window, buffer, question.shown.start)?;
+        let from = if question.shown.start == question.start_byte { start }
+            else { self.tile_row_start(window, buffer, question.shown.start)? };
         let end = match rows {
             Some(n) => self.tile_limit(window, buffer, start, n)?,
+            None if question.shown.end > from => self.tile_row_end(window, buffer, question.shown.end)?,
             None => question.shown.end,
         };
-        let end = if end > from { self.tile_row_end(window, buffer, end)? } else { end };
         let text = self.shown_text(buffer)?;
         question.shown = from..end;
         question.at_zv = end >= text.accessible().end.0;

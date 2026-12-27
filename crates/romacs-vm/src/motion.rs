@@ -167,13 +167,18 @@ impl Vm {
     fn shown_motion_step(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin, begv: usize, win_start: usize) -> Result<Option<MotionStep>> {
         let row_start = origin == Origin::Row;
         let zv = self.shown_text(buffer)?.accessible().end.0;
-        let line = if row_start { pt } else { self.visible_line_start(window, buffer, pt)? };
+        let strip = self.tile_row(window, buffer, pt)?;
+        let line = match &strip {
+            Some(row) => row.start,
+            None if row_start => pt,
+            None => self.source_line_start(window, buffer, pt)?,
+        };
         let anchor = if !row_start && line < win_start && win_start <= pt { win_start } else { line };
         let request = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX).saturating_add(usize::from(lines >= 0));
         // A single wrapped line often covers the entire request. Avoid
         // converting later lines unless the measured result needs them.
         let mut span = request;
-        if lines > 0 && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
+        if lines > 0 && strip.is_none() && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
             let columns = (self.window(window)?.width / self.window_state.column.max(1)) as usize;
             let end = self.shown_text(buffer)?.newline_after(pt, zv).unwrap_or(zv);
             if end - pt > columns.saturating_mul(request - 1) { span = 1; }
@@ -182,7 +187,10 @@ impl Vm {
             let (from, to) = {
                 let b = self.shown_text(buffer)?;
                 if lines >= 0 {
-                    let found = b.newlines_after(pt, zv, span);
+                    // Start at the last separator in the current strip.
+                    // Otherwise even a one-row move can need several layouts.
+                    let at = strip.as_ref().filter(|row| row.end < zv).map_or(pt, |row| row.end - 1);
+                    let found = b.newlines_after(at, zv, span);
                     (anchor, found.last.filter(|_| found.count == span).map_or(zv, |nl| nl + 1))
                 } else {
                     let found = b.newlines_before(line, begv, span.saturating_add(1));
