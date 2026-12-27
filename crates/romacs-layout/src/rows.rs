@@ -111,6 +111,8 @@ pub(crate) struct Published {
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) slots: Box<[u32]>,
+    pub(crate) from: usize,
+    pub(crate) window_start: usize,
 }
 
 fn text_only(window: &WindowSnapshot) -> bool {
@@ -270,12 +272,13 @@ impl Cache {
         Ok(key)
     }
 
-    /// Remember the long line containing window start on a layout miss.
-    pub(crate) fn publish(&mut self, window: &WindowSnapshot, key: u64, start: usize, end: usize, slots: &[u32]) {
+    /// Remember the long line holding point and where the window began.
+    pub(crate) fn publish(&mut self, window: &WindowSnapshot, key: u64, from: usize, span: std::ops::Range<usize>, slots: &[u32]) {
+        let (start, end) = (span.start, span.end);
         if end - start < Publication::MIN || !text_only(window) { return; }
         let line = Rc::downgrade(&self.entries[&key].line);
         self.recent.entry(window.id).or_default().published = Some(Published {
-            source: Publication::new(window), line, key, start, end, slots: slots.into(),
+            source: Publication::new(window), line, key, start, end, slots: slots.into(), from, window_start: window.start_byte,
         });
     }
 

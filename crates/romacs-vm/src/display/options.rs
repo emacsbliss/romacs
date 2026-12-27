@@ -410,7 +410,9 @@ impl Vm {
     /// One validity check for both cursor redisplay and motion.
     pub(super) fn published_key(&mut self, id: u64, window: Value, width: u32, height: u32) -> Result<Option<super::ShownKey>> {
         let Some(key) = self.shown_key_if_headed(id, window, width, height)? else { return Ok(None) };
-        let current = self.display_state.shown.get(&id).is_some_and(|s| s.key == key && s.reported_start == key.start);
+        let current = self.display_state.shown.get(&id).is_some_and(|s| {
+            s.key == key && s.reported_start == key.start && s.text_revision == self.text_revision(key.buffer)
+        });
         Ok((current && self.read_as_published(id)).then_some(key))
     }
 
@@ -426,14 +428,12 @@ impl Vm {
         let Some(old) = state.previous.get(&id) else { return Ok(None) };
         let min = romacs_layout_input::Publication::MIN;
         if old.text.utf8.len() < min || old.wrap == romacs_layout_input::LineWrap::Truncate
-            || old.start_byte < min && old.text.utf8.as_bytes()[..min].contains(&b'\n')
             || state.segments(id).is_some() || !old.blocks.is_empty()
             || state.shown.get(&id).is_none_or(|s| s.region.is_some() || s.table != table.id()) {
             return Ok(None);
         }
-        let Some(key) = self.published_key(id, window, size.0, size.1)? else { return Ok(None) };
+        let Some(_) = self.published_key(id, window, size.0, size.1)? else { return Ok(None) };
         let state = &self.display_state;
-        if state.shown[&id].text_revision != self.text_revision(key.buffer) { return Ok(None); }
         Ok(Some((state.previous[&id].clone(), state.base(id))))
     }
     /// Lay out WINDOW as it paints itself (with its bands and vertical scroll),

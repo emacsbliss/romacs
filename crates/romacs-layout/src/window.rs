@@ -81,8 +81,8 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn begin(snapshot: &'a WindowSnapshot, paint: &Paint, cache: &mut Cache) -> Result<Option<Self>, String> {
-        if matches!(paint, Paint::Cursor(_)) && let Some(pass) = Self::cursor(snapshot, cache)? {
+    fn begin(snapshot: &'a WindowSnapshot, paint: &Paint, kept: &mut Kept) -> Result<Option<Self>, String> {
+        if matches!(paint, Paint::Cursor(_)) && let Some(pass) = Self::cursor(snapshot, kept)? {
             return Ok(Some(pass));
         }
         if validate(snapshot)? { return Ok(None); }
@@ -92,15 +92,20 @@ impl<'a> Pass<'a> {
 
     /// A retained frame already validated the text, face runs and
     /// geometry. Only the new point needs a boundary check.
-    fn cursor(snapshot: &'a WindowSnapshot, cache: &mut Cache) -> Result<Option<Self>, String> {
-        let Some(hit) = cache.published(snapshot) else { return Ok(None) };
-        if !(hit.start..=hit.end).contains(&snapshot.start_byte) { return Ok(None); }
+    fn cursor(snapshot: &'a WindowSnapshot, kept: &mut Kept) -> Result<Option<Self>, String> {
+        let Some(hit) = kept.cache.published(snapshot) else { return Ok(None) };
+        if hit.window_start != snapshot.start_byte { return Ok(None); }
         if !snapshot.text.utf8.is_char_boundary(snapshot.point_byte) { return Err("invalid cursor byte".into()); }
         let (key, start, end) = (hit.key, hit.start, hit.end);
-        let mut pass = Self::new(snapshot, start);
+        let mut pass = Self::new(snapshot, hit.from);
         pass.slots.extend_from_slice(&hit.slots);
         let newline = end < snapshot.text.utf8.len();
-        pass.seen.push(Seen { key, rtl: cache.line(key).rtl(), start, end, newline, slots: (0, pass.slots.len()) });
+        let line = Seen { key, rtl: kept.cache.line(key).rtl(), start, end, newline, slots: (0, pass.slots.len()) };
+        // Keep the visible lines above the cached one in their normal order.
+        while pass.lines.at() < start {
+            if pass.line(pass.seen.len(), kept)?.is_none() { return Ok(None); }
+        }
+        pass.seen.push(line);
         pass.lines.after(end);
         Ok(Some(pass))
     }
@@ -112,8 +117,8 @@ impl<'a> Pass<'a> {
             let seen = see(&self.view, self.snapshot, &mut self.slots, kept)?;
             // A retained frame can get equal text in a new publication.
             // A cursor miss must bind that publication too.
-            if self.seen.is_empty() {
-                kept.cache.publish(self.snapshot, seen.key, seen.start, seen.end, &self.view.indexes);
+            if (seen.start..=seen.end).contains(&self.snapshot.point_byte) {
+                kept.cache.publish(self.snapshot, seen.key, self.from, seen.start..seen.end, &self.view.indexes);
             }
             self.seen.push(seen);
         }
@@ -361,7 +366,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
 /// as PAINT says at OX, TOP with ink reaching into PADDING beside its box.
 pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kept: &mut Kept, (ox, top): (f32, f32), padding: ink::Room,
                             cursor: Option<(bool, Color)>) -> Result<WindowEnd, String> {
-    let Some(mut pass) = Pass::begin(snapshot, &paint, kept.cache)? else {
+    let Some(mut pass) = Pass::begin(snapshot, &paint, kept)? else {
         return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
     };
     let published = match &mut paint {

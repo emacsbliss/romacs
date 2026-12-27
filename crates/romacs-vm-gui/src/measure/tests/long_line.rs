@@ -684,3 +684,52 @@ fn line_change(i: usize, at: u32) -> String {
         _ => format!("(goto-char {})", 2300 + at % 200),
     }
 }
+
+/// The long line starts below the window top. Its tabs and different
+/// advances rule out fixed-cell motion. A hit answers without reading
+/// the long line's slices, while the control must read them all.
+#[test]
+fn published_motion_reads_no_long_line_after_paint() {
+    beside_control("published_motion_reads_no_long_line_after_paint", || counted(true), |h, reads, twin| {
+        h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+            (setq noninteractive nil truncate-lines nil word-wrap t line-move-visual t tab-width 4)
+            (insert "one\ntwo\nthree\n")
+            (dotimes (_ 240)
+              (insert "ab\t" (propertize "wide " 'face 'hosted-sans)
+                      (propertize "frame " 'face '(:box (:line-width 1)))
+                      (propertize "bold words " 'face 'bold)))
+            (goto-char 230) (set-window-start nil 1))"#);
+        h.paint();
+        let mut seed = 193_u32;
+        for i in 0..16 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = 20 + seed % 120;
+            let edit = match i % 4 {
+                0 => "(put-text-property 18 510 'face 'hosted-big)".to_owned(),
+                1 => "(put-text-property 18 510 'face 'hosted-small)".to_owned(),
+                2 => format!("(save-excursion (goto-char {at}) (insert \"iii W\\t\"))"),
+                _ => format!("(delete-region {at} {})", at + 6),
+            };
+            let goal = (seed / 32) % 21;
+            let step = if seed & 1 == 0 { 1 } else { -1 };
+            let query = format!("(save-excursion (list (vertical-motion '({goal} . {step})) (point)))");
+            let mut compare = |h: &mut Hosted, phase: &str, fresh: bool| {
+                if twin.is_twin() { *h.engine.borrow_mut() = romacs_layout::LayoutEngine::new().unwrap(); }
+                reads.set(0);
+                let context = format!("{phase} {edit} {query}");
+                twin.agrees(&h.eval(&query), &context);
+                if fresh && !twin.is_twin() {
+                    // The host also measures the default cell for the goal.
+                    assert!(reads.get() <= 2, "{context}: motion read {} bytes", reads.get());
+                } else if twin.is_twin() {
+                    assert!(reads.get() >= 4096, "{context}: control missed the full line");
+                }
+            };
+            compare(h, "before edit", true);
+            h.eval(&edit);
+            compare(h, "after edit", false);
+            h.paint();
+            compare(h, "after paint", true);
+        }
+    });
+}

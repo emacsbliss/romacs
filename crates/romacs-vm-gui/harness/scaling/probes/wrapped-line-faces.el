@@ -7,9 +7,11 @@
            (switch-to-buffer (generate-new-buffer "wrapped-line-faces"))
            (setq-local buffer-undo-list t display-line-numbers nil
                        word-wrap t truncate-lines nil line-move-visual t)
-           (let ((a (propertize "xxxx xxxx xxxx xxxx " 'face 'bold))
-                 (b (propertize "xxxx xxxx xxxx xxxx " 'face 'font-lock-comment-face)))
-             (dotimes (_ (/ n 40)) (insert a b)))
+           (insert (apply #'concat (make-list (/ n 20) "xxxx xxxx xxxx xxxx ")))
+           (dotimes (i (/ n 20))
+             (let ((start (1+ (* 20 i))))
+               (put-text-property start (+ start 20) 'face
+                                  (if (cl-evenp i) 'bold 'font-lock-comment-face))))
            (goto-char (/ n 2))
            (set-window-start nil (save-excursion (vertical-motion -4) (point)))
            (current-buffer))
