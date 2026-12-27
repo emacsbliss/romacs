@@ -5,7 +5,7 @@ use crate::{coordinates::text_count, prim::Fault};
 use romacs_display_protocol::px;
 use romacs_layout_input::{FaceHandle, Stretch, TextSlice, WindowSnapshot, bands::line::cells};
 
-pub(super) struct Source {
+pub(in crate::display) struct Source {
     pub(super) text: String,
     pub(super) runs: Ranged<String>,
     pub(super) props: Ranged<mode_line::Projected>,
@@ -13,21 +13,14 @@ pub(super) struct Source {
     pub(super) map: ByteMap,
 }
 
-pub(in crate::display) struct Targets {
-    header: Option<Arc<Source>>,
-    mode: Option<Arc<Source>>,
-}
-
 /// Only the live VM holds these handles. A copied display starts with
 /// no shown windows, and world capture requires no targets (`laid_empty`).
-#[derive(Default, romacs_snapshot::Snapshot)]
+#[derive(Clone, Default, romacs_snapshot::Snapshot)]
 pub(in crate::display) enum Clicks {
     #[default]
     Empty,
     #[snapshot(at_rest)]
-    Pending(Targets),
-    #[snapshot(at_rest)]
-    Painted(Targets),
+    Lines { header: Option<Arc<Source>>, mode: Option<Arc<Source>> },
 }
 
 impl romacs_snapshot::Disarm for Clicks {
@@ -35,16 +28,9 @@ impl romacs_snapshot::Disarm for Clicks {
 }
 
 impl Clicks {
-    pub(super) fn pending(header: Option<Arc<Source>>, mode: Option<Arc<Source>>) -> Self {
+    pub(super) fn new(header: Option<Arc<Source>>, mode: Option<Arc<Source>>) -> Self {
         if header.is_none() && mode.is_none() { return Self::Empty; }
-        Self::Pending(Targets { header, mode })
-    }
-
-    pub(in crate::display) fn painted(&mut self) {
-        *self = match std::mem::take(self) {
-            Self::Pending(targets) => Self::Painted(targets),
-            other => other,
-        };
+        Self::Lines { header, mode }
     }
 }
 
@@ -73,19 +59,20 @@ impl Vm {
     /// capturing a world.
     pub(crate) fn forget_display_bands(&mut self) {
         self.pane_headers = crate::display::HeaderParts::default();
+        self.display_state.painted_bands.clear();
         for shown in self.display_state.shown.values_mut() { shown.band.clicks = Clicks::default(); }
     }
 
     fn line_string_at(&mut self, window: Value, header: bool, x: f64) -> Result<Value> {
         let w = self.window(window)?;
-        let Some(shown) = self.display_state.shown.get(&w.id) else { return Ok(Value::NIL) };
-        let Clicks::Painted(clicks) = &shown.band.clicks else { return Ok(Value::NIL) };
-        if w.shows != shown.view_generation { return Ok(Value::NIL); }
-        let Some(snapshot) = self.display_state.previous.get(&w.id).cloned() else { return Ok(Value::NIL) };
+        let Some(painted) = self.display_state.painted_bands.get(&w.id) else { return Ok(Value::NIL) };
+        if w.shows != painted.view_generation { return Ok(Value::NIL); }
+        let Clicks::Lines { header: top, mode } = &painted.clicks else { return Ok(Value::NIL) };
+        let snapshot = Arc::clone(&painted.snapshot);
         let (source, text, face, stretches) = if header {
-            (&clicks.header, &snapshot.header_line, snapshot.header_line_face, &snapshot.band_stretches.header_line)
+            (top, &snapshot.header_line, snapshot.header_line_face, &snapshot.band_stretches.header_line)
         } else {
-            (&clicks.mode, &snapshot.mode_line, snapshot.mode_line_face, &snapshot.band_stretches.mode_line)
+            (mode, &snapshot.mode_line, snapshot.mode_line_face, &snapshot.band_stretches.mode_line)
         };
         let (Some(source), Some(text)) = (source.clone(), text) else { return Ok(Value::NIL) };
         let advances = self.band_advances(&snapshot.faces, face, text)?;

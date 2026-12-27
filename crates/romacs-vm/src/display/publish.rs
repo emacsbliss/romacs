@@ -278,8 +278,6 @@ impl Vm {
         width: u32,
         height: u32,
     ) -> Result<Arc<WindowSnapshot>> {
-        let id = self.window(self.var(root))?.id;
-        if let Some(shown) = self.display_state.shown.get_mut(&id) { shown.band.clicks = Clicks::default(); }
         match self.reuse_shown(root, slot, width, height)? {
             Some(snapshot) => {
                 self.display_state.stats.reused += 1;

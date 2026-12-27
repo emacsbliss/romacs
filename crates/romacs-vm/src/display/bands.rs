@@ -278,7 +278,7 @@ impl Vm {
         let (mode_line, mode, footer) = slice(self, bands.mode_line, mode_face)?;
         let (header_line, header, top) = slice(self, bands.header_line, header_face)?;
         let band_stretches = BandStretches { header_line: header, mode_line: mode };
-        Ok(BandSlices { mode_line, header_line, band_stretches, clicks: Clicks::pending(top, footer) })
+        Ok(BandSlices { mode_line, header_line, band_stretches, clicks: Clicks::new(top, footer) })
     }
     /// The runs of BAND a `display` property shows as a stretch, each run
     /// of pieces sharing one value once (a display replaces all the text it
