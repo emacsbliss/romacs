@@ -47,6 +47,26 @@ fn a_child_frame_leaves_its_parents_windows_alone() {
     assert_eq!(vm.eval_source(edges).unwrap().display().unwrap(), before);
 }
 
+/// Splitting a window of a frame that is not selected, and closing the split,
+/// changes that frame's windows. They were given to the selected frame, whose
+/// own window the closing then replaced.
+#[test]
+fn a_split_stays_in_its_windows_frame() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    let seen = vm.eval_source("(let* ((f (selected-frame)) (main (selected-window)) \
+                                      (c (romacs--create-frame `((parent-frame . ,f) (width . 30) (height . 20)))) \
+                                      (a (frame-selected-window c)) (h (window-pixel-height a)) b in-split) \
+                                 (set-window-new-pixel a (- h 200)) \
+                                 (setq b (split-window-internal a 200 nil 0.5)) \
+                                 (setq in-split (list (eq (window-frame b) c) (eq (window-frame (window-parent b)) c) (eq (frame-root-window f) main))) \
+                                 (set-window-new-pixel a h) (set-window-new-pixel (window-parent a) h) \
+                                 (delete-window-internal b) \
+                                 (list in-split (eq (frame-root-window c) a) (eq (frame-root-window f) main)))").unwrap();
+    assert_eq!(seen.display().unwrap(), "((t t t) t t)");
+}
+
 /// A child frame starts with a copy of each of its parent's faces, as a
 /// frame `make-frame` makes gets them from `face-set-after-frame-default`:
 /// `copy-face` copies on every frame in `frame-list` (cc-mode's
