@@ -13,6 +13,7 @@ use super::Value;
 // with a `start-failed' event.  Its events come from
 // `romacs-browser--take-events'.
 defsubr! { name = "romacs-browser--open", gnu = "romacs:browser", effect = Global,
+#[expect(clippy::too_many_arguments, reason = "an explicit seventh Lisp argument makes legacy VMs reject private opens instead of ignoring the flag")]
 fn romacs_browser_open(cx, url: Value, width: Value, height: Value, scale: Value, hidden: Value, plist: Value; optional private: Value) {
     cx.browser_open(url, (width, height), scale, hidden, plist, private)
 }}
