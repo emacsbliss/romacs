@@ -454,7 +454,10 @@ enum Next { Closed, Event(InputEvent), Wait }
 /// at once (Lisp may catch the first `quit` and prompt again; that prompt must
 /// not wait on a channel no window feeds any more).
 fn next_queued(shared: &mut Shared) -> Next {
-    if shared.closed {
+    // Lisp can read the retired launch's close before the loop does. It
+    // then names no frame, since init may have replaced the launch's.
+    if shared.closed || shared.take_first_close() {
+        shared.closed = true;
         return Next::Closed;
     }
     match shared.pending.pop_front() {

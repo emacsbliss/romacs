@@ -150,7 +150,9 @@ impl<'a> Session<'a> {
         // A startup prompt used this presentation. Reserve the next one
         // before opening the server invalidates the prompt's snapshot.
         if host.borrow().painted.is_some() { next_presentation(host)?; }
-        let keyboard = matches!(early_window, launch::Window::Ready);
+        // A shown window is ready on focus, a retired one only once Lisp
+        // has answered its close.
+        let framed = matches!(early_window, launch::Window::Ready | launch::Window::Closed);
         match early_window {
             launch::Window::Ready => host.borrow_mut().begin_window(prompt::ServerState::Shown),
             launch::Window::Closed => host.borrow_mut().begin_window(prompt::ServerState::Closing),
@@ -174,7 +176,7 @@ impl<'a> Session<'a> {
         if live && host.borrow().roots.active() { live_presentation.changed(); }
         // A windowless daemon listens immediately. The oracle transport
         // has already waited for presentation activation.
-        host.borrow_mut().on_launch(keyboard.then_some(self.sender), (live || writable.is_some()).then_some(move || world::settle(writable)))?;
+        host.borrow_mut().on_launch(framed.then_some(self.sender), (live || writable.is_some()).then_some(move || world::settle(writable)))?;
         let view = View { presentation: live_presentation, width, height };
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.

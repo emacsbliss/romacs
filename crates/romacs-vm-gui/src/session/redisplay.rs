@@ -19,7 +19,7 @@ impl CommandLoop<'_> {
         let retired = roots::retire_selected(paints, &mut self.view.presentation, &self.previous);
         if retired { host.borrow_mut().first_paint(); }
         self.settle_layout(vm)?;
-        host.borrow_mut().report_ready(sender.input())?;
+        host.borrow_mut().finish_launch(sender.input())?;
         // Pixels landed, a parse a window waits on did, a spell check
         // changed what a window marks, a publication left images to
         // send, or the renderer lost its images (a device reset woke
