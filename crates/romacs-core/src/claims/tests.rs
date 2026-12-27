@@ -67,8 +67,9 @@ fn large_unrelated_keys_stay_indexed_for_release_withdraw_and_cycle() {
     assert!(claims.claim(kb, ta).is_err() && claims.claim(ka, tb).is_err());
     assert!(claims.claim(ka, tail).is_err());
     for _ in 0..200 {
-        assert_eq!(claims.cycle(tail), None);
-        assert_eq!(claims.cycle(ta), Some(vec![(ta, kb), (tb, ka)]));
+        assert_eq!(claims.youngest_in_cycle(tail), None);
+        assert_eq!(claims.youngest_in_cycle(ta), Some((tb, ka)));
+        assert!(claims.wait_edges().eq([(ta, kb, tb), (tb, ka, ta), (tail, ka, ta)]));
         let peer = TurnId(K + 10);
         assert!(claims.claim(ClaimKey::Buffer(BufferId(0)), peer).is_err());
         assert!(claims.claim(ClaimKey::Buffer(BufferId(0)), peer).is_err());
@@ -84,4 +85,27 @@ fn large_unrelated_keys_stay_indexed_for_release_withdraw_and_cycle() {
     }
     assert_invariants(&claims);
     assert!(claims.is_empty());
+}
+
+/// The inspection limit must never cap admission. The youngest is deep
+/// in the ring and must wake for the key it wants, not the one it holds.
+#[test]
+fn closing_a_long_ring_wakes_the_youngest_then_hands_on_its_claim() {
+    let mut claims = Claims::default();
+    let key = |id| ClaimKey::Buffer(BufferId(id));
+    for id in 0..=64 {
+        assert!(claims.grant(key(id), TurnId(id)));
+    }
+    for id in 1..64 {
+        assert_eq!(claims.queue(key(id + 1), TurnId(id)), Queued::Waits);
+    }
+    assert_eq!(claims.queue(key(0), TurnId(64)), Queued::Waits);
+    assert_eq!(claims.queue(key(1), TurnId(0)), Queued::Breaks(TurnId(64), key(0)));
+    assert_eq!(claims.release(TurnId(64)), [(key(64), TurnId(63))]);
+    assert_eq!(claims.release(TurnId(0)), []);
+    // Close a different ring beyond a long tail. Following the tail must
+    // terminate without breaking a ring the new waiter does not belong to.
+    assert!(claims.claim(key(20), TurnId(63)).is_err());
+    assert_eq!(claims.queue(key(1), TurnId(65)), Queued::Waits);
+    assert_invariants(&claims);
 }

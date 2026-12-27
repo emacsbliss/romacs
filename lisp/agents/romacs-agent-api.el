@@ -10,11 +10,13 @@
 ;;   (romacs-agent-find "3f2a")           a session's record
 ;;   (romacs-agent-info "Fix the build")  one session as a plist
 ;;   (romacs-agent-info "3f2a" :state)    one field of it
+;;   (romacs-agent-info-by-id id)         one saved full id, no fallback
 ;;   (romacs-agent-parent "3f2a")         the id it was delegated from
 ;;
-;; Each takes a session designator: its record, its summary, its id, a
+;; Most take a session designator: its record, its summary, its id, a
 ;; unique prefix of its id, its exact title, or its harness's own
-;; conversation id.  The record's own slot accessors (`romacs-agent-id',
+;; conversation id; `romacs-agent-info-by-id' takes an exact saved id
+;; string only.  The record's own slot accessors (`romacs-agent-id',
 ;; `romacs-agent-title', ...) take a record only: `romacs-agent-find'
 ;; gives one for any designator.  A plist is read from the session's
 ;; summary (`romacs-agent-summary'), so no session is loaded or attached
@@ -108,10 +110,22 @@ accessors (`romacs-agent-title', `romacs-agent-state', ...) take it.
           :turns (unless (romacs-agent-summary-turns-uncounted summary) (romacs-agent-summary-turns summary))
           :last-time (romacs-agent-summary-last-time summary))))
 
+(defun romacs-agent-api--check-key (key)
+  "Signal an error when KEY is neither nil nor in `romacs-agent-info-keys'."
+  (unless (or (null key) (memq key romacs-agent-info-keys))
+    (error "No session field %S: one of %S" key romacs-agent-info-keys)))
+
+(defun romacs-agent-api--info-value (summary key)
+  "SUMMARY as the plist `romacs-agent-info' gives, or its KEY alone."
+  (let ((info (romacs-agent-api--info-of summary)))
+    (if key (plist-get info key) info)))
+
 ;;;###autoload
 (defun romacs-agent-info (session &optional key)
   "The agent session SESSION designates (`romacs-agent-find') as a plist,
 or nil when none does; with KEY, that field's value alone.
+For a saved full session id that must never fall back to a prefix, title
+or conversation id, use `romacs-agent-info-by-id'.
 The fields, `romacs-agent-info-keys': :id, :title; :state, its record's
 state (`starting', `running', `idle', `waiting-approval', `detached',
 `ended', `unstarted') and :doing, what its views show it doing;
@@ -122,13 +136,32 @@ conversation id (the native id);
 :loaded, whether this editor has it loaded (its process and buffers);
 :turns, nil while not counted, and :last-time.  Plain data: no process,
 buffer or timer."
-  (unless (or (null key) (memq key romacs-agent-info-keys))
-    (error "No session field %S: one of %S" key romacs-agent-info-keys))
+  (romacs-agent-api--check-key key)
   (when-let* ((id (romacs-agent-api--id session))
               (summary (if (romacs-agent-p session) (romacs-agent-summary-held session)
-                         (romacs-agent-summary id)))
-              (info (romacs-agent-api--info-of summary)))
-    (if key (plist-get info key) info)))
+                         (romacs-agent-summary id))))
+    (romacs-agent-api--info-value summary key)))
+
+;;;###autoload
+(defun romacs-agent-info-by-id (id &optional key)
+  "The agent session with exact saved id ID as a plist, or nil when none
+has that id; with KEY, that field's value alone.
+The fields match `romacs-agent-info' (`romacs-agent-info-keys').  Unlike
+`romacs-agent-info', ID is matched only as an exact session id, never as
+an id prefix, title or conversation id, and never signals ambiguity: a
+deleted or missing id returns nil even if another session has that title.
+Reads `romacs-agent-summary' without loading or attaching the session.
+Nil or an empty string returns nil."
+  (romacs-agent-api--check-key key)
+  (cond ((or (null id) (equal id "")) nil)
+        ((not (stringp id)) (signal 'wrong-type-argument (list 'stringp id)))
+        (t (when-let* ((summary (condition-case err
+                                    (romacs-agent-summary id)
+                                  (not-unicode-string
+                                   (unless (equal (cadr err) id)
+                                     (signal (car err) (cdr err))))))
+                       ((equal id (romacs-agent-summary-id summary))))
+             (romacs-agent-api--info-value summary key)))))
 
 ;;;###autoload
 (defun romacs-agent-parent (session)
@@ -165,7 +198,8 @@ A PARENT that names no session is a `user-error'."
     (if limit (seq-take items limit) items)))
 
 (put 'romacs-agent-list 'romacs-lint-discovery
-     "For session metadata use (romacs-agent-info ID). For direct child IDs use \
+     "For session metadata use (romacs-agent-info SESSION), or (romacs-agent-info-by-id ID) \
+for an exact saved session ID without fallback. For direct child IDs use \
 (romacs-agent-list :parent ID :ids-only t). Includes unloaded sessions without attaching. \
 An unknown parent signals user-error.")
 
