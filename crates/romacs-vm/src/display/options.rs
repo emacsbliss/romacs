@@ -433,7 +433,7 @@ impl Vm {
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             spacing: self.window_spacing(window, buffer)?, cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
-            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
+            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: None, chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
         };
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,
@@ -564,11 +564,11 @@ impl Vm {
     /// are, as the host paints them: the frame's own cell, whose column may
     /// be rounded otherwise, where that is the frame's font and the row as
     /// tall as its line. Kept per table and face revision.
-    pub(super) fn default_cell(&mut self, table: &TableRef) -> [u32; 2] {
+    pub(crate) fn default_cell(&mut self, table: &TableRef) -> [u32; 2] {
         let frame = [self.window_state.line.max(1), self.window_state.column.max(1)];
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;
-        if let Some((known, cell)) = self.face_table(table).cell.get() && known == revision { return cell; }
+        if let Some(cell) = self.face_table(table).cell.get() && cell.revision == revision { return cell.default; }
         let default = self.face_table(table).face(FaceHandle(0));
         let own = self.display_default_face().is_ok_and(|face| face.lays_out_as(&default));
         let blank = self.measure_input(vec![default].into(), " ".into(), vec![]).and_then(|input| self.host_layout(&input));
@@ -576,7 +576,7 @@ impl Vm {
             let height = blank.face_heights[0].max(1);
             if own && height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] }
         });
-        self.face_table(table).cell.set(Some((revision, cell)));
+        self.face_table(table).cell.set(Some(super::faces::Cells { revision, default: cell, digit: None }));
         cell
     }
     /// WINDOW's chrome for its text from buffer byte BASE, which reaches

@@ -5,7 +5,7 @@ use super::geometry::{add_rect, add_rounded_rect, fringe_bitmap};
 use rustc_hash::FxHashMap;
 
 use romacs_display_protocol::FrameFaceMap;
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, MaterializedFaceData, TextBlock};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole, MaterializedFaceData, TextBlock};
 use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 
 use super::super::vertex::{RectInstance, RoundedRectVertex};
@@ -213,7 +213,7 @@ impl RowBgBandsBuilder {
     /// Note GLYPH of FRAME, whose faces are FACES.
     pub(super) fn note(&mut self, frame: &FrameGlyphBuffer, faces: &FrameFaceMap, glyph: &FrameGlyph) {
         match glyph {
-            FrameGlyph::Char { window_id, y, height, baseline, face_id, row_role, .. } | FrameGlyph::Shaped { window_id, y, height, baseline, face_id, row_role, .. } if !row_role.is_chrome() => {
+            FrameGlyph::Char { window_id, y, height, baseline, face_id, row_role: GlyphRowRole::Text, .. } | FrameGlyph::Shaped { window_id, y, height, baseline, face_id, row_role: GlyphRowRole::Text, .. } => {
                 let Some(bg) = self.banded_background(frame, faces, *face_id) else { return };
                 let (key, bottom) = ((window_id.get(), baseline.to_bits(), bg), *y + *height);
                 if let Some((last_key, top, bot, mixed, _)) = &mut self.last_row
@@ -361,7 +361,8 @@ fn cached_face(
 impl WgpuRenderer {
     /// Add GLYPH's background, or its fringe bitmap, to OUT: a text row's
     /// as tall as BANDS make its row, none where the frame's own background
-    /// or one of BOXES shows.
+    /// or one of BOXES shows. Layout supplies a line number's background
+    /// separately, where it has one. The digits paint only their ink.
     pub(super) fn push_background(out: &mut BackgroundBuckets, params: &FrameParams<'_>, (bands, boxes): (&RowBgBands, &[&TextBlock]), glyph: &FrameGlyph) {
         let (frame, faces, (dx, dy)) = (params.frame_glyphs, params.faces, params.offset);
         let bare = |bg: Color| super::blocks::bare(boxes, glyph, bg, frame.background);
@@ -388,7 +389,7 @@ impl WgpuRenderer {
                 let rf = cached_face(&mut out.chrome_face, frame, paint.face_id());
                 Self::add_paint_rect(&mut out.chrome_char, &rf.bg, paint, dx, dy);
             }
-            FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } | FrameGlyph::Shaped { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } => {
+            FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, clip_rect, row_role: GlyphRowRole::Text, .. } | FrameGlyph::Shaped { window_id, x, y, baseline, width, height, face_id, clip_rect, row_role: GlyphRowRole::Text, .. } => {
                 let rf = cached_face(&mut out.text_face, frame, *face_id);
                 if bare(rf.bg) { return; }
                 let (by, bh) = bands.char_span(*window_id, *face_id, faces, *baseline, rf.bg, *y, *height);
@@ -515,7 +516,32 @@ pub(super) fn at_opacity(rects: &[RectInstance], opacity: f32) -> std::borrow::C
 #[cfg(test)]
 mod row_bg_band_tests {
     use super::*;
-    use romacs_display_protocol::frame_glyphs::GlyphRowRole;
+
+    /// The number has a background in the theme, but layout left the page
+    /// bare. Its taller face must not enlarge the text highlight either.
+    #[test]
+    fn only_the_text_cell_paints_its_background_beside_a_number() {
+        use romacs_display_protocol::{BoxVerticalEdges, DeviceScale, FrameGlyphBuilder};
+        let mut frame = FrameGlyphBuffer::new();
+        let face = FaceId::new(1);
+        frame.set_face_with_font(face, Color::WHITE, Some(Color::rgb(0.2, 0.15, 0.05)), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None);
+        let mut builder = FrameGlyphBuilder::new(&mut frame);
+        let window = DisplayWindowId::new(1);
+        builder.set_draw_context(window, GlyphRowRole::LineNumber, None);
+        builder.add_char('1', (0.0, 0.0, 0), (10.0, 28.0, 21.0), face, BoxVerticalEdges::Both);
+        builder.set_draw_context(window, GlyphRowRole::Text, None);
+        builder.add_char('a', (20.0, 3.0, 0), (10.0, 25.0, 18.0), face, BoxVerticalEdges::Both);
+        let params = FrameParams {
+            frame_glyphs: &frame, faces: &frame.faces, cursor_visible: false, inverse: vec![], device_scale: DeviceScale::ONE,
+            glyph_cull_bounds: None, drawable: Rect::new(0.0, 0.0, 40.0, 28.0), offset: (0.0, 0.0),
+        };
+        let bands = RowBgBands::collect(&frame, &frame.faces);
+        let mut out = BackgroundBuckets::default();
+        for glyph in &frame.glyph_list() {
+            WgpuRenderer::push_background(&mut out, &params, (&bands, &[]), glyph);
+        }
+        assert_eq!(out.rects().map(|r| r.bounds).collect::<Vec<_>>(), [[20.0, 3.0, 30.0, 28.0]]);
+    }
 
     #[test]
     fn mixed_height_row_flattens_shared_highlight_band_only() {

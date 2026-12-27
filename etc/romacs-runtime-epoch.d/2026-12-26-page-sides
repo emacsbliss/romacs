@@ -1,0 +1,1 @@
+Line numbers stand beside the text. window-measure-room asks romacs--window-room for the free pixels and the numbers' share. line-number-display-width returns zero.

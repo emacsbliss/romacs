@@ -78,7 +78,6 @@ fn differences(reused: &WindowSnapshot, rebuilt: &ShownText, faces: &[Face]) -> 
         (10, first_difference(&reused.prefixes, &rebuilt.prefixes)),
         (12, first_difference(&reused.blocks, &rebuilt.blocks)),
         (13, first_difference(&reused.films, &rebuilt.films)),
-        (9, (reused.line_numbers != rebuilt.line_numbers).then(|| format!("reused {:?}, rebuilt {:?}", reused.line_numbers, rebuilt.line_numbers))),
     ];
     out.extend(listed.into_iter().filter_map(|(cause, detail)| detail.map(|detail| (cause, detail))));
     out
@@ -91,7 +90,7 @@ fn rows_differ(a: &ShownText, b: &ShownText) -> Option<String> {
         ("text", a.text.utf8 != b.text.utf8), ("face runs", a.text.face_runs != b.text.face_runs), ("raw bytes", a.text.raw != b.text.raw),
         ("line ends", a.text.extends != b.text.extends), ("start", a.start_byte != b.start_byte), ("point", a.point_byte != b.point_byte),
         ("base", a.base != b.base), ("range", a.range != b.range), ("end", a.at_zv != b.at_zv), ("segments", a.segments != b.segments), ("stretches", a.stretches != b.stretches),
-        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("films", a.films != b.films), ("line numbers", a.line_numbers != b.line_numbers),
+        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("films", a.films != b.films),
     ];
     fields.iter().find(|(_, differ)| *differ).map(|(name, _)| (*name).to_owned())
 }
@@ -127,7 +126,12 @@ impl Vm {
     pub(super) fn check_reuse(&mut self, window: Value, height: u32, reused: &WindowSnapshot) -> Result<()> {
         if !self.display_check() { return Ok(()); }
         let found = match self.full_text(window, reused.id, height) {
-            Ok(rebuilt) => differences(reused, &rebuilt, &rebuilt.faces.published(self.face_table(&rebuilt.table))),
+            Ok(rebuilt) => {
+                let mut found = differences(reused, &rebuilt, &rebuilt.faces.published(self.face_table(&rebuilt.table)));
+                let numbers = self.line_numbers(window, &rebuilt)?;
+                if reused.line_numbers != numbers { found.push((9, format!("reused {:?}, rebuilt {numbers:?}", reused.line_numbers))); }
+                found
+            }
             Err(error) if error == romacs_layout_input::cancel::STOPPED => return Err(error),
             Err(error) => vec![(NO_BUILD, error)],
         };
@@ -300,9 +304,13 @@ mod tests {
                 fallback: vec![false; n],
             })
         }
-        fn lay_out(&mut self, _: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> Result<Vec<crate::WindowEnd>> {
+        /// Every window shows all its text.
+        fn lay_out(&mut self, frame: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> Result<Vec<crate::WindowEnd>> {
             romacs_layout_input::cancel::check()?;
-            Ok(vec![])
+            Ok(frame.windows.iter().map(|placed| {
+                let (shown, end) = (&placed.snapshot, placed.snapshot.text.utf8.len());
+                crate::WindowEnd { id: shown.id, end, visible_end: end + 1, body_height: 280.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }
+            }).collect())
         }
         fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply> {
             match query {
@@ -330,14 +338,34 @@ mod tests {
         vm
     }
 
-    #[test]
-    fn cancelled_line_number_measurement_does_not_report_stale_reuse() {
+    /// A display that names no font.
+    struct Screen;
+
+    impl crate::DisplayHost for Screen {
+        fn window_system(&self) -> &'static str { "test" }
+        fn display_name(&self) -> String { String::new() }
+        fn list_fonts(&mut self, _: &crate::FontQuery) -> Vec<crate::FontEntity> { vec![] }
+        fn font_families(&mut self) -> Vec<String> { vec![] }
+        fn open_font(&mut self, _: &crate::FontEntity, _: i64) -> Option<crate::OpenedFont> { None }
+        fn char_font(&mut self, _: &crate::FaceFont, _: char) -> Option<(crate::OpenedFont, u32)> { None }
+    }
+
+    fn numbered_vm() -> Vm {
+        // Only on an open display do windows show line numbers.
         let mut vm = Vm::new();
         vm.set_frame_geometry(800, 280, 20, 10).unwrap();
         vm.set_layout_host(Some(Box::new(CancellableHost)));
+        vm.set_display_host(Some(Box::new(Screen)));
+        assert!(vm.open_display());
         vm.display_apply_layout(&[]).unwrap();
+        vm
+    }
+
+    #[test]
+    fn cancelled_line_number_check_does_not_report_stale_reuse() {
+        let mut vm = numbered_vm();
         vm.eval_source(r#"(progn
-            (setq romacs-display-check t display-line-numbers 'relative)
+            (setq romacs-display-check t display-line-numbers t)
             (insert "one\ntwo\nthree\nfour\n")
             (goto-char 9))"#).unwrap();
         let first = vm.frame_snapshot(800, 280).unwrap();
@@ -350,6 +378,38 @@ mod tests {
         assert_eq!(&retry.windows[0].snapshot.line_numbers, numbers);
         assert_eq!(count(&mut vm, "check-mismatches"), 0);
         assert!(vm.take_display_diagnostics().is_empty());
+    }
+
+    /// Only the buffer's own lines are numbered, not those a string shows,
+    /// and a reused window's numbers are the ones a rebuilt one has.
+    #[test]
+    fn a_strings_lines_have_no_number_of_their_own() {
+        use romacs_layout_input::Count;
+        let mut vm = numbered_vm();
+        vm.eval_source(r#"(progn
+            (setq romacs-display-check t display-line-numbers t line-move-visual nil)
+            (insert "one\ntwo\nthree\nfour\n")
+            (overlay-put (make-overlay 5 6) 'before-string "a\nb\n")
+            (overlay-put (make-overlay 7 8) 'after-string "\nc")
+            (put-text-property 9 14 'display "d\ne")
+            (goto-char 1))"#).unwrap();
+        let mut shown = |form: &str| {
+            vm.eval_source(form).unwrap();
+            let snapshot = &vm.frame_snapshot(800, 280).unwrap().windows[0].snapshot;
+            let (utf8, Count::Lines { starts, from, .. }) = (&snapshot.text.utf8, &snapshot.line_numbers.as_ref().unwrap().count) else { panic!("lines are counted") };
+            assert_eq!(count(&mut vm, "check-mismatches"), 0, "{:?}", vm.take_display_diagnostics());
+            (starts.iter().map(|&(at, number)| format!("{number} {}", utf8[at..].lines().next().unwrap_or("<end>"))).collect::<Vec<_>>().join(", "), *from)
+        };
+        let lines = "1 one, 2 a, 3 d, 4 four, 5 <end>".to_string();
+        assert_eq!(shown("nil"), (lines.clone(), None));
+        assert_eq!(shown("(goto-char 16)"), (lines.clone(), None));
+        assert_eq!(shown("(setq display-line-numbers 'relative)"), (lines.clone(), Some(4)));
+        assert_eq!(shown("(goto-char 1)"), (lines, Some(1)));
+        assert!(count(&mut vm, "windows-reused") > 0);
+        let mut stale = vm.frame_snapshot(800, 280).unwrap().windows[0].snapshot.as_ref().clone();
+        stale.line_numbers = None;
+        vm.check_reuse(vm.selected_window_peek(), 280, &stale).unwrap();
+        assert_eq!(count(&mut vm, "check-mismatches"), 1);
     }
 
     #[test]

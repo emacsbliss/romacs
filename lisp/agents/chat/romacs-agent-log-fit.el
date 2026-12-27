@@ -163,21 +163,11 @@ it never was: what streams asks often."
           (setq romacs-agent-log-fit--target width))
         (funcall romacs-agent-log-fit-rows-function)))))
 
-(defun romacs-agent-log-fit--beside-numbers (window &rest _)
-  "Fit the chat where WINDOW's line numbers may take other columns: they
-were switched on or off, or it starts at another line."
-  (let ((start (and display-line-numbers (window-start window))))
-    (unless (eql start (window-parameter window 'romacs-agent-log-fit-start))
-      (set-window-parameter window 'romacs-agent-log-fit-start start)
-      (romacs-agent-log-fit))))
-
 (defun romacs-agent-log-fit-setup ()
   "Keep the current chat fitted to the columns its windows give it."
   (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
   ;; A narrower pane can leave the chat without resizing any pane still in it.
   (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)
-  (add-hook 'pre-redisplay-functions #'romacs-agent-log-fit--beside-numbers nil t)
-  (add-hook 'window-scroll-functions #'romacs-agent-log-fit--beside-numbers nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-log-fit--cancel nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-log-fit--cancel nil t))
 

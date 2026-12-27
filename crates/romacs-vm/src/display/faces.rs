@@ -16,6 +16,15 @@ pub(crate) use overlays::OverlayCursor;
 pub(crate) use tables::{TableRef, Tables};
 pub(super) use attributes::face_of_attrs;
 
+/// Measurements shared by windows with the same realised face table.
+/// Numbered windows ask for the digit width on first use.
+#[derive(Clone, Copy, romacs_snapshot::Snapshot)]
+pub(super) struct Cells {
+    pub revision: u64,
+    pub default: [u32; 2],
+    pub digit: Option<u32>,
+}
+
 /// Table and band handles are 32-bit indices. An exhausted palette cannot
 /// represent another face, so let its caller use the base face.
 pub(super) fn append_face(faces: &mut Vec<Face>, face: Face) -> Option<FaceHandle> {
@@ -58,10 +67,10 @@ pub(crate) struct FaceTable {
     /// lface vectors, whatever frame is selected when a face is first
     /// shown; 0 for none (a VM without windows).
     pub(crate) frame: u64,
-    /// The host's row height and column width of its default face, once asked
-    /// at a face revision (`Vm::default_cell`).
+    /// Default cell and widest digit in either number face, once asked
+    /// at a face revision.
     // CELL(Plain)
-    pub(super) cell: std::cell::Cell<Option<(u64, [u32; 2])>>,
+    pub(super) cell: std::cell::Cell<Option<Cells>>,
     /// The distinct faces each window showing it last showed through it,
     /// by window id (`Tables::note_shown`), and their sum: it keeps room for
     /// twice that (`DisplayState::table_serves`), which falls as their text leaves view.

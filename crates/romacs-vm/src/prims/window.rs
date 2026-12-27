@@ -233,6 +233,12 @@ fn window_body_left(cx; optional window: Value) {
     cx.windows().window_body_left(window)
 }}
 
+// The room beside WINDOW's text, split up when PARTS is non-nil.
+defsubr! { name = "romacs--window-room", gnu = "romacs:window", effect = Reads,
+fn window_room(cx; optional window: Value, parts: Value) {
+    cx.windows().window_room(window, parts)
+}}
+
 // The height in pixels of a row of default text in WINDOW, or of the current
 // buffer in the selected window, zoomed and spaced as it is painted.  PART
 // `spacing' is its `line-spacing' alone, `above' what of that is above the text.

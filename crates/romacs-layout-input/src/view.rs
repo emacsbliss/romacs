@@ -6,7 +6,7 @@
 //! pure layout queries allocate no snapshots or face tables.
 use crate::{
     Face, FaceRun, FontAlternativeState, FontSelectionState, FontsetState, Goal, Hscroll,
-    InlineImage, LineNumbers, LineWrap, NoFont, PointPlace, Row, Stretch, TextSlice,
+    InlineImage, LineWrap, NoFont, PointPlace, Row, Stretch, TextSlice,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -217,7 +217,6 @@ pub struct WindowCtx<'a> {
     pub left_fringe: u32,
     pub right_fringe: u32,
     pub line_glyphs: [Option<char>; 2],
-    pub line_numbers: Option<&'a LineNumbers>,
     pub spacing: crate::Spacing,
     pub faces: &'a [Face],
     /// Window start in this view's bytes. Point and arrow queries share
@@ -400,7 +399,7 @@ pub struct PlacedPos {
     pub vpos: usize,
     /// Cursor/glyph rectangle `[x, y, width, height]` from text-area top-left.
     pub rect: [f32; 4],
-    /// Row-local text-relative x in pixels (excluding gutter and hscroll).
+    /// Row-local text-relative x in pixels (excluding box insets and hscroll).
     pub text_x: f32,
     /// Position is scrolled off the left edge of its truncated row.
     pub left_hidden: bool,

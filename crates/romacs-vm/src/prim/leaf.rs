@@ -224,7 +224,7 @@ pub(crate) use records::Source;
 pub(crate) use string_compare::Span;
 pub(crate) use strings::ConcatPart;
 pub(crate) use syntax_scan::{NearParen, Op as SyntaxOp, Outcome as SyntaxOutcome};
-pub(crate) use text_pixel_size::{TextSizeArgs, LineLabels};
+pub(crate) use text_pixel_size::TextSizeArgs;
 pub(crate) use text_properties::{PropertyBegin, Retry};
 pub(crate) use translate_region::{Translation, TranslationTable};
 pub(crate) use values::{natural_number, substring_range};

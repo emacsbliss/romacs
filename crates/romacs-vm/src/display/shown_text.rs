@@ -1,8 +1,8 @@
 //! Window text preparation, shown-text byte mapping, mini-window splicing,
 //! and display-element detection.
 use super::region::{Highlight, Region};
-use super::{FaceTable, TableRef, WindowFaces, blocks, buffer_of, decorated, mini_window, shown_rows};
-use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}};
+use super::{TableRef, WindowFaces, blocks, buffer_of, decorated, mini_window, shown_rows};
+use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset}};
 use romacs_display_protocol::px;
 use romacs_layout_input::{FaceHandle, FaceRun, TextSlice};
 
@@ -80,7 +80,6 @@ pub(crate) struct ShownText {
     pub(crate) blocks: Vec<romacs_layout_input::Block>,
     pub(super) films: Vec<romacs_layout_input::FilmRun>,
     pub(super) wrap_flips: Vec<usize>,
-    pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
     /// (`shown_rows::Walk::published`).
     pub(super) marks: Option<shown_rows::Published>,
@@ -125,7 +124,6 @@ impl ShownText {
         let text = &self.text.utf8[last.display..last.display + last.len];
         Some([first.display, last.display + text.char_indices().next_back().map_or(0, |(at, _)| at)])
     }
-    pub(crate) fn line_numbers(&self) -> Option<&romacs_layout_input::LineNumbers> { self.line_numbers.as_ref() }
     pub(crate) fn published_faces(&self, vm: &Vm) -> romacs_layout_input::Faces { self.faces.published(vm.face_table(&self.table)) }
     pub(crate) fn has_segments(&self) -> bool { self.segments.is_some() }
     /// Whether display byte DISPLAY is a string's, not the buffer's own.
@@ -146,31 +144,6 @@ pub(super) fn display_in(segments: &[mini_window::Segment], buffer: usize) -> Op
     let at = segments.partition_point(|s| if s.string { s.buffer < buffer } else { s.buffer + s.len <= buffer });
     let s = segments.get(at)?;
     Some(if s.string || buffer < s.buffer { s.display } else { s.display + (buffer - s.buffer) })
-}
-
-/// The labels LABELS gives the lines starting at STARTS, (display byte,
-/// buffer byte) in TEXT, whose accessible part starts at BEGV; none for
-/// the empty line at END, the end of a text reaching ZV.
-pub(super) fn line_numbers(
-    vm: &Vm,
-    table: &FaceTable,
-    text: &crate::text::TextBody,
-    begv: usize,
-    labels: &crate::prim::LineLabels,
-    starts: Vec<(usize, usize)>,
-    end: Option<usize>,
-) -> romacs_layout_input::LineNumbers {
-    let face = vm.named(table, "line-number").unwrap_or(FaceHandle(0));
-    let current = vm.named(table, "line-number-current-line").unwrap_or(face);
-    let line_of = |byte| text_count(text.line_of_byte(ByteOffset(byte)).unwrap_or(0));
-    let first = line_of(begv);
-    let mut out = vec![];
-    for (display, buffer) in starts {
-        if Some(display) == end { break; }
-        let line = line_of(buffer) - first;
-        out.push((display, labels.label(line), line == labels.point_line));
-    }
-    romacs_layout_input::LineNumbers { columns: labels.width + 2, face, current, labels: out }
 }
 
 /// Whether every byte of CHUNK shows as itself: printable ASCII, a
@@ -381,7 +354,7 @@ impl Vm {
         self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, None, true, None, Window(width)))
     }
     /// What WINDOW's text asked for HEIGHT and SPAN (`window_text`) is: its
-    /// bytes, where it starts and point is, its line labels; and the rows
+    /// bytes, where it starts and point is; and the rows
     /// it has unless a span, the region it highlights and whether it is
     /// the mini-window.
     fn question(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, at: Option<usize>, query: QuerySize)
@@ -422,17 +395,11 @@ impl Vm {
             let start = b.char_of_byte(ByteOffset(start_byte.clamp(accessible.start.0, accessible.end.0)))?.position();
             (shown, start_byte, start, point_byte, point, at_zv, rows)
         };
-        // Labelled as from START, a span's too: GNU's iterator sizes them
-        // from the line it starts on, not from the window's start.
-        let labels = match crate::prim::Leaf::new(self).window_line_numbers(window, start) {
-            Ok(labels) => labels,
-            Err(fault) => { self.iterator_refused(&fault)?; None }
-        };
         let screen = match query {
             Down { anchor, rows } => Some(shown_rows::Screen { anchor, pixels: floor.saturating_mul(u32::try_from(rows).unwrap_or(u32::MAX)), floor, width }),
             _ => rows.map(|_| shown_rows::Screen { anchor: start_byte, pixels: height.saturating_add(vscroll), floor, width }),
         };
-        Ok((shown_rows::Question { shown, start_byte, start, point_byte, point, at_zv, labels, screen }, rows, region, mini))
+        Ok((shown_rows::Question { shown, start_byte, start, point_byte, point, at_zv, screen }, rows, region, mini))
     }
     /// `window_text`, its rows read from the walk the window keeps when
     /// KEPT (`shown_rows`), else converted afresh; its cursor at buffer
@@ -458,8 +425,7 @@ impl Vm {
         let width = match query { Width(w) | QuerySize::Check(_, w) => w, _ => None };
         // Where the window shows more than its buffer's characters, it
         // publishes the elements GNU's iterator delivers; where the iterator
-        // refuses them, the characters. A window showing line numbers is
-        // converted for each question: their width depends on point. A
+        // refuses them, the characters. A
         // walk is kept only while its window is converted (`keep_walk`):
         // a question outside that keys none.
         // The layout host first certifies the plain text it can show.
@@ -487,7 +453,7 @@ impl Vm {
             question.screen = None;
         }
         let converting = self.display_state.converting(self.window(window)?.id);
-        let keyed = kept && converting && !mini && question.labels.is_none();
+        let keyed = kept && converting && !mini;
         // The check converts with the region merged, to compare the one laid
         // over. A question outside a redisplay asks where text is, not in
         // which colours.
@@ -499,12 +465,11 @@ impl Vm {
             let key = keyed.then(|| vm.walk_key(window, highlight, false)).transpose()?;
             Ok(vm.screen_walk(window, question, false, highlight, key)?.ok_or("window text unconverted")?)
         })?;
-        let labels = question.labels;
         let mut shown = self.shown_from(window, &walk, question)?;
         if let (Some(range), Some(laid)) = (&region, &shown.region) {
             laid.over(shown.display_byte(range.start)..shown.display_byte(range.end)).put(&mut shown.text);
         }
-        self.row_prefixes(window, buffer, labels, width, &mut shown)?;
+        self.row_prefixes(window, buffer, width, &mut shown)?;
         // A span asks where text is, and only a box with room moves any.
         if asked.is_some() { self.row_rooms(window, buffer, &mut shown)?; } else {
             self.row_blocks(window, buffer, &mut shown)?;
@@ -521,7 +486,7 @@ impl Vm {
     fn project_rows(&mut self, window: Value, buffer: Value, question: &mut shown_rows::Question, rows: usize) -> Result<Option<ShownText>> {
         use romacs_layout_input::{Query, Reply};
 
-        if question.shown.len() < romacs_store::CHUNK_BYTES || question.labels.is_some()
+        if question.shown.len() < romacs_store::CHUNK_BYTES
             || self.terminal_binding_for_buffer(buffer).is_some()
         {
             return Ok(None);
@@ -535,7 +500,7 @@ impl Vm {
             }
             Some(Reply::Clipped(ranges)) => {
                 let mut shown = self.clipped_rows(window, question, ranges)?;
-                self.row_prefixes(window, buffer, None, None, &mut shown)?;
+                self.row_prefixes(window, buffer, None, &mut shown)?;
                 self.row_blocks(window, buffer, &mut shown)?;
                 return Ok(Some(shown));
             }
@@ -773,7 +738,6 @@ mod tests {
             stretches: vec![],
             images: vec![],
             wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: vec![],
-            line_numbers: None,
             marks: None,
             region: None,
         };

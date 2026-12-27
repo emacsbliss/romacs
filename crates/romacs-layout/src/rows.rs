@@ -115,7 +115,7 @@ impl Default for Cache {
 
 /// The first byte at which lines A and B differ in anything a row reads:
 /// their characters, the face of a character, a raw mark, a stretch, an
-/// image, a film, a prefix, a wrap flip or a line number's label; the shorter one's length
+/// image, a film, a prefix or a wrap flip; the shorter one's length
 /// when it is the other's start.
 fn first_difference(a: &LineText, b: &LineText) -> usize {
     let common = common_prefix(a.text.as_bytes(), b.text.as_bytes());
@@ -136,7 +136,6 @@ fn first_difference(a: &LineText, b: &LineText) -> usize {
         at = at.min(first(a)).min(first(b));
     }
     at.min(first_listed(&a.raw, &b.raw, |&byte| byte)).min(first_listed(&a.flips, &b.flips, |&byte| byte))
-        .min(first_listed(&a.labels, &b.labels, |label| label.0))
         .min(first_listed(&a.stretches, &b.stretches, |s| s.byte)).min(first_listed(&a.images, &b.images, |i| i.byte))
         .min(films::first_difference(&a.films, &b.films)).min(prefixes::first_difference(a, b, same))
 }
@@ -164,14 +163,10 @@ fn common_end(old: &LineText, new: &LineText, from: usize) -> Option<usize> {
     let mut start = new.text.len() - common;
     while !new.text.is_char_boundary(start) { start += 1; }
     let shift = Shift { old: old.text.len(), new: new.text.len() };
-    // What the lists say from START on must agree, moved, and the gutter a
-    // row starting there takes from the last line number's label before it.
+    // What the lists say from START on must agree, moved.
     let old_start = shift.back(start);
-    let governing = |line: &LineText, at: usize| line.labels[..line.labels.partition_point(|label| label.0 <= at)].last().map(|label| label.1);
-    if governing(old, old_start) != governing(new, start) { return None; }
     let same = tail(&old.raw, old_start, |&b| b).iter().map(|&b| shift.at(b)).eq(tail(&new.raw, start, |&b| b).iter().copied())
         && tail(&old.flips, old_start, |&b| b).iter().map(|&b| shift.at(b)).eq(tail(&new.flips, start, |&b| b).iter().copied())
-        && tail(&old.labels, old_start, |l| l.0).iter().map(|l| (shift.at(l.0), l.1)).eq(tail(&new.labels, start, |l| l.0).iter().copied())
         && tail(&old.stretches, old_start, |s| s.byte).iter().map(|s| romacs_layout_input::Stretch { byte: shift.at(s.byte), ..*s }).eq(tail(&new.stretches, start, |s| s.byte).iter().copied())
         && tail(&old.images, old_start, |i| i.byte).iter().map(|i| romacs_layout_input::InlineImage { byte: shift.at(i.byte), ..*i })
             .eq(tail(&new.images, start, |i| i.byte).iter().copied());
@@ -579,7 +574,7 @@ mod tests {
         let ctx = Context {
             width: 800.0, mode: Mode::Window, last_x: 800.0, glyphs_mark: false,
             special: '\\', left_glyph: '$', dollar: 0.0, tab_width: 8,
-            x0: 0.0, number_cell: 0.0, numbered: false, shift: 0.0, room: romacs_layout_input::Room::default(), rare: None,
+            x0: 0.0, shift: 0.0, room: romacs_layout_input::Room::default(), rare: None,
         };
         let mut layout = super::Layout::empty(ctx, None);
         let heights = [16.0f32, 20.0, 16.0, 24.0, 18.0, 16.0];

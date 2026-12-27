@@ -9,7 +9,7 @@ use crate::faces::{Faces, Realized, Shows, Table};
 use crate::faces::Fonts;
 use crate::shaping::ShapedLine;
 use romacs_layout_input::cluster::{cluster_end, is_composition_joiner};
-use romacs_layout_input::{FaceRun, FilmRun, InlineImage, LineNumbers, Slice, Stretch, TextView, WindowSnapshot};
+use romacs_layout_input::{FaceRun, FilmRun, InlineImage, Slice, Stretch, TextView, WindowSnapshot};
 use std::borrow::Cow;
 pub(crate) mod prefixes;
 pub(crate) use prefixes::{Decoration, PrefixRun, Script as PrefixScript};
@@ -77,11 +77,6 @@ pub(crate) struct LineText {
     pub(crate) flips: Box<[usize]>,
     pub(crate) prefixes: Box<[PrefixRun]>,
     pub(crate) films: Box<[FilmRun]>,
-    /// The line numbers' labels inside it, past its first byte: where a
-    /// buffer line starts that a hidden newline joined to this one, and
-    /// how many glyphs its label has. A row from there on starts after a
-    /// gutter that wide.
-    pub(crate) labels: Box<[(usize, u16)]>,
     /// The face its last row paints past its text in.
     pub(crate) extend: Option<u16>,
     /// The face of the newline that ends it; none for the line the text
@@ -175,7 +170,6 @@ pub(crate) struct LineView {
     pub(crate) flips: Vec<usize>,
     prefixes: Vec<PrefixRun>,
     films: Vec<FilmRun>,
-    pub(crate) labels: Vec<(usize, u16)>,
     pub(crate) extend: Option<u16>,
     pub(crate) newline: Option<u16>,
 }
@@ -197,7 +191,6 @@ pub(crate) struct ViewSpan<'a> {
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) has_newline: bool,
-    pub(crate) line_numbers: Option<&'a LineNumbers>,
 }
 
 impl LineView {
@@ -209,7 +202,6 @@ impl LineView {
         self.flips.clear();
         self.prefixes.clear();
         self.films.clear();
-        self.labels.clear();
         self.runs.clear();
         self.faces.clear();
         for &index in &self.indexes { self.slot_of[index as usize] = 0; }
@@ -261,7 +253,7 @@ impl LineView {
         table: &mut Table,
         kept: &mut crate::window::Kept<'_, '_>,
     ) -> Result<Cow<'a, str>, String> {
-        let ViewSpan { start, end, has_newline, line_numbers, direction, objects } = span;
+        let ViewSpan { start, end, has_newline, direction, objects } = span;
         self.reset(start, end, has_newline, table, kept.faces, kept.fonts)?;
         self.direction = direction;
         self.set_objects(objects);
@@ -285,13 +277,6 @@ impl LineView {
         scratch.flips.clear();
         text_view.wrap_flips(start..end, &mut scratch.flips);
         self.flips.extend(scratch.flips.iter().map(|&b| b - start));
-        if let Some(numbers) = line_numbers {
-            let first = numbers.labels.partition_point(|label| label.0 <= start);
-            for label in &numbers.labels[first..] {
-                if label.0 > end { break; }
-                self.labels.push((label.0 - start, u16::try_from(label.1.len()).unwrap_or(u16::MAX)));
-            }
-        }
         Ok(text)
     }
 
@@ -319,7 +304,6 @@ impl LineView {
         (self.extend, self.newline, self.raw.len(), self.stretches.len(), self.images.len(), self.flips.len()).hash(&mut hasher);
         for byte in self.raw.iter().chain(&self.flips) { hasher.write_usize(*byte); }
         for stretch in &self.stretches { hasher.write_usize(stretch.byte); }
-        self.labels.hash(&mut hasher);
         if !self.prefixes.is_empty() { self.prefixes.hash(&mut hasher); }
         for image in &self.images { hasher.write_usize(image.byte); }
         for run in &self.films { (run.bytes.start, run.bytes.end, run.film.id(), run.column).hash(&mut hasher); }
@@ -330,7 +314,7 @@ impl LineView {
     pub(crate) fn is(&self, text: &str, line: &LineText) -> bool {
         line.direction == self.direction && *line.objects == *self.objects && *line.text == *text && *line.runs == *self.runs && (line.extend, line.newline) == (self.extend, self.newline)
             && line.faces.len() == self.faces.len() && line.faces.iter().zip(&self.faces).all(|(a, b)| Rc::ptr_eq(a, b))
-            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels && *line.prefixes == *self.prefixes && *line.films == *self.films
+            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.prefixes == *self.prefixes && *line.films == *self.films
     }
 
     /// A contextual line with its final visible byte limited for measurement.
@@ -348,7 +332,7 @@ impl LineView {
             prefixes: self.prefixes.as_slice().into(), films: self.films.as_slice().into(), extent: text.len(), direction: self.direction, levels: self.direction.levels(text, &self.objects)?,
             objects: self.objects.as_slice().into(), shaped: OnceCell::new(),
             text: text.into(), runs: self.runs.as_slice().into(), faces: self.faces.as_slice().into(), raw: self.raw.as_slice().into(),
-            stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(), labels: self.labels.as_slice().into(),
+            stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(),
             extend: self.extend, newline: self.newline, shows: Box::default(), simple: true, boxed: self.faces.iter().any(|face| face.boxed().is_some()),
             ghostly: false,
         };
@@ -479,7 +463,6 @@ pub(crate) struct Lines<'a> {
     image: usize,
     flip: usize,
     film: usize,
-    label: usize,
     extend: usize,
     done: bool,
 }
@@ -498,7 +481,6 @@ impl<'a> Lines<'a> {
             image: snapshot.images.partition_point(|i| i.byte < from),
             flip: snapshot.wrap_flips.partition_point(|&byte| byte < from),
             film: snapshot.films.partition_point(|run| run.bytes.start < from),
-            label: snapshot.line_numbers.as_ref().map_or(0, |numbers| numbers.labels.partition_point(|label| label.0 <= from)),
             extend: text.extends.partition_point(|e| e.byte < from) }
     }
 
@@ -517,12 +499,6 @@ impl<'a> Lines<'a> {
         view.direction = Direction::new(&snapshot.bidi, snapshot.bidi.at(start));
         view.set_objects(snapshot.bidi.objects());
         view.read_prefixes(&snapshot.prefixes, table, faces, fonts)?;
-        if let Some(numbers) = &snapshot.line_numbers {
-            while let Some(label) = numbers.labels.get(self.label).filter(|label| label.0 <= end) {
-                if label.0 > start { view.labels.push((label.0 - start, u16::try_from(label.1.len()).unwrap_or(u16::MAX))); }
-                self.label += 1;
-            }
-        }
         while let Some(run) = text.face_runs.get(self.run).filter(|run| run.bytes.start < reach) {
             crate::poll(self.run)?;
             view.push_run(run, reach, newline.is_some(), table, faces, fonts)?;

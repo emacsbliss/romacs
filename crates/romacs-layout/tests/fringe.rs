@@ -572,7 +572,7 @@ fn numbers_and_empty_lines_keep_step_with_spaced_rows() {
     snapshot.spacing = romacs_layout_input::Spacing { above: 5, below: 2 };
     snapshot.chrome.indicators.empty_line = [Some(bitmap(9)), None];
     snapshot.line_numbers = Some(romacs_layout_input::LineNumbers {
-        columns: 2, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, " 1".into(), false), (4, " 2".into(), false)],
+        beside: 4, width: 36, ground: true, face: FaceHandle(0), current: FaceHandle(0), count: romacs_layout_input::Count::Lines { point: 0, starts: vec![(0, 1), (4, 2)], from: None },
     });
     let frame = lay_out(frame(snapshot, None));
     let baselines = |role| -> Vec<Px> {

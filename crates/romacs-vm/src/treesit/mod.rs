@@ -17,6 +17,8 @@ mod query;
 #[cfg(test)]
 mod bound_tests;
 #[cfg(test)]
+mod input_tests;
+#[cfg(test)]
 mod linecol_tests;
 mod memory;
 

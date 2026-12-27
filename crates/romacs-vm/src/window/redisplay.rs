@@ -490,10 +490,10 @@ impl Vm {
 enum Step { Columns(i64), Fraction(f64) }
 
 /// Express an RTL cell in coordinates increasing from the right margin.
-/// The gutter stays reserved and the cursor's right edge leads the cell.
+/// The box keeps its room and the cursor's right edge leads the cell.
 fn from_leading_edge(mut place: PointPlace, width: u32) -> PointPlace {
     if let Some(cell) = place.rtl_width.take() {
-        let edge = px::of(width) + place.gutter - cell;
+        let edge = px::of(width) + place.left - cell;
         place.x = edge - place.x;
         place.line_x = edge - place.line_x;
         std::mem::swap(&mut place.truncated_left, &mut place.truncated_right);
@@ -521,7 +521,7 @@ impl Step {
         let width = i64::from(width);
         let margin = margin.clamp(0, 1_000_000) * column;
         let x = px::truncate(place.x.round());
-        let left = margin.saturating_add(px::truncate(place.gutter.round()));
+        let left = margin.saturating_add(px::truncate(place.left.round()));
         let near_right = x >= width - margin;
         let move_point = (scroll.hscroll != 0 && x <= left)
             || (place.truncated_right && near_right)
@@ -550,7 +550,7 @@ mod tests {
     #[test]
     fn rtl_scroll_uses_the_right_edge_of_the_cursor_cell() {
         let rtl = PointPlace {
-            rtl_width: Some(7.0), gutter: 15.0, x: 15.0, line_x: -85.0,
+            rtl_width: Some(7.0), left: 15.0, x: 15.0, line_x: -85.0,
             truncated_left: true, ..PointPlace::default()
         };
         let scroll = Viewport::default();

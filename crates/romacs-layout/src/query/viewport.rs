@@ -4,7 +4,7 @@ use romacs_layout_input::{PlacedPos, PointPlace, TextView};
 use std::ops::ControlFlow;
 
 fn place_truncated_left(place: PointPlace, shift: f64) -> bool {
-    place.truncated_left && f64::from(place.line_x) - shift < f64::from(place.gutter) - 0.5
+    place.truncated_left && f64::from(place.line_x) - shift < f64::from(place.left) - 0.5
 }
 
 fn place_truncated_right(place: PointPlace, shift: f64) -> bool {
@@ -299,8 +299,8 @@ fn place_on_row(
             let left = place_truncated_left(p.place, shift);
             let right = cut_past || place_truncated_right(p.place, shift);
             let rx = if left { px::narrow(f64::from(p.place.line_x) - shift) } else { p.rect.0 };
-            // Text goals are unscrolled. An RTL row can extend left of its gutter.
-            let tx = p.place.line_x - vis.row.restart.continued - p.place.gutter;
+            // Text goals are unscrolled. An RTL row can extend left of its box.
+            let tx = p.place.line_x - vis.row.restart.continued - p.place.left;
             let tx = if p.place.rtl_width.is_some() { tx } else { tx.max(0.0) };
             ([rx, vis.y + dy, p.rect.1, h], tx, left, right)
         }

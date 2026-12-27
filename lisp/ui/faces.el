@@ -2449,12 +2449,7 @@ default."
 (defface line-number
   '((t :inherit (shadow default)))
   "Face for displaying line numbers.
-This face is used when `display-line-numbers' is non-nil.
-
-If you customize the font of this face, make sure it is a
-monospaced font, otherwise line numbers will not line up,
-and text lines might move horizontally as you move through
-the buffer."
+This face is used when `display-line-numbers' is non-nil."
   :version "26.1"
   :group 'basic-faces
   :group 'display-line-numbers)
@@ -2462,57 +2457,8 @@ the buffer."
 (defface line-number-current-line
   '((t :inherit line-number))
   "Face for displaying the current line number.
-This face is used when `display-line-numbers' is non-nil.
-
-If you customize the font of this face, make sure it is a
-monospaced font, otherwise line numbers will not line up,
-and text lines might move horizontally as you move through
-the buffer.  Similarly, making this face's font different
-from that of the `line-number' face could produce such
-unwanted effects."
+This face is used when `display-line-numbers' is non-nil."
   :version "26.1"
-  :group 'basic-faces
-  :group 'display-line-numbers)
-
-(defface line-number-major-tick
-  '((((class color grayscale) (background light))
-     :background "grey85" :weight bold)
-    (((class color grayscale) (background dark))
-     :background "grey75" :weight bold)
-    (t :inherit line-number))
-  "Face for highlighting \"major ticks\" (as in a ruler).
-When `display-line-numbers-major-tick' is positive, highlight
-the line numbers of lines which are a multiple of its value.
-This face is used when `display-line-numbers' is non-nil.
-
-If you customize the font of this face, make sure it is a
-monospaced font, otherwise line numbers will not line up,
-and text lines might move horizontally as you move through
-the buffer.  Similarly, making this face's font different
-from that of the `line-number' face could produce such
-unwanted effects."
-  :version "27.1"
-  :group 'basic-faces
-  :group 'display-line-numbers)
-
-(defface line-number-minor-tick
-  '((((class color grayscale) (background light))
-     :background "grey95" :weight bold)
-    (((class color grayscale) (background dark))
-     :background "grey55" :weight bold)
-    (t :inherit line-number))
-  "Face for highlighting \"minor ticks\" (as in a ruler).
-When `display-line-numbers-minor-tick' is positive, highlight
-the line numbers of lines which are a multiple of its value.
-This face is used when `display-line-numbers' is non-nil.
-
-If you customize the font of this face, make sure it is a
-monospaced font, otherwise line numbers will not line up,
-and text lines might move horizontally as you move through
-the buffer.  Similarly, making this face's font different
-from that of the `line-number' face could produce such
-unwanted effects."
-  :version "27.1"
   :group 'basic-faces
   :group 'display-line-numbers)
 

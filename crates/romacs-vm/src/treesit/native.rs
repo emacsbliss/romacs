@@ -346,12 +346,21 @@ fn byte_ranges(ranges: impl IntoIterator<Item = tree_sitter::Range>) -> Vec<(u32
     ranges.into_iter().map(|range| (runtime_field(range.start_byte), runtime_field(range.end_byte))).collect()
 }
 
-/// One read of a parse: a run of the text, or a raw byte's two internal
-/// bytes (`input::Reader`).
+/// One read of a parse: a run of the text, or a few bytes the text does not
+/// hold as such (`input::Reader`).
 pub(crate) enum Chunk<'a> {
     Text(&'a [u8]),
-    /// A placeholder's character in GNU's internal form: its LEN bytes.
+    /// LEN bytes in GNU's internal form, as a raw byte's two.
     Raw { bytes: [u8; 4], len: usize },
+}
+impl Chunk<'_> {
+    /// The first four at most of BYTES, copied.
+    pub(super) fn few(from: &[u8]) -> Self {
+        let len = from.len().min(4);
+        let mut bytes = [0; 4];
+        bytes[..len].copy_from_slice(&from[..len]);
+        Self::Raw { bytes, len }
+    }
 }
 impl AsRef<[u8]> for Chunk<'_> {
     fn as_ref(&self) -> &[u8] {
