@@ -396,11 +396,11 @@ mod tests {
         let mut shown = |form: &str| {
             vm.eval_source(form).unwrap();
             let snapshot = &vm.frame_snapshot(800, 280).unwrap().windows[0].snapshot;
-            let (utf8, Count::Lines { starts, from }) = (&snapshot.text.utf8, &snapshot.line_numbers.as_ref().unwrap().count) else { panic!("lines are counted") };
+            let (utf8, Count::Lines { starts, from, .. }) = (&snapshot.text.utf8, &snapshot.line_numbers.as_ref().unwrap().count) else { panic!("lines are counted") };
             assert_eq!(count(&mut vm, "check-mismatches"), 0, "{:?}", vm.take_display_diagnostics());
-            (starts.iter().map(|&(at, number)| format!("{number} {}", utf8[at..].lines().next().unwrap())).collect::<Vec<_>>().join(", "), *from)
+            (starts.iter().map(|&(at, number)| format!("{number} {}", utf8[at..].lines().next().unwrap_or("<end>"))).collect::<Vec<_>>().join(", "), *from)
         };
-        let lines = "1 one, 2 a, 3 d, 4 four".to_string();
+        let lines = "1 one, 2 a, 3 d, 4 four, 5 <end>".to_string();
         assert_eq!(shown("nil"), (lines.clone(), None));
         assert_eq!(shown("(goto-char 16)"), (lines.clone(), None));
         assert_eq!(shown("(setq display-line-numbers 'relative)"), (lines.clone(), Some(4)));

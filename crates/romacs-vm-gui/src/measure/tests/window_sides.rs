@@ -3,6 +3,8 @@
 //! answer (`romacs_core::window_geometry::Sides`).
 use super::*;
 
+mod numbers;
+
 /// Two windows side by side on a window system, `hosted`'s left one selected.
 fn beside() -> Hosted {
     let mut h = hosted_with(Some((1213, 800)));
@@ -245,7 +247,7 @@ fn the_page_and_its_numbers_follow_the_windows_font() {
         let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
         let window = &frame.windows[0];
         let numbers = window.snapshot.line_numbers.as_ref().unwrap();
-        (window.x, window.snapshot.width, numbers.width)
+        (window.x, window.snapshot.width, if numbers.ground { numbers.width } else { 0 })
     };
     let (left, width, ground) = measure(&mut h);
     let column = h.vm.canonical_cell().1;

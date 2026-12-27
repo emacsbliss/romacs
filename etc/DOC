@@ -5934,8 +5934,9 @@ property.
 To add a prefix to continuation lines, use `wrap-prefix'.Vdisplay-line-numbers
 Show line numbers beside the window's text.
 With t, count absolute lines from the start of the accessible buffer.
-With `relative' or `visual', count rows from point, or visible buffer
-lines when `line-move-visual' is nil or `goal-column' is set.Vdisplay-line-numbers-width
+With `visual', count rows from point.  With `relative', count rows
+unless `line-move-visual' is nil or `goal-column' is set, in which
+case count visible buffer lines.Vdisplay-line-numbers-width
 Minimum width of space reserved for line number display.
 A positive number means reserve that many columns for line numbers,
 even if the actual number needs less space.
@@ -13625,7 +13626,8 @@ Pass the buffer's (point-max) as TO, to limit the scan to the end of the
 visible section of the buffer, and pass LINE and COL as TOPOS.
 
 (fn FROM FROMPOS TO TOPOS WIDTH OFFSETS WINDOW)Fline-number-display-width
-Return zero.  Line numbers occupy no space in the text area.
+Return zero.  Line numbers take no columns from the text.
+Popups positioned from a text coordinate should not subtract a gutter.
 If PIXELWISE is `columns', return a float, otherwise an integer.
 
 (fn &optional PIXELWISE)Fvertical-motion

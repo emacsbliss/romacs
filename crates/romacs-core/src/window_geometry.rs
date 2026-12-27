@@ -445,8 +445,7 @@ pub const fn window_dividers(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sides {
     pub margins: [u32; 2],
-    /// How much of each margin, on the far side of the rest of it, is only
-    /// for its numbers and centring the text.
+    /// How much of each margin is for centring the text and numbering it.
     pub room: [u32; 2],
     /// Pixels of left room reserved for line numbers, zero if they did not fit.
     pub numbers: u32,
@@ -461,19 +460,13 @@ pub struct Sides {
 pub struct Asks {
     /// The most its lines take; none for all there is.
     pub page: Option<u32>,
-    /// What its line numbers take, left of its margin and fringe.
+    /// What its line numbers take, between the left fringe and the text.
     pub numbers: u32,
     /// The least its text takes before it gives up its numbers.
     pub least: u32,
 }
 
 impl Sides {
-    /// Leave a column after the digits where no fringe separates them from the text.
-    #[must_use]
-    pub const fn number_gap(self, column: u32) -> u32 {
-        if self.fringes[0] == 0 || self.fringes_outside_margins { column } else { 0 }
-    }
-
     /// MARGINS, in columns COLUMN wide, as pixels.
     #[must_use]
     pub fn margin_pixels(margins: [u32; 2], column: u32) -> [u32; 2] { margins.map(|columns| columns.saturating_mul(column)) }
@@ -536,10 +529,11 @@ impl Sides {
     pub fn edges(self, body: i64) -> [[i64; 2]; 2] {
         let [fringes, margins, room] = [self.fringes, self.margins, self.room].map(|side| side.map(i64::from));
         let right = i64::from(self.start()) + body;
+        let numbers = i64::from(self.numbers);
         if self.fringes_outside_margins {
-            [[0, fringes[0] + room[0]], [right + margins[1], right]]
+            [[0, fringes[0] + room[0] - numbers], [right + margins[1], right]]
         } else {
-            [[margins[0], room[0]], [right, right + fringes[1]]]
+            [[margins[0] - numbers, room[0] - numbers], [right, right + fringes[1]]]
         }
     }
 
@@ -547,12 +541,12 @@ impl Sides {
     /// centred text is the text's: a click there is on the row it is beside.
     fn part(self, body: i64, x: i64) -> Part {
         let start = i64::from(self.start());
-        if (start..start + body).contains(&x) { return Part::Text; }
+        if (start - i64::from(self.numbers)..start + body).contains(&x) { return Part::Text; }
         let [fringes, margins] = [self.fringes, self.margins].map(|side| side.map(i64::from));
         let (left, past) = (x < start, x - start - body);
         let fringe = match (left, self.fringes_outside_margins) {
             (true, true) => x < fringes[0],
-            (true, false) => x >= margins[0],
+            (true, false) => x >= margins[0] - i64::from(self.numbers),
             (false, true) => past >= margins[1],
             (false, false) => past < fringes[1],
         };

@@ -168,7 +168,7 @@ fn posn_at_x_y_on_number_or_left_fringe_under_hscroll_lands_on_first_visible_cha
     let expected = 1 + 5 * 201 + 50;
     let number = h.eval(&format!("(let ((p (posn-at-x-y {x} (+ 2 (* 5 (frame-char-height))) nil t))) (list (nth 1 p) (nth 6 p) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))"));
     assert_eq!(number, format!("({expected} (50 . 5) t t)"), "line-number click");
-    let fringe = h.eval("(let ((p (posn-at-x-y (- (car (window-edges nil t nil t)) 2) (+ 2 (* 5 (frame-char-height))) nil t))) (list (nth 1 p) (nth 5 p) (cdr (nth 6 p)) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))");
+    let fringe = h.eval("(let ((p (posn-at-x-y (- (car (window-edges nil t nil t)) (cadr (window-measure-room nil t)) 2) (+ 2 (* 5 (frame-char-height))) nil t))) (list (nth 1 p) (nth 5 p) (cdr (nth 6 p)) (> (car (nth 9 p)) 0) (> (cdr (nth 9 p)) 0)))");
     assert_eq!(fringe, format!("(left-fringe {expected} 5 t t)"), "left-fringe click");
 }
 

@@ -520,8 +520,6 @@ impl Walk<'_> {
     /// The top of the row, whose first has the line's room over it.
     fn top(&self) -> f32 { self.pen.y - self.ends.over(self.pen.continuation) }
 
-
-
     fn left_mark(&self) -> f32 {
         if self.pen.shift > 0.0 { self.ends.dollar } else { 0.0 }
     }

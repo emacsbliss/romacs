@@ -648,7 +648,7 @@ impl Vm {
             let Some(offset) = self.reused_point(window, &key, &snapshot, point)? else { return Ok(None) };
             let moved = Arc::make_mut(&mut snapshot);
             moved.point_byte = offset;
-            if let Some(from) = moved.line_numbers.as_mut().and_then(|numbers| numbers.count.from_mut()) { *from = self.point_number(window, key.buffer)?; }
+            if let Some(numbers) = &mut moved.line_numbers { self.place_number(window, key.buffer, offset, &mut numbers.count)?; }
             self.lay_region(window, key.buffer, point, moved)?;
         }
         let mode = if snapshot.mode_line.is_some() { self.window_mode_line_format(window)? } else { None };

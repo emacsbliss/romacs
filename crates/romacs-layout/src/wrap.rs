@@ -103,8 +103,6 @@ impl Context {
 
     /// Whether no box keeps room in the line.
     pub(crate) fn unboxed(&self) -> bool { self.room.sides.is_none() && self.inline().is_none() }
-
-
 }
 
 /// GNU's word wrap (`move_it_in_display_line_to`), one row ahead of the

@@ -254,8 +254,8 @@ fn an_oversized_current_line_number_is_not_what_the_box_inverts() {
     let current = FaceHandle(u32::try_from(window.faces.len() - 1).unwrap());
     window.chrome.left_margin = 80;
     window.width -= 80;
-    let count = romacs_layout_input::Count::Lines { starts: vec![(0, 11)], from: None };
-    window.line_numbers = Some(LineNumbers { beside: 8, width: 72, face: FaceHandle(0), current, count });
+    let count = romacs_layout_input::Count::Lines { point: 0, starts: vec![(0, 11)], from: None };
+    window.line_numbers = Some(LineNumbers { beside: 8, width: 80, ground: true, face: FaceHandle(0), current, count });
     let id = window.id;
     snap.windows[0].x += 80;
     let (frame, _) = romacs_layout::layout_frame_with_cursors(&snap, 1, id, Color::WHITE).unwrap();

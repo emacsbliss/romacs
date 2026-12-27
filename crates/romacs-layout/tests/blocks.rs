@@ -274,7 +274,7 @@ fn a_light_takes_the_shape_of_the_box_its_text_has() {
 /// The number is beside its line's text, not at the top of the room over it.
 #[test]
 fn a_line_s_number_stands_beside_its_first_row_of_text() {
-    let numbers = LineNumbers { beside: 4, width: 32, face: FaceHandle(0), current: FaceHandle(0), count: Count::Lines { starts: vec![(0, 7), (3, 8)], from: None } };
+    let numbers = LineNumbers { beside: 4, width: 36, ground: true, face: FaceHandle(0), current: FaceHandle(0), count: Count::Lines { point: 0, starts: vec![(0, 7), (3, 8)], from: None } };
     let pad = Sides { left: 5, top: 9, right: 0, bottom: 4 };
     let padded = Block { room: BoxRoom { pad, ..BoxRoom::default() }, ..block(0..3, Extent::Full) };
     let shown = WindowSnapshot { line_numbers: Some(numbers), ..window("ab\ncd\n", 4, vec![padded]) };

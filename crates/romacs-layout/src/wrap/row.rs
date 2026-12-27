@@ -257,7 +257,7 @@ fn below(clip: Option<Clip>, height: f32) -> bool {
 }
 
 impl Context {
-    /// A partly scrolled glyph shows its rest unless it would overlap a
+    /// A partly scrolled glyph shows its rest unless it would overlap
     /// a box's edge or the left truncation glyph.
     fn in_from_left(&self, x0: f32, x: f32, advance: f32) -> bool {
         let left = x0 + self.shift;

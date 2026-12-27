@@ -12,9 +12,11 @@ impl Vm {
         let page = self.page_columns(buffer)?;
         let digits = self.line_number_digits(v, buffer)?;
         if page.is_none() && digits.is_none() { return Ok(own); }
-        let column = self.buffer_column(v, buffer)?;
+        let (column, numbers) = if let Some(digits) = digits {
+            let (column, digit) = self.number_columns(v, buffer)?;
+            (column, digits.saturating_mul(digit).saturating_add(column))
+        } else { (self.buffer_column(v, buffer)?, 0) };
         let page = self.page_width(v, width, page, column)?;
-        let numbers = digits.map_or(0, |digits| (digits + 1).saturating_mul(column).saturating_add(own.number_gap(column)));
         Ok(own.beside(width, Asks { page, numbers, least: column.saturating_mul(12) }))
     }
 

@@ -568,7 +568,7 @@ impl Vm {
         let frame = [self.window_state.line.max(1), self.window_state.column.max(1)];
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;
-        if let Some((known, cell)) = self.face_table(table).cell.get() && known == revision { return cell; }
+        if let Some(cell) = self.face_table(table).cell.get() && cell.revision == revision { return cell.default; }
         let default = self.face_table(table).face(FaceHandle(0));
         let own = self.display_default_face().is_ok_and(|face| face.lays_out_as(&default));
         let blank = self.measure_input(vec![default].into(), " ".into(), vec![]).and_then(|input| self.host_layout(&input));
@@ -576,7 +576,7 @@ impl Vm {
             let height = blank.face_heights[0].max(1);
             if own && height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] }
         });
-        self.face_table(table).cell.set(Some((revision, cell)));
+        self.face_table(table).cell.set(Some(super::faces::Cells { revision, default: cell, digit: None }));
         cell
     }
     /// WINDOW's chrome for its text from buffer byte BASE, which reaches

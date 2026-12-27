@@ -162,9 +162,9 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
                 let skipped = hidden.iter().filter(|&&at| at < byte).count();
                 (byte, i64::from(small(i + skipped + 1)))
             }).collect();
-            Count::Lines { starts, from }
+            Count::Lines { starts, point: 0, from }
         };
-        LineNumbers { beside: 4, width: 32, face: FaceHandle(0), current: FaceHandle(1), count }
+        LineNumbers { beside: 4, width: 36, ground: true, face: FaceHandle(0), current: FaceHandle(1), count }
     });
     let start_byte = match rng.below(4) { 0 => pick_char(rng), 1 => *rng.pick(&starts), _ => 0 };
     let point_byte = if rng.chance(10) { utf8.len() } else { pick_char(rng) };
@@ -418,7 +418,7 @@ fn edits_beside_numbers_lay_out_as_whole() {
         let at = 5 + (step * 37) % 400;
         let at = (at..=text.len()).find(|&at| text.is_char_boundary(at)).unwrap_or(text.len());
         if step % 2 == 0 { text.insert_str(at, "more "); } else { text.replace_range(at..=at, ""); }
-        window.line_numbers = Some(LineNumbers { beside: 8, width: 32, face: FaceHandle(0), current: FaceHandle(0), count: Count::Rows(i64::try_from(step).unwrap() + 1) });
+        window.line_numbers = Some(LineNumbers { beside: 8, width: 40, ground: true, face: FaceHandle(0), current: FaceHandle(0), count: Count::Rows(i64::try_from(step).unwrap() + 1) });
         window.point_byte = at;
         both(&mut engine, &frame(vec![window.clone()]), step as u64 + 1);
     }

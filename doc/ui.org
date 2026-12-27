@@ -748,15 +748,19 @@ over at either side places point or selects on the row beside it and does
 nothing else: the row's links, buttons and keymaps do not reach there.
 =window-margins= still answers the widths the window was given.
 =window-width= counts the text's columns, =window-total-width= the whole
-window's.  Code that divides or resizes windows adds =window-measure-room=,
-the pixels left over, to the text's width.  Mode line and pane header span
+window's.  Code that fits a window to its text adds only the free room
+at either side to the body's width.  Mode line and pane header span
 the window.  Splits and resizes need no code: each window works its place out
 from its own width.  Batch has no reader and no measure.
 The window's default face sets the page column, including buffer zoom and
 remapping specific to that window.  Line numbers stand beside the text.
-Their width follows the last accessible line.  With less than 12 columns
-left for text the window drops the numbers.  Relative numbers count rows
-when motion goes by rows and lines when it goes by lines.
+Margins and fringes lie outside the numbers.  The last accessible line
+and the widest digit in either number face set their width.  A window
+with fewer than 12 columns left for text drops the numbers.  =visual=
+counts rows.  =relative= follows =line-move=, by lines or by rows.
+Line numbers take no columns from the text, so =line-number-display-width=
+returns zero.  A popup positioned from a text coordinate should not
+subtract a gutter.
 =(window-measure-room window t)= gives the free pixels on the left,
 the pixels reserved for numbers and the free pixels on the right.
 =romacs-markdown-view-mode= and an agent's chat read in 100 columns.

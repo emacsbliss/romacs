@@ -500,9 +500,13 @@ This includes line numbers and what `romacs-measure' leaves over.
 With PARTS non-nil return (FREE-LEFT NUMBERS FREE-RIGHT) in pixels
 instead of their sum.  Each pixel belongs to just one part.
 WINDOW must be a live window and defaults to the selected one.
-Code that divides or resizes windows adds the sum to `window-body-width',
-which counts only the text."
+Use `window--free-room' when sizing a window for its text."
   (romacs--window-room window parts))
+
+(defun window--free-room (window)
+  "Return the pixels WINDOW can give back to its text on either side."
+  (pcase-let ((`(,left ,_ ,right) (window-measure-room window t)))
+    (+ left right)))
 
 (defcustom window-min-width 10
   "The minimum total width, in columns, of any window.
@@ -7803,7 +7807,7 @@ Return WINDOW if BUFFER and WINDOW are live."
 	      (let ((width (+ (frame-text-width frame)
                               (* (frame-char-width frame) (cadr size))
                               (- (window-body-width window t))
-                              (- (window-measure-room window))))
+                              (- (window--free-room window))))
                     (height (+ (frame-text-height frame)
                                (* (frame-char-height frame) (cddr size))
                                (- (window-body-height window t)))))
@@ -7872,7 +7876,7 @@ Return WINDOW if BUFFER and WINDOW are live."
          ((and (consp width) (eq (car width) 'body-columns))
 	  (let* ((delta (- (* (frame-char-width frame) (cdr width))
                            (window-body-width window t)
-                           (window-measure-room window))))
+                           (window--free-room window))))
 	    (and (window--resizable-p window delta t 'safe nil nil nil t)
 		 (window-combined-p window t)
 	         (window-resize window delta t 'safe t)))
@@ -10130,7 +10134,7 @@ for `fit-frame-to-buffer'."
            (text-height (frame-text-height frame))
            ;; WINDOW's body size.
            (body-width (+ (window-body-width window t)
-                          (window-measure-room window)))
+                          (window--free-room window)))
            (body-height (window-body-height window t))
            ;; The difference between FRAME's outer size and WINDOW's
            ;; body size.
@@ -10441,7 +10445,7 @@ accessible position."
 				  (if pixelwise 1 char-height))))
                          (- (* total-width (if pixelwise 1 char-width))
                             (window-body-width window t)
-                            (window-measure-room window)))))
+                            (window--free-room window)))))
 	  (unless pixelwise
 	    (setq width (/ (+ width char-width -1) char-width)))
           (setq width (max min-width (min max-width width)))

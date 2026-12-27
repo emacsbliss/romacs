@@ -543,6 +543,7 @@ known! {
     LineSpacing = "line-spacing",
     ScrollConservatively = "scroll-conservatively",
     // simple.el `line-move' (prim/leaf/line_move.rs).
+    Visual = "visual",
     LineMoveVisual = "line-move-visual",
     LineMoveIgnoreInvisible = "line-move-ignore-invisible",
     GoalColumn = "goal-column",

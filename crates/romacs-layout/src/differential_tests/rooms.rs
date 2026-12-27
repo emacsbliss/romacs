@@ -306,7 +306,7 @@ fn a_long_chip(text: &str) -> romacs_display_protocol::FrameGlyphBuffer {
     let mut window = plain(text);
     window.width = 160;
     window.chrome.left_margin = 40;
-    window.line_numbers = Some(LineNumbers { beside: 8, width: 32, face: FaceHandle(0), current: FaceHandle(0), count: romacs_layout_input::Count::Rows(1) });
+    window.line_numbers = Some(LineNumbers { beside: 8, width: 40, ground: true, face: FaceHandle(0), current: FaceHandle(0), count: romacs_layout_input::Count::Rows(1) });
     window.blocks = vec![Block { rail: Some(FaceHandle(1)), edge: true, radius: 0.0, ..chip(text.floor_char_boundary(5)..text.len() - 5, BoxRoom { pad: Sides { left: 2, top: 12, right: 2, bottom: 2 }, ..BoxRoom::default() }) }];
     let Ok((frame, _)) = crate::test_fonts::engine().layout_frame(&std::rc::Rc::new(frame(vec![window])), 1, None) else { panic!("the window is refused") };
     frame
