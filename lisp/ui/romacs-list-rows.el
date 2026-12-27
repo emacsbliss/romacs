@@ -612,7 +612,8 @@ a shorter one's text."
 between: those come as they are scrolled to.  Point is there; the mark and
 the other windows go to the rows they are on now, once those come."
   (let ((others (romacs-list-rows--others)))
-    (setq romacs-list-rows--jump (and romacs-list-rows--ends (not romacs-list-rows--due) 'end))
+    (setq romacs-list-rows--jump (and romacs-list-rows--ends (not romacs-list-rows--due) 'end)
+          romacs-list-rows--asked nil) ; Of a draw cut short before.
     (romacs-list-rows--show
      end (lambda ()
            (setq romacs-list-rows--jump nil)

@@ -115,6 +115,8 @@ GONE are rows that are no more then."
                  `(("growth" nil . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000) (romacs-list-rows-grow)))
                    ("a search" nil . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000) (romacs-text-search-begin)))
                    ("a row by its number" nil . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000) (romacs-list-rows-goto 3)))
+                   ("the first row, near" ("id-00000")
+                    . ,(lambda () (interactive) (setq-local romacs-list-rows-limit 1000 romacs-list-rows-ahead 1000) (romacs-list-rows-first)))
                    ("the last row" ("id-00000" "id-00179")
                     . ,(lambda () (interactive) (romacs-list-rows-first) (romacs-list-rows-last)))
                    ;; The other window goes on from a row that has not come.
@@ -147,6 +149,23 @@ GONE are rows that are no more then."
       (should (> requests 1))
       ;; Those of the first page's state alone: the others come as it grows.
       (should (equal (plist-get romacs-list-rows--ends :first) '(200 . 200))))))
+
+;; Defect: a jump takes the windows for moved since a draw cut short before it,
+;; and puts its own back on the row it left, or on none.
+(ert-deftest romacs-list-rows-a-jump-after-a-draw-cut-short-gets-there ()
+  (dolist (jump '(romacs-list-rows-show-last romacs-list-rows-last))
+    (pcase-let ((`(,_ ,_ ,_ ,this ,other)
+                 (romacs-list-rows-cut-tests--cut
+                  '("id-00125" "id-00150") nil
+                  (lambda ()
+                    (interactive)
+                    (should (eq 'cut (condition-case nil (romacs-list-rows-redraw t) (quit 'cut))))
+                    (romacs-list-next)
+                    (funcall jump))
+                  'quit 1)))
+      (ert-info ((format "%s" jump))
+        (should (equal this "id-00179"))
+        (should (member other '("id-00150" nil)))))))
 
 (provide 'romacs-list-rows-cut-tests)
 ;;; romacs-list-rows-cut-tests.el ends here

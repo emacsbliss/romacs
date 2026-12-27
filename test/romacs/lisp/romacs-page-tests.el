@@ -224,10 +224,11 @@ MARK is the bar of a row in a card, or whether another is outlined."
     (should (equal (buffer-string) "Days\nMay         j m · 3\nJune\nSeptember   j s\n"))))
 
 ;; Defects: a key that costs all of a long line, of many chips, or of long
-;; ones, whose notes, signs and the spaces around them are in it too.
+;; ones, or a last row of one chip for each line of as many as people have;
+;; and those whose notes, signs and the spaces around them are in it too.
 (ert-deftest romacs-page-ends-a-line-of-many-chips ()
-  (dolist (long '(0 40 45 50 55 60))
-    (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "%05d%s" n (make-string long ?ω))) (number-sequence 1 150))))
+  (dolist (long '(0 30 32 34 40))
+    (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "%05d%s" n (make-string long ?ω))) (number-sequence 1 330))))
       (goto-char (point-min))
       (forward-line 1)
       (let ((most 0))
@@ -235,10 +236,19 @@ MARK is the bar of a row in a card, or whether another is outlined."
           (setq most (max most (string-bytes (buffer-substring (pos-bol) (1+ (pos-eol))))))
           (should (<= (cl-loop for at = (pos-bol) then (romacs-page--end at) while (< at (pos-eol)) count t) 64))
           (forward-line 1))
-        (should (<= (if (> long 0) 3900 700) most 4096)))))
-  (romacs-page-tests--with (list (romacs-page-tests--chips "ash"))
-    (romacs-page-replace (romacs-page-tests--chips (make-string 3000 ?a) (make-string 3000 ?b) "c"))
-    (should (= (count-lines (point-min) (point-max)) 3))))
+        (should (<= (if (> long 0) 3750 500) most 4096)))))
+  (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar #'number-to-string (number-sequence 1000 1300))))
+    ;; Its heading and one.
+    (should (= (count-lines (point-min) (point-max)) 2))))
+
+;; Defect: a name that is cut and said nowhere.
+(ert-deftest romacs-page-says-all-of-a-name-it-cuts ()
+  (let ((name (make-string 50 ?a)))
+    (pcase-dolist (`(,help . ,said) `((nil . ,name) ("7 leaves" . ,(concat name " · 7 leaves"))))
+      (romacs-page-tests--with (list (romacs-page-section 'trees nil 'chips (list (romacs-page-item 1 name :help help))))
+        (romacs-page-goto 'trees 1)
+        (should (equal (nth 2 (car (romacs-page-items))) (concat (make-string 39 ?a) "…")))
+        (should (equal (get-text-property (point) 'help-echo) said))))))
 
 ;;;; Places and what is selected
 
@@ -359,7 +369,7 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'goto-char (point-min)) '(days 1)))
       (should (equal (go #'goto-char (point-max)) '(trees "elm"))))
     (let ((start (romacs-page--find '(trees "elm"))))
-      (should (equal (take 2 (romacs-page--selection t)) (list start (+ start (length " elm 7 "))))))))
+      (should (equal (take 2 (romacs-page--selection t)) (list start (+ start (length "elm 7"))))))))
 
 (ert-deftest romacs-page-mode-leaves-as-it-came ()
   (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1)))
@@ -367,7 +377,31 @@ MARK is the bar of a row in a card, or whether another is outlined."
     (romacs-page-mode -1)
     (run-hooks 'post-command-hook)
     (should-not (romacs-page-tests--boxes))
-    (should-not (local-variable-p 'line-spacing))))
+    (should-not (local-variable-p 'word-wrap))))
+
+;; Defect: down from the last item takes the first line of a page away that
+;; fits, for the empty line after its own.
+(ert-deftest romacs-page-stays-at-its-top-where-it-fits ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2)))
+    (let ((shown (point-max)))
+      ;; Batch has no pixels: SHOWN is the first place out of sight.
+      (cl-letf (((symbol-function 'pos-visible-in-window-p) (lambda (at &rest _) (< at shown))))
+        (romacs-page-last)
+        (romacs-page-down 1)
+        (should (= (window-start) (point-min)))
+        (setq shown (point))
+        (romacs-page-down 1)
+        (should (> (window-start) (point-min)))))))
+
+;; Defect: the start of the page out of sight at its top, for the pixels its
+;; window was scrolled by.
+(ert-deftest romacs-page-goes-to-its-top-without-a-pixel-over ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2)))
+    (dolist (go (list (lambda () (romacs-page-up 1)) #'romacs-page-first))
+      (goto-char (romacs-page--stop-after (point-min)))
+      (set-window-vscroll nil 3 t)
+      (funcall go)
+      (should (equal (list (window-start) (window-vscroll nil t)) (list (point-min) 0))))))
 
 (provide 'romacs-page-tests)
 ;;; romacs-page-tests.el ends here

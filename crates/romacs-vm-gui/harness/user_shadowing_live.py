@@ -4,8 +4,8 @@ startup path a --loadup session takes, as GNU's load-path shadowing does.
 
 A private HOME's init puts ~/my-lisp first on `load-path' and requires two
 libraries a session does not load at startup, a Romacs one (romacs-agent-diff)
-and a GNU one (hexl), each copied there from the installation with a marker
-added; it redefines one hexl function, advises another, and writes what it
+and a GNU one (hex-util), each copied there from the installation with a marker
+added; it redefines one hex-util function, advises another, and writes what it
 finds to a state file.  First a session whose init requires the bundled
 copies loads them, so the compiled-Lisp store holds their artifacts.  Then,
 with the user's init: a source boot (ROMACS_WORLD=off); a session restored
@@ -39,17 +39,17 @@ import private_runtime
 import live_oracle as live
 
 # Each a library and the feature its file provides.
-SHADOWED = ('romacs-agent-diff', 'hexl')
+SHADOWED = ('romacs-agent-diff', 'hex-util')
 PRELOADED = ('thingatpt', 'romacs-cursor')
 
 STATE = '''(add-hook 'emacs-startup-hook (lambda () (write-region
  (prin1-to-string
   (list :diff-file (symbol-file 'romacs-agent-diff 'provide)
         :diff-marker (and (boundp 'romacs-shadowing-romacs-agent-diff) romacs-shadowing-romacs-agent-diff)
-        :hexl-file (symbol-file 'hexl 'provide)
-        :hexl-marker (and (boundp 'romacs-shadowing-hexl) romacs-shadowing-hexl)
-        :redefined (and (fboundp 'hexl-hex-char-to-integer) (hexl-hex-char-to-integer ?a))
-        :advised (and (fboundp 'hexl-printable-character) (hexl-printable-character ?a))
+        :hex-util-file (symbol-file 'hex-util 'provide)
+        :hex-util-marker (and (boundp 'romacs-shadowing-hex-util) romacs-shadowing-hex-util)
+        :redefined (and (fboundp 'encode-hex-string) (encode-hex-string "a"))
+        :advised (and (fboundp 'decode-hex-string) (decode-hex-string "61"))
         :thingatpt-file (symbol-file 'thingatpt 'provide)
         :thingatpt-marker (and (boundp 'romacs-shadowing-thingatpt) romacs-shadowing-thingatpt)
         :cursor-file (symbol-file 'romacs-cursor 'provide)
@@ -58,18 +58,18 @@ STATE = '''(add-hook 'emacs-startup-hook (lambda () (write-region
 '''
 
 BUNDLED_INIT = ''';; -*- lexical-binding: t -*-
-(require 'hexl)
+(require 'hex-util)
 (require 'romacs-agent-diff)
 ''' + STATE
 
 USER_INIT = ''';; -*- lexical-binding: t -*-
 (add-to-list 'load-path (expand-file-name "my-lisp" "~"))
-(require 'hexl)
+(require 'hex-util)
 (require 'romacs-agent-diff)
 (require 'thingatpt)
 (require 'romacs-cursor)
-(defun hexl-hex-char-to-integer (_character) 'user-redefined)
-(advice-add 'hexl-printable-character :override (lambda (&rest _) 'user-advised))
+(defun encode-hex-string (_string) 'user-redefined)
+(advice-add 'decode-hex-string :override (lambda (&rest _) 'user-advised))
 ''' + STATE
 
 
@@ -208,15 +208,15 @@ def main():
 
                 def user_versions(entry):
                     found = entry['state']
-                    return (f'{my_lisp}/romacs-agent-diff.el' in found and f'{my_lisp}/hexl.el' in found
-                            and ':diff-marker user' in found and ':hexl-marker user' in found
+                    return (f'{my_lisp}/romacs-agent-diff.el' in found and f'{my_lisp}/hex-util.el' in found
+                            and ':diff-marker user' in found and ':hex-util-marker user' in found
                             and ':redefined user-redefined' in found and ':advised user-advised' in found)
 
                 # Bundled sessions until a session loads every shadowed
                 # library's bundled copy from the compiled-Lisp store, or a
                 # bounded number: each session's background compiles reach
                 # the files its loads read from source in turn, and a store
-                # that starts empty may never reach one (hexl, here) in that
+                # that starts empty may never reach one (hex-util, here) in that
                 # many. At least one must be cached, or the compiled launch
                 # tests no cached bundled code.
                 start_uses = {name: len([line for line in uses(f'{name}.el') if str(my_lisp) not in line]) for name in SHADOWED}
@@ -226,7 +226,7 @@ def main():
                     if len(cached) == len(SHADOWED) or (attempt >= 3 and cached):
                         break
                 check('the bundled session loads the bundled copies',
-                      'my-lisp' not in bundled['state'] and ':hexl-marker nil' in bundled['state'], bundled)
+                      'my-lisp' not in bundled['state'] and ':hex-util-marker nil' in bundled['state'], bundled)
                 cached = bundled_used(start_uses)
                 report['cached_bundled'] = cached
                 check('the compiled-Lisp store holds a bundled copy of a shadowed library, and a session loads it from it',

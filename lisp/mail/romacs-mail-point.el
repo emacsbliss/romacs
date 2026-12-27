@@ -144,13 +144,15 @@ WINDOW or one that shows this view."
 (defun romacs-mail-point-drawn (&optional request)
   "Note what each window of this view, just drawn, has at point.
 It is seen when nothing was, or when the window waited for REQUEST, whose
-answer the view shows now.  No other draw changes what was seen."
+answer the view shows now, unless a draw cut short left it there.  No other
+draw changes what was seen."
   (when romacs-mail-point--seen
     (let ((before (gethash t romacs-mail-point--seen)))
       (dolist (window (get-buffer-window-list nil nil t))
-        (pcase-let ((`(,was ,awaited . ,_) (or (gethash window romacs-mail-point--seen) before))
+        (pcase-let ((`(,was ,awaited ,_ ,left) (or (gethash window romacs-mail-point--seen) before))
                     (name (romacs-mail-point-name window)))
-          (cond ((and request (eq awaited request)) (romacs-mail-point--see window (or name was)))
+          (cond ((and left (equal left name)))
+                ((and request (eq awaited request)) (romacs-mail-point--see window (or name was)))
                 ((and name (null was)) (romacs-mail-point--see window name awaited))))))))
 
 (defun romacs-mail-point--cut ()

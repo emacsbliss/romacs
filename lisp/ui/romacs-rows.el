@@ -24,7 +24,9 @@
 ;;
 ;; It returns a page now, or a ticket (any value but a page, which
 ;; `romacs-rows-cancel' gives back to the source's :cancel) and calls LAND
-;; with the page later.  A page is a plist:
+;; with the page later.  It must answer at once and never wait, for a process
+;; or for input: that lets other commands run in the middle of a draw.  A page
+;; is a plist:
 ;;
 ;;   :rows   a sequence of rows, each a vector or a list, its element at the
 ;;           source's :id naming it
