@@ -61,8 +61,8 @@
           (should (equal (get-text-property (- (length head) 2) 'display head)
                          '(space :align-to right :rule hairline))))
         (should (equal (lines rest 50) '("Threads 1 ▾ all done")))
-        (should (equal (lines rest 50 28) '("Threads 1 ▾ all done")))
-        (should (equal (lines rest 50 27) '("Threads 1 ▾ all done")))
+        (should (equal (lines rest 50 29) '("Threads 1 ▾ all done")))
+        (should (equal (lines rest 50 28) '("Threads 1▾ all done")))
         (should (equal (lines rest 50 26) '("Threads 1▾ all done")))
         (should-not (lines (append failed rest) 63))
         ;; One that ended says a new title: only its own line, if any, does.
@@ -73,7 +73,7 @@
         (should (equal (lines (append failed (list asks)) nil) '("Threads 1 ▾" "◆ last Asks you")))))))
 
 (ert-deftest romacs-agent-log-threads-completed-fit-in-twenty ()
-  "Keep the menu cue, counts, gap and trailing cell inside both insets."
+  "Keep the menu cue, counts and gap inside the card.  Add a trailing cell if it fits."
   (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 11)))
     (let ((face-remapping-alist '((default :height 2.0))))
       (dolist (cell '(22 8))
@@ -84,23 +84,20 @@
                    (lines (split-string (romacs-agent-test-activity-lines rows 20 50) "\n" t))
                    (head (car lines))
                    (end (string-search state head))
+                   (spare (if (and (= cell 8) (= count 100) (not failed)) 0 1))
                    (fixed (cl-loop for i below (length head) unless (get-text-property i 'display head)
                                    sum (char-width (aref head i)))))
               (should (equal (string-join (split-string head) " ") (format "Threads %d▾ %s" count state)))
               (should (eq (get-text-property 0 'romacs-agent-log-round-action head) 'Threads))
               (should (equal (cdr lines) (and failed '("✗ 1 Failed"))))
-              (let ((block (get-text-property 0 'romacs-block head))
-                    (lead (get-text-property 0 'display head)))
-                (if failed
-                    (progn
-                      (should (equal (plist-get (cdr block) :pad) '(10 . 0)))
-                      (should (equal block (get-text-property 0 'romacs-block (cadr lines))))
-                      (should-not lead))
-                  (should-not block)
-                  (should (equal lead '(space :width (10)))))
-                (should (<= (+ (if failed 20 10) (* cell (+ fixed 2))) (* 20 cell))))
+              (let ((block (get-text-property 0 'romacs-block head)))
+                (should (eq (plist-get (cdr block) :id) 'romacs-agent-workers))
+                (should (equal (plist-get (cdr block) :pad) '(10 . 0)))
+                (when failed (should (equal block (get-text-property 0 'romacs-block (cadr lines)))))
+                (should-not (get-text-property 0 'display head))
+                (should (<= (+ 20 (* cell (+ fixed 1 spare))) (* 20 cell))))
               (should (equal (get-text-property (1- end) 'display head)
-                             `(space :align-to (- right (,(* cell (1+ (string-width state)))))))))))))))
+                             `(space :align-to (- right (,(* cell (+ spare (string-width state)))))))))))))))
 
 (ert-deftest romacs-agent-log-threads-all-failed-with-overflow ()
   "Count every failure, including those outside the visible eight."
@@ -269,7 +266,7 @@ until the user writes again; the menu's digits have that order too."
           (let ((look (cdr (nth 2 (romacs-agent-log-activity--row-at-point t)))))
             (should (plist-get look :edge))
             (should (eq (plist-get look :face) (romacs-ui-selected-face)))
-            (should (= (car (plist-get look :bleed)) 0)))
+            (should (= (car (plist-get look :bleed)) (- (romacs-ui-space 'xs)))))
           (should (equal (sort (titles) #'string<) '("asks" "ended" "first" "second")))
           (romacs-agent-log-fit-to 20)
           (show)

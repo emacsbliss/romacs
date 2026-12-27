@@ -344,40 +344,37 @@ a new one.  `moved' when that changes which rows there are or their order,
 
 ;;; What is said of all of them
 
-(defun romacs-agent-log-threads--summary (label total done width pad)
-  "Fit LABEL and DONE of TOTAL within WIDTH columns, after PAD pixels.
-Leave a cell after the result.  Use an inline count before shortening it."
+(defun romacs-agent-log-threads--summary (label total done width)
+  "Fit LABEL and DONE of TOTAL in the card's WIDTH columns.
+Use an inline count before shortening the result."
   (let* ((all (= done total))
          (meta (cond (all "all done") ((> done 0) (format "%d done" done))))
          (cell (romacs-agent-log-threads-cell-width))
          (unit (romacs-agent-log-threads--distance 1 cell))
          (edge (if meta `(- right ,unit) 'right))
          (rule (concat " " (romacs-ui-rule :align-to edge :meta meta :unit unit)))
-         (available (- width (ceiling pad cell)))
-         (room (- available (string-width rule) (if meta 1 0)))
+         (room (- width (string-width rule) (if meta 1 0)))
          (inline (< room (+ (string-width label) 2)))
          (title (if inline (romacs-agent-log-threads--label 'Threads total t) label))
          (marked (+ (string-width title) (if inline 1 2))))
     (when (and meta (< room marked))
-      ;; Replace the rule by a single stretch, keeping a gap and a trailing cell.
-      (when (> (string-width meta) (- available marked 2))
+      ;; Keep a gap.  At the limit the card itself supplies the right inset.
+      (when (> (string-width meta) (- width marked 2))
         (setq meta (if all "done" (concat (number-to-string done) (romacs-agent-glyph 'ok)))))
-      (let* ((tail (1+ (string-width meta)))
-             (target (romacs-agent-log-threads--distance tail cell))
-             (space (- width tail 1)))
-        (setq pad (min pad (* cell (max 0 (- space marked))))
-              room (- space (ceiling pad cell))
+      (let* ((size (string-width meta))
+             (tail (if (<= (+ marked size 2) width) (1+ size) size))
+             (target (romacs-agent-log-threads--distance tail cell)))
+        (setq room (- width tail 1)
               rule (concat (propertize " " 'display `(space :align-to (- right ,target)))
                            (propertize meta 'face 'romacs-ui-rule-label)))))
-    (concat (and (> pad 0) (propertize " " 'display `(space :width (,pad))))
-            (romacs-agent-log-threads--menu-label title room inline) rule)))
+    (concat (romacs-agent-log-threads--menu-label title room inline) rule)))
 
-(defun romacs-agent-log-threads-head (threads width &optional pad)
-  "Count THREADS within WIDTH columns.  After the round, stand in PAD pixels."
+(defun romacs-agent-log-threads-head (threads width)
+  "Count THREADS within the card's WIDTH columns."
   (let* ((total (romacs-agent-log-threads-total threads))
          (label (romacs-agent-log-threads--label 'Threads total)))
     (concat (if (romacs-agent-log-threads-over-p threads)
-                (romacs-agent-log-threads--summary label total (romacs-agent-log-threads-count threads 'done) width (or pad 0))
+                (romacs-agent-log-threads--summary label total (romacs-agent-log-threads-count threads 'done) width)
               (romacs-agent-log-threads--menu-label label width))
             "\n")))
 

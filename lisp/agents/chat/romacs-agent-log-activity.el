@@ -131,10 +131,8 @@ row, so the thread's own summary says it."
 changes all the time.")
 
 (defun romacs-agent-log-activity--card (group)
-  "The card shared by GROUP and its rows, including failures still shown."
-  (when (or (eq group 'Subagents)
-            (and (eq group 'Threads) (romacs-agent-log-threads-listed romacs-agent-log-activity--threads)))
-    'romacs-agent-workers))
+  "The card shared by GROUP and its rows, including the collapsed round."
+  (when (memq group '(Threads Subagents)) 'romacs-agent-workers))
 
 (defun romacs-agent-log-activity--pad (&optional cell)
   "Inset in pixels, halved in narrow chats.  For fitting with a one-pixel
@@ -266,15 +264,18 @@ stands for the draft and its cursor."
   (and romacs-agent-log--input (>= (point) romacs-agent-log--input)
        (fboundp 'romacs-agent-composer-pill-p) (romacs-agent-composer-pill-p (current-buffer))))
 
+(defun romacs-agent-log-activity--thread-heading ()
+  "The indexed Threads heading, including a round collapsed to its count."
+  (and romacs-agent-log-activity--nodes (gethash 'Threads romacs-agent-log-activity--nodes)))
+
 (defun romacs-agent-log-activity--cross-heading ()
   "Step past the inner heading only between adjacent actionable rows."
   (when-let* ((romacs-agent-log-activity--on)
               ((memq this-command '(next-line previous-line)))
               ((not (or current-prefix-arg (romacs-agent-log-activity--marking-p))))
-              (romacs-agent-log-activity--nodes)
+              ((romacs-agent-log-activity--thread-heading))
               (heading (gethash 'Subagents romacs-agent-log-activity--nodes))
               ((= (pos-bol) (ewoc-location heading)))
-              ((romacs-agent-log-activity--card 'Threads))
               (row (save-excursion
                      (forward-line (if (eq this-command 'next-line) 1 -1))
                      (and (romacs-agent-log-activity--at-point t) (point)))))
@@ -402,7 +403,7 @@ Dead or stale entries are pruned."
   (or (plist-get row :tool) (cons 'session (romacs-agent-log-threads-id row))))
 
 (defun romacs-agent-log-activity--field (group text)
-  "Seal TEXT on the card of GROUP, leaving commands and standalone counts plain."
+  "Seal TEXT on the card of GROUP, leaving commands plain."
   (romacs-agent-log--separator-field
    (if-let* ((id (romacs-agent-log-activity--card group)))
        (let ((box (romacs-ui-card-look nil :id id)))
@@ -493,7 +494,7 @@ Dead or stale entries are pruned."
   "Sealed heading of TITLE, for ROWS."
   (let ((line (romacs-agent-log-threads-heading title (length rows))))
     (romacs-agent-log-activity--field
-     title (if (and (eq title 'Subagents) (romacs-agent-log-activity--card 'Threads))
+     title (if (and (eq title 'Subagents) (> (romacs-agent-log-threads-total romacs-agent-log-activity--threads) 0))
                (romacs-ui-block line :pad (list 0 (romacs-ui-space 'm) 0 0))
              line))))
 
@@ -507,15 +508,12 @@ Dead or stale entries are pruned."
 (defun romacs-agent-log-activity--thread-entries (threads)
   "What THREADS say, if there are any."
   (when (> (romacs-agent-log-threads-total threads) 0)
-    (let* ((romacs-agent-log-activity--threads threads)
-           (width (romacs-agent-log-activity--columns 'Threads))
-           (pad (unless (romacs-agent-log-activity--card 'Threads)
-                  (romacs-agent-log-activity--pad (romacs-agent-log-threads-cell-width))))
+    (let* ((width (romacs-agent-log-activity--columns 'Threads))
            (more (romacs-agent-log-threads-more threads width)))
       (cl-flet ((counted (key text)
                   (list key (romacs-agent-log-activity--field
                              'Threads (propertize text 'keymap romacs-agent-log-round-map 'romacs-agent-log-round-action key)))))
-        (append (list (counted 'Threads (romacs-agent-log-threads-head threads width pad)))
+        (append (list (counted 'Threads (romacs-agent-log-threads-head threads width)))
                 (mapcar #'romacs-agent-log-activity--row-entry (romacs-agent-log-threads-shown threads))
                 (when more (list (counted 'more more))))))))
 
@@ -553,7 +551,7 @@ The view opens at AT for its first entry."
       (dolist (title '(Threads Subagents Commands))
         (let* ((key (cons 'gap title)) (gap (gethash key romacs-agent-log-activity--nodes))
                (node (gethash title romacs-agent-log-activity--nodes)))
-          (if (and node above (not (and (eq title 'Subagents) (romacs-agent-log-activity--card 'Threads))))
+          (if (and node above (eq title 'Commands))
               (unless gap (romacs-agent-log-activity--put ewoc node key (romacs-agent-log--separator-field "\n")))
             (when gap (romacs-agent-log-activity--remove ewoc gap)))
           (when node (setq above t)))))
@@ -661,9 +659,9 @@ Nil when only a full read will do."
                    always (if (romacs-agent-log-threads-id (or (cdr change) (car change))) (push change threads)
                             (romacs-agent-log-activity--update-worker change at)))
       (when threads
-        (let ((above (romacs-agent-log-activity--card 'Threads)))
+        (let ((above (romacs-agent-log-activity--thread-heading)))
           (romacs-agent-log-activity--update-threads (nreverse threads) at)
-          (when-let* (((not (eq above (romacs-agent-log-activity--card 'Threads))))
+          (when-let* (((not (eq above (romacs-agent-log-activity--thread-heading))))
                       (group (assq 'Subagents romacs-agent-log-activity--groups))
                       ((cdr group)))
             (romacs-agent-log-activity--count (car romacs-agent-log-activity--view) group))))
