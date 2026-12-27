@@ -121,6 +121,31 @@ HEAD or none, LIMIT of them text at most."
             (should (seq-some (lambda (s) (string-search "145" s)) said))
             (should-not romacs-list-rows--jump)))))))
 
+(ert-deftest romacs-list-rows-a-pending-page-does-not-end-a-count ()
+  "A count that stalls after one page must not move either window to its last row."
+  (romacs-list-rows-jump-tests--with 900 'vector nil nil 100
+    (romacs-list-rows-last)
+    (romacs-list-rows-grow)
+    (goto-char (point-min))
+    (forward-line 8)
+    (set-window-point (split-window) (pos-bol 36))
+    (let ((ask (romacs-rows-source-ask romacs-list-rows--source))
+          (before (romacs-list-rows-cut-tests--state)) (late nil) (last nil))
+      (setf (romacs-rows-source-ask romacs-list-rows--source)
+            (lambda (view anchor n land)
+              (cond ((not (eq (car-safe anchor) 'after)) (funcall ask view anchor n land))
+                    (late '(:rows []))
+                    (t (setq last (cddr anchor) late (lambda () (funcall land (funcall ask view anchor n land))))
+                       '(:rows [] :more t)))))
+      (execute-kbd-macro (kbd "C-u 700 M-g g"))
+      (should late)
+      (should (equal (romacs-list-rows-cut-tests--state) before))
+      (funcall late)
+      (should (equal (romacs-list-rows-cut-tests--state) before))
+      ;; The same empty page, now with no more rows, confirms the end.
+      (execute-kbd-macro (kbd "C-u 700 M-g g"))
+      (should (equal (plist-get (romacs-list-row) :id) (format "id-%05d" last))))))
+
 ;; Defect: counting from the source widens a narrowed list or skips its first row.
 (ert-deftest romacs-list-rows-a-narrowed-jump-stops-at-the-restriction ()
   (dolist (last '(nil t))

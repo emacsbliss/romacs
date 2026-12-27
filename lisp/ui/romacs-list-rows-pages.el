@@ -76,7 +76,7 @@ its last; nil when they do not come at once."
   (let ((anchor 'first) (left (max 1 n)) (last nil))
     (while (and anchor (> left 0))
       (let ((page (romacs-list-rows--look anchor (min left 500))))
-        (if (not page) (setq anchor nil last nil)
+        (if (or (not page) (romacs-list-rows--none-yet-p page anchor)) (setq anchor nil last nil)
           ;; A page of filtered rows may have more than were asked for.
           (let ((size (romacs-list-rows--size page)))
             (when (> size 0) (setq last (romacs-list-rows--nth-of page (1- (min left size)))))
