@@ -193,3 +193,35 @@ fn narrowed_and_indirect_buffers_keep_overlay_range_isolation() {
     vm.eval_source("(overlay-put (make-overlay 50 100 ind) 'face 'bold)").unwrap();
     assert!(!plain_ascii_check(&mut vm, 7..519));
 }
+
+/// Press C-g partway through validation, after the host has returned its
+/// answer. Neither rejecting the answer nor displaying literal text may
+/// turn a quit into a successful query.
+fn glyph_validation_quit(motion: bool) {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.set_layout_host(Some(Box::new(ProjectProbe)));
+    vm.eval_source("(progn (setq truncate-lines nil truncate-partial-width-windows nil word-wrap nil
+                                 nobreak-char-display nil glyphless-char-display nil)
+                           (insert (make-string 50000 ?λ)) (goto-char 1))").unwrap();
+    let window = vm.selected_window_value().unwrap();
+    vm.enter_busy();
+    let (result, polls) = crate::quit::query_polls::press(&vm.quit_signal(), 2, || vm.inside_quit_scope(|vm| {
+        if motion {
+            let spans = std::cell::RefCell::new(std::iter::once(0..100_000).collect());
+            vm.checked_reply(window, Some(Reply::PositionAt(160)), Some(spans), None).map(|_| ())
+        } else {
+            vm.window_text_kept(window, 0, Some(0..100_000), false, None).map(|_| ())
+        }
+    }));
+    let quit = vm.intern("quit");
+    assert!(result.is_err_and(|e| matches!(vm.rows_fault(e), crate::prim::Fault::Signal(s, _) if s == quit)),
+            "no quit after {polls} polls");
+    assert_eq!(polls, 2);
+}
+
+#[test]
+fn glyph_validation_quits_in_motion() { glyph_validation_quit(true); }
+
+#[test]
+fn glyph_validation_quits_in_shown_text() { glyph_validation_quit(false); }

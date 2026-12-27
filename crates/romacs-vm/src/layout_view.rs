@@ -513,7 +513,7 @@ impl Vm {
         });
         let Answer { reply, prefixes, faces, lines } = self.layout_result(result)?;
         if let Some(lines) = lines && self.keeps_room(window, buffer, &[lines])? { return Ok((None, vec![])); }
-        Ok(self.checked_reply(window, reply, prefixes, faces))
+        self.checked_reply(window, reply, prefixes, faces)
     }
 
     /// REPLY of VIEW, a plain one of TEXT; none where a line it read has a
@@ -532,15 +532,15 @@ impl Vm {
     }
 
     fn checked_reply(&mut self, window: Value, reply: Option<Reply>, prefixes: Option<RefCell<Vec<Range<usize>>>>,
-                     faces: Option<(Vec<Vec<Value>>, Seen)>) -> (Option<Reply>, Vec<Vec<Value>>) {
+                     faces: Option<(Vec<Vec<Value>>, Seen)>) -> Result<(Option<Reply>, Vec<Vec<Value>>)> {
         if let Some(reads) = prefixes {
             for span in reads.into_inner() {
-                if crate::prim::Leaf::new(self).window_text_shows_glyphs(window, span.start, span.end).unwrap_or(true) {
-                    return (None, vec![]);
+                if self.glyph_substitution(window, span)?.unwrap_or(true) {
+                    return Ok((None, vec![]));
                 }
             }
         }
-        let Some((missing, seen)) = faces else { return (reply, vec![]) };
+        let Some((missing, seen)) = faces else { return Ok((reply, vec![])) };
         // Faces used to locate the first row can lie outside the slice.
         // Include those mutable references in the window’s read set too.
         if missing.is_empty() && matches!(reply, Some(Reply::Projection(Some(_)) | Reply::Clipped(_))) {
@@ -548,7 +548,7 @@ impl Vm {
                 for face in layers { self.note_read(face); }
             }
         }
-        (reply, missing)
+        Ok((reply, missing))
     }
 
     /// Run QUERY over a plain buffer's `TextBody` with zero text/face copies,

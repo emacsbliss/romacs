@@ -509,6 +509,15 @@ impl Vm {
         Ok(None)
     }
 
+    /// An ordinary iterator refusal leaves the choice of fallback to
+    /// the caller. A quit or a redisplay stop must leave the query.
+    pub(crate) fn glyph_substitution(&mut self, window: Value, span: std::ops::Range<usize>) -> Result<Option<bool>> {
+        match crate::prim::Leaf::new(self).window_text_shows_glyphs(window, span.start, span.end) {
+            Ok(found) => Ok(Some(found)),
+            Err(fault) => self.iterator_refused(&fault).map(|()| None),
+        }
+    }
+
     /// The element walk QUESTION's rows need, for a window of ROWS rows
     /// unless a span: hidden and replaced newlines end no row, so its text
     /// grows until as many newlines show as the window has rows. None
@@ -608,7 +617,7 @@ impl Vm {
             let plain = b.store_text().chunks(shown.clone()).is_ok_and(|mut it| {
                 it.all(|(slice, _)| plain_bytes(slice.as_bytes()))
             });
-            if !plain || self.display_table_shows(buffer)? { found = crate::prim::Leaf::new(self).window_text_shows_glyphs(window, shown.start, shown.end).unwrap_or(false); }
+            if !plain || self.display_table_shows(buffer)? { found = self.glyph_substitution(window, shown)?.unwrap_or(false); }
         }
         Ok(found)
     }
