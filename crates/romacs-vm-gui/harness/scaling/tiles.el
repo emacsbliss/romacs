@@ -1,5 +1,8 @@
 ;;; tiles.el --- two windows on the same tiled page  -*- lexical-binding: t -*-
 
+(require 'scaling-probes
+         (expand-file-name "probes.el" (file-name-directory load-file-name)))
+
 (defvar scaling-tiles-plain nil
   "When non-nil, leave the same source lines under ordinary layout.")
 
