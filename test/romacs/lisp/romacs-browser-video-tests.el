@@ -164,6 +164,9 @@
   (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c v d")) 'romacs-browser-video-download))
   (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c v l")) 'romacs-browser-video-choose))
   (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c v a")) 'romacs-browser-video-toggle-auto))
+  (should (equal (command-modes 'romacs-browser-video-download) '(romacs-browser-mode)))
+  (should (equal (command-modes 'romacs-browser-video-choose) '(romacs-browser-mode)))
+  (should (equal (command-modes 'romacs-browser-video-toggle-auto) '(romacs-browser-mode)))
   (should (or (featurep 'romacs-browser-video-jobs)
               (and (autoloadp (symbol-function 'romacs-browser-video-start))
                    (autoloadp (symbol-function 'romacs-browser-video-formats)))))
@@ -250,6 +253,39 @@
               (should (functionp validate))
               (should (funcall validate frame-snap))
               (should-not (funcall validate (list :url url1 :document 1 :sources [] :playing [])))))
+          ;; INQ-2: embedded frame survives paused/ended playback via :players, rejects removal or URL change.
+          (let ((frame-snap (list :url url1 :document 1 :sources []
+                                  :players [(:frame "f2" :frameUrl "https://player.example/embed/1")]
+                                  :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                                             :frameUrl "https://player.example/embed/1")]))
+                (msgs nil))
+            (setq cur-url url1 cur-doc 1 cb nil starts nil cur-snap (lambda () frame-snap))
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_p col &rest _)
+                         (or (cl-find-if (lambda (s) (string-search "Embedded player" s)) (mapcar #'car col))
+                             (caar col))))
+                      ((symbol-function 'message) (lambda (fmt &rest args) (push (apply #'format fmt args) msgs))))
+              (romacs-browser-video-choose)
+              (should cb)
+              ;; Playback pauses (:playing empty) while subframe stays live in :players -> chooser succeeds.
+              (setq frame-snap (list :url url1 :document 1 :sources []
+                                     :players [(:frame "f2" :frameUrl "https://player.example/embed/1")]
+                                     :playing []))
+              (funcall cb '((:id "720" :label "720p")))
+              (should (= (length starts) 1))
+              ;; Subframe removed during async probe -> reports sanitized cancellation message (INQ-3).
+              (setq frame-snap (list :url url1 :document 1 :sources []
+                                     :players [(:frame "f2" :frameUrl "https://player.example/embed/1")]
+                                     :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                                                :frameUrl "https://player.example/embed/1")])
+                    cb nil starts nil msgs nil)
+              (romacs-browser-video-choose)
+              (setq frame-snap (list :url url1 :document 1 :sources [] :players [] :playing []))
+              (funcall cb '((:id "720" :label "720p")))
+              (should-not starts)
+              (should (cl-some (lambda (m) (and (string-search "canceled" m)
+                                                (not (string-search "player.example" m))))
+                               msgs))))
           ;; B-05: navigating/removing iframe aborts stale embedded frame or traffic target even when top doc unchanged.
           (let ((frame-snap (list :url url1 :document 1
                                   :sources [(:frame "f2" :url "https://cdn.example/f2.m3u8" :kind "hls")]
