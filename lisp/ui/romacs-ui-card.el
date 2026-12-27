@@ -299,7 +299,7 @@ nothing moves."
 (defconst romacs-ui-tile-kinds
   '((card :columns 28 :most 3 :rows 2 :sides l :ends m :gap m) (link :columns 21 :most 5 :rows 1 :sides s :ends none :gap xs))
   "What tiles there are: the least columns of one, the most side by side, its
-rows, the space beside its text and over and under that, and the one between two.")
+rows, the space beside its text and over and under that, and the one between.")
 
 (defvar romacs-ui-tiles--runs (make-hash-table :test #'equal)
   "The `romacs-tiles' given out: a run of tiles has the very same all through.")

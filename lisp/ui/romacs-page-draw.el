@@ -18,8 +18,6 @@
 (require 'romacs-ui-faces)
 (require 'romacs-working)
 
-(declare-function romacs-page-open-clicked "romacs-page" (event))
-
 ;;;; What an author writes
 
 (cl-defstruct (romacs-page-item
@@ -60,8 +58,7 @@ much as the lines in sight are long, and those are shorter.")
 
 (defvar-keymap romacs-page-field-map
   :doc "Keys of the mouse on a page's field, which takes no selection."
-  "<down-mouse-1>" #'ignore
-  "<mouse-1>" #'romacs-page-open-clicked)
+  "<down-mouse-1>" #'ignore)
 
 (defun romacs-page--styled (text face)
   "TEXT in FACE where it has none of its own."

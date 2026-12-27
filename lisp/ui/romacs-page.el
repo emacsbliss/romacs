@@ -267,9 +267,9 @@ else the last, or nil on a page without any.  It is stored nowhere."
 (defun romacs-page--selection (focused &optional window)
   "The selected item as `romacs-list-select-setup' asks for it.
 A row in a card has a bar at its left, an only one its card's outline and a chip
-or a tile one of its own, all quiet unless FOCUSED.  A chip's fill has the colour of the
-page it lies on in a light theme.  None is where the field is typed in: the keys
-are that one's."
+or a tile one of its own, all quiet unless FOCUSED.  A chip's fill has the
+colour of the page it lies on in a light theme.  None is where the field is
+typed in: the keys are that one's."
   (when-let* (((not (romacs-ui-field-typed-p window))) (at (romacs-page-selected)))
     (let* ((stop (get-text-property at 'romacs-page-stop)) (end (romacs-page--end at)) (id (get-text-property at 'romacs-page-item))
            (face (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused)))
@@ -405,6 +405,8 @@ the room in its boxes is as large as that.")
     (when-let* ((at (posn-point start)) (action (get-text-property at 'romacs-page-action)))
       (when (get-text-property at 'romacs-page-stop) (goto-char (romacs-page--start at)))
       (funcall romacs-page-open-function action))))
+
+(keymap-set romacs-page-field-map "<mouse-1>" #'romacs-page-open-clicked)
 
 (defun romacs-page--part (at part)
   "What the item AT has as its PART, `text' or `note', plain, or nil."

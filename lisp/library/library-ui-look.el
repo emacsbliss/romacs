@@ -96,7 +96,8 @@
 
 ;;;; Room
 
-(defconst library-ui-measure 112 "The most columns the screen's text has, on Home and in results (`romacs-measure').")
+(defconst library-ui-measure 112
+  "The most columns of Home and of the results (`romacs-measure').")
 
 (defconst library-ui--spacing 0.35 "What a row has more than its text, in rows (`line-spacing').")
 
