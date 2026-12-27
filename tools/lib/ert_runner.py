@@ -327,14 +327,18 @@ def companion_rebuild(binary, packages=('romacs-mcp',)):
 def mail_program():
     """The helper MAIL_SETTING names, wherever a suite runs, or None. An empty name is none."""
     named = os.environ.get(MAIL_SETTING)
-    return Path(named).absolute() if named else None
+    if not named:
+        return None
+    path = Path(named).absolute()
+    # Resolving a missing/../ component could turn a bad override into a different program.
+    return path.resolve() if runs(path) else path
 
 
 def runs(program):
     return program.is_file() and os.access(program, os.X_OK)
 
 
-def companion_fault(files, binary):
+def companion_fault(files, binary, selector=SELECTOR_DEFAULT):
     """Why FILES cannot run on the Romacs BINARY for want of the programs beside it, which
     building the editor alone does not build, or None. Found as `romacs-agent--found-program'
     finds them, but for MAIL: one on PATH is an installed Romacs's, and can be older than this Lisp."""
@@ -352,6 +356,9 @@ def companion_fault(files, binary):
                if names & suites and not found(program)}
     if named and not runs(named) and (needing := names & COMPANION_SUITES[MAIL]):
         fault, packages = f'{MAIL_SETTING} names {named}, which is no program: unset it for the one beside the host', [MAIL]
+    elif selector not in WHOLE_SELECTORS:
+        # A selected test can run without companions, but never forward a bad mail override.
+        return None
     elif missing:
         needing = set().union(*missing.values())
         lacking = [(package, place, [p for p in programs if p in missing]) for package, place, programs in COMPANION_PACKAGES]
@@ -661,8 +668,7 @@ def execute(argv, interrupted):
     binary = Path(args.binary or target / 'gate/romacs-vm-gui').expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         parser.error('Prebuilt host missing; set ROMACS_TEST_BINARY to its executable')
-    # Tests named by a selector may need none, and one is of a build without them.
-    if args.selector in WHOLE_SELECTORS and (fault := companion_fault(files, binary)):
+    if fault := companion_fault(files, binary, args.selector):
         print(f'ERT incomplete: {fault}', file=sys.stderr)
         return 2
     # The CLI tests this checkout even when launched inside a different Romacs.

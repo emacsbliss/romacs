@@ -2,13 +2,12 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; End-to-end ERT tests exercising `lisp/mail/romacs-mail*.el' against a real
-;; `romacs-mail' daemon binary over a private Unix socket and SQLite WAL index.
-;; Skips cleanly when no `romacs-mail' executable is available.
+;; Requires romacs-mail beside the host or named by ROMACS_MAIL_PROGRAM.
 
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'romacs-agent-rpc)
 (require 'romacs-mail)
@@ -84,20 +83,15 @@ On a busy machine an answer can come after the next question."
        (romacs-mail-e2e--wait (lambda () done) 0.3))
      20)))
 
-(defun romacs-mail-e2e--daemon-p (prog)
-  "Return non-nil if PROG is the `romacs-mail' daemon executable."
-  (and (stringp prog)
-       (file-executable-p prog)
-       (with-temp-buffer
-         (and (eql 0 (ignore-errors (call-process prog nil t nil "--help")))
-              (string-match-p "serve" (buffer-string))))))
-
 (defun romacs-mail-e2e--program ()
-  "Return the `romacs-mail' built with this host, never an installed one."
-  (let ((prog (or (getenv "ROMACS_MAIL_PROGRAM") (let ((exec-path nil)) (romacs-mail--program)))))
-    (if (romacs-mail-e2e--daemon-p prog)
-        prog
-      (error "No romacs-mail beside this host or in ROMACS_MAIL_PROGRAM: build it with -p romacs-mail"))))
+  "Check and return the named daemon or the one beside this host."
+  (let* ((named (getenv "ROMACS_MAIL_PROGRAM"))
+         (prog (if (and named (not (string-empty-p named))) (file-truename named)
+                 (and invocation-directory (expand-file-name "romacs-mail" invocation-directory)))))
+    (with-temp-buffer
+      (or (and prog (file-executable-p prog) (eql 0 (ignore-errors (call-process prog nil t nil "--help")))
+               (string-match-p "serve" (buffer-string)) prog)
+          (error "No romacs-mail beside this host or in ROMACS_MAIL_PROGRAM: build it with -p romacs-mail")))))
 
 (defmacro romacs-mail-e2e--with-daemon (mail-root allow-rcpt &rest body)
   "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT.
@@ -114,18 +108,13 @@ Binds `e2e-toasts' and `e2e-changed-events'."
                          (concat "XDG_DATA_HOME=" data-dir)
                          (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
                    process-environment))
-          (romacs-mail-program prog)
-          (romacs-mail-root ,mail-root)
-          (romacs-mail-ignore '(".notmuch" "bin" "git"))
-          (romacs-mail-readonly nil)
+          (romacs-mail-program prog) (romacs-mail-root ,mail-root)
+          (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
           (romacs-mail-accounts
            (list (list "Work" :address "me@example.org" :name "Me"
                        :maildir "Work" :smtp "nonexistent.invalid:587")))
-          (romacs-mail--conn nil)
-          (e2e-toasts nil)
-          (e2e-changed-events nil)
-          (on-changed (lambda (params) (push params e2e-changed-events)))
-          (daemon-proc nil))
+          (romacs-mail--conn nil) (e2e-toasts nil) (e2e-changed-events nil) (daemon-proc nil)
+          (on-changed (lambda (params) (push params e2e-changed-events))))
      (make-directory run-dir t)
      (make-directory data-dir t)
      (cl-letf (((symbol-function 'romacs-layer-notify)
@@ -134,11 +123,8 @@ Binds `e2e-toasts' and `e2e-changed-events'."
        (unwind-protect
            (progn
              (setq daemon-proc
-                   (make-process :name "romacs-mail-e2e-daemon"
-                                 :command (list prog "serve")
-                                 :connection-type 'pipe
-                                 :noquery t
-                                 :buffer nil))
+                   (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
+                                 :connection-type 'pipe :noquery t :buffer nil))
              (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)) 5.0))
              ,@body)
          (remove-hook 'romacs-mail-changed-functions on-changed)
@@ -722,6 +708,20 @@ shows is the message: its thread is not archived unseen."
       (delete-directory other t))))
 
 ;;; Where the daemon is found
+
+(ert-deftest romacs-mail-e2e-helper-path ()
+  (ert-with-temp-directory default-directory
+    (let* ((cwd (file-truename "romacs-mail")) (invocation-directory (expand-file-name "host/"))
+           (process-environment (list "ROMACS_MAIL_PROGRAM" (concat "PATH=" invocation-directory))))
+      (make-directory invocation-directory)
+      (write-region "#!/bin/sh\necho serve\n" nil cwd)
+      (set-file-modes cwd #o700)
+      (should-error (romacs-mail-e2e--program))
+      (let ((romacs-mail-program cwd)) (should-error (romacs-mail-e2e--program)))
+      (setenv "ROMACS_MAIL_PROGRAM" "./romacs-mail")
+      (should (equal cwd (romacs-mail-e2e--program)))
+      (setenv "ROMACS_MAIL_PROGRAM" "")
+      (let ((invocation-directory (file-name-directory cwd))) (should (equal cwd (romacs-mail-e2e--program)))))))
 
 (ert-deftest romacs-mail-a-directory-not-checked-gets-no-daemon ()
   "A quit ends the check before a daemon starts, and before one is stopped."

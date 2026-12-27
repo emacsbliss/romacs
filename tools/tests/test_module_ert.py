@@ -1025,17 +1025,17 @@ exit 1""")
         self.assert_ran(self.invoke(host, suite))
 
     def test_a_mail_suite_is_given_the_helper_that_was_checked(self):
-        # Its host runs elsewhere, and to it an empty name is one.
         host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
-        named = self.script(self.home / 'named', 'exit 0')
         self.assert_refused(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=''), 'romacs-mail is neither beside', 'romacs-mail')
-        self.script(self.bin / 'romacs-mail', 'exit 0')
-        self.assert_refused(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=str(self.path)), f'{self.path}, which is no', 'romacs-mail')
-        relative = os.path.relpath(named, ROOT)
-        for setting, given in ((relative, str(ROOT / relative)), ('', 'unset')):
+        self.script(self.bin / 'romacs-mail', 'exit 1')
+        for bad, test in ((self.path, 't'), (self.bin / 'missing/../romacs-mail', 'a')):
+            self.assert_refused(self.invoke(host, suite, '--selector', test, ROMACS_MAIL_PROGRAM=str(bad)), f'{bad}, which is no', 'romacs-mail')
+        named = self.script(self.home / 'romacs-mail', 'exit 0').resolve()
+        (self.bin / 'current').symlink_to(self.path)
+        for setting in (os.path.relpath(named, ROOT), str(self.bin / 'current/../romacs-mail'), ''):
             with self.subTest(setting=setting):
                 self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=setting))
-                self.assertEqual(self.ran.read_text().split(), [given])
+                self.assertEqual(self.ran.read_text().splitlines(), [str(named) if setting else 'unset'])
             self.ran.unlink(missing_ok=True)
 
     def test_tests_named_by_a_selector_run_without_a_companion(self):
