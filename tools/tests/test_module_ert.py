@@ -959,7 +959,7 @@ ERT-SCOREBOARD {"event":"done"}
         """A host that builds no world, and for a file says SAID after a failed test's report."""
         (self.home / 'said').write_text(f'{said}\n{self.REPORT}')
         return self.script(self.bin / name, f"""case "$*" in *--world-build*) exit 1;; esac
-echo ran >> '{self.ran}'
+echo "${{ROMACS_MAIL_PROGRAM-unset}}" >> '{self.ran}'
 cat '{self.home / 'said'}'
 exit 1""")
 
@@ -973,17 +973,17 @@ exit 1""")
         for name in ('romacs-agent-host', 'romacs-mcp'):
             self.script(directory / name, '[ "$*" = --clear-sockets ]')
 
-    def invoke(self, binary, suite, *args):
+    def invoke(self, binary, suite, *args, **settings):
         command = [sys.executable, str(ROOT / 'tools/test'), 'ert', '--binary', str(binary), '--file', str(suite),
                    '--store', str(self.home / 'store'), *args]
-        env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES', 'SELECTOR')}
-        env['PATH'] = str(self.path)
+        env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES', 'SELECTOR', 'ROMACS_MAIL_PROGRAM')}
+        env.update(settings, PATH=str(self.path))
         return subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
 
-    def assert_refused(self, result, why):
+    def assert_refused(self, result, why, package='romacs-mcp'):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn(why, result.stderr)
-        self.assertIn('cargo build --locked --profile gate -p romacs-mcp --bins', result.stderr)
+        self.assertIn(f'cargo build --locked --profile gate -p {package} --bins', result.stderr)
         self.assertFalse(self.ran.exists(), 'a suite ran without its companion')
 
     def assert_ran(self, result):
@@ -1013,6 +1013,30 @@ exit 1""")
     def test_a_companion_on_path_serves_as_it_does_the_lisp(self):
         self.companions(self.path)
         self.assert_ran(self.invoke(self.host(), self.suite('romacs-agent-marks-reap-tests.el')))
+
+    def test_a_mail_suite_takes_the_helper_beside_the_host_or_named_but_none_on_path(self):
+        host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
+        installed = self.script(self.path / 'romacs-mail', 'exit 0')
+        for name in ('romacs-mail-cut-tests.el', 'romacs-mail-place-window-tests.el'):
+            self.assert_refused(self.invoke(host, self.suite(name)), 'romacs-mail is neither beside', 'romacs-mail')
+        self.assert_refused(self.invoke(host, suite), 'romacs-mail is neither beside', 'romacs-mail')
+        self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=str(installed)))
+        self.script(self.bin / 'romacs-mail', 'exit 0')
+        self.assert_ran(self.invoke(host, suite))
+
+    def test_a_mail_suite_is_given_the_helper_that_was_checked(self):
+        host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
+        self.assert_refused(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=''), 'romacs-mail is neither beside', 'romacs-mail')
+        decoy = self.script(self.bin / 'romacs-mail', 'exit 1')
+        for bad, test in ((self.path, 't'), (self.bin / 'missing/../romacs-mail', 'a'), (f'{decoy}/', 't'), (f'{decoy}/.', 'a')):
+            self.assert_refused(self.invoke(host, suite, '--selector', test, ROMACS_MAIL_PROGRAM=str(bad)), f'{bad}, which is no', 'romacs-mail')
+        named = self.script(self.home / 'romacs-mail', 'exit 0').resolve()
+        (self.bin / 'current').symlink_to(self.path)
+        for setting in (os.path.relpath(named, ROOT), str(self.bin / 'current/../romacs-mail'), ''):
+            with self.subTest(setting=setting):
+                self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=setting))
+                self.assertEqual(self.ran.read_text().splitlines(), [str(named) if setting else 'unset'])
+            self.ran.unlink(missing_ok=True)
 
     def test_tests_named_by_a_selector_run_without_a_companion(self):
         # One of them is of a build that lacks it.

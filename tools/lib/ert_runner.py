@@ -63,14 +63,20 @@ WHY_LENGTH = 8000  # Of a host's last words, past any path in them.
 # The library each file's world holds beside the batch chain (`--world-preload').
 PRELOADED = ('--world-preload', 'ert')
 SLOW_CPU = 1.0  # Seconds of CPU over which the summary names a test.
-# The programs of romacs-mcp the agents' Lisp starts, each with the suites that fail without
-# it rather than skip, and the suites that fail with an AGENT_HOST of before CLEAR_SOCKETS.
+# The programs the Lisp starts, each with the suites that fail without it rather than skip, and
+# the suites that fail with an AGENT_HOST of before CLEAR_SOCKETS.
 AGENT_HOST = 'romacs-agent-host'
+MAIL = 'romacs-mail'
+MAIL_SETTING = 'ROMACS_MAIL_PROGRAM'
 CLEAR_SOCKETS = '--clear-sockets'
 CLEARING_SUITES = frozenset(('romacs-agent-marks-reap-tests.el',))
 COMPANION_SUITES = {program: frozenset(f'romacs-agent-{name}-tests.el' for name in names) for program, names in (
     (AGENT_HOST, ('dead-host', 'dead-peer', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
     ('romacs-mcp', ('dead-host', 'dead-peer', 'launch', 'refusals', 'relay', 'results')))}
+COMPANION_SUITES[MAIL] = frozenset(('romacs-agent-mail-tests.el', *(
+    f'romacs-mail-{name}-tests.el' for name in ('cut', 'e2e', 'identity', 'place', 'place-window', 'search-field', 'seen'))))
+# Each package of them, with where a program not beside the host may be.
+COMPANION_PACKAGES = (('romacs-mcp', 'on PATH', (AGENT_HOST, 'romacs-mcp')), (MAIL, f'in {MAIL_SETTING}', (MAIL,)))
 STORAGE_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
 STORAGE_SAID = tuple(re.compile(f'^.*{words}.*$', re.IGNORECASE | re.MULTILINE)
                      for words in ('no space left on device', 'disk quota exceeded'))
@@ -195,6 +201,7 @@ def host_environment(home, runtime_dir, binary, store, compiled=False):
     env.update(HOME=str(home), TMPDIR=str(home), XDG_RUNTIME_DIR=runtime_dir,
                ROMACS_TEST_RUNTIME_ROOT=runtime_dir,
                ROMACS_COMPILED_LISP='on' if compiled and store else 'off')
+    env.pop(MAIL_SETTING, None)
     if store is None:
         env['ROMACS_WORLD'] = 'off'
         env.pop('ROMACS_WORLD_STORE', None)
@@ -307,36 +314,62 @@ def clears_sockets(agent_host):
         return False
 
 
-def companion_rebuild(binary):
+def companion_rebuild(binary, packages=('romacs-mcp',)):
     """How to build what goes beside BINARY, whose directory Cargo named for its profile."""
     profiles = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['profile']
     built = binary.parent.name
     profile = 'dev' if built == 'debug' else built if built in profiles else 'PROFILE'
-    return f'in the tree that built the host, cargo build --locked --profile {profile} -p romacs-mcp --bins'
+    return f'in the tree that built the host, cargo build --locked --profile {profile} -p {" -p ".join(packages)} --bins'
 
 
-def companion_fault(files, binary):
-    """Why FILES cannot run on the Romacs BINARY for want of the programs of romacs-mcp, which
+def mail_program() -> tuple[Path | None, str | None]:
+    """The resolved override and any fault. Path would strip a trailing / or /. before the OS sees it."""
+    named = os.environ.get(MAIL_SETTING)
+    if not named:
+        return None, None
+    if not runs(named):
+        return None, f'{MAIL_SETTING} names {named}, which is no program: unset it for the one beside the host'
+    return Path(named).resolve(), None
+
+
+def runs(program):
+    return os.path.isfile(program) and os.access(program, os.X_OK)
+
+
+def companion_fault(files, binary, selector=SELECTOR_DEFAULT):
+    """Why FILES cannot run on the Romacs BINARY for want of the programs beside it, which
     building the editor alone does not build, or None. Found as `romacs-agent--found-program'
-    finds them."""
+    finds them, but for MAIL: one on PATH is an installed Romacs's, and can be older than this Lisp."""
     if binary.name != HOST:
         return None
     names = {p.name for p in files}
+    named, invalid = mail_program()
 
     def found(program):
         beside = binary.parent / program
-        return beside if os.access(beside, os.X_OK) else shutil.which(program)
+        if program == MAIL:
+            return named or (beside if runs(beside) else None)
+        return beside if runs(beside) else shutil.which(program)
 
     missing = {program: names & suites for program, suites in COMPANION_SUITES.items()
                if names & suites and not found(program)}
-    if missing:
+    if invalid and (needing := names & COMPANION_SUITES[MAIL]):
+        fault, packages = invalid, [MAIL]
+    elif selector not in WHOLE_SELECTORS:
+        # A selected test can run without companions, but never forward a bad mail override.
+        return None
+    elif missing:
         needing = set().union(*missing.values())
-        fault = f'{" and ".join(missing)} {"are" if len(missing) > 1 else "is"} neither beside {binary} nor on PATH'
+        lacking = [(package, place, [p for p in programs if p in missing]) for package, place, programs in COMPANION_PACKAGES]
+        packages = [package for package, _, programs in lacking if programs]
+        fault = '; '.join(f'{" and ".join(programs)} {"are" if len(programs) > 1 else "is"} neither beside {binary} nor {place}'
+                          for _, place, programs in lacking if programs)
     elif (needing := names & CLEARING_SUITES) and not clears_sockets(found(AGENT_HOST)):
         fault = f'{found(AGENT_HOST)} does not take {CLEAR_SOCKETS}: it is older than this Lisp'
+        packages = ['romacs-mcp']
     else:
         return None
-    return f'{fault}; needed by {", ".join(sorted(needing))}; fix: {companion_rebuild(binary)}'
+    return f'{fault}; needed by {", ".join(sorted(needing))}; fix: {companion_rebuild(binary, packages)}'
 
 
 def storage_reason(said, directories):
@@ -431,11 +464,17 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
     """PATH's result on the host started with the switches WORLD, which name its world in STORE."""
     if interrupted():
         return None
+    named, invalid = mail_program()
+    if invalid and path.name in COMPANION_SUITES[MAIL]:
+        reason = f'{invalid}; fix: {companion_rebuild(binary, [MAIL])}'
+        return dict(NOTHING, status='incomplete', reason=reason, path=path, output='', elapsed=0)
     with tempfile.TemporaryDirectory(prefix='romacs-ert-') as temp:
         home = Path(temp)
         script = home / 'driver.el'
         script.write_text(driver(path, selector, inventory))
         env = host_environment(home, runtime_dir, binary, store, compiled)
+        if named:
+            env[MAIL_SETTING] = str(named)
         command = [str(binary), *world, '-Q', '--batch']
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
@@ -634,8 +673,7 @@ def execute(argv, interrupted):
     binary = Path(args.binary or target / 'gate/romacs-vm-gui').expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         parser.error('Prebuilt host missing; set ROMACS_TEST_BINARY to its executable')
-    # Tests named by a selector may need none, and one is of a build without them.
-    if args.selector in WHOLE_SELECTORS and (fault := companion_fault(files, binary)):
+    if fault := companion_fault(files, binary, args.selector):
         print(f'ERT incomplete: {fault}', file=sys.stderr)
         return 2
     # The CLI tests this checkout even when launched inside a different Romacs.

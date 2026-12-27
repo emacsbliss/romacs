@@ -10,8 +10,8 @@
 ;; signals an error that names it, and has it seen: the next command acts.
 ;; How point moved does not matter, nor who drew the view.  A command given up as
 ;; it reads ends here too, and has nothing seen (`romacs-mail-point-keep').  Nor is
-;; a mail seen that a draw cut short left at point (`romacs-mail-point--cut'), until
-;; point has been on another.
+;; a mail seen that a draw left in another window, or a draw cut short
+;; left in any window, until point has been on another.
 ;;
 ;; A command that rids a view of its mail goes to the next one itself.  Only
 ;; what a filter's own answer shows may take the seen mail's place unasked.
@@ -33,8 +33,8 @@
 (defvar-local romacs-mail-point--seen nil
   "What each window's user saw at its point: (NAME REQUEST NEW LEFT), by window.
 The answer to REQUEST may take its place; NEW while the command that asked
-runs.  LEFT is the mail a draw cut short left there instead.  What t has is for
-windows with none.")
+runs.  LEFT is the replacement at point after a draw in another window,
+under a prompt or cut short.  What t has is for windows with none.")
 
 (defvar-local romacs-mail-point-keep-function #'romacs-list-rows-keep-place
   "Function of a window that shows this view: a function that has it there again,
@@ -121,17 +121,22 @@ the one that was seen in this window: then it is from now on."
 to be typed over it is given up.  That shows its user no other mail: they still
 saw the one they did, and are told if point cannot be on that."
   (let ((view (current-buffer)) (back (funcall romacs-mail-point-keep-function window))
-        (saw (romacs-mail-point-saved window)))
+        (saw (romacs-mail-point-saved window)) (left (nth 3 (gethash window romacs-mail-point--seen))))
     (lambda ()
       (funcall back)
       (when (and saw (buffer-live-p view) (window-live-p window))
         (with-current-buffer view
-          (romacs-mail-point--see window saw)
+          ;; The mail may have gone while reading.  A pending row tells us nothing yet.
+          (let ((name (romacs-mail-point-name window)))
+            (romacs-mail-point--see window saw nil nil
+                                    (if name (unless (romacs-mail-point--same-p saw name) name) left)))
           (setq romacs-mail-point--kept t))))))
 
 (defun romacs-mail-point-chosen ()
   "Have the mail at point be seen as this command ends, though its window was put
 back in it: the user took what was typed, and with it what is selected."
+  (when-let* ((window (romacs-mail-point--window)) (seen (gethash window romacs-mail-point--seen)) ((nth 3 seen)))
+    (romacs-mail-point--see window (car seen)))
   (setq romacs-mail-point--kept nil))
 
 (defun romacs-mail-point-saved (&optional window)
@@ -141,33 +146,50 @@ WINDOW or one that shows this view."
       (car (gethash t romacs-mail-point--seen))
       (romacs-mail-point-name window)))
 
-(defun romacs-mail-point-drawn (&optional request)
-  "Note what each window of this view, just drawn, has at point.
-It is seen when nothing was, or when the window waited for REQUEST, whose
-answer the view shows now, unless a draw cut short left it there.  No other
-draw changes what was seen."
+(defun romacs-mail-point--after (seen name event request same)
+  "New record for SEEN after EVENT, or nil to leave it alone.
+NAME is at point, SAME if still on the same row.  A draw can precede
+its REQUEST's callback.  A cut that left another mail revokes that leave."
+  (pcase-let ((`(,was ,awaited ,new ,left) seen))
+    (cond ((and request (eq awaited request)) (list (or name was)))
+          ((null name) nil)
+          ((null was) (unless (eq event 'cut) (list name awaited)))
+          (same (when left (list was awaited new)))
+          ((eq event 'cut) (list was nil nil name))
+          ((and (memq event '(background prompt)) (not (equal left name))) (list was awaited new name)))))
+
+(defun romacs-mail-point--windows (event &optional request)
+  "Note each window after EVENT, a command, draw or cut.
+A command can add a new window.  Only a draw can answer REQUEST."
   (when romacs-mail-point--seen
-    (let ((before (gethash t romacs-mail-point--seen)))
+    (let* ((before (gethash t romacs-mail-point--seen))
+           (origin (minibuffer-selected-window)) (here (or origin (selected-window))))
       (dolist (window (get-buffer-window-list nil nil t))
-        (pcase-let ((`(,was ,awaited ,_ ,left) (or (gethash window romacs-mail-point--seen) before))
-                    (name (romacs-mail-point-name window)))
-          (cond ((and left (equal left name)))
-                ((and request (eq awaited request)) (romacs-mail-point--see window (or name was)))
-                ((and name (null was)) (romacs-mail-point--see window name awaited))))))))
+        (let* ((seen (or (gethash window romacs-mail-point--seen) before))
+               (was (car seen))
+               (kind (cond ((not (eq event 'draw)) event)
+                           ((not (eq window here)) 'background)
+                           (origin 'prompt)
+                           (t 'draw))))
+          (unless (and was (eq event 'command))
+            (let* ((name (romacs-mail-point-name window))
+                   (same (and was name (or (nth 3 seen) (memq kind '(background prompt cut))) (romacs-mail-point--same-p was name)))
+                   (next (romacs-mail-point--after seen name kind request same)))
+              (when next (puthash window next romacs-mail-point--seen)))))))))
+
+(defun romacs-mail-point-drawn (&optional request)
+  "Note what each window has at point after a draw, possibly for REQUEST.
+Neither selecting a window nor quitting a prompt accepts a replacement."
+  (romacs-mail-point--windows 'draw request))
 
 (defun romacs-mail-point--cut ()
-  "Note which mail a draw cut short left at point in each window, if not the one
-seen there: that gives no command leave to act on it."
-  (dolist (window (get-buffer-window-list nil nil t))
-    (pcase-let ((`(,was ,request ,new . ,_) (or (gethash window romacs-mail-point--seen) (gethash t romacs-mail-point--seen)))
-                (name (romacs-mail-point-name window)))
-      (when (and was name (not (romacs-mail-point--same-p was name)))
-        (romacs-mail-point--see window was request new name)))))
+  "Guard replacements in every window after a draw cut short."
+  (romacs-mail-point--windows 'cut))
 
 (defun romacs-mail-point-seen ()
   "Have the mail at point be seen, and what no window's user saw yet.
 Each command ends with this; Lisp that moves point and then acts calls it."
-  (romacs-mail-point-drawn)
+  (romacs-mail-point--windows 'command)
   (let ((menu-only (romacs-mail-point--menu-only-p)))
     ;; This command closed it.
     (unless (cdr romacs-mail-point--menu) (setq romacs-mail-point--menu nil))
