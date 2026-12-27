@@ -26,4 +26,19 @@
         (should (equal "example" (url-password-for-url "http://127.0.0.1/")))
       (delete-file file))))
 
+(ert-deftest url-setup-file-types-on-first-file ()
+  "URL setup leaves MIME types to the first file request."
+  (require 'url)
+  (url-do-setup)
+  (should-not (bound-and-true-p mailcap-mimetypes-parsed-p))
+  (let ((file (make-temp-file "url" nil ".txt" "hello")))
+    (unwind-protect
+        (with-current-buffer (url-retrieve-synchronously (concat "file://" file))
+          (unwind-protect
+              (progn
+                (goto-char (point-min))
+                (should (looking-at "Content-type: text/plain")))
+            (kill-buffer)))
+      (delete-file file))))
+
 ;;; url-setup-tests.el ends here
