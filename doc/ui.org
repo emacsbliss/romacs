@@ -129,6 +129,36 @@ to allow, =C-c C-d= to deny, or =C-c != to allow for the session.
 Dot repeat cannot answer another request or resend a message.
 The agent menu is available on =SPC m= in the transcript.
 
+** Project research journal
+
+Use =M-x romacs-agent-research= in a project directory. Git worktrees
+share their main checkout's journal. Outside Git, each local directory
+has its own journal. Search with =/=, open a result or follow a correction
+with =RET=, continue with =N= and return to the results with =b=.
+Use =a= to add a finding, decision or failed approach. Include the
+revision, scope and enough evidence for someone to reproduce the result.
+
+Open an entry and press =e= to record a correction. The original stays
+readable by ID. Search returns current entries by default. Toggle =h=
+to include earlier entries. Repeating an identical entry returns its
+original ID, even after correction.
+
+Agents use =romacs_research_search= for literal search,
+=romacs_research_read= to check the evidence and =romacs_research_record=
+to save a result. Pass the original ID as =supersedes= when correcting it.
+The journal contains only explicit contributions. It never imports
+conversations or inserts past findings in a prompt. Check the current
+code before relying on an old result. Turn recurring failures into tests.
+
+Back up the numbered JSON records under
+=$XDG_STATE_HOME/romacs/agents/research/= (normally
+=~/.local/state/romacs/agents/research/=). Each project directory is
+named by the hash of its canonical path, also recorded in the JSON.
+A different checkout at the same path will see that journal. Restore
+the complete sequence to its original directory with no journal calls
+in flight. Leave out =index.sqlite= and its side files. The next request
+rebuilds the index. Use corrections instead of editing records in place.
+
 ** Workspace navigation
 
 Read-only views such as the agent board, Mail, Help, Info, compilation
