@@ -497,3 +497,30 @@ fn a_progress_light_clips_inside_cards_and_keeps_selection_contrast() {
     };
     assert_eq!(draw(&[sel_row, bar]), draw(&[sel_row]), "progress light at depth 8 must not disable selection ink contrast");
 }
+
+/// A square outlined box (`radius == 0, edge: true`) preserves its 1px left
+/// and bottom outline around a progress light, and a standalone outlined box
+/// with a hairline at `bottom - 2` keeps both its hairline and bottom outline
+/// visible at scale 1.
+#[test]
+fn a_square_outlined_bar_and_outlined_hairline_preserve_edges_at_scale_one() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let square = TextBlock { radius: 0.0, fill: Some(FILL), edge: Some(EDGE), ..block(Rect::new(6.0, 10.0, 38.0, 30.0)) };
+    let sq_bar = TextBlock {
+        depth: TextBlock::RULE_DEPTH, radius: 0.0, fill: Some(RAIL),
+        within: Some(RoundBox { bounds: square.bounds, radius: 0.0, edge: true }),
+        ..block(Rect::new(6.0, 37.0, 19.0, 3.0))
+    };
+    let outlined = TextBlock { radius: 8.0, fill: Some(FILL), edge: Some(EDGE), ..block(Rect::new(50.0, 10.0, 40.0, 30.0)) };
+    let hairline = TextBlock {
+        depth: TextBlock::RULE_DEPTH, radius: 0.0, fill: Some(BAND),
+        within: Some(RoundBox { bounds: outlined.bounds, radius: 8.0, edge: true }),
+        ..block(Rect::new(50.0, 38.0, 40.0, 0.01))
+    };
+    let shown = frame(1.0, &BLANK, &[square, sq_bar, outlined, hairline]);
+    let seen = colours(&mut h, &shown, 1.0, &[
+        (6, 38), (15, 39), (7, 38), (15, 38), (30, 38), // square: left edge, bottom edge, bar inside left, bar body, past 50% fill
+        (50, 38), (70, 39), (70, 38), (70, 37), // outlined hairline: rounded corner clipped, bottom edge, hairline visible, interior above
+    ]);
+    assert_eq!(seen, [EDGE, EDGE, RAIL, RAIL, FILL, BASE, EDGE, BAND, FILL].map(rgb));
+}

@@ -415,6 +415,44 @@ fn a_tile_rule_draws_per_slot_and_inline_draws_none() {
 }
 
 #[test]
+fn an_inner_square_rule_share_uses_its_own_box_and_clips_to_outer() {
+    let outer = Block { edge: true, ..block(0..12, Extent::Fit) };
+    let inner = Block { depth: 1, radius: 0.0, rule: Some(BlockRule { face: FaceHandle(1), share: Some(0.5) }), ..block(0..3, Extent::Fit) };
+    let made = boxes(&window("ab\ncdefghij\n", 6, vec![outer, inner]));
+    assert_eq!(made.len(), 3);
+    let (card, row, bar) = (&made[0], &made[1], &made[2]);
+    assert!(card.bounds.width > row.bounds.width && card.bounds.bottom() > row.bounds.bottom());
+    assert_eq!(Px(bar.bounds.x), Px(row.bounds.x));
+    assert_eq!(Px(bar.bounds.y), Px(row.bounds.bottom() - 3.0));
+    assert_eq!(Px(bar.bounds.width), Px(row.bounds.width * 0.5));
+    assert_eq!(Px(bar.bounds.height), Px(3.0));
+    assert_eq!(bar.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
+}
+
+#[test]
+fn a_rule_on_a_box_cut_below_the_window_is_suppressed() {
+    let text = "a\nb\nc\nd\ne\nf\ng\nh\n";
+    let rule = Some(BlockRule { face: FaceHandle(1), share: Some(0.5) });
+    let cut = Block { radius: 0.0, rule, ..block(2..text.len(), Extent::Full) };
+    assert!(boxes(&window(text, 3, vec![cut])).iter().all(|b| b.depth < TextBlock::RULE_DEPTH));
+    let open = Block { radius: 0.0, rule, open: [false, true], ..block(0..4, Extent::Full) };
+    assert!(boxes(&window("a\nb\n", 2, vec![open])).iter().all(|b| b.depth < TextBlock::RULE_DEPTH));
+}
+
+#[test]
+fn a_square_or_outlined_box_keeps_rule_within_its_edge() {
+    let bar = Block { radius: 0.0, edge: true, rule: Some(BlockRule { face: FaceHandle(1), share: Some(0.5) }), ..block(0..3, Extent::Fit) };
+    let made = boxes(&window("ab\n", 4, vec![bar]));
+    assert_eq!(made.len(), 2);
+    assert_eq!(made[1].within, Some(RoundBox { bounds: made[0].bounds, radius: 0.0, edge: true }));
+    let hairline = Block { edge: true, rule: Some(BlockRule { face: FaceHandle(1), share: None }), ..block(0..3, Extent::Fit) };
+    let made = boxes(&window("ab\n", 4, vec![hairline]));
+    assert_eq!(made.len(), 2);
+    assert_eq!(Px(made[1].bounds.y), Px(made[0].bounds.bottom() - 2.0));
+    assert_eq!(made[1].within, Some(RoundBox { bounds: made[0].bounds, radius: made[0].radius, edge: true }));
+}
+
+#[test]
 fn inline_boxes_take_each_row_s_part_of_the_text() {
     let made = boxes(&window("ab cdef gh\n", 4, vec![block(3..7, Extent::Inline)]));
     assert_eq!(made.iter().map(|b| cells(b.bounds)).collect::<Vec<_>>(), [at([3.0, 7.0, 0.0, 1.0])]);

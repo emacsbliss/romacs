@@ -360,10 +360,36 @@ fn tile_rule_progress_light_parses_shares_plists_and_rejects_malformed() {
     let hairline = laid_blocks(&mut h);
     assert_eq!(hairline.len(), 2);
     assert!(hairline[1].bounds.height < 0.1 && (hairline[1].bounds.width - hairline[0].bounds.width).abs() < 0.05);
-    // Malformed shares draw nothing and keep no room on the room pass.
+    // Malformed shares draw nothing.
     for bad in ["(tile-accent . 1.5)", "(tile-accent . -0.1)", "(tile-accent . \"bad\")", "(nil . 0.5)"] {
         h.eval(&format!(r#"(progn (erase-buffer)
-          (insert (propertize "Bad\n" 'romacs-block '(romacs-block :face tile-card :pad 8 :rule {bad}))))"#));
+          (insert (propertize "Bad\n" 'romacs-block '(romacs-block :face tile-card :rule {bad}))))"#));
         assert!(laid_blocks(&mut h).is_empty(), "malformed :rule {bad} must draw nothing");
+    }
+}
+
+/// On the room pass (`enclosing_sides`, `shown: None`), a padded enclosing
+/// block with a malformed `:rule` must keep no room, leaving tile capacity
+/// equal to the unpadded control while a valid `:rule` shrinks it.
+#[test]
+fn malformed_rule_keeps_no_enclosing_room() {
+    let mut h = super::windowed();
+    h.eval(r##"(progn (delete-other-windows) (erase-buffer)
+        (defface room-rule-accent '((t :foreground "#40a0ff")) "")
+        (dotimes (_ 48) (insert (make-string 24 ?a) "\n"))
+        (put-text-property 1 (point-max) 'romacs-tiles '(:min 24 :gap 6))
+        (goto-char 1))"##);
+    let cell: u32 = h.eval("(frame-char-width)").parse().unwrap();
+    let line = h.eval("(frame-char-height)").parse().unwrap();
+    let body: u32 = h.eval("(window-body-width nil t)").parse().unwrap();
+    h.width = h.width - body + 5 * 24 * cell + 4 * 6 + 20;
+    h.vm.set_frame_geometry(h.width, h.height, line, cell).unwrap();
+    let bare = columns(&mut h);
+    assert_eq!(bare, 5);
+    h.eval("(put-text-property 1 (point-max) 'romacs-block '((romacs-block :pad (16 . 0) :rule (room-rule-accent . 0.5)) (romacs-block :extent tile :face highlight)))");
+    assert_eq!(columns(&mut h), 4, "valid :rule keeps its enclosing :pad");
+    for bad in ["(room-rule-accent . 1.5)", "(room-rule-accent . -0.1)", "(room-rule-accent . \"bad\")", "(nil . 0.5)"] {
+        h.eval(&format!("(put-text-property 1 (point-max) 'romacs-block '((romacs-block :pad (16 . 0) :rule {bad}) (romacs-block :extent tile :face highlight)))"));
+        assert_eq!(columns(&mut h), bare, "malformed :rule {bad} must keep no enclosing room");
     }
 }
