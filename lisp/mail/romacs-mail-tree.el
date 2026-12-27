@@ -373,16 +373,16 @@ Falls back to TREE's row at point when ID is nil."
 
 (defun romacs-mail-tree--all ()
   "The query of all the tree shows, for `*', or a refusal."
-  ;; Until it is answered what shows is not what was asked for.
   (when (and (romacs-mail-tree--filter) (not (romacs-mail-tree--filter-ready-p))) (romacs-mail-refuse-all t))
-  (when (or (null romacs-mail-tree--source) (romacs-list-rows-filter-text)) (romacs-mail-tree--thread) (romacs-mail-refuse-all))
+  (when (romacs-list-rows-filter-text) (romacs-mail-refuse-all))
   (romacs-mail-tree--messages (if romacs-mail-tree--narrowed (seq-filter #'romacs-mail-tree--matching-p romacs-mail-tree--visible)
                                 romacs-mail-tree--rows)))
 
 (defun romacs-mail-tree--messages (rows)
-  "The query of the messages ROWS of this tree, or a refusal when it was cut."
+  "The query of ROWS, refusing a tree still to be drawn or truncated."
   (romacs-mail-tree--thread)
-  (if romacs-mail-tree--cut (romacs-mail-refuse-all) (romacs-mail-names-terms (mapcar #'romacs-mail-name rows))))
+  (when (or (null romacs-mail-tree--source) (romacs-list-pending-p) romacs-mail-tree--cut) (romacs-mail-refuse-all))
+  (romacs-mail-names-terms (mapcar #'romacs-mail-name rows)))
 
 (defun romacs-mail-tree--target (&optional id)
   "What the shared mail commands act on: message ID's row, else the one at point."

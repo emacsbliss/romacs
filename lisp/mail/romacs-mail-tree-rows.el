@@ -30,7 +30,7 @@ What is asked for since does not count until it is drawn.")
 (defvar-local romacs-mail-tree--places nil "Each shown row's `romacs-mail-tree-place', as `romacs-mail-tree--visible'.")
 (defvar-local romacs-mail-tree--index nil "Hash table from a shown message id to its index in `romacs-mail-tree--visible'.")
 (defvar-local romacs-mail-tree--descendant-counts nil "Hash table from message id to reply count in `romacs-mail-tree--rows'.")
-(defvar-local romacs-mail-tree--source nil "The source of the shown rows, nil while they are drawn.")
+(defvar-local romacs-mail-tree--source nil "The tree's source once the list has registered it, even while pending.")
 (defvar-local romacs-mail-tree--format nil "Function making shown row I a list row.")
 (defvar-local romacs-mail-tree--summary-cache nil "`romacs-mail-tree--summary' of rows until changed.")
 (defvar-local romacs-mail-tree--collapsed nil "Hash table of message ids whose replies are hidden.")
@@ -340,7 +340,7 @@ its graph drawn at its one of PLACES."
                (index (make-hash-table :test #'equal))
                (width (romacs-list-columns (current-buffer))))
     (seq-do-indexed (lambda (row i) (puthash (gethash "id" row) i index)) visible)
-    (setq romacs-mail-tree--source nil ; Until these rows show.
+    (setq romacs-mail-tree--source nil
           romacs-mail-tree--visible visible
           romacs-mail-tree--narrowed (functionp match)
           romacs-mail-tree--cut romacs-mail-tree--truncated
@@ -354,8 +354,10 @@ its graph drawn at its one of PLACES."
     (let* ((format romacs-mail-tree--format)
            (source (romacs-rows-sequence (vconcat (mapcar (lambda (row) (gethash "id" row)) visible))
                                          :make (lambda (ids) (mapcar (lambda (id) (funcall format (gethash id index))) ids)))))
-      (romacs-list-rows-show source nil keep)
-      (setq romacs-mail-tree--source source)))
+      ;; The list can resume a registered source after a quit on its first page.
+      (unwind-protect (romacs-list-rows-show source nil keep)
+        (when (assq (current-buffer) (romacs-rows-source-listeners source))
+          (setq romacs-mail-tree--source source)))))
   (romacs-mail-find-mark-row)
   (romacs-mail-tree--mark-ancestors))
 
