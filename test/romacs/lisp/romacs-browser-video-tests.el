@@ -109,7 +109,7 @@
     (let* ((priv-url "https://private.example/watch?tok=secret")
            (priv (romacs-browser-video-tests--buf priv-url t))
            (url1 "http://127.0.0.1:8080/v1")
-           (cur-url url1)
+           (cur-url url1) (cur-doc 1)
            (buf (romacs-browser-video-tests--buf url1))
            (cb nil) (starts nil) (hists nil) (minibuffer-history '("kept")))
       (cl-letf (((symbol-function 'romacs-browser-page-state)
@@ -118,7 +118,7 @@
                 ((symbol-function 'romacs-browser-call)
                  (lambda (_p method &rest _)
                    (when (equal method "Romacs.video.sources")
-                     (list :url cur-url :document 1
+                     (list :url cur-url :document cur-doc
                            :sources [(:frame "f1" :url "http://127.0.0.1:8080/a.m3u8?tok=AAA" :kind "hls")
                                      (:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB" :kind "video")]
                            :playing [(:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB")]))))
@@ -147,10 +147,18 @@
           (romacs-browser--on-event romacs-browser-page 'state (list :url cur-url))
           (funcall cb '((:id "137" :label "1080p")))
           (should-not starts)
-          ;; Same-URL reload while source picker is open rejects stale selection; C-g cancels pending.
-          (setq cb nil starts nil cur-url url1)
+          ;; Same-document progress/load-finished keeps chooser alive (B-02).
+          (setq cb nil starts nil cur-url url1 cur-doc 1)
+          (romacs-browser-video-choose)
+          (romacs-browser--on-event romacs-browser-page 'state (list :url cur-url :loading t))
+          (romacs-browser--on-event romacs-browser-page 'load-finished '(:status 200))
+          (funcall cb '((:id "137" :label "1080p") (:id "136" :label "720p")))
+          (should (= (length starts) 1))
+          ;; Same-URL reload (epoch 1 -> 2) while source picker is open rejects stale selection (LEAD-1).
+          (setq cb nil starts nil cur-url url1 cur-doc 1)
           (cl-letf (((symbol-function 'completing-read)
                      (lambda (_p col &rest _)
+                       (setq cur-doc 2)
                        (romacs-browser--on-event romacs-browser-page 'load-finished '(:status 200))
                        (caar col))))
             (should-error (romacs-browser-video-choose) :type 'user-error)
@@ -200,13 +208,27 @@
         (let ((t2 (buffer-local-value 'romacs-browser-video--timer b2)))
           (kill-buffer b2)
           (should-not (memq t2 timer-list)))
+        ;; download-prompt pauses RPC while keeping opted-in timer alive so clearing it resumes (B-03).
         (setq cur-snap (list :url cur-url :document 1
                              :sources [(:frame "f1" :url "https://cdn.example/a.m3u8" :kind "hls")]
                              :playing [(:frame "f1" :url "blob:https://media.example/1")]))
-        (let ((romacs-browser-download-prompt t))
+        (let ((romacs-browser-download-prompt t) (rpc-hits 0))
+          (setq on-rpc (lambda () (cl-incf rpc-hits)))
           (romacs-browser-video--poll-buffer b1)
           (should-not starts)
-          (should-not (buffer-local-value 'romacs-browser-video--timer b1)))
+          (should (= rpc-hits 0))
+          (should (buffer-local-value 'romacs-browser-video--timer b1)))
+        (setq on-rpc nil)
+        ;; Pending manual chooser defers auto both before and after RPC wait (B-01).
+        (with-current-buffer b1 (setq romacs-browser-video--pending (list p1 cur-url 1)))
+        (romacs-browser-video--poll-buffer b1)
+        (should-not starts)
+        (with-current-buffer b1 (setq romacs-browser-video--pending nil))
+        (setq on-rpc (lambda () (with-current-buffer b1 (setq romacs-browser-video--pending (list p1 cur-url 1)))))
+        (romacs-browser-video--poll-buffer b1)
+        (should-not starts)
+        (with-current-buffer b1 (setq romacs-browser-video--pending nil))
+        (setq on-rpc nil)
         ;; Failure surfaces once (sanitized) and never relaunches for same document.
         (setq fail t msgs nil)
         (romacs-browser-video--poll-buffer b1)

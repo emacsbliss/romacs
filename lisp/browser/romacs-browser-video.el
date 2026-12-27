@@ -275,6 +275,16 @@ manifest."
                           "No playing video found; use \\[romacs-browser-video-choose] to choose a detected source"))
            (user-error "No playing video found on this page"))))))
 
+(defun romacs-browser-video--same-document-p (page expected-url expected-doc)
+  "Revalidate PAGE still displays EXPECTED-URL at helper epoch EXPECTED-DOC."
+  (when (romacs-browser-video--live-state page expected-url expected-doc)
+    (let ((fresh (ignore-errors
+                   (romacs-browser-call page "Romacs.video.sources" nil romacs-browser-video--snapshot-timeout))))
+      (when (and (listp fresh)
+                 (equal (plist-get fresh :url) expected-url)
+                 (eql (plist-get fresh :document) expected-doc))
+        (romacs-browser-video--live-state page expected-url expected-doc)))))
+
 (defun romacs-browser-video--on-formats (buf token source-url formats)
   "Handle async FORMATS reply for BUF's pending choice TOKEN and SOURCE-URL."
   (when (buffer-live-p buf)
@@ -282,13 +292,14 @@ manifest."
       (when (eq romacs-browser-video--pending token)
         (unwind-protect
             (pcase-let* ((`(,page ,snap-url ,snap-doc) token)
-                         (live (romacs-browser-video--live-state page snap-url snap-doc)))
-              (when live
+                         (live (romacs-browser-video--same-document-p page snap-url snap-doc)))
+              (when (and live (eq romacs-browser-video--pending token))
                 (if-let* ((choices (romacs-browser-video--format-choices formats)))
                     (when-let* ((picked (condition-case nil (romacs-browser-video--read-choice "Video quality: " choices)
                                           (quit nil)))
                                 ((eq romacs-browser-video--pending token))
-                                (now (romacs-browser-video--live-state page snap-url snap-doc)))
+                                (now (romacs-browser-video--same-document-p page snap-url snap-doc))
+                                ((eq romacs-browser-video--pending token)))
                       (romacs-browser-video--mark-attempted page snap-doc source-url)
                       (romacs-browser-video-start page source-url (plist-get now :title) (cdr picked))
                       (message "%s" (propertize "Started video download" 'face 'romacs-browser-video-status)))
@@ -309,7 +320,8 @@ manifest."
     (unless candidates (user-error "No video sources found on this page"))
     (setq romacs-browser-video--pending token)
     (unwind-protect
-        (let* ((selected (if (= (length candidates) 1) (car candidates)
+        (let* ((prompted (> (length candidates) 1))
+               (selected (if (not prompted) (car candidates)
                            (let ((i 0))
                              (cdr (romacs-browser-video--read-choice
                                    "Video source: "
@@ -317,7 +329,10 @@ manifest."
                                            candidates))))))
                (source-url (plist-get selected :url)))
           (unless (and (eq romacs-browser-video--pending token)
-                       (romacs-browser-video--live-state page snap-url snap-doc))
+                       (if prompted
+                           (romacs-browser-video--same-document-p page snap-url snap-doc)
+                         (romacs-browser-video--live-state page snap-url snap-doc))
+                       (eq romacs-browser-video--pending token))
             (user-error "Page changed while choosing video source"))
           (setq handed-off t)
           (message "Loading video formats...")
@@ -353,9 +368,9 @@ manifest."
     (setq romacs-browser-video--timer nil)))
 
 (defun romacs-browser-video--eligible-p ()
-  "Return non-nil when the current browser buffer should poll for video."
-  (and romacs-browser-video-auto-hosts (not romacs-browser-download-prompt)
-       romacs-browser-page (not (romacs-browser-video--private-p romacs-browser-page))
+  "Return non-nil when the current browser buffer should keep its poll timer."
+  (and romacs-browser-video-auto-hosts romacs-browser-page
+       (not (romacs-browser-video--private-p romacs-browser-page))
        (when-let* ((state (ignore-errors (romacs-browser-page-state romacs-browser-page)))
                    ((not (plist-get state :dead)))
                    (host (romacs-browser-video--host (plist-get state :url))))
@@ -386,13 +401,15 @@ manifest."
       (unless romacs-browser-video--polling
         (setq romacs-browser-video--polling t)
         (unwind-protect
-            (when (romacs-browser-video--eligible-p)
+            (when (and (not romacs-browser-download-prompt) (not romacs-browser-video--pending)
+                       (romacs-browser-video--eligible-p))
               (let* ((page romacs-browser-page)
                      (before-host (romacs-browser-video--host
                                    (plist-get (ignore-errors (romacs-browser-page-state page)) :url)))
                      (snap (ignore-errors
                              (romacs-browser-call page "Romacs.video.sources" nil romacs-browser-video--snapshot-timeout))))
-                (when (and (listp snap) (buffer-live-p buffer) (not romacs-browser-download-prompt))
+                (when (and (listp snap) (buffer-live-p buffer)
+                           (not romacs-browser-download-prompt) (not romacs-browser-video--pending))
                   (romacs-browser-video--maybe-auto-start page before-host snap))))
           (when (buffer-live-p buffer)
             (with-current-buffer buffer
@@ -426,13 +443,11 @@ manifest."
      (setq romacs-browser-video--pending nil romacs-browser-video--doc nil romacs-browser-video--attempted nil)
      (romacs-browser-video--cancel-timer))
     ('load-finished
-     (setq romacs-browser-video--pending nil)
      (romacs-browser-video--sync-buffer))
     ('state
      (when (and romacs-browser-video--pending
-                (or (plist-get plist :loading)
-                    (and (plist-get plist :url)
-                         (not (equal (plist-get plist :url) (nth 1 romacs-browser-video--pending))))))
+                (plist-get plist :url)
+                (not (equal (plist-get plist :url) (nth 1 romacs-browser-video--pending))))
        (setq romacs-browser-video--pending nil))
      (romacs-browser-video--sync-buffer))))
 
