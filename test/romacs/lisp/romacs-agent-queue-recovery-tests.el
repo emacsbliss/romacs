@@ -160,7 +160,6 @@
                                            :config-dir store-root :cwd store-root :title "test" :state 'idle :seq 1 :turns 1))
             outcome read-next)
        (romacs-agent--manifest session nil)
-       (romacs-agent-test-old-records session nil)
        (cl-letf (((symbol-function 'run-at-time)
                   (lambda (_ _ fn &rest args)
                     (when (eq fn #'romacs-agent-renew--read) (setq read-next (lambda () (apply fn args))))))
@@ -174,6 +173,7 @@
 
 (ert-deftest romacs-agent-queue-switch-after-clear ()
   (romacs-agent-queue-recovery-tests--switch 'codex
+    (romacs-agent-test-old-records session nil)
     (should (eq (romacs-agent-clear-soon session) 'now))
     (funcall read-next)
     (should (romacs-agent-renew--last-note session))
@@ -187,6 +187,7 @@
 
 (ert-deftest romacs-agent-queue-switch-from-claude-ring ()
   (romacs-agent-queue-recovery-tests--switch 'claude
+    (romacs-agent-test-old-records session nil)
     (let ((log (romacs-agent--ring-launch-p session)))
       (make-directory (file-name-directory log) t)
       (write-region "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"carry this request\"}}\n"
@@ -196,6 +197,56 @@
     (should-not (plist-get outcome :error))
     (should (eq (car outcome) :done))
     (should (string-search "carry this request" (romacs-agent-brief session)))))
+
+(defun romacs-agent-queue-recovery-tests--echo (session)
+  "Echo held notes as a running ring host does, without a journal."
+  (dolist (note (gethash (romacs-agent-id session) romacs-agent--held-notes))
+    (romacs-agent--record session (romacs-mcp--object "seq" (1+ (romacs-agent-seq session))
+                                                     "t" (float-time) "note" note))))
+
+(ert-deftest romacs-agent-queue-switch-ring-round-trip ()
+  (romacs-agent-queue-recovery-tests--switch 'claude
+    (let ((romacs-agent--notes-host #'romacs-agent-queue-recovery-tests--echo)
+          (id (romacs-agent-id session))
+          (log (romacs-agent--ring-launch-p session))
+          (rollout (expand-file-name "sessions/2026/12/01/rollout-test-second.jsonl" store-root)))
+      (romacs-agent--write-json (expand-file-name "host.json" (romacs-agent-dir session))
+                                (romacs-mcp--object "ring" t))
+      (setf (romacs-agent-caught-up session) t)
+      (romacs-agent--raise session (list :type 'session :harness-session id))
+      (make-directory (file-name-directory log) t)
+      (write-region "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"build parser\"}}\n"
+                    nil log nil 'silent)
+      (should (eq 'soon (romacs-agent-run-on session "codex" "code" "high" nil (lambda (answer) (setq outcome answer)))))
+      (should-not read-next)
+      (romacs-agent--raise session '(:type done))
+      (should read-next)
+      (funcall read-next)
+      (should-not (plist-get outcome :error))
+      (should (eq (car outcome) :done))
+      (should (eq (romacs-agent-harness session) 'codex))
+      (should (equal (plist-get (romacs-agent-options session) :effort) "high"))
+      (should (string-search "build parser" (romacs-agent-brief session)))
+      (romacs-agent--note session (romacs-mcp--object "type" "run" "harness" "codex"))
+      (setf (romacs-agent-brief session) nil)
+      (romacs-agent--raise session '(:type session :harness-session "second"))
+      (romacs-agent--raise session '(:type done))
+      (make-directory (file-name-directory rollout) t)
+      (write-region "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"verify parser\"}}\n"
+                    nil rollout nil 'silent)
+      (setq outcome nil)
+      (romacs-agent-run-on session "claude" "review" nil nil (lambda (answer) (setq outcome answer)))
+      (funcall read-next)
+      (should-not (plist-get outcome :error))
+      (should (eq (car outcome) :done))
+      (should (eq (romacs-agent-harness session) 'claude))
+      (should (equal (romacs-agent-model session) "review"))
+      (should (string-search "verify parser" (romacs-agent-brief session)))
+      (should (equal (romacs-agent-id session) id))
+      (should (equal (mapcar (lambda (seg) (gethash "harness" seg))
+                             (gethash "segments" (romacs-agent--manifest-of session)))
+                     '("claude" "codex" "claude")))
+      (should-not (romacs-agent-renew--last-note session)))))
 
 (provide 'romacs-agent-queue-recovery-tests)
 ;;; romacs-agent-queue-recovery-tests.el ends here

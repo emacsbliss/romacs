@@ -205,6 +205,16 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
                (t 'attached)))
         (t 'journal)))
 
+(defun romacs-agent--record-renewal (note)
+  "Decode a renewal NOTE, including the selection when changing harness."
+  (let ((harness (gethash "harness" note)))
+    (append (list :type 'renewed :why (romacs-agent--value (gethash "why" note))
+                  :from (romacs-agent--value (gethash "from" note))
+                  :to (romacs-agent--value (gethash "to" note)) :brief (gethash "brief" note)
+                  :provider (romacs-agent--value (gethash "provider" note))
+                  :switch (stringp harness))
+            (and (stringp harness) (list :harness harness :selection (romacs-agent--selection-of note))))))
+
 (defun romacs-agent--record-note-event (note &optional sender-fields)
   "Translate NOTE into its event when it names one.
 SENDER-FIELDS, for a note of messages, as for `romacs-agent--message-sender-of'."
@@ -230,11 +240,7 @@ SENDER-FIELDS, for a note of messages, as for `romacs-agent--message-sender-of'.
     ("checkpoint" (list :type 'checkpoint :source (gethash "source" note)
                         :run (gethash "run" note) :turn (gethash "turn" note)
                         :marker (gethash "marker" note) :continue (romacs-agent--value (gethash "continue" note))))
-    ("renew" (list :type 'renewed :why (romacs-agent--value (gethash "why" note))
-                   :from (romacs-agent--value (gethash "from" note))
-                   :to (romacs-agent--value (gethash "to" note)) :brief (gethash "brief" note)
-                   :provider (romacs-agent--value (gethash "provider" note))
-                   :switch (stringp (gethash "harness" note))))
+    ("renew" (romacs-agent--record-renewal note))
     ("attachments" (list :type 'attachments :id (gethash "id" note)
                          :attachments (romacs-agent--attachments-of (gethash "items" note))
                          :compare (append (romacs-agent--value (gethash "compare" note)) nil)))

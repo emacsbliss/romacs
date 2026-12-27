@@ -389,34 +389,33 @@ are, unless `romacs-agent-renew-tests--in-journal'."
   ;; Its records in SQLite or in its journal alike (a harness with no
   ;; transcript of its own, as agy's).
   (dolist (romacs-agent-renew-tests--in-journal '(nil t))
-   (cl-letf (((symbol-function 'romacs-agent--ring-launch-p) #'ignore))
-   (romacs-agent-renew-tests--switching
-    (romacs-agent-renew-tests--switch session "codex")
-    (let ((exit (romacs-mcp--object "seq" (1+ (romacs-agent-seq session)) "t" 98.0
-                                    "note" (romacs-mcp--object "type" "exit" "status" 0))))
-      (romacs-agent-renew-tests--append session exit)
-      (romacs-agent--record session exit))
-    (romacs-agent-renew-tests--ran-on session "codex")
-    (let* ((dir (romacs-agent-dir session))
-           (copy (romacs-agent--of-manifest dir (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
-           (seen nil))
-      (should (eq (romacs-agent-harness copy) 'claude))
-      (romacs-agent--read-journal copy (lambda (record)
-                                         (romacs-agent--record copy record)
-                                         (push (cons (gethash "seq" record) (romacs-agent-harness copy)) seen)))
-      (should (eq (romacs-agent-harness copy) 'codex))
-      ;; The old run's exit after the note is still claude's.
-      (should (eq (cdr (nth 1 seen)) 'claude))
-      (should (eq (cdr (car seen)) 'codex))
-      ;; A replay copy from the first record reads it under the harness
-      ;; that began it.
-      (let ((scratch (romacs-agent--scratch session)))
-        (romacs-agent--record scratch (car (romacs-agent--journal-records session)))
-        (should (eq (romacs-agent-harness scratch) 'claude)))
-      ;; One from the new run's note on, under the harness that note names.
-      (let ((scratch (romacs-agent--scratch session)))
-        (romacs-agent--record scratch (car (last (romacs-agent--journal-records session))))
-        (should (eq (romacs-agent-harness scratch) 'codex))))))))
+    (romacs-agent-renew-tests--switching
+      (romacs-agent-renew-tests--switch session "codex")
+      (let ((exit (romacs-mcp--object "seq" (1+ (romacs-agent-seq session)) "t" 98.0
+                                      "note" (romacs-mcp--object "type" "exit" "status" 0))))
+        (romacs-agent-renew-tests--append session exit)
+        (romacs-agent--record session exit))
+      (romacs-agent-renew-tests--ran-on session "codex")
+      (let* ((dir (romacs-agent-dir session))
+             (copy (romacs-agent--of-manifest dir (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
+             (seen nil))
+        (should (eq (romacs-agent-harness copy) 'claude))
+        (romacs-agent--read-journal copy (lambda (record)
+                                           (romacs-agent--record copy record)
+                                           (push (cons (gethash "seq" record) (romacs-agent-harness copy)) seen)))
+        (should (eq (romacs-agent-harness copy) 'codex))
+        ;; The old run's exit after the note is still claude's.
+        (should (eq (cdr (nth 1 seen)) 'claude))
+        (should (eq (cdr (car seen)) 'codex))
+        ;; A replay copy from the first record reads it under the harness
+        ;; that began it.
+        (let ((scratch (romacs-agent--scratch session)))
+          (romacs-agent--record scratch (car (romacs-agent--journal-records session)))
+          (should (eq (romacs-agent-harness scratch) 'claude)))
+        ;; One from the new run's note on, under the harness that note names.
+        (let ((scratch (romacs-agent--scratch session)))
+          (romacs-agent--record scratch (car (last (romacs-agent--journal-records session))))
+          (should (eq (romacs-agent-harness scratch) 'codex)))))))
 
 (ert-deftest romacs-agent-renew-switch-refusals ()
   (romacs-agent-renew-tests--switching
@@ -553,14 +552,6 @@ are, unless `romacs-agent-renew-tests--in-journal'."
       (should (= forgot 0))
       (romacs-agent-tools--on-event (romacs-agent--make :id "b") '(:type unstarted))
       (should (= forgot 1)))))
-
-(ert-deftest romacs-agent-renew-switch-needs-its-runs-kept ()
-  ;; A ring keeps its runs' notes in memory alone: no switch reads them.
-  (let ((romacs-agent-renew-tests--in-journal t))
-    (romacs-agent-renew-tests--switching
-      (cl-letf (((symbol-function 'romacs-agent--ring-launch-p) #'always))
-        (should (string-match-p "memory" (cadr (should-error (romacs-agent-switch-harness session "codex")
-                                                             :type 'user-error))))))))
 
 (ert-deftest romacs-agent-renew-switch-waits-for-a-starting-harness ()
   (romacs-agent-renew-tests--switching
