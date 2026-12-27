@@ -320,9 +320,13 @@ A drawer that took its place needs room at once."
   (when (eq (frame-parameter frame 'romacs-popup-kind) 'drawer)
     (romacs-sides--make-way (if (remq frame (romacs-popup-drawers)) 0 t))))
 
+(defun romacs-sides--drawer-deleted (frame)
+  "FRAME dies.  One hidden before left its room when it hid."
+  (when (frame-visible-p frame) (romacs-sides--drawer-gone frame)))
+
 (add-hook 'romacs-floater-show-functions #'romacs-sides--drawer-shown)
 (add-hook 'romacs-floater-hide-functions #'romacs-sides--drawer-gone)
-(add-hook 'delete-frame-functions #'romacs-sides--drawer-gone)
+(add-hook 'delete-frame-functions #'romacs-sides--drawer-deleted)
 
 (defun romacs-sides--layer-gone ()
   "A layer was killed independently of its owner."

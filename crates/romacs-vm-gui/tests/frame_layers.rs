@@ -352,7 +352,8 @@ fn a_card_on_top_of_an_input_covers_the_page_too() {
 /// with no dead buffer in it.
 const SIDES: &str = "(progn
   (require 'romacs-sides)
-  (setq fl-places [(\"One\" . 1) (\"Two\" . 11)])
+  ;; A fade ends when a test says so, however long its steps take.
+  (setq fl-places [(\"One\" . 1) (\"Two\" . 11)] romacs-sides--fade 3600)
   (defun fl-page (name)
     (set-window-buffer W (get-buffer-create name))
     (with-selected-window W
@@ -369,7 +370,8 @@ const SIDES: &str = "(progn
     (unless fading (setq romacs-sides--hold 0))
     (dotimes (_ 3)
       (dolist (timer (copy-sequence timer-list))
-        (when (time-less-p (timer--time timer) (time-add nil 0.2)) (timer-event-handler timer))))
+        (when (or (eq (timer--function timer) #'romacs-sides--flush) (time-less-p (timer--time timer) (time-add nil 0.2)))
+          (timer-event-handler timer))))
     (let ((view (cdr (assq W romacs-sides--views))))
       (list (fl-side (romacs-sides--view-left view)) (fl-side (romacs-sides--view-right view)))))
   (defun fl-state ()
@@ -420,7 +422,11 @@ fn a_drawer_hides_only_the_side_it_is_over() {
         let children = vm.frame_snapshot(1280, 800).unwrap().children;
         let context = window_id(vm, "(get-buffer-window (romacs-sides--view-right (cdr (assq W romacs-sides--views))) t)");
         assert_eq!(children[0].windows[0].snapshot.id, context);
-        assert_eq!(printed(vm, "(progn (fl-sides) (kill-buffer \"fl-menu\") (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        assert_eq!(printed(vm, "(progn (fl-sides) (kill-buffer \"fl-menu\") (fl-sides t))"), "(nil (\"Context\"))");
+        assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        // One hidden long before leaves nothing to wait for as it dies, which would hold up a click on a side.
+        assert_eq!(printed(vm, "(progn (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\") (fl-sides)
+            (kill-buffer \"fl-menu\") romacs-sides--pending)"), "nil");
         assert_eq!(printed(vm, "(equal fl-was (fl-state))"), "t");
     });
 }
