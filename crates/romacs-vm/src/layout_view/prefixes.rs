@@ -30,18 +30,29 @@ impl Vm {
         self.plain_view(window, buffer, false, &Scope::Buffer)
     }
 
-    /// Truncated redisplay can validate substitutions in just the bytes
-    /// the row walker read. All other queries need a whole-buffer proof.
+    /// For truncated text and the goal column, check substitutions in
+    /// the slices the query read. A published row already passed the
+    /// conversion check: a substitution would have left a segment map.
     pub(crate) fn query_redisplay(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query) -> Result<Option<Reply>> {
-        let prefixes = self.window_line_wrap(window, buffer)? == romacs_layout_input::LineWrap::Truncate;
+        let prefixes = self.window_line_wrap(window, buffer)? == LineWrap::Truncate
+            || matches!(q, Query::XOf { .. } | Query::Rows { .. } | Query::RowEnd { .. }) && !self.shown_text(buffer)?.is_ascii();
         if !self.plain_view(window, buffer, prefixes, &Scope::Read)? { return Ok(None); }
         self.query_buffer(window, buffer, opts, q, Some(prefixes))
+    }
+
+    /// Wrapped motion validates each actual read in `checked_reply`.
+    /// Truncation can skip lines without asking the layout host.
+    pub(crate) fn plain_motion(&mut self, window: Value, buffer: Value, at: usize) -> Result<bool> {
+        if self.shown_text(buffer)?.is_ascii() || self.window_line_wrap(window, buffer)? == LineWrap::Truncate {
+            return self.plain_measurement(window, buffer, at..at);
+        }
+        self.plain_view(window, buffer, true, &Scope::Read)
     }
 
     /// Motion can leave its starting line. Validate each step's actual
     /// reads before accepting its position, including a separate goal.
     pub(crate) fn query_motion(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query) -> Result<Option<Reply>> {
-        self.query_buffer(window, buffer, opts, q, Some(false))
+        self.query_buffer(window, buffer, opts, q, Some(!self.shown_text(buffer)?.is_ascii()))
     }
 
     pub(crate) fn plain_measurement(&mut self, window: Value, buffer: Value, span: Range<usize>) -> Result<bool> {
