@@ -260,7 +260,7 @@ fn query_spam_candidates(conn: &Connection) -> Result<Vec<(i64, PathBuf)>, MailE
              UNION
              SELECT f.message_id FROM files f
              WHERE f.folder IN ({})
-               AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.message_id = f.message_id AND t.tag = 'sent')
+               AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.message_id = f.message_id AND t.tag IN ('sent', 'inbox', 'archived'))
          )
          ORDER BY m.date DESC, m.id ASC LIMIT {MAX_TRAIN}",
         numbered(folders.len())
