@@ -278,49 +278,38 @@ value for ITEM property."
 	(`(,_ ,_ ,_ ,_ ,fmt) (format fmt (string-to-number value)))
 	(_ (error "Invalid column specification format: %S" spec)))))
 
+(defun org-columns--appointment-effort (property marker)
+  "Use the appointment duration at agenda MARKER for a missing PROPERTY."
+  (when (and org-agenda-columns-add-appointments-to-effort-sum marker
+             (string= property (upcase org-effort-property)))
+    (when-let* ((minutes (get-text-property (marker-position marker) 'duration
+                                           (marker-buffer marker))))
+      (propertize (org-duration-from-minutes minutes) 'face 'org-warning))))
+
 (defun org-columns--collect-values (&optional compiled-fmt agenda-marker)
-  "Collect values for columns on the current line.
-
-Return a list of triplets (SPEC VALUE DISPLAYED) suitable for
-`org-columns--display-here'.
-
-This function assumes `org-columns-current-fmt-compiled' is
-initialized is set in the current buffer.  However, it is
-possible to override it with optional argument COMPILED-FMT.
-
-The optional argument AGENDA-MARKER is used when called from the
-agenda to pass a marker to the agenda line.
-"
-  (let ((summaries (get-text-property (point) 'org-summaries)))
+  "Collect (SPEC VALUE DISPLAYED) triplets for the current line.
+COMPILED-FMT overrides `org-columns-current-fmt-compiled' in the
+agenda, where AGENDA-MARKER points to the agenda line."
+  (let ((summaries (get-text-property (point) 'org-summaries))
+        entry)
     (mapcar
      (lambda (spec)
-       (pcase spec
-	 (`(,p . ,_)
-	  (let* ((v (or (cdr (assoc spec summaries))
-			(org-entry-get (point) p 'selective t)
-			(and compiled-fmt ;assume `org-agenda-columns'
-			     ;; Effort property is not defined.  Try
-			     ;; to use appointment duration.
-			     org-agenda-columns-add-appointments-to-effort-sum
-                             agenda-marker
-			     (string= p (upcase org-effort-property))
-			     (get-text-property
-                              (marker-position agenda-marker)
-                              'duration
-                              (marker-buffer agenda-marker))
-			     (propertize
-                              (org-duration-from-minutes
-                               (get-text-property
-                                (marker-position agenda-marker)
-                                'duration
-                                (marker-buffer agenda-marker)))
-			      'face 'org-warning))
-			"")))
-	    ;; A non-nil COMPILED-FMT means we're calling from Org
-	    ;; Agenda mode, where we do not want leading stars for
-	    ;; ITEM.  Hence the optional argument for
-	    ;; `org-columns--displayed-value'.
-	    (list spec v (org-columns--displayed-value spec v compiled-fmt))))))
+       (let* ((p (car spec))
+              (v (or (cdr (assoc spec summaries))
+                     ;; Share a drawer only across plain reads.  Special
+                     ;; properties and display callbacks can run user code.
+                     (if (or compiled-fmt org-columns-modify-value-for-display-function
+                             (member p org-special-properties) (equal p "CATEGORY")
+                             (org-property-inherit-p p))
+                         (progn
+                           (setq entry nil)
+                           (org-entry-get (point) p 'selective t))
+                       (unless entry (setq entry (org-element-at-point)))
+                       (org-entry-get entry p nil t))
+                     (and compiled-fmt
+                          (org-columns--appointment-effort p agenda-marker))
+                     "")))
+         (list spec v (org-columns--displayed-value spec v compiled-fmt))))
      (or compiled-fmt org-columns-current-fmt-compiled))))
 
 (defun org-columns--set-widths (cache)
@@ -1399,9 +1388,12 @@ column specification."
 	seen)
     (dolist (spec org-columns-current-fmt-compiled)
       (let ((property (car spec)))
-	;; Property value is updated only the first time a given
-	;; property is encountered.
-	(org-columns--compute-spec spec (not (member property seen)))
+        ;; BLOCKED runs hooks.  Category and timestamp lookups can move
+        ;; the inheritance marker.
+        ;; Even a plain first column reserves the right to update the drawer.
+        (when (or (nth 3 spec)
+                  (member property '("BLOCKED" "CATEGORY" "TIMESTAMP" "TIMESTAMP_IA")))
+          (org-columns--compute-spec spec (not (member property seen))))
 	(push property seen)))))
 
 (defun org-columns--summary-sum (values fmt)

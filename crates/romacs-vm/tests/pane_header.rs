@@ -592,6 +592,25 @@ fn the_tab_is_compact_and_names_its_mode_once() {
     assert_eq!(headers(&mut vm).headers.remove(0).text.utf8, " *Ibuffer* ");
 }
 
+/// A buffer that stands in for another in its window, as what is found
+/// while a search is typed over a page, keeps that one's tab, and follows
+/// it; its own shows once that is over, or the other buffer is gone.
+#[test]
+fn a_stand_in_keeps_the_tab_of_the_buffer_it_is_for() {
+    let mut vm = session("pill");
+    eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab)) (setq-local mode-name \"Page\")
+        (defvar-local romacs-pane-header--mode-icon \"\") (defvar-local romacs-pane-header-tab-buffer nil)
+        (setq romacs-pane-header--mode-icon \"P \" page (current-buffer) found (get-buffer-create \"*found*\"))
+        (with-current-buffer found (setq romacs-pane-header--mode-icon \"F \") (setq-local mode-name \"List\")))");
+    let mut tab = |form: &str| { eval(&mut vm, form); headers(&mut vm).headers.remove(0).text.utf8 };
+    let page = tab("nil");
+    assert_eq!(page, " P *scratch*  Page ");
+    assert_eq!(tab("(progn (with-current-buffer found (setq romacs-pane-header-tab-buffer page)) (set-window-buffer nil found))"), page);
+    assert_eq!(tab("(with-current-buffer page (setq mode-name '(\"Long\" \" page\")))"), " P *scratch*  Long page ");
+    assert_eq!(tab("(with-current-buffer found (setq romacs-pane-header-tab-buffer nil))"), " F *found*  List ");
+    assert_eq!(tab("(progn (with-current-buffer found (setq romacs-pane-header-tab-buffer page)) (kill-buffer page))"), " F *found*  List ");
+}
+
 /// The tab's parts in their own faces, each the focused pane's or another
 /// pane's: the mode's icon calm whatever its own face, the mode's name
 /// dim.
@@ -1284,15 +1303,20 @@ fn a_click_on_the_floating_pill_is_on_the_tab_line() {
     assert_eq!(area(&mut vm, left + 8 + 15), "nil", "focused: the body");
 }
 
-/// A layout host in the frame's cells whose rows grow with a face's size,
-/// as a font host's do: a face twice the default's is two lines tall, and
-/// a box's edges add their width above and below.
+/// A layout host in the frame's cells whose rows and characters grow with
+/// a face's size, as a font host's do: a face twice the default's is two
+/// lines tall and two columns wide, and a box's edges add their width above
+/// and below.
 struct Scaled(romacs_layout::LayoutEngine, f32);
 
 impl romacs_vm::LayoutHost for Scaled {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row is far under 2^24 px")]
     fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured, String> {
         let mut measured = self.0.measure(input, columns)?;
+        for ((at, _), glyph) in input.text.utf8.char_indices().zip(&mut measured.glyphs) {
+            let face = input.text.face_runs.iter().find(|run| run.bytes.contains(&at)).map_or(0, |run| run.face.0 as usize);
+            glyph.0 = (glyph.0 as f32 * input.faces[face].pixel_size / self.1).round() as u32;
+        }
         for (height, face) in measured.face_heights.iter_mut().zip(input.faces.iter()) {
             let edges = face.decor.boxed.map_or(0, |b| 2 * u32::from(b.horizontal.max(0).unsigned_abs()));
             *height = (*height as f32 * (face.pixel_size / self.1).max(1.0)).round() as u32 + edges;
@@ -1315,6 +1339,24 @@ fn hosted_by_faces(vm: &mut Vm) {
     let (line, column) = vm.canonical_cell();
     vm.set_layout_host(Some(Box::new(Scaled(romacs_layout::LayoutEngine::cells(line, column), base))));
     vm.display_apply_layout(&[]).unwrap();
+}
+
+/// A buffer whose text is larger has a header as large, and that is cut as
+/// it is drawn: whole segments that fit, and room before them.
+#[test]
+fn a_larger_header_holds_fewer_columns() {
+    let mut vm = session("pill");
+    hosted_by_faces(&mut vm);
+    let line = (1..=20).map(|n| format!("{n:02} some key")).collect::<Vec<_>>().join(" · ");
+    eval(&mut vm, &format!("(progn (rename-buffer \"name\") (setq-local header-line-format {line:?}))"));
+    let mut whole = |scale: f64| {
+        eval(&mut vm, &format!("(setq-local face-remapping-alist '((default :height {scale:?})))"));
+        let header = headers(&mut vm).headers.remove(0);
+        let shown = embedded(&header).unwrap_or_default();
+        assert!(shown.ends_with("key"), "{scale}: {shown:?}");
+        shown.matches("some key").count()
+    };
+    assert_eq!([whole(1.0), whole(2.0), whole(1.0)], [7, 2, 7]);
 }
 
 /// W1's header and body heights.

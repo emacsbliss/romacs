@@ -36,14 +36,16 @@
         from-pos)))))
 
 (defun org-romacs-engine--next-planning-heading (cur to-pos re window)
-  "Find a headline matching RE in [CUR, TO-POS) within planning WINDOW."
-  (let (section found)
+  "Find a headline matching RE in [CUR, TO-POS) within planning WINDOW.
+An optional fourth field rejects a regexp match given its heading start."
+  (let ((reject (and (> (length window) 3) (aref window 3))) section found)
     (while (and (not found) (< cur to-pos)
                 (setq section (romacs-org--next-planning
                                cur (aref window 0) (aref window 1) (aref window 2))))
       (when (and (>= (car section) cur) (< (car section) to-pos))
         (goto-char (car section))
-        (when (re-search-forward re (min to-pos (cdr section)) t)
+        (when (and (re-search-forward re (min to-pos (cdr section)) t)
+                   (not (and reject (save-match-data (funcall reject (car section))))))
           (setq found (romacs-org--heading-nav 'at-or-before (match-beginning 0)))))
       (setq cur (cdr section)))
     found))
