@@ -13854,8 +13854,8 @@ disabled.
 
 (autoload 'image-mode "image-mode"
 "Major mode for image files.
-You can use \\<image-mode-map>\\[image-toggle-display] or \\[image-toggle-hex-display] to toggle between display
-as an image and display as text or hex.
+You can use \\<image-mode-map>\\[image-toggle-display] to toggle between
+display as an image and as text, and \\[hex-view] to see its bytes.
 
 Key bindings:
 \\{image-mode-map}" t)

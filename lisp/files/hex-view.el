@@ -8,12 +8,14 @@
 ;; row, and `hex-view-file' a file's.  Only the rows near the window are
 ;; read, so a file of any size opens at once.  Nothing here edits.
 ;;
-;; Bytes come from (file . NAME), a local file, or (bytes . STRING), a
-;; unibyte string: what no local file holds.
+;; Bytes come from (file . NAME), a local file, read as it is now, or
+;; (bytes . STRING), a unibyte string: a remote file's or an edited
+;; buffer's, as they were when asked for.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'hex-util)
 (require 'romacs-list-rows)
 (require 'romacs-key-hint)
 (require 'romacs-desktop-view)
@@ -24,13 +26,15 @@
   "Each byte's two digits.")
 
 (defvar-local hex-view--origin nil "Where the bytes come from: (file . NAME) or (bytes . STRING).")
-(defvar-local hex-view--found nil "The offset the last search found, or nil.")
+(defvar-local hex-view--search nil
+  "The last search, (NEEDLE . OFFSET), what it found or nil, until the bytes
+are read anew: one that waits goes on while it is this very cons.")
 (defvar hex-view--history nil "What was searched for.")
 
 ;;;; Bytes
 
 (defun hex-view--state (origin)
-  "ORIGIN's (SIZE . STAMP) now; STAMP changes when its bytes do."
+  "ORIGIN's (SIZE . CHANGED) now: another when its bytes are."
   (pcase-exhaustive origin
     (`(bytes . ,bytes) (list (length bytes)))
     (`(file . ,name)
@@ -47,15 +51,15 @@
        (insert-file-contents-literally name nil from to)
        (buffer-string)))))
 
-(defun hex-view--find (origin needle from)
-  "The offset of the first NEEDLE at or after FROM in ORIGIN, or nil."
+(defun hex-view--find (origin needle from wait)
+  "The offset of the first NEEDLE at or after FROM in ORIGIN, or nil.
+WAIT, called between the reads of a large one, says whether to go on."
   (let* ((size (car (hex-view--state origin)))
          (chunk (max hex-view--chunk (* 2 (length needle)))))
     (cl-loop for at from from below size by (- chunk (1- (length needle)))
              for hit = (string-search needle (hex-view--read origin at (min size (+ at chunk))))
              when hit return (+ at hit)
-             ;; Keys and other work go on between the reads of a large file.
-             do (accept-process-output nil 0.001))))
+             while (funcall wait))))
 
 ;;;; Rows
 
@@ -78,19 +82,21 @@
 
 (defun hex-view--page (origin anchor n)
   "ORIGIN's page of N rows at ANCHOR (romacs-rows.el)."
-  (pcase-let* ((`(,size . ,stamp) (hex-view--state origin))
+  (pcase-let* ((state (hex-view--state origin))
+               (size (car state))
                (count (ceiling size hex-view--width))
                (`(,start . ,end) (hex-view--span anchor n count))
                (bytes (hex-view--read origin (* start hex-view--width) (min size (* end hex-view--width)))))
     (list :rows (cl-loop for row from start below end
                          for at from 0 by hex-view--width
                          collect (hex-view--row row (substring bytes at (min (length bytes) (+ at hex-view--width)))))
-          :first start :last (1- end) :less (> start 0) :more (< end count) :stamp stamp)))
+          :first start :last (1- end) :less (> start 0) :more (< end count) :stamp state)))
 
 (defun hex-view--source (origin)
   "ORIGIN's bytes as a source of rows."
   (romacs-rows-source (lambda (_view anchor n _land) (hex-view--page origin anchor n))
-                      :key (lambda (_row first n) (+ first n))))
+                      :key (lambda (_row first n) (+ first n))
+                      :current (lambda (stamp _read) (equal stamp (hex-view--state origin)))))
 
 (defun hex-view--columns (size)
   "The columns for SIZE bytes: the offset is as wide as the last one's."
@@ -106,16 +112,21 @@
 
 (defun hex-view--offset ()
   "The offset of the byte at point."
-  (let ((byte (/ (- (current-column) (hex-view--digits-column)) 3)))
+  (let* ((column (- (current-column) (hex-view--digits-column)))
+         (text (* 3 hex-view--width))
+         (byte (if (< column text) (/ column 3) (- column text))))
     (+ (* hex-view--width (or (get-text-property (pos-bol) 'romacs-list-id) 0))
        (max 0 (min byte (1- hex-view--width))))))
 
 (defun hex-view--go (offset)
-  "Put point on the byte at OFFSET."
-  (let ((row (/ offset hex-view--width))
-        (column (+ (hex-view--digits-column) (* 3 (% offset hex-view--width)))))
-    (if (romacs-list-goto row) (move-to-column column)
-      (hex-view--show (list row row (/ (window-body-height) 2) column)))))
+  "Put point on the byte at OFFSET, the mark where it was."
+  (push-mark nil t)
+  (let* ((row (/ offset hex-view--width))
+         (column (+ (hex-view--digits-column) (* 3 (% offset hex-view--width))))
+         (window (get-buffer-window))
+         (spot (list row row (/ (window-body-height window) 2) column)))
+    (if (and (romacs-list-rows-current-p) (romacs-list-goto row)) (move-to-column column)
+      (hex-view--show `(:windows (,window . ,spot) ,@(assq-delete-all window (cdr (romacs-list-rows-spots))))))))
 
 (defun hex-view--parse-offset (text)
   "The offset TEXT says, in decimal or, after 0x, in hex; or nil."
@@ -127,9 +138,7 @@
 own in UTF-8.  Nil when the digits are no whole bytes."
   (if (not (string-prefix-p "0x" text)) (encode-coding-string text 'utf-8)
     (let ((digits (replace-regexp-in-string "[ \t]" "" (substring text 2))))
-      (when (string-match-p "\\`\\(?:[[:xdigit:]]\\{2\\}\\)+\\'" digits)
-        (apply #'unibyte-string (cl-loop for at from 0 below (length digits) by 2
-                                         collect (string-to-number (substring digits at (+ at 2)) 16)))))))
+      (when (string-match-p "\\`\\(?:[[:xdigit:]]\\{2\\}\\)+\\'" digits) (decode-hex-string digits)))))
 
 ;;;; Commands
 
@@ -139,7 +148,6 @@ own in UTF-8.  Nil when the digits are no whole bytes."
   (let ((offset (or (hex-view--parse-offset text) (user-error "%s is no offset" text)))
         (size (car (hex-view--state hex-view--origin))))
     (unless (< offset size) (user-error "There are only %d bytes" size))
-    (push-mark nil t)
     (hex-view--go offset)))
 
 (defun hex-view-search (text)
@@ -148,14 +156,28 @@ Nothing typed searches for the last again."
   (interactive (list (read-string (format-prompt "Search (text, or 0x bytes)" (car hex-view--history))
                                   nil 'hex-view--history (car hex-view--history)))
                hex-view-mode)
-  (let* ((needle (or (hex-view--parse-needle text) (user-error "%s is not whole bytes" text)))
-         (here (hex-view--offset))
-         (at (and (not (equal needle ""))
-                  (hex-view--find hex-view--origin needle (if (eql here hex-view--found) (1+ here) here)))))
-    (unless at (user-error "No %s after here" text))
-    (push-mark nil t)
-    (setq hex-view--found at)
-    (hex-view--go at)))
+  (let* ((view (current-buffer)) (here (hex-view--offset)) (last hex-view--search)
+         (needle (or (hex-view--parse-needle text) (user-error "%s is not whole bytes" text)))
+         (search (list needle))
+         (wanted-p (lambda () (and (buffer-live-p view) (eq search (buffer-local-value 'hex-view--search view)))))
+         (at (progn
+               (when (equal needle "") (user-error "Nothing to search for"))
+               (setq hex-view--search search)
+               (hex-view--find hex-view--origin needle (if (equal last (cons needle here)) (1+ here) here)
+                               ;; Keys and other work go on meanwhile, the view's end or another search too.
+                               (lambda () (accept-process-output nil 0.001) (funcall wanted-p))))))
+    (cond ((not (funcall wanted-p)) (message "Search for %s dropped" text))
+          ((not at) (user-error "No %s after here" text))
+          (t (with-current-buffer view
+               (setcdr search at)
+               (if-let* ((window (get-buffer-window))) (with-selected-window window (hex-view--go at))
+                 (hex-view--go at)))))))
+
+(defun hex-view-refresh ()
+  "Read a local file's bytes again.  Others are as when they were asked for."
+  (interactive nil hex-view-mode)
+  (setq hex-view--search nil)
+  (unless (romacs-desktop-view-refill) (hex-view--show t)))
 
 (defun hex-view--show (keep)
   "List the bytes anew; KEEP as `romacs-list-rows-show' takes it."
@@ -163,18 +185,12 @@ Nothing typed searches for the last again."
   (romacs-list-rows-show (hex-view--source hex-view--origin) nil keep)
   (romacs-desktop-view-settle))
 
-(defun hex-view-refresh ()
-  "Read the bytes again."
-  (interactive nil hex-view-mode)
-  (unless (romacs-desktop-view-refill) (hex-view--show t)))
-
 ;;;; The mode
 
 (defun hex-view--header ()
-  "The header line: whose bytes, then hints in what is left."
+  "The header line: the view's keys."
   (romacs-key-hints-after
-   (concat " " (propertize (string-replace "%" "%%" (buffer-name)) 'face 'bold) "   ")
-   '((hex-view-search . "search") (hex-view-goto . "go to offset") (hex-view-refresh . "refresh") (quit-window . "quit"))
+   " " '((hex-view-search . "search") (hex-view-goto . "go to offset") (hex-view-refresh . "refresh") (quit-window . "quit"))
    'shadow))
 
 (defvar-keymap hex-view-mode-map
@@ -195,7 +211,9 @@ Nothing typed searches for the last again."
               romacs-list-empty-function (lambda () (propertize "  No bytes." 'face 'shadow))
               header-line-format '((:eval (hex-view--header)))
               cursor-type t                ; It says which byte.
-              revert-buffer-function (lambda (&rest _) (hex-view-refresh))))
+              revert-buffer-function (lambda (&rest _) (hex-view-refresh)))
+  ;; It would make every row text.
+  (remove-hook 'romacs-text-search-hook #'romacs-list-rows--to-search t))
 
 (romacs-desktop-view-define 'hex-view-mode
   :save (lambda ()
@@ -206,13 +224,15 @@ Nothing typed searches for the last again."
   :refresh #'hex-view-refresh)
 
 (defun hex-view--open (name origin)
-  "Show ORIGIN's bytes in the buffer for NAME."
-  (pop-to-buffer-same-window (get-buffer-create (format "*hex %s*" name)))
-  (let ((again (equal hex-view--origin origin)))
-    (unless again
+  "Show ORIGIN's bytes in the hex view for NAME."
+  (let* ((name (format "*hex %s*" name)) (buffer (get-buffer name))
+         (view (if (and buffer (eq (buffer-local-value 'major-mode buffer) 'hex-view-mode)) buffer
+                 (generate-new-buffer name))))
+    (pop-to-buffer-same-window view)
+    (if (equal hex-view--origin origin) (hex-view-refresh)
       (hex-view-mode)
-      (setq hex-view--origin origin))
-    (hex-view--show again)))
+      (setq hex-view--origin origin)
+      (hex-view--show nil))))
 
 ;;;###autoload
 (defun hex-view-file (file)
@@ -222,7 +242,7 @@ Nothing typed searches for the last again."
     (unless (file-regular-p file) (user-error "%s is no regular file" file))
     (hex-view--open (abbreviate-file-name file)
                     (if (file-remote-p file) (cons 'bytes (hex-view--read (cons 'file file) nil nil))
-                      (cons 'file file)))))
+                      (cons 'file (file-truename file))))))
 
 ;;;###autoload
 (defun hex-view ()

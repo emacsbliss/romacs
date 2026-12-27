@@ -50,10 +50,69 @@
       (should-error (hex-view-goto (number-to-string size)) :type 'user-error))))
 
 (ert-deftest hex-view-finds-bytes-across-the-chunks-a-search-reads ()
-  (let ((hex-view--chunk 8) (origin (cons 'bytes (concat (make-string 13 ?.) "abcdef" (make-string 9 ?.)))))
-    (should (= (hex-view--find origin "abcdef" 0) 13))
-    (should-not (hex-view--find origin "abcdef" 14))
-    (should-not (hex-view--find '(bytes . "") "a" 0))))
+  (let ((hex-view--chunk 16) (origin (cons 'bytes (concat (make-string 11 ?.) "abcdef" (make-string 20 ?.)))))
+    (should (= (hex-view--find origin "abcdef" 0 #'always) 11))
+    (should-not (hex-view--find origin "abcdef" 12 #'always))
+    (should-not (hex-view--find '(bytes . "") "a" 0 #'always))))
+
+(ert-deftest hex-view-search-touches-nothing-once-its-view-is-gone-or-asked-anew ()
+  "A long search lets other work run between its reads."
+  (dolist (meanwhile (list #'kill-buffer (lambda (view) (with-current-buffer view (hex-view-goto "7")))
+                           (lambda (view) (with-current-buffer view (hex-view-refresh)))))
+    (hex-view-tests--with (concat (make-string 100 ?.) "end")
+      (let ((hex-view--chunk 16) (view (current-buffer)) (other (generate-new-buffer "other")))
+        (unwind-protect
+            (progn
+              (run-at-time 0 nil (lambda () (funcall meanwhile view) (set-buffer other)))
+              (hex-view-search "end")
+              (should-not (buffer-local-value 'hex-view--search other))
+              (should-not (with-current-buffer other (mark t)))
+              (when (buffer-live-p view)
+                (with-current-buffer view (should (= (hex-view--offset) (if hex-view--search 100 0))))))
+          (kill-buffer other))
+        (unless (buffer-live-p view) (switch-to-buffer (generate-new-buffer "gone")))))))
+
+(ert-deftest hex-view-goes-to-bytes-as-they-are-now ()
+  (hex-view-tests--with "abcd"
+    (write-region "xyzzzz" nil file nil 'silent)
+    (hex-view-search "z")
+    (should (= (hex-view--offset) 2))
+    (should (string-match-p "78 79 7a" (hex-view-tests--line)))))
+
+(ert-deftest hex-view-searches-from-point-in-either-column ()
+  (hex-view-tests--with "0123456789abcdef0123"
+    (search-forward "0123456") (backward-char 7)
+    (hex-view-search "123")
+    (should (= (hex-view--offset) 1))
+    (hex-view-search "12")
+    (should (= (hex-view--offset) 1))
+    (hex-view-search "12")
+    (should (= (hex-view--offset) 17))))
+
+(ert-deftest hex-view-jumps-in-one-window-alone ()
+  (hex-view-tests--with (make-string 200000 ?x)
+    (let ((other (split-window)))
+      (hex-view-goto "150000")
+      (should (= (hex-view--offset) 150000))
+      (with-selected-window other
+        (goto-char (window-point))
+        (should (= (hex-view--offset) 0))))))
+
+(ert-deftest hex-view-opens-beside-a-buffer-of-its-name-and-follows-links ()
+  (let* ((directory (make-temp-file "hex-view-" t)) (link (expand-file-name "link" directory))
+         (taken (generate-new-buffer (format "*hex %s*" (abbreviate-file-name link)))))
+    (unwind-protect
+        (save-window-excursion
+          (write-region "nineteen bytes long" nil (expand-file-name "target" directory) nil 'silent)
+          (make-symbolic-link "target" link)
+          (with-current-buffer taken (insert "mine"))
+          (hex-view-file link)
+          (should (string-search "6e 67" (buffer-string)))
+          (should (string-search "00000010" (buffer-string)))
+          (kill-buffer (current-buffer))
+          (should (equal (with-current-buffer taken (buffer-string)) "mine")))
+      (kill-buffer taken)
+      (delete-directory directory t))))
 
 (ert-deftest hex-view-of-an-edited-buffer-shows-what-would-be-saved ()
   (save-window-excursion
