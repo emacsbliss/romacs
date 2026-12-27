@@ -100,17 +100,11 @@ on, else `built', or nil when it is unknown."
       ('failed (if (and (stringp err) (not (string-empty-p err))) (concat "failed: " err) "failed"))
       (_ (if (numberp last) (let ((age (romacs-age last (float-time)))) (concat "synced " age (if (equal age "now") "" " ago"))) "idle")))))
 
-(defun romacs-mail-home--search-key (entry)
-  "The keys that open saved search ENTRY here: the jump's, then its own."
-  (let ((jump (romacs-key-hint-key #'romacs-mail-jump))
-        (key (romacs-mail-saved-search-key entry)))
-    (and jump key (concat (key-description jump) " " key))))
-
-(defun romacs-mail-home--search (entry)
-  "The saved search ENTRY as an item.  A count that is still to come is a dash."
+(defun romacs-mail-home--search (entry key)
+  "Saved search ENTRY with its working jump KEY, if any, and count or dash."
   (let* ((query (plist-get entry :query))
          (count (and (not (romacs-mail-indexing-p (romacs-mail-status))) (gethash query romacs-mail-home--counts))))
-    (romacs-page-item entry (plist-get entry :name) :action query :key (romacs-mail-home--search-key entry)
+    (romacs-page-item entry (plist-get entry :name) :action query :key key
                       :icon (romacs-mail-icon (or (plist-get entry :icon) 'mail) (or (plist-get entry :face) 'romacs-icons-blue))
                       :note (if count (romacs-grouped count) "–") :tone (and count (> count 0) 'strong))))
 
@@ -121,8 +115,16 @@ on, else `built', or nil when it is unknown."
 
 (defun romacs-mail-home--searches ()
   "The saved searches: a count that arrives writes this section anew."
-  (romacs-page-section 'saved "Saved searches" 'rows (mapcar #'romacs-mail-home--search (seq-uniq romacs-mail-saved-searches))
-                       :empty (unless romacs-mail-saved-searches (romacs-mail-home--no-searches))))
+  (let ((keys (make-hash-table :test #'equal)))
+    (when-let* ((jump (romacs-key-hint-key #'romacs-mail-jump))
+                (prefix (concat (key-description jump) " "))
+                (bindings (cdr (romacs-mail--saved-search-keys romacs-mail-saved-searches #'ignore))))
+      (pcase-dolist (`(,entry ,key ,_) bindings)
+        (puthash entry (concat prefix key) keys)))
+    (romacs-page-section 'saved "Saved searches" 'rows
+                         (cl-loop for entry in (seq-uniq romacs-mail-saved-searches)
+                                  collect (romacs-mail-home--search entry (gethash entry keys)))
+                         :empty (unless romacs-mail-saved-searches (romacs-mail-home--no-searches)))))
 
 (defun romacs-mail-home--short-count (n)
   "Return N in at most four columns: `987', `5.9k', `54k'."
