@@ -204,15 +204,16 @@ WORDS are of `romacs-agent-board--search-words'."
               (setq parent (gethash parent parents)))))))
     asks))
 
-(defun romacs-agent-board--sorted (summaries keys)
-  "SUMMARIES by the rank of their KEYS' group (a table), then the newest first."
+(defun romacs-agent-board--sorted (summaries ranks)
+  "SUMMARIES by group, then state within the group, newest first in each.
+RANKS holds each pair of ranks.  The index pages in this order before
+any rows are drawn (see `urgency' in rows/index/view.rs)."
   (sort (copy-sequence summaries)
         (lambda (a b)
-          (let ((x (romacs-agent-board--rank (gethash a keys)))
-                (y (romacs-agent-board--rank (gethash b keys))))
-            (if (= x y)
-                (> (or (romacs-agent-summary-last-time a) 0) (or (romacs-agent-summary-last-time b) 0))
-              (< x y))))))
+          (let ((x (gethash a ranks)) (y (gethash b ranks)))
+            (cond ((/= (car x) (car y)) (< (car x) (car y)))
+                  ((/= (cdr x) (cdr y)) (< (cdr x) (cdr y)))
+                  (t (> (or (romacs-agent-summary-last-time a) 0) (or (romacs-agent-summary-last-time b) 0))))))))
 
 (defun romacs-agent-board--parent-filter-p (words)
   "Whether WORDS of `romacs-agent-board--search-words' select a parent."
@@ -289,7 +290,7 @@ WORDS are VIEW's, by `romacs-agent-board--search-words'."
   "Index SESSIONS and HISTORY, sorting only visible candidates for REMOTE.
 Keep all descendants for worker requests, including across state groups."
   (let ((children (romacs-agent-board--children-of sessions))
-        (priorities (make-hash-table :test #'eq))
+        (ranks (make-hash-table :test #'eq))
         (keys (make-hash-table :test #'eq))
         (children-p (and remote (romacs-agent-board--include-children-p)))
         candidates cwds)
@@ -310,10 +311,9 @@ Keep all descendants for worker requests, including across state groups."
       (push (plist-get item :cwd) cwds))
     (let ((asks (romacs-agent-board--worker-asks sessions keys)))
       (dolist (session candidates)
-        (puthash session (romacs-agent-board--priority (gethash session keys)
-                                                      (gethash (romacs-agent-summary-id session) asks))
-                 priorities))
-      (let* ((sorted (romacs-agent-board--sorted (nreverse candidates) priorities))
+        (let ((key (romacs-agent-board--priority (gethash session keys) (gethash (romacs-agent-summary-id session) asks))))
+          (puthash session (cons (romacs-agent-board--group-rank key session) (romacs-agent-board--rank key)) ranks)))
+      (let* ((sorted (romacs-agent-board--sorted (nreverse candidates) ranks))
              (roots (seq-filter (lambda (session) (null (romacs-agent-summary-parent session))) sorted)))
         (list sorted children asks roots history (romacs-agent-board--projects cwds) keys)))))
 

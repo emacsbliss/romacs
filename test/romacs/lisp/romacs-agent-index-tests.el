@@ -515,8 +515,9 @@ Asked as a task, which loads it, it says the same."
   (romacs-agent-test-index-with-no-sqlite
     (let* ((active (romacs-agent-test-index-seed root 900 'codex 'idle :at 1700000900 :journal t))
            (active-id (romacs-agent-id active)))
+      ;; Compare peers: a never-started session outranks a read result regardless of time.
       (dotimes (i 64)
-        (let ((old (romacs-agent-test-index-seed root i 'codex 'unstarted :at (+ 1700000000 i) :seen nil)))
+        (let ((old (romacs-agent-test-index-seed root i 'codex 'idle :at (+ 1700000000 i))))
           (set-file-times (expand-file-name "manifest.json" (romacs-agent-dir old))
                           (seconds-to-time (+ 1710000000 i)))))
       (let ((rows (plist-get (romacs-agent-index-window 64) :rows)))
