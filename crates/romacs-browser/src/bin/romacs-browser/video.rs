@@ -1,7 +1,7 @@
 //! Per-document video evidence. UI callbacks replace frame entries at commit.
 //! IO requests keep weak references, so late responses cannot reach a new document.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use cef::*;
@@ -23,7 +23,14 @@ pub struct Documents {
 }
 
 #[derive(Clone, Default)]
-pub struct Frames(Arc<Mutex<BTreeMap<String, FrameEvidence>>>);
+pub struct Frames(Arc<Mutex<Registry>>);
+
+#[derive(Default)]
+struct Registry {
+    main: String,
+    entries: BTreeMap<String, FrameEvidence>,
+    cached: VecDeque<(String, BTreeMap<String, Evidence>)>,
+}
 
 // On IO the parser can request a resource before UI has seen OnLoadStart.
 // Keep it invisible until that frame's first commit.
@@ -57,27 +64,77 @@ fn identifier(frame: &Frame) -> String {
     CefString::from(&frame.identifier()).to_string()
 }
 
+impl Registry {
+    fn entry(&mut self, id: String) -> Option<&mut FrameEvidence> {
+        if id.is_empty() || (self.entries.len() >= MAX_FRAMES && !self.entries.contains_key(&id)) {
+            return None;
+        }
+        Some(self.entries.entry(id).or_default())
+    }
+
+    // CEF destroys even a cached main frame's wrapper. Its globally unique
+    // identifier returns on Back, while its children may never reattach.
+    fn detach(&mut self, id: &str) {
+        if id != self.main {
+            self.entries.remove(id);
+            return;
+        }
+        let mut saved = BTreeMap::new();
+        let mut budget = 2 * MAX_ITEMS + playlist::MAX_VARIANTS;
+        for (frame, entry) in self.entries.extract_if(.., |_, entry| entry.committed) {
+            let Ok(mut data) = entry.data.lock() else { continue };
+            let size = data.sources.len() + data.variants.len();
+            if !data.sources.is_empty() && !data.overflow && size <= budget {
+                budget -= size;
+                data.playing.clear();
+                saved.insert(frame, std::mem::take(&mut *data));
+            }
+        }
+        let main = std::mem::take(&mut self.main);
+        if !saved.is_empty() {
+            self.cached.push_front((main, saved));
+            self.cached.truncate(3);
+        }
+    }
+
+    fn restore(&mut self, id: &str) {
+        if self.main != id { return }
+        let Some(index) = self.cached.iter().position(|(main, _)| main == id) else { return };
+        let Some((_, saved)) = self.cached.remove(index) else { return };
+        for (frame, old) in saved {
+            let Some(entry) = self.entry(frame) else { continue };
+            entry.committed = true;
+            let Ok(mut data) = entry.data.lock() else { continue };
+            // The renderer can already have reported resumed playback.
+            for (url, kind) in old.sources { data.record(url, kind); }
+            data.link(old.variants);
+        }
+    }
+}
+
 impl Frames {
     pub fn clear(&self) {
-        if let Ok(mut frames) = self.0.lock() { frames.clear(); }
+        if let Ok(mut frames) = self.0.lock() { *frames = Registry::default(); }
     }
 
     pub fn start(&self, frame: &Frame) {
         let main = frame.is_main() != 0;
         let id = identifier(frame);
-        let mut frames = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let pending = frames.remove(&id).filter(|frame| !frame.committed).unwrap_or_default();
-        if main { frames.clear(); }
-        if !id.is_empty() && frames.len() < MAX_FRAMES {
-            frames.insert(id, FrameEvidence { committed: true, ..pending });
+        let Ok(mut frames) = self.0.lock() else { return };
+        let pending = frames.entries.remove(&id).filter(|frame| !frame.committed).unwrap_or_default();
+        if main {
+            frames.entries.clear();
+            frames.main.clone_from(&id);
+        }
+        if let Some(entry) = frames.entry(id) {
+            *entry = FrameEvidence { committed: true, ..pending };
         }
     }
 
     pub fn capture(&self, frame: &Frame) -> Option<Capture> {
         let id = identifier(frame);
         let mut frames = self.0.lock().ok()?;
-        if id.is_empty() || (frames.len() == MAX_FRAMES && !frames.contains_key(&id)) { return None }
-        let frame = frames.entry(id).or_default();
+        let frame = frames.entry(id)?;
         Some(Capture { evidence: Arc::downgrade(&frame.data), manifest: OnceLock::new() })
     }
 
@@ -85,8 +142,9 @@ impl Frames {
         let id = identifier(frame);
         let player = args.int(0);
         let url = CefString::from(&args.string(1)).to_string();
-        let Some(evidence) = self.0.lock().ok().and_then(|frames| frames.get(&id).map(|frame| Arc::clone(&frame.data))) else { return };
-        let Ok(mut evidence) = evidence.lock() else { return };
+        let Ok(mut frames) = self.0.lock() else { return };
+        let Some(entry) = frames.entry(id) else { return };
+        let Ok(mut evidence) = entry.data.lock() else { return };
         evidence.playing.remove(&player);
         if web(&url) || url.strip_prefix("blob:").is_some_and(web) {
             if evidence.playing.len() == MAX_ITEMS {
@@ -97,34 +155,49 @@ impl Frames {
         }
     }
 
-    fn snapshot(&self, url: &str, document: u64) -> Option<String> {
+    fn snapshot(&self, main: &str, url: &str, document: u64) -> Option<String> {
         let mut sources = Vec::new();
         let mut playing = Vec::new();
         let frames = self.0.lock().ok()?;
-        for (frame, evidence) in frames.iter() {
+        if main.is_empty() || main != frames.main { return None }
+        let mut active = Vec::new();
+        for (frame, evidence) in &frames.entries {
             if !evidence.committed { continue }
             let evidence = evidence.data.lock().ok()?;
-            if evidence.overflow { return None }
+            if evidence.overflow {
+                if evidence.playing.is_empty() { continue }
+                return None;
+            }
+            let rows = if evidence.playing.is_empty() { &mut sources } else { &mut active };
+            if rows.len() + evidence.sources.len() > MAX_ITEMS * 2 {
+                if evidence.playing.is_empty() { continue }
+                return None;
+            }
             for (url, kind) in &evidence.sources {
-                if *kind != "hls" || !evidence.variants.contains(url) {
-                    sources.push(json!({ "frame": frame, "url": url, "kind": kind }));
-                }
+                rows.push(json!({ "frame": frame, "url": url, "kind": kind }));
             }
             for url in evidence.playing.values().collect::<BTreeSet<_>>() {
                 playing.push(json!({ "frame": frame, "url": url }));
             }
-            if sources.len() + playing.len() > MAX_ITEMS * 2 { return None }
+            if active.len() + playing.len() > MAX_ITEMS * 2 { return None }
         }
         drop(frames);
+        sources.truncate(MAX_ITEMS * 2 - active.len() - playing.len());
+        active.append(&mut sources);
+        let sources = active;
         Some(json!({ "url": url, "document": document, "sources": sources, "playing": playing }).to_string())
     }
 }
 
 pub fn reply(page: u64, request: u64) {
+    let current = crate::requests::browser(page).and_then(|browser| browser.main_frame())
+        .map(|frame| (identifier(&frame), CefString::from(&frame.url()).to_string()));
     state::with(|helper| {
-        let result = helper.pages.get(&page)
-            .filter(|entry| matches!(entry.life, Life::Open(Profile::Normal)) && web(&entry.state.url))
-            .and_then(|entry| entry.video.frames.snapshot(&entry.state.url, entry.video.epoch));
+        let result = current.and_then(|(id, url)| {
+            let entry = helper.pages.get(&page)?;
+            if !matches!(entry.life, Life::Open(Profile::Normal)) || !web(&url) || url != entry.state.url { return None }
+            entry.video.frames.snapshot(&id, &url, entry.video.epoch)
+        });
         helper.push(&Push::Reply {
             request, ok: result.is_some(), result: result.unwrap_or_else(|| "Video sources unavailable".into()),
         });
@@ -134,10 +207,19 @@ pub fn reply(page: u64, request: u64) {
 wrap_frame_handler! {
     pub struct Lifetime { frames: Frames }
     impl FrameHandler {
+        fn on_frame_attached(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, reattached: i32) {
+            let Some(frame) = frame else { return };
+            let id = identifier(frame);
+            let main = frame.is_main() != 0;
+            let blank = !main && matches!(CefString::from(&frame.url()).to_string().as_str(), "" | "about:blank");
+            let Ok(mut frames) = self.frames.0.lock() else { return };
+            if main && reattached != 0 { frames.restore(&id); }
+            if blank && let Some(entry) = frames.entry(id) { entry.committed = true; }
+        }
         fn on_frame_detached(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>) {
             if let Some(frame) = frame {
                 let id = identifier(frame);
-                if let Ok(mut frames) = self.frames.0.lock() { frames.remove(&id); }
+                if let Ok(mut frames) = self.frames.0.lock() { frames.detach(&id); }
             }
         }
     }
@@ -194,14 +276,28 @@ impl Capture {
     fn record(&self, url: String, kind: &'static str, variants: Vec<String>) {
         let Some(target) = self.evidence.upgrade() else { return };
         let Ok(mut evidence) = target.lock() else { return };
-        if evidence.sources.len() == MAX_ITEMS && !evidence.sources.contains_key(&url) {
-            evidence.overflow = true;
+        evidence.link(variants);
+        evidence.record(url, kind);
+    }
+}
+
+impl Evidence {
+    fn link(&mut self, variants: impl IntoIterator<Item = String>) {
+        for variant in variants {
+            if self.variants.len() == playlist::MAX_VARIANTS { break }
+            if self.sources.get(&variant) == Some(&"hls") {
+                self.sources.remove(&variant);
+            }
+            self.variants.insert(variant);
+        }
+    }
+
+    fn record(&mut self, url: String, kind: &'static str) {
+        if kind == "hls" && self.variants.contains(&url) { return }
+        if self.sources.len() == MAX_ITEMS && !self.sources.contains_key(&url) {
+            self.overflow = true;
             return;
         }
-        evidence.sources.insert(url, kind);
-        for variant in variants {
-            if evidence.variants.len() == MAX_ITEMS { break }
-            evidence.variants.insert(variant);
-        }
+        self.sources.insert(url, kind);
     }
 }

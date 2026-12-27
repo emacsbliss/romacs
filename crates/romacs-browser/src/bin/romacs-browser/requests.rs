@@ -64,7 +64,7 @@ wrap_task! {
 /// runs.
 pub fn post(request: Request) { cef::post_task(ThreadId::UI, Some(&mut Carry::new(request))); }
 
-fn browser(page: u64) -> Option<Rc<Browser>> {
+pub fn browser(page: u64) -> Option<Rc<Browser>> {
     state::with(|helper| helper.pages.get(&page).and_then(|entry| entry.browser.clone())).flatten()
 }
 

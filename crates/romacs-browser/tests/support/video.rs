@@ -13,7 +13,9 @@ use super::{private, runtime};
 const PLAYER: &str = r#"<video muted loop id="v"></video><script>
 async function prepare() {
     await top.preload;
-    await Promise.all(['list', 'child.m3u8', 'missing.mpd', 'chunk.webm']
+    const text = await (await fetch('list')).text();
+    if (!text.endsWith('child.m3u8\n')) throw Error('truncated playlist');
+    await Promise.all(['audio.m3u8', 'child.m3u8', 'missing.mpd', 'chunk.webm']
         .map(url => fetch(url).then(r => r.text())));
     const canvas = document.createElement('canvas');
     const recorder = new MediaRecorder(canvas.captureStream(), {mimeType:'video/webm;codecs=vp8'});
@@ -33,11 +35,15 @@ prepare();
 </script>"#;
 
 fn respond(head: &str) -> String {
-    let (mime, body) = match head.split_whitespace().nth(1) {
+    let (mime, body) = match head.split_whitespace().nth(1).and_then(|path| path.split('?').next()) {
         Some("/") => ("text/html", "<script>window.preload = fetch('top.mpd').then(r => r.text())</script><iframe src=/player></iframe>"),
         Some("/player") => ("text/html", PLAYER),
         Some("/top.mpd") => ("application/dash+xml", "<MPD/>"),
-        Some("/list") => ("application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=200000\nchild.m3u8\n"),
+        Some("/list") => {
+            let body = format!("#EXTM3U\n#EXT-X-MEDIA:URI=\"audio.m3u8\",TYPE=AUDIO\n#EXT-X-STREAM-INF:BANDWIDTH=200000\n\n#{}\nchild.m3u8\n", "x".repeat(48000));
+            return http_response("200 OK", "Content-Type: application/vnd.apple.mpegurl\r\n", &body);
+        }
+        Some("/audio.m3u8") => ("text/plain", "#EXTM3U\n"),
         Some("/child.m3u8") => ("text/plain", "#EXTM3U\n#EXTINF:2,\nchunk.webm\n"),
         Some("/chunk.webm") => ("video/webm", "segment"),
         Some("/blank") => ("text/html", "<p>done"),
@@ -96,6 +102,36 @@ fn video_snapshot_tracks_embed_playback_only_in_the_current_document() {
     assert!(next["playing"] == json!([]) && next["sources"] == json!([]));
     private::open_private(&mut session, 2, &url);
     assert!(snapshot(&mut session, 2).is_none());
+    stop.store(true, Ordering::Release);
+    shut(child, session);
+}
+
+#[test]
+fn video_snapshot_isolates_a_player_from_a_noisy_iframe() {
+    let Some(runtime) = runtime::cef() else { return };
+    let dir = scratch("video-frames");
+    let (child, mut session) = spawn(&staged(&runtime, &dir.join("staged")), &dir.join("profile"));
+    let (url, stop) = http_serve(respond);
+    session.send(&Request::Open { page: 1, url: format!("{url}blank"), viewport: viewport(), hidden: false, load: 1 });
+    session.wait_for_load(1, 1);
+    session.evaluate(1, r"
+        const noisy = document.createElement('iframe');
+        noisy.src = 'blank';
+        noisy.onload = async () => {
+            await (await fetch('top.mpd')).text();
+            document.title = 'ready';
+        };
+        document.body.appendChild(noisy); true");
+    session.until("player fetch", |push| matches!(push, Push::State { state, .. } if state.title == "ready"));
+    let first = snapshot(&mut session, 1).expect("player");
+    session.evaluate(2, r"
+        noisy.contentWindow.eval(`Promise.all(Array.from({length: 35}, (_, i) => fetch('top.mpd?' + i).then(r=>r.text())))
+            .then(()=>top.document.title='done')`); true");
+    session.until("noisy frame", |push| matches!(push, Push::State { state, .. } if state.title == "done"));
+    let next = snapshot(&mut session, 1).expect("healthy player still available");
+    assert!(first["sources"][0]["url"] == format!("{url}top.mpd"));
+    assert_eq!(next["sources"].as_array().expect("sources").len(), 1);
+    assert!(next == first);
     stop.store(true, Ordering::Release);
     shut(child, session);
 }

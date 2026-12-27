@@ -166,12 +166,11 @@ wrap_load_handler! {
         }
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             let Some(frame) = frame else { return };
-            if let Some(frames) = &self.frames { frames.start(frame); }
-            if frame.is_main() == 0 { return }
+            let main = frame.is_main() != 0;
             let url = CefString::from(&frame.url()).to_string();
-            if is_blank(self.page, &url) {
-                return;
-            }
+            if main && is_blank(self.page, &url) { return }
+            if let Some(frames) = &self.frames { frames.start(frame); }
+            if !main { return }
             let host = host_of_url(&url).unwrap_or_default();
             let document = state::with(|helper| {
                 let entry = helper.pages.get_mut(&self.page)?;
