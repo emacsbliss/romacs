@@ -24,6 +24,7 @@
 (require 'romacs-agent-selection)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)
+(require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'romacs-working)
 
@@ -137,7 +138,10 @@ something."
                 text)))
     ;; The caller can add a face to the result, even when it fits.
     (if (<= (string-width line) width) (copy-sequence line)
-      (truncate-string-to-width line width nil nil (truncate-string-ellipsis)))))
+      (let* ((dots (truncate-string-ellipsis))
+             (room (- width (string-width dots))))
+        (if (< room 0) (romacs-truncate-head line width)
+          (concat (string-trim-right (romacs-truncate-head line room)) dots))))))
 
 (defun romacs-agent-log-threads--title (row)
   "Thread ROW's title."
@@ -148,9 +152,13 @@ something."
 where both can keep their minimum width."
   (max 2 (- width romacs-agent-log-threads--title-column (if (> width 20) 3 2))))
 
+(defun romacs-agent-log-threads-cell-width ()
+  "Pixel width of a cell in this chat, using the frame's unless remapped."
+  (if (assq 'default face-remapping-alist) (default-font-width) (frame-char-width)))
+
 (defun romacs-agent-log-threads--distance (columns)
   "COLUMNS of buffer text for `:align-to', which counts frame columns."
-  (let ((cell (default-font-width)))
+  (let ((cell (romacs-agent-log-threads-cell-width)))
     (if (= cell (frame-char-width)) columns (list (* columns cell)))))
 
 (defun romacs-agent-log-threads--stand-in ()
@@ -205,6 +213,33 @@ mark says.  At its limit it says until when if that fits COLUMNS."
   (let* ((title (romacs-agent-log-threads--title row))
          (state (romacs-agent-log-threads--state row mark (- (romacs-agent-log-threads--line-room width) (string-width title)))))
     (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width)))
+
+(defun romacs-agent-log-threads--note (text face)
+  "TEXT in FACE over the note's, after the dot that parts it from what it follows."
+  (let ((note (copy-sequence text)))
+    (add-face-text-property 0 (length note) face t note)
+    (concat (propertize " · " 'face 'romacs-agent-log-note) note)))
+
+(defun romacs-agent-log-threads-menu-line (title activity prefix width face &optional activity-face model)
+  "Draw TITLE in FACE and ACTIVITY after PREFIX, within WIDTH, wrapping
+under TITLE in a narrower window.
+With ACTIVITY-FACE, make room for the inactive state word before the title.
+MODEL comes last, and only where all of it fits in what these leave."
+  (let* ((room (max 1 (- width (string-width (or prefix "")) 1)))
+         (title-width (if (> room 14) (min 40 (/ room 2)) room))
+         (name (romacs-agent-log-threads-clip
+                title (if (and activity-face activity)
+                          (max 1 (min title-width (- room 3 (string-width activity)))) title-width)))
+         (action (- room (string-width name) 3))
+         (note-face (or activity-face 'romacs-agent-log-note))
+         (doing (and activity (> action 2) (romacs-agent-log-threads-clip activity action)))
+         (left (- action (if doing (+ (string-width doing) 3) 0))))
+    (concat (propertize (concat prefix (propertize name 'face face)
+                                (and doing (romacs-agent-log-threads--note doing note-face))
+                                (and model (<= (string-width model) left)
+                                     (romacs-agent-log-threads--note model note-face)))
+                        'help-echo (string-join (delq nil (list title activity model)) " · ")
+                        'wrap-prefix (make-string (string-width (or prefix "")) ?\s)))))
 
 ;;; The round
 

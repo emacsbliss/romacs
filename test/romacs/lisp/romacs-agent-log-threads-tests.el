@@ -98,6 +98,13 @@ it while the thread works, which its mark alone says."
             (should (string-prefix-p (pcase state ('quiet "Quiet") ('approval "Needs approval") (_ (if (= width 80) "Limit until" "Limit")))
                                      words))))))))
 
+(ert-deftest romacs-agent-log-threads-cut-close-to-the-last-word ()
+  "No gap before the dots in a clipped title or progress message."
+  (let ((truncate-string-ellipsis "..."))
+    (dolist (words '("Check now before" "Check now\tbefore" "Check now   before"))
+      (let ((row (romacs-agent-log-threads-row "~~" words "Reading it again" 13 32)))
+        (should (equal row "~~ Check now... Reading it...\n"))))))
+
 (ert-deftest romacs-agent-log-threads-colour-only-what-needs-the-user-or-failed ()
   (dolist (key '(working approval question watching waiting queued limited ended))
     (let* ((row (romacs-agent-log-threads-tests--row "title" key :harness 'codex :model "gpt-6.3-astra" :resets 1.0
@@ -161,6 +168,8 @@ until the user writes again; the menu's digits have that order too."
           (dolist (line '("Threads  5" "1 more done"))
             (setq offered nil)
             (open-at line)
+            (should (plist-get (cdr (nth 2 (romacs-agent-log-activity--row-at-point t))) :edge))
+            (should-not (romacs-agent-log-activity--at-point))
             (should (equal (titles) '("asks" "broke" "first" "second" "ended"))))
           ;; One is cancelled at its work, as its parent does.
           (let ((child (gethash "second" romacs-agent--sessions)))
@@ -170,6 +179,7 @@ until the user writes again; the menu's digits have that order too."
                       ((symbol-function 'romacs-agent--revoke) #'ignore))
               (romacs-agent-stop child)))
           (show)
+          (should (string-match-p "2 more done" (buffer-substring (pos-bol) (pos-eol))))
           (setq offered nil)
           (open-at "2 more done")
           (should (equal (titles) '("asks" "broke" "first" "second" "ended")))

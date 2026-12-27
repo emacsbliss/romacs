@@ -7,8 +7,9 @@
 (defun romacs-agent-test-activity-lines (rows width &optional since)
   "Render the threads of the round begun SINCE, active subagents and
 background commands in ROWS within WIDTH, from a cold read."
-  (let ((romacs-agent-log-activity--width (or romacs-agent-log-activity--width width))
-        (threads (romacs-agent-log-threads-of rows since)) (above nil))
+  (let* ((romacs-agent-log-activity--width (or romacs-agent-log-activity--width width))
+         (threads (romacs-agent-log-threads-of rows since))
+         (romacs-agent-log-activity--threads threads) (above nil))
     (cl-flet ((section (entries &optional joined)
                 (when entries
                   (prog1 (concat (and above (not joined) "\n") (mapconcat #'cadr entries "")) (setq above t)))))

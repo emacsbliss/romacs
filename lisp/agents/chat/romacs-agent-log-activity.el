@@ -33,6 +33,12 @@
   '((t :inherit default :weight bold))
   "The title that opens a thread delegated by Romacs.")
 
+(defface romacs-agent-log-activity-surface
+  '((((background light)) :inherit (romacs-ui-rule romacs-input-surface))
+    (t :inherit romacs-ui-surface))
+  "The workers' card, with a hairline over the prompt fill on a light theme."
+  :group 'romacs-agent)
+
 (defface romacs-agent-log-activity-idle '((t :inherit shadow))
   "The secondary words of a delegated thread's state."
   :group 'romacs-agent)
@@ -120,33 +126,6 @@ row, so the thread's own summary says it."
   "Whether TEXT, a worker's, starts with the mark of one at work."
   (get-text-property 0 'romacs-agent-worker text))
 
-(defun romacs-agent-log-activity--note (text face)
-  "TEXT in FACE over the note's, after the dot that parts it from what it follows."
-  (let ((note (copy-sequence text)))
-    (add-face-text-property 0 (length note) face t note)
-    (concat (propertize " · " 'face 'romacs-agent-log-note) note)))
-
-(defun romacs-agent-log-activity--line (title activity prefix width face &optional activity-face model)
-  "Draw TITLE in FACE and ACTIVITY after PREFIX, within WIDTH, wrapping
-under TITLE in a narrower window.
-With ACTIVITY-FACE, make room for the inactive state word before the title.
-MODEL comes last, and only where all of it fits in what these leave."
-  (let* ((room (max 1 (- width (string-width (or prefix "")) 1)))
-         (title-width (if (> room 14) (min 40 (/ room 2)) room))
-         (name (romacs-agent-log-threads-clip
-                title (if (and activity-face activity)
-                          (max 1 (min title-width (- room 3 (string-width activity)))) title-width)))
-         (action (- room (string-width name) 3))
-         (note-face (or activity-face 'romacs-agent-log-note))
-         (doing (and activity (> action 2) (romacs-agent-log-threads-clip activity action)))
-         (left (- action (if doing (+ (string-width doing) 3) 0))))
-    (concat (propertize (concat prefix (propertize name 'face face)
-                                (and doing (romacs-agent-log-activity--note doing note-face))
-                                (and model (<= (string-width model) left)
-                                     (romacs-agent-log-activity--note model note-face)))
-                        'help-echo (string-join (delq nil (list title activity model)) " · ")
-                        'wrap-prefix (make-string (string-width (or prefix "")) ?\s)))))
-
 (defconst romacs-agent-log-activity--doing-columns 15
   "The columns a harness worker's title leaves for what it does, which
 changes all the time.")
@@ -165,7 +144,7 @@ changes all the time.")
 
 (defun romacs-agent-log-activity--columns (group)
   "Columns left in GROUP after the card's horizontal padding."
-  (let ((width romacs-agent-log-activity--width) (cell (default-font-width)))
+  (let ((width romacs-agent-log-activity--width) (cell (romacs-agent-log-threads-cell-width)))
     (if (romacs-agent-log-activity--card group)
         ;; A character-only frame models the full inset as two columns.
         (max 1 (- width (ceiling (* 2 (romacs-agent-log-activity--pad))
@@ -218,9 +197,9 @@ right edge, if it says."
          (prefix (concat slot icon " "))
          (face (if (romacs-agent-log-threads-open-p row) 'romacs-agent-log-delegated-title 'default))
          (state-face (if (eq key 'failed) 'romacs-agent-error 'romacs-agent-log-activity-idle))
-         (line (romacs-agent-log-activity--line name (romacs-agent-log-threads-label row slot)
-                                               prefix width face state-face
-                                               (romacs-agent-log-threads-model row))))
+         (line (romacs-agent-log-threads-menu-line name (romacs-agent-log-threads-label row slot)
+                                                  prefix width face state-face
+                                                  (romacs-agent-log-threads-model row))))
     (when unit
       (add-text-properties 0 (length line) (list 'romacs-agent-log-job-unit unit
                                                  'help-echo (romacs-agent-log-activity--thread-help row))
@@ -263,11 +242,12 @@ the TITLE of one without any.")
 
 ;;; The worker at point
 
-(defun romacs-agent-log-activity--at-point ()
-  "The key of the worker at point, nil off its row."
+(defun romacs-agent-log-activity--at-point (&optional actions)
+  "Key of the worker at point.  With ACTIONS include round menu rows."
   (when-let* ((bounds (romacs-agent-log-activity-bounds))
               ((<= (car bounds) (point) (cdr bounds))))
-    (get-text-property (pos-bol) 'romacs-agent-log-worker)))
+    (or (get-text-property (pos-bol) 'romacs-agent-log-worker)
+        (and actions (get-text-property (pos-bol) 'romacs-agent-log-round-action)))))
 
 (defun romacs-agent-log-activity--title-at (start)
   "Where the worker title on the line beginning at START begins, or nil."
@@ -307,11 +287,12 @@ stands for the draft and its cursor."
 its mark.  A click leaves it where it was made, a search on what it found,
 and a selection where it ends."
   (romacs-agent-log-activity--cross-heading)
-  (let* ((id (romacs-agent-log-activity--at-point))
+  (let* ((id (romacs-agent-log-activity--at-point t))
          (bare (or (null id) (romacs-agent-log-activity--marking-p)))
          (shown (and bare (not (romacs-agent-log-activity--on-pill-p)))))
     (unless (or bare (equal id romacs-agent-log-activity--on) (mouse-event-p last-command-event))
-      (goto-char (romacs-agent-log-activity--title-at (pos-bol))))
+      (when-let* ((title (romacs-agent-log-activity--title-at (pos-bol))))
+        (goto-char title)))
     (setq romacs-agent-log-activity--on nil)
     (romacs-agent-log-activity--set-cursor shown)))
 
@@ -326,25 +307,23 @@ over a mode line of its own, goes with the selected one's."
             cursor-type nil))))
 
 (defun romacs-agent-log-activity--show-cursor (&rest _)
-  "Show the cursor of the selected window, but on a worker's row, whose box
-says where point is: what no command changed, the hook after each does not."
+  "Update cursor visibility when point changes outside a command."
   (when (eq (window-buffer) (current-buffer))
     (romacs-agent-log-activity--set-cursor
      (or (romacs-agent-log-activity--marking-p)
-         (not (or (romacs-agent-log-activity--at-point) (romacs-agent-log-activity--on-pill-p)))))))
+         (not (or (romacs-agent-log-activity--at-point t) (romacs-agent-log-activity--on-pill-p)))))))
 
 (defun romacs-agent-log-activity-cursor-setup ()
   "Keep this chat's cursor hidden where something else says where point is:
-a worker's row, a hidden draft's pill."
+a worker's row, a round action or a hidden draft's pill."
   ;; Settle on the title before the list highlights the row, even when
   ;; the composer installed this hook before the activity opened.
   (add-hook 'post-command-hook #'romacs-agent-log-activity--rest -10 t)
   (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t))
 
 (defun romacs-agent-log-activity--row-at-point (focused &optional _window)
-  "The worker at point as `romacs-list-select-setup' asks for it, calmer
-unless FOCUSED."
-  (when-let* ((id (romacs-agent-log-activity--at-point)))
+  "The worker or round action for `romacs-list-select-setup', calmer unless FOCUSED."
+  (when-let* ((id (romacs-agent-log-activity--at-point t)))
     (list (pos-bol) (1+ (pos-eol))
           (if focused (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)
             (romacs-ui-band id 'romacs-ui-surface-selected-unfocused)))))
@@ -419,11 +398,13 @@ Dead or stale entries are pruned."
 
 (defun romacs-agent-log-activity--field (group text)
   "Seal TEXT on the card of GROUP, leaving commands and final counts plain."
-  (let ((id (romacs-agent-log-activity--card group)))
-    (romacs-agent-log--separator-field
-     (if (not id) text
-       (romacs-ui-on-block text (append (romacs-ui-card-look nil :id id)
-                                        (list :pad (cons (romacs-agent-log-activity--pad) 0))))))))
+  (romacs-agent-log--separator-field
+   (if-let* ((id (romacs-agent-log-activity--card group)))
+       (let ((box (romacs-ui-card-look nil :id id)))
+         (setf (plist-get (cdr box) :face) 'romacs-agent-log-activity-surface
+               (plist-get (cdr box) :pad) (cons (romacs-agent-log-activity--pad) 0))
+         (romacs-ui-on-block text box))
+     text)))
 
 (defun romacs-agent-log-activity--line-text (row)
   "The sealed line of ROW, for insertion or replacement."
@@ -505,8 +486,11 @@ Dead or stale entries are pruned."
 
 (defun romacs-agent-log-activity--title (title rows)
   "Sealed heading of TITLE, for ROWS."
-  (romacs-agent-log-activity--field
-   title (romacs-agent-log-threads-heading (symbol-name title) (length rows) (eq title 'Commands))))
+  (let ((line (romacs-agent-log-threads-heading (symbol-name title) (length rows) (eq title 'Commands))))
+    (romacs-agent-log-activity--field
+     title (if (and (eq title 'Subagents) (romacs-agent-log-activity--card 'Threads))
+               (romacs-ui-block line :pad (list 0 (romacs-ui-space 'xs) 0 0))
+             line))))
 
 ;;; What it says, as entries: (KEY TEXT ROW) each
 
@@ -522,7 +506,7 @@ Dead or stale entries are pruned."
            (more (romacs-agent-log-threads-more threads (romacs-agent-log-activity--columns 'Threads))))
       (cl-flet ((counted (key text)
                   (list key (romacs-agent-log-activity--field
-                             'Threads (propertize text 'keymap romacs-agent-log-round-map)))))
+                             'Threads (propertize text 'keymap romacs-agent-log-round-map 'romacs-agent-log-round-action key)))))
         (append (list (counted 'Threads (romacs-agent-log-threads-head threads)))
                 (mapcar #'romacs-agent-log-activity--row-entry (romacs-agent-log-threads-shown threads))
                 (when more (list (counted 'more more))))))))
@@ -668,7 +652,13 @@ Nil when only a full read will do."
     (when (cl-loop for change in changes
                    always (if (romacs-agent-log-threads-id (or (cdr change) (car change))) (push change threads)
                             (romacs-agent-log-activity--update-worker change at)))
-      (when threads (romacs-agent-log-activity--update-threads (nreverse threads) at))
+      (when threads
+        (let ((above (romacs-agent-log-activity--card 'Threads)))
+          (romacs-agent-log-activity--update-threads (nreverse threads) at)
+          (when-let* (((not (eq above (romacs-agent-log-activity--card 'Threads))))
+                      (group (assq 'Subagents romacs-agent-log-activity--groups))
+                      ((cdr group)))
+            (romacs-agent-log-activity--count (car romacs-agent-log-activity--view) group))))
       t)))
 
 (defun romacs-agent-log-activity--anchor (pos)
@@ -685,8 +675,7 @@ when EWOC deletes and reinserts that row."
       (let* ((start (line-beginning-position))
              (title (romacs-agent-log-activity--title-at start))
              (title (and title (<= title pos) title))
-             (id (or (get-text-property start 'romacs-agent-log-worker)
-                     (get-text-property start 'romacs-agent-worker))))
+             (id (or (romacs-agent-log-activity--at-point t) (get-text-property start 'romacs-agent-worker))))
         (list (or id (and (= start (1- (cddr romacs-agent-log-activity--view))) 'footer)
                   (copy-marker (1+ start)))
               (- pos (or title start)) title)))))
@@ -747,7 +736,7 @@ when EWOC deletes and reinserts that row."
   (let* ((crew (romacs-agent-crew session)) (version (if crew (romacs-agent-crew-version crew) 0))
          (since (romacs-agent-round-at session))
          (width (romacs-agent-log-fit-known-width))
-         (style (list width (default-font-width) truncate-string-ellipsis (romacs--keymap-generation) since))
+         (style (list width (romacs-agent-log-threads-cell-width) truncate-string-ellipsis (romacs--keymap-generation) since))
          (same (equal style romacs-agent-log-activity--format))
          (changes (and same (romacs-agent-ui-worker-change session romacs-agent-log-activity--version))))
     (unless (and same (eql version romacs-agent-log-activity--version))
