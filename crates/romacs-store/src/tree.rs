@@ -11,8 +11,8 @@ mod tests;
 pub(crate) use cover::{Branch, Cover, WeakBranch};
 #[cfg(test)]
 use crate::live::Seen;
+use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Length-bearing summary cached at each tree node (zero bounds on holders).
 pub(crate) trait Summary {
@@ -179,14 +179,18 @@ where
     }
 }
 
-static NEXT_DRAW: AtomicU32 = AtomicU32::new(1);
+thread_local! {
+    static NEXT_DRAW: Cell<u32> = const { Cell::new(1) };
+}
 
 const PRIORITY_STEP: u32 = 0x9E37_79B9;
 
 /// Scale the high word into 0..n. A buffer holds fewer than 2^32 bytes
 /// and every item occupies at least one.
 fn rank(n: usize) -> usize {
-    let draw = mix_priority(NEXT_DRAW.fetch_add(PRIORITY_STEP, Ordering::Relaxed));
+    let seed = NEXT_DRAW.get();
+    NEXT_DRAW.set(seed.wrapping_add(PRIORITY_STEP));
+    let draw = mix_priority(seed);
     usize::try_from((u64::from(draw) * n as u64) >> 32).unwrap_or(0)
 }
 

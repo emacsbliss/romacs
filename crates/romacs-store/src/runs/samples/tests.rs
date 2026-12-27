@@ -258,6 +258,7 @@ fn check_branch(
 }
 
 fn check_masks(runs: &Runs<PropSet<V>>) {
+    assert_eq!(runs.count(), runs.runs().count());
     let rows = runs.iter(0..runs.len()).collect::<Vec<_>>();
     check_branch(runs, &runs.tree.branch().expect("nonempty fixture"), &rows);
 }

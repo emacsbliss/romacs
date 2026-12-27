@@ -1,15 +1,15 @@
 //! Exact raw property inputs for a region. Weak references to fixed-size
 //! run nodes let the property arrays go when their last owner drops.
 
-use super::{Masked, Run, Runs};
+use super::{Run, Runs};
 use crate::props::{Key, PropSet, Value, key_is_exact_bit, keys_mask};
 use crate::tree::{Branch, Cover, WeakBranch};
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 const LIMIT: usize = 16;
-const MIN_RUNS: usize = 32;
-const SLOTS: u64 = 8192;
+const MIN_RUNS: usize = 16;
+const MAX_ENTRIES: usize = 8192;
 
 type Part<'a, V> = Branch<'a, Run<PropSet<V>>>;
 type WeakPart<V> = WeakBranch<Run<PropSet<V>>>;
@@ -20,7 +20,21 @@ struct Entry<V> {
     nodes: Box<[WeakPart<V>]>,
 }
 
-type Entries<V> = FxHashMap<u64, Entry<V>>;
+type Entries<V> = FxHashMap<usize, Entry<V>>;
+
+// A snapshot can keep even a superseded path alive. Make room for a
+// batch, preferring small branches that cost little to sample again.
+fn prune<V>(cache: &mut Entries<V>) {
+    cache.retain(|_, entry| entry.branch.is_live());
+    let target = MAX_ENTRIES * 7 / 8;
+    // Include a few sizes so old paths don't crowd out every small sample.
+    let mut limit = 5 * MIN_RUNS;
+    while cache.len() > target {
+        let excess = cache.len() - target;
+        cache.extract_if(|_, entry| entry.branch.count() < limit).take(excess).for_each(drop);
+        limit *= 2;
+    }
+}
 
 /// Disposable evidence for a reader of property runs. Neither a mapped
 /// face nor a property value survives a query. An empty reader allocates
@@ -70,27 +84,19 @@ impl<V: Value, F: FnMut() -> bool> Query<'_, V, F> {
     fn visit(&mut self, into: &mut Inputs<V>, node: &Part<'_, V>) -> Option<()> {
         if node.summary().changed_mask & keys_mask(&into.keys) == 0 { return into.add(node); }
         if node.count() < MIN_RUNS { return self.collect(into, node); }
-        // Spread aligned addresses across the slots. Only a live weak
-        // reference to this exact allocation is a hit.
-        let slot = node.allocation_hash() % SLOTS;
-        if let Some(entry) = self.cache.0.as_ref().and_then(|c| c.get(&slot))
-            && entry.keys == into.keys && entry.branch.matches(node) {
+        // A weak reference in the entry prevents reuse of this address.
+        let address = node.address();
+        if let Some(entry) = self.cache.0.as_ref().and_then(|c| c.get(&address))
+            && entry.keys == into.keys {
             // The matching root owns every representative, even after a shift.
             return entry.nodes.iter().try_for_each(|rep| rep.visit(|part| into.add(&part)));
         }
         let mut here = Inputs::new(into.keys);
         self.collect(&mut here, node)?;
-        // A later small subtree must not evict a large sibling. After a
-        // change along the opposite spine that sibling may be needed whole.
         let cache = self.cache.0.get_or_insert_with(Box::default);
-        // A shorter revision with the same root value can replace a snapshot.
-        let larger = cache.get(&slot).and_then(|old| old.branch.visit(|prior| {
-            (prior.count() > node.count() && !prior.item().value.same_repr(&node.item().value)).then_some(())
-        }));
-        if larger.is_none() {
-            let nodes = here.sets.iter().map(|(_, rep)| rep.clone()).collect();
-            cache.insert(slot, Entry { branch: node.weak(), keys: here.keys, nodes });
-        }
+        if cache.len() == MAX_ENTRIES { prune(cache); }
+        let nodes = here.sets.iter().map(|(_, rep)| rep.clone()).collect();
+        cache.insert(address, Entry { branch: node.weak(), keys: here.keys, nodes });
         here.sets.into_iter().try_for_each(|(set, rep)| into.insert(&set, || rep))
     }
 
