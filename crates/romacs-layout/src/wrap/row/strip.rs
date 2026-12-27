@@ -112,8 +112,15 @@ impl Walk<'_> {
                 let end = ranges.get(i + 1).map_or(tile.bytes.end, |next| next.start);
                 let at = point.filter(|p| (range.start..end).contains(p)).map(|p| p.min(range.end) - range.start);
                 let mut ops = vec![];
-                let ask = Ask { point: at, keep_stops: stops.is_some(), ops: Some(&mut ops), ..Ask::default() };
-                let Walked::Row { row, point: cursor, .. } = self.band(line, &context, grid.mark, ask)? else { unreachable!() };
+                let ask = Ask { point: at, keep_stops: stops.is_some(), ops: keep.then_some(&mut ops), ..Ask::default() };
+                let mut measured = self.band(line, &context, grid.mark, ask)?;
+                // Only mixed baselines and images need glyphs to settle
+                // the height of a band during a position query.
+                if matches!(measured, Walked::Row { unsettled: true, .. }) {
+                    let ask = Ask { point: at, ops: Some(&mut ops), ..Ask::default() };
+                    measured = self.band(line, &context, grid.mark, ask)?;
+                }
+                let Walked::Row { row, point: cursor, .. } = measured else { unreachable!() };
                 if let Some(stops) = &mut stops { stops.append(range.start, &line.text, row.stops.as_deref())?; }
                 heights[i] = heights[i].max(row.height);
                 if let Some(mut cursor) = cursor {

@@ -42,16 +42,21 @@ impl Run {
         found.last.filter(|_| found.count == n).map_or(limit, |lf| lf + 1)
     }
 
-    fn row(&self, text: &Text, at: usize) -> Range<usize> {
+    fn start(&self, text: &Text, at: usize) -> usize {
+        let limit = self.source.bytes.start;
+        if self.columns == 1 { return crate::window::line_start(text, limit, at); }
         // Rank gives the column. Find just its preceding separators.
         // Asking for the absolute line's byte would also walk unrelated
         // newlines between the chunk boundary and this strip.
         let rank = text.store_text().line_of_byte(at) - self.source.first;
         let before = rank % usize::from(self.columns);
-        let limit = self.source.bytes.start;
         let found = text.newlines_before(at, limit, before + 1);
-        let start = found.last.filter(|_| found.count > before).map_or(limit, |lf| lf + 1);
-        start..self.end(text, start)
+        found.last.filter(|_| found.count > before).map_or(limit, |lf| lf + 1)
+    }
+
+    fn row_end(&self, text: &Text, at: usize) -> usize {
+        if self.columns == 1 && text.newline_at(at) { return at + 1; }
+        self.end(text, self.start(text, at))
     }
 }
 
@@ -138,7 +143,9 @@ impl Vm {
         if self.tile_string_break(window, buffer, &bytes)? { return Ok(false); }
         let invisible = Key::INVISIBLE.symbol();
         let display = Key::DISPLAY.symbol();
-        if self.char_property_absent(buffer, invisible, bytes.clone()) && self.char_property_absent(buffer, display, bytes.clone()) {
+        if source.category.is_none() && self.char_property_absent(buffer, invisible, bytes.clone())
+            && self.char_property_absent(buffer, display, bytes.clone())
+        {
             return Ok(true);
         }
         // A category (e.g. a text button) can supply either property.
@@ -215,10 +222,17 @@ impl Vm {
         (spec.min > 0 && spec.max > 0 && spec.rows > 0).then_some(spec)
     }
 
-    pub(crate) fn tile_row(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Range<usize>>> {
+    #[inline]
+    fn tile_at(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Run>> {
         if !self.holds_tiles(buffer) || self.window(window)?.mini { return Ok(None); }
-        let Some(run) = self.tile_run(window, buffer, at)? else { return Ok(None) };
-        Ok(Some(run.row(self.shown_text(buffer)?, at)))
+        self.tile_run(window, buffer, at)
+    }
+
+    pub(crate) fn tile_row(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Range<usize>>> {
+        let Some(run) = self.tile_at(window, buffer, at)? else { return Ok(None) };
+        let text = self.shown_text(buffer)?;
+        let start = run.start(text, at);
+        Ok(Some(start..run.end(text, start)))
     }
 
     /// Edges for point commands, including text beyond the ellipsis.
@@ -232,13 +246,15 @@ impl Vm {
     }
 
     pub(crate) fn tile_row_start(&mut self, window: Value, buffer: Value, at: usize) -> Result<usize> {
-        Ok(self.tile_row(window, buffer, at)?.map_or(at, |row| row.start))
+        let Some(run) = self.tile_at(window, buffer, at)? else { return Ok(at) };
+        Ok(run.start(self.shown_text(buffer)?, at))
     }
 
     /// END is exclusive and may already be after the last tile.
     pub(crate) fn tile_row_end(&mut self, window: Value, buffer: Value, end: usize) -> Result<usize> {
         if end == 0 { return Ok(end); }
-        Ok(self.tile_row(window, buffer, end - 1)?.map_or(end, |row| row.end))
+        let Some(run) = self.tile_at(window, buffer, end - 1)? else { return Ok(end) };
+        Ok(run.row_end(self.shown_text(buffer)?, end - 1))
     }
 }
 
@@ -273,13 +289,22 @@ impl Vm {
     }
 
     pub(super) fn expand_tiles(&mut self, window: Value, buffer: Value, question: &mut super::shown_rows::Question, rows: Option<usize>) -> Result<()> {
-        let start = self.tile_row_start(window, buffer, question.start_byte)?;
-        let from = if question.shown.start == question.start_byte { start }
+        // Most motion spans ask about two ends of the same run. Resolve
+        // its properties and window geometry just once for both ends.
+        let at = question.start_byte;
+        let first = self.tile_run(window, buffer, at)?;
+        let text = self.shown_text(buffer)?;
+        let start = first.as_ref().map_or(at, |run| run.start(text, at));
+        let from = if question.shown.start == at { start }
             else { self.tile_row_start(window, buffer, question.shown.start)? };
+        let end = question.shown.end;
         let end = match rows {
             Some(n) => self.tile_limit(window, buffer, start, n)?,
-            None if question.shown.end > from => self.tile_row_end(window, buffer, question.shown.end)?,
-            None => question.shown.end,
+            None if end <= from => end,
+            None => match first.filter(|run| run.source.bytes.contains(&(end - 1))) {
+                Some(run) => run.row_end(self.shown_text(buffer)?, end - 1),
+                None => self.tile_row_end(window, buffer, end)?,
+            },
         };
         let text = self.shown_text(buffer)?;
         question.shown = from..end;
