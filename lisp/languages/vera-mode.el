@@ -255,13 +255,11 @@ Key bindings:
 
 \\{vera-mode-map}"
   ;; set local variables
-  (require 'cc-cmds)
   (set (make-local-variable 'comment-start) "//")
   (set (make-local-variable 'comment-end) "")
   (set (make-local-variable 'comment-column) 40)
   (set (make-local-variable 'comment-start-skip) "/\\*+ *\\|//+ *")
   (set (make-local-variable 'comment-end-skip) " *\\*+/\\| *\n")
-  (set (make-local-variable 'comment-indent-function) 'c-comment-indent)
   (set (make-local-variable 'paragraph-start) "^$")
   (set (make-local-variable 'paragraph-separate) paragraph-start)
   (set (make-local-variable 'indent-tabs-mode) nil)
