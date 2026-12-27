@@ -304,11 +304,12 @@ candidate to its name."
 after it, others as `romacs-mail-find--people-rows' has them of NAMES and
 TYPED."
   (if (not (assoc (car cands) romacs-mail-find--keywords)) (romacs-mail-find--people-rows cands names typed)
-    (let ((width (apply #'max (mapcar #'string-width cands))))
+    ;; Of them all: only some are in view.
+    (let ((width (seq-max (mapcar (lambda (field) (string-width (car field))) romacs-mail-find--keywords))))
       (mapcar (lambda (cand)
-                (list cand "" (concat (make-string (+ 3 (- width (string-width cand))) ?\s)
-                                      (propertize (alist-get cand romacs-mail-find--keywords "" nil #'equal)
-                                                  'face 'romacs-ui-muted))))
+                (list (propertize cand 'face 'romacs-ui-accent) ""
+                      (concat (make-string (+ 3 (- width (string-width cand))) ?\s)
+                              (propertize (alist-get cand romacs-mail-find--keywords "" nil #'equal) 'face 'romacs-ui-muted))))
               cands))))
 
 (defun romacs-mail-find--quoted-as (term candidate)
@@ -401,11 +402,12 @@ things first.")
 
 (defun romacs-mail-find--hint (&optional narrows)
   "Examples of a query's terms, muted: as many as this prompt has room for.
-What NARROWS another, which is before it, needs fewer."
-  (let ((room (romacs-ui-field-room)) (hint ""))
+What NARROWS another, which is before it, needs fewer: after the first, only
+what leaves room for the count of that."
+  (let ((room (romacs-ui-field-room)) (count (if narrows (+ 3 (string-width (or romacs-mail-find--note ""))) 0)) (hint ""))
     (cl-loop for part in (if narrows '("filter by words" "from:ann") romacs-mail-find--hints)
              for longer = (if (string-empty-p hint) part (concat hint ", " part))
-             while (<= (string-width longer) room) do (setq hint longer))
+             while (<= (string-width longer) (if (string-empty-p hint) room (- room count))) do (setq hint longer))
     (propertize hint 'face 'romacs-ui-muted)))
 
 (defun romacs-mail-find--hint-while-empty ()
@@ -502,7 +504,7 @@ be long, is said after the input, which stays where it was."
       (with-current-buffer minibuffer
         (if romacs-mail-find--note
             (progn (setq romacs-mail-find--note (propertize (romacs-mail-truncate-width text 40) 'face 'romacs-ui-muted))
-                   (romacs-ui-field-draw-note))
+                   (romacs-ui-field-draw-room))
           (unless (overlayp romacs-mail-find--status)
             (setq romacs-mail-find--status (make-overlay (point-min) (point-max) nil nil t))
             (overlay-put romacs-mail-find--status 'priority 10))

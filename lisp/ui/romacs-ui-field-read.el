@@ -63,16 +63,17 @@ a `romacs-complete-position'."
 returns nil when there is none now; nil in a buffer without fields.")
 
 (defun romacs-ui-field--room-p (window)
-  "Whether WINDOW has room for a field at the top of its buffer and a line under
-it.  In one without, a field would cut the lines it is over."
+  "Whether WINDOW has room for a field at the top of its buffer with two lines of
+suggestions in it, which take more than a line of its own under the field does.
+In one without, these would be over the next window."
   (let ((line (window-default-line-height window)))
     (or (not (display-graphic-p)) ; Nothing is so small in a batch frame's cells.
-        (<= (+ (* 4 (romacs-ui-space 'l)) line line) (window-body-height window t)))))
+        (<= (+ (* 5 (romacs-ui-space 'l)) (* 3 line)) (window-body-height window t)))))
 
 (defun romacs-ui-field-reach ()
   "Bring the field at the top of the selected window's buffer in view, if it
 has one to type in, and return whether it does: not in a window too short for
-that and a line under it, whose reader has a prompt over the header line."
+that and what it suggests, whose reader has a prompt over the header line."
   (and romacs-ui-field-reach-function (romacs-ui-field--room-p (selected-window))
        (funcall romacs-ui-field-reach-function)))
 
@@ -217,6 +218,10 @@ input is not near it and has nothing else after it, as a message."
                       (concat (propertize " " 'cursor t)
                               (romacs-ui-field-at-right note (romacs-ui-field--note-margin end)))))))))
 
+(defun romacs-ui-field-draw-room ()
+  "Draw what is said at the right again, and the hint, which makes room for it."
+  (if (string-empty-p (minibuffer-contents-no-properties)) (romacs-ui-field--draw) (romacs-ui-field-draw-note)))
+
 (defvar-local romacs-ui-field--again nil "The timer that draws the note again.")
 
 (defun romacs-ui-field--draw-note-later ()
@@ -260,9 +265,7 @@ text of WINDOW gets another size.  Returns a function that ends this."
                     (with-current-buffer minibuffer (romacs-ui-field--clear-note)))))
          (draw (lambda (_frame)
                  (when (buffer-live-p minibuffer)
-                   (with-current-buffer minibuffer
-                     (if (string-empty-p (minibuffer-contents-no-properties)) (romacs-ui-field--draw)
-                       (romacs-ui-field-draw-note))))))
+                   (with-current-buffer minibuffer (romacs-ui-field-draw-room)))))
          (zoomed (lambda ()
                    (when (and (window-live-p window) (eq (current-buffer) (window-buffer window)))
                      (run-at-time 0 nil #'romacs-ui-field--zoomed minibuffer window)))))

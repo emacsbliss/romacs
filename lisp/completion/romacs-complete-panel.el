@@ -564,8 +564,8 @@ CH-pixel lines."
 
 (defun romacs-complete--below (frame root)
   "The pixels in ROOT for the text of FRAME, the panel, under the top of the
-box it is given."
-  (- (romacs-chrome-bottom root frame) (nth 1 (romacs-complete--given)) (* 2 (romacs-complete--border frame))))
+box it is given: in the window that is in, whose last one is its outline."
+  (- (min (romacs-chrome-bottom root frame) (1- (romacs-complete--mode-line-top root))) (nth 1 (romacs-complete--given)) (* 2 (romacs-complete--border frame))))
 
 (defun romacs-complete--rows ()
   "Most candidate rows the panel shows: `romacs-complete-count', but at
@@ -681,6 +681,16 @@ of its parent is not drawn."
           (max 0 (min top (- frame-height height (* 2 border))))
           width height)))
 
+(defun romacs-complete--ground (left width rows)
+  "What the panel hides of the page round it as it shows ROWS, WIDTH pixels wide
+from LEFT: a `romacs-layer-ground', or nil.  Beside a box it is given that is
+nearly as wide as its window, only parts of what is in the lines there would
+show, of a mark or a selected row."
+  (when-let* (((romacs-complete--given)) ((> rows 0)) (window (minibuffer-selected-window)))
+    (pcase-let* ((`(,start ,_ ,end ,_) (window-edges window t nil t)) (near (* 3 (window-font-width window)))
+                 (sides (mapcar (lambda (room) (if (<= 0 room near) room 0)) (list (- left start) (- end left width)))))
+      (unless (equal sides '(0 0)) (cons 0 sides)))))
+
 (defun romacs-complete--place (frame rows)
   "Move and size FRAME for ROWS candidate rows (`romacs-complete--placement')."
   (pcase-let* ((root (frame-parent frame))
@@ -698,7 +708,10 @@ of its parent is not drawn."
     (unless (equal (frame-position frame) (cons left top))
       (set-frame-position frame left top))
     (unless (and (= (frame-text-width frame) width) (= (frame-text-height frame) height))
-      (set-frame-size frame width height t))))
+      (set-frame-size frame width height t))
+    (let ((ground (romacs-complete--ground left (+ width (* 2 border)) rows)))
+      (unless (equal (frame-parameter frame 'romacs-layer-ground) ground)
+        (set-frame-parameter frame 'romacs-layer-ground ground)))))
 
 (defun romacs-complete--show (buffer rows &optional selection)
   "Show the minibuffer's layer with BUFFER's ROWS candidate rows, SELECTION

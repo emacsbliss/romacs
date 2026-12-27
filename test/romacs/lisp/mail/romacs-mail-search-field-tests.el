@@ -601,6 +601,17 @@ nothing having been searched for that."
           (romacs-mail-search--fit)
           (says "1" "boats / 100"))))))
 
+;; Red when all that may be typed is said and the count is cut for it.
+(ert-deftest romacs-mail-search-field-hint-makes-room-for-the-count ()
+  (romacs-mail-search-field-tests--with 60
+    (pcase-dolist (`(,room . ,said) '((40 . "filter by words, from:ann") (30 . "filter by words") (20 . "filter by words")))
+      (let ((hint nil))
+        (cl-letf (((symbol-function 'romacs-ui-field-room) (lambda () room)))
+          (romacs-mail-search-field-tests--type
+           "/ <f6> C-g"
+           (lambda () (setq hint (mapconcat (lambda (overlay) (or (overlay-get overlay 'after-string) "")) romacs-ui-field--overlays "")))))
+        (should (equal (cons room said) (cons room (substring-no-properties hint))))))))
+
 ;; Red when that is copied as one starts to type: a mail that comes then is under
 ;; it and not counted.
 (ert-deftest romacs-mail-search-field-says-how-many-there-are-now ()
@@ -624,12 +635,12 @@ nothing having been searched for that."
                  (should (equal (list keys over (says)) (list keys over (format "%d threads" count))))))))
           (should-not romacs-mail-search--follower))))))
 
-;; Red when what is typed in a window too short for the field and a row under it
-;; is in the field all the same, over parts of rows.
-(ert-deftest romacs-mail-search-field-is-not-typed-in-where-no-row-fits-under-it ()
+;; Red when what is typed in a window too short for the field and two suggestions
+;; is in the field all the same, with those over the next window.
+(ert-deftest romacs-mail-search-field-is-not-typed-in-where-no-suggestion-fits-under-it ()
   (romacs-mail-search-field-tests--with 60
     (let ((list (current-buffer)) (fits (symbol-function 'romacs-ui-field--room-p)))
-      (pcase-dolist (`(,height . ,over) '((81 . prompt) (137 . field)))
+      (pcase-dolist (`(,height . ,over) '((81 . prompt) (137 . prompt) (160 . field)))
         (dolist (keys '("s <f6> C-g" "s boats <f5> <f6> C-g" "E <f6> C-g" "/ boats <f5> <f6> C-g"))
           (let ((typed nil))
             ;; As in a frame, whose cells are not a pixel large.

@@ -596,7 +596,10 @@ From the first one show the start of the page."
   "Show the start of the page if its field is there and out of sight, which
 moves point.  Return nil without a field."
   (when (and (romacs-page-shown-p) (get-text-property (point-min) 'romacs-page-field))
-    (unless (romacs-ui-field-place (selected-window)) (romacs-page-first))
+    (unless (romacs-ui-field-place (selected-window))
+      (romacs-page-first)
+      ;; A window too short for that item too would scroll the field off to show it.
+      (unless (pos-visible-in-window-p) (goto-char (point-min))))
     t))
 
 (defun romacs-page-last ()

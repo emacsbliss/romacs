@@ -285,6 +285,7 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
                ((symbol-function 'default-font-height) (lambda () 25))
                ((symbol-function 'minibuffer-selected-window) (lambda () 'page))
                ((symbol-function 'window-edges) (lambda (&rest _) '(0 10 1000 600)))
+               ((symbol-function 'window-font-width) (lambda (&rest _) 10))
                ((symbol-function 'posn-at-x-y)
                 (lambda (x y _) (pcase romacs-complete-placement-tests--lines
                                   (`(,top ,height ,step) (list 'page 1 (cons x y) 0 nil 1 nil nil (cons 0 (mod (- (+ y 10) top) step)) (cons 10 height))))))
@@ -369,6 +370,40 @@ and under it, and over its rows and under them."
           (should (eq resize-mini-windows 'grow-only))
           (should-not (alist-get 'romacs-input-room parameters))
           (should-not (alist-get 'romacs-layer-anchor parameters)))))))
+
+;; Defects: in a short window it is over the next one, cutting what that shows, or
+;; over the outline of its own; or a row it has no room for is cut, and not left to
+;; be scrolled to.
+(ert-deftest romacs-complete-panel-ends-in-its-window ()
+  (let ((romacs-layer-glass t) (romacs-complete-placement-tests--lines '(132 25 25)))
+    (romacs-complete-placement-tests--in-prompt
+      (setq-local romacs-complete-position (lambda () '(34 59 900 57 14 16)))
+      (pcase-dolist (`(,end ,rows ,bottom) '((600 10 407) (300 6 299) (225 3 224) (212 2 207) (205 2 204)))
+        (cl-letf (((symbol-function 'romacs-complete--mode-line-top) (lambda (&rest _) end)))
+          (let ((romacs-complete-count 10))
+            (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete-placement-tests--placed 12)))
+              (should (equal (list end rows bottom) (list end (romacs-complete--rows) (+ top height)))))))))))
+
+;; Defects: beside a panel nearly as wide as its window halves of marks show, and
+;; the ends of a selected row; or that is hidden where whole columns show, or while
+;; the panel has no rows, or by the next prompt's.
+(ert-deftest romacs-complete-panel-hides-what-it-leaves-of-the-lines-under-it ()
+  (let ((romacs-layer-glass t) (place nil))
+    (romacs-complete-placement-tests--in-prompt
+      (setq-local romacs-complete-position (lambda () place))
+      (cl-flet ((hidden (left width rows)
+                  (setq place (list left 59 width 57 14 16))
+                  (romacs-complete--prompt-clear-metrics)
+                  (romacs-complete-placement-tests--placed rows)
+                  (alist-get 'romacs-layer-ground parameters)))
+        (should (equal (hidden 16 967 3) '(0 16 17)))
+        (should-not (hidden 16 967 0))
+        (should (equal (hidden 16 900 3) '(0 16 0)))
+        (should-not (hidden 236 528 3))
+        (hidden 16 967 3)
+        (with-temp-buffer
+          (romacs-complete-placement-tests--placed 3)
+          (should-not (alist-get 'romacs-layer-ground parameters)))))))
 
 ;; Defect: under a field typed in large, as over a zoomed page, the candidates are
 ;; of the frame's size, or are cut as their rows are counted so; or the next
