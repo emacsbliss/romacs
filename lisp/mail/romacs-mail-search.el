@@ -472,22 +472,21 @@ tagged TAG; empty clears."
 
 (defun romacs-mail-search-save (name key &optional query)
   "Save QUERY as a saved search NAME, on KEY under the jump (none when empty).
+Refuse an invalid KEY or one that conflicts with another jump or popup control.
 QUERY is this list's as it is when the command starts, or unless given.  It
 persists in the image, as `romacs-option-save' does."
   (interactive (let ((query (romacs-mail-search-state-query romacs-mail-search--state)))
                  (list (read-string "Name: " query)
-                       (let ((key (read-string "Jump key (empty for none): ")))
-                         (unless (or (string-empty-p key) (key-valid-p key))
-                           (user-error "Not a key: %s" key))
-                         key)
+                       (read-string "Jump key (empty for none): ")
                        query))
                romacs-mail-search-mode)
   (require 'romacs-option)
-  (romacs-option-save
-   'romacs-mail-saved-searches
-   (append romacs-mail-saved-searches
-           (list (append (list :name name :query (or query (romacs-mail-search-state-query romacs-mail-search--state)))
-                         (and (not (string-empty-p key)) (list :key key))))))
+  (let* ((entry (append (list :name name :query (or query (romacs-mail-search-state-query romacs-mail-search--state)))
+                        (unless (equal key "") (list :key key))))
+         (searches (append romacs-mail-saved-searches (list entry))))
+    (unless (or (equal key "") (assq entry (cdr (romacs-mail--saved-search-keys searches #'ignore entry))))
+      (user-error "Invalid or unavailable jump key: %s" key))
+    (romacs-option-save 'romacs-mail-saved-searches searches))
   (message "Saved search %s" name))
 
 (defun romacs-mail-search-refresh ()

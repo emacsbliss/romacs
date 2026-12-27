@@ -357,6 +357,18 @@ menu too; the way back is the row above."
 
 ;;; Keys before the command
 
+(ert-deftest romacs-mail-seen-copy-query ()
+  "Quit copies nothing.  Query works directly and under Help's Copy menu."
+  (romacs-mail-seen-tests--eight nil
+    (let ((kill-ring '("untouched")) (interprogram-cut-function nil))
+      (romacs-mail-place-tests--type "c C-g")
+      (should-not (keymap-popup--popup-buffer))
+      (should (equal kill-ring '("untouched")))
+      (dolist (keys '("c q" "? c q"))
+        (setq kill-ring nil)
+        (should-not (romacs-mail-place-tests--type keys))
+        (should (equal kill-ring '("tag:inbox")))))))
+
 (ert-deftest romacs-mail-seen-a-key-before-the-command-sees-nothing ()
   "A menu or a count, typed ahead of a draw that puts another mail at point."
   (dolist (view romacs-mail-place-tests--views)
