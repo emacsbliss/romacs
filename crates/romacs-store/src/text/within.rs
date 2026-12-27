@@ -9,7 +9,7 @@ use crate::tree::Tree;
 
 impl Text {
     /// Insert at a checked character boundary. Prefer one path update,
-    /// falling back to a split and fresh priorities for the inserted tree.
+    /// falling back to a split and a join around the inserted piece.
     pub(crate) fn insert(&mut self, at: usize, piece: &Piece) {
         if piece.is_empty() {
             return;
@@ -84,7 +84,7 @@ mod tests {
         }
         assert_eq!(text.bytes(0..text.len_bytes()), whole.as_slice());
         assert_eq!((text.len_chars(), text.tree.summary().newlines), (whole.len(), 20_000));
-        assert!(text.depth() < 48, "depth {}: the heap order broke", text.depth());
+        assert!(text.depth() < 48, "depth {}: the tree lost balance", text.depth());
     }
 
     /// Keys typed into a full chunk with a snapshot held before each: the
