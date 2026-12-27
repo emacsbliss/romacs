@@ -448,7 +448,7 @@ the session."
           (unless (= start head) (romacs-agent-log-work-toggle head))
           (romacs-sides-jump start))
       (if (equal worker (romacs-agent-log-activity--at-point))
-          (user-error "This subagent has no tool call in this chat")
+          (user-error "This subagent has no linked call to open")
         (goto-char (or (romacs-agent-log-activity--resolve (list worker 0 t))
                        (user-error "That subagent is no longer available")))))))
 

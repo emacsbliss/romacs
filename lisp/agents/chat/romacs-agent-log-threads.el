@@ -143,9 +143,10 @@ something."
         (if (< room 0) (romacs-truncate-head line width)
           (concat (string-trim-right (romacs-truncate-head line room)) dots))))))
 
-(defun romacs-agent-log-threads--title (row)
-  "Thread ROW's title."
-  (or (plist-get row :title) "Delegated thread"))
+(defun romacs-agent-log-threads-title (row &optional fallback)
+  "Title of worker ROW, using FALLBACK or the delegated thread label when blank."
+  (let ((title (plist-get row :title)))
+    (if (string-blank-p (or title "")) (or fallback "Delegated thread") title)))
 
 (defun romacs-agent-log-threads--line-room (width)
   "Room for title and state in WIDTH, leaving three columns between them
@@ -230,7 +231,7 @@ mark says.  At its limit it says until when if that fits COLUMNS."
 
 (defun romacs-agent-log-threads-line (row mark width)
   "Thread ROW's line WIDTH columns wide, after MARK if it is at work."
-  (let* ((title (romacs-agent-log-threads--title row))
+  (let* ((title (romacs-agent-log-threads-title row))
          (state (romacs-agent-log-threads--state row mark (- (romacs-agent-log-threads--line-room width) (string-width title)))))
     (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state (string-width state) width)))
 

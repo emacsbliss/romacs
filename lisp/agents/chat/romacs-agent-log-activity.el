@@ -152,7 +152,7 @@ CELL in batch, model the full inset as two columns."
 right edge, if it says."
   (let* ((group (romacs-agent-log-activity--group row)) (mark (romacs-agent-log-activity--mark row 2))
          (quiet (romacs-working-mark-silent-p mark)) (state (if quiet "Quiet" "Working"))
-         (title (or (plist-get row :title) (cadr (assq group romacs-agent-log-activity--kinds))))
+         (title (romacs-agent-log-threads-title row (cadr (assq group romacs-agent-log-activity--kinds))))
          (doing (or (plist-get row :activity-row) (plist-get row :activity) (if quiet state "")))
          (kept (if (plist-get row :activity) romacs-agent-log-activity--doing-columns (string-width doing))))
     (propertize (romacs-agent-log-threads-row mark title (propertize doing 'face 'romacs-ui-muted) kept
@@ -175,7 +175,7 @@ right edge, if it says."
 
 (defun romacs-agent-log-activity--thread-help (row &optional mark)
   "What hovering thread ROW, marked with MARK, says: all its line may have cut."
-  (let ((name (or (plist-get row :title) "Delegated thread")) (unit (plist-get row :unit)))
+  (let ((name (romacs-agent-log-threads-title row)) (unit (plist-get row :unit)))
     (if unit
         (format "%s · %s (%s)" name unit
                 (substitute-command-keys
@@ -187,7 +187,7 @@ right edge, if it says."
   (let* ((id (romacs-agent-log-threads-id row))
          (key (romacs-agent-log-threads-key row))
          (unit (plist-get row :unit))
-         (name (or (plist-get row :title) "Delegated thread"))
+         (name (romacs-agent-log-threads-title row))
          (icon (propertize (or (romacs-icon 'romacs) (romacs-agent-glyph 'romacs)) 'face 'romacs-agent-log-note))
          (slot (romacs-agent-log-activity--slot row))
          (prefix (concat slot icon " "))
@@ -246,9 +246,9 @@ the TITLE of one without any.")
         (and actions (get-text-property (pos-bol) 'romacs-agent-log-round-action)))))
 
 (defun romacs-agent-log-activity--title-at (start)
-  "Where the worker title on the line beginning at START begins, or nil."
+  "Where the worker title begins on the current line from START, or nil."
   (and (get-text-property start 'romacs-agent-log-worker)
-       (next-single-property-change start 'romacs-agent-log-thread-title)))
+       (text-property-any start (pos-eol) 'romacs-agent-log-thread-title t)))
 
 (defun romacs-agent-log-activity--before ()
   "Note the worker or round action at point, for `romacs-agent-log-activity--rest'."

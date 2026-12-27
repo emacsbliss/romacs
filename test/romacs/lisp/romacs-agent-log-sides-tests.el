@@ -328,6 +328,51 @@
               "{\"type\":\"system\",\"subtype\":\"task_started\",\"task_type\":\"local_agent\",\"task_id\":\"tk\",\"tool_use_id\":\"measure\",\"description\":\"Measure\"}"
               "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"measure\",\"content\":\"report\"}]}}"))))
 
+(defun romacs-agent-log-sides-tests--launch-agent (id description)
+  "A Claude Agent call with ID and DESCRIPTION."
+  (let* ((out (car (romacs-agent-log-sides-tests--launch 'claude)))
+         (message (gethash "message" out))
+         (tool (aref (gethash "content" message) 0)))
+    (puthash "id" (concat "message-" id) message)
+    (puthash "id" id tool)
+    (puthash "description" description (gethash "input" tool))
+    out))
+
+(ert-deftest romacs-agent-log-sides-stop-on-unnamed-workers ()
+  "Motion in either direction and RET must reach the first worker, even without a title."
+  (dolist (name '("" " \t "))
+    (dolist (native '(t nil))
+      (romacs-agent-log-tests--with
+        (save-window-excursion
+          (switch-to-buffer (current-buffer))
+          (draw :type 'input :text "Inspect")
+          (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+                (romacs-agent-event-functions '(romacs-agent-ui-track-workers romacs-agent-log-draw))
+                (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+                (romacs-agent-ui--children-timer 'coalesced)
+                rows)
+            (cl-loop for id in '("alpha" "bravo") for title in (list name "Named") for i from 1 do
+                     (if native
+                         (let ((out (romacs-agent-log-sides-tests--launch-agent id title)))
+                           (romacs-agent--record session (romacs-mcp--object "seq" i "t" i "out" out))
+                           (push (romacs-agent-ui-worker session id) rows))
+                       (let ((child (romacs-agent--make :id id :title title :state 'running :created i :input-seq 1 :last-time i)))
+                         (puthash id child romacs-agent--sessions)
+                         (push (romacs-agent-ui--child-row child) rows))))
+            (setf (romacs-agent-round-at session) 1
+                  (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) rows))
+            (romacs-agent-log--activity-refresh)
+            (dolist (key '("C-n" "C-p"))
+              (romacs-agent-log-sides-tests--find (if (equal key "C-p") "Named" (if native "Subagents" "Threads")))
+              (execute-kbd-macro (kbd key))
+              (should (equal (romacs-agent-log-activity--at-point) (if native "alpha" '(session . "alpha"))))
+              (should (looking-at-p (if native "Subagent" "Delegated thread")))
+              (let (opened)
+                (cl-letf (((symbol-function 'romacs-agent-show) (lambda (child) (setq opened (romacs-agent-id child)))))
+                  (execute-kbd-macro (kbd "RET")))
+                (if native (should (= (point) (romacs-agent-log-call-start (romacs-agent-log--block "alpha"))))
+                  (should (equal opened "alpha")))))))))))
+
 (defun romacs-agent-log-sides-tests--start (session driver)
   "Draw a real launch on SESSION, alongside a delegated thread."
   (let ((romacs-agent-event-functions '(romacs-agent-ui-track-workers romacs-agent-log-draw))
@@ -424,7 +469,8 @@
           (let ((card (romacs-agent-log-sides-tests--card "Audit changes")))
             (should card)
             (let ((at (point)))
-              (should-error (call-interactively (key-binding (kbd "RET"))) :type 'user-error)
+              (let ((err (should-error (call-interactively (key-binding (kbd "RET"))) :type 'user-error)))
+                (should (equal (cadr err) "This subagent has no linked call to open")))
               (should (= (point) at)))
             (should-not (get-text-property (point) 'pointer))
             (should-not (keymap-lookup (get-text-property (point) 'keymap) "<mouse-1>"))
