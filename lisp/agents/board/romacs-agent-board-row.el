@@ -299,7 +299,7 @@ TONE marks a request or failure.  A result keeps its review label."
                                      (romacs-agent-board--cut label (max 1 (- room 4))))))
          (left (romacs-agent-board--cut main (max 1 (- room (string-width (or suffix ""))))))
          (line (romacs-agent-board--align-right (concat romacs-agent-board--indent left suffix) right width t)))
-    (if (or tone (not (eq left main)) (not (equal right project)))
+    (if (or (not (eq left main)) (not (equal right project)))
         (propertize line 'help-echo (substring-no-properties (concat main suffix " · " project)))
       line)))
 
