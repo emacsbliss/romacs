@@ -72,9 +72,35 @@ With a prefix, limit to errors and warnings.  See `flymake-wrap-around'."
      (define-key map (kbd "p") #'previous-error-this-buffer-no-select))
     map))
 
+(defvar-local romacs-problems--list-refresh nil
+  "Nil for current rows, t for a dirty hidden list, or its refresh timer.")
+
+(defun romacs-problems--cancel-list-refresh ()
+  (when (timerp romacs-problems--list-refresh)
+    (cancel-timer romacs-problems--list-refresh))
+  (setq romacs-problems--list-refresh nil))
+
+(defun romacs-problems--ensure-list (&optional window)
+  "Read pending changes before use or when WINDOW starts showing this list.
+Both the outgoing and incoming buffers receive a window change."
+  (when (and romacs-problems--list-refresh
+             (or (not window) (and (window-live-p window) (eq (window-buffer window) (current-buffer)))))
+    (revert-buffer)))
+
+(defun romacs-problems--refresh-visible (listing)
+  "Refresh LISTING after a burst unless it has since been hidden."
+  (when (buffer-live-p listing)
+    (with-current-buffer listing
+      (setq romacs-problems--list-refresh t)
+      (when (get-buffer-window listing t)
+        (romacs-problems--ensure-list)))))
+
 (defun romacs-problems-show-diagnostic (pos &optional other-window)
   "Preview the source of the problem listed at POS."
   (interactive (list (point) t))
+  (let ((at-point (= pos (point))))
+    (romacs-problems--ensure-list)
+    (when at-point (setq pos (point))))
   (let* ((listing (current-buffer))
          (problem (or (romacs-problems--listed (tabulated-list-get-id pos) :diagnostic)
                       (user-error "Nothing at point")))
@@ -195,6 +221,7 @@ Return `romacs-problems--listed'."
 
 (defun romacs-problems--read-list ()
   "List the saved project or source buffer."
+  (romacs-problems--cancel-list-refresh)
   (if romacs-problems--project
       (romacs-problems--rows (romacs-problems-project-diagnostics romacs-problems--project)
                              (project-root romacs-problems--project))
@@ -209,6 +236,7 @@ Return `romacs-problems--listed'."
 N is an integer representing how many errors to move.
 If RESET is non-nil, return to the beginning of the errors before
 moving."
+  (romacs-problems--ensure-list)
   (let ((line (if reset 0 flymake-current-diagnostic-line))
         (total-lines (count-lines (point-min) (point-max))))
     (goto-char (point-min))
@@ -290,7 +318,11 @@ take precedence over them.")
   "Flymake diagnostics"
   "A mode for listing Flymake diagnostics in a project."
   :interactive nil
-  (romacs-problems--setup-list))
+  (romacs-problems--setup-list)
+  (add-hook 'window-buffer-change-functions #'romacs-problems--ensure-list nil t)
+  (add-hook 'pre-command-hook #'romacs-problems--ensure-list nil t)
+  (add-hook 'kill-buffer-hook #'romacs-problems--cancel-list-refresh nil t)
+  (add-hook 'change-major-mode-hook #'romacs-problems--cancel-list-refresh nil t))
 
 (cl-defun romacs-problems-project-diagnostics (&optional (project (project-current)))
   "Get all known relevant diagnostics for PROJECT."
@@ -339,19 +371,27 @@ take precedence over them.")
                         (window-height . romacs-problems--fit-window))))))
 
 (defun romacs-problems--refresh-lists (buffer &optional changed files)
-  "Refresh open lists for BUFFER, CHANGED mark buffers or list-only FILES."
+  "Update lists for BUFFER, CHANGED mark buffers or list-only FILES.
+One report can change marks in several buffers.  Coalesce those and
+subsequent reports for the same project until its list is needed."
   (dolist (probe (buffer-list))
     (with-current-buffer probe
-      (when (or (and romacs-problems--source-buffer
-                     (or (eq buffer romacs-problems--source-buffer)
-                         (memq romacs-problems--source-buffer changed)))
-                (and romacs-problems--project
-                     (if files
-                         (let ((root (expand-file-name (project-root romacs-problems--project))))
-                           (seq-some (lambda (path) (string-prefix-p root path)) files))
-                       (let ((members (project-buffers romacs-problems--project)))
-                         (or (memq buffer members) (seq-intersection changed members #'eq))))))
-        (with-demoted-errors "Cannot update problem list: %S" (revert-buffer))))))
+      (cond
+       ((and romacs-problems--source-buffer
+             (or (eq buffer romacs-problems--source-buffer)
+                 (memq romacs-problems--source-buffer changed)))
+        (with-demoted-errors "Cannot update problem list: %S" (revert-buffer)))
+       ((and romacs-problems--project
+             (not romacs-problems--list-refresh)
+             (if files
+                 (let ((root (expand-file-name (project-root romacs-problems--project))))
+                   (seq-some (lambda (path) (string-prefix-p root path)) files))
+               (let ((members (project-buffers romacs-problems--project)))
+                 (or (memq buffer members) (seq-intersection changed members #'eq)))))
+        (setq romacs-problems--list-refresh
+              (if (get-buffer-window probe t)
+                  (run-at-time 0 nil #'romacs-problems--refresh-visible probe)
+                t)))))))
 
 (defun romacs-problems-set-list-only (file problems)
   "List PROBLEMS for FILE until a checker reports for its buffer.

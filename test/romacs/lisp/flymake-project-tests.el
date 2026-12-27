@@ -43,5 +43,41 @@
     (should (equal (flymake--lookup-type-property type 'flymake-type-name) "warning"))
     (should (= (flymake--severity type) (warning-numeric-level :warning)))))
 
+(ert-deftest flymake-project-next-error-reads-a-burst-of-checks ()
+  "Checks across buffers leave one project rebuild for next-error."
+  (save-window-excursion
+    (let* ((dir (file-name-as-directory (make-temp-file "checks" t)))
+           (default-directory dir)
+           (sources nil) (rebuilds 0)
+           (flymake-start-on-flymake-mode nil))
+      (unwind-protect
+          (with-temp-buffer
+            (flymake-project-diagnostics-mode)
+            (setq romacs-problems--project (cons 'transient default-directory))
+            (dotimes (i 8)
+              (push (generate-new-buffer "checked") sources)
+              (with-current-buffer (car sources)
+                (insert "abc")
+                (setq buffer-file-name (expand-file-name (format "%d.c" i)))
+                (setq-local trusted-content :all
+                            flymake-diagnostic-functions
+                            (list (lambda (report &rest _)
+                                    (funcall report (list (flymake-make-diagnostic
+                                                           (current-buffer) 2 3 :error "check"))))))
+                (flymake-mode 1)))
+            (revert-buffer)
+            (add-hook 'tabulated-list-revert-hook (lambda () (cl-incf rebuilds)) nil t)
+            (dolist (source sources)
+              (with-current-buffer source (flymake-start)))
+            (should (zerop rebuilds))
+            (let ((next-error-last-buffer (current-buffer)))
+              (next-error 1 t)
+              (should (memq (window-buffer) sources))
+              (should (= (window-point) 2))
+              (should (= rebuilds 1))
+              (should (= (length tabulated-list-entries) (length sources)))))
+        (mapc #'kill-buffer sources)
+        (delete-directory dir)))))
+
 (provide 'flymake-project-tests)
 ;;; flymake-project-tests.el ends here

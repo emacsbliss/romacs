@@ -186,22 +186,54 @@ Said again the same, both keep their overlays."
              (eglot--flymake-report-push+pulled :force t)
              (should (equal '("pulled") (marked))))))))))
 
+(defun eglot-diagnostics-tests--batch (server uris diagnostics)
+  "Have SERVER push DIAGNOSTICS for each of URIS without yielding."
+  (dolist (uri uris)
+    (eglot-handle-notification server 'textDocument/publishDiagnostics :uri uri :diagnostics diagnostics)))
+
+(defun eglot-diagnostics-tests--show (buffer)
+  "Show BUFFER and run the window notifications redisplay would send."
+  (switch-to-buffer buffer)
+  (romacs--run-window-change-functions))
+
 (ert-deftest eglot-push-refreshes-an-open-project-list ()
-  "A push to an unvisited file changes the open list without a mark change."
+  "A burst refreshes a shown project once, a hidden one when shown."
   (eglot-diagnostics-tests--call-with-env
    (lambda (dir server project _visit-file)
-     (let ((uri (eglot-path-to-uri (expand-file-name "new.rs" dir))))
-       (with-temp-buffer
-         (setq default-directory dir)
-         (flymake-project-diagnostics-mode)
-         (setq romacs-problems--project project)
-         (revert-buffer)
-         (eglot-handle-notification
-          server 'textDocument/publishDiagnostics :uri uri
-          :diagnostics (vector (eglot-diagnostics-tests--make-diag "missing item")))
-         (should (string-match-p "missing item" (buffer-string)))
-         (eglot-handle-notification server 'textDocument/publishDiagnostics :uri uri :diagnostics [])
-         (should (zerop (buffer-size))))))))
+     (let ((uris (cl-loop for i below 12 collect (eglot-path-to-uri (expand-file-name (format "%d.rs" i) dir))))
+           (diags (vector (eglot-diagnostics-tests--make-diag "missing item")))
+           (other (current-buffer)) (listing (generate-new-buffer "project problems"))
+           (rebuilds 0) timer)
+       (save-window-excursion
+         (unwind-protect
+             (with-current-buffer listing
+               (flymake-project-diagnostics-mode)
+               (setq romacs-problems--project project)
+               (revert-buffer)
+               (add-hook 'tabulated-list-revert-hook (lambda () (cl-incf rebuilds)) nil t)
+               (eglot-diagnostics-tests--batch server uris diags)
+               (should (zerop rebuilds))
+               (eglot-diagnostics-tests--show listing)
+               (should (= rebuilds 1))
+               (should (= (length tabulated-list-entries) (length uris)))
+               (should (string-match-p "missing item" (buffer-string)))
+               (eglot-diagnostics-tests--batch server uris [])
+               (should (= rebuilds 1))
+               (timer-event-handler romacs-problems--list-refresh)
+               (should (= rebuilds 2))
+               (should (zerop (buffer-size)))
+               (eglot-diagnostics-tests--batch server uris diags)
+               (setq timer romacs-problems--list-refresh)
+               (eglot-diagnostics-tests--show other)
+               (timer-event-handler timer)
+               (should (= rebuilds 2))
+               (eglot-diagnostics-tests--show listing)
+               (should (= rebuilds 3))
+               (eglot-diagnostics-tests--batch server uris [])
+               (setq timer romacs-problems--list-refresh)
+               (should (memq timer timer-list)))
+           (kill-buffer listing))
+         (should-not (memq timer timer-list)))))))
 
 (provide 'eglot-diagnostics-tests)
 ;;; eglot-diagnostics-tests.el ends here
