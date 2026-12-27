@@ -1213,6 +1213,18 @@ the one that took its number has its own.")
           (run-hooks 'window-configuration-change-hook)
           (should (= drawn 2)))))))
 
+;; Defect: each of two windows has the message cut to itself, the last one winning.
+(ert-deftest romacs-mail-show-is-cut-to-its-narrowest-window ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (set-window-buffer nil (current-buffer))
+      (let* ((narrow (split-window nil 30 t)) (wide (next-window narrow)))
+        (when (< (window-body-width wide) (window-body-width narrow)) (cl-rotatef wide narrow))
+        (dolist (window (list wide narrow))
+          (with-selected-window window
+            (should (= (romacs-mail-show--window-width) (max 20 (- (window-max-chars-per-line narrow) 4))))))))))
+
 (ert-deftest romacs-mail-test-materialized-search-refreshes-on-changed ()
   "Materialized search buffers re-run `search' with `replace' on `changed'."
   (let ((search-calls nil))

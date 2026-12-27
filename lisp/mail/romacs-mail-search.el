@@ -132,7 +132,7 @@ list is shown."
   "Draw what is as wide as this list's windows are, or as large: its field, what
 is said without rows and, when they are cut to other columns, its rows."
   (romacs-mail-search--draw-field)
-  (when (or (romacs-mail-search--none-p) (and romacs-mail-search--source (romacs-mail-search--misfit-p)))
+  (when (and (or romacs-mail-search--source (romacs-mail-search--none-p)) (romacs-mail-search--misfit-p))
     (romacs-list-rows-redraw)))
 
 (defun romacs-mail-search--reach-field ()

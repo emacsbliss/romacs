@@ -502,13 +502,15 @@ nil when WINDOW has none."
     (should (= (nth 1 (aref tabulated-list-format 0)) 11))
     (should (= (nth 1 (aref tabulated-list-format 1)) 6))))
 
-;; Defect: columns a table has room for are cut off by its mode's page.
+;; Defects: columns a table has room for are cut off by its mode's page; a column
+;; once wide keeps the page wide after it was narrowed.
 (ert-deftest romacs-list-tabulated-page-holds-its-columns ()
   (with-temp-buffer
     (let ((romacs-page-defaults t)) (tabulated-list-mode))
     (setq tabulated-list-entries nil)
     (pcase-dolist (`(,format ,page) '(([("Name" 30 t) ("About" 0 nil)] 120)
-                                      ([("Name" 90 t :pad-right 4) ("Size" 20 nil) ("About" 0 nil)] 175)))
+                                      ([("Name" 90 t :pad-right 4) ("Size" 20 nil) ("About" 0 nil)] 175)
+                                      ([("Name" 50 t) ("About" 0 nil)] 120)))
       (setq tabulated-list-format format)
       (dotimes (_ 2) (tabulated-list-print))
       (should (= romacs-measure page)))

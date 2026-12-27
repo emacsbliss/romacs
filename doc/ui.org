@@ -837,8 +837,8 @@ A file can also set =romacs-measure= as a local variable.
 Org fits displayed tables to the page.  Wide Markdown source rows wrap
 like other text.  Use the buffer setting above for more room while editing.
 A window as wide as its frame, alone or in a stack, centres the page to
-the pixel.  With another window beside it, even a side window, its text
-takes all the room it has.  =window-full-width-p= tells which windows
+the pixel.  With another window beside it, even a side window, or in a
+child frame, which is sized to its text, the text takes all the room it has.  =window-full-width-p= tells which windows
 centre.  A click in the space on either side places point or selects on
 the adjacent row.  The row's links, buttons and keymaps stop at its edge.
 =window-margins= still answers the widths the window was given.

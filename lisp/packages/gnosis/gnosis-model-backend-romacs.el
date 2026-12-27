@@ -529,7 +529,7 @@ display highlight, not a grading rule.  Errors and quits free the model."
          model attached)
     (unwind-protect
         (with-current-buffer buffer
-          (unless inline (special-mode))
+          (unless inline (special-mode) (romacs-set-page-default nil))
           (setq model (romacs-model-create
                        :meshes meshes :view view :width size :height size
                        :callback (lambda (handle event data)

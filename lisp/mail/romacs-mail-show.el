@@ -100,9 +100,10 @@ a bad-signature warning gets priority."
               (propertize (format " %d" att-count) 'face 'romacs-mail-count)))))
 
 (defun romacs-mail-show--window-width ()
-  "Return target column width for fitting message header strips."
-  (let ((win (get-buffer-window (current-buffer))))
-    (max 20 (- (if win (window-body-width win) (frame-width)) 4))))
+  "Return target column width for fitting message header strips: that of the
+narrowest window, as all show the same text."
+  (let ((windows (get-buffer-window-list nil nil t)))
+    (max 20 (- (if windows (apply #'min (mapcar #'window-max-chars-per-line windows)) (frame-width)) 4))))
 
 (defun romacs-mail-show--build-header-line (msg expanded sig-status sig-info max-w)
   "Build a single-line header strip for MSG fitting inside MAX-W columns.
@@ -734,6 +735,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
   (romacs-set-page-default romacs-mail-find-measure)
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
   (add-hook 'window-configuration-change-hook #'romacs-mail-show--resized nil t)
+  (add-hook 'text-scale-mode-hook #'romacs-mail-show--resized nil t)
   (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start romacs-mail-point-keep-function #'romacs-mail-desktop-keep-place)
   (romacs-mail-point-guard #'romacs-mail-show--at-point))
 

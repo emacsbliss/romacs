@@ -483,11 +483,11 @@ another buffer now runs the list's window hooks too."
     (and (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'romacs-list-mode) buffer)))
 
 (defun romacs-list--shown-in (window)
-  "Bring the list up to date as WINDOW shows it: it was not followed hidden."
-  (when-let* ((buffer (romacs-list--in window))
-              ;; The buffer it showed runs the hook too.
-              ((eq buffer (current-buffer))))
-    (funcall (or romacs-list-shown-function romacs-list-redraw-function))))
+  "Bring the list up to date as WINDOW shows it: it was not followed hidden.
+The list WINDOW showed until now, whose hook this is too, is fitted to the
+windows left to it, on other frames also."
+  (cond ((not (eq (window-buffer window) (current-buffer))) (romacs-list--rearranged))
+        ((romacs-list--in window) (funcall (or romacs-list-shown-function romacs-list-redraw-function)))))
 
 (defun romacs-list-fit ()
   "Draw the list again unless it was drawn for the columns it has."
