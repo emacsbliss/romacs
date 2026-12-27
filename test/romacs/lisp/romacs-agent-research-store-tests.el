@@ -46,19 +46,23 @@
       (should (equal (romacs-agent-research-store-tests--rows root) rows)))))
 
 (ert-deftest romacs-agent-research-store-busy-and-uncommitted-tail ()
-  "A held writer admits no publication.  A published tail survives a lost commit."
+  "A busy correction publishes nothing.  A published tail survives a lost commit."
   (ert-with-temp-directory root :suffix "-research"
     (let* ((request romacs-agent-research-store-tests--finding)
            (next (plist-put (copy-sequence request) :kind "decision"))
            (first (romacs-agent-research-store-tests--write root request))
+           (correction (append request (list :supersedes (plist-get first :id))))
            (directory (romacs-agent-research-store-tests--directory root))
            (db (sqlite-open (expand-file-name "index.sqlite" directory))))
       (unwind-protect
           (progn
-            (sqlite-execute db "BEGIN IMMEDIATE")
-            (should-error (romacs-agent-research-store-tests--write root next) :type 'user-error)
-            (should (= (length (directory-files directory nil "json$")) 1))
-            (sqlite-execute db "ROLLBACK")
+            (dolist (begin '("BEGIN IMMEDIATE" "BEGIN"))
+              (sqlite-execute db begin)
+              (should (sqlite-select db "SELECT id FROM entries"))
+              (should-error (romacs-agent-research-store-tests--write root correction) :type 'user-error)
+              (sqlite-execute db "ROLLBACK")
+              (should (= (length (directory-files directory nil "json$")) 1))
+              (should (equal (romacs-agent-research-store-tests--write root request) first)))
             (let ((result (romacs-agent-research-store-tests--write root next "agy")))
               (should-not (equal first result))
               (sqlite-execute db "DELETE FROM entries WHERE seq=2")
@@ -114,6 +118,7 @@
   (ert-with-temp-directory root :suffix "-research"
     (let ((request romacs-agent-research-store-tests--finding))
       (dolist (change (list '(:kind "note") '(:evidence "\r \n\t") '(:text 42)
+                            '(:text "\u2003") '(:evidence "\u00a0\u2028\u3000")
                             (list :text (make-string 8193 ?α)) (list :text (unibyte-string 255))
                             '(:supersedes nil) (list :supersedes (make-string 64 ?A))
                             '(:session "forged")))
