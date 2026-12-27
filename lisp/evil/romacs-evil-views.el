@@ -99,10 +99,11 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
   "<remap> <romacs-mail-show-help>" #'romacs-mode-menu)
 
 (defvar-keymap romacs-evil-views-page-map
-  :doc "Navigation over what is on a page (`h'/`j'/`k'/`l' and `G')."
+  :doc "Navigation over what is on a page (`h'/`j'/`k'/`l', `$' and `G')."
   :parent romacs-evil-views-bottom-map
   "h" #'backward-char
-  "l" #'forward-char)
+  "l" #'forward-char
+  "$" #'move-end-of-line)
 
 (defvar-keymap romacs-evil-views-mail-home-map
   :doc "Mail's home, a page with saved search on `J'.

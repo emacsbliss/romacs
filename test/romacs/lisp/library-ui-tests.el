@@ -1193,7 +1193,7 @@ ends with what can go."
       (should (equal (substring-no-properties (library-ui-results--place item nil)) "lesson 12 · 10:00")))))
 
 (ert-deftest library-ui-home-with-evil-keys ()
-  "`l' goes to the next card and `G' to the last stop."
+  "`l' goes to the next card, `$' to the last one and `G' to the last stop."
   (unwind-protect
       (progn
         (romacs-set-editing-style 'vim)
@@ -1201,6 +1201,9 @@ ends with what can go."
           (let ((first (library-ui-tests--selected)))
             (library-ui-tests--keys "l")
             (should-not (equal first (library-ui-tests--selected))))
+          (library-ui-tests--keys "$")
+          (should (equal (romacs-page-selected-name)
+                         (take 2 (car (last (seq-filter (lambda (item) (eq (car item) 'continue)) (romacs-page-items)))))))
           (library-ui-tests--keys "G")
           (should (equal (romacs-page-selected-name) (take 2 (car (last (romacs-page-items))))))
           (should (eq (car (romacs-page-selected-name)) 'manuals))))

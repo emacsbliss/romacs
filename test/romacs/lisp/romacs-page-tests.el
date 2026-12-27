@@ -105,6 +105,15 @@ MARK is the bar of a row in a card, or whether another is outlined."
         (should (save-excursion (goto-char beg) (search-forward "+2 more" end t)))
         (should-not (text-property-not-all end (point-max) 'romacs-tiles nil))))))
 
+;; Defect: to what more there is, as many keys as there are rows and columns.
+(ert-deftest romacs-page-goes-to-the-ends-of-a-section ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'links '(1 "17") '(2 "8") '(3 "3")) (romacs-page-tests--chips "ash" "elm"))
+    (cl-flet ((go (keys) (execute-kbd-macro (kbd keys)) (romacs-page-selected-name)))
+      (should (equal (go "TAB C-e") '(links (more))))
+      (should (equal (go "C-e") '(links (more))))
+      (should (equal (go "C-a") '(links 1)))
+      (should (equal (go "C-a") '(links 1))))))
+
 ;; Defects: a link whose name takes the room of its count; a card that is cut
 ;; and says nowhere what it is; how far it is, only as a light.
 (ert-deftest romacs-page-tiles-say-all-of-what-they-cut ()
@@ -415,9 +424,6 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'execute-kbd-macro (kbd "C-u 3 <backtab>")) '(days 1)))
       (should (equal (go #'romacs-page-last) '(trees "elm")))
       (should (equal (go #'romacs-page-left 1) '(trees "ash")))
-      ;; To the ends of a section, and no further.
-      (should (equal (go #'execute-kbd-macro (kbd "C-e C-e")) '(trees "elm")))
-      (should (equal (go #'execute-kbd-macro (kbd "C-a C-a")) '(trees "ash")))
       ;; Wherever else point is put, the next is selected, else the last.
       (should (equal (go #'goto-char (point-min)) '(days 1)))
       (should (equal (go #'goto-char (point-max)) '(trees "elm"))))
