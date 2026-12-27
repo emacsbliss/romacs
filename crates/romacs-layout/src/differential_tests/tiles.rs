@@ -66,11 +66,11 @@ fn selection_uses_the_slot_without_changing_the_letters() {
     use romacs_layout_input::{BoxRoom, Extent, Moves};
     let mut engine = crate::test_fonts::engine();
     let mut page = plain("One note Two\n");
-    page.chrome = Default::default();
+    page.chrome = super::WindowChrome::default();
     page.width = 580;
     let shape = StripShape {
         columns: 3, rows: 2, pad: Sides { left: 7, right: 7, top: 4, bottom: 5 }, gap: 20, below: 12,
-        tiles: vec![vec![0..3, 4..8], Vec::from([9..12])],
+        tiles: vec![vec![0..3, 4..8], std::iter::once(9..12).collect()],
     };
     page.strips.push(Strip { start: 0, shape: shape.into() });
     let render = |page, engine: &mut crate::LayoutEngine| engine.layout_frame(&std::rc::Rc::new(frame(vec![page])), 1, None).unwrap();
@@ -83,8 +83,7 @@ fn selection_uses_the_slot_without_changing_the_letters() {
     assert_eq!(before.glyph_list(), after.glyph_list());
     assert_eq!(after.blocks.len(), 1);
     let slot = after.blocks[0].bounds;
-    assert_eq!((slot.x, slot.width), (200.0, 180.0));
-    assert_eq!(slot.height, ends[0].rows[0].height - 12.0);
+    assert_eq!((slot.x, slot.width, slot.height), (200.0, 180.0, ends[0].rows[0].height - 12.0));
 }
 
 /// Sample every horizontal pixel in both bands. In particular a click
