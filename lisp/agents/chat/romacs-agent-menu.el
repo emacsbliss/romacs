@@ -122,7 +122,7 @@ saying so when it settled since.")
 and its id, which makes the line its own whatever the titles."
   (let ((state (assq (romacs-agent-log-threads-key row) romacs-agent-log-threads-states))
         (id (romacs-agent-log-threads-id row)))
-    (concat (romacs-agent-glyph (nth 1 state)) " " (or (plist-get row :title) "Delegated thread") "  "
+    (concat (romacs-agent-glyph (nth 1 state)) " " (romacs-agent-log-threads-title row) "  "
             (propertize (or (romacs-agent-log-threads-label row) "Done") 'face 'shadow) "  "
             (propertize (romacs-agent--short id) 'face 'shadow))))
 

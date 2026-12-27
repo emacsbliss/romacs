@@ -294,7 +294,7 @@ Except for Lisp syntax this is the same as `reb-regexp'.")
 
 (defun reb-mode-common ()
   "Setup functions common to functions `reb-mode' and `reb-lisp-mode'."
-
+  (setq-local romacs-measure nil)
   (setq	reb-mode-string  ""
 	reb-valid-string ""
 	mode-line-buffer-identification

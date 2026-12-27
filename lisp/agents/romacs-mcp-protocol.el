@@ -201,7 +201,7 @@ romacs_eval (Elisp in the session). Others: buffers and files \
 (romacs_send_keys, romacs_wait_idle); options (romacs_option_*); agents \
 (romacs_delegate_task, romacs_task_*, romacs_orchestrator_capabilities); restart \
 (romacs_restart*, romacs_call_outcome); development (romacs_lint, romacs_dev_*, romacs_live_*); \
-gnosis (gnosis_*); mail (mail_*); terminals (term_*). romacs_help lists them all, one line \
+research (romacs_research_*); gnosis (gnosis_*); mail (mail_*); terminals (term_*). romacs_help lists them all, one line \
 each; with a query it answers from the Romacs manual."
   "What an MCP client is told at initialization: the entry points and the
 tools' groups, short, since every session pays for it.")
