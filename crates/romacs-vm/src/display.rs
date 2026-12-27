@@ -257,6 +257,7 @@ impl DisplayState {
     /// what a layout found is this process's (`world_quiescent`).
     pub(crate) fn laid_empty(&self) -> bool {
         self.laid.is_empty() && self.walks.is_empty()
+            && self.shown.values().all(|shown| matches!(shown.band.clicks, bands::Clicks::Empty))
     }
     /// A layout record of no window: what an image must refuse.
     #[cfg(test)]
@@ -340,7 +341,8 @@ impl DisplayState {
     pub(super) fn painted_rows(&mut self, end: &romacs_layout_input::WindowEnd, byte: usize) {
         let base = self.base(end.id);
         let segments = self.segments.get(&end.id).cloned();
-        if let Some(shown) = self.shown.get(&end.id) && !shown.mini {
+        if let Some(shown) = self.shown.get_mut(&end.id) && !shown.mini {
+            shown.band.clicks.painted();
             self.laid.insert(end.id, (shown.key.clone(), laid(end, byte, base, shown.len, shown.at_zv, segments.as_deref())));
         }
     }
