@@ -282,13 +282,13 @@ text of WINDOW gets another size.  Returns a function that ends this."
 (defun romacs-ui-field-previous (n)
   "Put the Nth text before this one in the history here, the cursor after it:
 what is found for it shows, not what its start may be completed to."
-  (interactive "p")
+  (interactive "p" minibuffer-mode)
   (previous-history-element n)
   (goto-char (point-max)))
 
 (defun romacs-ui-field-next (n)
   "Put the Nth text after this one in the history here, the cursor after it."
-  (interactive "p")
+  (interactive "p" minibuffer-mode)
   (next-history-element n)
   (goto-char (point-max)))
 
