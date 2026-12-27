@@ -24,7 +24,6 @@ parents names of mails (`romacs-mail-name-rows').")
 (defvar-local romacs-mail-tree--narrowed nil
   "Non-nil when a filter or a sender chose the rows shown.
 What is asked for since does not count until it is drawn.")
-(defvar-local romacs-mail-tree--snippets nil "Snippets by mail, sent after rows and kept across refetches.")
 (defvar-local romacs-mail-tree--truncated nil "Non-nil when the thread was truncated to its first rows.")
 (defvar-local romacs-mail-tree--cut nil "`romacs-mail-tree--truncated' as it was when the rows were drawn.")
 (defvar-local romacs-mail-tree--places nil "Each shown row's `romacs-mail-tree-place', as `romacs-mail-tree--visible'.")
@@ -329,24 +328,32 @@ its graph drawn at its one of PLACES."
          (char-px (and (display-graphic-p) (default-font-width)))
          (buffer (current-buffer)) (rows romacs-mail-tree--rows)
          (collapsed romacs-mail-tree--collapsed) (context romacs-mail-tree--context)
-         (ctx (list :now (float-time) :narrow narrow :room room :char-px char-px
-                    :step (romacs-mail-tree--step places (* room (or char-px 8)))
-                    :searching (romacs-mail-tree--searching-p) :terms (romacs-mail-tree--marked-terms)
-                    :found (romacs-mail-tree--found) :common (plist-get (romacs-mail-tree--thread-summary) :common)
-                    :root (and (> (length rows) 0) (gethash "id" (aref rows 0))))))
+         (base (list :narrow narrow :room room :char-px char-px
+                     :step (romacs-mail-tree--step places (* room (or char-px 8)))
+                     :searching (romacs-mail-tree--searching-p) :terms (romacs-mail-tree--marked-terms)
+                     :found (romacs-mail-tree--found)
+                     :root (and (> (length rows) 0) (gethash "id" (aref rows 0)))))
+         (batch nil))
     (lambda (i)
       (with-current-buffer buffer
         (let* ((row (aref visible i)) (id (gethash "id" row))
+               (summary (romacs-mail-tree--thread-summary))
                (n (and collapsed (gethash id collapsed) (romacs-mail-tree--fold-count romacs-mail-tree--rows id))))
-          (romacs-mail-tree--format-row row ctx (aref places i) (and n (> n 0) n) (gethash id context)))))))
+          ;; An in-place refetch keeps this formatter but replaces the summary.
+          (unless (eq summary (car batch))
+            (setq batch (cons summary `(:now ,(float-time) :common ,(plist-get summary :common) ,@base))))
+          (romacs-mail-tree--format-row row (cdr batch) (aref places i) (and n (> n 0) n) (gethash id context)))))))
 
-(defun romacs-mail-tree--fill-snippets (by-id)
-  "Give the rows of BY-ID the snippets this tree has."
-  (when romacs-mail-tree--snippets
-    (maphash (lambda (id text)
-               (when-let* ((row (gethash id by-id)))
-                 (puthash "snippet" text row)))
-             romacs-mail-tree--snippets)))
+(defun romacs-mail-tree--update-snippets (by-id snippets)
+  "Apply SNIPPETS to rows in BY-ID and return the names of changed mails."
+  (let (changed)
+    (maphash (lambda (name text)
+               (when-let* ((row (gethash name by-id))
+                           ((not (equal text (gethash "snippet" row)))))
+                 (puthash "snippet" text row)
+                 (push name changed)))
+             snippets)
+    changed))
 
 (defvar-local romacs-mail-tree--width nil "Last window column width laid out for this tree.")
 
