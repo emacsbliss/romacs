@@ -956,6 +956,29 @@ cursor is on."
       (should (equal (library-ui-tests--result-count) (list count)))
       (library-ui-tests--keys "DEL"))))
 
+;; Defects: Home is laid out for one of its windows, or drawn again as they get
+;; other widths; or one more item has more than its counts written.
+(ert-deftest library-ui-home-is-one-text-for-all-windows ()
+  (library-ui-tests--with (append (library-ui-tests--books 12 :opened 100.0 :tags '("shells" "tides"))
+                                  '(("demo:film" "Film" :type film :tags ("tides"))))
+    (let ((whole (buffer-string)) (changes nil))
+      (add-hook 'after-change-functions (lambda (beg end _) (push (buffer-substring-no-properties beg end) changes)) nil t)
+      (split-window-right 40)
+      (romacs--run-window-change-functions)
+      (display-line-numbers-mode)
+      (library-ui-tests--settle)
+      (should-not changes)
+      (library-ui--redraw)
+      (should-not changes)
+      (library-ui)
+      (should (equal-including-properties whole (buffer-string)))
+      (setq changes nil)
+      (library-ui-tests--add '(("demo:more" "More" :type film :tags ("tides"))))
+      (run-hooks 'library-refresh-hook)
+      (library-ui-tests--settle)
+      ;; All, films, tides and the shelf.
+      (should (equal (sort (remove "" changes)) '("2" "4" "4" "4"))))))
+
 (ert-deftest library-ui-home-says-how-many-subjects-there-are ()
   "Those there is a place for and those there is none for, however many are read."
   (library-ui-tests--with

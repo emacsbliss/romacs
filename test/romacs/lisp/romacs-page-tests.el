@@ -21,6 +21,13 @@
   "The section `trees' of NAMES, which it says when there are none."
   (romacs-page-section 'trees "Trees" 'chips (mapcar (lambda (name) (romacs-page-item name name :note "7")) names) :empty "No trees"))
 
+(defun romacs-page-tests--tiles (kind &rest items)
+  "The section KIND, `cards' or `links', of ITEMS, each (ID NOTE [PROGRESS]).
+It has two more."
+  (romacs-page-section kind "Tiles" kind
+                       (mapcar (pcase-lambda (`(,id ,note . ,far)) (romacs-page-item id (format "Path %s" id) :note note :progress (car far))) items)
+                       :count (+ 2 (length items)) :more 'all))
+
 (defun romacs-page-tests--page (&rest sections)
   "A field and a line under it, then SECTIONS."
   (cons (romacs-page-section 'find nil 'field (list (romacs-page-item '(find) "Find a day") (romacs-page-item 'sum "3 days" :action nil)))
@@ -71,13 +78,43 @@ MARK is the bar of a row in a card, or whether another is outlined."
 ;; Defect: a layout for one window, the narrowest or the first found.
 (ert-deftest romacs-page-is-the-same-text-in-any-window ()
   (let ((page (lambda () (romacs-page-tests--page (romacs-page-tests--rows '(1 . "a long note, of more words than there is room for") '(2))
-                                                  (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "tree %d" n)) (number-sequence 1 30)))))))
+                                                  (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "tree %d" n)) (number-sequence 1 30)))
+                                                  (apply #'romacs-page-tests--tiles 'links (mapcar (lambda (n) (list n "12")) (number-sequence 1 30)))
+                                                  (romacs-page-tests--tiles 'cards '(1 "a long note, of more words than there is room for" 0.4) '(2 "3 h") '(3 nil))))))
     (romacs-page-tests--with (funcall page)
       (let ((whole (buffer-string)))
         (split-window-right 20)
         (let ((inhibit-read-only t)) (erase-buffer))
         (romacs-page-show (funcall page))
         (should (equal-including-properties whole (buffer-string)))))))
+
+;; Defects: a count that comes ends the run of its tiles, which are told apart by
+;; `eq', and those after it begin a row; or it has all of the run drawn anew.
+(ert-deftest romacs-page-tiles-stay-one-run-as-a-count-comes ()
+  (dolist (kind '(links cards))
+    (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--tiles kind '(1 "17") '(2 "…") '(3 "3")))
+      (let ((changes nil))
+        (add-hook 'after-change-functions (lambda (beg end gone) (push (list (buffer-substring-no-properties beg end) gone) changes)) nil t)
+        (romacs-page-replace (romacs-page-tests--tiles kind '(1 "17") '(2 "8") '(3 "3")))
+        (should (equal (sort changes :key #'cadr) '(("8" 0) ("" 1)))))
+      (let* ((beg (text-property-not-all (point-min) (point-max) 'romacs-tiles nil)) (end (next-single-property-change beg 'romacs-tiles nil (point-max))))
+        (should (= (how-many "Path" beg end) 3))
+        (should (save-excursion (goto-char beg) (search-forward "+2 more" end t)))
+        (should-not (text-property-not-all end (point-max) 'romacs-tiles nil))))))
+
+;; Defects: a link whose name takes the room of its count; a card that is cut
+;; and says nowhere what it is; how far it is, only as a light.
+(ert-deftest romacs-page-tiles-say-all-of-what-they-cut ()
+  (let ((name "Οδηγίες πλοήγησης για τα παράκτια νερά των βόρειων νησιών"))
+    (romacs-page-tests--with (list (romacs-page-section 'links nil 'links (list (romacs-page-item 1 name :note "1,200")))
+                                   (romacs-page-section 'cards nil 'cards (list (romacs-page-item 2 name :note "S1 E4" :progress 0.417))))
+      (goto-char (point-min))
+      (should (looking-at-p "Οδηγίες .*…  1,200$"))
+      (should (<= (- (pos-eol) (pos-bol)) (plist-get (alist-get 'link romacs-ui-tile-kinds) :columns)))
+      (should (string-search name (get-text-property (point) 'help-echo)))
+      (forward-line)
+      (should (looking-at-p (concat name " 41% · S1 E4$")))
+      (should (string-search name (get-text-property (point) 'help-echo))))))
 
 ;; Defect: a page drawn anew for one number.
 (ert-deftest romacs-page-writes-only-what-differs ()
