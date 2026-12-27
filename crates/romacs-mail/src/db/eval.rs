@@ -367,7 +367,8 @@ fn thread_by_id(fi: &FastIndex, conn: &Connection, mid: &str) -> Result<Option<i
 
 /// Which of a few messages a query matches, each asked alone: full text
 /// with the message's rowid, so FTS5 seeks it instead of listing every
-/// match in the index (`emacs` has 560K).
+/// match in the index (`emacs` has 560K).  A phrase in several spellings, or a
+/// word in many, is looked up once for all.
 pub struct Scoped<'a> {
     fi: &'a FastIndex,
     conn: &'a Connection,

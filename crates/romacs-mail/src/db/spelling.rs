@@ -106,22 +106,36 @@ fn quoted(phrase: &str, prefix: bool) -> String {
     format!("\"{}\"{}", phrase.replace('"', "\"\""), if prefix { "*" } else { "" })
 }
 
-/// The words of `text`, folded, split as the index splits them.
+/// The words of `text` as the index would have them, folded. Its tables are
+/// older than ours: they keep a newer emoji in the word beside it, and take a
+/// few letters for others, as `µ` for `μ`. For what both have alike it need
+/// not be asked.
 fn words(conn: &Connection, text: &str) -> Result<Vec<Vec<char>>, MailError> {
-    let fold = |word: &str| word.chars().flat_map(|c| folded(c).unwrap_or_else(|| vec![c])).collect();
-    // Letters are in words to all versions of Unicode.  Of the rest, such as
-    // a newer emoji, only the index's own can tell.
-    if text.chars().all(|c| c.is_ascii() || is_searchable(c)) {
-        return Ok(text.split(|c| !is_searchable(c)).filter(|word| !word.is_empty()).map(fold).collect());
+    if text.chars().all(alike) {
+        return Ok(text.split(|c| !is_searchable(c)).filter(|word| !word.is_empty()).map(folded_word).collect());
     }
+    words_by_index(conn, text)
+}
+
+fn words_by_index(conn: &Connection, text: &str) -> Result<Vec<Vec<char>>, MailError> {
     let index: String = conn.query_row("SELECT sql FROM main.sqlite_schema WHERE name = 'fts'", [], |row| row.get(0))?;
     let typed = Connection::open_in_memory()?;
     typed.execute_batch(&index)?;
     typed.execute_batch(WORDS)?;
     typed.execute("INSERT INTO fts (rowid, body) VALUES (1, ?1)", [text])?;
     let mut stmt = typed.prepare("SELECT term FROM temp.words ORDER BY offset")?;
-    let words = stmt.query_map([], |row| Ok(fold(row.get_ref(0)?.as_str()?)))?;
+    let words = stmt.query_map([], |row| Ok(folded_word(row.get_ref(0)?.as_str()?)))?;
     Ok(words.collect::<Result<_, _>>()?)
+}
+
+/// Whether `c` is of what the index has as we do: ASCII, and the everyday
+/// Latin, Greek and Cyrillic letters.
+fn alike(c: char) -> bool {
+    c.is_ascii() || matches!(c, 'À'..='ž' | 'Ά'..='ώ' | 'Ѐ'..='ҁ' | 'Ҋ'..='ӿ') && is_searchable(c)
+}
+
+fn folded_word(word: &str) -> Vec<char> {
+    word.chars().flat_map(|c| folded(c).unwrap_or_else(|| vec![c])).collect()
 }
 
 /// What `c` folds to, or nothing where that has a mark, which tells words
@@ -195,4 +209,17 @@ fn spellings(conn: &Connection, word: &[char], prefix: bool) -> Result<Vec<Strin
 fn first_from(conn: &Connection, word: &str) -> Result<Option<String>, MailError> {
     let mut stmt = conn.prepare_cached("SELECT term FROM temp.words WHERE term >= ?1 LIMIT 1")?;
     Ok(stmt.query_row([word], |row| row.get(0)).optional()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_index_is_not_asked_for_is_alike() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::db::schema::BASE_SCHEMA).unwrap();
+        let text: String = ('\0'..=char::MAX).filter(|&c| alike(c)).flat_map(|c| ['a', c, 'b', ' ', c, ' ']).collect();
+        assert_eq!(words(&conn, &text).unwrap(), words_by_index(&conn, &text).unwrap());
+    }
 }

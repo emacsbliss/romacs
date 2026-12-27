@@ -124,16 +124,18 @@ fn every_spelling_is_found() {
     assert_eq!(found(&conn, "subject:ααα or \"αααβ σπανιο\""), [512]);
 }
 
-/// A word ends where the index has it end: a newer emoji is in the word.
+/// What is typed becomes words as mails do: a newer emoji is in the word.
 #[test]
-fn words_are_split_as_in_the_index() {
-    let (_dir, conn) = index(["foo🫖bar", "foo bar", "foo☕bar", "x καφές🫖"].map(|body| ("a@example.org", body)));
+fn words_are_as_in_the_index() {
+    let (_dir, conn) = index(["foo🫖bar", "foo bar", "foo☕bar", "x καφές🫖", "5 μm καφές"].map(|body| ("a@example.org", body)));
     for (query, mails) in [
         ("foo🫖bar", &[1][..]),
-        ("not foo🫖bar", &[2, 3, 4]),
+        ("not foo🫖bar", &[2, 3, 4, 5]),
         ("foo☕bar", &[2, 3]),
         ("καφες🫖", &[4]),
-        ("καφες", &[]),
+        ("x καφες", &[]),
+        // The micro sign, which the index has as the letter.
+        ("\"µm καφες\"", &[5]),
     ] {
         assert_eq!(found(&conn, query), mails, "{query}");
     }
