@@ -29,6 +29,15 @@ pub enum Moves {
     Lit(Lit),
 }
 
+/// A rule along a box's bottom edge: a full-width hairline when `share` is
+/// none, or a lower-edge progress bar across `share` (in `0.0..=1.0`) of the
+/// box's width.
+#[derive(Clone, Copy, Debug, PartialEq, romacs_snapshot::Snapshot)]
+pub struct BlockRule {
+    pub face: FaceHandle,
+    pub share: Option<f32>,
+}
+
 /// One box behind the text of BYTES, display bytes of the window's text. A
 /// window lists its outer blocks before the ones nested in them, whose
 /// ranges need no other order, and its lights last.
@@ -57,9 +66,9 @@ pub struct Block {
     /// Where hairlines in the edge's colour go down the whole box, over the
     /// boxes nested in it: from where `left` is measured.
     pub columns: Vec<f32>,
-    /// Whose foreground is the hairline along its last row, across the box
-    /// it is in; none for none.
-    pub rule: Option<FaceHandle>,
+    /// Rule along its bottom edge: a full-width hairline or a lower-edge
+    /// progress bar (`BlockRule`); none for none.
+    pub rule: Option<BlockRule>,
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
@@ -82,7 +91,8 @@ pub fn blocks_fit(blocks: &[Block], text: &str, faces: usize) -> bool {
         block.bytes.start < block.bytes.end
             && text.is_char_boundary(block.bytes.start)
             && text.is_char_boundary(block.bytes.end)
-            && block.face.into_iter().chain(block.rail).chain(block.rule).all(|face| (face.0 as usize) < faces)
+            && block.face.into_iter().chain(block.rail).chain(block.rule.map(|rule| rule.face)).all(|face| (face.0 as usize) < faces)
+            && block.rule.and_then(|rule| rule.share).is_none_or(|share| share.is_finite() && (0.0..=1.0).contains(&share))
             && sizes.iter().chain(&block.columns).all(|size| size.is_finite())
     })
 }
