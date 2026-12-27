@@ -441,16 +441,16 @@ the session."
 (defun romacs-agent-log--visit-worker (worker)
   "Visit WORKER's thread, open call or, for activity alone, its live row."
   (if (consp worker)
-      (if-let* ((child (romacs-agent-get (cdr worker))))
-          (romacs-agent-show child)
-        (user-error "That delegated thread is no longer available"))
+      (romacs-agent-show (or (romacs-agent-get (cdr worker))
+                             (user-error "That delegated thread is no longer available")))
     (if-let* ((start (romacs-agent-log--call-start worker)))
         (let ((head (romacs-agent-log-work-at start)))
           (unless (= start head) (romacs-agent-log-work-toggle head))
           (romacs-sides-jump start))
       (if (equal worker (romacs-agent-log-activity--at-point))
           (user-error "This subagent has no tool call in this chat")
-        (when-let* ((at (romacs-agent-log-activity--resolve (list worker 0 t)))) (goto-char at))))))
+        (goto-char (or (romacs-agent-log-activity--resolve (list worker 0 t))
+                       (user-error "That subagent is no longer available")))))))
 
 (defun romacs-agent-log-copy-job-unit ()
   "Copy the full unit name from the watched job row at point."
