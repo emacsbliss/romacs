@@ -218,13 +218,14 @@ Unless QUIET, report when the row is not shown, as under a filter."
       nil)))
 
 (defun romacs-mail-tree--id-at-point ()
-  "Return the message id of the row at point, or nil."
-  (plist-get (romacs-list-row) :id))
+  "Return the message id of the row shown at point, or nil.
+A command acts on `romacs-list-row', which is none while rows are to come."
+  (get-text-property (pos-bol) 'romacs-list-id))
 
 (defun romacs-mail-tree--row-at-point ()
   "Return the row hash at point, or signal `user-error'."
   (or (and romacs-mail-tree--by-id
-           (gethash (romacs-mail-tree--id-at-point) romacs-mail-tree--by-id))
+           (gethash (plist-get (romacs-list-row) :id) romacs-mail-tree--by-id))
       (user-error "No message on this line")))
 
 (defun romacs-mail-tree--visible-index (&optional id)

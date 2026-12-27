@@ -361,7 +361,7 @@ Falls back to TREE's row at point when ID is nil."
 
 (defun romacs-mail-tree--at-point ()
   "The row at point, as `romacs-mail-point-function' gives it."
-  (when-let* ((id (romacs-mail-tree--id-at-point)) (row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
+  (when-let* ((id (plist-get (romacs-list-row) :id)) (row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
     (list id row (concat (romacs-mail-tree--name row) ", " (gethash "subject" row)))))
 
 (defun romacs-mail-tree--view-context ()
