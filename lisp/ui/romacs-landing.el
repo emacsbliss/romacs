@@ -84,28 +84,49 @@
   (when-let* ((key (romacs-key-hint-key command)))
     (propertize (romacs-key-hint-description key) 'face 'romacs-landing-key)))
 
-(defun romacs-landing--columns (room)
-  "Number of applications across ROOM pixels."
-  (let ((cols (/ room (max 1 (string-pixel-width "M" (current-buffer))))))
-    (cond ((>= cols 80) 4) ((>= cols 40) 2) (t 1))))
+(defun romacs-landing--icon (entry)
+  "The icon of the shortcut ENTRY."
+  (pcase-let ((`(,_ ,_ ,_ ,icon ,face) entry)) (romacs-icon icon face)))
 
-(defun romacs-landing--launcher (entry width)
-  "Draw ENTRY as a shortcut whose text is WIDTH pixels wide."
-  (pcase-let* ((`(,_ ,command ,name ,icon ,face) entry)
-               (glyph (romacs-icon icon face))
-               (key (romacs-landing--key command))
-               (label (propertize name 'face 'romacs-landing-name))
-               (gap (- width (string-pixel-width (concat glyph " " label key) (current-buffer))))
-               (space (propertize " " 'display (list 'space :width (list (max (romacs-ui-space 'xs) gap))))))
+(defun romacs-landing--name (entry)
+  "The name of the shortcut ENTRY.  A command added may have a long one."
+  (propertize (truncate-string-to-width (nth 2 entry) 30 nil nil "…") 'face 'romacs-landing-name))
+
+(defun romacs-landing--spare (entry width)
+  "The pixels a shortcut for ENTRY with a text of WIDTH has before its key."
+  (- width (string-pixel-width (concat (romacs-landing--icon entry) " " (romacs-landing--name entry) (romacs-landing--key (cadr entry)))
+                               (current-buffer))))
+
+(defun romacs-landing--share (n room)
+  "The pixels the text of each of N shortcuts beside each other has in ROOM."
+  (- (/ (- room (* (1- n) (romacs-ui-chip-gap))) n) (* 2 (romacs-ui-space 's))))
+
+(defun romacs-landing--across (room entries)
+  "How many of ENTRIES to put beside each other in ROOM pixels: as many as
+leaves each of them clear of its key."
+  (or (seq-find (lambda (n)
+                  (let ((width (romacs-landing--share n room)))
+                    (seq-every-p (lambda (entry) (>= (romacs-landing--spare entry width) (romacs-ui-space 'm))) entries)))
+                '(4 2))
+      1))
+
+(defun romacs-landing--launcher (entry width last)
+  "Draw ENTRY as a shortcut whose text is WIDTH pixels wide.
+The LAST one of a row goes to the right edge, which windows of all but the same
+width do not have at the same place."
+  (let* ((key (or (romacs-landing--key (cadr entry)) ""))
+         (space (if last `(:align-to (- right (,(+ (romacs-ui-space 's) (min (romacs-ui-chip-gap) (romacs-ui-space 'l)) (string-pixel-width key (current-buffer))))))
+                  `(:width (,(max (romacs-ui-space 'm) (romacs-landing--spare entry width)))))))
     ;; The key is no note, which would take a space more before it.
-    (romacs-page-item command (concat label space key) :icon glyph :help (symbol-name command))))
+    (romacs-page-item (cadr entry) (concat (romacs-landing--name entry) (propertize " " 'display (cons 'space space)) key)
+                      :icon (romacs-landing--icon entry) :help (symbol-name (cadr entry)))))
 
-(defun romacs-landing--grid (key room entries)
-  "The section KEY of ENTRIES, equal shortcuts in rows that fill ROOM pixels."
-  (let* ((n (romacs-landing--columns room)) (s (romacs-ui-space 's))
-         ;; Each has S at both sides of its text, and between it and the next.
-         (width (- (/ (- room (* (1- n) s)) n) (* 2 s))))
-    (romacs-page-section key nil 'chips (mapcar (lambda (entry) (romacs-landing--launcher entry width)) entries))))
+(defun romacs-landing--grid (key entries room n)
+  "The section KEY of ENTRIES, shortcuts N to a row of ROOM pixels."
+  (let ((width (romacs-landing--share n room)))
+    (romacs-page-section key nil 'chips
+      (seq-map-indexed (lambda (entry i) (romacs-landing--launcher entry width (= (mod i n) (1- n)))) entries)
+      :across n)))
 
 (defconst romacs-landing--tools
   '(("v" romacs-landing-source "This screen" data romacs-ui-hue-5)
@@ -211,13 +232,19 @@
     (romacs-page-section key nil 'chips
       (list (romacs-page-item key (if air (romacs-ui-block text :pad (list 0 air 0 0)) text) :action nil)))))
 
+(defvar-local romacs-landing--low nil "Whether the panorama is the low one.")
+
+(defun romacs-landing--panorama-height (room low)
+  "The pixels the panorama is high when ROOM wide, the LOW one or the whole."
+  (max 1 (round (* room (if low 110 170)) 540)))
+
 (defun romacs-landing--illustration (room air)
   "The static panorama for ROOM pixels, or a text title without images.
 AIR pixels are over it."
-  (let ((file (expand-file-name "images/romacs-landing.png" data-directory)))
+  (let ((file (expand-file-name (if romacs-landing--low "images/romacs-landing-low.png" "images/romacs-landing.png") data-directory)))
     (if-let* (((display-images-p)) ((file-readable-p file))
               (image (create-image file 'png nil :scale 1 :width room
-                                   :height (max 1 (round (* room 17) 54)) :ascent 'center)))
+                                   :height (romacs-landing--panorama-height room romacs-landing--low) :ascent 'center)))
         (romacs-landing--line 'art (propertize " " 'display image) nil air)
       (romacs-landing--line 'art "ROMACS" 'romacs-landing-headline air))))
 
@@ -258,12 +285,32 @@ AIR pixels are over it."
               (concat "    " (romacs-key-hints '((romacs-page-open . "Edit prompt")) 'romacs-ui-caption))))
     nil air))
 
+(defun romacs-landing--tall-p (height)
+  "Whether the lines of a page HEIGHT pixels high are spaced."
+  (>= height 1140))
+
+(defun romacs-landing--air (height)
+  "The pixels between the texts of a page HEIGHT pixels high."
+  (romacs-ui-space (if (romacs-landing--tall-p height) 'l 'm)))
+
+(defun romacs-landing--fit (room height)
+  "Show the low panorama if the page, ROOM wide, is higher than HEIGHT with the
+whole one."
+  (let* ((air (romacs-landing--air height)) (end (or romacs-landing--end (point-max)))
+         (rest (cdr (window-text-pixel-size nil (next-single-property-change (point-min) 'romacs-page-section nil end) end)))
+         (low (> (+ air (romacs-landing--panorama-height room nil) rest) height)))
+    (unless (eq low romacs-landing--low)
+      (setq romacs-landing--low low)
+      (romacs-page-replace (romacs-landing--illustration room air)))))
+
 (defun romacs-landing--sections (room height)
   "The sections of the page for ROOM by HEIGHT pixels."
-  (let* ((tall (>= height 1140))
-         ;; A low window has less between its sections, to show them all.
-         (air (romacs-ui-space (if tall 'l 'm)))
-         (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer)))))))
+  (let* ((tall (romacs-landing--tall-p height)) (air (romacs-landing--air height))
+         ;; A heading is nearer to what it is of than to what is over it.
+         (apart (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))))
+         (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer))))))
+         (apps (append romacs-landing--apps romacs-landing--pins))
+         (across (romacs-landing--across room (append apps romacs-landing--tools))))
     (list (romacs-landing--illustration room air)
           (romacs-landing--line 'title "Think of Romacs as the computer."
                                 'romacs-landing-headline air)
@@ -283,13 +330,13 @@ AIR pixels are over it."
                         (concat "Change the Rust core mid-email. Rebuild, restart and "
                                 "finish the same email, undo history and all."))
                       'romacs-landing-body (and tall air))
-          (romacs-landing--heading 'launch "Open" air)
-          (romacs-landing--grid 'open room (append romacs-landing--apps romacs-landing--pins))
-          (romacs-landing--heading 'ask "Ask an agent" air)
+          (romacs-landing--heading 'launch "Open" apart)
+          (romacs-landing--grid 'open apps room across)
+          (romacs-landing--heading 'ask "Ask an agent" apart)
           (romacs-page-section 'prompts nil 'rows
             (mapcar (lambda (item) (romacs-landing--request item wide)) romacs-landing--prompts))
-          (romacs-landing--heading 'custom "Look inside" air)
-          (romacs-landing--grid 'look room romacs-landing--tools)
+          (romacs-landing--heading 'custom "Look inside" apart)
+          (romacs-landing--grid 'look romacs-landing--tools room across)
           (romacs-landing--line 'hint (romacs-landing--hints (if wide "    " "  ")) nil air)
           (when romacs-landing--show-styles
             (romacs-page-section 'styles nil 'chips (mapcar #'romacs-landing--style-item romacs-landing--styles))))))
@@ -374,15 +421,11 @@ AIR pixels are over it."
       (romacs-landing--centre windows)
       (let* ((width (apply #'min (mapcar (lambda (w) (window-body-width w t)) windows)))
              (height (apply #'min (mapcar (lambda (w) (window-body-height w t)) windows)))
-             (room (max 1 (- width (* 2 (romacs-ui-space 'l)))))
-             (focus (mapcar (lambda (w) (cons w (get-text-property (window-point w) 'romacs-page-action))) windows)))
-        (setq-local line-spacing (if (> height 1140) 0.22 0))
+             (room (max 1 (- width (* 2 (romacs-ui-space 'l))))))
+        (setq-local line-spacing (if (romacs-landing--tall-p height) 0.22 0))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
+        (romacs-landing--fit room height)
         (unless romacs-landing--end (romacs-landing--run-hook))
-        (pcase-dolist (`(,window . ,command) focus)
-          (when-let* (((and command (symbolp command)))
-                      (position (text-property-any (point-min) (point-max) 'romacs-page-action command)))
-            (set-window-point window position)))
         (setq romacs-landing--drawn (list windows romacs-editing-style (romacs-key-hint-generation)))))))
 
 (defun romacs-landing--refresh-style (&rest _)

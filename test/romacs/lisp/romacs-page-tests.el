@@ -224,10 +224,11 @@ MARK is the bar of a row in a card, or whether another is outlined."
     (should (equal (buffer-string) "Days\nMay         j m · 3\nJune\nSeptember   j s\n"))))
 
 ;; Defects: a key that costs all of a long line, of many chips, or of long
-;; ones, whose notes, signs and the spaces around them are in it too.
+;; ones, or a last row of one chip for each line of as many as people have;
+;; and those whose notes, signs and the spaces around them are in it too.
 (ert-deftest romacs-page-ends-a-line-of-many-chips ()
-  (dolist (long '(0 40 45 50 55 60))
-    (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "%05d%s" n (make-string long ?ω))) (number-sequence 1 150))))
+  (dolist (long '(0 30 32 34 40))
+    (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "%05d%s" n (make-string long ?ω))) (number-sequence 1 330))))
       (goto-char (point-min))
       (forward-line 1)
       (let ((most 0))
@@ -235,10 +236,18 @@ MARK is the bar of a row in a card, or whether another is outlined."
           (setq most (max most (string-bytes (buffer-substring (pos-bol) (1+ (pos-eol))))))
           (should (<= (cl-loop for at = (pos-bol) then (romacs-page--end at) while (< at (pos-eol)) count t) 64))
           (forward-line 1))
-        (should (<= (if (> long 0) 3900 500) most 4096)))))
-  (romacs-page-tests--with (list (romacs-page-tests--chips "ash"))
-    (romacs-page-replace (romacs-page-tests--chips (make-string 3000 ?a) (make-string 3000 ?b) "c"))
-    (should (= (count-lines (point-min) (point-max)) 3))))
+        (should (<= (if (> long 0) 3750 500) most 4096)))))
+  (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar #'number-to-string (number-sequence 1000 1300))))
+    ;; Its heading and one.
+    (should (= (count-lines (point-min) (point-max)) 2))))
+
+;; Defect: a name that is cut and said nowhere.
+(ert-deftest romacs-page-says-all-of-a-name-it-cuts ()
+  (let ((name (make-string 50 ?a)))
+    (romacs-page-tests--with (list (romacs-page-tests--chips name "ash"))
+      (romacs-page-goto 'trees name)
+      (should (equal (nth 2 (car (romacs-page-items))) (concat (make-string 39 ?a) "…")))
+      (should (equal (get-text-property (point) 'help-echo) name)))))
 
 ;;;; Places and what is selected
 

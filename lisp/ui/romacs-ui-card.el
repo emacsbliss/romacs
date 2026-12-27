@@ -449,18 +449,22 @@ of the row is the card's own."
     (apply #'romacs-ui-box :id id :radius 10 :face (or face 'romacs-ui-surface) :edge t
            (unless face (list :pad (cons (+ room sides) (+ room ends)))))))
 
-(defun romacs-ui-item-chip (id face &optional edge over)
+(defun romacs-ui-chip-gap ()
+  "The pixels between two chips, which a space parts: as wide as that."
+  (default-font-width))
+
+(defun romacs-ui-item-chip (id face &optional edge)
   "The `romacs-block' of the chip ID, something to open, in FACE and outlined
-with EDGE.  It is one piece, with room around its text.  To the next chip, after
-a character that parts the two, it is as far as to those on the rows over and
-under it.  OVER that chip, for an overlay, it is drawn as large and keeps no
-room, so nothing moves."
-  (let* ((s (romacs-ui-space 's)) (room (cons s (romacs-ui-space 'xs))))
-    (apply #'romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline
-           (if over (list :bleed room)
-             ;; What parts them has a gap at each side: the one after it alone
-             ;; counts, which is none where a row begins.
-             (list :pad room :gap (list s s 0 s))))))
+with EDGE.  It is one piece, with room around its text, and as far from those on
+the rows over and under it as from the next one, after a space."
+  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline
+                 :pad (cons (romacs-ui-space 's) (romacs-ui-space 'xs)) :gap (list 0 (romacs-ui-chip-gap) 0 0)))
+
+(defun romacs-ui-over-chip (chip id face)
+  "The box ID in FACE, outlined, for an overlay over CHIP, a
+`romacs-ui-item-chip': as large, and with no room of its own, so nothing moves."
+  (romacs-ui-box :id id :face face :edge t :radius 9 :extent 'inline
+                 :bleed (plist-get (cdr chip) :pad)))
 
 ;;;; Rows
 

@@ -3,7 +3,7 @@
 use super::*;
 use romacs_display_protocol::frame_glyphs::TextBlock;
 
-/// The glyphs of the page's window, `(CHAR LEFT TOP RIGHT BOTTOM)`, and its boxes.
+/// The glyphs of a window with the page, `(CHAR LEFT TOP RIGHT BOTTOM)`, and its boxes.
 type Shown = (Vec<(char, [f32; 4])>, Vec<TextBlock>);
 
 /// A page of more chips than a line of its buffer has, in the frame's one window.
@@ -19,17 +19,19 @@ fn chips() -> Hosted {
     h
 }
 
-fn shown(h: &mut Hosted) -> Shown {
+/// What each window shows.
+fn shown(h: &mut Hosted) -> Vec<Shown> {
     h.paint();
     let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
-    let id = snapshot.windows[0].snapshot.id;
+    let ids: Vec<_> = snapshot.windows.iter().map(|window| window.snapshot.id.cast_signed()).collect();
     let (frame, _) = h.engine.borrow_mut().layout_frame(&Rc::new(snapshot), 1, None).unwrap();
-    let glyphs = frame.glyph_list().iter().filter_map(|glyph| match glyph {
-        FrameGlyph::Char { window_id, char, x, y, width, height, .. } if window_id.get() == id.cast_signed() && *char != ' ' =>
+    let glyphs = |id| frame.glyph_list().iter().filter_map(|glyph| match glyph {
+        FrameGlyph::Char { window_id, char, x, y, width, height, .. } if window_id.get() == id && *char != ' ' =>
             Some((*char, [*x, *y, x + width, y + height])),
         _ => None,
     }).collect();
-    (glyphs, frame.blocks.iter().filter(|block| block.window.get() == id.cast_signed()).copied().collect())
+    ids.into_iter().map(|id| (glyphs(id), frame.blocks.iter().filter(|block| block.window.get() == id).copied().collect()))
+        .filter(|(_, blocks): &Shown| !blocks.is_empty()).collect()
 }
 
 /// What BLOCK keeps free around the words in it: left, top, right, bottom.
@@ -47,33 +49,41 @@ fn room(block: &TextBlock, glyphs: &[(char, [f32; 4])]) -> [f32; 4] {
 #[test]
 fn chips_have_the_scale_s_room_on_all_sides_selected_or_not() {
     let mut h = chips();
-    for (arrange, zoom) in [("(ignore)", 0), ("(ignore)", 2), ("(split-window-right)", 0)] {
+    for (arrange, zoom) in [("(ignore)", 0), ("(ignore)", 2), ("(split-window-right -70)", 0)] {
         h.eval(&format!("(progn {arrange} (text-scale-set {zoom}))"));
-        let space = |h: &mut Hosted, name: &str| h.eval(&format!("(romacs-ui-space '{name})")).parse::<f32>().unwrap();
-        let (s, xs) = (space(&mut h, "s"), space(&mut h, "xs"));
+        let pixels = |h: &mut Hosted, form: &str| h.eval(form).parse::<f32>().unwrap();
+        let (s, xs, gap) = (pixels(&mut h, "(romacs-ui-space 's)"), pixels(&mut h, "(romacs-ui-space 'xs)"), pixels(&mut h, "(romacs-ui-chip-gap)"));
         assert_eq!(zoom > 0, s > 8.0, "the spaces grow with the text");
         let mut first = None;
         for at in [1, 40, 65] {
-            h.eval(&format!("(progn (romacs-page-goto 'tags {at}) (set-window-start nil 1))"));
-            let (glyphs, blocks) = shown(&mut h);
-            // The selection is a box of its own over the chip's.
-            let (selection, chips): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.selected.is_some());
-            let bounds: Vec<_> = chips.iter().map(|block| block.bounds).collect();
-            assert_eq!(bounds.len(), 90, "{arrange} {zoom}: every chip is one piece");
-            assert_eq!(selection.iter().map(|block| block.bounds).collect::<Vec<_>>(), [bounds[at - 1]], "{arrange} {zoom}: chip {at}");
-            if let Some(first) = &first {
-                assert_eq!(&(glyphs, bounds), first, "{arrange} {zoom}: chip {at} selected moves nothing");
-                continue;
-            }
-            for block in &chips {
-                let room = room(block, &glyphs);
-                assert!(room.iter().zip([s, xs, s, xs]).all(|(is, due)| (is - due).abs() < 0.01), "{arrange} {zoom}: {room:?} in {block:?}");
-            }
-            for (a, b) in bounds.iter().zip(&bounds[1..]) {
-                let gap = if a.y.to_bits() == b.y.to_bits() { b.x - a.right() } else { b.y - a.bottom() };
-                assert!((gap - s).abs() < 0.01, "{arrange} {zoom}: {gap} between {a:?} and {b:?}");
-            }
-            first = Some((glyphs, bounds));
+            h.eval(&format!("(progn (romacs-page-goto 'tags {at}) (dolist (window (window-list)) (set-window-point window (point)) (set-window-start window 1)) (romacs-list-highlight))"));
+            let windows = shown(&mut h);
+            assert_eq!(windows.len(), if arrange == "(ignore)" { 1 } else { 2 });
+            let still: Vec<_> = windows.into_iter().map(|(glyphs, blocks)| {
+                // The selection is a box of its own over the chip's.
+                let (selection, chips): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.selected.is_some());
+                let bounds: Vec<_> = chips.iter().map(|block| block.bounds).collect();
+                assert_eq!(bounds.len(), 90, "{arrange} {zoom}: every chip is one piece");
+                assert_eq!(selection.iter().map(|block| block.bounds).collect::<Vec<_>>(), [bounds[at - 1]], "{arrange} {zoom}: chip {at}");
+                for block in &chips {
+                    let room = room(block, &glyphs);
+                    assert!(room.iter().zip([s, xs, s, xs]).all(|(is, due)| (is - due).abs() < 0.01), "{arrange} {zoom}: {room:?} in {block:?}");
+                }
+                for (a, b) in bounds.iter().zip(&bounds[1..]) {
+                    let is = if a.y.to_bits() == b.y.to_bits() { b.x - a.right() } else { b.y - a.bottom() };
+                    assert!((is - gap).abs() < 0.01, "{arrange} {zoom}: {is} between {a:?} and {b:?}");
+                }
+                (glyphs, bounds)
+            }).collect();
+            if let Some(first) = &first { assert_eq!(&still, first, "{arrange} {zoom}: chip {at} selected moves nothing"); }
+            first.get_or_insert(still);
         }
+    }
+    // A page that nobody draws anew keeps the room it was drawn with.
+    h.eval("(progn (setq romacs-page-draw-function nil) (text-scale-set 3))");
+    for (_, blocks) in shown(&mut h) {
+        let (selection, chips): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.selected.is_some());
+        assert_eq!(selection.len(), 1);
+        assert!(chips.iter().any(|chip| chip.bounds == selection[0].bounds), "{:?} is not a chip's", selection[0].bounds);
     }
 }

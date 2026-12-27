@@ -301,6 +301,25 @@
        (should (eq (get-text-property (point) 'romacs-page-action)
                    'project-switch-project))))))
 
+;; Defects: point taken to the start of its button, or to another button of the
+;; same command, when the page is drawn anew.
+(ert-deftest romacs-landing-keeps-each-panes-place-through-a-zoom ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (push '(nil romacs-landing-use-vim "Vim" live romacs-ui-hue-3) romacs-landing--pins)
+     (setq romacs-landing--show-styles t)
+     (romacs-landing--draw)
+     (let ((second (split-window-below)) (places '((open find-file) (styles romacs-landing-use-vim))))
+       (cl-flet ((places () (mapcar (lambda (window)
+                                      (list (romacs-page-selected-name window) (- (window-point window) (save-excursion (goto-char (window-point window)) (romacs-page-selected)))))
+                                    (list (selected-window) second))))
+         (set-window-point nil (+ 3 (romacs-page--find (car places))))
+         (set-window-point second (+ 2 (romacs-page--find (cadr places))))
+         (should (equal (places) `((,(car places) 3) (,(cadr places) 2))))
+         (dolist (zoom '(2 0))
+           (text-scale-set zoom)
+           (should (equal (places) `((,(car places) 3) (,(cadr places) 2))))))))))
+
 (ert-deftest romacs-landing-preserves-button-focus-when-bindings-change ()
   (romacs-landing-tests--visit
    (lambda ()

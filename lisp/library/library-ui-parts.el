@@ -521,7 +521,8 @@ What was asked for when it was open before is given up."
   (romacs-desktop-view-settle)
   (setq library-ui-parts--id id library-ui-parts--group nil library-ui-parts--from from
         library-ui-parts--playing nil)
-  (unless (= (cdr from) (romacs-ui-zoom)) (text-scale-set (cdr from)))
+  ;; It is drawn once, after that.
+  (unless (= (cdr from) (romacs-ui-zoom)) (let ((romacs-page-draw-function nil)) (text-scale-set (cdr from))))
   (library-ui-parts--draw))
 
 (defun library-ui-parts (id)

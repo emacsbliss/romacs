@@ -51,7 +51,7 @@ dash is in the place of NOTE, the last that was known, then."
   id text action icon note tone state key help)
 
 (cl-defstruct (romacs-page-section
-               (:constructor romacs-page-section (key title kind items &key count more empty note main))
+               (:constructor romacs-page-section (key title kind items &key count more empty note main across))
                (:copier nil))
   "ITEMS under TITLE, or none if nil, drawn as KIND: `field', `chips' or `rows'.
 KEY, a symbol, names it on its page.  Of COUNT items, more than there are
@@ -59,13 +59,17 @@ here, a last one says how many are left, and its action is MORE.  EMPTY is
 what it says without items, by default that there are none, or t when they are
 not known yet: it is always drawn, so that it has a place to be written in.
 NOTE is a quiet text after TITLE, which is larger if it is MAIN, what the page
-is of."
-  key title kind items count more empty note main)
+is of.  Chips are as many to a row as fit, or ACROSS at the most."
+  key title kind items count more empty note main across)
 
 ;;;; How it is drawn
 
-(defconst romacs-page--line-items 64 "The most chips on a line of the buffer.")
-(defconst romacs-page--line-bytes 4096 "The most bytes of chips on a line of the buffer.")
+(defconst romacs-page--name-columns 40 "The most columns of a chip's text.")
+(defconst romacs-page--one-line '(320 . 8192)
+  "The most chips and bytes of a section that is one line of the buffer.")
+(defconst romacs-page--many-lines '(64 . 4096)
+  "The most chips and bytes of a line of a section that is not: a key costs as
+much as the lines in sight are long, and those are shorter.")
 
 (defvar-keymap romacs-page-field-map
   :doc "Keys of the mouse on a page's field, which takes no selection."
@@ -152,45 +156,60 @@ Their keys are in one column, after the longest name."
                                :id (list 'margin key) :pad (cons (romacs-ui-space 'l) 0)))
             items)))
 
+(defun romacs-page--cut (item)
+  "ITEM, or one that says as much of its text as a chip has and all in its help."
+  (let ((text (romacs-page-item-text item)))
+    (if (<= (string-width text) romacs-page--name-columns) item
+      (let ((cut (copy-sequence item)))
+        (setf (romacs-page-item-text cut) (truncate-string-to-width text romacs-page--name-columns nil nil "…")
+              (romacs-page-item-help cut) (or (romacs-page-item-help item) (substring-no-properties text)))
+        cut))))
+
 (defun romacs-page--chip (item)
   "ITEM as a chip: a plain text if only to read."
-  (let* ((note (romacs-page--note item))
+  (let* ((note (romacs-page--note item)) (accent (eq (romacs-page-item-tone item) 'accent))
          (text (concat (romacs-page--title item) (if (string-empty-p note) "" (concat " " note)))))
-    (if (not (or (romacs-page-item-action item) (eq (romacs-page-item-state item) 'pending))) text
-      (propertize text
-                  'romacs-block (let ((accent (car (memq (romacs-page-item-tone item) '(accent)))))
-                                  ;; Its fill alone may be all but the page's own colour.
-                                  (romacs-ui-item-chip (romacs-page-item-id item) (romacs-ui-surface-face accent) (and accent t)))
-                  'romacs-page-stop (and (romacs-page-item-action item) 'chip)))))
+    (cond ((romacs-page-item-action item)
+           (propertize (romacs-page--live text item)
+                       ;; Its fill alone may be all but the page's own colour.
+                       'romacs-block (romacs-ui-item-chip (romacs-page-item-id item) (romacs-ui-surface-face (and accent 'accent)) accent)
+                       'romacs-page-stop 'chip))
+          ;; It is in the place of a row of chips, and as high.
+          ((eq (romacs-page-item-state item) 'pending) (romacs-ui-block text :pad (cons 0 (romacs-ui-space 'xs))))
+          (t text))))
 
 (defun romacs-page--chip-bytes (item chip)
   "The bytes to count for CHIP, which shows ITEM, and what parts it from the
-next: as many whether its note is known or not, so that lines end alike."
+next or the line: as many whether its note is known or not, so that lines end
+alike."
   (let* ((note (or (romacs-page-item-note item) ""))
          (known (string-bytes note)) (waiting (string-bytes (romacs-page--waiting note))))
-    (+ 1 (string-bytes chip)
+    (+ 2 (string-bytes chip)
        (max 0 (if (eq (romacs-page-item-state item) 'pending) (- known waiting) (- waiting known))))))
 
-(defun romacs-page--parted (chip)
-  "CHIP and a space, for who reads or copies the text, before the next one.
-The room between two is the gap of their boxes alone."
-  (concat chip (if (get-text-property 0 'romacs-block chip) (propertize " " 'display '(space :width (0))) " ")))
+(defun romacs-page--chip-limits (sizes across)
+  "The most chips and bytes of a line of chips of SIZES, bytes: (CHIPS . BYTES).
+All of them are one line unless that would cost each key more, or if ACROSS is
+the most."
+  (cond (across (cons across most-positive-fixnum))
+        ((and (<= (length sizes) (car romacs-page--one-line)) (<= (apply #'+ sizes) (cdr romacs-page--one-line))) romacs-page--one-line)
+        (t romacs-page--many-lines)))
 
-(defun romacs-page--chips (items key)
-  "ITEMS as chips of the section KEY, many to a line of the buffer.
-A line that is too long costs each key more: it ends after some.  The next one
-is as far under it as its own rows are from each other."
-  (let ((count 0) (bytes 0) (line 0) (l (romacs-ui-space 'l)) (gap (romacs-ui-space 's)))
-    (cl-loop for ((chip . size) . more) on (mapcar (lambda (item)
-                                                     (let ((chip (romacs-page--live (romacs-page--chip item) item)))
-                                                       (cons chip (romacs-page--chip-bytes item chip))))
-                                                   items)
+(defun romacs-page--chips (items key &optional across)
+  "ITEMS as chips of the section KEY, many to a line of the buffer or ACROSS.
+The next line is as far under one as its own rows are from each other.  The
+space after a chip is in the margin where that one ends a row, so that it
+reaches the edge."
+  (let* ((chips (mapcar (lambda (item) (romacs-page--chip (if (romacs-page-item-action item) (romacs-page--cut item) item))) items))
+         (sizes (cl-mapcar #'romacs-page--chip-bytes items chips)) (limits (romacs-page--chip-limits sizes across))
+         (count 0) (bytes 0) (line 0) (l (romacs-ui-space 'l)) (gap (romacs-ui-chip-gap))
+         (after (if (seq-some #'romacs-page-item-action items) " " "")) (right (if (string-empty-p after) l (max 0 (- l gap)))))
+    (cl-loop for chip in chips for (size . more) on sizes
              collect (let ((ends (progn (cl-incf count)
                                         (cl-incf bytes size)
-                                        (or (null more) (= count romacs-page--line-items)
-                                            (> (+ bytes (cdar more)) romacs-page--line-bytes)))))
-                       (prog1 (romacs-ui-block (if ends (concat chip "\n") (romacs-page--parted chip))
-                                               :id (list 'chips key line) :pad (list l (if (= line 0) 0 gap) l 0))
+                                        (or (null more) (= count (car limits)) (> (+ bytes (car more)) (cdr limits))))))
+                       (prog1 (romacs-ui-block (concat chip after (if ends "\n" ""))
+                                               :id (list 'chips key line) :pad (list l (if (= line 0) 0 gap) right 0))
                          (when ends (setq count 0 bytes 0 line (1+ line))))))))
 
 (defun romacs-page--field (items key)
@@ -264,7 +283,7 @@ there is none, or that it is not known."
 `romacs-page-item': (KEY) and (KEY ID)."
   (let* ((key (romacs-page-section-key section)) (items (romacs-page--items section)) (seen (make-hash-table :test #'equal))
          (draw (pcase (romacs-page-section-kind section)
-                 ('field #'romacs-page--field) ('chips #'romacs-page--chips) ('rows #'romacs-page--rows)
+                 ('field #'romacs-page--field) ('chips (lambda (items key) (romacs-page--chips items key (romacs-page-section-across section)))) ('rows #'romacs-page--rows)
                  (kind (error "Unknown kind of section: %S" kind)))))
     (dolist (item items)
       (let ((id (romacs-page-item-id item)))
@@ -512,7 +531,7 @@ are that one's."
             (pcase stop
               ('row (romacs-ui-inner-row id face (if focused 'romacs-ui-accent 'romacs-ui-muted)))
               ('only-row (romacs-ui-only-row id face))
-              (_ (romacs-ui-item-chip id face t t)))))))
+              (_ (romacs-ui-over-chip (car (last (get-text-property at 'romacs-block))) id face)))))))
 
 ;;;; Moving
 
