@@ -92,11 +92,18 @@ still see your traffic.
 
 ** Download a video
 
-Install =yt-dlp= and =ffmpeg= on =PATH=. In a regular browser page,
-start playback and press =C-c v d= (~romacs-browser-video-download~)
-to save the best available quality. If several streams are playing,
-use =C-c v l= (~romacs-browser-video-choose~) to choose a source and
-quality.
+Install =yt-dlp= and =ffmpeg= on =PATH=. On a regular browser page,
+press =C-c v l= (~romacs-browser-video-choose~) to choose a source and
+quality. Romacs lists media requests Chromium saw first, including HLS
+playlists, DASH manifests and direct video files. Choose one to pass its
+URL straight to =yt-dlp=. You can also try the current page or a playing
+embedded player with =yt-dlp='s site extractors.
+
+During playback, press =C-c v d= (~romacs-browser-video-download~) to
+save the best quality. Romacs matches the playing video to a file or a
+single playlist in its frame. If the player assembles chunks without a
+visible playlist, Romacs can try the player or page URL. Use =C-c v l=
+when several sources could match.
 
 Press =C-c v a= (~romacs-browser-video-toggle-auto~) to download videos
 automatically when they play on this exact host. Press it again to
@@ -108,10 +115,10 @@ Romacs saves MKV files in ~romacs-browser-download-directory~ by default.
 Use =C-x w d= to check progress, =C-x w k= to cancel a download, or
 =C-x w D= to find the file in Dired.
 
-These commands work with public HTTP(S) video files and HLS or DASH
-streams that the page exposes. Romacs uses the generic extractor without
-browser cookies or a =Referer= header, so some hosts may refuse the
-download. Private pages, DRM and known live streams are unsupported.
+These commands require publicly accessible HTTP(S) media. Romacs does
+not forward browser cookies, credentials or request headers. Some sites
+may refuse the download. Private pages, DRM and known live streams are
+unsupported.
 
 * Mail
 
