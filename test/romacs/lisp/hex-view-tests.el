@@ -49,6 +49,13 @@
       (should (= (hex-view--offset) (+ at 9)))
       (should-error (hex-view-goto (number-to-string size)) :type 'user-error))))
 
+(ert-deftest hex-view-makes-no-more-bytes-text-for-a-search-of-its-text ()
+  "The list's own search would make every row of the file text."
+  (hex-view-tests--with (make-string 65536 ?a)
+    (let ((size (buffer-size)))
+      (romacs-text-search-begin)
+      (should (= (buffer-size) size)))))
+
 (ert-deftest hex-view-finds-bytes-across-the-chunks-a-search-reads ()
   (let ((hex-view--chunk 16) (origin (cons 'bytes (concat (make-string 11 ?.) "abcdef" (make-string 20 ?.)))))
     (should (= (hex-view--find origin "abcdef" 0 #'always) 11))

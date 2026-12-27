@@ -211,7 +211,7 @@ Nothing typed searches for the last again."
               cursor-type t                ; It says which byte.
               revert-buffer-function (lambda (&rest _) (hex-view-refresh)))
   ;; It would make every row text.
-  (remove-hook 'romacs-text-search-hook #'romacs-list-rows--to-search t))
+  (remove-hook 'romacs-text-search-functions #'romacs-list-rows--bring-or-say t))
 
 (romacs-desktop-view-define 'hex-view-mode
   :save (lambda ()

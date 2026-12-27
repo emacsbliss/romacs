@@ -384,9 +384,10 @@ and more to come.  QUERY is `library-query''s."
     (cond ((null (car where)) (library--rows-of "items INDEXED BY items_words" nil nil))
           (driver (let ((all (library--and (cons (format "path IN (%s)" (car driver)) (cdr driver)) where)))
                     (library--rows-of "items INDEXED BY sqlite_autoindex_items_1" (car all) (cdr all))))
-          (t (let ((plain (library--rows-of "items" nil nil)))
+          (t (let ((plain (library--rows-of "items INDEXED BY items_words" (car where) (cdr where))))
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
-                                   :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
+                                   :filters t :key (romacs-rows-source-key plain)
+                                   :nth (romacs-rows-source-nth plain) :current (romacs-rows-source-current plain)))))))
 
 (defun library-row-key (query id)
   "The key of the item ID's row among those `library-rows' has of QUERY, or
