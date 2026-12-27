@@ -84,7 +84,11 @@
                                                #'scroll-up-command 'romacs-evil-leader)))
              (unless (eq style 'emacs)
                (should (eq (key-binding " ff") #'find-file))
-               (should (eq (key-binding "p") #'romacs-page-up)))
+               (should (eq (key-binding "p") #'romacs-page-up))
+               ;; A page's keys, after its own letters.
+               (pcase-dolist (`(,key . ,command) '(("$" . romacs-page-section-last) ("G" . romacs-page-last)
+                                                   ("j" . romacs-page-down) ("l" . library-ui)))
+                 (should (eq (key-binding key) command))))
              (with-current-buffer "*scratch*"
                (should (eq (key-binding "i") (if (eq style 'emacs) #'self-insert-command 'evil-insert)))))))
       (romacs-set-editing-style original)

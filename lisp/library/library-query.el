@@ -26,10 +26,10 @@
 (defcustom library-types
   '((book :label "Book" :plural "Books" :icon library-book)
     (paper :label "Paper" :plural "Papers" :icon library-paper :names ("article"))
-    (film :label "Film" :plural "Films" :icon library-film :names ("movie"))
-    (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv") :parts ("season" "episode") :page t)
     (course :label "Course" :plural "Courses" :icon library-course :parts ("folder" "lesson") :page t)
+    (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv") :parts ("season" "episode") :page t)
     (audiobook :label "Audiobook" :plural "Audiobooks" :icon library-audiobook :parts ("folder" "chapter"))
+    (film :label "Film" :plural "Films" :icon library-film :names ("movie"))
     (music :label "Music" :plural "Music" :icon library-music :names ("album") :parts ("folder" "track"))
     (manual :label "Manual" :plural "Manuals" :icon library-manual)
     (web :label "Web page" :plural "Web pages" :icon library-web :names ("page"))

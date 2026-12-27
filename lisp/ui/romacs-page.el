@@ -16,6 +16,8 @@
 ;;
 ;;   `field'  something to search with, and quiet lines under it
 ;;   `chips'  items as wide as their words, many to a line
+;;   `cards'  equal cards side by side, the text over the note
+;;   `links'  equal places side by side, the note right after the text
 ;;   `rows'   an item a line, in one card, its note at the right edge
 ;;
 ;; The buffer's text is the one record of the page, and the same whatever
@@ -29,272 +31,11 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-icons-roles)
 (require 'romacs-list-select)
+(require 'romacs-page-draw)
 (require 'romacs-ui-card)
-(require 'romacs-ui-faces)
 (require 'romacs-ui-field-read)
 (require 'romacs-working)
-
-;;;; What an author writes
-
-(cl-defstruct (romacs-page-item
-               (:constructor romacs-page-item (id text &key (action id) icon note tone state key help))
-               (:copier nil))
-  "Something on a page: TEXT, which ID names in its section.
-ACTION, by default ID, is what opening it gives `romacs-page-open-function',
-and nil for something to read.  ICON is a text before it, NOTE a quiet one
-after it, KEY the keys that open it too and HELP what the mouse is told.
-TONE is `strong' for what waits, `accent' or nil.  STATE is `running' or
-`failed', and its NOTE says which, or `pending' for what is not known yet: a
-dash is in the place of NOTE, the last that was known, then."
-  id text action icon note tone state key help)
-
-(cl-defstruct (romacs-page-section
-               (:constructor romacs-page-section (key title kind items &key count more empty note main across))
-               (:copier nil))
-  "ITEMS under TITLE, or none if nil, drawn as KIND: `field', `chips' or `rows'.
-KEY, a symbol, names it on its page.  Of COUNT items, more than there are
-here, a last one says how many are left, and its action is MORE.  EMPTY is
-what it says without items, by default that there are none, or t when they are
-not known yet: it is always drawn, so that it has a place to be written in.
-NOTE is a quiet text after TITLE, which is larger if it is MAIN, what the page
-is of.  Chips are as many to a row as fit, or ACROSS at the most."
-  key title kind items count more empty note main across)
-
-;;;; How it is drawn
-
-(defconst romacs-page-chip-columns 40 "The most columns of a chip's text.")
-(defconst romacs-page--one-line '(320 . 8192)
-  "The most chips and bytes of a section that is one line of the buffer.")
-(defconst romacs-page--many-lines '(64 . 4096)
-  "The most chips and bytes of a line of a section that is not: a key costs as
-much as the lines in sight are long, and those are shorter.")
-
-(defvar-keymap romacs-page-field-map
-  :doc "Keys of the mouse on a page's field, which takes no selection."
-  "<down-mouse-1>" #'ignore
-  "<mouse-1>" #'romacs-page-open-clicked)
-
-(defun romacs-page--styled (text face)
-  "TEXT in FACE where it has none of its own."
-  (let ((text (copy-sequence text)))
-    (when face (add-face-text-property 0 (length text) face t text))
-    text))
-
-(defun romacs-page--title (item)
-  "The text of ITEM, with what comes before it."
-  (let ((icon (romacs-page-item-icon item)))
-    (concat (if (member icon '(nil "")) "" (concat icon " "))
-            (propertize (romacs-page--styled (romacs-page-item-text item)
-                                             (pcase (romacs-page-item-tone item)
-                                               ('strong 'bold) ('accent '(bold romacs-ui-accent))))
-                        'romacs-page-part 'text))))
-
-(defun romacs-page--state (item)
-  "The sign of ITEM's state, or \"\"."
-  (pcase (romacs-page-item-state item)
-    ('running (concat (romacs-working-mark 4) " "))
-    ('failed (concat (or (romacs-icon 'error 'romacs-ui-error) (propertize "!" 'face 'romacs-ui-error)) " "))
-    (_ "")))
-
-(defun romacs-page--waiting (note)
-  "What stands for NOTE while that is not known: a dash, as wide."
-  (string-pad "–" (string-width note) nil t))
-
-(defun romacs-page--note (item)
-  "The note of ITEM after the sign of its state, or \"\"."
-  (concat (romacs-page--state item)
-          (if-let* ((note (romacs-page-item-note item))
-                    (note (if (eq (romacs-page-item-state item) 'pending) (romacs-page--waiting note) note)))
-              (propertize (romacs-page--styled note (pcase (list (romacs-page-item-state item) (romacs-page-item-tone item))
-                                                      ('(running nil) 'romacs-working-running) ('(failed nil) 'romacs-ui-error)
-                                                      ('(nil strong) 'bold) (_ 'romacs-ui-muted)))
-                          'romacs-page-part 'note)
-            "")))
-
-(defun romacs-page--with-note (title note)
-  "TITLE, and NOTE, which ends the line, at the right edge.
-One that is too long comes a space after it, and wraps."
-  (if (equal note "\n") (concat title note)
-    ;; The display's own columns are the frame's: a zoomed text has others.
-    (concat title " " (romacs-ui-at-right note (if (= (romacs-ui-zoom) 0) 1 (list (default-font-width)))))))
-
-(defun romacs-page--live (text item)
-  "TEXT, what of ITEM can be opened, with what the mouse is told."
-  (if-let* ((action (romacs-page-item-action item)))
-      (propertize text 'romacs-page-action action 'mouse-face 'highlight 'pointer 'hand
-                  'help-echo (romacs-page-item-help item))
-    text))
-
-(defun romacs-page--row (item key column only)
-  "ITEM as a row of the card of the section KEY, its keys at COLUMN.
-Each row has a box of its own, for a selection to lie in the card, but for the
-ONLY one, whose box is the card."
-  (let ((keys (romacs-page-item-key item)) (title (romacs-page--title item)))
-    (propertize (romacs-page--with-note
-                 (if (member keys '(nil "")) title
-                   (concat title (make-string (- column (string-width title)) ?\s)
-                           (romacs-page--styled keys 'romacs-ui-caption-key)))
-                 (concat (romacs-page--note item) "\n"))
-                'romacs-block (funcall (if only #'romacs-ui-only-row #'romacs-ui-inner-row) (list key (romacs-page-item-id item)))
-                'romacs-page-stop (and (romacs-page-item-action item) (if only 'only-row 'row)))))
-
-(defun romacs-page-row-columns ()
-  "The columns the text of a row has in the narrowest window of this buffer."
-  (let ((sides (+ (romacs-ui-space 'l) (romacs-ui-space 'xs) (car (romacs-ui-row-room))))
-        (windows (or (romacs-list-windows (current-buffer)) (list (selected-window)))))
-    (/ (- (apply #'min (mapcar (lambda (window) (window-body-width window t)) windows)) (* 2 sides)) (default-font-width))))
-
-(defun romacs-page--rows (items key)
-  "ITEMS as the rows of one card, the section KEY's.
-Their keys are in one column, after the longest name."
-  (let ((column (+ 3 (seq-max (mapcar (lambda (item) (string-width (romacs-page--title item))) items)))) (only (null (cdr items))))
-    (mapcar (lambda (item)
-              (romacs-ui-block (let ((row (romacs-page--live (romacs-page--row item key column only) item)))
-                                 (if only row (romacs-ui-on-block row (romacs-ui-rows-card (list 'card key)))))
-                               :id (list 'margin key) :pad (cons (romacs-ui-space 'l) 0)))
-            items)))
-
-(defun romacs-page--cut (item)
-  "ITEM, or one that says as much of its text as a chip has, and all of it before
-its help."
-  (let ((text (romacs-page-item-text item)) (help (romacs-page-item-help item)))
-    (if (<= (string-width text) romacs-page-chip-columns) item
-      (let ((cut (copy-sequence item)))
-        (setf (romacs-page-item-text cut) (truncate-string-to-width text romacs-page-chip-columns nil nil "…")
-              (romacs-page-item-help cut) (concat (substring-no-properties text) (and help (concat " · " help))))
-        cut))))
-
-(defun romacs-page--chip (item)
-  "ITEM as a chip: a plain text if only to read."
-  (let* ((note (romacs-page--note item)) (accent (eq (romacs-page-item-tone item) 'accent))
-         (text (concat (romacs-page--title item) (if (string-empty-p note) "" (concat " " note)))))
-    (cond ((romacs-page-item-action item)
-           (propertize (romacs-page--live text item)
-                       ;; Its fill alone may be all but the page's own colour.
-                       'romacs-block (romacs-ui-item-chip (romacs-page-item-id item) (romacs-ui-surface-face (and accent 'accent)) accent)
-                       'romacs-page-stop 'chip))
-          ;; It is in the place of a row of chips, and as high.
-          ((eq (romacs-page-item-state item) 'pending) (romacs-ui-block text :pad (cons 0 (romacs-ui-space 'xs))))
-          (t text))))
-
-(defun romacs-page--chip-bytes (item chip)
-  "The bytes to count for CHIP, which shows ITEM, and what parts it from the
-next or the line: as many whether its note is known or not, so that lines end
-alike."
-  (let* ((note (or (romacs-page-item-note item) ""))
-         (known (string-bytes note)) (waiting (string-bytes (romacs-page--waiting note))))
-    (+ 2 (string-bytes chip)
-       (max 0 (if (eq (romacs-page-item-state item) 'pending) (- known waiting) (- waiting known))))))
-
-(defun romacs-page--chip-limits (sizes across)
-  "The most chips and bytes of a line of chips of SIZES, bytes: (CHIPS . BYTES).
-All of them are one line unless that would cost each key more, or if ACROSS is
-the most."
-  (cond (across (cons across most-positive-fixnum))
-        ((and (<= (length sizes) (car romacs-page--one-line)) (<= (apply #'+ sizes) (cdr romacs-page--one-line))) romacs-page--one-line)
-        (t romacs-page--many-lines)))
-
-(defun romacs-page--chips (items key &optional across)
-  "ITEMS as chips of the section KEY, many to a line of the buffer or ACROSS.
-The next line is as far under one as its own rows are from each other.  The
-space after a chip is in the margin where that one ends a row, so that it
-reaches the edge."
-  (let* ((chips (mapcar (lambda (item) (romacs-page--chip (if (romacs-page-item-action item) (romacs-page--cut item) item))) items))
-         (sizes (cl-mapcar #'romacs-page--chip-bytes items chips)) (limits (romacs-page--chip-limits sizes across))
-         (count 0) (bytes 0) (line 0) (l (romacs-ui-space 'l)) (gap (romacs-ui-chip-gap))
-         (after (if (seq-some #'romacs-page-item-action items) " " "")) (right (if (string-empty-p after) l (max 0 (- l gap)))))
-    (cl-loop for chip in chips for (size . more) on sizes
-             collect (let ((ends (progn (cl-incf count)
-                                        (cl-incf bytes size)
-                                        (or (null more) (= count (car limits)) (> (+ bytes (car more)) (cdr limits))))))
-                       (prog1 (romacs-ui-block (concat chip after (if ends "\n" ""))
-                                               :id (list 'chips key line) :pad (list l (if (= line 0) 0 gap) right 0))
-                         (when ends (setq count 0 bytes 0 line (1+ line))))))))
-
-(defun romacs-page--field (items key)
-  "The first of ITEMS as the field of the section KEY, the others as quiet
-lines under it."
-  (let* ((l (romacs-ui-space 'l)) (item (car items)))
-    (cl-flet ((quiet (item)
-                (romacs-ui-block
-                 (romacs-page--live (romacs-page--styled (concat (romacs-page--state item) (romacs-page--title item) "\n") 'romacs-ui-caption)
-                                    item)
-                 :id (list 'quiet key) :pad (list l (romacs-ui-space 's) l 0))))
-      (cons (romacs-ui-field
-             (propertize (romacs-page--live
-                          (concat (romacs-ui-field-mark)
-                                  (romacs-page--with-note (romacs-page--styled (romacs-page--title item) 'romacs-ui-muted)
-                                                          (concat (romacs-page--note item) "\n")))
-                          item)
-                         'keymap romacs-page-field-map 'romacs-page-field t)
-             (list 'field key) (list l l l 0))
-            (mapcar #'quiet (cdr items))))))
-
-(defun romacs-page--field-room (measure)
-  "The pixels a page of MEASURE columns would leave beside it in the narrowest
-window that shows the current buffer, a list."
-  (let ((windows (romacs-list-windows (current-buffer))))
-    (if windows (apply #'min (mapcar (lambda (window) (window-measure-room window measure)) windows)) 0)))
-
-(defun romacs-page-field-edge (measure)
-  "The pixels the field `romacs-page-field-over' draws for MEASURE stands in from
-the left."
-  (+ (romacs-ui-space 'l) (/ (romacs-page--field-room measure) 2)))
-
-(defun romacs-page-field-columns (measure)
-  "The columns of a line in the field `romacs-page-field-over' draws for MEASURE."
-  (let ((windows (romacs-list-windows (current-buffer))))
-    (max 0 (/ (- (apply #'min (or (mapcar (lambda (window) (window-body-width window t)) windows) (list (frame-pixel-width))))
-                 (romacs-page--field-room measure) (* 4 (romacs-ui-space 'l)))
-              (default-font-width)))))
-
-(defun romacs-page-field-over (line measure)
-  "LINE, a whole one, as a field for the first line of the current buffer, a
-list, where a page of MEASURE columns (`romacs-measure') has the one at its
-top: what is typed in either stays where it is as the other shows.
-A list is the same text in all its windows.  With some as wide as their frame
-and others not, the field is from side to side in each."
-  (let ((l (romacs-ui-space 'l)) (room (romacs-page--field-room measure)))
-    (romacs-ui-field line 'field (list (+ l (/ room 2)) l (+ l (- room (/ room 2))) l))))
-
-(defun romacs-page--heading (section)
-  "The heading of SECTION, a list of its line, or nil when it has no title."
-  (when-let* ((title (romacs-page-section-title section)))
-    (list (romacs-ui-block (concat (propertize title 'face (if (romacs-page-section-main section) 'romacs-ui-title 'romacs-ui-heading))
-                                   (if-let* ((note (romacs-page-section-note section))) (concat "  " (propertize note 'face 'romacs-ui-muted)) "")
-                                   "\n")
-                           :id (list 'heading (romacs-page-section-key section))
-                           :pad (mapcar #'romacs-ui-space '(l xl l s))))))
-
-(defun romacs-page--items (section)
-  "The items SECTION is drawn with: one says how many more there are, that
-there is none, or that it is not known."
-  (pcase-let (((cl-struct romacs-page-section items count more empty) section))
-    (let ((left (- (or count 0) (length items))))
-      (cond ((null items)
-             (list (romacs-page-item '(empty) (romacs-page--styled (if (eq empty t) "…" (or empty "None")) 'romacs-ui-muted)
-                                     :action nil :state (and (eq empty t) 'pending))))
-            ((and more (> left 0)) (append items (list (romacs-page-item '(more) (format "+%d more" left) :action more))))
-            (t items)))))
-
-(defun romacs-page--drawn (section)
-  "SECTION as texts, its heading's and one of each item, named by the property
-`romacs-page-item': (KEY) and (KEY ID)."
-  (let* ((key (romacs-page-section-key section)) (items (romacs-page--items section)) (seen (make-hash-table :test #'equal))
-         (draw (pcase (romacs-page-section-kind section)
-                 ('field #'romacs-page--field) ('chips (lambda (items key) (romacs-page--chips items key (romacs-page-section-across section)))) ('rows #'romacs-page--rows)
-                 (kind (error "Unknown kind of section: %S" kind)))))
-    (dolist (item items)
-      (let ((id (romacs-page-item-id item)))
-        (when (gethash id seen) (error "Two items of the section %S are %S" key id))
-        (puthash id t seen)))
-    (nconc (mapcar (lambda (text) (propertize text 'romacs-page-section key 'romacs-page-item (list key)))
-                   (romacs-page--heading section))
-           (cl-mapcar (lambda (item text)
-                        (propertize text 'romacs-page-section key 'romacs-page-item (list key (romacs-page-item-id item))))
-                      items (funcall draw items key)))))
 
 ;;;; Writing what changed
 
@@ -410,15 +151,23 @@ says where they are, but reading it to there costs all that is before.")
   (when-let* ((at (min at (1- (point-max)))) ((>= at (point-min))) (name (get-text-property at 'romacs-page-item)))
     (cons name (- at (romacs-page--start at)))))
 
+(defun romacs-page--content-end (at)
+  "End of the item at AT, excluding the separator after a stop."
+  (let ((end (romacs-page--end at)))
+    (if (and (get-text-property at 'romacs-page-stop) (not (get-text-property (1- end) 'romacs-page-stop)))
+        (previous-single-property-change end 'romacs-page-stop)
+      end)))
+
 (defun romacs-page--back (place at beg end)
   "Where PLACE is, now that BEG to END were written, or AT, where its text
-went, or by that the last item of its section when that ends there."
+went, or by that the last item of its section when that ends there.
+With nil AT return nil for an item that is gone."
   (pcase place
     ('end end)
     (`((,key . ,id) . ,offset)
      (if-let* ((start (romacs-page--find (cons key id))))
-         (min (+ start offset) (1- (romacs-page--end start)))
-       (if (and (> at beg) (not (eq (get-text-property at 'romacs-page-section) key))
+         (min (+ start offset) (1- (romacs-page--content-end start)))
+       (if (and at (> at beg) (not (eq (get-text-property at 'romacs-page-section) key))
                 (eq (get-text-property (1- at) 'romacs-page-section) key))
            (romacs-page--start (1- at))
          at)))))
@@ -470,13 +219,20 @@ is written all the same, and stays so."
         (when (or (not key) (romacs-page-shown-p))
           (let ((at (if key (romacs-page--section key) (cons (point-min) (or end (point-max))))))
             (unless at (error "The page has no section %S" key))
+            ;; A tile needs a newline between rows, but none after the last
+            ;; one at EOF.  Otherwise line numbers show an extra empty row.
+            (when-let* (((= (cdr at) (point-max))) (tail (last texts)) (tile (car tail))
+                        ((get-text-property 0 'romacs-tiles tile)) ((> (length tile) 1)))
+              (setcar tail (substring tile 0 -1)))
             (romacs-page--change-at (car at) (cdr at) texts))))
     (romacs-list-highlight)))
 
 (defun romacs-page-from-top (window &optional pixels)
-  "Show the page in WINDOW from its top, or PIXELS under that."
-  (set-window-start window (point-min) t)
-  (set-window-vscroll window (or pixels 0) t))
+  "Show the page in WINDOW from its top, or PIXELS under that.
+A window that shows another buffer, as when the page is hidden, stays as it is."
+  (when (eq (window-buffer window) (current-buffer))
+    (set-window-start window (point-min) t)
+    (set-window-vscroll window (or pixels 0) t)))
 
 (defun romacs-page-show (sections &optional end)
   "Have the current buffer show the page of SECTIONS, those that are not nil.
@@ -494,6 +250,8 @@ A page shown for the first time has its first item selected."
 
 (defun romacs-page-replace (section)
   "Have the page show SECTION in place of its section of that key, alone.
+Its items are values: one that was changed in place is not drawn again, so what
+an item says now takes a new one.
 Nothing happens before `romacs-page-show', or once another text took the
 page's place (`romacs-page-shown-p'): show the whole page then."
   (romacs-page--change (romacs-page--drawn section) (romacs-page-section-key section)))
@@ -526,28 +284,30 @@ else the last, or nil on a page without any.  It is stored nowhere."
 (defun romacs-page--selection (focused &optional window)
   "The selected item as `romacs-list-select-setup' asks for it.
 A row in a card has a bar at its left, an only one its card's outline and a chip
-one of its own, all quiet unless FOCUSED.  A chip's fill has the colour of the
-page it lies on in a light theme.  None is where the field is typed in: the keys
-are that one's."
+or a tile one of its own, all quiet unless FOCUSED.  A chip's fill has the
+colour of the page it lies on in a light theme.  None is where the field is
+typed in: the keys are that one's."
   (when-let* (((not (romacs-ui-field-typed-p window))) (at (romacs-page-selected)))
-    (let* ((stop (get-text-property at 'romacs-page-stop)) (end (romacs-page--end at)) (id (get-text-property at 'romacs-page-item))
+    (let* ((stop (get-text-property at 'romacs-page-stop)) (id (get-text-property at 'romacs-page-item))
            (face (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused)))
-      ;; What parts a chip from the next is no part of it.
-      (list at (if (get-text-property (1- end) 'romacs-page-stop) end (previous-single-property-change end 'romacs-page-stop))
+      (list at (romacs-page--content-end at)
             (pcase stop
               ('row (romacs-ui-inner-row id face (if focused 'romacs-ui-accent 'romacs-ui-muted)))
               ('only-row (romacs-ui-only-row id face))
+              ((or 'card 'link)
+               (let ((rule (and (eq stop 'card) (plist-get (cdar (last (get-text-property at 'romacs-block))) :rule))))
+                 (romacs-ui-tile id stop face rule)))
               (_ (romacs-ui-over-chip (car (last (get-text-property at 'romacs-block))) id face)))))))
 
 ;;;; Moving
 
-(defvar-local romacs-page--goal nil
-  "The column that motion up and down keeps to, and where it led: (X . POINT).")
+(defvar-local romacs-page--goal-key nil "A token distinguishing this page's goal columns from another's.")
 
 (defun romacs-page--column ()
-  "The column of its window that motion up and down goes by, a float."
-  (if (eq (cdr romacs-page--goal) (point)) (car romacs-page--goal)
-    (if-let* ((x (car (posn-x-y (posn-at-point))))) (/ (float x) (frame-char-width)) 0.0)))
+  "The column kept through consecutive vertical moves in this window."
+  (pcase (window-parameter nil 'romacs-page-goal)
+    ((and `(,column ,at . ,key) (guard (and (eq at (point)) (eq key romacs-page--goal-key)))) column)
+    (_ (if-let* ((x (car (posn-x-y (posn-at-point))))) (/ (float x) (frame-char-width)) 0.0))))
 
 (defun romacs-page--on-row (from)
   "The item to stop at on the row of the display point is in, the one at point
@@ -580,7 +340,7 @@ From the last one show what is under it."
         (cond ((< step 0) (romacs-page-from-top nil))
               ;; Its last line, and not the empty one after that.
               ((not (pos-visible-in-window-p (max (point-min) (1- (point-max))))) (scroll-up 1)))))
-    (setq romacs-page--goal (cons column (point)))))
+    (set-window-parameter nil 'romacs-page-goal `(,column ,(point) . ,romacs-page--goal-key))))
 
 (defun romacs-page-up (n)
   "Move N rows of items up, as the window has them.
@@ -601,23 +361,36 @@ From the first one show the start of the page."
   (interactive "p" romacs-page-mode)
   (romacs-page-right (- n)))
 
-(defun romacs-page-next ()
-  "Move to the next item, from the last to the first."
-  (interactive nil romacs-page-mode)
-  (when-let* ((at (romacs-page-selected)))
-    (goto-char (or (romacs-page--stop-after (romacs-page--end at)) (romacs-page--stop-after (point-min))))))
+(defun romacs-page-next (&optional n)
+  "Move N items on, from the last to the first."
+  (interactive "p" romacs-page-mode)
+  (when-let* ((n (or n 1)) (at (romacs-page-selected)))
+    (dotimes (_ (abs n))
+      (setq at (if (> n 0) (or (romacs-page--stop-after (romacs-page--end at)) (romacs-page--stop-after (point-min)))
+                 (or (romacs-page--stop-before at) (romacs-page--stop-before (point-max))))))
+    (goto-char at)))
 
-(defun romacs-page-previous ()
-  "Move to the item before, from the first to the last."
-  (interactive nil romacs-page-mode)
-  (when-let* ((at (romacs-page-selected)))
-    (goto-char (or (romacs-page--stop-before at) (romacs-page--stop-before (point-max))))))
+(defun romacs-page-previous (&optional n)
+  "Move N items back, from the first to the last."
+  (interactive "p" romacs-page-mode)
+  (romacs-page-next (- (or n 1))))
 
 (defun romacs-page-first ()
   "Move to the first item and show the start of the page."
   (interactive nil romacs-page-mode)
   (goto-char (or (romacs-page--stop-after (point-min)) (point-min)))
   (romacs-page-from-top nil))
+
+(defun romacs-page-section-first (&optional last)
+  "Move to the first item of the section point is in, or to its LAST."
+  (interactive nil romacs-page-mode)
+  (when-let* ((at (romacs-page-selected)) (section (romacs-page--section (get-text-property at 'romacs-page-section))))
+    (goto-char (if last (romacs-page--stop-before (cdr section)) (romacs-page--stop-after (car section))))))
+
+(defun romacs-page-section-last ()
+  "Move to the last item of the section point is in, as to what more there is."
+  (interactive nil romacs-page-mode)
+  (romacs-page-section-first t))
 
 (defun romacs-page--reach-field ()
   "Show the start of the page if its field is there and out of sight, which
@@ -664,6 +437,8 @@ the room in its boxes is as large as that.")
       (when (get-text-property at 'romacs-page-stop) (goto-char (romacs-page--start at)))
       (funcall romacs-page-open-function action))))
 
+(keymap-set romacs-page-field-map "<mouse-1>" #'romacs-page-open-clicked)
+
 (defun romacs-page--part (at part)
   "What the item AT has as its PART, `text' or `note', plain, or nil."
   (when-let* ((beg (text-property-any at (romacs-page--end at) 'romacs-page-part part)))
@@ -680,10 +455,12 @@ the room in its boxes is as large as that.")
 
 (defun romacs-page-goto (key id)
   "Move to the item of the section KEY that ID names, and return where it is,
-or nil when there is none.  The window that shows the page moves too."
+or nil when there is none.  This choice supersedes the showing window's
+saved place, even when made by the function refreshing the page on return."
   (when-let* ((at (romacs-page--find (list key id))))
     (goto-char at)
-    (when-let* ((window (get-buffer-window nil t))) (set-window-point window at))
+    (when-let* ((window (get-buffer-window nil t)))
+      (romacs-page--put window at))
     (romacs-list-highlight)
     at))
 
@@ -693,23 +470,80 @@ point's own under nil."
   (cons (cons nil (romacs-page--place (point)))
         (mapcar (lambda (window) (cons window (romacs-page--place (window-point window)))) (get-buffer-window-list nil nil t))))
 
-(defun romacs-page-view (window)
-  "Where WINDOW shows this page, for `romacs-page-view-back': its start, and
-point or, where that is on no item, the one selected by it."
-  (cl-flet ((spot (at) (cons (romacs-page--place at) (copy-marker at))))
-    (list (spot (save-excursion
-                  (goto-char (window-point window))
-                  (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
-          (spot (window-start window)))))
+(defvar-local romacs-page--left nil
+  "Windows away from this page and their last views, each used once.")
 
-(defun romacs-page-view-back (window view)
-  "Have WINDOW, which shows this page, show it where VIEW has it: on the same
-items, however the page changed meanwhile, as when that does in sight."
-  (cl-flet ((now (spot) (if (car spot) (romacs-page--back (car spot) (marker-position (cdr spot)) (point-min) (point-max))
-                          (cdr spot))))
-    (pcase-let ((`(,point ,start) view))
-      (set-window-start window (now start) t)
-      (set-window-point window (now point)))))
+(defun romacs-page--live-views (&optional returned)
+  "Read the views of live windows, consuming those of RETURNED."
+  (let ((live (seq-filter (lambda (entry) (window-live-p (car entry))) romacs-page--left)))
+    (setq romacs-page--left (if returned (seq-remove (lambda (entry) (memq (car entry) returned)) live) live))
+    (unless romacs-page--left
+      (remove-hook 'window-configuration-change-hook #'romacs-page--live-views t)
+      (remove-hook 'window-split-functions #'romacs-page--split t))
+    live))
+
+(defun romacs-page--split (source new)
+  "Give NEW the view of SOURCE when splitting a window away from the page."
+  (when-let* ((view (alist-get source (romacs-page--live-views))))
+    (push (cons new view) romacs-page--left)))
+
+(defun romacs-page--put (window at)
+  "Place WINDOW explicitly AT, superseding any saved view."
+  (when romacs-page--left (romacs-page--live-views (list window)))
+  (set-window-point window at))
+
+(defun romacs-page-view (window)
+  "The selection and start of WINDOW, for `romacs-page-view-back'.
+For a window away from the page, its view when it left, if known."
+  (if (not (eq (window-buffer window) (current-buffer))) (alist-get window (romacs-page--live-views))
+    (cl-flet ((spot (at) (cons (romacs-page--place at) (copy-marker at))))
+      (list (spot (save-excursion
+                    (goto-char (window-point window))
+                    (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
+            (spot (window-start window))))))
+
+(defun romacs-page-view-back (window view &optional returning)
+  "Put WINDOW back on the items of VIEW, as for a change in sight.
+When RETURNING to the page, start over if the selected item is gone."
+  (cl-flet ((now (spot &optional exact)
+              (let ((at (unless exact (marker-position (cdr spot)))))
+                (if (car spot) (romacs-page--back (car spot) at (point-min) (point-max)) at))))
+    (if-let* ((point (now (car view) returning)))
+        (progn (set-window-start window (now (cadr view)) t) (romacs-page--put window point))
+      (romacs-page-start window))))
+
+(defun romacs-page-leave (&optional window keep)
+  "Remember WINDOW, or all shown windows before another view takes the page.
+With KEEP, retain views saved before bringing a search field into sight,
+even if the field reader has already closed."
+  (when (romacs-page-shown-p)
+    (romacs-page--live-views)
+    (dolist (pane (if window (list window) (get-buffer-window-list nil nil t)))
+      (when (and (eq (window-buffer pane) (current-buffer))
+                 (not (and (or keep (romacs-ui-field-typed-p pane)) (assq pane romacs-page--left))))
+        (setf (alist-get pane romacs-page--left) (romacs-page-view pane))))
+    (when romacs-page--left
+      (add-hook 'window-configuration-change-hook #'romacs-page--live-views nil t)
+      (add-hook 'window-split-functions #'romacs-page--split nil t))))
+
+(defun romacs-page-start (window)
+  "Show the first card or first item in WINDOW, or at point for nil."
+  (let ((at (or (text-property-any (point-min) (point-max) 'romacs-page-stop 'card)
+                (romacs-page--stop-after (point-min)) (point-min))))
+    (when window (romacs-page-from-top window) (romacs-page--put window at))
+    (when (or (null window) (eq window (selected-window))) (goto-char at))))
+
+(defun romacs-page-return (&optional window fresh)
+  "Restore WINDOW by item, or all windows after another view gives way.
+On a FRESH page, start windows without a saved place at the first card."
+  (when (or (null window) (and (window-live-p window) (eq (window-buffer window) (current-buffer))))
+    (let* ((windows (if window (list window) (get-buffer-window-list nil nil t)))
+           (left (romacs-page--live-views windows)))
+      (when (or fresh (seq-some (lambda (pane) (assq pane left)) windows))
+        (dolist (pane (or windows '(nil)))
+          (if-let* ((view (alist-get pane left))) (romacs-page-view-back pane view t)
+            (when fresh (romacs-page-start pane))))
+        (romacs-list-highlight)))))
 
 (defun romacs-page-goto-from (places key id)
   "Move to the item of the section KEY that ID names, for one that came late:
@@ -718,7 +552,7 @@ has it, a window shown since where that has point.  Nil if there is none."
   (when-let* ((at (romacs-page--find (list key id))))
     (cl-flet ((waits (window now) (equal (romacs-page--place now) (alist-get window places (alist-get nil places)))))
       (dolist (window (get-buffer-window-list nil nil t))
-        (when (waits window (window-point window)) (set-window-point window at)))
+        (when (waits window (window-point window)) (romacs-page--put window at)))
       (when (waits nil (point)) (goto-char at)))
     (romacs-list-highlight)
     t))
@@ -744,6 +578,8 @@ tells of, if its state is `running'."
   "<remap> <right-char>" #'romacs-page-right
   "<remap> <backward-char>" #'romacs-page-left
   "<remap> <left-char>" #'romacs-page-left
+  "<remap> <move-beginning-of-line>" #'romacs-page-section-first
+  "<remap> <move-end-of-line>" #'romacs-page-section-last
   "<remap> <beginning-of-buffer>" #'romacs-page-first
   "<remap> <end-of-buffer>" #'romacs-page-last
   "TAB" #'romacs-page-next
@@ -759,18 +595,39 @@ tells of, if its state is `running'."
   "How a page's buffer shows its text: (VARIABLE . VALUE).")
 
 (defconst romacs-page--hooks
-  '((text-scale-mode-hook . romacs-page--zoomed) (romacs-ui-field-reading-hook . romacs-list-highlight))
+  '((window-record-buffer-functions . romacs-page-leave)
+    (window-buffer-change-functions . romacs-page-return)
+    (text-scale-mode-hook . romacs-page--zoomed) (romacs-ui-field-reading-hook . romacs-list-highlight))
   "What a page's buffer keeps up with: (HOOK . FUNCTION).")
+
+(defvar-local romacs-page--before nil
+  "What a buffer that shows a page for a while had, (FUNCTION . STATES): what
+`romacs-list-select-setup' returned, and of each of `romacs-page--settings'
+what `buffer-local-restore-state' takes.")
+
+(defun romacs-page--begin ()
+  "Have this buffer show its text and what is selected as a page's."
+  (let ((states (mapcar (pcase-lambda (`(,variable . ,_)) (list variable (local-variable-p variable) (symbol-value variable))) romacs-page--settings)))
+    (pcase-dolist (`(,variable . ,value) romacs-page--settings) (set (make-local-variable variable) value))
+    (pcase-dolist (`(,hook . ,function) romacs-page--hooks) (add-hook hook function (and (eq hook 'window-buffer-change-functions) 10) t))
+    (setq romacs-page--goal-key (make-symbol "page")
+          romacs-page--before (cons (romacs-list-select-setup #'romacs-page--selection) states))))
+
+(defun romacs-page--finish ()
+  "Give this buffer back what it had before `romacs-page--begin'."
+  (pcase-dolist (`(,hook . ,function) romacs-page--hooks) (remove-hook hook function t))
+  (romacs-list-select-setup nil)
+  (when (car romacs-page--before) (romacs-list-select-setup (car romacs-page--before)))
+  (buffer-local-restore-state (cdr romacs-page--before))
+  (setq romacs-page--before nil))
 
 (define-minor-mode romacs-page-mode
   "Show a page (romacs-page.el) in this buffer and move over its items.
+A list may do so for a while: without this mode it is as it was before.
 \\{romacs-page-mode-map}"
   :interactive nil
-  (pcase-dolist (`(,variable . ,value) romacs-page--settings)
-    (if romacs-page-mode (set (make-local-variable variable) value) (kill-local-variable variable)))
-  (pcase-dolist (`(,hook . ,function) romacs-page--hooks)
-    (if romacs-page-mode (add-hook hook function nil t) (remove-hook hook function t)))
-  (romacs-list-select-setup (and romacs-page-mode #'romacs-page--selection)))
+  (cond ((not romacs-page-mode) (when romacs-page--before (romacs-page--finish)))
+        ((not romacs-page--before) (romacs-page--begin))))
 
 (provide 'romacs-page)
 ;;; romacs-page.el ends here

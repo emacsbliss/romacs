@@ -23,6 +23,7 @@
 (declare-function romacs-agent-start "romacs-agent-session" (cwd &optional prompt title provider options known))
 (declare-function evil-local-mode "evil-core" (&optional arg))
 (defvar evil-buffer-regexps)
+(defvar romacs-evil-views-page-map)
 (defvar romacs-pane-header)
 
 (defvar romacs-landing-hook nil
@@ -575,11 +576,13 @@ What another has it say stays."
   (keymap-set romacs-landing-map (car app) (cadr app)))
 
 (defun romacs-landing--bind-style ()
-  "Keep local overrides while changing the landing screen's Space binding."
+  "Keep local overrides while the page takes its keys of the editing style.
+A page's come after the letters of this one."
   (set-keymap-parent (current-local-map)
                      (make-composed-keymap
                       (if (eq romacs-editing-style 'emacs) romacs-landing-map
-                        (list romacs-evil-prefix-map romacs-landing-map))
+                        (require 'romacs-evil-views)
+                        (list romacs-landing-map romacs-evil-views-page-map))
                       romacs-landing--parent)))
 
 (defun romacs-landing--home-keymap ()

@@ -19,7 +19,7 @@
   "The box of ROW when selected, its own: the row left glows a while.
 It is as wide as the search line, and looks as what is selected on Home."
   (romacs-ui-box :id (list 'library-row (plist-get row :id)) :face (romacs-ui-selected-face)
-                 :edge t :radius 6 :left (library-ui-margin) :inset-right (library-ui-margin) :bleed '(0 . 0)))
+                 :edge t :radius 6 :left (list (romacs-ui-space 'l)) :inset-right (list (romacs-ui-space 'l)) :bleed '(0 . 0)))
 
 (defun library-ui-results--layout (words width)
   "Where a row WIDTH columns wide has what, and the regexp of WORDS in it.

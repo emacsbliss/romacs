@@ -42,6 +42,7 @@
 (require 'romacs-browser-pointer)
 (require 'romacs-browser-zoom)
 (require 'romacs-browser-desktop)
+(autoload 'romacs-browser-video--on-event "romacs-browser-video")
 (require 'romacs-mode-buffers)
 
 (declare-function romacs-browser--go "prims/browser.rs" (id how))
@@ -147,6 +148,7 @@ Defaults to nil so the web page fills the entire viewport."
                ("C-c C-j" . romacs-browser-passthrough)
                ("C-c C-a" . romacs-browser-toggle-adblock)
                ("C-c C-d" . romacs-browser-toggle-dark-mode)
+               ("C-c C-v" . romacs-browser-video-map)
                ("C-+" . romacs-browser-zoom-in) ("C-=" . romacs-browser-zoom-in)
                ("C--" . romacs-browser-zoom-out) ("C-0" . romacs-browser-zoom-reset)
                ("C-y" . romacs-browser-yank) ("M-y" . romacs-browser-yank-from-kill-ring)
@@ -368,6 +370,7 @@ in place of the page; a page a page opened that closed itself leaves
   (romacs-browser-adblock--on-event romacs-browser-page type plist)
   (romacs-browser-dark--on-event romacs-browser-page type plist)
   (romacs-browser-log--on-event romacs-browser-page type plist)
+  (romacs-browser-video--on-event romacs-browser-page type plist)
   (pcase type
     ((or 'crashed 'dead 'start-failed)
      (romacs-browser--forget-page-zoom)

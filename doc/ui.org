@@ -813,13 +813,25 @@ mini-window, terminals and batch have no room.
 
 ** Reading width (=romacs-measure=)
 
-A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
-as wide as its frame, alone or in a stack, keeps its lines within that many
-columns and centres them, to the pixel.  With another window beside it, a side
-window too, its text takes all the room it has.  This holds for every mode:
-=window-full-width-p= tells which windows centre.  A click in the room left
-over at either side places point or selects on the row beside it and does
-nothing else: the row's links, buttons and keymaps do not reach there.
+Text modes, including Org and Markdown source, start with a centred page
+of 100 columns.  Programming modes start with 120.  Lists, Dired and diffs
+use the whole window.  A mode that sets its own width keeps it.
+
+Put =(setq romacs-page-defaults nil)= in =init.el= to turn off both
+defaults.  They apply when the major mode starts.  To opt out for one
+mode, use its hook, for example
+=(add-hook 'org-mode-hook (lambda () (setq-local romacs-measure nil)))=.
+In an open buffer, =(setq-local romacs-measure nil)= gives the text the
+whole window immediately.  A number instead of nil sets the page width.
+A file can also set =romacs-measure= as a local variable.
+
+Org fits displayed tables to the page.  Wide Markdown source rows wrap
+like other text.  Use the buffer setting above for more room while editing.
+A window as wide as its frame, alone or in a stack, centres the page to
+the pixel.  With another window beside it, even a side window, its text
+takes all the room it has.  =window-full-width-p= tells which windows
+centre.  A click in the space on either side places point or selects on
+the adjacent row.  The row's links, buttons and keymaps stop at its edge.
 =window-margins= still answers the widths the window was given.
 =window-width= counts the text's columns, =window-total-width= the whole
 window's.  Code that fits a window to its text adds only the free room
@@ -840,6 +852,31 @@ the pixels reserved for numbers and the free pixels on the right.
 With a column count in place of =t= it gives the sum of the free pixels
 a page that wide would leave, excluding the numbers.
 =romacs-markdown-view-mode= and an agent's chat read in 100 columns.
+
+** The centre and its sides (=romacs-sides=)
+
+The centre of a page owns what one reads and the order it is read in.  The
+room at either side is for extras: places to go to on the left, context on
+the right.
+
+- Put what the reader needs in the centre.  A narrow window has no sides, so
+  the page must read whole without them, and a side's places need a way there
+  by keyboard, such as Imenu.
+- A side comes and goes without moving the centre: its edges, rows, point and
+  scroll stay.
+- A drawer is there for a moment and comes first.  A side it would overlap,
+  even by a column, hides at once.  It shows again, up to date, when the drawer
+  has faded out.  A side clear of the drawer stays.
+- A drawer has the width it was asked for, in columns or as a fraction of the
+  frame, but at least 32 columns and never more than the frame has.  This holds
+  as the frame is resized.  Where the margin is narrower it covers the edge of
+  the centre until it goes, and moves nothing there.
+- Every other floating layer is drawn over the sides, and none of this moves
+  the focus.
+
+A page calls =romacs-sides-setup= with a function that says what its sides
+show, and =romacs-sides-refresh= when that changes.  The rest is shared: a page
+does nothing about drawers, nor a drawer about pages.
 
 ** Rules
 
@@ -873,14 +910,6 @@ the words alone.
   keeps the neutral surface with =:look='s rail; =:inset= stands the box
   in from both edges; =:airy= parts the first and last lines from the rows
   between them by some pixels.
-- =romacs-ui-cards= lays cards side by side, dropping to fewer columns or
-  stacking into rows separated by a blank line when narrow.  Each card is a
-  list of lines, a string, or a plist with =:lines= (and optional =:look=,
-  =:id=, =:selected=, =:props=).  =romacs-ui-cards-highlight=
-  selects one card in a row via overlay without redrawing.  It enforces the
-  four-box =romacs-block= nesting limit (at most three cards per row when a
-  card holds an inner tag, and text with four boxes is an error); keep rules and table rows out of side-by-side
-  cards, and leave a blank line above and below.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
 - =romacs-ui-tag= is a small one within a line of buffer text, as a section
@@ -912,7 +941,7 @@ a plan under an accent head.
 ** Pages (=romacs-page=)
 
 =lisp/ui/romacs-page.el= shows a screen written as a list of what is on it.
-Mail's home is one.  A mode turns on =romacs-page-mode=, sets
+Mail's home and the Library's are.  A mode turns on =romacs-page-mode=, sets
 =romacs-page-open-function=, and =romacs-page-draw-function=, which shows the
 page again once its text is zoomed, and shows sections of items:
 
@@ -933,6 +962,13 @@ page again once its text is zoomed, and shows sections of items:
   from those beside them as from those over and under them.  A chip is one box
   and stays whole, but one that is wider than its row wraps.  A text of over 40
   columns is cut there, and all of it is in the chip's help.
+- =cards= are a text over a note, all alike and as many side by side as each
+  window has room for (=romacs-tiles=).  A text with no room ends in an
+  ellipsis, and all of it is in the card's help.  =:progress=, from 0 to 1, is
+  the first thing in the note.  =links= are names of one row each, with the
+  note right after the name, which is cut so that the note always shows.
+- =:count= is how many items a section would have, where it is given fewer, and
+  =:more= the action of a last one that says how many are left.
 - An item is known by its section's key and its own ID.  Opening it calls the
   function with its =:action=, by default the ID.  One with an action of nil is
   only to read, and motion passes it by.
@@ -948,17 +984,18 @@ page again once its text is zoomed, and shows sections of items:
   one is: the display wraps and aligns it in each.  =romacs-measure= says how
   wide it gets.
 - What is selected is the item at point, else the next.  Nothing stores it.
-  A row in a card has a fill and a bar at its left, a chip or an only row an
-  outline, all calmer in a window without the focus.
-  Up and down go by the rows a window has.
+  A row in a card has a fill and a bar at its left, a tile, a chip or an only
+  row an outline, all calmer in a window without the focus.
+  Up and down go by the rows a window has, =C-a= and =C-e= to the first and the
+  last item of a section, as to the one that says how many more there are.
 - A command types in the page's field with =romacs-ui-field-read=
   (=lisp/ui/romacs-ui-field-read.el=), once =romacs-ui-field-reach= says there is
   one: a minibuffer over the field, drawn as it is, with its candidates under
   it.  The caller gives the completion table, and functions for the hint of an
   empty field, the note at its right and the keys, which the header line shows
   by =romacs-ui-field-keys=.  Another buffer that shows what is found has the
-  field at the same place as the head of its list, by =romacs-page-field-over=,
-  and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
+  field at the same place as the head of its list, by =romacs-page-field-over=
+  and the page's own =romacs-measure=, and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
   Library do.
 - =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
   =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
@@ -1038,7 +1075,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:pad=         | Pixels the box keeps free around its text: =N=, =(H . V)= or =(LEFT TOP RIGHT BOTTOM)= (below) |
 | =:gap=         | Pixels kept free outside the box, given as a =:pad= is (below)                |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
-| =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
+| =:rule=        | =FACE= whose foreground draws a hairline along the last row of a =full=, =fit= or =tile= box, across the round box it is in; or =(FACE . SHARE)= with =SHARE= in =0.0..=1.0= for a lower-edge progress bar across that share of the box, clipped to its rounded corners |
 | =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below), or a glow (=define-glow=); any other value says nothing |
 | =:bleed=       | =N= or =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 
