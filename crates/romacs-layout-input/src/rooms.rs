@@ -243,8 +243,8 @@ fn own_gap(blocks: &[&Lined], line: usize, depth: u8) -> Sides {
 /// open at LINE have in common, side by side in one block or in none.
 fn shared_gap(ended: &[&Lined], here: &[&Lined], line: usize) -> u16 {
     let outermost = |blocks: &mut dyn Iterator<Item = (u8, u16)>| blocks.min_by_key(|&(depth, gap)| (depth, std::cmp::Reverse(gap)));
-    let under = outermost(&mut ended.iter().filter(|block| !block.block.open[1]).map(|block| (block.block.depth, block.block.room.gap.bottom)));
-    let over = outermost(&mut here.iter().filter(|block| block.opens(line)).map(|block| (block.block.depth, block.block.room.gap.top)));
+    let under = outermost(&mut ended.iter().filter(|block| !block.block.paint_only && !block.block.open[1]).map(|block| (block.block.depth, block.block.room.gap.bottom)));
+    let over = outermost(&mut here.iter().filter(|block| !block.block.paint_only && block.opens(line)).map(|block| (block.block.depth, block.block.room.gap.top)));
     match (under, over) {
         (Some((a, under)), Some((b, over))) if a == b => under.min(over),
         _ => 0,
@@ -257,7 +257,7 @@ mod tests {
 
     fn block(bytes: std::ops::Range<usize>, depth: u8, room: BoxRoom) -> Block {
         Block { bytes, depth, room, face: None, edge: false, rail: None, extent: Extent::Full, radius: 0.0, left: 0.0, inset_right: 0.0,
-            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], moves: None }
+            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], paint_only: false, moves: None }
     }
 
     fn pad(side: u16) -> BoxRoom { BoxRoom { pad: Sides { left: side, top: side, right: side, bottom: side }, ..BoxRoom::default() } }
@@ -285,6 +285,11 @@ mod tests {
         let rooms = Rooms::of(&blocks, "a\nb\n");
         // Two 25 px lines take 40 and 42 px. The inner box runs from y=2 to y=79.
         assert_eq!(rooms.outside(2), Sides { left: 6, top: 2, right: 4, bottom: 3 });
+        let mut clipped = blocks;
+        for (open, top, bottom) in [([true, false], 0, 3), ([false, true], 2, 0)] {
+            clipped[2].open = open;
+            assert_eq!(Rooms::of(&clipped, "a\nb\n").outside(2), Sides { left: 6, top, right: 4, bottom });
+        }
     }
 
     /// Defect: a flash on the second of two cards in one was the outermost

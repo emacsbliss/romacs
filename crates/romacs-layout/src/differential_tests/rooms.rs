@@ -13,7 +13,7 @@ fn sides(rng: &mut Rng) -> Sides {
 /// A box on BYTES, part of a line, that keeps ROOM.
 pub(super) fn chip(bytes: std::ops::Range<usize>, room: BoxRoom) -> Block {
     Block { bytes, depth: 1, face: Some(FaceHandle(0)), edge: false, rail: None, extent: Extent::Inline, radius: 4.0, left: 0.0, inset_right: 0.0,
-        bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None, open: [false; 2], moves: None }
+        bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None, open: [false; 2], paint_only: false, moves: None }
 }
 
 /// Plain TEXT from its start in a wide window.
@@ -36,7 +36,7 @@ fn nest(rng: &mut Rng, text: &str, bytes: std::ops::Range<usize>, depth: u8, blo
             blocks.push(Block { bytes: starts[at]..to, depth, face: rng.chance(60).then_some(FaceHandle(1)), edge: rng.chance(50), rail: None,
                 extent: *rng.pick(&[Extent::Full, Extent::Fit]), radius: 4.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]),
                 room: BoxRoom { pad: sides(rng), gap: if rng.chance(50) { sides(rng) } else { Sides::default() } }, columns: vec![], rule: None,
-                open: [at == 0 && rng.chance(10), end == starts.len() && rng.chance(10)], moves: None });
+                open: [at == 0 && rng.chance(10), end == starts.len() && rng.chance(10)], paint_only: false, moves: None });
             nest(rng, text, starts[at]..to, depth + 1, blocks);
         }
         at = end;
@@ -56,7 +56,7 @@ fn parts(rng: &mut Rng, text: &str, bytes: std::ops::Range<usize>, depth: u8, bl
             if rng.chance(5) { *[&mut room.pad.left, &mut room.pad.right, &mut room.gap.left, &mut room.gap.right][rng.below(4)] = 2000; }
             blocks.push(Block { bytes: at..to, depth, face: rng.chance(60).then_some(FaceHandle(1)), edge: rng.chance(50), rail: None,
                 extent: Extent::Inline, radius: 4.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None,
-                open: [at == 0 && rng.chance(10), to == text.len() && rng.chance(10)], moves: None });
+                open: [at == 0 && rng.chance(10), to == text.len() && rng.chance(10)], paint_only: false, moves: None });
             parts(rng, text, at..to, depth + 1, blocks);
         }
         at = if rng.chance(40) { to } else { text.ceil_char_boundary((to + 1 + rng.below(6)).min(bytes.end)) };
@@ -84,7 +84,7 @@ fn window(rng: &mut Rng) -> WindowSnapshot {
     for _ in 0..rng.below(4) {
         let from = text.floor_char_boundary(rng.below(text.len() + 1));
         let bytes = from..text.ceil_char_boundary((from + 1 + rng.below(9)).min(text.len()));
-        if !bytes.is_empty() { window.blocks.push(Block { face: Some(FaceHandle(1)), depth: 4, ..chip(bytes, BoxRoom::default()) }); }
+        if !bytes.is_empty() { window.blocks.push(Block { face: Some(FaceHandle(1)), depth: 4, paint_only: true, ..chip(bytes, BoxRoom::default()) }); }
     }
     window.blocks.sort_by_key(|block| block.depth);
     if rng.chance(30) {
@@ -170,7 +170,7 @@ fn a_box_on_part_of_a_line_holds_its_letters_alone() {
 
 pub(super) fn ask(engine: &mut crate::LayoutEngine, window: &WindowSnapshot, body_height: f32, query: Query) -> Reply {
     // A question is asked of the boxes that keep room alone.
-    let blocks: Vec<_> = window.blocks.iter().filter(|block| block.room != BoxRoom::default()).cloned().collect();
+    let blocks: Vec<_> = window.blocks.iter().filter(|block| block.in_layout()).cloned().collect();
     let rooms = Rooms::of(&blocks, &window.text.utf8);
     let view = SliceView { strips: &window.strips, prefixes: &window.prefixes, rooms: &rooms, ..SliceView::with_elements(&window.text, &window.stretches, &window.images, &window.wrap_flips) };
     let frame = frame(vec![]);
@@ -209,6 +209,23 @@ fn spans_what_is_drawn(engine: &mut crate::LayoutEngine, window: &WindowSnapshot
     assert_eq!(whole(&asked.rows), whole(&end.rows), "seed {seed}");
     let places = |rows: &[Row]| rows.iter().map(|row| (row.start, row.y)).collect::<Vec<_>>();
     assert_eq!(places(&asked.rows), places(&end.rows), "seed {seed}");
+}
+
+#[test]
+fn only_the_outer_boxes_of_the_text_separate_inner_gaps() {
+    let mut engine = crate::test_fonts::engine();
+    let mut window = plain("a\nb\nc\nd\n");
+    let outer = |bytes| Block { depth: 0, extent: Extent::Full, ..chip(bytes, BoxRoom::default()) };
+    let gap = Sides { top: 5, bottom: 5, ..Sides::default() };
+    window.blocks = vec![outer(0..2), outer(2..8)];
+    window.blocks.extend((0..8).step_by(2).map(|at| Block { extent: Extent::Full, ..chip(at..at + 2, BoxRoom { gap, ..BoxRoom::default() }) }));
+    let rows = lay_out(&mut engine, &window).rows;
+    // The first pair has distinct outer boxes. The second pair shares one.
+    assert!((rows[1].height - rows[2].height - 5.0).abs() < f32::EPSILON, "{rows:?}");
+    spans_what_is_drawn(&mut engine, &window, 0);
+    window.blocks.insert(2, Block { paint_only: true, moves: Some(romacs_layout_input::Moves::Selected(1)), ..outer(4..6) });
+    assert_eq!(lay_out(&mut engine, &window).rows, rows);
+    spans_what_is_drawn(&mut engine, &window, 1);
 }
 
 /// A measure from WINDOW's point, inside a line with room in it, finds the rows

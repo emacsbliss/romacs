@@ -127,6 +127,8 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
             }
             continue;
         }
+        // An unpainted zero-room boundary has no shape to clip a child or a light.
+        if !block.paints() && block.room == BoxRoom::default() { continue; }
         let outside = lines[first].outside(outside);
         let (rows, below) = tall((block, outside), lines, first..end);
         let width = match block.extent {

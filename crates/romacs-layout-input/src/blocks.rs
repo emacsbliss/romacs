@@ -63,6 +63,8 @@ pub struct Block {
     pub bleed: (f32, [f32; 2]),
     /// What it keeps free inside its box and around it.
     pub room: BoxRoom,
+    /// It draws over the boxes that decide where adjacent gaps meet.
+    pub paint_only: bool,
     /// Where hairlines in the edge's colour go down the whole box, over the
     /// boxes nested in it: from where `left` is measured.
     pub columns: Vec<f32>,
@@ -76,6 +78,16 @@ pub struct Block {
 }
 
 impl Block {
+    #[must_use]
+    pub fn paints(&self) -> bool { self.face.is_some() || self.rail.is_some() || self.rule.is_some() }
+
+    /// A whole-line box can separate two inner gaps even when its own gap is zero.
+    #[must_use]
+    pub fn in_layout(&self) -> bool {
+        debug_assert!(!self.paint_only || self.room == BoxRoom::default());
+        !self.paint_only && (matches!(self.extent, Extent::Full | Extent::Fit) || self.room != BoxRoom::default())
+    }
+
     #[must_use]
     pub fn selected(&self) -> Option<u64> { if let Some(Moves::Selected(row)) = self.moves { Some(row) } else { None } }
     #[must_use]
