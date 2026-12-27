@@ -424,3 +424,42 @@ fn a_drawer_hides_only_the_side_it_is_over() {
         assert_eq!(printed(vm, "(equal fl-was (fl-state))"), "t");
     });
 }
+
+/// As its frame is resized, a drawer keeps to its side at the width it was
+/// asked for, where one opened then would be, and hears of its own new size.
+/// The sides go by where it now is. Its keys, point and scroll stay. Nothing
+/// follows the frame once the drawer has gone.
+#[test]
+fn a_drawer_follows_the_size_of_its_frame() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        vm.eval_source(SIDES).unwrap();
+        vm.eval_source("(with-current-buffer \"fl-menu\"
+            (save-excursion (goto-char (point-max)) (dotimes (_ 90) (insert \"line\\n\")))
+            (add-hook 'window-size-change-functions (lambda (window) (setq fl-heard (window-pixel-width window))) nil t))").unwrap();
+        for (width, columns, sides) in [("32", "32", ["((\"One\" \"Two\") (\"Context\"))", "((\"One\" \"Two\") nil)"]),
+                                        ("0.3", "(floor (* 0.3 (frame-width R)))", ["((\"One\" \"Two\") nil)", "((\"One\" \"Two\") nil)"])] {
+            vm.eval_source(&format!("(progn (fl-drawer 'right {width}) (setq DW (frame-root-window D))
+                (set-window-start DW 200) (set-window-point DW 205) (set-window-hscroll DW 2))")).unwrap();
+            for ((w, h), sides) in [(2200, 1200), (1280, 800)].into_iter().zip(sides) {
+                // An update of the page already waits, and is applied before the drawer moves.
+                vm.eval_source("(with-current-buffer \"page\" (romacs-sides-refresh))").unwrap();
+                vm.set_frame_geometry(w, h, 20, 10).unwrap();
+                vm.frame_snapshot(w, h).unwrap();
+                assert_eq!(printed(vm, "(fl-sides)"), sides, "{width} at {w}");
+                vm.frame_snapshot(w, h).unwrap();
+                assert_eq!(printed(vm, "(list (frame-width D) (= fl-heard (window-pixel-width DW)) (window-start DW) (window-point DW) (window-hscroll DW)
+                    (eq romacs-floater--keys-buffer (window-buffer DW)) (selected-window))"),
+                    printed(vm, &format!("(list {columns} t 200 205 2 t (frame-root-window (romacs-input-session-frame S)))")), "{width} at {w}");
+                assert_eq!(printed(vm, &format!("(equal (frame-edges D) (let ((other (get-buffer-create \"fl-other\")))
+                    (prog1 (frame-edges (romacs-popup-show 'drawer other :anchor 'right
+                                          :columns (romacs-popup--drawer-columns R {width})))
+                      (romacs-popup-hide other))))")), "t", "{width} at {w}");
+            }
+            vm.eval_source("(romacs-popup-dismiss \"fl-menu\")").unwrap();
+        }
+        vm.set_frame_geometry(2200, 1200, 20, 10).unwrap();
+        vm.frame_snapshot(2200, 1200).unwrap();
+        assert_eq!(printed(vm, "(memq 'romacs-popup--drawers-follow (default-value 'window-size-change-functions))"), "nil");
+    });
+}

@@ -155,6 +155,11 @@ root frame's pixels, (LEFT TOP RIGHT BOTTOM)."
                      (eq (frame-parameter frame 'romacs-popup-kind) 'drawer)))
               (visible-frame-list)))
 
+(defun romacs-popup--drawer-columns (root width)
+  "How many columns a drawer of WIDTH, columns or a fraction, takes on ROOT."
+  (let ((total (frame-width root)))
+    (max 32 (min (if (integerp width) width (floor (* total width))) (- total 6)))))
+
 (defun romacs-popup-clear-drawers (root left width)
   "Move a popup at LEFT of outer WIDTH clear of ROOT's visible drawers.
 Return its new left edge, or LEFT when it cannot fit beside them."

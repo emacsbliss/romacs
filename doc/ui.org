@@ -855,6 +855,10 @@ the right.
 - A drawer is there for a moment and comes first.  A side it would overlap,
   even by a column, hides at once.  It shows again, up to date, when the drawer
   has faded out.  A side clear of the drawer stays.
+- A drawer has the width it was asked for, in columns or as a fraction of the
+  frame, but at least 32 columns and never more than the frame has.  This holds
+  as the frame is resized.  Where the margin is narrower it covers the edge of
+  the centre until it goes, and moves nothing there.
 - Every other floating layer is drawn over the sides, and none of this moves
   the focus.
 
