@@ -374,7 +374,7 @@ fn an_icon_in_text_paints_and_measures_one_column() {
     }).collect();
     assert_eq!(widths.iter().map(|w| w.0).collect::<String>(), text);
     assert_eq!(Px(widths[1].1), Px(widths[0].1), "an icon is one column: {widths:?}");
-    let input = support::measure_input(snapshot.text, snapshot.faces.to_vec());
+    let input = support::measure_input(snapshot.text.into(), snapshot.faces.to_vec());
     let measured = romacs_layout::LayoutEngine::new().unwrap().measure(&input, &romacs_layout_input::OneColumn).unwrap();
     let advances: Vec<u32> = measured.glyphs.iter().map(|g| g.0).collect();
     assert_eq!(advances, widths.iter().map(|w| support::whole(w.1.round())).collect::<Vec<_>>());

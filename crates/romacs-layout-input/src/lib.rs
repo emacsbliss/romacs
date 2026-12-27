@@ -6,6 +6,8 @@ pub use blocks::{Block, Extent, Moves, blocks_fit};
 pub mod cancel;
 mod films;
 mod line_numbers;
+mod publication;
+pub use publication::{Publication, WindowText};
 mod prefix;
 mod inline;
 mod rooms;
@@ -424,7 +426,7 @@ pub struct WindowSnapshot {
     pub start_byte: usize,
     pub point_byte: usize,
     pub buffer_version: u64,
-    pub text: TextSlice,
+    pub text: WindowText,
     pub mode_line: Option<TextSlice>,
     pub mode_line_face: FaceHandle,
     /// The header line above the text, painted in `HEADER_LINE_FACE`.

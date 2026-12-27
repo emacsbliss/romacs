@@ -616,3 +616,71 @@ fn remote_prefix_does_not_publish_a_multi_megabyte_line() {
         }
     }
 }
+
+/// The control reads the whole hard line on each question and paints
+/// with a fresh engine. Ask before painting an edit as well as after it:
+/// an old publication can still be present when the next command runs.
+#[test]
+fn published_motion_agrees_with_full_lines_across_edits() {
+    beside_control("published_motion_agrees_with_full_lines_across_edits", || (hosted(), Rc::default()), |h, _, twin| {
+        h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+            (setq noninteractive nil truncate-lines nil word-wrap t line-move-visual t
+                  bidi-display-reordering t nobreak-char-display nil tab-width 4)
+            (setq-local char-property-alias-alist '((face font-lock-face)))
+            (insert "first\n")
+            (dotimes (_ 190)
+              (insert "abλπ 界\t" (propertize "wide " 'face 'hosted-sans)
+                      (propertize "frame " 'face '(:box (:line-width 1))) "עוד words "))
+            (insert "\nlast")
+            (goto-char 2420) (set-window-start nil (save-excursion (vertical-motion -5) (point))))"#);
+        h.paint();
+        // Keep both boundaries, change the advances across the target rows.
+        h.eval("(put-text-property 2100 2700 'face 'hosted-big)");
+        h.paint();
+        twin.agrees(&h.eval("(list (vertical-motion '(9 . 1)) (point))"), "new metrics, unchanged bytes");
+        h.eval("(put-text-property 2100 2700 'face 'hosted-small)");
+        h.paint();
+        let mut seed = 193_u32;
+        for i in 0..36 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = 300 + seed % 1800;
+            if i == 16 {
+                let (line, column) = romacs_layout::frame_metrics(&h.vm.display_default_face().unwrap()).unwrap();
+                h.width += 7 * column;
+                h.vm.set_frame_geometry(h.width, h.height, line, column).unwrap();
+            }
+            let edit = line_change(i, at);
+            h.eval(&edit);
+            for step in [1, -1] {
+                if twin.is_twin() { *h.engine.borrow_mut() = romacs_layout::LayoutEngine::new().unwrap(); }
+                let goal = (seed / 32) % 21;
+                let query = format!("(list (vertical-motion '({goal} . {step})) (point) (current-column))");
+                let context = format!("{i} {edit} {query}");
+                twin.agrees(&h.eval(&query), &context);
+                let paint = h.paint();
+                twin.agrees(&painted(&paint, 0), &context);
+                twin.agrees(&h.eval("(list (point) (window-start) (window-end) (cdr (posn-at-point)))"), &context);
+            }
+        }
+    });
+}
+
+fn line_change(i: usize, at: u32) -> String {
+    let end = at + 17;
+    match i % 14 {
+        0 => "nil".into(),
+        1 => format!("(save-excursion (goto-char {at}) (insert \"界λ\\t\"))"),
+        2 => format!("(put-text-property {at} {end} 'face 'hosted-big)"),
+        3 => format!("(overlay-put (make-overlay {at} {end}) 'face 'hosted-small)"),
+        4 => "(delete-all-overlays)".into(),
+        5 => format!("(put-text-property {at} {end} 'invisible t)"),
+        6 => format!("(put-text-property {at} {end} 'display \"מ λ\")"),
+        7 => "(remove-text-properties 1 (point-max) '(invisible nil display nil))".into(),
+        8 => format!("(delete-region {at} {end})"),
+        9 => "(setq word-wrap (not word-wrap))".into(),
+        10 => format!("(setq tab-width {})", 2 + at % 8),
+        11 => "(internal-set-lisp-face-attribute 'default :height 150 (selected-frame))".into(),
+        12 => "(setq-local face-remapping-alist '((default (:height 1.2) default)))".into(),
+        _ => format!("(goto-char {})", 2300 + at % 200),
+    }
+}
