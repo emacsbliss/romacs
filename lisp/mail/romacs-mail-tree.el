@@ -190,8 +190,13 @@ tree has not read it, or found it gone."
   "Take ROWS (a vector) as this tree's; FIRST selects the opening row."
   (let ((rows (if (vectorp rows) rows []))
         (by-id (make-hash-table :test #'equal)))
-    (seq-doseq (row rows) (puthash (gethash "id" row) row by-id))
-    (romacs-mail-tree--fill-snippets by-id)
+    (seq-doseq (row rows)
+      (let* ((id (gethash "id" row))
+             (old (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id)))
+             (text (and old (gethash "snippet" old))))
+        (when (and (length> text 0) (length= (gethash "snippet" row) 0))
+          (puthash "snippet" text row))
+        (puthash id row by-id)))
     ;; Even the last search hit disappearing needs a new context and formatter.
     (let ((in-place (and (not (or first romacs-mail-tree--query romacs-mail-tree--narrowing))
                          (romacs-mail-tree--same-shape-p rows))))
@@ -241,22 +246,17 @@ tree has not read it, or found it gone."
 
 (defun romacs-mail-tree--on-snippets (params)
   "Fill the snippets of `snippets' event PARAMS into open trees with their mails."
-  (let ((snippets (gethash "snippets" params)))
-    (when (hash-table-p snippets)
-      (dolist (buf (buffer-list))
-        (with-current-buffer buf
-          (when (and (derived-mode-p 'romacs-mail-tree-mode) romacs-mail-tree--by-id
-                     (cl-some (lambda (name) (gethash name romacs-mail-tree--by-id)) (hash-table-keys snippets)))
-            (unless romacs-mail-tree--snippets
-              (setq romacs-mail-tree--snippets (make-hash-table :test #'equal)))
-            (maphash (lambda (name text) (puthash name text romacs-mail-tree--snippets)) snippets)
-            (when romacs-mail-tree--source
-              (romacs-mail-tree--fill-snippets romacs-mail-tree--by-id)
-              (setq romacs-mail-tree--summary-cache nil)
-              ;; A filter matches snippets too: what shows is worked out again.
-              (if romacs-mail-tree--narrowing
-                  (romacs-mail-tree--redisplay t)
-                (romacs-mail-tree--refresh-in-place (hash-table-keys snippets))))))))))
+  (when-let* ((snippets (gethash "snippets" params)) ((hash-table-p snippets)))
+    (dolist (buf (buffer-list))
+      (with-current-buffer buf
+        (when-let* (((derived-mode-p 'romacs-mail-tree-mode))
+                    (by-id romacs-mail-tree--by-id)
+                    (changed (romacs-mail-tree--update-snippets by-id snippets))
+                    (_ romacs-mail-tree--source))
+          (if (and (null (romacs-mail-tree--answer))
+                   (romacs-mail-tree--text-terms (romacs-mail-tree--filter)))
+              (romacs-mail-tree--redisplay t)
+            (romacs-mail-tree--refresh-in-place changed)))))))
 
 (add-hook 'romacs-mail-snippets-functions #'romacs-mail-tree--on-snippets)
 (add-hook 'romacs-mail-reconnect-functions #'romacs-mail-tree--on-reconnect)
