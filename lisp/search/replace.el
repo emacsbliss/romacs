@@ -2620,7 +2620,7 @@ See also `multi-occur'."
     (error "Occur doesn't work with the empty regexp"))
   (unless buf-name
     (setq buf-name "*Occur*"))
-  (let ((partly (mapconcat (lambda (buffer) (if (buffer-live-p buffer) (with-current-buffer buffer (romacs-text-search-begin)) "")) bufs))
+  (let ((notices (mapcar (lambda (buf) (when (buffer-live-p buf) (with-current-buffer buf (romacs-text-search-begin)))) bufs))
         occur-buf
 	(active-bufs
          (delq nil (mapcar (lambda (boo)
@@ -2678,7 +2678,7 @@ See also `multi-occur'."
                              42)
                           (window-width))
                        "" (occur-regexp-descr regexp))
-                   partly))
+                   (apply #'concat (delete-dups notices))))
         (unless (eq bufs (nth 2 occur-revert-arguments))
           (occur--garbage-collect-revert-args))
         (setq occur-revert-arguments (list regexp nlines bufs))

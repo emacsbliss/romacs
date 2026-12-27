@@ -111,5 +111,22 @@
             (should (eq (= limit 1000)
                         (and (seq-some (lambda (text) (string-match-p "Searched the 1000 rows shown: there may be more" text)) says) t)))))))))
 
+(ert-deftest romacs-list-rows-multi-occur-reports-each-limit-once ()
+  "Two lists with the same cap duplicate the warning, a different cap must still show."
+  (let ((buffers nil) (said nil))
+    (unwind-protect
+        (progn
+          (dolist (limit '(10 10 20))
+            (with-current-buffer (car (push (generate-new-buffer " *capped*") buffers))
+              (romacs-list-rows-mode)
+              (setq-local romacs-list-rows-limit limit romacs-list-rows-columns '(("Text" 1 fill)))
+              (romacs-list-rows-show (romacs-rows-sequence (vconcat (cl-loop for i below 30 collect (vector i "title")))))))
+          (cl-letf (((symbol-function 'message)
+                     (lambda (fmt &rest args) (when fmt (setq said (apply #'format fmt args))))))
+            (multi-occur buffers "absent"))
+          (dolist (notice '("10 rows" "20 rows"))
+            (should (= (length (split-string said notice)) 2))))
+      (mapc #'kill-buffer buffers))))
+
 (provide 'romacs-list-rows-search-tests)
 ;;; romacs-list-rows-search-tests.el ends here
