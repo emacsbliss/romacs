@@ -1,6 +1,6 @@
 //! keyboard.c `adjust_point_for_property`, invisible text. Only a completed
 //! command adjusts point. A Lisp motion within that command sees the text.
-use super::{Known, get, step};
+use super::{Known, get};
 use crate::Value;
 use crate::prim::{Fault, Leaf};
 
@@ -52,39 +52,54 @@ impl Hidden {
     }
 }
 
-pub(super) fn after_command(cx: &mut Leaf<'_>, buffer: Value, tick: Value, old: Value) -> R<()> {
+/// A selected window where either side of point might be hidden.
+fn candidate(cx: &mut Leaf<'_>, buffer: Value) -> R<Option<Value>> {
     let vm = cx.vm_mut();
-    if vm.buffer_cell() != buffer { return Ok(()); }
+    if vm.buffer_cell() != buffer { return Ok(None); }
     let key = vm.known_symbol(Known::Invisible);
     let text = vm.current_text().map_err(Fault::Error)?;
     let at = text.point();
     let bounds = text.accessible();
-    if at <= bounds.start || at >= bounds.end { return Ok(()); }
+    if at <= bounds.start || at >= bounds.end { return Ok(None); }
     if text.multibyte() {
-        if vm.char_property_absent(buffer, key, at.0 - 1..at.0 + 1) { return Ok(()); }
+        if vm.char_property_absent(buffer, key, at.0 - 1..at.0 + 1) { return Ok(None); }
     } else if let Some(crate::data::Object::ByteBuffer(b)) = vm.object_if(buffer)
         && b.store().props_is_empty() && vm.overlay_store(buffer).is_none_or(|s| s.overlay_values.is_empty())
-        && vm.textget_variables().1 == Value::NIL { return Ok(()); }
+        && vm.textget_variables().1 == Value::NIL { return Ok(None); }
     let window = vm.selected_window_value().map_err(Fault::Error)?;
-    if vm.window(window).map_err(Fault::Error)?.buffer != buffer
-        || get(vm, Known::CompositionBreakAtPoint) != Value::NIL
+    Ok((vm.window(window).map_err(Fault::Error)?.buffer == buffer).then_some(window))
+}
+
+/// A deletion can shrink a run past the old point or join two folds
+/// around a previously visible separator. Check both sides before editing.
+pub(super) fn inside_hidden(cx: &mut Leaf<'_>, buffer: Value, point: i64) -> R<bool> {
+    let Some(window) = candidate(cx, buffer)? else { return Ok(false) };
+    cx.vm_mut().mirror_shown(buffer).map_err(Fault::Error)?;
+    Ok(cx.shown_invisible_kind(buffer, window, point - 1)? != 0
+        && cx.shown_invisible_kind(buffer, window, point)? != 0)
+}
+
+pub(super) fn after_command(cx: &mut Leaf<'_>, buffer: Value, tick: Value, old: Value, inside: bool) -> R<()> {
+    let Some(window) = candidate(cx, buffer)? else { return Ok(()) };
+    let vm = cx.vm_mut();
+    if get(vm, Known::CompositionBreakAtPoint) != Value::NIL
         || get(vm, Known::DisablePointAdjustment) != Value::NIL
         || get(vm, Known::GlobalDisablePointAdjustment) != Value::NIL { return Ok(()); }
     let old = old.as_integer().map_err(Fault::Error)?;
     let positions @ [point, _, _] = cx.point_positions()?;
     if point == old { return Ok(()); }
-    // Keep the insertion point chosen by typing and its hooks, even when
-    // fontification hides a paired delimiter. Modes can remap self-insert.
-    let vm = cx.vm_mut();
-    let modified = step::modified_tick(vm)? != tick;
-    if modified && get(vm, Known::ThisOriginalCommand) == vm.known_symbol(Known::SelfInsertCommand) {
-        return Ok(());
-    }
+    let key = cx.known_symbol(Known::Invisible);
     let Some(run) = cx.quittable(|cx| hidden(cx, buffer, window, key, positions))? else { return Ok(()) };
+    let changes = cx.buffer_modification(Value::NIL)?;
+    let tick = tick.as_integer().map_err(Fault::Error)?.cast_unsigned();
+    // Insertion can create the hidden run or advance over its first
+    // delimiter. For backward edits the old position belongs to the old text.
+    let editing_inside = if point > old { old >= run.start } else { inside };
+    if changes.chars_modiff > tick && editing_inside { return Ok(()); }
     let display = cx.known_symbol(Known::Display);
     let spec = cx.vm_mut().get_char_property_values(position(run.start)?, display, window).map_err(Fault::Error)?;
     if cx.display_replaces(spec) { return Ok(()); }
-    let target = run.landing(cx, window, positions, old, modified)?;
+    let target = run.landing(cx, window, positions, old, changes.modiff != tick)?;
     if target != point { cx.goto_char_position(target)?; }
     Ok(())
 }

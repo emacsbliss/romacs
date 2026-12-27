@@ -12,6 +12,18 @@
 
 (require 'ert)
 
+(ert-deftest perf-prop-motion-delete-between-folds ()
+  "Deleting the visible separator must leave point outside the joined fold."
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (setq-local buffer-invisibility-spec '(fold))
+      (insert "a" (propertize "left" 'invisible 'fold) " ")
+      (save-excursion (insert (propertize "right" 'invisible 'fold) "b"))
+      (execute-kbd-macro "\177")
+      (should (equal (buffer-string) "aleftrightb"))
+      (should (= (point) 2)))))
+
 (ert-deftest perf-prop-string-writes-multibyte-and-raw ()
   "Property writes on multibyte, raw-byte, and unibyte strings stay exact."
   (let ((s (make-string 120 ?λ)))

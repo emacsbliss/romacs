@@ -262,11 +262,13 @@ pub(super) fn modified_tick(vm: &mut Vm) -> Result<Value, Fault> {
 }
 
 /// The command turn's saved registers: the buffer current as it began, its
-/// modification count and point then, and `command-execute`'s backtrace mark.
+/// modification count, point and whether it was inside hidden text,
+/// then `command-execute`'s backtrace mark.
 const BUFFER: usize = 0;
 const TICK: usize = 1;
 const POINT: usize = 2;
-const MARK: usize = 3;
+const INSIDE: usize = 3;
+const MARK: usize = 4;
 
 /// `romacs--command-turn COMMAND BUFFER TICK`, the command's turn's body:
 /// keyboard.c `command_loop_1` from `this-command` to the macro's keys, the
@@ -274,14 +276,16 @@ const MARK: usize = 3;
 /// are the buffer current as it began and its modification count. Value:
 /// nil.
 pub(crate) fn command_turn(cx: &mut Leaf<'_>, command: Value, buffer: Value, tick: Value) -> Next {
-    let point = Value::integer(cx.point()?).map_err(Fault::Error)?;
+    let point = cx.point()?;
+    let inside = Value::from_bool(super::adjust::inside_hidden(cx, buffer, point)?);
+    let point = Value::integer(point).map_err(Fault::Error)?;
     let vm = cx.vm_mut();
     vm.record_recent_value(command, true);
     let slot = vm.known_slot(Known::DisablePointAdjustment);
     if !super::nil_at(vm, slot, vm.stream()) { put(vm, Known::DisablePointAdjustment, Value::NIL)?; }
     put(vm, Known::ThisCommand, command)?;
     put(vm, Known::RealThisCommand, command)?;
-    run_hook(cx, Known::PreCommandHook, dispatch, &[buffer, tick, point])
+    run_hook(cx, Known::PreCommandHook, dispatch, &[buffer, tick, point, inside])
 }
 
 /// After `pre-command-hook`: the command; `undefined` for none.
@@ -319,7 +323,7 @@ fn bounded(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let target = super::dispatch::native(vm, command).unwrap_or(command);
     let f = cx.known_symbol(Known::CallInteractively);
     let args = cx.step_vec(&[target]);
-    let saved = cx.step_vec(&[saved[BUFFER], saved[TICK], saved[POINT], fixnum(mark as u64)]);
+    let saved = cx.step_vec(&[saved[BUFFER], saved[TICK], saved[POINT], saved[INSIDE], fixnum(mark as u64)]);
     Ok(Step::Protected { f, args, protect: &EXECUTE, saved })
 }
 
@@ -371,7 +375,7 @@ fn posted(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 /// Adjust point after the mark hooks, then record the keys unless a
 /// prefix argument carries on to the next command.
 fn marked(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    super::adjust::after_command(cx, saved[BUFFER], saved[TICK], saved[POINT])?;
+    super::adjust::after_command(cx, saved[BUFFER], saved[TICK], saved[POINT], saved[INSIDE] != Value::NIL)?;
     let vm = cx.vm_mut();
     if get(vm, Known::DefiningKbdMacro) != Value::NIL && get(vm, Known::PrefixArg) == Value::NIL {
         let f = cx.known_symbol(Known::RomacsFinalizeKbdMacroChars);

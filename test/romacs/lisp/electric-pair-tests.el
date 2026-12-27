@@ -3,8 +3,9 @@
 (require 'elec-pair)
 (require 'ert)
 
-(defun electric-pair-tests--type-link (mode link)
-  "Type LINK with redisplay fontification between keystrokes in MODE."
+(defun electric-pair-tests--type-link (mode link &optional keys)
+  "Type LINK in MODE, fontifying between commands.
+KEYS, if given, edits the text up to the final closing delimiter."
   (with-temp-buffer
     (save-window-excursion
       (switch-to-buffer (current-buffer))
@@ -12,9 +13,9 @@
       (let ((electric-pair-mode t)
             (post-self-insert-hook '(electric-pair-post-self-insert-function)))
         (mapc (lambda (key)
-                (execute-kbd-macro (vector key))
+                (execute-kbd-macro (if (integerp key) (vector key) key))
                 (font-lock-ensure))
-              (substring link 0 -1))
+              (or keys (substring link 0 -1)))
         ;; The final key should step over the hidden, auto-inserted closer.
         (should (equal (buffer-string) link))
         (should (invisible-p (point)))
@@ -31,6 +32,14 @@
 (ert-deftest electric-pair-type-descriptive-markdown-link ()
   (require 'romacs-markdown-mode)
   (electric-pair-tests--type-link #'romacs-markdown-mode "[Romacs](https://romacs.org)"))
+
+(ert-deftest electric-pair-correct-descriptive-markdown-link ()
+  (require 'romacs-markdown-mode)
+  (dolist (keys (list "[Romacs](htx\177tps://romacs.org"
+                      (vconcat "[Romacs](ht" ["\C-qt"] "ps://romacs.org")
+                      (vconcat "[Romacs](https://romacs.net" ["\M-\177"] "org")))
+    (ert-info ((format "Editing with %S" keys))
+      (electric-pair-tests--type-link #'romacs-markdown-mode "[Romacs](https://romacs.org)" keys))))
 
 (ert-deftest electric-pair-type-descriptive-org-link ()
   (require 'org)
