@@ -60,7 +60,9 @@ impl<T: Chunks> native::Source for Reader<'_, T> {
         let store = text.store_text();
         let limit = self.visible.1.min(store.len_bytes());
         let Some((slice, _)) = store.chunks(at..limit).ok().and_then(|mut it| it.next()) else {
-            return native::Chunk::Text(&[]);
+            // The lexer goes on inside a character it cannot decode, a raw
+            // byte or a surrogate. It reads through null if told of no text.
+            return native::Chunk::few(&store.bytes(at..limit.min(at.saturating_add(4))));
         };
         match slice {
             romacs_store::Slice::Utf8(s) => native::Chunk::Text(s.as_bytes()),
@@ -71,10 +73,7 @@ impl<T: Chunks> native::Source for Reader<'_, T> {
                     native::Chunk::Text(&b[..ascii])
                 } else {
                     let byte = b[0];
-                    native::Chunk::Raw {
-                        bytes: [0xc0 | ((byte >> 6) & 1), 0x80 | (byte & 0x3f), 0, 0],
-                        len: 2,
-                    }
+                    native::Chunk::few(&[0xc0 | ((byte >> 6) & 1), 0x80 | (byte & 0x3f)])
                 }
             }
         }
