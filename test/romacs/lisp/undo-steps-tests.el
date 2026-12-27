@@ -60,5 +60,42 @@ Return the buffer's text after each, or the error's symbol."
   (should (equal (undo-steps--run "X" #'undo-steps--insert-at-end #'undo-steps--region-undo)
                  '("aXaa\nbbb\n" "aXaa\nbbb\nimport\n" "aaa\nbbb\nimport\n"))))
 
+(ert-deftest undo-steps-redo-stops-after-a-counted-undo ()
+  "One undo of several edits makes just one redo record."
+  (should (equal (last (undo-steps--run "X" "Y" "Z" (lambda () (undo 2))
+                                       (lambda () (undo-redo 2)) #'undo) 3)
+                 '("aXaa\nbbb\n" "aXYZaa\nbbb\n" "aXYaa\nbbb\n"))))
+
+(ert-deftest undo-steps-redo-stops-after-consecutive-undos ()
+  "Redo all remaining undos and retain the original edits."
+  (should (equal (last (undo-steps--run "X" "Y" "Z" #'undo #'undo #'undo
+                                       (lambda () (undo-redo nil))
+                                       (lambda () (undo-redo 20))
+                                       #'undo-redo #'undo #'undo) 5)
+                 '("aXaa\nbbb\n" "aXYZaa\nbbb\n" user-error
+                   "aXYaa\nbbb\n" "aXaa\nbbb\n"))))
+
+(ert-deftest undo-steps-nonpositive-redo-keeps-boundary ()
+  "A nonpositive redo must leave even the leading boundary intact."
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "X")
+    (undo-boundary)
+    (let ((last-command nil)) (undo))
+    (undo-boundary)
+    (let ((history buffer-undo-list)
+          (pending pending-undo-list))
+      (dolist (n '(0 -1))
+        (undo-redo n)
+        (should (eq history buffer-undo-list))
+        (should (eq pending pending-undo-list))))))
+
+(ert-deftest undo-steps-redo-stops-after-region-undo ()
+  "Redo a selective undo without removing the edit outside the region."
+  (should (equal (last (undo-steps--run "X" #'undo-steps--insert-at-end
+                                       #'undo-steps--region-undo
+                                       (lambda () (undo-redo 2))))
+                 '("aXaa\nbbb\nimport\n"))))
+
 (provide 'undo-steps-tests)
 ;;; undo-steps-tests.el ends here

@@ -3586,24 +3586,24 @@ Contrary to `undo', this will not redo a previous undo."
   (let ((undo-no-redo t)) (undo arg)))
 
 (defun undo-redo (&optional arg)
-  "Undo the last ARG undos, i.e., redo the last ARG changes.
-Interactively, ARG is the prefix numeric argument and defaults to 1."
+  "Redo up to ARG consecutive undos, stopping before ordinary edits.
+ARG defaults to 1.  A nonpositive ARG does nothing."
   (interactive "*p")
-  (cond
-   ((not (undo--last-change-was-undo-p buffer-undo-list))
-    (user-error "No undone changes to redo"))
-   (t
-    (let* ((ul buffer-undo-list)
-           (new-ul
-            (let ((undo-in-progress t))
-              (while (and (consp ul) (eq (car ul) nil))
-                (setq ul (cdr ul)))
-              (primitive-undo (or arg 1) ul)))
-           (new-pul (undo--last-change-was-undo-p new-ul)))
+  (let* ((count (or arg 1))
+         (tail buffer-undo-list)
+         (equiv (undo--last-change-was-undo-p tail)))
+    (when (> count 0)
+      (unless equiv (user-error "No undone changes to redo"))
+      (let ((undo-in-progress t))
+        (while (and equiv (> count 0))
+          (while (and (consp tail) (null (car tail))) (pop tail))
+          (setq tail (primitive-undo 1 tail)
+                equiv (undo--last-change-was-undo-p tail)
+                count (1- count))))
       (message "Redo%s" (if undo-in-region " in region" ""))
-      (setq this-command 'undo)
-      (setq pending-undo-list new-pul)
-      (setq buffer-undo-list new-ul)))))
+      (setq this-command 'undo
+            pending-undo-list equiv
+            buffer-undo-list tail))))
 
 (defvar undo-in-progress nil
   "Non-nil while performing an undo.
