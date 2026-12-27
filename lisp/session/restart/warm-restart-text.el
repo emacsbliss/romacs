@@ -66,6 +66,26 @@ it was dropped instead."
   "RECORD's carried text from BLOBS, or nil when the file holds it."
   (and (plist-get record :blob) (aref blobs (plist-get record :blob))))
 
+(defun warm-restart--archive-warning (record blobs)
+  "Why RECORD carries a listing in BLOBS that must never visit its archive.
+Older tar buffers lost the hidden data.  Archive mode prepends its listing
+to the data.  An earlier failed restore may have lost the mode itself."
+  (when (and (eq (plist-get record :strategy) 'file) (plist-get record :blob)
+             (not (plist-get record :file-view)))
+    (let ((mode (plist-get record :mode)) (file (plist-get record :file))
+          (text (warm-restart--carried-text record blobs)))
+      (cond
+       ((or (eq mode 'tar-mode)
+            (and (eq mode 'fundamental-mode) (not (plist-get record :unibyte))
+                 (string-match-p (rx "." (or "tgz" (seq "tar" (? "." (or "gz" "bz2" "xz" "zst")))) eos) file)
+                 (or (string-empty-p text)
+                     (string-match-p (rx bos (any " *D") nonl (= 9 (any "-rwxstST")) " ") text))))
+        "Only the listing of the edited archive was recovered. The archive on disk is untouched")
+       ((or (eq mode 'archive-mode)
+            (and (eq mode 'fundamental-mode) (string-match-p "\\.zip\\'" file)
+                 (string-match-p "\\`M .*Filename\n- " text)))
+        "Recovered the listing and archive data together. The archive on disk is untouched")))))
+
 (defun warm-restart--verify (records buffers &optional text)
   "Problems where a buffer restored from RECORDS is gone again, or, with
 TEXT, no longer has the text it came back with."

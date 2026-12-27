@@ -149,6 +149,61 @@
         (should (equal (rct--bytes copy)
                        (encode-coding-string (concat "café\n" edit "\n") expected)))))))
 
+(defun romacs-checkpoint-recovery-tests--listing-image (file mode listing)
+  "An image as d1592632d2 wrote it, carrying LISTING instead of FILE."
+  (let* ((image (expand-file-name "listing.image" rct-root))
+         (disk (romacs-checkpoint--disk-state file)))
+    (with-temp-buffer
+      (insert listing)
+      (let ((record (list :id "old" :name (file-name-nondirectory file) :mode mode
+                          :directory default-directory :point 37
+                          :coding (if (string-suffix-p ".zip" file) 'no-conversion-multibyte 'no-conversion)
+                          :strategy 'file :hash (buffer-hash) :size (buffer-size)
+                          :modified t :typed t :unibyte nil :file file :blob 0
+                          :modtime (plist-get disk :modtime)
+                          :disk-meta (list :size (plist-get disk :size) :inode (plist-get disk :inode)))))
+        (romacs--session-image-settle
+         (romacs--session-image-write
+          image (warm-restart--print (list :schema warm-restart--schema :transcripts t :buffers (list record)))
+          (list (current-buffer))) 30)))
+    image))
+
+(ert-deftest romacs-checkpoint-recovery-never-saves-a-listing-over-the-archive ()
+  ;; A failed tar parse left the same listing in Fundamental mode in the next image.
+  (pcase-dolist (`(,path ,name ,mode)
+                 '((checkpoint "a.tar" tar-mode) (restart "a.tar.gz" tar-mode)
+                   (deferred "a.tar" fundamental-mode) (checkpoint "a.tar.gz" fundamental-mode)
+                   (restart "a.zip" archive-mode) (checkpoint "a.zip" fundamental-mode)))
+    (rct--with
+      (let* ((default-directory (file-name-as-directory rct-root))
+             (warm-restart-directory (expand-file-name "restart/"))
+             (zip (string-suffix-p ".zip" name))
+             (listing (if zip (concat "M    Mode     Si       Date&time         Filename\n"
+                                      "- ----------  --  --------------------  ----------------\nPK\3\4")
+                        " -rw-------  author/staff        31 a\n"))
+             (file (rct--file name (if zip (concat "PK\5\6" (make-string 18 0)) (make-string 1024 0))))
+             (bytes (rct--bytes file))
+             (image (romacs-checkpoint-recovery-tests--listing-image file mode listing))
+             (warm-restart--defer (eq path 'deferred)))
+        (when (eq mode 'fundamental-mode)
+          (set-file-times file (time-subtract (current-time) 60)))
+        (if (eq path 'checkpoint)
+            (romacs-checkpoint--recover-image (romacs-checkpoint--image image))
+          (warm-restart-restore-image image))
+        (let ((copy (expand-file-name "listing.txt"))
+              (buffer (seq-find (lambda (b) (with-current-buffer b (equal (buffer-string) listing))) (buffer-list))))
+          (should buffer)
+          (warm-restart--wake buffer)
+          (with-current-buffer buffer
+            (let ((visited buffer-file-name) (notice header-line-format))
+              (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) copy)))
+                (save-buffer))
+              (should (equal (rct--bytes file) bytes))
+              (should-not visited)
+              (should-not (get-file-buffer file))
+              (should (string-search "listing" notice))
+              (should (file-exists-p copy)))))))))
+
 (ert-deftest romacs-checkpoint-recovery-unibyte-edit-of-utf-16 ()
   "Writing a recovered byte buffer as UTF-16 would replace high bytes with spaces."
   (rct--with
