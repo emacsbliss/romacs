@@ -45,6 +45,11 @@ KEYS, if given, edits the text up to the final closing delimiter."
   (require 'org)
   (electric-pair-tests--type-link #'org-mode "[[https://romacs.org][Romacs]]"))
 
+(ert-deftest electric-pair-replace-org-link-description ()
+  (require 'org)
+  (electric-pair-tests--type-link #'org-mode "[[https://romacs.org][Romacs]]"
+                                  "[[https://romacs.org][r\177Romacs]"))
+
 (ert-deftest electric-pair-ordinary-letter-leaves-syntax-lazy ()
   (with-temp-buffer
     (emacs-lisp-mode)

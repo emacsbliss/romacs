@@ -17,7 +17,7 @@
   (with-temp-buffer
     (save-window-excursion
       (switch-to-buffer (current-buffer))
-      (setq-local buffer-invisibility-spec '(fold))
+      (setq-local buffer-invisibility-spec '((fold . t)))
       (insert "a" (propertize "left" 'invisible 'fold) " ")
       (save-excursion (insert (propertize "right" 'invisible 'fold) "b"))
       (execute-kbd-macro "\177")
