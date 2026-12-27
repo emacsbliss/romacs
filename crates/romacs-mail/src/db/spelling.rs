@@ -138,12 +138,13 @@ fn folded_word(word: &str) -> Vec<char> {
     word.chars().flat_map(|c| folded(c).unwrap_or_else(|| vec![c])).collect()
 }
 
-/// What `c` folds to, or nothing where that has a mark, which tells words
-/// apart: `c` stands for itself then.
+/// What `c` folds to, never empty, or `None` where `c` stands for itself: that
+/// has a mark, which tells words apart, or is nothing, as the index has some
+/// accents newer than its tables in its words.
 fn folded(c: char) -> Option<Vec<char>> {
     let mut folded = Vec::new();
     fold_char(c, &mut |c| folded.push(c));
-    folded.iter().all(|&c| is_searchable(c)).then_some(folded)
+    (!folded.is_empty() && folded.iter().all(|&c| is_searchable(c))).then_some(folded)
 }
 
 /// A letter and what it folds to.
@@ -167,8 +168,9 @@ static LETTERS: LazyLock<FxHashMap<char, Vec<Letter>>> = LazyLock::new(|| {
 /// The letters that can be next in a spelling of what begins with `rest`, in
 /// order, each with how much of `rest` it is. A prefix can end within one.
 fn next_letters(rest: &[char], prefix: bool) -> Vec<(char, usize)> {
-    let mut next = vec![(rest[0], 1)];
-    for (letter, folded) in LETTERS.get(&rest[0]).into_iter().flatten() {
+    let Some(first) = rest.first() else { return Vec::new() };
+    let mut next = vec![(*first, 1)];
+    for (letter, folded) in LETTERS.get(first).into_iter().flatten() {
         if rest.starts_with(folded) || prefix && folded.starts_with(rest) {
             next.push((*letter, folded.len().min(rest.len())));
         }

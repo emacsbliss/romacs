@@ -152,3 +152,25 @@ fn many_words_are_asked_in_parts() {
     assert_eq!(found(&conn, &words.join(" or ")), [1, 2, 3]);
     assert_eq!(found(&conn, &format!("not ({})", words.join(" or "))), [4]);
 }
+
+/// A character that folds to nothing is an accent, but the index has newer
+/// ones as letters: such a word is asked for as it is written.
+#[test]
+fn what_folds_to_nothing_can_be_typed() {
+    let marks: Vec<char> = ('\0'..=char::MAX).filter(|&c| fold(c.encode_utf8(&mut [0; 4])).is_empty()).collect();
+    let bodies: Vec<String> = marks.iter().map(|mark| format!("{mark} a{mark} hello {mark}")).collect();
+    let (_dir, conn) = index(bodies.iter().map(|body| ("a@example.org", body.as_str())));
+    let fast = loaded(&conn);
+    let mut kept = 0;
+    for mark in &marks {
+        for phrase in [format!("x{mark}"), format!("a{mark}"), format!("hello {mark}")] {
+            let phrase = format!("\"{phrase}\"");
+            let own: Vec<usize> = conn.prepare_cached("SELECT rowid FROM fts WHERE fts MATCH ?1").unwrap()
+                .query_map([&phrase], |row| row.get::<_, u32>(0)).unwrap().map(|id| id.unwrap() as usize).collect();
+            let found: Vec<usize> = matching(&fast, &conn, &parse_query(&phrase).unwrap(), NOW, true).unwrap().iter().collect();
+            assert_eq!(found, own, "{}", phrase.escape_unicode());
+            kept += usize::from(own.len() == 1);
+        }
+    }
+    assert!(marks.len() > 500 && kept > 100, "{} {kept}", marks.len());
+}
