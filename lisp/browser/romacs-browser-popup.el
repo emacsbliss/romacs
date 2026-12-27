@@ -90,6 +90,7 @@ page is gone already (it closed in the same batch of events)."
         (when buffer
           (with-current-buffer buffer
             (romacs-browser-mode)
+            (when (plist-get plist :private) (romacs-browser--make-private))
             (setq-local romacs-browser-popup-p t desktop-save-buffer nil)
             (romacs-browser-view-attach page)
             ;; Its first states came before its buffer did.

@@ -55,7 +55,8 @@ struct Page {
 /// A request's slot: the page it calls, the descriptor its waiter blocks
 /// on, and the answer once in.
 struct Reply {
-    page: u64,
+    /// None for a call on the helper itself.
+    page: Option<u64>,
     ready: OwnedFd,
     answer: Option<Result<String, BrowserCallError>>,
 }
@@ -135,14 +136,15 @@ impl Mirror {
                 }
             }
             Push::Download { page, download } => self.download(page, download),
-            Push::PopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition),
+            Push::PopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition, false),
+            Push::PrivatePopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition, true),
             Push::Mailto { page, url } => self.push_fields(page, BrowserEventKind::Mailto, vec![(":url", BrowserField::Text(url))]),
         }
     }
 
     /// OPENER opened PAGE at URL, to be shown as DISPOSITION says: PAGE is
     /// held as an open's, and Lisp hears it as OPENER's `popup`.
-    fn popup(&mut self, opener: u64, page: u64, url: &str, disposition: PopupDisposition) {
+    fn popup(&mut self, opener: u64, page: u64, url: &str, disposition: PopupDisposition, private: bool) {
         self.open(page, url);
         let disposition = match disposition {
             PopupDisposition::Popup => "popup",
@@ -150,8 +152,9 @@ impl Mirror {
             PopupDisposition::BackgroundTab => "background-tab",
             PopupDisposition::NewWindow => "new-window",
         };
-        let fields = vec![(":popup-page", BrowserField::Int(i64::try_from(page).unwrap_or(i64::MAX))), (":url", BrowserField::Text(url.to_owned())),
+        let mut fields = vec![(":popup-page", BrowserField::Int(i64::try_from(page).unwrap_or(i64::MAX))), (":url", BrowserField::Text(url.to_owned())),
                           (":disposition", BrowserField::Symbol(disposition))];
+        if private { fields.push((":private", BrowserField::Flag(true))); }
         self.push_fields(opener, BrowserEventKind::Popup, fields);
     }
 
@@ -161,7 +164,7 @@ impl Mirror {
         if !self.pages.contains_key(&page) { return }
         let (stall, fields) = self.asks.ask(page, prompt, ask);
         let stalls = stall >= Stall::Calls;
-        for reply in self.replies.values_mut().filter(|reply| stalls && reply.page == page && reply.answer.is_none()) {
+        for reply in self.replies.values_mut().filter(|reply| stalls && reply.page == Some(page) && reply.answer.is_none()) {
             reply.answer = Some(Err(BrowserCallError::Asking(page)));
             signal(&reply.ready);
         }
@@ -282,31 +285,49 @@ impl Mirror {
         }
         let mut ids: Vec<u64> = self.pages.keys().copied().collect();
         ids.sort_unstable();
-        for id in ids {
-            let Some(page) = self.pages.get_mut(&id) else { continue };
-            page.orphan = true;
-            if page.state.dead { continue }
-            (page.state.dead, page.state.loading) = (true, false);
-            self.mark_changed(id);
-            let message = (kind == BrowserEventKind::StartFailed).then(|| why.to_owned());
-            self.edges.push(BrowserEvent { page: id, kind, message, ..BrowserEvent::default() });
-            self.wake_watchers(id);
+        for id in ids { self.end_page(id, kind, why); }
+        self.fail_calls(why, |_| true);
+    }
+
+    pub(crate) fn refuse_opens(&mut self, refused: &std::collections::BTreeMap<u64, bool>, why: &str) {
+        for (&id, &closed) in refused {
+            self.end_page(id, BrowserEventKind::StartFailed, why);
+            if closed { self.forget(id); }
         }
-        for reply in self.replies.values_mut().filter(|reply| reply.answer.is_none()) {
+        self.fail_calls(why, |page| page.is_some_and(|id| refused.contains_key(&id)));
+    }
+
+    fn end_page(&mut self, id: u64, kind: BrowserEventKind, why: &str) {
+        let Some(page) = self.pages.get_mut(&id) else { return };
+        page.orphan = true;
+        if page.state.dead { return }
+        (page.state.dead, page.state.loading) = (true, false);
+        self.mark_changed(id);
+        let message = (kind == BrowserEventKind::StartFailed).then(|| why.to_owned());
+        self.edges.push(BrowserEvent { page: id, kind, message, ..BrowserEvent::default() });
+        self.wake_watchers(id);
+    }
+
+    fn fail_calls(&mut self, why: &str, affected: impl Fn(Option<u64>) -> bool) {
+        for reply in self.replies.values_mut().filter(|reply| reply.answer.is_none() && affected(reply.page)) {
             reply.answer = Some(Err(BrowserCallError::Failed(why.to_owned())));
             signal(&reply.ready);
         }
     }
 
-    /// Await request ID's answer, a call on PAGE, on READY: whether to send
+    pub(crate) fn hosted(&self, id: u64) -> bool {
+        self.pages.get(&id).is_some_and(|page| !page.orphan)
+    }
+
+    /// Await request ID's answer, a call on PAGE or the helper, on READY: whether to send
     /// the call. One on a page that waits on a prompt whose answer may block
     /// it is answered here; none is awaited when no helper serves the page.
-    pub(crate) fn expect_reply(&mut self, id: u64, page: u64, ready: OwnedFd) -> Result<bool, String> {
+    pub(crate) fn expect_reply(&mut self, id: u64, page: Option<u64>, ready: OwnedFd) -> Result<bool, String> {
         if let Some(why) = &self.gone { return Err(why.clone()) }
-        let asking = self.asks.stall(page) >= Stall::Calls;
-        if asking { signal(&ready); }
-        self.replies.insert(id, Reply { page, ready, answer: asking.then_some(Err(BrowserCallError::Asking(page))) });
-        Ok(!asking)
+        let asking = page.filter(|&id| self.asks.stall(id) >= Stall::Calls);
+        if asking.is_some() { signal(&ready); }
+        self.replies.insert(id, Reply { page, ready, answer: asking.map(|id| Err(BrowserCallError::Asking(id))) });
+        Ok(asking.is_none())
     }
 
     /// Request ID's answer, once in; taken, the request is retired.
@@ -413,8 +434,8 @@ mod tests {
     fn replies_wake_their_waiter_and_late_ones_are_dropped() {
         let mut mirror = Mirror::default();
         let (kept, given_up) = (eventfd(), eventfd());
-        mirror.expect_reply(7, 1, kept.try_clone().unwrap()).unwrap();
-        mirror.expect_reply(8, 1, given_up.try_clone().unwrap()).unwrap();
+        mirror.expect_reply(7, Some(1), kept.try_clone().unwrap()).unwrap();
+        mirror.expect_reply(8, Some(1), given_up.try_clone().unwrap()).unwrap();
         mirror.cancel(8);
         assert_eq!(mirror.take_reply(7), None);
         mirror.apply(Push::Reply { request: 8, ok: true, result: "{}".into() });
@@ -430,7 +451,7 @@ mod tests {
         mirror.open(1, "file:///a");
         mirror.open(2, "file:///b");
         let (reply, watch) = (eventfd(), eventfd());
-        mirror.expect_reply(3, 1, reply.try_clone().unwrap()).unwrap();
+        mirror.expect_reply(3, Some(1), reply.try_clone().unwrap()).unwrap();
         mirror.watch(4, 2, watch.try_clone().unwrap());
         mirror.die();
         assert!(readable(&reply) && readable(&watch));
@@ -462,7 +483,7 @@ mod tests {
         let mut mirror = Mirror::default();
         mirror.open(1, "file:///a");
         let reply = eventfd();
-        mirror.expect_reply(2, 1, reply.try_clone().unwrap()).unwrap();
+        mirror.expect_reply(2, Some(1), reply.try_clone().unwrap()).unwrap();
         mirror.fail_start("The browser could not start.");
         assert!(readable(&reply));
         assert_eq!(mirror.take_reply(2), Some(Err(BrowserCallError::Failed("The browser could not start.".into()))));
@@ -482,8 +503,8 @@ mod tests {
         mirror.open(1, "file:///a");
         mirror.open(2, "file:///b");
         let (mine, other) = (eventfd(), eventfd());
-        mirror.expect_reply(5, 1, mine.try_clone().unwrap()).unwrap();
-        mirror.expect_reply(6, 2, other.try_clone().unwrap()).unwrap();
+        mirror.expect_reply(5, Some(1), mine.try_clone().unwrap()).unwrap();
+        mirror.expect_reply(6, Some(2), other.try_clone().unwrap()).unwrap();
         assert_eq!(mirror.settled(1), Ok(false));
         mirror.apply(confirm(9));
         assert!(readable(&mine) && !readable(&other), "only the asking page's call fails");
@@ -492,7 +513,7 @@ mod tests {
         let prompt = mirror.take_events().into_iter().find(|e| e.kind == BrowserEventKind::Prompt).expect("a prompt event");
         assert!(prompt.fields.contains(&(":prompt", romacs_vm::BrowserField::Int(1))), "the session's id, not the helper's");
         let refused = eventfd();
-        assert_eq!(mirror.expect_reply(7, 1, refused.try_clone().unwrap()), Ok(false), "a call made while the dialog is up is never sent");
+        assert_eq!(mirror.expect_reply(7, Some(1), refused.try_clone().unwrap()), Ok(false), "a call made while the dialog is up is never sent");
         assert!(readable(&refused));
         assert_eq!(mirror.take_reply(7), Some(Err(BrowserCallError::Asking(1))));
         assert_eq!(mirror.answered(1), Ok(9), "the answer goes to the helper's prompt");
@@ -505,14 +526,14 @@ mod tests {
         let mut mirror = Mirror::default();
         mirror.open(1, "file:///a");
         let reply = eventfd();
-        mirror.expect_reply(5, 1, reply.try_clone().unwrap()).unwrap();
+        mirror.expect_reply(5, Some(1), reply.try_clone().unwrap()).unwrap();
         let ask = Ask::File { mode: romacs_browser_proto::FileMode::Open, title: String::new(), default: String::new(), accept: vec![] };
         mirror.apply(Push::Prompt { page: 1, prompt: 2, ask });
         assert!(readable(&reply), "the call may wait on the chooser");
         assert_eq!(mirror.settled(1), Ok(false), "the load goes on");
-        assert_eq!(mirror.expect_reply(6, 1, eventfd()), Ok(false), "new calls wait until the chooser is answered");
+        assert_eq!(mirror.expect_reply(6, Some(1), eventfd()), Ok(false), "new calls wait until the chooser is answered");
         assert_eq!(mirror.answered(1), Ok(2));
-        assert_eq!(mirror.expect_reply(7, 1, eventfd()), Ok(true), "calls resume once answered");
+        assert_eq!(mirror.expect_reply(7, Some(1), eventfd()), Ok(true), "calls resume once answered");
     }
 
     #[test]

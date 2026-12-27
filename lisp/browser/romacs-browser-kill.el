@@ -108,6 +108,15 @@
    "})()")
   "JavaScript killing from caret to end of line in an input or textarea.")
 
+(defun romacs-browser--kill-new (text)
+  "Copy TEXT, marking private copies so savehist leaves them out."
+  (kill-new (if romacs-browser-private-p (propertize text 'romacs-secret t) text)))
+
+(defun romacs-browser--copy-url (url)
+  "Copy URL, keeping private links out of the message log."
+  (romacs-browser--kill-new url)
+  (if romacs-browser-private-p (message "Copied private link") (message "Copied %s" url)))
+
 (defun romacs-browser--kill-message (fmt &rest args)
   "Display kill-ring feedback formatted from FMT and ARGS.
 Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
@@ -130,7 +139,7 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
   (let ((candidates (romacs-browser--kill-ring-candidates)))
     (unless candidates
       (user-error "Kill ring is empty"))
-    (completing-read "Yank from kill-ring: " candidates nil t)))
+    (completing-read "Yank from kill-ring: " candidates nil t nil romacs-browser-private-p)))
 
 (defun romacs-browser-yank ()
   "Focus the browser page and insert the latest kill into its focused field."
@@ -140,10 +149,11 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
     (romacs-browser--focus page t)
     (romacs-browser--text page text)))
 
-(defun romacs-browser-yank-from-kill-ring (text)
+(defun romacs-browser-yank-from-kill-ring (&optional text)
   "Focus the browser page and insert TEXT chosen from `kill-ring'."
-  (interactive (list (romacs-browser--read-kill-ring)) romacs-browser-mode)
-  (let ((page (romacs-browser--page)))
+  (interactive (unless romacs-browser-private-p (list (romacs-browser--read-kill-ring))) romacs-browser-mode)
+  (let ((page (romacs-browser--page))
+        (text (or text (romacs-browser--read-kill-ring))))
     (romacs-browser--focus page t)
     (romacs-browser--text page text)))
 
@@ -154,7 +164,7 @@ Reports only the copied character count so secret text is never echoed."
   (let ((text (romacs-browser--eval romacs-browser--kill-save-js)))
     (if (and (stringp text) (not (string-empty-p text)))
         (progn
-          (kill-new text)
+          (romacs-browser--kill-new text)
           (romacs-browser--kill-message "Copied %s" (romacs-counted (length text) "char")))
       (romacs-browser--kill-message "No selection"))))
 
@@ -168,10 +178,10 @@ Reports only the character count so secret text is never echoed."
          (text (plist-get res :text)))
     (cond
      ((and (equal status "killed") (stringp text) (not (string-empty-p text)))
-      (kill-new text)
+      (romacs-browser--kill-new text)
       (romacs-browser--kill-message "Killed %s" (romacs-counted (length text) "char")))
      ((and (equal status "copied") (stringp text) (not (string-empty-p text)))
-      (kill-new text)
+      (romacs-browser--kill-new text)
       (romacs-browser--kill-message "Copied %s" (romacs-counted (length text) "char")))
      (t
       (romacs-browser--kill-message "No selection")))))
@@ -187,7 +197,7 @@ Reports only the character count so secret text is never echoed."
          (text (plist-get res :text)))
     (cond
      ((and (equal status "killed") (stringp text) (not (string-empty-p text)))
-      (kill-new text)
+      (romacs-browser--kill-new text)
       (romacs-browser--kill-message "Killed %s" (romacs-counted (length text) "char")))
      ((equal status "fallback")
       (romacs-browser--key page ?\C-k t)))))

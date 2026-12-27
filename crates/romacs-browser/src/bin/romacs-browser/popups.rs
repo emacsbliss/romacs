@@ -11,6 +11,7 @@
 //! it; until then nothing of it is pushed ([`of_page`]). A popup CEF gave
 //! up on before it was made, or whose opener closed first, leaves no trace.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -20,7 +21,7 @@ use romacs_browser::adblock::{BlockerState, host_of_url};
 use romacs_browser::loads::Loads;
 use romacs_browser_proto::{POPUP_BASE, POPUP_LIMIT, PopupDisposition, Push};
 
-use crate::state::{self, Helper, Page};
+use crate::state::{self, Helper, Life, Page, Profile};
 use crate::{client, requests};
 
 /// What CEF said of a page a page opens, until it is made.
@@ -37,7 +38,7 @@ pub fn of_page(push: &Push) -> Option<u64> {
     match push {
         Push::State { page, .. } | Push::Event { page, .. } | Push::Closed { page, .. } | Push::Prompt { page, .. }
         | Push::PromptGone { page, .. } | Push::Download { page, .. } | Push::Mailto { page, .. } => Some(*page),
-        Push::Ready { .. } | Push::Reply { .. } | Push::PopupOpened { .. } => None,
+        Push::Ready { .. } | Push::Reply { .. } | Push::PopupOpened { .. } | Push::PrivatePopupOpened { .. } => None,
     }
 }
 
@@ -74,9 +75,9 @@ pub fn before(asked: Asked<'_>) -> ::std::os::raw::c_int {
     let host = Arc::new(ArcSwap::from_pointee(host_of_url(&url).unwrap_or_default()));
     let blocked = Arc::new(AtomicU64::new(0));
     let opening = Opening { opener, popup_id, url, disposition };
-    let Some((page, painting, rules)) = state::with(|helper| helper.reserve_popup(opening, &host, &blocked)).flatten() else { return 1 };
+    let Some((page, private, painting, rules)) = state::with(|helper| helper.reserve_popup(opening, &host, &blocked)).flatten() else { return 1 };
     requests::make_windowless(window, settings, painting);
-    *client = Some(client::client(page, rules, host, blocked));
+    *client = Some(client::client(page, private, rules, host, blocked));
     0
 }
 
@@ -84,8 +85,8 @@ impl Helper {
     /// The pages pages open take ids from BASE + 1 on: a multiple of
     /// `POPUP_BASE` below `POPUP_LIMIT`, else the base stays.
     pub fn popup_ids(&mut self, base: u64) {
-        if base.is_multiple_of(POPUP_BASE) && (POPUP_BASE..POPUP_LIMIT).contains(&base) {
-            (self.popup_base, self.last_popup) = (base, 0);
+        if self.last_popup.is_multiple_of(POPUP_BASE) && base.is_multiple_of(POPUP_BASE) && (POPUP_BASE..POPUP_LIMIT).contains(&base) {
+            self.last_popup = base;
         }
     }
 
@@ -93,44 +94,49 @@ impl Helper {
     /// shared with its client: its id, whether it paints frames, and the
     /// blocker. `None` when the opener may open none.
     fn reserve_popup(&mut self, opening: Opening, host: &Arc<ArcSwap<String>>, blocked: &Arc<AtomicU64>)
-                     -> Option<(u64, state::Painting, Arc<ArcSwap<BlockerState>>)> {
-        let opener = self.pages.get(&opening.opener).filter(|entry| !entry.closing && entry.opening.is_none())?;
+                     -> Option<(u64, bool, state::Painting, Arc<ArcSwap<BlockerState>>)> {
+        let opener = self.pages.get(&opening.opener).filter(|entry| matches!(entry.life, Life::Open(_)))?;
         // The ids of one base run out before the next base's.
-        if self.ending || self.last_popup + 1 >= POPUP_BASE { return None }
-        let mut entry = Page::new(&opening.url, Loads::new(&opening.url, 1), opener.viewport, true, Arc::clone(host), Arc::clone(blocked));
-        entry.opening = Some(opening);
+        if self.ending || (self.last_popup + 1).is_multiple_of(POPUP_BASE) { return None }
+        let private = matches!(opener.life, Life::Open(Profile::Private(_)));
+        let loads = Loads::new(&opening.url, 1);
+        let url = opening.url.clone();
+        let entry = Page::new(Life::Opening(opening), url, loads, opener.viewport, true, Arc::clone(host), Arc::clone(blocked));
         self.last_popup += 1;
-        let page = self.popup_base + self.last_popup;
+        let page = self.last_popup;
         self.pages.insert(page, entry);
-        Some((page, self.painting(), self.blocker.state()))
+        Some((page, private, self.painting(), self.blocker.state()))
     }
 
-    /// CEF gave up on OPENER's popup `popup_id` before it made it.
-    pub fn popup_aborted(&mut self, opener: u64, popup_id: i32) {
-        self.pages.retain(|_, entry| entry.opening.as_ref().is_none_or(|opening| (opening.opener, opening.popup_id) != (opener, popup_id)));
+    /// Discard one aborted reservation, or all pending children when the
+    /// opener closes. Drop the pages outside the state borrow.
+    pub fn discard_popups(&mut self, opener: u64, id: Option<i32>) -> Vec<Page> {
+        self.pages.extract_if(|_, entry| matches!(&entry.life, Life::Opening(p)
+            if p.opener == opener && id.is_none_or(|id| id == p.popup_id)))
+            .map(|(_, entry)| entry).collect()
     }
 
-    /// OPENER closed: the popups it asked for and CEF has not made yet
-    /// are forgotten, and closed should CEF make them still.
-    pub fn opener_closed(&mut self, opener: u64) {
-        self.pages.retain(|_, entry| entry.opening.as_ref().is_none_or(|opening| opening.opener != opener));
-    }
-
-    /// PAGE, which CEF made as BROWSER with OBSERVER registered, is no
-    /// longer opening: the session hears of it, then of its state. Its URL
-    /// when it was opening; `None` when it is not (or no longer) wanted,
-    /// its handles given back to be closed outside the borrow.
-    fn made(&mut self, page: u64, handles: (Browser, Option<Registration>)) -> Result<String, (Browser, Option<Registration>)> {
-        let ending = self.ending;
-        let Some(entry) = self.pages.get_mut(&page).filter(|entry| entry.opening.is_some() && !ending) else {
-            self.pages.remove(&page);
-            return Err(handles);
+    /// CEF shares the opener's context for `window.open` and targeted links.
+    /// Only publish a still-wanted popup, and only after its announcement
+    /// went through. Otherwise its handles stay with the caller.
+    fn made(&mut self, page: u64, handles: &mut Option<(Rc<Browser>, Option<Registration>)>) -> Option<String> {
+        if self.ending { return None }
+        let Life::Opening(opening) = &self.pages.get(&page)?.life else { return None };
+        let Life::Open(profile) = &self.pages.get(&opening.opener)?.life else { return None };
+        let profile = profile.clone();
+        let Opening { opener, disposition, url, .. } = opening;
+        let (opener, disposition, url) = (*opener, *disposition, url.clone());
+        let push = match profile {
+            Profile::Normal => Push::PopupOpened { opener, page, url: url.clone(), disposition },
+            Profile::Private(_) => Push::PrivatePopupOpened { opener, page, url: url.clone(), disposition },
         };
-        let Some(Opening { opener, url, disposition, .. }) = entry.opening.take() else { return Err(handles) };
-        (entry.browser, entry.observer, entry.dirty) = (Some(handles.0), handles.1, true);
-        self.push(&Push::PopupOpened { opener, page, url: url.clone(), disposition });
+        self.send(&push).ok()?;
+        let entry = self.pages.get_mut(&page)?;
+        let (browser, observer) = handles.take()?;
+        entry.life = Life::Open(profile);
+        (entry.browser, entry.observer, entry.dirty) = (Some(browser), observer, true);
         self.flush_page(page);
-        Ok(url)
+        Some(url)
     }
 }
 
@@ -139,29 +145,26 @@ impl Helper {
 /// the session hears of it, and its scripts are readied. One not wanted
 /// any more closes.
 pub fn created(page: u64, browser: &Browser) {
-    let Some(host) = browser.host() else { return };
-    let wanted = state::with(|helper| helper.pages.get(&page).is_some_and(|entry| entry.opening.is_some())) == Some(true);
+    let Some(host) = browser.host() else {
+        client::closed(page);
+        return;
+    };
+    let wanted = state::with(|helper| helper.pages.get(&page).is_some_and(|entry| matches!(entry.life, Life::Opening(_)))) == Some(true);
     if !wanted {
         host.close_browser(1);
         return;
     }
     host.was_hidden(1);
     let observer = host.add_dev_tools_message_observer(Some(&mut client::observer(page)));
-    let mut handles = Some((browser.clone(), observer));
-    let made = state::with(|helper| handles.take().map(|handles| helper.made(page, handles))).flatten();
-    match made {
-        Some(Ok(url)) => {
-            crate::watch::settle(page, &host);
-            let initial = host_of_url(&url).unwrap_or_default();
-            requests::init_page_scripts(page, &url, &initial, false, &host);
-            if !initial.is_empty() {
-                crate::adblock_cef::prepare_cosmetics(page, &initial, &url, true);
-            }
-        }
-        Some(Err(unwanted)) => {
-            host.close_browser(1);
-            drop(unwanted);
-        }
-        None => host.close_browser(1),
+    let mut handles = Some((Rc::new(browser.clone()), observer));
+    let Some(url) = state::with(|helper| helper.made(page, &mut handles)).flatten() else {
+        host.close_browser(1);
+        return;
+    };
+    crate::watch::settle(page, &host);
+    let initial = host_of_url(&url).unwrap_or_default();
+    requests::init_page_scripts(page, &url, &initial, false, &host);
+    if !initial.is_empty() {
+        crate::adblock_cef::prepare_cosmetics(page, &initial, &url, true);
     }
 }

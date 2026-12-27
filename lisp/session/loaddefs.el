@@ -1598,8 +1598,8 @@ The variables `browse-url-browser-function',
 `browse-url-secondary-browser-function', `browse-url-handlers', and
 `browse-url-default-handlers' determine which browser function to use.
 
-Interactively, this command prompts for a URL, defaulting to the
-URL at or before point.
+Interactively, prompt for a URL, defaulting to the URL at or before point.
+On a private page, use `romacs-browser-private' instead, without fallback.
 
 The additional ARGS are passed to the browser function.  See the
 doc strings of the actual functions, starting with
@@ -1622,15 +1622,14 @@ Optional prefix argument ARG non-nil inverts the value of the option
 (autoload 'browse-url-with-browser-kind "browse-url"
 "Browse URL with a browser of the given browser KIND.
 
-KIND is either `internal' or `external'.  In order to find an
-appropriate browser for the given KIND, first consult the `browse-url-handlers'
-and `browse-url-default-handlers' lists.  If no handler is found, try the
-functions `browse-url-browser-function',
+KIND is `internal' or `external'.  Consult `browse-url-handlers' and
+`browse-url-default-handlers' first, then `browse-url-browser-function',
 `browse-url-secondary-browser-function', `browse-url-default-browser'
 and `romacs-browser-browse-url', in that order.
 
-When called interactively, the default browser kind is the
-opposite of the browser kind of `browse-url-browser-function'.
+Interactively, default to the opposite kind of `browse-url-browser-function'.
+On a private page, default to `internal' and use `romacs-browser-private'
+for that kind.  Choosing `external' sends the URL to a separate browser.
 
 (fn KIND URL &optional ARG)" t)
 (autoload 'browse-url-at-mouse "browse-url"

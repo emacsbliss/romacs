@@ -32,11 +32,11 @@ fn browser() -> (Vm, Arc<super::Mutex<super::Owned>>, impl Sized) {
 }
 
 /// The requests OWNED's link holds for its helper, but the popup ids'.
-fn queued(owned: &super::Mutex<super::Owned>) -> Vec<Request> {
+pub(super) fn queued(owned: &super::Mutex<super::Owned>) -> Vec<Request> {
     let owned = super::lock(owned);
     let Link::Starting(queue) = &owned.link else { panic!("no start waits") };
     let mut decoder = romacs_record::Decoder::default();
-    for wire in queue { decoder.push(wire); }
+    for wire in queue { decoder.push(&wire.bytes); }
     std::iter::from_fn(|| decoder.pop().unwrap())
         .map(|record| Request::decode(record.kind, &record.payload).unwrap().unwrap())
         .filter(|request| !matches!(request, Request::PopupIds { .. })).collect()

@@ -34,7 +34,7 @@ use romacs_keeper::spawn::Child;
 use romacs_record::{Decoder, channel};
 use romacs_vm::{BrowserCallError, BrowserEvent, BrowserGo, BrowserHost, BrowserKey, BrowserOpen, BrowserPageState, BrowserStatus, BrowserTicket};
 
-use crate::browser_link::{self, Link, Owned, Retired, lock, wire};
+use crate::browser_link::{self, Destination, Link, Owned, Retired, Wire, lock, wire};
 pub use crate::browser_link::Shutdown;
 use crate::browser_log::{self, BrowserLog};
 use crate::browser_mirror::Mirror;
@@ -180,8 +180,23 @@ impl Service {
 
     /// Send REQUEST to the helper, or queue it behind its start.
     fn send(&self, request: &Request) -> Result<(), String> {
-        let wire = wire(request)?;
+        self.send_wire(wire(request)?)
+    }
+
+    fn send_wire(&self, wire: Wire) -> Result<(), String> {
         let mut owned = self.owned();
+        // Negotiation may have refused this page since the caller checked it.
+        match wire.destination {
+            Destination::Close(page) => {
+                let mut mirror = self.shared.mirror();
+                if mirror.close_orphan(page)? {
+                    self.shared.publish(&mirror);
+                    return Ok(());
+                }
+            }
+            Destination::Page(page) if !self.shared.mirror().hosted(page) => return Err(format!("Browser page {page} is no longer available")),
+            _ => {}
+        }
         owned.enqueue(wire).map_err(|()| self.shared.mirror().gone.clone().unwrap_or_else(|| "The browser is not running".to_owned()))
     }
 
@@ -213,21 +228,29 @@ impl Service {
     /// Enter page PAGE for OPEN and queue its WIRE, as one step: on the
     /// running or starting helper, else on a new start, whose generation
     /// comes back with the helper it lets go of.
-    fn enter(&self, page: u64, open: &BrowserOpen, wire: Vec<u8>) -> (Retired, Option<u64>) {
+    fn enter(&self, page: u64, open: &BrowserOpen, wire: Wire) -> Result<(Retired, Option<u64>), String> {
         let mut owned = self.owned();
         let mut mirror = self.shared.mirror();
-        let serving = match owned.link { Link::Starting(_) => true, Link::Running(_) => mirror.gone.is_none(), Link::Idle => false };
+        let serving = match &owned.link {
+            Link::Running(connection) if mirror.gone.is_none() => {
+                if open.private { browser_link::private_support(connection.control_version)?; }
+                true
+            }
+            Link::Starting(_) => true,
+            _ => false,
+        };
         let (retired, generation) = if serving { (Retired::default(), None) } else {
+            let generation = mirror.generation + 1;
+            let queue = vec![popup_ids(generation)?];
             let retired = owned.let_go();
-            (owned.link, owned.error) = (Link::Starting(Vec::new()), None);
+            (owned.link, owned.error) = (Link::Starting(queue), None);
             mirror.gone = None;
-            mirror.generation += 1;
-            let _ = owned.enqueue(popup_ids(mirror.generation));
-            (retired, Some(mirror.generation))
+            mirror.generation = generation;
+            (retired, Some(generation))
         };
         mirror.open(page, &open.url);
         let _ = owned.enqueue(wire);
-        (retired, generation)
+        Ok((retired, generation))
     }
 }
 
@@ -362,6 +385,16 @@ fn end_unwanted(owned: &Mutex<Owned>, mut link: MutexGuard<'_, Owned>, helper: &
     exited
 }
 
+/// Settle unsupported opens while the link lock still excludes new requests.
+fn admit(shared: &Shared, queued: &mut Vec<Wire>, version: u16) {
+    let Err(why) = browser_link::private_support(version) else { return };
+    let refused = browser_link::exclude_private(queued);
+    if refused.is_empty() { return }
+    let mut mirror = shared.mirror();
+    mirror.refuse_opens(&refused, &why);
+    shared.publish(&mirror);
+}
+
 /// HELPER, ready, as the running helper of GENERATION, if the session
 /// still waits on it (`Ok((true, true))`); else it is ended here
 /// (`Ok((false, exited))`). `waiting` stays set until this lock handoff
@@ -374,7 +407,8 @@ fn connect(enqueue: &Weak<Sender<Job>>, shared: &Arc<Shared>, owned: &Arc<Mutex<
     }
     let decoder = std::mem::take(&mut helper.decoder);
     let reader = helper.stream.try_clone().map_err(|e| e.to_string());
-    let Link::Starting(queued) = std::mem::take(&mut link.link) else { return Ok((false, true)) };
+    let Link::Starting(mut queued) = std::mem::take(&mut link.link) else { return Ok((false, true)) };
+    admit(shared, &mut queued, helper.control_version);
     let temporary = made.contains(&helper.profile);
     // The reader runs before the queue goes out: the helper answers as it
     // reads, and blocks once nobody reads it.
@@ -524,18 +558,20 @@ fn viewport(width: u32, height: u32, scale: f32) -> Viewport { Viewport { width,
 /// The first request to the helper of start GENERATION: the base its
 /// popups' ids count from, its own, so a page of an earlier helper (a
 /// buffer's, until Lisp hears it died) never shares an id with one of its.
-fn popup_ids(generation: u64) -> Vec<u8> {
-    wire(&Request::PopupIds { base: proto::POPUP_BASE.saturating_mul(generation) }).unwrap_or_default()
+fn popup_ids(generation: u64) -> Result<Wire, String> {
+    wire(&Request::PopupIds { base: proto::POPUP_BASE.saturating_mul(generation) })
 }
 
 impl BrowserHost for Service {
     fn open(&mut self, open: &BrowserOpen) -> Result<u64, String> {
         let page = self.next_page + 1;
-        let request = Request::Open { page, url: open.url.clone(), viewport: viewport(open.width, open.height, open.scale),
-                                      hidden: open.hidden, load: crate::browser_mirror::FIRST_LOAD };
-        let wire = wire(&request)?;
+        let url = open.url.clone();
+        let viewport = viewport(open.width, open.height, open.scale);
+        let (hidden, load) = (open.hidden, crate::browser_mirror::FIRST_LOAD);
+        let request = if open.private { Request::OpenPrivate { page, url, viewport, hidden, load } }
+                      else { Request::Open { page, url, viewport, hidden, load } };
+        let (retired, generation) = self.enter(page, open, wire(&request)?)?;
         self.next_page = page;
-        let (retired, generation) = self.enter(page, open, wire);
         self.retire(retired);
         if let Some(generation) = generation && let Err(error) = self.post(Job::Start { open: open.clone(), generation }) {
             fail_start(&self.shared, &self.owned, generation, &error);
@@ -579,12 +615,6 @@ impl BrowserHost for Service {
     }
 
     fn close(&mut self, page: u64) -> Result<(), String> {
-        let mut mirror = self.shared.mirror();
-        if mirror.close_orphan(page)? {
-            self.shared.publish(&mirror);
-            return Ok(());
-        }
-        drop(mirror);
         self.send(&Request::Close { page })
     }
 
@@ -598,9 +628,10 @@ impl BrowserHost for Service {
         let id = self.next_request + 1;
         self.next_request = id;
         let request = Request::Call { page, request: id, method: method.to_owned(), params: params.to_owned() };
-        wire(&request)?;
-        let to_send = self.shared.mirror().expect_reply(id, page, theirs)?;
-        if to_send && let Err(error) = self.send(&request) {
+        let wire = wire(&request)?;
+        let owner = matches!(wire.destination, Destination::Page(_)).then_some(page);
+        let to_send = self.shared.mirror().expect_reply(id, owner, theirs)?;
+        if to_send && let Err(error) = self.send_wire(wire) {
             self.shared.mirror().cancel(id);
             return Err(error);
         }

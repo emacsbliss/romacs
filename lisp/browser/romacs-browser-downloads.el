@@ -53,7 +53,7 @@ Each is a `download' event's plist with :page added: (:download ID
 :status STATUS :url URL :path PATH :received N :total N :speed N :page
 PAGE), STATUS one of `progress', `paused', `complete', `canceled' or
 `interrupted', :total -1 when unknown.  A download's later changes
-update its plist in place.")
+update its plist in place.  Private downloads have an empty source URL.")
 
 (defvar romacs-browser-downloads--by-id (make-hash-table)
   "The plists of `romacs-browser-downloads' by their :download.")
@@ -136,9 +136,13 @@ when missing, or the file the user names when
 (defun romacs-browser-downloads--describe (download)
   "One line saying what DOWNLOAD is and where it stands, in its status's face."
   (let ((name (file-name-nondirectory (or (plist-get download :path) "")))
+        (url (plist-get download :url))
         (status (plist-get download :status))
         (percent (romacs-browser-downloads--percent download)))
-    (concat (if (string-empty-p name) (plist-get download :url) name) " "
+    (concat (cond ((not (string-empty-p name)) name)
+                  ((string-empty-p (or url "")) "Private download")
+                  (t url))
+            " "
             (pcase status
               ('complete (propertize "done" 'face 'romacs-browser-downloads-done))
               ((or 'canceled 'interrupted) (propertize (symbol-name status) 'face 'romacs-browser-downloads-failed))
@@ -153,7 +157,11 @@ when missing, or the file the user names when
          (known (gethash id romacs-browser-downloads--by-id))
          (was-ended (and known (romacs-browser-downloads--ended-p known)))
          (quiet (plist-get (gethash id romacs-browser-downloads--live) :quiet))
-         (download (romacs-browser-downloads--record id known (append plist (list :page page)))))
+         (record (append plist (list :page page)))
+         (private (or (equal (plist-get plist :url) "")
+                      (and (eq page (plist-get known :page)) (equal (plist-get known :url) ""))
+                      (romacs-browser--private-page-p page)))
+         (download (romacs-browser-downloads--record id known (if private (plist-put record :url "") record))))
     (if (romacs-browser-downloads--ended-p download)
         (romacs-browser-downloads-release id)
       (romacs-browser-downloads--note id :record download))
