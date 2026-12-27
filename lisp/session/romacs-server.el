@@ -485,6 +485,7 @@ last told of a newer one.")
 (defvar romacs-gui-pending)
 (defvar romacs-gui-quit-requested)
 (declare-function romacs-gui-quit "romacs-startup" ())
+(declare-function romacs-gui-answer-no "romacs-startup" ())
 
 (defun romacs-server-window-closed ()
   "The server's window was closed: non-nil when the session should end."
@@ -492,8 +493,9 @@ last told of a newer one.")
       (progn
         (romacs-gui-quit)
         ;; A window closed during launch is gone, and keys answer the question.
-        (when (and romacs-gui-pending (not (romacs--native-window 'query)))
-          (romacs--native-window 'show))
+        (when (and romacs-gui-pending
+                   (not (romacs--native-window 'query)) (not (romacs--native-window 'show)))
+          (romacs-gui-answer-no))
         romacs-gui-quit-requested)
     (romacs--native-window 'hide)
     (run-hooks 'romacs-server-window-closed-hook)

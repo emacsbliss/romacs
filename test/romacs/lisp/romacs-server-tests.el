@@ -43,24 +43,35 @@
         (funcall end)
         (should (equal exits '(nil t)))))))
 
-;; Its answers are keys, so a question with no window strands the text.
+;; Its answers are keys, so a question with no window strands the text,
+;; and one left behind by a failed window takes a later `y' as consent.
 (defvar romacs-gui-pending)
 (defvar romacs-gui-quit-requested)
+;; Batch has one top-level frame: the layer that asks is also the other window.
 (ert-deftest romacs-server-a-closed-window-comes-back-to-ask-about-unsaved-text ()
   (unless (fboundp 'romacs-gui-quit) (load "romacs-startup" nil t))
-  (dolist (visible '(nil t))
+  (require 'romacs-frame)
+  (pcase-dolist (`(,visible ,opens) '((t t) (nil t) (nil nil)))
     (with-temp-buffer
       (setq buffer-file-name (expand-file-name "unsaved" temporary-file-directory))
       (insert "text")
-      (let ((romacs-server-exit-with-last-frame t) (romacs-gui-pending nil) (romacs-gui-quit-requested nil)
-            (shown visible) (shows 0))
+      (let* ((romacs-server-exit-with-last-frame t) (romacs-gui-pending nil) (romacs-gui-quit-requested nil)
+             (window (selected-frame)) (layer (romacs--create-frame `((parent-frame . ,window))))
+             (shown visible) (shows 0))
         (cl-letf (((symbol-function 'romacs--native-window)
-                   (lambda (action) (when (eq action 'show) (setq shown t shows (1+ shows))) shown)))
-          (should-not (romacs-server-window-closed))
-          (should romacs-gui-pending)
-          ;; Showing a visible window would raise it.
-          (should (= shows (if visible 0 1)))
-          (romacs-gui-answer-no))
+                   (lambda (action) (when (eq action 'show) (setq shown opens shows (1+ shows))) shown)))
+          (with-selected-frame layer
+            (should-not (romacs-server-window-closed))
+            ;; Showing a visible window would raise it.
+            (should (= shows (if visible 0 1)))
+            (should (eq (consp romacs-gui-pending) opens))
+            ;; The renderer reports a failure later, maybe another window's.
+            (romacs--run-special-event (list 'romacs-window-failed layer))
+            (should-not (frame-live-p layer))
+            (should (eq (consp romacs-gui-pending) opens)))
+          (romacs--run-special-event (list 'romacs-window-failed window))
+          (should-not (or romacs-gui-pending romacs-gui-quit-requested))
+          (should (buffer-modified-p)))
         (set-buffer-modified-p nil)))))
 
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
