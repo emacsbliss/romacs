@@ -7,6 +7,7 @@
 ;; the category depends on, and looks up again.
 
 (require 'ert)
+(require 'cl-lib)
 (require 'org)
 (require 'org-element)
 
@@ -131,6 +132,45 @@
     (let ((first (org-element--get-category)))
       (aset first 0 ?X)
       (should (equal (org-element--get-category) "Kept")))))
+
+(ert-deftest org-sparse-local-property-uses-mapped-heading ()
+  "Rejected local matches need neither a second parse nor category resolution."
+  (org-category-memo-tests--with-org
+      (concat "* Α\n:PROPERTIES:\n:CATEGORY: A\n:END:\n"
+              "** TODO Pick\n:PROPERTIES:\n:Owner: Ada\n:END:\n"
+              (apply #'concat (make-list 20 "** Other\n:PROPERTIES:\n:Owner: Bob\n:END:\n"))
+              "* Last\n:PROPERTIES:\n:CATEGORY: B\n:END:\n** End\n")
+    (let ((org-use-property-inheritance nil)
+          (org-entry-property-inherited-from (make-marker))
+          (get (symbol-function 'org-entry-get))
+          (inherit (symbol-function 'org-entry-get-with-inheritance))
+          (lookups 0) (reparsed 0))
+      (cl-letf (((symbol-function 'org-entry-get-with-inheritance)
+                 (lambda (key &rest args)
+                   (when (equal key "CATEGORY") (cl-incf lookups))
+                   (apply inherit key args)))
+                ((symbol-function 'org-entry-get)
+                 (lambda (entry key &rest args)
+                   (when (and (equal key "OWNER") (not (org-element-type-p entry 'headline)))
+                     (cl-incf reparsed))
+                   (apply get entry key args))))
+        (org-match-sparse-tree nil "Owner=\"Ada\""))
+      (should (= (length org-occur-highlights) 1))
+      (goto-char (point-max))
+      (re-search-backward "^\\* Last")
+      (should (= (marker-position org-entry-property-inherited-from) (point)))
+      (should (<= lookups 2))
+      (should (zerop reparsed)))))
+
+(ert-deftest org-sparse-property-keeps-cached-drawer-edits ()
+  "A mapped headline must not hide edits to the canonical element."
+  (org-category-memo-tests--with-org "* Topic\n:PROPERTIES:\n:Owner: Bob\n:END:\n"
+    (goto-char (point-min))
+    (let ((org-romacs-native-engine nil))
+      (org-element-put-property (org-element-at-point) :OWNER "Ada"))
+    (should (equal (org-entry-get nil "OWNER") "Ada"))
+    (org-match-sparse-tree nil "Owner=\"Ada\"")
+    (should (= (length org-occur-highlights) 1))))
 
 (provide 'org-category-memo-tests)
 ;;; org-category-memo-tests.el ends here

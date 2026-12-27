@@ -11477,6 +11477,10 @@ a file becomes an N^2 operation - but with this variable set, it scales
 as N.")
 
 (defvar org--matcher-tags-todo-only nil)
+(defvar org--sparse-local-matcher nil
+  "During sparse matching, the compiled local matcher, or `compile' to request one.")
+(defvar org--sparse-entry nil
+  "Heading being tested by the built-in local sparse matcher.")
 
 (defun org-scan-tags (action matcher todo-only &optional start-level)
   "Scan headline tags with inheritance and produce output ACTION.
@@ -11519,7 +11523,8 @@ headlines matching this string."
 				   (buffer-name (buffer-base-buffer)))))))
 	 (org-map-continue-from nil)
          (org-romacs-engine--read-only-cache-map t)
-         tags-list rtn rtn1 level category txt
+         (local (and (eq action 'sparse-tree) matcher (eq matcher org--sparse-local-matcher)))
+         pending tags-list rtn rtn1 level category txt
 	 todo marker priority
 	 ts-date ts-date-type ts-date-pair)
     (unless (or (member action '(agenda sparse-tree)) (functionp action))
@@ -11533,9 +11538,11 @@ headlines matching this string."
        (lambda (el)
          (goto-char (org-element-begin el))
          (setq todo (org-element-property :todo-keyword el)
-               level (org-element-property :level el)
-               category (org-entry-get-with-inheritance "CATEGORY" nil el)
-               tags-list (org-get-tags el)
+               level (org-element-property :level el))
+         ;; A local matcher only needs the inheritance marker when exposing a match.
+         (if local (setq pending el)
+           (setq category (org-entry-get-with-inheritance "CATEGORY" nil el)))
+         (setq tags-list (org-get-tags el)
                org-scanner-tags tags-list)
          (when (eq action 'agenda)
            (setq ts-date-pair (org-agenda-entry-get-agenda-timestamp el)
@@ -11547,7 +11554,8 @@ headlines matching this string."
 		  ;; eval matcher only when the todo condition is OK
 		  (and (or (not todo-only) (member todo org-todo-keywords-1))
 		       (if (functionp matcher)
-			   (let ((case-fold-search t) (org-trust-scanner-tags t))
+			   (let ((case-fold-search t) (org-trust-scanner-tags t)
+                                 (org--sparse-entry pending))
 			     (funcall matcher todo tags-list level))
 			 matcher))
 
@@ -11566,6 +11574,9 @@ headlines matching this string."
 	     ;; select this headline
 	     (cond
 	      ((eq action 'sparse-tree)
+               (when pending
+                 (org-entry-get-with-inheritance "CATEGORY" nil pending)
+                 (setq pending nil))
 	       (and org-highlight-sparse-tree-matches
 		    (org-get-heading) (match-end 0)
 		    (org-highlight-new-match
@@ -11624,6 +11635,9 @@ headlines matching this string."
        :next-re heading-re
        :fail-re heading-re
        :narrow t))
+    ;; Rejected rows still determine the final inheritance marker.
+    (when pending
+      (save-match-data (org-entry-get-with-inheritance "CATEGORY" nil pending)))
     (when (eq action 'sparse-tree)
       (unless org-sparse-tree-open-archived-trees
         (org-fold-hide-archived-subtrees (point-min) (point-max)))
@@ -11664,9 +11678,18 @@ If optional argument TODO-ONLY is non-nil, only select lines that
 are also TODO tasks."
   (interactive "P")
   (org-agenda-prepare-buffers (list (current-buffer)))
-  (let ((org--matcher-tags-todo-only todo-only))
-    (org-scan-tags 'sparse-tree (cdr (org-make-tags-matcher match t))
-		   org--matcher-tags-todo-only)))
+  (let* ((org--matcher-tags-todo-only todo-only)
+         (org--sparse-local-matcher 'compile)
+         (matcher (cdr (org-make-tags-matcher match t))))
+    ;; Canonical elements can carry edits absent from the native index.
+    (unless (and (not org-use-property-inheritance)
+                 (not (and org--matcher-tags-todo-only org-agenda-tags-todo-honor-ignore-options))
+                 (not (buffer-base-buffer))
+                 (fboundp 'org-romacs-engine--active-p)
+                 (org-romacs-engine--active-p)
+                 (org-romacs-engine--cache-empty-p))
+      (setq org--sparse-local-matcher nil))
+    (org-scan-tags 'sparse-tree matcher org--matcher-tags-todo-only)))
 
 (defalias 'org-tags-sparse-tree 'org-match-sparse-tree)
 
@@ -11727,6 +11750,7 @@ See also `org-scan-tags'."
 	     'org-tags-completion-function nil nil nil 'org-tags-history))))
 
   (let* ((match0 match)
+         (local (eq org--sparse-local-matcher 'compile))
          (opre "[<=>]=?\\|[!/]=\\|<>")
          (re (concat
               "^"
@@ -11833,19 +11857,15 @@ See also `org-scan-tags'."
                                      "\\\\\\(.\\)" "\\1"
                                      (match-string 5 term)
                                      t nil))))
-                             ;; Convert property name to an Elisp
-			     ;; accessor for that property (aka. as
-			     ;; getter value).  Symbols LEVEL and TODO
-			     ;; referenced below get bound by the
-			     ;; matcher that this function returns.
-			     (gv (pcase pn
-				   ("LEVEL"
-                                    '(number-to-string level))
-				   ("CATEGORY"
-				    '(org-get-category (point)))
-				   ("TODO" 'todo)
-				   (p `(org-entry-get (point) ,p 'selective))))
-			     ;; Determine operand (aka. property
+                             (gv (pcase pn
+                                   ("LEVEL" '(number-to-string level))
+                                   ("TODO" 'todo)
+                                   ("CATEGORY" (setq local nil) '(org-get-category (point)))
+                                   (p
+                                    (when (member p org-special-properties) (setq local nil))
+                                    (let ((pos (if local '(or org--sparse-entry (point)) '(point))))
+                                      `(org-entry-get ,pos ,p 'selective)))))
+                             ;; Determine operand (aka. property
 			     ;; value).
 			     (pv (match-string 8 term))
 			     ;; Determine type of operand.  Note that
@@ -11911,12 +11931,12 @@ See also `org-scan-tags'."
 		     (or tagsmatcher todomatcher t))))
       (when org--matcher-tags-todo-only
 	(setq matcher `(and (member todo org-not-done-keywords) ,matcher)))
-      (cons match0
-            (byte-compile
-             `(lambda (todo tags-list level)
-                ;; Pacify byte-compiler.
-                (ignore todo) (ignore tags-list) (ignore level)
-                ,matcher))))))
+      (let ((fn (byte-compile
+                 `(lambda (todo tags-list level)
+                    (ignore todo tags-list level)
+                    ,matcher))))
+        (when local (setq org--sparse-local-matcher fn))
+        (cons match0 fn)))))
 
 (defun org--tags-expand-group (group tag-groups expanded)
   "Recursively expand all tags in GROUP, according to TAG-GROUPS.
