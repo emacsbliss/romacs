@@ -78,6 +78,81 @@
          (vc-dir-tests--cleanup before scratch)
          (delete-directory scratch t)))))
 
+(ert-deftest vc-dir-git-subdirectory-status ()
+  (vc-dir-tests--with-repo
+    (let ((dir (expand-file-name "sub/" root)))
+      (vc-dir-tests--write root "a.txt" "outside")
+      (vc-dir-tests--write dir "lost" "text")
+      (vc-dir-tests--write dir "same" "other")
+      (vc-dir-tests--git dir "add" ".")
+      (vc-dir-tests--git dir "commit" "-qm" "more")
+      (vc-dir-tests--git dir "mv" "b.txt" " R100 new")
+      (delete-file (expand-file-name "lost" dir))
+      (vc-dir-tests--write dir ".gitignore" "skip
+")
+      (vc-dir-tests--write dir "skip" "ignored")
+      (let* ((all (vc-dir-status-files dir nil 'Git))
+             (moved (assoc " R100 new" all))
+             (part (vc-dir-status-files dir '("lost" "same" "skip") 'Git)))
+        (should-not (assoc "a.txt" all))
+        (should (eq 'removed (cadr (assoc "b.txt" all))))
+        (should (eq 'added (cadr moved)))
+        (should (equal "b.txt" (vc-git-extra-fileinfo->orig-name (nth 2 moved))))
+        (should (= #o100644 (vc-git-extra-fileinfo->new-perm (nth 2 moved))))
+        (should (eq 'up-to-date (cadr (assoc "same" part))))
+        (should (eq 'ignored (cadr (assoc "skip" part))))
+        (should (eq 'missing (cadr (assoc "lost" all))))
+        (should (eq 'missing (cadr (assoc "lost" (vc-dir-status-files dir '("lost") 'Git)))))))))
+
+(ert-deftest vc-dir-git-linked-subdirectory ()
+  (vc-dir-tests--with-repo
+    (let ((other (expand-file-name "other/" scratch)))
+      (make-directory other)
+      (vc-dir-tests--git other "init" "-q")
+      (vc-dir-tests--write root "sub/b.txt" "edited")
+      (dolist (parent (list root other))
+        (let ((link (expand-file-name "link" parent)))
+          (make-symbolic-link (expand-file-name "sub" root) link)
+          (dolist (files '(nil ("b.txt")))
+            (should (eq 'edited (cadr (assoc "b.txt" (vc-dir-status-files link files 'Git)))))))))))
+
+(ert-deftest vc-dir-git-warnings-leave-status-readable ()
+  (vc-dir-tests--with-repo
+    (let ((hidden (expand-file-name "unreadable" root)))
+      (vc-dir-tests--write root "a.txt" "edited")
+      (make-directory hidden)
+      (unwind-protect
+          (progn
+            (set-file-modes hidden 0)
+            (should (eq 'edited (cadr (assoc "a.txt" (vc-dir-status-files root nil 'Git))))))
+        (set-file-modes hidden #o700)))))
+
+(ert-deftest vc-dir-git-shows-submodule-edits ()
+  (vc-dir-tests--with-repo
+    (vc-dir-tests--git root "-c" "protocol.file.allow=always" "submodule" "add" "-q" root "lib")
+    (vc-dir-tests--git root "commit" "-qm" "submodule")
+    (vc-dir-tests--git root "config" "submodule.lib.ignore" "all")
+    (vc-dir-tests--write root "lib/a.txt" "edit")
+    (should (eq 'edited (cadr (assoc "lib" (vc-dir-status-files root nil 'Git)))))))
+
+(ert-deftest vc-dir-git-conflict-after-many-edits ()
+  (vc-dir-tests--with-repo
+    (dotimes (n 40) (vc-dir-tests--write root (format "file%d" n) "base"))
+    (vc-dir-tests--git root "add" ".")
+    (vc-dir-tests--git root "commit" "-qm" "many")
+    (vc-dir-tests--git root "checkout" "-qb" "topic")
+    (vc-dir-tests--write root "a.txt" "topic")
+    (vc-dir-tests--git root "commit" "-qam" "topic")
+    (vc-dir-tests--git root "checkout" "-q" "main")
+    (vc-dir-tests--write root "a.txt" "main")
+    (vc-dir-tests--git root "commit" "-qam" "main")
+    (let ((default-directory root))
+      (should (= 1 (call-process "git" nil nil nil "merge" "topic"))))
+    (dotimes (n 40) (vc-dir-tests--write root (format "file%d" n) "edit"))
+    (vc-dir root 'Git)
+    (vc-dir-tests--wait (current-buffer))
+    (should (ewoc-collect vc-ewoc (lambda (item) (eq (vc-dir-fileinfo->state item) 'conflict))))))
+
 (ert-deftest vc-dir-refresh-hook-defined ()
   (should (boundp 'vc-dir-refresh-hook))
   (should (stringp (documentation-property 'vc-dir-refresh-hook

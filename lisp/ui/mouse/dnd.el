@@ -648,26 +648,13 @@ on all other platforms it will signal an error."
        ((not return-value) nil)
        (t 'private)))))
 
-(declare-function x-dnd-do-direct-save "x-dnd.el")
-
-(defun dnd-direct-save (file name &optional frame allow-same-frame)
-  "Drag FILE from FRAME, but do not treat it as an actual file.
-Instead, ask the target window to insert the file with NAME.
-File managers will create a file in the displayed directory with
-the contents of FILE and the name NAME, while text editors will
-insert the contents of FILE in a new document named
-NAME.
-
-ALLOW-SAME-FRAME means the same as in `dnd-begin-file-drag'.
-Return `copy' if the drop was successful, else nil."
+(defun dnd-direct-save (file _name &optional frame allow-same-frame)
+  "Drag FILE from FRAME using the ordinary file drag protocol.
+The suggested target name is ignored.
+ALLOW-SAME-FRAME means the same as in `dnd-begin-file-drag'."
   (setq file (expand-file-name file))
-  (cond ((eq window-system 'x)
-         (when (x-dnd-do-direct-save file name frame
-                                     allow-same-frame)
-           'copy))
-        ;; Avoid infinite recursion.
-        (t (let ((dnd-direct-save-remote-files nil))
-             (dnd-begin-file-drag file frame nil allow-same-frame)))))
+  (let ((dnd-direct-save-remote-files nil))
+    (dnd-begin-file-drag file frame nil allow-same-frame)))
 
 (provide 'dnd)
 

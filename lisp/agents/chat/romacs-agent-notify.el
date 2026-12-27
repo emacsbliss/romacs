@@ -12,6 +12,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-status)
 (require 'romacs-layer)
+(autoload 'romacs-notify "romacs-notify")
 
 (defgroup romacs-agent-notify nil
   "Notifications for sessions outside the selected windows.
@@ -55,18 +56,9 @@ frames lack focus."
               (visible-frame-list))))
 
 (defun romacs-agent-notify--desktop (text)
-  (let ((default-directory temporary-file-directory))
-    (make-process :name "romacs-agent-notify" :buffer nil :noquery t
-                  :connection-type 'pipe
-                  :command (if (eq system-type 'darwin)
-                               (list "/usr/bin/osascript" "-e"
-                                     "on run argv\n  display notification (item 1 of argv) with title \"Romacs\"\nend run"
-                                     "--" text)
-                             (list "notify-send" "--app-name=Romacs" "--" text))
-                  :sentinel (lambda (process event)
-                              (when (and (memq (process-status process) '(exit signal))
-                                         (not (zerop (process-exit-status process))))
-                                (message "Agent desktop notification failed: %s" (string-trim event)))))))
+  (romacs-notify text nil nil nil
+                 (lambda (event)
+                   (message "Agent desktop notification failed: %s" (string-trim event)))))
 
 (defun romacs-agent-notify--unfocused-p ()
   "Whether every top-level frame has explicitly lost focus."

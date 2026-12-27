@@ -62,13 +62,15 @@ applied, `ran' collects the startup hooks that ran."
   (mapcar #'window-buffer (window-list nil 'no-minibuf (selected-window))))
 
 (ert-deftest romacs-gui-command-line-applies-the-init-frame-settings ()
-  "The init's frame alists reach the frame without a window system too."
-  (let ((initial-window-system nil) (frame-notice-user-settings t) (frame-initial-frame nil)
+  "Both startup paths honor frame parameter priority and apply settings once."
+  (let ((initial-window-system nil) (frame-notice-user-settings t)
         (initial-frame-alist '((romacs-probe . 42)))
-        (default-frame-alist '((romacs-probe . 7) (romacs-probe-default . 8))))
+        (window-system-default-frame-alist '((nil (romacs-probe . 5) (romacs-probe-system . 6))))
+        (default-frame-alist '((romacs-probe . 7) (romacs-probe-system . 9) (romacs-probe-default . 8))))
     (unwind-protect
         (progn
-          (romacs-gui-loadup-notice-frame-settings)
+          (frame-notice-user-settings)
+          (should (equal (frame-parameter nil 'romacs-probe-system) 6))
           (should (equal (frame-parameter nil 'romacs-probe) 42))
           (should (equal (frame-parameter nil 'romacs-probe-default) 8))
           (should-not frame-notice-user-settings)
@@ -76,7 +78,7 @@ applied, `ran' collects the startup hooks that ran."
           (setq initial-frame-alist '((romacs-probe . 43)))
           (romacs-gui-loadup-notice-frame-settings)
           (should (equal (frame-parameter nil 'romacs-probe) 42)))
-      (modify-frame-parameters nil '((romacs-probe) (romacs-probe-default))))))
+      (modify-frame-parameters nil '((romacs-probe) (romacs-probe-system) (romacs-probe-default))))))
 
 (ert-deftest romacs-gui-command-line-shows-the-visited-buffers ()
   (romacs-gui-command-line-tests--with

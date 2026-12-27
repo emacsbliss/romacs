@@ -365,25 +365,16 @@ It returns a list of the form (KEY KEY-BINDING CLOSE-P), where:
           (setf (nth 1 menu-item)
                 (key-binding (vector 'tab-bar last-nonmenu-event) t)))
         menu-item)
-    ;; Text-mode emulation of switching tabs on the tab bar.
-    ;; This code is used when you click the mouse in the tab bar
-    ;; on a console which has no window system but does have a mouse.
-    (let* ((x-position (car (posn-x-y posn)))
-           (keymap (lookup-key (cons 'keymap (nreverse (current-active-maps)))
-                               [tab-bar]))
-           (column 0))
-      (when x-position
+    ;; The host already resolved pixel widths to a character index.
+    (let ((index (car (posn-x-y posn))))
+      (when (and index (>= index 0))
         (catch 'done
-          (map-keymap
-           (lambda (key binding)
-             (when (eq (car-safe binding) 'menu-item)
-               (when (> (+ column (length (nth 1 binding))) x-position)
-                 (throw 'done (list key (nth 2 binding)
-                                    (get-text-property
-                                     (- x-position column)
-                                     'close-tab (nth 1 binding)))))
-               (setq column (+ column (length (nth 1 binding))))))
-           keymap))))))
+          (dolist (item (gethash (selected-frame) romacs--tab-bar-rows))
+            (let* ((caption (nth 1 item)) (width (length caption)))
+              (when (< index width)
+                (throw 'done (list (car item) (nth 2 item)
+                                   (get-text-property index 'close-tab caption))))
+              (setq index (- index width)))))))))
 
 (defun tab-bar-mouse-down-1 (event)
   "Select the tab at mouse click, or add a new tab on the tab bar.

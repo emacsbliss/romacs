@@ -1433,28 +1433,28 @@ for deletion instead."
     (if deletions
         (image-dired--line-up-with-method))))
 
-(defun image-dired--thumb-update-mark-at-point ()
-  (with-silent-modifications
-    (cond ((image-dired-thumb-file-marked-p)
-           (add-face-text-property (point) (1+ (point))
-                                   'image-dired-thumb-mark))
-          ((image-dired-thumb-file-flagged-p)
-           (add-face-text-property (point) (1+ (point))
-                                   'image-dired-thumb-flagged))
-          (t (remove-text-properties (point) (1+ (point))
-                                     '(face image-dired-thumb-mark))))))
+(defun image-dired--thumb-update-mark-at-point (&optional sources)
+  (let* ((file (image-dired-original-file-name))
+         (face (cond
+                (sources
+                 (image-dired--with-dired-buffer
+                   (gethash file (or (gethash (current-buffer) sources)
+                                     (puthash (current-buffer) (image-dired--dired-mark-faces) sources)))))
+                ((image-dired-thumb-file-marked-p) 'image-dired-thumb-mark)
+                ((image-dired-thumb-file-flagged-p) 'image-dired-thumb-flagged))))
+    (with-silent-modifications
+      (if face (add-face-text-property (point) (1+ (point)) face)
+        (remove-text-properties (point) (1+ (point)) '(face nil))))))
 
 (defun image-dired--thumb-update-marks ()
-  "Update the marks in the thumbnail buffer.
-It's expected, that a thumbnail is always followed
-by exactly one space or one newline character."
+  "Refresh each two-character thumbnail cell from its Dired source."
   (when image-dired-thumb-visible-marks
     (with-current-buffer image-dired-thumbnail-buffer
       (save-mark-and-excursion
         (goto-char (point-min))
-        (let ((inhibit-read-only t))
+        (let ((inhibit-read-only t) (sources (make-hash-table :test #'eq)))
           (while (not (eobp))
-            (image-dired--thumb-update-mark-at-point)
+            (image-dired--thumb-update-mark-at-point sources)
             (forward-char 2)))))))
 
 (defun image-dired-mouse-toggle-mark-1 ()

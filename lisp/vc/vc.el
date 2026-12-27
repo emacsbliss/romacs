@@ -186,7 +186,7 @@
 ;;   process filter, hence it produces partial results, they can be
 ;;   passed back by doing: (funcall UPDATE-FUNCTION RESULT t) and then
 ;;   do a (funcall UPDATE-FUNCTION RESULT nil) when all the results
-;;   have been computed.
+;;   have been computed.  On failure, pass an error string as RESULT.
 ;;
 ;;   To provide more backend specific functionality for `vc-dir'
 ;;   the following functions might be needed: `dir-extra-headers',
@@ -5720,25 +5720,20 @@ yourself with a function like `vc-file-tree-walk'."
   ;; without having to add a new VC backend function.
   ;; This function is in this file despite its `vc-dir-' prefix to avoid
   ;; having to load `vc-dir' just to get access to this simple wrapper.
-  (let ((morep t) results)
+  (let ((morep t) results failure)
     (with-temp-buffer
       (setq default-directory (expand-file-name directory))
       (vc-call-backend (or backend (vc-responsible-backend directory))
                        'dir-status-files default-directory files
                        (lambda (entries &optional more-to-come)
-                         (let (entry)
-                           (while (setq entry (pop entries))
-                             (unless (and (not files)
-                                          ;; In this case we shouldn't
-                                          ;; actually get any
-                                          ;; `up-to-date' or `ignored'
-                                          ;; entries back, but just in
-                                          ;; case, filter them.
-                                          (memq (cadr entry)
-                                                '(up-to-date ignored)))
+                         (if (stringp entries)
+                             (setq failure entries)
+                           (dolist (entry entries)
+                             (unless (and (not files) (memq (cadr entry) '(up-to-date ignored)))
                                (push entry results))))
                          (setq morep more-to-come)))
       (while morep (accept-process-output)))
+    (when failure (error "%s" failure))
     (nreverse results)))
 
 ;;;###autoload

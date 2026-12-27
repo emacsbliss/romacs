@@ -439,8 +439,8 @@ current buffer, or nil to discard output.
 DESTINATION can also have the form (REAL-BUFFER STDERR-FILE); in that
 case, REAL-BUFFER says what to do with standard output, as above, while
 STDERR-FILE says what to do with standard error in the child.
-STDERR-FILE may only be nil which means to discard standard error
-output or t which means to mix it with standard output.
+STDERR-FILE nil discards standard error, t mixes it with standard output.
+With OKSTATUS `async', it may also be a pipe process to receive it.
 If the destination for standard output is a buffer that is not the
 current buffer, set up the buffer properly and erase it.
 
@@ -456,18 +456,10 @@ FILE-OR-LIST is the name of a working file; it may be a list of
 files or be nil (to execute commands that don't expect a file
 name or set of files).  If an optional list of FLAGS is present,
 that is inserted into the command line before the filename."
-  ;; STDERR-FILE is limited to nil or t, instead of also supporting
-  ;; putting stderr output into a buffer or file, because of how we
-  ;; support both synchronous and asynchronous execution.
-  ;; `call-process' supports STDERR-FILE being a file name but not a
-  ;; buffer, while `make-process' with `:file-handler' non-nil supports
-  ;; putting stderr output in a buffer but not in a file (see Info node
-  ;; `(elisp) Asynchronous Processes' for this detail).  I.e. the only
-  ;; options supported by both `call-process' and `make-process' are
-  ;; discarding stderr output or mixing it with stdout.
   (cl-assert (or (atom destination)
                  (and (length= destination 2)
-                      (memq (cadr destination) '(t nil))))
+                      (or (memq (cadr destination) '(t nil))
+                          (and (eq okstatus 'async) (processp (cadr destination))))))
              nil
              "Invalid DESTINATION argument to `vc-do-command': %s"
              destination)
@@ -527,7 +519,7 @@ that is inserted into the command line before the filename."
                                     :connection-type 'pipe
                                     :filter #'vc-process-filter
                                     :sentinel #'ignore
-                                    :stderr stderr-buf
+                                    :stderr (if (processp stderr) stderr stderr-buf)
                                     :file-handler t)))
                 (when stderr-buf
                   (vc-run-delayed (kill-buffer stderr-buf)))

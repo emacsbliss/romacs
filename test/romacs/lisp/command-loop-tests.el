@@ -1016,7 +1016,7 @@ Beta's romacs--read-key-sequence fails to dispatch the help command in this batc
 (defun command-loop-tests--batch-two-top-level ()
   "Throw to `top-level' from batch startup, then again from the depth-0 loop."
   (defalias 'my-top2 (lambda () (interactive)
-                       (push 'my-top2 command-loop-tests--log)
+                       (push (list 'my-top2 command-line-processed) command-loop-tests--log)
                        (top-level)))
   (global-set-key [f5] 'my-top2)
   (when (fboundp 'romacs--command-loop-prologue)
@@ -1048,7 +1048,7 @@ ends a batch session normally (keyboard.c command_loop)."
              (lines (split-string (buffer-string) "\n" t)))
         (should (= status 0))
         (should (equal (seq-remove (lambda (line) (string-prefix-p "TURNS " line)) lines)
-                       '("KILL ((post nil 0) my-top2)")))
+                       '("KILL ((post nil 0) (my-top2 t))")))
         (when (fboundp 'romacs--command-loop-prologue)
           (should (member "TURNS ((command (throw top-level nil)))" lines)))))))
 

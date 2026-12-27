@@ -49,6 +49,23 @@
 (defvar-local c-ts-compat--synced-basic-offset nil
   "Last `c-basic-offset' synced into `c-ts-indent-offset' in this buffer.")
 
+(defun c-ts-compat-make-syntax-table (&optional parent)
+  "Return a fresh syntax table with C line and block comments.
+Inherit other entries from PARENT when supplied, otherwise use C syntax."
+  (let ((table (make-syntax-table parent)))
+    (unless parent
+      (modify-syntax-entry ?_ "_" table)
+      (modify-syntax-entry ?\\ "\\" table)
+      (dolist (op '(?+ ?- ?= ?% ?< ?> ?& ?|))
+        (modify-syntax-entry op "." table))
+      (modify-syntax-entry ?\' "\"" table)
+      (modify-syntax-entry ?\240 " " table))
+    (modify-syntax-entry ?/ ". 124b" table)
+    (modify-syntax-entry ?* ". 23" table)
+    (modify-syntax-entry ?\n "> b" table)
+    (modify-syntax-entry ?\r "> b" table)
+    table))
+
 (defun c-ts-compat-buffer-p ()
   "Return non-nil when the current buffer uses tree-sitter C or C++ mode."
   (and (not (bound-and-true-p c-buffer-is-cc-mode))

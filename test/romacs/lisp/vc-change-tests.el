@@ -336,6 +336,28 @@ configured only there; views made are killed after."
         (should fine)
         (should (seq-some (lambda (o) (equal (buffer-substring (overlay-start o) (overlay-end o)) "new")) fine))))))
 
+(ert-deftest vc-change-refine-resumes-without-replacing-finished-overlays ()
+  (with-temp-buffer
+    (let* ((vc-change-refine t) (vc-change-syntax nil)
+           (vc-change--refined (make-hash-table :test #'eq))
+           (hunk (romacs-sections-insert
+                  "@@ -1,3 +1,3 @@" :data '(:hunk t)
+                  :body (lambda () (insert "-old\n+new\n same\n-red\n+blue\n"))))
+           (vc-change--refine-queue (list hunk))
+           (first (1+ (romacs-section-body hunk)))
+           (last (- (point-max) 2)))
+      (cl-letf (((symbol-function 'input-pending-p)
+                 (lambda () (get-char-property first 'smerge--refine-other))))
+        (vc-change--refine (current-buffer)))
+      (when vc-change--refine-timer (cancel-timer vc-change--refine-timer))
+      (let ((partner (get-char-property first 'smerge--refine-other)))
+        (should partner)
+        (should-not (get-char-property last 'smerge--refine-other))
+        (vc-change--refine (current-buffer))
+        (should-not vc-change--refine-queue)
+        (should (eq partner (get-char-property first 'smerge--refine-other)))
+        (should (get-char-property last 'smerge--refine-other))))))
+
 ;;;; Reverting
 
 (defun vc-change-tests--read (root file)
