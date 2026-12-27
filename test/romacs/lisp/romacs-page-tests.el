@@ -21,6 +21,13 @@
   "The section `trees' of NAMES, which it says when there are none."
   (romacs-page-section 'trees "Trees" 'chips (mapcar (lambda (name) (romacs-page-item name name :note "7")) names) :empty "No trees"))
 
+(defun romacs-page-tests--tiles (kind &rest items)
+  "The section KIND, `cards' or `links', of ITEMS, each (ID NOTE [PROGRESS]).
+It has two more."
+  (romacs-page-section kind "Tiles" kind
+                       (mapcar (pcase-lambda (`(,id ,note . ,far)) (romacs-page-item id (format "Path %s" id) :note note :progress (car far))) items)
+                       :count (+ 2 (length items)) :more 'all))
+
 (defun romacs-page-tests--page (&rest sections)
   "A field and a line under it, then SECTIONS."
   (cons (romacs-page-section 'find nil 'field (list (romacs-page-item '(find) "Find a day") (romacs-page-item 'sum "3 days" :action nil)))
@@ -66,18 +73,136 @@ MARK is the bar of a row in a card, or whether another is outlined."
            when (eq (plist-get box :motion) 'selection)
            collect (list (overlay-get overlay 'window) (plist-get box :id) (or (plist-get box :rail) (plist-get box :edge)))))
 
+(ert-deftest romacs-page-explicit-view-wins-on-return ()
+  (romacs-page-tests--with (list (romacs-page-tests--chips "ash" "elm"))
+    (romacs--run-window-change-functions)
+    (romacs-page-goto 'trees "elm")
+    (let ((page (current-buffer)) (view (romacs-page-view (selected-window))))
+      (romacs-page-first)
+      (switch-to-buffer "*scratch*")
+      (romacs--run-window-change-functions)
+      (switch-to-buffer page)
+      (romacs-page-view-back (selected-window) view)
+      (romacs--run-window-change-functions)
+      (should (equal (romacs-page-selected-name) '(trees "elm"))))))
+
+(ert-deftest romacs-page-return-stays-inside-a-shorter-chip ()
+  (cl-flet ((tags (count) (list (romacs-page-section 'tags nil 'chips
+                                                       (list (romacs-page-item 'mid "mid" :note count) (romacs-page-item 'work "work"))))))
+    (romacs-page-tests--with (tags "1.0k")
+      (romacs--run-window-change-functions)
+      (goto-char (1- (search-forward "1.0k")))
+      (let ((page (current-buffer)))
+        (switch-to-buffer "*scratch*")
+        (romacs--run-window-change-functions)
+        (with-current-buffer page (romacs-page-show (tags "1")))
+        (switch-to-buffer page)
+        (romacs--run-window-change-functions)
+        (should (equal (romacs-page-selected-name) '(tags mid)))))))
+
+(ert-deftest romacs-page-late-item-wins-over-a-pending-return ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'cards '(1 "One") '(2 "Two")))
+    (romacs--run-window-change-functions)
+    (let ((page (current-buffer)))
+      (switch-to-buffer "*scratch*")
+      (romacs--run-window-change-functions)
+      (switch-to-buffer page)
+      (romacs-page-goto-from (romacs-page-places) 'cards 2)
+      (romacs--run-window-change-functions)
+      (should (equal (romacs-page-selected-name) '(cards 2))))))
+
+(ert-deftest romacs-page-cards-truncate-only-fractional-percentages ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'cards '(1 "" 0.29) '(2 nil 0.57) '(3 nil 0.58) '(4 nil 0.299)))
+    (should (string-search "Path 1 29%\nPath 2 57%\nPath 3 58%\nPath 4 29%" (buffer-string)))))
+
+(ert-deftest romacs-page-link-margin-follows-fractional-zoom ()
+  (let ((links (list (romacs-page-tests--tiles 'links '(1 "1")))))
+    (romacs-page-tests--with links
+      (let ((romacs-ui-spaces (cons '(l . 17) romacs-ui-spaces)))
+        (romacs-page-show links)
+        (let ((box (get-text-property (romacs-page-goto 'links 1) 'romacs-block)))
+          (should (= (car (plist-get (cdr box) :pad)) (romacs-ui-tiles-margin 'link))))))))
+
+(ert-deftest romacs-page-last-tile-ends-the-page ()
+  (romacs-page-tests--with (list (romacs-page-section 'links nil 'links (list (romacs-page-item 1 "One") (romacs-page-item 2 "Two"))))
+    (romacs-page-last)
+    (should (equal (romacs-page-selected-name) '(links 2)))
+    (should (eq (char-before (point-max)) ?o))))
+
 ;;;; What is written
 
 ;; Defect: a layout for one window, the narrowest or the first found.
 (ert-deftest romacs-page-is-the-same-text-in-any-window ()
   (let ((page (lambda () (romacs-page-tests--page (romacs-page-tests--rows '(1 . "a long note, of more words than there is room for") '(2))
-                                                  (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "tree %d" n)) (number-sequence 1 30)))))))
+                                                  (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "tree %d" n)) (number-sequence 1 30)))
+                                                  (apply #'romacs-page-tests--tiles 'links (mapcar (lambda (n) (list n "12")) (number-sequence 1 30)))
+                                                  (romacs-page-tests--tiles 'cards '(1 "a long note, of more words than there is room for" 0.4) '(2 "3 h") '(3 nil))))))
     (romacs-page-tests--with (funcall page)
       (let ((whole (buffer-string)))
         (split-window-right 20)
         (let ((inhibit-read-only t)) (erase-buffer))
         (romacs-page-show (funcall page))
         (should (equal-including-properties whole (buffer-string)))))))
+
+;; Defects: a count that comes ends the run of its tiles, which are told apart by
+;; `eq', and those after it begin a row; or it has all of the run drawn anew.
+(ert-deftest romacs-page-tiles-stay-one-run-as-a-count-comes ()
+  (dolist (kind '(links cards))
+    (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--tiles kind '(1 "17") '(2 "…") '(3 "3")))
+      (let ((changes nil))
+        (add-hook 'after-change-functions (lambda (beg end gone) (push (list (buffer-substring-no-properties beg end) gone) changes)) nil t)
+        (let ((drawn 0))
+          (cl-letf* ((title (symbol-function 'romacs-page--title)) ((symbol-function 'romacs-page--title) (lambda (&rest item) (cl-incf drawn) (apply title item))))
+            (romacs-page-replace (romacs-page-tests--tiles kind '(1 "17") '(2 "8") '(3 "3"))))
+          (should (= drawn 1)))
+        (should (equal (sort changes :key #'cadr) '(("8" 0) ("" 1)))))
+      (let* ((beg (text-property-not-all (point-min) (point-max) 'romacs-tiles nil)) (end (next-single-property-change beg 'romacs-tiles nil (point-max))))
+        (should (= (how-many "Path" beg end) 3))
+        (should (save-excursion (goto-char beg) (search-forward "+2 more" end t)))
+        (should-not (text-property-not-all end (point-max) 'romacs-tiles nil))))))
+
+;; Defect: to what more there is, as many keys as there are rows and columns.
+(ert-deftest romacs-page-goes-to-the-ends-of-a-section ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'links '(1 "17") '(2 "8") '(3 "3")) (romacs-page-tests--chips "ash" "elm"))
+    (cl-flet ((go (keys) (execute-kbd-macro (kbd keys)) (romacs-page-selected-name)))
+      (should (equal (go "TAB C-e") '(links (more))))
+      (should (equal (go "C-e") '(links (more))))
+      (should (equal (go "C-a") '(links 1)))
+      (should (equal (go "C-a") '(links 1))))))
+
+(ert-deftest romacs-page-card-keeps-its-progress-when-selected ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'cards '(1 "Book" 0.42) '(2 "Film")))
+    (dolist (id '(1 2))
+      (let* ((at (romacs-page-goto 'cards id))
+             (resting (car (last (get-text-property at 'romacs-block))))
+             (selected (seq-some (lambda (overlay) (overlay-get overlay 'romacs-block)) (overlays-at at))))
+        (should (eq (plist-get (cdr selected) :motion) 'selection))
+        (dolist (box (list resting selected))
+          (if (= id 1)
+              (should (equal (plist-get (cdr box) :rule) '(romacs-ui-accent . 0.42)))
+            (should-not (plist-member (cdr box) :rule))))))))
+
+;; Defects: a link whose name takes the room of its count; a card that is cut
+;; and says nowhere what it is; how far it is, only as a light.
+(ert-deftest romacs-page-tiles-say-all-of-what-they-cut ()
+  (let ((name "Οδηγίες πλοήγησης για τα παράκτια νερά των βόρειων νησιών"))
+    (romacs-page-tests--with (list (romacs-page-section 'links nil 'links (list (romacs-page-item 1 name :note "1,200")))
+                                   (romacs-page-section 'cards nil 'cards (list (romacs-page-item 2 name :note "S1 E4" :progress 0.417))))
+      (goto-char (point-min))
+      (should (looking-at-p "Οδηγίες .*…  1,200$"))
+      (should (<= (- (pos-eol) (pos-bol)) (plist-get (alist-get 'link romacs-ui-tile-kinds) :columns)))
+      (should (string-search name (get-text-property (point) 'help-echo)))
+      (forward-line)
+      (should (looking-at-p (concat name " 41% · S1 E4$")))
+      (should (string-search name (get-text-property (point) 'help-echo))))))
+
+;; Defect: a line break in what a file or a site calls something makes two items
+;; of it, one with no name.
+(ert-deftest romacs-page-has-one-line-for-an-item ()
+  (dolist (kind '(field chips cards links rows))
+    (cl-flet ((page (text note icon) (list (romacs-page-section kind "Kind" kind (list (romacs-page-item 1 text :note note :icon icon :help "What it is"))))))
+      (let ((plain (romacs-page-tests--with (page "Two lines" "1 2" "*") (buffer-string))))
+        (should (equal-including-properties plain (romacs-page-tests--with (page "Two\r\n\tlines\n" "1\u20282" "*\n") (buffer-string))))))))
 
 ;; Defect: a page drawn anew for one number.
 (ert-deftest romacs-page-writes-only-what-differs ()
@@ -363,6 +488,8 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'romacs-page-previous) '(days 1)))
       (should (equal (go #'romacs-page-previous) '(trees "elm")))
       (should (equal (go #'romacs-page-next) '(days 1)))
+      (should (equal (go #'execute-kbd-macro (kbd "C-u 3 TAB")) '(trees "elm")))
+      (should (equal (go #'execute-kbd-macro (kbd "C-u 3 <backtab>")) '(days 1)))
       (should (equal (go #'romacs-page-last) '(trees "elm")))
       (should (equal (go #'romacs-page-left 1) '(trees "ash")))
       ;; Wherever else point is put, the next is selected, else the last.
@@ -370,6 +497,36 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'goto-char (point-max)) '(trees "elm"))))
     (let ((start (romacs-page--find '(trees "elm"))))
       (should (equal (take 2 (romacs-page--selection t)) (list start (+ start (length "elm 7"))))))))
+
+;; Defect: a window goes down in the column that another one was in.
+(ert-deftest romacs-page-windows-keep-their-columns ()
+  (cl-flet ((row (key &rest names) (romacs-page-section key nil 'chips (mapcar (lambda (name) (romacs-page-item name name)) names))))
+    (romacs-page-tests--with (list (row 'a "ash" "birch" "cedar") (row 'b "elm"))
+      ;; No glyph has a place in a batch session.
+      (cl-letf (((symbol-function 'posn-x-y) (lambda (_) (cons (* (current-column) (frame-char-width)) 0))))
+        (let ((other (split-window)))
+          (romacs-page-goto 'a "cedar")
+          (romacs-page-down 1)
+          (should (equal (romacs-page-selected-name) '(b "elm")))
+          (set-window-point other (point))
+          (should (= (with-selected-window other (romacs-page--column)) 0))
+          (with-selected-window other (romacs-page-down 1))
+          (should (= (romacs-page--column) (length "ash birch "))))))))
+
+;; Defect: a page that no window shows scrolls the one that is selected.
+(ert-deftest romacs-page-hidden-leaves-the-windows-alone ()
+  (romacs-page-tests--with (list (romacs-page-tests--rows '(1) '(2)))
+    (let ((page (current-buffer)))
+      (with-temp-buffer
+        (dotimes (line 200) (insert (format "%d\n" line)))
+        (switch-to-buffer (current-buffer))
+        (set-window-start nil 160)
+        (with-current-buffer page
+          (romacs-page-first)
+          (romacs-page-down -1)
+          (romacs-page-from-top nil 3))
+        (should (= (window-start) 160))
+        (should (= (window-vscroll nil t) 0))))))
 
 (ert-deftest romacs-page-mode-leaves-as-it-came ()
   (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1)))

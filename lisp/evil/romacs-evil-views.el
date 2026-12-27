@@ -11,7 +11,8 @@
 ;; Excluded surfaces: agent transcripts (`romacs-agent-log-mode',
 ;; `romacs-agent-history-mode'), composers, terminals (`romacs-term-mode'),
 ;; prompts (`romacs-input-mode', `romacs-agent-ask-mode'), the landing
-;; screen, editable buffers (`wdired-mode', `occur-edit-mode',
+;; screen (without Evil, it has `romacs-evil-views-page-map' after its own
+;; letters), editable buffers (`wdired-mode', `occur-edit-mode',
 ;; `grep-edit-mode', `xref-edit-mode', `diff-mode', or any writable
 ;; buffer), and sensitive action surfaces such as Gnosis study buffers.
 ;;
@@ -99,10 +100,11 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
   "<remap> <romacs-mail-show-help>" #'romacs-mode-menu)
 
 (defvar-keymap romacs-evil-views-page-map
-  :doc "Navigation over what is on a page (`h'/`j'/`k'/`l' and `G')."
+  :doc "Navigation over what is on a page (`h'/`j'/`k'/`l', `$' and `G')."
   :parent romacs-evil-views-bottom-map
   "h" #'backward-char
-  "l" #'forward-char)
+  "l" #'forward-char
+  "$" #'move-end-of-line)
 
 (defvar-keymap romacs-evil-views-mail-home-map
   :doc "Mail's home, a page with saved search on `J'.

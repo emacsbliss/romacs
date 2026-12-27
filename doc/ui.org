@@ -873,14 +873,6 @@ the words alone.
   keeps the neutral surface with =:look='s rail; =:inset= stands the box
   in from both edges; =:airy= parts the first and last lines from the rows
   between them by some pixels.
-- =romacs-ui-cards= lays cards side by side, dropping to fewer columns or
-  stacking into rows separated by a blank line when narrow.  Each card is a
-  list of lines, a string, or a plist with =:lines= (and optional =:look=,
-  =:id=, =:selected=, =:props=).  =romacs-ui-cards-highlight=
-  selects one card in a row via overlay without redrawing.  It enforces the
-  four-box =romacs-block= nesting limit (at most three cards per row when a
-  card holds an inner tag, and text with four boxes is an error); keep rules and table rows out of side-by-side
-  cards, and leave a blank line above and below.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
 - =romacs-ui-tag= is a small one within a line of buffer text, as a section
@@ -912,7 +904,7 @@ a plan under an accent head.
 ** Pages (=romacs-page=)
 
 =lisp/ui/romacs-page.el= shows a screen written as a list of what is on it.
-Mail's home is one.  A mode turns on =romacs-page-mode=, sets
+Mail's home and the Library's are.  A mode turns on =romacs-page-mode=, sets
 =romacs-page-open-function=, and =romacs-page-draw-function=, which shows the
 page again once its text is zoomed, and shows sections of items:
 
@@ -933,6 +925,13 @@ page again once its text is zoomed, and shows sections of items:
   from those beside them as from those over and under them.  A chip is one box
   and stays whole, but one that is wider than its row wraps.  A text of over 40
   columns is cut there, and all of it is in the chip's help.
+- =cards= are a text over a note, all alike and as many side by side as each
+  window has room for (=romacs-tiles=).  A text with no room ends in an
+  ellipsis, and all of it is in the card's help.  =:progress=, from 0 to 1, is
+  the first thing in the note.  =links= are names of one row each, with the
+  note right after the name, which is cut so that the note always shows.
+- =:count= is how many items a section would have, where it is given fewer, and
+  =:more= the action of a last one that says how many are left.
 - An item is known by its section's key and its own ID.  Opening it calls the
   function with its =:action=, by default the ID.  One with an action of nil is
   only to read, and motion passes it by.
@@ -948,9 +947,10 @@ page again once its text is zoomed, and shows sections of items:
   one is: the display wraps and aligns it in each.  =romacs-measure= says how
   wide it gets.
 - What is selected is the item at point, else the next.  Nothing stores it.
-  A row in a card has a fill and a bar at its left, a chip or an only row an
-  outline, all calmer in a window without the focus.
-  Up and down go by the rows a window has.
+  A row in a card has a fill and a bar at its left, a tile, a chip or an only
+  row an outline, all calmer in a window without the focus.
+  Up and down go by the rows a window has, =C-a= and =C-e= to the first and the
+  last item of a section, as to the one that says how many more there are.
 - A command types in the page's field with =romacs-ui-field-read=
   (=lisp/ui/romacs-ui-field-read.el=), once =romacs-ui-field-reach= says there is
   one: a minibuffer over the field, drawn as it is, with its candidates under
