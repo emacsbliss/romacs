@@ -157,7 +157,7 @@
         (should fill)
         (should-not (member fill (list (face-background 'default nil t)
                                       (face-background 'romacs-agent-log-activity-surface nil t))))
-        (should-not (plist-get look :edge)))
+        (should (plist-get look :edge)))
       (execute-kbd-macro (kbd "C-n"))
       (should (looking-at-p "Which zoom"))
       (let ((transient-mark-mode t))

@@ -136,20 +136,18 @@ changes all the time.")
             (and (eq group 'Threads) (not (romacs-agent-log-threads-over-p romacs-agent-log-activity--threads))))
     'romacs-agent-workers))
 
-(defun romacs-agent-log-activity--pad ()
-  "Keep a smaller inset when the chat has barely twenty columns for text."
-  (if (< romacs-agent-log-activity--width 24)
-      (/ romacs-agent-log-message-pad 2)
-    romacs-agent-log-message-pad))
+(defun romacs-agent-log-activity--pad (&optional cell)
+  "Inset in pixels, halved in narrow chats.  For fitting with a one-pixel
+CELL in batch, model the full inset as two columns."
+  (let ((pad (if (eq cell 1) 2 romacs-agent-log-message-pad)))
+    (if (< romacs-agent-log-activity--width 24) (/ pad 2) pad)))
 
 (defun romacs-agent-log-activity--columns (group)
   "Columns left in GROUP after the card's horizontal padding."
-  (let ((width romacs-agent-log-activity--width) (cell (romacs-agent-log-threads-cell-width)))
-    (if (romacs-agent-log-activity--card group)
-        ;; A character-only frame models the full inset as two columns.
-        (max 1 (- width (ceiling (* 2 (romacs-agent-log-activity--pad))
-                                 (if (> cell 1) cell (/ romacs-agent-log-message-pad 2)))))
-      width)))
+  (if (romacs-agent-log-activity--card group)
+      (let ((cell (romacs-agent-log-threads-cell-width)))
+        (max 1 (- romacs-agent-log-activity--width (ceiling (* 2 (romacs-agent-log-activity--pad cell)) cell))))
+    romacs-agent-log-activity--width))
 
 (defun romacs-agent-log-activity--worker-line (row)
   "Draw harness worker ROW: its mark, its title, and what it does at the
@@ -327,9 +325,8 @@ a worker's row, a round action or a hidden draft's pill."
     (let* ((end (pos-eol))
            ;; The newline carries the card alone, clear of the count's inline tag.
            (card (and focused (cdr (get-text-property end 'romacs-block))))
-           (box (cond ((not focused) (romacs-ui-band id 'romacs-ui-surface-selected-unfocused))
-                      ((eq id 'Threads) (romacs-ui-row-box id 'romacs-layer-selection))
-                      (t (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)))))
+           (box (if focused (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)
+                  (romacs-ui-band id 'romacs-ui-surface-selected-unfocused))))
       (when (eq (plist-get card :id) 'romacs-agent-workers)
         (let ((inset (min (romacs-ui-space 'xs) (/ (car (plist-get card :pad)) 2))))
           (setf (plist-get (cdr box) :bleed)
@@ -494,7 +491,7 @@ Dead or stale entries are pruned."
 
 (defun romacs-agent-log-activity--title (title rows)
   "Sealed heading of TITLE, for ROWS."
-  (let ((line (romacs-agent-log-threads-heading (symbol-name title) (length rows) (eq title 'Commands))))
+  (let ((line (romacs-agent-log-threads-heading title (length rows))))
     (romacs-agent-log-activity--field
      title (if (and (eq title 'Subagents) (romacs-agent-log-activity--card 'Threads))
                (romacs-ui-block line :pad (list 0 (romacs-ui-space 'm) 0 0))
@@ -512,11 +509,13 @@ Dead or stale entries are pruned."
   (when (> (romacs-agent-log-threads-total threads) 0)
     (let* ((romacs-agent-log-activity--threads threads)
            (width (romacs-agent-log-activity--columns 'Threads))
+           (pad (when (romacs-agent-log-threads-over-p threads)
+                  (romacs-agent-log-activity--pad (romacs-agent-log-threads-cell-width))))
            (more (romacs-agent-log-threads-more threads width)))
       (cl-flet ((counted (key text)
                   (list key (romacs-agent-log-activity--field
                              'Threads (propertize text 'keymap romacs-agent-log-round-map 'romacs-agent-log-round-action key)))))
-        (append (list (counted 'Threads (romacs-agent-log-threads-head threads width)))
+        (append (list (counted 'Threads (romacs-agent-log-threads-head threads width pad)))
                 (mapcar #'romacs-agent-log-activity--row-entry (romacs-agent-log-threads-shown threads))
                 (when more (list (counted 'more more))))))))
 

@@ -25,7 +25,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)
 (require 'romacs-truncate)
-(require 'romacs-ui)
+(require 'romacs-ui-card)
 (require 'romacs-working)
 
 (defconst romacs-agent-log-threads-cap 8
@@ -156,9 +156,9 @@ where both can keep their minimum width."
   "Pixel width of a cell in this chat, using the frame's unless remapped."
   (if (assq 'default face-remapping-alist) (default-font-width) (frame-char-width)))
 
-(defun romacs-agent-log-threads--distance (columns)
-  "COLUMNS of buffer text for `:align-to', which counts frame columns."
-  (let ((cell (romacs-agent-log-threads-cell-width)))
+(defun romacs-agent-log-threads--distance (columns &optional cell)
+  "COLUMNS of buffer text at CELL pixels for `:align-to', which counts frame columns."
+  (let ((cell (or cell (romacs-agent-log-threads-cell-width))))
     (if (= cell (frame-char-width)) columns (list (* columns cell)))))
 
 (defun romacs-agent-log-threads--stand-in ()
@@ -172,19 +172,20 @@ where both can keep their minimum width."
         (concat text (propertize cue 'face 'romacs-ui-rule-label))
       text)))
 
-(defun romacs-agent-log-threads-heading (title count separate &optional meta menu-width)
-  "Label COUNT rows with TITLE.  A SEPARATE section keeps its rule and META.
-For a round menu, allow MENU-WIDTH columns for the whole line."
-  (let* ((label (concat (propertize title 'face (if separate 'romacs-ui-muted 'romacs-ui-section-heading))
-                        " " (romacs-ui-tag (number-to-string count) :look 'muted)))
-         (unit (if meta (romacs-agent-log-threads--distance 1) 1))
-         (edge (if meta `(- right ,unit) 'right))
-         (rule (and separate (concat " " (romacs-ui-rule :align-to edge :meta meta :unit unit))))
-         (room (if (and menu-width rule)
-                   (- menu-width romacs-agent-log-threads--title-column (string-width rule) (if meta 1 0))
-                 menu-width)))
-    (concat (and separate (romacs-agent-log-threads--stand-in))
-            (romacs-agent-log-threads--menu-label label room) rule "\n")))
+(defun romacs-agent-log-threads--label (group count)
+  "Name GROUP with its COUNT.  Keep the round's tag clear of the focus outline."
+  (let ((number (number-to-string count)))
+    (concat (propertize (symbol-name group) 'face (if (eq group 'Commands) 'romacs-ui-muted 'romacs-ui-section-heading))
+            " " (if (eq group 'Threads)
+                    (romacs-ui-tag number :look 'muted :bleed (cons 0 (- (min 4 (romacs-ui-zoomed 4)))))
+                  (romacs-ui-tag number :look 'muted)))))
+
+(defun romacs-agent-log-threads-heading (group count)
+  "Label the harness's COUNT rows in GROUP, keeping Commands separate."
+  (let ((commands (eq group 'Commands)))
+    (concat (and commands (romacs-agent-log-threads--stand-in))
+            (romacs-agent-log-threads--label group count)
+            (and commands (concat " " (romacs-ui-rule :align-to 'right))) "\n")))
 
 (defun romacs-agent-log-threads-row (mark title state kept width)
   "A worker's line WIDTH columns wide: MARK, two columns, TITLE, and STATE
@@ -341,17 +342,35 @@ a new one.  `moved' when that changes which rows there are or their order,
 
 ;;; What is said of all of them
 
-(defun romacs-agent-log-threads-head (threads &optional width)
-  "Count THREADS and say how the round ended.  Show a menu cue if WIDTH allows."
-  (let ((total (romacs-agent-log-threads-total threads))
-        (over (romacs-agent-log-threads-over-p threads))
-        (done (romacs-agent-log-threads-count threads 'done)))
-    (romacs-agent-log-threads-heading
-     "Threads" total over
-     (when over
-       (cond ((= done total) "all done")
-             ((> done 0) (format "%d done" done))))
-     width)))
+(defun romacs-agent-log-threads--summary (label total done width pad)
+  "Fit LABEL and DONE of TOTAL within WIDTH columns, after PAD pixels.
+Leave a cell after the result.  Drop the cue before shortening the result."
+  (let* ((all (= done total))
+         (meta (cond (all "all done") ((> done 0) (format "%d done" done))))
+         (cell (romacs-agent-log-threads-cell-width))
+         (unit (romacs-agent-log-threads--distance 1 cell))
+         (edge (if meta `(- right ,unit) 'right))
+         (rule (concat " " (romacs-ui-rule :align-to edge :meta meta :unit unit)))
+         (room (- width (ceiling pad cell) (string-width rule) (if meta 1 0))))
+    (if (and meta (< room (string-width label)))
+        (let* ((short (if all "done" (concat (number-to-string done) (romacs-agent-glyph 'ok))))
+               (tail (1+ (string-width short)))
+               (target (romacs-agent-log-threads--distance tail cell))
+               (space (- width (string-width label) tail 1)))
+          (setq pad (min pad (* cell (max 0 space)))
+                rule (concat (propertize " " 'display `(space :align-to (- right ,target)))
+                             (propertize short 'face 'romacs-ui-rule-label))))
+      (setq label (romacs-agent-log-threads--menu-label label room)))
+    (concat (propertize " " 'display `(space :width (,pad))) label rule)))
+
+(defun romacs-agent-log-threads-head (threads width &optional pad)
+  "Count THREADS within WIDTH columns.  After the round, stand in PAD pixels."
+  (let* ((total (romacs-agent-log-threads-total threads))
+         (label (romacs-agent-log-threads--label 'Threads total)))
+    (concat (if (romacs-agent-log-threads-over-p threads)
+                (romacs-agent-log-threads--summary label total (romacs-agent-log-threads-count threads 'done) width (or pad 0))
+              (romacs-agent-log-threads--menu-label label width))
+            "\n")))
 
 (defun romacs-agent-log-threads--hidden (threads)
   "How many of THREADS without a row there are of each kind, as (KIND . N).
