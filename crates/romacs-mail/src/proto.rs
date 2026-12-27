@@ -10,6 +10,7 @@ pub const CAPABILITIES: &[&str] = &[
     "hello",
     "client",
     "search",
+    "release",
     "count",
     "cancel",
     "show",

@@ -1,4 +1,4 @@
-use super::{SYSTEM_SETUP, Vm, deferred_frame, first_parse_vm, gnu_lisp, wait_landed};
+use super::{SYSTEM_SETUP, Vm, deferred_frame, first_parse_vm, gnu_lisp, wait_landed, wait_shown};
 
 /// Parsers of one buffer that see the same text with the same grammar parse
 /// an edit once: one due a reparse takes the tree of another that has parsed
@@ -166,10 +166,10 @@ fn a_restarted_first_parse_cannot_supply_a_first_twin() {
     let mut vm = first_parse_vm("ts-first-restart", 4000, true);
     let parses = romacs_vm::treesit_parses_on_this_thread();
     deferred_frame(&mut vm);
-    wait_landed(&mut vm, "ts-first-restart");
+    wait_shown(&mut vm, "ts-first-restart");
     vm.eval_source("(with-current-buffer \"ts-first-restart\" (goto-char 1) (insert \"static \"))").unwrap();
     deferred_frame(&mut vm);
-    wait_landed(&mut vm, "ts-first-restart");
+    wait_shown(&mut vm, "ts-first-restart");
     let before = romacs_vm::treesit_comparisons_on_this_thread();
     let result = vm.eval_source("(with-current-buffer \"ts-first-restart\" \
         (string-prefix-p \"static \" (treesit-node-text (treesit-parser-root-node treesit-test-parser))))")

@@ -113,9 +113,7 @@ impl Vm {
     pub(crate) fn redisplay_point_visibility_now(&mut self, window: Value, forced: bool) -> Result<bool> {
         let [_, below] = self.window_dividers(window)?;
         let height = self.window(window)?.height.saturating_sub(below + self.window_tab_line_height(window)?);
-        let mode = self.window_wants_mode_line(window)?;
-        let header = crate::window::Windows::new(self).header_line_format(window).map_err(crate::forwarded::fault_text)?;
-        let bands = self.window_state.line * (u32::from(mode) + u32::from(header != Value::NIL));
+        let bands = self.window_band_height(window)?;
         let saved = self.buffer_cell();
         self.set_buffer_cell(self.window(window)?.buffer);
         let result = self.settle_window_scroll(window, height.saturating_sub(bands), forced);
@@ -181,6 +179,11 @@ impl Vm {
         self.set_var(saved, Value::UNBOUND);
         outcome
     }
+    fn window_band_height(&mut self, window: Value) -> Result<u32> {
+        let mode = self.window_wants_mode_line(window)?;
+        let header = crate::window::Windows::new(self).header_line_format_beside(window, mode).map_err(crate::forwarded::fault_text)?;
+        Ok(self.window_state.line * (u32::from(mode) + u32::from(header != Value::NIL)))
+    }
     fn redisplay_window_inner(&mut self, root: usize, buffer_slot: usize, height: u32, layout: bool) -> Result<Bands> {
         if self.window(self.var(root))?.mini {
             if !layout { return Ok(Bands::default()); }
@@ -191,18 +194,7 @@ impl Vm {
         if forced && self.has_scroll_hook(self.var(root))? && !self.run_window_scroll_functions_for(root, buffer_slot)? {
             return Ok(Bands::default());
         }
-        // Convert before entering Lisp: neither traversal tails nor environments
-        // are retained as untraced heap Values across a collecting :eval. An
-        // object with no source spelling displays as GNU's *invalid* where it
-        // is itself an element (`mode_line_form`).
-        let window = self.var(root);
-        let format = self.window_band_format(window)?;
-        // The header line window_wants_header_line gives the window, its
-        // parameter's or its buffer's format.
-        let header = crate::window::Windows::new(self).header_line_format(window).map_err(crate::forwarded::fault_text)?;
-        let header = (header != Value::NIL).then(|| self.mode_line_form(header));
-        let band_height = self.window_state.line * (u32::from(format.is_some()) + u32::from(header.is_some()));
-        let text_height = height.saturating_sub(band_height);
+        let text_height = height.saturating_sub(self.window_band_height(self.var(root))?);
         if layout {
             // What the window showed from its start is fontified before it
             // is laid out again, as GNU's iterator fontifies what it lays
@@ -219,7 +211,12 @@ impl Vm {
                 return Ok(Bands::default());
             }
         }
-        if format.is_none() && header.is_none() { return Ok(Bands::default()); }
+        // Scroll and fontification hooks can edit either format in place.
+        // Convert both after the hooks and before any collecting :eval.
+        let formats = self.window_band_formats(self.var(root))?;
+        if formats == [Value::NIL; 2] { return Ok(Bands::default()); }
+        self.note_literal_bands(formats);
+        let [header, format] = formats.map(|v| (v != Value::NIL).then(|| self.mode_line_form(v)));
         let outer = std::mem::replace(&mut self.display_state.building_band, true);
         let outcome = (|| {
             let state = self.mode_line_state(root, buffer_slot, text_height)?;

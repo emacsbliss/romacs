@@ -2,6 +2,8 @@
 //! (`romacs-org--headlines` and `romacs-org--heading-nav`).
 #![forbid(unsafe_code)]
 
+mod clock;
+
 use std::ops::Range;
 
 use super::ast::{AncestorHeading, collect_ancestors};

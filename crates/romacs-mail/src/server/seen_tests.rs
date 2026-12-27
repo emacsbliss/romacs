@@ -15,6 +15,10 @@ struct Mail {
     scans: u64,
 }
 
+fn soon(is: impl Fn() -> bool) -> bool {
+    (0..200).any(|_| is() || { std::thread::sleep(std::time::Duration::from_millis(10)); false })
+}
+
 impl Mail {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -57,6 +61,12 @@ impl Mail {
 
     fn index(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(&self.handle.shared.paths.index_path).unwrap()
+    }
+
+    /// Whether as many rows are kept of searches, by now or soon.
+    fn keeps(&self, wanted: i64) -> bool {
+        let index = self.index();
+        soon(|| index.query_row("SELECT COUNT(*) FROM search_results", [], |row| row.get::<_, i64>(0)).unwrap() == wanted)
     }
 
     /// Mail `id` comes, with what more its head has.
@@ -139,6 +149,22 @@ fn a_search_cut_to_its_newest_says_not_which_it_showed() {
     mail.handle.stop();
 }
 
+/// All mail and one tag are read where the index keeps them: how many threads
+/// these have is said as of any other search, as one types and of the list.
+#[test]
+fn a_search_says_how_many_it_finds() {
+    let mut mail = Mail::new();
+    mail.write("two", "");
+    mail.rescan();
+    for query in ["*", "tag:inbox", "blue"] {
+        for asked in [json!({"query": query, "limit": 1}), json!({"query": query})] {
+            let reply = mail.ask("search", &asked);
+            assert_eq!(reply["result"]["total"], 2, "{asked}: {reply}");
+        }
+    }
+    mail.handle.stop();
+}
+
 /// The number of a mail that went is another mail's before the daemon knows.
 #[test]
 fn a_number_that_is_another_mails_is_not_changed() {
@@ -210,5 +236,72 @@ fn a_search_is_given_up_before_it_is_answered() {
         }
     }
     assert_eq!(json!(kinds), json!({"typed": "given_up", "whole": null}));
+    mail.handle.stop();
+}
+
+/// A list that is closed leaves nothing in the index: not one that says so,
+/// nor one whose editor went, and what others show stays.
+#[test]
+fn the_results_of_a_list_go_with_it() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let mine = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
+    let mut other = connect(&mail.handle);
+    call(&mut other, &json!({"id": 1, "method": "search", "params": {"query": "blue"}}));
+    assert!(mail.keeps(2));
+    call(&mut other, &json!({"id": 2, "method": "release", "params": {"search": mine}}));
+    assert_eq!(mail.ask("release", &json!({"search": 99}))["result"], json!({}));
+    assert!(mail.ask("release", &json!({}))["error"].is_object());
+    drop(other);
+    assert!(mail.keeps(1));
+    mail.ask("release", &json!({"search": mine}));
+    assert!(mail.keeps(0));
+    mail.handle.stop();
+}
+
+/// A client can release what it was just told of: its slot is known by then.
+#[test]
+fn a_slot_can_be_released_as_soon_as_it_is_answered() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    for _ in 0..200 {
+        let slot = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
+        mail.ask("release", &json!({"search": slot}));
+    }
+    assert!(mail.keeps(0));
+    mail.handle.stop();
+}
+
+/// The search of a client that went is not worked through, and one that was
+/// done by then leaves no rows.
+#[test]
+fn a_search_ends_with_its_client() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let shared = std::sync::Arc::clone(&mail.handle.shared);
+    let clients = || crate::lock::hold(&shared.clients).len();
+    let search = json!({"id": 1, "method": "search", "params": {"query": "blue"}});
+    let send = |socket: &mut BufReader<UnixStream>| std::io::Write::write_all(socket.get_mut(), format!("{search}\n").as_bytes()).unwrap();
+    let index = mail.index();
+    index.execute_batch("CREATE TABLE done (id); CREATE TRIGGER kept AFTER INSERT ON search_results BEGIN INSERT INTO done VALUES (new.search_id); END").unwrap();
+    let busy = shared.fast_index.write().unwrap();
+    let mut other = connect(&mail.handle);
+    send(&mut other);
+    assert!(soon(|| clients() == 2));
+    drop(other);
+    assert!(soon(|| clients() == 1));
+    drop(busy);
+    // The writer comes to this one after that.
+    let slot = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
+    let done: Vec<i64> = index.prepare("SELECT id FROM done").unwrap().query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(json!(done), json!([slot]));
+    mail.ask("release", &json!({"search": slot}));
+    for _ in 0..200 {
+        send(&mut connect(&mail.handle));
+        while clients() > 1 {
+            std::thread::yield_now();
+        }
+    }
+    assert!(mail.keeps(0));
     mail.handle.stop();
 }

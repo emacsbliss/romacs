@@ -248,10 +248,14 @@ goes in brackets."
   (let ((case-fold-search nil))
     (if (string-match-p "\\`<.*>\\'\\|~[0-9a-f]\\{32\\}\\'" text) text (format "<%s>" text))))
 
+(defun romacs-mail-quote (text)
+  "TEXT quoted for a query, where it is one word whatever is in it."
+  (concat "\"" (replace-regexp-in-string "[\\\"]" "\\\\\\&" text t) "\""))
+
 (defun romacs-mail-term (field name)
   "The query term FIELD, `id' or `thread', of exactly the mail NAME.
 Strangers write Message-IDs: only so do names go into a query."
-  (format "%s:\"%s\"" field (replace-regexp-in-string "[\\\"]" "\\\\\\&" (romacs-mail-reference name) t)))
+  (format "%s:%s" field (romacs-mail-quote (romacs-mail-reference name))))
 
 ;;; Daemon connection and RPC
 
@@ -616,18 +620,21 @@ request's method, or says too which of several of one method it is.")
              (seq-contains-p (gethash "capabilities" (romacs-mail--conn-hello conn)) "cancel" #'equal))
     (romacs-mail-request "cancel" (romacs-agent-rpc-object "id" id))))
 
-(defun romacs-mail-view-request (method params callback &optional key)
+(defun romacs-mail-view-request (method params callback &optional key dropped)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
 A reply to a request before the last by KEY, METHOD unless given, or to a
-mode before this, is dropped, and the former is cancelled."
+mode before this, is not for it: DROPPED, unless nil, gets that RESULT.
+The request before by KEY is cancelled."
   (let* ((view (current-buffer)) (key (or key method)) (request (list key))
          (before (cdr (alist-get key romacs-mail-view--asked nil nil #'equal))))
     (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
     (romacs-mail--cancel (car before) (cdr before))
-    (let ((id (romacs-mail-request method params
+    (let ((id (romacs-mail-request
+               method params
                (lambda (result err)
-                 (when (and (buffer-live-p view)
-                            (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
+                 (if (not (and (buffer-live-p view)
+                               (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal))))
+                     (when dropped (funcall dropped result))
                    (with-current-buffer view
                      (romacs-mail-view-forget key)
                      (funcall callback result err)

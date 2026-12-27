@@ -81,7 +81,7 @@ NAMES, a hash table, is given the name of each address found."
                               (let ((address (gethash "address" person)))
                                 (puthash address (gethash "name" person) names)
                                 address))
-                            (romacs-mail-find--people typed (current-buffer)))))
+                            (romacs-mail-find--people nil typed (current-buffer)))))
            (pcase action
              ('nil (if (member string all) t string))
              ('t (if pred (seq-filter pred all) all))

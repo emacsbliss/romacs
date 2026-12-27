@@ -36,8 +36,8 @@ kind's closed."
 
 (defun romacs-agent-log--stream-open (stream)
   "Give STREAM its line at the end, a blank line between the agent's words
-and its thinking or work, and after a quote."
-  (when (memq romacs-agent-log--root-kind (if (eq (romacs-agent-log-stream-kind stream) 'text) '(thinking tool quote) '(text quote)))
+and its thinking or work, after a quote and between replies."
+  (when (memq romacs-agent-log--root-kind (if (eq (romacs-agent-log-stream-kind stream) 'text) '(text thinking tool quote) '(text quote)))
     (romacs-agent-log--apart))
   ;; Its text goes before its line's newline: the separator is never on it.
   (let* ((thinking (eq (romacs-agent-log-stream-kind stream) 'thinking))

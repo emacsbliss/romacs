@@ -626,7 +626,7 @@ or an empty string if none."
        (setq next-stage (if (vc-git--empty-db-p) 'ls-files-added 'diff-index)))
       ('ls-files-added
        (setq next-stage 'ls-files-unknown)
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} 0\t\\([^\0]+\\)\0" nil t)
+       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} 0\t\\([^\0]+\\)\0" nil t)
          (let ((new-perm (string-to-number (match-string 1) 8))
                (name (match-string 2)))
            (vc-git-dir-status-update-file
@@ -634,7 +634,7 @@ or an empty string if none."
             (vc-git-create-extra-fileinfo 0 new-perm)))))
       ('ls-files-up-to-date
        (setq next-stage 'ls-files-unknown)
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} \\([0-3]\\)\t\\([^\0]+\\)\0" nil t)
+       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} \\([0-3]\\)\t\\([^\0]+\\)\0" nil t)
          (let* ((perm (string-to-number (match-string 1) 8))
                 (state (match-string 2))
                 (name (match-string 3))
@@ -651,7 +651,7 @@ or an empty string if none."
       ('ls-files-conflict
        (setq next-stage 'ls-files-unknown)
        ;; It's enough to look for "3" to notice a conflict.
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} 3\t\\([^\0]+\\)\0" nil t)
+       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} 3\t\\([^\0]+\\)\0" nil t)
          (let ((perm (string-to-number (match-string 1) 8))
                (name (match-string 2)))
            (vc-git-dir-status-update-file
@@ -682,7 +682,7 @@ or an empty string if none."
        ;; of those just set to `removed', to `missing'.
        (setq next-stage 'ls-files-missing)
        (while (re-search-forward
-               ":\\([0-7]\\{6\\}\\) \\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} [0-9a-f]\\{40\\} \\(\\([ADMUT]\\)\0\\([^\0]+\\)\\|\\([CR]\\)[0-9]*\0\\([^\0]+\\)\0\\([^\0]+\\)\\)\0"
+               ":\\([0-7]\\{6\\}\\) \\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} [0-9a-f]\\{40,64\\} \\(\\([ADMUT]\\)\0\\([^\0]+\\)\\|\\([CR]\\)[0-9]*\0\\([^\0]+\\)\0\\([^\0]+\\)\\)\0"
                nil t 1)
          (let ((old-perm (string-to-number (match-string 1) 8))
                (new-perm (string-to-number (match-string 2) 8))
@@ -2815,12 +2815,6 @@ page for the meanings of these attributes."
                        (t
                         (list "-b" branch dir (vc-git--read-start-point))))))
     (apply #'vc-git-command nil 0 nil "worktree" "add" args)))
-
-(defun vc-git-delete-working-tree (directory)
-  "Implementation of `delete-working-tree' backend function for Git."
-  ;; Avoid assuming we have 'git worktree remove' which older Git lacks.
-  (delete-directory directory t t)
-  (vc-git-command nil 0 nil "worktree" "prune"))
 
 (defun vc-git-move-working-tree (from to)
   "Implementation of `move-working-tree' backend function for Git."

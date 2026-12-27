@@ -128,8 +128,14 @@ fn queries(claims: &Claims, lines: &Lines) {
         assert_eq!(claims.holder(key), lines.get(&key).map(|line| line[0]));
     }
     for turn in (1..=TURNS).map(TurnId) {
-        assert_eq!(claims.cycle(turn), cycle(lines, turn), "{turn:?} in {lines:?}");
+        let expected = cycle(lines, turn).and_then(|ring| ring.into_iter().max());
+        assert_eq!(claims.youngest_in_cycle(turn), expected, "{turn:?} in {lines:?}");
     }
+    let mut edges = lines.iter().flat_map(|(&key, line)| {
+        line[1..].iter().map(move |&turn| (turn, key, line[0]))
+    }).collect::<Vec<_>>();
+    edges.sort_unstable();
+    assert_eq!(claims.wait_edges().collect::<Vec<_>>(), edges);
     assert_eq!(claims.is_empty(), lines.is_empty());
     assert_eq!(claims.has_outputs(), lines.contains_key(&KEYS[2]));
     let loading: Vec<_> = lines.get(&KEYS[1]).map(|line| (0, line[0])).into_iter().collect();
@@ -202,7 +208,7 @@ fn turns_never_all_wait_on_each_other() {
                 run(&mut after, call);
             }
             for turn in (1..=TURNS).map(TurnId) {
-                assert_eq!(after.cycle(turn), None, "{call:?} in {before:?}");
+                assert_eq!(after.youngest_in_cycle(turn), None, "{call:?} in {before:?}");
             }
             if !seen.contains(&after) {
                 seen.insert(after.clone());

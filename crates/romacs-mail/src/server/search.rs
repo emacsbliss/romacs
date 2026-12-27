@@ -2,7 +2,7 @@
 //! one being typed: the writer stops at them, or never starts them.
 
 use super::{Answer, Client, SearchCmd, WriteCmd, answer, clock, limit, reply};
-use crate::db::search::seen_by;
+use crate::db::search::{count_direct, seen_by};
 use crate::lock;
 use crate::model::{MailError, SearchReply};
 use crate::proto::RpcRequest;
@@ -10,11 +10,16 @@ use crate::query::compiler::direct_search;
 use crate::query::parser::parse_query;
 use rusqlite::Connection;
 use serde_json::Value;
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set once nobody waits for the answer.
 pub(super) type GivenUp = Arc<AtomicBool>;
+
+/// The search results kept for one client. Who waits for an answer adds its
+/// slot before the client reads it, and can so name it.
+pub(super) type Slots = Arc<Mutex<HashSet<i64>>>;
 
 /// How many steps of `SQLite` go between two looks at that: some 10 us.
 const STEPS: i32 = 1000;
@@ -37,6 +42,13 @@ impl Searches {
             given_up.store(true, Ordering::Relaxed);
         }
     }
+
+    /// The client is gone.
+    pub(super) fn give_up_all(&self) {
+        for (_, given_up) in &self.0 {
+            given_up.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Client {
@@ -49,7 +61,14 @@ impl Client {
             None => self.materialize(&req.id, query, params).map(Ok),
         });
         match asked {
-            Ok(Ok(wait)) => self.answer_later(req.id.clone(), move || Ok(serde_json::to_value(answer(&wait)?)?)),
+            Ok(Ok(wait)) => {
+                let slots = Arc::clone(&self.slots);
+                self.answer_later(req.id.clone(), move || {
+                    let found = answer(&wait)?;
+                    lock::hold(&slots).extend(found.search);
+                    Ok(serde_json::to_value(found)?)
+                })
+            }
             Ok(Err(list)) => reply(&self.out, &req.id, Ok(list)),
             Err(err) => reply(&self.out, &req.id, Err(err)),
         }
@@ -58,10 +77,14 @@ impl Client {
     /// `reply`, a list the index has of its own.
     fn list(&self, mut reply: SearchReply, query: &str, params: &Value) -> Result<Value, MailError> {
         if let Some(old) = params["replace"].as_i64() {
-            let _ = self.shared.writer_tx.send(WriteCmd::DropSearch(old));
+            self.drop_slot(old);
         }
         let index = lock::read(&self.shared.fast_index)?;
-        reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock(params)))?);
+        self.with_reader(|conn| {
+            reply.seen = Some(seen_by(conn, &index, query, clock(params))?);
+            reply.total = Some(count_direct(conn, &reply)?);
+            Ok(())
+        })?;
         Ok(serde_json::to_value(reply)?)
     }
 

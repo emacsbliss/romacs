@@ -23,7 +23,7 @@ use crate::sync::{SentFolder, SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
 pub use retire::lock_offline;
 use retire::{Retirement, Session};
-use search::{GivenUp, Searches};
+use search::{GivenUp, Searches, Slots};
 use waiting::Waiting;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -409,13 +409,20 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         out,
         reader,
         named: Cell::new(false),
+        slots: Slots::default(),
         jobs: RefCell::default(),
         searches: RefCell::default(),
     };
     client.serve(stream);
+    client.searches.borrow().give_up_all();
     lock::hold(&client.shared.clients).retain(|other| !other.same_channel(&client.out));
     for job in client.jobs.take() {
         let _ = job.join();
+    }
+    // Only now is every slot on record.
+    let slots = std::mem::take(&mut *lock::hold(&client.slots));
+    for slot in slots {
+        client.drop_slot(slot);
     }
     drop(client);
     let _ = writer.join();
@@ -455,6 +462,8 @@ struct Client {
     reader: Option<Connection>,
     /// Whether it said `client`, and so gives no numbers.
     named: Cell<bool>,
+    /// The search results kept for it: nobody else reads them.
+    slots: Slots,
     /// Its requests answered in the background.
     jobs: RefCell<Vec<JoinHandle<()>>>,
     searches: RefCell<Searches>,
@@ -507,6 +516,7 @@ impl Client {
                 self.searches.borrow().give_up(&params["id"]);
                 Ok(json!({}))
             }
+            "release" => self.release(params),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -573,6 +583,22 @@ impl Client {
             self.with_reader(|conn| refuse_gone(conn, &expr))?;
         }
         Ok(change)
+    }
+
+    /// Have the writer drop the result `slot`, after what it was asked before.
+    fn drop_slot(&self, slot: i64) {
+        lock::hold(&self.slots).remove(&slot);
+        let _ = self.shared.writer_tx.send(WriteCmd::DropSearch(slot));
+    }
+
+    /// The list that `search` answered with a slot shows it no more.  Only one
+    /// of this client's own is dropped.
+    fn release(&self, params: &Value) -> Result<Value, MailError> {
+        let slot = params["search"].as_i64().ok_or_else(|| MailError::Invalid("release needs the search it is of".into()))?;
+        if lock::hold(&self.slots).contains(&slot) {
+            self.drop_slot(slot);
+        }
+        Ok(json!({}))
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {
