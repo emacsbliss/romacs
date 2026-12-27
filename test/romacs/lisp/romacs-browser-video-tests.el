@@ -208,6 +208,31 @@
           (funcall cb '((:id "136" :label "720p")))
           (should (equal (car starts)
                          (list romacs-browser-page "https://www.youtube.com/watch?v=abc" "Clip" "136" 'page)))
+          ;; B-05: navigating/removing iframe aborts stale embedded frame or traffic target even when top doc unchanged.
+          (let ((frame-snap (list :url url1 :document 1
+                                  :sources [(:frame "f2" :url "https://cdn.example/f2.m3u8" :kind "hls")]
+                                  :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                                             :frameUrl "https://player.example/embed/1")])))
+            (setq cur-url url1 cur-doc 1 cb nil starts nil cur-snap (lambda () frame-snap))
+            ;; Frame navigates while source picker is open -> rejected before probing.
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_p col &rest _)
+                         (setq frame-snap (list :url url1 :document 1 :sources []
+                                                :playing [(:frame "f2" :url "blob:https://player.example/2" :main nil
+                                                           :frameUrl "https://player.example/embed/2")]))
+                         (cl-find-if (lambda (s) (string-search "Embedded player" s)) (mapcar #'car col)))))
+              (should-error (romacs-browser-video-choose) :type 'user-error)
+              (should-not cb))
+            ;; Traffic candidate's frame removed during async format probe -> callback aborts without quality prompt.
+            (setq frame-snap (list :url url1 :document 1
+                                   :sources [(:frame "f2" :url "https://cdn.example/f2.m3u8" :kind "hls")]
+                                   :playing [])
+                  cb nil starts nil)
+            (romacs-browser-video-choose)
+            (should cb)
+            (setq frame-snap (list :url url1 :document 1 :sources [] :playing []))
+            (funcall cb '((:id "720" :label "720p")))
+            (should-not starts))
           ;; Restore multi-source network fixture for stale-callback, B-02, LEAD-1, and quit checks.
           (setq cur-url url1
                 cur-snap (lambda ()
@@ -334,12 +359,30 @@
                                         :frameUrl cur-url)]))
         (romacs-browser-video--poll-buffer b1)
         (should (equal (car starts) (list p1 "https://media.example/2" "Watch" nil 'site)))
-        ;; Manual page choice dedups automatic download of same playback.
+        ;; Manual page choice dedups automatic download of same playback, while choosing preloaded B does NOT suppress playing A (B-04).
         (let ((cb nil))
           (setq cur-url "https://media.example/3"
                 cur-snap (list :url cur-url :document 1
-                               :sources [(:frame "f1" :url "https://cdn.example/m3.m3u8" :kind "hls")]
+                               :sources [(:frame "f1" :url "https://cdn.example/playing-a.m3u8" :kind "hls")
+                                         (:frame "f2" :url "https://cdn.example/preload-b.mp4" :kind "video")]
                                :playing [(:frame "f1" :url "blob:https://media.example/3" :main t)]))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_p col &rest _)
+                       (or (cl-find-if (lambda (s) (string-search "preload-b.mp4" s)) (mapcar #'car col)) (caar col))))
+                    ((symbol-function 'romacs-browser-video-formats) (lambda (_u fn &optional _r) (setq cb fn))))
+            (with-current-buffer b1
+              (romacs-browser-video-choose)
+              (funcall cb '((:id "720" :label "720p")))))
+          (should (= (length starts) 2))
+          ;; Playing A was NOT marked attempted by choosing preloaded B, so auto still downloads A.
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length starts) 3))
+          (should (equal (nth 1 (car starts)) "https://cdn.example/playing-a.m3u8"))
+          ;; Now test manual Page choice for main-frame playback -> marks active main playback attempted.
+          (setq cur-url "https://media.example/4"
+                cur-snap (list :url cur-url :document 1
+                               :sources [(:frame "f1" :url "https://cdn.example/m4.m3u8" :kind "hls")]
+                               :playing [(:frame "f1" :url "blob:https://media.example/4" :main t)]))
           (cl-letf (((symbol-function 'completing-read)
                      (lambda (_p col &rest _)
                        (or (cl-find-if (lambda (s) (string-search "Page" s)) (mapcar #'car col)) (caar col))))
@@ -347,9 +390,9 @@
             (with-current-buffer b1
               (romacs-browser-video-choose)
               (funcall cb '((:id "720" :label "720p")))))
-          (should (= (length starts) 2))
+          (should (= (length starts) 4))
           (romacs-browser-video--poll-buffer b1)
-          (should (= (length starts) 2)))
+          (should (= (length starts) 4)))
         (setq cur-url "https://media.example/1"
               cur-snap (list :url cur-url :document 1
                              :sources [(:frame "f1" :url "https://cdn.example/a.m3u8" :kind "hls")]
