@@ -87,7 +87,7 @@ places of the COUNT there are, or nil without any.  FIELD and HELP are
     (unless (seq-every-p (pcase-lambda (`(,name . ,_)) (member-ignore-case name names)) sources) sources)))
 
 (defun library-ui-home--empty ()
-  "What Home says of a Library with nothing in it, or nothing yet."
+  "The section of a Library with nothing in it, or nothing yet: what to do."
   (pcase-let ((`(,head . ,text)
                (if (library-refreshing-p)
                    '("Looking at your folders" . "Items appear here once your folders are read.")
@@ -95,8 +95,9 @@ places of the COUNT there are, or nil without any.  FIELD and HELP are
                        (concat "Add a folder to " (propertize "library-sources" 'face 'bold)
                                " and press \\[library-ui-refresh] to scan,"
                                " or press \\[library-ui-add] to add an item.")))))
-    (romacs-page-item '(empty) (concat (propertize head 'face 'bold) "\n" (romacs-key-hint text 'library-ui-muted))
-                      :icon (library-ui--icon 'library) :action nil)))
+    (romacs-page-section 'empty head 'rows
+                         (list (romacs-page-item '(empty) (romacs-key-hint text 'library-ui-muted)
+                                                 :icon (library-ui--icon 'library) :action nil)))))
 
 (defun library-ui-home--example (facts)
   "A search to type, of a type and a short tag that FACTS has."
@@ -115,7 +116,7 @@ places of the COUNT there are, or nil without any.  FIELD and HELP are
           (romacs-page-section 'search nil 'field
                                (list (romacs-page-item '(search) (library-ui-home--example facts) :help "Search the Library"
                                                        :note (and (library-refreshing-p) "looking at your folders…")))))
-     (if (= total 0) (romacs-page-section 'empty nil 'rows (list (library-ui-home--empty)))
+     (if (= total 0) (library-ui-home--empty)
        (romacs-page-section 'types nil 'chips
                             (cons (romacs-page-item '(type) "All" :note (romacs-grouped total) :tone 'accent :help "Show all items")
                                   (mapcar #'library-ui-home--type types))))
