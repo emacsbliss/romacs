@@ -140,6 +140,10 @@ Where a player is, is what it told last, as of when it did."
     (setq library--playing nil library--begun nil)
     (library--tell-left (car library--item))))
 
+(defvar library-playing-functions nil
+  "Functions told the id of an item whenever a player says where in it it is
+(`library-playing').  That is several times a second.")
+
 (defun library--reported (time duration how)
   "Keep what the player here says: it is at TIME of DURATION, and HOW, as
 `romacs-media-report-functions' have it.  Without a TIME it plays no more.
@@ -155,7 +159,8 @@ which is what is told of it first, and that it is over (`library-part-over-p')."
                       (library--save-in-turn #'library--write-place place at id 'begun))
               ((and part (eq library--begun t) (library-part-over-p before time duration (eq how 'paused)))
                (setq library--begun 'over)
-               (library--save-in-turn #'library-part-done id (list part) nil at)))))))
+               (library--save-in-turn #'library-part-done id (list part) nil at)))
+        (with-demoted-errors "Library: %S" (run-hook-with-args 'library-playing-functions id))))))
 
 (defun library-playing (id)
   "What plays of the item ID, as its player told last: (PART TIME DURATION AT).

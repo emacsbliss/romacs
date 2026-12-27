@@ -89,7 +89,7 @@ is shows once it has been played.
 A part plays in place of the page, and =q= goes back to it. With a player of the
 Library in another window of the frame it plays there. The page stays beside it
 and follows what plays, and so do the Library's Home and results. While a part
-plays, the page has it under Playing, with where the player said last that it is.
+plays, the page has it under Playing and tells where it is, anew every ten seconds.
 Once that is closed it is under Continue again.
 
 What else is in a folder, as an audiobook, an album or a film, plays at once. =e=

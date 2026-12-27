@@ -32,6 +32,7 @@
 (defvar-local library-ui-parts--group nil "The group that shows, as last drawn.")
 (defvar-local library-ui-parts--told nil "Why its parts are not known as they are now, or nil.")
 (defvar-local library-ui-parts--next nil "The part to go on with, as last drawn, or nil while that is not known.")
+(defvar-local library-ui-parts--plays nil "What plays of it, `library-playing'', as last drawn, or nil.")
 (defvar-local library-ui-parts--columns nil "The columns a row had as last drawn (`romacs-page-row-columns').")
 (defvar-local library-ui-parts--reading nil "The read under way, an object of its own, or nil.")
 (defvar-local library-ui-parts--playing nil "What was last asked to be played from here, an object of its own.")
@@ -213,6 +214,7 @@ what is next."
 
 (defun library-ui-parts--draw ()
   "Draw the page as the Library now knows its item."
+  (setq library-ui-parts--plays (library-playing library-ui-parts--id))
   (if-let* ((item (library-item library-ui-parts--id))) (library-ui-parts--draw-item item)
     (setq library-ui-parts--groups nil library-ui-parts--next nil library-ui-parts--told "no longer in the Library")
     (romacs-page-show (list (library-ui-parts--about (or library-ui-parts--known '(:title "Gone")) nil (make-hash-table) library-ui-parts--told))))
@@ -220,7 +222,7 @@ what is next."
 
 (defun library-ui-parts--draw-item (item)
   "Draw the page of ITEM."
-  (let* ((playing (library-playing library-ui-parts--id)) (kept (library-ui-parts--kept-now item playing))
+  (let* ((playing library-ui-parts--plays) (kept (library-ui-parts--kept-now item playing))
          (left (library-part-left item)) (groups library-ui-parts--groups))
     ;; What was left is what is next, also before there is more to choose from,
     ;; and what plays, also once it is done.
@@ -267,6 +269,16 @@ Its rows and what is selected stay: it plays beside them."
     (with-current-buffer buffer (unless (romacs-desktop-view-recipe) (library-ui-parts--draw)))))
 
 (add-hook 'library-left-functions #'library-ui-parts--heard)
+
+(defun library-ui-parts--moved (id)
+  "Have the page of the item ID, if a window shows it, tell where what plays is.
+That is once it says nothing plays, or a time ten seconds or more from there."
+  (when-let* ((buffer (library-ui-parts--live id)))
+    (pcase-let ((`(,part ,time) (take 2 (library-playing id))) (`(,shown ,told) (take 2 (buffer-local-value 'library-ui-parts--plays buffer))))
+      (when (or (null told) (and (equal part shown) (>= (abs (- (truncate time) (truncate told))) 10)))
+        (library-ui-parts--heard id)))))
+
+(add-hook 'library-playing-functions #'library-ui-parts--moved)
 
 (defun library-ui-parts--read (&optional then)
   "Read what parts there are and show them, then call THEN if that went well."
