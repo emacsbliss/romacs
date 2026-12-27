@@ -366,6 +366,27 @@ aside (`warm-restart--while-live')."
 \(`warm-restart--file-gone-p')."
   (or (warm-restart-unsaved-p) (warm-restart--file-gone-p)))
 
+(defun warm-restart--text-loss (strategy)
+  "What STRATEGY loses of the current buffer's unsaved text, or nil.
+An indirect buffer travels with its base.  A handler carries its own
+data, not the text of the view."
+  (when-let* ((why (cond ((eq strategy 'dropped) "unsaved text left out")
+                         ((and (memq strategy '(file text))
+                               (with-current-buffer (warm-restart--contents) (warm-restart--buffer-secret-p)))
+                          "unsaved secrets replaced by *")))
+              ((warm-restart--text-at-risk-p)))
+    (list :name (buffer-name) :buffer (current-buffer) :reason why
+          :tick (with-current-buffer (warm-restart--contents) (warm-restart--tick)))))
+
+(defun warm-restart--losses (plan approved)
+  "Text PLAN would lose without approval for this buffer and this edit."
+  (cl-loop for entry in (plist-get plan :buffers)
+           for loss = (warm-restart--while-live
+                       (plist-get entry :buffer)
+                       (lambda (buffer)
+                         (with-current-buffer buffer (warm-restart--text-loss (plist-get entry :strategy)))))
+           when (and loss (not (member loss approved))) collect loss))
+
 (defun warm-restart--failure (condition)
   "CONDITION as an image or a refusal may name it: its kind's message,
 never its data, which may hold the text it failed on, a secret too."

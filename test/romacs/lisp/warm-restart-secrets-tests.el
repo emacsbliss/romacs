@@ -45,6 +45,89 @@
 (defun warm-restart-secrets-tests--bytes (file)
   (with-temp-buffer (insert-file-contents-literally file) (buffer-string)))
 
+(defun warm-restart-secrets-tests--command (answer &optional hook)
+  "Answer the restart command with ANSWER and stop before writing its image."
+  (let ((noninteractive nil)
+        (warm-restart-before-handover-functions (and hook (list hook))))
+    (cl-letf (((symbol-function 'read-char-choice) answer)
+              ((symbol-function 'warm-restart--write) (lambda (&rest _) (throw 'writing t))))
+      (catch 'writing (call-interactively #'romacs-restart)))))
+
+(defun warm-restart-secrets-tests--request ()
+  "Give a forced request its first idle look."
+  (let ((warm-restart--request nil) (warm-restart-last-result nil)
+        (warm-restart-obstacle-functions nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'current-idle-time) (lambda () '(0 10 0 0))))
+          (warm-restart-request :force t)
+          (warm-restart--request-check warm-restart--request)
+          (plist-get (warm-restart-request-state) :obstacles))
+      (warm-restart-cancel))))
+
+(ert-deftest warm-restart-asks-before-leaving-out-an-encrypted-file ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer (setq buffer-file-name (expand-file-name "notes.gpg" dir)))
+    (let ((prompts nil))
+      (should-error
+       (warm-restart-secrets-tests--command
+        (lambda (prompt &rest _) (push prompt prompts) (if (cdr prompts) ?c ?d))
+        (lambda () (with-current-buffer buffer (insert "later edit"))))
+       :type 'user-error)
+      (should (= (length prompts) 2))
+      (dolist (prompt prompts) (should (string-search (buffer-name buffer) prompt)))
+      (setq prompts nil)
+      (should (warm-restart-secrets-tests--command
+               (lambda (prompt &rest _) (push prompt prompts) (if (cdr prompts) ?c ?d))))
+      (should (= (length prompts) 1)))))
+
+(ert-deftest warm-restart-asks-before-starring-pasted-text ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer
+      (set-visited-file-name (expand-file-name "notes.txt" dir))
+      (insert (warm-restart-secrets-tests--secret))
+      (narrow-to-region 1 4))
+    (let (prompts)
+      (should (warm-restart-secrets-tests--command
+               (lambda (prompt &rest _) (push prompt prompts) ?s)))
+      (should (= (length prompts) 1))
+      (should (string-search (buffer-name buffer) (car prompts)))
+      (should (string-search "UNIQUESECRET" (warm-restart-secrets-tests--bytes (buffer-file-name buffer))))
+      (should-not (warm-restart-secrets-tests--request)))))
+
+(ert-deftest warm-restart-force-waits-for-an-encrypted-file ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer (setq buffer-file-name (expand-file-name "notes.gpg" dir)))
+    (should (seq-some (lambda (why) (string-search (buffer-name buffer) why))
+                      (warm-restart-secrets-tests--request)))))
+
+(ert-deftest warm-restart-force-waits-for-pasted-secrets ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer (insert (warm-restart-secrets-tests--secret)))
+    (should (seq-some (lambda (why) (string-search (buffer-name buffer) why))
+                      (warm-restart-secrets-tests--request)))))
+
+(ert-deftest warm-restart-refuses-text-left-out-while-writing ()
+  (warm-restart-secrets-tests--with
+    (let ((warm-restart-image-part-functions
+           (list (lambda () (with-current-buffer buffer (setq-local warm-restart-left-out t)) nil))))
+      (cl-letf (((symbol-function 'romacs-restart--spawn) (lambda (_) (ert-fail "Started despite late loss"))))
+        (let ((err (should-error (romacs-restart t) :type 'user-error)))
+          (should (string-search (buffer-name buffer) (error-message-string err))))))))
+
+(ert-deftest warm-restart-needs-no-answer-for-views-or-saved-files ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer
+      (set-visited-file-name (expand-file-name "saved.txt" dir))
+      (save-buffer)
+      (setq-local warm-restart-left-out t))
+    (with-temp-buffer
+      (rename-buffer "*wr-generated*" t)
+      (insert (warm-restart-secrets-tests--secret))
+      (special-mode)
+      (setq-local warm-restart-regenerable t)
+      (should (warm-restart-secrets-tests--command (lambda (&rest _) (ert-fail "Asked about a view"))))
+      (should-not (warm-restart-secrets-tests--request)))))
+
 (ert-deftest warm-restart-secrets-in-any-container-are-starred ()
   (pcase-dolist (`(,name . ,value) (warm-restart-secrets-tests--holders))
     (ert-info ((format "%s" name))

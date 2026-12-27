@@ -11,9 +11,9 @@
 ;; text, point, mark, narrowing and undo; the window layout of each frame;
 ;; the kill ring and registers.  A new process, of this build or a newer
 ;; one, reads it after its own init and recreates that state; all code
-;; comes from the new build.  Unsaved text always travels in the image, so
-;; a restart never loses it: a restore that fails keeps the image and says
-;; where it is.  An image is made first and the session looked at again
+;; comes from the new build.  A restart asks before leaving unsaved
+;; text behind.  A restore that fails keeps the image and says where it
+;; is.  An image is made first and the session looked at again
 ;; before it is written, so what other turns did meanwhile is in it.
 ;;
 ;; How a buffer behaves is not in it: the new session's init and mode hooks
@@ -352,14 +352,32 @@ this in the session that serves once it has judged it."
                                        (romacs-agent-mark (romacs-agent-id session) 'wake nil)))))
     text))
 
-(defun warm-restart--confirm (plan force asked)
-  "Refuse PLAN while a buffer of it is blocked; unless FORCE, ask whether
-the processes that would end and ask on exit, those not in ASKED, may end.
-Return ASKED with the processes asked about, ASKED itself when none was:
-processes, not names, as a name freed meanwhile may be taken again."
+(defun warm-restart--reason (entry)
+  (format "%s (%s)" (plist-get entry :name) (plist-get entry :reason)))
+
+(defun warm-restart--confirm-text (losses asked prompt)
+  "Ask about LOSSES when PROMPT, otherwise refuse.  Extend ASKED only
+for edits the user explicitly chose to lose."
+  (when (and losses (not prompt))
+    (user-error "Cannot restart now: %s" (mapconcat #'warm-restart--reason losses "; ")))
+  (dolist (loss losses)
+    (pcase (read-char-choice
+            (format "%s.  [s]ave, [d]iscard or [c]ancel restart? " (warm-restart--reason loss)) '(?s ?d ?c))
+      (?d (push loss asked))
+      (?s (with-current-buffer (plist-get loss :buffer)
+            (save-buffer)
+            (when (warm-restart--text-at-risk-p)
+              (user-error "Cannot restart: %s is still unsaved" (buffer-name)))))
+      (_ (user-error "Restart cancelled"))))
+  asked)
+
+(defun warm-restart--confirm (plan force asked &optional prompt)
+  "Refuse blocked buffers in PLAN and confirm text loss and process exits.
+PROMPT permits text questions.  FORCE permits only ending processes.
+Return ASKED extended by the approved edits and process objects."
   (when-let* ((blocked (warm-restart--entries plan 'blocked)))
-    (user-error "Cannot restart now: %s"
-                (mapconcat (lambda (e) (format "%s (%s)" (plist-get e :name) (plist-get e :reason))) blocked "; ")))
+    (user-error "Cannot restart now: %s" (mapconcat #'warm-restart--reason blocked "; ")))
+  (setq asked (warm-restart--confirm-text (warm-restart--losses plan asked) asked prompt))
   (let ((asking (and (not force)
                      (cl-loop for process in (process-list)
                               when (and (process-live-p process) (process-query-on-exit-flag process)
@@ -377,16 +395,18 @@ processes, not names, as a name freed meanwhile may be taken again."
 Write a session image, start the supervisor, run `kill-emacs-hook'
 and exit.  The successor restores the image and can reclaim children
 and descriptors held by the keeper.  Unless FORCE, ask about processes
-that would query on exit.  A blocked buffer or an ongoing restore always
+that would query on exit.  Ask before losing unsaved text when called
+interactively, otherwise refuse.  A blocked buffer or an ongoing restore
 prevents restart.  See `romacs-restart-command' for running a newer build."
   (interactive)
-  (warm-restart-locally
-    (warm-restart--begin 'restart)
-    (unwind-protect
-        (let ((romacs-restart--checked
-               (or romacs-restart--checked (romacs-restart--identity (romacs-restart--side)))))
-          (warm-restart--handover force))
-      (setq warm-restart--operation nil))))
+  (let ((prompt (and (called-interactively-p 'interactive) (not inhibit-interaction))))
+    (warm-restart-locally
+      (warm-restart--begin 'restart)
+      (unwind-protect
+          (let ((romacs-restart--checked
+                 (or romacs-restart--checked (romacs-restart--identity (romacs-restart--side)))))
+            (warm-restart--handover force prompt))
+        (setq warm-restart--operation nil)))))
 
 (defun warm-restart--claim-own (image)
   "Claim IMAGE, just written by this session, which is no server; the claim.
@@ -396,9 +416,10 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
     (error (delete-file image)
            (error "No later session would find its image: %s" (error-message-string err)))))
 
-(defun warm-restart--start-successor (written server)
+(defun warm-restart--start-successor (written server asked)
   "Start the successor restoring WRITTEN, this session's image, SERVER's
-when it is one.  An error or a C-g before it is started takes everything
+when it is one.  ASKED records the edits already approved for loss.
+An error or a C-g before it is started takes everything
 back, the image too, and this session goes on.  Once it is, the restart is: its
 supervisor waits for this session's end, and ends it past a deadline, so
 `inhibit-quit', which the caller binds, holds off a C-g from there on."
@@ -410,6 +431,8 @@ supervisor waits for this session's end, and ends it past a deadline, so
           ;; started first (`warm-restart-adopt-pending').
           (if server (warm-restart--publish-pending image server)
             (let ((inhibit-quit t)) (setq image (warm-restart--claim-own written))))
+          ;; Capture and disk waits can admit edits after the last question.
+          (warm-restart--confirm (warm-restart-plan) t asked)
           (romacs-restart--spawn image)
           (setq inhibit-quit t))
       ((error quit)
@@ -453,9 +476,10 @@ successor started, and may edit: what they left unsaved is looked at last
     (let ((inhibit-interaction t)) (romacs-checkpoint--at-handover held))
     (let ((kill-emacs-hook nil) (auto-save-hook nil) (file-name-handler-alist nil)) (kill-emacs 0))))
 
-(defun warm-restart--handover (force)
-  "Hand this session to the supervisor, skipping process questions if FORCE."
-  (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved))))
+(defun warm-restart--handover (force &optional prompt)
+  "Hand this session to the supervisor, skipping process questions if FORCE.
+PROMPT lets the command ask about unsaved text it cannot carry."
+  (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved) prompt)))
     (warm-restart--check-first force asked)
     ;; What the successor reads is on disk before it starts, and before
     ;; its supervisor's deadline runs.
@@ -465,12 +489,12 @@ successor started, and may edit: what they left unsaved is looked at last
     ;; needs no question, so what they made is carried, refused or asked
     ;; about.
     (while (let ((before asked))
-             (setq asked (warm-restart--confirm (warm-restart-plan) force asked))
+             (setq asked (warm-restart--confirm (warm-restart-plan) force asked prompt))
              (not (eq asked before))))
     ;; The successor's start first: from there nothing a hook does can hold
     ;; the restart.
     (let ((written (warm-restart--write)) (inhibit-quit inhibit-quit))
-      (warm-restart--start-successor (car written) (bound-and-true-p romacs-server-name))
+      (warm-restart--start-successor (car written) (bound-and-true-p romacs-server-name) asked)
       (warm-restart--end-session (cdr written)))))
 
 ;;;; Requests
@@ -480,7 +504,7 @@ successor started, and may edit: what they left unsaved is looked at last
 ;; seconds, it restarts, if the build it goes to can start, which
 ;; warm-restart-check.el finds out meanwhile.  It never interrupts a
 ;; command and never asks: what `romacs-restart' would ask about counts
-;; as BLOCKED unless FORCE.
+;; as BLOCKED.  FORCE excuses only process questions.
 
 (require 'warm-restart-check)
 
@@ -534,8 +558,8 @@ is done in the background meanwhile.")
           ((and (fboundp 'romacs-mcp-in-flight-p) (romacs-mcp-in-flight-p)) (list "a Romacs tool call is in flight"))
           (t (let ((plan (warm-restart-plan)))
                (append (warm-restart--hook-obstacles)
-                       (mapcar (lambda (e) (format "%s (%s)" (plist-get e :name) (plist-get e :reason)))
-                               (warm-restart--entries plan 'blocked))
+                       (mapcar #'warm-restart--reason (warm-restart--entries plan 'blocked))
+                       (mapcar #'warm-restart--reason (warm-restart--losses plan (plist-get request :approved)))
                        (unless (plist-get request :force)
                          (cl-loop for process in (process-list)
                                   when (and (process-live-p process) (process-query-on-exit-flag process)
@@ -697,7 +721,8 @@ build directory or binary to restart into (`warm-restart--target'), else
 in the background from now on (warm-restart-check.el): the request fails
 when that build cannot start, and waits while its world is built.  A
 process that would end counts as in the way unless FORCE or among
-APPROVED; nothing is asked.  BEFORE runs just before the restart, and
+APPROVED.  Unapproved text loss always defers the request, even with
+FORCE.  Nothing is asked.  BEFORE runs just before the restart, and
 UNDO takes back what it did whenever none came of it: it failed, was
 cancelled or put off, when BEFORE runs again at the next try.  FAILED is
 called with the error when the restart fails (the session goes on), and

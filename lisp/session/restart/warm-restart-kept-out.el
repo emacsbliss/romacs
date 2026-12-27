@@ -24,8 +24,8 @@
 
 (defvar-local warm-restart-left-out nil
   "A reason string when this buffer never goes into a session image,
-unsaved edits and all: a restart goes ahead without it, and the restored
-session names it if its text was unsaved (romacs-ram-files.el).")
+even when modified.  A planned restart needs consent to leave unsaved
+text behind (romacs-ram-files.el).")
 
 (defvar-local warm-restart-text-elsewhere nil
   "The `buffer-hash' of a text of this buffer that its package keeps in
