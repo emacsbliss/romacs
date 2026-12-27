@@ -682,7 +682,7 @@ pub(crate) fn describe(vm: &crate::Vm, object: &Object) -> String {
             let beg = p.core.borrow().visible.0;
             let pos = |offset: u32| {
                 let byte = zero_based(beg + i64::from(offset)).min(text.len_bytes());
-                text.char_of_byte(crate::coordinates::ByteOffset(byte)).map_or(1, |c| c.0 + 1)
+                text.char_holding(crate::coordinates::ByteOffset(byte)).position()
             };
             let kind = String::from_utf8_lossy(n.node.kind().unwrap_or(b"")).into_owned();
             let kind = if n.node.is_named() { kind } else { format!("\"{kind}\"") };
