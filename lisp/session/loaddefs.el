@@ -3426,6 +3426,11 @@ REGEXP-GROUP is the regular expression group in REGEXP to use.
 (register-definition-prefixes "comint" '("comint-"))
 
 
+;;; Generated autoloads from ../terminal/command-completion.el
+
+(register-definition-prefixes "command-completion" '("command-completion-files"))
+
+
 ;;; Generated autoloads from ../elisp/compiler/comp-common.el
 
 (autoload 'comp-function-type-spec "comp-common"
