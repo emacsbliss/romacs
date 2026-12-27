@@ -3,6 +3,7 @@
 use super::{Ask, Context, Lie, Mode, Op, Pointed, Restart, Row, Started, Standing, Walk, Walked};
 use crate::line::{LineText, strip::Strip};
 use crate::px;
+use crate::wrap::stops::BandStops;
 use romacs_display_protocol::display_rows::DisplayRow;
 use romacs_layout_input::{Goal, PointPlace, Room, RowCoverage, Spacing, StripShape};
 use std::ops::Range;
@@ -60,6 +61,7 @@ struct Bands {
     heights: Vec<f32>,
     point: Option<(usize, Pointed)>,
     tiles: Vec<Tile>,
+    stops: Option<BandStops>,
 }
 
 impl Walk<'_> {
@@ -71,7 +73,10 @@ impl Walk<'_> {
             pen.state.at = self.tile_hit(strip, &grid, goal)?;
             return Ok(Walked::At(pen));
         }
-        let mut bands = self.bands(strip, &grid, ask.point.or(ask.until))?;
+        // A cursor probe needs the band heights but never publishes a
+        // new copy of the strip's glyphs. Keep those on the cached row.
+        let keep = ask.keep_stops || ask.ops.is_some();
+        let mut bands = self.bands(strip, &grid, ask.point.or(ask.until), keep)?;
         let mut y = f32::from(shape.pad.top);
         for height in &mut bands.heights { y += std::mem::replace(height, y); }
         let point = bands.point.map(|(i, p)| Pointed { offset: p.offset + bands.heights[i], ..p });
@@ -89,15 +94,16 @@ impl Walk<'_> {
         let row = Row {
             restart: *restart, end: self.line.len(), horizon: usize::MAX, min_height: f32::INFINITY,
             height, raw_height: height, settled: None, continued: false, truncated: false, mixed: false,
-            pen: self.context.width, x0: self.context.x0, stops: None, lie: Some(Rc::new(lie)), ops: None,
+            pen: self.context.width, x0: self.context.x0, stops: bands.stops.map(|s| Rc::new(s.finish())), lie: Some(Rc::new(lie)), ops: None,
         };
         Ok(Walked::Row { row, next: None, point, started: Started::Row, unsettled: false })
     }
 
-    fn bands(&mut self, strip: &Strip, grid: &Grid, point: Option<usize>) -> Result<Bands, String> {
+    fn bands(&mut self, strip: &Strip, grid: &Grid, point: Option<usize>, keep: bool) -> Result<Bands, String> {
         let mut heights = vec![self.default_metrics().1; usize::from(grid.shape.rows)];
         let mut result = None;
-        let mut tiles = Vec::with_capacity(grid.shape.tiles.len());
+        let mut tiles = if keep { Vec::with_capacity(grid.shape.tiles.len()) } else { vec![] };
+        let mut stops = (keep && strip.reordered()).then(BandStops::default);
         let mut lines = strip.lines.iter();
         for (n, ranges) in grid.shape.tiles.iter().enumerate() {
             let mut tile = grid.tile(n, self.line.len());
@@ -106,20 +112,30 @@ impl Walk<'_> {
                 let end = ranges.get(i + 1).map_or(tile.bytes.end, |next| next.start);
                 let at = point.filter(|p| (range.start..end).contains(p)).map(|p| p.min(range.end) - range.start);
                 let mut ops = vec![];
-                let ask = Ask { point: at, ops: Some(&mut ops), ..Ask::default() };
-                let Walked::Row { row, point: cursor, .. } = self.band(line, &context, grid.mark, ask)? else { unreachable!() };
+                let ask = Ask { point: at, keep_stops: stops.is_some(), ops: keep.then_some(&mut ops), ..Ask::default() };
+                let mut measured = self.band(line, &context, grid.mark, ask)?;
+                // Only mixed baselines and images need glyphs to settle
+                // the height of a band during a position query.
+                if matches!(measured, Walked::Row { unsettled: true, .. }) {
+                    let ask = Ask { point: at, ops: Some(&mut ops), ..Ask::default() };
+                    measured = self.band(line, &context, grid.mark, ask)?;
+                }
+                let Walked::Row { row, point: cursor, .. } = measured else { unreachable!() };
+                if let Some(stops) = &mut stops { stops.append(range.start, &line.text, row.stops.as_deref())?; }
                 heights[i] = heights[i].max(row.height);
                 if let Some(mut cursor) = cursor {
                     (cursor.offset, cursor.rect.2) = cursor.cursor(&row, &context);
                     let eol = point == Some(self.line.len());
                     result = Some((i, tile.position(cursor, grid.outer, range.start, eol)));
                 }
-                move_bytes(&mut ops, range.start);
-                tile.rows.push((0.0, Arc::new(crate::frozen::freeze(&ops, self.line, 0).lasting())));
+                if keep {
+                    move_bytes(&mut ops, range.start);
+                    tile.rows.push((0.0, Arc::new(crate::frozen::freeze(&ops, self.line, 0).lasting())));
+                }
             }
-            tiles.push(tile);
+            if keep { tiles.push(tile); }
         }
-        Ok(Bands { heights, point: result, tiles })
+        Ok(Bands { heights, point: result, tiles, stops })
     }
 
     /// Try the full width first. Only a band that overflows has to
@@ -128,7 +144,11 @@ impl Walk<'_> {
         let start = first(line);
         let mut walk = Walk { line, context, faces: self.faces, fonts: self.fonts.reborrow() };
         let from = walk.standing(&start, false);
-        let trial = Ask { point: ask.point, ops: ask.ops.as_deref_mut(), ..Ask::default() };
+        // Before the last column a hit cannot depend on the marker.
+        if let Some(Goal::Window(x)) = ask.goal && x < context.width - mark {
+            return walk.row(&from, &start, ask);
+        }
+        let trial = Ask { point: ask.point, keep_stops: ask.keep_stops, ops: ask.ops.as_deref_mut(), ..Ask::default() };
         let result = walk.row(&from, &start, trial)?;
         if !matches!(&result, Walked::Row { row, .. } if row.truncated) {
             return if ask.goal.is_some() { walk.row(&from, &start, ask) } else { Ok(result) };
@@ -149,7 +169,7 @@ impl Walk<'_> {
         let tile = grid.tile(n, self.line.len());
         let mut band = 0;
         if let Some(mut y) = y && tiles[n].len() > 1 {
-            for height in self.bands(strip, grid, None)?.heights {
+            for height in self.bands(strip, grid, None, false)?.heights {
                 if y < height || band + 1 == tiles[n].len() { break; }
                 y -= height;
                 band += 1;

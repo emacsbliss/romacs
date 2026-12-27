@@ -46,7 +46,92 @@
 
 (setq keymap-popup-backend #'keymap-popup-backend-side-window) ; A batch run draws no layers.
 
+(defun romacs-mail-seen-tests--replace-tree-fetch ()
+  "Refresh before the pending tree fetch answers and wait for the replacement."
+  (should (romacs-mail-view-asked-p "tree"))
+  (romacs-mail-tree-refresh)
+  (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "tree"))))))
+
+(ert-deftest romacs-mail-seen-tree-refresh-during-reopen ()
+  "A replacement fetch draws the whole thread after reopening clears the filter."
+  (romacs-mail-e2e--with-seeded-tree root
+    (let ((tree (current-buffer)))
+      (romacs-mail-tree-filter "tag:unread")
+      (should (= 1 (length romacs-mail-tree--visible)))
+      (should (eq tree (romacs-mail-tree romacs-mail-tree--thread-id)))
+      (romacs-mail-seen-tests--replace-tree-fetch)
+      (should-not (romacs-mail-tree--filter))
+      (should (= 2 (length romacs-mail-tree--visible))))))
+
+(ert-deftest romacs-mail-seen-tree-refresh-during-search-open ()
+  "Only the opening selects the newest hit.  A refresh gives no leave to act."
+  (romacs-mail-e2e--with-seeded-tree root
+    (should (equal "e2e-root-1" (romacs-mail-place-tests--here)))
+    (romacs-mail-point-seen)
+    (romacs-mail-tree romacs-mail-tree--thread-id "subject:alpha")
+    (romacs-mail-seen-tests--replace-tree-fetch)
+    (should (equal "e2e-reply-1" (romacs-mail-place-tests--here)))
+    (should-error (romacs-mail-point) :type 'user-error)
+    (romacs-mail-tree-previous-matching)
+    (romacs-mail-point-seen)
+    (romacs-mail-tree-refresh)
+    (romacs-mail-seen-tests--replace-tree-fetch)
+    (should (equal "e2e-root-1" (romacs-mail-place-tests--here)))
+    (should (romacs-mail-point))))
+
 ;;; Tags
+
+(ert-deftest romacs-mail-seen-refresh-during-open-marks-once ()
+  "A refresh can answer for the opening, but cannot undo a later unread mark."
+  (romacs-mail-e2e--with-seeded-tree root
+    (let ((tree (current-buffer)) (id (romacs-mail-tree--id-at-point)))
+      (romacs-mail-point-seen)
+      (romacs-mail-tree-show-message)
+      (set-buffer (window-buffer))
+      (romacs-mail-show-refresh)
+      (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+      (should-not (romacs-mail-identity-tests--tagged "unread"))
+      (should (file-exists-p (expand-file-name "Work/Inbox/cur/1000.1:2,S" root)))
+      ;; Mark it unread while its next opening is still in flight.
+      (switch-to-buffer tree)
+      (romacs-mail-point-seen)
+      (romacs-mail-tree-show-message)
+      (set-buffer (window-buffer))
+      (romacs-mail-point-seen)
+      (romacs-mail-toggle-unread)
+      (romacs-mail-show-refresh)
+      (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "show")))))
+      (should (member "unread" (romacs-mail-message-tags (car romacs-mail-show--messages))))
+      (should (equal '("e2e-root-1") (romacs-mail-identity-tests--tagged "unread")))
+      ;; Quitting a draw must not leave a read for a background update.
+      (switch-to-buffer tree)
+      (romacs-mail-point-seen)
+      (romacs-mail-identity-tests--interrupted 'romacs-mail-show--insert-message
+        (romacs-mail-tree-show-message)
+        (set-buffer (window-buffer))
+        (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "show"))))))
+      (let ((viewer (current-buffer)))
+        (switch-to-buffer tree)
+        (romacs-mail-tag-message id '("flagged") nil)
+        (should (romacs-mail-e2e--wait
+                 (lambda () (with-current-buffer viewer
+                              (member "flagged" (romacs-mail-message-tags (car romacs-mail-show--messages)))))))
+        (should (equal '("e2e-root-1") (romacs-mail-identity-tests--tagged "unread")))))))
+
+(ert-deftest romacs-mail-seen-flat-opening-respects-newer-unread ()
+  "The opening reads just the messages outside a later unread command."
+  (dolist (all '(nil t))
+    (romacs-mail-e2e--with-seeded-tree root
+      (let ((tree (current-buffer)) (reply (romacs-mail-identity-tests--name "e2e-reply-1")))
+        (romacs-mail-point-seen)
+        (romacs-mail-show-flat (romacs-mail-tree--id-at-point))
+        (set-buffer (window-buffer))
+        (with-current-buffer tree
+          (if all (romacs-mail-tag-all '(("unread"))) (romacs-mail-tag-message reply '("unread") nil)))
+        (romacs-mail-show-refresh)
+        (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "show")))))
+        (should (equal (if all '("e2e-reply-1" "e2e-root-1") '("e2e-reply-1"))
+                       (romacs-mail-identity-tests--tagged "unread")))))))
 
 (ert-deftest romacs-mail-seen-a-tag-gives-no-leave ()
   "The tagged mail stays, is drawn so, and goes later: also when it had the tag."
@@ -184,7 +269,46 @@ menu too; the way back is the row above."
     (should-not (romacs-mail-place-tests--type "d"))
     (should (equal (list one) (romacs-mail-identity-tests--tagged "deleted")))))
 
+(ert-deftest romacs-mail-seen-step-past-a-folded-message ()
+  "Each folded header is a separate stop, even beside other folded headers."
+  (romacs-mail-identity-tests--with
+      (append romacs-mail-identity-tests--mine
+              '(("102" "third" "Re: Plans" "In-Reply-To: <reply@example.org>")
+                ("103" "last" "Re: Plans" "In-Reply-To: <third@example.org>")))
+    (let ((viewer (romacs-mail-identity-tests--open "subject:plans")))
+      (romacs-mail-place-tests--go "reply")
+      (pcase-dolist (`(,key ,mail) '(("n" "third") ("p" "reply") ("a" "third") ("x" "last")))
+        (should-not (romacs-mail-place-tests--type key))
+        (should (equal mail (romacs-mail-place-tests--here))))
+      (should (equal '("reply" "third") (romacs-mail-identity-tests--tagged "archived")))
+      (should-not (romacs-mail-place-tests--type "a"))
+      (should (eq (window-buffer) viewer))
+      (should (equal '("last" "reply" "third") (romacs-mail-identity-tests--tagged "archived")))
+      (should-not (romacs-mail-place-tests--type "x"))
+      (should-not (eq (window-buffer) viewer)))))
+
 ;;; Filters
+
+(ert-deftest romacs-mail-seen-viewer-keeps-its-place-among-unread-replies ()
+  "Step from the opened reply even after reading it hides its row."
+  (romacs-mail-seen-tests--eight t
+    (let ((names (mapcar #'romacs-mail-identity-tests--name '("m101" "m102" "m103" "m104"))))
+      (romacs-mail-tag-named (romacs-mail-names-terms names) '("unread") nil))
+    (should (romacs-mail-e2e--wait
+             (lambda () (= 4 (seq-count #'romacs-mail-tree--unread-p romacs-mail-tree--rows)))))
+    (romacs-mail-tree-filter "tag:unread")
+    (romacs-mail-place-tests--go "m102")
+    (pcase-dolist (`(,key ,mail) '(("RET" "m102") ("n" "m103") ("x" "m104") ("p" "m101")))
+      (should-not (romacs-mail-place-tests--type key))
+      (let ((id (romacs-mail-identity-tests--name mail)))
+        (should (equal id (buffer-local-value 'romacs-mail-show--message-id (window-buffer))))
+        (should (romacs-mail-e2e--wait
+                 (lambda () (with-current-buffer buffer (not (gethash id romacs-mail-tree--index))))))))
+    (should (equal '("m103") (romacs-mail-identity-tests--tagged "archived")))
+    (should (zerop (length (buffer-local-value 'romacs-mail-tree--visible buffer))))
+    (should-not (romacs-mail-place-tests--type "x"))
+    (should (eq buffer (window-buffer)))
+    (should (equal '("m101" "m103") (romacs-mail-identity-tests--tagged "archived")))))
 
 (ert-deftest romacs-mail-seen-a-filter-that-failed-gives-no-leave ()
   "Its mail goes while the filter is asked, then the daemon does."
@@ -250,6 +374,18 @@ menu too; the way back is the row above."
           (should (eq (null said) (equal here "three"))))))))
 
 ;;; Keys before the command
+
+(ert-deftest romacs-mail-seen-copy-query ()
+  "Quit copies nothing.  Query works directly and under Help's Copy menu."
+  (romacs-mail-seen-tests--eight nil
+    (let ((kill-ring '("untouched")) (interprogram-cut-function nil))
+      (romacs-mail-place-tests--type "c C-g")
+      (should-not (keymap-popup--popup-buffer))
+      (should (equal kill-ring '("untouched")))
+      (dolist (keys '("c q" "? c q"))
+        (setq kill-ring nil)
+        (should-not (romacs-mail-place-tests--type keys))
+        (should (equal kill-ring '("tag:inbox")))))))
 
 (ert-deftest romacs-mail-seen-a-key-before-the-command-sees-nothing ()
   "A menu or a count, typed ahead of a draw that puts another mail at point."

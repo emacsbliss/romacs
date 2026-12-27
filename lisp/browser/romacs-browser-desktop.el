@@ -19,7 +19,7 @@
   "Whether to save and reopen regular browser pages across restarts.
 Showing a restored buffer loads its HTTP or HTTPS URL again, including
 the query and fragment.  URLs with user information or recognizable
-credential parameters, popup pages and agent views are excluded.
+credential parameters, private pages, popup pages and agent views are excluded.
 Form contents and page history are not saved.
 Set this to nil to omit pages from the desktop and warm restart."
   :group 'romacs-browser
@@ -54,7 +54,7 @@ Check page titles too, since they become saved buffer names."
 
 (defun romacs-browser--desktop-save (_dirname)
   "Return this page's desktop data, consulting the host before queued events."
-  (when (and romacs-browser-restore-pages (not romacs-browser-popup-p))
+  (when (and romacs-browser-restore-pages (not romacs-browser-private-p) (not romacs-browser-popup-p))
     (when-let* ((url (romacs-browser--desktop-url
                       (if romacs-browser-page
                           (plist-get (ignore-errors (romacs-browser-page-state romacs-browser-page)) :url)
@@ -89,6 +89,20 @@ Leave a failed start for `romacs-browser-reload'."
       (add-hook 'romacs-browser-page-functions #'romacs-browser--restore-zoom nil t))
     (romacs-browser-view-gone "Waiting to open this page.")
     (romacs-desktop-view-when-shown #'romacs-browser--open-pending)))
+
+(defcustom romacs-browser-buffer-name-format "*web: %s*"
+  "Format string for naming a browser buffer from its page's title.
+Must contain one `%s' placeholder for the page title."
+  :type 'string
+  :group 'romacs-browser)
+
+(defun romacs-browser--retitle (title)
+  "Name this buffer after TITLE using `romacs-browser-buffer-name-format'.
+Keep private names generic even in saved window layouts."
+  (unless (or romacs-browser-private-p (null title) (string-empty-p title) (romacs-browser--credentials-p title))
+    (let ((name (format romacs-browser-buffer-name-format title)))
+      (unless (equal (buffer-name) name)
+        (rename-buffer name t)))))
 
 (provide 'romacs-browser-desktop)
 ;;; romacs-browser-desktop.el ends here

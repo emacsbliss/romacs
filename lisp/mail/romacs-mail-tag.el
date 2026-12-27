@@ -11,6 +11,21 @@
 
 (require 'romacs-mail)
 
+(defvar-local romacs-mail-tag-visit nil
+  "Identity of a viewer visit, a fresh list kept across refreshes.
+Its car is non-nil while a read is pending.  Its tail holds the
+names marked unread since that opening, as queries by name.")
+
+(defun romacs-mail-tag-end-visit (visit)
+  "Retire the pending read and release its exceptions, keeping VISIT's identity."
+  (setcar visit nil)
+  (setcdr visit nil))
+
+(defun romacs-mail-tag-read-terms (names except)
+  "The query of NAMES less the named queries EXCEPT, all by message identity."
+  (let ((terms (romacs-mail-names-terms names)))
+    (if except (format "(%s) and not (%s)" terms (string-join except " or ")) terms)))
+
 (defun romacs-mail-names-terms (names)
   "The query of exactly the mails NAMES, or nil without any."
   (and names (mapconcat (lambda (name) (romacs-mail-term 'id name)) names " or ")))
@@ -23,6 +38,11 @@
   "Apply ADD and REMOVE tag lists to the mail of TERMS, a query by names.
 When one names no mail, nothing changes and that is said.  TOLD, for a
 command, says also that all of it was so already."
+  ;; A newer explicit unread wins even while the viewer is still opening.
+  (when (member "unread" add)
+    (dolist (buf (buffer-list))
+      (let ((visit (buffer-local-value 'romacs-mail-tag-visit buf)))
+        (when (car visit) (push terms (cdr visit))))))
   (romacs-mail--tag (list "change" terms) add remove
                     (and told (lambda (count) (when (eql count 0) (romacs-mail--notify "No tag changed"))))))
 

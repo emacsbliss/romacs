@@ -4,6 +4,7 @@
 //! function here reads what it needs from the state, lets go of it, and
 //! only then calls CEF.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -18,7 +19,7 @@ use crate::client;
 use crate::watch;
 use romacs_browser::hold::Event;
 use romacs_browser::loads::Loads;
-use crate::state::{self, Page};
+use crate::state::{self, Life, Page, Profile};
 
 /// The longest input waits for a document's first paint, from its start
 /// (`hold.rs`).
@@ -63,7 +64,7 @@ wrap_task! {
 /// runs.
 pub fn post(request: Request) { cef::post_task(ThreadId::UI, Some(&mut Carry::new(request))); }
 
-fn browser(page: u64) -> Option<Browser> {
+fn browser(page: u64) -> Option<Rc<Browser>> {
     state::with(|helper| helper.pages.get(&page).and_then(|entry| entry.browser.clone())).flatten()
 }
 
@@ -85,7 +86,8 @@ fn carry(request: Request) {
                 }
             }
         }
-        Request::Open { page, url, viewport, hidden, load } => open(page, &url, viewport, hidden, load),
+        Request::Open { page, url, viewport, hidden, load } => open(page, &url, viewport, hidden, load, Some(Profile::Normal)),
+        Request::OpenPrivate { page, url, viewport, hidden, load } => open(page, &url, viewport, hidden, load, private_profile()),
         Request::Navigate { page, url, load } => {
             crate::prompts::cancel(page, crate::prompts::Which::Page);
             navigate(page, &url, load);
@@ -100,7 +102,7 @@ fn carry(request: Request) {
         }
         Request::Call { page, request, method, params } => call(page, request, &method, &params),
         Request::Close { page } => {
-            state::with(|helper| helper.pages.get_mut(&page).map(Page::begin_close));
+            state::with(|helper| (helper.discard_popups(page, None), helper.pages.get_mut(&page).map(Page::begin_close)));
             if let Some(host) = host(page) {
                 host.close_browser(1);
             }
@@ -219,25 +221,53 @@ fn navigate(page: u64, url: &str, load: u32) {
 const NO_WEBSTORE: &str = "if ((location.origin === 'https://chromewebstore.google.com' || location.origin === 'https://chrome.google.com') && globalThis.chrome) \
                            Object.defineProperty(chrome, 'webstorePrivate', { value: undefined, writable: false, configurable: false });";
 
-fn open(page: u64, url: &str, viewport: Viewport, hidden: bool, load: u32) {
+/// Empty `cache_path` requests an independent in-memory context. Reuse
+/// only one still owned by an open page, never a closing CEF browser.
+fn private_profile() -> Option<Profile> {
+    if let Some(context) = state::with(|helper| helper.private.upgrade())? {
+        return Some(Profile::Private(context));
+    }
+    // In single-process mode CEF silently ignores subsequent contexts.
+    if cef::command_line_get_global()?.has_switch(Some(&CefString::from("single-process"))) != 0 {
+        return None;
+    }
+    let context = cef::request_context_create_context(Some(&RequestContextSettings::default()), None)?;
+    if context.is_global() != 0 || CefString::from(&context.cache_path()).as_slice().is_some() {
+        return None;
+    }
+    Some(Profile::Private(Rc::new(context)))
+}
+
+fn open(page: u64, url: &str, viewport: Viewport, hidden: bool, load: u32, profile: Option<Profile>) {
     let bootstrap = adblock_cef::is_web_url(url);
     let initial_host = host_of_url(url).unwrap_or_default();
     let page_host = Arc::new(ArcSwap::from_pointee(initial_host.clone()));
     let blocked_count = Arc::new(AtomicU64::new(0));
     let setup = state::with(|helper| {
-        let fresh = !helper.pages.contains_key(&page) && !helper.ending;
-        if fresh {
-            let loads = if bootstrap { Loads::behind_blank(url, load) } else { Loads::new(url, load) };
-            helper.pages.insert(page, Page::new(url, loads, viewport, hidden, Arc::clone(&page_host), Arc::clone(&blocked_count)));
+        if helper.ending || page >= romacs_browser_proto::POPUP_BASE || helper.pages.contains_key(&page) { return None }
+        let Some(profile) = &profile else {
+            helper.diagnostic(format_args!("romacs-browser: cannot create private request context for page {page}"));
+            helper.push(&Push::Closed { page, itself: false });
+            return None;
+        };
+        let loads = if bootstrap { Loads::behind_blank(url, load) } else { Loads::new(url, load) };
+        if let Profile::Private(context) = profile {
+            helper.private = Rc::downgrade(context);
         }
-        fresh.then(|| (helper.painting(), helper.blocker.state()))
+        let entry = Page::new(Life::Open(profile.clone()), url.to_owned(), loads, viewport, hidden, Arc::clone(&page_host), Arc::clone(&blocked_count));
+        helper.pages.insert(page, entry);
+        Some((helper.painting(), helper.blocker.state()))
     }).flatten();
-    let Some((painting, blocker_state)) = setup else { return };
+    let (Some((painting, blocker_state)), Some(profile)) = (setup, profile) else { return };
+    let mut context = match profile {
+        Profile::Normal => None,
+        Profile::Private(context) => Some(context.as_ref().clone()),
+    };
     let (window, settings) = windowless(painting);
-    let mut page_client = client::client(page, blocker_state, page_host, blocked_count);
+    let mut page_client = client::client(page, context.is_some(), blocker_state, page_host, blocked_count);
     let open_url = if bootstrap { "about:blank" } else { url };
     let made = cef::browser_host_create_browser_sync(
-        Some(&window), Some(&mut page_client), Some(&CefString::from(open_url)), Some(&settings), None, None,
+        Some(&window), Some(&mut page_client), Some(&CefString::from(open_url)), Some(&settings), None, context.as_mut(),
     );
     finish_open(page, url, &initial_host, bootstrap, hidden, made);
 }
@@ -251,8 +281,7 @@ fn finish_open(
     made: Option<Browser>,
 ) {
     let Some(host) = made.as_ref().and_then(ImplBrowser::host) else {
-        let gone = state::with(|helper| helper.closed(page)).flatten();
-        crate::prompts::cancel_all(gone.map(|entry| entry.prompts).unwrap_or_default());
+        client::closed(page);
         return;
     };
     if hidden {
@@ -261,9 +290,9 @@ fn finish_open(
     let observer = host.add_dev_tools_message_observer(Some(&mut client::observer(page)));
     // A page closed while its browser was made keeps no entry: its
     // handles stay out here, to be closed and dropped outside the borrow.
-    let mut handles = Some((made, observer));
+    let mut handles = Some((made.map(Rc::new), observer));
     state::with(|helper| {
-        if let Some(entry) = helper.pages.get_mut(&page) {
+        if let Some(entry) = helper.pages.get_mut(&page).filter(|entry| matches!(entry.life, Life::Open(_))) {
             if let Some((made, observer)) = handles.take() { (entry.browser, entry.observer) = (made, observer); }
             helper.flush_page(page);
         }
@@ -467,16 +496,16 @@ fn call(page: u64, request: u64, method: &str, params: &str) {
 /// Close every page, and end the loop once they are gone, or after
 /// [`END_GRACE_MS`] whatever is left.
 fn end() {
-    let browsers: Vec<Option<Browser>> = state::with(|helper| {
+    let closing: Vec<_> = state::with(|helper| {
         helper.ending = true;
-        helper.pages.values_mut().for_each(Page::begin_close);
-        helper.pages.values().map(|entry| entry.browser.clone()).collect()
+        helper.pages.values_mut().filter(|entry| !matches!(entry.life, Life::Opening(_)))
+            .map(|entry| (entry.begin_close(), entry.browser.clone())).collect()
     }).unwrap_or_default();
-    if browsers.is_empty() {
+    if closing.is_empty() {
         cef::quit_message_loop();
         return;
     }
-    for host in browsers.iter().flatten().filter_map(ImplBrowser::host) {
+    for host in closing.iter().filter_map(|(_, browser)| browser.as_ref()?.host()) {
         host.close_browser(1);
     }
     cef::post_delayed_task(ThreadId::UI, Some(&mut Quit::new()), END_GRACE_MS);

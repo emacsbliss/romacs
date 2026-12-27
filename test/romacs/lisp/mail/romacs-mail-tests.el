@@ -1557,7 +1557,6 @@ the one that took its number has its own.")
         (made nil))
     (with-temp-buffer
       (romacs-mail-tree-mode)
-      (setq romacs-mail-tree--thread-id 7)
       (cl-letf* ((format-row (symbol-function 'romacs-mail-tree--format-row))
                  ((symbol-function 'romacs-mail-tree--format-row)
                   (lambda (row &rest more) (push (gethash "id" row) made) (apply format-row row more))))
@@ -1567,12 +1566,16 @@ the one that took its number has its own.")
           (romacs-mail-tree--apply rows t)
           (should (equal (romacs-mail-tree--id-at-point) "m590@example.org"))
           (should (< (length made) 200))
-          (setq made nil)
-          (romacs-mail-tree--on-snippets
-           (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "m589@example.org" "come late" "m3@example.org" "far away")))
-          (romacs-list-rows--freshen t)
-          (should (equal (sort made #'string<) '("m3@example.org" "m589@example.org")))
-          (should (string-search "come late" (buffer-string)))
+          (cl-flet ((update (text)
+                      (setq made nil)
+                      (romacs-mail-tree--on-snippets
+                       (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "m589@example.org" text "m3@example.org" "far away")))
+                      (romacs-list-rows--freshen t)
+                      (sort made #'string<)))
+            (should (equal (update "come late") '("m3@example.org" "m589@example.org")))
+            (should-not (update "come late"))
+            (should (equal (update "edited") '("m589@example.org"))))
+          (should (string-search "edited" (buffer-string)))
           (romacs-mail-tree--goto "m3@example.org" t)
           (should (string-search "far away" (buffer-string))))))))
 
@@ -2375,25 +2378,22 @@ change, and a message buffer acts on its stepped message before its body comes."
                 (should (equal (save-excursion (goto-char (window-point win))
                                                (romacs-mail-tree--id-at-point))
                                "m5@example.org"))))
-            ;; Snippets come after the rows: each fills its row in place,
-            ;; the selection kept, and a refetch keeps them.
+            ;; A refetch keeps late snippets and changes which tags are common.
             (fake-send-event "snippets" (romacs-agent-rpc-object
                                          "thread" 7 "snippets" (romacs-agent-rpc-object "m1@example.org" "Late snippet.")))
-            (should (romacs-mail-tests--wait
-                     (lambda () (with-current-buffer tree
-                                  (romacs-list-rows-redraw)
-                                  (string-match-p "Late snippet\\." (buffer-string))))))
-            (with-current-buffer tree
-              (should (equal (save-excursion (goto-char (window-point (get-buffer-window tree)))
-                                             (romacs-mail-tree--id-at-point))
-                             "m5@example.org")))
-            (fake-send-event "changed" (romacs-agent-rpc-object "threads" [7]))
-            (should (romacs-mail-tests--wait
-                     (lambda () (with-current-buffer tree
-                                  (romacs-list-rows-redraw)
-                                  (and (string-match-p "Late snippet\\." (buffer-string))
-                                       (cl-some (lambda (r) (equal (car r) "tree")) fake-requests))))))
-            (should (with-current-buffer tree (string-match-p "Late snippet\\." (buffer-string))))))))))
+            (should (romacs-mail-tests--wait (lambda () (romacs-list-rows--freshen t) (string-search "Late snippet." (buffer-string)))))
+            (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
+            (puthash "snippet" "" (aref rows 0))
+            (seq-doseq (row rows) (puthash "tags" ["project"] row))
+            (dolist (shared '(t nil))
+              (unless shared (puthash "tags" [] (aref rows 0)))
+              (let ((before romacs-mail-tree--rows))
+                (fake-send-event "changed" (romacs-agent-rpc-object "threads" [7]))
+                (should (romacs-mail-tests--wait (lambda () (not (eq before romacs-mail-tree--rows))))))
+              (romacs-list-rows--freshen t)
+              (should (eq shared (not (string-search "project" (buffer-string)))))
+              (should (string-search "Late snippet." (buffer-string)))
+              (should (equal (romacs-mail-tree--id-at-point) "m5@example.org")))))))))
 
 (defun romacs-mail-tests--list-header ()
   "The header line over this list once its field is scrolled off, which says what
@@ -2418,7 +2418,7 @@ restore on \\[keyboard-quit]."
   (should (equal (romacs-mail-find-combine-query "*" "") "*"))
   ;; In brackets, but for plain terms.  What would end these is after one that closes nothing.
   (pcase-dolist (`(,part . ,after)
-                 '(("a or b" . ")") ("a OR b" . ")") ("a or" . ")") ("a not" . ")") ("or a" . ")") ("not a" . ")") ("(a" . ")") ("a)" . torn) (")a(" . torn)
+                 '(("a or b" . ")") ("a OR b" . ")") ("a or" . ")") ("a not" . ")") ("or a" . ")") ("not a" . ")") ("(a" . torn) ("a)" . torn) (")a(" . torn)
                    ("a) or (b" . torn) ("a) or ((b" . torn) ("\"a)\" or b" . ")") ("(a or b) c" . ")") ("from:(ann or bob)" . ")") ("\"a or b\"" . ")") ("from:\"a\"*or b" . ")")
                    ("a b") ("-a") ("oregon order") ("bud* -tag:a/b") ("from:ann@example.org date:2w..") ("φάρος")))
     (let ((whole (pcase after ('nil part) ('torn (concat ") " part)) (_ (concat "(" part after)))))
@@ -3216,13 +3216,13 @@ Why a row matched before its thread changed is not why it does now."
 ;; Red when a filter refused or an answer not drawn ends the list it was for, or
 ;; a quick RET leaves the daemon one more search to keep.
 (ert-deftest romacs-mail-search-goes-on-after-what-failed ()
-  (let ((places 0) (asked nil) (said nil))
+  (let ((rejected "one m ) (") (places 0) (asked nil) (said nil))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (if (not (equal method "search")) (romacs-mail-tests--default-handler method params id)
             (let ((query (gethash "query" params)))
               (push (list query (gethash "limit" params)) asked)
-              (if (string-search "(()" query)
+              (if (equal rejected query)
                   (romacs-agent-rpc-parse (format "{\"id\":%s,\"error\":{\"code\":1,\"message\":\"nothing after it\"}}" id))
                 (romacs-agent-rpc-result
                  id (romacs-agent-rpc-object
@@ -3249,13 +3249,13 @@ Why a row matched before its thread changed is not why it does now."
             ;; Narrowed by what is not whole: the list says so and stays, all of it.
             (romacs-mail-search--run "one m" nil t)
             (idle)
-            (romacs-mail-search--run "one m (()" "(" t)
+            (romacs-mail-search--run rejected "(" t)
             (idle)
             (setq asked nil)
             (romacs-mail-search-filter "(")
             (should (romacs-mail-tests--wait (lambda () (cdr asked))))
             (idle)
-            (should (equal (nreverse asked) '(("one m (()" nil) ("one m" nil))))
+            (should (equal (nreverse asked) `((,rejected nil) ("one m" nil))))
             (should (equal said '("Search error: nothing after it")))
             (should (equal (rows) '("one m" (1))))
             (should-not (romacs-mail-search-filtered-p)))

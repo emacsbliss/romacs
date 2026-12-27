@@ -345,12 +345,16 @@ prompt it does so once that is left."
           (minibuffer-message "Match required") nil))))
 
 (defun romacs-complete-exit (&optional arg)
-  "Exit minibuffer with current candidate or input if prefix ARG is given."
+  "Exit minibuffer with current candidate or input if prefix ARG is given.
+When the selected candidate is an unfinished term prefix, insert it and
+stay in the minibuffer so its values can be completed."
   (interactive "P")
-  (when (and (not arg) (>= romacs-complete--index 0))
-    (romacs-complete-insert))
-  (when (romacs-complete--match-p (minibuffer-contents-no-properties))
-    (exit-minibuffer)))
+  (if (and (not arg) (romacs-complete--term-prefix-selected-p))
+      (romacs-complete-insert)
+    (when (and (not arg) (>= romacs-complete--index 0))
+      (romacs-complete-insert t))
+    (when (romacs-complete--match-p (minibuffer-contents-no-properties))
+      (exit-minibuffer))))
 
 (defun romacs-complete-next-group (&optional n)
   "Cycle N groups forward.

@@ -33,6 +33,11 @@ all there are; nil before the first page of what is asked for."
   (when-let* ((ends (and (not (eq romacs-list-pending t)) romacs-list-rows--ends)))
     (cons (plist-get ends :rows) (not (or (plist-get ends :more) (plist-get ends :less))))))
 
+(defun romacs-list-rows--partly (done)
+  "What to say of a command that has DONE something to the rows shown alone.
+Whether others match is not looked for: a search would wait for that."
+  (format "%s the %d rows shown: there may be more" done (or (plist-get romacs-list-rows--ends :rows) 0)))
+
 ;;; What comes next
 
 (defun romacs-list-rows--wants (&optional end)

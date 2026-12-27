@@ -6,7 +6,7 @@
 /// The Lisp tree's layout, declared once in `lisp/bundled.json` for the
 /// load-path ([`own_load_path`]), the bundled autoloads
 /// (`lisp/session/romacs-bundled-autoloads.el`, which reads the installed
-/// copy) and `tools/test-ert`: the directories in load-path order, each
+/// copy) and `tools/test ert`: the directories in load-path order, each
 /// holding GNU's and Romacs's files by what they do, and the packages'
 /// directory.  (The directories on no load path, `off_path`, are the
 /// Python tools'.)

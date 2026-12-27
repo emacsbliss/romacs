@@ -290,6 +290,8 @@ deletes that mail or, with SAID, first says that it is another's turn."
 ;; Red when the daemon works on for a search that nobody waits for any more.
 (ert-deftest romacs-mail-search-field-given-up-is-cancelled ()
   (romacs-mail-search-field-tests--with 30
+    ;; A daemon that does not know `cancel' is sent none.
+    (should (romacs-mail-find-capable-p "cancel"))
     (dolist (keys '("s boats C-g" "s boats C-a C-k <f6> C-g"))
       (let ((sent nil) (emptied nil) (send (symbol-function 'romacs-agent-rpc-send)))
         (cl-letf (((symbol-function 'romacs-agent-rpc-send)
@@ -356,15 +358,37 @@ deletes that mail or, with SAID, first says that it is another's turn."
 
 ;; Red when what RET selects does not count as seen: `d' then refuses once.
 (ert-deftest romacs-mail-search-field-taken-is-seen ()
-  (dolist (keys '("s * <f5> RET" "s * RET" "s RET" "E RET" "/ boats <f5> RET" "/ boats RET" "/ RET"))
+  (dolist (keys '("s * <f5> RET" "s * RET" "s RET" "E RET" "/ boats <f5> RET" "/ boats RET" "/ RET" "/ * RET" "/ * <f5> RET"))
     (romacs-mail-search-field-tests--with 20
       (romacs-mail-place-tests--go "m105")
       (romacs-mail-search-field-tests--type keys)
       (set-buffer (window-buffer))
       (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
       (let ((here (romacs-mail-place-tests--here)))
+        (when (string-prefix-p "/ *" keys) (should (equal "m119" here)))
         (should (equal (list keys nil) (list keys (romacs-mail-place-tests--type "d"))))
         (should (equal (list keys (list here)) (list keys (romacs-mail-identity-tests--tagged "deleted"))))))))
+
+(ert-deftest romacs-mail-search-field-refused-filter-keeps-the-selection ()
+  (romacs-mail-search-field-tests--with 15
+    (romacs-mail-place-tests--go "m105")
+    (romacs-mail-search-field-tests--type "/ ( RET")
+    (set-buffer (window-buffer))
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (should (equal "m105" (romacs-mail-place-tests--here)))
+    (should-not (romacs-mail-place-tests--type "d"))
+    (should (equal '("m105") (romacs-mail-identity-tests--tagged "deleted")))))
+
+;; A filter must never finish its base's quote or group and offer unrelated rows to `*'.
+(ert-deftest romacs-mail-search-field-refused-search-stays-refused ()
+  (romacs-mail-search-field-tests--with 15
+    (dolist (keys '("s \"boats RET" "/ red\" SPC or SPC lamps RET" "s ((boats RET" "/ or SPC lamps) RET"))
+      (romacs-mail-search-field-tests--type keys)
+      (set-buffer (window-buffer))
+      (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "search")))))
+      (should (romacs-mail-search-state-refuses romacs-mail-search--state))
+      (should-not (romacs-list-shown-rows))
+      (should-error (romacs-mail-point) :type 'user-error))))
 
 ;; Red when a mark that waits for its row to be shown is taken for a window.
 (ert-deftest romacs-mail-search-field-a-mark-far-down-waits ()
@@ -490,7 +514,7 @@ It keeps those of a preview for a moment: only a number that stays is its last."
     (let* ((glued (cl-loop for key in '("from:" "to:" "-from:" "")
                            append (cl-loop for text in '("\"ann\"*or boats" "\"nobody\"*or lamps" "\"nobody\"or boats" "\"nobody\"-boats" "\"nobody\"\"ann\"or lamps" "ann* boats" "\"ann\" boats")
                                            collect (concat key text))))
-           (sides `("boats" "105" "from:nobody or boats" "lamps OR boats" "not boats" "-tag:inbox" "\"boats 110\"" "\"lamps)\" or boats" "boats or" "or" "(boats" "lamps\for boats" "lamps\tor\tboats" ,@glued))
+           (sides `("from:(ann or bob)" "\"ann\\\"(bob\"" "boats" "105" "from:nobody or boats" "lamps OR boats" "not boats" "-tag:inbox" "\"boats 110\"" "\"lamps)\" or boats" "boats or" "or" "(boats" "lamps\for boats" "lamps\tor\tboats" ,@glued))
            (counts nil))
       (cl-flet ((ask (query)
                   (let ((cell (list query)))

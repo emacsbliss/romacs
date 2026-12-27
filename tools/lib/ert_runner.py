@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run bundled Lisp packages' ERT suites on a prebuilt host, without Cargo.
 
 As GNU's test/Makefile.in runs its own: each test file in a fresh process with
@@ -42,18 +41,17 @@ import tempfile
 import time
 import tomllib
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools/lib'))
 from ert_report import PREFIX, EmptySelection, ReportError, parse_report
 from built_host import HOST
 import impact
 import lisp_layout
 
+# A checkout can symlink tools/lib and still own its suites.
+ROOT = Path(__file__).parents[2].resolve()
 SELECTOR_DEFAULT = '(not (or (tag :expensive-test) (tag :unstable)))'
 # What make check, check-expensive and check-all run: whole suites, not tests by name.
 WHOLE_SELECTORS = (SELECTOR_DEFAULT, '(not (tag :unstable))', 't')
 TIMEOUT_DEFAULT = 600.0
-SUITES = tuple(ROOT / path for path in impact.ERT_ROOTS)
 SCRUBBED = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'EMACSLOADPATH',
             'EMACS_TEST_JUNIT_REPORT', 'MAIL', 'MAILDIR', 'NOTMUCH_CONFIG', 'NOTMUCH_DATABASE')
 NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0)
@@ -65,14 +63,20 @@ WHY_LENGTH = 8000  # Of a host's last words, past any path in them.
 # The library each file's world holds beside the batch chain (`--world-preload').
 PRELOADED = ('--world-preload', 'ert')
 SLOW_CPU = 1.0  # Seconds of CPU over which the summary names a test.
-# The programs of romacs-mcp the agents' Lisp starts, each with the suites that fail without
-# it rather than skip, and the suites that fail with an AGENT_HOST of before CLEAR_SOCKETS.
+# The programs the Lisp starts, each with the suites that fail without it rather than skip, and
+# the suites that fail with an AGENT_HOST of before CLEAR_SOCKETS.
 AGENT_HOST = 'romacs-agent-host'
+MAIL = 'romacs-mail'
+MAIL_SETTING = 'ROMACS_MAIL_PROGRAM'
 CLEAR_SOCKETS = '--clear-sockets'
 CLEARING_SUITES = frozenset(('romacs-agent-marks-reap-tests.el',))
 COMPANION_SUITES = {program: frozenset(f'romacs-agent-{name}-tests.el' for name in names) for program, names in (
-    (AGENT_HOST, ('dead-host', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
-    ('romacs-mcp', ('dead-host', 'launch', 'refusals', 'relay', 'results')))}
+    (AGENT_HOST, ('dead-host', 'dead-peer', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
+    ('romacs-mcp', ('dead-host', 'dead-peer', 'launch', 'refusals', 'relay', 'results')))}
+COMPANION_SUITES[MAIL] = frozenset(('romacs-agent-mail-tests.el', *(
+    f'romacs-mail-{name}-tests.el' for name in ('cut', 'e2e', 'identity', 'place', 'place-window', 'search-field', 'seen', 'show'))))
+# Each package of them, with where a program not beside the host may be.
+COMPANION_PACKAGES = (('romacs-mcp', 'on PATH', (AGENT_HOST, 'romacs-mcp')), (MAIL, f'in {MAIL_SETTING}', (MAIL,)))
 STORAGE_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
 STORAGE_SAID = tuple(re.compile(f'^.*{words}.*$', re.IGNORECASE | re.MULTILINE)
                      for words in ('no space left on device', 'disk quota exceeded'))
@@ -109,10 +113,14 @@ def bundled_names(bases):
     return {base.name for base in bases} | {p.stem for d in bases for p in d.glob('*.el')}
 
 
+def suite_roots(root: Path) -> tuple[Path, ...]:
+    return tuple(root / path for path in impact.ERT_ROOTS)
+
+
 def packages(bases):
     """Test directories named for a directory or a library of the load-path BASES."""
     names = bundled_names(bases)
-    return sorted(d for tests in SUITES for d in tests.iterdir() if d.is_dir() and d.name in names)
+    return sorted(d for tests in suite_roots(ROOT) for d in tests.iterdir() if d.is_dir() and d.name in names)
 
 
 def module_suites(module, bases):
@@ -123,12 +131,12 @@ def module_suites(module, bases):
     for directory in packages(bases):
         if directory.name == module:
             return suites_under(directory)
-    return sorted({p for tests in SUITES for pattern in impact.ert_patterns(module)
+    return sorted({p for tests in suite_roots(ROOT) for pattern in impact.ert_patterns(module)
                    for p in tests.rglob(pattern) if is_suite(p)})
 
 
-def all_suites():
-    return [p for root in SUITES for p in suites_under(root)]
+def all_suites(root: Path = ROOT) -> list[Path]:
+    return [p for tests in suite_roots(root) for p in suites_under(tests)]
 
 
 def listed_modules(bases):
@@ -193,6 +201,7 @@ def host_environment(home, runtime_dir, binary, store, compiled=False):
     env.update(HOME=str(home), TMPDIR=str(home), XDG_RUNTIME_DIR=runtime_dir,
                ROMACS_TEST_RUNTIME_ROOT=runtime_dir,
                ROMACS_COMPILED_LISP='on' if compiled and store else 'off')
+    env.pop(MAIL_SETTING, None)
     if store is None:
         env['ROMACS_WORLD'] = 'off'
         env.pop('ROMACS_WORLD_STORE', None)
@@ -305,36 +314,62 @@ def clears_sockets(agent_host):
         return False
 
 
-def companion_rebuild(binary):
+def companion_rebuild(binary, packages=('romacs-mcp',)):
     """How to build what goes beside BINARY, whose directory Cargo named for its profile."""
     profiles = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['profile']
     built = binary.parent.name
     profile = 'dev' if built == 'debug' else built if built in profiles else 'PROFILE'
-    return f'in the tree that built the host, cargo build --locked --profile {profile} -p romacs-mcp --bins'
+    return f'in the tree that built the host, cargo build --locked --profile {profile} -p {" -p ".join(packages)} --bins'
 
 
-def companion_fault(files, binary):
-    """Why FILES cannot run on the Romacs BINARY for want of the programs of romacs-mcp, which
+def mail_program() -> tuple[Path | None, str | None]:
+    """The resolved override and any fault. Path would strip a trailing / or /. before the OS sees it."""
+    named = os.environ.get(MAIL_SETTING)
+    if not named:
+        return None, None
+    if not runs(named):
+        return None, f'{MAIL_SETTING} names {named}, which is no program: unset it for the one beside the host'
+    return Path(named).resolve(), None
+
+
+def runs(program):
+    return os.path.isfile(program) and os.access(program, os.X_OK)
+
+
+def companion_fault(files, binary, selector=SELECTOR_DEFAULT):
+    """Why FILES cannot run on the Romacs BINARY for want of the programs beside it, which
     building the editor alone does not build, or None. Found as `romacs-agent--found-program'
-    finds them."""
+    finds them, but for MAIL: one on PATH is an installed Romacs's, and can be older than this Lisp."""
     if binary.name != HOST:
         return None
     names = {p.name for p in files}
+    named, invalid = mail_program()
 
     def found(program):
         beside = binary.parent / program
-        return beside if os.access(beside, os.X_OK) else shutil.which(program)
+        if program == MAIL:
+            return named or (beside if runs(beside) else None)
+        return beside if runs(beside) else shutil.which(program)
 
     missing = {program: names & suites for program, suites in COMPANION_SUITES.items()
                if names & suites and not found(program)}
-    if missing:
+    if invalid and (needing := names & COMPANION_SUITES[MAIL]):
+        fault, packages = invalid, [MAIL]
+    elif selector not in WHOLE_SELECTORS:
+        # A selected test can run without companions, but never forward a bad mail override.
+        return None
+    elif missing:
         needing = set().union(*missing.values())
-        fault = f'{" and ".join(missing)} {"are" if len(missing) > 1 else "is"} neither beside {binary} nor on PATH'
+        lacking = [(package, place, [p for p in programs if p in missing]) for package, place, programs in COMPANION_PACKAGES]
+        packages = [package for package, _, programs in lacking if programs]
+        fault = '; '.join(f'{" and ".join(programs)} {"are" if len(programs) > 1 else "is"} neither beside {binary} nor {place}'
+                          for _, place, programs in lacking if programs)
     elif (needing := names & CLEARING_SUITES) and not clears_sockets(found(AGENT_HOST)):
         fault = f'{found(AGENT_HOST)} does not take {CLEAR_SOCKETS}: it is older than this Lisp'
+        packages = ['romacs-mcp']
     else:
         return None
-    return f'{fault}; needed by {", ".join(sorted(needing))}; fix: {companion_rebuild(binary)}'
+    return f'{fault}; needed by {", ".join(sorted(needing))}; fix: {companion_rebuild(binary, packages)}'
 
 
 def storage_reason(said, directories):
@@ -429,11 +464,17 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
     """PATH's result on the host started with the switches WORLD, which name its world in STORE."""
     if interrupted():
         return None
+    named, invalid = mail_program()
+    if invalid and path.name in COMPANION_SUITES[MAIL]:
+        reason = f'{invalid}; fix: {companion_rebuild(binary, [MAIL])}'
+        return dict(NOTHING, status='incomplete', reason=reason, path=path, output='', elapsed=0)
     with tempfile.TemporaryDirectory(prefix='romacs-ert-') as temp:
         home = Path(temp)
         script = home / 'driver.el'
         script.write_text(driver(path, selector, inventory))
         env = host_environment(home, runtime_dir, binary, store, compiled)
+        if named:
+            env[MAIL_SETTING] = str(named)
         command = [str(binary), *world, '-Q', '--batch']
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
@@ -479,7 +520,8 @@ def required_suites(matches):
 
 
 def focused(args):
-    roots = (ROOT / 'lisp', *SUITES)
+    suites = suite_roots(ROOT)
+    roots = (ROOT / 'lisp', *suites)
     if args.changed:
         paths = [ROOT / name for name in impact.quick_ert(impact.changed(ROOT, args.base))]
     else:
@@ -487,7 +529,7 @@ def focused(args):
     if not paths:
         raise ValueError('No changed Lisp files in the ERT roots')
     valid = {p for p in paths if p.suffix == '.el' and p.is_file() and any(p.is_relative_to(r) for r in roots)}
-    matches = impact.ert_suites(valid, ROOT / 'lisp', SUITES, transitive=args.transitive)
+    matches = impact.ert_suites(valid, ROOT / 'lisp', suites, transitive=args.transitive)
     files = sorted(set().union(*matches.values()))
     coverage = required_suites(matches)
     coverage.update((p, set()) for p in set(paths) - valid)
@@ -570,8 +612,8 @@ def run_files(args, files, binary, load_paths, interrupted):
     return results
 
 
-def arguments():
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(argv):
+    parser = argparse.ArgumentParser(prog='tools/test ert', description=__doc__)
     focus = parser.add_mutually_exclusive_group()
     focus.add_argument('--related', action='append', type=Path, metavar='FILE', help='Suites related to FILE')
     focus.add_argument('--changed', action='store_true', help='Suites related to changed Lisp files')
@@ -592,7 +634,7 @@ def arguments():
                         help='The persistent world and compiled-Lisp store (ROMACS_TEST_STORE)')
     parser.add_argument('--compiled', action='store_true', default=os.environ.get('ROMACS_TEST_COMPILED') == '1',
                         help='Load libraries compiled, through the store (ROMACS_TEST_COMPILED=1)')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('timeout must be positive and finite')
     if args.jobs < 1:
@@ -600,13 +642,7 @@ def arguments():
     return parser, args
 
 
-def main(interrupted):
-    started = time.monotonic()
-    parser, args = arguments()
-    bases = directories(ROOT)
-    if args.list:
-        print('\n'.join(listed_modules(bases)))
-        return 0
+def checked_selection(parser, args, bases):
     try:
         files, coverage = selection(args, bases)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
@@ -618,6 +654,17 @@ def main(interrupted):
         parser.error('No suites selected; make check-list names the modules')
     if any(not p.is_file() or p.suffix != '.el' for p in files):
         parser.error('Every selected suite must be an existing .el file')
+    return files, coverage, missing
+
+
+def execute(argv, interrupted):
+    started = time.monotonic()
+    parser, args = arguments(argv)
+    bases = directories(ROOT)
+    if args.list:
+        print('\n'.join(listed_modules(bases)))
+        return 0
+    files, coverage, missing = checked_selection(parser, args, bases)
     if args.plan:
         for path in files:
             print(shown(path))
@@ -626,8 +673,7 @@ def main(interrupted):
     binary = Path(args.binary or target / 'gate/romacs-vm-gui').expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         parser.error('Prebuilt host missing; set ROMACS_TEST_BINARY to its executable')
-    # Tests named by a selector may need none, and one is of a build without them.
-    if args.selector in WHOLE_SELECTORS and (fault := companion_fault(files, binary)):
+    if fault := companion_fault(files, binary, args.selector):
         print(f'ERT incomplete: {fault}', file=sys.stderr)
         return 2
     # The CLI tests this checkout even when launched inside a different Romacs.
@@ -684,7 +730,7 @@ def summarize(results, coverage, started):
     return 2 if uncovered or not all(coverage.values()) else 0
 
 
-def cli():
+def main(argv: list[str]) -> int:
     caught = None
 
     def stop(number, _frame):
@@ -692,14 +738,14 @@ def cli():
         if caught is None:
             caught = number
 
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, stop)
-    status = main(lambda: caught)
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = {number: signal.signal(number, stop) for number in signals}
+    try:
+        status = execute(argv, lambda: caught)
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
     if caught is not None:
         print(f'ERT interrupted by {signal.Signals(caught).name}', file=sys.stderr)
         return 128 + caught
     return status
-
-
-if __name__ == '__main__':
-    sys.exit(cli())

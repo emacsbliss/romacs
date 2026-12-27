@@ -5,7 +5,6 @@ import hashlib
 import io
 import json
 import os
-import runpy
 from pathlib import Path
 import shutil
 import signal
@@ -19,6 +18,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
+import ert_runner as ert  # noqa: E402
 from built_host import built_host  # noqa: E402
 
 
@@ -56,7 +56,7 @@ class ModuleERT(unittest.TestCase):
         if make:
             command = ['make', '--no-print-directory', 'check-gnosis-agent-romacs', *args]
         else:
-            command = [sys.executable, str(ROOT / 'tools/test-ert'),
+            command = [sys.executable, str(ROOT / 'tools/test'), 'ert',
                        '--file', str(self.fixture), *args]
         return subprocess.run(command, cwd=cwd, env=env, capture_output=True,
                               text=True, timeout=run_timeout)
@@ -201,7 +201,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
 
     def test_focused_plan_needs_no_host_and_refuses_partial_selection(self):
         suite = 'test/romacs/lisp/line-move-tests.el'
-        command = [sys.executable, '-IB', 'tools/test-ert', '--plan', '--related', suite,
+        command = [sys.executable, '-IB', 'tools/test', 'ert', '--plan', '--related', suite,
                    '--binary', str(self.home / 'absent')]
         env = dict(os.environ, MODULE='', TEST_FILES='')
         def plan(*extra):
@@ -218,7 +218,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
     def test_focused_pass_does_not_cover_a_skipped_or_filtered_suite(self):
         native = 'test/packages/keymap-popup/keymap-popup-native-tests.el'
         batch = 'test/romacs/lisp/frame-batch-tests.el'
-        command = [sys.executable, '-IB', 'tools/test-ert', '--related', native,
+        command = [sys.executable, '-IB', 'tools/test', 'ert', '--related', native,
                    '--related', batch, '--binary', str(self.binary), '--store', self.store]
         env = dict(os.environ, MODULE='', TEST_FILES='')
         for selector in ('t', '"^frame-batch-"'):
@@ -231,7 +231,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
 
     def test_another_suites_test_does_not_cover_an_edited_suite(self):
         suite = 'test/romacs/lisp/romacs-buffer-switch-parity-tests.el'
-        command = [sys.executable, '-IB', 'tools/test-ert', '--binary', str(self.binary),
+        command = [sys.executable, '-IB', 'tools/test', 'ert', '--binary', str(self.binary),
                    '--store', self.store, '--selector', 'romacs-buffer-switch-dedicated-nil']
         for mode in ('--file', '--related'):
             with self.subTest(mode=mode):
@@ -245,14 +245,13 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
                     self.assertIn(f'no related test bodies completed for {suite}', result.stderr)
 
     def test_focused_suite_follows_fixture_users(self):
-        command = [sys.executable, '-IB', 'tools/test-ert', '--plan', '--related',
+        command = [sys.executable, '-IB', 'tools/test', 'ert', '--plan', '--related',
                    'test/romacs/lisp/romacs-agent-log-tests.el']
         result = subprocess.run(command, cwd=ROOT, env=dict(os.environ, MODULE='', TEST_FILES=''),
                                 capture_output=True, text=True, check=True)
         self.assertIn('test/romacs/lisp/romacs-agent-log-width-tests.el', result.stdout.splitlines())
 
     def test_related_distinguishes_groups_states_faces_and_aliases(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         lisp, tests = self.home / 'lisp', self.home / 'test'
         lisp.mkdir()
         tests.mkdir()
@@ -280,16 +279,15 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
             (pcase-let ((`(,error) nil)) (list error)))
             (provide 'helper)""")
         (tests / 'unrelated.el').write_text("(require 'helper) (ert-deftest unrelated () (should t))")
-        matches = runner['impact'].ert_suites([source], lisp, [tests])
+        matches = ert.impact.ert_suites([source], lisp, [tests])
         self.assertEqual(matches[source], {tests / f'{name}.el' for name in forms})
 
     def test_changed_uses_the_same_ert_roots_as_quick(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         suite = 'test/romacs/lisp/line-move-tests.el'
         paths = [suite, 'test/romacs/other.el', 'test/packages.el']
         args = unittest.mock.Mock(changed=True, base='beta', transitive=False)
-        with patch.object(runner['impact'], 'changed', return_value=paths):
-            files, coverage = runner['focused'](args)
+        with patch.object(ert.impact, 'changed', return_value=paths):
+            files, coverage = ert.focused(args)
         self.assertEqual(files, [ROOT / suite])
         self.assertEqual(coverage, {ROOT / suite: {ROOT / suite}})
 
@@ -308,15 +306,14 @@ with open({str(record)!r}, 'a') as runs:
                          [[str(ROOT), str(ROOT / 'lisp')]] * 3, 'two world builds tried, then the file')
 
     def test_list_finds_packages_and_library_patterns(self):
-        result = subprocess.run([sys.executable, '-IB', 'tools/test-ert', '--list'], cwd=ROOT,
+        result = subprocess.run([sys.executable, '-IB', 'tools/test', 'ert', '--list'], cwd=ROOT,
                                 capture_output=True, text=True, check=True)
         names = result.stdout.splitlines()
         self.assertEqual(names, sorted(set(names)))
         self.assertTrue({'gnosis', 'romacs-agent-log-attach'} <= set(names))
 
     def test_unknown_module_and_budget_refuse(self):
-        select = runpy.run_path(str(ROOT / 'tools/test-ert'))
-        self.assertEqual(select['module_suites']('unknown-module', select['directories'](ROOT)), [])
+        self.assertEqual(ert.module_suites('unknown-module', ert.directories(ROOT)), [])
         for timeout in ['0', 'nan', 'inf']:
             self.assertNotEqual(self.invoke('--timeout', timeout).returncode, 0)
 
@@ -332,7 +329,7 @@ with open({str(record)!r}, 'a') as runs:
 (ert-deftest fixture-unstable () :tags '(:unstable) (should nil))
 """)
         env = dict(os.environ, SELECTOR='', ROMACS_TEST_BINARY=str(self.binary), ROMACS_TEST_STORE=self.store)
-        command = [sys.executable, str(ROOT / 'tools/test-ert'), '--file', str(self.fixture)]
+        command = [sys.executable, str(ROOT / 'tools/test'), 'ert', '--file', str(self.fixture)]
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=240)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('selected=1 started=1 completed=1 passed=1', result.stdout)
@@ -371,7 +368,7 @@ with open({str(record)!r}, 'a') as runs:
                     self.assertIn('selected=2 started=2 completed=2 passed=2', result.stdout)
 
     def run_consumer(self, selector):
-        """The runner, a suite alone in a tree of its own, and its result under SELECTOR. It
+        """A suite alone in a tree of its own and its result under SELECTOR. It
         requires another suite of that tree and loads a helper file outside it."""
         home = self.home.resolve()
         (home / 'tree').mkdir()
@@ -382,19 +379,17 @@ with open({str(record)!r}, 'a') as runs:
 (load {json.dumps(str(helper))} nil t t)
 (ert-deftest own-test () (should t))
 """)
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
-        run = runner['run_files']
         args = SimpleNamespace(store=Path(self.store), selector=selector, timeout=120, compiled=False,
                                jobs=1, logs=None)
         # As `main' does: the host starts on this checkout's Lisp.
         pins = dict(ROMACS_LISP_DIR=str(ROOT / 'lisp'), ROMACS_RUNTIME_ROOT=str(ROOT))
-        with patch.dict(run.__globals__, SUITES=(home / 'tree',)), patch.dict(os.environ, pins):
-            result, = run(args, [consumer], self.binary, [], lambda: False)
-        return runner, consumer, result
+        with patch.object(ert, 'suite_roots', return_value=(home / 'tree',)), patch.dict(os.environ, pins):
+            result, = ert.run_files(args, [consumer], self.binary, [], lambda: False)
+        return consumer, result
 
     def test_a_file_alone_leaves_a_required_suite_of_the_tree_to_its_own_run(self):
         # The mail suites require one another: one of 12 tests ran 202.
-        _, _, result = self.run_consumer('t')
+        _, result = self.run_consumer('t')
         self.assertEqual((result['status'], result['selected'], result['passed']), ('pass', 2, 2), result['output'])
 
     def test_a_suite_of_the_tree_loaded_through_a_link_is_left_to_its_own_run(self):
@@ -410,11 +405,11 @@ with open({str(record)!r}, 'a') as runs:
                 self.assertIn(f'selected={selected} ', result.stdout)
 
     def test_only_a_helpers_results_do_not_cover_an_edited_suite(self):
-        runner, consumer, result = self.run_consumer('helper-test')
+        consumer, result = self.run_consumer('helper-test')
         self.assertEqual((result['status'], result['passed']), ('pass', 1), result['output'])
         for coverage, status in (({}, 0), ({consumer: {consumer}}, 2)):
             with self.subTest(status=status), patch('sys.stderr', new_callable=io.StringIO) as said:
-                self.assertEqual(runner['summarize']([result], coverage, time.monotonic()), status)
+                self.assertEqual(ert.summarize([result], coverage, time.monotonic()), status)
                 self.assertEqual(str(consumer) in said.getvalue(), bool(status))
 
     def test_an_imported_failure_counts_once_in_its_defining_file(self):
@@ -432,15 +427,14 @@ with open({str(record)!r}, 'a') as runs:
         self.assertRegex(result.stdout, r'PASS +\S*tests\.el  1/1')
 
     def test_every_file_shares_one_selector_and_inventory(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         files = [self.home / f'{n}-tests.el' for n in range(600)]
-        alone = runner['write_inventory'](files[:1], self.home).read_text()
+        alone = ert.write_inventory(files[:1], self.home).read_text()
         for suite in (files[0], ROOT / 'test/romacs/lisp/mail/romacs-mail-tests.el'):
             self.assertIn(json.dumps(str(suite)), alone, 'one file alone leaves the tree\'s suites to theirs')
-        inventory = runner['write_inventory'](files, self.home)
-        selector = runner['suite_selector']('t')
+        inventory = ert.write_inventory(files, self.home)
+        selector = ert.suite_selector('t')
         self.assertNotIn(str(files[0]), selector)
-        sizes = {len(runner['driver'](p, selector, inventory)) for p in files[:10]}
+        sizes = {len(ert.driver(p, selector, inventory)) for p in files[:10]}
         self.assertEqual(len(sizes), 1)
 
     def test_run_has_a_short_private_runtime_directory_even_on_failure(self):
@@ -471,7 +465,6 @@ raise SystemExit(1)
         self.assertFalse(runtime.exists())
 
     def test_runtime_directory_falls_back_when_run_user_is_read_only(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         create = tempfile.TemporaryDirectory
         parent = f'/run/user/{os.getuid()}'
 
@@ -481,7 +474,7 @@ raise SystemExit(1)
             return create(prefix=prefix, dir=dir)
 
         with patch.object(tempfile, 'TemporaryDirectory', side_effect=mkdir) as make:
-            with runner['runtime_directory']() as name:
+            with ert.runtime_directory() as name:
                 runtime = Path(name)
                 self.assertEqual(runtime.parent, Path('/tmp'))
                 self.assertEqual(runtime.stat().st_mode & 0o777, 0o700)
@@ -509,7 +502,7 @@ record.with_suffix('.new').rename(record)
 signal.pause()
 ''')
         fake.chmod(0o700)
-        command = [sys.executable, str(ROOT / 'tools/test-ert'), '--file', str(self.fixture),
+        command = [sys.executable, str(ROOT / 'tools/test'), 'ert', '--file', str(self.fixture),
                    '--binary', str(fake), '--store', str(self.home / 'store'), '--timeout', '120']
         env = dict(os.environ, TMPDIR=str(self.home), XDG_RUNTIME_DIR=str(self.home))
         with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -606,48 +599,45 @@ signal.pause()
                 self.assertIn('incomplete=1', result.stdout)
 
     def test_interruption_during_suite_setup_leaves_no_result_or_log(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
-        inventory = runner['write_inventory']([self.fixture], self.home)
+        inventory = ert.write_inventory([self.fixture], self.home)
         interrupted = (self.home / 'driver.el').exists
         with (patch.object(tempfile, 'TemporaryDirectory', return_value=nullcontext(self.home)),
               patch.object(subprocess, 'Popen') as spawn):
-            result = runner['run_suite'](self.fixture, "'t", inventory, self.binary, 120, [], None, [],
-                                         str(self.home), False, interrupted)
+            result = ert.run_suite(self.fixture, "'t", inventory, self.binary, 120, [], None, [],
+                                   str(self.home), False, interrupted)
         self.assertTrue(interrupted())
         spawn.assert_not_called()
         self.assertIsNone(result, 'queued suite reported after interruption')
         self.assertFalse((self.home / 'output').exists())
 
     def test_interrupted_silent_host_is_incomplete(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
-        inventory = runner['write_inventory']([self.fixture], self.home)
+        inventory = ert.write_inventory([self.fixture], self.home)
         with patch.object(subprocess, 'Popen') as spawn:
             spawn.return_value.returncode = None
-            result = runner['run_suite'](self.fixture, "'t", inventory, self.binary, 120, [], None, [],
-                                         str(self.home), False, lambda: spawn.called)
+            result = ert.run_suite(self.fixture, "'t", inventory, self.binary, 120, [], None, [],
+                                   str(self.home), False, lambda: spawn.called)
         self.assertEqual(result['status'], 'incomplete')
         self.assertEqual(result['reason'], 'interrupted')
         self.assertEqual(result['output'], '')
 
     def test_parallel_suites_start_large_first_and_report_in_input_order(self):
-        run = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_files']
         args = SimpleNamespace(store=self.home, selector='t', timeout=120, compiled=False, jobs=2, logs=None)
         files = [self.home / name for name in ('a.el', 'b.el', 'c.el')]
         for path, size in zip(files, (1, 5, 5)):
             path.write_text(' ' * size)
         submitted, reported = [], []
-        executor = run.__globals__['ThreadPoolExecutor']
+        executor = ert.ThreadPoolExecutor
         submit = executor.submit
 
         def record(pool, fn, path, *args):
             submitted.append(path)
             return submit(pool, fn, path, *args)
 
-        with patch.object(executor, 'submit', record), patch.dict(
-                run.__globals__, prepared_store=lambda *a: nullcontext((None, [], 'fixture')),
+        with patch.object(executor, 'submit', record), patch.multiple(
+                ert, prepared_store=lambda *a: nullcontext((None, [], 'fixture')),
                 run_suite=lambda path, *a: dict(path=path, status='pass'),
                 report=lambda result, logs: reported.append(result['path'])):
-            results = run(args, files, self.binary, [], lambda: False)
+            results = ert.run_files(args, files, self.binary, [], lambda: False)
         self.assertEqual(submitted, [files[1], files[2], files[0]])
         self.assertEqual(reported, files)
         self.assertEqual([result['path'] for result in results], files)
@@ -660,7 +650,7 @@ signal.pause()
         self.fixture.write_text(f"""(ert-deftest before () (should t))
 (ert-deftest interrupted () (write-region "ready" nil {json.dumps(str(ready))}) (sleep-for 120))
 (ert-deftest remaining () (should t))""")
-        command = [sys.executable, str(ROOT / 'tools/test-ert'), '--binary', str(self.binary),
+        command = [sys.executable, str(ROOT / 'tools/test'), 'ert', '--binary', str(self.binary),
                    '--file', str(first), '--file', str(self.fixture), '--file', str(queued),
                    '--selector', 't', '--jobs', '1',
                    '--store', self.store, '--logs', str(logs), '--timeout', '120']
@@ -717,7 +707,7 @@ signal.pause()
             self.assertIn(f'"event":"started","test":"{name}"', said)
 
     def test_empty_requires_a_complete_zero_report_and_clean_exit(self):
-        verdict = runpy.run_path(str(ROOT / 'tools/test-ert'))['verdict']
+        verdict = ert.verdict
         selected = 'ERT-SCOREBOARD {"event":"selected","names":[]}\n'
         summary = 'Ran 0 tests, 0 results as expected, 0 unexpected (date, 0.001 sec)\n'
         terminal = 'ERT-SCOREBOARD {"event":"empty"}\n'
@@ -732,8 +722,7 @@ signal.pause()
                 self.assertEqual(verdict(output, status)['status'], 'incomplete')
 
     def test_default_covers_packages_and_loose_and_nested_editor_suites_once(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
-        files = runner['all_suites']()
+        files = ert.all_suites()
         self.assertEqual(len(files), len(set(files)))
         self.assertIn(ROOT / 'test/packages/gnosis/gnosis-test-demo.el', files)
         self.assertIn(ROOT / 'test/romacs/lisp/edit-loops-tests.el', files)
@@ -741,20 +730,18 @@ signal.pause()
         self.assertNotIn(ROOT / 'test/romacs/lisp/romacs-agent-test-stored.el', files)
 
     def test_package_selection_keeps_suites_and_leaves_support_to_require(self):
-        select = runpy.run_path(str(ROOT / 'tools/test-ert'))
-        evil = select['module_suites']('evil', select['directories'](ROOT))
+        evil = ert.module_suites('evil', ert.directories(ROOT))
         self.assertEqual([path.name for path in evil], ['evil-editing-tests.el'])
-        names = {path.name for path in select['module_suites']('gnosis', select['directories'](ROOT))}
+        names = {path.name for path in ert.module_suites('gnosis', ert.directories(ROOT))}
         self.assertIn('gnosis-test-agent-romacs.el', names)
         self.assertIn('gnosis-test-demo.el', names)
         self.assertFalse(names & {'gnosis-test-db.el', 'gnosis-test-helpers.el',
                                   'gnosis-test-schema-v8.el'})
 
     def test_the_tree_lisp_follows_the_host_and_other_directories_lead(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
-        bases = runner['directories'](ROOT)
+        bases = ert.directories(ROOT)
         external, suite = self.home / 'pkg', ROOT / 'test/packages/gnosis'
-        switches = runner['load_switches']([*bases, external, suite])
+        switches = ert.load_switches([*bases, external, suite])
         self.assertEqual(switches[0::2], ['-L'] * (len(bases) + 2))
         self.assertEqual(switches[1::2], [os.pathsep + str(d) for d in bases] + [str(external), str(suite)])
         self.assertIn(ROOT / 'lisp/elisp', bases, 'GNU-derived libraries share directories with Romacs\'s')
@@ -805,11 +792,10 @@ if {builds!r} and '--world-build' in sys.argv:
         self.assertEqual(run[2:4], ['-Q', '--batch'])
 
     def test_runtime_root_is_implicit_for_local_builds_and_explicit_for_reused_hosts(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         for binary, expected in [(ROOT / 'target/gate/romacs-vm-gui', None),
                                  (self.home / 'external', str(ROOT))]:
             with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {}, clear=True):
-                env = runner['host_environment'](Path(home), home, binary, self.home)
+                env = ert.host_environment(Path(home), home, binary, self.home)
                 self.assertEqual(env.get('ROMACS_RUNTIME_ROOT'), expected)
                 self.assertEqual(env['ROMACS_LISP_DIR'], str(ROOT / 'lisp'))
 
@@ -973,7 +959,7 @@ ERT-SCOREBOARD {"event":"done"}
         """A host that builds no world, and for a file says SAID after a failed test's report."""
         (self.home / 'said').write_text(f'{said}\n{self.REPORT}')
         return self.script(self.bin / name, f"""case "$*" in *--world-build*) exit 1;; esac
-echo ran >> '{self.ran}'
+echo "${{ROMACS_MAIL_PROGRAM-unset}}" >> '{self.ran}'
 cat '{self.home / 'said'}'
 exit 1""")
 
@@ -987,17 +973,17 @@ exit 1""")
         for name in ('romacs-agent-host', 'romacs-mcp'):
             self.script(directory / name, '[ "$*" = --clear-sockets ]')
 
-    def invoke(self, binary, suite, *args):
-        command = [sys.executable, str(ROOT / 'tools/test-ert'), '--binary', str(binary), '--file', str(suite),
+    def invoke(self, binary, suite, *args, **settings):
+        command = [sys.executable, str(ROOT / 'tools/test'), 'ert', '--binary', str(binary), '--file', str(suite),
                    '--store', str(self.home / 'store'), *args]
-        env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES', 'SELECTOR')}
-        env['PATH'] = str(self.path)
+        env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES', 'SELECTOR', 'ROMACS_MAIL_PROGRAM')}
+        env.update(settings, PATH=str(self.path))
         return subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
 
-    def assert_refused(self, result, why):
+    def assert_refused(self, result, why, package='romacs-mcp'):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn(why, result.stderr)
-        self.assertIn('cargo build --locked --profile gate -p romacs-mcp --bins', result.stderr)
+        self.assertIn(f'cargo build --locked --profile gate -p {package} --bins', result.stderr)
         self.assertFalse(self.ran.exists(), 'a suite ran without its companion')
 
     def assert_ran(self, result):
@@ -1028,6 +1014,30 @@ exit 1""")
         self.companions(self.path)
         self.assert_ran(self.invoke(self.host(), self.suite('romacs-agent-marks-reap-tests.el')))
 
+    def test_a_mail_suite_takes_the_helper_beside_the_host_or_named_but_none_on_path(self):
+        host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
+        installed = self.script(self.path / 'romacs-mail', 'exit 0')
+        for name in ('romacs-mail-cut-tests.el', 'romacs-mail-place-window-tests.el', 'romacs-mail-show-tests.el'):
+            self.assert_refused(self.invoke(host, self.suite(name)), 'romacs-mail is neither beside', 'romacs-mail')
+        self.assert_refused(self.invoke(host, suite), 'romacs-mail is neither beside', 'romacs-mail')
+        self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=str(installed)))
+        self.script(self.bin / 'romacs-mail', 'exit 0')
+        self.assert_ran(self.invoke(host, suite))
+
+    def test_a_mail_suite_is_given_the_helper_that_was_checked(self):
+        host, suite = self.host(), self.suite('romacs-mail-seen-tests.el')
+        self.assert_refused(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=''), 'romacs-mail is neither beside', 'romacs-mail')
+        decoy = self.script(self.bin / 'romacs-mail', 'exit 1')
+        for bad, test in ((self.path, 't'), (self.bin / 'missing/../romacs-mail', 'a'), (f'{decoy}/', 't'), (f'{decoy}/.', 'a')):
+            self.assert_refused(self.invoke(host, suite, '--selector', test, ROMACS_MAIL_PROGRAM=str(bad)), f'{bad}, which is no', 'romacs-mail')
+        named = self.script(self.home / 'romacs-mail', 'exit 0').resolve()
+        (self.bin / 'current').symlink_to(self.path)
+        for setting in (os.path.relpath(named, ROOT), str(self.bin / 'current/../romacs-mail'), ''):
+            with self.subTest(setting=setting):
+                self.assert_ran(self.invoke(host, suite, ROMACS_MAIL_PROGRAM=setting))
+                self.assertEqual(self.ran.read_text().splitlines(), [str(named) if setting else 'unset'])
+            self.ran.unlink(missing_ok=True)
+
     def test_tests_named_by_a_selector_run_without_a_companion(self):
         # One of them is of a build that lacks it.
         host, suite = self.host(), self.suite('romacs-agent-launch-tests.el')
@@ -1036,7 +1046,7 @@ exit 1""")
         self.assert_ran(self.invoke(host, suite, '--selector', 'romacs-agent-launch-a-missing-companion-is-an-error'))
 
     def test_the_rebuild_names_the_profile_the_host_was_built_with(self):
-        rebuild = runpy.run_path(str(ROOT / 'tools/test-ert'))['companion_rebuild']
+        rebuild = ert.companion_rebuild
         for built, profile in (('debug', 'dev'), ('gate', 'gate'), ('release-dist', 'release-dist'),
                                ('release-pgo', 'release-pgo'), ('profiling', 'profiling'), ('bin', 'PROFILE')):
             self.assertIn(f'--profile {profile} ', rebuild(Path('/target', built, 'romacs-vm-gui')))
@@ -1063,7 +1073,7 @@ exit 1""")
 
     def test_a_home_that_takes_no_more_is_incomplete_whatever_the_host_said(self):
         # Its output is in that HOME too: cut short, it need not say why.
-        fault = runpy.run_path(str(ROOT / 'tools/test-ert'))['storage_fault']
+        fault = ert.storage_fault
         suite = self.suite(text=self.FULL[0])
         self.assertIsNone(fault(suite, '', self.home))
         for number, caught in ((errno.ENOSPC, True), (errno.EDQUOT, True), (errno.EACCES, False)):
@@ -1072,7 +1082,7 @@ exit 1""")
                 self.assertEqual(fault(suite, '', self.home), os.strerror(number) if caught else None)
 
     def test_asking_a_home_for_space_writes_through_no_link_in_it(self):
-        fault = runpy.run_path(str(ROOT / 'tools/test-ert'))['storage_fault']
+        fault = ert.storage_fault
         home, kept = self.home / 'suite-home', self.home / 'kept'
         home.mkdir()
         kept.write_text('kept')
@@ -1082,7 +1092,6 @@ exit 1""")
         self.assertEqual([p.name for p in home.iterdir()], ['space'])
 
     def test_no_storage_for_the_logs_is_incomplete(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         logs, mkdir = self.home / 'logs', Path.mkdir
 
         def full(path, *args, **kwargs):
@@ -1090,29 +1099,28 @@ exit 1""")
                 raise OSError(errno.EDQUOT, os.strerror(errno.EDQUOT), str(path))
             mkdir(path, *args, **kwargs)
 
-        argv = ['test-ert', '--binary', str(self.host()), '--file', str(self.suite()), '--logs', str(logs)]
-        with (patch.object(sys, 'argv', argv), patch.dict(os.environ), patch.object(Path, 'mkdir', full),
+        argv = ['--binary', str(self.host()), '--file', str(self.suite()), '--logs', str(logs)]
+        with (patch.dict(os.environ), patch.object(Path, 'mkdir', full),
               patch('sys.stdout', io.StringIO()), patch('sys.stderr', new_callable=io.StringIO) as said):
-            self.assertEqual(runner['main'](lambda: None), 2)
+            self.assertEqual(ert.main(argv), 2)
         self.assertRegex(said.getvalue(), f'ERT incomplete: .*Disk quota exceeded.*free space in {logs}')
 
     def test_a_runner_out_of_storage_is_incomplete(self):
-        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         suite, host = self.suite(), self.host()
         run = (suite, "'t", self.home / 'suites.eld', host, 60, [], None, [], str(self.home), False, lambda: None)
-        argv = ['test-ert', '--binary', str(host), '--file', str(suite), '--store', str(self.home / 'store')]
+        argv = ['--binary', str(host), '--file', str(suite), '--store', str(self.home / 'store')]
         for number in (errno.ENOSPC, errno.EDQUOT):
             full = OSError(number, os.strerror(number))
             with self.subTest(number=number), patch.object(tempfile, 'TemporaryDirectory', side_effect=full):
-                result = runner['run_suite'](*run)
+                result = ert.run_suite(*run)
                 self.assertEqual((result['status'], result['path']), ('incomplete', suite))
                 self.assertRegex(result['reason'], f'{os.strerror(number)}.*TMPDIR=/var/tmp')
-                with (patch.object(sys, 'argv', argv), patch.dict(os.environ), patch('sys.stdout', io.StringIO()),
+                with (patch.dict(os.environ), patch('sys.stdout', io.StringIO()),
                       patch('sys.stderr', new_callable=io.StringIO) as said):
-                    self.assertEqual(runner['main'](lambda: None), 2)
+                    self.assertEqual(ert.main(argv), 2)
                 self.assertRegex(said.getvalue(), f'ERT incomplete: .*{os.strerror(number)}.*TMPDIR=/var/tmp')
         with patch.object(tempfile, 'TemporaryDirectory', side_effect=PermissionError(errno.EACCES, 'no')):
-            self.assertRaises(PermissionError, runner['run_suite'], *run)
+            self.assertRaises(PermissionError, ert.run_suite, *run)
 
 
 if __name__ == '__main__':

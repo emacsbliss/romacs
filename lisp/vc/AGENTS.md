@@ -48,7 +48,7 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
 - `test/romacs/lisp/vc-*-tests.el`: parsers on fixture strings; each
   user-facing command on real git in a temp repo, HOME and
   GIT_CONFIG_GLOBAL at scratch files, signing off.  Fakes keep arity.
-- `python3 tools/test-ert --binary ROMACS --file FILE`.
+- `tools/test ert --binary ROMACS --file FILE`.
 
 ## Traps and UI
 

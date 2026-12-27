@@ -6,9 +6,6 @@ use romacs_display_protocol::frame_glyphs::TextBlock;
 /// The glyphs of a window with the page, `(CHAR LEFT TOP RIGHT BOTTOM)`, and its boxes.
 type Shown = (Vec<(char, [f32; 4])>, Vec<TextBlock>);
 
-/// The glyphs of a window with tiles, and where its cards are.
-type Tiled = (Vec<(char, [f32; 4])>, Vec<romacs_display_protocol::types::Rect>);
-
 /// A page of more chips than are one line of its buffer, all in sight in the
 /// frame's one window: it has lines of 64.
 fn chips() -> Hosted {
@@ -89,57 +86,5 @@ fn chips_have_the_scale_s_room_on_all_sides_selected_or_not() {
         let (selection, chips): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.selected.is_some());
         assert_eq!(selection.len(), 1);
         assert!(chips.iter().any(|chip| chip.bounds == selection[0].bounds), "{:?} is not a chip's", selection[0].bounds);
-    }
-}
-
-/// A page with a section of cards and one of links, as `(KEY COUNT)`, in a
-/// window of 558 pixels beside one of 1,212.
-fn tiles() -> Hosted {
-    let mut h = hosted_with(Some((1770, 2400)));
-    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
-    assert!(h.vm.open_display());
-    h.eval(r#"(progn (require 'romacs-page) (delete-other-windows) (romacs-page-mode)
-      (setq mode-line-format nil)
-      (modify-frame-parameters nil '((left-fringe . 0) (right-fringe . 0) (right-divider-width . 0)))
-      (setq window-resize-pixelwise t)
-      (set-window-buffer (split-window nil 558 t t) (current-buffer))
-      (romacs-page-show (list
-        (romacs-page-section 'paths "Paths" 'cards (mapcar (lambda (n)
-          (romacs-page-item n (if (= n 2) (make-string 200 ?ω) (format "Path %d" n)) :note (unless (= n 3) "xx") :progress (and (= n 1) 0.4))) '(1 2 3)))
-        (romacs-page-section 'names "Names" 'links (mapcar (lambda (n) (romacs-page-item n (format "x%dx" n) :note "12")) (number-sequence 1 23))
-                             :count 400 :more 'all))))"#);
-    h
-}
-
-/// Defects: a window has the columns of the other, or of the frame; a card is
-/// higher than its neighbours, or lower as it has no note; a selection moves
-/// a word, is no tile's box, or shows on another tile too.
-#[test]
-fn each_window_has_its_own_columns_of_tiles_and_a_selection_moves_nothing() {
-    let mut h = tiles();
-    assert_eq!(h.eval("(sort (mapcar (lambda (w) (window-body-width w t)) (window-list)))"), "(558 1212)");
-    let mut first = None;
-    for (key, at) in [("paths", 1), ("paths", 2), ("paths", 3), ("names", 1), ("names", 23)] {
-        h.eval(&format!("(progn (romacs-page-goto '{key} {at}) (dolist (window (window-list)) (set-window-point window (point)) (set-window-start window 1)) (romacs-list-highlight))"));
-        let windows = shown(&mut h);
-        assert_eq!(windows.len(), 2);
-        let still: Vec<_> = windows.into_iter().map(|(glyphs, blocks)| {
-            let (selection, cards): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.selected.is_some());
-            let cards: Vec<_> = cards.iter().map(|block| block.bounds).collect();
-            assert_eq!(cards.len(), 3);
-            // What does not divide by three is the last one's.
-            assert!(cards.iter().all(|card| (card.width - cards[0].width).abs() <= 1.0 && card.height.to_bits() == cards[0].height.to_bits()), "{cards:?}");
-            let [selected] = selection[..] else { panic!("{} selections", selection.len()) };
-            if key == "paths" { assert_eq!(selected.bounds, cards[at - 1]) }
-            else {
-                let [left, _, right, _] = room(&selected, &glyphs);
-                assert!(left >= 8.0 && right >= 8.0, "{left} {right} beside link {at}");
-            }
-            (glyphs, cards)
-        }).collect();
-        let columns = |of: &dyn Fn(&Tiled) -> Vec<f32>| still.iter().map(|window| { let mut at = of(window); at.sort_by(f32::total_cmp); at.dedup(); at.len() }).collect::<Vec<_>>();
-        assert_eq!(columns(&|(_, cards)| cards.iter().map(|card| card.x).collect()).into_iter().collect::<std::collections::BTreeSet<_>>(), [1, 3].into());
-        if let Some(first) = &first { assert_eq!(&still, first, "{key} {at} selected moves nothing"); }
-        first.get_or_insert(still);
     }
 }

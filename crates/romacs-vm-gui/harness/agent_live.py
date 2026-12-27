@@ -113,7 +113,7 @@ import zlib
 
 import agent_runner
 import parity_live
-from agent_tour import (OPENED_PAGE, REFUSED_IN_TOUR, RELAY_ONLY, TREE, browser_ready,
+from agent_tour import (OPENED_PAGE, REFUSED_IN_TOUR, RELAY_ONLY, RESEARCH, TREE, browser_ready,
                         browser_tour, missing_tools, tour, tour_pdf, tour_web)
 from romacs_mcp_client import RomacsMcp
 import server_live
@@ -1073,13 +1073,15 @@ def tools(args, base):
         sid = a.start('say ready')
         a.idle(sid)
         steps = tour(a.work, {'task': 'review this', 'target': {'provider': 'codex'}})
-        task_id = page_id = None
+        task_id = page_id = research_id = None
         results = []
         for tool, arguments, _ in steps:
             if 'taskId' in arguments:
                 arguments = {**arguments, 'taskId': task_id}
             if arguments.get('page') == OPENED_PAGE:
                 arguments = {**arguments, 'page': page_id}
+            if tool == 'romacs_research_read':
+                arguments = {'id': research_id}
             # No instance: it is optional, and the tour shows each tool works without one.
             a.send(sid, f'call {tool} ' + json.dumps(arguments))
             a.idle(sid, 60)
@@ -1088,6 +1090,8 @@ def tools(args, base):
             results.append((call['tool'], call['text'], call['error']))
             if tool == 'romacs_delegate_task':
                 task_id = json.loads(call['text'])['taskId']
+            if tool == 'romacs_research_record' and not call['error']:
+                research_id = json.loads(call['text'])['id']
             if tool == 'browser_open' and not call['error']:
                 page_id = json.loads(call['text'])['page']
         checked = {tool: (name == tool and bool(error) == (tool in REFUSED_IN_TOUR) and check(text))
@@ -2552,8 +2556,10 @@ def mcp_tour(args, base):
             book.write_bytes(tour_pdf())
             relay = {
                 **RELAY_ONLY,
+                'romacs_task_messages': ({}, False, '"messages"'),
+                **{name: (arguments, True, 'Project research requires a loaded agent session')
+                   for name, arguments in RESEARCH.items()},
                 'romacs_attach': ({'paths': []}, True, 'reply: you are none'),
-                'romacs_dev_check': ({'worktree': str(a.work)}, True, f'No tools/dev-check under {a.work}/:'),
             }
             plan = {
                 'romacs_identity': {}, 'romacs_help': {}, 'romacs_observe': {}, 'romacs_context': {},
@@ -2579,6 +2585,7 @@ def mcp_tour(args, base):
                 'romacs_task_list': {}, 'romacs_lint': {'code': '(car)', 'image': ['car']},
                 'romacs_live_update': {'files': [str(a.work / 'tour-live.el')], 'plan': True},
                 'romacs_live_test': {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
+                'romacs_dev_check': {'worktree': str(a.work)},
                 'romacs_usage_query': {}, 'romacs_dev_guide': {}, 'romacs_limits': {}, 'romacs_orchestration_issues': {},
                 'romacs_task_adopt': {'taskId': 'tour'}, 'romacs_task_answer': {'taskId': 'tour', 'requestId': 'tour'},
                 'romacs_task_renew': {}, 'romacs_task_objective': {'objective': 'tour'}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
@@ -2638,6 +2645,8 @@ def mcp_tour(args, base):
         friend = '*-jabber-chat-friend@example.org*'
         checked = {name: name in answered and (name in errors) == refused and expected in answered[name]
                    for name, (_, refused, expected) in relay.items()}
+        checked['romacs_dev_check'] = ('romacs_dev_check' in errors
+                                       and answered['romacs_dev_check'].startswith(f'No tools/test under {a.work}/:'))
         if url:
             for name, _, check in web:
                 checked[name] = name in answered and name not in errors and check(answered[name])
@@ -3722,7 +3731,8 @@ def real(args, base):
         steps = tour(a.work, {'task': REVIEW, 'target': target})
         plan = '\n'.join(f'{n}. {tool} {json.dumps(arguments)}' for n, (tool, arguments, _) in enumerate(steps, 1))
         sid = a.start('Using only the romacs MCP tools, make these calls in this order, each exactly once, '
-                      'with exactly these arguments (fill a taskId from the delegate call\'s reply, a page from browser_open\'s); do not stop '
+                      'with exactly these arguments (fill a taskId from the delegate call\'s reply, a page from browser_open\'s, '
+                      'a research id from romacs_research_record\'s); do not stop '
                       'at an error. Then reply DONE.\n' + plan)
 
         def allow():

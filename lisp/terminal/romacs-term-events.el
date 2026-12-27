@@ -214,10 +214,17 @@ An error it reported stays, and so does that it was done."
       (when (romacs-term--live-session-p buffer)
         (romacs-term--apply-sideband buffer props)))))
 
+(defun romacs-term--deliver (entries)
+  "Deliver ENTRIES in order.  One left early still lets the rest be delivered."
+  (unwind-protect
+      (while entries
+        (let ((entry (pop entries)))
+          (romacs-term--apply-event (car entry) (cdr entry))))
+    (when entries (romacs-term--deliver entries))))
+
 (defun romacs-term--on-events ()
   "Drain and dispatch pending native metadata events for all terminals."
-  (dolist (entry (romacs--term-drain-events))
-    (romacs-term--apply-event (car entry) (cdr entry))))
+  (romacs-term--deliver (romacs--term-drain-events)))
 
 ;;;; Mode-line cue
 

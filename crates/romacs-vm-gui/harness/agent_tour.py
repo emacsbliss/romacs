@@ -30,7 +30,7 @@ RELAY_ONLY = {
 }
 
 # A restart ends the server (restart workflow).  Attaching needs a chat
-# and dev-check needs a source tree (romacs-agent-attach-tests.el and
+# and romacs_dev_check needs a source tree (romacs-agent-attach-tests.el and
 # romacs-mcp-dev-tests.el).  The relay also exercises their refusals.
 ELSEWHERE = {'romacs_restart_request', 'romacs_restart', 'romacs_attach', 'romacs_dev_check', *RELAY_ONLY}
 
@@ -54,6 +54,11 @@ def tour_pdf():
 
 # The page browser_open answers with, which the browser steps after it act on.
 OPENED_PAGE = '<the page browser_open returned>'
+RESEARCH = {
+    'romacs_research_record': {'kind': 'finding', 'text': 'Tour finding', 'evidence': 'Tour trace'},
+    'romacs_research_search': {'query': 'tour finding'},
+    'romacs_research_read': {'id': '<the id romacs_research_record returned>'},
+}
 
 
 def browser_ready():
@@ -99,6 +104,9 @@ def tour(work, delegate_target):
         ('romacs_eval', {'code': '(+ 1 2)'}, lambda t: t.strip() == '3'),
         ('romacs_help', {}, lambda t: t.startswith('core:') and 'romacs_delegate_task' in t),
         ('romacs_help', {'query': 'restart'}, lambda t: t.startswith('* Restarting') and 'romacs-restart' in t),
+        ('romacs_research_record', RESEARCH['romacs_research_record'], lambda t: '"id"' in t),
+        ('romacs_research_search', RESEARCH['romacs_research_search'], lambda t: 'Tour finding' in t),
+        ('romacs_research_read', RESEARCH['romacs_research_read'], lambda t: 'Tour trace' in t),
         ('romacs_buffer_list', {'offset': 0, 'limit': 32}, lambda t: '"notes"' in t),
         ('romacs_buffer_read', {'name': 'notes', 'start': 1, 'maxChars': 100}, lambda t: 'alpha beta' in t),
         ('romacs_buffer_edit', {'name': 'notes', 'edits': [{'start': 1, 'end': 6, 'text': 'ALPHA'}]}, lambda t: '"tick"' in t),

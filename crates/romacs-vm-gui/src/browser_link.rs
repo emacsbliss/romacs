@@ -28,6 +28,7 @@ use crate::browser_start::{self, Helper};
 pub(crate) struct Connection {
     /// The writer thread's queue; dropping it ends the thread.
     writer: Sender<Vec<u8>>,
+    pub(crate) control_version: u16,
     child: romacs_keeper::spawn::Child,
     pub(crate) cef_dir: PathBuf,
     pub(crate) cef_version: String,
@@ -50,7 +51,7 @@ pub(crate) enum Link {
     #[default]
     Idle,
     /// The service thread is starting one; the encoded requests wait, in order.
-    Starting(Vec<Vec<u8>>),
+    Starting(Vec<Wire>),
     Running(Connection),
 }
 
@@ -71,18 +72,69 @@ pub(crate) struct Owned {
 
 pub(crate) fn lock(owned: &Mutex<Owned>) -> MutexGuard<'_, Owned> { owned.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
 
+/// Keep the destination until negotiation can exclude a private page and
+/// everything already queued for it without parsing its payload again.
+pub(crate) struct Wire {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) destination: Destination,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Destination {
+    Helper,
+    PrivateOpen(u64),
+    Page(u64),
+    Close(u64),
+}
+
+fn destination(request: &Request) -> Destination {
+    match *request {
+        Request::OpenPrivate { page, .. } => Destination::PrivateOpen(page),
+        Request::Close { page } => Destination::Close(page),
+        // The opening hook sends this once per helper generation. The helper
+        // applies it globally even if the opening page does not exist.
+        Request::Call { ref method, .. } if method == "Romacs.adblock.configure" => Destination::Helper,
+        Request::Open { page, .. } | Request::Navigate { page, .. } | Request::Go { page, .. }
+        | Request::Resize { page, .. } | Request::Hidden { page, .. } | Request::Focus { page, .. }
+        | Request::Call { page, .. } | Request::Key { page, .. } | Request::Text { page, .. }
+        | Request::Mouse { page, .. } | Request::Watched { page, .. } => Destination::Page(page),
+        Request::Shutdown | Request::Display { .. } | Request::SoftwareDisplay | Request::PromptReply { .. }
+        | Request::Download { .. } | Request::PopupIds { .. } => Destination::Helper,
+    }
+}
+
+pub(crate) fn private_support(version: u16) -> Result<(), String> {
+    if version >= proto::PRIVATE_VERSION { return Ok(()) }
+    Err(format!("Browser helper control v{version} does not support private browsing. Update romacs-browser to control v{} or newer.", proto::PRIVATE_VERSION))
+}
+
+/// Strip the traffic of unsupported opens. Remember which already have a
+/// close queued so they can be released locally, too.
+pub(crate) fn exclude_private(queue: &mut Vec<Wire>) -> std::collections::BTreeMap<u64, bool> {
+    let mut refused = std::collections::BTreeMap::new();
+    queue.retain(|wire| match wire.destination {
+        Destination::Helper => true,
+        Destination::PrivateOpen(page) => { refused.insert(page, false); false }
+        Destination::Page(page) => !refused.contains_key(&page),
+        Destination::Close(page) => {
+            if let Some(closed) = refused.get_mut(&page) { *closed = true; false } else { true }
+        }
+    });
+    refused
+}
+
 /// REQUEST as one record on the wire.
 ///
 /// # Errors
 /// It is over the record limit (a huge URL or call parameters).
-pub(crate) fn wire(request: &Request) -> Result<Vec<u8>, String> {
+pub(crate) fn wire(request: &Request) -> Result<Wire, String> {
     let (kind, payload) = request.encode();
     if u32::try_from(payload.len()).map_or(true, |len| len > record::MAX_PAYLOAD) {
         return Err(format!("The browser request is {} bytes, over the {} byte limit", payload.len(), record::MAX_PAYLOAD));
     }
     let mut wire = Vec::new();
     record::encode(0, proto::CLASS, kind, &payload, &mut wire);
-    Ok(wire)
+    Ok(Wire { bytes: wire, destination: destination(request) })
 }
 
 /// What a helper let go of leaves to end: its connection, and the helper a
@@ -100,9 +152,9 @@ impl Retired {
 impl Owned {
     /// Send WIRE to the helper, or queue it behind its start. A writer that
     /// is gone means the helper is: the reader says so to the pages.
-    pub(crate) fn enqueue(&mut self, wire: Vec<u8>) -> Result<(), ()> {
+    pub(crate) fn enqueue(&mut self, wire: Wire) -> Result<(), ()> {
         match &mut self.link {
-            Link::Running(connection) => { let _ = connection.writer.send(wire); Ok(()) }
+            Link::Running(connection) => { let _ = connection.writer.send(wire.bytes); Ok(()) }
             Link::Starting(queue) => { queue.push(wire); Ok(()) }
             Link::Idle => Err(()),
         }
@@ -148,7 +200,7 @@ pub(crate) fn end(retired: Retired, owned: &Mutex<Owned>) -> bool {
         exited
     });
     let conn_exited = retired.connection.is_none_or(|Connection { writer, child, temporary, stderr_done, log, .. }| {
-        if let Ok(wire) = wire(&Request::Shutdown) { let _ = writer.send(wire); }
+        if let Ok(wire) = wire(&Request::Shutdown) { let _ = writer.send(wire.bytes); }
         drop(writer);
         let status = browser_start::end(&child, Duration::from_secs(1));
         let _ = stderr_done.recv_timeout(Duration::from_millis(200));
@@ -197,12 +249,12 @@ fn writer(stream: UnixStream) -> std::io::Result<Sender<Vec<u8>>> {
 /// HELPER, ready, as the link's connection: its writer started, and
 /// QUEUED (the requests made while it started) handed to it, in order.
 /// TEMPORARY says whether its profile is a temporary one.
-pub(crate) fn connect(helper: Helper, queued: Vec<Vec<u8>>, temporary: bool) -> Result<Connection, Box<(Helper, String)>> {
+pub(crate) fn connect(helper: Helper, queued: Vec<Wire>, temporary: bool) -> Result<Connection, Box<(Helper, String)>> {
     let stream = match helper.stream.try_clone() { Ok(stream) => stream, Err(error) => return Err(Box::new((helper, error.to_string()))) };
     let writer = match writer(stream) { Ok(writer) => writer, Err(error) => return Err(Box::new((helper, error.to_string()))) };
-    for wire in queued { let _ = writer.send(wire); }
-    let Helper { child, cef_dir, cef_version, note, headless, profile, stderr_done, log, staged, .. } = helper;
-    Ok(Connection { writer, child, cef_dir, cef_version, note, headless, temporary: temporary.then_some(profile), stderr_done, log, _staged: staged })
+    for wire in queued { let _ = writer.send(wire.bytes); }
+    let Helper { child, cef_dir, cef_version, control_version, note, headless, profile, stderr_done, log, staged, .. } = helper;
+    Ok(Connection { writer, child, cef_dir, cef_version, control_version, note, headless, temporary: temporary.then_some(profile), stderr_done, log, _staged: staged })
 }
 
 /// Ends the session's helper from wherever the session ends.

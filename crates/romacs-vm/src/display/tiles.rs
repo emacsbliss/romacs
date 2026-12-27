@@ -2,7 +2,7 @@
 //! Only the published copy loses newlines, one byte for one byte. All
 //! source ranks, including a seek from the end, come from the text store.
 use super::{Result, ShownText, Value, Vm};
-use crate::coordinates::ByteOffset;
+use crate::coordinates::{ByteOffset, CharOffset};
 use crate::properties::Key;
 use crate::store_val::store_key;
 use crate::text::{Newlines, Text};
@@ -10,12 +10,14 @@ use romacs_layout_input::{Sides, Strip, StripShape};
 use romacs_store::Dir::{Backward, Forward};
 use std::ops::Range;
 
-/// The last run in a window. Only the source boundaries and first line
-/// number survive between questions. Read the plist and geometry afresh.
+/// The last run in a window. Cache text positions only, reading the
+/// tile plist, category properties and geometry afresh for each question.
 #[derive(Clone, romacs_snapshot::Snapshot)]
 pub(super) struct Source {
     bytes: Range<usize>,
     first: usize,
+    category: Option<usize>,
+    buffer: u64,
     shows: u64,
     modified: u64,
     bounds: Range<usize>,
@@ -40,16 +42,21 @@ impl Run {
         found.last.filter(|_| found.count == n).map_or(limit, |lf| lf + 1)
     }
 
-    fn row(&self, text: &Text, at: usize) -> Range<usize> {
+    fn start(&self, text: &Text, at: usize) -> usize {
+        let limit = self.source.bytes.start;
+        if self.columns == 1 { return crate::window::line_start(text, limit, at); }
         // Rank gives the column. Find just its preceding separators.
         // Asking for the absolute line's byte would also walk unrelated
         // newlines between the chunk boundary and this strip.
         let rank = text.store_text().line_of_byte(at) - self.source.first;
         let before = rank % usize::from(self.columns);
-        let limit = self.source.bytes.start;
         let found = text.newlines_before(at, limit, before + 1);
-        let start = found.last.filter(|_| found.count > before).map_or(limit, |lf| lf + 1);
-        start..self.end(text, start)
+        found.last.filter(|_| found.count > before).map_or(limit, |lf| lf + 1)
+    }
+
+    fn row_end(&self, text: &Text, at: usize) -> usize {
+        if self.columns == 1 && text.newline_at(at) { return at + 1; }
+        self.end(text, self.start(text, at))
     }
 }
 
@@ -61,6 +68,9 @@ impl Vm {
     /// The run must start and finish at line boundaries. A partial
     /// property left by an edit does not annex unrelated characters.
     fn tile_source(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<(Source, Value)>> {
+        // `showing` can borrow a window for another buffer without
+        // changing its revision. The display id survives a moving GC.
+        let buffer_id = self.assign_busy_buffer_id(buffer).ok_or("buffer required")?;
         let text = self.shown_text(buffer)?;
         let bounds = text.accessible().start.0..text.accessible().end.0;
         if !bounds.contains(&at) { return Ok(None); }
@@ -72,7 +82,7 @@ impl Vm {
         let w = self.window(window)?;
         let (id, shows) = (w.id, w.shows);
         if let Some(run) = self.display_state.tile_sources.get(&id)
-            && run.shows == shows && run.modified == modified && run.bounds == bounds && run.bytes.contains(&at)
+            && run.buffer == buffer_id && run.shows == shows && run.modified == modified && run.bounds == bounds && run.bytes.contains(&at)
         {
             return Ok(Some((run.clone(), value)));
         }
@@ -82,7 +92,8 @@ impl Vm {
             return Ok(None);
         }
         let first = text.line_of_byte(ByteOffset(start))?;
-        let source = Source { bytes: start..end, first, bounds, shows, modified };
+        let category = self.tile_category(buffer, start.saturating_sub(1).max(bounds.start)..end)?;
+        let source = Source { bytes: start..end, first, category, bounds, buffer: buffer_id, shows, modified };
         self.display_state.tile_sources.insert(id, source.clone());
         Ok(Some((source, value)))
     }
@@ -91,9 +102,7 @@ impl Vm {
         let Some((source, value)) = self.tile_source(window, buffer, at)? else { return Ok(None) };
         self.note_read(value);
         let Some(Spec { min, max, gap, pad, rows }) = self.tile_spec(value) else { return Ok(None) };
-        // A fold can consume a separator. Keep the entire run under
-        // ordinary visibility and line motion until it is unfolded.
-        if !self.char_property_absent(buffer, Key::INVISIBLE.symbol(), source.bytes.clone()) { return Ok(None); }
+        if !self.tile_separators(window, buffer, &source)? { return Ok(None); }
         let table = self.window_faces(window)?;
         let [height, cell] = self.default_cell(&table);
         let line = height.max(1) + self.window_spacing(window, buffer)?.total();
@@ -105,6 +114,123 @@ impl Vm {
             return Ok(None);
         }
         Ok(Some(Run { source, columns, rows, pad, gap, lines: (pixels / line) as usize }))
+    }
+
+    /// If all text buttons use the same category, remember one position
+    /// that carries it. Never retain the symbol or its mutable properties.
+    fn tile_category(&mut self, buffer: Value, bytes: Range<usize>) -> Result<Option<usize>> {
+        let key = store_key(Key::CATEGORY);
+        let props = self.shown_text(buffer)?.store().props();
+        let Some(first) = props.prop_unlike_by(Forward, bytes.clone(), key, |p| p.is_none()) else { return Ok(None) };
+        let mut at = first;
+        while at < bytes.end {
+            self.native_poll_text()?;
+            let props = self.shown_text(buffer)?.store().props();
+            let category = props.at(first).and_then(|(set, _)| set.get(key));
+            let end = bytes.end.min(at.saturating_add(65_536));
+            let other = props.prop_unlike_by(Forward, at..end, key, |p| p.is_none_or(|v| category.is_some_and(|c| c.value == v.value)));
+            if other.is_some() { return Ok(None); }
+            at = end;
+        }
+        Ok(Some(first))
+    }
+
+    /// Decide for the whole run, including off-screen tiles, before
+    /// either motion or publication starts counting lines as slots.
+    fn tile_separators(&mut self, window: Value, buffer: Value, source: &Source) -> Result<bool> {
+        // The newline before the first tile also separates two rows.
+        // Include overlays ending there in the same indexed lookup.
+        let first = source.bytes.start.saturating_sub(1).max(source.bounds.start);
+        let bytes = first..source.bytes.end;
+        if self.window(window)?.display_table != Value::NIL || self.display_table_shows(buffer)? { return Ok(false); }
+        if self.tile_string_break(window, buffer, &bytes)? { return Ok(false); }
+        let invisible = Key::INVISIBLE.symbol();
+        let display = Key::DISPLAY.symbol();
+        if source.category.is_none() && self.char_property_absent(buffer, invisible, bytes.clone())
+            && self.char_property_absent(buffer, display, bytes.clone())
+        {
+            return Ok(true);
+        }
+        // A category (e.g. a text button) can supply either property.
+        // Visit only boundaries of deciding keys, never every tile.
+        let mut keys = self.deciding_keys(invisible)?;
+        keys.extend(self.deciding_keys(display)?);
+        let text = self.shown_text(buffer)?;
+        if let Some(at) = source.category
+            && self.keys_overlay_mask(buffer, &keys) == 0 && self.textget_variables().1 == Value::NIL
+            && keys.iter().all(|&k| k == Key::CATEGORY || !text.store().props().has_prop_key(store_key(k)))
+            && self.char_property_at_byte(buffer, at, display, Some(window))?.0 == Value::NIL
+        {
+            return Ok(!self.hides_at(window, buffer, at)?);
+        }
+        if !self.tile_boundary(window, buffer, source)? { return Ok(false); }
+        let text = self.shown_text(buffer)?;
+        let bytes = &source.bytes;
+        let mut pos = text.char_of_byte(ByteOffset(bytes.start))?.position();
+        let end = text.char_of_byte(ByteOffset(bytes.end))?.position();
+        let mut at = bytes.start;
+        while pos < end {
+            self.native_poll_text()?;
+            if self.hides_at(window, buffer, at)? { return Ok(false); }
+            pos = self.next_keys_change(buffer, (pos, end), &keys)?;
+            let next = self.shown_text(buffer)?.byte_of_char(CharOffset::from_position(pos).ok_or("invalid tile boundary")?)?.0;
+            let value = self.char_property_at_byte(buffer, at, display, Some(window))?.0;
+            if value != Value::NIL && self.changes_separator(buffer, at..next, value)? { return Ok(false); }
+            at = next;
+        }
+        Ok(true)
+    }
+
+    /// Folding complete lines preserves a boundary. Hiding just the
+    /// preceding newline joins the first tile to the previous text.
+    fn tile_boundary(&mut self, window: Value, buffer: Value, source: &Source) -> Result<bool> {
+        let mut at = source.bytes.start;
+        while at > source.bounds.start {
+            self.native_poll_text()?;
+            if !self.shown_text(buffer)?.newline_at(at - 1)
+                || self.char_property_at_byte(buffer, at - 1, Key::DISPLAY.symbol(), Some(window))?.0 != Value::NIL
+            {
+                return Ok(false);
+            }
+            if !self.hides_at(window, buffer, at - 1)? { break; }
+            at = self.hidden_run_start(window, buffer, at - 1, source.bounds.start)?;
+        }
+        Ok(true)
+    }
+
+    fn tile_string_break(&mut self, window: Value, buffer: Value, bytes: &Range<usize>) -> Result<bool> {
+        let strings = [Key::BEFORE_STRING, Key::AFTER_STRING];
+        let mask = self.keys_overlay_mask(buffer, &strings);
+        if mask == 0 { return Ok(false); }
+        for key in strings {
+            for (value, _) in self.overlay_values_in(buffer, bytes.clone(), key.symbol(), window, mask)? {
+                self.native_poll_text()?;
+                if let Some(string) = self.str_view(value) {
+                    let newline = string.bytes.contains(&b'\n');
+                    self.note_string(value);
+                    if newline { return Ok(true); }
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn changes_separator(&mut self, buffer: Value, bytes: Range<usize>, value: Value) -> Result<bool> {
+        if let Some(string) = self.str_view(value) {
+            let newline = string.bytes.contains(&b'\n');
+            self.note_string(value);
+            if newline { return Ok(true); }
+        } else if let Some((head, _)) = self.cons_pair_if(value) {
+            // Compound specs can substitute a string containing a newline.
+            // Avoid a second display interpreter in the motion path.
+            if !matches!(self.block_symbol(head), Some("image" | "space")) { return Ok(true); }
+        } else if crate::prim::Leaf::new(self).is_vector(value) {
+            return Ok(true);
+        }
+        let text = self.shown_text(buffer)?;
+        let key = store_key(Key::ROMACS_TILE_BREAK);
+        Ok(text.newline_after(bytes.start, bytes.end).is_some()
+            || text.store().props().prop_unlike_by(Forward, bytes, key, |p| p.is_none()).is_some())
     }
 
     fn tile_spec(&self, value: Value) -> Option<Spec> {
@@ -125,10 +251,17 @@ impl Vm {
         (spec.min > 0 && spec.max > 0 && spec.rows > 0).then_some(spec)
     }
 
-    pub(crate) fn tile_row(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Range<usize>>> {
+    #[inline]
+    fn tile_at(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Run>> {
         if !self.holds_tiles(buffer) || self.window(window)?.mini { return Ok(None); }
-        let Some(run) = self.tile_run(window, buffer, at)? else { return Ok(None) };
-        Ok(Some(run.row(self.shown_text(buffer)?, at)))
+        self.tile_run(window, buffer, at)
+    }
+
+    pub(crate) fn tile_row(&mut self, window: Value, buffer: Value, at: usize) -> Result<Option<Range<usize>>> {
+        let Some(run) = self.tile_at(window, buffer, at)? else { return Ok(None) };
+        let text = self.shown_text(buffer)?;
+        let start = run.start(text, at);
+        Ok(Some(start..run.end(text, start)))
     }
 
     /// Edges for point commands, including text beyond the ellipsis.
@@ -142,13 +275,15 @@ impl Vm {
     }
 
     pub(crate) fn tile_row_start(&mut self, window: Value, buffer: Value, at: usize) -> Result<usize> {
-        Ok(self.tile_row(window, buffer, at)?.map_or(at, |row| row.start))
+        let Some(run) = self.tile_at(window, buffer, at)? else { return Ok(at) };
+        Ok(run.start(self.shown_text(buffer)?, at))
     }
 
     /// END is exclusive and may already be after the last tile.
     pub(crate) fn tile_row_end(&mut self, window: Value, buffer: Value, end: usize) -> Result<usize> {
         if end == 0 { return Ok(end); }
-        Ok(self.tile_row(window, buffer, end - 1)?.map_or(end, |row| row.end))
+        let Some(run) = self.tile_at(window, buffer, end - 1)? else { return Ok(end) };
+        Ok(run.row_end(self.shown_text(buffer)?, end - 1))
     }
 }
 
@@ -159,12 +294,20 @@ impl Vm {
         let end = self.shown_text(buffer)?.accessible().end.0;
         while at < end && rows > 0 {
             self.native_poll_text()?;
-            let run = self.tile_run(window, buffer, at)?;
-            let text = self.shown_text(buffer)?;
-            let (limit, columns, cost) = match run {
-                Some(run) => (run.source.bytes.end, usize::from(run.columns), run.lines),
-                None => (next_change(text, at, end), 1, 1),
+            let (limit, columns, cost) = if let Some(run) = self.tile_run(window, buffer, at)? {
+                (run.source.bytes.end, usize::from(run.columns), run.lines)
+            } else {
+                let mut edge = next_change(self.shown_text(buffer)?, at, end);
+                if !self.char_property_absent(buffer, Key::INVISIBLE.symbol(), at..edge) {
+                    edge = self.hidden_run_end(window, buffer, at, edge)?;
+                    if self.hides_at(window, buffer, at)? {
+                        at = edge;
+                        continue;
+                    }
+                }
+                (edge, 1, 1)
             };
+            let text = self.shown_text(buffer)?;
             let wanted = rows.div_ceil(cost).saturating_mul(columns);
             let found = text.newlines_after(at, limit, wanted);
             if found.count == wanted { return Ok(found.last.map_or(limit, |lf| lf + 1)); }
@@ -175,13 +318,22 @@ impl Vm {
     }
 
     pub(super) fn expand_tiles(&mut self, window: Value, buffer: Value, question: &mut super::shown_rows::Question, rows: Option<usize>) -> Result<()> {
-        let start = self.tile_row_start(window, buffer, question.start_byte)?;
-        let from = if question.shown.start == question.start_byte { start }
+        // Most motion spans ask about two ends of the same run. Resolve
+        // its properties and window geometry just once for both ends.
+        let at = question.start_byte;
+        let first = self.tile_run(window, buffer, at)?;
+        let text = self.shown_text(buffer)?;
+        let start = first.as_ref().map_or(at, |run| run.start(text, at));
+        let from = if question.shown.start == at { start }
             else { self.tile_row_start(window, buffer, question.shown.start)? };
+        let end = question.shown.end;
         let end = match rows {
             Some(n) => self.tile_limit(window, buffer, start, n)?,
-            None if question.shown.end > from => self.tile_row_end(window, buffer, question.shown.end)?,
-            None => question.shown.end,
+            None if end <= from => end,
+            None => match first.filter(|run| run.source.bytes.contains(&(end - 1))) {
+                Some(run) => run.row_end(self.shown_text(buffer)?, end - 1),
+                None => self.tile_row_end(window, buffer, end)?,
+            },
         };
         let text = self.shown_text(buffer)?;
         question.shown = from..end;
@@ -189,7 +341,7 @@ impl Vm {
         question.start_byte = start;
         question.start = text.char_of_byte(ByteOffset(start))?.position();
         // An element walk counts newlines, not strips.
-        if self.char_property_absent(buffer, Key::INVISIBLE.symbol(), from..end) { question.screen = None; }
+        question.screen = None;
         Ok(())
     }
 
@@ -233,16 +385,20 @@ fn bands(text: &Text, shown: &ShownText, line: Range<usize>, base: usize, rows: 
     let key = store_key(Key::ROMACS_TILE_BREAK);
     let props = text.store().props();
     let local = |byte| shown.display_byte(byte).saturating_sub(base);
+    // An overlay string anchored to a separator comes before the
+    // separator's own byte. Count it in the band on its left.
+    let before = |byte| if byte < shown.range.end { local(byte + 1).saturating_sub(1) }
+        else { shown.text.utf8.len().saturating_sub(base) };
     let mut at = line.start;
     let mut ranges = vec![];
     for _ in 1..rows {
         let cut = if props.at(at).is_some_and(|(set, _)| set.get(key).is_some()) { at }
             else { props.single_prop_change(Forward, at, line.end, key).0 };
         if cut >= line.end { break; }
-        ranges.push(local(at)..local(cut));
+        ranges.push(local(at)..before(cut));
         at = props.single_prop_change(Forward, cut, line.end, key).0;
     }
-    ranges.push(local(at)..local(line.end));
+    ranges.push(local(at)..before(line.end));
     ranges
 }
 

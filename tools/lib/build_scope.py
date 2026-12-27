@@ -1,7 +1,7 @@
-"""A memory cap and a compiler job count for the Cargo runs that no gate caps.
+"""A memory cap and a compiler job count for Cargo runs outside tools/test.
 
-tools/gate caps its own jobs. The workspace Clippy (tools/lib/smells.py) and
-the source rules of tools/dev-check run in the caller's shell, where one Cargo
+tools/test caps its own jobs. The workspace Clippy (tools/lib/smells.py) and
+the source rules of tools/test preflight run in the caller's shell, where one Cargo
 takes a compiler a CPU and several lanes can exhaust the host.
 
 ROMACS_CLIPPY_MEM is the cap (a count with K, M, G or T; default 14G).

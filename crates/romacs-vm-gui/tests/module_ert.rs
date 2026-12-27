@@ -1,5 +1,5 @@
 //! The Lisp test runner's own suite (`tools/tests/test_module_ert.py`) on the
-//! editor Cargo just built: `tools/test-ert` selects, runs and reports ERT
+//! editor Cargo just built: `tools/test ert` selects, runs and reports ERT
 //! suites, and a host that fails, hangs or lies is never a pass.
 //! The suite reads `/proc`.
 #![cfg(target_os = "linux")]

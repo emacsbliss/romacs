@@ -16,6 +16,7 @@
 (require 'romacs-editing-style)
 (require 'romacs-input)
 (require 'romacs-floater)
+(require 'romacs-release)
 
 (declare-function romacs-agent-show "romacs-agent-log" (session &optional action source))
 (declare-function romacs-browser "romacs-browser-mode" (url))
@@ -29,6 +30,7 @@
   "Run once in *Romacs* with point after the page, for further content.")
 
 (defvar-local romacs-landing--end nil "End of the page, before any user content.")
+(defvar-local romacs-landing--release nil "Newer stable version, if known.")
 (defvar-local romacs-landing--drawn nil "Last layout, editing style and key revision.")
 (defvar-local romacs-landing--parent nil)
 (defvar-local romacs-landing--pins nil)
@@ -363,6 +365,11 @@ under which more lines wrap, has no say in it, and scrolls."
     (if (= 4 (romacs-landing--across (- width sides) (append romacs-landing--apps romacs-landing--tools))) columns
       (apply #'min columns (seq-filter (lambda (most) (>= most (romacs-ui-zoomed 56))) fitting)))))
 
+(defun romacs-landing--release-line (version air)
+  (when version
+    (romacs-landing--line 'release (format "Romacs %s is available." version)
+                          'romacs-ui-accent air)))
+
 (defun romacs-landing--sections (room height)
   "The sections of the page for ROOM by HEIGHT pixels."
   (let* ((tall (romacs-landing--tall-p height)) (air (romacs-ui-space (if tall 'l 'm)))
@@ -376,6 +383,7 @@ under which more lines wrap, has no say in it, and scrolls."
          (apps (append romacs-landing--apps romacs-landing--pins))
          (across (romacs-landing--across room (append apps romacs-landing--tools))))
     (list (romacs-landing--illustration room air whole)
+          (romacs-landing--release-line romacs-landing--release air)
           (romacs-landing--line 'title "Think of Romacs as the computer."
                                 'romacs-landing-headline (romacs-ui-space 'l))
           (romacs-landing--line 'intro
@@ -623,6 +631,14 @@ A page's come after the letters of this one."
   (add-hook 'window-buffer-change-functions #'romacs-landing--resize nil t)
   (when (romacs-landing--panes) (romacs-landing--draw)))
 
+(defun romacs-landing--show-release (end version)
+  "Show VERSION only on the page that still owns END."
+  (when-let* ((buffer (marker-buffer end)))
+    (with-current-buffer buffer
+      (when (eq end romacs-landing--end)
+        (setq romacs-landing--release version)
+        (romacs-landing--draw)))))
+
 (defun romacs-landing--run-hook ()
   "Give user hooks the area after the first drawing of the page."
   (let ((inhibit-read-only t))
@@ -631,6 +647,9 @@ A page's come after the letters of this one."
       (setq romacs-landing--end (copy-marker (point)))
       (run-hooks 'romacs-landing-hook)
       (set-marker-insertion-type romacs-landing--end t))
+    (when (and (not noninteractive) romacs-check-for-updates-at-startup)
+      (run-at-time 0 nil #'romacs-release-check
+                   (apply-partially #'romacs-landing--show-release romacs-landing--end)))
     (set-buffer-modified-p nil)))
 
 (declare-function romacs-gui-loadup-startup-buffer "romacs-gui-command-line")

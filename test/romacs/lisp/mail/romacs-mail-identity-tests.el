@@ -2,14 +2,14 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Views are opened and left as a user does, on a real daemon with a
-;; private index.  The index is then built again so that its numbers are
-;; other mail's, and what a command did is read from the index.
+;; Commands run on a private daemon. Rebuild the index to change row
+;; numbers, then check which messages the commands affected.
 
 ;;; Code:
 
 (require 'ert)
 (require 'cl-lib)
+(require 'romacs-mail)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-e2e-tests)
   (require 'romacs-mail-desktop-tests))

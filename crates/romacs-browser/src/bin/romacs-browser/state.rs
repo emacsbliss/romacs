@@ -8,11 +8,14 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Write;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use arc_swap::ArcSwap;
-use cef::{Browser, Registration};
+use cef::{Browser, Registration, RequestContext};
 use romacs_browser::adblock::fetch::Blocker;
 use romacs_browser::control::Sender;
 use romacs_browser::frames::Frames;
@@ -23,10 +26,27 @@ use romacs_browser_proto::{PageEvent, PageState, Push, Request, Viewport};
 
 use crate::adblock_cef::{InternalCall, PageCosmetics};
 
+/// Only live pages own the private context. A popup takes its opener's
+/// profile when made. A closing page cannot lend its profile again, even
+/// while CEF still has a browser for it. `Rc` clones never enter CEF.
+#[derive(Clone)]
+pub enum Profile {
+    Normal,
+    Private(Rc<RequestContext>),
+}
+
+pub enum Life {
+    Opening(crate::popups::Opening),
+    Open(Profile),
+    Closing,
+}
+
 /// One page the session opened, or a page opened (`popups.rs`).
 pub struct Page {
+    /// Retire the profile before releasing CEF handles can reenter us.
+    pub life: Life,
     /// `None` until CEF made it.
-    pub browser: Option<Browser>,
+    pub browser: Option<Rc<Browser>>,
     pub viewport: Viewport,
     pub state: PageState,
     /// The state changed since it was last pushed.
@@ -49,8 +69,6 @@ pub struct Page {
     pub blocked_count: Arc<AtomicU64>,
     /// Per-page cosmetic & scriptlet registration state.
     pub cosmetics: PageCosmetics,
-    /// True once `Close` or `Shutdown` asked CEF to close this page.
-    pub closing: bool,
     /// What the page asks and waits on the session for (`prompts.rs`).
     pub prompts: Vec<crate::prompts::Pending>,
     /// The page's popup widget (an open `<select>` list), while it shows:
@@ -61,20 +79,17 @@ pub struct Page {
     pub upkeep: Upkeep,
     /// Keep diagnostics deduplicated across changes of surface.
     pub oversized: HashSet<(u32, u32)>,
-    /// A page a page opened, from CEF's word that it will be made until
-    /// it was: nothing of it is pushed before the session hears of it.
-    pub opening: Option<crate::popups::Opening>,
 }
 
 impl Page {
     /// A page at URL whose loads are LOADS, of VIEWPORT, HIDDEN or not,
     /// whose main frame's host and blocked subresources HOST and BLOCKED
     /// count for its requests.
-    pub fn new(url: &str, loads: Loads, viewport: Viewport, hidden: bool, host: Arc<ArcSwap<String>>, blocked_count: Arc<AtomicU64>) -> Self {
+    pub fn new(life: Life, url: String, loads: Loads, viewport: Viewport, hidden: bool, host: Arc<ArcSwap<String>>, blocked_count: Arc<AtomicU64>) -> Self {
         Page {
-            browser: None, viewport, state: PageState { url: url.to_owned(), loading: true, ..PageState::default() }, dirty: true, observer: None,
+            browser: None, viewport, state: PageState { url, loading: true, ..PageState::default() }, dirty: true, observer: None,
             loads, hold: Hold::default(), documents: 0, hidden, buttons: 0, host, blocked_count, cosmetics: PageCosmetics::default(),
-            closing: false, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), oversized: HashSet::new(), opening: None,
+            life, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), oversized: HashSet::new(),
         }
     }
 
@@ -102,17 +117,19 @@ impl Page {
     }
 
     /// The page is to close: teardown callbacks load nothing more in it.
-    pub fn begin_close(&mut self) {
-        self.closing = true;
+    pub fn begin_close(&mut self) -> Life {
         self.loads.close();
+        std::mem::replace(&mut self.life, Life::Closing)
     }
 }
 
 pub struct Helper {
     control: Sender,
+    diagnostics: File,
     /// The frame socket, in a framed helper; a headless one paints nowhere.
     pub frames: Option<Frames>,
     pub pages: HashMap<u64, Page>,
+    pub private: Weak<RequestContext>,
     /// CDP message id → (page, the session's request id).
     pub calls: HashMap<i32, (u64, u64)>,
     /// Internal CDP message ids owned by helper subsystems (not Lisp's `calls`).
@@ -125,15 +142,12 @@ pub struct Helper {
     /// The last prompt id given: ids are the helper's, never reused.
     pub next_prompt: u64,
     /// The downloads under way (`downloads.rs`).
-    pub downloads: romacs_browser::downloads::Downloads<cef::DownloadItemCallback>,
+    pub downloads: romacs_browser::downloads::Downloads<Rc<cef::DownloadItemCallback>>,
     /// A flush of dirty pages is posted and not yet run.
     pub flush_posted: bool,
     /// The session asked the helper to end; it does once no page is left.
     pub ending: bool,
-    /// The ids of pages pages open count from past it
-    /// (`Request::PopupIds`).
-    pub popup_base: u64,
-    /// The last page id given to a page a page opened, past `popup_base`.
+    /// Last popup id, initially the base assigned by `Request::PopupIds`.
     pub last_popup: u64,
 }
 
@@ -142,11 +156,13 @@ thread_local! {
 }
 
 /// Install the UI thread's state.
-pub fn install(control: Sender, frames: Option<Frames>) {
+pub fn install(control: Sender, diagnostics: File, frames: Option<Frames>) {
     let helper = Helper {
         control,
+        diagnostics,
         frames,
         pages: HashMap::new(),
+        private: Weak::new(),
         calls: HashMap::new(),
         internal_calls: HashMap::new(),
         blocker: Arc::new(Blocker::new(Arc::new(crate::adblock_cef::post_reprepare_all))),
@@ -156,8 +172,7 @@ pub fn install(control: Sender, frames: Option<Frames>) {
         downloads: romacs_browser::downloads::Downloads::default(),
         flush_posted: false,
         ending: false,
-        popup_base: romacs_browser_proto::POPUP_BASE,
-        last_popup: 0,
+        last_popup: romacs_browser_proto::POPUP_BASE,
     };
     HELPER.with(|cell| *cell.borrow_mut() = Some(helper));
 }
@@ -181,6 +196,10 @@ pub enum Painting {
 }
 
 impl Helper {
+    pub fn diagnostic(&self, message: std::fmt::Arguments<'_>) {
+        let _ = writeln!(&self.diagnostics, "{message}");
+    }
+
     pub fn painting(&self) -> Painting {
         match &self.frames {
             None => Painting::Headless,
@@ -195,9 +214,9 @@ impl Helper {
 
     /// Push to the session, saying whether it went: what waits on its
     /// answer must not wait on a push that never left. Nothing of a page
-    /// the session has not heard of yet goes (`Page::opening`).
+    /// the session has not heard of yet goes (`Life::Opening`).
     pub fn send(&mut self, push: &Push) -> std::io::Result<()> {
-        if crate::popups::of_page(push).is_some_and(|page| self.pages.get(&page).is_some_and(|entry| entry.opening.is_some())) {
+        if crate::popups::of_page(push).is_some_and(|page| self.pages.get(&page).is_some_and(|entry| matches!(entry.life, Life::Opening(_)))) {
             return Err(std::io::Error::other("the session has not heard of the page yet"));
         }
         self.control.send(push)
@@ -303,9 +322,12 @@ impl Helper {
         }
         let entry = self.pages.remove(&page);
         self.fail_calls(page, &format!("page {page} closed"));
-        if let Some(entry) = &entry {
+        if let Some(entry) = &entry && !matches!(entry.life, Life::Opening(_)) {
+            if entry.browser.is_none() && matches!(entry.life, Life::Open(_)) {
+                self.diagnostic(format_args!("romacs-browser: CEF could not create browser for page {page}"));
+            }
             self.prompts_gone(page, &entry.prompts);
-            let itself = entry.browser.is_some() && !entry.closing && !self.ending;
+            let itself = entry.browser.is_some() && !matches!(entry.life, Life::Closing) && !self.ending;
             self.push(&Push::Closed { page, itself });
         }
         entry

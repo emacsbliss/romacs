@@ -199,7 +199,8 @@ impl<'a, 'v> Pass<'a, 'v> {
         let direction = self.direction(start);
         // A box's room is over a line's first row and under its last alone.
         let prefixed = (!self.view.prefixes().is_empty() || !self.view.rooms().none_at(start)) && line_start(self.view, start) < start;
-        let tiled = !self.view.strips().is_empty();
+        let strips = self.view.strips();
+        let tiled = !strips.is_empty();
         let certified = !tiled && !prefixed && (direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start));
         if !certified {
             // A cold proof can be interrupted before the fallback reads the line.
@@ -212,10 +213,15 @@ impl<'a, 'v> Pass<'a, 'v> {
             let indexed = !tiled && !prefixed && direction.ascii_ltr() && (partial || self.geom.truncate)
                 && self.can_clip(head..end)?;
             if !indexed {
-                let context = self.context(head, force_point_shift);
+                let mut context = self.context(head, force_point_shift);
                 let span = ViewSpan { start: head, end, has_newline: nl.is_some_and(|at| at < limit),
                     direction, objects: self.ctx.bidi.objects() };
-                if partial && romacs_layout_input::strip_at(self.view.strips(), head).is_none() { return self.partial(kept, span, context, start, limit); }
+                if tiled && romacs_layout_input::strip_at(strips, head).is_some() {
+                    // Like window::context_of, fit a complete strip to the pane.
+                    context.shift = 0.0;
+                } else if partial {
+                    return self.partial(kept, span, context, start, limit);
+                }
                 return self.make_line(kept, span, context);
             }
         }

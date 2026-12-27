@@ -185,5 +185,16 @@
       (should (= (goes 'evil-goto-first-line) 0))
       (should (= (goes 'evil-goto-line 2500) 2499)))))
 
+;; Defect: past the most rows a list holds, a row asked for by number is another.
+(ert-deftest romacs-list-rows-a-row-by-number-is-that-one-at-the-limit ()
+  (romacs-list-rows-held-tests--with
+    (setq-local romacs-list-rows-limit 1000)
+    (dolist (case '((2500 . 2499) (20 . 19) (1500 . 1499) (999 . 998) (9999 . 2999) (1 . 0)))
+      (romacs-list-rows-goto (car case))
+      (should (equal case (cons (car case) (plist-get (romacs-list-row) :id)))))
+    (romacs-list-rows-last)
+    (romacs-list-rows-goto 20)
+    (should (= (plist-get (romacs-list-row) :id) 19))))
+
 (provide 'romacs-list-rows-held-tests)
 ;;; romacs-list-rows-held-tests.el ends here

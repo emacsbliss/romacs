@@ -155,3 +155,241 @@ fn count_slots_inside_the_enclosing_boxes_and_limit_before_motion() {
         assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion 1) (line-number-at-pos))"), (expected + 1).to_string());
     }
 }
+
+/// A folded section before a run and a picture before the fold must
+/// not spend the viewport budget on hidden lines or individual cards.
+fn after_fold(picture: bool) {
+    let mut h = page(80);
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.eval(r#"(progn (setq buffer-invisibility-spec t) (goto-char 17)
+        (let ((beg (point)))
+          (dotimes (_ 17) (insert "Folded\n"))
+          (remove-text-properties beg (point) '(romacs-tiles nil))
+          (put-text-property beg (point) 'invisible t))
+        (goto-char 1) (set-window-start nil 1))"#);
+    if picture {
+        h.eval(r#"(put-text-property 1 4 'display
+          '(image :type svg :data "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='80'><rect width='24' height='80'/></svg>"))"#);
+    }
+    let paint = h.paint();
+    let body: u32 = h.eval("(window-body-height nil t)").parse().unwrap();
+    let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let view = &frame.windows[0].snapshot;
+    assert!(!view.strips.is_empty());
+    assert_eq!(!view.images.is_empty(), picture);
+    let last = paint.rows.last().unwrap();
+    assert!(last.y + last.height >= super::px::of(body) && last.start < view.text.utf8.len(), "{body} {last:?}");
+}
+
+#[test]
+fn tiles_fill_the_body_after_a_fold() { after_fold(false); }
+
+#[test]
+fn tiles_fill_the_body_after_a_picture_and_fold() { after_fold(true); }
+
+#[test]
+fn a_text_button_keeps_its_slot_until_it_is_hidden() {
+    let mut h = page(80);
+    let count = columns(&mut h);
+    assert!(count > 1);
+    h.eval(r#"(progn (require 'button) (goto-char 20)
+        (insert-text-button "More" 'romacs-tiles (get-text-property (point) 'romacs-tiles))
+        (goto-char 1))"#);
+    assert_eq!(columns(&mut h), count);
+    h.eval("(progn (put 'folded 'invisible t) (put-text-property 80 82 'category 'folded))");
+    assert_eq!(columns(&mut h), 0);
+    h.eval("(remove-text-properties 80 82 '(category nil))");
+    assert_eq!(columns(&mut h), count);
+    h.eval("(put-text-property 20 24 'invisible t)");
+    assert_eq!(columns(&mut h), 0);
+}
+
+/// Altering a separator in just one card must not leave the window
+/// snapping to strip boundaries while showing ordinary rows.
+#[test]
+fn separator_changes_have_one_layout_for_paint_and_motion() {
+    let observed = [
+        r#"(put-text-property 26 27 'display "")"#,
+        r#"(overlay-put (make-overlay 41 45) 'before-string "extra\n")"#,
+        "(put-text-property 16 17 'invisible t)",
+        r#"(put-text-property 16 17 'display "-")"#,
+        r#"(overlay-put (make-overlay 1 17) 'after-string "x\n")"#,
+        r#"(put-text-property 18 19 'display '((raise 0.1) "a\nb"))"#,
+        r#"(put-text-property 18 19 'display '(when t "a\nb"))"#,
+        "(progn (setq buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 10 [36]))",
+    ].map(|change| {
+        let mut h = page(80);
+        h.eval(change);
+        h.eval("(progn (goto-char 38) (set-window-start nil 38))");
+        let count = columns(&mut h);
+        let start = h.eval("(window-start)");
+        let step = "(progn (goto-char 38) (vertical-motion 1) (point))";
+        let moved = h.eval(step);
+        h.eval("(remove-text-properties 1 (point-max) '(romacs-tiles nil))");
+        (count, start == "38", moved == h.eval(step))
+    });
+    assert_eq!(observed, [(0, true, true); 8]);
+}
+
+/// Same size, tick and window, different first tiled line.
+#[test]
+fn vertical_motion_in_a_second_buffer_uses_its_own_run() {
+    let mut h = super::hosted();
+    h.eval(r#"(progn
+        (setq one (get-buffer-create "*One*") two (get-buffer-create "*Two*"))
+        (switch-to-buffer one)
+        (dolist (buf (list one two))
+          (with-current-buffer buf
+            (dotimes (_ 10) (insert "abc\n"))
+            (put-text-property (if (eq buf one) 1 5) (point-max) 'romacs-tiles '(:min 4 :max 3))
+            (goto-char 21))))"#);
+    assert_eq!(h.eval("(with-current-buffer one (buffer-modified-tick))"), h.eval("(with-current-buffer two (buffer-modified-tick))"));
+    assert_eq!(h.eval("(with-current-buffer one (vertical-motion 1) (point))"), "25");
+    assert_eq!(h.eval("(with-current-buffer two (vertical-motion 1) (point))"), "29");
+}
+
+/// Keep ASCII and non-ASCII direct reads eligible except for the tile
+/// property. Both a wrapped and a truncated window must use the strip.
+fn greek(truncated: bool, numbers: bool) {
+    let mut h = hosted_with(Some((558, 460)));
+    h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+        (setq truncate-lines nil truncate-partial-width-windows nil ctl-arrow t nobreak-char-display nil glyphless-char-display nil)
+        (dotimes (_ 64) (insert "Αέρας\n"))
+        (put-text-property 1 (point-max) 'romacs-tiles '(:min 8 :max 5))
+        (goto-char 1) (set-window-start nil 1))"#);
+    if truncated { h.eval("(setq truncate-lines t)"); }
+    if numbers { h.eval("(setq display-line-numbers t)"); }
+    let stride = columns(&mut h);
+    assert!(stride > 2);
+    h.eval(&format!("(progn (forward-line {}) (forward-char 1))", 6 * stride + 1));
+    let paint = h.paint();
+    assert_eq!(h.eval("(window-start)"), "1");
+    assert_eq!(h.eval("(pos-visible-in-window-p (point))"), "t");
+    let (x, y, ..) = paint.cursor.unwrap();
+    let here = format!("({} . {})", super::px::truncate(x), super::px::truncate(y));
+    let pos = h.eval("(posn-x-y (posn-at-point))");
+    assert_eq!(pos, here);
+    h.eval("(vertical-motion 1)");
+    assert_eq!(h.eval("(line-number-at-pos)"), (7 * stride + 1).to_string());
+}
+
+#[test]
+fn greek_wrapped_strip_position() { greek(false, false); }
+
+#[test]
+fn greek_truncated_strip_position() { greek(true, false); }
+
+#[test]
+fn greek_strip_position_beside_numbers() { greek(false, true); }
+
+/// An EOL annotation belongs to the last band, including in the last
+/// column where the newline itself must remain the strip separator.
+#[test]
+fn tile_end_strings_stay_in_their_bands() {
+    let mut h = page(80);
+    let stride = columns(&mut h);
+    assert!(stride > 1);
+    let observed = [("after-string", 0), ("before-string", stride - 1)].map(|(key, index)| {
+        h.eval(&format!(r#"(progn (remove-overlays) (goto-char 17) (forward-line {index})
+            (overlay-put (make-overlay (point) (+ 9 (point))) 'after-string "!")
+            (let ((end (line-end-position)))
+              (overlay-put (make-overlay (if (eq '{key} 'before-string) end (point)) end)
+                           '{key} " [tag]"))
+            (goto-char 17))"#));
+        h.paint();
+        let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
+        let view = &frame.windows[0].snapshot;
+        let strip = &view.strips[0];
+        let tile = &strip.shape.tiles[usize::from(index)];
+        let band = |i: usize| &view.text.utf8[strip.start + tile[i].start..strip.start + tile[i].end];
+        let line = h.eval("(progn (vertical-motion 1) (line-number-at-pos))");
+        (band(0).ends_with('!'), band(1).to_owned(), line)
+    });
+    let expected = (true, "Rain later [tag]".to_owned(), (stride + 2).to_string());
+    assert_eq!(observed, [expected.clone(), expected]);
+}
+
+#[test]
+fn horizontal_scroll_keeps_the_first_tile_under_its_cursor() {
+    let mut h = page(80);
+    h.eval("(progn (setq truncate-lines t auto-hscroll-mode nil) (goto-char 18) (set-window-hscroll nil 10))");
+    let (x, y, ..) = h.paint().cursor.unwrap();
+    let (x, y) = (super::px::truncate(x), super::px::truncate(y));
+    assert_eq!(h.eval("(window-hscroll)"), "10");
+    let here = h.eval("(posn-x-y (posn-at-point))");
+    let hit = h.eval(&format!("(posn-point (posn-at-x-y {x} {y}))"));
+    assert_eq!((here, hit), (format!("({x} . {y})"), h.eval("(point)")));
+}
+
+fn laid_blocks(h: &mut Hosted) -> Vec<romacs_display_protocol::frame_glyphs::TextBlock> {
+    h.paint();
+    let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let (frame, _) = h.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot), 1, None).unwrap();
+    frame.blocks.as_ref().clone()
+}
+
+/// Real Lisp `(romacs-block :extent tile ... :rule (FACE . SHARE))` paints a
+/// lower-edge progress bar clipped inside each tile's rounded box, preserves
+/// anonymous face plists for both hairlines and shares, and rejects malformed
+/// rules without painting.
+#[test]
+fn tile_rule_progress_light_parses_shares_plists_and_rejects_malformed() {
+    let mut h = hosted_with(Some((640, 320)));
+    h.eval(r##"(progn
+      (delete-other-windows) (erase-buffer)
+      (defface tile-card '((t :background "#20242c" :foreground "#607080")) "")
+      (defface tile-accent '((t :foreground "#40a0ff")) "")
+      (setq word-wrap t truncate-lines nil)
+      (insert (propertize "Card A\n" 'romacs-block '(romacs-block :id a :extent tile :face tile-card :radius 10 :rule (tile-accent . 0.42))))
+      (insert (propertize "Card B\n" 'romacs-block '(romacs-block :id b :extent tile :face tile-card :edge t :radius 10 :rule ((:foreground "#ff0000") . 0.75))))
+      (put-text-property 1 (point-max) 'romacs-tiles '(:min 16 :gap 12 :rows 1 :pad (8 . 6)))
+      (goto-char 1) (set-window-start nil 1))"##);
+    let blocks = laid_blocks(&mut h);
+    let (cards, bars): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|b| b.depth == 0);
+    assert_eq!((cards.len(), bars.len()), (2, 2));
+    for ((card, bar), (share, edged)) in cards.iter().zip(&bars).zip([(0.42_f32, false), (0.75, true)]) {
+        assert!((bar.bounds.width - card.bounds.width * share).abs() < 0.05, "{bar:?} vs {card:?}");
+        assert!((bar.bounds.y - (card.bounds.bottom() - 3.0)).abs() < 0.05);
+        assert!((bar.bounds.height - 3.0).abs() < 0.05);
+        assert_eq!(bar.within, Some(romacs_display_protocol::RoundBox { bounds: card.bounds, radius: card.radius, edge: edged }));
+    }
+    // Anonymous face plist without a share remains a hairline rule.
+    h.eval(r##"(progn (erase-buffer)
+      (insert (propertize "Row\n" 'romacs-block '(romacs-block :face tile-card :rule (:foreground "#ff0000")))))"##);
+    let hairline = laid_blocks(&mut h);
+    assert_eq!(hairline.len(), 2);
+    assert!(hairline[1].bounds.height < 0.1 && (hairline[1].bounds.width - hairline[0].bounds.width).abs() < 0.05);
+    // Malformed shares draw nothing.
+    for bad in ["(tile-accent . 1.5)", "(tile-accent . -0.1)", "(tile-accent . \"bad\")", "(nil . 0.5)"] {
+        h.eval(&format!(r#"(progn (erase-buffer)
+          (insert (propertize "Bad\n" 'romacs-block '(romacs-block :face tile-card :rule {bad}))))"#));
+        assert!(laid_blocks(&mut h).is_empty(), "malformed :rule {bad} must draw nothing");
+    }
+}
+
+/// On the room pass (`enclosing_sides`, `shown: None`), a padded enclosing
+/// block with a malformed `:rule` must keep no room, leaving tile capacity
+/// equal to the unpadded control while a valid `:rule` shrinks it.
+#[test]
+fn malformed_rule_keeps_no_enclosing_room() {
+    let mut h = super::windowed();
+    h.eval(r##"(progn (delete-other-windows) (erase-buffer)
+        (defface room-rule-accent '((t :foreground "#40a0ff")) "")
+        (dotimes (_ 48) (insert (make-string 24 ?a) "\n"))
+        (put-text-property 1 (point-max) 'romacs-tiles '(:min 24 :gap 6))
+        (goto-char 1))"##);
+    let cell: u32 = h.eval("(frame-char-width)").parse().unwrap();
+    let line = h.eval("(frame-char-height)").parse().unwrap();
+    let body: u32 = h.eval("(window-body-width nil t)").parse().unwrap();
+    h.width = h.width - body + 5 * 24 * cell + 4 * 6 + 20;
+    h.vm.set_frame_geometry(h.width, h.height, line, cell).unwrap();
+    let bare = columns(&mut h);
+    assert_eq!(bare, 5);
+    h.eval("(put-text-property 1 (point-max) 'romacs-block '((romacs-block :pad (16 . 0) :rule (room-rule-accent . 0.5)) (romacs-block :extent tile :face highlight)))");
+    assert_eq!(columns(&mut h), 4, "valid :rule keeps its enclosing :pad");
+    for bad in ["(room-rule-accent . 1.5)", "(room-rule-accent . -0.1)", "(room-rule-accent . \"bad\")", "(nil . 0.5)"] {
+        h.eval(&format!("(put-text-property 1 (point-max) 'romacs-block '((romacs-block :pad (16 . 0) :rule {bad}) (romacs-block :extent tile :face highlight)))"));
+        assert_eq!(columns(&mut h), bare, "malformed :rule {bad} must keep no enclosing room");
+    }
+}

@@ -129,6 +129,80 @@ to allow, =C-c C-d= to deny, or =C-c != to allow for the session.
 Dot repeat cannot answer another request or resend a message.
 The agent menu is available on =SPC m= in the transcript.
 
+** Project research journal
+
+Use =M-x romacs-agent-research= in a project directory. Git worktrees
+share their main checkout's journal. Outside Git, each local directory
+has its own journal. Search with =/=, open a result or follow a correction
+with =RET=, continue with =N= and return to the results with =b=.
+Use =a= to add a finding, decision or failed approach. Include the
+revision, scope and enough evidence for someone to reproduce the result.
+
+Write down an observation even if no question covers it yet. To ask a
+question later, record a finding with the question in its text and
+links to the evidence. Use two opening brackets, =id:=, the full
+entry ID and two closing brackets. Follow links with =RET= and search
+literally for the ID to find later references. Links are optional.
+
+Press =e= to correct an entry. Search includes earlier wording, showing
+the latest correction once and identifying the entry that matched.
+Toggle =h= to see the original matches. The originals remain readable
+by ID. Check the revision and the evidence before reusing a result.
+
+If a save fails, retry with =a= or =e= in the same journal buffer.
+If someone else amended the entry first, press =g=, follow the
+correction and press =e=. Confirm the new target before reusing your
+text and evidence. Closing the buffer discards the unsaved draft.
+
+Agents use =romacs_research_search= for case-insensitive literal search
+in text and evidence. Use =romacs_research_read= for the current =id=
+or earlier =matchedId=. With =history= true each literal hit stands on
+its own. Use =romacs_research_record= to save a result. Supply a fresh
+project-wide =requestId= for each independent run and reuse that key
+only for the identical retry. With no key, each call records a new
+observation. Pass the original ID as =supersedes= to correct it.
+The journal never imports conversations or inserts findings in a prompt.
+
+Journal tools are available on demand. To include a short reminder in
+new local sessions, add this to your init.
+
+#+begin_src emacs-lisp
+(add-hook 'romacs-agent-directory-functions #'romacs-agent-research-instructions)
+#+end_src
+
+*** Backups and moves
+
+The numbered Org files in each project directory under
+=$XDG_STATE_HOME/romacs/agents/research/= (normally
+=~/.local/state/romacs/agents/research/=) are the journal. Keep the
+whole sequence and its project directory name. Use corrections instead
+of editing records. SQLite is a cache. With journal clients stopped,
+restore the Org files into a clean project directory under that root,
+omitting =index.sqlite= and its side files. The next request rebuilds it.
+
+Renaming a checkout on the same filesystem preserves the local binding
+while its Git metadata retains the same device, inode and creation
+time. Outside Git the directory itself supplies these values. The
+worker requires GNU =stat= on Linux or =/usr/bin/stat= on macOS and
+a filesystem reporting creation
+time. If either is unavailable, the journal refuses access to avoid
+guessing which checkout owns the records. For a different disk,
+device number or new clone, explicitly attach the restored project
+before recording anything. With journal clients stopped, evaluate
+the following with the new main checkout as =default-directory=.
+Replace PROJECT-ID with the restored directory name (the PROJECT
+property in every record). Keep any existing local records separate.
+
+#+begin_src emacs-lisp
+(require 'romacs-agent-core)
+(require 'romacs-agent-research-project)
+(require 'romacs-agent-project)
+(romacs-agent-research-project-attach
+ (expand-file-name "research" (romacs-agent--state-root))
+ (romacs-agent-project-of (file-truename default-directory))
+ "PROJECT-ID")
+#+end_src
+
 ** Workspace navigation
 
 Read-only views such as the agent board, Mail, Help, Info, compilation
@@ -900,7 +974,8 @@ quiet lines are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
 Give consecutive whole lines the same =romacs-tiles= text property to
 show them side by side.  Each window fits as many tiles as its text area
 allows, with at least one per row.  The buffer still has one line per
-tile.  Resizing, zooming and showing line numbers can change the count.
+tile.  Resizing and zooming can change the count.  Line numbers leave
+less room inside each tile.
 
 #+begin_src emacs-lisp
 (let ((start (point)))
@@ -915,7 +990,9 @@ An optional positive integer =:max= caps the number of tiles in a row.
 The slots still share all the available width.
 =:gap= separates tiles horizontally and rows vertically, in pixels.
 =:pad= has the same forms as a box's padding.  Both default to zero.
-=:rows= reserves that many lines inside each tile, one by default.  A run
+=:rows= reserves that many lines inside each tile, one by default.  For an
+image, reserve enough lines for its height and any text below it.  The
+pane height check uses the reservation before images are measured.  A run
 of characters marked =romacs-tile-break= separates successive lines.
 Short tiles keep the space of the missing lines.  Each line has its own
 text direction.  Only a line wider than the space inside the padding
@@ -932,9 +1009,13 @@ without moving its text.  A click in a gap belongs to the tile on its
 left.  Empty slots belong to the last tile.  Give the run its own lines.
 Boxes enclosing the run may nest.  Their side padding and gaps reduce
 the available width.  Keep them the same throughout the run, since the
-first character determines this space.  If a tile's reserved
-height exceeds the pane, or the run contains an invisible span, its lines
-use ordinary text layout until they can be shown again.
+first character determines this space.  A display table, a replacement
+of a separator or an extra newline in an overlay string can change the
+line boundaries, so they suspend tiling for the run.  Compound display
+specifications also suspend tiling, except for single images and spaces.
+If a tile's reserved height exceeds the pane, or the run contains an
+invisible span, its lines use ordinary text layout until they can be
+shown again.
 
 ** Blocks
 
@@ -957,7 +1038,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:pad=         | Pixels the box keeps free around its text: =N=, =(H . V)= or =(LEFT TOP RIGHT BOTTOM)= (below) |
 | =:gap=         | Pixels kept free outside the box, given as a =:pad= is (below)                |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
-| =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
+| =:rule=        | =FACE= whose foreground draws a hairline along the last row of a =full=, =fit= or =tile= box, across the round box it is in; or =(FACE . SHARE)= with =SHARE= in =0.0..=1.0= for a lower-edge progress bar across that share of the box, clipped to its rounded corners |
 | =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below), or a glow (=define-glow=); any other value says nothing |
 | =:bleed=       | =N= or =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 

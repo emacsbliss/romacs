@@ -45,8 +45,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 
 ## Tests
 
-`tools/test-ert` on `test/romacs/lisp/library-ui-tests.el`, the screen by its keys, and on
-those in `test/romacs/lisp/library`. `library-moves-tests.el` does random things during scans
+Run `tools/test ert --file test/romacs/lisp/library-ui-tests.el` for the UI and `tools/test ert --module library`
+for `test/romacs/lisp/library`. `library-moves-tests.el` varies actions during scans
 (`LIBRARY_SEED=N` for one seed), `library-places-tests.el` every short order of what opens, plays,
 saves and marks (`LIBRARY_PLACES=3` for longer ones). The probes `library-rows.el` and
 `library-scan.el` in `crates/romacs-vm-gui/harness/scaling/probes` hold the cost of a key and of a scan.

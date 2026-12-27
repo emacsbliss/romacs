@@ -190,6 +190,9 @@ out again, in a way that takes several times as long for each key."
                             (plist-get page :rows)))))
      :filters t
      :key (and key (lambda (row first index) (funcall key (aref row 3) first index)))
+     :nth (lambda (view n)
+            (pcase (funcall (romacs-rows-source-nth items) view n)
+              (`(,path . ,key) (when-let* ((id (plist-get (library-item path) :id))) (cons id key)))))
      :current (lambda (stamp read) (romacs-rows-current-p items stamp read)))))
 
 (defun library-ui-results-item ()

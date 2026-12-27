@@ -211,8 +211,11 @@ next one opened brings them, as it does after a call that failed."
             romacs-browser-adblock-disabled-sites))
 
 (defun romacs-browser-toggle-adblock ()
-  "Toggle ad blocking for the current page's host, sync, and reload."
+  "Toggle ad blocking for the current host, sync, and reload.
+Private pages cannot change the shared list of sites."
   (interactive nil romacs-browser-mode)
+  (when romacs-browser-private-p
+    (user-error "Cannot change site blocking on a private page"))
   (let* ((page (romacs-browser--page))
          (url (plist-get (romacs-browser-page-state page) :url))
          (host (romacs-browser-adblock--host url)))

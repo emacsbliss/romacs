@@ -129,7 +129,6 @@ pub(crate) static C_SPECIALS: &[CVariable] = &[
     CVariable { name: "glyph-table", gnu: "dispnew.c:7549", kind: Kind::Lisp(Init::Nil) },
     CVariable { name: "glyphless-char-display", gnu: "xdisp.c:39349", kind: Kind::Lisp(Init::CharTable(&CharTableInit { purpose: Some("glyphless-char-display"), extras: &[Init::Symbol("empty-box")], init: Init::Nil, ranges: &[] })) },
     CVariable { name: "help-form", gnu: "keyboard.c:13962", kind: Kind::Lisp(Init::Nil) },
-    CVariable { name: "hexl-program-name", gnu: "callproc.c:2183", kind: Kind::Lisp(Init::Str("hexl")) },
     CVariable { name: "highlight-nonselected-windows", gnu: "xdisp.c:38819", kind: Kind::Bool(false) },
     CVariable { name: "hourglass-delay", gnu: "xdisp.c:39318", kind: Kind::Lisp(Init::Fixnum(1)) },
     CVariable { name: "hscroll-margin", gnu: "xdisp.c:39085", kind: Kind::Int(5) },

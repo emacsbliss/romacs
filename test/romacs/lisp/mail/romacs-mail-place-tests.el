@@ -584,7 +584,7 @@ the Nth that waits, and takes the answer; (acts) is what each command does."
     (filter "subject:zzz") (answer 0)
     (should (equal '(nil) (acts)))
     (index '(("200" "zzz" "zzz")))
-    (romacs-mail-place-tests--drawn (lambda () (string-search "zzz" (buffer-string))))
+    (romacs-mail-place-tests--drawn (lambda () (equal "zzz" (romacs-mail-place-tests--here))))
     (should (equal '(asked) (acts))))
   (romacs-mail-place-tests--holding     ; None, and cleared.
     (filter "subject:zzz") (answer 0)

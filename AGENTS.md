@@ -141,14 +141,14 @@ seam first.
    summary and exit status. Broaden for GC, evaluation, loading, protocol,
    lifecycle and other shared behavior. Name forms by file and text in
    tests. Never pin a source line number.
-2. During edits use a named test or `make quick`. Set `BASE=REV` for stacked
-   branches. Build only the host needed and reuse it for Lisp edits via
-   `ROMACS_TEST_BINARY`. Use `make gate-small` for affected Rust checks,
-   `make check-MODULE` for one Lisp module and `python3 tools/check-derived`
-   for source, ratchet and Python checks.
+2. During edits use `tools/test only` with a filter or file, or `tools/test quick`.
+   Use `tools/test changed` on a clean commit. Append a base revision to
+   `quick` or `changed` for a stacked branch. For `tools/test ert` and
+   `make check-MODULE`, reuse a host via `ROMACS_TEST_BINARY`.
+   Run `python3 tools/check-derived` for source, ratchet and Python checks.
 3. Inspect the diff and affected records. Give a fresh read-only reviewer
-   the exact nontrivial candidate. Freeze the combined tree for final
-   acceptance, `make gate-full` for Rust and `make check` for Lisp.
+   the exact nontrivial candidate. Freeze the clean combined commit for
+   final acceptance. Run `tools/test full` for Rust, ERT and Python.
    Documentation alone needs reference and consistency checks.
 4. Keep display tests serial unless qualified otherwise. Budget nested workers
    and run one gate per group. Zero matches, interruptions and missing results
@@ -156,7 +156,7 @@ seam first.
    Never hide a failure with a skip, stub, exclusion, weaker test or lucky retry.
 
 When the launch instructions name a landing tool, its own guide replaces the
-final gates above and the manual dev-check, `beta` update and cleanup below.
+final checks above and the manual preflight, `beta` update and cleanup below.
 No landing tool lints. Before every landing lint what you touched and fix what
 it reports: Lisp files with the `romacs_lint` tool, crates and those that use
 them with Clippy.
@@ -172,11 +172,11 @@ cargo clippy --locked -p CRATE --all-targets --keep-going -- -D warnings
   or moves backward. Merge current `beta` into your branch. Preserve external
   PR commits when integrating on a local branch.
 - For a landing or promotion that changes only the root `README.md`, review
-  the diff and check references. Skip builds, tests, dev-check and the full
-  gate. Check the entire diff from the destination tip (`beta` for landing,
+  the diff and check references. Skip builds, tests and preflight.
+  Check the entire diff from the destination tip (`beta` for landing,
   `master` for promotion). Keep the usual signing, authorization and ref checks.
-- For other landings run `python3 tools/dev-check` or `romacs_dev_check`. Fix
-  findings and complete skipped stages. Verify the frozen tree and receipts.
+- For other landings run `tools/test preflight` or `romacs_dev_check`. Fix
+  findings and complete skipped stages. Verify the frozen tree and results.
   If the tip moved, merge and recheck. Advance with the expected old tip,
   then verify ancestry and the main checkout.
 
@@ -194,9 +194,15 @@ cargo clippy --locked -p CRATE --all-targets --keep-going -- -D warnings
   here, file `agent-friction` with the form, expected and actual behavior.
 - In a new maintainer clone create `beta` from `master` before `tools/git-setup`.
   Promotion and release each require explicit authorization. Unless the
-  promotion is README-only as defined above, run `python3 tools/gate full`
-  on frozen `beta` and verify the receipt. Push that `beta` to the canonical
-  remote. Run full GitHub checks on the frozen commit with
+  promotion is README-only as defined above, freeze a clean checkout of
+  `beta`. Record `git rev-parse beta beta^{tree}` and run
+  `tools/test full --result DIR` once with a fresh `DIR`.
+  Require exit 0 from this run. Never reuse an earlier result.
+  In `DIR/result.json` verify `mode` is `full`, `verdict` is `passed`,
+  `exit` is 0, `dirty` is false and `commit` and `tree` match the recorded
+  IDs. Verify the checkout stayed clean and the tip unchanged.
+  Push that `beta` to the canonical remote. Run full GitHub checks on the
+  frozen commit with
   `git push github CHECKED_REV:refs/heads/ci/full`.
   Wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
   failed or never got a runner is no pass. Run the jobs of
