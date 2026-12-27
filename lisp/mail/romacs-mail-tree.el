@@ -717,6 +717,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-rows-columns romacs-mail-tree--columns
+              romacs-list-fit-function #'romacs-mail-tree--fit
               romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-tree-filter
               truncate-string-ellipsis "…"
@@ -726,11 +727,10 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               header-line-format '(:eval (romacs-mail-tree--header-line))
               romacs-list-empty-function (lambda () (propertize "Loading thread..." 'face 'romacs-mail-muted))
               revert-buffer-function (lambda (&rest _) (romacs-mail-tree-refresh)))
-  (setq-local romacs-mail-point-row-function
-              (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
+  (setq-local romacs-mail-point-row-function (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
   (romacs-mail-point-guard #'romacs-mail-tree--at-point)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-point-drawn nil t)
-  (add-hook 'window-size-change-functions #'romacs-mail-tree--resized nil t)
+  (romacs-set-page-default romacs-mail-find-measure)
   (romacs-mail-find-track-row)
   (add-hook 'post-command-hook #'romacs-mail-tree--mark-ancestors nil t)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-tree--mark-ancestors nil t))

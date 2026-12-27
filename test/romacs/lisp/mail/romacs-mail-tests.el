@@ -1207,7 +1207,11 @@ the one that took its number has its own.")
           (should (= drawn 0))
           (setq width 60)
           (dotimes (_ 2) (run-hook-with-args 'window-size-change-functions (selected-window)))
-          (should (= drawn 1)))))))
+          (should (= drawn 1))
+          ;; A narrower window left: the size of this one is the same.
+          (setq width 80)
+          (run-hooks 'window-configuration-change-hook)
+          (should (= drawn 2)))))))
 
 (ert-deftest romacs-mail-test-materialized-search-refreshes-on-changed ()
   "Materialized search buffers re-run `search' with `replace' on `changed'."
@@ -2161,8 +2165,8 @@ clean Cc, and point on a dedicated blank reply line."
                 (select-window right)
                 (romacs-mail-tree--goto "m5@example.org" t)
                 (romacs-mail-point-seen)
-                (setq romacs-mail-tree--width (1+ (or romacs-mail-tree--width 80)))
-                (romacs-mail-tree--resized right)
+                (setq romacs-mail-tree--fitted nil)
+                (romacs-mail-tree--fit)
                 (should (equal (save-excursion (goto-char (window-point left)) (romacs-mail-tree--id-at-point)) "m4@example.org"))
                 (should (equal (save-excursion (goto-char (window-point right)) (romacs-mail-tree--id-at-point)) "m5@example.org"))))
             ;; S10 on a 200-row thread with romacs-list-rows-limit = 100: both windows keep their rows.
@@ -2190,8 +2194,8 @@ clean Cc, and point on a dedicated blank reply line."
                     (romacs-mail-tree--goto 4 t)
                     (romacs-mail-point-seen)
                     (select-window right)
-                    (setq romacs-mail-tree--width (1+ (or romacs-mail-tree--width 80)))
-                    (romacs-mail-tree--resized right)
+                    (setq romacs-mail-tree--fitted nil)
+                    (romacs-mail-tree--fit)
                     (should (eql (save-excursion (goto-char (window-point left)) (romacs-mail-tree--id-at-point)) 4))
                     (should (eql (save-excursion (goto-char (window-point right)) (romacs-mail-tree--id-at-point)) 80))))))
             (romacs-mail-tree--goto "m3@example.org" t)
@@ -2370,9 +2374,9 @@ change, and a message buffer acts on its stepped message before its body comes."
             (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
             (let* ((win (get-buffer-window tree))
                    (was (with-current-buffer tree
-                          (setq romacs-list-rows-columns romacs-mail-tree--columns))))
+                          (setq romacs-mail-tree--fitted nil romacs-list-rows-columns romacs-mail-tree--columns))))
               (should (romacs-mail-tree--narrow-p (window-body-width win)))
-              (romacs-mail-tree--resized win)
+              (with-current-buffer tree (romacs-mail-tree--fit))
               (with-current-buffer tree
                 (should-not (eq romacs-list-rows-columns was))
                 (should (equal (save-excursion (goto-char (window-point win))

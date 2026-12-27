@@ -8,17 +8,20 @@
 (require 'image-dired-tags)
 (require 'log-edit)
 (require 'romacs-list)
+(require 'romacs-surface)
 (require 'romacs-markdown-mode)
 
+;; Defects: a child mode keeps its parent's page, or a mode entered in the same
+;; buffer the last one's; a hook, a file or the user's default loses to a mode; a
+;; mode sets a page that `romacs-page-defaults' does not turn off.
 (ert-deftest window-page-defaults-on-file-visits ()
   (let ((romacs-page-defaults t))
     (ert-with-temp-directory dir :suffix "-pages"
       (pcase-dolist (`(,name ,mode ,width . ,local)
                      '(("notes.md" romacs-markdown-mode 100)
                        ("notes.org" org-mode 100)
-                       ("notes.txt" text-mode 100)
                        ("code.el" emacs-lisp-mode 120)
-                       ("changes.diff" diff-mode nil)
+                       ("changes.diff" diff-mode 120)
                        ("custom.txt" text-mode 88 88)
                        ("full.txt" text-mode nil nil)))
         (let ((file (expand-file-name name dir)))
@@ -34,23 +37,27 @@
                     (should (equal romacs-measure (car local)))))
               (kill-buffer)))))
       (with-current-buffer (dired-noselect dir)
-        (unwind-protect (should-not romacs-measure) (kill-buffer))))
-    (cl-letf (((default-value 'romacs-measure) 80))
-      (with-temp-buffer
-        (text-mode)
-        (should (equal romacs-measure 80))))
+        (unwind-protect (should (equal romacs-measure 120)) (kill-buffer))))))
+
+(ert-deftest window-page-defaults-by-mode ()
+  (let ((romacs-page-defaults t)
+        (modes '((special-mode . 120) (romacs-surface-view-mode) (text-mode . 100) (log-edit-mode)
+                 (image-dired-edit-mode) (romacs-list-mode . 120) (edebug-eval-mode) (romacs-markdown-view-mode . 100))))
     (with-temp-buffer
-      (pcase-dolist (`(,mode . ,width) '((text-mode . 100) (emacs-lisp-mode . 120) (diff-mode)))
+      (pcase-dolist (`(,mode . ,width) modes)
         (funcall mode)
-        (should (equal romacs-measure width))))
-    (dolist (mode '(romacs-list-mode log-edit-mode image-dired-edit-mode edebug-eval-mode))
-      (with-temp-buffer
-        (funcall mode)
-        (should-not romacs-measure)))
-    (let ((romacs-page-defaults nil))
-      (with-temp-buffer
-        (romacs-markdown-view-mode)
-        (should (equal romacs-measure 100))))))
+        (should (equal (cons mode romacs-measure) (cons mode width))))
+      (let ((special-mode-hook (list (lambda () (setq-local romacs-measure 70)))))
+        (romacs-list-mode)
+        (should (equal romacs-measure 70)))
+      (cl-letf (((default-value 'romacs-measure) 80))
+        (pcase-dolist (`(,mode . ,width) modes)
+          (funcall mode)
+          (should (equal romacs-measure (and width 80)))))
+      (let ((romacs-page-defaults nil))
+        (pcase-dolist (`(,mode) modes)
+          (funcall mode)
+          (should-not romacs-measure))))))
 
 (ert-deftest window-re-builder-keeps-full-width-across-syntax-changes ()
   (save-window-excursion

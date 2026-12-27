@@ -412,9 +412,9 @@ just asked.  The index there is now has numbers of its own."
         (unless (or (romacs-mail-view-asked-p "show") (romacs-desktop-view-refill) (null romacs-mail-show--messages))
           (romacs-mail-show--fetch))))))
 
-(defun romacs-mail-show--resized (window)
-  "Refit the header strips of the thread in WINDOW when its width changes."
-  (with-current-buffer (window-buffer window)
+(defun romacs-mail-show--resized (&optional window)
+  "Refit the header strips of the thread, in WINDOW if given, to its new width."
+  (with-current-buffer (if window (window-buffer window) (current-buffer))
     (when (and romacs-mail-show--messages
                (not romacs-mail-show--rendering)
                romacs-mail-show--last-width
@@ -731,7 +731,9 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               romacs-mail-context-function #'romacs-mail-show--view-context
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
+  (romacs-set-page-default romacs-mail-find-measure)
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
+  (add-hook 'window-configuration-change-hook #'romacs-mail-show--resized nil t)
   (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start romacs-mail-point-keep-function #'romacs-mail-desktop-keep-place)
   (romacs-mail-point-guard #'romacs-mail-show--at-point))
 

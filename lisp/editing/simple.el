@@ -595,6 +595,7 @@ A special major mode is intended to view specially formatted data
 rather than files.  These modes usually use read-only buffers."
   ;; Written again while no window shows it, it has no old place to return to.
   (setq-local switch-to-buffer-preserve-window-point nil)
+  (romacs-set-page-default 120)
   (setq buffer-read-only t))
 
 ;; Making and deleting lines.

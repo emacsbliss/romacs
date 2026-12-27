@@ -400,10 +400,10 @@ changes mode."
 ;;;###autoload
 (define-derived-mode romacs-browser-mode special-mode "Browser"
   "Major mode of a buffer showing one web page, driven from the keyboard.
-Keys go to commands in Normal, to the page in Insert and Passthrough;
-the mode line names the state.
+Keys go to commands in Normal, else to the page; the mode line names the state.
 
 \\{romacs-browser-mode-map}"
+  (romacs-set-page-default nil)
   (setq-local mode-line-process '(:eval (romacs-browser--badge))
               header-line-format (and romacs-browser-show-header-line romacs-browser--header-line-format)
               bookmark-make-record-function #'romacs-browser-bookmark-make-record

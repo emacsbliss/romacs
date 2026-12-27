@@ -366,7 +366,8 @@ its graph drawn at its one of PLACES."
              snippets)
     changed))
 
-(defvar-local romacs-mail-tree--width nil "Last window column width laid out for this tree.")
+(defvar-local romacs-mail-tree--fitted nil
+  "What the tree was last laid out for, as `romacs-mail-find-buffer-metrics' has it.")
 
 (defun romacs-mail-tree--redisplay (&optional keep)
   "Rebuild visible rows, from the first; with KEEP, each window on its own."
@@ -380,7 +381,8 @@ its graph drawn at its one of PLACES."
                                        romacs-mail-tree--rows romacs-mail-tree--by-id
                                        romacs-mail-tree--collapsed match))
                (index (make-hash-table :test #'equal))
-               (width (romacs-list-columns (current-buffer))))
+               (metrics (romacs-mail-find-buffer-metrics (current-buffer)))
+               (width (car metrics)))
     (seq-do-indexed (lambda (row i) (puthash (gethash "id" row) i index)) visible)
     (setq romacs-mail-tree--source nil
           romacs-mail-tree--visible visible
@@ -389,7 +391,7 @@ its graph drawn at its one of PLACES."
           romacs-mail-tree--context context
           romacs-mail-tree--index index
           romacs-mail-tree--places (romacs-mail-tree--topology visible)
-          romacs-mail-tree--width width
+          romacs-mail-tree--fitted metrics
           romacs-list-rows-columns (romacs-mail-tree--columns-for (romacs-mail-tree--narrow-p width))
           romacs-mail-tree--format (romacs-mail-tree--formatter visible width romacs-mail-tree--places))
     ;; A row is made as a page asks for it; `romacs-mail-tree--refresh-in-place' says what changes.
@@ -403,15 +405,11 @@ its graph drawn at its one of PLACES."
   (romacs-mail-find-mark-row)
   (romacs-mail-tree--mark-ancestors))
 
-(defun romacs-mail-tree--resized (window)
-  "Lay the tree out again when WINDOW's column width or layout changes."
-  (with-current-buffer (window-buffer window)
-    (let ((width (romacs-list-columns (current-buffer))))
-      (when (and romacs-mail-tree--source
-                 (or (not (eql width romacs-mail-tree--width))
-                     (not (eq (romacs-mail-tree--narrow-p width)
-                              (eq romacs-list-rows-columns romacs-mail-tree--narrow-columns)))))
-        (romacs-mail-tree--redisplay t)))))
+(defun romacs-mail-tree--fit ()
+  "Lay the tree out again unless it was for what its windows have now."
+  (when (and romacs-mail-tree--source
+             (not (equal (romacs-mail-find-buffer-metrics (current-buffer)) romacs-mail-tree--fitted)))
+    (romacs-mail-tree--redisplay t)))
 
 (defun romacs-mail-tree--same-shape-p (rows)
   "Whether ROWS have the same ids in order and truncation as the drawn tree."

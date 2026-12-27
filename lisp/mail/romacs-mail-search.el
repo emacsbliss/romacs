@@ -579,7 +579,7 @@ persists in the image, as `romacs-option-save' does."
 \\{romacs-mail-search-mode-map}"
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
-              romacs-measure romacs-mail-find-measure
+              romacs-list-fit-function #'romacs-mail-search--fit
               romacs-list-rows-columns romacs-mail-search--columns
               romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-search-filter
@@ -593,12 +593,10 @@ persists in the image, as `romacs-option-save' does."
               romacs-mail-point-row-function #'romacs-mail-search--row romacs-mail-point-keep-function #'romacs-mail-search--keep-place
               romacs-mail-point-refuses-function (lambda () (romacs-mail-search-state-refuses romacs-mail-search--state))
               revert-buffer-function (lambda (&rest _) (romacs-mail-search-refresh)))
+  (romacs-set-page-default romacs-mail-find-measure)
   (romacs-mail-point-guard #'romacs-mail-search--at-point)
   (romacs-mail-search-slot-track)
   (add-hook 'romacs-list-highlight-hook (lambda () (when romacs-mail-search--shown (romacs-mail-point-drawn))) nil t)
-  (add-hook 'window-size-change-functions #'romacs-mail-search--resized nil t)
-  (add-hook 'window-configuration-change-hook #'romacs-mail-search--reconfigured nil t)
-  (add-hook 'text-scale-mode-hook #'romacs-mail-search--fit nil t)
   (romacs-mail-find-track-row))
 
 (put 'romacs-mail-search-mode 'romacs-mail-keep-index-open t)
@@ -607,13 +605,6 @@ persists in the image, as `romacs-option-save' does."
   "Whether the rows are cut to other columns than this list has, or to as many
 of another size, as before its text was zoomed."
   (not (equal romacs-mail-search--fitted (romacs-mail-find-buffer-metrics (current-buffer)))))
-(defun romacs-mail-search--resized (window)
-  "Fit the list in WINDOW, whose size changed, to what that has now."
-  (with-current-buffer (window-buffer window)
-    (when romacs-mail-search--state (romacs-mail-search--fit))))
-(defun romacs-mail-search--reconfigured ()
-  "Fit this list once a narrower window shows it no more: no size changed then."
-  (when (and romacs-mail-search--source (romacs-mail-search--misfit-p)) (romacs-mail-search--fit)))
 
 ;;; Across a restart
 

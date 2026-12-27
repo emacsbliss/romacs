@@ -640,10 +640,10 @@ closed."
               romacs-list-empty-function #'library-ui--none
               romacs-list-filter-lighter-function #'ignore
               romacs-list-rows-filter-command #'library-ui-filter
-              romacs-measure library-ui-measure
               romacs-page-open-function #'library-ui--open-action
               romacs-page-draw-function #'library-ui--redraw
               header-line-format '((:eval (library-ui--header))))
+  (romacs-set-page-default library-ui-measure)
   (add-hook 'romacs-list-rows-held-hook #'library-ui--held nil t)
   (add-hook 'romacs-ui-field-reading-hook #'library-ui--search-typed nil t)
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)

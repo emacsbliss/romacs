@@ -70,6 +70,9 @@
 `romacs-list-render'.  Called with no argument; with one non-nil, the
 data under the rows changed.")
 
+(defvar-local romacs-list-fit-function #'romacs-list-fit
+  "Called in a list whose windows may give it other columns now, or as many
+of another size: see to it that the rows are cut to them.")
 (defvar-local romacs-list-shown-function nil
   "Bring the current buffer's list up to date when a window shows it again,
 called with no argument; nil: `romacs-list-redraw-function'.")
@@ -486,11 +489,21 @@ another buffer now runs the list's window hooks too."
               ((eq buffer (current-buffer))))
     (funcall (or romacs-list-shown-function romacs-list-redraw-function))))
 
+(defun romacs-list-fit ()
+  "Draw the list again unless it was drawn for the columns it has."
+  (unless (eql (romacs-list-columns (current-buffer)) romacs-list-drawn-width)
+    (funcall romacs-list-redraw-function)))
+
 (defun romacs-list--resized (window)
-  "Draw the list again when WINDOW, showing it, changed its width."
+  "Fit the list in WINDOW, whose size changed."
   (when-let* ((buffer (romacs-list--in window)))
-    (unless (eql (romacs-list-columns buffer) (buffer-local-value 'romacs-list-drawn-width buffer))
-      (with-current-buffer buffer (funcall romacs-list-redraw-function)))))
+    (with-current-buffer buffer (funcall romacs-list-fit-function))))
+
+(defun romacs-list--rearranged ()
+  "Fit the list once its text is zoomed or a window shows it no more, which
+change the size of no window that does."
+  (when (and romacs-list-drawn-width (romacs-list-windows (current-buffer)))
+    (funcall romacs-list-fit-function)))
 
 ;;; Commands
 
@@ -584,6 +597,8 @@ up, on the row of the level it came from."
   (add-hook 'change-major-mode-after-body-hook #'romacs-list--highlight nil t)
   (add-hook 'window-buffer-change-functions #'romacs-list--shown-in nil t)
   (add-hook 'window-size-change-functions #'romacs-list--resized nil t)
+  (add-hook 'window-configuration-change-hook #'romacs-list--rearranged nil t)
+  (add-hook 'text-scale-mode-hook #'romacs-list--rearranged nil t)
   (add-hook 'kill-buffer-hook #'romacs-list--stop-ticker nil t)
   (add-hook 'change-major-mode-hook #'romacs-list--stop-ticker nil t))
 

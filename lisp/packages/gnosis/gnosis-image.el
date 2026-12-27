@@ -796,6 +796,7 @@ POLICY defaults to hide-target, or hide-all masks every annotated target."
 
 (define-derived-mode gnosis-image-mode special-mode "Gnosis Image"
   "Inspect or edit an owned native image; header line shows available actions."
+  (romacs-set-page-default nil)
   (setq-local cursor-type nil)
   (setq gnosis-image--owner (cons t t))
   (add-hook 'window-configuration-change-hook #'gnosis-image--render nil t)

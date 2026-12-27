@@ -481,9 +481,9 @@ Anything less might crash Romacs.")
      (frame-char-size (window-normalize-window window) t)))
 
 (defcustom romacs-page-defaults t
-  "Whether text and programming modes start with a centred page.
-Set this to nil for the whole window.  For a single mode or buffer,
-set `romacs-measure' locally instead."
+  "Whether modes start with a centred page (`romacs-set-page-default').
+Set this to nil to give every mode the whole window.  For a single mode
+or buffer, set `romacs-measure' locally instead."
   :type 'boolean
   :group 'windows)
 
@@ -502,10 +502,14 @@ its buffer, `(setq-local romacs-measure 72)'."
   :group 'windows)
 
 (defun romacs-set-page-default (columns)
-  "Request COLUMNS at mode entry unless a default width was chosen.
-A derived mode, mode hook or file can still set `romacs-measure' to nil."
-  (when (and romacs-page-defaults (null romacs-measure))
-    (setq-local romacs-measure columns)))
+  "Give the buffer of the mode being entered a page of COLUMNS, nil for none.
+A derived mode's call replaces its parent's; a hook or a file's local
+`romacs-measure' replaces both.  A default value the user gave
+`romacs-measure' stands for every page, and `romacs-page-defaults' nil
+turns all of them off."
+  (setq-local romacs-measure
+              (and columns (or (default-value 'romacs-measure)
+                               (and romacs-page-defaults columns)))))
 
 (defun window-measure-room (&optional window measure)
   "Return the pixels WINDOW keeps beside its text, past fringes and margins.

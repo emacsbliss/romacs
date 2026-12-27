@@ -1738,6 +1738,7 @@ a diff with \\[diff-reverse-direction].
 In read-only buffers the following bindings are also available:
 \\{diff-read-only-map}"
 
+  (romacs-set-page-default 120)
   (setq-local font-lock-defaults diff-font-lock-defaults)
   (add-hook 'font-lock-mode-hook #'diff--font-lock-cleanup nil 'local)
   (setq-local imenu-generic-expression
