@@ -636,26 +636,19 @@ CC Mode by making sure the proper entries are present on
   ;; variables first to the `cc-mode' style before instituting the new
   ;; style.  Only do this once!
   (unless (get 'c-initialize-builtin-style 'is-run)
-    (put 'c-initialize-builtin-style 'is-run t)
-    ;;(c-initialize-cc-mode)
     (unless (assoc "user" c-style-alist)
-      (let ((vars c-style-variables) var val uservars)
-	(while vars
-	  (setq var (car vars)
-		val (symbol-value var)
-		vars (cdr vars))
-	  (cond ((eq var 'c-offsets-alist)
-		 (or (null val)
-		     (setq uservars (cons (cons 'c-offsets-alist val)
-					  uservars))))
-		((not (eq val 'set-from-style))
-		 (setq uservars (cons (cons var val)
-				      uservars)))))
+      (let (uservars)
+	(dolist (var c-style-variables)
+	  ;; Tree-sitter can localize an offset before cc-vars defines it.
+	  (let ((val (if (boundp var) (symbol-value var) (default-value var))))
+	    (when (if (eq var 'c-offsets-alist) val (not (eq val 'set-from-style)))
+	      (push (cons var val) uservars))))
 	(c-add-style "user" uservars)))
     (unless (assoc "cc-mode" c-style-alist)
       (c-add-style "cc-mode" '("user")))
-    (if c-style-variables-are-local-p
-	(c-make-styles-buffer-local))))
+    (when c-style-variables-are-local-p
+      (c-make-styles-buffer-local))
+    (put 'c-initialize-builtin-style 'is-run t)))
 
 (defun c-make-styles-buffer-local (&optional this-buf-only-p)
   "Make all CC Mode style variables buffer local.
