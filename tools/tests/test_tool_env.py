@@ -212,6 +212,13 @@ class ToolEnvironment(unittest.TestCase):
                                 self.assertEqual(chosen, Path(display if graphical else rust) / name)
                         self.assertEqual((found[setting], found['nextest']), (on_path, ['profile/bin'] * 2))
 
+    def test_split_toolchain_on_path_never_overwrites_cargo_with_clippy_dir(self):
+        bare = self.programs('bare', 'cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY)
+        (Path(bare) / 'cargo-clippy').unlink()
+        clippy_only = self.programs('clippy-only', 'cargo-clippy')
+        with self.assertRaisesRegex(RuntimeError, 'missing: cargo-clippy'):
+            self.job(PATH=f'{bare}:{clippy_only}:{os.defpath}')
+
     def test_an_agent_env_that_does_not_answer_is_stopped(self):
         tools = self.programs('profile/bin', 'cargo')
         self.agent_env(f'sleep 15 & wait; touch {self.root}/survived; echo {tools}')

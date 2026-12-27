@@ -132,8 +132,8 @@ def command(path, report):
     return [sys.executable, '-B', '-c', CHILD, str(report), Path(path).name]
 
 
-# What a hung test file takes, not what a quiet host does: gate_test.py
-# runs 66 s on an idle host and 279 s at load 90.
+# What a hung test file takes, not what a quiet host does: a heavy test file
+# runs ~1 min on an idle host and several minutes under high load.
 HANG = 1800
 
 

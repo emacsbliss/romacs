@@ -30,7 +30,7 @@ batch world when the Lisp tree matches.
 
 Booting that Lisp from source costs a machine far more than its lint, so the
 run first builds the tree's batch world, unless an earlier run did, and each
-machine restores it. The world stays in tools/test-ert's store
+machine restores it. The world stays in tools/test ert's store
 (ROMACS_TEST_STORE, else $XDG_CACHE_HOME/romacs/test-ert), and is built again
 when Lisp it holds changes. With no world every machine boots from source.
 
@@ -97,7 +97,7 @@ def environment(binary, home, *, checkout=False):
 
 
 def store():
-    """tools/test-ert's store, whose worlds/ has the batch worlds."""
+    """tools/test ert's store, whose worlds/ has the batch worlds."""
     cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
     return Path(os.environ.get('ROMACS_TEST_STORE') or cache / 'romacs/test-ert').expanduser().resolve()
 
