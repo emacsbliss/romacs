@@ -27,6 +27,7 @@
 (require 'romacs-ui)
 
 (declare-function mml-attach-file "mml" (file &optional type description disposition))
+(declare-function mml-quote-region "mml" (beg end))
 (declare-function mml-secure-message-sign-pgpmime "mml-sec" ())
 (declare-function mml-secure-message-encrypt-pgpmime "mml-sec" (&optional dontsign))
 
@@ -512,9 +513,7 @@ YANK-ACTION, SEND-ACTIONS and RETURN-ACTION follow `compose-mail'."
 
 (defun romacs-mail-send--set-from (acc)
   "Set the compose buffer's `From' header from account entry ACC."
-  (when acc
-    (save-excursion
-      (message-replace-header "From" (romacs-mail-account-from acc)))))
+  (when acc (save-excursion (message-replace-header "From" (romacs-mail-account-from acc)))))
 
 ;;;###autoload
 (defun romacs-mail-reply (msg &optional all)
@@ -627,11 +626,12 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
             (insert draft-text)
           (insert-file-contents spool-path)
           (goto-char (point-min))
-          (if (re-search-forward "^$" nil t)
-              (insert mail-header-separator)
+          (unless (re-search-forward "^$" nil t)
             (goto-char (point-max))
-            (insert "\n" mail-header-separator "\n")))
+            (insert "\n\n") (backward-char))
+          (insert mail-header-separator))
         (message-mode)
+        (unless (stringp draft-text) (mml-quote-region (message-goto-body) (point-max)))
         (romacs-mail-send--setup-buffer)
         (when (and (stringp short-error) (not (string-empty-p short-error)))
           (let* ((icon (romacs-mail-icon 'error 'error))

@@ -527,7 +527,10 @@ type detected."
 
 (defun mml-expand-all-html-into-multipart-related (cont)
   (cond ((and (eq (car cont) 'part)
-	      (equal (cdr (assq 'type cont)) "text/html"))
+	      (equal (cdr (assq 'type cont)) "text/html")
+              (not (assq 'nofile cont))
+              (not (assq 'raw cont))
+              (not (assq 'filename cont)))
 	 (mml-expand-html-into-multipart-related cont))
 	((eq (car cont) 'multipart)
 	 (let ((cur (cdr cont)))
@@ -664,13 +667,7 @@ type detected."
 		    (save-restriction
 		      (narrow-to-region (point) (point))
 		      (insert (cdr (assq 'contents cont)))
-		      ;; Remove quotes from quoted tags.
-		      (goto-char (point-min))
-		      (while (re-search-forward
-			      "<#!+/?\\(part\\|multipart\\|external\\|mml\\|secure\\)"
-			      nil t)
-			(delete-region (+ (match-beginning 0) 2)
-				       (+ (match-beginning 0) 3))))))
+		      (mml--unquote-buffer))))
 		  (cond
 		   ((eq (car cont) 'mml)
 		    (let ((mml-boundary (mml-compute-boundary cont))
@@ -679,7 +676,11 @@ type detected."
 			  ;; `m-g-d-t' will be bound to "message/rfc822"
 			  ;; when encoding an article to be forwarded.
 			  (mml-generate-default-type "text/plain"))
-		      (mml-to-mime)
+		      (save-restriction
+			(message-narrow-to-head)
+			(mml--unquote-buffer))
+		      (let ((mail-header-separator ""))
+			(mml-to-mime))
 		      ;; Update handle so mml-compute-boundary can
 		      ;; detect collisions with the nested parts.
 		      (unless mml-inhibit-compute-boundary
@@ -748,7 +749,10 @@ type detected."
 			(insert contents)
 			(unless raw
 			  (setq charset	(mm-encode-body charset))))
-		    (insert contents)))))
+		    (insert contents))
+		  (when (and raw (equal type "message/rfc822")
+			     (not (assq 'data-encoding cont)))
+		    (mml--unquote-buffer)))))
 	      (if (setq encoding (cdr (assq 'encoding cont)))
 		  (setq encoding (intern (downcase encoding))))
 	      (setq encoding (mm-encode-buffer type encoding))
@@ -1075,9 +1079,10 @@ If HANDLES is non-nil, use it instead reparsing the buffer."
 		(mm-enable-multibyte)
 		(insert-buffer-substring (mm-handle-buffer handle)))
 	    (mm-insert-part handle 'no-cache)
-	    (if (setq mmlp (equal (mm-handle-media-type handle)
-				  "message/rfc822"))
-		(mime-to-mml))))))
+	    (when (setq mmlp (equal (mm-handle-media-type handle)
+				    "message/rfc822"))
+	      (mime-to-mml)
+	      (mml-quote-headers))))))
     (if mmlp
 	(mml-insert-mml-markup handle nil t t)
       (unless (and no-markup
@@ -1104,32 +1109,26 @@ If HANDLES is non-nil, use it instead reparsing the buffer."
       (insert "<#/part>\n")))))
 
 (defun mml-insert-mml-markup (handle &optional buffer nofile mmlp)
-  "Take a MIME handle and insert an MML tag."
+  "Take a MIME HANDLE and insert an MML tag.
+Only the importer sets source attributes (`buffer' and `nofile')."
   (if (stringp (car handle))
-      (progn
-	(insert "<#multipart type=" (mm-handle-media-subtype handle))
-	(let ((start (mm-handle-multipart-ctl-parameter handle 'start)))
-	  (when start
-	    (insert " start=\"" start "\"")))
-	(insert ">\n"))
-    (if mmlp
-	(insert "<#mml type=" (mm-handle-media-type handle))
-      (insert "<#part type=" (mm-handle-media-type handle)))
-    (dolist (elem (append (cdr (mm-handle-type handle))
-			  (cdr (mm-handle-disposition handle))))
-      (unless (symbolp (cdr elem))
-	(insert " " (symbol-name (car elem)) "=\"" (cdr elem) "\"")))
-    (when (mm-handle-id handle)
-      (insert " id=\"" (mm-handle-id handle) "\""))
-    (when (mm-handle-disposition handle)
-      (insert " disposition=" (car (mm-handle-disposition handle))))
-    (when buffer
-      (insert " buffer=\"" (buffer-name buffer) "\""))
-    (when nofile
-      (insert " nofile=yes"))
-    (when (mm-handle-description handle)
-      (insert " description=\"" (mm-handle-description handle) "\""))
-    (insert ">\n")))
+      (mml-insert-tag 'multipart 'type (mm-handle-media-subtype handle)
+		      'start (mm-handle-multipart-ctl-parameter handle 'start))
+    (let ((params (append (cdr (mm-handle-type handle))
+			  (cdr (mm-handle-disposition handle)))))
+      ;; MIME parameters are metadata, never MML options; in particular a
+      ;; received filename describes the part rather than a local file to read.
+      (apply #'mml-insert-tag (if mmlp 'mml 'part)
+	     'type (mm-handle-media-type handle)
+	     'buffer (and buffer (buffer-name buffer))
+	     'nofile (and (or nofile buffer) "yes")
+	     'id (mm-handle-id handle)
+	     'disposition (car (mm-handle-disposition handle))
+	     'description (mm-handle-description handle)
+	     (cl-loop for key in '(charset name filename format
+				   creation-date modification-date read-date)
+		      for value = (cdr (assq key params))
+		      when (stringp value) append (list key value))))))
 
 (defun mml-insert-parameter (&rest parameters)
   "Insert PARAMETERS in a nice way."
@@ -1335,6 +1334,23 @@ If not set, `default-directory' will be used."
 	disposition
       default)))
 
+(defun mml-quote-headers ()
+  "Quote MML tags in headers that will appear inside an MML body."
+  (save-restriction
+    (message-narrow-to-head)
+    (mml-quote-region (point-min) (point-max))))
+
+(defun mml--unquote-buffer ()
+  "Remove one quoting level of `mml-quote-region' in the accessible buffer."
+  (let ((case-fold-search t))
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward
+	      "<#!+/?\\(part\\|multipart\\|external\\|mml\\|secure\\)"
+	      nil t)
+	(delete-region (+ (match-beginning 0) 2)
+		       (+ (match-beginning 0) 3))))))
+
 (defun mml-quote-region (beg end)
   "Quote the MML tags in the region."
   (interactive "r" mml-mode)
@@ -1345,11 +1361,12 @@ If not set, `default-directory' will be used."
       (narrow-to-region beg end)
       (goto-char (point-min))
       ;; Quote parts.
-      (while (re-search-forward
-	      "<#!*/?\\(multipart\\|part\\|external\\|mml\\|secure\\)" nil t)
-	;; Insert ! after the #.
-	(goto-char (+ (match-beginning 0) 2))
-	(insert "!")))))
+      (let ((case-fold-search t))
+	(while (re-search-forward
+		"<#!*/?\\(multipart\\|part\\|external\\|mml\\|secure\\)" nil t)
+	  ;; Insert ! after the #.
+	  (goto-char (+ (match-beginning 0) 2))
+	  (insert "!"))))))
 
 (defun mml-insert-tag (name &rest plist)
   "Insert an MML tag described by NAME and PLIST."
@@ -1360,11 +1377,16 @@ If not set, `default-directory' will be used."
     (let ((key (pop plist))
 	  (value (pop plist)))
       (when value
-	;; Quote VALUE if it contains suspicious characters.
-	(when (string-match "[][\"'\\~/*;()<>= \t\n[:multibyte:]]" value)
+	(unless (stringp value)
+	  (setq value (format "%s" value)))
+	;; Quote VALUE unless it is a plain ASCII token.
+	(unless (string-match-p "\\`[A-Za-z0-9_.+-]+\\'" value)
 	  (setq value (with-output-to-string
-			(let (print-escape-nonascii)
-			  (prin1 value)))))
+			(let ((print-escape-newlines t)
+			      print-escape-nonascii)
+			  (prin1 (substring-no-properties value)))))
+	  ;; Nested MML and draft tools scan for tag delimiters before reading tags.
+	  (setq value (replace-regexp-in-string "<#" "\\074#" value t t)))
 	(insert (format " %s=%s" key value)))))
   (insert ">\n"))
 

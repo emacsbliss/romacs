@@ -3971,24 +3971,31 @@ To use this automatically, you may add this function to
 	      (delete-region (message-goto-body) (point-max))))
 	  (if (bufferp message-reply-buffer)
 	      (delete-windows-on message-reply-buffer t))
-	  (push-mark (save-excursion
-		       (cond
-			((bufferp message-reply-buffer)
-			 (insert-buffer-substring message-reply-buffer))
-			((and (consp message-reply-buffer)
-			      (functionp (car message-reply-buffer)))
-			 (apply (car message-reply-buffer)
-				(cdr message-reply-buffer))))
-		       (unless (bolp)
-			 (insert ?\n))
-		       (point)))
-	  (unless arg
-	    (funcall message-cite-function)
-	    (unless (eq (char-before (mark t)) ?\n)
-	      (let ((pt (point)))
-		(goto-char (mark t))
-		(insert-before-markers ?\n)
-		(goto-char pt))))
+	  (let ((start (point))
+		(end (copy-marker (point) t)))
+	    (unwind-protect
+		(progn
+		  (push-mark (save-excursion
+			       (cond
+				((bufferp message-reply-buffer)
+				 (insert-buffer-substring message-reply-buffer))
+				((and (consp message-reply-buffer)
+				      (functionp (car message-reply-buffer)))
+				 (apply (car message-reply-buffer)
+					(cdr message-reply-buffer))))
+			       (unless (bolp)
+				 (insert ?\n))
+			       (point)))
+		  (unless arg
+		    (funcall message-cite-function)
+		    (unless (eq (char-before (mark t)) ?\n)
+		      (let ((pt (point)))
+			(goto-char (mark t))
+			(insert-before-markers ?\n)
+			(goto-char pt)))))
+	      ;; Quote the whole yanked/cited region including attributions.
+	      (mml-quote-region start end)
+	      (set-marker end nil)))
 	  (pcase message-cite-reply-position
 	    ('above
 	     (message-goto-body)
@@ -4068,7 +4075,6 @@ This function uses `mail-citation-hook' if that is non-nil."
 	       (message-fetch-field "message-id" t)
 	       (message-fetch-field "references")
 	       0 0 ""))))
-      (mml-quote-region start end)
       (when strip-signature
 	;; Allow undoing.
 	(undo-boundary)
@@ -7133,24 +7139,33 @@ Optional DIGEST will use digest to forward."
       (message-mail nil subject))
     (message-forward-make-body cur digest)))
 
+(defun message--insert-forward (buffer)
+  "Insert BUFFER as forwarded body text, keeping only MIME-imported MML."
+  (save-restriction
+    (narrow-to-region (point) (point))
+    (if message-forward-decoded-p
+	(mml-insert-buffer buffer)
+      (let ((contents (with-current-buffer buffer (buffer-string))))
+	(unless (multibyte-string-p contents)
+	  (error "Attempt to insert unibyte string from the buffer \"%s\"\
+ to the multibyte buffer \"%s\""
+		 buffer
+		 (buffer-name)))
+	(insert (mm-with-multibyte-buffer
+		  (insert contents)
+		  (mime-to-mml)
+		  (mml-quote-headers)
+		  (buffer-string)))))
+    (goto-char (point-min))
+    (when (looking-at "From ")
+      (replace-match "X-From-Line: "))
+    (goto-char (point-max))))
+
 (defun message-forward-make-body-plain (forward-buffer)
   (insert
    "\n-------------------- Start of forwarded message --------------------\n")
-  (let ((b (point))
-	(contents (with-current-buffer forward-buffer (buffer-string)))
-	e)
-    (unless (multibyte-string-p contents)
-      (error "Attempt to insert unibyte string from the buffer \"%s\"\
- to the multibyte buffer \"%s\""
-             forward-buffer
-	     (buffer-name)))
-    (insert (mm-with-multibyte-buffer
-	      (insert contents)
-	      (mime-to-mml)
-	      (goto-char (point-min))
-	      (when (looking-at "From ")
-		(replace-match "X-From-Line: "))
-	      (buffer-string)))
+  (let ((b (point)) e)
+    (message--insert-forward forward-buffer)
     (unless (bolp) (insert "\n"))
     (setq e (point))
     (insert
@@ -7219,27 +7234,7 @@ Optional DIGEST will use digest to forward."
 (defun message-forward-make-body-mml (forward-buffer)
   (insert "\n\n<#mml type=message/rfc822 disposition=inline>\n")
   (let ((b (point)) e)
-    (if (not message-forward-decoded-p)
-	(let ((contents (with-current-buffer forward-buffer (buffer-string))))
-	  (unless (multibyte-string-p contents)
-	    (error "Attempt to insert unibyte string from the buffer \"%s\"\
- to the multibyte buffer \"%s\""
-                   forward-buffer
-		   (buffer-name)))
-	  (insert (mm-with-multibyte-buffer
-		    (insert contents)
-		    (mime-to-mml)
-		    (goto-char (point-min))
-		    (when (looking-at "From ")
-		      (replace-match "X-From-Line: "))
-		    (buffer-string))))
-      (save-restriction
-	(narrow-to-region (point) (point))
-	(mml-insert-buffer forward-buffer)
-	(goto-char (point-min))
-	(when (looking-at "From ")
-	  (replace-match "X-From-Line: "))
-	(goto-char (point-max))))
+    (message--insert-forward forward-buffer)
     (setq e (point))
     (insert "<#/mml>\n")
     (when (not message-forward-decoded-p)
@@ -7255,7 +7250,7 @@ Optional DIGEST will use digest to forward."
 (defun message-forward-make-body-digest-mime (forward-buffer)
   (insert "\n<#multipart type=digest>\n")
   (let ((b (point)) e)
-    (insert-buffer-substring forward-buffer)
+    (mml-insert-buffer forward-buffer)
     (setq e (point))
     (insert "<#/multipart>\n")
     (save-restriction
@@ -7426,6 +7421,8 @@ is for the internal use."
                             (eq mail-envelope-from 'header)))
                   (not (eq message-sendmail-envelope-from 'header))
                   message-sendmail-envelope-from)))
+	(unless message-inhibit-body-encoding
+	  (mml-quote-region (message-goto-body) (point-max)))
 	(message-send-mail))
       (when gcc
 	(message-goto-eoh)
@@ -8378,15 +8375,16 @@ to the E-mail."
     (dolist (arg args)
       (unless (equal (car arg) "body")
 	(message-position-on-field (capitalize (car arg)))
-	(insert (string-replace
-		 "\r\n" "\n"
+	(insert (replace-regexp-in-string
+		 "[\r\n]+[ \t]*" " "
 		 (mapconcat #'identity (reverse (cdr arg)) ", ")))))
     (if (assoc "body" args)
         (progn
           (message-goto-body)
-          (dolist (body (cdr (assoc "body" args)))
-	    (insert body "\n")))
-
+          (let ((start (point)))
+            (dolist (body (cdr (assoc "body" args)))
+              (insert body "\n"))
+            (mml-quote-region start (point))))
       (setq need-body t))
     (if (assoc "subject" args)
 	(message-goto-body)
@@ -8398,10 +8396,12 @@ to the E-mail."
     (when (or need-body need-subject)
       (when (and need-body body)
         (message-goto-body)
-        (insert body))
+        (let ((start (point)))
+          (insert body)
+          (mml-quote-region start (point))))
       (when (and need-subject subject)
         (message-goto-subject)
-        (insert subject)
+        (insert (replace-regexp-in-string "[\r\n]+[ \t]*" " " subject))
         (message-goto-body)))
     ;; Subsequently insert each attachment enumerated within
     ;; FILE-ATTACHMENTS.
