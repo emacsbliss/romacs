@@ -253,6 +253,16 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (delete-frame frame t)
       (with-current-buffer page (should-not (romacs-page-tests--boxes))))))
 
+;; Defect: the only row of a card has no sign that it is selected elsewhere.
+(ert-deftest romacs-page-only-row-keeps-its-box ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1)))
+    (let ((page (current-buffer)) (one (selected-window)))
+      (romacs-page-goto 'days 1)
+      (select-window (split-window))
+      (switch-to-buffer "*scratch*")
+      (romacs--run-window-change-functions)
+      (with-current-buffer page (should (equal (romacs-page-tests--boxes) `((,one (days 1) t))))))))
+
 ;; Defects: a window that leaves keeps its box; one is moved by what another's
 ;; page or an item elsewhere does.
 (ert-deftest romacs-page-windows-keep-their-items ()

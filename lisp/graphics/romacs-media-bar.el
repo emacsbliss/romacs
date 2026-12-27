@@ -14,7 +14,7 @@
 (require 'romacs-ui)
 (require 'romacs-media-preview)
 
-(declare-function romacs-media-client-command "romacs-media-client" (&rest strings))
+(declare-function romacs-media--go "romacs-media" (seconds how))
 
 (defcustom romacs-media-bar-visibility 'auto
   "When to show the video timeline, including inline videos."
@@ -173,7 +173,7 @@ keeps it visible until the pointer leaves."
         (romacs-media-bar-reveal)
         (let ((seconds (* duration (romacs-media-bar--fraction place (car end)))))
           (with-current-buffer owner
-            (romacs-media-client-command "seek" (number-to-string seconds) "absolute")))))))
+            (romacs-media--go seconds "absolute")))))))
 
 (put 'romacs-media-bar-seek 'completion-predicate #'ignore)
 

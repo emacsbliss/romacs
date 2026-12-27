@@ -485,9 +485,9 @@ else the last, or nil on a page without any.  It is stored nowhere."
 
 (defun romacs-page--selection (focused &optional _window)
   "The selected item as `romacs-list-select-setup' asks for it.
-A row in a card has a bar at its left, an only one its card's outline when
-FOCUSED.  A chip always is outlined, else by a quiet line: it lies on the page
-itself, whose colour its fill has in a light theme."
+A row in a card has a bar at its left, an only one its card's outline and a chip
+one of its own, all quiet unless FOCUSED.  A chip's fill has the colour of the
+page it lies on in a light theme."
   (when-let* ((at (romacs-page-selected)))
     (let* ((stop (get-text-property at 'romacs-page-stop)) (end (romacs-page--end at)) (id (get-text-property at 'romacs-page-item))
            (face (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused)))
@@ -495,7 +495,7 @@ itself, whose colour its fill has in a light theme."
       (list at (if (get-text-property (1- end) 'romacs-page-stop) end (previous-single-property-change end 'romacs-page-stop))
             (pcase stop
               ('row (romacs-ui-inner-row id face (if focused 'romacs-ui-accent 'romacs-ui-muted)))
-              ('only-row (romacs-ui-only-row id face focused))
+              ('only-row (romacs-ui-only-row id face))
               (_ (romacs-ui-item-chip id face t)))))))
 
 ;;;; Moving

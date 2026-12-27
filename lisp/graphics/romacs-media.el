@@ -85,6 +85,8 @@ a bookmark can no longer be made.")
     (romacs-media--track-at index)
     (romacs-media-bar-close)
     (romacs-media--show "Opening…"))
+  ;; What played before that plays no more.
+  (when (alist-get 'track-error status) (run-hook-with-args 'romacs-media-report-functions nil nil nil))
   (romacs-media--timed (alist-get 'time status) (alist-get 'duration status) (alist-get 'pause status))
   (let ((summary (romacs-media--summary status)))
     (unless (equal summary romacs-media--playback)
@@ -109,24 +111,43 @@ a bookmark can no longer be made.")
 (defun romacs-media--timed (time duration &optional paused)
   "Note that the player says it is at TIME of DURATION, or PAUSED there.
 That is no place in what plays while it is still on its way to another."
-  (when (and time duration (romacs-media--there-p time))
-    (let ((how (cond ((null romacs-media--duration) 'first) (paused 'paused))))
+  (when (and time duration (romacs-media--there-p time duration))
+    (let ((how (cond ((romacs-media--begins-p time) 'first) (paused 'paused))))
       (setq romacs-media--time time romacs-media--duration duration)
       (run-hook-with-args 'romacs-media-report-functions time duration how))))
 
-(defun romacs-media--there-p (time)
-  "Whether the player, at TIME, is where it is wanted, asking it to go there once.
+(defun romacs-media--ended-p ()
+  "Whether what plays has all but ended, as the player told last."
+  (and romacs-media--duration (> romacs-media--time (* 0.98 romacs-media--duration))))
+
+(defun romacs-media--begins-p (time)
+  "Whether what the player tells first of what plays is that it is at TIME.
+From its end back in its first tenth, that plays again."
+  (or (null romacs-media--duration) (and (romacs-media--ended-p) (< time (* 0.1 romacs-media--duration)))))
+
+(defun romacs-media--there-p (time duration)
+  "Whether the player, at TIME of DURATION, is where it is wanted, or at the end
+if that is beyond, asking it to go there once.
 If it isn't after five seconds, it stays where it is: not all can be sent."
   (pcase romacs-media--wanted
     ('nil t)
     (`(,seconds) (romacs-media--seek seconds) nil)
     (`(,seconds . ,asked)
-     (when (or (< (abs (- time seconds)) 5) (> (- (float-time) asked) 5)) (setq romacs-media--wanted nil) t))))
+     (when (or (< (abs (- time (min seconds duration))) 5) (> (- (float-time) asked) 5)) (setq romacs-media--wanted nil) t))))
 
 (defun romacs-media--seek (seconds)
   "Ask the player to go to SECONDS, and wait for it to say that it is there."
   (setq romacs-media--wanted (cons seconds (float-time)))
   (romacs-media-client-command "seek" (number-to-string seconds) "absolute"))
+
+(defun romacs-media--go (seconds how)
+  "Have the player go to SECONDS, or as many on if HOW is \"relative\", not \"absolute\".
+While it is on its way to another place, or still to be, that is from there."
+  (pcase romacs-media--wanted
+    ('nil (romacs-media-client-command "seek" (number-to-string seconds) how))
+    (`(,there . ,asked)
+     (let ((to (if (equal how "relative") (max 0 (+ there seconds)) seconds)))
+       (if asked (romacs-media--seek to) (setq romacs-media--wanted (list to)))))))
 
 (defun romacs-media--failed (reason)
   (run-hook-with-args 'romacs-media-report-functions nil nil nil)
@@ -196,7 +217,7 @@ If it isn't after five seconds, it stays where it is: not all can be sent."
   "Seek forward COUNT five-second steps, default one."
   (interactive "p" romacs-media-mode)
   (romacs-media-bar-reveal)
-  (romacs-media-client-command "seek" (number-to-string (* 5 (or count 1))) "relative"))
+  (romacs-media--go (* 5 (or count 1)) "relative"))
 
 (defun romacs-media-seek-backward (&optional count)
   "Seek backward COUNT five-second steps, default one."
@@ -208,7 +229,7 @@ If it isn't after five seconds, it stays where it is: not all can be sent."
   (interactive (list (read-number "Go to time (seconds): ")) romacs-media-mode)
   (when (< seconds 0) (user-error "Time must be nonnegative"))
   (romacs-media-bar-reveal)
-  (romacs-media-client-command "seek" (number-to-string seconds) "absolute"))
+  (romacs-media--go seconds "absolute"))
 
 (defun romacs-media-volume-up (&optional count)
   "Raise playback volume by COUNT five-point steps, default one."
@@ -420,13 +441,14 @@ PLAYLIST, a list of files, plays from the one at FIRST, or 0."
 What has all but ended begins again.  Until the player said where it is there
 is no `duration', and the time is where it is to begin.  In a playlist `part' is the index of
 what plays and `parts-count' how many there are."
-  (let ((ended (and romacs-media--duration (> romacs-media--time (* 0.98 romacs-media--duration)))))
+  (let ((ended (romacs-media--ended-p)))
     `(,(file-name-nondirectory romacs-media--source)
       (,(if (string-match-p "\\`https?://" romacs-media--source) 'location 'filename) . ,romacs-media--source)
       (time . ,(cond (ended 0) (romacs-media--duration romacs-media--time) (t (or (car romacs-media--wanted) 0))))
       ,@(and romacs-media--duration `((duration . ,romacs-media--duration)))
       ,@(and romacs-media--playlist `((part . ,romacs-media--index) (parts-count . ,(length romacs-media--playlist))))
-      (handler . romacs-media-bookmark-jump))))
+      ;; Made anew, as all of a bookmark is: more is added to its end.
+      ,(cons 'handler #'romacs-media-bookmark-jump))))
 
 ;;;###autoload
 (defun romacs-media-bookmark-jump (bookmark)

@@ -290,8 +290,8 @@ One that plays now goes on playing."
                (part (or asked (library-part-to-go-on item parts kept (library-part-left item))))
                (time (and asked (library--linked-time fields))) (live (library--live id path (list part)))
                (place (library--part-place item part (or time (cadr (gethash part kept)) 0) parts)))
-    (library--say-opening item place)
     (if (and live (null time) (not (library--ended-p live))) (library--display live request)
+      (library--say-opening item place)
       (library--jump request path place))))
 
 (defun library--show-whole (request item fields)
@@ -300,7 +300,7 @@ or its start."
   (pcase-let* (((map :id :path :place) item) (live (and (null fields) (library--live id path)))
                ;; What a folder was left in is there no more: it has no parts.
                (place (if (and place (not (directory-name-p path))) place (library--default-place path))))
-    (library--say-opening item nil)
+    (unless live (library--say-opening item nil))
     (cond (live (library--display live request))
           ((alist-get 'handler place) (library--jump request path (library--with-fields place fields path)))
           (t (library--jump request path place)
@@ -367,7 +367,7 @@ or the window to show it in, which is not selected, or t for the selected one."
       (setf (library--request-id request) id)
       (if (not (file-name-absolute-p path)) (library--show-wanted request nil)
         ;; Where one goes on without fields is known once its parts are.
-        (library--say-opening item nil)
+        (unless (library--live id path) (library--say-opening item nil))
         (let ((job (isolate-spawn 'library-scan-probe path (library--extensions) (library--folders) :require '(library-scan))) (read (library--read id path)))
           (isolate-on-done job (lambda (job) (library--probed request read job))))))))
 

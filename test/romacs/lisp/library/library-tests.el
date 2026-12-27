@@ -832,9 +832,11 @@ Also when the finished one is still open."
               (setq-local bookmark-make-record-function (lambda () `("x" (filename . ,(concat path part)) (time . ,time) (duration . 100))))
               (setq library--item (cons id path))
               (should (equal (opened id) (list special 12.0 4)))
-              ;; What is open and not finished is where it is.
+              ;; What is open and not finished is where it is, and not opened.
               (setq part special)
-              (should-not (opened id))))))))))
+              (let ((said nil))
+                (cl-letf (((symbol-function 'library--say-opening) (lambda (&rest _) (setq said t)))) (should-not (opened id)))
+                (should-not said))))))))))
 
 (ert-deftest library-open-goes-back-to-the-place ()
   "An item opens where it was left, by its id or a link, after a move too."
@@ -1281,6 +1283,10 @@ The player goes on by itself, and nothing is saved between."
           (should-not (car (kept "1.mp4")))
           (plays 0 94.5) (plays 1 nil)
           (should (car (kept "1.mp4")))
+          ;; The one it went on to cannot be played.
+          (should (library-playing id))
+          (romacs-media--status '((track-error . "No such codec")))
+          (should-not (library-playing id))
           (set-buffer-modified-p nil))
         ;; What was left before is saved after, once a lock is gone.
         (library--write-place `((filename . ,(concat library-scan-mark "2.mp4")) (time . 11) (duration . 100)) 1.0 id)

@@ -218,7 +218,7 @@ of a playlist does."
     (sqlite-execute library-places--locked "BEGIN IMMEDIATE")))
 
 (defconst library-places--events
-  '((row 0) (row 1) (link 0 nil) (link 1 40) (gone) (copy) (visit 0) (visit 1) (open) (aside) (next) (previous) (play) (end) (fail)
+  '((row 0) (row 1) (link 0 nil) (link 1 40) (gone) (copy) (visit 0) (visit 1) (open) (aside) (next) (previous) (play) (end) (again) (fail)
     (save) (lock) (unlock) (mark (0) t) (mark (0) nil) (mark (0 1) t) (leave))
   "What may happen, in any order.")
 
@@ -234,6 +234,7 @@ and with two players nothing is opened."
       ('previous (and list (eql part 1)))
       ((or 'save 'leave 'play 'fail) part)
       ('end runs)
+      ('again (and runs (>= (library-places--runs-at first) 90)))
       ('unlock library-places--locked)
       ((or 'lock 'mark) (not library-places--locked))
       ('aside (or aside (and part (not library-places--locked))))
@@ -281,6 +282,12 @@ and with two players nothing is opened."
      (dolist (at '(88 91))
        (library-places--says world (library-places--world-first world) at)
        (with-current-buffer library-places--player (library-places--tell library-places--engine at))))
+    ('(again)
+     (library-places--says world (library-places--world-first world) 99)
+     (setf (library-places--runs-begin (library-places--world-first world)) t)
+     (library-places--says world (library-places--world-first world) 8)
+     (with-current-buffer library-places--player
+       (dolist (at '(99 8)) (library-places--tell library-places--engine at))))
     ('(fail)
      (library-places--save world (library-places--world-first world)) (setf (library-places--world-first world) nil)
      (with-current-buffer library-places--player (funcall (library-places--engine-failed library-places--engine) "No such disk"))
@@ -390,7 +397,8 @@ has the database; and two players have one, of which the first told more since."
 ;; Defects: a file that is visited, or a link without its file, sets the time
 ;; of an episode that did not play; RET on what plays takes it back; a player
 ;; that was replaced plays on; one started again at its end is never done again;
-;; a done one that a player went on to by itself is not what one goes on with.
+;; a done one that a player went on to by itself, or had again from its end, is
+;; not what one goes on with.
 (ert-deftest library-places-any-order-from-nothing () (library-places--check (nth 0 library-places--starts)))
 (ert-deftest library-places-any-order-as-one-plays () (library-places--check (nth 1 library-places--starts)))
 ;; Defect: what happens in one tick of the clock counts in no order.

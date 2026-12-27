@@ -225,6 +225,28 @@
       (setq buffer-file-name nil))
     (should (equal sent '(("seek" "0" "absolute"))))))
 
+;; Defect: what comes after a skip is not told, as the player is still awaited
+;; where it was to go before.
+(ert-deftest romacs-media-skips-on-the-way-to-a-place ()
+  "Where the user goes then is where it is to be, also before it has loaded."
+  (let ((sent nil) (told nil))
+    (with-temp-buffer
+      (setq major-mode 'romacs-media-mode romacs-media--wanted '(530))
+      (add-hook 'romacs-media-report-functions (lambda (time &rest _) (push time told)) nil t)
+      (cl-letf (((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push (cadr command) sent))))
+        (romacs-media-seek-forward 2)
+        (should-not sent)
+        (romacs-media--timed 0 2650)
+        (romacs-media-seek-backward 4)
+        (romacs-media--timed 541 2650)
+        (romacs-media--timed 521 2650)
+        (romacs-media-seek-forward)
+        (romacs-media--seek 100)
+        (romacs-media-goto-time 2700)
+        (romacs-media--timed 2650 2650)))
+    (should (equal (nreverse sent) '("540" "520" "5" "100" "2700")))
+    (should (equal (nreverse told) '(521 2650)))))
+
 (ert-deftest romacs-media-bookmark-resumes-in-a-playlist ()
   "A bookmark goes on in its part, and the part before it can be reached."
   (let ((player nil) (played nil) (sent nil) (status nil))
@@ -242,6 +264,8 @@
             (funcall status '((index . 0) (time . 0.1) (duration . 100)))
             (should (equal sent '(("seek" "30" "absolute"))))
             (funcall status '((index . 0) (time . 31) (duration . 100)))
+            ;; What is added to one is in no other.
+            (bookmark-make-record)
             (should (equal (cdr (romacs-media-bookmark-record))
                            '((filename . "/c/2.mp4") (time . 31) (duration . 100) (part . 1) (parts-count . 3)
                              (handler . romacs-media-bookmark-jump))))
