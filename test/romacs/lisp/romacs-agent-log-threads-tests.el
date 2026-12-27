@@ -107,6 +107,17 @@ it while the thread works, which its mark alone says."
       (let ((row (romacs-agent-log-threads-row "~~" words "Reading it again" 13 32)))
         (should (equal row "~~ Check now... Reading it...\n"))))))
 
+(ert-deftest romacs-agent-log-threads-give-room-only-to-finish-a-short-state ()
+  "Keep eight title columns when the state fits or would still be clipped."
+  (let ((truncate-string-ellipsis "..."))
+    (pcase-dolist (`(,width ,state ,kept ,line)
+                   '((22 "Asks you" 8 "Check... Asks you")
+                     (20 "Asks you" 8 "Chec... Asks you")
+                     (18 "Asks you" 8 "Check... As...")
+                     (27 "Reading it again" 15 "Check... Reading it...")))
+      (should (equal (romacs-agent-log-threads-row "~~" "Check now before" state kept width)
+                     (concat "~~ " line "\n"))))))
+
 (ert-deftest romacs-agent-log-threads-colour-only-what-needs-the-user-or-failed ()
   (dolist (key '(working approval question watching waiting queued limited ended))
     (let* ((row (romacs-agent-log-threads-tests--row "title" key :harness 'codex :model "gpt-6.3-astra" :resets 1.0

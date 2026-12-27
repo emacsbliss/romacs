@@ -206,16 +206,16 @@ they show."
                 (should (= (string-width (seq-find (lambda (line) (string-search "xxx" line)) (seen))) (1- columns)))))
           (setopt romacs-agent-log-width old))))))
 
-(defun romacs-agent-log-fit-tests--worker (prefix cell status)
-  "Check the room for a worker starting with PREFIX at CELL pixels, with STATUS."
+(defun romacs-agent-log-fit-tests--worker (prefix cell status &optional gap)
+  "Check PREFIX at CELL pixels, leaving GAP columns (normally three) before STATUS."
   (goto-char (car (romacs-agent-log-activity-bounds)))
   (search-forward prefix romacs-agent-log--divider)
   (let* ((start (match-beginning 0))
          (end (next-single-property-change start 'romacs-agent-log-thread-title))
          (title (string-width (buffer-substring-no-properties start end)))
-         (inset (* 2 romacs-agent-log-message-pad))
+         (inset (* 2 (car (plist-get (cdr (get-text-property (pos-eol) 'romacs-block)) :pad))))
          (room (- (* (romacs-agent-log-fit-known-width) cell) inset (* cell (+ title 3 (string-width status))))))
-    (should (<= (if (string-empty-p status) 0 (* 3 cell)) room))
+    (should (<= (if (string-empty-p status) 0 (* (or gap 3) cell)) room))
     (unless (= cell (frame-char-width))
       (should (equal (get-text-property (1- start) 'display) `(space :align-to (,(* 3 cell)))))
       (unless (string-empty-p status)
@@ -305,8 +305,7 @@ they show."
         ;; leave the diamond and trailing ellipsis room inside the card.
         (setq width 20 cell 22)
         (romacs-agent-log-fit-tests--zoom 4)
-        (goto-char (car (romacs-agent-log-activity-bounds)))
-        (search-forward "xxxx" romacs-agent-log--divider)
+        (should (= (romacs-agent-log-fit-tests--worker "xxx" cell "Asks you" 2) 6))
         (let ((card (cdr (get-text-property (pos-eol) 'romacs-block)))
               (row (cdr (nth 2 (romacs-agent-log-activity--row-at-point t)))))
           (should (= (car (plist-get card :pad)) 10))

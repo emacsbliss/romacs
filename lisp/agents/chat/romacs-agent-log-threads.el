@@ -190,8 +190,11 @@ For a round menu, allow MENU-WIDTH columns for the whole line."
 at the right edge.  TITLE leaves KEPT columns for STATE, which has all that
 TITLE does not take."
   (let* ((room (if (string-empty-p state) (- width romacs-agent-log-threads--title-column) (romacs-agent-log-threads--line-room width)))
-         ;; A title keeps eight columns.
-         (title (romacs-agent-log-threads-clip title (max 1 (- room (max 0 (min kept (- room 8)))))))
+         ;; A title keeps eight columns unless lending one or two shows
+         ;; a short state in full, such as "Asks you".
+         (left (- room kept))
+         (budget (if (and (<= kept 8) (>= left 6)) left (max 8 left)))
+         (title (romacs-agent-log-threads-clip title (max 1 (min room budget))))
          (state (romacs-agent-log-threads-clip state (- room (string-width title)))))
     (concat mark (romacs-agent-log-threads--stand-in) (propertize title 'romacs-agent-log-thread-title t)
             (unless (string-empty-p state)
