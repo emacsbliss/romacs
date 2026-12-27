@@ -294,7 +294,13 @@ Keep all descendants for worker requests, including across state groups."
         (children-p (and remote (romacs-agent-board--include-children-p)))
         candidates cwds)
     (dolist (session sessions)
-      (puthash session (romacs-agent-summary-state-key session) keys)
+      (let ((key (romacs-agent-summary-state-key session)))
+        ;; Losing the supervisor hides an unread result behind `detached'.
+        (when (and (eq key 'detached)
+                   (romacs-agent--unseen-p (romacs-agent-summary-seen-seq session)
+                                           (or (romacs-agent-summary-done-seq session) 0)))
+          (setq key (or (romacs-agent-board--result session) key)))
+        (puthash session key keys))
       (when (or (not remote)
                 (and (eq (eq (gethash session keys) 'settled) (and romacs-agent-board--settled t))
                      (or children-p (null (romacs-agent-summary-parent session)))))
@@ -365,34 +371,22 @@ Each row is a plist of :kind (`thread', `history' or `more'),
 
 ;;; Header
 
-(defun romacs-agent-board--at-work (rows)
-  "How many threads of ROWS need the user and how many others work, or nil."
-  (let* ((others (cl-remove 'needs rows :key #'romacs-agent-board--own-section))
-         (needs (- (length rows) (length others)))
-         (working (car (romacs-agent-board--counts others)))
-         (said (delq nil (list (and (> needs 0) (propertize (format "%d need%s you" needs (if (= needs 1) "s" ""))
-                                                            'face 'romacs-agent-approval))
-                               (and (> working 0) (propertize (format "%d working" working) 'face 'romacs-popup-also))))))
-    (and said (string-join said (propertize " · " 'face 'romacs-popup-also)))))
-
-(defun romacs-agent-board--calm-p (rows)
-  "Whether ROWS, the whole board's and all read, hold nothing for the user."
-  (and rows
-       (not (or romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project
-                (romacs-agent-board--reading-p)))
-       (cl-notany #'romacs-agent-board--needs-you-p rows)))
-
 (defun romacs-agent-board--summary (width rows)
-  "What the header of ROWS says at its right, WIDTH columns wide."
-  (let* (;; Those the store holds past the ones drawn count too.
-         (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
-                   romacs-agent-board--more-sessions))
-         (said (or (romacs-agent-board--at-work rows)
-                   (propertize (romacs-counted count "session") 'face 'romacs-popup-also))))
-    ;; A narrow board has no room for it beside its name.
-    (if (and (>= width 48) (romacs-agent-board--calm-p rows))
-        (concat (propertize "nothing needs you · " 'face 'romacs-popup-also) said)
-      said)))
+  "Count ROWS in Needs you, then other work, for WIDTH columns.
+Use the sections on screen even while a move is held."
+  (let ((needs 0) (working 0) (count romacs-agent-board--more-sessions))
+    (dolist (row rows)
+      (cond ((eq (plist-get row :section) 'needs) (cl-incf needs))
+            ((memq (plist-get row :key) romacs-agent-ui--live-keys) (cl-incf working)))
+      (when (memq (plist-get row :kind) '(thread history)) (cl-incf count)))
+    (let ((attention (when (or (> needs 0)
+                               (and rows (>= width 48)
+                                    (not (or romacs-agent-board--settled romacs-agent-board--words
+                                             romacs-agent-board--project (romacs-agent-board--reading-p)))))
+                       (romacs-agent-board--attention-text needs)))
+          (activity (cond ((> working 0) (propertize (format "%d working" working) 'face 'romacs-ui-card-note))
+                          ((zerop needs) (propertize (romacs-counted count "session") 'face 'romacs-popup-also)))))
+      (string-join (delq nil (list attention activity)) (propertize " · " 'face 'romacs-popup-also)))))
 
 (defun romacs-agent-board--header (width rows)
   "Name the view and count its ROWS on one line WIDTH columns wide."

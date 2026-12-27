@@ -380,7 +380,7 @@
     (with-temp-buffer
       (romacs-agent-board-mode)
       (romacs-agent-board--redraw t)
-      (should (string-match-p "Needs you[^z-a]*a worker asks" (buffer-string)))
+      (should (string-match-p "Needs you[^z-a]*worker: " (buffer-string)))
       (should-error (romacs-agent-board-approve) :type 'user-error)
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_ choices &rest _)

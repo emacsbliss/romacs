@@ -50,6 +50,52 @@ WIDTH columns wide."
                     (should (string-match-p "[[:alnum:]]" (cadr lines)))
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
 
+(ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
+  "Keep the project beside a long request and use a tool's short label."
+  (romacs-agent-board-gallery-tests--with
+    (draw 36)
+    (romacs-list-goto "approval-long")
+    (dolist (width '(30 32 36 55))
+      (let ((footer (romacs-agent-board--footer-string width (romacs-list-row))))
+        (should (string-search "approve" footer))
+        (when (<= width 36) (should-not (string-search "ctx" footer)))
+        (when (>= width 32) (should (string-search "settle" footer)))))
+    (let ((note (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))
+      (should (string-match-p "cargo test .*…  +a-project.*…$" note))
+      (search-forward "cargo" (cdr (romacs-list-row-bounds)))
+      (let ((help (get-text-property (point) 'help-echo)))
+        (should (string-search "--test-threads 4" help))
+        (should (string-search "a-project-with-quite-a-long-name" help))))
+    (let ((row (romacs-list-row)))
+      (setf (romacs-agent-summary-ask (plist-get row :summary)) '("r" "Bash"))
+      (should (string-match-p "^ +Bash  +a-project" (cadr (romacs-agent-board-gallery-tests--lines row)))))
+    (romacs-list-goto "done")
+    (should (string-match-p "opus-5-6 · review  +romacs$" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))
+    (romacs-list-goto "tool-long")
+    (should (string-search "instances" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))))
+
+(ert-deftest romacs-agent-board-gallery-filter-opens-on-a-match ()
+  "A folded heading must give way to a thread when the filter unfolds it."
+  (romacs-agent-board-gallery-tests--with
+    (draw 55)
+    (romacs-list-goto "approval")
+    (romacs-agent-board-toggle-fold)
+    (should (plist-get (romacs-list-row) :closed))
+    (setq romacs-agent-board--words '("ship"))
+    (romacs-agent-board--show-view)
+    (should (equal (plist-get (romacs-list-row) :id) "approval"))))
+
+(ert-deftest romacs-agent-board-gallery-reopens-past-a-heading ()
+  "A drawer whose saved point was at the top opens on a full entry."
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (let ((romacs-agent-board--name (buffer-name))
+            (romacs-agent-board-display 'window))
+        (draw 55)
+        (goto-char (point-min))
+        (romacs-agents)
+        (should (eq (plist-get (romacs-list-row) :kind) 'thread))))))
+
 ;; Defect: moving stopped on headings, a box of another size between threads.
 (ert-deftest romacs-agent-board-gallery-moves-from-thread-to-thread ()
   (romacs-agent-board-gallery-tests--with
@@ -134,6 +180,9 @@ WIDTH columns wide."
           (cl-loop for row in (romacs-list-shown-rows)
                    when (eq (plist-get row :kind) 'section) collect (cons (plist-get row :section) 'closed)))
     (draw 32)
+    (should (string-search "10 need you" header-line-format))
+    (let ((note (cadr (romacs-agent-board-gallery-tests--lines (car (romacs-list-shown-rows))))))
+      (should (string-match-p "5 waiting .*2 failed .*3 ready" note)))
     (dolist (row (romacs-list-shown-rows))
       (let ((lines (romacs-agent-board-gallery-tests--lines row)))
         ;; A box of the size a thread has.
@@ -153,10 +202,12 @@ WIDTH columns wide."
       (when (romacs-agent-board--stop-p row)
         (romacs-list-goto (plist-get row :id))
         (let ((footer (substring-no-properties (romacs-agent-board--footer))))
-          (should (string-match-p "\\` RET \\(?:open\\|show\\)  \\(?:s settle\\|        \\)  " footer))
+          (if (eq (plist-get row :kind) 'section)
+              (should (string-prefix-p " RET unfold  / filter  " footer))
+            (should (string-match-p "\\` RET \\(?:open\\|show\\)  \\(?:s settle\\|/ filter\\)  " footer)))
           ;; What only some rows have comes between.
           (unless (or (plist-get row :worker-asks) (memq (plist-get row :key) '(approval question)))
-            (should (string-prefix-p ". project" (substring footer 21)))))))))
+            (should (string-prefix-p ". project" (substring footer (if (eq (plist-get row :kind) 'section) 23 21))))))))))
 
 ;; Defect: kept from the draw before, a row still names the one project shown.
 (ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()
@@ -180,7 +231,7 @@ WIDTH columns wide."
     (draw 55)
     (romacs-list-goto "percent")
     (should (string-search "/ 40%% " header-line-format))
-    (should (string-suffix-p " 71%%" (string-trim-right (romacs-agent-board--footer))))))
+    (should (string-suffix-p " ctx 71%%" (string-trim-right (romacs-agent-board--footer))))))
 
 (provide 'romacs-agent-board-gallery-tests)
 ;;; romacs-agent-board-gallery-tests.el ends here

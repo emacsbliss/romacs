@@ -313,6 +313,7 @@ ABOVE holds ancestor IDs to guard against cycles."
   (unless (romacs-desktop-view-supersede)
     (setq romacs-agent-board--wanted nil)
     (romacs-agent-board--redraw listing-changed)
+    (romacs-agent-board--skip-heading)
     (romacs-agent-board--acknowledge)))
 
 (defun romacs-agent-board-filter ()
@@ -350,10 +351,11 @@ A parent:ID term matches threads directly delegated by session ID."
   "Whether motion stops on ROW: not on the heading of what shows under it."
   (not (romacs-agent-board--heading-p row)))
 
-(defun romacs-agent-board--goto-stop (id)
-  "Move to the row named ID, or past it when motion does not stop there."
-  (romacs-list-goto id)
-  (when-let* ((row (romacs-list-row)) ((not (romacs-agent-board--stop-p row)))) (romacs-list-next)))
+(defun romacs-agent-board--skip-heading ()
+  "Leave point on an entry when a change of view exposes a heading."
+  (when (romacs-agent-board--heading-p (romacs-list-row))
+    (romacs-list-next)
+    (romacs-list-highlight)))
 
 (defun romacs-agent-board-toggle-fold ()
   "Fold this item's project, or show it again; on the row of the finished
@@ -368,12 +370,13 @@ threads it folds, show those, or fewer again."
     (when romacs-agent-board--words (user-error "A filter shows all it finds"))
     (setf (alist-get section romacs-agent-board--folds nil t #'equal) next)
     (romacs-agent-board--redraw)
-    (romacs-agent-board--goto-stop
+    (romacs-list-goto
      (or (and rest (eq next 'open)
               (cl-find-if-not (lambda (id) (member id shown))
                               (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
          (and rest (cons 'fold section))
          (cons 'section section)))
+    (romacs-agent-board--skip-heading)
     ;; Here, as RET and a click fold too.
     (romacs-list-show-whole)
     (romacs-list-highlight)
@@ -408,7 +411,7 @@ or to the heading of a folded one."
         romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
   (romacs-agent-board--show-view t)
   (goto-char (point-min))
-  (romacs-agent-board--goto-stop (plist-get (romacs-list-row) :id))
+  (romacs-agent-board--skip-heading)
   (dolist (win (romacs-list-windows (current-buffer)))
     (set-window-start win (point-min) t))
   (romacs-list-highlight))
@@ -500,10 +503,12 @@ after it."
             ;; point moves.
             (list (pcase kind
                     ('nil nil)
-                    ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "open" "fold")))
+                    ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "unfold" "fold")))
                     ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "hide" "show")))
                     (_ '(romacs-agent-board-open . "open")))
-                  (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
+                  (pcase kind
+                    ('thread '(romacs-agent-board-settle . "settle"))
+                    ((or 'section 'fold) '(romacs-agent-board-filter . "filter")))
                   (pcase key
                     ('approval '(romacs-agent-board-approve . "approve"))
                     ('question '(romacs-agent-board-approve . "answer")))
@@ -514,26 +519,27 @@ after it."
                     '(romacs-agent-board-settle-finished . "settle finished"))
                   '(romacs-agent-board-toggle-settled . "settled")
                   (when romacs-agent-board--settled-undo '(romacs-agent-board-undo-settle . "undo"))
-                  '(romacs-agent-board-filter . "filter")
+                  (unless (memq kind '(section fold)) '(romacs-agent-board-filter . "filter"))
                   '(romacs-agent-board-new . "new"))))))
 
 (defun romacs-agent-board--footer-string (width row)
   "Pinned 1-line footer WIDTH columns wide for ROW: what can be done with
 it, and how full the thread's context is."
   (let* ((specs (romacs-agent-board--footer-specs row))
-         (right (pcase (plist-get row :kind)
-                  ('thread (propertize (or (romacs-agent-board-context row) "") 'face 'romacs-popup-also))
-                  ;; No row to walk on from: the way out.
-                  ('nil (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
-                  (_ "")))
-         (limit (max 8 (- width (string-width right) 3)))
-         (hints (lambda (specs room) (romacs-key-hints specs 'romacs-popup-also room "  ")))
-         (left (if (not (memq (plist-get row :kind) '(section fold))) (funcall hints specs limit)
-                 ;; None to settle: the place stays empty, the rest where it is.
-                 (let ((first (concat (funcall hints (list (car specs)) limit) "  "
-                                      (make-string (+ 2 (string-width (funcall hints '((romacs-agent-board-settle . "settle")) nil))) ?\s))))
-                   (concat first (funcall hints (cdr specs) (max 0 (- limit (string-width first)))))))))
-    (romacs-agent-board--band (concat " " left) right width)))
+         (close (unless row (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also)))
+         (limit (max 8 (- width 3 (if close (string-width close) 0))))
+         ;; Drop settle before the response to a request when all three
+         ;; bindings won't fit.  Keep the usual positions otherwise.
+         (compact (and (eq (car-safe (nth 2 specs)) 'romacs-agent-board-approve)
+                       (> (string-width (romacs-key-hints (seq-take specs 3) nil nil "  ")) limit)))
+         (left (romacs-key-hints (if compact (cons (car specs) (cddr specs)) specs) 'romacs-ui-card-note limit "  "))
+         ;; Context only takes space left over by whole key hints.
+         (right (when-let* (((and (eq (plist-get row :kind) 'thread) (not compact)))
+                            (context (romacs-agent-board-context row))
+                            (label (concat "ctx " context))
+                            ((<= (+ (string-width left) (length label)) limit)))
+                  (propertize label 'face 'romacs-popup-also))))
+    (romacs-agent-board--band (concat " " left) (or right close "") width)))
 
 (defun romacs-agent-board--footer ()
   "Cached pinned bottom footer for the board's `mode-line-format'."
@@ -684,7 +690,9 @@ those recorded by others that want it."
         (romacs-agent-board--catch-up))
       (when window (romacs-agent-board--acknowledge window)))
     (when window
-      (set-window-start window (with-current-buffer buffer (point-min)) t)
+      (with-selected-window window
+        (romacs-agent-board--skip-heading)
+        (set-window-start window (point-min) t))
       (unless (frame-parameter (window-frame window) 'no-accept-focus)
         (unless (eq (window-frame window) (selected-frame)) (select-frame-set-input-focus (window-frame window)))
         (select-window window)))))
