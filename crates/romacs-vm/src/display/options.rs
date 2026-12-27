@@ -611,26 +611,35 @@ impl Vm {
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;
         if let Some(cell) = self.face_table(table).cell.get() && cell.revision == revision { return cell.default; }
-        let cell = self.face_cell(self.face_table(table).face(FaceHandle(0)), frame);
-        self.face_table(table).cell.set(Some(super::faces::Cells { revision, default: cell, digit: None }));
+        let cell = self.try_face_cell(self.face_table(table).face(FaceHandle(0)), frame).unwrap_or(frame);
+        self.face_table(table).cell.set(Some(super::faces::Cells { revision, default: cell, digit: None, bands: [None; 4] }));
         cell
     }
-    /// A band's base font can stay fixed while the buffer zooms.
+    /// A band's base font can stay fixed while the buffer zooms. Kept per
+    /// table and face revision alongside `default_cell`; a failed or stopped
+    /// measurement falls back without sticking in the cache.
     pub(super) fn band_column(&mut self, table: &TableRef, base: &str) -> Result<u32> {
         let faces = self.face_table(table);
-        let face = faces.face(self.named(faces, base).ok_or("band face required")?);
-        if face.lays_out_as(&faces.face(FaceHandle(0))) { return Ok(self.default_cell(table)[1]); }
+        let handle = self.named(faces, base).ok_or("band face required")?;
+        let face = faces.face(handle);
+        let default = self.default_cell(table)[1];
+        if face.lays_out_as(&self.face_table(table).face(FaceHandle(0))) { return Ok(default); }
+        let Some(mut cells) = self.face_table(table).cell.get() else { return Ok(default) };
+        if let Some(&(_, width)) = cells.bands.iter().flatten().find(|&&(h, _)| h == handle.0) { return Ok(width); }
         let frame = [self.window_state.line.max(1), self.window_state.column.max(1)];
-        if !self.ui.has_layout() { return Ok(frame[1]); }
-        Ok(self.face_cell(face, frame)[1])
+        let Some(cell) = self.try_face_cell(face, frame) else { return Ok(frame[1]) };
+        let width = cell[1];
+        if let Some(slot) = cells.bands.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some((handle.0, width));
+            self.face_table(table).cell.set(Some(cells));
+        }
+        Ok(width)
     }
-    fn face_cell(&mut self, face: romacs_layout_input::Face, frame: [u32; 2]) -> [u32; 2] {
+    fn try_face_cell(&mut self, face: romacs_layout_input::Face, frame: [u32; 2]) -> Option<[u32; 2]> {
         let own = self.display_default_face().is_ok_and(|default| face.lays_out_as(&default));
-        let blank = self.measure_input(vec![face].into(), " ".into(), vec![]).and_then(|input| self.host_layout(&input));
-        blank.map_or(frame, |blank| {
-            let height = blank.face_heights[0].max(1);
-            if own && height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] }
-        })
+        let blank = self.measure_input(vec![face].into(), " ".into(), vec![]).and_then(|input| self.host_layout(&input)).ok()?;
+        let height = blank.face_heights[0].max(1);
+        Some(if own && height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] })
     }
     /// WINDOW's chrome for its text from buffer byte BASE, which reaches
     /// the accessible end when `AT_ZV`: the boundary indicators' marks.
