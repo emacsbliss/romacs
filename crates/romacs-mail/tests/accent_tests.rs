@@ -64,8 +64,9 @@ fn accents_need_not_be_typed() {
         // As one types: within a letter that is two when folded, and a syllable.
         ("stras*", &[3]),
         ("하*", &[3]),
-        // The index splits a word at a mark: found as written.
-        ("がく", &[3]),
+        // The index splits a word at a mark, so one with a mark is asked for as
+        // written, also beside a word that is not.
+        ("\"strasse 한국어 がく\"", &[3]),
     ] {
         assert_eq!(found(&conn, query), mails, "{query}");
     }

@@ -154,6 +154,7 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
         (setq sent nil)
         (with-temp-buffer
           (ask 'k) (ask 'ka)
+          (should (equal (mapcar #'cadr sent) '("search" "cancel" "search")))
           (pcase-let ((`((,last "search" ,_) (,_ "cancel" ,cancelled) (,first "search" ,_)) sent))
             (should (equal cancelled first))
             (answered first)
