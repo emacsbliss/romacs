@@ -147,7 +147,10 @@ one pick does not answer it all.  Each choosing row carries
     (define-key map "p" #'romacs-agent-ask-previous)
     (define-key map (kbd "C-n") #'romacs-agent-ask-next)
     (define-key map (kbd "C-p") #'romacs-agent-ask-previous)
+    (define-key map [down] #'romacs-agent-ask-next)
+    (define-key map [up] #'romacs-agent-ask-previous)
     (define-key map (kbd "RET") #'romacs-agent-ask-pick)
+    (define-key map (kbd "SPC") #'ignore)
     (define-key map "q" #'romacs-agent-ask-hide)
     (define-key map (kbd "C-g") #'romacs-agent-ask-hide)
     (dotimes (n 9)
@@ -197,6 +200,8 @@ keys act on: its face, and the host's box under it."
   (move-overlay romacs-agent-ask--row (line-beginning-position) (line-beginning-position 2))
   (when-let* ((columns romacs-agent-ask--columns)
               (window (get-buffer-window (current-buffer) t)))
+    ;; Selecting the reused window to recenter or take a key restores its point.
+    (set-window-point window (point))
     ;; In view, its row counted from the window's start, as the host's is.
     (unless (pos-visible-in-window-p (line-beginning-position) window)
       (with-selected-window window (recenter (if (< (point) (window-start window)) 0 -1))))
