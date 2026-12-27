@@ -5,9 +5,10 @@
 ;;; Commentary:
 
 ;; Commands and opt-in playback detection for downloading ordinary
-;; HTTP(S) videos playing in browser buffers: `C-c v d'
-;; (`romacs-browser-video-download'), `C-c v l'
-;; (`romacs-browser-video-choose'), and `C-c v a'
+;; HTTP(S) video sources in browser buffers: `C-c C-v d'
+;; (`romacs-browser-video-download'), `C-c C-v l'
+;; (`romacs-browser-video-choose'), `C-c C-v n'
+;; (`romacs-browser-video-toggle-notify'), and `C-c C-v a'
 ;; (`romacs-browser-video-toggle-auto').
 
 ;;; Code:
@@ -39,7 +40,7 @@
 (defconst romacs-browser-video--poll-interval 2.0)
 (defconst romacs-browser-video--snapshot-timeout 2.0)
 
-(defun romacs-browser-video--set-auto-hosts (symbol value)
+(defun romacs-browser-video--set-hosts (symbol value)
   "Set SYMBOL to VALUE and sync timers on live browser buffers."
   (set-default symbol value)
   (when (fboundp 'romacs-browser-video--sync-all)
@@ -51,9 +52,16 @@ Only exact host matches apply; subdomains are not matched.  Private
 pages and sessions with `romacs-browser-download-prompt' set never
 auto-download."
   :type '(repeat string)
-  :set #'romacs-browser-video--set-auto-hosts
+  :set #'romacs-browser-video--set-hosts
   :group 'romacs-browser-video)
 
+(defcustom romacs-browser-video-notify-hosts nil
+  "Exact hostnames where a detected media source triggers a notice."
+  :type '(repeat string)
+  :set #'romacs-browser-video--set-hosts
+  :group 'romacs-browser-video)
+
+(defvar-local romacs-browser-video--notified nil)
 (defvar-local romacs-browser-video--timer nil)
 (defvar-local romacs-browser-video--polling nil)
 (defvar-local romacs-browser-video--doc nil)
@@ -65,15 +73,17 @@ auto-download."
   (let ((map (make-sparse-keymap "Video")))
     (define-key map "d" #'romacs-browser-video-download)
     (define-key map "l" #'romacs-browser-video-choose)
+    (define-key map "n" #'romacs-browser-video-toggle-notify)
     (define-key map "a" #'romacs-browser-video-toggle-auto)
     map)
-  "Prefix keymap for browser video commands (`C-c v').")
+  "Prefix keymap for browser video commands (`C-c C-v').")
 (fset 'romacs-browser-video-map romacs-browser-video-map)
 
 (keymap-popup-annotate romacs-browser-video-map
   :description "Video" :exit-key "C-g" :group "Video"
-  romacs-browser-video-download "Download playing video"
+  romacs-browser-video-download "Download video"
   romacs-browser-video-choose "Choose video and quality"
+  romacs-browser-video-toggle-notify "Toggle source notices for host"
   romacs-browser-video-toggle-auto "Toggle auto-download for host")
 
 ;;;; Pure core: host rules, correlation, and sanitized labels
@@ -101,11 +111,14 @@ auto-download."
   (when-let* ((u (romacs-browser-video--parse-http url)))
     (romacs-browser-video--normalize-host (url-host u))))
 
-(defun romacs-browser-video--host-enabled-p (host)
-  "Return non-nil when exact HOST is in `romacs-browser-video-auto-hosts'."
+(defun romacs-browser-video--listed-p (host hosts)
+  "Return non-nil if HOST matches an exact normalized entry in HOSTS."
   (when-let* ((norm (romacs-browser-video--normalize-host host)))
-    (seq-some (lambda (e) (equal norm (romacs-browser-video--normalize-host e)))
-              romacs-browser-video-auto-hosts)))
+    (seq-some (lambda (e) (equal norm (romacs-browser-video--normalize-host e))) hosts)))
+
+(defun romacs-browser-video--host-enabled-p (host)
+  "Return non-nil if HOST allows automatic downloads."
+  (romacs-browser-video--listed-p host romacs-browser-video-auto-hosts))
 
 (defun romacs-browser-video--dedup-by-url (sources)
   "Return SOURCES deduplicated by `:url', keeping valid HTTP(S) entries."
@@ -321,9 +334,23 @@ embedded player frame and current page extractors."
         (romacs-browser-video-formats url callback route)
       (romacs-browser-video-formats url callback))))
 
+(defun romacs-browser-video--manual-source (snap)
+  "Return a download target from SNAP, or nil to let the user choose.
+Prefer a matched media request.  A lone transfer needs no player event.
+Only an explicit download can try the current page after a URL change."
+  (let* ((match (plist-get (romacs-browser-video--resolve-playing snap) :source))
+         (requests (romacs-browser-video--dedup-by-url (plist-get snap :sources))))
+    (cond ((and match (not (romacs-browser-video--source-route match nil))) match)
+          ((cdr requests) nil)
+          ((and requests match) nil)
+          (requests (car requests))
+          (match match)
+          ((> (length (plist-get snap :playing)) 1) nil)
+          (t (list :kind "page" :url (plist-get snap :url))))))
+
 ;;;###autoload
 (defun romacs-browser-video-download ()
-  "Download the currently playing video on this page in best quality."
+  "Download a detected video in best quality, asking if ambiguous."
   (interactive nil romacs-browser-mode)
   (pcase-let* ((`(,page . ,init-state) (romacs-browser-video--assert-supported))
                (before-url (plist-get init-state :url))
@@ -332,17 +359,10 @@ embedded player frame and current page extractors."
                (state (or (and (equal snap-url before-url)
                                (romacs-browser-video--live-state page snap-url snap-doc))
                           (user-error "Page changed while inspecting video sources"))))
-    (pcase (romacs-browser-video--resolve-playing snap)
-      (`(:status ok :source ,src)
-       (prog1 (romacs-browser-video--start-source page snap-doc src (plist-get state :title) nil nil snap-url)
-         (message "%s" (propertize "Started video download" 'face 'romacs-browser-video-status))))
-      (`(:status ambiguous . ,_)
-       (user-error (substitute-command-keys
-                    "Multiple playing video sources found; use \\[romacs-browser-video-choose] to choose")))
-      (_ (if (> (length (plist-get snap :sources)) 0)
-             (user-error (substitute-command-keys
-                          "No playing video found; use \\[romacs-browser-video-choose] to choose a detected source"))
-           (user-error "No playing video found on this page"))))))
+    (if-let* ((src (romacs-browser-video--manual-source snap)))
+        (prog1 (romacs-browser-video--start-source page snap-doc src (plist-get state :title) nil nil snap-url)
+          (message "%s" (propertize "Started video download" 'face 'romacs-browser-video-status)))
+      (romacs-browser-video-choose))))
 
 (defun romacs-browser-video--source-current-p (source snap)
   "Return non-nil if selected SOURCE still matches fresh snapshot SNAP."
@@ -471,25 +491,33 @@ embedded player frame and current page extractors."
           (with-current-buffer buf
             (when (eq romacs-browser-video--pending token) (setq romacs-browser-video--pending nil))))))))
 
+(defun romacs-browser-video--toggle-host (option label)
+  "Toggle this page's hostname in OPTION and report LABEL."
+  (let* ((state (cdr (romacs-browser-video--assert-supported)))
+         (host (romacs-browser-video--host (plist-get state :url)))
+         (hosts (symbol-value option))
+         (enabled (not (romacs-browser-video--listed-p host hosts))))
+    (set option (if enabled (cons host hosts)
+                  (seq-remove (lambda (e) (equal host (romacs-browser-video--normalize-host e))) hosts)))
+    (romacs-browser-video--sync-all)
+    (message "%s" (propertize
+                   (format "%s %s for %s%s" label (if enabled "enabled" "disabled") host
+                           (if (and enabled (eq option 'romacs-browser-video-auto-hosts)
+                                    romacs-browser-download-prompt)
+                               " (paused while download prompting is on)" ""))
+                   'face 'romacs-browser-video-status))))
+
+;;;###autoload
+(defun romacs-browser-video-toggle-notify ()
+  "Toggle media source notices for this exact host."
+  (interactive nil romacs-browser-mode)
+  (romacs-browser-video--toggle-host 'romacs-browser-video-notify-hosts "Media source notices"))
+
 ;;;###autoload
 (defun romacs-browser-video-toggle-auto ()
   "Toggle automatic video downloads on playback for this exact host."
   (interactive nil romacs-browser-mode)
-  (let* ((state (cdr (romacs-browser-video--assert-supported)))
-         (host (romacs-browser-video--host (plist-get state :url)))
-         (enabling (not (romacs-browser-video--host-enabled-p host))))
-    (setq romacs-browser-video-auto-hosts
-          (if enabling (cons host romacs-browser-video-auto-hosts)
-            (seq-remove (lambda (e) (equal host (romacs-browser-video--normalize-host e)))
-                        romacs-browser-video-auto-hosts)))
-    (romacs-browser-video--sync-all)
-    (message "%s"
-             (propertize
-              (cond ((and enabling romacs-browser-download-prompt)
-                     (format "Auto video download enabled for %s (paused while `romacs-browser-download-prompt' is set)" host))
-                    (enabling (format "Auto video download enabled for %s" host))
-                    (t (format "Auto video download disabled for %s" host)))
-              'face 'romacs-browser-video-status))))
+  (romacs-browser-video--toggle-host 'romacs-browser-video-auto-hosts "Auto video download"))
 
 (defun romacs-browser-video--cancel-timer ()
   "Cancel this buffer's automatic video poll timer if active."
@@ -499,12 +527,13 @@ embedded player frame and current page extractors."
 
 (defun romacs-browser-video--eligible-p ()
   "Return non-nil when the current browser buffer should keep its poll timer."
-  (and romacs-browser-video-auto-hosts romacs-browser-page
+  (and (or romacs-browser-video-auto-hosts romacs-browser-video-notify-hosts) romacs-browser-page
        (not (romacs-browser-video--private-p romacs-browser-page))
        (when-let* ((state (ignore-errors (romacs-browser-page-state romacs-browser-page)))
                    ((not (plist-get state :dead)))
                    (host (romacs-browser-video--host (plist-get state :url))))
-         (romacs-browser-video--host-enabled-p host))))
+         (or (romacs-browser-video--host-enabled-p host)
+             (romacs-browser-video--listed-p host romacs-browser-video-notify-hosts)))))
 
 (defun romacs-browser-video--sync-buffer ()
   "Ensure this buffer has one poll timer iff it is eligible."
@@ -523,23 +552,51 @@ embedded player frame and current page extractors."
              (when (buffer-live-p buf) (with-current-buffer buf (romacs-browser-video--sync-buffer))))
            romacs-browser--buffers))
 
+(defun romacs-browser-video--notices-p (url)
+  "Whether the selected page at URL should display source notices."
+  (and (eq (current-buffer) (window-buffer (selected-window)))
+       (romacs-browser-video--listed-p (romacs-browser-video--host url) romacs-browser-video-notify-hosts)))
+
+(defun romacs-browser-video--maybe-notify (page before-url snap)
+  "Announce a detected source once per selected document after checking PAGE."
+  (let ((doc (plist-get snap :document)))
+    (when (and (integerp doc) (equal before-url (plist-get snap :url))
+               (not (equal romacs-browser-video--notified (cons page doc)))
+               (romacs-browser-video--notices-p before-url)
+               (romacs-browser-video--live-state page before-url doc)
+               (or (seq-some (lambda (s) (romacs-browser-video--parse-http (plist-get s :url)))
+                             (plist-get snap :sources))
+                   (plist-get (romacs-browser-video--resolve-playing snap) :source)))
+      (setq romacs-browser-video--notified (cons page doc))
+      (message "%s" (concat (propertize "Media source detected" 'face 'success)
+                            (substitute-command-keys "\nDownload  \\[romacs-browser-video-download]"))))))
+
+(defun romacs-browser-video--poll-page ()
+  "Inspect an eligible page once for notices and automatic downloads."
+  (let* ((page romacs-browser-page)
+         (url (plist-get (ignore-errors (romacs-browser-page-state page)) :url)))
+    (when (and (not romacs-browser-video--pending)
+               (or (romacs-browser-video--notices-p url)
+                   (and (not romacs-browser-download-prompt)
+                        (romacs-browser-video--host-enabled-p (romacs-browser-video--host url)))))
+      (let ((buffer (current-buffer))
+            (snap (ignore-errors
+                    (romacs-browser-call page "Romacs.video.sources" nil romacs-browser-video--snapshot-timeout))))
+        (when (and snap (eq buffer (current-buffer)) (buffer-live-p buffer)
+                   (not romacs-browser-video--pending))
+          (romacs-browser-video--maybe-notify page url snap)
+          (romacs-browser-video--maybe-auto-start page url snap))))))
+
 (defun romacs-browser-video--poll-buffer (buffer)
-  "Poll BUFFER once for an unambiguous playing video and reschedule if eligible."
+  "Poll BUFFER once and reschedule while eligible."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq romacs-browser-video--timer nil)
       (unless romacs-browser-video--polling
         (setq romacs-browser-video--polling t)
         (unwind-protect
-            (when (and (not romacs-browser-download-prompt) (not romacs-browser-video--pending)
-                       (romacs-browser-video--eligible-p))
-              (let* ((page romacs-browser-page)
-                     (before-url (plist-get (ignore-errors (romacs-browser-page-state page)) :url))
-                     (snap (ignore-errors
-                             (romacs-browser-call page "Romacs.video.sources" nil romacs-browser-video--snapshot-timeout))))
-                (when (and (listp snap) (buffer-live-p buffer)
-                           (not romacs-browser-download-prompt) (not romacs-browser-video--pending))
-                  (romacs-browser-video--maybe-auto-start page before-url snap))))
+            (when (romacs-browser-video--eligible-p)
+              (romacs-browser-video--poll-page))
           (when (buffer-live-p buffer)
             (with-current-buffer buffer
               (setq romacs-browser-video--polling nil)

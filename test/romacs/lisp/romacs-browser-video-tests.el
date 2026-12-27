@@ -23,6 +23,7 @@
          (romacs-browser-opened-functions nil)
          (romacs-browser-download-prompt nil)
          (romacs-browser-video-auto-hosts nil)
+         (romacs-browser-video-notify-hosts nil)
          (next-page 0))
      (unwind-protect
          (cl-letf (((symbol-function 'romacs-browser--open) (lambda (&rest _) (cl-incf next-page)))
@@ -159,11 +160,50 @@
     (should-not (string-search "XYZ" label))
     (should-not (string-search "https://" label))))
 
+(ert-deftest romacs-browser-video-manual-network ()
+  "A single observed transfer is enough for an explicit download."
+  (romacs-browser-video-tests--env
+    (let* ((url "https://example.org/episode")
+           (buf (romacs-browser-video-tests--buf url))
+           (source '(:frame "embed" :kind "dash" :url "https://cdn.example/stream.mpd?q=a"))
+           (snap (list :url url :document 2 :sources (vector source) :playing []))
+           starts)
+      (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) (list :url url :title "Episode")))
+                ((symbol-function 'romacs-browser-call) (lambda (&rest _) snap))
+                ((symbol-function 'romacs-browser-video-start) (lambda (&rest args) (push args starts))))
+        (with-current-buffer buf
+          (let ((romacs-browser-video-auto-hosts '("example.org")))
+            (romacs-browser-video--maybe-auto-start romacs-browser-page url snap))
+          (should-not starts)
+          (romacs-browser-video-download)
+          (should (equal starts (list (list romacs-browser-page (plist-get source :url) "Episode" nil)))))))))
+
+(ert-deftest romacs-browser-video-manual-watch-page ()
+  "Only manual downloads can use the current watch page after its URL changes."
+  (romacs-browser-video-tests--env
+    (let* ((url "https://example.org/watch?v=2")
+           (buf (romacs-browser-video-tests--buf url))
+           (snap (list :url url :document 2 :sources []
+                       :playing (vector (list :frame "main" :main t :frameUrl url
+                                              :url "blob:https://example.org/player" :locationChanged t))))
+           starts)
+      (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) (list :url url :title "Clip")))
+                ((symbol-function 'romacs-browser-call) (lambda (&rest _) snap))
+                ((symbol-function 'romacs-browser-video-start) (lambda (&rest args) (push args starts))))
+        (with-current-buffer buf
+          (let ((romacs-browser-video-auto-hosts '("example.org")))
+            (romacs-browser-video--maybe-auto-start romacs-browser-page url snap))
+          (should-not starts)
+          (romacs-browser-video-download)
+          (should (equal starts (list (list romacs-browser-page url "Clip" nil 'page)))))))))
+
 (ert-deftest romacs-browser-video-private-and-commands ()
-  "Keybindings and autoloads work, private pages refuse commands, and C-c v l drops stale callbacks."
-  (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c v d")) 'romacs-browser-video-download))
-  (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c v l")) 'romacs-browser-video-choose))
-  (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c v a")) 'romacs-browser-video-toggle-auto))
+  "Keybindings and autoloads work, private pages refuse commands, and C-c C-v l drops stale callbacks."
+  (should-not (lookup-key romacs-browser-mode-map (kbd "C-c v")))
+  (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c C-v d")) 'romacs-browser-video-download))
+  (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c C-v l")) 'romacs-browser-video-choose))
+  (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c C-v n")) 'romacs-browser-video-toggle-notify))
+  (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c C-v a")) 'romacs-browser-video-toggle-auto))
   (should (equal (command-modes 'romacs-browser-video-download) '(romacs-browser-mode)))
   (should (equal (command-modes 'romacs-browser-video-choose) '(romacs-browser-mode)))
   (should (equal (command-modes 'romacs-browser-video-toggle-auto) '(romacs-browser-mode)))
@@ -197,7 +237,7 @@
                 ((symbol-function 'romacs-browser-video-start)
                  (lambda (&rest args) (push args starts) 1)))
         (with-current-buffer priv
-          (dolist (cmd '(romacs-browser-video-download romacs-browser-video-choose romacs-browser-video-toggle-auto))
+          (dolist (cmd '(romacs-browser-video-download romacs-browser-video-choose romacs-browser-video-toggle-notify romacs-browser-video-toggle-auto))
             (let ((err (should-error (funcall cmd) :type 'user-error)))
               (should-not (string-search "private.example" (error-message-string err))))))
         (with-current-buffer buf
@@ -209,7 +249,7 @@
           (should (equal (car starts) (list romacs-browser-page "http://127.0.0.1:8080/b.mp4?tok=BBB" "Clip" "136")))
           (should (equal hists '((t . nil) (t . nil))))
           (should (equal minibuffer-history '("kept")))
-          ;; C-c v d falls back to main page via 'page for single playing blob without manifest.
+          ;; C-c C-v d falls back to main page via 'page for single playing blob without manifest.
           (setq cur-url "https://www.youtube.com/watch?v=abc" starts nil probe-args nil
                 cur-snap (lambda ()
                            (list :url cur-url :document cur-doc :sources []
@@ -218,7 +258,7 @@
           (should (eql (romacs-browser-video-download) 1))
           (should (equal (car starts)
                          (list romacs-browser-page "https://www.youtube.com/watch?v=abc" "Clip" nil 'page)))
-          ;; C-c v l on page-only site probes and starts via 'page.
+          ;; C-c C-v l on page-only site probes and starts via 'page.
           (setq cb nil starts nil)
           (romacs-browser-video-choose)
           (should (equal (nth 2 (car probe-args)) 'page))
@@ -377,6 +417,34 @@
                    (when fail (user-error "Missing yt-dlp for https://cdn.example/a.m3u8?k=secret"))
                    1))
                 ((symbol-function 'message) (lambda (fmt &rest args) (push (apply #'format fmt args) msgs))))
+        ;; A detected manifest can be downloaded even when the embed reports no player.
+        (save-window-excursion
+          (switch-to-buffer b1)
+          (romacs-browser-video-toggle-notify)
+          (should romacs-browser-video--timer)
+          (should-not (buffer-local-value 'romacs-browser-video--timer b-priv))
+          (should-not (buffer-local-value 'romacs-browser-video--timer b-sub))
+          (setq msgs nil cur-snap (list :url cur-url :document 1 :sources [] :playing []))
+          (romacs-browser-video--poll-buffer b1)
+          (should-not msgs)
+          (setq cur-snap (plist-put cur-snap :sources
+                                    [(:kind "dash" :frame "f" :url "https://cdn.example/v.mpd?secret")]))
+          (let ((romacs-browser-download-prompt t))
+            (dotimes (_ 2) (romacs-browser-video--poll-buffer b1)))
+          (should (= (length msgs) 1))
+          (should (eq (get-text-property 0 'face (car msgs)) 'success))
+          (should (string-search "C-c C-v d" (car msgs)))
+          (should-not (string-search "secret" (car msgs)))
+          (setq cur-snap (plist-put cur-snap :document 2))
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length msgs) 2))
+          (setq cur-snap (plist-put cur-snap :document 3)
+                on-rpc (lambda () (setq romacs-browser-video-notify-hosts nil)))
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length msgs) 2))
+          (should-not starts)
+          (should-not romacs-browser-video--timer)
+          (setq msgs nil on-rpc nil cur-snap nil))
         (with-current-buffer b1 (romacs-browser-video-toggle-auto))
         (should (buffer-local-value 'romacs-browser-video--timer b1))
         (should (buffer-local-value 'romacs-browser-video--timer b2))
