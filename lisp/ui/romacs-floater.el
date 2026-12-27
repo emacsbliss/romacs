@@ -62,7 +62,8 @@ selected while open (`romacs-input')."
   :type '(alist :key-type symbol :value-type (plist :value-type sexp)))
 
 (defvar romacs-floater-show-functions nil
-  "Functions called with a floater's FRAME and KIND each time it shows.")
+  "Functions called with a floater's FRAME and KIND each time it shows, and
+as a drawer in view moves or changes size with the frame it is on.")
 
 (defvar romacs-floater-hide-functions nil
   "Functions called with a floater's FRAME and BUFFER as it hides
