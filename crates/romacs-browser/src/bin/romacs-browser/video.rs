@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use cef::*;
 use romacs_browser_proto::Push;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::state::{self, Life, Profile};
 
@@ -15,6 +15,7 @@ mod playlist;
 const MAX_URL: usize = 8192;
 const MAX_FRAMES: usize = 64;
 const MAX_ITEMS: usize = 32;
+const MAX_FILES: usize = 12;
 
 #[derive(Default)]
 pub struct Documents {
@@ -44,6 +45,7 @@ struct FrameEvidence {
 struct Evidence {
     sources: BTreeMap<String, &'static str>,
     variants: BTreeSet<String>,
+    files: BTreeSet<String>,
     playing: BTreeMap<i32, String>,
     overflow: bool,
 }
@@ -51,11 +53,12 @@ struct Evidence {
 #[derive(Clone)]
 pub struct Capture {
     evidence: Weak<Mutex<Evidence>>,
-    manifest: OnceLock<Manifest>,
+    pending: OnceLock<Pending>,
 }
 
 #[derive(Clone)]
-struct Manifest {
+struct Pending {
+    kind: &'static str,
     url: String,
     hls: Option<playlist::Body>,
 }
@@ -83,8 +86,8 @@ impl Registry {
         let mut budget = 2 * MAX_ITEMS + playlist::MAX_VARIANTS;
         for (frame, entry) in self.entries.extract_if(.., |_, entry| entry.committed) {
             let Ok(mut data) = entry.data.lock() else { continue };
-            let size = data.sources.len() + data.variants.len();
-            if !data.sources.is_empty() && !data.overflow && size <= budget {
+            let size = data.sources.len() + data.variants.len() + data.files.len();
+            if (!data.sources.is_empty() || !data.files.is_empty()) && !data.overflow && size <= budget {
                 budget -= size;
                 data.playing.clear();
                 saved.insert(frame, std::mem::take(&mut *data));
@@ -108,8 +111,14 @@ impl Registry {
             // The renderer can already have reported resumed playback.
             for (url, kind) in old.sources { data.record(url, kind); }
             data.link(old.variants);
+            for url in old.files { data.record(url, "file"); }
         }
     }
+}
+
+struct Snapshot {
+    sources: Vec<Value>,
+    playing: Vec<(String, String)>,
 }
 
 impl Frames {
@@ -135,7 +144,7 @@ impl Frames {
         let id = identifier(frame);
         let mut frames = self.0.lock().ok()?;
         let frame = frames.entry(id)?;
-        Some(Capture { evidence: Arc::downgrade(&frame.data), manifest: OnceLock::new() })
+        Some(Capture { evidence: Arc::downgrade(&frame.data), pending: OnceLock::new() })
     }
 
     pub fn playback(&self, frame: &Frame, args: &ListValue) {
@@ -155,12 +164,13 @@ impl Frames {
         }
     }
 
-    fn snapshot(&self, main: &str, url: &str, document: u64) -> Option<String> {
+    fn snapshot(&self, main: &str) -> Option<Snapshot> {
         let mut sources = Vec::new();
         let mut playing = Vec::new();
         let frames = self.0.lock().ok()?;
         if main.is_empty() || main != frames.main { return None }
         let mut active = Vec::new();
+        let mut files = Vec::new();
         for (frame, evidence) in &frames.entries {
             if !evidence.committed { continue }
             let evidence = evidence.data.lock().ok()?;
@@ -176,28 +186,48 @@ impl Frames {
             for (url, kind) in &evidence.sources {
                 rows.push(json!({ "frame": frame, "url": url, "kind": kind }));
             }
+            for url in evidence.files.iter().take(MAX_FILES - files.len()) {
+                files.push(json!({ "frame": frame, "url": url, "kind": "video" }));
+            }
             for url in evidence.playing.values().collect::<BTreeSet<_>>() {
-                playing.push(json!({ "frame": frame, "url": url }));
+                playing.push((frame.clone(), url.clone()));
             }
             if active.len() + playing.len() > MAX_ITEMS * 2 { return None }
         }
         drop(frames);
+        sources.append(&mut files);
         sources.truncate(MAX_ITEMS * 2 - active.len() - playing.len());
         active.append(&mut sources);
-        let sources = active;
-        Some(json!({ "url": url, "document": document, "sources": sources, "playing": playing }).to_string())
+        Some(Snapshot { sources: active, playing })
     }
 }
 
+// Read CEF outside state::with and the evidence locks. In particular a player
+// may have changed the history entry without a new load or playing event.
+fn snapshot(page: u64) -> Option<String> {
+    let browser = crate::requests::browser(page)?;
+    let frame = browser.main_frame()?;
+    let main = identifier(&frame);
+    let url = CefString::from(&frame.url()).to_string();
+    let (document, snapshot) = state::with(|helper| {
+        let entry = helper.pages.get(&page)?;
+        if !matches!(entry.life, Life::Open(Profile::Normal)) || !web(&url) || url != entry.state.url { return None }
+        Some((entry.video.epoch, entry.video.frames.snapshot(&main)?))
+    })??;
+    let playing: Vec<_> = snapshot.playing.into_iter().map(|(id, src)| {
+        let mut row = json!({ "frame": id, "url": src, "main": id == main });
+        if let Some(frame) = browser.frame_by_identifier(Some(&CefString::from(id.as_str()))) {
+            let frame_url = CefString::from(&frame.url()).to_string();
+            if web(&frame_url) { row["frameUrl"] = Value::String(frame_url); }
+        }
+        row
+    }).collect();
+    Some(json!({ "url": url, "document": document, "sources": snapshot.sources, "playing": playing }).to_string())
+}
+
 pub fn reply(page: u64, request: u64) {
-    let current = crate::requests::browser(page).and_then(|browser| browser.main_frame())
-        .map(|frame| (identifier(&frame), CefString::from(&frame.url()).to_string()));
+    let result = snapshot(page);
     state::with(|helper| {
-        let result = current.and_then(|(id, url)| {
-            let entry = helper.pages.get(&page)?;
-            if !matches!(entry.life, Life::Open(Profile::Normal)) || !web(&url) || url != entry.state.url { return None }
-            entry.video.frames.snapshot(&id, &url, entry.video.epoch)
-        });
         helper.push(&Push::Reply {
             request, ok: result.is_some(), result: result.unwrap_or_else(|| "Video sources unavailable".into()),
         });
@@ -232,11 +262,23 @@ fn web(url: &str) -> bool {
         .is_some_and(|authority| !authority.is_empty() && !authority.contains('@'))
 }
 
+// A file-like XHR is a manual choice only. MSE often uses the same MIME
+// type and extension for initialization data and numbered pieces.
+fn media_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    matches!(ext, "webm" | "mp4" | "mov" | "ogv")
+        && !["init", "chunk", "segment", "seg", "frag"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|tail| !tail.starts_with(|c: char| c.is_ascii_alphabetic()))
+        })
+}
+
 fn candidate(request: &Request, response: &Response) -> Option<(String, &'static str)> {
     if !(200..300).contains(&response.status()) { return None }
     let url = CefString::from(&request.url()).to_string();
     if !web(&url) || CefString::from(&request.method()).to_string() != "GET" { return None }
-    let ext = url.split(['?', '#']).next()?.rsplit('.').next()?.to_ascii_lowercase();
+    let path = url.split(['?', '#']).next()?;
+    let ext = path.rsplit('.').next()?.to_ascii_lowercase();
     let mime = CefString::from(&response.mime_type()).to_string().to_ascii_lowercase();
     let kind = match mime.as_str() {
         "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" => "hls",
@@ -246,6 +288,8 @@ fn candidate(request: &Request, response: &Response) -> Option<(String, &'static
         _ if request.resource_type() == ResourceType::MEDIA
             && !matches!(ext.as_str(), "m4s" | "ts" | "m4a" | "cmfv" | "cmfa")
             && (mime.starts_with("video/") && mime != "video/mp2t" || matches!(ext.as_str(), "mp4" | "webm" | "mov" | "ogv")) => "video",
+        _ if request.resource_type() == ResourceType::XHR && mime.starts_with("video/")
+            && mime != "video/mp2t" && media_file(path) => "file",
         _ => return None,
     };
     Some((url, kind))
@@ -259,17 +303,17 @@ impl Capture {
             self.record(url, kind, Vec::new());
             return None;
         }
-        let manifest = self.manifest.get_or_init(|| Manifest {
-            url, hls: (kind == "hls").then(playlist::Body::default),
+        let pending = self.pending.get_or_init(|| Pending {
+            kind, url, hls: (kind == "hls").then(playlist::Body::default),
         });
-        manifest.hls.as_ref().map(playlist::Body::filter)
+        pending.hls.as_ref().map(playlist::Body::filter)
     }
 
     pub fn complete(&self) {
-        let Some(Manifest { url, hls }) = self.manifest.get() else { return };
+        let Some(Pending { kind, url, hls }) = self.pending.get() else { return };
         match hls {
             Some(body) => self.record(url.clone(), "hls", body.variants(url)),
-            None => self.record(url.clone(), "dash", Vec::new()),
+            None => self.record(url.clone(), kind, Vec::new()),
         }
     }
 
@@ -293,6 +337,13 @@ impl Evidence {
     }
 
     fn record(&mut self, url: String, kind: &'static str) {
+        if kind == "file" {
+            if self.files.len() < MAX_FILES && !self.sources.contains_key(&url) {
+                self.files.insert(url);
+            }
+            return;
+        }
+        self.files.remove(&url);
         if kind == "hls" && self.variants.contains(&url) { return }
         if self.sources.len() == MAX_ITEMS && !self.sources.contains_key(&url) {
             self.overflow = true;

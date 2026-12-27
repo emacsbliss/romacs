@@ -45,7 +45,7 @@ fn respond(head: &str) -> String {
         }
         Some("/audio.m3u8") => ("text/plain", "#EXTM3U\n"),
         Some("/child.m3u8") => ("text/plain", "#EXTM3U\n#EXTINF:2,\nchunk.webm\n"),
-        Some("/chunk.webm") => ("video/webm", "segment"),
+        Some("/file.webm" | "/chunk.webm") => ("video/webm", "segment"),
         Some("/blank") => ("text/html", "<p>done"),
         _ => return http_response("404 Not Found", "", ""),
     };
@@ -91,6 +91,11 @@ fn video_snapshot_tracks_embed_playback_only_in_the_current_document() {
     session.evaluate(2, "frames[0].v.play(); true");
     let playing = wait_for(&mut session, |v| v["playing"][0]["url"].as_str().is_some_and(|s| s.starts_with("blob:")));
     assert!(playing["playing"][0]["frame"] == sources[0]["frame"] && sources[0]["frame"].is_string());
+    let video = &playing["playing"][0];
+    assert!(video["main"] == false && video["frameUrl"] == format!("{url}player"));
+    session.evaluate(5, "frames[0].history.replaceState(null, '', '/watch'); true");
+    let changed = snapshot(&mut session, 1).expect("same-document navigation");
+    assert!(changed["playing"][0]["frameUrl"] == format!("{url}watch"));
     session.evaluate(3, "((v) => { v.remove(); v.pause() })(frames[0].v); true");
     wait_for(&mut session, |v| v["playing"] == json!([]));
     session.evaluate(4, "document.querySelector('iframe').remove(); true");
@@ -118,7 +123,7 @@ fn video_snapshot_isolates_a_player_from_a_noisy_iframe() {
         const noisy = document.createElement('iframe');
         noisy.src = 'blank';
         noisy.onload = async () => {
-            await (await fetch('top.mpd')).text();
+            await (await fetch('file.webm')).text();
             document.title = 'ready';
         };
         document.body.appendChild(noisy); true");
@@ -129,7 +134,7 @@ fn video_snapshot_isolates_a_player_from_a_noisy_iframe() {
             .then(()=>top.document.title='done')`); true");
     session.until("noisy frame", |push| matches!(push, Push::State { state, .. } if state.title == "done"));
     let next = snapshot(&mut session, 1).expect("healthy player still available");
-    assert!(first["sources"][0]["url"] == format!("{url}top.mpd"));
+    assert!(first["sources"][0]["url"] == format!("{url}file.webm") && first["sources"][0]["kind"] == "video");
     assert_eq!(next["sources"].as_array().expect("sources").len(), 1);
     assert!(next == first);
     stop.store(true, Ordering::Release);

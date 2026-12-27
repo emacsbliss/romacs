@@ -72,26 +72,42 @@ const OBSERVE: &str = r"report => {
     const source = getter(HTMLMediaElement.prototype, 'currentSrc');
     const paused = getter(HTMLMediaElement.prototype, 'paused');
     const width = getter(HTMLVideoElement.prototype, 'videoWidth');
+    const keys = 'mediaKeys' in HTMLMediaElement.prototype && getter(HTMLMediaElement.prototype, 'mediaKeys');
     const players = new WeakMap();
     const get = players.get.bind(players), set = players.set.bind(players);
     const listen = Function.call.bind(EventTarget.prototype.addEventListener);
     let next = 0;
+    const track = video => {
+        let player = get(video);
+        if (player) return player;
+        player = {id: ++next, encrypted: false};
+        set(video, player);
+        const stop = e => {
+            if (!e.isTrusted || target(e) !== video) return;
+            report(player.id, '');
+        };
+        listen(video, 'pause', stop, true);
+        listen(video, 'ended', stop, true);
+        listen(video, 'emptied', e => {
+            if (e.isTrusted && target(e) === video) player.encrypted = false;
+            stop(e);
+        }, true);
+        listen(video, 'error', stop, true);
+        return player;
+    };
+    listen(window, 'encrypted', event => {
+        if (!event.isTrusted) return;
+        const player = track(target(event));
+        player.encrypted = true;
+        report(player.id, '');
+    }, true);
     listen(window, 'playing', event => {
         if (!event.isTrusted) return;
         const video = target(event);
         try { if (!width(video) || paused(video)) return; } catch { return; }
-        let id = get(video);
-        if (!id) {
-            id = ++next;
-            set(video, id);
-            const stop = e => { if (e.isTrusted && target(e) === video) report(id, ''); };
-            listen(video, 'pause', stop, true);
-            listen(video, 'ended', stop, true);
-            listen(video, 'emptied', stop, true);
-            listen(video, 'error', stop, true);
-        }
-        const url = source(video);
-        report(id, url.length <= 8192 ? url : '');
+        const player = track(video);
+        const url = player.encrypted || (keys && keys(video)) ? '' : source(video);
+        report(player.id, url.length <= 8192 ? url : '');
     }, true);
 }";
 
