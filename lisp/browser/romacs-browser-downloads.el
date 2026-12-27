@@ -70,6 +70,10 @@ downloads managed outside the browser helper.")
 (defvar romacs-browser-downloads--external-id 0
   "Last ID assigned outside the browser helper's unsigned ID space.")
 
+(defun romacs-browser-downloads--next-external-id ()
+  "Allocate a download ID outside the browser helper's unsigned ID space."
+  (cl-decf romacs-browser-downloads--external-id))
+
 (defun romacs-browser-downloads--note (id key value)
   "Note VALUE as KEY of the live download ID."
   (puthash id (plist-put (gethash id romacs-browser-downloads--live) key value)

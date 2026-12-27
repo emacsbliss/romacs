@@ -16,8 +16,18 @@
 
 (defconst romacs-browser-video-jobs--command
   '("yt-dlp" "--ignore-config" "--no-plugin-dirs" "--no-cache-dir"
-    "--use-extractors" "generic" "--no-playlist" "--playlist-items" "1"
-    "--match-filters" "!is_live" "--quiet" "--no-warnings" "--batch-file" "-"))
+    "--no-playlist" "--playlist-items" "1" "--quiet" "--no-warnings" "--batch-file" "-"))
+
+(defun romacs-browser-video-jobs--route (route)
+  "Select fixed yt-dlp arguments for a captured request, page or site ROUTE."
+  (append (pcase route
+            ('nil '("--use-extractors" "generic"))
+            ('page nil)
+            ('site '("--use-extractors" "default,-generic"))
+            (_ (user-error "Invalid video extraction route")))
+          (list "--match-filters" (if (eq route 'site) "!is_live & !playlist_index" "!is_live"))
+          (when (and route (executable-find "node"))
+            '("--js-runtimes" "node" "--no-remote-components"))))
 
 (defun romacs-browser-video-jobs--source-p (url)
   "Whether URL is a single HTTP(S) input without user information."
@@ -89,10 +99,10 @@ Call FILTER on each bounded output line and DONE on exit with t or nil."
   "Give CALLBACK the CHOICES if OK and explain a failed or skipped probe."
   (funcall callback (and ok choices))
   (cond ((not ok) (message "No video formats found. Check yt-dlp and media availability."))
-        ((not choices) (message "No downloadable video formats. Live streams are unsupported."))))
+        ((not choices) (message "No downloadable video formats. Live streams and automatic playlist downloads are unsupported."))))
 
-(defun romacs-browser-video-formats (url callback)
-  "Probe public media URL asynchronously.
+(defun romacs-browser-video-formats (url callback &optional route)
+  "Probe public media URL asynchronously using ROUTE as in `romacs-browser-video-start'.
 Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
   (let ((default-directory temporary-file-directory) choices)
     (condition-case nil
@@ -100,7 +110,8 @@ Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
           (when (or romacs-browser-private-p (not (romacs-browser-video-jobs--source-p url)))
             (user-error "Invalid video source"))
           (romacs-browser-video-jobs--run
-           url '("--print" "F%(formats.:.{format_id,height,tbr,vcodec})j")
+           url (append (romacs-browser-video-jobs--route route)
+                       '("--print" "F%(formats.:.{format_id,height,tbr,vcodec})j"))
            (lambda (line)
              (when (string-prefix-p "F[" line)
                (setq choices
@@ -159,7 +170,7 @@ Return `occupied' or `retained' on failure so the finished file survives."
                         (file-name-nondirectory stage)))
               ((eq status 'complete)
                (funcall update 'interrupted)
-               (message "No video saved. Live streams are unsupported."))
+               (message "No video saved. Live streams and automatic playlist downloads are unsupported."))
               (t (funcall update status)))
       (unless kept (romacs-browser-video-jobs--cleanup stage)))))
 
@@ -229,24 +240,27 @@ Return `occupied' or `retained' on failure so the finished file survives."
       (make-directory dir t))
     file))
 
-(defun romacs-browser-video-start (page url title &optional format-id)
+(defun romacs-browser-video-start (page url title &optional format-id route)
   "Download public media URL from PAGE and return its Downloads ID.
 Use FORMAT-ID with audio when supplied, otherwise the best quality.
 Use a safe name suggested by TITLE or a neutral fallback.
+ROUTE is nil for a captured media request, `page' for yt-dlp's default
+extractors, or `site' for dedicated extractors without playlist entries.
 Signal a user error if the job cannot start."
   (let* ((owner (romacs-browser-page-buffer page))
-         (address (romacs-browser-video-jobs--page-url page owner)))
+         (address (romacs-browser-video-jobs--page-url page owner))
+         (extractors (romacs-browser-video-jobs--route route)))
     (unless (and (romacs-browser-video-jobs--source-p url)
                  (or (null format-id) (romacs-browser-video-jobs--id-p format-id)))
       (user-error "Invalid video source or format"))
     (unless (and (executable-find "yt-dlp") (executable-find "ffmpeg"))
       (user-error "Video downloads require yt-dlp and ffmpeg"))
-    (let ((id (cl-decf romacs-browser-downloads--external-id)) started)
+    (let ((id (romacs-browser-downloads--next-external-id)) started)
       (unwind-protect
           (condition-case err
               (let ((file (romacs-browser-video-jobs--destination page owner address id title)))
                 (romacs-browser-video-jobs--download
-                 page id file url (romacs-browser-video-jobs--options format-id))
+                 page id file url (append extractors (romacs-browser-video-jobs--options format-id)))
                 (setq started id))
             (user-error (signal (car err) (cdr err)))
             (error (user-error "Could not start video download. Check tools and destination.")))
