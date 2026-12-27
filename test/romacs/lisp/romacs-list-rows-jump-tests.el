@@ -125,5 +125,28 @@ HEAD or none, LIMIT of them text at most."
       (should (equal (romacs-list-rows-cut-tests--state) before))
       (should-not romacs-list-rows--due))))
 
+;; Defect: the jump stays due after its row is found gone, and each idle turn
+;; looks for the row again and says so, while the refresh never comes.
+(ert-deftest romacs-list-rows-a-jump-to-a-row-gone-leaves-the-refresh-due ()
+  (romacs-list-rows-jump-tests--with 3500 'fresh nil t 100
+    (romacs-list-rows-grow)
+    (romacs-list-rows-goto 5)
+    (let ((ask (romacs-rows-source-ask romacs-list-rows--source)) (told 0))
+      (romacs-rows-changed romacs-list-rows--source)
+      (should romacs-list-rows--due)
+      (romacs-list-rows-find "gone" 1500 (lambda () (cl-incf told)))
+      (should (= told 1))
+      (should (equal (romacs-list-rows-jump-tests--text) "keep 00004"))
+      ;; Idle turns then draw the rows, new, once.
+      (let ((anchors nil))
+        (setf (romacs-rows-source-ask romacs-list-rows--source)
+              (lambda (view anchor &rest more) (push anchor anchors) (apply ask view anchor more)))
+        (cl-loop repeat 5 while romacs-list-rows--due do (romacs-list-rows--turn (current-buffer)))
+        (should-not romacs-list-rows--due)
+        (should (= told 1))
+        (should anchors)
+        (should-not (seq-some (lambda (anchor) (equal (car-safe (cdr-safe anchor)) "gone")) anchors)))
+      (should (equal (romacs-list-rows-jump-tests--text) "keep 00004")))))
+
 (provide 'romacs-list-rows-jump-tests)
 ;;; romacs-list-rows-jump-tests.el ends here
