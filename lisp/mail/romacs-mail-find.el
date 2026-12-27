@@ -544,9 +544,10 @@ beside it.")
 (defun romacs-mail-find--in-brackets (query)
   "QUERY as a part of one that all of its parts narrow: in brackets, but for
 plain terms, which mean the same without.  One that would end these brackets
-itself gets one too many, for the daemon to refuse: `a) or (b' is no part."
+itself, as `a) or (b' would, is no part: the bracket that closes nothing is said
+before it, where nothing in it can open that one, for the daemon to refuse."
   (cond ((romacs-mail-find--plain-p query) query)
-        ((romacs-mail-find--torn-p query) (concat "(" query "))"))
+        ((romacs-mail-find--torn-p query) (concat ") " query))
         ((concat "(" query ")"))))
 
 (defun romacs-mail-find-escape-header (text)

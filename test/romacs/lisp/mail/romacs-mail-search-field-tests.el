@@ -467,7 +467,7 @@ deletes that mail or, with SAID, first says that it is another's turn."
     (let* ((glued (cl-loop for key in '("from:" "to:" "-from:" "")
                            append (cl-loop for text in '("\"ann\"*or boats" "\"nobody\"*or lamps" "\"nobody\"or boats" "\"nobody\"-boats" "\"nobody\"\"ann\"or lamps" "ann* boats" "\"ann\" boats")
                                            collect (concat key text))))
-           (sides `("boats" "105" "from:nobody or boats" "lamps OR boats" "not boats" "-tag:inbox" "\"boats 110\"" "boats or" "or" "(boats" "lamps\for boats" "lamps\tor\tboats" ,@glued))
+           (sides `("boats" "105" "from:nobody or boats" "lamps OR boats" "not boats" "-tag:inbox" "\"boats 110\"" "\"lamps)\" or boats" "boats or" "or" "(boats" "lamps\for boats" "lamps\tor\tboats" ,@glued))
            (counts nil))
       (cl-flet ((ask (query)
                   (let ((cell (list query)))
@@ -477,9 +477,12 @@ deletes that mail or, with SAID, first says that it is another's turn."
         (dolist (base sides)
           (dolist (filter sides)
             (push (cons (ask (romacs-mail-find-combine-query base filter)) (ask (format "(%s) and (%s)" base filter))) counts)))
-        ;; None of these is both: out of its own brackets it would be beside the list.
-        (dolist (filter '("nobody) or (lamps" "\"a)\") or (lamps" ")" "from:nobody) or (lamps"))
-          (push (cons (ask (romacs-mail-find-combine-query "boats" filter)) '(nil . refused)) counts))
+        ;; None of these is both: out of its own brackets it would be beside the list,
+        ;; whatever it opens after them.
+        (dolist (base '("boats" "boats or lamps" "from:(ann or bob)"))
+          (dolist (torn '("nobody)" "a)" "\"a)\")" ")" "from:nobody)"))
+            (dolist (rest '("" " or (b" " or ((lamps" " or (((lamps" " or ((b) or (c" " or from:((ann" " ((\"(\" or lamps"))
+              (push (cons (ask (romacs-mail-find-combine-query base (concat torn rest))) '(nil . refused)) counts))))
         (should (romacs-mail-e2e--wait (lambda () (not (cl-some (lambda (pair) (null (cdar pair))) counts)))))
         (should-not (cl-remove-if (lambda (pair) (equal (cdar pair) (cddr pair))) counts))
         ;; What is plain is said as it was typed.

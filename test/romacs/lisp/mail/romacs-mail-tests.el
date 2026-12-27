@@ -2416,12 +2416,12 @@ restore on \\[keyboard-quit]."
                  "tag:emacs-devel vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "vibe") "vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "") "*"))
-  ;; In brackets, but for plain terms.  What would end these has one too many.
+  ;; In brackets, but for plain terms.  What would end these is after one that closes nothing.
   (pcase-dolist (`(,part . ,after)
-                 '(("a or b" . ")") ("a OR b" . ")") ("a or" . ")") ("a not" . ")") ("or a" . ")") ("not a" . ")") ("(a" . ")") ("a)" . "))") (")a(" . "))")
-                   ("a) or (b" . "))") ("\"a)\" or b" . ")") ("(a or b) c" . ")") ("from:(ann or bob)" . ")") ("\"a or b\"" . ")") ("from:\"a\"*or b" . ")")
+                 '(("a or b" . ")") ("a OR b" . ")") ("a or" . ")") ("a not" . ")") ("or a" . ")") ("not a" . ")") ("(a" . ")") ("a)" . torn) (")a(" . torn)
+                   ("a) or (b" . torn) ("a) or ((b" . torn) ("\"a)\" or b" . ")") ("(a or b) c" . ")") ("from:(ann or bob)" . ")") ("\"a or b\"" . ")") ("from:\"a\"*or b" . ")")
                    ("a b") ("-a") ("oregon order") ("bud* -tag:a/b") ("from:ann@example.org date:2w..") ("φάρος")))
-    (let ((whole (if after (concat "(" part after) part)))
+    (let ((whole (pcase after ('nil part) ('torn (concat ") " part)) (_ (concat "(" part after)))))
       (should (equal (romacs-mail-find-combine-query part "vibe") (concat whole " vibe")))
       (should (equal (romacs-mail-find-combine-query "vibe" part) (concat "vibe " whole)))))
   (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure"]))
