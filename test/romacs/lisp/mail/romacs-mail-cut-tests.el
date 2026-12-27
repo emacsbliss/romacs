@@ -11,7 +11,8 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-place-tests))
+  (require 'romacs-mail-place-tests)
+  (require 'romacs-mail-search-field-tests))
 
 (defun romacs-mail-cut-tests--type (keys)
   "Type KEYS; end a command cut short as the command loop does.
@@ -139,6 +140,66 @@ instead, and the second, with NEXT, on the row after its own."
       (cut)
       (should-not (romacs-mail-place-tests--type "n d"))
       (should (= 1 (length (romacs-mail-identity-tests--tagged "deleted")))))))
+
+(defun romacs-mail-cut-tests--given-up (keys how nth acts)
+  "Over two windows on m109 and m123, type KEYS, whose <f6> replaces the index,
+the request NTH for rows from then on ending in HOW, a signal, or, `late', its
+page coming once KEYS are typed.  Go to the other window and call ACTS there.
+Return whether so many were made."
+  (romacs-mail-search-field-tests--with 30
+    (let ((list (current-buffer)) (other (split-window)) (requests -1000000) (late nil)
+          (ask (symbol-function 'romacs-rows-ask)) (cancel (symbol-function 'romacs-rows-cancel)))
+      (with-selected-window other (romacs-mail-place-tests--go "m123"))
+      (romacs-mail-place-tests--go "m109")
+      (cl-letf (((symbol-function 'romacs-rows-ask)
+                 (lambda (source view anchor n land)
+                   (cond ((/= (cl-incf requests) nth) (funcall ask source view anchor n land))
+                         ((eq how 'late)
+                          (setq late (lambda () (funcall land (funcall ask source view anchor n land))))
+                          (list 'late))
+                         (t (signal how '("cut"))))))
+                ((symbol-function 'romacs-rows-cancel)
+                 (lambda (source ticket) (unless (equal ticket '(late)) (funcall cancel source ticket)))))
+        (condition-case err
+            (romacs-mail-search-field-tests--type
+             keys (lambda ()
+                    (setq requests 0)
+                    (condition-case nil
+                        (rebuild (cl-loop for n below 30 collect (list (number-to-string (+ 300 n)) (format "new%d" n) "New"))
+                                 (romacs-mail-search-field-tests--mails 30))
+                      (quit nil))))
+          (error (unless (equal err '(error "cut")) (signal (car err) (cdr err)))))
+        (when late (funcall late)))
+      (should (eq (window-buffer) list))
+      (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+      (romacs-list-rows--freshen t)
+      (ert-info ((format "%s, %s at request %d" keys how nth))
+        (should (equal "m109" (romacs-mail-place-tests--id (selected-window))))
+        (should-not (romacs-mail-place-tests--type "C-x o"))
+        (should (eq (selected-window) other))
+        (should (equal "m123" (romacs-mail-place-tests--id other)))
+        (funcall acts))
+      (>= requests nth))))
+
+;; Defect: a list of a new index forgets where the windows are until its first
+;; page is drawn; a search given up before that puts back its own window alone,
+;; and keys typed in the other act on whatever mail is there.
+(ert-deftest romacs-mail-cut-short-a-new-index-moves-no-other-window ()
+  (cl-flet ((tags ()
+              (keymap-local-set "<f9>" #'romacs-mail-toggle-flag)
+              (dolist (key '("+ zed RET" "<f9>" "d")) (should-not (romacs-mail-place-tests--type key)))
+              (dolist (tag '("zed" "flagged" "deleted")) (should (equal '("m123") (romacs-mail-identity-tests--tagged tag)))))
+            (opens ()
+              (should-not (romacs-mail-place-tests--type "RET"))
+              (set-buffer (window-buffer))
+              (should (derived-mode-p 'romacs-mail-show-mode))
+              (should (romacs-mail-e2e--wait (lambda () (equal "m123" (romacs-mail-place-tests--here)))))))
+    ;; An error takes a quit's way: over one of the two is enough.
+    (pcase-dolist (`(,keys . ,hows) '(("/ <f6> C-g" quit error late) ("s boats <f5> <f6> C-g" quit late)))
+      (dolist (how hows)
+        (cl-loop for nth from 1
+                 while (romacs-mail-cut-tests--given-up keys how nth (if (cl-oddp nth) #'tags #'opens))
+                 finally (should (> nth 2)))))))
 
 (provide 'romacs-mail-cut-tests)
 ;;; romacs-mail-cut-tests.el ends here
