@@ -19,6 +19,7 @@ fn legacy_start_refuses_only_private_pages_and_wakes_their_waiters() {
     let (mut service, _jobs) = waiting();
     let private = BrowserOpen { private: true, ..open() };
     let page = service.open(&private).unwrap();
+    let configure = service.call(page, "Romacs.adblock.configure", "{}").unwrap();
     let normal = service.open(&open()).unwrap();
     let closed = service.open(&private).unwrap();
     service.close(closed).unwrap();
@@ -28,7 +29,12 @@ fn legacy_start_refuses_only_private_pages_and_wakes_their_waiters() {
     let other = service.call(normal, "Runtime.enable", "{}").unwrap();
 
     negotiate(&service.shared, &service.owned, proto::WATCHED_VERSION);
-    assert!(matches!(&watched::queued(&service.owned)[..], [Request::Open { page: 2, .. }, Request::Call { page: 2, .. }]));
+    let sent = watched::queued(&service.owned);
+    assert!(matches!(&sent[..], [Request::Call { request, .. }, Request::Open { page: 2, .. }, Request::Call { page: 2, .. }]
+                     if *request == configure.id), "{sent:?}");
+    assert_eq!(service.take_reply(configure.id), None);
+    service.shared.mirror().apply(proto::Push::Reply { request: configure.id, ok: true, result: "{}".into() });
+    assert_eq!(service.take_reply(configure.id), Some(Ok("{}".into())));
     assert!(service.pending_flag().load(Ordering::Acquire));
     let events = service.take_events();
     assert!(events.iter().any(|e| e.page == page && e.kind == BrowserEventKind::StartFailed && e.message.as_deref().is_some_and(|s| s.contains("private"))));
@@ -59,6 +65,10 @@ fn private_open_refused_on_an_existing_v8_connection_keeps_regular_pages_working
     let status = svc.status();
     assert!(status.running && svc.settled(first) == Ok(true), "{status:?}");
     assert!(events.iter().any(|e| e.page == refused && e.kind == BrowserEventKind::StartFailed), "{events:?}");
+    // The opening hook may run after the refusal. Only the helper itself
+    // can return the stub's unknown-method reply.
+    let response = answered(&mut svc, refused, "Romacs.adblock.configure", "{}").unwrap_err();
+    assert!(response.contains("Romacs.adblock.configure' wasn't found"), "{response}");
     svc.close(refused).unwrap();
     let error = svc.open(&private).expect_err("v8 lacks private contexts");
     assert!(error.contains("private") && error.contains("v8"), "{error}");

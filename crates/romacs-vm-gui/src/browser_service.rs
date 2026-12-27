@@ -180,7 +180,10 @@ impl Service {
 
     /// Send REQUEST to the helper, or queue it behind its start.
     fn send(&self, request: &Request) -> Result<(), String> {
-        let wire = wire(request)?;
+        self.send_wire(wire(request)?)
+    }
+
+    fn send_wire(&self, wire: Wire) -> Result<(), String> {
         let mut owned = self.owned();
         // Negotiation may have refused this page since the caller checked it.
         match wire.destination {
@@ -625,9 +628,10 @@ impl BrowserHost for Service {
         let id = self.next_request + 1;
         self.next_request = id;
         let request = Request::Call { page, request: id, method: method.to_owned(), params: params.to_owned() };
-        wire(&request)?;
-        let to_send = self.shared.mirror().expect_reply(id, page, theirs)?;
-        if to_send && let Err(error) = self.send(&request) {
+        let wire = wire(&request)?;
+        let owner = matches!(wire.destination, Destination::Page(_)).then_some(page);
+        let to_send = self.shared.mirror().expect_reply(id, owner, theirs)?;
+        if to_send && let Err(error) = self.send_wire(wire) {
             self.shared.mirror().cancel(id);
             return Err(error);
         }

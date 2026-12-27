@@ -91,6 +91,9 @@ fn destination(request: &Request) -> Destination {
     match *request {
         Request::OpenPrivate { page, .. } => Destination::PrivateOpen(page),
         Request::Close { page } => Destination::Close(page),
+        // The opening hook sends this once per helper generation. The helper
+        // applies it globally even if the opening page does not exist.
+        Request::Call { ref method, .. } if method == "Romacs.adblock.configure" => Destination::Helper,
         Request::Open { page, .. } | Request::Navigate { page, .. } | Request::Go { page, .. }
         | Request::Resize { page, .. } | Request::Hidden { page, .. } | Request::Focus { page, .. }
         | Request::Call { page, .. } | Request::Key { page, .. } | Request::Text { page, .. }
