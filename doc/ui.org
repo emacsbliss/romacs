@@ -994,8 +994,8 @@ page again once its text is zoomed, and shows sections of items:
   it.  The caller gives the completion table, and functions for the hint of an
   empty field, the note at its right and the keys, which the header line shows
   by =romacs-ui-field-keys=.  Another buffer that shows what is found has the
-  field at the same place as the head of its list, by =romacs-page-field-over=,
-  and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
+  field at the same place as the head of its list, by =romacs-page-field-over=
+  and the page's own =romacs-measure=, and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
   Library do.
 - =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
   =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
