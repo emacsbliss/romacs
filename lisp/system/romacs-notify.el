@@ -1,6 +1,12 @@
 ;;; romacs-notify.el --- Desktop notifications  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Shows a desktop notification through the system's own program:
+;; notify-send on Linux, osascript on macOS.
+
+;;; Code:
+
 (defun romacs-notify--command (title body timeout urgency)
   (if (eq system-type 'darwin)
       (list "/usr/bin/osascript" "-e"

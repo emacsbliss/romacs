@@ -1,6 +1,10 @@
 ;;; romacs-problems-process.el --- Check buffer contents on stdin  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Runs one checker program per buffer and slot on the buffer's text.  A new
+;; run replaces the old one, whose late output is dropped.
+
 ;;; Code:
 
 (defun romacs-problems--cancel-process (slot)

@@ -2,6 +2,11 @@
 ;; Copyright (C) 2003-2026 Free Software Foundation, Inc.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Decides when a buffer is checked, starts its checkers and accepts their
+;; reports.  A reply from a removed checker or an older run is dropped.
+;; Adapted from GNU flymake.el.
+
 ;;; Code:
 
 (require 'romacs-problems)
