@@ -56,12 +56,12 @@ fn check_columns(paint: &Paint, width: i64) {
 
 fn table(printer: &str) {
     let mut h = windowed();
-    h.eval(&format!(r#"(progn (require 'face-remap) (require 'romacs-list-rows-columns)
+    h.eval(&format!(r"(progn (require 'face-remap) (require 'romacs-list-rows-columns)
       (require 'romacs-pane-header)
       (delete-other-windows) (modify-frame-parameters nil '((left-fringe . 8)))
       {printer}
       (setq-local romacs-pane-header t)
-      (split-window-below))"#));
+      (split-window-below))"));
     for style in ["none", "pill"] {
         h.eval(&format!("(modify-frame-parameters nil '((romacs-pane-header . {style})))"));
         assert_eq!(h.eval("(window-tab-line-height)") == "0", style == "none");
