@@ -327,9 +327,9 @@ that asks it."
     (lambda (string pred action)
       (pcase action
         ('metadata
-         `(metadata (category . romacs-mail-query)
-                    (display-sort-function . identity)
-                    (affixation-function . ,(lambda (cands) (romacs-mail-find--rows cands names typed)))))
+         `(metadata (category . romacs-mail-query) (display-sort-function . identity)
+                    (affixation-function . ,(lambda (cands) (romacs-mail-find--rows cands names typed)))
+                    (romacs-complete-term-prefix-p . ,(lambda (c) (assoc c romacs-mail-find--keywords)))))
         (`(boundaries . ,suffix)
          (let ((term (romacs-mail-find--term-at (concat string suffix) (length string))))
            `(boundaries ,(car term) . ,(- (cdr term) (length string)))))

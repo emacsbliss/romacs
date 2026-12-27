@@ -11,6 +11,7 @@
 
 (require 'library)
 (require 'library-ui-look)
+(require 'romacs-complete-state)
 (require 'romacs-truncate)
 (require 'romacs-ui-field-read)
 
@@ -34,12 +35,23 @@ nothing where one of that stands already."
                   (found found)))))
   (cdr library-ui-search--asked))
 
+(defun library-ui-search--prefix-p (raw)
+  "Whether RAW is an unfinished field prefix for the current input."
+  (let* ((candidates
+          (if (minibufferp)
+              (nth 2 (library-ui-search--ask (minibuffer-contents-no-properties)
+                                             (max 0 (- (point) (minibuffer-prompt-end)))))
+            (nth 3 library-ui-search--asked)))
+         (entry (assoc raw candidates)))
+    (and entry (null (cadr entry)))))
+
 (defun library-ui-search--table (string _pred action)
   "A completion table of what may stand at the end of the search STRING.
 `library-ui-search--all' alone says what: it knows where the cursor is."
   (pcase action
     ('metadata '(metadata (category . library-query) (display-sort-function . identity)
-                          (affixation-function . library-ui-search--affixes)))
+                          (affixation-function . library-ui-search--affixes)
+                          (romacs-complete-term-prefix-p . library-ui-search--prefix-p)))
     (`(boundaries . ,after)
      (let ((at (length string)))
        (pcase (library-ui-search--ask (concat string after) at)
@@ -51,8 +63,13 @@ nothing where one of that stands already."
   "Complete STRING at POINT if one value alone may stand there.
 Else it stays, which is an answer too: no other style is asked."
   (pcase (library-ui-search--ask string point)
-    (`(,beg ,end (,(and `(,value . ,_) (let done (concat (substring string 0 beg) value)))))
-     (cons (concat done (substring string end)) (length done)))
+    (`(,beg ,end ((,value ,count . ,_)))
+     (pcase-let ((`(,before . ,after)
+                  (romacs-complete-join-term
+                   (concat (substring string 0 beg) value)
+                   (substring string end)
+                   (null count))))
+       (cons (concat before after) (length before))))
     (_ (cons string point))))
 
 (defun library-ui-search--all (string _table _pred point)

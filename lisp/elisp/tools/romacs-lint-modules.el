@@ -440,7 +440,10 @@ Macro bodies are walked as they are written.  Quoted data is no code."
   "Check declarations and direct dependencies of FORM with OWN and EMIT."
   (romacs-lint-modules-check-accessors form emit)
   (romacs-lint-complexity-check form own emit)
-  (romacs-lint-modules-each-call form (lambda (call) (romacs-lint-loops-check call own emit)))
+  (romacs-lint-modules-each-call
+   form (lambda (call)
+          (romacs-lint-loops-check call own emit)
+          (romacs-lint-modules--check-keys call own emit)))
   (when (and (member form '((require 'term) (require 'term nil) (require 'term nil nil)))
              (not (gethash 'require own))
              (not (featurep 'term))
@@ -449,6 +452,43 @@ Macro bodies are walked as they are written.  Quoted data is no code."
              "Stock Romacs omits term.el (LISP-TERM). For program launch use \
 (romacs-term-run-command name program args...) from romacs-term-compat. \
 Prompt navigation and emulator internals need a separate fallback.")))
+
+(defun romacs-lint-modules--user-key (key description own)
+  "Return the user-reserved letter in literal KEY, without evaluating it.
+DESCRIPTION distinguishes keymap descriptions from raw event sequences.
+OWN records locally redefined key readers."
+  (cond
+   ((and (consp key) (memq (car key) '(kbd key-parse read-kbd-macro))
+         (not (gethash (car key) own)) (stringp (car-safe (cdr key))))
+    (romacs-lint-modules--user-key (cadr key) t own))
+   (description
+    (let ((case-fold-search nil))
+      (when (and (stringp key)
+                 (string-match "\\`C-c[ \t]+\\([a-zA-Z]\\)\\(?:[ \t]\\|\\'\\)" key))
+        (aref key (match-beginning 1)))))
+   ((and (or (stringp key) (vectorp key)) (> (length key) 1) (eq (aref key 0) ?\C-c))
+    (let ((letter (aref key 1)))
+      (and (integerp letter) (or (<= ?a letter ?z) (<= ?A letter ?Z)) letter)))))
+
+(defun romacs-lint-modules--check-keys (form own emit)
+  "Warn via EMIT when package FORM binds a user key.  Respect definitions in OWN."
+  (let* ((head (car form))
+         (pairs (memq head '(define-keymap defvar-keymap)))
+         (args (pcase head
+                 ((or 'define-key 'define-key-after 'keymap-set 'keymap-set-after
+                      'defvar-keymap) (cddr form))
+                 ((or 'global-set-key 'local-set-key 'keymap-global-set
+                      'keymap-local-set 'define-keymap) (cdr form)))))
+    (when (and args (not (gethash head own)))
+      (let ((description (or pairs (memq head '(keymap-set keymap-set-after
+                                                keymap-global-set keymap-local-set)))))
+        (while args
+          (when-let* (((cadr args))
+                      (letter (romacs-lint-modules--user-key (car args) description own)))
+            (funcall emit "reserved-key" "warning" head
+                     (format "C-c %c is reserved for user configuration. In a major mode use C-c C-%c."
+                             letter (downcase letter))))
+          (setq args (and pairs (cddr args))))))))
 
 (defun romacs-lint-modules-check-call (form known own emit &optional live)
   "Check FORM with guard facts KNOWN, definitions OWN and LIVE signatures via EMIT."

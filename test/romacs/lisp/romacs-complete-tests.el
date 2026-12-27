@@ -573,5 +573,63 @@ it leaves that be, and none comes once the picker is over."
           (should (= (frame-height frame) 1))))
       (should-not window-size-change-functions))))
 
+(ert-deftest romacs-complete-join-term-pure-cases ()
+  "Term joining adds a trailing space only for non-prefix values at EOL."
+  (pcase-dolist (`(,cand ,tail ,prefix-p ,exiting ,expected)
+                 '(("type:" "" t nil ("type:" . ""))
+                   ("type:" " " t nil ("type:" . " "))
+                   ("type:series" "" nil nil ("type:series " . ""))
+                   ("type:series" "" nil t ("type:series" . ""))
+                   ("from:a@b " "" nil nil ("from:a@b " . ""))
+                   ("from:a@b " "" nil t ("from:a@b " . ""))
+                   ("type:series" " " nil nil ("type:series " . ""))
+                   ("type:series" "  " nil nil ("type:series " . " "))
+                   ("type:series" " " nil t ("type:series" . " "))
+                   ("from:a@b" " to:c" nil nil ("from:a@b" . " to:c"))
+                   ("type:book" ",film" nil nil ("type:book" . ",film"))
+                   ("from:(ann or bob" ")" nil nil ("from:(ann or bob" . ")"))))
+    (should (equal (romacs-complete-join-term cand tail prefix-p exiting) expected))))
+
+(defun romacs-complete-tests--term-table ()
+  "A small opt-in term table: `type:' prefix drilling into `book' and `series'."
+  (lambda (string pred action)
+    (pcase action
+      ('metadata `(metadata (display-sort-function . identity)
+                            (romacs-complete-term-prefix-p . ,(lambda (c) (equal c "type:")))))
+      (`(boundaries . ,_)
+       (if (string-prefix-p "type:" string) '(boundaries 5 . 0) '(boundaries 0 . 0)))
+      (_
+       (if (string-prefix-p "type:" string)
+           (complete-with-action action '("book" "series") (substring string 5) pred)
+         (complete-with-action action '("type:") string pred))))))
+
+(ert-deftest romacs-complete-term-prefix-insert-and-exit ()
+  "Opt-in term tables drill into prefixes on RET, add space on TAB, and keep
+plain tables, prompt RET and M-RET unaffected."
+  (let ((table (romacs-complete-tests--term-table))
+        (completion-styles '(basic))
+        (completion-category-defaults nil)
+        (minibuffer-history-variable t))
+    (cl-flet ((read-term (keys &optional preselect)
+                (let ((romacs-complete-preselect (or preselect 'prompt)))
+                  (romacs-complete-tests--type keys (lambda () (completing-read "Q: " table))))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+            (romacs-complete-mode 1)
+            ;; <down> RET on prefix stays in minibuffer; <down> RET on value exits cleanly.
+            (should (equal (read-term (vconcat "ty" [down ?\r down ?\r])) "type:book"))
+            ;; TAB on prefix adds no space; TAB on value adds trailing space at EOL.
+            (should (equal (read-term "ty\tse\t\r") "type:series "))
+            ;; Prompt preselected RET exits with typed text unchanged.
+            (should (equal (read-term "ty\r") "ty"))
+            ;; M-RET exits with typed text even when a candidate is selected.
+            (should (equal (read-term (vconcat "ty" [down ?\M-\r])) "ty"))
+            (should (equal (read-term (vconcat "ty" [?\M-\r]) 'first) "ty"))
+            ;; Tables without romacs-complete-term-prefix-p never add a space.
+            (should (equal (romacs-complete-tests--type
+                            "al\t\r" (lambda () (completing-read "Plain: " '("alpha" "beta"))))
+                           "alpha")))
+        (romacs-complete-mode -1)))))
+
 (provide 'romacs-complete-tests)
 ;;; romacs-complete-tests.el ends here
