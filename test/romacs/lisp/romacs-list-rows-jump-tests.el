@@ -73,6 +73,23 @@ HEAD or none, LIMIT of them text at most."
       (romacs-list-rows-goto n)
       (should (equal (romacs-list-rows-jump-tests--text) text)))))
 
+(ert-deftest romacs-list-rows-a-count-without-a-key-finds-only-shown-rows ()
+  "A match inside a filtered page can have an ID but no key to seek by."
+  (let ((romacs-rows--budget 1))
+    (romacs-list-rows-jump-tests--with 2000 'vector "keep" nil 100
+      (romacs-list-rows-show (romacs-rows-source (romacs-rows-source-ask romacs-list-rows--source)) romacs-list-rows--view)
+      (romacs-list-rows-last)
+      (romacs-list-rows-grow)
+      (set-window-point (split-window) (point-min))
+      (romacs-list-rows-goto 975)
+      (should (equal (plist-get (romacs-list-row) :id) "id-01948"))
+      (let ((before (romacs-list-rows-cut-tests--state)) (said nil))
+        (cl-letf (((symbol-function 'message)
+                   (lambda (fmt &rest args) (when fmt (push (apply #'format fmt args) said)))))
+          (romacs-list-rows-goto 700))
+        (should (equal (romacs-list-rows-cut-tests--state) before))
+        (should (seq-some (lambda (s) (string-search "700" s)) said))))))
+
 ;; Defect: the jump's own row is not found, and it starts over without end.
 (ert-deftest romacs-list-rows-a-jump-under-a-heading-ends ()
   (romacs-list-rows-jump-tests--with 3500 'fresh nil t 1000

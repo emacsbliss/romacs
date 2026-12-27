@@ -718,10 +718,10 @@ When the source has it no more, call GONE and stay, or show the first page."
 
 (defun romacs-list-rows--count-to (n)
   "End the count at N.  Find its page now or later, or report a miss."
-  (let ((row (romacs-list-rows--nth n)) (gone nil))
-    (unless (and (car row) (cdr row)
-                 (or (romacs-list-rows-find (car row) (cdr row) (lambda () (setq gone t) (message "Row %d is gone" n)))
-                     gone romacs-list-rows--ticket))
+  (let* ((row (romacs-list-rows--nth n)) (id (car row)) (key (cdr row)) (gone nil))
+    (unless (and id (if (not key) (romacs-list-goto id)
+                      (or (romacs-list-rows-find id key (lambda () (setq gone t) (message "Row %d is gone" n)))
+                          gone romacs-list-rows--ticket)))
       (message "Could not locate row %d" n))
     t))
 
