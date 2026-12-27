@@ -42,8 +42,9 @@ request's method, or says too which of several of one method it is.")
 (defun romacs-mail-view-end-search ()
   "Have the daemon give up the search this view waits for: nobody wants it."
   (when-let* ((asked (cdr (alist-get "search" romacs-mail-view--asked nil nil #'equal))))
-    (romacs-mail--cancel (car asked) (cdr asked))
-    (romacs-mail-view-forget "search")))
+    ;; First: the connection can drop in the cancel, and nobody waits by then.
+    (romacs-mail-view-forget "search")
+    (romacs-mail--cancel (car asked) (cdr asked))))
 
 (defun romacs-mail-view-request (method params callback &optional key dropped)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
