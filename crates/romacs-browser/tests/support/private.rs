@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use romacs_browser_proto::{PopupDisposition, Push, Request};
+use romacs_browser_proto::{PageEvent, PopupDisposition, Push, Request};
 use serde_json::json;
 
 use super::POPUP;
@@ -45,9 +45,33 @@ fn open_normal(session: &mut Session, page: u64, url: &str) {
     session.wait_for_load(page, 1);
 }
 
+fn private_request(page: u64, url: &str) -> Request {
+    Request::OpenPrivate { page, url: url.into(), viewport: viewport(), hidden: false, load: 1 }
+}
+
 fn open_private(session: &mut Session, page: u64, url: &str) {
-    session.send(&Request::OpenPrivate { page, url: url.into(), viewport: viewport(), hidden: false, load: 1 });
+    session.send(&private_request(page, url));
     session.wait_for_load(page, 1);
+}
+
+fn close_popup_and_reopen(session: &mut Session, page: u64, url: &str) {
+    session.send(&Request::Close { page: POPUP });
+    session.send(&private_request(page, url));
+    let (mut closed, mut loaded) = (false, false);
+    session.until("popup closed and new private page loaded", |push| {
+        match push {
+            Push::Closed { page: POPUP, itself } => {
+                assert!(!itself, "{push:?}");
+                closed = true;
+            }
+            Push::Event { page: p, load: 1, event, .. } if *p == page => {
+                assert_eq!(*event, PageEvent::LoadFinished, "{push:?}");
+                loaded = true;
+            }
+            _ => {}
+        }
+        closed && loaded
+    });
 }
 
 fn close(session: &mut Session, page: u64) {
@@ -89,8 +113,7 @@ fn private_session_is_shared_only_until_the_last_popup_closes() {
     check(&mut session, 5, Some("popup"), 2);
     close(&mut session, 5);
 
-    session.send(&Request::Close { page: POPUP });
-    open_private(&mut session, 6, &url);
+    close_popup_and_reopen(&mut session, 6, &url);
     check(&mut session, 6, None, 3);
     check(&mut session, 1, Some("normal"), 1);
     open_normal(&mut session, 7, &url);
