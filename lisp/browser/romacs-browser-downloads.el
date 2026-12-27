@@ -61,7 +61,14 @@ update its plist in place.  Private downloads have an empty source URL.")
 (defvar romacs-browser-downloads--live (make-hash-table)
   "What is known of each download that has not ended, by its :download: a
 plist of :file, the file given to it, :quiet, whether the echo area does
-not tell it, and :record, its plist once it has started.")
+not tell it, :order and :record once it has started, and :cancel for
+downloads managed outside the browser helper.")
+
+(defvar romacs-browser-downloads--order 0
+  "Serial number of the latest download to start, across all owners.")
+
+(defvar romacs-browser-downloads--external-id 0
+  "Last ID assigned outside the browser helper's unsigned ID space.")
 
 (defun romacs-browser-downloads--note (id key value)
   "Note VALUE as KEY of the live download ID."
@@ -71,6 +78,7 @@ not tell it, and :record, its plist once it has started.")
 (defun romacs-browser-downloads--taken-p (file)
   "Whether FILE exists or is given to a live download."
   (or (file-exists-p file)
+      (file-symlink-p file)
       (cl-loop for live being the hash-values of romacs-browser-downloads--live
                thereis (equal (plist-get live :file) file))))
 
@@ -96,7 +104,9 @@ replace it."
     (while (not file)
       (let ((chosen (expand-file-name (read-file-name (format "Save %s as: " (plist-get plist :name)) dir nil nil default))))
         (when (or (not (romacs-browser-downloads--taken-p chosen))
-                  (y-or-n-p (format "%s exists; replace it? " (abbreviate-file-name chosen))))
+                  (if (plist-get plist :exclusive)
+                      (user-error "Choose an unused download name")
+                    (y-or-n-p (format "%s exists; replace it? " (abbreviate-file-name chosen)))))
           (setq file chosen))))
     file))
 
@@ -118,12 +128,14 @@ program asked for, which tells it itself."
   "The file to save the download PLIST asks about (a `download' prompt's):
 a fresh file for its :name in `romacs-browser-download-directory', made
 when missing, or the file the user names on a private page or when
-`romacs-browser-download-prompt' is set."
+`romacs-browser-download-prompt' is set.  With :exclusive, refuse
+existing or reserved prompt answers."
   (let* ((dir (file-name-as-directory (expand-file-name romacs-browser-download-directory)))
+         (prompt (romacs-browser-downloads--prompt-p plist))
+         (_ (unless prompt (make-directory dir t)))
          (fresh (romacs-browser-downloads--fresh-name dir (plist-get plist :name)))
-         (file (if (romacs-browser-downloads--prompt-p plist)
+         (file (if prompt
                    (romacs-browser-downloads--read-file plist dir (file-name-nondirectory fresh))
-                 (make-directory dir t)
                  fresh)))
     (romacs-browser-downloads--note (plist-get plist :download) :file file)
     file))
@@ -167,6 +179,8 @@ when missing, or the file the user names on a private page or when
          (download (romacs-browser-downloads--record id known (if private (plist-put record :url "") record))))
     (if (romacs-browser-downloads--ended-p download)
         (romacs-browser-downloads-release id)
+      (unless (and known (not was-ended))
+        (romacs-browser-downloads--note id :order (cl-incf romacs-browser-downloads--order)))
       (romacs-browser-downloads--note id :record download))
     (when (and (or (not known) (and (romacs-browser-downloads--ended-p download) (not was-ended)))
                (not quiet))
@@ -185,13 +199,13 @@ PLIST made a new one, newest."
 (defun romacs-browser-downloads-badge ()
   "The mode line's word of the running downloads: their count and the
 newest one's progress, or the empty string when none runs."
-  (let ((newest nil) (count 0))
+  (let ((newest nil) (order 0) (count 0))
     (cl-loop for live being the hash-values of romacs-browser-downloads--live
              for download = (plist-get live :record)
              when download
              do (setq count (1+ count))
-             (when (or (null newest) (> (plist-get download :download) (plist-get newest :download)))
-               (setq newest download)))
+             (when (> (or (plist-get live :order) 0) order)
+               (setq newest download order (plist-get live :order))))
     (if (null newest)
         ""
       (let ((percent (romacs-browser-downloads--percent newest)))
@@ -213,7 +227,11 @@ its plist.  Signals a user error when there is none."
 (defun romacs-browser-download-cancel (download)
   "Cancel DOWNLOAD, read among the active ones."
   (interactive (list (romacs-browser-downloads--read "Cancel download: " (lambda (d) (not (romacs-browser-downloads--ended-p d))))))
-  (romacs-browser-download-action (plist-get download :download) 'cancel))
+  (let* ((id (plist-get download :download))
+         (cancel (plist-get (gethash id romacs-browser-downloads--live) :cancel)))
+    (cond (cancel (funcall cancel))
+          ((< id 0) (user-error "Download already ended"))
+          (t (romacs-browser-download-action id 'cancel)))))
 
 ;;;###autoload
 (defun romacs-browser-download-open (download)
