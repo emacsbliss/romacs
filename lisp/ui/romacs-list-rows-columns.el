@@ -79,7 +79,9 @@ A manually resized column keeps its new width."
   (interactive "p" romacs-list-rows-table-mode)
   (let* ((column (romacs-list-rows--current-column))
          (i (cl-position column romacs-list-rows-columns))
-         (width (or (aref (aref romacs-list-rows--printed i) 1)
+         (requested (nth 2 column))
+         (width (or (and (integerp requested) (min requested romacs-list-rows--widest))
+                    (aref (aref romacs-list-rows--printed i) 1)
                     (string-width (buffer-substring
                                    (or (previous-single-property-change (1+ (point)) 'tabulated-list-column-name nil (pos-bol))
                                        (pos-bol))

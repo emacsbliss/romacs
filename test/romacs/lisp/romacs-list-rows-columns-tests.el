@@ -138,5 +138,35 @@
           (should (= (get-text-property (window-point other) 'romacs-list-id) 2))
           (should (= (plist-get (romacs-list-row) :id) 1)))))))
 
+(ert-deftest romacs-list-rows-resizes-accumulate-before-delivery ()
+  (with-temp-buffer
+    (romacs-list-rows-table-mode)
+    (setq romacs-list-rows-columns romacs-list-rows-columns-tests--columns)
+    (let ((page '(:rows [[1 "Ζωγραφική" 45 "Art"]] :first 1 :last 1))
+          delayed replies)
+      (romacs-list-rows-show
+       (romacs-rows-source
+        (lambda (_view _anchor _n land)
+          (if delayed (progn (push land replies) 'later) page))))
+      (setq delayed t)
+      (let ((header header-line-format))
+        (dotimes (_ 3) (call-interactively (key-binding "}")))
+        (should (= (caddar romacs-list-rows-columns) 9))
+        (funcall (cadr replies) page)
+        (should (eq header-line-format header))
+        (funcall (car replies) page)
+        (should (string-prefix-p "Ζωγραφική " (buffer-string)))
+        (dotimes (_ 2) (call-interactively (key-binding "{")))
+        (funcall (car replies) page)
+        (funcall (car (last replies)) '(:rows [[1 "Old" 1 "Other"]] :first 1 :last 1))
+        (should (= (caddar romacs-list-rows-columns) 7))
+        (should (= (string-search "45 Art" (buffer-string)) 16)))
+      (search-forward "Art")
+      (backward-char)
+      (let ((width (aref (aref romacs-list-rows--printed 2) 1)))
+        (dotimes (_ 2) (call-interactively (key-binding "{")))
+        (funcall (car replies) page)
+        (should (= (aref (aref romacs-list-rows--printed 2) 1) (- width 2)))))))
+
 (provide 'romacs-list-rows-columns-tests)
 ;;; romacs-list-rows-columns-tests.el ends here
