@@ -5,6 +5,7 @@ use crate::{Backend, LayoutEngine, Store, color, contrast, edges, faces, advance
 use crate::glyphless::{Cell, Glyphless};
 use romacs_display_protocol::{frame_glyphs::{GlyphRowRole, StretchLook}, DisplayWindowId, FaceId, FrameGlyphBuffer, FrameGlyphBuilder, Rect};
 use romacs_font::FontResolver;
+use romacs_layout_input::bands::line::characters;
 use romacs_layout_input::{BandMarks, Columns, MeasureInput, NoFont, UnderlineRules, BAND_ACCENT, HeaderShape, TabBarSnapshot, TextSlice, FrameSnapshot, Face};
 
 /// SNAPSHOT's tab bar, pane headers and panes over its windows in FRAME.
@@ -17,16 +18,6 @@ pub(crate) fn paint_bars(frame: &mut FrameGlyphBuffer, snapshot: &FrameSnapshot,
     }
     frame.panes = panes(snapshot);
     Ok(())
-}
-
-/// Walk a band's characters and ordered face runs together.
-pub(crate) fn characters(text: &TextSlice, default: u32) -> impl Iterator<Item = (usize, char, u32)> + '_ {
-    let mut runs = text.face_runs.iter().peekable();
-    text.utf8.char_indices().map(move |(byte, ch)| {
-        while runs.next_if(|run| run.bytes.end <= byte).is_some() {}
-        let index = runs.peek().filter(|run| run.bytes.contains(&byte)).map_or(default, |run| run.face.0);
-        (byte, ch, index)
-    })
 }
 
 /// Copy just the faces and character bindings used by this band. Return

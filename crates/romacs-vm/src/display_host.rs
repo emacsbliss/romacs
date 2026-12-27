@@ -361,8 +361,8 @@ impl Vm {
         // Another display's font-objects are none of this one's.
         let objects = self.slot(crate::prim::FONT_OBJECTS);
         self.set_var(objects, Value::NIL);
-        // Nor are the pane headers it painted: their bands and click maps.
-        self.pane_headers = crate::display::HeaderParts::default();
+        // Nor are the bands and click maps it painted.
+        self.forget_display_bands();
         let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false, surface_pointers: false, capture_generation: 0 });
         self.ui.set(display, |ui| &mut ui.display);
     }

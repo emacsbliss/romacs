@@ -9,6 +9,7 @@ use romacs_display_protocol::{px, FrameGlyph, frame_glyphs::GlyphRowRole};
 use romacs_vm::Vm;
 
 mod affinity;
+mod band_hits;
 mod chat_end;
 mod drag;
 mod elements;
