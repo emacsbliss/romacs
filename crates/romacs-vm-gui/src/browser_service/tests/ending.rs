@@ -36,7 +36,7 @@ fn a_record_too_long_ends_the_pages_of_a_helper_still_connected() {
 #[test]
 fn a_record_of_another_class_is_no_push() {
     let (shared, _) = shared_and_owned(Link::Idle);
-    shared.mirror().open(1, "about:blank");
+    shared.mirror().open(1, "about:blank", false);
     let state = proto::PageState { title: "Theirs".into(), ..proto::PageState::default() };
     let (kind, payload) = proto::Push::State { page: 1, state }.encode();
     let title = |class| {
