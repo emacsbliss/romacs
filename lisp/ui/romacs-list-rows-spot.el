@@ -192,8 +192,6 @@ its column."
 
 ;;; What waits for its row
 
-(defvar romacs-list-rows--settling nil "Non-nil during synchronous redraw growth so fallback runs before drop.")
-
 (defun romacs-list-rows--left-p (spot)
   "Whether SPOT is of a window that moved while it waited for its row, or that
 shows the list no more."
@@ -234,7 +232,7 @@ come it falls back on another, but goes on waiting, for others to show."
   "Put what waits for rows in FROM..TO, but a window that moved since; with
 EXHAUST, drop unfound windows once an unfiltered source has both `:more' and
 `:less' nil."
-  (let ((done (and exhaust (not romacs-list-rows--settling) romacs-list-rows--ends (not (plist-get romacs-list-rows--view :filter)) (not (plist-get romacs-list-rows--ends :more)) (not (plist-get romacs-list-rows--ends :less)))))
+  (let ((done (and exhaust romacs-list-rows--ends (not (plist-get romacs-list-rows--view :filter)) (not (plist-get romacs-list-rows--ends :more)) (not (plist-get romacs-list-rows--ends :less)))))
     (romacs-list-rows--wait
      (seq-remove (pcase-lambda ((and whole `(,where . ,spot)))
                    (or (romacs-list-rows--left-p whole) (not (romacs-list-rows--here-p where))

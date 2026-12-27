@@ -28,6 +28,7 @@
 (require 'romacs-list-rows-spot)
 (require 'romacs-list-rows-held)
 (require 'romacs-list-rows-wait)
+(require 'romacs-list-rows-pages)
 
 (defcustom romacs-list-rows-search-limit 2000
   "The most rows a list has where searching it searches its text."
@@ -63,37 +64,42 @@ until it returns non-nil, or `end' while the page at an end is looked for.")
 
 ;;; The stretch
 
-(defun romacs-list-rows--start (page)
-  "Make PAGE the stretch: all of it or, on an error or a quit, nothing changes."
+(defun romacs-list-rows--start (page place)
+  "Make PAGE the stretch, and PLACE put point, on its row :at, every window and
+the mark, at once: what that needs has been asked for, and no quit comes."
   (let* ((width (romacs-list-columns (current-buffer)))
          (printed (romacs-list-rows--spec romacs-list-rows-columns width))
          (old (romacs-list-rows--to))
-         (moved (romacs-list-rows--moves)))
-    (let ((inhibit-quit inhibit-quit))
-      (save-excursion
-        (romacs-list-rows--drawing
-          (goto-char old)
-          (let ((romacs-list-rows--printed printed)) (romacs-list-rows--insert page))
-          (delete-region (romacs-list-rows--from) old)))
-      (romacs-list-rows--arrive)
-      (setq romacs-list-drawn-width width
-            romacs-list-rows--printed printed
-            romacs-list-rows--due nil
-            romacs-list-rows--moved moved
-            romacs-list-rows--asked nil
-            romacs-list-rows--ends
-            (list :first (romacs-list-rows--end page nil) :last (romacs-list-rows--end page t)
-                  :less (plist-get page :less) :more (plist-get page :more)
-                  :rows (romacs-list-rows--size page) :stamp (plist-get page :stamp) :since (plist-get page :stamp)
-                  :read (float-time)))
-      ;; What could be undone is gone.
-      (unless (eq buffer-undo-list t) (setq buffer-undo-list nil))))
-  (romacs-list-rows--say))
+         (moved (romacs-list-rows--moves))
+         (inhibit-quit t))
+    (save-excursion
+      (romacs-list-rows--drawing
+        (goto-char old)
+        (let ((romacs-list-rows--printed printed)) (romacs-list-rows--insert page))
+        (delete-region (romacs-list-rows--from) old)))
+    (romacs-list-rows--arrive)
+    (setq romacs-list-drawn-width width
+          romacs-list-rows--printed printed
+          romacs-list-rows--due nil
+          romacs-list-rows--moved moved
+          romacs-list-rows--asked nil
+          romacs-list-rows--ends
+          (list :first (romacs-list-rows--end page nil) :last (romacs-list-rows--end page t)
+                :less (plist-get page :less) :more (plist-get page :more)
+                :rows (romacs-list-rows--size page) :stamp (plist-get page :stamp) :since (plist-get page :stamp)
+                :read (float-time)))
+    ;; What could be undone is gone.
+    (unless (eq buffer-undo-list t) (setq buffer-undo-list nil))
+    (goto-char (romacs-list-rows--from))
+    (forward-line (or (plist-get page :at) 0))
+    (funcall place))
+  (romacs-list-rows--say)
+  (romacs-list-highlight))
 
 (defun romacs-list-rows--add (page before)
-  "Add PAGE to the stretch's end, or BEFORE its start."
+  "Add PAGE to the stretch's end, or BEFORE its start, at once: no quit comes."
   (let ((ends (copy-sequence romacs-list-rows--ends)) (size (romacs-list-rows--size page))
-        (waiting (length romacs-list-rows--spots)) (inhibit-quit inhibit-quit))
+        (waiting (length romacs-list-rows--spots)) (inhibit-quit t))
     (when (plist-get page (if before :first :last))
       (setq ends (plist-put ends (if before :first :last) (romacs-list-rows--end page (not before)))))
     (setq ends (plist-put ends (if before :less :more) (plist-get page (if before :less :more)))
@@ -113,23 +119,6 @@ until it returns non-nil, or `end' while the page at an end is looked for.")
     (romacs-list-rows--say)
     ;; No command follows a window put on its row, or the last row's coming.
     (when (or (length< romacs-list-rows--spots waiting) (cdr (romacs-list-rows-held))) (romacs-list-highlight))))
-
-(defun romacs-list-rows--backward-p (anchor)
-  "Whether the rows of a page at ANCHOR are those before it."
-  (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
-
-(defun romacs-list-rows--none-yet-p (page anchor)
-  "Whether PAGE says its source has no row for ANCHOR yet."
-  (and (= (romacs-list-rows--size page) 0)
-       (if (romacs-list-rows--backward-p anchor)
-           (and (plist-get page :less) (not (plist-get page :first)))
-         (and (plist-get page :more) (not (plist-get page :last))))))
-
-(defun romacs-list-rows--further (page anchor)
-  "The anchor to look on from past PAGE, asked for at ANCHOR, if there may be
-rows there."
-  (pcase-let ((`(,to ,past ,end) (if (romacs-list-rows--backward-p anchor) '(before :less :first) '(after :more :last))))
-    (when-let* (((plist-get page past)) (key (plist-get page end))) `(,to nil . ,key))))
 
 (defun romacs-list-rows--hearing (read)
   "Return what READ does, which reads rows and draws them.  What their source
@@ -322,7 +311,7 @@ when they are.  A quit leaves point and the windows where they were."
                        (when (eq window (selected-window)) (set-window-point window (point)))))))
 
 (defun romacs-list-rows--drop-jump ()
-  "Go on with no jump: another command runs."
+  "Go on with no jump: it was cut short, or another command runs."
   (when (eq romacs-list-rows--jump 'end)
     (romacs-list-rows--cancel)
     ;; It may have been quit.
@@ -331,16 +320,20 @@ when they are.  A quit leaves point and the windows where they were."
 
 ;;; Showing a source
 
-(cl-defun romacs-list-rows--show (anchor place &key id first again (seen (symbolp anchor)))
-  "Show the page at ANCHOR, then call PLACE.  With ID, the page must start
-with the row it names, else the first is shown, and FIRST called.  Past the
-last row, the last page is, and FIRST called with its last row's place.
+(defvar romacs-list-rows-cut-hook nil
+  "Run in a list as a draw of it ends in an error or a quit.")
+
+(cl-defun romacs-list-rows--show (anchor place &key id first around again (seen (symbolp anchor)))
+  "Show the page at ANCHOR, and what `romacs-list-rows--around' says of AROUND,
+PLACE called with it.  With ID, the page must start with the row it names, else
+the first is shown, and FIRST called.  Past the last row, the last page is, and
+FIRST called with its last row's place.
 While no row that matches the view's filter is found, what shows stays,
 and the next turn looks on; AGAIN shows from the start.  With SEEN no row
 on ANCHOR's other side matches."
   (romacs-list-rows--cancel)
   (widen)
-  (let ((draw (lambda () (romacs-list-rows--show anchor place :id id :first first :again again :seen seen)))
+  (let ((draw (lambda () (romacs-list-rows--show anchor place :id id :first first :around around :again again :seen seen)))
         (done nil))
     (setq romacs-list-rows--due (cons draw (or again (setq again draw))) romacs-list-rows--named nil)
     (when (eq romacs-list-rows--rests t) (setq romacs-list-rows--rests nil))
@@ -356,21 +349,23 @@ on ANCHOR's other side matches."
                       (setcar romacs-list-rows--due
                               (lambda ()
                                 (romacs-list-rows--show (romacs-list-rows--further page anchor) place
-                                                        :first first :again again :seen seen))))
+                                                        :first first :around around :again again :seen seen))))
                      ((and none (not seen) (not (plist-get page :more)) (memq (car-safe anchor) '(at after)))
                       (romacs-list-rows--show 'last (lambda ()
                                                       (goto-char (romacs-list-rows--to))
                                                       (unless (bobp) (forward-line -1))
                                                       (funcall (or first #'romacs-list-rows--place) (point)))
                                               :again again))
-                     (t (romacs-list-rows--start (if (and seen (consp anchor))
-                                                   `(,(if (romacs-list-rows--backward-p anchor) :more :less) nil ,@page)
-                                                 page))
-                        (funcall place)
-                        (romacs-list-highlight))))))
+                     (t (let ((page (if (and seen (consp anchor))
+                                        `(,(if (romacs-list-rows--backward-p anchor) :more :less) nil ,@page)
+                                      page)))
+                          (romacs-list-rows--start (romacs-list-rows--around page around) place)))))))
           (setq done t))
+      (unless done (run-hooks 'romacs-list-rows-cut-hook))
       ;; Once the page is drawn, what follows it goes on.
-      (unless (or done (null romacs-list-rows--due)) (setq romacs-list-rows--rests t))))
+      (cond ((or done (null romacs-list-rows--due)))
+            ((eq romacs-list-rows--jump 'end) (romacs-list-rows--drop-jump))
+            (t (setq romacs-list-rows--rests t)))))
   (romacs-list-rows--schedule))
 
 (defun romacs-list-rows-show (source &optional view keep)
@@ -425,29 +420,19 @@ those named IDS alone when non-nil."
 ;;; Windows and the mark, back on their rows
 
 (defun romacs-list-rows--settle-windows (base-pos offsets)
-  "Grow up to OFFSETS' span (capped at 200 rows) to settle waiting windows;
-drop unfound windows once both `:more' and `:less' are nil: they fall back on
-the row as far from BASE-POS as theirs was."
-  (let* ((have (or (plist-get romacs-list-rows--ends :rows) 0)) (pending nil)
-         (target (min (+ (count-lines (romacs-list-rows--from) base-pos) (apply #'max 0 (mapcar #'cdr offsets)) 2) (+ have 200))))
-    (let ((romacs-list-rows--settling t))
-      (while (and (eq buffer-undo-list t)
-                  (seq-some (lambda (s) (windowp (car s))) romacs-list-rows--spots)
-                  (< (plist-get romacs-list-rows--ends :rows) target) (romacs-list-rows--wants 'more)
-                  (let ((res (romacs-list-rows--grow-once 'more (- target (plist-get romacs-list-rows--ends :rows)))))
-                    (if (eq res t) t (setq pending (null res)) nil)))))
-    (unless pending
-      (romacs-list-rows--wait
-       (mapcar (lambda (spot)
-                 (if-let* (((windowp (car spot))) (off (cdr (assq (car spot) offsets))))
-                     (append (take 6 spot)
-                             (list (save-excursion
-                                     (goto-char base-pos) (forward-line off)
-                                     (while (and (not (bobp)) (or (eobp) (not (get-text-property (pos-bol) 'romacs-list-row)))) (forward-line -1))
-                                     (copy-marker (pos-bol)))))
-                   spot))
-               romacs-list-rows--spots))
-      (romacs-list-rows--settle (point-min) (point-min) t))))
+  "Have each waiting window of OFFSETS fall back, once its row is known to be no
+more, on the one as far from BASE-POS as its own was."
+  (romacs-list-rows--wait
+   (mapcar (lambda (spot)
+             (if-let* (((windowp (car spot))) (off (cdr (assq (car spot) offsets))))
+                 (append (take 6 spot)
+                         (list (save-excursion
+                                 (goto-char base-pos) (forward-line off)
+                                 (while (and (not (bobp)) (or (eobp) (not (get-text-property (pos-bol) 'romacs-list-row)))) (forward-line -1))
+                                 (copy-marker (pos-bol)))))
+               spot))
+           romacs-list-rows--spots))
+  (romacs-list-rows--settle (point-min) (point-min) t))
 
 (defun romacs-list-rows--show-spots (spots &optional strict)
   "Show the rows at SPOTS, each (WHERE . SPOT): the first window's at once,
@@ -470,13 +455,12 @@ not shown, from the first row."
         `(at ,id . ,key)
         (lambda ()
           (setq romacs-list-rows--spots nil)
-          (let ((at (copy-marker (or (romacs-list-rows--find id (point-min) (point-max)) (romacs-list-rows--from)))))
-            (when (and (> line 0) (romacs-list-rows--wants 'less)) (romacs-list-rows--grow-once 'less line #'ignore))
-            (goto-char (romacs-list-rows--put window (cdr one) at))
-            (set-marker at nil))
+          (goto-char (romacs-list-rows--put window (cdr one) (or (romacs-list-rows--find id (point-min) (point-max)) (point))))
           (let ((base (pos-bol))) (romacs-list-rows--await others) (romacs-list-rows--settle-windows base offsets))
           (when (eq (window-buffer (selected-window)) (current-buffer)) (goto-char (window-point (selected-window)))))
-        :id (and strict id) :first first))
+        :id (and strict id) :first first
+        ;; Of the others' rows, those near enough come with it.
+        :around (cons line (min (+ (romacs-list-rows--page-size) 200) (+ 2 (apply #'max 0 (mapcar #'cdr offsets)))))))
       (_ (romacs-list-rows--show 'first first)))))
 
 (defun romacs-list-rows-redraw (&optional asked)
@@ -580,7 +564,8 @@ region, whose rows these are no more, is not active."
     (deactivate-mark)
     (romacs-list-rows--pend)
     (unwind-protect (progn (romacs-list-rows--show-spots spots t) (setq done t))
-      (unless done
+      ;; Unless the rows are drawn, and only what follows that was cut short.
+      (unless (or done (not (eq romacs-list-pending t)))
         (unless (eq pending t) (romacs-list-rows--arrive) (setq romacs-list-pending pending))
         ;; A page asked for then was given back: it is asked for again.
         (setq romacs-list-rows--view view mode-line-process process
@@ -644,8 +629,9 @@ the other windows go to the rows they are on now, once those come."
            (if (eq end 'first) (romacs-list-rows--top)
              (romacs-list-rows--to-last)
              (romacs-list-rows--place (point)))
-           (romacs-list-rows--await others)
-           (romacs-list-rows--settle-near (if (eq end 'first) 'more 'less))))))
+           (romacs-list-rows--await others)))
+    (unless (or romacs-list-rows--due romacs-list-rows--ticket)
+      (romacs-list-rows--settle-near (if (eq end 'first) 'more 'less)))))
 
 (defun romacs-list-rows--settle-near (end)
   "Grow at END for a few turns' time until each window is on its row."
@@ -661,14 +647,16 @@ An active region keeps its start, and gets every row between."
   (if (and (romacs-list-rows--far-p) (plist-get romacs-list-rows--ends past)
            (not (or romacs-list-rows--due (buffer-narrowed-p))))
       (romacs-list-rows--show-end end)
-    (romacs-list-rows--until
-     (lambda ()
-       (if (eq end 'last) (romacs-list-rows--to-last)
-         (goto-char (romacs-list-rows--from))
-         (romacs-list--to-stop))
-       (cond ((or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends past))))
-             ((romacs-list-rows--far-p) (romacs-list-rows--show-end end) t)))
-     (if (eq end 'last) 'more 'less))))
+    (cl-flet ((move () (if (eq end 'last) (romacs-list-rows--to-last)
+                         (goto-char (romacs-list-rows--from))
+                         (romacs-list--to-stop))))
+      (romacs-list-rows--until
+       (lambda ()
+         (cond ((or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends past))) (move) t)
+               ((romacs-list-rows--far-p) (romacs-list-rows--show-end end) t)))
+       (if (eq end 'last) 'more 'less))
+      ;; Not there yet: as far as it got.
+      (when (plist-get romacs-list-rows--ends past) (move)))))
 
 (defun romacs-list-rows-last ()
   "Move to the list's last row."
@@ -724,26 +712,29 @@ No text yet, its page is shown; with more windows, it is grown to if it can."
   (let ((there (lambda () (romacs-list-goto id))) (windows (romacs-list-windows (current-buffer))))
     (cond ((or (funcall there) (and (cdr windows) (romacs-list-rows--grow-until there nil))))
           ((not (or (buffer-narrowed-p) (and (cdr windows) (< (plist-get romacs-list-rows--ends :rows) romacs-list-rows-limit))))
+           (setq romacs-list-rows--jump (and (not romacs-list-rows--due) 'end))
            (romacs-list-rows--show-spots
             `((,(car windows) ,id ,key ,(if windows (/ (window-body-height (car windows)) 2) 0) 0)
               ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots))) t)
+           (unless romacs-list-rows--due (setq romacs-list-rows--jump nil))
            (funcall there)))))
 
 (defun romacs-list-rows-goto (n)
   "Move to row N, counted from 1."
   (interactive "NRow: " romacs-list-rows-mode)
   (romacs-list-rows--push-mark)
-  (romacs-list-rows--until
-   (lambda ()
-     (unless (plist-get romacs-list-rows--ends :less)
-       (romacs-list-rows--until
-        (lambda ()
-          (goto-char (romacs-list-rows--from))
-          (and (= (forward-line (1- n)) 0) (get-text-property (point) 'romacs-list-row)))
-        'more)
-       (unless (get-text-property (pos-bol) 'romacs-list-row) (forward-line -1))
-       t))
-   'less))
+  (let ((there (lambda ()
+                 (when-let* ((at (save-excursion
+                                   (goto-char (romacs-list-rows--from))
+                                   (and (= (forward-line (1- (max 1 n))) 0) (get-text-property (point) 'romacs-list-row) (point)))))
+                   (goto-char at)))))
+    (romacs-list-rows--until
+     (lambda ()
+       (unless (plist-get romacs-list-rows--ends :less)
+         (romacs-list-rows--until there 'more)
+         (unless (funcall there) (romacs-list-rows--to-last))
+         t))
+     'less)))
 
 (defun romacs-list-rows-mark-whole ()
   "Mark the whole list, every row of it text first, or say that it is not whole."
