@@ -183,9 +183,6 @@ FRAME defaults to the selected frame."
 FRAME defaults to the selected frame."
   (romacs-frame--scroll-bar-size frame))
 
-(defvar romacs-gui-pending)
-(declare-function romacs-gui-answer-no "romacs-startup" ())
-
 (defun romacs-frame--window-failed (event)
   "Restore another frame when EVENT reports a failed native window.
 Keep a visible peer if possible.  Never treat a failed window as a
@@ -193,9 +190,6 @@ request to quit, even if the command that made it hid its old frame."
   (interactive "e")
   (let ((failed (cadr event)) visible hidden)
     (when (frame-live-p failed)
-      ;; A quit question no window shows would take a later `y' as consent.
-      (when (eq failed (nth 2 (bound-and-true-p romacs-gui-pending)))
-        (romacs-gui-answer-no))
       (dolist (peer (frame-list))
         (unless (or (eq failed peer) (frame-parent peer)
                     (frame-parameter peer 'delete-before))

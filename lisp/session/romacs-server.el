@@ -492,10 +492,11 @@ last told of a newer one.")
   (if romacs-server-exit-with-last-frame
       (progn
         (romacs-gui-quit)
-        ;; A window closed during launch is gone, and keys answer the question.
+        ;; A window closed while it opened is gone: nobody can answer there.
         (when (and romacs-gui-pending
-                   (not (romacs--native-window 'query)) (not (romacs--native-window 'show)))
-          (romacs-gui-answer-no))
+                   (or (romacs--native-window 'opening) (not (romacs--native-window 'query))))
+          (romacs-gui-answer-no)
+          (message "Server still running: quitting would lose unsaved text, a running terminal or outgoing mail"))
         romacs-gui-quit-requested)
     (romacs--native-window 'hide)
     (run-hooks 'romacs-server-window-closed-hook)

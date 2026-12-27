@@ -24,9 +24,8 @@
 (setq romacs-gui-quit-requested nil)
 ;; Pending confirmation consumes future GUI keys, not read-string's macro input.
 (defvar romacs-gui-pending nil
-  "The quit question asked and not yet answered, (BUFFER MAP FRAME), or nil:
-where it was asked, the map that takes its answers there, and the
-top-level frame whose window shows it.")
+  "The quit question asked and not yet answered, (BUFFER . MAP): where it was
+asked, and the map that takes its answers there, or nil.")
 (declare-function romacs-checkpoint--clear "romacs-checkpoint-write" ())
 (defun romacs-gui-dirty-p ()
   (and (or buffer-file-name buffer-offer-save) (buffer-modified-p)))
@@ -59,8 +58,7 @@ that leaves nothing for a `y' to consent to."
            " (\\`y'/\\`n'; \\`C-g' cancels)"))))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
     (romacs-gui-echo question))
-  (let ((map (make-sparse-keymap)) (buffer (current-buffer)) (frame (selected-frame)))
-    (while (frame-parent frame) (setq frame (frame-parent frame)))
+  (let ((map (make-sparse-keymap)) (buffer (current-buffer)))
     ;; Any other key cancels the question before it is looked up
     ;; (presentation.rs), so one that still comes here is an answer typed
     ;; under another layout: refused, whatever a search or a mode below makes
@@ -69,7 +67,7 @@ that leaves nothing for a `y' to consent to."
                                         ([7] . romacs-gui-answer-no) ([t] . undefined)))
       (define-key map key (list 'menu-item "" command
                                 :filter (lambda (command) (and (eq (current-buffer) buffer) command)))))
-    (setq romacs-gui-pending (list buffer map frame))
+    (setq romacs-gui-pending (cons buffer map))
     (internal-push-keymap map 'overriding-terminal-local-map)))
 (defun romacs-gui-answer-no ()
   (interactive)
@@ -77,7 +75,7 @@ that leaves nothing for a `y' to consent to."
     (let ((pending romacs-gui-pending))
       (setq romacs-gui-pending nil)
       (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
-      (internal-pop-keymap (nth 1 pending) 'overriding-terminal-local-map)))
+      (internal-pop-keymap (cdr pending) 'overriding-terminal-local-map)))
   (romacs-gui-echo "Cancelled"))
 (defun romacs-gui--cancel-pending-unless (answer)
   "Cancel a pending confirmation before a command runs.
