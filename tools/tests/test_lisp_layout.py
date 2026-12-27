@@ -61,6 +61,9 @@ DERIVED_LISP = {
     'lisp/keys/romacs-keymap.el': (
         ((';; Copyright (C) 1985-1989, 1993-1997, 1999-2026 Free Software Foundation,', None),),
         ('Adapted from GNU src/keyboard.c',)),
+    'lisp/international/romacs-ucs-normalize-tables.el': (
+        ((';; Copyright (C) 2009-2026 Free Software Foundation, Inc.', 'lisp/international/ucs-normalize.el'),),
+        ('Adapted from GNU ucs-normalize.el',)),
     'lisp/international/romacs-unidata.el': (
         ((';; Copyright (C) 2008-2026 Free Software Foundation, Inc.', None),),
         ('National Institute of Advanced Industrial Science and Technology (AIST)',
