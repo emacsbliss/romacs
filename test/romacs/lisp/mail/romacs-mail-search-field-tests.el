@@ -287,6 +287,24 @@ deletes that mail or, with SAID, first says that it is another's turn."
         (should-not (romacs-mail-place-tests--type "d"))
         (should (equal (list next '("m109")) (list next (romacs-mail-identity-tests--tagged "deleted"))))))))
 
+;; Red when the daemon works on for a search that nobody waits for any more.
+(ert-deftest romacs-mail-search-field-given-up-is-cancelled ()
+  (romacs-mail-search-field-tests--with 30
+    (dolist (keys '("s boats C-g" "s boats C-a C-k <f6> C-g"))
+      (let ((sent nil) (emptied nil) (send (symbol-function 'romacs-agent-rpc-send)))
+        (cl-letf (((symbol-function 'romacs-agent-rpc-send)
+                   (lambda (rpc request)
+                     (push (cons (gethash "method" request) (gethash "id" (if (equal (gethash "method" request) "cancel") (gethash "params" request) request))) sent)
+                     (funcall send rpc request)))
+                  ;; No answer comes while keys are typed.
+                  ((symbol-function 'sit-for) #'always))
+          (romacs-mail-search-field-tests--type keys (lambda () (setq emptied (seq-count (lambda (each) (equal (car each) "cancel")) sent)))))
+        (let ((asked (cl-loop for (method . id) in sent when (equal method "search") collect id)))
+          (should asked)
+          ;; Already as the field is emptied, not only as it goes.
+          (when emptied (should (= emptied (length asked))))
+          (should (equal (list keys asked) (list keys (cl-loop for (method . id) in sent when (equal method "cancel") collect id)))))))))
+
 ;; Red when emptying the field has the rows under it back where they were, and
 ;; the field one types in off the window.
 (ert-deftest romacs-mail-search-field-stays-in-view-while-it-is-typed-in ()
