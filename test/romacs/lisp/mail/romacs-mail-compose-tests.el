@@ -123,5 +123,21 @@
                     (should (string-search (base64-encode-string "Hello\r\n" t) wire))))
               (let ((kill-buffer-query-functions nil)) (kill-buffer)))))))))
 
+(ert-deftest romacs-mail-show-literal-percent ()
+  "Percent signs in a shown message subject render literally in the header line."
+  (with-temp-buffer
+    (romacs-mail-show-mode)
+    (setq romacs-mail-show--expanded (make-hash-table :test #'equal))
+    (let ((subject "Save 50%-70% off"))
+      (setq romacs-mail-show--messages
+            (list (romacs-agent-rpc-object "mail" "a@example.org" "subject" subject
+                                           "from" "Ann" "date" 1000)))
+      (romacs-mail-show--render)
+      (let ((noninteractive nil))
+        (should (string-search subject
+                               (format-mode-line header-line-format nil
+                                                 (get-buffer-window (current-buffer))
+                                                 (current-buffer))))))))
+
 (provide 'romacs-mail-compose-tests)
 ;;; romacs-mail-compose-tests.el ends here
