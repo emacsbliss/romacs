@@ -45,12 +45,16 @@ exclusively with the right modes while streaming the entire source."
   (with-temp-buffer (romacs--auto-save-replace file #o600 text)))
 
 (defun romacs--auto-save-1 (name)
-  (let ((modes (romacs--auto-save-modes)))
+  (let ((modes (romacs--auto-save-modes))
+        (bytes (and (boundp 'files--contents-buffer) files--contents-buffer
+                    (files--contents-bytes))))
+    (when (and bytes (equal name buffer-file-name))
+      (error "A file view needs a separate recovery file"))
     (if (or auto-save-visited-file-name (equal name buffer-file-name)
             (find-file-name-handler name 'write-region))
         (let ((romacs--auto-save-write (cons (current-buffer) modes)))
-          (write-region nil nil name nil (if auto-save-visited-file-name t 'lambda) nil nil))
-      (romacs--auto-save-replace name (or (file-modes name) modes)))))
+          (write-region bytes nil name nil (if auto-save-visited-file-name t 'lambda) nil nil))
+      (romacs--auto-save-replace name (or (file-modes name) modes) bytes))))
 
 (defun romacs--auto-save-list-file ()
   "`auto-save-list-file-name' expanded, its directory made private when it
@@ -93,6 +97,8 @@ before NOW, in seconds."
   "Whether the current buffer, visiting a file, shrank too much since its
 SAVED-SIZE to be auto-saved over it; never with NO-MESSAGE."
   (and (not auto-save-include-big-deletions)
+       ;; A generated listing can be much smaller than the file we read.
+       (not (and (boundp 'files--contents-buffer) files--contents-buffer))
        (> saved-size 5000)
        (< (* 4 (buffer-size)) (* 3 saved-size))
        buffer-file-name

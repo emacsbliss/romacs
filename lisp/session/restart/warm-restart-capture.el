@@ -116,6 +116,9 @@ STRATEGY is `blocked', `file', `text', `indirect', `handler' or `dropped'."
                  ((and (not (with-current-buffer base (warm-restart-kept-out-reason))) (warm-restart--text-at-risk-p))
                   (cons 'text (format "indirect buffer of %s, which is not carried: its text is carried apart" (buffer-name base))))
                  (t (cons 'dropped (format "indirect buffer of %s, which is not carried" (buffer-name base))))))
+     ;; A member's synthetic name selects its mode.  Without its live
+     ;; parent and descriptor it is never a path we can visit or write.
+     ((bound-and-true-p tar-superior-buffer) (cons 'text "archive member carried separately"))
      ;; A view of a file, whose text is not the file's.
      ((and buffer-file-name (not (buffer-modified-p)) (warm-restart--handler))
       (cons 'handler (format "%s restores its file" major-mode)))
@@ -279,34 +282,31 @@ restart, and let others edit the session while it is captured."
     (warm-restart-locally
       (condition-case nil (not (file-exists-p file)) (error t)))))
 
-(defvar-local warm-restart--hash nil
-  "The last `warm-restart--text-hash', as (KEY . HASH).")
-
-(defun warm-restart--text-hash ()
-  "The current buffer's `buffer-hash', taken anew only when its text
-changed: each checkpoint asks for every unsaved buffer's."
-  (let ((key (list (current-buffer) (buffer-chars-modified-tick) enable-multibyte-characters)))
-    (unless (equal (car warm-restart--hash) key) (setq warm-restart--hash (cons key (buffer-hash))))
-    (cdr warm-restart--hash)))
-
 (defun warm-restart--text-record (strategy blobs)
   "The record of the current buffer, carried by STRATEGY `file' or `text'.
 Its text goes in the image when it is not the file's: push the buffer
 onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
-  (let* ((undo (warm-restart--portable-undo buffer-undo-list))
-         (carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p))))
-    ;; Its text would go as it is, a secret's too, and its stars, would it
-    ;; go starred, could come back in its file's buffer: a companion takes
-    ;; it (`warm-restart--record-or-companion').
-    (when (and carry (warm-restart--buffer-secret-p))
-      (signal 'warm-restart-secret nil))
-    (append (warm-restart--common)
-            (list :strategy strategy :hash (warm-restart--text-hash) :size (buffer-size)
-                  :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
-                  :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
-            (and buffer-file-name
+  (let ((carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p)))
+        (payload (and (bound-and-true-p tar-archive-from-tar) (bound-and-true-p archive-proper-file-start))))
+    ;; Archive mode prepends its listing.  A detached member has no file
+    ;; for that mode to visit, so carry the payload as standalone bytes.
+    (append (if payload
+                (list :id (warm-restart--buffer-id) :name (buffer-name) :directory default-directory
+                      :mode 'fundamental-mode :point 1 :coding 'no-conversion)
+              (warm-restart--common))
+            (list :strategy strategy :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p))
+            (and (eq strategy 'file) buffer-file-name
                  (list :file (warm-restart--file-name) :modtime (visited-file-modtime)))
-            (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
+            (and (or (bound-and-true-p tar-superior-buffer) (bound-and-true-p warm-restart--member)) '(:member t))
+            (and (or files--contents-buffer (plist-get (car (bound-and-true-p warm-restart--deferred)) :file-view))
+                 '(:file-view t))
+            (with-current-buffer (if payload (warm-restart--starred-copy (current-buffer) payload)
+                                   (warm-restart--contents))
+              (when (and carry (warm-restart--buffer-secret-p)) (signal 'warm-restart-secret nil))
+              (let ((undo (warm-restart--portable-undo buffer-undo-list)))
+                (append (warm-restart--identity)
+                        (list :undo (car undo) :undo-cut (cdr undo) :properties (warm-restart--property-runs))
+                        (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs)))))))))
 
 (defun warm-restart--unsaved-data ()
   "The current buffer's `warm-restart-unsaved-data-function' text, each
@@ -375,15 +375,19 @@ never its data, which may hold the text it failed on, a secret too."
   "During a write, a cell whose car lists the staging buffers made for its
 blobs (`warm-restart--starred-copy'), killed once it is written.")
 
-(defun warm-restart--starred-copy (buffer)
-  "A staging buffer holding BUFFER's whole text, each secret's characters
-starred one for one (`warm-restart-redacted')."
-  (let ((stage (generate-new-buffer " *warm-restart staged*" t))
-        (text (with-current-buffer buffer (save-restriction (widen) (buffer-string)))))
+(defun warm-restart--starred-copy (buffer &optional payload)
+  "Stage BUFFER's text with secrets starred by `warm-restart-redacted'.
+With PAYLOAD, take only the bytes from that position onwards."
+  (let ((text (with-current-buffer buffer
+                (save-restriction
+                  (widen)
+                  (warm-restart-redacted (buffer-substring (or payload (point-min)) (point-max))))))
+        (stage (generate-new-buffer " *warm-restart staged*" t)))
     (when warm-restart--staging (push stage (car warm-restart--staging)))
     (with-current-buffer stage
-      (set-buffer-multibyte (buffer-local-value 'enable-multibyte-characters buffer))
-      (insert (warm-restart-redacted text)))
+      (buffer-disable-undo)
+      (set-buffer-multibyte (and (not payload) (buffer-local-value 'enable-multibyte-characters buffer)))
+      (insert (if payload (encode-coding-string text 'no-conversion) text)))
     stage))
 
 (defun warm-restart--companion (buffer label header blobs)
@@ -394,8 +398,9 @@ included, brings it back as plain text.  Text holding a secret goes as
 a starred copy (`warm-restart--starred-copy'); BUFFER itself is the blob
 otherwise.  A shell's names its mode, as `warm-restart--inert-record'
 does.  The blob is taken in BLOBS once the record is whole."
-  (let* ((secret (with-current-buffer buffer (warm-restart--buffer-secret-p)))
-         (blob (if secret (warm-restart--starred-copy buffer) buffer))
+  (let* ((source (with-current-buffer buffer (warm-restart--contents)))
+         (secret (with-current-buffer source (warm-restart--buffer-secret-p)))
+         (blob (if secret (warm-restart--starred-copy source) source))
          (record (with-current-buffer blob
                    (list :id (with-current-buffer buffer (warm-restart--buffer-id))
                          :name (format "%s (%s)" (buffer-name buffer) label) :companion (buffer-name buffer)

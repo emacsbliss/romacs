@@ -214,6 +214,8 @@ With MAPC-ONLY, FUNC needs no point movement or edit tracking."
                                     batch-size (plist-get step :skipped))))))))))
       (set-marker hbeg-mk nil)
       (set-marker next-mk nil))
+    (when (and fallback ran mapc-only)
+      (setq cur (or (romacs-org--heading-nav 'next cur) (point-max))))
     (org-romacs-engine--map-finish fallback ran result func cur to-pos filter-re filter-re limit-count count)))
 
 ;;;###autoload

@@ -37,52 +37,12 @@
 
 ;; This code now understands the extra fields that GNU tar adds to tar files.
 
-;; Do not attempt to use tar-mode.el with crypt.el, you will lose.
-
-;;    ***************   TO DO   ***************
-;;
-;; o  chmod should understand "a+x,og-w".
-;;
-;; o  The code is less efficient that it could be - in a lot of places, I
-;;    pull a 512-character string out of the buffer and parse it, when I could
-;;    be parsing it in place, not garbaging a string.  Should redo that.
-;;
-;; o  I'd like a command that searches for a string/regexp in every subfile
-;;    of an archive, where <esc> would leave you in a subfile-edit buffer.
-;;    (Like the Meta-R command of the Zmacs mail reader.)
-;;
-;; o  Sometimes (but not always) reverting the tar-file buffer does not
-;;    re-grind the listing, and you are staring at the binary tar data.
-;;    Typing 'g' again immediately after that will always revert and re-grind
-;;    it, though.  I have no idea why this happens.
-;;
-;; o  Tar-mode interacts poorly with crypt.el and zcat.el because the tar
-;;    write-file-hook actually writes the file.  Instead it should remove the
-;;    header (and conspire to put it back afterwards) so that other write-file
-;;    hooks which frob the buffer have a chance to do their dirty work.  There
-;;    might be a problem if the tar write-file-hook does not come *first* on
-;;    the list.
-;;
-;; o  Block files, sparse files, continuation files, and the various header
-;;    types aren't editable.  Actually I don't know that they work at all.
-
-;; Rationale:
-
-;; Why does tar-mode edit the file itself instead of using tar?
-
-;; That means that you can edit tar files which you don't have room for
-;; on your local disk.
-
-;; I don't know about recent features in gnu tar, but old versions of tar
-;; can't replace a file in the middle of a tar file with a new version.
-;; Tar-mode can.  I don't think tar can do things like chmod the subfiles.
-;; An implementation which involved unpacking and repacking the file into
-;; some scratch directory would be very wasteful, and wouldn't be able to
-;; preserve the file owners.
+;; Edit the original blocks in place so unrelated headers, extensions and
+;; member contents survive without an unpack/repack cycle.
 
 ;;; Bugs:
 
-;; - Rename on ././@LongLink files
+;; - Avoid crypt.el with Tar mode.  The combination can lose data.
 ;; - Revert confirmation displays the raw data temporarily.
 
 ;;; Code:
@@ -135,24 +95,15 @@ This information is useful, but it takes screen space away from file names."
 (put 'tar-superior-buffer 'permanent-local t)
 (put 'tar-superior-descriptor 'permanent-local t)
 
+(defvar-local tar--compression nil
+  "Compression method used to decode this member, if any.")
+(put 'tar--compression 'permanent-local t)
+
 (defvar tar-archive-from-tar nil
   "Non-nil if an arc-mode archive file is a member of a tar archive.")
-(put tar-archive-from-tar 'permanent-local t)
+(put 'tar-archive-from-tar 'permanent-local t)
 
-;; The Tar data is made up of bytes and better manipulated as bytes
-;; and can be very large, so insert/delete can be costly.  The summary we
-;; want to display may contain non-ascii chars, of course, so we'd like it
-;; to be multibyte.  We used to keep both in the same buffer and switch
-;; from/to uni/multibyte.  But this had several downsides:
-;; - set-buffer-multibyte has an O(N^2) worst case that tends to be triggered
-;;   here, so it gets atrociously slow on large Tar files.
-;; - need to widen/narrow the buffer to show/hide the raw data, and need to
-;;   maintain a tar-header-offset that keeps track of the boundary between
-;;   the two.
-;; - can't use markers because they're not preserved by set-buffer-multibyte.
-;; So instead, we now keep the two pieces of data in separate buffers, and
-;; use the new buffer-swap-text primitive when we need to change which data
-;; is associated with "the" buffer.
+;; Only the byte buffer is saved.  Keep the listing multibyte for file names.
 (defvar-local tar-data-buffer nil
   "Buffer that holds the actual raw tar bytes.")
 
@@ -161,26 +112,16 @@ This information is useful, but it takes screen space away from file names."
 
 (defun tar-data-swapped-p ()
   "Return non-nil if the tar-data is in `tar-data-buffer'."
-  (and (buffer-live-p tar-data-buffer)
-       ;; Sanity check to try and make sure tar-data-swapped tracks the swap
-       ;; state correctly: the raw data is expected to be always larger than
-       ;; the summary.
-       (progn
-	 (cl-assert (or (= (buffer-size tar-data-buffer) (buffer-size))
-                     (eq tar-data-swapped
-                         (> (buffer-size tar-data-buffer) (buffer-size)))))
-	 tar-data-swapped)))
+  (and tar-data-swapped (buffer-live-p tar-data-buffer)))
 
 (defun tar-swap-data ()
   "Swap buffer contents between current buffer and `tar-data-buffer'.
-Preserve the modified states of the buffers and set `tar-data-swapped'."
-  (let ((data-buffer-modified-p (buffer-modified-p tar-data-buffer))
-	(current-buffer-modified-p (buffer-modified-p)))
+Keep the visit's modified state with the current buffer."
+  (let ((modified (buffer-modified-p)))
     (buffer-swap-text tar-data-buffer)
-    (setq tar-data-swapped (not tar-data-swapped))
-    (restore-buffer-modified-p data-buffer-modified-p)
-    (with-current-buffer tar-data-buffer
-      (restore-buffer-modified-p current-buffer-modified-p))))
+    (setq tar-data-swapped (not tar-data-swapped)
+          files--contents-buffer (and tar-data-swapped tar-data-buffer))
+    (restore-buffer-modified-p modified)))
 
 ;;; down to business.
 
@@ -260,9 +201,9 @@ Only attributes that `tar-mode' can grok are mentioned.")
     str))
 
 (defvar tar-attr-vector (make-vector 8 nil))
-(defun tar-parse-pax-extended-header (pos)
+(defun tar-parse-pax-extended-header (pos &optional bytes)
   "Parse a pax external header of a Posix-format tar file."
-  (let ((end (+ pos 512))
+  (let ((end (+ pos (or bytes 512)))
         (result tar-attr-vector)
         (coding 'utf-8-unix)
         attr value record-len value-len)
@@ -353,7 +294,7 @@ are as in `tar-header-block-tokenize'."
      ((and magic (equal name "././@LongLink"))
       (tar--long-link-header block data-start coding))
      ;; FIXME: support ?g as well.
-     ((and magic (eq type (- ?x ?0))) (tar--pax-header data-start coding))
+     ((and magic (eq type (- ?x ?0))) (tar--pax-header data-start coding (tar-parse-octal-integer block tar-size-offset tar-time-offset)))
      (t (make-tar-header
          (copy-marker data-start nil) name
          (tar-parse-octal-integer block tar-mode-offset tar-uid-offset)
@@ -416,12 +357,15 @@ BLOCK's link type is \"L\" and that entry's link target when \"K\"."
     (setf (tar-header-header-start header) (copy-marker (- data-start 512) t))
     header))
 
-(defun tar--pax-header (data-start coding)
+(defun tar--pax-header (data-start coding bytes)
   "Return the header after a pax extended header, overridden by its records.
 The records start at DATA-START."
   ;; Read every attribute before the next header's parse can refill the
   ;; shared vector that `tar-parse-pax-extended-header' returns.
-  (let* ((attrs (tar-parse-pax-extended-header data-start))
+  (let* ((sparse (save-excursion
+                   (goto-char data-start)
+                   (re-search-forward "\\(?:\\=\\|^\\)[0-9]+ GNU\\.sparse\\." (+ data-start bytes) t)))
+         (attrs (tar-parse-pax-extended-header data-start bytes))
          (gid (pax-header-gid attrs))
          (gname (pax-header-gname attrs))
          (linkpath (pax-header-linkpath attrs))
@@ -430,8 +374,10 @@ The records start at DATA-START."
          (size (pax-header-size attrs))
          (uid (pax-header-uid attrs))
          (uname (pax-header-uname attrs))
-         (header (tar-header-block-tokenize (+ data-start 512) coding
+         (header (tar-header-block-tokenize (+ data-start (tar-roundup-512 bytes)) coding
                                             'ignore-trailing-slash)))
+    ;; Like GNU type S, the stored payload needs a hole map to decode it.
+    (when sparse (setf (tar-header-link-type header) (- ?S ?0)))
     (when gid (setf (tar-header-gid header) gid))
     (when gname (setf (tar-header-gname header) gname))
     (when linkpath (setf (tar-header-link-name header) linkpath))
@@ -509,62 +455,41 @@ checksum is correct.
 
 If UPDATE-CHECKSUM is non-nil, update HEADER with the newly-computed
 checksum before doing the check."
-  (with-temp-buffer
-    (set-buffer-multibyte nil)
-    (let ((encoded-name
-	   (encode-coding-string (tar-header-name header)
-				 tar-file-name-coding-system)))
-      (unless (< (length encoded-name) 99)
-	;; FIXME: Implement it.
-	(error "Long file name support is not implemented"))
-      (insert encoded-name))
-    (tar--put-at tar-mode-offset (tar-header-mode header) "%6o\0 " #o777777)
-    (tar--put-at tar-uid-offset  (tar-header-uid  header) "%6o\0 " #o777777)
-    (tar--put-at tar-gid-offset  (tar-header-gid  header) "%6o\0 " #o777777)
-    (tar--put-at tar-size-offset (tar-header-size header) "%11o ")
-    (insert (tar--pad-to tar-time-offset)
-	    (tar-octal-time (tar-header-date header))
-	    " ")
-    ;; Omit tar-header-checksum (tar-chk-offset) for now.
-    (tar--put-at   tar-linkp-offset (tar-header-link-type header))
-    (tar--put-at   tar-link-offset  (tar-header-link-name header))
-    (when (tar-header-magic header)
-      (tar--put-at tar-magic-offset (tar-header-magic header))
-      (tar--put-at tar-uname-offset (tar-header-uname header))
-      (tar--put-at tar-gname-offset (tar-header-gname header))
-      (tar--put-at tar-dmaj-offset (tar-header-dmaj header) "%7o\0" #o7777777)
-      (tar--put-at tar-dmin-offset (tar-header-dmin header) "%7o\0" #o7777777))
-    (tar--put-at 512 "")
-    (let ((ck (tar-header-block-checksum (buffer-string))))
-      (goto-char (+ (point-min) tar-chk-offset))
-      (delete-char 8)
-      (insert (format "%6o\0 " ck))
-      (when update-checksum
-	(setf (tar-header-checksum header) ck))
-      (tar-header-block-check-checksum (buffer-string)
-				       (tar-header-checksum header)
-				       (tar-header-name header)))
-    ;; .
-    (buffer-string)))
-
+  (let ((name (tar--name (tar-header-name header) 100)))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert name)
+      (tar--put-at tar-mode-offset (tar-header-mode header) "%6o\0 " #o777777)
+      (tar--put-at tar-uid-offset  (tar-header-uid  header) "%6o\0 " #o777777)
+      (tar--put-at tar-gid-offset  (tar-header-gid  header) "%6o\0 " #o777777)
+      (tar--put-at tar-size-offset (tar-header-size header) "%11o ")
+      (insert (tar--pad-to tar-time-offset)
+              (tar-octal-time (tar-header-date header))
+              " ")
+      ;; Omit tar-header-checksum (tar-chk-offset) for now.
+      (tar--put-at   tar-linkp-offset (tar-header-link-type header))
+      (tar--put-at   tar-link-offset  (tar-header-link-name header))
+      (when (tar-header-magic header)
+        (tar--put-at tar-magic-offset (tar-header-magic header))
+        (tar--put-at tar-uname-offset (tar-header-uname header))
+        (tar--put-at tar-gname-offset (tar-header-gname header))
+        (tar--put-at tar-dmaj-offset (tar-header-dmaj header) "%7o\0" #o7777777)
+        (tar--put-at tar-dmin-offset (tar-header-dmin header) "%7o\0" #o7777777))
+      (tar--put-at 512 "")
+      (let* ((block (buffer-string)) (sum (tar--seal block)))
+        (if update-checksum (setf (tar-header-checksum header) sum)
+          (tar-header-block-check-checksum block (tar-header-checksum header)
+                                           (tar-header-name header)))
+        block))))
 
 (defun tar-header-block-checksum (string)
   "Compute and return a tar-acceptable checksum for this block."
   (cl-assert (not (multibyte-string-p string)))
-  (let* ((chk-field-start tar-chk-offset)
-	 (chk-field-end (+ chk-field-start 8))
-	 (sum 0)
-	 (i 0))
-    ;; Add up all of the characters except the ones in the checksum field.
-    ;; Add that field as if it were filled with spaces.
-    (while (< i chk-field-start)
-      (setq sum (+ sum (aref string i))
-	    i (1+ i)))
-    (setq i chk-field-end)
-    (while (< i 512)
-      (setq sum (+ sum (aref string i))
-	    i (1+ i)))
-    (+ sum (* 32 8))))
+  (let ((sum (* 32 8)))
+    (dotimes (i 512)
+      (unless (<= tar-chk-offset i (1- tar-linkp-offset))
+        (setq sum (+ sum (aref string i)))))
+    sum))
 
 (defun tar-header-block-check-checksum (hblock desired-checksum file-name)
   "Beep and print a warning if the checksum doesn't match."
@@ -685,12 +610,6 @@ For instance, if mode is #o700, then it produces `rwx------'."
           (if (< size 0)
               (error "%s has size %s - corrupted"
                      (tar-header-name descriptor) size)))
-        ;;
-        ;; This is just too slow.  Don't really need it anyway....
-        ;;(tar-header-block-check-checksum
-        ;;  hblock (tar-header-block-checksum hblock)
-        ;;  (tar-header-name descriptor))
-
         (push descriptor result)
         (setq pos (tar-header-data-end descriptor))
         (progress-reporter-update progress-reporter pos)))
@@ -812,18 +731,21 @@ See also: variables `tar-update-datestamp' and `tar-anal-blocksize'.
               (or file-name-coding-system
 	          default-file-name-coding-system
 	          locale-coding-system))
-  ;; Prevent loss of data when saving the file.
-  (setq-local file-precious-flag t)
   (buffer-disable-undo)
   (widen)
   ;; Now move the Tar data into an auxiliary buffer, so we can use the main
   ;; buffer for the summary.
   (cl-assert (not (tar-data-swapped-p)))
   (setq-local revert-buffer-function #'tar-mode-revert)
-  ;; We started using write-contents-functions, but this hook is not
-  ;; used during auto-save, so we now use
-  ;; write-region-annotate-functions which hooks at a lower-level.
-  (add-hook 'write-region-annotate-functions #'tar-write-region-annotate nil t)
+  (add-hook 'after-set-visited-file-name-hook #'tar--visit-file nil t)
+  ;; Recovery always gets a separate file, even when visited auto-save
+  ;; was requested before the mode was selected.
+  (setq-local auto-save-visited-file-name nil)
+  (when (and buffer-file-name (or buffer-auto-save-file-name auto-save-default))
+    (auto-save-mode 1))
+  (setq-local file-precious-flag 'require-rename)
+  (setq-local file-preserve-symlinks-on-save t)
+  (add-hook 'write-contents-functions #'tar--prepare-save nil t)
   (add-hook 'kill-buffer-hook #'tar-mode-kill-buffer-hook nil t)
   (add-hook 'change-major-mode-hook #'tar-change-major-mode-hook nil t)
   ;; Tar data is made of bytes, not chars.
@@ -833,7 +755,9 @@ See also: variables `tar-update-datestamp' and `tar-anal-blocksize'.
                                        (file-name-nondirectory
                                         (or buffer-file-name (buffer-name))))))
   (condition-case err
-      (progn
+      ;; Generating the listing is not an edit of the visited file.  A
+      ;; restored visit may already know a newer version is on disk.
+      (let ((buffer-file-truename nil))
         (tar-swap-data)
         (tar-summarize-buffer)
         (tar-next-line 0))
@@ -850,33 +774,39 @@ See also: variables `tar-update-datestamp' and `tar-anal-blocksize'.
 This mode arranges for \"saving\" this buffer to write the data
 into the tar-file buffer that it came from.  The changes will
 actually appear on disk when you save the tar-file's buffer."
-  ;; Don't do this, because it is redundant and wastes mode line space.
-  ;; :lighter " TarFile"
   :lighter nil
-  (or (and (boundp 'tar-superior-buffer) tar-superior-buffer)
-      (error "This buffer is not an element of a tar file"))
-  (cond (tar-subfile-mode
-	 (add-hook 'write-file-functions #'tar-subfile-save-buffer nil t)
-	 ;; turn off auto-save.
-	 (auto-save-mode -1)
-	 (setq buffer-auto-save-file-name nil))
-	(t
-	 (remove-hook 'write-file-functions #'tar-subfile-save-buffer t))))
+  (unless tar-superior-buffer (error "This buffer is not an element of a tar file"))
+  (if tar-subfile-mode
+      (progn
+        (add-hook 'write-file-functions #'tar-subfile-save-buffer nil t)
+        (add-hook 'after-set-visited-file-name-hook #'tar--visit-file nil t)
+        (auto-save-mode -1))
+    (remove-hook 'write-file-functions #'tar-subfile-save-buffer t)))
 
+(defun tar--visit-file ()
+  "Follow a new file visit after its member writer has been removed."
+  (when tar-superior-buffer
+    (setq tar-subfile-mode nil tar-superior-buffer nil tar-superior-descriptor nil
+          tar--compression nil)
+    (kill-local-variable 'tar-archive-from-tar)
+    (when (derived-mode-p 'archive-mode)
+      (add-hook 'write-contents-functions #'archive-write-file nil t)))
+  ;; A new visit also clears the buffer's revert function.
+  (when (derived-mode-p 'tar-mode)
+    (setq-local revert-buffer-function #'tar-mode-revert)))
 
-;; Revert the buffer and recompute the dired-like listing.
+(put 'tar--visit-file 'permanent-local-hook t)
+
 (defun tar-mode-revert (&optional no-auto-save no-confirm)
+  "Rebuild the listing only after a confirmed revert."
   (unwind-protect
       (let ((revert-buffer-function nil))
-        (if (tar-data-swapped-p) (tar-swap-data))
-        ;; FIXME: If we ask for confirmation, the user will be temporarily
-        ;; looking at the raw data.
-        (revert-buffer no-auto-save no-confirm 'preserve-modes)
-        ;; Recompute the summary.
-        (if (buffer-live-p tar-data-buffer) (kill-buffer tar-data-buffer))
-        (tar-mode))
+        (when (tar-data-swapped-p) (tar-swap-data))
+        (when (revert-buffer no-auto-save no-confirm 'preserve-modes)
+          (when (buffer-live-p tar-data-buffer) (kill-buffer tar-data-buffer))
+          (tar-mode)
+          t))
     (unless (tar-data-swapped-p) (tar-swap-data))))
-
 
 (defun tar-next-line (arg)
   "Move cursor vertically down ARG lines and to the start of the filename."
@@ -955,49 +885,30 @@ actually appear on disk when you save the tar-file's buffer."
 	(apply op args))))
 
 (defun tar--extract (descriptor)
-  "Extract this entry of the tar file into its own buffer."
+  "Decode DESCRIPTOR into a new buffer without changing the archive."
   (let* ((name (tar-header-name descriptor))
-	 (size (tar-header-size descriptor))
-	 (start (tar-header-data-start descriptor))
-	 (end (+ start size))
-         (tarname (buffer-name))
-         (bufname (concat (file-name-nondirectory name)
-                          " ("
-                          tarname
-                          ")"))
-         (buffer (generate-new-buffer bufname)))
+         (start (tar-header-data-start descriptor))
+         (end (+ start (tar-header-size descriptor)))
+         (target (format "%s (%s)" (file-name-nondirectory name) (buffer-name))))
     (with-current-buffer tar-data-buffer
-      (let (coding)
+      (save-restriction
         (narrow-to-region start end)
         (goto-char start)
-        (setq coding (or coding-system-for-read
-                         (and set-auto-coding-function
-                              (funcall set-auto-coding-function
-                                       name (- end start)))
-                         ;; The following binding causes
-                         ;; find-buffer-file-type-coding-system
-                         ;; (defined on dos-w32.el) to act as if
-                         ;; the file being extracted existed, so
-                         ;; that the file's contents' encoding and
-                         ;; EOL format are auto-detected.
-                         (let ((file-name-handler-alist
-                                '(("" . tar-file-name-handler))))
-                           (car (find-operation-coding-system
-                                 'insert-file-contents
-                                 (cons name (current-buffer)) t)))))
-        (if (or (not coding)
-                (eq (coding-system-type coding) 'undecided))
+        (let ((coding (or coding-system-for-read
+                          (and set-auto-coding-function
+                               (funcall set-auto-coding-function name (- end start)))
+                          (let ((file-name-handler-alist '(("" . tar-file-name-handler))))
+                            (car (find-operation-coding-system
+                                  'insert-file-contents (cons name (current-buffer)) t))))))
+          (when (or (not coding) (eq (coding-system-type coding) 'undecided))
             (setq coding (detect-coding-region start end t)))
-        (if (coding-system-get coding :for-unibyte)
+          (let ((buffer (generate-new-buffer target)))
             (with-current-buffer buffer
-              (set-buffer-multibyte nil)))
-        (widen)
-        (with-current-buffer buffer
-          (setq buffer-undo-list t))
-        (decode-coding-region start end coding buffer)
-        (with-current-buffer buffer
-          (setq buffer-undo-list nil))))
-    buffer))
+              (when (coding-system-get coding :for-unibyte) (set-buffer-multibyte nil))
+              (setq buffer-undo-list t))
+            (decode-coding-region start end coding buffer)
+            (with-current-buffer buffer (setq buffer-undo-list nil))
+            buffer))))))
 
 (defun tar-goto-file (file)
   "Go to FILE in the current buffer.
@@ -1056,40 +967,29 @@ return nil.  Otherwise point is returned."
 	 (descriptor (tar-get-descriptor))
 	 (name (tar-header-name descriptor))
          (tar-buffer (current-buffer))
-         (tarname (buffer-name))
+         (compression (and auto-compression-mode (jka-compr-get-compression-info name)))
          (read-only-p (or buffer-read-only view-p))
-         (new-buffer-file-name (expand-file-name
-                                ;; `:' is not allowed on Windows
-                                (concat tarname "!"
-                                        (if (string-search "/" name)
-                                            name
-                                          ;; Make sure `name' contains a /
-                                          ;; so set-auto-mode doesn't try
-                                          ;; to look at `tarname' for hints.
-                                          (concat "./" name)))))
+         ;; Keep the parent out of the basename used to choose a mode.
+         (new-buffer-file-name
+          (expand-file-name (concat (buffer-name) "!" (unless (string-search "/" name) "./") name)))
          (buffer (get-file-buffer new-buffer-file-name))
          (just-created nil))
-    (unless buffer
+    (unless (and buffer (eq descriptor (buffer-local-value 'tar-superior-descriptor buffer)))
       (setq buffer (tar--extract descriptor))
       (setq just-created t)
       (with-current-buffer buffer
         (goto-char (point-min))
-        (setq buffer-file-name new-buffer-file-name)
-        (setq buffer-file-truename
-              (abbreviate-file-name buffer-file-name))
-        (archive-try-jka-compr)       ;Pretty ugly hack :-(
-        ;; Force buffer-file-coding-system to what
-        ;; decode-coding-region actually used.
+        (setq buffer-file-name new-buffer-file-name
+              buffer-file-truename (abbreviate-file-name buffer-file-name))
+        (archive-try-jka-compr)
         (set-buffer-file-coding-system last-coding-system-used t)
-        ;; Set the default-directory to the dir of the
-        ;; superior buffer.
-        (setq default-directory
-              (with-current-buffer tar-buffer
-                default-directory))
+        (setq default-directory (buffer-local-value 'default-directory tar-buffer))
         (set-buffer-modified-p nil)
         (normal-mode)                   ; pick a mode.
         (when (derived-mode-p 'archive-mode)
+          (remove-hook 'write-contents-functions #'archive-write-file t)
           (setq-local tar-archive-from-tar t))
+        (setq-local tar--compression compression)
         (setq-local tar-superior-buffer tar-buffer)
         (setq-local tar-superior-descriptor descriptor)
         (setq buffer-read-only read-only-p)
@@ -1175,33 +1075,29 @@ extracted file."
     (message "Copied tar entry %s to %s" name to-file)))
 
 (defun tar-new-entry (filename &optional index)
-  "Insert a new empty regular file before point."
+  "Insert a new empty regular file before point or at INDEX."
   (interactive "*sFile name: ")
-  (let* ((index   (or index (tar-current-position)))
-	 (d-list  (and (not (zerop index))
-		       (nthcdr (+ -1 index) tar-parse-info)))
-	 (pos     (if d-list
-		      (tar-header-data-end (car d-list))
-		    (point-min)))
-	 (new-descriptor
-	  (tar-new-regular-file-header filename)))
-    ;; Update the data buffer; fill the missing descriptor fields.
-    (with-current-buffer tar-data-buffer
-      (goto-char pos)
-      (insert (tar-header-serialize new-descriptor t))
-      (setf  (tar-header-data-start new-descriptor)
-	     (copy-marker (point) nil)))
-    ;; Update tar-parse-info.
-    (if d-list
-	(setcdr d-list     (cons new-descriptor (cdr d-list)))
-      (setq tar-parse-info (cons new-descriptor tar-parse-info)))
-    ;; Update the listing buffer.
+  (barf-if-buffer-read-only)
+  (when (member filename '("" "././@LongLink")) (error "Invalid tar name"))
+  (let* ((index (or index (tar-current-position)))
+         (tail (and (> index 0) (nthcdr (1- index) tar-parse-info)))
+         (pos (if tail (tar-header-data-end (car tail)) 1))
+         (entry (tar-new-regular-file-header filename))
+         (block (tar-header-serialize entry t))
+         (line (tar-header-block-summarize entry))
+         (inhibit-quit t)
+         (inhibit-modification-hooks t))
+    (unless (<= 0 index (length tar-parse-info)) (error "Invalid entry index"))
     (save-excursion
       (goto-char (point-min))
       (forward-line index)
-      (let ((inhibit-read-only t))
-	(insert (tar-header-block-summarize new-descriptor) ?\n)))
-    ;; .
+      (atomic-change-group
+        (insert line ?\n)
+        (with-current-buffer tar-data-buffer
+          (goto-char pos)
+          (insert block)
+          (setf (tar-header-data-start entry) (point-marker)))))
+    (if tail (push entry (cdr tail)) (push entry tar-parse-info))
     index))
 
 (defun tar-flag-deleted (p &optional unflag)
@@ -1230,22 +1126,23 @@ With a prefix argument, un-mark that many files backward."
   (tar-flag-deleted (- p) t))
 
 
+(defun tar--entry-start (index)
+  "Start of member INDEX including any GNU or pax extensions."
+  (if (zerop index) 1 (tar-header-data-end (nth (1- index) tar-parse-info))))
+
 (defun tar-expunge-internal ()
   "Expunge the tar-entry specified by the current line."
-  (let ((descriptor (tar-current-descriptor)))
-    ;;
-    ;; delete the current line...
-    (delete-region (line-beginning-position) (line-beginning-position 2))
-    ;;
-    ;; delete the data pointer...
-    (setq tar-parse-info (delq descriptor tar-parse-info))
-    ;;
-    ;; delete the data from inside the file...
-    (with-current-buffer tar-data-buffer
-      (delete-region (or (tar-header-header-start descriptor)
-                         (- (tar-header-data-start descriptor) 512))
-                     (tar-header-data-end descriptor)))))
-
+  (barf-if-buffer-read-only)
+  ;; Start after the preceding member to include all GNU and pax headers.
+  (let* ((descriptor (tar-current-descriptor))
+         (start (tar--entry-start (tar-current-position)))
+         (inhibit-quit t)
+         (inhibit-modification-hooks t))
+    (atomic-change-group
+      (delete-region (line-beginning-position) (line-beginning-position 2))
+      (with-current-buffer tar-data-buffer
+        (delete-region start (tar-header-data-end descriptor))))
+    (setq tar-parse-info (delq descriptor tar-parse-info))))
 
 (defun tar-expunge (&optional noconfirm)
   "In Tar mode, delete all the archived files flagged for deletion.
@@ -1280,253 +1177,290 @@ for this to be permanent."
       (forward-line 1))))
 
 
-(defun tar-chown-entry (new-uid)
-  "Change the user-id associated with this entry in the tar file.
-If this tar file was written by GNU tar, then you will be able to edit
-the user id as a string; otherwise, you must edit it as a number.
-You can force editing as a number by calling this with a prefix arg.
-This does not modify the disk image; you must save the tar file itself
-for this to be permanent."
-  (interactive
-   (list
-    (let ((descriptor (tar-current-descriptor)))
-      (if (or current-prefix-arg
-              (not (tar-header-magic descriptor)))
-          (read-number
-           "New UID number: "
-           (format "%s" (tar-header-uid descriptor)))
-        (read-string "New UID string: " (tar-header-uname descriptor))))))
-  (cond ((stringp new-uid)
-	 (setf (tar-header-uname (tar-current-descriptor)) new-uid)
-	 (tar-alter-one-field tar-uname-offset
-                              (concat (encode-coding-string
-                                       new-uid tar-file-name-coding-system)
-                                      "\000")))
-	(t
-	 (setf (tar-header-uid (tar-current-descriptor)) new-uid)
-	 (tar-alter-one-field tar-uid-offset
-	   (concat (substring (format "%6o" new-uid) 0 6) "\000 ")))))
+(defun tar--read-id (kind id name)
+  "Read an owner or group KIND, defaulting to ID or NAME."
+  (if (or current-prefix-arg (not name))
+      (read-number (format "New %s number: " kind) id)
+    (read-string (format "New %s string: " kind) name)))
 
+(defun tar--number (value)
+  "Encode VALUE as an eight-byte tar field."
+  (unless (and (integerp value) (<= 0 value #o7777777))
+    (error "Invalid tar number: %s" value))
+  (format "%07o\0" value))
+
+(defun tar--name (name width)
+  "Encode NAME losslessly in a field of WIDTH bytes."
+  (let* ((coding (or tar-file-name-coding-system 'utf-8-unix))
+         (bytes (encode-coding-string name coding)))
+    (unless (and (< (length bytes) width) (not (string-match-p "[\0\n]" name))
+                 (equal name (decode-coding-string bytes coding)))
+      (error "Invalid or oversized tar field: %s" name))
+    (concat bytes (make-string (- width (length bytes)) 0))))
+
+(defun tar-chown-entry (new-uid)
+  "Change this entry's owner to NEW-UID.  With prefix, use a number."
+  (interactive (let ((h (tar-current-descriptor)))
+                 (list (tar--read-id "UID" (tar-header-uid h) (tar-header-uname h)))))
+  (let* ((h (tar-current-descriptor)) (next (copy-sequence h)))
+    (tar--replace-entry
+     h (list (if (stringp new-uid)
+                 (cons tar-uname-offset (tar--name (setf (tar-header-uname next) new-uid) 32))
+               (cons tar-uid-offset (tar--number (setf (tar-header-uid next) new-uid)))))
+     :updated next)))
 
 (defun tar-chgrp-entry (new-gid)
-  "Change the group-id associated with this entry in the tar file.
-If this tar file was written by GNU tar, then you will be able to edit
-the group id as a string; otherwise, you must edit it as a number.
-You can force editing as a number by calling this with a prefix arg.
-This does not modify the disk image; you must save the tar file itself
-for this to be permanent."
-  (interactive
-   (list
-    (let ((descriptor (tar-current-descriptor)))
-      (if (or current-prefix-arg
-              (not (tar-header-magic descriptor)))
-          (read-number
-           "New GID number: "
-           (format "%s" (tar-header-gid descriptor)))
-        (read-string "New GID string: " (tar-header-gname descriptor))))))
-  (cond ((stringp new-gid)
-	 (setf (tar-header-gname (tar-current-descriptor)) new-gid)
-	 (tar-alter-one-field tar-gname-offset
-                              (concat (encode-coding-string
-                                       new-gid tar-file-name-coding-system)
-                                      "\000")))
-	(t
-	 (setf (tar-header-gid (tar-current-descriptor)) new-gid)
-	 (tar-alter-one-field tar-gid-offset
-	   (concat (substring (format "%6o" new-gid) 0 6) "\000 ")))))
+  "Change this entry's group to NEW-GID.  With prefix, use a number."
+  (interactive (let ((h (tar-current-descriptor)))
+                 (list (tar--read-id "GID" (tar-header-gid h) (tar-header-gname h)))))
+  (let* ((h (tar-current-descriptor)) (next (copy-sequence h)))
+    (tar--replace-entry
+     h (list (if (stringp new-gid)
+                 (cons tar-gname-offset (tar--name (setf (tar-header-gname next) new-gid) 32))
+               (cons tar-gid-offset (tar--number (setf (tar-header-gid next) new-gid)))))
+     :updated next)))
+
+(defun tar--pax-set (records key value)
+  "Set KEY to VALUE in pax RECORDS, preserving the other attributes."
+  (let* ((path (concat " " key "=" (encode-coding-string value 'utf-8-unix) "\n"))
+         (size (length path)) (n (1+ size)) (pos 0) kept)
+    (while (< pos (length records))
+      (unless (and (string-match "\\([0-9]+\\) \\([^=]+\\)=" records pos)
+                   (= pos (match-beginning 0)))
+        (error "Malformed pax record"))
+      (let ((end (+ pos (string-to-number (match-string 1 records)))))
+        (unless (and (<= (match-end 0) end (length records)) (= (aref records (1- end)) ?\n))
+          (error "Invalid pax length"))
+        (unless (equal (match-string 2 records) key)
+          (push (substring records pos end) kept))
+        (setq pos end)))
+    (while (/= n (+ size (length (number-to-string n))))
+      (setq n (+ size (length (number-to-string n)))))
+    (concat (apply #'concat (nreverse kept)) (number-to-string n) path)))
+
+(defun tar--seal (block)
+  "Fill the checksum field of the private copy BLOCK and return the sum."
+  (let ((sum (tar-header-block-checksum block)))
+    (store-substring block tar-chk-offset (format "%06o\0 " sum))
+    (unless (= sum (tar-parse-octal-integer block tar-chk-offset tar-linkp-offset))
+      (error "Invalid tar checksum"))
+    sum))
+
+(defun tar--extension (start end key value &optional encoded)
+  "Set KEY to VALUE in START..END.  ENCODED is a GNU name in bytes."
+  (let* ((block (if (< start end) (buffer-substring-no-properties start (+ start 512))
+                  (let ((h (tar-new-regular-file-header "././@LongLink")))
+                    (setf (tar-header-magic h) "ustar  \0" (tar-header-link-type h) ?L)
+                    (tar-header-serialize h t))))
+         (size (tar-parse-octal-integer block tar-size-offset tar-time-offset)))
+    (unless (and (or (= start end) (= end (+ start 512 (tar-roundup-512 size))))
+                 (= (tar-header-block-checksum block)
+                    (tar-parse-octal-integer block tar-chk-offset tar-linkp-offset)))
+      (error "Cannot rewrite invalid or combined extended headers"))
+    (let ((data (pcase (aref block tar-linkp-offset)
+                  (?L (concat encoded "\0"))
+                  (?x (tar--pax-set (buffer-substring (+ start 512) (+ start 512 size)) key value))
+                  (_ (error "Unsupported extended header")))))
+      (store-substring block tar-size-offset (format "%011o " (length data)))
+      (tar--seal block)
+      (concat block data (make-string (mod (- (length data)) 512) 0)))))
 
 (defun tar-rename-entry (new-name)
-  "Change the name associated with this entry in the tar file.
-This does not modify the disk image; you must save the tar file itself
-for this to be permanent."
-  (interactive
-    (list (read-string "New name: "
-	    (tar-header-name (tar-current-descriptor)))))
-  (if (string= "" new-name) (error "Zero length name"))
-  (let ((encoded-new-name (encode-coding-string new-name
-						tar-file-name-coding-system))
-        (descriptor (tar-current-descriptor))
-        (prefix nil))
-    (when (tar-header-header-start descriptor)
-      ;; FIXME: Make it work for ././@LongLink.
-      (error "Rename with @LongLink format is not implemented"))
-
-    (when (and (> (length encoded-new-name) 98)
-               (string-match "/" encoded-new-name
-			     (- (length encoded-new-name) 99))
-	       (< (match-beginning 0) 155))
-      (unless (equal (tar-header-magic descriptor) "ustar\0")
-        (tar-alter-one-field tar-magic-offset (concat "ustar\0" "00")))
-      (setq prefix (substring encoded-new-name 0 (match-beginning 0)))
-      (setq encoded-new-name (substring encoded-new-name (match-end 0))))
-
-    (if (> (length encoded-new-name) 98) (error "Name too long"))
-    (setf (tar-header-name descriptor) new-name)
-    (tar-alter-one-field 0
-     (substring (concat encoded-new-name (make-string 99 0)) 0 99))
-    (if prefix
-        (tar-alter-one-field tar-prefix-offset
-         (substring (concat prefix (make-string 155 0)) 0 155)))))
-
+  "Change this entry's name to NEW-NAME."
+  (interactive (list (read-string "New name: " (tar-header-name (tar-current-descriptor)))))
+  (let* ((h (tar-current-descriptor)) (next (copy-sequence h))
+         (start (tar--entry-start (tar-current-position)))
+         (end (- (tar-header-data-start h) 512))
+         (encoded (encode-coding-string new-name tar-file-name-coding-system))
+         (long (>= (length encoded) 100))
+         (fields (list (cons 0 (tar--name (if long "LongName" new-name) 100))))
+         extension)
+    (when (or (member new-name '("" "././@LongLink")) (string-match-p "[\0\n]" new-name)
+              (not (equal new-name (decode-coding-string encoded tar-file-name-coding-system))))
+      (error "Invalid tar name"))
+    (when (or long (< start end))
+      (setq extension (with-current-buffer tar-data-buffer
+                        (tar--extension start end "path" new-name encoded))))
+    (when (equal (tar-header-magic h) "ustar\0")
+      (push (cons tar-prefix-offset (make-string 155 0)) fields))
+    (setf (tar-header-name next) new-name)
+    (tar--replace-entry h fields :updated next :extension extension)))
 
 (defun tar-chmod-entry (new-mode)
-  "Change the protection bits associated with this entry in the tar file.
-This does not modify the disk image; you must save the tar file itself
-for this to be permanent."
-  (interactive (list (tar-parse-octal-integer-safe
-		       (read-string "New protection (octal): "))))
-  (setf (tar-header-mode (tar-current-descriptor)) new-mode)
-  (tar-alter-one-field tar-mode-offset
-    (concat (substring (format "%6o" new-mode) 0 6) "\000 ")))
+  "Change this entry's protection bits to NEW-MODE."
+  (interactive (list (tar-parse-octal-integer-safe (read-string "New protection (octal): "))))
+  (let* ((h (tar-current-descriptor)) (next (copy-sequence h)))
+    (setf (tar-header-mode next) new-mode)
+    (tar--replace-entry h (list (cons tar-mode-offset (tar--number new-mode))) :updated next)))
 
+(defun tar--patch-header (descriptor fields)
+  "Patch a copy of DESCRIPTOR's last header block with offset/value FIELDS."
+  (let* ((end (marker-position (tar-header-data-start descriptor)))
+         (block (buffer-substring-no-properties (- end 512) end)))
+    (barf-if-buffer-read-only)
+    (unless (and (not enable-multibyte-characters)
+                 (eq (marker-buffer (tar-header-data-start descriptor)) (current-buffer))
+                 (<= (tar-header-data-end descriptor) (point-max)))
+      (error "Invalid tar member bounds"))
+    (unless (= (tar-header-checksum descriptor) (tar-header-block-checksum block))
+      (error "Invalid checksum for %s" (tar-header-name descriptor)))
+    (dolist (field fields)
+      (let* ((offset (car field))
+             (value (encode-coding-string (cdr field) 'no-conversion))
+             (width (cond ((= offset tar-name-offset) 100)
+                          ((memq offset (list tar-size-offset tar-time-offset)) 12)
+                          ((memq offset (list tar-uname-offset tar-gname-offset)) 32)
+                          ((= offset tar-prefix-offset) 155)
+                          (t 8))))
+        (when (> (length value) width) (error "Tar field too long"))
+        (store-substring block offset value)))
+    (setf (tar-header-checksum descriptor) (tar--seal block))
+    block))
+
+(cl-defun tar--replace-entry (descriptor fields &key bytes updated extension)
+  "Apply FIELDS, optional BYTES, UPDATED metadata and EXTENSION to DESCRIPTOR."
+  (barf-if-buffer-read-only)
+  (let* ((index (or (memq descriptor tar-parse-info) (error "Stale tar entry")))
+         (next (or updated (copy-sequence descriptor)))
+         (start (marker-position (tar-header-data-start descriptor)))
+         (row (- (length tar-parse-info) (length index)))
+         (header (- start 512))
+         (date (and bytes tar-update-datestamp (time-convert nil 'integer)))
+         (first (if (or extension date) (tar--entry-start row) header))
+         (extension (or extension
+                        (and date (< first header)
+                             (with-current-buffer tar-data-buffer
+                               (when (= (char-after (+ first tar-linkp-offset)) ?x)
+                                 (tar--extension first header "mtime" (number-to-string date)))))))
+         (begin (if extension first header))
+         (end (if bytes (tar-header-data-end descriptor) start))
+         (block (with-current-buffer tar-data-buffer
+                  (when date (push (cons tar-time-offset (concat (tar-octal-time date) " ")) fields))
+                  (tar--patch-header next fields)))
+         (replacement (concat extension block bytes (make-string (mod (- (length bytes)) 512) 0))))
+    (when bytes
+      (unless (= (length bytes) (tar-parse-octal-integer block tar-size-offset tar-time-offset))
+        (error "Invalid tar member size"))
+      (setf (tar-header-size next) (length bytes))
+      (when date (setf (tar-header-date next) date)))
+    (tar--commit-entry row descriptor next begin end replacement extension)))
+
+(defun tar--commit-entry (row descriptor next begin end replacement extension)
+  "Replace BEGIN..END by REPLACEMENT and publish NEXT in DESCRIPTOR at ROW.
+Keep the row reversible until the raw edit succeeds.
+EXTENSION precedes the header."
+  (let ((line (tar-header-block-summarize next))
+        (inhibit-quit t)
+        (inhibit-modification-hooks t))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (forward-line row)
+        (atomic-change-group
+          (replace-region-contents (1+ (point)) (line-end-position) (substring line 1) 0)
+          (with-current-buffer tar-data-buffer
+            (replace-region-contents begin end replacement 0)
+            (when extension
+              (setf (tar-header-header-start next)
+                    (and (= ?L (aref extension tar-linkp-offset)) (copy-marker begin t))))
+            (set-marker (tar-header-data-start descriptor) (+ begin (length extension) 512))))))
+    (cl-replace descriptor next)))
 
 (defun tar-alter-one-field (data-position new-data-string &optional descriptor)
-  (unless descriptor (setq descriptor (tar-current-descriptor)))
-  ;;
-  ;; update the header-line.
-  (let ((col (current-column)))
-    (delete-region (line-beginning-position)
-                   (prog2 (forward-line 1)
-                       (point)
-                     ;; Insert the new text after the old, before deleting,
-                     ;; to preserve markers such as the window start.
-                     (insert (tar-header-block-summarize descriptor) "\n")))
-    (forward-line -1) (move-to-column col))
-
-  (cl-assert (tar-data-swapped-p))
-  (with-current-buffer tar-data-buffer
-    (let* ((start (- (tar-header-data-start descriptor) 512)))
-        ;;
-        ;; delete the old field and insert a new one.
-        (goto-char (+ start data-position))
-        (delete-region (point) (+ (point) (length new-data-string))) ; <--
-        (cl-assert (not (or enable-multibyte-characters
-                            (multibyte-string-p new-data-string))))
-        (insert new-data-string)
-        ;;
-        ;; compute a new checksum and insert it.
-        (let ((chk (tar-header-block-checksum
-		  (buffer-substring start (+ start 512)))))
-	(goto-char (+ start tar-chk-offset))
-	(delete-region (point) (+ (point) 8))
-	(insert (format "%6o\0 " chk))
-	(setf (tar-header-checksum descriptor) chk)
-	;;
-	;; ok, make sure we didn't botch it.
-	(tar-header-block-check-checksum
-	 (buffer-substring start (+ start 512))
-	 chk (tar-header-name descriptor))
-	))))
-
+  "Replace the field at DATA-POSITION in DESCRIPTOR with NEW-DATA-STRING."
+  (tar--replace-entry (or descriptor (tar-current-descriptor))
+                      (list (cons data-position new-data-string))))
 
 (defun tar-octal-time (timeval)
   ;; Format a timestamp as 11 octal digits.
   (format "%011o" (time-convert timeval 'integer)))
+
+(defun tar--encode-member ()
+  "Encode the whole member, rejecting silent character substitution."
+  (save-restriction
+    (widen)
+    (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
+           (coding buffer-file-coding-system)
+           (bytes (encode-coding-string text coding)))
+      (unless (and (not (multibyte-string-p bytes))
+                   (equal text (decode-coding-string bytes coding)))
+        (error "Tar member cannot be saved losslessly with %s" coding))
+      bytes)))
+
+(defun tar--member-bytes ()
+  "Return this member as stored, including any compression it came with."
+  (when (derived-mode-p 'archive-mode)
+    (user-error "Cannot store an Archive mode listing in a tar member"))
+  (let ((bytes (or (files--contents-bytes) (tar--encode-member)))
+        (info tar--compression))
+    (if (not info) bytes
+      (let ((program (jka-compr-info-compress-program info))
+            (coding-system-for-read 'no-conversion)
+            (coding-system-for-write 'no-conversion)
+            (default-directory temporary-file-directory))
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert bytes)
+          (unless (and program
+                       (eq 0 (apply #'call-process-region (point-min) (point-max)
+                                    program t '(t nil) nil (jka-compr-info-compress-args info)))
+                       (> (buffer-size) 0))
+            (error "Cannot recompress tar member using %s" program))
+          (buffer-string))))))
 
 (defun tar-subfile-save-buffer ()
   "In tar subfile mode, save this buffer into its parent tar-file buffer.
 This doesn't write anything to disk; you must save the parent tar-file buffer
 to make your changes permanent."
   (interactive)
-  (if (not (and (boundp 'tar-superior-buffer) tar-superior-buffer))
-      (error "This buffer has no superior tar file buffer"))
-  (if (not (and (boundp 'tar-superior-descriptor) tar-superior-descriptor))
-      (error "This buffer doesn't have an index into its superior tar file!"))
   (unless (buffer-live-p tar-superior-buffer)
     (error "The tar buffer no longer exists; can't save"))
-  (let ((subfile (current-buffer))
-        (coding buffer-file-coding-system)
-        (descriptor tar-superior-descriptor)
-        subfile-size)
+  (barf-if-buffer-read-only)
+  (let* ((tick (buffer-chars-modified-tick))
+         (descriptor tar-superior-descriptor)
+         (bytes (tar--member-bytes))
+         (fields (list (cons tar-size-offset (format "%011o " (length bytes))))))
     (with-current-buffer tar-superior-buffer
-      (let* ((start (tar-header-data-start descriptor))
-             (size (tar-header-size descriptor))
-             (head (memq descriptor tar-parse-info)))
-        (if (not head)
-            (error "Can't find this tar file entry in its parent tar file!"))
-        (with-current-buffer tar-data-buffer
-          ;; delete the old data...
-          (let* ((data-start start)
-                 (data-end (+ data-start (tar-roundup-512 size))))
-            (narrow-to-region data-start data-end)
-            (delete-region (point-min) (point-max))
-            ;; insert the new data...
-            (goto-char data-start)
-            (let ((dest (current-buffer)))
-              (with-current-buffer subfile
-                (save-restriction
-                  (widen)
-                  (encode-coding-region (point-min) (point-max) coding dest))))
-            (setq subfile-size (- (point-max) (point-min)))
-            ;;
-            ;; pad the new data out to a multiple of 512...
-            (let ((subfile-size-pad (tar-roundup-512 subfile-size)))
-              (goto-char (point-max))
-              (insert (make-string (- subfile-size-pad subfile-size) 0))
-              ;;
-              ;; update the data of this files...
-              (setf (tar-header-size descriptor) subfile-size)
-              ;;
-              ;; Update the size field in the header block.
-              (widen))))
-        ;;
-        ;; alter the descriptor-line and header
-        ;;
-        (let ((position (- (length tar-parse-info) (length head))))
-          (goto-char (point-min))
-          (forward-line position)
-	  (tar-alter-one-field tar-size-offset (format "%11o " subfile-size))
-	  ;;
-	  ;; Maybe update the datestamp.
-	  (when tar-update-datestamp
-	    (tar-alter-one-field tar-time-offset
-				 (concat (tar-octal-time nil) " "))))
-        ;; After doing the insertion, add any necessary final padding.
-        (tar-pad-to-blocksize))
-      (set-buffer-modified-p t)         ; mark the tar file as modified
-      (tar-next-line 0))
-    (set-buffer-modified-p nil)       ; mark the tar subfile as unmodified
+      (tar--replace-entry descriptor fields :bytes bytes))
+    (when (= tick (buffer-chars-modified-tick)) (set-buffer-modified-p nil))
     (message "Saved into tar-buffer `%s'.  Be sure to save that buffer!"
              (buffer-name tar-superior-buffer))
-    ;; Prevent basic-save-buffer from changing our coding-system.
     (setq last-coding-system-used buffer-file-coding-system)
-    ;; Prevent ordinary saving from happening.
     t))
 
+(defun tar--prepare-save ()
+  "Align the data before handing the save to the file writer."
+  (unless (and (tar-data-swapped-p) (eq files--contents-buffer tar-data-buffer))
+    (error "Missing archive data"))
+  (when (and buffer-file-name (jka-compr-get-compression-info buffer-file-name))
+    (unless (eq (find-file-name-handler buffer-file-name 'write-region) 'jka-compr-handler)
+      (error "Compression is disabled for %s" buffer-file-name))
+    (setq-local jka-compr-really-do-compress t))
+  (tar-pad-to-blocksize)
+  ;; Only the current visit's write-file-functions choose the destination.
+  nil)
 
-;; When this function is called, it is sure that the buffer is unibyte.
 (defun tar-pad-to-blocksize ()
-  "If we are being anal about tar file blocksizes, fix up the current buffer.
-Leaves the region wide."
-  (if (null tar-anal-blocksize)
-      nil
-    (let* ((last-desc (nth (1- (length tar-parse-info)) tar-parse-info))
-	   (start (tar-header-data-start last-desc))
-	   (link-p (tar-header-link-type last-desc))
-	   (size (if link-p 0 (tar-header-size last-desc)))
-	   (data-end (+ start size))
-	   (bbytes (ash tar-anal-blocksize 9))
-	   (pad-to (+ bbytes (* bbytes (/ (- data-end (point-min)) bbytes)))))
-      ;; If the padding after the last data is too long, delete some;
-      ;; else insert some until we are padded out to the right number of blocks.
-      ;;
-      (with-current-buffer tar-data-buffer
-        (let ((goal-end (+ (point-min) pad-to)))
-          (if (> (point-max) goal-end)
-              (delete-region goal-end (point-max))
-            (goto-char (point-max))
-            (insert (make-string (- goal-end (point-max)) ?\0))))))))
+  "Keep two zero blocks after the last member and align the archive."
+  (let* ((last (car (last tar-parse-info)))
+         (end (if last (tar-header-data-end last) 1)))
+    (with-current-buffer tar-data-buffer
+      (when (> end (point-max)) (error "Truncated tar archive"))
+      (save-excursion
+        (goto-char end)
+        (skip-chars-forward "\0")
+        (unless (eobp)
+          (error "Cannot replace trailing data after the tar end marker (concatenated archives?)"))
+        (when tar-anal-blocksize
+          (let ((goal (+ end 1024 (mod (- 1 end 1024) (* 512 tar-anal-blocksize)))))
+            (cond ((> goal (point)) (insert (make-string (- goal (point)) 0)))
+                  ((< goal (point)) (delete-region goal (point))))))))))
 
-
-;; Used in write-region-annotate-functions to write tar-files out correctly.
 (defun tar-write-region-annotate (start _end)
-  ;; When called from write-file (and auto-save), `start' is nil.
-  ;; When called from M-x write-region, we assume the user wants to save
-  ;; (part of) the summary, not the tar data.
-  (unless (or start (not (tar-data-swapped-p)))
-  (tar-clear-modification-flags)
-    (set-buffer tar-data-buffer)
-    nil))
+  "Select the raw buffer for legacy callers saving a whole archive."
+  (when (and (null start) (tar-data-swapped-p)) (set-buffer tar-data-buffer))
+  nil)
 
 (provide 'tar-mode)
 
