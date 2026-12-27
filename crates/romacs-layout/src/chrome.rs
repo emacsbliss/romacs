@@ -3,12 +3,13 @@
 
 use crate::fringe::{self, RowMarks};
 use crate::window::spaced;
-use crate::{CursorRect, Glyphless, Metrics, add_cursor, advance, bars, box_step, color, edges,
+use crate::{CursorRect, Glyphless, Metrics, add_cursor, advance, bars, color, edges,
             glyph_of, pane_headers, px, set_glyph_box_edges, settle_row};
 use romacs_display_protocol::frame_glyphs::{GlyphRowRole, StretchLook};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, Color, DisplayWindowId, FaceId, FrameGlyph,
                               FrameGlyphBuilder, Rect};
-use romacs_layout_input::{Count, Decor, FaceHandle, Rooms, Row, Sides, Stretch, StretchWidth, TextSlice, WindowSnapshot, stretch_advance};
+use romacs_layout_input::{Count, Decor, FaceHandle, Rooms, Row, Sides, Stretch, TextSlice, WindowSnapshot};
+use romacs_layout_input::bands::line::cells;
 
 pub(crate) struct Chrome<'a> {
     pub snapshot: &'a WindowSnapshot,
@@ -133,18 +134,13 @@ impl Chrome<'_> {
         let row = frame.slot_row(bounds.y);
         let (mut x, mut box_open, mut boxed_top) = (0.0, false, false);
         let mut open_glyph = None;
-        let mut stretches = stretches.iter().peekable();
-        for (byte, ch, handle) in bars::characters(text, face.0) {
-            let id = FaceId::new(base + handle);
-            let index = handle as usize;
-            while stretches.peek().is_some_and(|s| s.byte < byte) { stretches.next(); }
-            let stretch = stretches.next_if(|s| s.byte == byte);
-            let step = box_step(&self.snapshot.faces, text, (face.0, index), (byte, ch), stretch.is_none(), box_open, fill_boxed);
-            let opening = !box_open;
+        for cell in cells(&self.snapshot.faces, text, face, stretches) {
+            let (ch, index, step, opening) = (cell.ch, cell.handle as usize, &cell.step, cell.opening);
+            let id = FaceId::new(base + cell.handle);
             box_open = step.open;
             let at = (bounds.x + x, bounds.y, row);
-            if let Some(stretch) = stretch {
-                let advance = band_advance(stretch.width, x, text_left);
+            if cell.stretch.is_some() {
+                let advance = cell.advance(x, text_left, 0.0);
                 if x < bounds.width && advance > 0.0 && self.snapshot.faces[index].decor != Decor::default() {
                     let sides = if step.boxed { edges(opening, step.ends) } else { Edges::Both };
                     frame.add_stretch(at, (advance.min(bounds.width - x), bounds.height), background, id, StretchLook { edges: sides, ..StretchLook::default() });
@@ -155,11 +151,11 @@ impl Chrome<'_> {
             } else {
                 let width = advance(frame, id, ch, self.metrics[index].2);
                 if x < bounds.width {
-                    let cell = self.character(frame, (index, id), (ch, width), at, background, (&step, opening));
+                    let cell = self.character(frame, (index, id), (ch, width), at, background, (step, opening));
                     boxed_top |= step.top > 0.0;
                     open_glyph = step.open.then_some(cell);
                 }
-                x += width + step.lead + step.trail;
+                x += cell.advance(x, text_left, width);
             }
         }
         if x < bounds.width && default.decor != Decor::default() {
@@ -199,15 +195,6 @@ fn strip(frame: &mut FrameGlyphBuilder<'_>, area: Rect, first: &Row, last: &Row,
     let top = first.y.max(0.0);
     let bottom = (last.y + last.height).min(area.height);
     if bottom > top { frame.add_background(area.x, area.y + top, area.width, bottom - top, ground); }
-}
-
-/// A band's :align-to is measured from the left edge of the text area.
-fn band_advance(width: StretchWidth, x: f32, text_left: f32) -> f32 {
-    let width = match width {
-        StretchWidth::AlignTo(target, edge) => StretchWidth::AlignTo(target.saturating_add(px::truncate(text_left)), edge),
-        StretchWidth::Width { .. } | StretchWidth::Sized { .. } => width,
-    };
-    px::narrow(stretch_advance(width, f64::from(x), f64::from(x), None))
 }
 
 /// Close a box run cut off at the band's edge, clipping its final cell
@@ -259,12 +246,5 @@ mod tests {
         assert_eq!(shown(Count::Lines { point: 1, starts: starts.clone(), from: None }), "1,2,,,3,4");
         assert_eq!(shown(Count::Rows(2)), "3,2,1,2,1,2");
         assert_eq!(shown(Count::Lines { point: 1, starts, from: Some(2) }), "1,2,,,1,2");
-    }
-
-    #[test]
-    fn band_alignment_keeps_integer_precision_and_saturates_at_the_limit() {
-        let width = |target, x| Px(band_advance(StretchWidth::AlignTo(target, romacs_layout_input::AlignEdge::Left), x, 2.0));
-        assert_eq!(width(16_777_217, 16_777_216.0), Px(3.0));
-        assert_eq!(width(i64::MAX, 0.0), Px(px::signed(i64::MAX)));
     }
 }
