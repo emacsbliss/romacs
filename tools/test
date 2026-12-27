@@ -392,8 +392,7 @@ def slow_tests():
 
 def quick_filter(rust, paths):
     """Keep the headless tests of bootstrap Lisp even on a Lisp-only edit."""
-    selected = [rust] if rust else []
-    selected.extend(impact.bootstrap_tests(paths))
+    selected = [f'({term})' for term in ([rust] if rust else []) + impact.bootstrap_tests(paths)]
     if not selected:
         return ''
     return ' + '.join([f"(({' + '.join(selected)}) - group(graphics) - ({slow_tests()}))", *owned(paths)])
@@ -433,7 +432,7 @@ def plan(run, args, paths):
         rust = quick_filter(rust, paths)
         if (rust or lisp) and not any(path.endswith('.py') or path.startswith('tools/') for path in paths):
             python = []
-        notes += ['not run: the display and slow Rust tests'
+        notes += ['not run: the display and slow Rust tests, and Rust tests for non-bootstrap Lisp'
                   + ('' if python else ', the Python tests')]
     touched = every & {path.split('/')[1] for path in paths if path.startswith('crates/')}
     lint = run.clippy(every if any(map(BUILD.match, paths)) else touched)

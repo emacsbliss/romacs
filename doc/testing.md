@@ -27,8 +27,9 @@ tests and programs without running them.
 
 `changed` selects whole Rust crates and their dependents, related ERT suites
 and Python tests. A build change can reach the whole workspace. `quick`
-omits graphics and slow Rust tests and does not select Rust tests just
-because they boot edited Lisp. Read the run's notes for omissions.
+omits graphics and slow Rust tests and skips whole-VM Rust suites for
+ordinary Lisp edits while keeping headless bootstrap and startup checks.
+Read the run's notes for omissions.
 See [how paths map to checks](../tools/lib/impact.py).
 
 Check source rules with `tools/check-source-rules` and derived files, source

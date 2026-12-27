@@ -31,7 +31,7 @@ import python_tests
 import smells
 import tool_env
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).parents[2].resolve()
 EDITOR_LAUNCH = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
                  'ROMACS_RUNTIME_ROOT', 'ROMACS_LISP_DIR', 'ROMACS_SOURCE_DIRECTORY', 'ROMACS_USAGE_LOG',
                  'ROMACS_GUI_FONT', 'ROMACS_GUI_FONT_SIZE')
