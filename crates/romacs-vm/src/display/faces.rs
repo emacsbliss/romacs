@@ -472,28 +472,37 @@ impl Vm {
         let alist = self.buffer_known(buffer, crate::known::Known::FaceRemappingAlist)?;
         if alist == Value::NIL || alist == Value::UNBOUND { return self.plain_faces_for(frame, buffer); }
         // A remapping the faces cannot read paints as none (VM2-FACE-REMAP).
-        let Ok(datum) = BoundedDatum::from_graph(&Graph(self), alist.0) else { return self.plain_faces_for(frame, buffer) };
-        let Ok(remap) = romacs_face::Remap::from_alist(&datum) else { return self.plain_faces_for(frame, buffer) };
-        let parameters = remap.filter_parameters();
-        let values: Vec<Option<romacs_face::Datum>> = parameters.iter().map(|name| self.window_parameter_datum(window, name)).collect();
+        let Ok(alist) = BoundedDatum::from_graph(&Graph(self), alist.0) else { return self.plain_faces_for(frame, buffer) };
         let revision = self.display_state.face_revision;
         let state = &self.display_state.faces;
-        if let Some(at) = state.remapped.iter().position(|(r, d, v, t)| *r == revision && *d == datum && *v == values && state.get(t).frame == frame) {
-            let table = &state.remapped[at].3;
+        // Lisp can edit the list in place. Compare its contents, but only
+        // parse them on a miss, using the saved filter names on a hit.
+        if let Some(at) = state.remapped.iter().position(|entry| {
+            entry.revision == revision && state.get(&entry.table).frame == frame && entry.alist == alist
+                && entry.filters.iter().all(|(name, value)| self.window_parameter_datum(window, name) == *value)
+        }) {
+            let table = &state.remapped[at].table;
             if self.display_state.table_serves(table) { return Ok(table.clone()); }
             self.display_state.faces.remapped.remove(at);
         }
+        let Ok(remap) = romacs_face::Remap::from_alist(&alist) else { return self.plain_faces_for(frame, buffer) };
+        let filters: Vec<_> = remap.filter_parameters().into_iter().map(|name| {
+            let value = self.window_parameter_datum(window, &name);
+            (name, value)
+        }).collect();
         // evaluate_face_filter compares with EQ: only a symbol, a fixnum, nil or
         // t can be the window's own value; a string or list never is (another
         // object), however equal.
         let eq = |a: &romacs_face::Datum, b: &romacs_face::Datum| a == b && matches!(a,
             romacs_face::Datum::Nil | romacs_face::Datum::T | romacs_face::Datum::Int(_) | romacs_face::Datum::Symbol(_));
-        let remap = if parameters.is_empty() { remap } else {
-            remap.for_window(&|name, value| parameters.iter().position(|p| &**p == name).and_then(|i| values[i].as_ref()).is_some_and(|v| eq(v, value)))
+        let remap = if filters.is_empty() { remap } else {
+            remap.for_window(&|name, value| {
+                filters.iter().any(|(key, current)| key.as_ref() == name && current.as_ref().is_some_and(|v| eq(v, value)))
+            })
         };
         let table = self.new_face_table(frame, &remap, true)?;
         let faces = &mut self.display_state.faces;
-        faces.remapped.insert(0, (revision, datum, values, table.clone()));
+        faces.remapped.insert(0, tables::Remapped { revision, alist, filters, table: table.clone() });
         if faces.remapped.len() > 8 {
             faces.remapped.truncate(8);
             faces.reap();

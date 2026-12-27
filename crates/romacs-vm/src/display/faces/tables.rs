@@ -25,6 +25,15 @@ impl TableRef {
     }
 }
 
+/// A remapping and the window parameters its filtered layers tested.
+#[derive(romacs_snapshot::Snapshot)]
+pub(super) struct Remapped {
+    pub(super) revision: u64,
+    pub(super) alist: BoundedDatum,
+    pub(super) filters: Vec<(std::sync::Arc<str>, Option<romacs_face::Datum>)>,
+    pub(super) table: TableRef,
+}
+
 /// Caches and nested redisplays hold counted ids. Dropping a cache frees
 /// just the tables no one still uses, without a second list of retired ids.
 #[derive(romacs_snapshot::Snapshot)]
@@ -40,7 +49,7 @@ pub(crate) struct Tables {
     pub(super) by_frame: HashMap<(u64, Option<u64>), TableRef>,
     /// Eight most recently created remappings, keyed by revision, alist,
     /// window filter values and the table's frame.
-    pub(super) remapped: Vec<(u64, BoundedDatum, Vec<Option<romacs_face::Datum>>, TableRef)>,
+    pub(super) remapped: Vec<Remapped>,
 }
 
 impl Default for Tables {
