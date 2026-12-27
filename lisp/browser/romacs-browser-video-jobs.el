@@ -211,41 +211,46 @@ Return `occupied' or `retained' on failure so the finished file survives."
       (user-error "Video page is no longer available"))
     (plist-get state :url)))
 
-(defun romacs-browser-video-jobs--document (page owner url)
-  "Return the current document ID for PAGE at URL in OWNER, even across reloads."
+(defun romacs-browser-video-jobs--snapshot (page owner url)
+  "Return the current source snapshot for PAGE at URL in OWNER."
   (let ((snap (ignore-errors (romacs-browser-call page "Romacs.video.sources" nil 2))))
     (unless (and (integerp (plist-get snap :document))
                  (equal url (plist-get snap :url))
                  (equal url (romacs-browser-video-jobs--page-url page owner)))
       (user-error "Could not confirm the original video page"))
-    (plist-get snap :document)))
+    snap))
 
-(put 'romacs-browser-video-jobs--document 'romacs-lint-cost '(wait . "checks the document around a save prompt"))
+(put 'romacs-browser-video-jobs--snapshot 'romacs-lint-cost '(wait . "checks the document around a save prompt"))
 
-(defun romacs-browser-video-jobs--destination (page owner address id title)
-  "Reserve ID's file for TITLE while OWNER still shows PAGE at ADDRESS."
+(defun romacs-browser-video-jobs--destination (page owner address id title validate)
+  "Reserve ID's file for TITLE while OWNER still shows PAGE at ADDRESS.
+After a prompt, require VALIDATE to accept the current snapshot when supplied."
   (let* ((document (when romacs-browser-download-prompt
-                     (romacs-browser-video-jobs--document page owner address)))
+                     (plist-get (romacs-browser-video-jobs--snapshot page owner address) :document)))
          (file (romacs-browser-downloads-destination
                 (list :download id :name (romacs-browser-video-jobs--name title) :exclusive t)))
          (dir (file-name-directory file)))
     (when (or (file-remote-p file) (not (equal (file-name-extension file) "mkv")))
       (user-error "Choose a local .mkv file"))
-    (unless (and (equal address (romacs-browser-video-jobs--page-url page owner))
-                 (or (not document)
-                     (eql document (romacs-browser-video-jobs--document page owner address))))
+    (unless (equal address (romacs-browser-video-jobs--page-url page owner))
       (user-error "Video page changed while choosing a destination"))
-    (when (and document (equal dir (file-name-as-directory
-                                    (expand-file-name romacs-browser-download-directory))))
-      (make-directory dir t))
+    (when document
+      (let ((snap (romacs-browser-video-jobs--snapshot page owner address)))
+        (unless (and (eql document (plist-get snap :document))
+                     (or (not validate) (funcall validate snap)))
+          (user-error "Video changed while choosing a destination")))
+      (when (equal dir (file-name-as-directory (expand-file-name romacs-browser-download-directory)))
+        (make-directory dir t)))
     file))
 
-(defun romacs-browser-video-start (page url title &optional format-id route)
+(defun romacs-browser-video-start (page url title &optional format-id route validate)
   "Download public media URL from PAGE and return its Downloads ID.
 Use FORMAT-ID with audio when supplied, otherwise the best quality.
 Use a safe name suggested by TITLE or a neutral fallback.
 ROUTE is nil for a captured media request, `page' for yt-dlp's default
 extractors, or `site' for dedicated extractors without playlist entries.
+After a destination prompt, call VALIDATE if supplied with the fresh
+source snapshot.  Reject the job if it returns nil.
 Signal a user error if the job cannot start."
   (let* ((owner (romacs-browser-page-buffer page))
          (address (romacs-browser-video-jobs--page-url page owner))
@@ -258,7 +263,7 @@ Signal a user error if the job cannot start."
     (let ((id (romacs-browser-downloads--next-external-id)) started)
       (unwind-protect
           (condition-case err
-              (let ((file (romacs-browser-video-jobs--destination page owner address id title)))
+              (let ((file (romacs-browser-video-jobs--destination page owner address id title validate)))
                 (romacs-browser-video-jobs--download
                  page id file url (append extractors (romacs-browser-video-jobs--options format-id)))
                 (setq started id))
