@@ -237,6 +237,8 @@ A page shown for the first time has its first item selected."
 
 (defun romacs-page-replace (section)
   "Have the page show SECTION in place of its section of that key, alone.
+Its items are values: one that was changed in place is not drawn again, so what
+an item says now takes a new one.
 Nothing happens before `romacs-page-show', or once another text took the
 page's place (`romacs-page-shown-p'): show the whole page then."
   (romacs-page--change (romacs-page--drawn section) (romacs-page-section-key section)))
@@ -454,12 +456,16 @@ point's own under nil."
 
 (defun romacs-page-view (window)
   "Where WINDOW shows this page, for `romacs-page-view-back': its start, and
-point or, where that is on no item, the one selected by it."
+point or, where that is on no item, the one selected by it.
+If it shows another buffer, where it did last, or nil if it never did."
   (cl-flet ((spot (at) (cons (romacs-page--place at) (copy-marker at))))
-    (list (spot (save-excursion
-                  (goto-char (window-point window))
-                  (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
-          (spot (window-start window)))))
+    (pcase (if (eq (window-buffer window) (current-buffer)) (list (window-start window) (window-point window))
+             (cdr (assq (current-buffer) (window-prev-buffers window))))
+      (`(,start ,point . ,_)
+       (list (spot (save-excursion
+                     (goto-char point)
+                     (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
+             (spot start))))))
 
 (defun romacs-page-view-there-p (view)
   "Whether the item that VIEW (`romacs-page-view') has selected is on the page."
@@ -520,6 +526,8 @@ tells of, if its state is `running'."
 (defconst romacs-page--settings
   '((truncate-lines . nil) (truncate-partial-width-windows . nil) (word-wrap . t)
     (cursor-type . nil) (buffer-undo-list . t)
+    ;; A page is written where it differs, so a window has its place to return to.
+    (switch-to-buffer-preserve-window-point . t)
     (romacs-ui-field-reach-function . romacs-page--reach-field))
   "How a page's buffer shows its text: (VARIABLE . VALUE).")
 

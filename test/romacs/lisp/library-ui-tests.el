@@ -1044,6 +1044,83 @@ cursor is on."
         (library-ui-tests--keys "DEL")
         (should (equal (at) first))))))
 
+;; Defects: a window that shows another buffer as Home goes, or comes back, has
+;; another's item after, or the first card.
+(ert-deftest library-ui-home-is-left-by-each-window-in-its-place ()
+  (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0 :tags '("tides" "maps" "shells"))
+    (let ((other (split-window-right)))
+      (cl-flet ((at (window) (cadr (romacs-page-selected-name window)))
+                (away () (with-selected-window other (library-ui-tests--show "*scratch*")))
+                (back () (with-selected-window other (library-ui-tests--show "*Library*"))))
+        (with-selected-window other (library-ui-tests--stop "tides"))
+        (library-ui-tests--stop "maps")
+        (pcase-dolist (`(,first ,then ,last)
+                       `((,(lambda () (library-ui-tests--keys "RET")) ,#'away ,(lambda () (library-ui-tests--keys "DEL")))
+                         (,#'away ,(lambda () (library-ui-tests--keys "RET")) ,(lambda () (library-ui-tests--keys "DEL")))
+                         (,#'away ,#'ignore ,(lambda () (library-ui-tests--keys "RET" "DEL" "RET" "DEL")))
+                         (,#'away ,#'ignore ,(lambda () (library-ui-tests--keys "/ f i l m RET" "DEL")))
+                         (,#'away ,#'ignore ,(lambda () (library-ui-tests--keys "/ f i l m C-g")))))
+          (mapc #'funcall (list first then last))
+          (should (equal (at nil) '(tag . "maps")))
+          (back)
+          (should (equal (at other) '(tag . "tides")))
+          (should (equal (at nil) '(tag . "maps"))))
+        ;; Where it goes once it is back counts, not where it was.
+        (with-selected-window other (library-ui-tests--stop "shells"))
+        (away)
+        (back)
+        (should (equal (at other) '(tag . "shells")))))))
+
+;; Defect: a search given up on Home leaves a window beside an item that went
+;; meanwhile, and not at the start.
+(ert-deftest library-ui-home-starts-after-a-search-whose-item-went ()
+  (library-ui-tests--with (append (library-ui-tests--books 3 :opened 100.0 :tags '("tides" "shells"))
+                                  '(("demo:film" "Film" :type film :tags ("maps"))))
+    (let ((first (romacs-page-selected-name)))
+      (library-ui-tests--stop "maps")
+      (minibuffer-with-setup-hook
+          (lambda ()
+            (library--do "DELETE FROM items WHERE path = 'demo:film'")
+            (run-hooks 'library-refresh-hook))
+        (library-ui-tests--keys "/ C-g"))
+      (should-not (library-ui--results-p))
+      (should-not (string-search "maps" (buffer-string)))
+      (should (equal (romacs-page-selected-name) first)))))
+
+;; Defect: Home, shown again in two windows at once, says what it did before.
+(ert-deftest library-ui-home-is-read-again-in-two-windows ()
+  (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0 :tags '("tides"))
+    (split-window-right)
+    (romacs--run-window-change-functions)
+    (let ((both (current-window-configuration)) (reads 0)
+          (id (caar (library--select "SELECT id FROM items LIMIT 1"))))
+      (delete-other-windows)
+      (library-ui-tests--show "*scratch*")
+      (library--do "UPDATE items SET title = 'Book of Tides'")
+      (library-ui--heard id)
+      (cl-letf* ((read (symbol-function 'library-ui-home-read))
+                 ((symbol-function 'library-ui-home-read) (lambda () (cl-incf reads) (funcall read))))
+        (set-window-configuration both)
+        (romacs--run-window-change-functions))
+      (set-buffer "*Library*")
+      (should (length= (get-buffer-window-list) 2))
+      (should (string-search "Book of Tides" (buffer-string)))
+      (should (= reads 1)))))
+
+;; Defect: a subject on Home that others have more items than is gone, as if it
+;; had none.
+(ert-deftest library-ui-home-keeps-a-subject-others-outgrow ()
+  (library-ui-tests--with (library-ui-tests--books 2 :tags '("tides"))
+    (romacs--run-window-change-functions)
+    (library-ui-tests--stop "tides")
+    (let ((many (cl-loop for i from 1 to 410 collect (format "topic-%03d" i))))
+      (library-ui-tests--add (cl-loop for i from 1 to 3 collect `(,(format "demo:many-%d" i) "Many" :type film :tags ,many))))
+    (run-hooks 'library-refresh-hook)
+    (library-ui-tests--settle)
+    (should (equal (romacs-page-selected-name) '(tags (tag . "tides"))))
+    (library-ui-tests--keys "g")
+    (should-not (string-search "tides" (buffer-string)))))
+
 ;; Defects: what changes while Home is hidden scrolls the window of another
 ;; buffer, or takes Home to its first card.
 (ert-deftest library-ui-home-hidden-stays-where-it-was ()

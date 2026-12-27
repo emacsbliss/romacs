@@ -307,11 +307,12 @@ and others not, the field is from side to side in each."
     text))
 
 (defun romacs-page--item-on-one-line (item)
-  "ITEM, or one like it whose text and note have no line breaks."
-  (let ((text (romacs-page--one-line (romacs-page-item-text item))) (note (romacs-page--one-line (romacs-page-item-note item))))
-    (if (and (eq text (romacs-page-item-text item)) (eq note (romacs-page-item-note item))) item
+  "ITEM, or one like it whose icon, text and note have no line breaks."
+  (pcase-let* (((cl-struct romacs-page-item icon text note) item)
+               (was (list icon text note)) (now (mapcar #'romacs-page--one-line was)))
+    (if (cl-every #'eq was now) item
       (let ((line (copy-sequence item)))
-        (setf (romacs-page-item-text line) text (romacs-page-item-note line) note)
+        (cl-psetf (romacs-page-item-icon line) (car now) (romacs-page-item-text line) (cadr now) (romacs-page-item-note line) (caddr now))
         line))))
 
 (defun romacs-page--heading (section)

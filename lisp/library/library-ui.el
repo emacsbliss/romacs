@@ -69,12 +69,14 @@ Over many results it shows it."
   "What a Library screen shows: Home, or RESULTS of the search TEXT.
 QUERY is TEXT parsed, SOURCE its rows and STORED how many there are, if that
 is counted.  FACTS are Home's, read once until something changes, and LEFT is
-where its windows were (`library-ui-home-places') as it was left for results.
+where windows stand on it (`library-ui-home-places') since it was left for
+results, each until it shows Home again.
 AT is where the cursor is in TEXT while that is typed.  PREVIEW is t to tell of
 the selected item, `few' under a few results alone, or nil."
   results (text "") query source stored facts left at (preview (and library-ui-preview 'few)))
 
 (defvar-local library-ui--now nil "What this screen shows, a `library-ui--screen'.")
+(defvar-local library-ui--hidden t "Whether no window shows it, or did since it was drawn last.")
 (defvar-local library-ui--headed nil
   "How long the head over the results is, and what it was drawn of last; or nil.")
 (defvar-local library-ui--most nil
@@ -100,8 +102,8 @@ unless they are to be read again and SORTED, the most used first."
   (= (plist-get (library-ui--facts) :total) 0))
 
 (defun library-ui--places ()
-  "Where each window is, for `library-ui--draw' to put it back."
-  (if (library-ui--results-p) (romacs-list-rows-spots) (library-ui-home-places)))
+  "Where each window is, for `library-ui--draw' to have it there."
+  (if (library-ui--results-p) (romacs-list-rows-spots) 'here))
 
 (defun library-ui--draw (&optional places)
   "Draw the screen, its windows at PLACES or, without any, at the start.
@@ -130,17 +132,18 @@ Return nil if it is one already."
     (let ((inhibit-read-only t)) (with-silent-modifications (erase-buffer)))))
 
 (defun library-ui--draw-home (places)
-  "Draw Home, its windows at PLACES, or on the card of an item, its id.
-What is as it was is not touched, and has the windows where they are.  After
-results one whose item is gone is at the start."
+  "Draw Home, its windows at PLACES: `here', as they are, `left', as they were
+as it was left, or the start, or from there the card of an item, its id."
   (library-ui--tell nil)
   (library-ui-search-counted nil (library-ui-width) "")
-  (let ((entered (library-ui--enter-home)))
+  (let ((entered (library-ui--enter-home)) (put (library-ui-home-put)))
     (romacs-page-show (library-ui-home-page (library-ui--facts)))
-    (when (and entered (consp places)) (setq places (library-ui-home-places-now places)))
-    (unless (and (not entered) (or (eq places 'hidden) (and (consp places) (seq-every-p #'cdr places)))) (library-ui-home-start)))
-  (cond ((stringp places) (romacs-page-goto-from (romacs-page-places) 'continue (cons 'card places)))
-        ((consp places) (library-ui-home-go-back places))))
+    (cl-symbol-macrolet ((left (library-ui--screen-left library-ui--now)))
+      (cond ((and (eq places 'here) (not entered)) (library-ui-home-start put))
+            ((and (eq places 'left) left (get-buffer-window nil t)) (setf left (library-ui-home-go-back left t)))
+            (t (library-ui-home-start (library-ui-home-windows))
+               (setf left (library-ui-home-away left))))))
+  (when (stringp places) (romacs-page-goto-from (romacs-page-places) 'continue (cons 'card places))))
 
 (defun library-ui--draw-results (places)
   "Draw what the search finds now, its windows at PLACES."
@@ -185,10 +188,10 @@ were of TEXT's results."
 
 (defun library-ui--show (results &optional text places)
   "Show RESULTS of the search TEXT, or Home when nil, from the start or, of
-Home, its windows at PLACES."
+Home, its windows at PLACES (`library-ui--draw-home')."
   (romacs-desktop-view-claim)
   (when (and results (not (library-ui--results-p)))
-    (setf (library-ui--screen-left library-ui--now) (library-ui-home-places)))
+    (setf (library-ui--screen-left library-ui--now) (library-ui-home-places (library-ui--screen-left library-ui--now))))
   (setf (library-ui--screen-results library-ui--now) results
         (library-ui--screen-text library-ui--now) (or text ""))
   (unless results (library-ui--facts t))
@@ -237,9 +240,13 @@ and sorted if that is `sorted'."
 
 (defun library-ui--shown-again ()
   "Bring the screen up to date in a window that shows it again.  Home is opened
-anew, unless another window has it: its text is for both."
-  (cond ((library-ui--results-p) (library-ui--redraw t))
-        ((not (cdr (get-buffer-window-list nil nil t))) (library-ui--redraw 'sorted))))
+anew, unless another window has it: its text is for both.  The window is where
+it was if Home was left since."
+  (let ((hidden (prog1 library-ui--hidden (setq library-ui--hidden nil))))
+    (cond ((library-ui--results-p) (library-ui--redraw t))
+          (hidden (library-ui--redraw 'sorted))))
+  (unless (library-ui--results-p)
+    (cl-callf library-ui-home-go-back (library-ui--screen-left library-ui--now))))
 
 ;;;; What is selected
 
@@ -366,6 +373,7 @@ typed over this screen in another window, that is what it shows."
   (library-ui--read-back)
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
         (places (library-ui--places)) (done nil))
+    (unless (library-ui--results-p) (setq places 'left) (cl-callf library-ui-home-places (library-ui--screen-left before)))
     (cl-flet ((there (function)
                 (lambda (&rest arguments)
                   (when (buffer-live-p screen) (with-current-buffer screen (apply function arguments))))))
@@ -379,13 +387,12 @@ typed over this screen in another window, that is what it shows."
                                                   (there #'library-ui--typed) (there #'library-ui--placeholder)))))
                (unless (equal text (string-trim (library-ui--screen-text before))) (setq done text)))))
         (unless done (funcall (there #'library-ui--back) before places))
-        (when done (funcall (there #'library-ui--kept) done (unless (library-ui--screen-results before) places)))
+        (when done (funcall (there #'library-ui--kept) done (library-ui--screen-left before)))
         (funcall (there #'romacs-ui-field-tell-again))))))
 
 (defun library-ui--kept (text left)
-  "Show what TEXT, typed to its end, finds, LEFT being where Home was left for
-it, if it was."
-  (when left (setf (library-ui--screen-left library-ui--now) left))
+  "Show what TEXT, typed to its end, finds, windows standing on Home at LEFT."
+  (setf (library-ui--screen-left library-ui--now) left)
   (library-ui--typed text nil))
 
 (defun library-ui--back (before places)
@@ -400,7 +407,7 @@ a restart brought back, if that is still to be shown."
   "Show the Library's Home: from results each window as it was left, on the item
 that was opened, and else from the start."
   (interactive nil library-ui-mode)
-  (library-ui--show nil nil (and (library-ui--results-p) (library-ui--screen-left library-ui--now))))
+  (library-ui--show nil nil (and (library-ui--results-p) 'left)))
 
 ;;;; Acting
 
@@ -621,7 +628,7 @@ closed."
 
 (defun library-ui--unshown ()
   "Leave nothing of this screen that its window, or any, shows no more."
-  (cond ((not (get-buffer-window nil t)) (library-ui--tell nil))
+  (cond ((not (get-buffer-window nil t)) (setq library-ui--hidden t) (library-ui--tell nil))
         ((when-let* ((window (library-ui-preview-over))) (not (and (window-live-p window) (eq (window-buffer window) (current-buffer)))))
          (setq library-ui--told nil)
          (library-ui-preview-hide))))

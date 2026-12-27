@@ -44,18 +44,23 @@
             :items (library-continue library-ui-continue-limit)
             :manuals (with-memoization library-ui-home--manuals (romacs-manual-contents))))))
 
-(defun library-ui-home--as-shown (counts key items)
-  "COUNTS, (NAME . COUNT) each, those that ITEMS has in the section KEY first,
-in their order there."
-  (let ((shown (cl-loop for (section (_ . name)) in items when (and name (eq section key)) collect name)))
-    (append (delq nil (mapcar (lambda (name) (assoc name counts)) shown))
-            (seq-remove (lambda (counted) (member (car counted) shown)) counts))))
+(defun library-ui-home--shown (key items)
+  "The names that ITEMS has in the section KEY, in their order there."
+  (cl-loop for (section (_ . name)) in items when (and name (eq section key)) collect name))
+
+(defun library-ui-home--as-shown (counts names)
+  "COUNTS, (NAME . COUNT) each, those of NAMES first, in their order there."
+  (append (delq nil (mapcar (lambda (name) (assoc name counts)) names))
+          (seq-remove (lambda (counted) (member (car counted) names)) counts)))
 
 (defun library-ui-home-as-shown (facts items)
   "FACTS with the names in the order of ITEMS, `romacs-page-items''s of Home.
-A new one comes after them: nothing moves as a count changes."
+A new one comes after them: nothing moves as a count changes.  Nor does a tag
+leave that others have come to be more used than."
   (cl-loop for (fact key) in '((:types types) (:tags tags) (:sources sources))
-           do (setq facts (plist-put facts fact (library-ui-home--as-shown (plist-get facts fact) key items)))
+           for names = (library-ui-home--shown key items) for counts = (plist-get facts fact)
+           for unread = (and (eq key 'tags) (seq-remove (lambda (name) (assoc name counts)) names))
+           do (setq facts (plist-put facts fact (library-ui-home--as-shown (append counts (library-count-tagged unread)) names)))
            finally return facts))
 
 ;;;; What is on it
@@ -144,40 +149,54 @@ places of the COUNT there are, or nil without any.  FIELD and HELP are
 
 ;;;; Where its windows are
 
-(defun library-ui-home-start ()
-  "Show Home from its top in each window, the first card selected or, without
-one, the first item there is."
-  (romacs-page-first)
-  (when-let* ((card (seq-find (lambda (item) (eq (car item) 'continue)) (romacs-page-items)))) (romacs-page-goto 'continue (cadr card)))
+(defun library-ui-home-windows ()
+  "The windows showing Home, or (nil), for point alone, if none does."
+  (or (get-buffer-window-list nil nil t) '(nil)))
+
+(defun library-ui-home-start (windows)
+  "Show Home from its top in WINDOWS (`library-ui-home-windows'), the first card
+selected or, without one, the first item there is."
+  (let ((card (seq-find (lambda (item) (eq (car item) 'continue)) (romacs-page-items))))
+    (dolist (window windows)
+      (save-selected-window
+        (when window (select-window window t))
+        (romacs-page-first)
+        (when card (romacs-page-goto 'continue (cadr card)))))))
+
+(defun library-ui-home-put ()
+  "Those of `library-ui-home-windows' at the first of an empty Library's manuals:
+point was put there, and goes to the start once there are items."
+  (when-let* (((text-property-any (point-min) (point-max) 'romacs-page-section 'empty))
+              (first (seq-find (lambda (item) (eq (car item) 'manuals)) (romacs-page-items))))
+    (seq-filter (lambda (window) (equal (romacs-page-selected-name window) (take 2 first))) (library-ui-home-windows))))
+
+(defun library-ui-home-away (places)
+  "Those of PLACES (`library-ui-home-places') whose window shows another buffer."
+  (seq-filter (pcase-lambda (`(,window . ,_)) (and (window-live-p window) (not (eq (window-buffer window) (current-buffer))))) places))
+
+(defun library-ui-home-places (left)
+  "Where each window stands on Home, which is about to go: ((WINDOW . VIEW) ...),
+`romacs-page-view''s, or nil for the start.  Those showing Home come first.  One
+that shows another buffer stands where it was, or where LEFT, of the last time
+Home went, has it: it did not come back since."
+  (let ((shown (get-buffer-window-list nil nil t)) (put (library-ui-home-put)) (away (library-ui-home-away left)))
+    (append (mapcar (lambda (window) (cons window (unless (memq window put) (romacs-page-view window)))) shown)
+            away
+            (cl-loop for window in (mapcan (lambda (frame) (window-list frame 'no-minibuffer)) (frame-list))
+                     for view = (unless (or (memq window shown) (assq window away)) (romacs-page-view window))
+                     when view collect (cons window view)))))
+
+(defun library-ui-home-go-back (places &optional all)
+  "Put each window that shows Home where it stands in PLACES
+\(`library-ui-home-places'), by its item, or at the start if that is gone.
+One that PLACES does not know stays or, to have ALL go back, is where the first
+of them is, which it was split from.  Return PLACES without those."
   (dolist (window (get-buffer-window-list nil nil t))
-    (set-window-point window (point))
-    (romacs-page-from-top window)))
-
-(defun library-ui-home-places ()
-  "Where each window showing Home is: ((WINDOW . VIEW) ...), `romacs-page-view''s,
-or `hidden' if none does.
-VIEW is nil at the first of an empty Library's manuals: point was put there, and
-goes elsewhere once there are items.  So is all of it where that is hidden."
-  (let ((put (and (text-property-any (point-min) (point-max) 'romacs-page-section 'empty)
-                  (seq-find (lambda (item) (eq (car item) 'manuals)) (romacs-page-items)))))
-    (cl-flet ((put-p (window) (and put (equal (romacs-page-selected-name window) (take 2 put)))))
-      (if-let* ((windows (get-buffer-window-list nil nil t)))
-          (mapcar (lambda (window) (cons window (unless (put-p window) (romacs-page-view window)))) windows)
-        (unless (put-p nil) 'hidden)))))
-
-(defun library-ui-home-places-now (places)
-  "PLACES, of when Home was left, for the windows it has now: a new one is where
-the one it was left from was.  Those whose item is gone have none."
-  (cl-loop for window in (get-buffer-window-list nil nil t)
-           for view = (cdr (or (assq window places) (car places)))
-           when (romacs-page-view-there-p view) collect (cons window view)))
-
-(defun library-ui-home-go-back (places)
-  "Put the windows of PLACES, `library-ui-home-places'', back."
-  (pcase-dolist (`(,window . ,view) places)
-    (when (and view (window-live-p window) (eq (window-buffer window) (current-buffer)))
-      (romacs-page-view-back window view)
-      (when (eq window (selected-window)) (goto-char (window-point window))))))
+    (when-let* ((place (or (assq window places) (and all (car places)))))
+      (if (not (romacs-page-view-there-p (cdr place))) (library-ui-home-start (list window))
+        (romacs-page-view-back window (cdr place))
+        (when (eq window (selected-window)) (goto-char (window-point window))))))
+  (library-ui-home-away places))
 
 (provide 'library-ui-home)
 ;;; library-ui-home.el ends here

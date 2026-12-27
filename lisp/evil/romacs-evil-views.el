@@ -11,7 +11,8 @@
 ;; Excluded surfaces: agent transcripts (`romacs-agent-log-mode',
 ;; `romacs-agent-history-mode'), composers, terminals (`romacs-term-mode'),
 ;; prompts (`romacs-input-mode', `romacs-agent-ask-mode'), the landing
-;; screen, editable buffers (`wdired-mode', `occur-edit-mode',
+;; screen (without Evil, it has `romacs-evil-views-page-map' after its own
+;; letters), editable buffers (`wdired-mode', `occur-edit-mode',
 ;; `grep-edit-mode', `xref-edit-mode', `diff-mode', or any writable
 ;; buffer), and sensitive action surfaces such as Gnosis study buffers.
 ;;

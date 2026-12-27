@@ -132,9 +132,9 @@ MARK is the bar of a row in a card, or whether another is outlined."
 ;; of it, one with no name.
 (ert-deftest romacs-page-has-one-line-for-an-item ()
   (dolist (kind '(field chips cards links rows))
-    (cl-flet ((page (text note) (list (romacs-page-section kind "Kind" kind (list (romacs-page-item 1 text :note note :help "What it is"))))))
-      (let ((plain (romacs-page-tests--with (page "Two lines" "1 2") (buffer-string))))
-        (should (equal-including-properties plain (romacs-page-tests--with (page "Two\r\n\tlines\n" "1\u20282") (buffer-string))))))))
+    (cl-flet ((page (text note icon) (list (romacs-page-section kind "Kind" kind (list (romacs-page-item 1 text :note note :icon icon :help "What it is"))))))
+      (let ((plain (romacs-page-tests--with (page "Two lines" "1 2" "*") (buffer-string))))
+        (should (equal-including-properties plain (romacs-page-tests--with (page "Two\r\n\tlines\n" "1\u20282" "*\n") (buffer-string))))))))
 
 ;; Defect: a page drawn anew for one number.
 (ert-deftest romacs-page-writes-only-what-differs ()
