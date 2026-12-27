@@ -1,11 +1,14 @@
 """tools/compat: the comparison and the ERT protocol reading."""
 import copy
+import io
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
@@ -166,6 +169,31 @@ class PlanTest(unittest.TestCase):
 
 
 class OutcomesTest(unittest.TestCase):
+    def test_bad_mail_override_refuses_mail_but_runs_other_files_without_it(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        mail, other = home / 'romacs-mail-e2e-tests.el', home / 'other-tests.el'
+        for suite in (mail, other):
+            suite.write_text('(ert-deftest a () (should t))')
+        host, ran = home / 'romacs-vm-gui', home / 'ran'
+        host.write_text(f"""#!/bin/sh
+case "$*" in *--world-build*) exit 1;; esac
+echo "${{ROMACS_MAIL_PROGRAM-unset}}" >> '{ran}'
+exit 1
+""")
+        host.chmod(0o700)
+        (home / 'romacs-mail').symlink_to(host)
+        bad = str(home / 'missing/../romacs-mail')
+        units = {'isolated': {'tests': [str(mail), str(other)]}}
+        with (patch.dict(os.environ, ROMACS_MAIL_PROGRAM=bad), patch.object(compat_ert, 'modules', return_value={}),
+              patch('sys.stdout', io.StringIO()), patch('sys.stderr', io.StringIO()) as errors):
+            record = compat_ert.run(host, ROOT, units, home, 1, 20, home / 'store', print, only=units)
+        result = record['files'][str(mail)]
+        self.assertEqual(result['status'], 'incomplete')
+        self.assertIn(bad, result['reason'])
+        self.assertIn('; fix:', result['reason'])
+        self.assertIn(result['reason'], errors.getvalue())
+        self.assertEqual(ran.read_text().splitlines(), ['unset'])
+
     def test_protocol_rows_and_missing_results(self):
         output = '\n'.join([
             'noise',

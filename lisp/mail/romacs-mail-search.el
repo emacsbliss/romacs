@@ -331,7 +331,7 @@ An older mail that comes gives a thread another name."
 (defun romacs-mail-search--keep-place (window)
   "Keep WINDOW's place here (`romacs-mail-point-keep-function') by the mail there:
 an index that replaces this one gives its thread's number to another."
-  (let ((name (romacs-mail-point-name window)))
+  (let ((name (if (romacs-list-pending-p window) (romacs-mail-point-saved window) (romacs-mail-point-name window))))
     (romacs-list-rows-keep-place
      window (lambda (spot)
               (pcase-let ((`(,db ,_ ,_ ,_ ,_ ,_ ,thread) romacs-mail-search--shown))
@@ -391,9 +391,10 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
     (when (and had-view romacs-mail-search--source)
       (romacs-list-rows-show romacs-mail-search--source))
     (if (and (romacs-mail-search-state-settled-p wanting) (not (romacs-mail-search-state-partial wanting)))
-        (romacs-mail-search--become (romacs-mail-search-state-taken wanting))
-      (romacs-mail-search--run whole filter))
-    (romacs-mail-view-await "search")))
+        (progn (romacs-mail-search--become (romacs-mail-search-state-taken wanting))
+               (romacs-mail-point-chosen))
+      (romacs-mail-search--run whole filter)
+      (romacs-mail-view-await "search"))))
 
 (defun romacs-mail-search--say (typing minibuffer)
   "Say beside what is typed in MINIBUFFER what TYPING has for it: what its

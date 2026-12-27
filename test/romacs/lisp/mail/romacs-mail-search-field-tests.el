@@ -290,6 +290,8 @@ deletes that mail or, with SAID, first says that it is another's turn."
 ;; Red when the daemon works on for a search that nobody waits for any more.
 (ert-deftest romacs-mail-search-field-given-up-is-cancelled ()
   (romacs-mail-search-field-tests--with 30
+    ;; A daemon that does not know `cancel' is sent none.
+    (should (romacs-mail-find-capable-p "cancel"))
     (dolist (keys '("s boats C-g" "s boats C-a C-k <f6> C-g"))
       (let ((sent nil) (emptied nil) (send (symbol-function 'romacs-agent-rpc-send)))
         (cl-letf (((symbol-function 'romacs-agent-rpc-send)
