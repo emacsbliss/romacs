@@ -288,6 +288,11 @@ some sources give none, it is found as rows come."
 again in another session, or nil."
   (romacs-list-rows--spot (get-buffer-window nil t)))
 
+(defun romacs-list-rows-view ()
+  "The current list's view, its row filter, for `romacs-list-rows-show' to
+show another source the same way."
+  romacs-list-rows--view)
+
 (defun romacs-list-rows-at-first-p ()
   "Whether the list's window, or point without one, is on its first row."
   (and (not (plist-get romacs-list-rows--ends :less))

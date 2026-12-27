@@ -412,7 +412,8 @@ FEED is BUFFER's listing; dropped once it is not."
 
 (defun vc-log-graph-refresh (&optional keep)
   "List the log's commits anew, from one new backend listing; with KEEP,
-each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot')."
+each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot').
+The row filter stays."
   (interactive nil vc-log-graph-mode)
   (unless (romacs-desktop-view-refill) (vc-log-graph--list keep)))
 
@@ -431,7 +432,7 @@ each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot')."
                            (vc-log-graph--current buffer feed #'vc-log-graph--arrived)
                            (vc-log-graph--current buffer feed #'vc-log-graph--ended))
           vc-log-graph--stops)
-    (romacs-list-rows-show (vc-log-graph-source feed) nil keep)))
+    (romacs-list-rows-show (vc-log-graph-source feed) (romacs-list-rows-view) keep)))
 
 ;;; Commands
 

@@ -630,6 +630,21 @@ commit, its place is the newest."
           (goto-char (window-point))
           (should (string-search at (buffer-substring (pos-bol) (pos-eol)))))))))
 
+(ert-deftest vc-log-graph-asked-for-again-keeps-its-filter ()
+  (vc-log-graph-tests--with-repo
+    (dolist (subject '("keep one" "other" "keep two"))
+      (vc-log-graph-tests--commit root "a.txt" subject subject))
+    (vc-log-graph-tests--in-log (save-window-excursion (vc-log-graph-show root nil "head"))
+      (romacs-list-rows--filter "keep" nil)
+      (vc-log-graph-tests--settle log)
+      (should-not (string-search "other" (buffer-string)))
+      (vc-log-graph-tests--commit root "a.txt" "3" "keep three")
+      (vc-log-graph-show root nil "head")
+      (vc-log-graph-tests--settle log)
+      (should (string-search "keep three" (buffer-string)))
+      (should (string-search "keep one" (buffer-string)))
+      (should-not (string-search "other" (buffer-string))))))
+
 (ert-deftest vc-log-graph-goes-to-the-end-once-read ()
   (vc-log-graph-tests--with-repo
     (dotimes (i 120) (vc-log-graph-tests--commit root "a.txt" (format "%d\n" i) (format "commit %d" i)))
