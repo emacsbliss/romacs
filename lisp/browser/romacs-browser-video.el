@@ -338,14 +338,13 @@ embedded player frame and current page extractors."
   "Return a download target from SNAP, or nil to let the user choose.
 Prefer a matched media request.  A lone transfer needs no player event.
 Only an explicit download can try the current page after a URL change."
-  (let* ((match (plist-get (romacs-browser-video--resolve-playing snap) :source))
-         (requests (romacs-browser-video--dedup-by-url (plist-get snap :sources))))
-    (cond ((and match (not (romacs-browser-video--source-route match nil))) match)
-          ((cdr requests) nil)
-          ((and requests match) nil)
-          (requests (car requests))
+  (let ((playing (length (plist-get snap :playing)))
+        (match (plist-get (romacs-browser-video--resolve-playing snap) :source))
+        (requests (romacs-browser-video--dedup-by-url (plist-get snap :sources))))
+    (cond ((> playing 1) nil)
+          ((and match (not (romacs-browser-video--source-route match))) match)
+          (requests (and (zerop playing) (not (cdr requests)) (car requests)))
           (match match)
-          ((> (length (plist-get snap :playing)) 1) nil)
           (t (list :kind "page" :url (plist-get snap :url))))))
 
 ;;;###autoload
@@ -564,9 +563,9 @@ Only an explicit download can try the current page after a URL change."
                (not (equal romacs-browser-video--notified (cons page doc)))
                (romacs-browser-video--notices-p before-url)
                (romacs-browser-video--live-state page before-url doc)
-               (or (seq-some (lambda (s) (romacs-browser-video--parse-http (plist-get s :url)))
-                             (plist-get snap :sources))
-                   (plist-get (romacs-browser-video--resolve-playing snap) :source)))
+               (or (> (length (plist-get snap :playing)) 0)
+                   (seq-some (lambda (s) (romacs-browser-video--parse-http (plist-get s :url)))
+                             (plist-get snap :sources))))
       (setq romacs-browser-video--notified (cons page doc))
       (message "%s" (concat (propertize "Media source detected" 'face 'success)
                             (substitute-command-keys "\nDownload  \\[romacs-browser-video-download]"))))))

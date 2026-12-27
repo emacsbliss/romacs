@@ -249,6 +249,18 @@
           (should (equal (car starts) (list romacs-browser-page "http://127.0.0.1:8080/b.mp4?tok=BBB" "Clip" "136")))
           (should (equal hists '((t . nil) (t . nil))))
           (should (equal minibuffer-history '("kept")))
+          ;; A preload unrelated to the playing frames must go through the picker.
+          (setq starts nil probe-args nil hists nil
+                cur-snap (lambda ()
+                           (list :url cur-url :document cur-doc
+                                 :sources [(:frame "ad" :url "https://cdn.example/ad.mp4" :kind "video")]
+                                 :playing [(:frame "f1" :url "blob:https://example.org/a" :main t)
+                                           (:frame "f2" :url "blob:https://embed.example/b"
+                                            :frameUrl "https://embed.example/b")])))
+          (romacs-browser-video-download)
+          (should-not starts)
+          (should hists)
+          (funcall cb nil)
           ;; C-c C-v d falls back to main page via 'page for single playing blob without manifest.
           (setq cur-url "https://www.youtube.com/watch?v=abc" starts nil probe-args nil
                 cur-snap (lambda ()
@@ -435,7 +447,10 @@
           (should (eq (get-text-property 0 'face (car msgs)) 'success))
           (should (string-search "C-c C-v d" (car msgs)))
           (should-not (string-search "secret" (car msgs)))
-          (setq cur-snap (plist-put cur-snap :document 2))
+          ;; A changed watch URL still offers an explicit page download.
+          (setq cur-snap (list :url cur-url :document 2 :sources []
+                               :playing [(:frame "f" :main t :url "blob:https://media.example/1"
+                                          :locationChanged t)]))
           (romacs-browser-video--poll-buffer b1)
           (should (= (length msgs) 2))
           (setq cur-snap (plist-put cur-snap :document 3)
