@@ -32,8 +32,8 @@
 
 (defvar org-romacs-engine--read-only-cache-map)
 
-(declare-function org-element-begin "org-element-ast" (node))
-(declare-function org-element-end "org-element-ast" (node))
+(declare-function org-element-begin "org-element" (node))
+(declare-function org-element-end "org-element" (node))
 (declare-function org-inlinetask-remove-END-maybe "org-inlinetask" ())
 
 (defgroup org-refile nil
