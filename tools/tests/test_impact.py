@@ -407,7 +407,7 @@ class Select(unittest.TestCase):
         lint = (ROOT / 'crates/romacs-vm-test-build/tests/host_boundary_lint.rs').read_text()
         crates = re.findall(r'"(crates/[^"]+)"', lint.partition('const CRATES')[2].partition('];')[0])
         self.assertIn('crates/romacs-vm', crates)
-        for crate in [*crates, 'crates/romacs-vm-test-build']:
+        for crate in [*crates, 'crates/romacs-vm-test-build', 'crates/romacs-brand']:
             self.assertTrue(impact.source_rules_needed([f'{crate}/src/lib.rs']), crate)
         self.assertFalse(impact.source_rules_needed(['crates/romacs-vm/AGENTS.md', 'crates/romacs-vm-gui/src/main.rs',
                                                      'lisp/vm/x.el', 'doc/testing.md']))
