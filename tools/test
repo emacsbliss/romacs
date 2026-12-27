@@ -392,7 +392,7 @@ def slow_tests():
 
 def quick_filter(rust, paths):
     """Keep the headless tests of bootstrap Lisp even on a Lisp-only edit."""
-    selected = [f'({term})' for term in ([rust] if rust else []) + impact.bootstrap_tests(paths)]
+    selected = [f'({term})' for term in (*([rust] if rust else ()), *impact.bootstrap_tests(paths))]
     if not selected:
         return ''
     return ' + '.join([f"(({' + '.join(selected)}) - group(graphics) - ({slow_tests()}))", *owned(paths)])

@@ -69,8 +69,8 @@ AGENT_HOST = 'romacs-agent-host'
 CLEAR_SOCKETS = '--clear-sockets'
 CLEARING_SUITES = frozenset(('romacs-agent-marks-reap-tests.el',))
 COMPANION_SUITES = {program: frozenset(f'romacs-agent-{name}-tests.el' for name in names) for program, names in (
-    (AGENT_HOST, ('dead-host', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
-    ('romacs-mcp', ('dead-host', 'launch', 'refusals', 'relay', 'results')))}
+    (AGENT_HOST, ('dead-host', 'dead-peer', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
+    ('romacs-mcp', ('dead-host', 'dead-peer', 'launch', 'refusals', 'relay', 'results')))}
 STORAGE_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
 STORAGE_SAID = tuple(re.compile(f'^.*{words}.*$', re.IGNORECASE | re.MULTILINE)
                      for words in ('no space left on device', 'disk quota exceeded'))
