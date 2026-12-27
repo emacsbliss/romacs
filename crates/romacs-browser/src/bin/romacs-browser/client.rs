@@ -19,11 +19,12 @@ use crate::{adblock_cef, state};
 /// The client of the page called PAGE.
 pub fn client(
     page: u64,
+    private: bool,
     blocker: Arc<ArcSwap<BlockerState>>,
     page_host: Arc<ArcSwap<String>>,
     blocked_count: Arc<AtomicU64>,
 ) -> Client {
-    PageClient::new(page, blocker, page_host, blocked_count)
+    PageClient::new(page, private, blocker, page_host, blocked_count)
 }
 
 /// A `DevTools` observer for PAGE's calls.
@@ -83,6 +84,7 @@ wrap_task! {
 wrap_client! {
     struct PageClient {
         page: u64,
+        private: bool,
         blocker: Arc<ArcSwap<BlockerState>>,
         page_host: Arc<ArcSwap<String>>,
         blocked_count: Arc<AtomicU64>,
@@ -95,7 +97,7 @@ wrap_client! {
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> { Some(crate::dialogs::scripts(self.page)) }
         fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::dialogs::files(self.page)) }
         fn permission_handler(&self) -> Option<PermissionHandler> { Some(crate::dialogs::permissions(self.page)) }
-        fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::handler(self.page)) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::handler(self.page, self.private)) }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(Requests::new(
                 self.page,

@@ -264,7 +264,7 @@ fn open(page: u64, url: &str, viewport: Viewport, hidden: bool, load: u32, profi
         Profile::Private(context) => Some(context.as_ref().clone()),
     };
     let (window, settings) = windowless(painting);
-    let mut page_client = client::client(page, blocker_state, page_host, blocked_count);
+    let mut page_client = client::client(page, context.is_some(), blocker_state, page_host, blocked_count);
     let open_url = if bootstrap { "about:blank" } else { url };
     let made = cef::browser_host_create_browser_sync(
         Some(&window), Some(&mut page_client), Some(&CefString::from(open_url)), Some(&settings), None, context.as_mut(),
