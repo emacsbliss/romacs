@@ -2,7 +2,7 @@ use crate::test_world::{Boot, editor, session};
 use crate::native::Held;
 use super::*;
 
-pub(super) fn root_key(emacs_frame_id: u64, ch: char) -> InputEvent {
+fn root_key(emacs_frame_id: u64, ch: char) -> InputEvent {
     use romacs_display_runtime::host_types::FrontendKey;
     InputEvent::Key { key: FrontendKey::Character(ch), modifiers: 0, pressed: true, emacs_frame_id }
 }
@@ -226,11 +226,8 @@ fn a_dismissed_launch_finishes_once_even_if_reopening_it_fails() {
     let settled = Count::default();
     let count = settled.clone();
     shared.after_paint = Some(Box::new(move || count.set(count.get() + 1)));
-    shared.server = Some(ServerWindow { state: ServerState::Closing, size: (800, 600), title: String::new() });
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: String::new() });
     let input = crossbeam_channel::never();
-    shared.finish_launch(&input).unwrap();
-    assert_eq!((settled.get(), replies.get()), (0, 0), "Lisp may still end the session");
-    assert!(shared.take_launch_close());
     let (tx, rx) = crossbeam_channel::bounded(1);
     shared.open_server(1, rx);
     shared.finish_launch(&input).unwrap();

@@ -96,8 +96,6 @@ pub struct ServerWindow {
 pub enum ServerState {
     Starting { frame: bool },
     Hidden,
-    /// Already retired by the renderer. Its queued close still belongs to Lisp.
-    Closing,
     Opening { root: u64, ready: crate::Opening, watched: bool },
     Shown,
 }
@@ -240,7 +238,7 @@ impl Shared {
 
     /// Whether a window has been requested, including one still opening.
     pub fn window_shown(&self) -> bool {
-        self.server.as_ref().is_none_or(|server| !matches!(server.state, ServerState::Hidden | ServerState::Closing | ServerState::Starting { frame: false }))
+        self.server.as_ref().is_none_or(|server| !matches!(server.state, ServerState::Hidden | ServerState::Starting { frame: false }))
     }
 }
 
@@ -454,10 +452,7 @@ enum Next { Closed, Event(InputEvent), Wait }
 /// at once (Lisp may catch the first `quit` and prompt again; that prompt must
 /// not wait on a channel no window feeds any more).
 fn next_queued(shared: &mut Shared) -> Next {
-    // Lisp can read the retired launch's close before the loop does. It
-    // then names no frame, since init may have replaced the launch's.
-    if shared.closed || shared.take_first_close() {
-        shared.closed = true;
+    if shared.closed {
         return Next::Closed;
     }
     match shared.pending.pop_front() {

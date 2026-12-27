@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 pub(super) enum Window {
     Opening(Opening),
     Ready,
-    /// A server lost its launch window. Lisp still owns the queued close.
+    /// A server lost its launch window. Lisp still answers the close, before
+    /// any other input.
     Closed,
     Unavailable,
     /// Windowless, or handed over to the command loop.
@@ -30,8 +31,8 @@ pub(super) fn closes_launch(event: &InputEvent) -> bool {
     prompt::closes(event) && crate::native::event_root(event) == Some(romacs_display_runtime::paint_host::INITIAL_FRAME)
 }
 
-// Keep the close in arrival order for the server's Lisp policy after
-// listen. An application quit, or a standalone close, ends startup.
+// A server's Lisp policy answers the close after listen. An application
+// quit, or a standalone close, ends startup.
 fn stop(event: &InputEvent, server: bool, closed: &mut bool) -> bool {
     if prompt::application_quit(event) { return true; }
     if !server { return prompt::closes(event); }
@@ -77,6 +78,7 @@ fn wait(reply: &Opening, host: &mut prompt::Shared, input: &Receiver<InputEvent>
         }
         // Only the renderer can certify that driver work has stopped.
         if retired && closed {
+            host.pending.retain(|event| !closes_launch(event));
             host.closed = true;
             return Ok(Window::Closed);
         }

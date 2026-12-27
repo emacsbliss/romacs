@@ -75,9 +75,10 @@ pub(super) fn evaluate(
             return Ok(exit::Exit::new("window-closed-during-startup", "", 0));
         };
         lisp::listen(&mut vm, host, &options.server, size)?;
+        let launch_closed = matches!(evaluator.early_window, launch::Window::Closed);
         let commands = session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?;
         if let Some(hook) = &evaluator.quit { hook.enter_command_loop(); }
-        commands.run(&mut vm)
+        commands.run(&mut vm, launch_closed)
     });
     // A failed paint can beat the end of the input stream and even the
     // render loop's return. The command receiver is already gone then.
@@ -155,7 +156,7 @@ impl<'a> Session<'a> {
         let framed = matches!(early_window, launch::Window::Ready | launch::Window::Closed);
         match early_window {
             launch::Window::Ready => host.borrow_mut().begin_window(prompt::ServerState::Shown),
-            launch::Window::Closed => host.borrow_mut().begin_window(prompt::ServerState::Closing),
+            launch::Window::Closed => host.borrow_mut().begin_window(prompt::ServerState::Hidden),
             _ => {}
         }
         *early_window = launch::Window::Session;

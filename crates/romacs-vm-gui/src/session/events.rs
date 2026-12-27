@@ -34,10 +34,16 @@ impl Drop for CommandLoop<'_> {
 }
 
 impl CommandLoop<'_> {
-    pub(super) fn run(mut self, vm: &mut Vm) -> Result<exit::Exit, String> {
-        let closed = self.session.host.borrow_mut().take_first_close();
-        if closed && close_window(vm, self.session.host, self.view.lend())? {
-            return shutdown_editor(vm, self.session.sender, window_closed());
+    /// With `launch_closed` the launch window is gone and Lisp has still to
+    /// answer its close.
+    pub(super) fn run(mut self, vm: &mut Vm, launch_closed: bool) -> Result<exit::Exit, String> {
+        if launch_closed {
+            if close_window(vm, self.session.host, self.view.lend())? {
+                return shutdown_editor(vm, self.session.sender, window_closed());
+            }
+            // A command that init queued can wait for input before the
+            // first pass ends.
+            self.session.host.borrow_mut().finish_launch(self.session.sender.input())?;
         }
         let live = self.session.options.live;
         let requests = (!live).then(super::transport::requests);
@@ -183,11 +189,6 @@ impl CommandLoop<'_> {
         let host = self.session.host;
         let live = self.session.options.live;
         let root = native::event_root(&event).filter(|id| *id != 0).unwrap_or_else(|| vm.selected_root_id());
-        // The retired window belongs to the server even when init deleted
-        // its Lisp frame. All other stale events keep the ordinary filter.
-        if crate::launch::closes_launch(&event) && host.borrow_mut().take_launch_close() {
-            return Ok(close_window(vm, host, self.view.lend())?.then(window_closed));
-        }
         if live && root != vm.selected_root_id() && vm.root_size(root).is_none()
             && native::released(&event).is_none() { return Ok(None); }
         if prompt::closes(&event) {

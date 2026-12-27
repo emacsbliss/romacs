@@ -107,7 +107,6 @@ fn server_requires_both_retirement_and_the_ordered_close() {
         assert!(matches!(wait(&ready, &mut host, &input, &native.ready(), until), Ok(Window::Closed)));
         drop(input);
         let _events = producer.join().unwrap();
-        assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { .. })));
         if !reply_first { assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { .. }))); }
         assert!(host.pending.is_empty());
     }
@@ -132,7 +131,6 @@ fn a_cancelled_server_frame_leaves_the_close_for_lisp_but_app_quit_stops() {
         assert_eq!(host.closed, !quit);
         if !quit {
             assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { .. })));
-            assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { .. })));
             assert!(host.pending.is_empty());
         }
     }
@@ -165,7 +163,6 @@ fn launch_observes_input_already_taken_by_the_host() {
     assert!(matches!(wait(&ready, &mut host, &input, &never(), until), Ok(Window::Closed)));
     assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { .. })));
     assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { emacs_frame_id: 2 })));
-    assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { emacs_frame_id: 1 })));
     assert!(host.pending.is_empty());
 }
 
@@ -196,22 +193,4 @@ fn an_unrelated_close_cannot_confirm_retirement() {
     let until = Instant::now() + Duration::from_secs(5);
     assert!(matches!(wait(&ready, &mut host, &input, &never(), until), Err(error) if error.contains("input disconnected")));
     assert!(matches!(host.pending.front(), Some(InputEvent::WindowClose { emacs_frame_id: 2 })));
-}
-
-#[test]
-fn retired_launch_only_takes_its_own_close_at_the_front() {
-    let mut host = starting_server();
-    host.enqueue(key('a'));
-    host.enqueue(InputEvent::WindowClose { emacs_frame_id: 2 });
-    host.enqueue(InputEvent::WindowClose { emacs_frame_id: 1 });
-    host.enqueue(key('b'));
-    host.begin_window(prompt::ServerState::Closing);
-    assert!(!host.take_first_close());
-    assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { key: FrontendKey::Character('a'), .. })));
-    assert!(!host.take_first_close());
-    assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { emacs_frame_id: 2 })));
-    assert!(host.take_first_close());
-    assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { key: FrontendKey::Character('b'), .. })));
-    assert!(!host.take_launch_close());
-    assert!(host.pending.is_empty());
 }
