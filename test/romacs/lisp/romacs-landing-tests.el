@@ -262,11 +262,14 @@
      (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 10))
                ;; Four to a row from 830 pixels on.
                ((symbol-function 'romacs-landing--across) (lambda (room _) (if (>= room 830) 4 2))))
-       (cl-flet ((columns (n height) (romacs-landing--columns n (* 10 n) height)))
+       (cl-flet ((columns (n &rest heights) (romacs-landing--columns n (* 10 n) heights)))
          (dolist (case '((60 982 60) (76 982 67) (84 982 67) (87 982 87) (84 1142 75) (84 1217 81) (84 1363 84)
                          ;; Too low for any.
                          (84 862 84)))
-           (should (= (columns (car case) (cadr case)) (nth 2 case)))))))))
+           (should (= (columns (car case) (cadr case)) (nth 2 case))))
+         ;; Of two windows, the lowest that it can fit in.
+         (should (= (columns 84 862 982) 67))
+         (should (= (columns 84 1100 982) 67)))))))
 
 (ert-deftest romacs-landing-respects-existing-pane-margins ()
   (romacs-landing-tests--visit
