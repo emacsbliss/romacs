@@ -815,11 +815,12 @@ mini-window, terminals and batch have no room.
 
 Modes start with a centred page: 100 columns for text, including Org and
 Markdown source, and 120 for programs, lists, Dired, diffs, shells, help
-and other special modes.  Commit logs and process lists, whose lines are
-long and cut, take 160.  Mail, the Library and an agent's chat have a
-width of their own.  A table's page is never narrower than its columns.
-Web pages, documents, images, models, charts and annotated files use the
-whole window, as do terminals.
+and other special modes.  VC status, commit logs and lists of matches or
+errors, which have more than a line of code to a line, take 160.  Mail,
+the Library and an agent's chat have a width of their own.  A table's page
+is never narrower than its columns.
+Web pages, documents, images, models, charts, annotated files and process
+lists use the whole window, as do terminals.
 
 A mode asks for its page with =(romacs-set-page-default 120)=, or nil for
 the whole window; a derived mode's request replaces its parent's.

@@ -505,11 +505,11 @@ its buffer, `(setq-local romacs-measure 72)'."
   "Give the buffer of the mode being entered a page of COLUMNS, nil for none.
 A derived mode's call replaces its parent's; a hook or a file's local
 `romacs-measure' replaces both.  A default value the user gave
-`romacs-measure' stands for every page, and `romacs-page-defaults' nil
-turns all of them off."
+`romacs-measure' is the width of every page, and `romacs-page-defaults'
+nil turns all of them off."
   (setq-local romacs-measure
-              (and columns (or (default-value 'romacs-measure)
-                               (and romacs-page-defaults columns)))))
+              (and romacs-page-defaults columns
+                   (or (default-value 'romacs-measure) columns))))
 
 (defun window-measure-room (&optional window measure)
   "Return the pixels WINDOW keeps beside its text, past fringes and margins.

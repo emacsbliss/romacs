@@ -471,11 +471,10 @@ window's toasts stack in the frame's corner."
 
 (defun romacs-layer--toast-area ()
   "Where toasts stack, in the root frame's native pixels: (LEFT TOP RIGHT
-BOTTOM COLUMNS), COLUMNS the most a toast's text is wide.  The selected
-window's text area for `window' (`romacs-layer-toast-position'), else
-the frame's, below the chrome above it and above the chrome below it.
-A window too narrow for a toast of `romacs-layer-toast-min-columns' with
-its padding and margin inside it takes the frame's area instead."
+BOTTOM COLUMNS), COLUMNS the most a toast's text is wide.  For `window'
+\(`romacs-layer-toast-position') the selected window's text and the room right
+of its page, else the frame's area between its chrome, as for a window too
+narrow for `romacs-layer-toast-min-columns' with their padding and margin."
   (let* ((root (romacs-chrome-root-frame))
          (cw (frame-char-width root))
          (window (and (eq romacs-layer-toast-position 'window) (romacs-layer--toast-window)))
@@ -485,10 +484,11 @@ its padding and margin inside it takes the frame's area instead."
          (columns (lambda (pixels) (1- (/ (- pixels (* 2 romacs-layer--toast-padding)) cw))))
          (widest (funcall columns romacs-layer-toast-width)))
     (or (and (window-live-p window)
-             (pcase-let ((`(,left ,top ,right ,bottom) (window-edges window t nil t)))
-               (let ((room (funcall columns (- right left 24))))
-                 (and (>= room romacs-layer-toast-min-columns)
-                      (list left top right (min bottom (romacs-chrome-bottom root)) (min widest room))))))
+             (pcase-let* ((`(,left ,top ,end ,bottom) (window-edges window t nil t))
+                          (right (+ end (nth 2 (window-measure-room window t))))
+                          (room (funcall columns (- right left 24))))
+               (and (>= room romacs-layer-toast-min-columns)
+                    (list left top right (min bottom (romacs-chrome-bottom root)) (min widest room)))))
         (list 0 (romacs-chrome-top root) (- (frame-native-width root) (frame-internal-border-width root))
               (romacs-chrome-bottom root)
               (min widest (funcall columns (- (frame-native-width root) 24)))))))

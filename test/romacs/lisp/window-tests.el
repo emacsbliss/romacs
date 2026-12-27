@@ -53,11 +53,11 @@
       (cl-letf (((default-value 'romacs-measure) 80))
         (pcase-dolist (`(,mode . ,width) modes)
           (funcall mode)
-          (should (equal romacs-measure (and width 80)))))
-      (let ((romacs-page-defaults nil))
-        (pcase-dolist (`(,mode) modes)
-          (funcall mode)
-          (should-not romacs-measure))))))
+          (should (equal romacs-measure (and width 80))))
+        (let ((romacs-page-defaults nil))
+          (pcase-dolist (`(,mode) modes)
+            (funcall mode)
+            (should-not romacs-measure)))))))
 
 (ert-deftest window-re-builder-keeps-full-width-across-syntax-changes ()
   (save-window-excursion
