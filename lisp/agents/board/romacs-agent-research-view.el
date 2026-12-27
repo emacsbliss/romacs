@@ -9,10 +9,12 @@
 
 (require 'subr-x)
 (require 'romacs-agent-research)
+(require 'romacs-agent-research-org)
 (require 'romacs-agent-rpc)
 (require 'romacs-key-hint)
 
 (defvar-local romacs-agent-research-view--cwd nil)
+(defvar-local romacs-agent-research-view--project t "Initial search binds the journal ID.")
 (defvar-local romacs-agent-research-view--search '(:op "search" :query ""))
 (defvar-local romacs-agent-research-view--page nil)
 (defvar-local romacs-agent-research-view--pending nil "Outstanding (REQUEST . CANCEL).")
@@ -25,12 +27,13 @@
   "Propertize Org `[[id:HEX]]' links and bare 64-hex IDs in TEXT."
   (let ((case-fold-search nil))
     (replace-regexp-in-string
-     "\\[\\[id:[0-9a-f]\\{64\\}\\]\\(?:\\[[^]\n]+\\]\\)?\\]\\|\\b[0-9a-f]\\{64\\}\\b"
+     (concat romacs-agent-research-org-link-regexp "\\|\\b[0-9a-f]\\{64\\}\\b")
      (lambda (match)
-       (let ((id (if (string-prefix-p "[[id:" match)
-                     (substring match 5 69)
-                   match)))
-         (romacs-agent-research-view--link id match)))
+       (if (string-match romacs-agent-research-org-link-regexp match)
+           (let* ((id (match-string 1 match))
+                  (label (or (match-string 2 match) (concat "id:" (substring id 0 10)))))
+             (propertize (romacs-agent-research-view--link id match) 'display label))
+         (romacs-agent-research-view--link match match)))
      text t t)))
 
 (defun romacs-agent-research-view--row (item)
@@ -103,6 +106,8 @@
      (setq romacs-agent-research-view--draft nil)
      (romacs-agent-research-view--request (list :op "read" :id (plist-get result :id))))
     ("search"
+     (when (eq romacs-agent-research-view--project t)
+       (setq romacs-agent-research-view--project (or (plist-get result :project) t)))
      ;; A page cursor belongs to Next only.  Back and refresh restart
      ;; the filter even if another writer has since corrected the cursor.
      (unless (plist-get request :cursor)
@@ -144,7 +149,8 @@
                 (romacs-agent-research-submit
                  romacs-agent-research-view--cwd "human" "human" request
                  (lambda (result failure)
-                   (romacs-agent-research-view--finish buffer ticket result failure))))
+                   (romacs-agent-research-view--finish buffer ticket result failure))
+                 romacs-agent-research-view--project))
       (error
        (setq romacs-agent-research-view--pending nil header-line-format nil)
        (signal (car err) (cdr err))))))
@@ -238,6 +244,8 @@
 
 (defun romacs-agent-research-view--record (entry)
   (romacs-agent-research-view--check-idle)
+  (when (eq romacs-agent-research-view--project t)
+    (user-error "Load the journal before recording"))
   (let* ((id (plist-get entry :id))
          (draft (romacs-agent-research-view--recover id))
          (kind (completing-read "Kind: " '("finding" "decision" "failure") nil t

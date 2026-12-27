@@ -183,7 +183,8 @@ omitting =index.sqlite= and its side files. The next request rebuilds it.
 Renaming a checkout on the same filesystem preserves the local binding
 while its Git metadata retains the same device, inode and creation
 time. Outside Git the directory itself supplies these values. The
-worker requires =/usr/bin/stat= and a filesystem reporting creation
+worker requires GNU =stat= on Linux or =/usr/bin/stat= on macOS and
+a filesystem reporting creation
 time. If either is unavailable, the journal refuses access to avoid
 guessing which checkout owns the records. For a different disk,
 device number or new clone, explicitly attach the restored project
@@ -193,6 +194,7 @@ Replace PROJECT-ID with the restored directory name (the PROJECT
 property in every record). Keep any existing local records separate.
 
 #+begin_src emacs-lisp
+(require 'romacs-agent-core)
 (require 'romacs-agent-research-project)
 (require 'romacs-agent-project)
 (romacs-agent-research-project-attach

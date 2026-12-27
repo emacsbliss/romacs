@@ -181,8 +181,9 @@
       (romacs-agent-research-store--publish directory entry)
       (list :id (plist-get entry :id)))))
 
-(defun romacs-agent-research-store (root cwd session harness request query-fn)
+(defun romacs-agent-research-store (root cwd session harness request query-fn &optional view-project)
   "Run research REQUEST for SESSION and HARNESS in CWD's project under ROOT.
+VIEW-PROJECT is the first search’s ID, t to bind, or nil for API calls.
 Supply :requestId before the first write to retry the same payload
 across sessions.  Omitting it records a new entry on every call.
 For reads call QUERY-FN with the synchronized SQLite database and REQUEST.
@@ -194,6 +195,9 @@ Run in a worker.  Return the query result or the recorded ID and successor."
              (file (expand-file-name "index.sqlite" directory))
              (record (equal (plist-get request :op) "record"))
              (inhibit-eol-conversion t))
+        (when (and view-project (not (equal project view-project))
+                   (not (and (eq view-project t) (equal (plist-get request :op) "search"))))
+          (user-error "Research project changed. Close this journal and reopen it"))
         (when (or (file-symlink-p directory) (file-symlink-p file))
           (user-error "Unexpected link in research journal"))
         (make-directory directory t)
@@ -210,7 +214,8 @@ Run in a worker.  Return the query result or the recorded ID and successor."
                                    (romacs-agent-research-store--request project seq session harness request)))
                        (result (and entry (romacs-agent-research-store--record db directory entry))))
                   (sqlite-execute db "COMMIT")
-                  (or result (funcall query-fn db request))))
+                  (let ((page (or result (funcall query-fn db request))))
+                    (if (eq view-project t) (cons :project (cons project page)) page))))
             (sqlite-close db))))
     (sqlite-locked-error (user-error "Research journal busy, retry"))
     (sqlite-error (user-error "Cannot update research index"))

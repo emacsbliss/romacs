@@ -16,7 +16,7 @@
          (stamp (condition-case nil
                     (car (if (eq system-type 'darwin)
                              (process-lines "/usr/bin/stat" "-f" "%d:%i:%B" owner)
-                           (process-lines "/usr/bin/stat" "-c" "%d:%i:%w" owner)))
+                           (process-lines "stat" "-c" "%d:%i:%w" owner)))
                   (error nil))))
     (unless (and stamp (string-match-p "\\`[0-9]+:[0-9]+:[1-9]" stamp))
       (user-error "Cannot establish research project identity"))
@@ -61,10 +61,12 @@ An explicit local binding can reattach restored records to a new checkout."
   "Attach restored journal ID under ROOT to canonical PROJECT while offline.
 Call only with journal clients stopped.  Refuse an existing binding or
 published local journal.  The store validates records on first use."
-  (let* ((locator (romacs-agent-research-project--locator project))
+  (let* ((locator (romacs-agent-research-project--locator (file-truename project)))
          (local (expand-file-name locator root))
          (binding (concat local ".binding")))
     (romacs-agent-research-project--restored root id)
+    (when (or (file-symlink-p binding) (file-exists-p binding))
+      (user-error "Local project already has a journal binding"))
     (when (or (file-symlink-p local)
               (and (file-directory-p local) (directory-files local nil "\\.org\\'" t 1)))
       (user-error "Local project already has research records"))

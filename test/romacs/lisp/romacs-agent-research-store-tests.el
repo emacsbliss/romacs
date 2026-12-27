@@ -149,6 +149,12 @@
     (let* ((request romacs-agent-research-store-tests--finding)
            (directory (romacs-agent-research-store-tests--directory root))
            (first (expand-file-name "000000000001.org" directory)))
+      (make-directory directory)
+      (let ((legacy (expand-file-name "000000000001.json" directory)))
+        (with-temp-file legacy (insert "{}"))
+        (should-error (romacs-agent-research-store-tests--write root request) :type 'user-error)
+        (should-not (file-exists-p first))
+        (delete-file legacy))
       (romacs-agent-research-store-tests--write root request)
       (romacs-agent-research-store-tests--write root (plist-put (copy-sequence request) :text "next"))
       (delete-file (expand-file-name "index.sqlite" directory))
@@ -161,7 +167,7 @@
 
 (ert-deftest romacs-agent-research-store-unavailable ()
   "A regular file instead of the storage directory must give a bounded refusal."
-  (ert-with-temp-file file
+  (ert-with-temp-file file :suffix "-research"
     (should-error (romacs-agent-research-store-tests--write
                    file romacs-agent-research-store-tests--finding nil (file-name-directory file))
                   :type 'user-error)))

@@ -7,7 +7,7 @@
 
 (ert-deftest romacs-agent-research-project-rename ()
   "Citations follow the repository, never a new checkout at its old path."
-  (ert-with-temp-directory root
+  (ert-with-temp-directory root :suffix "-research"
     (let* ((old (expand-file-name "old" root))
            (new (expand-file-name "new" root))
            (link (expand-file-name "linked" root))
@@ -28,7 +28,7 @@
 
 (ert-deftest romacs-agent-research-project-restore ()
   "Reattach only Org records to a new checkout and ask a new question."
-  (ert-with-temp-directory root
+  (ert-with-temp-directory root :suffix "-research"
     (let* ((other (expand-file-name "other" root))
            (dest (expand-file-name "restore" root))
            (src (romacs-agent-research-project-directory root root))
@@ -45,22 +45,27 @@
         (with-temp-file binding (insert "../bad"))
         (should-error (romacs-agent-research-run dest other "b" "codex" req) :type 'user-error)
         (delete-file binding)
-        (romacs-agent-research-project-attach dest other id)
+        (let ((alias (expand-file-name "alias" root)))
+          (make-symbolic-link other alias)
+          (romacs-agent-research-project-attach dest alias id)
+          (should (file-exists-p binding))
+          (should-error (romacs-agent-research-project-attach dest other id) :type 'user-error))
         (should-error (romacs-agent-research-project-attach root root id) :type 'user-error))
-      (let* ((ask (list :op "record" :kind "finding" :text "Where is time spent?" :evidence link))
+      (let* ((ask (list :op "record" :kind "finding" :text "Where is time spent?"
+                        :evidence (concat "[[id:" old "][Sampling]]")))
              (question (romacs-agent-research-run dest other "b" "codex" ask)))
         (with-temp-buffer
           (insert-file-contents (expand-file-name "000000000002.org" dir))
           (should (search-forward (concat ":END:\n" link "\n") nil t)))
         (delete-file (expand-file-name "index.sqlite" dir))
-        (dolist (query (list (cons "sampling" old) (cons link (plist-get question :id))))
+        (dolist (query (list (cons "sampling data" old) (cons old (plist-get question :id))))
           (let* ((search (list :op "search" :query (car query)))
                  (hits (romacs-agent-research-run dest other "c" "claude" search)))
             (should (equal (cdr query) (plist-get (aref (plist-get hits :items) 0) :id)))))))))
 
 (ert-deftest romacs-agent-research-project-lost-binding-target ()
   "A missing backup must never silently become a new sequence."
-  (ert-with-temp-directory root
+  (ert-with-temp-directory root :suffix "-research"
     (let* ((other (expand-file-name "other" root))
            (request '(:op "record" :kind "finding" :text "A" :evidence "original"))
            (dir (romacs-agent-research-project-directory root root)))
@@ -74,7 +79,7 @@
 
 (ert-deftest romacs-agent-research-project-missing-identity ()
   "Never use an unknown creation time as a shared journal key."
-  (ert-with-temp-directory root
+  (ert-with-temp-directory root :suffix "-research"
     (dolist (stamp '(("1:2:-") ("1:2:0") nil))
       (cl-letf (((symbol-function 'process-lines)
                  (lambda (&rest _) (or stamp (signal 'file-missing nil)))))

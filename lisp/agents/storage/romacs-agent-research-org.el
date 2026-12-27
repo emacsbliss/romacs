@@ -30,19 +30,24 @@
 (defun romacs-agent-research-org--title (entry)
   "Give ENTRY a readable outline title without activating pasted Org markup."
   (let* ((body (plist-get entry :text))
-         (end (min 96 (or (string-match "[\r\n]" body) (length body))))
+         (end (min 96 (or (string-match-p "[\r\n]" body) (length body))))
          (line (replace-regexp-in-string "[][<>{}*:|#%\\\\\000-\037\u007f-\u009f]" " "
                                          (substring body 0 end))))
     (string-trim-right (concat (plist-get entry :kind) " " (string-trim line)))))
 
+(defconst romacs-agent-research-org-link-regexp
+  "\\[\\[id:\\([0-9a-f]\\{64\\}\\)\\]\\(?:\\[\\([^]\n]+\\)\\]\\)?\\]"
+  "A local citation with the ID in group one and optional label in group two.")
+
 (defun romacs-agent-research-org--links (entry)
   "Expose explicit local citations outside the inert quoted fields of ENTRY."
   (let ((case-fold-search nil) links)
-    (dolist (field (list (plist-get entry :text) (plist-get entry :evidence)))
-      (let ((start 0))
-        (while (string-match "\\[\\[id:[0-9a-f]\\{64\\}\\]\\]" field start)
-          (push (match-string 0 field) links)
-          (setq start (match-end 0)))))
+    (save-match-data
+      (dolist (field (list (plist-get entry :text) (plist-get entry :evidence)))
+        (let ((start 0))
+          (while (string-match romacs-agent-research-org-link-regexp field start)
+            (push (concat "[[id:" (match-string 1 field) "]]") links)
+            (setq start (match-end 0))))))
     (when links
       (concat "\n" (mapconcat #'identity (delete-dups (nreverse links)) " ")))))
 

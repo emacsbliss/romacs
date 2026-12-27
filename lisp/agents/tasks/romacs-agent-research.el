@@ -11,13 +11,14 @@
 (require 'isolate)
 (require 'romacs-agent-core)
 
-(defun romacs-agent-research-submit (cwd session harness request callback)
+(defun romacs-agent-research-submit (cwd session harness request callback &optional view-project)
   "Submit REQUEST for SESSION and HARNESS in CWD to a pooled worker.
+VIEW-PROJECT pins an open view, or t requests its initial binding.
 Call CALLBACK with (RESULT FAILURE), a result plist or a failure string.
 Return a function that cancels any outstanding request and its callback."
   (let* ((root (expand-file-name "research" (romacs-agent--state-root)))
          (isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
-         (future (isolate-spawn 'romacs-agent-research-run root cwd session harness request
+         (future (isolate-spawn 'romacs-agent-research-run root cwd session harness request view-project
                                 :require '(romacs-agent-research-search))))
     (isolate-on-done
      future

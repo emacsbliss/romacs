@@ -5,6 +5,7 @@
 
 (require 'romacs-agent-test-state)
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'romacs-agent-research-view)
 (require 'romacs-agent-research-search)
@@ -38,9 +39,9 @@
 
 (ert-deftest romacs-agent-research-view-correction-keeps-evidence ()
   (romacs-agent-research-test--visit
-   (lambda (cwd session harness request done)
+   (lambda (cwd session harness request done project)
      (let ((root (expand-file-name "records" cwd)))
-       (funcall done (romacs-agent-research-run root cwd session harness request) nil)
+       (funcall done (romacs-agent-research-run root cwd session harness request project) nil)
        #'ignore))
    (lambda ()
      (should-error (insert "oops") :type 'buffer-read-only)
@@ -82,14 +83,34 @@
        (should (search-forward "Cold run"))
        (should (search-forward "v1 trace"))))))
 
+(ert-deftest romacs-agent-research-view-replaced-checkout ()
+  "An open journal cannot publish its evidence into a replacement project."
+  (ert-with-temp-directory root :suffix "-research"
+    (romacs-agent-research-test--visit
+     (lambda (cwd session harness request done &rest scope)
+       (funcall done (apply #'romacs-agent-research-run root cwd session harness request scope) nil)
+       #'ignore)
+     (lambda ()
+       (romacs-agent-research-test--key "a" "finding" "Original" "trace")
+       (let* ((cwd (directory-file-name default-directory))
+              (moved (expand-file-name "moved" root)))
+         (rename-file cwd moved)
+         (make-directory cwd)
+         (should-error (romacs-agent-research-test--key "a" "finding" "Private" "trace")
+                       :type 'user-error)
+         (should (equal "Private" (plist-get romacs-agent-research-view--draft :text)))
+         (should-error (romacs-agent-research-test--key "g") :type 'user-error)
+         (let ((page (romacs-agent-research-run root cwd "b" "agy" '(:op "search" :query ""))))
+           (should (equal [] (plist-get page :items)))))))))
+
 (ert-deftest romacs-agent-research-view-retry-save ()
   (let ((id (make-string 64 ?a)) sent reply)
     (romacs-agent-research-test--visit
-     (lambda (_cwd _session _harness request done)
+     (lambda (_cwd _session _harness request done _project)
        (setq sent request reply done)
        #'ignore)
      (lambda ()
-       (funcall reply '(:items []) nil)
+       (funcall reply '(:items [] :project "original") nil)
        (romacs-agent-research-test--key "a" "decision" "Use cache" "v1 trace")
        (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (ert-fail "Prompted while saving"))))
          (should-error (call-interactively (key-binding "a")) :type 'user-error))
@@ -129,8 +150,9 @@
 (ert-deftest romacs-agent-research-view-quit-evidence ()
   (let (sent reply)
     (romacs-agent-research-test--visit
-     (lambda (_cwd _session _harness request done) (setq sent request reply done) #'ignore)
+     (lambda (_cwd _session _harness request done _project) (setq sent request reply done) #'ignore)
      (lambda ()
+       (funcall reply '(:items [] :project "original") nil)
        (cl-letf (((symbol-function 'read-string)
                   (lambda (prompt &rest _) (if (string-prefix-p "Evidence" prompt)
                                                (signal 'quit nil)
@@ -168,11 +190,11 @@
          (page '(:kind "finding" :text "Measurements" :time "now" :session "s" :harness "codex"))
          sent reply confirm prompt)
     (romacs-agent-research-test--visit
-     (lambda (_cwd _session _harness request done)
+     (lambda (_cwd _session _harness request done _project)
        (setq sent request reply done)
        #'ignore)
      (lambda ()
-       (funcall reply (list :items (vector (list :id old :kind "finding" :excerpt "Measured"))) nil)
+       (funcall reply (list :project "original" :items (vector (list :id old :kind "finding" :excerpt "Measured"))) nil)
        (romacs-agent-research-test--key "RET")
        (funcall reply (append (list :id old) page) nil)
        (romacs-agent-research-test--key "e" "decision" "Repeat" "trace")
@@ -200,7 +222,7 @@
 (ert-deftest romacs-agent-research-view-late-pages ()
   (let ((cursor (make-string 64 ?b)) (id (make-string 64 ?a)) sent reply cancelled)
     (romacs-agent-research-test--visit
-     (lambda (cwd session harness request done)
+     (lambda (cwd session harness request done _project)
        (setq sent (list cwd session harness request) reply done)
        (lambda () (setq cancelled t)))
      (lambda ()
@@ -230,14 +252,14 @@
            (should (search-backward "αβγ"))
            (romacs-agent-research-test--key "b")
            (should (equal (nth 3 sent) '(:op "search" :query "trace")))))))
-    (funcall reply '(:items []) nil)))
+    (funcall reply '(:items [] :project "original") nil)))
 
 (ert-deftest romacs-agent-research-view-org-links ()
   (let* ((a (make-string 64 ?a)) (b (make-string 64 ?b)) (c (make-string 64 ?c))
          (upper (make-string 64 ?A))
          sent reply)
     (romacs-agent-research-test--visit
-     (lambda (_cwd _session _harness request done)
+     (lambda (_cwd _session _harness request done _project)
        (setq sent request reply done)
        #'ignore)
      (lambda ()

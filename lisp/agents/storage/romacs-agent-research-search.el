@@ -28,7 +28,7 @@
                  (string-match-p "\\`[0-9a-f]+\\'" id))
       (user-error "Invalid research ID"))))
 
-(defun romacs-agent-research-run (root cwd session harness request)
+(defun romacs-agent-research-run (root cwd session harness request &optional view-project)
   "Run a research REQUEST for SESSION and HARNESS under ROOT in CWD's project.
 Call in a worker.  Return a result plist or signal a user error for bad input."
   (unless (proper-list-p request)
@@ -50,7 +50,7 @@ Call in a worker.  Return a result plist or signal a user error for bad input."
        (user-error "Expected a nonnegative character offset")))
     (_ (user-error "Unknown research operation")))
   (romacs-agent-research-store root cwd session harness request
-                              #'romacs-agent-research-search--query))
+                              #'romacs-agent-research-search--query view-project))
 
 (defun romacs-agent-research-search--query (db request)
   "Return one result page from DB for a validated REQUEST."
