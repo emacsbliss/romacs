@@ -28,6 +28,9 @@
 (declare-function vc-status "vc-status" (&optional directory))
 (declare-function vc-log-graph-show "vc-log-graph" (root scope &optional title))
 (declare-function vc-review "vc-review" ())
+(autoload 'vc-review-show-row "vc-review")
+(autoload 'vc-review-log-row "vc-review")
+(autoload 'vc-status--show-change "vc-status-commit")
 (defvar vc-review-owner-functions nil)
 (defvar vc-status--data)
 
@@ -338,32 +341,20 @@ changes when no commits are ahead, or open its status when clean."
   (interactive nil vc-status-mode)
   (let* ((row (vc-status-worktrees--require))
          (path (plist-get row :path))
-         (target (plist-get row :target))
-         (trunk vc-status-worktrees--trunk)
-         (ahead (or (plist-get row :ahead) 0))
-         (dirty (vc-worktree-changed-p row)))
+         (trunk vc-status-worktrees--trunk))
     (vc-request-drop 'vc-status-worktrees--review)
     (cond
-     ((and (> ahead 0) trunk) (vc-status-worktrees--review-from-base path trunk target))
-     (dirty (vc-change-show path "HEAD" :worktree))
+     ((and (> (or (plist-get row :ahead) 0) 0) trunk)
+      (vc-review-show-row 'vc-status-worktrees--review (vc-change-backend-name vc-change--change)
+                          path trunk row))
+     ((vc-worktree-changed-p row) (vc-status--show-change path "HEAD" :worktree nil))
      (t (vc-status path)))))
-
-(defun vc-status-worktrees--review-from-base (path trunk target)
-  "Show the change of TARGET, in the worktree PATH, since it left TRUNK."
-  (vc-request 'vc-status-worktrees--review
-              (lambda (base error)
-                (if error
-                    (message "No common ancestor of %s and %s: %s" trunk target error)
-                  (with-current-buffer (vc-change-show path base target)
-                    (setq vc-change-progress-name target)
-                    (vc-change-record-progress))))
-              (vc-change-backend-name vc-change--change) 'change-merge-base path trunk target))
 
 (defun vc-status-worktrees-uncommitted ()
   "Show the uncommitted changes of the worktree at point (HEAD to disk)."
   (interactive nil vc-status-mode)
   (let ((row (vc-status-worktrees--require)))
-    (vc-change-show (plist-get row :path) "HEAD" :worktree)))
+    (vc-status--show-change (plist-get row :path) "HEAD" :worktree nil)))
 
 (defun vc-status-worktrees-status ()
   "Open the `vc-status' buffer for the worktree at point."
@@ -378,8 +369,7 @@ changes when no commits are ahead, or open its status when clean."
          (target (plist-get row :target))
          (trunk vc-status-worktrees--trunk))
     (if trunk
-        (vc-log-graph-show path (list :revisions (list target) :exclude (list trunk))
-                           (format "%s..%s" trunk target))
+        (vc-review-log-row path trunk row)
       (vc-log-graph-show path nil target))))
 
 (defun vc-status-worktrees-dired ()

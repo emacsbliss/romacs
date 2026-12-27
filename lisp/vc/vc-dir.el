@@ -707,7 +707,9 @@ information."
   (interactive)
   (when (buffer-live-p vc-dir-process-buffer)
     (let ((proc (get-buffer-process vc-dir-process-buffer)))
-      (when proc (delete-process proc))
+      (when proc
+        (set-process-sentinel proc #'ignore)
+        (delete-process proc))
       (kill-buffer vc-dir-process-buffer)
       (setq vc-dir-process-buffer nil)
       (setq mode-line-process nil))))
@@ -1762,40 +1764,41 @@ backend-specific headers."
 (defvar vc-dir-refresh-hook nil
   "Normal hook run after refreshing VC-Dir.")
 
+(defun vc-dir--read-status (backend dir files)
+  "Request status for FILES in DIR, or refresh all entries if FILES is nil."
+  (let ((buffer (current-buffer)))
+    (with-current-buffer vc-dir-process-buffer
+      (setq default-directory dir)
+      (erase-buffer)
+      (vc-call-backend
+       backend 'dir-status-files dir files
+       (lambda (entries &optional more-to-come)
+         (with-current-buffer buffer
+           (if (stringp entries)
+               (let ((lines (string-lines entries)))
+                 (setq mode-line-process nil)
+                 (when (nthcdr 3 lines)
+                   (require 'vc-ops-core)
+                   (vc-ops-show-output dir "VC-Dir" entries))
+                 (message "%s" (string-join (seq-take lines 3) "\n")))
+             (vc-dir-update entries buffer nil (and files (not more-to-come)))
+             (unless more-to-come
+               (if-let* ((remaining (and (not files) (ewoc-collect vc-ewoc 'vc-dir-fileinfo->needs-update))))
+                   (vc-dir-refresh-files (mapcar #'vc-dir-fileinfo->name remaining))
+                 (setq mode-line-process nil)
+                 (run-hooks 'vc-dir-refresh-hook))))))))))
+
 (defun vc-dir-refresh-files (files)
   "Refresh some FILES in the *VC-Dir* buffer."
-  (let ((def-dir default-directory)
-	(backend vc-dir-backend))
-    (vc-set-mode-line-busy-indicator)
-    ;; Call the `dir-status-files' backend function.
-    ;; `dir-status-files' is supposed to be asynchronous.
-    ;; It should compute the results, and then call the function
-    ;; passed as an argument in order to update the vc-dir buffer
-    ;; with the results.
-    (vc-dir--set-vc-dir-process-buffer backend)
-    (let ((buffer (current-buffer)))
-      (with-current-buffer vc-dir-process-buffer
-        (setq default-directory def-dir)
-        (erase-buffer)
-        (vc-call-backend
-         backend 'dir-status-files def-dir files
-         (lambda (entries &optional more-to-come)
-           ;; ENTRIES is a list of (FILE VC_STATE EXTRA) items.
-           ;; If MORE-TO-COME is true, then more updates will come from
-           ;; the asynchronous process.
-           (with-current-buffer buffer
-             (vc-dir-update entries buffer nil (not more-to-come))
-             (unless more-to-come
-               (setq mode-line-process nil)
-               (run-hooks 'vc-dir-refresh-hook)))))))))
+  (vc-set-mode-line-busy-indicator)
+  (vc-dir--set-vc-dir-process-buffer vc-dir-backend)
+  (vc-dir--read-status vc-dir-backend default-directory files))
 
 (defun vc-dir-revert-buffer-function (&optional _ignore-auto _noconfirm)
   (vc-dir-refresh)
   (when vc-dir-auto-hide-up-to-date
     (vc-dir-hide-state)))
 
-;; Assume that user normally has around 50 uncommitted files and the
-;; status output for each is approximately 60 characters long.
 (defcustom vc-dir-process-output-limit 3000
   "Maximum output from VC-Dir status process to use, in characters.
 If non-nil, ignore status process output beyond this much.
@@ -1812,6 +1815,7 @@ a subdirectory of your repository containing thousands of files."
 TEXT is added to the EWOC footer on a line after the button.
 Called by VC backend `dir-status-files' implementations when the output
 to process exceeds a non-nil `vc-dir-process-output-limit'."
+  (require 'help-mode)
   (ewoc-set-hf
    vc-ewoc nil
    (with-temp-buffer
@@ -1863,7 +1867,7 @@ progress, kill it and start a new one."
    ((and proc (not (eq ok-if-already-running 'restart)))) ;do nothing
    (proc
     ;; OK-IF-ALREADY-RUNNING is `restart'.
-    (delete-process proc)
+    (vc-dir-kill-dir-status-process)
     :non-exit)
    (t
     (let ((def-dir default-directory)
@@ -1871,11 +1875,6 @@ progress, kill it and start a new one."
       (when (and vc-dir-save-some-buffers-on-revert (not non-essential))
         (vc-buffer-sync-fileset `(,vc-dir-backend (,def-dir)) t))
       (vc-set-mode-line-busy-indicator)
-      ;; Call the `dir-status' backend function.
-      ;; `dir-status' is supposed to be asynchronous.
-      ;; It should compute the results, and then call the function
-      ;; passed as an argument in order to update the vc-dir buffer
-      ;; with the results.
       (vc-dir--set-vc-dir-process-buffer backend)
       ;; set the needs-update flag on all non-directory entries
       (ewoc-map (lambda (info)
@@ -1885,26 +1884,7 @@ progress, kill it and start a new one."
       ;; Bzr has serious locking problems, so setup the headers first (this is
       ;; mostly synchronous) rather than doing it while dir-status is running.
       (vc-dir--set-header def-dir 'reset-footer)
-      (let ((buffer (current-buffer)))
-        (with-current-buffer vc-dir-process-buffer
-          (setq default-directory def-dir)
-          (erase-buffer)
-          (vc-call-backend
-           backend 'dir-status-files def-dir nil
-           (lambda (entries &optional more-to-come)
-             ;; ENTRIES is a list of (FILE VC-STATE EXTRA) items.
-             ;; If MORE-TO-COME is true, then more updates will come from
-             ;; the asynchronous process.
-             (with-current-buffer buffer
-               (vc-dir-update entries buffer)
-               (unless more-to-come
-                 (if-let* ((remaining
-                            (ewoc-collect vc-ewoc
-                                          'vc-dir-fileinfo->needs-update)))
-                     (vc-dir-refresh-files (mapcar #'vc-dir-fileinfo->name
-                                                   remaining))
-                   (setq mode-line-process nil)
-                   (run-hooks 'vc-dir-refresh-hook))))))))))))
+      (vc-dir--read-status backend def-dir nil)))))
 
 (defun vc-dir--refresh-headers (directory)
   "Refresh the headers for any VC-Dir buffers within DIRECTORY."

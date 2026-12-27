@@ -369,10 +369,8 @@ Return nil if there is no name or if NODE is not a defun node."
 (defun mhtml-ts-mode-flymake-mhtml (report-fn &rest _args)
   "MHTML backend for Flymake.
 Calls REPORT-FN directly.  Requires tidy."
-  (when (process-live-p mhtml-ts-mode--flymake-process)
-    (kill-process mhtml-ts-mode--flymake-process))
+  (require 'romacs-problems-process)
   (let ((tidy (executable-find "tidy"))
-        (source (current-buffer))
         (diagnostics-pattern (eval-when-compile
                                (rx bol
                                    "line " (group (+ num))    ;; :1 line
@@ -380,42 +378,25 @@ Calls REPORT-FN directly.  Requires tidy."
                                    " - " (group (+? nonl))    ;; :3 type
                                    ": " (group (+? nonl))     ;; :4 msg
                                    eol))))
-    (if (not tidy)
-        (error "Unable to find tidy command")
-      (save-restriction
-        (widen)
-        (setq mhtml-ts-mode--flymake-process
-              (make-process
-               :name "mhtml-ts-mode-flymake"
-               :noquery t
-               :connection-type 'pipe
-               :buffer (generate-new-buffer "*mhtml-ts-mode-flymake*")
-               :command `(,tidy "--gnu-emacs" "yes" "-e" "-q")
-               :sentinel
-               (lambda (proc _event)
-                 (when (eq 'exit (process-status proc))
-                   (unwind-protect
-                       (if (with-current-buffer source
-                             (eq proc mhtml-ts-mode--flymake-process))
-                           (with-current-buffer (process-buffer proc)
-                             (goto-char (point-min))
-                             (let (diags)
-                               (while (search-forward-regexp diagnostics-pattern nil t)
-                                 (let* ((pos
-                                         (flymake-diag-region
-                                          source
-                                          (string-to-number (match-string 1))
-                                          (string-to-number (match-string 2)))) ;; line and column
-                                        (type (cond ((equal (match-string 3) "Warning") :warning)
-                                                    ((equal (match-string 3) "Error") :error))) ;; type of message
-                                        (msg (match-string 4))) ;; message
-                                   (push (flymake-make-diagnostic source (car pos) (cdr pos) type msg)
-                                         diags)))
-                               (funcall report-fn diags)))
-                         (flymake-log :warning "Canceling obsolete check %s" proc))
-                     (kill-buffer (process-buffer proc)))))))
-        (process-send-region mhtml-ts-mode--flymake-process (point-min) (point-max))
-        (process-send-eof mhtml-ts-mode--flymake-process)))))
+    (unless tidy
+      (error "Unable to find tidy command"))
+    (romacs-problems-run-process
+     'mhtml-ts-mode--flymake-process "mhtml-ts-mode-flymake"
+     `(,tidy "--gnu-emacs" "yes" "-e" "-q")
+     (lambda (_proc source)
+       (let (diags)
+         (while (search-forward-regexp diagnostics-pattern nil t)
+           (let* ((pos
+                   (flymake-diag-region
+                    source
+                    (string-to-number (match-string 1))
+                    (string-to-number (match-string 2)))) ;; line and column
+                  (type (cond ((equal (match-string 3) "Warning") :warning)
+                              ((equal (match-string 3) "Error") :error))) ;; type of message
+                  (msg (match-string 4))) ;; message
+             (push (flymake-make-diagnostic source (car pos) (cdr pos) type msg)
+                   diags)))
+         (funcall report-fn diags))))))
 
 (defvar mhtml-ts-mode--range-settings
   (append

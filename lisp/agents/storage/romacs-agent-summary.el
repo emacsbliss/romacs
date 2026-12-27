@@ -341,17 +341,17 @@ its user: as data, its reply shared, not copied
           (and (plist-get options :parent) (romacs-agent-tools--any-wanted-p session summary)))
     summary))
 
-(defun romacs-agent-summary--kept (source entry)
-  "ENTRY's summary (`romacs-agent-summary--entries'), SOURCE's: the one
+(defun romacs-agent-summary--kept (source entry cache)
+  "ENTRY's summary (`romacs-agent-summary--entries'), SOURCE's in CACHE,
 kept while its stamp, and what is known of its parent, hold; else made
 and kept, as (STAMP KNOWN . SUMMARY)."
   (pcase-let* ((`(,id ,stamp ,known . ,make) entry)
-               (kept (gethash id romacs-agent--summaries)))
+               (kept (gethash id cache)))
     (if (and kept (or (eq (car kept) stamp) (and (consp stamp) (equal (car kept) stamp)))
              (eq (cadr kept) known))
         (cddr kept)
       (cddr (puthash id (cl-list* stamp known (romacs-agent-summary--of source (if make (funcall make) stamp) known))
-                     romacs-agent--summaries)))))
+                     cache)))))
 
 (defun romacs-agent-summary-held (session)
   "SESSION's summary (`romacs-agent-summary'), by its id; for a record
@@ -373,12 +373,13 @@ what they list."
   (romacs-agent-summary--still)
   ;; This editor's own read without a generic's dispatch: views and tools
   ;; read a summary often.
-  (let ((entries (if (and source (not (romacs-agent-log-local-source-p source)))
+  (let ((cache (romacs-agent-summary--cache source))
+        (entries (if (and source (not (romacs-agent-log-local-source-p source)))
                      (romacs-agent-summary--entries source id)
                    (romacs-agent-summary--own id))))
     (if id
-        (and entries (romacs-agent-summary--kept source (car entries)))
-      (mapcar (lambda (entry) (romacs-agent-summary--kept source entry)) entries))))
+        (and entries (romacs-agent-summary--kept source (car entries) cache))
+      (mapcar (lambda (entry) (romacs-agent-summary--kept source entry cache)) entries))))
 
 (defun romacs-agent-summary--loaded (&optional parent)
   "The loaded sessions as the registry holds them, or when given PARENT's
@@ -388,7 +389,8 @@ children alone (`romacs-agent--children', not to be changed), newest first."
 (defun romacs-agent-summary--listed (sessions rows)
   "The summaries of the loaded SESSIONS, then of the ROWS of others."
   (romacs-agent-summary--still)
-  (mapcar (lambda (entry) (romacs-agent-summary--kept nil entry)) (romacs-agent-summary--entries-of sessions rows)))
+  (mapcar (lambda (entry) (romacs-agent-summary--kept nil entry romacs-agent--summaries))
+          (romacs-agent-summary--entries-of sessions rows)))
 
 (defun romacs-agent-summaries-under (parent)
   "This editor's summaries of session PARENT's direct children, in the

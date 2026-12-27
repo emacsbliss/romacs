@@ -46,6 +46,18 @@ DERIVED_LISP = {
     'lisp/completion/romacs-help-completion.el': (
         ((';; Copyright (C) 1985-1986, 1993-1994, 1998-2026 Free Software\n;; Foundation, Inc.', 'lisp/help/help-fns.el'),),
         ('Adapted from GNU help-fns.el',)),
+    'lisp/projects/romacs-problems-check.el': (
+        ((';; Copyright (C) 2003-2026 Free Software Foundation, Inc.', 'lisp/projects/flymake.el'),),
+        ('Adapted from GNU flymake.el',)),
+    'lisp/projects/romacs-problems-display.el': (
+        ((';; Copyright (C) 2003-2026 Free Software Foundation, Inc.', 'lisp/projects/flymake.el'),),
+        ('Adapted from GNU flymake.el',)),
+    'lisp/projects/romacs-problems-list.el': (
+        ((';; Copyright (C) 2003-2026 Free Software Foundation, Inc.', 'lisp/projects/flymake.el'),),
+        ('Adapted from GNU flymake.el',)),
+    'lisp/projects/romacs-problems-mode.el': (
+        ((';; Copyright (C) 2003-2026 Free Software Foundation, Inc.', 'lisp/projects/flymake.el'),),
+        ('Adapted from GNU flymake.el',)),
     'lisp/keys/romacs-keymap.el': (
         ((';; Copyright (C) 1985-1989, 1993-1997, 1999-2026 Free Software Foundation,', None),),
         ('Adapted from GNU src/keyboard.c',)),

@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-replace-file)
 (require 'romacs-agent-rpc)
 (require 'romacs-mcp-peer)
 (require 'romacs-mcp-protocol)
@@ -381,21 +382,8 @@ own beside FILE, so two processes writing FILE at once never take each
 other's.  An error or a quit leaves FILE as it was, and no temporary behind.
 No other turn runs meanwhile: a caller that reads FILE, or the state it
 keeps, and then writes it here loses no change made in between."
-  ;; Not `make-temp-file', which lets other turns run.
-  (let ((temporary (format "%s.%d-%x.tmp" (expand-file-name file) (emacs-pid) (random most-positive-fixnum)))
-        (written nil))
-    ;; Not the current buffer's coding system, which may not write.
-    (let ((coding-system-for-write 'no-conversion))
-      (write-region "" nil temporary nil 'silent nil 'excl))
-    (unwind-protect
-        (progn
-          ;; Not `with-file-modes': other threads make files meanwhile.
-          (set-file-modes temporary #o600)
-          (with-temp-file temporary (funcall insert))
-          (set-file-modes temporary #o600)
-          (rename-file temporary file t)
-          (setq written t))
-      (unless written (ignore-errors (delete-file temporary))))))
+  (romacs-replace-file-private file insert)
+  t)
 
 (defun romacs-mcp--socket-id (socket)
   "Return the filesystem identity of SOCKET, excluding mutable timestamps."
