@@ -35,7 +35,8 @@ impl Drop for CommandLoop<'_> {
 
 impl CommandLoop<'_> {
     pub(super) fn run(mut self, vm: &mut Vm, prompt_closed: bool) -> Result<exit::Exit, String> {
-        if prompt_closed && close_window(vm, self.session.host, self.view.lend())? {
+        let closed = prompt_closed || self.session.host.borrow_mut().take_first_close();
+        if closed && close_window(vm, self.session.host, self.view.lend())? {
             return shutdown_editor(vm, self.session.sender, window_closed());
         }
         let live = self.session.options.live;
@@ -144,8 +145,7 @@ impl CommandLoop<'_> {
 
     fn handle_close(&mut self, vm: &mut Vm, root: u64) -> Result<Option<exit::Exit>, String> {
         let host = self.session.host;
-        let retired = host.borrow_mut().take_launch_close();
-        if !retired && self.session.options.live && root != 0 {
+        if self.session.options.live && root != 0 {
             let Some(closed) = run_non_command(vm, host, self.view.lend(), self.session.sender, |vm| {
                 roots::close(vm, root)
             })? else {
@@ -158,7 +158,7 @@ impl CommandLoop<'_> {
             }
         }
         // A server's closed window may report its end twice.
-        if !retired && !host.borrow().window_shown() { return Ok(None); }
+        if !host.borrow().window_shown() { return Ok(None); }
         if !self.session.options.live || close_window(vm, host, self.view.lend())? {
             return Ok(Some(window_closed()));
         }
@@ -183,6 +183,11 @@ impl CommandLoop<'_> {
         let host = self.session.host;
         let live = self.session.options.live;
         let root = native::event_root(&event).filter(|id| *id != 0).unwrap_or_else(|| vm.selected_root_id());
+        // The retired window belongs to the server even when init deleted
+        // its Lisp frame. All other stale events keep the ordinary filter.
+        if crate::launch::closes_launch(&event) && host.borrow_mut().take_launch_close() {
+            return Ok(close_window(vm, host, self.view.lend())?.then(window_closed));
+        }
         if live && root != vm.selected_root_id() && vm.root_size(root).is_none()
             && native::released(&event).is_none() { return Ok(None); }
         if prompt::closes(&event) {

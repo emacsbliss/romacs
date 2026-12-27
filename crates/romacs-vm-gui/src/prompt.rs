@@ -237,7 +237,14 @@ impl Shared {
         self.painted.as_ref().map(|(frame, ..)| &**frame)
     }
 
-    /// Let Lisp handle the launch frame’s close once, after listen.
+    /// Startup keys stay in the renderer until the window opens. On
+    /// retirement the close is normally first. Never overtake older input.
+    pub fn take_first_close(&mut self) -> bool {
+        if !self.pending.front().is_some_and(crate::launch::closes_launch) || !self.take_launch_close() { return false; }
+        self.pending.pop_front();
+        true
+    }
+
     pub fn take_launch_close(&mut self) -> bool {
         let Some(server) = &mut self.server else { return false };
         if !matches!(server.state, ServerState::Closing) { return false; }

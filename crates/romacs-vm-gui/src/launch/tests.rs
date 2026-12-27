@@ -197,3 +197,21 @@ fn an_unrelated_close_cannot_confirm_retirement() {
     assert!(matches!(wait(&ready, &mut host, &input, &never(), until), Err(error) if error.contains("input disconnected")));
     assert!(matches!(host.pending.front(), Some(InputEvent::WindowClose { emacs_frame_id: 2 })));
 }
+
+#[test]
+fn retired_launch_only_takes_its_own_close_at_the_front() {
+    let mut host = starting_server();
+    host.enqueue(key('a'));
+    host.enqueue(InputEvent::WindowClose { emacs_frame_id: 2 });
+    host.enqueue(InputEvent::WindowClose { emacs_frame_id: 1 });
+    host.enqueue(key('b'));
+    host.begin_window(prompt::ServerState::Closing);
+    assert!(!host.take_first_close());
+    assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { key: FrontendKey::Character('a'), .. })));
+    assert!(!host.take_first_close());
+    assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { emacs_frame_id: 2 })));
+    assert!(host.take_first_close());
+    assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { key: FrontendKey::Character('b'), .. })));
+    assert!(!host.take_launch_close());
+    assert!(host.pending.is_empty());
+}
