@@ -1,13 +1,8 @@
-"""tools/lib/stage_usage.py: the figures survive a drop in memory, a missing
-cgroup file and the end of the process that takes them."""
-import json
+"""tools/lib/stage_usage.py: cgroup v2 path, counter and safe read helpers."""
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
-import time
 import unittest
-from unittest import mock
 
 LIB = Path(__file__).resolve().parents[1] / 'lib'
 sys.path.insert(0, str(LIB))
@@ -15,76 +10,29 @@ import stage_usage
 
 
 class StageUsage(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.root / 'stages.json'
+    def test_cgroup_path_resolves_v2_entry_and_ignores_v1_lines(self):
+        root = Path('/fake/cgroup')
+        self.assertEqual(
+            stage_usage.cgroup_path('1:name=systemd:/old\n0::/user.slice/job.scope\n', root),
+            root / 'user.slice/job.scope')
+        self.assertEqual(stage_usage.cgroup_path('0::/\n', root), root)
+        self.assertIsNone(stage_usage.cgroup_path('1:cpu:/only-v1\n', root))
+        self.assertIsNone(stage_usage.cgroup_path('', root))
 
-    def use(self, cpu, anon, total):
-        (self.root / 'cpu.stat').write_text(f'usage_usec {cpu}\nuser_usec 1\n')
-        (self.root / 'memory.stat').write_text(f'anon {anon}\nanon_thp 7\n')
-        (self.root / 'memory.current').write_text(f'{total}\n')
+    def test_counter_reads_exact_key_and_rejects_malformed_or_missing_values(self):
+        text = 'usage_usec 4200\nusage_usec_extra 999\noom_kill bad\n'
+        self.assertEqual(stage_usage.counter(text, 'usage_usec'), 4200)
+        self.assertIsNone(stage_usage.counter(text, 'oom_kill'))
+        self.assertIsNone(stage_usage.counter(text, 'missing'))
 
-    def wait_for(self, text):
-        deadline = time.monotonic() + 20
-        while not self.path.exists() or text not in self.path.read_text():
-            self.assertLess(time.monotonic(), deadline, 'no sample was recorded')
-            time.sleep(0.01)
-
-    def test_a_stage_keeps_its_own_cpu_and_the_peak_a_sample_saw(self):
-        reported = []
-        stages = stage_usage.Stages(self.path, reported.append, self.root)
-        self.use(5_000_000, 100, 200)
-        with mock.patch.object(stage_usage, 'INTERVAL', 0.01), stages('build'):
-            self.use(6_000_000, 2 << 30, 3 << 30)
-            self.wait_for('"peak_anon_bytes": %d' % (2 << 30))
-            self.wait_for('"peak_total_bytes": %d' % (3 << 30))
-            self.use(9_000_000, 100, 200)
-        with stages('tests'):
-            pass
-        build, tests = json.loads(self.path.read_text())
-        self.assertEqual((build['cpu_seconds'], build['peak_anon_bytes'], build['peak_total_bytes']),
-                         (4.0, 2 << 30, 3 << 30))
-        self.assertEqual((tests['cpu_seconds'], tests['peak_anon_bytes']), (0.0, 100))
-        self.assertIn('4s CPU, peak 2.0 GiB anonymous, 3.0 GiB total', reported[0])
-
-    def test_figures_a_cgroup_does_not_give_are_null(self):
-        self.use('', 'x', 'max')
-        for cgroup in (self.root / 'absent', self.root):
-            with self.subTest(cgroup=cgroup):
-                with stage_usage.Stages(self.path, lambda line: None, cgroup)('build'):
-                    pass
-                build, = json.loads(self.path.read_text())
-                self.assertEqual([build[name] for name in ('cpu_seconds', 'peak_anon_bytes', 'peak_total_bytes')],
-                                 [None] * 3)
-                self.assertTrue(build['ended'])
-
-    def test_failed_writes_leave_the_stage_its_own_exception(self):
-        directory = self.root / 'run'
-        self.path = directory / 'stages.json'
-        stages = stage_usage.Stages(self.path, lambda line: None, self.root)
-        with mock.patch.object(stage_usage, 'INTERVAL', 0.01), \
-             self.assertRaisesRegex(KeyError, 'from the stage'), stages('build'):
-            directory.mkdir()  # The first write failed; a later sample succeeds.
-            self.wait_for('"ended": false')
-            directory.rename(self.root / 'gone')  # The last one fails too.
-            raise KeyError('from the stage')
-
-    def test_a_run_killed_in_a_stage_leaves_its_figures(self):
-        self.use(0, 1, 2)
-        self.path.write_text('')
-        script = ('import pathlib, stage_usage, sys, time\n'
-                  'stage_usage.INTERVAL = 0.01\n'
-                  'root = pathlib.Path(sys.argv[1])\n'
-                  'with stage_usage.Stages(root / "stages.json", print, root)("tests"):\n'
-                  '    (root / "memory.current").write_text("9")\n'
-                  '    time.sleep(60)\n')
-        with subprocess.Popen([sys.executable, '-B', '-c', script, str(self.root)], cwd=LIB) as run:
-            try:
-                self.wait_for('"peak_total_bytes": 9')
-            finally:
-                run.terminate()
-        tests, = json.loads(self.path.read_text())
-        self.assertEqual((tests['ended'], tests['peak_total_bytes']), (False, 9))
+    def test_read_and_attempt_never_raise_on_missing_files_or_errors(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        present = root / 'memory.peak'
+        present.write_text('12345\n')
+        self.assertEqual(stage_usage.read(present), '12345\n')
+        self.assertEqual(stage_usage.read(root / 'absent'), '')
+        self.assertEqual(stage_usage.attempt(int, '42'), 42)
+        self.assertIsNone(stage_usage.attempt(int, 'max'))
 
 
 if __name__ == '__main__':

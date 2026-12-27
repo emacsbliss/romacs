@@ -40,7 +40,7 @@ usage: test_modules.py modules [--root ROOT]
 `targets` prints the Cargo arguments that select what a check builds and runs
 of PACKAGE. `modules` prints `PACKAGE FILE` for each file that is a module of
 one of its package's folded targets: the targets a check of several packages
-leaves out (tools/gate). `equal` reads `cargo nextest list --message-format
+leaves out (tools/test). `equal` reads `cargo nextest list --message-format
 json` of every target of PACKAGE and fails unless Cargo built exactly the
 targets named here, each folded target holds tests of every file it has as a
 module and of no other, and a file of FRONTIERS lists the same tests, as
