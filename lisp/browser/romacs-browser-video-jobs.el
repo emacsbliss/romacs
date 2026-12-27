@@ -44,19 +44,22 @@
 (defun romacs-browser-video-jobs--run (url options filter done)
   "Feed URL to yt-dlp with OPTIONS and return its cancellation function.
 Call FILTER on each bounded output line and DONE on exit with t or nil."
-  (let* ((process-environment (list (concat "PATH=" (getenv "PATH"))))
+  (let* ((process-environment
+          (cl-loop for name in '("PATH" "SSL_CERT_FILE" "SSL_CERT_DIR" "NIX_SSL_CERT_FILE" "TMPDIR")
+                   for value = (getenv name) when value collect (concat name "=" value)))
+         ready
          (proc (make-process
                 :name "browser-video" :noquery t :connection-type 'pipe
                 :command (append romacs-browser-video-jobs--command options)
                 :coding 'utf-8-unix
                 :filter (lambda (_ frames)
-                          (dolist (line frames)
-                            (when (stringp line) (funcall filter line))))
+                          (when ready
+                            (dolist (line frames)
+                              (when (stringp line) (funcall filter line)))))
                 :sentinel (lambda (process _event)
-                            (when (memq (process-status process) '(exit signal))
+                            (when (and ready (memq (process-status process) '(exit signal)))
                               (funcall done (and (eq (process-status process) 'exit)
-                                                 (zerop (process-exit-status process))))))))
-         ready)
+                                                 (zerop (process-exit-status process)))))))))
     (unwind-protect
         (progn
           (set-process-framing proc 'lines 131072)
@@ -65,7 +68,6 @@ Call FILTER on each bounded output line and DONE on exit with t or nil."
           (setq ready t)
           (lambda () (delete-process proc)))
       (unless ready
-        (set-process-sentinel proc #'ignore)
         (delete-process proc)))))
 
 (put 'romacs-browser-video-jobs--run 'romacs-lint-cost '(process . "starts yt-dlp asynchronously"))
@@ -132,6 +134,12 @@ Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
       (add-name-to-file output file)
       (file-attribute-size attrs))))
 
+(defun romacs-browser-video-jobs--cleanup (stage)
+  "Remove STAGE, reporting a failure without disclosing paths."
+  (condition-case nil
+      (delete-directory stage t)
+    (error (message "Could not remove temporary video files"))))
+
 (defun romacs-browser-video-jobs--download (page id file url options)
   "Start ID on PAGE in a staging directory beside FILE for URL and OPTIONS."
   (let* ((dir (file-name-directory file))
@@ -151,43 +159,79 @@ Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
            (let ((size (and ok (not canceled)
                             (ignore-errors (romacs-browser-video-jobs--publish stage file)))))
              (when size (setq received size total size))
-             (update (cond (canceled 'canceled) (size 'complete) (t 'interrupted)))
-             (ignore-errors (delete-directory stage t)))))
+             (unwind-protect
+                 (update (cond (canceled 'canceled) (size 'complete) (t 'interrupted)))
+               (romacs-browser-video-jobs--cleanup stage)))))
       (unwind-protect
           (setq cancel (romacs-browser-video-jobs--run url options #'progress #'finish))
-        (unless cancel (ignore-errors (delete-directory stage t))))
+        (unless cancel (romacs-browser-video-jobs--cleanup stage)))
       (romacs-browser-downloads--note
        id :cancel (lambda () (setq canceled t) (funcall cancel)))
       (update 'progress))))
+
+(defun romacs-browser-video-jobs--page-url (page owner)
+  "Return PAGE's address while it is live, public and still shown by OWNER."
+  (unless (and owner (eq (romacs-browser-page-buffer page) owner)
+               (eq (buffer-local-value 'romacs-browser-page owner) page))
+    (user-error "Video page is no longer available"))
+  (when (buffer-local-value 'romacs-browser-private-p owner)
+    (user-error "Video downloads are unavailable on private pages"))
+  (let ((state (ignore-errors (romacs-browser-page-state page))))
+    (when (or (not (stringp (plist-get state :url))) (plist-get state :dead))
+      (user-error "Video page is no longer available"))
+    (plist-get state :url)))
+
+(defun romacs-browser-video-jobs--document (page owner url)
+  "Return the current document ID for PAGE at URL in OWNER, even across reloads."
+  (let ((snap (ignore-errors (romacs-browser-call page "Romacs.video.sources" nil 2))))
+    (unless (and (integerp (plist-get snap :document))
+                 (equal url (plist-get snap :url))
+                 (equal url (romacs-browser-video-jobs--page-url page owner)))
+      (user-error "Could not confirm the original video page"))
+    (plist-get snap :document)))
+
+(put 'romacs-browser-video-jobs--document 'romacs-lint-cost '(wait . "checks the document around a save prompt"))
+
+(defun romacs-browser-video-jobs--destination (page owner address id title)
+  "Reserve ID's file for TITLE while OWNER still shows PAGE at ADDRESS."
+  (let* ((document (when romacs-browser-download-prompt
+                     (romacs-browser-video-jobs--document page owner address)))
+         (file (romacs-browser-downloads-destination
+                (list :download id :name (romacs-browser-video-jobs--name title) :exclusive t)))
+         (dir (file-name-directory file)))
+    (when (or (file-remote-p file) (not (equal (file-name-extension file) "mkv")))
+      (user-error "Choose a local .mkv file"))
+    (unless (and (equal address (romacs-browser-video-jobs--page-url page owner))
+                 (or (not document)
+                     (eql document (romacs-browser-video-jobs--document page owner address))))
+      (user-error "Video page changed while choosing a destination"))
+    (when (and document (equal dir (file-name-as-directory
+                                    (expand-file-name romacs-browser-download-directory))))
+      (make-directory dir t))
+    file))
 
 (defun romacs-browser-video-start (page url title &optional format-id)
   "Download public media URL from PAGE and return its Downloads ID.
 Use FORMAT-ID with audio when supplied, otherwise the best quality.
 Use a safe name suggested by TITLE or a neutral fallback.
 Signal a user error if the job cannot start."
-  (when (romacs-browser--private-page-p page)
-    (user-error "Video downloads are unavailable on private pages"))
-  (unless (and (romacs-browser-video-jobs--source-p url)
-               (or (null format-id) (romacs-browser-video-jobs--id-p format-id)))
-    (user-error "Invalid video source or format"))
-  (unless (and (executable-find "yt-dlp") (executable-find "ffmpeg"))
-    (user-error "Video downloads require yt-dlp and ffmpeg"))
-  (let ((id (cl-decf romacs-browser-downloads--external-id)) started)
-    (unwind-protect
-        (condition-case err
-            (let ((file (romacs-browser-downloads-destination
-                         (list :download id :name (romacs-browser-video-jobs--name title) :exclusive t))))
-              (when (or (file-remote-p file) (not (equal (file-name-extension file) "mkv")))
-                (user-error "Choose a local .mkv file"))
-              (when (or (romacs-browser--private-page-p page)
-                        (romacs-browser--released-page-p page))
-                (user-error "Video page is no longer available"))
-              (romacs-browser-video-jobs--download
-               page id file url (romacs-browser-video-jobs--options format-id))
-              (setq started id))
-          (user-error (signal (car err) (cdr err)))
-          (error (user-error "Could not start video download. Check tools and destination.")))
-      (unless started (romacs-browser-downloads-release id)))))
+  (let* ((owner (romacs-browser-page-buffer page))
+         (address (romacs-browser-video-jobs--page-url page owner)))
+    (unless (and (romacs-browser-video-jobs--source-p url)
+                 (or (null format-id) (romacs-browser-video-jobs--id-p format-id)))
+      (user-error "Invalid video source or format"))
+    (unless (and (executable-find "yt-dlp") (executable-find "ffmpeg"))
+      (user-error "Video downloads require yt-dlp and ffmpeg"))
+    (let ((id (cl-decf romacs-browser-downloads--external-id)) started)
+      (unwind-protect
+          (condition-case err
+              (let ((file (romacs-browser-video-jobs--destination page owner address id title)))
+                (romacs-browser-video-jobs--download
+                 page id file url (romacs-browser-video-jobs--options format-id))
+                (setq started id))
+            (user-error (signal (car err) (cdr err)))
+            (error (user-error "Could not start video download. Check tools and destination.")))
+        (unless started (romacs-browser-downloads-release id))))))
 
 (provide 'romacs-browser-video-jobs)
 ;;; romacs-browser-video-jobs.el ends here
