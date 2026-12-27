@@ -202,8 +202,6 @@ def host_environment(home, runtime_dir, binary, store, compiled=False):
                ROMACS_TEST_RUNTIME_ROOT=runtime_dir,
                ROMACS_COMPILED_LISP='on' if compiled and store else 'off')
     env.pop(MAIL_SETTING, None)
-    if named := mail_program():
-        env[MAIL_SETTING] = str(named)
     if store is None:
         env['ROMACS_WORLD'] = 'off'
         env.pop('ROMACS_WORLD_STORE', None)
@@ -324,18 +322,18 @@ def companion_rebuild(binary, packages=('romacs-mcp',)):
     return f'in the tree that built the host, cargo build --locked --profile {profile} -p {" -p ".join(packages)} --bins'
 
 
-def mail_program():
-    """The helper MAIL_SETTING names, wherever a suite runs, or None. An empty name is none."""
+def mail_program() -> tuple[Path | None, str | None]:
+    """The resolved override and any fault. Path would strip a trailing / or /. before the OS sees it."""
     named = os.environ.get(MAIL_SETTING)
     if not named:
-        return None
-    path = Path(named).absolute()
-    # Resolving a missing/../ component could turn a bad override into a different program.
-    return path.resolve() if runs(path) else path
+        return None, None
+    if not runs(named):
+        return None, f'{MAIL_SETTING} names {named}, which is no program: unset it for the one beside the host'
+    return Path(named).resolve(), None
 
 
 def runs(program):
-    return program.is_file() and os.access(program, os.X_OK)
+    return os.path.isfile(program) and os.access(program, os.X_OK)
 
 
 def companion_fault(files, binary, selector=SELECTOR_DEFAULT):
@@ -344,7 +342,8 @@ def companion_fault(files, binary, selector=SELECTOR_DEFAULT):
     finds them, but for MAIL: one on PATH is an installed Romacs's, and can be older than this Lisp."""
     if binary.name != HOST:
         return None
-    names, named = {p.name for p in files}, mail_program()
+    names = {p.name for p in files}
+    named, invalid = mail_program()
 
     def found(program):
         beside = binary.parent / program
@@ -354,8 +353,8 @@ def companion_fault(files, binary, selector=SELECTOR_DEFAULT):
 
     missing = {program: names & suites for program, suites in COMPANION_SUITES.items()
                if names & suites and not found(program)}
-    if named and not runs(named) and (needing := names & COMPANION_SUITES[MAIL]):
-        fault, packages = f'{MAIL_SETTING} names {named}, which is no program: unset it for the one beside the host', [MAIL]
+    if invalid and (needing := names & COMPANION_SUITES[MAIL]):
+        fault, packages = invalid, [MAIL]
     elif selector not in WHOLE_SELECTORS:
         # A selected test can run without companions, but never forward a bad mail override.
         return None
@@ -465,11 +464,17 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
     """PATH's result on the host started with the switches WORLD, which name its world in STORE."""
     if interrupted():
         return None
+    named, invalid = mail_program()
+    if invalid and path.name in COMPANION_SUITES[MAIL]:
+        reason = f'{invalid}; fix: {companion_rebuild(binary, [MAIL])}'
+        return dict(NOTHING, status='incomplete', reason=reason, path=path, output='', elapsed=0)
     with tempfile.TemporaryDirectory(prefix='romacs-ert-') as temp:
         home = Path(temp)
         script = home / 'driver.el'
         script.write_text(driver(path, selector, inventory))
         env = host_environment(home, runtime_dir, binary, store, compiled)
+        if named:
+            env[MAIL_SETTING] = str(named)
         command = [str(binary), *world, '-Q', '--batch']
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
