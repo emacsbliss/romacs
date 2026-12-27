@@ -328,7 +328,8 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (romacs-agent-board--revert)
     (should (= compared 2))
     ;; Another machine's sessions are not in this store.
-    (cl-letf (((symbol-function 'romacs-agent-log-local-source-p) #'ignore))
+    (require 'romacs-agent-remote-connection)
+    (let ((romacs-agent-board-source (romacs-agent-remote--make)))
       (romacs-agent-board--compare))
     (should (= compared 2))))
 
