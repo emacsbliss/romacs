@@ -242,7 +242,7 @@ there are.  A phrase is found by where its words stand.  Hence:
   written there.  A newer emoji beside a word is part of it.
 - A phrase in several spellings, or a word in more than 16, takes longer the
   more often its words occur, and up to 36 MB meanwhile.  A =search= stops at
-  =cancel=; no other request does.
+  =cancel=, however long its query is; no other request does.
 
 Partial names and addresses still match word by word, with an implicit
 prefix starting at three letters or digits.  Thus =from:kamen= finds

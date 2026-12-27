@@ -5,6 +5,7 @@ use crate::db::mailbox;
 use crate::model::{EXCLUDED_TAGS, SearchReply, excluded_tag_bit};
 use crate::query::parser::{Expr, Term};
 use rustc_hash::FxHashSet;
+use std::fmt::Write as _;
 
 /// The column of the relation `from` that names a thread: the name of its
 /// first message.
@@ -54,29 +55,46 @@ pub fn direct_search(expr: &Expr) -> Option<SearchReply> {
     }
 }
 
+/// No `MATCH` made of several is longer than this, in bytes: FTS5 reads one in
+/// time quadratic to its length and cannot be stopped meanwhile.
+const LONGEST: usize = 1 << 14;
+
 /// The one FTS5 `MATCH` expression `expr` is, when it is only full text,
-/// already spelled (`db::spelling`).
+/// already spelled (`db::spelling`), and not too long for one.
 pub(crate) fn try_pure_fts_match(expr: &Expr) -> Option<String> {
-    match expr {
-        Expr::Term(Term::Match(text)) => Some(text.clone()),
-        Expr::And(items) => {
-            let mut clauses = Vec::with_capacity(items.len());
-            // FTS5's AND binds tighter than OR: an OR among the children
-            // must stay one child.
-            for item in items {
-                clauses.push(format!("({})", try_pure_fts_match(item)?));
-            }
-            Some(clauses.join(" AND "))
+    let (items, joint) = match expr {
+        Expr::Term(Term::Match(text)) => return Some(text.clone()),
+        Expr::And(items) => (items, " AND "),
+        Expr::Or(items) => (items, " OR "),
+        Expr::All | Expr::Not(_) | Expr::Term(_) => return None,
+    };
+    let mut joined = String::new();
+    for item in items {
+        // FTS5's AND binds tighter than OR: an OR among the children
+        // must stay one child.
+        let clause = try_pure_fts_match(item)?;
+        if joined.len() + clause.len() > LONGEST {
+            return None;
         }
-        Expr::Or(items) => {
-            let mut clauses = Vec::with_capacity(items.len());
-            for item in items {
-                clauses.push(format!("({})", try_pure_fts_match(item)?));
-            }
-            Some(clauses.join(" OR "))
-        }
-        Expr::All | Expr::Not(_) | Expr::Term(_) => None,
+        let joint = if joined.is_empty() { "" } else { joint };
+        let _ = write!(joined, "{joint}({clause})");
     }
+    Some(joined)
+}
+
+/// As few `MATCH` expressions as may be for the full text among `items`, all of
+/// which are to match.
+pub(crate) fn fts_matches(items: &[Expr]) -> Vec<String> {
+    let mut matches: Vec<String> = Vec::new();
+    for clause in items.iter().filter_map(try_pure_fts_match) {
+        match matches.last_mut() {
+            Some(last) if last.len() + clause.len() <= LONGEST => {
+                let _ = write!(last, " AND ({clause})");
+            }
+            _ => matches.push(format!("({clause})")),
+        }
+    }
+    matches
 }
 
 /// The excluded tags (`spam`, `deleted`, `muted`) `expr` does not name, as a mask.

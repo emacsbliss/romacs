@@ -8,7 +8,7 @@ use crate::db::fast_index::FastIndex;
 use crate::db::name;
 use crate::db::spelling::spelled;
 use crate::model::MailError;
-use crate::query::compiler::{compute_excl_mask, exact_mailbox, try_pure_fts_match};
+use crate::query::compiler::{compute_excl_mask, exact_mailbox, fts_matches, try_pure_fts_match};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term};
 use rusqlite::Connection;
@@ -286,14 +286,14 @@ fn eval_first_positive(
 /// The text terms of an `and` go to FTS5 as one `MATCH`; a `not` item
 /// removes its messages instead of adding its complement.
 fn eval_and(fi: &FastIndex, conn: &Connection, items: &[Expr], clock: Clock) -> Result<Bitset, MailError> {
-    let has_fts = items.iter().any(|e| try_pure_fts_match(e).is_some());
-    let (mut set, skip_idx) = if has_fts {
-        let fts: Vec<String> = items
-            .iter()
-            .filter_map(try_pure_fts_match)
-            .map(|m| format!("({m})"))
-            .collect();
-        (fts_messages(conn, &fts.join(" AND "))?, None)
+    let fts = fts_matches(items);
+    let has_fts = !fts.is_empty();
+    let (mut set, skip_idx) = if let Some((first, rest)) = fts.split_first() {
+        let mut set = fts_messages(conn, first)?;
+        for fts in rest {
+            set.and(&fts_messages(conn, fts)?);
+        }
+        (set, None)
     } else if let Some((s, idx)) = eval_first_positive(fi, conn, items, clock)? {
         (s, Some(idx))
     } else {

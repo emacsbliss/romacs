@@ -3,6 +3,7 @@
 use crate::db::bitset::Bitset;
 use crate::db::name;
 use crate::model::MailError;
+use rustc_hash::FxHashSet;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 /// Parsed query AST.
@@ -60,6 +61,8 @@ impl Expr {
     pub fn text_terms(&self) -> Vec<String> {
         let mut out = Vec::new();
         self.collect_text_terms(&mut out);
+        let mut had = FxHashSet::default();
+        out.retain(|term| had.insert(term.clone()));
         out
     }
 
@@ -83,7 +86,7 @@ impl Expr {
         match self {
             Self::Term(Term::Text(w) | Term::Phrase(w) | Term::Subject(w)) => {
                 let term = w.to_lowercase();
-                if term.chars().any(char::is_alphanumeric) && !out.contains(&term) {
+                if term.chars().any(char::is_alphanumeric) {
                     out.push(term);
                 }
             }

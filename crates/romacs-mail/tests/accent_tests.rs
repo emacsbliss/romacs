@@ -140,3 +140,15 @@ fn words_are_as_in_the_index() {
         assert_eq!(found(&conn, query), mails, "{query}");
     }
 }
+
+/// One `MATCH` for all of many words could not be stopped: they are asked in
+/// parts, and all of them count.
+#[test]
+fn many_words_are_asked_in_parts() {
+    let words: Vec<String> = (0..1200).map(|n| format!("word{n}")).collect();
+    let bodies = [words.join(" "), words[..1199].join(" "), "word1199".into(), "none".into()];
+    let (_dir, conn) = index(bodies.iter().map(|body| ("a@example.org", body.as_str())));
+    assert_eq!(found(&conn, &words.join(" ")), [1]);
+    assert_eq!(found(&conn, &words.join(" or ")), [1, 2, 3]);
+    assert_eq!(found(&conn, &format!("not ({})", words.join(" or "))), [4]);
+}
