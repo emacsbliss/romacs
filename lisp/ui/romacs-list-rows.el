@@ -316,11 +316,13 @@ a command that has DONE it to only some, or nil.  What is narrowed to is all."
   "Go on with no jump: it was cut short, or another command runs."
   (when (eq romacs-list-rows--jump 'end)
     (romacs-list-rows--cancel)
-    ;; It may have been quit.
-    (setq romacs-list-rows--due nil romacs-list-rows--rests nil))
+    (setq romacs-list-rows--due nil))
   (setq romacs-list-rows--jump nil))
 
 ;;; Showing a source
+
+(defvar romacs-list-rows-cut-hook nil
+  "Run in a list as a draw of it ends in an error or a quit.")
 
 (cl-defun romacs-list-rows--show (anchor place &key id gone first around again (seen (symbolp anchor)))
   "Show the page at ANCHOR, and what `romacs-list-rows--around' says of AROUND,
@@ -360,6 +362,7 @@ on ANCHOR's other side matches."
                                       page)))
                           (romacs-list-rows--start (romacs-list-rows--around page around) place)))))))
           (setq done t))
+      (unless done (run-hooks 'romacs-list-rows-cut-hook))
       ;; Once the page is drawn, what follows it goes on.
       (cond ((or done (null romacs-list-rows--due)))
             ((eq romacs-list-rows--jump 'end) (romacs-list-rows--drop-jump))
@@ -515,17 +518,6 @@ can have given these to other rows by then, NOW, called with the spot
   (romacs-list-rows--windows-to-stops)
   (romacs-list-rows--schedule))
 
-(defun romacs-list-rows--renewal (id)
-  "The row named ID read anew: (POSITION . PAGE), POSITION of its line, nil
-when neither the list nor its source has it; or `moved'."
-  (let* ((at (romacs-list-rows--find id (point-min) (point-max)))
-         (key (if at (save-excursion (goto-char at) (romacs-list-rows--key (get-text-property at 'romacs-list-row)))
-                (cdr (plist-get romacs-list-rows--ends :first))))
-         (page (romacs-rows-ask romacs-list-rows--source romacs-list-rows--view `(at ,id . ,key) 1 #'ignore)))
-    (if (not (romacs-rows-page-p page)) (progn (romacs-rows-cancel romacs-list-rows--source page) 'moved)
-      (let ((there (and (> (romacs-list-rows--size page) 0) (equal id (car (romacs-list-rows--end page nil))))))
-        (if (and (eq there (and at t)) (or (not at) (equal key (plist-get page :first)))) (cons at page) 'moved)))))
-
 (defun romacs-list-rows--renew ()
   "Write the rows of `romacs-list-rows--named' anew, each in its place; draw
 the list again when one came, went or moved, or they are too many to look for."
@@ -562,7 +554,8 @@ region, whose rows these are no more, is not active."
     (deactivate-mark)
     (romacs-list-rows--pend)
     (unwind-protect (progn (romacs-list-rows--show-spots spots t) (setq done t))
-      (unless done
+      ;; Unless the rows are drawn, and only what follows that was cut short.
+      (unless (or done (not (eq romacs-list-pending t)))
         (unless (eq pending t) (romacs-list-rows--arrive) (setq romacs-list-pending pending))
         ;; A page asked for then was given back: it is asked for again.
         (setq romacs-list-rows--view view mode-line-process process
@@ -644,14 +637,16 @@ An active region keeps its start, and gets every row between."
   (if (and (romacs-list-rows--far-p) (plist-get romacs-list-rows--ends past)
            (not (or romacs-list-rows--due (buffer-narrowed-p))))
       (romacs-list-rows--show-end end)
-    (romacs-list-rows--until
-     (lambda ()
-       (if (eq end 'last) (romacs-list-rows--to-last)
-         (goto-char (romacs-list-rows--from))
-         (romacs-list--to-stop))
-       (cond ((or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends past))))
-             ((romacs-list-rows--far-p) (romacs-list-rows--show-end end) t)))
-     (if (eq end 'last) 'more 'less))))
+    (cl-flet ((move () (if (eq end 'last) (romacs-list-rows--to-last)
+                         (goto-char (romacs-list-rows--from))
+                         (romacs-list--to-stop))))
+      (romacs-list-rows--until
+       (lambda ()
+         (cond ((or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends past))) (move) t)
+               ((romacs-list-rows--far-p) (romacs-list-rows--show-end end) t)))
+       (if (eq end 'last) 'more 'less))
+      ;; Not there yet: as far as it got.
+      (when (plist-get romacs-list-rows--ends past) (move)))))
 
 (defun romacs-list-rows-last ()
   "Move to the list's last row."
@@ -708,11 +703,15 @@ When the source has it no more, call GONE and stay, or show the first page."
   (let ((there (lambda () (romacs-list-goto id))) (windows (romacs-list-windows (current-buffer))))
     (cond ((or (funcall there) (and (cdr windows) (romacs-list-rows--grow-until there nil))))
           ((not (or (buffer-narrowed-p) (and (cdr windows) (< (plist-get romacs-list-rows--ends :rows) romacs-list-rows-limit))))
-           (setq romacs-list-rows--jump 'end) ; Quit, it is dropped as one to an end is.
+           (setq romacs-list-rows--jump (and (not romacs-list-rows--due) 'end))
            (romacs-list-rows--show-spots
             `((,(car windows) ,id ,key ,(if windows (/ (window-body-height (car windows)) 2) 0) 0)
               ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots)))
-            t (and gone (lambda () (romacs-list-rows--drop-jump) (funcall gone))))
+            t (and gone (lambda ()
+                          (romacs-list-rows--drop-jump)
+                          (when romacs-list-rows--due ; One was before.
+                            (setq romacs-list-rows--due (cons #'romacs-list-rows-redraw #'romacs-list-rows-redraw)))
+                          (funcall gone))))
            (unless romacs-list-rows--due (setq romacs-list-rows--jump nil))
            (funcall there)))))
 
@@ -744,8 +743,7 @@ or, when no more come, to its last: whether it did."
      (lambda ()
        (if (plist-get romacs-list-rows--ends :less)
            (and (romacs-list-rows--full-p) (romacs-list-rows--count-to n))
-         (romacs-list-rows--until (lambda () (romacs-list-rows--to-nth n)) 'more)
-         t))
+         (romacs-list-rows--until (lambda () (romacs-list-rows--to-nth n)) 'more) t))
      'less)))
 
 (defun romacs-list-rows-mark-whole ()

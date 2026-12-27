@@ -1,11 +1,13 @@
-;;; romacs-list-rows-pages.el --- What pages say of the rows past them  -*- lexical-binding: t; -*-
+;;; romacs-list-rows-pages.el --- The pages of a list's source  -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; The pages of a list's source (romacs-rows.el) read for where to go on, or to
-;; count its rows, none of them made text (romacs-list-rows.el).
+;; The pages of a list's source (romacs-rows.el): where to look on from one,
+;; which row is the Nth, one row anew, and all the rows of a draw as one.  They
+;; are read before any is made text (romacs-list-rows.el), so that what cuts the
+;; reading short changes nothing.
 
 ;;; Code:
 
@@ -87,6 +89,17 @@ its last; nil when they do not come at once."
     (if (and nth (or (not (plist-get view :filter)) (romacs-rows-source-filters romacs-list-rows--source)))
         (funcall nth view (max 1 n))
       (romacs-list-rows--counted n))))
+
+(defun romacs-list-rows--renewal (id)
+  "The row named ID read anew: (POSITION . PAGE), POSITION of its line, nil
+when neither the list nor its source has it; or `moved'."
+  (let* ((at (romacs-list-rows--find id (point-min) (point-max)))
+         (key (if at (save-excursion (goto-char at) (romacs-list-rows--key (get-text-property at 'romacs-list-row)))
+                (cdr (plist-get romacs-list-rows--ends :first))))
+         (page (romacs-rows-ask romacs-list-rows--source romacs-list-rows--view `(at ,id . ,key) 1 #'ignore)))
+    (if (not (romacs-rows-page-p page)) (progn (romacs-rows-cancel romacs-list-rows--source page) 'moved)
+      (let ((there (and (> (romacs-list-rows--size page) 0) (equal id (car (romacs-list-rows--end page nil))))))
+        (if (and (eq there (and at t)) (or (not at) (equal key (plist-get page :first)))) (cons at page) 'moved)))))
 
 (provide 'romacs-list-rows-pages)
 ;;; romacs-list-rows-pages.el ends here
