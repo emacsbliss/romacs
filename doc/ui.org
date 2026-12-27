@@ -839,7 +839,8 @@ a plan under an accent head.
 
 =lisp/ui/romacs-page.el= shows a screen written as a list of what is on it.
 Mail's home is one.  A mode turns on =romacs-page-mode=, sets
-=romacs-page-open-function= and shows sections of items:
+=romacs-page-open-function=, and =romacs-page-draw-function=, which shows the
+page again once its text is zoomed, and shows sections of items:
 
 #+begin_src emacs-lisp
 (romacs-page-show
@@ -854,12 +855,15 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
 
 - A =field= is a line to search with, and quiet lines under it.  =rows= are
   one a line on a card, each with its keys in one column and its note at the
-  right edge.  =chips= are as wide as their words and wrap.
+  right edge.  =chips= are as wide as their words, many to a row, and as far
+  from those beside them as from those over and under them.  A chip is one box
+  and stays whole, but one that is wider than its row wraps.  A text of over 40
+  columns is cut there, and all of it is in the chip's help.
 - An item is known by its section's key and its own ID.  Opening it calls the
   function with its =:action=, by default the ID.  One with an action of nil is
   only to read, and motion passes it by.
 - =:empty= is what a section says without items, by default "None", and t that
-  they are not known yet: it has an ellipsis then, in the shape of an item.  A
+  they are not known yet: it has an ellipsis then, as high as an item.  A
   section is always drawn, so that it can be replaced.
 - =romacs-page-replace= shows one section anew.  It writes what differs alone,
   and each window stays on its item and at its place.  A quit or an error leaves
@@ -879,15 +883,16 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
   it.  The caller gives the completion table, and functions for the hint of an
   empty field, the note at its right and the keys, which the header line shows
   by =romacs-ui-field-keys=.  Another buffer that shows what is found has the
-  field at the same place as the head of its list, by =romacs-ui-field-again=,
+  field at the same place as the head of its list, by =romacs-page-field-over=,
   and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
   Library do.
 - =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
   =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
   that comes late, =romacs-page-goto-from= moves what was not moved since.
 
-Its spaces are =romacs-ui-spaces=, by name, and its headings and quiet lines
-are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
+Its spaces are =romacs-ui-spaces=, by name.  =romacs-ui-space= gives the pixels
+of one in the current buffer, more where its text is zoomed.  Its headings and
+quiet lines are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
 =romacs-ui-caption-key=.
 
 ** Blocks
