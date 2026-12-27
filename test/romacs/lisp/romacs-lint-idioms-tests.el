@@ -11,6 +11,33 @@
   (mapcar (lambda (item) (plist-get item :rule))
           (plist-get (romacs-lint-sources (list (cons nil code)) context) :findings)))
 
+(ert-deftest romacs-lint-idioms-user-keys ()
+  (dolist (code '("(defvar play-mode-map (let ((map (make-sparse-keymap)))
+                     (define-key map (kbd \"C-c k\") #'ignore) map))"
+                  "(keymap-set play-mode-map \"C-c M\" #'ignore)"
+                  "(with-eval-after-load 'play (keymap-set play-mode-map \"C-c m\" #'ignore))"
+                  "(local-set-key \"\\C-cm\" #'ignore)"
+                  "(define-key map [3 75] #'ignore)"
+                  "(define-keymap :name \"Play\" \"C-c C-q\" #'quit-window \"C-c k\" #'ignore)"
+                  "(defvar-keymap play-mode-map :doc \"Keys\" \"C-c k f\" #'ignore)"))
+    (ert-info (code)
+      (should (member "reserved-key" (romacs-lint-idioms-tests--rules code)))
+      (should (string-match-p
+               "reserved-key"
+               (caddar (romacs-lint-modules-source-findings (list (cons 1 (read code)))))))))
+  (dolist (code '("(define-key map (kbd \"C-c C-k\") #'ignore)"
+                  "(keymap-set map \"C-c ?\" #'ignore)"
+                  "(keymap-set map \"C-c 2\" #'ignore)"
+                  "(defvar-keymap map :doc \"C-c m\" \"C-c C-f\" #'ignore)"
+                  "(keymap-set map \"C-c m\" nil)"
+                  "(define-key map key #'ignore)"
+                  "(key-binding (kbd \"C-c k\"))"
+                  "(define-key map (kbd \"C-c C-c k\") #'ignore)"
+                  "'(define-key map (kbd \"C-c k\") #'ignore)"
+                  "(defun kbd (s) s) (define-key map (kbd \"C-c k\") #'ignore)"))
+    (ert-info (code)
+      (should-not (member "reserved-key" (romacs-lint-idioms-tests--rules code))))))
+
 (ert-deftest romacs-lint-idioms-thread-guards ()
   (dolist (code '("(if main-thread (list host port (current-thread)) (cons host port))"
                   "(when (featurep 'threads) (make-thread #'ignore))"
