@@ -139,7 +139,7 @@ impl Vm {
 
     fn shown_vertical_motion(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin) -> Result<Option<(usize, i64, Option<usize>)>> {
         let (begv, start) = self.motion_bounds(window, buffer)?;
-        if origin == Origin::Point {
+        if origin == Origin::Point && self.window_line_wrap(window, buffer)? == LineWrap::Truncate {
             let line = self.visible_line_start(window, buffer, pt)?;
             let anchor = if line < start && start <= pt { start } else { line };
             let (fast_at, fast_moved) = if lines == 0 { (anchor, 0) } else { self.line_motion(buffer, if lines > 0 { anchor } else { pt }, lines)? };
@@ -163,22 +163,26 @@ impl Vm {
         Ok(Some((at, moved, next)))
     }
 
+    /// The line to shape and, for tiles, the end of the entire strip.
+    fn motion_line(&mut self, window: Value, buffer: Value, pt: usize, row_start: bool) -> Result<(usize, Option<usize>)> {
+        if let Some(row) = self.tile_row(window, buffer, pt)? {
+            return Ok((row.start, Some(row.end)));
+        }
+        let line = if row_start { pt } else { self.source_line_start(window, buffer, pt)? };
+        Ok((line, None))
+    }
+
     #[expect(clippy::too_many_arguments, reason = "internal step helper for ShownText motion fallback")]
     fn shown_motion_step(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin, begv: usize, win_start: usize) -> Result<Option<MotionStep>> {
         let row_start = origin == Origin::Row;
         let zv = self.shown_text(buffer)?.accessible().end.0;
-        let strip = self.tile_row(window, buffer, pt)?;
-        let line = match &strip {
-            Some(row) => row.start,
-            None if row_start => pt,
-            None => self.source_line_start(window, buffer, pt)?,
-        };
+        let (line, strip_end) = self.motion_line(window, buffer, pt, row_start)?;
         let anchor = if !row_start && line < win_start && win_start <= pt { win_start } else { line };
         let request = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX).saturating_add(usize::from(lines >= 0));
         // A single wrapped line often covers the entire request. Avoid
         // converting later lines unless the measured result needs them.
         let mut span = request;
-        if lines > 0 && strip.is_none() && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
+        if lines > 0 && strip_end.is_none() && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
             let columns = (self.window(window)?.width / self.window_state.column.max(1)) as usize;
             let end = self.shown_text(buffer)?.newline_after(pt, zv).unwrap_or(zv);
             if end - pt > columns.saturating_mul(request - 1) { span = 1; }
@@ -189,7 +193,7 @@ impl Vm {
                 if lines >= 0 {
                     // Start at the last separator in the current strip.
                     // Otherwise even a one-row move can need several layouts.
-                    let at = strip.as_ref().filter(|row| row.end < zv).map_or(pt, |row| row.end - 1);
+                    let at = strip_end.filter(|&end| end < zv).map_or(pt, |end| end - 1);
                     let found = b.newlines_after(at, zv, span);
                     (anchor, found.last.filter(|_| found.count == span).map_or(zv, |nl| nl + 1))
                 } else {
@@ -589,7 +593,7 @@ impl Vm {
     }
 
     fn rows_are_lines(&mut self, window: Value, buffer: Value, at: std::ops::Range<usize>) -> Result<bool> {
-        if self.window_line_wrap(window, buffer)? != LineWrap::Truncate || self.window(window)?.display_table != Value::NIL || self.holds_tiles(buffer) { return Ok(false); }
+        if self.window(window)?.display_table != Value::NIL || self.holds_tiles(buffer) { return Ok(false); }
         if self.display_table_shows(buffer)? || !matches!(self.buffer_known(buffer, Known::SelectiveDisplay)?, Value::NIL | Value::UNBOUND) { return Ok(false); }
         let around = {
             let b = self.shown_text(buffer)?;

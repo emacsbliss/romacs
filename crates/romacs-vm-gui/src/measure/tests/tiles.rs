@@ -104,12 +104,16 @@ fn tile_edges_and_motion_agree_on_cut_and_short_titles() {
         (goto-char 1))"#);
     let stride = columns(&mut h);
     assert!(stride >= 3);
-    h.eval("(romacs--line-move 1 nil)");
-    h.paint();
-    assert_eq!(h.eval("(line-number-at-pos)"), (stride + 1).to_string());
-    h.eval("(romacs--line-move -1 nil)");
-    h.paint();
-    assert_eq!(h.eval("(point)"), "1");
+    for column in [0, 1] {
+        h.eval(&format!("(progn (goto-char 1) (forward-line {column}))"));
+        let start = h.eval("(point)");
+        h.eval("(romacs--line-move 1 nil)");
+        h.paint();
+        assert_eq!(h.eval("(line-number-at-pos)"), (stride + column + 1).to_string());
+        h.eval("(romacs--line-move -1 nil)");
+        h.paint();
+        assert_eq!(h.eval("(point)"), start);
+    }
     for index in [0, stride / 2, stride - 1] {
         h.eval(&format!("(progn (goto-char 1) (forward-line {index}) (forward-char 1))"));
         let start = h.eval("(line-beginning-position)");
