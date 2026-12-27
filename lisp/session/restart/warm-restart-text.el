@@ -18,6 +18,8 @@
 
 (defun warm-restart--put-text (text unibyte)
   "Replace the current buffer's text with TEXT, recording no change."
+  ;; Discard a clean visitor's generated view before replacing its bytes.
+  (when files--contents-buffer (fundamental-mode))
   (let ((inhibit-read-only t) (inhibit-modification-hooks t) (buffer-undo-list t))
     (widen)
     (erase-buffer)
@@ -35,10 +37,11 @@
 (defun warm-restart--put-undo (record)
   "Install RECORD's undo when the text is the captured text; non-nil when
 it was dropped instead."
-  (if (equal (buffer-hash) (plist-get record :hash))
-      (progn (setq buffer-undo-list (plist-get record :undo)) nil)
-    (setq buffer-undo-list nil)
-    t))
+  (unless files--contents-buffer
+    (if (equal (buffer-hash) (plist-get record :hash))
+        (progn (setq buffer-undo-list (plist-get record :undo)) nil)
+      (setq buffer-undo-list nil)
+      t)))
 
 (defun warm-restart--carried-text (record blobs)
   "RECORD's carried text from BLOBS, or nil when the file holds it."
@@ -52,7 +55,7 @@ TEXT, no longer has the text it came back with."
            if (and buffer (not (buffer-live-p buffer)))
            collect (list :buffer (plist-get record :name) :reason "buffer was killed during restore" :text t)
            else if (and text buffer (plist-get record :blob)
-                        (not (equal (buffer-hash buffer) (plist-get record :hash))))
+                        (not (with-current-buffer buffer (warm-restart--holds-p record))))
            collect (list :buffer (buffer-name buffer) :reason "text differs from the image" :text t)))
 
 ;;;; Which buffer holds a carried text
@@ -89,8 +92,9 @@ byte mode, or what a view's package gave."
         ((eq (plist-get record :strategy) 'handler)
          (member (plist-get record :unsaved)
                  (list (ignore-errors (warm-restart--unsaved-data)) (save-restriction (widen) (buffer-string)))))
-        (t (and (equal (buffer-hash) (plist-get record :hash))
-                (eq (not enable-multibyte-characters) (plist-get record :unibyte))))))
+        (t (with-current-buffer (or files--contents-buffer (current-buffer))
+             (and (equal (buffer-hash) (plist-get record :hash))
+                  (eq (not enable-multibyte-characters) (plist-get record :unibyte)))))))
 
 (defun warm-restart--holders ()
   "Each id's live buffers: those that have it, or were proved to hold a text
@@ -142,13 +146,16 @@ Leave mode overlays intact when setup did not change the characters."
         (save-current-buffer (funcall function))
       (when (and text (buffer-live-p buffer))
         (with-current-buffer buffer
-          (unless (and (= tick (buffer-chars-modified-tick))
-                       (eq unibyte (not enable-multibyte-characters)))
+          ;; A file view built its index over the bytes.  Verify them at
+          ;; the normal proof step, without invalidating its markers here.
+          (unless (or files--contents-buffer
+                      (and (= tick (buffer-chars-modified-tick))
+                           (eq unibyte (not enable-multibyte-characters))))
             (warm-restart--put-text text unibyte)
             (warm-restart--put-properties properties)
             (narrow-to-region start end)
             (goto-char position))
-          (setq buffer-undo-list undo))))))
+          (unless files--contents-buffer (setq buffer-undo-list undo)))))))
 
 (provide 'warm-restart-text)
 ;;; warm-restart-text.el ends here

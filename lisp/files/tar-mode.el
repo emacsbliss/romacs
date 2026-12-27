@@ -477,9 +477,10 @@ checksum before doing the check."
   "Compute and return a tar-acceptable checksum for this block."
   (cl-assert (not (multibyte-string-p string)))
   (let ((sum (* 32 8)))
-    (dotimes (i 512 sum)
+    (dotimes (i 512)
       (unless (<= tar-chk-offset i (1- tar-linkp-offset))
-        (setq sum (+ sum (aref string i)))))))
+        (setq sum (+ sum (aref string i)))))
+    sum))
 
 (defun tar-header-block-check-checksum (hblock desired-checksum file-name)
   "Beep and print a warning if the checksum doesn't match."
@@ -727,8 +728,11 @@ See also: variables `tar-update-datestamp' and `tar-anal-blocksize'.
   ;; buffer for the summary.
   (cl-assert (not (tar-data-swapped-p)))
   (setq-local revert-buffer-function #'tar-mode-revert)
-  ;; Auto-save bypasses write-contents-functions and would save the listing.
-  (auto-save-mode -1)
+  ;; Recovery always gets a separate file, even when visited auto-save
+  ;; was requested before the mode was selected.
+  (setq-local auto-save-visited-file-name nil)
+  (when (and buffer-file-name (or buffer-auto-save-file-name auto-save-default))
+    (auto-save-mode 1))
   (setq-local file-precious-flag 'require-rename)
   (setq-local file-preserve-symlinks-on-save t)
   (add-hook 'write-contents-functions #'tar--prepare-save nil t)
@@ -1343,7 +1347,8 @@ for this to be permanent."
 
 (defun tar--commit-entry (row descriptor next begin end replacement extension)
   "Replace BEGIN..END by REPLACEMENT and publish NEXT in DESCRIPTOR at ROW.
-Keep the row reversible until the raw edit succeeds.  EXTENSION precedes the header."
+Keep the row reversible until the raw edit succeeds.
+EXTENSION precedes the header."
   (let ((line (tar-header-block-summarize next))
         (inhibit-quit t)
         (inhibit-modification-hooks t))
@@ -1437,19 +1442,19 @@ to make your changes permanent."
 
 (defun tar-pad-to-blocksize ()
   "Keep two zero blocks after the last member and align the archive."
-  (when tar-anal-blocksize
-    (let* ((last (car (last tar-parse-info)))
-           (end (if last (tar-header-data-end last) 1))
-           (block (* 512 tar-anal-blocksize))
-           (goal (+ end 1024 (mod (- 1 end 1024) block))))
-      (with-current-buffer tar-data-buffer
-        (when (> end (point-max)) (error "Truncated tar archive"))
-        (save-excursion
-          (goto-char end)
-          (skip-chars-forward "\0")
-          (unless (eobp) (error "Unexpected data after tar members"))
-          (cond ((> goal (point)) (insert (make-string (- goal (point)) 0)))
-                ((< goal (point)) (delete-region goal (point)))))))))
+  (let* ((last (car (last tar-parse-info)))
+         (end (if last (tar-header-data-end last) 1)))
+    (with-current-buffer tar-data-buffer
+      (when (> end (point-max)) (error "Truncated tar archive"))
+      (save-excursion
+        (goto-char end)
+        (skip-chars-forward "\0")
+        (unless (eobp)
+          (error "Cannot replace trailing data after the tar end marker (concatenated archives?)"))
+        (when tar-anal-blocksize
+          (let ((goal (+ end 1024 (mod (- 1 end 1024) (* 512 tar-anal-blocksize)))))
+            (cond ((> goal (point)) (insert (make-string (- goal (point)) 0)))
+                  ((< goal (point)) (delete-region goal (point))))))))))
 
 (defun tar-write-region-annotate (start _end)
   "Select the raw buffer for legacy callers saving a whole archive."

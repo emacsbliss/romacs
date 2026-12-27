@@ -7395,6 +7395,7 @@ auto-save file, if that is more recent than the visited file."
 		(insert-directory-safely file switches)
 		(insert-directory-safely file-name switches))))
 	   (switch-to-buffer (find-file-noselect file t))
+           (when files--contents-buffer (fundamental-mode))
 	   (let ((inhibit-read-only t)
 		 ;; Keep the current buffer-file-coding-system.
 		 (coding-system buffer-file-coding-system)

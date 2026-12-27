@@ -66,6 +66,40 @@ each buffer after when UNSEEN; the report."
               (should (equal (buffer-string) (if edited "typed on disk\n" "on disk\n")))
               (should (eq (buffer-modified-p) edited)))))))))
 
+(ert-deftest warm-restart-records-archive-carries-bytes ()
+  "A restored listing must index the edited archive, including embedded NULs."
+  (require 'tar-mode)
+  (dolist (unseen '(nil t))
+    (warm-restart-records-tests--with '("edited.tar" "a (edited.tar)")
+      (let ((file (expand-file-name "edited.tar" dir)) (auto-save-default t) hash)
+        (with-temp-file file
+          (set-buffer-multibyte nil)
+          (insert (tar-header-serialize (tar-new-regular-file-header "a") t)
+                  (make-string 1024 0)))
+        (with-current-buffer (find-file-noselect file)
+          (save-window-excursion
+            (tar-extract)
+            (insert "unfinished"))
+          (tar-new-entry "b" 0)
+          (setq hash (buffer-hash tar-data-buffer))
+          (do-auto-save nil t)
+          (let ((auto buffer-auto-save-file-name))
+            (with-temp-buffer
+              (insert-file-contents-literally auto)
+              (should (equal (buffer-hash) hash)))))
+        (warm-restart-records-tests--restart '("edited.tar" "a (edited.tar)") unseen)
+        ;; A draft must never visit the synthetic name edited.tar!./a.
+        (with-current-buffer "a (edited.tar)"
+          (should (buffer-modified-p))
+          (should (equal (buffer-string) "unfinished"))
+          (should-not buffer-file-name))
+        (with-current-buffer (get-file-buffer file)
+          (should (buffer-modified-p))
+          (should (equal (buffer-hash tar-data-buffer) hash))
+          (should (= (tar-header-data-start (cadr tar-parse-info)) 1025))
+          (save-buffer)
+          (should-not (buffer-modified-p)))))))
+
 (ert-deftest warm-restart-records-a-binary-file-keeps-its-files-mode ()
   ;; Its buffer is unibyte, as one visited literally is, which has none.
   (dolist (unseen '(nil t))

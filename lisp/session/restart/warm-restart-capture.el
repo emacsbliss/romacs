@@ -116,6 +116,9 @@ STRATEGY is `blocked', `file', `text', `indirect', `handler' or `dropped'."
                  ((and (not (with-current-buffer base (warm-restart-kept-out-reason))) (warm-restart--text-at-risk-p))
                   (cons 'text (format "indirect buffer of %s, which is not carried: its text is carried apart" (buffer-name base))))
                  (t (cons 'dropped (format "indirect buffer of %s, which is not carried" (buffer-name base))))))
+     ;; A member's synthetic name selects its mode.  Without its live
+     ;; parent and descriptor it is never a path we can visit or write.
+     ((bound-and-true-p tar-superior-buffer) (cons 'text "archive member carried separately"))
      ;; A view of a file, whose text is not the file's.
      ((and buffer-file-name (not (buffer-modified-p)) (warm-restart--handler))
       (cons 'handler (format "%s restores its file" major-mode)))
@@ -293,20 +296,18 @@ changed: each checkpoint asks for every unsaved buffer's."
   "The record of the current buffer, carried by STRATEGY `file' or `text'.
 Its text goes in the image when it is not the file's: push the buffer
 onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
-  (let* ((undo (warm-restart--portable-undo buffer-undo-list))
-         (carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p))))
-    ;; Its text would go as it is, a secret's too, and its stars, would it
-    ;; go starred, could come back in its file's buffer: a companion takes
-    ;; it (`warm-restart--record-or-companion').
-    (when (and carry (warm-restart--buffer-secret-p))
-      (signal 'warm-restart-secret nil))
+  (let ((carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p))))
     (append (warm-restart--common)
-            (list :strategy strategy :hash (warm-restart--text-hash) :size (buffer-size)
-                  :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
-                  :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
-            (and buffer-file-name
+            (list :strategy strategy :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p))
+            (and (eq strategy 'file) buffer-file-name
                  (list :file (warm-restart--file-name) :modtime (visited-file-modtime)))
-            (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
+            (with-current-buffer (or files--contents-buffer (current-buffer))
+              (when (and carry (warm-restart--buffer-secret-p)) (signal 'warm-restart-secret nil))
+              (let ((undo (warm-restart--portable-undo buffer-undo-list)))
+                (append (list :hash (warm-restart--text-hash) :size (buffer-size)
+                              :undo (car undo) :undo-cut (cdr undo)
+                              :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
+                        (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs)))))))))
 
 (defun warm-restart--unsaved-data ()
   "The current buffer's `warm-restart-unsaved-data-function' text, each
@@ -394,8 +395,9 @@ included, brings it back as plain text.  Text holding a secret goes as
 a starred copy (`warm-restart--starred-copy'); BUFFER itself is the blob
 otherwise.  A shell's names its mode, as `warm-restart--inert-record'
 does.  The blob is taken in BLOBS once the record is whole."
-  (let* ((secret (with-current-buffer buffer (warm-restart--buffer-secret-p)))
-         (blob (if secret (warm-restart--starred-copy buffer) buffer))
+  (let* ((source (or (buffer-local-value 'files--contents-buffer buffer) buffer))
+         (secret (with-current-buffer source (warm-restart--buffer-secret-p)))
+         (blob (if secret (warm-restart--starred-copy source) source))
          (record (with-current-buffer blob
                    (list :id (with-current-buffer buffer (warm-restart--buffer-id))
                          :name (format "%s (%s)" (buffer-name buffer) label) :companion (buffer-name buffer)
