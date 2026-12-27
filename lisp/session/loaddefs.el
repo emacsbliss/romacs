@@ -4717,20 +4717,10 @@ See also `dabbrev-abbrev-char-regexp' and \\[dabbrev-completion].
 
 ;;; Generated autoloads from ../network/dbus.el
 
-(autoload 'dbus-handle-event "dbus"
-"Handle events from the D-Bus.
-EVENT is a D-Bus event, see `dbus-check-event'.  HANDLER, being
-part of the event, is called with arguments ARGS (without type information).
-If the HANDLER returns a `dbus-error', it is propagated as return message.
+(autoload 'dbus-ignore-errors "dbus"
+"Run BODY, suppressing only D-Bus errors unless `dbus-debug' is set.
 
-(fn EVENT)" t)
-(function-put 'dbus-handle-event 'completion-predicate #'ignore)
-(autoload 'dbus-monitor "dbus"
-"Invoke `dbus-register-monitor' interactively, and switch to the buffer.
-BUS is either a Lisp keyword, `:system' or `:session', or a
-string denoting the bus address.  The value nil defaults to `:session'.
-
-(fn &optional BUS)" t)
+(fn &rest BODY)" nil t)
 (register-definition-prefixes "dbus" '("dbus-"))
 
 
@@ -18123,8 +18113,6 @@ agenda will use the date at point as the default date.  Then, a
 of the day at point (if any) or the current HH:MM time.
 
 (fn &optional GOTO KEYS)" t)
-(autoload 'org-capture-import-remember-templates "org-capture"
-"Set `org-capture-templates' to be similar to `org-remember-templates'." t)
 (register-definition-prefixes "org-capture" '("org-capture-"))
 
 
@@ -22206,19 +22194,6 @@ disabled.
 
 (fn &optional ARG)" t)
 (register-definition-prefixes "scroll-lock" '("scroll-lock-"))
-
-
-;;; Generated autoloads from ../passwords/secrets.el
-
-(register-definition-prefixes "secrets" '("secrets-"))
-
-
-;;; Generated autoloads from ../passwords/secrets-view.el
-
-(when (featurep 'dbusbind)
- (autoload 'secrets-show-secrets "secrets-view" nil t)
- (autoload 'secrets-mode "secrets-view" nil t))
-(register-definition-prefixes "secrets-view" '("secrets-"))
 
 
 ;;; Generated autoloads from ../system/send-to.el
@@ -30805,11 +30780,6 @@ Word-Wrap-Whitespace mode.
 (register-definition-prefixes "word-wrap-mode" '("word-wrap-whitespace-characters"))
 
 
-;;; Generated autoloads from ../ui/mouse/x-dnd.el
-
-(register-definition-prefixes "x-dnd" '("x-dnd-"))
-
-
 ;;; Generated autoloads from ../system/xdg.el
 
 (register-definition-prefixes "xdg" '("xdg-"))
@@ -31137,11 +31107,6 @@ data (a string).
 (autoload 'yenc-extract-filename "yenc"
 "Extract file name from an yenc header.")
 (register-definition-prefixes "yenc" '("yenc-"))
-
-
-;;; Generated autoloads from ../network/zeroconf.el
-
-(register-definition-prefixes "zeroconf" '("zeroconf-"))
 
 ;;; End of scraped data
 

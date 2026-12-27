@@ -20522,9 +20522,7 @@ it has a `diary' type."
     (yank-media-handler "x/special-\\(?:gnome\\|KDE\\|mate\\)-files"
                         #'org--copied-files-yank-media-handler)
     (yank-media-handler "application/x-libreoffice-tsvc"
-                        #'org--libreoffice-table-handler))
-  (when (boundp 'x-dnd-direct-save-function)
-    (setq-local x-dnd-direct-save-function #'org--dnd-xds-function)))
+                        #'org--libreoffice-table-handler)))
 
 (defcustom org-yank-image-save-method 'attach
   "Method to save images yanked from clipboard and dropped to Romacs.
@@ -20787,34 +20785,6 @@ SEPARATOR is the string to insert after each link."
      (org-link-make-string-for-buffer link description)
      separator)
     'private))
-
-(defvar-local org--dnd-xds-method nil
-  "The method to use for dropped file.")
-(defun org--dnd-xds-function (need-name filename)
-  "Handle file with FILENAME dropped via XDS protocol.
-When NEED-NAME is t, FILENAME is the base name of the file to be
-saved.
-When NEED-NAME is nil, the drop is complete."
-  (if need-name
-      (let ((method (if (eq org-yank-dnd-method 'ask)
-                        (org--dnd-rmc
-                         "What to do with dropped file?"
-                         '((?a "attach" attach)
-                           (?o "open" open)
-                           (?f "insert file: link" file-link)))
-                      org-yank-dnd-method)))
-        (setq-local org--dnd-xds-method method)
-        (pcase method
-          (`attach (expand-file-name filename (org-attach-dir 'create)))
-          (`open (expand-file-name (make-temp-name "emacs.") temporary-file-directory))
-          (`file-link (read-file-name "Write file to: " nil nil nil filename))))
-    (pcase org--dnd-xds-method
-      (`attach (insert (org-link-make-string-for-buffer
-                        (concat "attachment:" (file-name-nondirectory filename)))))
-      (`file-link (insert (org-link-make-string-for-buffer
-                           (concat "file:" filename))))
-      (`open (find-file filename)))
-    (setq-local org--dnd-xds-method nil)))
 
 ;;; Other stuff
 

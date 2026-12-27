@@ -23,7 +23,7 @@
 (require 'romacs-list)
 (require 'romacs-key-hint)
 
-(declare-function notifications-notify "notifications" (&rest params))
+(autoload 'romacs-notify "romacs-notify")
 
 (defgroup romacs-term-attention nil
   "Attention tracking and notifications for Romacs terminals."
@@ -37,7 +37,7 @@ the selected window."
   :group 'romacs-term-attention)
 
 (defcustom romacs-term-attention-desktop-notify nil
-  "Non-nil also forwards background terminal alerts to `notifications-notify'.
+  "Non-nil also forwards background terminal alerts to `romacs-notify'.
 Ignored in batch (`noninteractive') sessions."
   :type 'boolean
   :group 'romacs-term-attention)
@@ -238,15 +238,14 @@ with buffer name as a deterministic tie-breaker."
 (defun romacs-term-attention-default-notify (entry title body)
   "Emit a faced echo-area alert for ENTRY with TITLE and BODY.
 When `romacs-term-attention-desktop-notify' is non-nil in an interactive
-session, also invoke `notifications-notify'."
+session, also invoke `romacs-notify'."
   (message "%s" (romacs-term-attention--format-alert entry title body))
-  (when (and romacs-term-attention-desktop-notify (not noninteractive)
-             (fboundp 'notifications-notify))
+  (when (and romacs-term-attention-desktop-notify (not noninteractive))
     (ignore-errors
-      (notifications-notify
-       :title (or title (format "%s (%s)" (or (plist-get entry :app) (plist-get entry :name))
-                                (plist-get entry :state)))
-       :body (or body (plist-get entry :message) (plist-get entry :name) "")))))
+      (romacs-notify
+       (or title (format "%s (%s)" (or (plist-get entry :app) (plist-get entry :name))
+                         (plist-get entry :state)))
+       (or body (plist-get entry :message) (plist-get entry :name) "")))))
 
 (defun romacs-term-attention--deliver-notify (buffer title body)
   "Deliver a background notification for BUFFER with TITLE and BODY."
