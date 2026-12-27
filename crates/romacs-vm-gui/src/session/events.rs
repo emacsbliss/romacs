@@ -34,8 +34,8 @@ impl Drop for CommandLoop<'_> {
 }
 
 impl CommandLoop<'_> {
-    pub(super) fn run(mut self, vm: &mut Vm, prompt_closed: bool) -> Result<exit::Exit, String> {
-        let closed = prompt_closed || self.session.host.borrow_mut().take_first_close();
+    pub(super) fn run(mut self, vm: &mut Vm) -> Result<exit::Exit, String> {
+        let closed = self.session.host.borrow_mut().take_first_close();
         if closed && close_window(vm, self.session.host, self.view.lend())? {
             return shutdown_editor(vm, self.session.sender, window_closed());
         }

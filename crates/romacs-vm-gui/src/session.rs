@@ -75,13 +75,9 @@ pub(super) fn evaluate(
             return Ok(exit::Exit::new("window-closed-during-startup", "", 0));
         };
         lisp::listen(&mut vm, host, &options.server, size)?;
-        // begin_window resets the prompt's sticky close. A read that
-        // consumed the event already owes Lisp its answer after listen.
-        let prompt_closed = options.server.launches_frame()
-            && matches!(evaluator.early_window, launch::Window::Ready) && host.borrow().closed;
         let commands = session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?;
         if let Some(hook) = &evaluator.quit { hook.enter_command_loop(); }
-        commands.run(&mut vm, prompt_closed)
+        commands.run(&mut vm)
     });
     // A failed paint can beat the end of the input stream and even the
     // render loop's return. The command receiver is already gone then.

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod blocked;
+mod close;
 mod discard;
 pub(crate) use discard::Discard;
 
@@ -235,21 +236,6 @@ impl Shared {
     /// The frame either loop last painted, if it is still on screen.
     pub fn on_screen(&self) -> Option<&romacs_layout_input::FrameSnapshot> {
         self.painted.as_ref().map(|(frame, ..)| &**frame)
-    }
-
-    /// Startup keys stay in the renderer until the window opens. On
-    /// retirement the close is normally first. Never overtake older input.
-    pub fn take_first_close(&mut self) -> bool {
-        if !self.pending.front().is_some_and(crate::launch::closes_launch) || !self.take_launch_close() { return false; }
-        self.pending.pop_front();
-        true
-    }
-
-    pub fn take_launch_close(&mut self) -> bool {
-        let Some(server) = &mut self.server else { return false };
-        if !matches!(server.state, ServerState::Closing) { return false; }
-        server.state = ServerState::Hidden;
-        true
     }
 
     /// Whether a window has been requested, including one still opening.
@@ -615,6 +601,10 @@ impl HostInput for GuiHost {
 
     fn event_frame(&mut self) -> Option<u64> {
         self.shared.borrow().event_frame
+    }
+
+    fn close_stops_turn(&mut self) -> bool {
+        self.shared.borrow_mut().close_stops_turn()
     }
 
     fn keep_reading(&mut self) {

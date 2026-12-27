@@ -62,12 +62,12 @@ pub(super) fn initialize(
     geometry(vm, &session.engine, font.as_ref(), size).map(Some)
 }
 
-// Even without a terminal interrupt a closed prompt stops its owner
-// turn. Let the server finish startup, but never proceed past shutdown.
+// A termination signal stops a startup read. Release its owner before
+// running kill-emacs. Display loss has its own save path.
 fn interrupted(vm: &mut Vm, session: &super::Session<'_>) -> bool {
-    if !session.options.server.launches_frame() || !session.host.borrow().closed { return false; }
+    if !session.options.server.launches_frame() || !session.host.borrow().closed || !crate::termination_pending() { return false; }
     if !crate::display_loss::pending() { vm.acknowledge_terminal_close(); }
-    crate::termination_pending()
+    true
 }
 
 fn start(vm: &mut Vm, carry: Option<world::Carry>) -> Result<(startup::Started, Option<world::LaunchFont>), String> {
