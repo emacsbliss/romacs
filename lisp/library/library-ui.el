@@ -170,11 +170,21 @@ What a restart brought back is kept until then, and while a search is typed."
   "Show what changed (`library-ui--changed') on this screen."
   (unless (library-ui--refill)
     (pcase-let (((cl-struct library-ui--screen results text query source) library-ui--now))
-      (setf (library-ui--screen-facts library-ui--now) nil)
+      ;; That a part is done is no part of the item the preview tells of.
+      (setf (library-ui--screen-facts library-ui--now) nil library-ui--told nil)
       (if (not (and id results source (equal query (library-query text))))
           (library-ui--draw (library-ui--places))
         (setf (library-ui--screen-stored library-ui--now) (library-count-stored query))
         (romacs-rows-changed source (list id))))))
+
+(defun library-ui--heard (id)
+  "Have each screen in sight tell where the item ID now is, as one plays on
+beside it.  The others do once they are shown."
+  (dolist (buffer (buffer-list))
+    (when (and (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'library-ui-mode) (get-buffer-window buffer t))
+      (with-current-buffer buffer (library-ui--update id)))))
+
+(add-hook 'library-left-functions #'library-ui--heard)
 
 (defun library-ui--redraw (&optional anew)
   "Draw the screen in its windows as they are now, from facts read ANEW if so."
@@ -269,7 +279,7 @@ has the card there, and among several it is over the one whose item it tells."
   "What to tell of ITEM on a card in a window WIDTH columns wide.
 WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (- width 8))
-                                      `(,@(and (directory-name-p (plist-get item :path)) '((library-ui-episodes . "episodes")))
+                                      `(,@(and (directory-name-p (plist-get item :path)) `((library-ui-episodes . ,(library-ui-parts-noun item))))
                                         (library-ui-cite . "cite") (library-ui-done . "done")
                                         (library-ui-tag . "tag"))
                                       whole)))
@@ -404,11 +414,13 @@ a restart brought back, if that is still to be shown."
                                              (format "%s" value))))))
 
 (defun library-ui-open ()
-  "Open the item selected where it was left, or what is selected on Home."
+  "Open the item selected where it was left, or what is selected on Home.
+A show, or another item of many parts, opens on the page of those."
   (interactive nil library-ui-mode)
   (if-let* ((stop (get-text-property (point) 'library-ui-stop)))
       (library-ui--open-stop stop)
-    (library-open (library-ui--id))))
+    (let ((id (library-ui--id)))
+      (if (library-ui-parts-p (library-ui--item)) (library-ui-parts id) (library-open id)))))
 
 (defun library-ui-open-clicked (event)
   "Open what EVENT, a click, is on.  The search line takes no selection."
@@ -432,7 +444,7 @@ a restart brought back, if that is still to be shown."
     (message "The window is too low for the preview")))
 
 (defun library-ui-episodes (id)
-  "List the episodes, lessons or chapters of the item ID, the one selected."
+  "Show the episodes, lessons or chapters of the item ID, the one selected."
   (interactive (list (library-ui--id)) library-ui-mode)
   (library-ui-parts id))
 

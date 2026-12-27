@@ -132,7 +132,7 @@ any non-plan mode under bypass is reported as `bypass'."
                       (romacs-agent--agy-keep-seen seen (plist-get context :existing-subagent-ids)))))
     (append (list :prompt id :waiting-bg nil)
             (unless mid-reply (list :msg-open nil :open-tools nil :bg-candidates nil))
-            (when mid-reply
+            (when steer-event
               (list :deferred-steers (append (plist-get state :deferred-steers) (list steer-event))))
             (when (and (null old-id) (integerp (plist-get context :step-idx)))
               (list :step-idx (plist-get context :step-idx)))
@@ -153,11 +153,12 @@ any non-plan mode under bypass is reported as `bypass'."
          (images (append (or (gethash "images" object) nil) nil))
          (old-id (plist-get state :prompt))
          (mid-reply (and old-id (plist-get state :msg-open)))
-         (steer-event (when mid-reply
+         ;; A tool can close the message before usage releases earlier steers.
+         (steer-event (when (or mid-reply (and old-id (plist-get state :deferred-steers)))
                         (append (list :type 'input :text text :images images)
                                 (romacs-agent--record-input-context object t (plist-get context :sender-fields)))))
          (patch (romacs-agent--agy-prompt-patch id state context old-id mid-reply steer-event)))
-    (if mid-reply
+    (if steer-event
         (list (list :type 'handshake :state patch))
       (list (list :type 'record-state :state (list :reply nil))
             (list :type 'handshake :state patch)

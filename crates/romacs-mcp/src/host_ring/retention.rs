@@ -45,15 +45,15 @@ impl RingStore {
         let mut dirty = false;
         let mut resolved_ask = None;
         let mut user_input = false;
-        let mut steer_id = None;
+        let mut steer = None;
         if let Some(payload) = parse_field(rec.text, "in") {
             self.own_thread.note_input(&payload);
             let (d, ask) = self.status.apply_in(rec.seq, &payload);
             dirty = d;
             resolved_ask = ask;
             let is_steer = payload.get("method").and_then(Json::as_str) == Some("turn/steer");
-            if is_steer {
-                steer_id = payload.get("id").and_then(Json::as_str).map(ToOwned::to_owned);
+            if is_steer && let Some(id) = payload["id"].as_str() {
+                steer = Some((id.to_owned(), payload["params"]["clientUserMessageId"] == id));
             }
             user_input = is_input_turn_start(&payload) || is_steer;
             if self.active_turn().is_none() && self.status.in_turn {
@@ -65,16 +65,16 @@ impl RingStore {
             if user_input {
                 active.anchors.note_input(rec.seq);
             }
-            if let Some(id) = steer_id {
-                active.anchors.note_steer_request(id, rec.seq);
+            if let Some((id, held)) = steer {
+                active.anchors.note_steer_request(id, rec.seq, held);
             }
             if let Some(ask) = resolved_ask {
                 active.anchors.note_resolved_ask(rec.seq, ask);
             }
             self.push_turn(rec);
-        } else if let Some(id) = steer_id && let Some(turn) = self.finished_turn_mut() {
+        } else if let Some((id, held)) = steer && let Some(turn) = self.finished_turn_mut() {
             turn.anchors.note_input(rec.seq);
-            turn.anchors.note_steer_request(id, rec.seq);
+            turn.anchors.note_steer_request(id, rec.seq, held);
             push_entry(&mut turn.records, rec.into());
         } else {
             self.push_handshake(rec);
@@ -157,10 +157,8 @@ impl RingStore {
                 self.set_log_path(PathBuf::from(path));
             }
         } else if !self.status.in_turn
-            && let Some(id) = payload.get("id").and_then(Json::as_str)
-            && id.starts_with("turn/steer:")
             && let Some(turn) = self.finished_turn_mut()
-            && turn.anchors.note_steer_reply(id, rec.seq)
+            && turn.anchors.note_steer_reply(rec.seq, payload)
         {
             // Completion can race a steer. Its refusal owes the next turn a retry.
             push_entry(&mut turn.records, rec.into());
@@ -187,6 +185,7 @@ impl RingStore {
         if method == Some("turn/started") {
             active.anchors.note_turn_start(seq);
         } else if method == Some("item/completed") {
+            active.anchors.note_user_message(seq, payload);
             if let Some(id) = payload.pointer("/params/item/id").and_then(Json::as_str) {
                 active.anchors.note_item_end(id, seq);
                 active.anchors.streams.note_codex_end(id, seq);
@@ -194,10 +193,8 @@ impl RingStore {
             if payload.pointer("/params/item/type").and_then(Json::as_str) == Some("agentMessage") {
                 active.anchors.note_completed_agent_message(seq);
             }
-        } else if rpc_id_prefix(payload, "turn/steer:")
-            && let Some(id) = payload.get("id").and_then(Json::as_str)
-        {
-            active.anchors.note_steer_reply(id, seq);
+        } else {
+            active.anchors.note_steer_reply(seq, payload);
         }
         if matches!(kind, Some("assistant" | "user"))
             && let Some(uuid) = payload.get("uuid").and_then(Json::as_str)

@@ -106,7 +106,7 @@ FROM is the seq records begin at, or nil when at the session's start."
   "Seq of the prompt starting the turn in SESSION before seq END, or nil."
   (when-let* ((prompt (romacs-agent--journal-last
                        session '("\"romacsRequest\"")
-                       (lambda (record) (and (< (gethash "seq" record 0) end) (romacs-agent--record-request record))))))
+                       (lambda (record) (and (< (gethash "seq" record 0) end) (romacs-agent--turn-request record))))))
     (gethash "seq" prompt)))
 
 (defun romacs-agent-service-history--fold-record (scratch record from upto)

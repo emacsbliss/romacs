@@ -272,14 +272,11 @@ impl Vm {
 
     /// OVERLAY changed what the windows on its buffer may show (GNU's
     /// `modify_overlay`, buffer.c): that buffer's overlay revision takes a
-    /// value no buffer's has had. An overlay in no buffer shows nothing.
-    /// One with no property counts as GNU's does not: it still ranks the
-    /// others where it overlaps them, and the ranking is not transitive
-    /// (`overlay_order::compare_overlays`), so making, moving or deleting
-    /// it can change which face shows.
+    /// value no buffer's has had. An overlay in no buffer shows nothing,
+    /// and one with no property decides nothing (`OverlayCursor::new`).
     pub(crate) fn overlay_changed(&mut self, overlay: Value) -> Result<()> {
         let o = self.overlay(overlay)?;
-        if o.buffer != Value::NIL { self.overlay_buffer_changed(o.buffer); }
+        if o.buffer != Value::NIL && !o.properties.is_empty() { self.overlay_buffer_changed(o.buffer); }
         Ok(())
     }
 
@@ -374,9 +371,7 @@ impl Vm {
             std::mem::swap(&mut start, &mut end);
         }
         let old = if same_buffer { self.overlay_range(v)? } else { None };
-        if old == Some((start, end)) {
-            if decorated { self.overlay_changed(v)?; }
-        } else {
+        if old != Some((start, end)) {
             if same_buffer {
                 self.relocate_overlay(v, buffer, start, end)?;
             } else {
@@ -386,8 +381,8 @@ impl Vm {
             if old.is_none_or(|(old_start, _)| old_start != start) {
                 self.note_overlay_insertion(buffer, v)?;
             }
-            self.overlay_changed(v)?;
         }
+        self.overlay_changed(v)?;
         if decorated && start == end {
             let evaporate = self.intern("evaporate");
             if self.overlay_get(v, evaporate)? != Value::NIL {

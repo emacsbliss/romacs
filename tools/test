@@ -70,24 +70,34 @@ QUIET = re.compile(r'test/(romacs/lisp|packages)/.*\.el$|tools/tests/|doc/|\.git
 
 
 def reached(paths, quick):
-    """(the packages whose own and dependents' tests PATHS reach, None for all; ERT files; what to say)."""
+    """(the packages whose own and dependents' tests PATHS reach, None for all; related ERT suites by input; what to say)."""
     # What still uses a deleted path stands for it, and the Rust test that runs a Python file for that.
     present = impact.quick_paths(impact.settle_deleted(paths, ROOT)[0])
     lisp = ert_files.related(ROOT, present)
     notes = [f'no ERT file tests {path.relative_to(ROOT)}' for path, tests in sorted(lisp.items()) if not tests]
     # No crate depends on the one with the source rules.
     packages = {'romacs-vm-test-build'} if impact.source_rules_needed(paths) else set()
+    inputs = []
     for path in sorted(present.union(paths)):
-        top, package = (path.split('/') + [''])[:2]
+        top, package, rest = (path.split('/', 2) + ['', ''])[:3]
         if BUILD.match(path):
-            return None, ert_files.every(ROOT), [f'{path} can reach every test']
+            return None, lisp, [f'{path} can reach every test']
         if top == 'crates' and (ROOT / top / package / 'Cargo.toml').is_file():
             packages.add(package)
+            if not QUIET.match(path) and not re.fullmatch(r'src/.*\.rs|build\.rs|tests/[^/]+\.rs|harness/(?!fixtures/).*', rest):
+                inputs.append(path)
         elif top == 'lisp' and path.endswith('.el'):
             packages |= set() if quick else {'romacs-vm'}  # Its tests and its dependents' boot this Lisp.
         elif not QUIET.match(path):
-            return None, ert_files.every(ROOT), [f'{path} can reach every test']
-    return packages, sorted(set().union(*lisp.values())), notes
+            return None, lisp, [f'{path} can reach every test']
+    if inputs:
+        # Cargo's dependency graph misses shared fixtures and helpers included by path.
+        dirs = {p.parent.name: f'crates/{p.parent.name}' for p in ROOT.glob('crates/*/Cargo.toml')
+                if p.parent.name not in packages}
+        packages.update(name for name, rx in impact.CORPUS_READERS.items() if name in dirs and any(map(rx.match, inputs)))
+        readers = impact.cross_includers(inputs, impact.rust_sources(ROOT, dirs), (), dirs.items())
+        packages.update(path.split('/')[1] for path in readers)
+    return packages, lisp, notes
 
 
 def programs(wanted, missing):
@@ -209,6 +219,7 @@ class Run:
 
     def __init__(self, mode, out, memory, jobs=SLOTS):
         self.jobs = jobs
+        self.related = {}
         self.mode, self.out, self.memory, self.process, self.cancelled = mode, out, memory, None, None
         self.result = dict(mode=mode, verdict='incomplete', exit=2, reason='killed', memory_limit=memory, notes=[], stages=[])
         self.write()
@@ -289,10 +300,17 @@ class Run:
                         *([f'--package={name}' for name in sorted(packages)] or ['--workspace']), *['--lib'] * library, '--bins',
                         *(f'--test={name}' for name in sorted(names))]
 
+    def dependents(self, crates):
+        """CRATES and all workspace packages depending on them, including through tests."""
+        while True:
+            users = {p['name'] for p in self.packages if any(d['name'] in crates for d in p['dependencies'])}
+            if users <= crates:
+                return crates
+            crates = crates | users
+
     def clippy(self, crates):
         """The Clippy stage of CRATES and all that depend on them, as a list, empty for no crate."""
-        for _ in self.packages:  # The longest chain of dependents.
-            crates = crates | {p['name'] for p in self.packages if any(d['name'] in crates for d in p['dependencies'])}
+        crates = self.dependents(crates)
         command = f"cargo clippy --locked --no-deps --package={' --package='.join(sorted(crates))} --all-targets --keep-going --"
         return [('clippy', [*command.split(), '-D', 'warnings'])] if crates else []
 
@@ -339,7 +357,7 @@ class Run:
 
     def ert(self, files):
         return ert_files.run(ROOT, files, self.host, self.host.parent.parent / 'ert-worlds', self.out, self.jobs,
-                             lambda: self.cancelled)
+                             lambda: self.cancelled, self.related)
 
     def python(self, files):
         """The outcome of the unittest FILES, a file at a time, each in a process and HOME of its own."""
@@ -372,25 +390,29 @@ def filters(what):
 
 def plan(run, args, paths):
     """(the Nextest expression, the ERT files, the Python files, the linters as `check' takes them) RUN runs, for PATHS that changed."""
-    every = {package['name'] for package in run.packages}
-    new = {path for path in paths if python_tests.NAME.search(path) and not path.startswith(python_tests.OUTSIDE)
-           and (ROOT / path).is_file() and 'unittest' in (ROOT / path).read_text(errors='replace')}  # Git may not know it yet.
-    python = python_tests.unowned(ROOT, sorted(new.union(python_tests.test_files(ROOT))))
-    if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
-        return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
     if run.mode == 'only':
-        files = [Path(name).resolve(strict=True) for name in args.what if name.endswith(('.el', '.py'))]
+        files = dict.fromkeys(Path(name).resolve(strict=True) for name in args.what if name.endswith(('.el', '.py')))
         python = [str(path.relative_to(ROOT)) for path in files if path.suffix == '.py']
+        run.related = {path: {path} for path in files if path.suffix == '.el'}
         runners = owned(python)
         run.choose(args.package and {*args.package, *runners.values()})
         rust = ' + '.join(f'({name})' for name in filters(args.what))
         if args.package:  # The build also has the packages of RUNNERS, which the filters do not ask for.
             rust = f"({' + '.join(f'package(={name})' for name in args.package)}) & ({rust})"
         return (' + '.join([*[rust] * bool(rust), *runners]),
-                [path for path in files if path.suffix == '.el'],
-                [path for path in python if path not in python_tests.ELSEWHERE], [])
-    packages, lisp, notes = reached(paths, run.mode == 'quick')
+                list(run.related),
+                python_tests.unowned(ROOT, python, focused=True), [])
+    every = {package['name'] for package in run.packages}
+    python = python_tests.unowned(ROOT, python_tests.test_files(ROOT, paths))
+    if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
+        return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
+    packages, run.related, notes = reached(paths, run.mode == 'quick')
+    lisp = ert_files.every(ROOT) if packages is None else sorted(set().union(*run.related.values()))
     rust = 'all()' if packages is None else packages and f"rdeps(/^({'|'.join(sorted(packages))})$/)"
+    # The VM panic rule also reads the sources of packages depending on the VM.
+    if (packages and 'romacs-vm' not in packages and any(path.endswith('.rs') for path in paths)
+            and packages & run.dependents({'romacs-vm'})):
+        rust += ' + ' + impact.test_file('romacs-vm::panic_boundary', ROOT)
     if run.mode == 'quick':
         rust = rust and ' + '.join([f'(({rust}) - group(graphics) - ({slow_tests()}))', *owned(paths)])
         if (rust or lisp) and not any(path.endswith('.py') or path.startswith('tools/') for path in paths):

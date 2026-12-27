@@ -38,14 +38,17 @@ if name == 'romacs-vm-gui':
         sys.exit()
     ert = plant.get('ert')
     good = ert != 'fail'
+    skip = ert == 'skip-one' and 'empty-tests.el' in pathlib.Path(args[-1]).read_text()
     if ert in ('silent', 'full'):
         sys.exit('No space left on device' if ert == 'full' else 0)
     for row in (dict(event='selected', names=['t']), dict(event='started', test='t'),
-                dict(event='result', test='t', outcome='passed' if good else 'failed', as_expected=good, vacuous_void_function=[])):
+                dict(event='result', test='t', outcome='skipped' if skip else 'passed' if good else 'failed',
+                     as_expected=good, defined_here=True, vacuous_void_function=[])):
         print('ERT-SCOREBOARD', json.dumps(row), flush=True)
         if ert == 'crash' and row['event'] == 'started':
             os.abort()
-    print(f'Ran 1 tests, {int(good)} results as expected, {int(not good)} unexpected (now, 0.1 sec)')
+    extra = ', 1 skipped' if skip else ''
+    print(f'Ran 1 tests, {int(good and not skip)} results as expected, {int(not good)} unexpected{extra} (now, 0.1 sec)')
     print('ERT-SCOREBOARD', json.dumps(dict(event='done')))
     sys.exit(not good)
 step = 'build' if args[0] == 'build' or '--no-run' in args else args[0]
@@ -119,7 +122,7 @@ def populate(root):
     write(root, 'tools/tests/test_plant.py', PYTHON_TEST % True)
     for path, runner in python_tests.ELSEWHERE.items():
         write(root, path, 'import unittest\n')
-        write(root, runner, f'// {Path(path).stem}\n' + ((root / runner).read_text() if (root / runner).is_file() else ''))
+        write(root, runner, (ROOT / runner).read_text())
     for name in ('test', 'test-ert'):
         shutil.copy(ROOT / 'tools' / name, root / 'tools' / name)
     write(root, 'tools/fetch-test-fixtures', '')
@@ -266,6 +269,23 @@ class Runner(unittest.TestCase):
                     self.assertEqual((packages, own, workspace), rust)  # Cargo refuses a target no package has,
                     self.assertEqual('--lib' in args, bool(own))  # and `--lib' where none has a library.
 
+    def test_only_runs_each_named_file_once_during_an_unrelated_deletion(self):
+        """Overlapping globs double-count bodies, and a removed suite can block a different test entirely."""
+        path = 'tools/tests/test_plant.py'
+        result = self.run_test(0, 'only', LISP_TEST, './' + LISP_TEST, path, './' + path)
+        self.assertEqual([(s['stage'], s['tests']) for s in result['stages']],
+                         [('build', 0), ('ert', 1), ('python', 1)])
+        (self.root / path).unlink()
+        self.run_test(0, 'only', LISP_TEST)
+
+    def test_only_rejects_an_owner_that_dropped_its_named_suite(self):
+        """A renamed Rust host silently leaves the requested Python tests out."""
+        name = 'crates/romacs-vm-gui/harness/test_perkey_ab.py'
+        owner = self.root / python_tests.ELSEWHERE[name]
+        owner.write_text(owner.read_text().replace(', "test_perkey_ab"', ''))
+        result = self.run_test(2, 'only', name)
+        self.assertIn(name, result['reason'])
+
     def test_a_package_limits_the_filters_and_not_the_tests_of_named_python_files(self):
         """A filter that also runs the tests of the package a named Python file brings in."""
         path, term = 'tools/tests/test_module_ert.py', '((binary_id(romacs-vm-gui::all)) & test(/^module_ert::/))'
@@ -337,6 +357,7 @@ class Runner(unittest.TestCase):
 
     def test_quick_runs_a_python_test_git_does_not_know_yet(self):
         """A new failing test that ends green until it is added."""
+        (self.root / 'tools/tests/test_plant.py').unlink()
         write(self.root, 'tools/tests/test_new.py', PYTHON_TEST % False)
         self.assertEqual(self.run_test(1, 'quick')['stages'][0]['failed'], ['tools/tests/test_new.py'])
 
@@ -407,6 +428,24 @@ class Runner(unittest.TestCase):
         self.assertEqual([stage['stage'] for stage in result['stages']], ['build', 'rust', 'ert', 'python', 'clippy', 'romacs-lint'])
         clippy, = self.calls('clippy')
         self.assertEqual([arg for arg in clippy['args'] if arg.startswith('--package')], ['--package=romacs-vm', '--package=romacs-vm-gui'])
+
+    def test_an_unrelated_ert_pass_cannot_cover_an_edited_suite_that_skips(self):
+        """One edited suite loses all coverage while another still passes."""
+        self.plant(ert='skip-one', rust=GREEN)
+        path = 'test/romacs/lisp/empty-tests.el'
+        write(self.root, path, '(ert-deftest empty () (skip-unless nil))\n')
+        write(self.root, LISP_TEST, '(ert-deftest ordinary () (should t))\n')
+        for args in (('quick',), ('only', path, LISP_TEST)):
+            with self.subTest(args=args):
+                result = self.run_test(2, *args)
+                self.assertIn(path, result['reason'])
+                self.assertEqual(result['stages'][-1]['tests'], 1)
+
+    def test_gui_edits_reach_the_vm_panic_rule_without_all_vm_tests(self):
+        write(self.root, 'crates/romacs-vm-gui/src/lib.rs', 'fn f() { let _ = std::panic::catch_unwind(|| ()); }')
+        self.run_test(0, 'quick', 'HEAD')
+        self.assertIn('panic_boundary', self.expression())
+        self.assertIn('rdeps(/^(romacs-vm-gui)$/)', self.expression())
 
     def test_quick_leaves_out_the_display_and_slow_tests_and_says_so(self):
         write(self.root, 'crates/romacs-json/src/lib.rs', '// changed\n')
@@ -581,15 +620,31 @@ class InProcess(unittest.TestCase):
                     self.tool.limit_memory('14G')
                     execute.assert_not_called()
 
+    def test_crate_inputs_reach_readers_outside_the_dependency_graph(self):
+        for paths, readers in (
+                (['crates/romacs-vm-gui/harness/fixtures/images/anim.gif',
+                  'crates/romacs-display-runtime/icons/toolbar/undo.svg'],
+                 {'romacs-vm', 'romacs-imaging'}),
+                (['crates/romacs-display-runtime/assets/window-icon.svg',
+                  'crates/romacs-vm/tests/fixtures/tls/server.pem',
+                  'crates/romacs-vm/tests/support/own_test.rs',
+                  'crates/romacs-vm-test-build/list.rs'],
+                 {'romacs-logo', 'romacs-browser', 'romacs-font', 'romacs-vm-gui-test-build'})):
+            for quick in (False, True):
+                with self.subTest(paths=paths, quick=quick):
+                    packages, _, _ = self.tool.reached(paths, quick)
+                    self.assertLessEqual(readers | {path.split('/')[1] for path in paths}, packages)
+                    self.assertNotIn('romacs-attach', packages)  # Its own unrelated anim.gif.
+
     def test_what_no_rule_places_reaches_everything(self):
         """A build or data file whose change selects no test."""
         for path in ('Cargo.lock', '.config/nextest.toml', 'crates/romacs-json/Cargo.toml', 'crates/vendor/mupdf/build.rs', 'etc/a', 'lisp/bundled.json', 'tools/test',
                      'test/romacs/lisp/romacs-browser-resources/stub-helper.py'):
             self.assertIsNone(self.tool.reached([path, 'doc/testing.md'], False)[0], path)
-        self.assertEqual(self.tool.reached(['doc/testing.md', 'tools/tests/gate_test.py'], False)[:2], (set(), []))
+        self.assertEqual(self.tool.reached(['doc/testing.md', 'tools/tests/gate_test.py'], False)[:2], (set(), {}))
         packages, lisp, _ = self.tool.reached(['lisp/vc/vc.el', 'crates/romacs-json/src/lib.rs'], False)
         self.assertEqual(packages, {'romacs-vm', 'romacs-json'})
-        self.assertIn(ROOT / 'test/romacs/lisp/vc-blame-tests.el', lisp)
+        self.assertIn(ROOT / 'test/romacs/lisp/vc-blame-tests.el', lisp[ROOT / 'lisp/vc/vc.el'])
 
 
 if __name__ == '__main__':

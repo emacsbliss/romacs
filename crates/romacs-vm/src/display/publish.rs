@@ -1,6 +1,5 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
-use super::display_trigger::OwnBand;
 use super::{Bands, ShownText, WindowFaces, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
 use super::read_copy::ReadCopy;
@@ -20,6 +19,7 @@ pub(super) struct Conversion {
     /// are unrooted. Never follow them past another.
     collections: Option<u64>,
     strings: bool,
+    pub(super) literal_bands: Option<[Value; 2]>,
 }
 
 /// The strings windows show, by their bits, since the collection count
@@ -34,7 +34,7 @@ pub(super) struct ShownStrings {
 
 impl Conversion {
     fn new(window: u64) -> Self {
-        Self { window, values: Some(vec![]), collections: None, strings: false }
+        Self { window, values: Some(vec![]), collections: None, strings: false, literal_bands: None }
     }
 }
 
@@ -151,8 +151,7 @@ pub(super) struct ShownKey {
     /// The char tables its variables name and their parents, and the edits
     /// of each: one is changed in place (`Vm::table_edits`).
     pub(super) tables: TableEdits,
-    /// The header line format the window wants (`window_wants_header_line`):
-    /// its parameter's or its buffer's, nil when it shows none.
+    /// The header line format the window wants, whether parameter or variable.
     pub(super) header: Value,
 }
 
@@ -262,8 +261,7 @@ pub(super) struct Shown {
     /// The image cache's removals (`ImageCache::removals`) when it showed
     /// an image or its placeholder: a flushed image is decoded again.
     pub(super) images: Option<u64>,
-    /// What its bands were expanded under (`Vm::band_stamp`).
-    pub(super) band: (u64, u64),
+    pub(super) band: super::bands::PublishedBands,
     /// The last `window-start` reported to `window-scroll-functions` (or painted).
     pub(super) reported_start: i64,
     /// What lays the region over its text again when point moves.
@@ -356,9 +354,9 @@ impl Vm {
         let point = self.window_point_value(window)?.as_integer()?;
         let key = self.shown_key(window, width, height)?;
         let (read, strings, images) = self.reads_of(&key, &snapshot);
-        // The frame on screen names what it named until a frame built with
-        // this snapshot is submitted.
-        let band = self.band_stamp(key.buffer);
+        // The frame on screen keeps its names until submission.
+        let literal = self.display_state.conversion.as_ref().and_then(|c| c.literal_bands);
+        let band = super::bands::PublishedBands { literal, stamp: self.band_stamp(key.buffer) };
         self.display_state.shown.insert(id, Shown { band, region, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
@@ -629,9 +627,7 @@ impl Vm {
         if forced || !self.display_state.previous.contains_key(&id) {
             return Ok(None);
         }
-        let Some(shown_point) = self.display_state.shown.get(&id).map(|s| s.point) else {
-            return Ok(None);
-        };
+        let Some(shown_point) = self.display_state.shown.get(&id).map(|s| s.point) else { return Ok(None) };
         let Some(key) = self.shown_key_if_headed(id, window, width, height)? else { return Ok(None) };
         if self.display_state.shown.get(&id).is_none_or(|s| s.key != key || s.reported_start != key.start) || !self.read_as_published(id) {
             return Ok(None);
@@ -655,11 +651,14 @@ impl Vm {
             if let Some(from) = moved.line_numbers.as_mut().and_then(|numbers| numbers.count.from_mut()) { *from = self.point_number(window, key.buffer)?; }
             self.lay_region(window, key.buffer, point, moved)?;
         }
+        let mode = if snapshot.mode_line.is_some() { self.window_mode_line_format(window)? } else { None };
         let Some(bands) = self.fresh_bands(root, slot, width, height, &key)? else { return Ok(None) };
         bands.apply(&mut snapshot);
         let band = self.band_stamp(key.buffer);
         let Some(shown) = self.display_state.shown.get_mut(&id) else { return Ok(None) };
-        (shown.point, shown.band) = (point, band);
+        // A new override reuses the text but has no recorded reads until a full conversion.
+        if shown.band.literal != Some([key.header, mode.unwrap_or(Value::NIL)]) { shown.band.literal = None; }
+        (shown.point, shown.band.stamp) = (point, band);
         Ok(Some(snapshot))
     }
     /// The new cursor offset when point can move on the published rows.
@@ -697,7 +696,7 @@ impl Vm {
     fn fresh_bands(&mut self, root: usize, slot: usize, width: u32, height: u32, key: &ShownKey) -> Result<Option<FreshBands>> {
         let id = self.window(self.var(root))?.id;
         let Some(old) = self.display_state.previous.get(&id) else { return Ok(None) };
-        let bands = if old.mode_line.is_none() && old.header_line.is_none() && self.window_band(self.var(root))? == OwnBand::None {
+        let bands = if old.mode_line.is_none() && old.header_line.is_none() && self.window_band_formats(self.var(root))? == [Value::NIL; 2] {
             Bands::default()
         } else {
             // Band Lisp can collect, invalidate the publication or change what the window shows.

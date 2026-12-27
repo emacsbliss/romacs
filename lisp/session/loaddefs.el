@@ -17889,7 +17889,7 @@ With a numeric prefix, show all headlines up to that level.
 
 ;;; Generated autoloads from ../org/org-display-headings.el
 
-(register-definition-prefixes "org-display-headings" '("org-display-headings--" "romacs-org-chrome-"))
+(register-definition-prefixes "org-display-headings" '("org-display-" "romacs-org-chrome-"))
 
 
 ;;; Generated autoloads from ../org/org-display-items.el
