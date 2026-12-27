@@ -12,6 +12,7 @@ pub(crate) mod mailbox;
 pub mod migrate;
 pub mod name;
 pub mod notmuch;
+pub(crate) mod places;
 pub mod schema;
 pub mod search;
 pub mod show;

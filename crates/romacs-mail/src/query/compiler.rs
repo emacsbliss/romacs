@@ -154,7 +154,7 @@ pub(crate) fn full_text(term: &Term) -> Option<FullText<'_>> {
         Term::To(v) => (Some("to_addr"), v),
         Term::Subject(v) => (Some("subject"), v),
         Term::Text(v) | Term::Phrase(v) => (None, v),
-        Term::Match(_) | Term::Tag(_) | Term::Date(_) | Term::Folder(_) | Term::Id(_) | Term::Thread(_) | Term::ThreadOf(_) => return None,
+        Term::Match(_) | Term::Found(_) | Term::Tag(_) | Term::Date(_) | Term::Folder(_) | Term::Id(_) | Term::Thread(_) | Term::ThreadOf(_) => return None,
     };
     let starred = !matches!(term, Term::Phrase(_)) && raw.ends_with('*');
     let text = if starred { raw.trim_end_matches('*') } else { raw };

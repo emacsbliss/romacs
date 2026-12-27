@@ -1,5 +1,6 @@
 //! Pure recursive-descent parser for the notmuch query language subset.
 
+use crate::db::bitset::Bitset;
 use crate::db::name;
 use crate::model::MailError;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
@@ -46,6 +47,8 @@ pub enum Term {
     Phrase(String),
     /// The FTS5 `MATCH` of a full-text term, as `db::spelling` has it: never typed.
     Match(String),
+    /// The mails a text term finds, already looked up (`db::places`).
+    Found(Bitset),
 }
 
 impl Expr {
@@ -390,7 +393,7 @@ fn address_group(expr: &mut Expr, key: &str) -> Result<(), MailError> {
 
 /// Whether the index can find `c`: a letter or digit, as the full-text
 /// index's own older tables have them.
-fn is_searchable(c: char) -> bool {
+pub(crate) fn is_searchable(c: char) -> bool {
     matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)
         && !matches!(c, '\u{19B0}'..='\u{19C9}' | '\u{1CF2}' | '\u{1CF3}')
 }

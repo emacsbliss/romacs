@@ -340,6 +340,7 @@ fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -
         Term::Id(mid) => name::named(conn, mid)?.into_iter().filter_map(|(id, _)| usize::try_from(id).ok()).collect(),
         // A text term with no word in it finds nothing.
         Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) | Term::Match(_) => Bitset::default(),
+        Term::Found(mails) => mails.clone(),
     })
 }
 
@@ -444,6 +445,7 @@ impl<'a> Scoped<'a> {
             }
             Term::Id(mid) => name::named(self.conn, mid)?.iter().any(|(message, _)| *message == id),
             Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) | Term::Match(_) => false,
+            Term::Found(mails) => mails.contains(i),
         })
     }
 

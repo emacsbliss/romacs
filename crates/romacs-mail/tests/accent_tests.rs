@@ -67,6 +67,9 @@ fn accents_need_not_be_typed() {
         // The index splits a word at a mark, so one with a mark is asked for as
         // written, also beside a word that is not.
         ("\"strasse 한국어 がく\"", &[3]),
+        // That mark makes another letter, which no prefix is within.
+        ("が*", &[3]),
+        ("か*", &[]),
     ] {
         assert_eq!(found(&conn, query), mails, "{query}");
     }
@@ -99,4 +102,24 @@ fn phrases_are_found_as_a_plain_reading_does() {
         most = most.max(if length > 2 { mails.len() } else { 0 });
     }
     assert!(most > 1, "no long phrase was in several mails");
+}
+
+/// However many spellings the index has of a word, and of all those of a
+/// phrase together, none is left out.
+#[test]
+fn every_spelling_is_found() {
+    let vowels = ["α", "ά", "ὰ", "ἀ", "ἁ", "ἄ", "ἂ", "ἅ"];
+    let spelled = (0..512).map(|n: usize| [n / 64, n / 8 % 8, n % 8].map(|at| vowels[at]).concat());
+    let mut bodies: Vec<String> = spelled.map(|word| format!("{word} η {word}β")).collect();
+    bodies[511].push_str(" σπάνιο");
+    let (_dir, conn) = index(bodies.iter().map(|body| (body.as_str(), body.as_str())));
+    let all: Vec<i64> = (1..=512).collect();
+    for query in ["ααα", "ααα*", "αα*", "\"ααα η\"", "from:\"η ααα\"", "\"ααα η αααβ\"", "from:ααα", "ααα αααβ η"] {
+        assert_eq!(found(&conn, query), all, "{query}");
+    }
+    assert_eq!(found(&conn, "\"ααα η αααβ σπανιο\""), [512]);
+    assert!(found(&conn, "not ααα not \"αααβ σπανιο\"").is_empty());
+    assert_eq!(found(&conn, "(not ααα) or (not \"αααβ σπανιο\")"), all[..511]);
+    assert_eq!(found(&conn, "ααα not \"αααβ σπανιο\""), all[..511]);
+    assert_eq!(found(&conn, "subject:ααα or \"αααβ σπανιο\""), [512]);
 }

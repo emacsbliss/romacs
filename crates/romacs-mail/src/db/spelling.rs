@@ -5,82 +5,101 @@
 //! list of words: nothing is stored for it, and what is found as typed stays
 //! found.
 
+use crate::db::bitset::Bitset;
+use crate::db::places::{self, Word};
 use crate::model::MailError;
 use crate::query::compiler::{FullText, full_text};
-use crate::query::parser::{Expr, Term};
+use crate::query::parser::{Expr, Term, is_searchable};
 use romacs_core::search_fold::fold_char;
 use rusqlite::{Connection, OptionalExtension};
 use rustc_hash::FxHashMap;
 use std::sync::LazyLock;
-use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 
 /// The index's words, in order, for one connection: a view of `fts`.
 pub(crate) const WORDS: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS temp.words USING fts5vocab(main, 'fts', 'instance')";
 
-/// Up to this many spellings of a phrase are asked for unseen. Of more, only
-/// those that some mail has.
-const UNSEEN: usize = 32;
+/// Up to this many spellings of one word are asked for in one `MATCH`, whose
+/// every step looks at each.
+const FEW: usize = 16;
 
-/// And of those this many. A phrase of many words that mails have in more
-/// spellings than that, all at one place of it, is not found in every one.
-const MOST: usize = 256;
-
-/// `expr` with each full-text term as the `MATCH` for all its spellings, so
-/// that evaluation, which may ask per message, looks none up again.
+/// `expr` with each full-text term in all its spellings, as a `MATCH` or as
+/// the mails found, so that evaluation, which may ask per message, looks none
+/// up again.
 pub(crate) fn spelled(conn: &Connection, expr: &Expr) -> Result<Expr, MailError> {
-    let all = |items: &[Expr]| items.iter().map(|item| spelled(conn, item)).collect::<Result<_, _>>();
     Ok(match expr {
         Expr::Term(term) => Expr::Term(match full_text(term) {
-            Some(text) => Term::Match(matching(conn, &text)?),
+            Some(text) => found(conn, &text)?,
             None => term.clone(),
         }),
-        Expr::And(items) => Expr::And(all(items)?),
-        Expr::Or(items) => Expr::Or(all(items)?),
+        Expr::And(items) => together(conn, items, true)?,
+        Expr::Or(items) => together(conn, items, false)?,
         Expr::Not(item) => Expr::Not(Box::new(spelled(conn, item)?)),
         Expr::All => Expr::All,
     })
 }
 
-/// The `MATCH` for `text` as typed or in any spelling the index has.
-fn matching(conn: &Connection, text: &FullText) -> Result<String, MailError> {
-    let words = words(text.text);
-    let mut phrases = vec![String::new()];
-    for (at, word) in words.iter().enumerate() {
-        if phrases.is_empty() {
-            break;
-        }
-        let prefix = text.prefix && at + 1 == words.len();
-        let spellings = spellings(conn, word, prefix)?;
-        phrases = phrases.iter().flat_map(|start| spellings.iter().map(move |word| format!("{start} {word}"))).collect();
-        if phrases.len() > UNSEEN {
-            phrases = some_mail_has(conn, text.column, phrases, prefix)?;
+/// The `and` of `items`, or else their `or`. What they found becomes one set
+/// as it is found: many terms hold no more than one does.
+fn together(conn: &Connection, items: &[Expr], and: bool) -> Result<Expr, MailError> {
+    let mut all: Vec<Expr> = Vec::new();
+    for item in items {
+        let mut item = spelled(conn, item)?;
+        if let Some((not, more)) = mails_of(&mut item)
+            && let Some((_, mails)) = all.iter_mut().filter_map(mails_of).find(|(other, _)| *other == not)
+        {
+            if and == not { mails.or(more) } else { mails.and(more) }
+        } else {
+            all.push(item);
         }
     }
+    Ok(match all.len() {
+        1 => all.remove(0),
+        _ if and => Expr::And(all),
+        _ => Expr::Or(all),
+    })
+}
+
+/// The mails `expr` is, and whether it is all but them, if they were found.
+fn mails_of(expr: &mut Expr) -> Option<(bool, &mut Bitset)> {
+    match expr {
+        Expr::Term(Term::Found(mails)) => Some((false, mails)),
+        Expr::Not(expr) => mails_of(expr).map(|(not, mails)| (!not, mails)),
+        _ => None,
+    }
+}
+
+/// What finds `text` as typed or in any spelling the index has. Of a phrase
+/// no spellings are put together: `places` has where each word's stand.
+fn found(conn: &Connection, text: &FullText) -> Result<Term, MailError> {
+    let typed = words(text.text);
+    let mut words = Vec::with_capacity(typed.len());
+    for (at, word) in typed.iter().enumerate() {
+        let prefix = text.prefix && at + 1 == typed.len();
+        let spellings = spellings(conn, word, prefix)?;
+        if spellings.is_empty() {
+            return Ok(Term::Match(matching(text, &[])));
+        }
+        words.push(Word { spellings, prefix });
+    }
+    Ok(match &words[..] {
+        [word] if word.spellings.len() <= FEW => Term::Match(matching(text, &word.spellings)),
+        words if words.iter().all(|word| word.spellings.len() == 1) => {
+            let phrase: Vec<&str> = words.iter().map(|word| word.spellings[0].as_str()).collect();
+            Term::Match(matching(text, &[phrase.join(" ")]))
+        }
+        words => Term::Found(places::mails(conn, text.column, words, places::HELD)?),
+    })
+}
+
+/// The `MATCH` for `text` as typed or for one of `phrases`.
+fn matching(text: &FullText, phrases: &[String]) -> String {
     let typed = text.text.to_lowercase();
     let mut any = quoted(text.text, text.prefix);
-    for phrase in phrases.iter().map(|phrase| phrase.trim_start()).filter(|&phrase| !phrase.is_empty() && phrase != typed) {
+    for phrase in phrases.iter().filter(|&phrase| !phrase.is_empty() && *phrase != typed) {
         any.push_str(" OR ");
         any.push_str(&quoted(phrase, text.prefix));
     }
-    Ok(in_column(text.column, &any))
-}
-
-fn some_mail_has(conn: &Connection, column: Option<&str>, phrases: Vec<String>, prefix: bool) -> Result<Vec<String>, MailError> {
-    let mut stmt = conn.prepare_cached("SELECT 1 FROM fts WHERE fts MATCH ?1 LIMIT 1")?;
-    let mut had = Vec::new();
-    for phrase in phrases {
-        if stmt.exists([in_column(column, &quoted(&phrase, prefix))])? {
-            had.push(phrase);
-            if had.len() == MOST {
-                break;
-            }
-        }
-    }
-    Ok(had)
-}
-
-fn in_column(column: Option<&str>, any: &str) -> String {
-    column.map_or_else(|| any.to_owned(), |column| format!("{column} : ({any})"))
+    text.column.map_or_else(|| any.clone(), |column| format!("{column} : ({any})"))
 }
 
 fn quoted(phrase: &str, prefix: bool) -> String {
@@ -89,22 +108,16 @@ fn quoted(phrase: &str, prefix: bool) -> String {
 
 /// The words of `text`, folded, split where the index splits them.
 fn words(text: &str) -> Vec<Vec<char>> {
-    let folded: Vec<char> = text.chars().flat_map(|c| folded(c).unwrap_or_else(|| vec![c])).collect();
-    folded.split(|&c| !in_word(c)).filter(|word| !word.is_empty()).map(<[char]>::to_vec).collect()
+    let fold = |word: &str| word.chars().flat_map(|c| folded(c).unwrap_or_else(|| vec![c])).collect();
+    text.split(|c| !is_searchable(c)).filter(|word| !word.is_empty()).map(fold).collect()
 }
 
-/// What `c` folds to, or nothing where that has a mark, at which the index
-/// would split a word: `c` stands for itself then.
+/// What `c` folds to, or nothing where that has a mark, which tells words
+/// apart: `c` stands for itself then.
 fn folded(c: char) -> Option<Vec<char>> {
     let mut folded = Vec::new();
     fold_char(c, &mut |c| folded.push(c));
-    folded.iter().all(|&c| in_word(c)).then_some(folded)
-}
-
-/// Whether the index has `c` in its words.
-fn in_word(c: char) -> bool {
-    matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)
-        || c.general_category() == GeneralCategory::PrivateUse
+    folded.iter().all(|&c| is_searchable(c)).then_some(folded)
 }
 
 /// A letter and what it folds to.
@@ -114,7 +127,7 @@ type Letter = (char, Vec<char>);
 /// U+30000 on have none.
 static LETTERS: LazyLock<FxHashMap<char, Vec<Letter>>> = LazyLock::new(|| {
     let mut letters: FxHashMap<char, Vec<Letter>> = FxHashMap::default();
-    for c in ('\u{80}'..'\u{30000}').filter(|&c| in_word(c)) {
+    for c in ('\u{80}'..'\u{30000}').filter(|&c| is_searchable(c)) {
         if let Some(folded) = folded(c)
             && let Some(&first) = folded.first()
             && folded != [c]
