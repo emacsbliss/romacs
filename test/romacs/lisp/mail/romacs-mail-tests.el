@@ -2418,7 +2418,7 @@ restore on \\[keyboard-quit]."
   (should (equal (romacs-mail-find-combine-query "*" "") "*"))
   ;; In brackets, but for plain terms.  What would end these is after one that closes nothing.
   (pcase-dolist (`(,part . ,after)
-                 '(("a or b" . ")") ("a OR b" . ")") ("a or" . ")") ("a not" . ")") ("or a" . ")") ("not a" . ")") ("(a" . ")") ("a)" . torn) (")a(" . torn)
+                 '(("a or b" . ")") ("a OR b" . ")") ("a or" . ")") ("a not" . ")") ("or a" . ")") ("not a" . ")") ("(a" . torn) ("a)" . torn) (")a(" . torn)
                    ("a) or (b" . torn) ("a) or ((b" . torn) ("\"a)\" or b" . ")") ("(a or b) c" . ")") ("from:(ann or bob)" . ")") ("\"a or b\"" . ")") ("from:\"a\"*or b" . ")")
                    ("a b") ("-a") ("oregon order") ("bud* -tag:a/b") ("from:ann@example.org date:2w..") ("φάρος")))
     (let ((whole (pcase after ('nil part) ('torn (concat ") " part)) (_ (concat "(" part after)))))

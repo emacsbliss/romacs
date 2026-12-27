@@ -150,7 +150,7 @@ Shown again a moment ago, the list may have been drawn from these rows."
 
 (defun romacs-mail-search--apply-reply (query result)
   "Show RESULT, the reply to a `search' for QUERY.
-The same query's rows again, as after changed mail or a whole search
+The same query and filter again, as after changed mail or a whole search
 replacing a live one, are drawn in place: the row at point and the
 list's filter stay.  The list is QUERY's once its rows show."
   (setq romacs-mail-search--state
@@ -164,9 +164,10 @@ list's filter stay.  The list is QUERY's once its rows show."
          (hits (or (and (equal (take 2 shown) (take 2 romacs-mail-search--shown)) romacs-mail-search--hits)
                    (make-hash-table :test #'eql)))
          (terms (and (vectorp terms) (append terms nil)))
-         (source (if (and romacs-mail-search--source (equal shown romacs-mail-search--shown) (not (romacs-list-rows-filter-text)))
+         (same (romacs-mail-search-state-own-p romacs-mail-search--state))
+         (source (if (and same romacs-mail-search--source (equal shown romacs-mail-search--shown) (not (romacs-list-rows-filter-text)))
                      (romacs-mail-search--freshen romacs-mail-search--source)
-                   (romacs-mail-search--show-source shown terms hits (romacs-mail-search--left query db)))))
+                   (romacs-mail-search--show-source shown terms hits (romacs-mail-search--left same db)))))
     (romacs-mail-search--shows
      source shown (gethash "seen" result) terms hits
      (romacs-mail-search-state-answered
@@ -189,11 +190,10 @@ and STATE."
 there are."
   (and (romacs-list-rows-drawn-p) (not (text-property-not-all (point-min) (point-max) 'romacs-list-row nil))))
 
-(defun romacs-mail-search--left (query db)
-  "How the list was left that QUERY's new one, of the index DB, replaces: a
-restored one, or the same search as the index was before; else nil."
+(defun romacs-mail-search--left (same db)
+  "Restore the desktop or keep place for the SAME search on index DB."
   (cond ((romacs-desktop-view-recipe) (cdr (romacs-desktop-view-current)))
-        ((equal query (romacs-mail-search--query)) (romacs-mail-desktop-windows (eq db (car romacs-mail-search--shown))))))
+        (same (romacs-mail-desktop-windows (eq db (car romacs-mail-search--shown))))))
 
 (defun romacs-mail-search--readable ()
   "A function that says whether the rows the daemon is said to have now for this
@@ -742,7 +742,8 @@ nil.  What it shows of another query is only painted until the answer comes."
                (`(,shown ,seen ,terms) (with-current-buffer preview
                                          (list romacs-mail-search--shown romacs-mail-search--seen romacs-mail-search--terms)))
                (hits (romacs-mail-search--told-hits (buffer-local-value 'romacs-mail-search--hits preview)))
-               (how (romacs-mail-search--left query (car shown))))
+               (same (and (equal query (romacs-mail-search--query)) (equal filter (romacs-mail-search--filter))))
+               (how (romacs-mail-search--left same (car shown))))
     (romacs-mail-view-forget "search") ; What this list asked by itself is of rows it had.
     (romacs-mail-search-slot-set (romacs-mail-search-slot-give preview))
     (setq romacs-mail-search--state (romacs-mail-search-state-taking state))
@@ -758,12 +759,13 @@ window: its text SIZE steps larger, or nil if it was not typed in a field, that
 staying there with NEW threads under it.  Its user chose what is selected or,
 until that is answered, what the answer will have there."
   (romacs-mail-search-typing-resize (current-buffer) size)
-  (when (eq (window-buffer) (current-buffer))
-    ;; As wide as this window has it, which the list may be new to.
-    (romacs-mail-search--fit)
-    (when (and size new) (romacs-list-rows-show-first)))
-  (if (romacs-mail-search-state-own-p romacs-mail-search--state) (romacs-mail-point-chosen)
-    (romacs-mail-view-await "search")))
+  (let ((here (eq (window-buffer) (current-buffer))))
+    (when here (romacs-mail-search--fit))
+    (if (romacs-mail-search-state-own-p romacs-mail-search--state)
+        (progn
+          (when (and here size new) (romacs-list-rows-show-first))
+          (romacs-mail-point-chosen))
+      (romacs-mail-view-await "search"))))
 
 (defun romacs-mail-search--enter ()
   "Have this buffer be a list of threads, new unless it is a live one."
