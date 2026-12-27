@@ -37,7 +37,7 @@ fn neutral_lines_keep_their_own_paragraph_in_queries_and_snapshots() {
     snapshot.wrap = ctx.wrap;
     snapshot.chrome.left_fringe = ctx.left_fringe;
     snapshot.chrome.right_fringe = ctx.right_fringe;
-    snapshot.text = plain_slice("123\n123\n");
+    snapshot.text = plain_slice("123\n123\n").into();
     for rtl in [true, false] {
         ctx.bidi = BidiPolicy::for_lines([(0, rtl), (4, !rtl)]);
         snapshot.bidi = ctx.bidi.clone();

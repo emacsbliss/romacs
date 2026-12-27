@@ -810,6 +810,7 @@ MIME-Version header before proceeding."
     (mapcar #'mm-display-parts handle))))
 
 (autoload 'mailcap-parse-mailcaps "mailcap")
+(autoload 'mailcap-parse-mimetypes "mailcap")
 (autoload 'mailcap-mime-info "mailcap")
 
 (defun mm-head-p (&optional point)
@@ -935,8 +936,8 @@ external if displayed external."
 			   (mm-handle-disposition handle) 'filename)
 			  (mail-content-type-get
 			   (mm-handle-type handle) 'name)))
-	       (mime-info (mailcap-mime-info
-			   (mm-handle-media-type handle) t))
+	       (type (mm-handle-media-type handle))
+	       (mime-info (mailcap-mime-info type t))
 	       (needsterm (or (assoc "needsterm" mime-info)
 			      (assoc "needsterminal" mime-info)))
 	       (copiousoutput (assoc "copiousoutput" mime-info))
@@ -952,10 +953,8 @@ external if displayed external."
 	      (if (and suffix
 		       (string-match "\\`%s\\(\\..+\\)\\'" suffix))
 		  (setq suffix (match-string 1 suffix))
-		;; Otherwise, use a suffix according to
-		;; `mailcap-mime-extensions'.
-		(setq suffix (car (rassoc (mm-handle-media-type handle)
-					  mailcap-mime-extensions))))
+		(mailcap-parse-mimetypes)
+		(setq suffix (car (rassoc type mailcap-mime-extensions))))
 	      (setq file (with-file-modes #o600
 			   (make-temp-file (expand-file-name "mm." dir)
 					   nil suffix)))))

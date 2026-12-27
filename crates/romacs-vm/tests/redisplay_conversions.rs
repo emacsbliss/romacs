@@ -69,7 +69,7 @@ impl Session {
     /// Paint the frame as the GUI does.
     fn paint(&mut self) { self.paint_text(); }
     /// Paint, and the text the first window published.
-    fn paint_text(&mut self) -> String { self.painted().0.swap_remove(0).text.utf8 }
+    fn paint_text(&mut self) -> String { self.painted().0[0].text.utf8.clone() }
     /// Paint: every window's publication, and each cursor's window and rectangle.
     fn painted(&mut self) -> (Vec<romacs_layout_input::WindowSnapshot>, Vec<(i64, [f32; 4])>) {
         let snapshot = self.vm.frame_snapshot(self.width, self.height).unwrap();

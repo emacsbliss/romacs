@@ -174,10 +174,28 @@ impl<'a, 'v> Pass<'a, 'v> {
         Direction::new(&self.ctx.bidi, self.ctx.bidi.base(self.view, at))
     }
 
+    /// Reuse a complete hard line of the validated publication before
+    /// looking up even the first face. Both boundaries must agree in
+    /// buffer coordinates. A partial measurement still reads its span.
+    fn published_line(&self, kept: &mut Kept, head: usize, limit: usize, point: bool) -> Option<LineHandle> {
+        let (window, base) = self.view.published()?;
+        let hit = kept.cache.published(window)?;
+        if head != base + hit.start { return None; }
+        let (key, end) = (hit.key, base + hit.end);
+        let newline = hit.end < window.text.utf8.len();
+        if newline && end >= limit || !newline && (end != self.view.bounds().end || end > limit) { return None; }
+        let line = kept.cache.line(key);
+        if line.direction != self.direction(head) || line.ghostly { return None; }
+        let context = self.geom.directed(self.context(head, point), line.rtl());
+        let kind = LineKind::Cached { key, layout: kept.cache.layout(key, &context), first: 0 };
+        Some(LineHandle { start: head, end, after: if newline { After::Newline } else { After::Limit }, context, kind })
+    }
+
     /// Only a certified simple line can omit its head or tail. A hidden
     /// strong character, bracket or isolate can change the visible order.
     fn read_line(&mut self, kept: &mut Kept, start: usize, limit: usize, force_point_shift: bool, must_reach: Option<usize>) -> Result<LineHandle, String> {
         romacs_layout_input::cancel::check()?;
+        if let Some(line) = self.published_line(kept, start, limit, force_point_shift) { return Ok(line); }
         let direction = self.direction(start);
         // A box's room is over a line's first row and under its last alone.
         let prefixed = (!self.view.prefixes().is_empty() || !self.view.rooms().none_at(start)) && line_start(self.view, start) < start;
@@ -209,6 +227,10 @@ impl<'a, 'v> Pass<'a, 'v> {
     /// as far as that leaves it, and a face's box may be open.
     fn read_rows(&mut self, kept: &mut Kept, start: usize, limit: usize) -> Result<LineHandle, String> {
         let head = if self.geom.truncate { start } else { line_start(self.view, start) };
+        if head < start && let Some(mut line) = self.published_line(kept, head, limit, false) {
+            line.restart_at(start - head, kept)?;
+            return Ok(line);
+        }
         let alone = head == start || self.view.plain_ascii(start..self.view.newline_after(start, limit).unwrap_or(limit))?;
         if alone { return self.read_line(kept, start, limit, false, None); }
         let mut handle = self.read_line(kept, head, limit, false, None)?;

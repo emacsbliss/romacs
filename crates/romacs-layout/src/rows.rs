@@ -4,7 +4,8 @@
 //! wrapped again only from the row that read the change; the whole is
 //! held to a byte budget, least recently used first out.
 use crate::faces::Faces;
-use crate::line::{LineText, LineView, Run, prefixes};
+use romacs_layout_input::{Publication, WindowSnapshot};
+use crate::line::{Direction, LineText, LineView, Run, prefixes};
 use crate::wrap::{Ask, Clip, Context, Pointed, Restart, Row, Shift, Standing, Started, Walk, Walked};
 use romacs_display_protocol::call_count::add;
 use crate::faces::Fonts;
@@ -94,6 +95,31 @@ pub struct Counts {
     pub resyncs: u64,
 }
 
+#[derive(Default)]
+struct Recent {
+    used: u64,
+    ends: FxHashMap<u64, u64>,
+    published: Option<Published>,
+}
+
+/// A shortcut to the same entry as a content lookup. Neither a layout
+/// index (the LRU moves it) nor a key alone (eviction frees it) is stable.
+pub(crate) struct Published {
+    source: Publication,
+    line: std::rc::Weak<LineText>,
+    pub(crate) key: u64,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) slots: Box<[u32]>,
+    pub(crate) from: usize,
+    pub(crate) window_start: usize,
+}
+
+fn text_only(window: &WindowSnapshot) -> bool {
+    window.stretches.is_empty() && window.images.is_empty() && window.wrap_flips.is_empty()
+        && window.prefixes.is_empty() && window.films.is_empty() && window.bidi.objects().is_empty()
+}
+
 pub(crate) struct Cache {
     entries: FxHashMap<u64, Entry>,
     bytes: usize,
@@ -101,7 +127,7 @@ pub(crate) struct Cache {
     pass: u64,
     /// Each window's lines longer than `RESUME_MIN`, by the hash of their
     /// first and of their last bytes, and the pass that last read one.
-    recent: FxHashMap<u64, (u64, FxHashMap<u64, u64>)>,
+    recent: FxHashMap<u64, Recent>,
     pub(crate) counts: Counts,
     /// The counts the last pass handed on.
     published: Counts,
@@ -201,7 +227,7 @@ impl Cache {
         add("layout.rows-wrapped", now.rows_wrapped - then.rows_wrapped);
         add("layout.rows-reused", now.rows_reused - then.rows_reused);
         let pass = self.pass;
-        self.recent.retain(|_, (used, _)| *used + 64 >= pass);
+        self.recent.retain(|_, recent| recent.used + 64 >= pass);
         if self.bytes <= self.budget { return; }
         let mut old: Vec<(u64, u64)> = self.entries.iter().filter(|(_, entry)| entry.used < pass).map(|(&key, entry)| (entry.used, key)).collect();
         old.sort_unstable();
@@ -232,7 +258,7 @@ impl Cache {
             }
         }
         if text.len() > RESUME_MIN {
-            let (used, recent) = self.recent.entry(window).or_default();
+            let Recent { used, ends: recent, .. } = self.recent.entry(window).or_default();
             *used = pass;
             if recent.len() > HINTS { recent.clear(); }
             let ends = ends(text);
@@ -244,6 +270,30 @@ impl Cache {
             for end in ends { recent.insert(end, key); }
         }
         Ok(key)
+    }
+
+    /// Remember the long line holding point and where the window began.
+    pub(crate) fn publish(&mut self, window: &WindowSnapshot, key: u64, from: usize, span: std::ops::Range<usize>, slots: &[u32]) {
+        let (start, end) = (span.start, span.end);
+        if end - start < Publication::MIN || !text_only(window) { return; }
+        let line = Rc::downgrade(&self.entries[&key].line);
+        self.recent.entry(window.id).or_default().published = Some(Published {
+            source: Publication::new(window), line, key, start, end, slots: slots.into(), from, window_start: window.start_byte,
+        });
+    }
+
+    /// Check every input to `Lines::next` outside the shared text and
+    /// face table. Geometry is still looked up by Context on each use.
+    pub(crate) fn published(&mut self, window: &WindowSnapshot) -> Option<&Published> {
+        let recent = self.recent.get_mut(&window.id)?;
+        let hit = recent.published.as_ref()?;
+        if !hit.source.matches(window) || !text_only(window) { return None; }
+        let entry = self.entries.get_mut(&hit.key)?;
+        if !std::ptr::eq(hit.line.as_ptr(), Rc::as_ptr(&entry.line))
+            || entry.line.direction != Direction::new(&window.bidi, window.bidi.at(hit.start)) { return None; }
+        recent.used = self.pass;
+        entry.used = self.pass;
+        Some(hit)
     }
 
     pub(crate) fn line(&self, key: u64) -> Rc<LineText> { self.entries[&key].line.clone() }

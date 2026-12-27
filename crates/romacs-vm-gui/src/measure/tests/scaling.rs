@@ -49,6 +49,9 @@ struct CountingView<'a> {
     indexed: bool,
 }
 impl romacs_layout_input::TextView for CountingView<'_> {
+    fn published(&self) -> Option<(&romacs_layout_input::WindowSnapshot, usize)> {
+        if self.indexed { self.inner.published() } else { None }
+    }
     fn simple_ltr(&self, at: usize) -> bool { self.indexed && self.inner.simple_ltr(at) }
     fn paragraph_rtl(&self, at: usize) -> Option<bool> { self.inner.paragraph_rtl(at) }
     fn bounds(&self) -> std::ops::Range<usize> { self.inner.bounds() }
