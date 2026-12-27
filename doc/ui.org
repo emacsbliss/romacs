@@ -143,6 +143,11 @@ readable by ID. Search returns current entries by default. Toggle =h=
 to include earlier entries. Repeating an identical entry returns its
 original ID, even after correction.
 
+If a save fails, retry with =a= or =e= in the same journal buffer.
+If someone else amended the entry first, press =g=, follow the
+correction and press =e=. Confirm the new target before reusing your
+text and evidence. Closing the buffer discards the unsaved draft.
+
 Agents use =romacs_research_search= for literal search,
 =romacs_research_read= to check the evidence and =romacs_research_record=
 to save a result. Pass the original ID as =supersedes= when correcting it.

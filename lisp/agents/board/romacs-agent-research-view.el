@@ -177,23 +177,36 @@
     (unless id (user-error "No journal reference here"))
     (romacs-agent-research-view--request (list :op "read" :id id))))
 
+(defun romacs-agent-research-view--recover (id)
+  "Ask before moving unsaved work to a different target ID."
+  (let* ((draft romacs-agent-research-view--draft)
+         (prior (plist-get draft :supersedes)))
+    (cond
+     ((or (not draft) (equal prior id)) draft)
+     ((and prior id
+           (y-or-n-p (format "Reuse draft for %s to amend %s? "
+                             (substring prior 0 10) (substring id 0 10)))) draft)
+     ((y-or-n-p "Discard the previous unsaved journal draft? ") nil)
+     (t (user-error "Journal draft retained")))))
+
 (defun romacs-agent-research-view--record (entry)
   (romacs-agent-research-view--check-idle)
   (let* ((id (plist-get entry :id))
-         (draft (when (equal id (plist-get romacs-agent-research-view--draft :supersedes))
-                  romacs-agent-research-view--draft))
+         (draft (romacs-agent-research-view--recover id))
          (kind (completing-read "Kind: " '("finding" "decision" "failure") nil t
                                 nil nil (or (plist-get draft :kind) (plist-get entry :kind) "finding")))
          (text (read-string (if entry "Replacement: " "Entry: ") (plist-get draft :text) t))
-         (evidence (read-string "Evidence (revision, scope, method, references): "
-                                (plist-get draft :evidence) t)))
-    (unless (and (string-blank-p text) (string-blank-p evidence))
-      (setq romacs-agent-research-view--draft
-            (append (list :op "record" :kind kind :text text :evidence evidence)
-                    (when id (list :supersedes id)))))
-    (when (or (string-blank-p text) (string-blank-p evidence))
-      (user-error "Both entry and evidence are required"))
-    (romacs-agent-research-view--request romacs-agent-research-view--draft)))
+         (request (append (list :op "record" :kind kind :text text :evidence (plist-get draft :evidence))
+                          (when id (list :supersedes id)))))
+    ;; Keep the entered text even if the evidence prompt is quit.
+    (unless (string-blank-p text) (setq romacs-agent-research-view--draft request))
+    (let ((evidence (read-string "Evidence (revision, scope, method, references): "
+                                 (plist-get draft :evidence) t)))
+      (unless (string-blank-p evidence)
+        (setq romacs-agent-research-view--draft (plist-put request :evidence evidence)))
+      (when (or (string-blank-p text) (string-blank-p evidence))
+        (user-error "Both entry and evidence are required"))
+      (romacs-agent-research-view--request request))))
 
 (defun romacs-agent-research-add ()
   "Record a new entry with evidence."
