@@ -1,0 +1,230 @@
+;;; romacs-agent-research-view.el --- Project research journal  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'subr-x)
+(require 'romacs-agent-research)
+(require 'romacs-key-hint)
+
+(defvar-local romacs-agent-research-view--cwd nil)
+(defvar-local romacs-agent-research-view--search '(:op "search" :query ""))
+(defvar-local romacs-agent-research-view--page nil)
+(defvar-local romacs-agent-research-view--pending nil "Outstanding (REQUEST . CANCEL).")
+
+(defun romacs-agent-research-view--link (id label)
+  (propertize label 'romacs-research-id id 'face 'link 'help-echo id))
+
+(defun romacs-agent-research-view--row (item)
+  (let ((id (plist-get item :id)))
+    (propertize
+     (concat (romacs-agent-research-view--link id (substring id 0 10))
+             (format "  %-8s  " (plist-get item :kind))
+             (when (plist-get item :supersededBy) (propertize "[superseded] " 'face 'warning))
+             (replace-regexp-in-string "[\n\r]+" " " (plist-get item :excerpt)))
+     'romacs-research-id id)))
+
+(defun romacs-agent-research-view--entry (page)
+  (let ((case-fold-search nil)
+        (old (plist-get page :supersedes))
+        (new (plist-get page :supersededBy)))
+    (concat (propertize (plist-get page :kind) 'face 'bold)
+            (propertize (format "  %s  %s / %s\n%s\n" (plist-get page :time)
+                                (plist-get page :harness) (plist-get page :session)
+                                (plist-get page :id)) 'face 'shadow)
+            (when new (romacs-agent-research-view--link new (concat "Superseded by " (substring new 0 10) "\n")))
+            (when old (romacs-agent-research-view--link old (concat "Supersedes " (substring old 0 10) "\n")))
+            "\n"
+            (replace-regexp-in-string
+             "\\b[0-9a-f]\\{64\\}\\b" (lambda (id) (romacs-agent-research-view--link id id))
+             (plist-get page :text) t t))))
+
+(defun romacs-agent-research-view--hints (page body)
+  (romacs-key-hints
+   (append (when (text-property-not-all 0 (length body) 'romacs-research-id nil body)
+             '((romacs-agent-research-open . "Open")))
+           (when (or (plist-get page :cursor) (plist-get page :nextOffset))
+             '((romacs-agent-research-next . "More")))
+           (if (plist-get page :id)
+               (cons '(romacs-agent-research-back . "Results")
+                     (unless (plist-get page :supersededBy)
+                       '((romacs-agent-research-amend . "Amend"))))
+             '((romacs-agent-research-filter . "Search")
+               (romacs-agent-research-history . "History")
+               (romacs-agent-research-add . "Add"))))
+   'shadow))
+
+(defun romacs-agent-research-view--draw (page)
+  (let* ((inhibit-read-only t)
+         (entry (plist-get page :id))
+         (items (plist-get page :items))
+         (query (plist-get romacs-agent-research-view--search :query))
+         (body (cond (entry (romacs-agent-research-view--entry page))
+                     ((zerop (length items)) "No entries found.")
+                     (t (mapconcat #'romacs-agent-research-view--row items "\n")))))
+    (erase-buffer)
+    (insert (romacs-agent-research-view--hints page body) "\n\n")
+    (unless entry
+      (insert (propertize (if (plist-get romacs-agent-research-view--search :history)
+                              "Including history" "Current") 'face 'bold)
+              (if (equal query "") "" (concat "  " query)) "\n"))
+    (save-excursion (insert body "\n"))
+    (setq romacs-agent-research-view--page page)
+    (set-buffer-modified-p nil)))
+
+(defun romacs-agent-research-view--receive (request result)
+  (pcase (plist-get request :op)
+    ("record" (romacs-agent-research-view--request (list :op "read" :id (plist-get result :id))))
+    ("search"
+     (setq romacs-agent-research-view--search request)
+     (romacs-agent-research-view--draw result))
+    ("read"
+     (if-let* ((offset (plist-get request :offset)))
+         (let ((text (concat (plist-get romacs-agent-research-view--page :text) (plist-get result :text))))
+           (romacs-agent-research-view--draw (plist-put result :text text))
+           (goto-char (+ (- (point-max) 1 (length text)) offset)))
+       (romacs-agent-research-view--draw result)))))
+
+(defun romacs-agent-research-view--cancel ()
+  (let ((cancel (cdr romacs-agent-research-view--pending)))
+    (setq romacs-agent-research-view--pending nil)
+    (when cancel (funcall cancel))))
+
+(defun romacs-agent-research-view--finish (buffer ticket result failure)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (eq ticket romacs-agent-research-view--pending)
+        (setq romacs-agent-research-view--pending nil
+              header-line-format (and failure (propertize failure 'face 'error)))
+        (unless failure (romacs-agent-research-view--receive (car ticket) result))))))
+
+(defun romacs-agent-research-view--request (request)
+  (when (equal (plist-get (car romacs-agent-research-view--pending) :op) "record")
+    (user-error "Saving journal entry"))
+  (romacs-agent-research-view--cancel)
+  (let ((buffer (current-buffer))
+        (ticket (cons request nil)))
+    (setq romacs-agent-research-view--pending ticket
+          header-line-format (if (equal (plist-get request :op) "record") "Saving…" "Loading…"))
+    (condition-case err
+        (setcdr ticket
+                (romacs-agent-research-submit
+                 romacs-agent-research-view--cwd "human" "human" request
+                 (lambda (result failure)
+                   (romacs-agent-research-view--finish buffer ticket result failure))))
+      (error
+       (setq romacs-agent-research-view--pending nil header-line-format nil)
+       (signal (car err) (cdr err))))))
+
+(defun romacs-agent-research-filter (query)
+  "Search for literal QUERY in entries and evidence.  Empty browses all."
+  (interactive (list (read-string "Search journal: " nil t)) romacs-agent-research-mode)
+  (romacs-agent-research-view--request
+   (append (list :op "search" :query query)
+           (when (plist-get romacs-agent-research-view--search :history) '(:history t)))))
+
+(defun romacs-agent-research-history ()
+  "Toggle inclusion of superseded entries in the search."
+  (interactive nil romacs-agent-research-mode)
+  (romacs-agent-research-view--request
+   (append (list :op "search" :query (plist-get romacs-agent-research-view--search :query))
+           (unless (plist-get romacs-agent-research-view--search :history) '(:history t)))))
+
+(defun romacs-agent-research-back ()
+  "Return to the last page of search results."
+  (interactive nil romacs-agent-research-mode)
+  (romacs-agent-research-view--request romacs-agent-research-view--search))
+
+(defun romacs-agent-research-refresh ()
+  "Reload the current entry or results page."
+  (interactive nil romacs-agent-research-mode)
+  (if-let* ((id (plist-get romacs-agent-research-view--page :id)))
+      (romacs-agent-research-view--request (list :op "read" :id id))
+    (romacs-agent-research-back)))
+
+(defun romacs-agent-research-next ()
+  "Fetch more results or continue reading this entry."
+  (interactive nil romacs-agent-research-mode)
+  (let ((page romacs-agent-research-view--page))
+    (cond
+     ((plist-get page :cursor)
+      (romacs-agent-research-view--request
+       (plist-put (copy-sequence romacs-agent-research-view--search) :cursor (plist-get page :cursor))))
+     ((plist-get page :nextOffset)
+      (romacs-agent-research-view--request
+       (list :op "read" :id (plist-get page :id) :offset (plist-get page :nextOffset))))
+     (t (user-error "No more pages")))))
+
+(defun romacs-agent-research-open ()
+  "Read the entry or follow the journal reference at point."
+  (interactive nil romacs-agent-research-mode)
+  (let ((id (get-text-property (point) 'romacs-research-id)))
+    (unless id (user-error "No journal reference here"))
+    (romacs-agent-research-view--request (list :op "read" :id id))))
+
+(defun romacs-agent-research-view--record (entry)
+  (let* ((kind (completing-read "Kind: " '("finding" "decision" "failure") nil t
+                                nil nil (or (plist-get entry :kind) "finding")))
+         (text (read-string (if entry "Replacement: " "Entry: ") nil t))
+         (evidence (read-string "Evidence (revision, scope, method, references): " nil t)))
+    (when (or (string-blank-p text) (string-blank-p evidence))
+      (user-error "Both entry and evidence are required"))
+    (romacs-agent-research-view--request
+     (append (list :op "record" :kind kind :text text :evidence evidence)
+             (when entry (list :supersedes (plist-get entry :id)))))))
+
+(defun romacs-agent-research-add ()
+  "Record a new entry with evidence."
+  (interactive nil romacs-agent-research-mode)
+  (romacs-agent-research-view--record nil))
+
+(defun romacs-agent-research-amend ()
+  "Record a correction with new evidence, retaining the open entry."
+  (interactive nil romacs-agent-research-mode)
+  (unless (plist-get romacs-agent-research-view--page :id)
+    (user-error "Open an entry to amend it"))
+  (when (plist-get romacs-agent-research-view--page :supersededBy)
+    (user-error "Follow the correction to amend the current entry"))
+  (romacs-agent-research-view--record romacs-agent-research-view--page))
+
+(defvar-keymap romacs-agent-research-mode-map
+  :doc "Keys for browsing and updating the project research journal."
+  "RET" #'romacs-agent-research-open
+  "/" #'romacs-agent-research-filter
+  "h" #'romacs-agent-research-history
+  "N" #'romacs-agent-research-next
+  "b" #'romacs-agent-research-back
+  "g" #'romacs-agent-research-refresh
+  "n" #'next-line
+  "p" #'previous-line
+  "a" #'romacs-agent-research-add
+  "e" #'romacs-agent-research-amend
+  "?" #'describe-mode)
+
+(define-derived-mode romacs-agent-research-mode special-mode "Research"
+  "Browse project research, read evidence and record corrections.
+\\{romacs-agent-research-mode-map}"
+  :interactive nil
+  (setq-local truncate-lines nil word-wrap t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-research-view--cancel nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-research-view--cancel nil t))
+
+;;;###autoload
+(defun romacs-agent-research ()
+  "Browse the research journal for the project at `default-directory'."
+  (interactive)
+  (let* ((cwd default-directory)
+         (name (format "*Research %s*" cwd))
+         (existing (get-buffer name))
+         (buffer (if (and existing (equal cwd (buffer-local-value 'romacs-agent-research-view--cwd existing)))
+                     existing
+                   (generate-new-buffer name))))
+    (pop-to-buffer buffer)
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'romacs-agent-research-mode)
+        (romacs-agent-research-mode)
+        (setq default-directory cwd romacs-agent-research-view--cwd cwd))
+      (romacs-agent-research-view--request '(:op "search" :query "")))))
+
+(provide 'romacs-agent-research-view)
+;;; romacs-agent-research-view.el ends here
