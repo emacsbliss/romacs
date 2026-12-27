@@ -117,7 +117,7 @@ pub(crate) struct Published {
 
 fn text_only(window: &WindowSnapshot) -> bool {
     window.stretches.is_empty() && window.images.is_empty() && window.wrap_flips.is_empty()
-        && window.prefixes.is_empty() && window.films.is_empty() && window.bidi.objects().is_empty()
+        && window.strips.is_empty() && window.prefixes.is_empty() && window.films.is_empty() && window.bidi.objects().is_empty()
 }
 
 pub(crate) struct Cache {

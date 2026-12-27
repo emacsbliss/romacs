@@ -40,3 +40,53 @@ fn an_offscreen_fold_suspends_the_run_until_redisplay_can_show_it_all() {
     h.eval("(put-text-property 17 (- (point-max) 14) 'romacs-tiles '(:min 18 :rows 300))");
     assert_eq!(columns(&mut h), 0);
 }
+
+/// Bare ASCII with no block, face, prefix, break, or substitution that
+/// could disqualify direct queries for some other reason.
+fn letter_rows(truncated: bool) {
+    let mut h = hosted_with(Some((558, 460)));
+    h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+        (setq truncate-lines nil truncate-partial-width-windows nil ctl-arrow t)
+        (dotimes (_ 32) (insert "abc\n"))
+        (put-text-property 1 (point-max) 'romacs-tiles '(:min 10 :gap 5))
+        (goto-char 1))"#);
+    // Force the converted path independently of the direct-view guard.
+    if truncated { h.eval("(setq truncate-lines t ctl-arrow nil)"); }
+    let stride = columns(&mut h);
+    assert!(stride > 1);
+    assert_eq!(h.eval("(vertical-motion 1)"), "1");
+    assert_eq!(h.eval("(point)"), (1 + 4 * stride).to_string());
+    assert_eq!(h.eval("(vertical-motion -1)"), "-1");
+    assert_eq!(h.eval("(point)"), "1");
+}
+
+#[test]
+fn plain_letters_move_by_strip() { letter_rows(false); }
+
+#[test]
+fn truncated_letters_move_by_strip() { letter_rows(true); }
+
+/// A second-column, second-band hit uses both coordinates. Selecting
+/// across the separator must change only ink, even after reflow.
+#[test]
+fn hit_the_painted_cursor_after_a_resize_and_selection() {
+    let mut h = page(80);
+    let cell = h.eval("(frame-char-width)").parse().unwrap();
+    let line = h.eval("(frame-char-height)").parse().unwrap();
+    for width in [1212, 558, 284] {
+        h.width = width;
+        h.vm.set_frame_geometry(width, h.height, line, cell).unwrap();
+        h.eval(r#"(progn (setq mark-active nil) (goto-char 1)
+            (search-forward "Cloud 001") (forward-char 3))"#);
+        let before = h.paint();
+        let (x, y, ..) = before.cursor.unwrap();
+        let (x, y) = (super::px::truncate(x) + 1, super::px::truncate(y) + 2);
+        let form = format!("(= (point) (posn-point (posn-at-x-y {x} {y})))");
+        assert_eq!(h.eval(&form), "t", "cursor at {x},{y} in {width}");
+        h.eval("(progn (set-mark (line-beginning-position)) (setq transient-mark-mode t mark-active t))");
+        let selected = h.paint();
+        assert_eq!(selected.cursor, before.cursor);
+        assert_eq!(selected.glyphs, before.glyphs);
+        assert_eq!(h.eval(&form), "t");
+    }
+}

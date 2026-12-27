@@ -127,6 +127,12 @@ impl Vm {
     pub(crate) fn tile_row_start(&mut self, window: Value, buffer: Value, at: usize) -> Result<usize> {
         Ok(self.tile_row(window, buffer, at)?.map_or(at, |row| row.start))
     }
+
+    /// END is exclusive and may already be after the last tile.
+    pub(crate) fn tile_row_end(&mut self, window: Value, buffer: Value, end: usize) -> Result<usize> {
+        if end == 0 { return Ok(end); }
+        Ok(self.tile_row(window, buffer, end - 1)?.map_or(end, |row| row.end))
+    }
 }
 
 impl Vm {
@@ -158,7 +164,7 @@ impl Vm {
             Some(n) => self.tile_limit(window, buffer, start, n)?,
             None => question.shown.end,
         };
-        let end = if end > from { self.tile_row(window, buffer, end - 1)?.map_or(end, |r| r.end) } else { end };
+        let end = if end > from { self.tile_row_end(window, buffer, end)? } else { end };
         let text = self.shown_text(buffer)?;
         question.shown = from..end;
         question.at_zv = end >= text.accessible().end.0;
@@ -249,4 +255,28 @@ fn add_strip(text: &Text, shown: &mut ShownText, span: Range<usize>, run: &Run) 
         shown.text.utf8.replace_range(lf..=lf, " ");
     }
     shown.strips.push(Strip { start, shape: shape.into() });
+}
+
+/// A long line with a tile has the same bytes and text revision as
+/// its source, but it no longer has the source's row geometry.
+#[cfg(test)]
+#[test]
+fn tiled_long_lines_cannot_lend_their_publication_to_motion() {
+    use romacs_layout_input::Query;
+    let mut vm = Vm::new();
+    vm.set_gc_stress(0);
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.eval_source_raw(r#"(progn (setq truncate-lines nil truncate-partial-width-windows nil)
+        (insert (make-string 5000 ?a) "\n") (goto-char 1))"#).unwrap();
+    let win = vm.selected_window_value().unwrap();
+    let size = vm.window_body_size(win).unwrap();
+    let id = vm.snapshot_window(win, size.0, size.1).unwrap().id;
+    let table = vm.window_faces(win).unwrap();
+    let lends = |vm: &mut Vm| vm.motion_publication(win, size, Some(&table), Query::XOf { pos: 0 }).unwrap().is_some();
+    assert!(lends(&mut vm));
+    let snap = std::sync::Arc::make_mut(vm.display_state.previous.get_mut(&id).unwrap());
+    assert!(snap.blocks.is_empty());
+    let shape = StripShape { columns: 1, rows: 1, gap: 0, below: 0, pad: Sides::default(), tiles: vec![std::iter::once(0..5000).collect()] };
+    snap.strips.push(Strip { start: 0, shape: shape.into() });
+    assert!(!lends(&mut vm));
 }
