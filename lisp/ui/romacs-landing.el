@@ -267,36 +267,57 @@ AIR pixels are over it.  One that is not WHOLE is a fifth lower."
     (hybrid "Hybrid" romacs-landing-use-hybrid)))
 
 (defvar-local romacs-landing--before nil
-  "Where the page was as the styles opened: (WINDOW VIEW . SCROLLED).")
+  "The windows as the styles opened, the one that was in first, each
+\(WINDOW VIEW SCROLLED OVER): how it was, and how far it was then scrolled.")
+
+(defun romacs-landing--high (window end)
+  "The pixels the text up to END is high in WINDOW."
+  (cdr (window-text-pixel-size window (point-min) end)))
 
 (defun romacs-landing--over (window end)
-  "The pixels that the text up to END is higher than WINDOW, less than 0 if lower."
-  (- (cdr (window-text-pixel-size window (point-min) end)) (window-body-height window t)))
+  "The pixels that the text up to END is higher than WINDOW, or 0."
+  (max 0 (- (romacs-landing--high window end) (window-body-height window t))))
 
 (defun romacs-landing--from-top (window scrolled)
   "Show the page in WINDOW from its top, or SCROLLED pixels under that."
   (set-window-start window (point-min) t)
   (set-window-vscroll window scrolled t))
 
+(defun romacs-landing--make-room (window)
+  "Scroll WINDOW by the pixels it lacks for the styles, and return how many.
+By lines all of the panorama would be gone.  Where that takes what is selected
+there out of sight it stays as it is, and the result is nil."
+  (let ((over (romacs-landing--over window (or romacs-landing--end (point-max)))))
+    (when (<= over (romacs-landing--high window (save-excursion (goto-char (window-point window)) (pos-bol))))
+      (romacs-landing--from-top window over)
+      over)))
+
 (defun romacs-landing--open-styles (window)
-  "Select the editing style in use, in sight in WINDOW.
-It scrolls by the pixels it lacks: by lines all of the panorama would be gone."
-  (setq romacs-landing--before (cons window (cons (romacs-page-view window) (window-vscroll window t)))
+  "Select the editing style in use in WINDOW, with the styles in sight in all."
+  (setq romacs-landing--before
+        (mapcar (lambda (pane) (list pane (romacs-page-view pane) (window-vscroll pane t)))
+                (cons window (remq window (romacs-landing--panes))))
         romacs-landing--show-styles t)
   (romacs-landing--draw)
   (romacs-page-goto 'styles (nth 2 (assq romacs-editing-style romacs-landing--styles)))
-  (romacs-landing--from-top window (max 0 (romacs-landing--over window (or romacs-landing--end (point-max))))))
+  (dolist (entry romacs-landing--before) (nconc entry (list (romacs-landing--make-room (car entry))))))
+
+(defun romacs-landing--back (entry first)
+  "Have the window of ENTRY, of `romacs-landing--before', show what it did.
+One that is not the FIRST stays on its item, and where the user scrolled it."
+  (pcase-let ((`(,window (,point ,start) ,scrolled ,over) entry))
+    (when (and (window-live-p window) (eq (window-buffer window) (current-buffer))
+               (or first (and over (= (window-start window) (point-min)) (= (window-vscroll window t) over))))
+      (romacs-page-view-back window (list (if first point (car (romacs-page-view window))) start))
+      (set-window-vscroll window scrolled t))))
 
 (defun romacs-landing--close-styles (window)
-  "Hide the editing styles from WINDOW.  Where they were opened the page is back
-where it was."
-  (pcase-let ((`(,opened ,view . ,scrolled) romacs-landing--before))
+  "Hide the editing styles from WINDOW, and have the page back where it was."
+  (let ((before romacs-landing--before) (there (eq (car (romacs-page-selected-name window)) 'styles)))
     (setq romacs-landing--before nil romacs-landing--show-styles nil)
-    (when (and (window-live-p opened) (eq (window-buffer opened) (current-buffer)))
-      (romacs-page-view-back opened view)
-      (set-window-vscroll opened scrolled t))
+    (dolist (entry before) (romacs-landing--back entry (eq entry (car before))))
     (romacs-landing--draw)
-    (unless (eq opened window) (romacs-page-first))))
+    (when (and there (not (eq window (caar before)))) (romacs-page-first))))
 
 (defun romacs-landing-key-style ()
   "Show or hide the editing styles on the welcome page."
@@ -310,7 +331,7 @@ where it was."
     (concat (propertize title 'face 'romacs-landing-label)
             (when (eq id 'ask)
               (concat "    " (romacs-key-hints '((romacs-page-open . "Edit prompt")) 'romacs-ui-caption))))
-    nil air))
+    nil air (romacs-ui-space 'xs)))
 
 (defun romacs-landing--tall-p (height)
   "Whether windows HEIGHT pixels high have room for the page with its lines
@@ -320,10 +341,10 @@ spaced.  What the page shows has no part in it."
 (defun romacs-landing--sections (room height)
   "The sections of the page for ROOM by HEIGHT pixels."
   (let* ((tall (romacs-landing--tall-p height)) (air (romacs-ui-space (if tall 'l 'm)))
-         ;; A heading is nearer to what it is of than to what is over it.
-         (apart (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))))
          (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer))))))
-         ;; A narrow page has more rows, and so room for the whole panorama later.
+         ;; A heading is nearer to what it is of than to what is over it.  A narrow
+         ;; page has more rows, and in a low window less room for that.
+         (apart (if (or tall wide) (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))) (romacs-ui-zoomed 15)))
          (whole (and tall (or wide (>= height (romacs-ui-zoomed 1210)))))
          (apps (append romacs-landing--apps romacs-landing--pins))
          (across (romacs-landing--across room (append apps romacs-landing--tools))))
@@ -442,9 +463,11 @@ spaced.  What the page shows has no part in it."
         (setq-local line-spacing (if (romacs-landing--tall-p height) 0.22 0))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
         (unless romacs-landing--end (romacs-landing--run-hook))
-        ;; A window in which all of it fits shows it from its top.
+        ;; A window in which all of it fits shows it from its top, and so does a
+        ;; new one, whose first margins had the display scroll.
         (dolist (window windows)
-          (when (<= (romacs-landing--over window (point-max)) 0) (romacs-landing--from-top window 0)))
+          (when (or (not (memq window (car romacs-landing--drawn))) (= (romacs-landing--over window (point-max)) 0))
+            (romacs-landing--from-top window 0)))
         (setq romacs-landing--drawn (list windows romacs-editing-style (romacs-key-hint-generation)))))))
 
 (defun romacs-landing--refresh-style (&rest _)

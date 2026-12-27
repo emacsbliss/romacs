@@ -345,6 +345,48 @@
          (should (equal (romacs-landing-tests--scrolled window) before))
          (should (= (window-point window) low)))))))
 
+;; Defects: a sliver of the styles in a pane that is not selected; what is
+;; selected there out of sight for them; a scroll of the user's undone.
+(ert-deftest romacs-landing-makes-room-for-the-styles-in-every-pane ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let* ((first (selected-window)) (second (split-window-right)) (high 1000) (last (romacs-page--find '(look romacs-landing-core))))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing--draw)
+         (setq high (- (cdr (window-text-pixel-size nil (point-min) (point-max))) 2))
+         (cl-flet ((now () (romacs-landing-tests--scrolled second)))
+           (set-window-point second last)
+           (romacs-landing-key-style)
+           (should (> (cadr (now)) 0))
+           (should (equal (now) (romacs-landing-tests--scrolled first)))
+           (romacs-landing-key-style)
+           (should (equal (now) (list (point-min) 0)))
+           (should (= (window-point second) last))
+           ;; Scrolled on by the user while they show.
+           (romacs-landing-key-style)
+           (set-window-start second last t)
+           (romacs-landing-key-style)
+           (should (equal (car (now)) last))
+           ;; So low that its first item would go.
+           (set-window-start second (point-min) t)
+           (set-window-vscroll second 0 t)
+           (set-window-point second (romacs-page--find '(open romacs-agent-start)))
+           (setq high 6)
+           (romacs-landing-key-style)
+           (should (equal (now) (list (point-min) 0)))))))))
+
+;; Defect: a pane just split off starts partway down the page, where the display
+;; scrolled it while its margins were another's.
+(ert-deftest romacs-landing-starts-a-new-pane-at-the-top ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (romacs-landing--draw)
+     (let ((old (selected-window)) (new (split-window-right)) (low (romacs-page--find '(open romacs-agent-start))))
+       (dolist (window (list old new)) (set-window-start window low t))
+       (romacs-landing--draw)
+       (should (equal (romacs-landing-tests--scrolled new) (list (point-min) 0)))
+       (should (= (window-start old) low))))))
+
 ;; Defect: a page that fits stays scrolled in the pane where the styles were
 ;; opened, once another closes them.
 (ert-deftest romacs-landing-is-at-its-top-again-in-every-pane ()

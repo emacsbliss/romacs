@@ -573,7 +573,8 @@ From the last one show what is under it."
     (dotimes (_ (abs n))
       (unless (romacs-page--step step column)
         (cond ((< step 0) (set-window-start nil (point-min) t))
-              ((not (pos-visible-in-window-p (point-max))) (scroll-up 1)))))
+              ;; Its last line, and not the empty one after that.
+              ((not (pos-visible-in-window-p (max (point-min) (1- (point-max))))) (scroll-up 1)))))
     (setq romacs-page--goal (cons column (point)))))
 
 (defun romacs-page-up (n)

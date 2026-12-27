@@ -379,5 +379,19 @@ MARK is the bar of a row in a card, or whether another is outlined."
     (should-not (romacs-page-tests--boxes))
     (should-not (local-variable-p 'word-wrap))))
 
+;; Defect: down from the last item takes the first line of a page away that
+;; fits, for the empty line after its own.
+(ert-deftest romacs-page-stays-at-its-top-where-it-fits ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2)))
+    (let ((shown (point-max)))
+      ;; Batch has no pixels: SHOWN is the first place out of sight.
+      (cl-letf (((symbol-function 'pos-visible-in-window-p) (lambda (at &rest _) (< at shown))))
+        (romacs-page-last)
+        (romacs-page-down 1)
+        (should (= (window-start) (point-min)))
+        (setq shown (point))
+        (romacs-page-down 1)
+        (should (> (window-start) (point-min)))))))
+
 (provide 'romacs-page-tests)
 ;;; romacs-page-tests.el ends here
