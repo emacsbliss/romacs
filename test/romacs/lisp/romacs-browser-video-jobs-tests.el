@@ -41,7 +41,7 @@
     (should (string-search "1080" (plist-get (car rows) :label)))))
 
 (ert-deftest romacs-browser-video-jobs-no-clobber ()
-  "A file arriving during the merge wins, and the failed job releases its name."
+  "Keep both files and release the reservation if the destination becomes occupied."
   (let ((romacs-browser-downloads nil)
         (romacs-browser-downloads--by-id (make-hash-table))
         (romacs-browser-downloads--live (make-hash-table))
@@ -69,7 +69,9 @@
             (should (eq (plist-get record :status) 'interrupted))
             (should (equal (with-temp-buffer (insert-file-contents path) (buffer-string)) "first"))
             (should-not (gethash id romacs-browser-downloads--live))
-            (should-not (file-exists-p stage))))
+            (let ((saved (plist-get record :path)))
+              (should (equal saved (expand-file-name "video.mkv" stage)))
+              (should (equal (with-temp-buffer (insert-file-contents saved) (buffer-string)) "second")))))
       (delete-directory romacs-browser-download-directory t))))
 
 (ert-deftest romacs-browser-video-jobs-save-prompt ()

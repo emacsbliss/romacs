@@ -7,7 +7,7 @@
 ;; The source travels on stdin, outside process arguments and history.
 ;; Only a plain, bounded title may contribute to a suggested name.
 ;; Remux into one known container in a private directory on the destination
-;; filesystem so publishing the finished file can be a single exclusive link.
+;; filesystem so publishing the finished file can be a single exclusive rename.
 
 ;;; Code:
 
@@ -17,7 +17,7 @@
 (defconst romacs-browser-video-jobs--command
   '("yt-dlp" "--ignore-config" "--no-plugin-dirs" "--no-cache-dir"
     "--use-extractors" "generic" "--no-playlist" "--playlist-items" "1"
-    "--quiet" "--no-warnings" "--batch-file" "-"))
+    "--match-filters" "!is_live" "--quiet" "--no-warnings" "--batch-file" "-"))
 
 (defun romacs-browser-video-jobs--source-p (url)
   "Whether URL is a single HTTP(S) input without user information."
@@ -85,10 +85,11 @@ Call FILTER on each bounded output line and DONE on exit with t or nil."
                                        (if (natnump height) (format "%dp" height) "Video")
                                        (when (numberp rate) (format " · %.0f kbps" rate))))))
 
-(defun romacs-browser-video-jobs--report (callback choices)
-  "Report CHOICES or a sanitized failure to CALLBACK."
-  (unless choices (message "No video formats found. Check yt-dlp and media availability."))
-  (funcall callback choices))
+(defun romacs-browser-video-jobs--report (callback ok &optional choices)
+  "Give CALLBACK the CHOICES if OK and explain a failed or skipped probe."
+  (funcall callback (and ok choices))
+  (cond ((not ok) (message "No video formats found. Check yt-dlp and media availability."))
+        ((not choices) (message "No downloadable video formats. Live streams are unsupported."))))
 
 (defun romacs-browser-video-formats (url callback)
   "Probe public media URL asynchronously.
@@ -106,7 +107,7 @@ Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
                      (ignore-errors
                        (romacs-browser-video-jobs--choices
                         (json-parse-string (substring line 1) :array-type 'list :object-type 'plist))))))
-           (lambda (ok) (romacs-browser-video-jobs--report callback (and ok choices)))))
+           (lambda (ok) (romacs-browser-video-jobs--report callback ok choices))))
       (error (run-at-time 0 nil #'romacs-browser-video-jobs--report callback nil)))))
 
 (defun romacs-browser-video-jobs--options (id)
@@ -125,20 +126,42 @@ Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
           (if (equal (match-string 2 line) "NA") -1
             (string-to-number (match-string 2 line))))))
 
-(defun romacs-browser-video-jobs--publish (stage file)
-  "Link the finished video from STAGE to unused FILE and return its size."
-  (let* ((output (expand-file-name "video.mkv" stage))
-         (attrs (file-attributes output)))
-    (when (and attrs (not (file-attribute-type attrs))
-               (file-regular-p output) (> (file-attribute-size attrs) 0))
-      (add-name-to-file output file)
-      (file-attribute-size attrs))))
+(defun romacs-browser-video-jobs--publish (output file)
+  "Move OUTPUT exclusively to FILE, returning its size or nil if absent.
+Return `occupied' or `retained' on failure so the finished file survives."
+  (condition-case nil
+      (let ((attrs (file-attributes output)))
+        (when (and attrs (not (file-attribute-type attrs))
+                   (file-regular-p output) (> (file-attribute-size attrs) 0))
+          (rename-file output file)
+          (file-attribute-size attrs)))
+    (file-already-exists 'occupied)
+    (error 'retained)))
 
 (defun romacs-browser-video-jobs--cleanup (stage)
   "Remove STAGE, reporting a failure without disclosing paths."
   (condition-case nil
       (delete-directory stage t)
     (error (message "Could not remove temporary video files"))))
+
+(defun romacs-browser-video-jobs--finish (stage file status update)
+  "Publish a finished transfer from STAGE to FILE and report STATUS via UPDATE."
+  (let* ((output (expand-file-name "video.mkv" stage))
+         (result (and (eq status 'complete) (romacs-browser-video-jobs--publish output file)))
+         (kept (memq result '(occupied retained))))
+    (unwind-protect
+        (cond ((integerp result) (funcall update 'complete file result))
+              (kept
+               (funcall update 'interrupted output)
+               (message (substitute-command-keys
+                         "%s. Video kept in %s/video.mkv. Use \\[romacs-browser-download-dired].")
+                        (if (eq result 'occupied) "Destination already exists" "Could not move video")
+                        (file-name-nondirectory stage)))
+              ((eq status 'complete)
+               (funcall update 'interrupted)
+               (message "No video saved. Live streams are unsupported."))
+              (t (funcall update status)))
+      (unless kept (romacs-browser-video-jobs--cleanup stage)))))
 
 (defun romacs-browser-video-jobs--download (page id file url options)
   "Start ID on PAGE in a staging directory beside FILE for URL and OPTIONS."
@@ -147,21 +170,17 @@ Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
          (default-directory (file-name-as-directory stage))
          (received 0) (total -1) canceled cancel)
     (cl-labels
-        ((update (status)
+        ((update (status &optional path size)
            (romacs-browser-downloads-update
-            page (list :download id :path file :url "" :status status
-                       :received received :total total :speed 0)))
+            page (list :download id :path (or path file) :url "" :status status
+                       :received (or size received) :total (or size total) :speed 0)))
          (progress (line)
            (when-let* ((bytes (romacs-browser-video-jobs--progress line)))
              (setq received (car bytes) total (cadr bytes))
              (update 'progress)))
          (finish (ok)
-           (let ((size (and ok (not canceled)
-                            (ignore-errors (romacs-browser-video-jobs--publish stage file)))))
-             (when size (setq received size total size))
-             (unwind-protect
-                 (update (cond (canceled 'canceled) (size 'complete) (t 'interrupted)))
-               (romacs-browser-video-jobs--cleanup stage)))))
+           (romacs-browser-video-jobs--finish
+            stage file (cond (canceled 'canceled) (ok 'complete) (t 'interrupted)) #'update)))
       (unwind-protect
           (setq cancel (romacs-browser-video-jobs--run url options #'progress #'finish))
         (unless cancel (romacs-browser-video-jobs--cleanup stage)))
