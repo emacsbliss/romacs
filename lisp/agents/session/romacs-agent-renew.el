@@ -9,15 +9,11 @@
 ;; first message carrying a brief of the old one (romacs-agent-handoff's
 ;; budgeted selection).  Every reference to the session by id holds.
 ;;
-;; The journal's renew note is the commit point: it names the old and the
-;; new conversation and holds the brief.  Folded, it gives the session its
-;; new native id and the brief its next message carries (`romacs-agent--input');
-;; its live records begin there (`romacs-agent--live-records').  The harness
-;; then runs anew.  Messages sent meanwhile wait, until the new run starts
-;; (the note folds as a hold its run note lets go), and go to the new
-;; conversation.  A renewal journaled that no run followed (Romacs ended
-;; between) is finished when the session is restored.  The old
-;; conversation stays readable: the journal keeps it.
+;; The host echoes a renewal note.  Live delivery and replay fold it into
+;; the same pending selection and brief.  The manifest commits the new
+;; conversation with its harness and options before stopping the old run.
+;; Messages wait until the new run starts.  A journal can replay the
+;; transition, while a ring keeps its history in native transcripts.
 ;;
 ;; The brief leads with a handoff note: the harness's own compaction
 ;; summary when one came since its last turn, else one more turn asking
@@ -173,19 +169,6 @@ A submitted journal entry still folds for an intentional resume."
   (when (romacs-agent--held-p session)
     (user-error "Session %s is renewing or rolling back already" (romacs-agent-title session))))
 
-(defun romacs-agent-renew--items (session events)
-  "The items of SESSION's conversation, its EVENTS (`romacs-agent-events'),
-for a brief: from its last renewal on, that renewal's brief first; with
-none, its whole thread, an imported transcript's part with it."
-  (if-let* ((tail (cl-loop for rest on events
-                           with last = nil
-                           when (eq (plist-get (car rest) :type) 'renewed) do (setq last rest)
-                           finally return last)))
-      (let ((brief (plist-get (car tail) :brief)))
-        (append (and (stringp brief) (not (string-blank-p brief)) (list (list :role 'context :text (string-trim brief))))
-                (romacs-agent-handoff-items (cdr tail))))
-    (romacs-agent-handoff-items (romacs-agent-handoff-thread session events))))
-
 (defun romacs-agent-renew--await (session token then)
   "Call THEN once SESSION's renew note is folded, while TOKEN holds it."
   (letrec ((waiter (lambda (seen event)
@@ -243,7 +226,8 @@ RENEWED means the turns counted may all precede the last renewal."
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
            (brief (if (plist-get target :clear) ""
-                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0))
+                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
+                               (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
                       (user-error "No transcript or summary for renewal. The conversation is unchanged"))
                     (romacs-agent-handoff-brief
                      (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
@@ -274,21 +258,10 @@ RENEWED means the turns counted may all precede the last renewal."
   (list "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
         "model" (or (plist-get target :model) :null) "effort" (or (plist-get target :effort) :null)))
 
-(defun romacs-agent-renew--target-of (record)
-  "The switch the renew note RECORD journals, as `romacs-agent-renew''s
-TARGET, or nil for a renewal in its own harness."
-  (let ((note (gethash "note" record)))
-    (when (stringp (gethash "harness" note))
-      (list :harness (intern (gethash "harness" note)) :provider (gethash "provider" note)
-            :model (romacs-agent--value (gethash "model" note)) :effort (romacs-agent--value (gethash "effort" note))))))
-
 (defun romacs-agent-renew--pending-target (session)
-  "The switch SESSION's last renewal journals and no run of it has made
-yet (`romacs-agent-renew--target-of'), or nil."
-  (when-let* ((record (romacs-agent-renew--last-note session))
-              (target (romacs-agent-renew--target-of record))
-              ((not (eq (plist-get target :harness) (romacs-agent-harness session)))))
-    target))
+  "The switch SESSION folded and has yet to apply, even on a ring host."
+  (let ((target (romacs-agent-renewing session)))
+    (and (consp target) (not (eq (plist-get target :harness) (romacs-agent-harness session))) target)))
 
 (defun romacs-agent-renew--check-switch (session target)
   "Refuse (`user-error') to switch SESSION to TARGET now: an instance of
@@ -299,11 +272,6 @@ off at its limit is no obstacle: the new harness starts from the brief."
     (when (eq (plist-get target :harness) (romacs-agent-harness session))
       (user-error "%s runs %s already: move it instead" (romacs-agent-title session) (romacs-agent-harness session)))
     (unless (plist-get instance :enabled) (user-error "Agent provider %s is disabled" provider))
-    ;; Its runs' harnesses are read from their notes, which a ring keeps
-    ;; in memory alone.
-    (when (and (not (romacs-agent-events-p session)) (romacs-agent--ring-launch-p session))
-      (user-error "Session %s keeps its runs in memory alone: it cannot switch harness"
-                  (romacs-agent-title session)))
     (romacs-agent--permission-options session (plist-get target :harness))
     (romacs-agent--check-config-dir provider (romacs-agent--config-dir instance))
     (unless (and (romacs-agent--harness-free-p session) (not (romacs-agent-startup-pending session))
@@ -312,11 +280,10 @@ off at its limit is no obstacle: the new harness starts from the brief."
     (when (romacs-agent--held-p session)
       (user-error "Session %s is renewing or rolling back already" (romacs-agent-title session)))))
 
-(defun romacs-agent-renew--commit-switch (session target)
-  "SESSION's manifest names TARGET's harness, instance and selection, and
-the harness its records began in; its next run is TARGET's."
+(defun romacs-agent-renew--commit-switch (session target native)
+  "Commit NATIVE and TARGET together, retaining SESSION's earlier history."
   (let* ((instance (romacs-agent--configured (plist-get target :provider)))
-         (options (romacs-agent--without (romacs-agent-options session) '(:model :effort :mode :plan :plan-from)))
+         (options (romacs-agent--without (romacs-agent-options session) '(:model :effort :turn-effort :mode :plan :plan-from :fork)))
          (options (append options (romacs-agent--permission-options session (plist-get target :harness))
                           (and (plist-get target :model) (list :model (plist-get target :model)))
                           (and (plist-get target :effort) (list :effort (plist-get target :effort)))))
@@ -324,9 +291,12 @@ the harness its records began in; its next run is TARGET's."
     (when (and imported (not (plist-get imported :harness)))
       (setf (romacs-agent-imported session) (append imported (list :harness (romacs-agent-harness session)))))
     (romacs-agent--seed-segments session)
+    (when (and native (not (romacs-agent--legacy-incomplete-p session)))
+      (romacs-agent--record-segment session (plist-get target :harness) (romacs-agent--config-dir instance) native))
     (apply #'romacs-agent--manifest-put
            session "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
-           "configDir" (romacs-agent--config-dir instance)
+           "configDir" (or (romacs-agent--config-dir instance) :null)
+           "harnessSession" (or native :null)
            ;; Records from the first are read under the harness they began in.
            "startHarness" (symbol-name (romacs-agent--start-harness session))
            "options" (romacs-agent--options-object options)
@@ -353,7 +323,7 @@ run's note says so to every replay (`romacs-agent--run-note')."
   (romacs-agent--changed session))
 
 (defun romacs-agent-renew--resume-target (session)
-  "Apply SESSION's journaled switch once, even after a shutdown timeout."
+  "Apply SESSION's pending switch once, even after a shutdown timeout."
   (when-let* ((target (romacs-agent-renew--pending-target session)))
     (romacs-agent-renew--switch-to session target)))
 
@@ -406,13 +376,20 @@ A worker VM reads the records to where they end now."
   (let* ((load-path load-path)
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (_ (romacs-agent--load-driver-sources romacs-agent--fold-drivers))
-         (session (romacs-agent--of-manifest dir (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
-         (note (romacs-agent-renew--last-note session))
-         (events (romacs-agent-events session end (and note (romacs-agent-renew--place-of session (gethash "seq" note))))))
-    (list (romacs-agent-renew--compaction events)
-          (or (romacs-agent-renew--items session events)
-              (and (not note) (romacs-agent-handoff-native-items session)))
-          (and note t))))
+         (manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir)))
+         (session (romacs-agent--of-manifest dir manifest)))
+    ;; Replay starts on the first harness.  A native transcript belongs
+    ;; to the current one, even when an earlier run left a journal.
+    (setf (romacs-agent-harness session) (intern (gethash "harness" manifest)))
+    (if (romacs-agent--ring-host-p session)
+        (list nil (romacs-agent-handoff-native-items session t) nil)
+      (let* ((note (romacs-agent-renew--last-note session))
+             (from (and note (romacs-agent-renew--place-of session (gethash "seq" note))))
+             (events (romacs-agent-events session end from)))
+        (list (romacs-agent-renew--compaction events)
+              (or (romacs-agent-handoff-conversation events session)
+                  (and (not note) (romacs-agent-handoff-native-items session)))
+              (and note t))))))
 
 (defun romacs-agent-renew--last-note (session)
   "The record of SESSION's last renewal note, or nil.  Only a record that
@@ -508,18 +485,13 @@ an exit, clearing its run's state, leaves the last kept."
 (add-hook 'romacs-agent-event-functions #'romacs-agent-renew--keep-owed)
 
 (defun romacs-agent-renew--finish (session native)
-  "Finish SESSION's journaled renewal to conversation NATIVE: its manifest
+  "Finish SESSION's accepted renewal to conversation NATIVE: its manifest
 says so, and its harness runs anew on it.  Once: its new run's note ends it."
   (unless (gethash session romacs-agent-renew--finishing)
     (puthash session t romacs-agent-renew--finishing)
     ;; Failing before a run is under way: none is, and it may be tried again.
     (condition-case err
-        (progn (let ((target (romacs-agent-renew--pending-target session)))
-                 (romacs-agent-renew--commit session native target)
-                 ;; A failed stop can leave TARGET's options committed already.
-                 (when (and target (not (equal (symbol-name (plist-get target :harness))
-                                               (gethash "harness" (romacs-agent--manifest-of session)))))
-                   (romacs-agent-renew--commit-switch session target)))
+        (progn (romacs-agent-renew--commit session native (romacs-agent-renew--pending-target session))
                ;; Keep missed steers ahead of queued messages across the new run.
                (when-let* ((owed (or (romacs-agent-renew--owed-now session) (gethash session romacs-agent-renew--owed))))
                  (dolist (turn (reverse owed))
@@ -580,19 +552,12 @@ anything resumes its old harness."
   "SESSION's manifest names its new conversation NATIVE (nil: its harness
 names it), and it is no fork now: its next run begins the new one.
 When TARGET is non-nil, NATIVE belongs to TARGET's harness and instance."
-  (let ((options (romacs-agent-options session)))
-    (when (plist-member options :fork)
-      (setf (romacs-agent-options session) (romacs-agent--without options '(:fork)))
-      (romacs-agent--manifest-put session "options" (romacs-agent--options-object (romacs-agent-options session)))))
   (if target
-      (let ((instance (romacs-agent--configured (plist-get target :provider))))
-        (romacs-agent--seed-segments session)
-        (when (and native (not (romacs-agent--legacy-incomplete-p session)))
-          (romacs-agent--record-segment session (plist-get target :harness)
-                                        (romacs-agent--config-dir instance) native))
-        (apply #'romacs-agent--manifest-put session "harnessSession" (or native :null)
-               (when (romacs-agent-segments session)
-                 (list "segments" (romacs-agent--segments-object (romacs-agent-segments session))))))
+      ;; A retry after a failed stop already has the translated permissions.
+      (unless (equal (symbol-name (plist-get target :harness)) (gethash "harness" (romacs-agent--manifest-of session)))
+        (romacs-agent-renew--commit-switch session target native))
+    (when (plist-member (romacs-agent-options session) :fork)
+      (romacs-agent--set-options session (romacs-agent--without (romacs-agent-options session) '(:fork))))
     (romacs-agent--put-harness-session session native "checkpoint"
                                        (or (romacs-agent-checkpoint--record session) :null))
     (romacs-agent-checkpoint-verify session native))

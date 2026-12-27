@@ -2330,23 +2330,6 @@ and wait for it to end."
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer)))))
 
-(ert-deftest warm-restart-a-carried-hexl-view-is-already-encoded ()
-  (require 'hexl)
-  (let* ((view "00000000: 5a62 6364                                Zbcd\n")
-         (record (list :id "hex" :mode 'hexl-mode :strategy 'text :name "wr-hex"
-                       :blob 0 :point 1 :modified t :directory temporary-file-directory))
-         (buffers (make-hash-table :test #'equal)))
-    (unwind-protect
-        (progn
-          (warm-restart--restore-buffer record (vector view) buffers)
-          (with-current-buffer (gethash "hex" buffers)
-            (should (eq major-mode 'hexl-mode))
-            (should (= hexl-max-address 15))
-            (should (equal (buffer-string) view))))
-      (when-let* ((buffer (gethash "hex" buffers)))
-        (with-current-buffer buffer (set-buffer-modified-p nil))
-        (kill-buffer buffer)))))
-
 (ert-deftest warm-restart-a-modified-file-keeps-mode-overlays-on-carried-text ()
   ;; Carried text must be inserted before file and major modes run so
   ;; evaporating mode overlays (Org chrome, tables) are built on the final
