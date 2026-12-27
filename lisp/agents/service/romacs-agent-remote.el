@@ -212,7 +212,7 @@ its mirror's approvals, each the approval event that asks it."
                  (unless (romacs-agent-ask--same-request-p event (gethash handle approvals))
                    (romacs-agent-ask-close session handle)))
                old)
-      (romacs-agent--summary-stale id))))
+      (romacs-agent-summary-forget-ids source (list id)))))
 
 (cl-defmethod romacs-agent-log-source-request-event ((_source romacs-agent-remote) _session _id request)
   "REQUEST, of a mirror's approvals, is its approval event."
