@@ -40,6 +40,17 @@ What is asked for since does not count until it is drawn.")
 
 ;;; Filtering and folding
 
+(defun romacs-mail-tree--take-matches (result)
+  "Keep the search's matches and terms a `tree' RESULT gives."
+  (let ((matches (gethash "matches" result))
+        (terms (gethash "terms" result)))
+    (setq romacs-mail-tree--query-terms (and (vectorp terms) (append terms nil))
+          romacs-mail-tree--query-matches
+          (and (vectorp matches) (> (length matches) 0)
+               (let ((table (make-hash-table :test #'equal)))
+                 (seq-doseq (id matches) (puthash id t table))
+                 table)))))
+
 (defun romacs-mail-tree--narrow (filter only &optional answer)
   "Have the messages match the text FILTER and be from the sender ONLY, nil any.
 ANSWER is the daemon's match table (id -> match), `failed' to show all
@@ -404,7 +415,7 @@ its graph drawn at its one of PLACES."
 
 (defun romacs-mail-tree--same-shape-p (rows)
   "Whether ROWS have the same ids in order and truncation as the drawn tree."
-  (and romacs-mail-tree--source (eq romacs-mail-tree--cut romacs-mail-tree--truncated)
+  (and (romacs-mail-tree--drawn-p) (eq romacs-mail-tree--cut romacs-mail-tree--truncated)
        (= (length romacs-mail-tree--rows) (length rows))
        (cl-every (lambda (a b) (equal (gethash "id" a) (gethash "id" b)))
                  romacs-mail-tree--rows rows)))

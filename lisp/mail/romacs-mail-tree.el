@@ -175,17 +175,6 @@ tree has not read it, or found it gone."
   (let ((words (romacs-mail-tree--text-terms (romacs-mail-tree--filter))))
     (when (and words romacs-mail-tree--thread-id) (romacs-mail-tree--ask-filter words))))
 
-(defun romacs-mail-tree--take-matches (result)
-  "Keep the search's matches and terms a `tree' RESULT gives."
-  (let ((matches (gethash "matches" result))
-        (terms (gethash "terms" result)))
-    (setq romacs-mail-tree--query-terms (and (vectorp terms) (append terms nil))
-          romacs-mail-tree--query-matches
-          (and (vectorp matches) (> (length matches) 0)
-               (let ((table (make-hash-table :test #'equal)))
-                 (seq-doseq (id matches) (puthash id t table))
-                 table)))))
-
 (defun romacs-mail-tree--apply (rows first)
   "Take ROWS (a vector) as this tree's; FIRST selects the opening row."
   (let ((rows (if (vectorp rows) rows []))
@@ -244,19 +233,30 @@ tree has not read it, or found it gone."
 
 (add-hook 'romacs-mail-changed-functions #'romacs-mail-tree--on-changed)
 
+(defun romacs-mail-tree--snippet-filter-p ()
+  "Whether new snippets can change local filter matches."
+  (and (romacs-mail-tree--filter-ready-p) (null (romacs-mail-tree--answer))
+       (romacs-mail-tree--text-terms (romacs-mail-tree--filter))))
+
+(defun romacs-mail-tree--resume-filter ()
+  "Recheck a paused local filter once its page has been drawn."
+  (unless (romacs-list-pending-p)
+    (remove-hook 'romacs-list-highlight-hook #'romacs-mail-tree--resume-filter t)
+    (when (and romacs-mail-tree--source (romacs-mail-tree--snippet-filter-p))
+      (romacs-mail-tree--refresh-filter))))
+
 (defun romacs-mail-tree--on-snippets (params)
   "Fill the snippets of `snippets' event PARAMS into open trees with their mails."
   (when-let* ((snippets (gethash "snippets" params)) ((hash-table-p snippets)))
     (dolist (buf (buffer-list))
       (with-current-buffer buf
-        (when-let* (((derived-mode-p 'romacs-mail-tree-mode))
-                    (by-id romacs-mail-tree--by-id)
-                    (changed (romacs-mail-tree--update-snippets by-id snippets))
+        (when-let* (((and (derived-mode-p 'romacs-mail-tree-mode) romacs-mail-tree--by-id))
+                    (changed (romacs-mail-tree--update-snippets romacs-mail-tree--by-id snippets))
                     (_ romacs-mail-tree--source))
-          (if (and (romacs-mail-tree--filter-ready-p) (null (romacs-mail-tree--answer))
-                   (romacs-mail-tree--text-terms (romacs-mail-tree--filter)))
-              (romacs-mail-tree--refresh-filter)
-            (romacs-mail-tree--refresh-in-place changed)))))))
+          (cond ((romacs-mail-tree--snippet-filter-p)
+                 (if (romacs-mail-tree--drawn-p) (romacs-mail-tree--refresh-filter)
+                   (add-hook 'romacs-list-highlight-hook #'romacs-mail-tree--resume-filter nil t)))
+                ((romacs-mail-tree--drawn-p) (romacs-mail-tree--refresh-in-place changed))))))))
 
 (add-hook 'romacs-mail-snippets-functions #'romacs-mail-tree--on-snippets)
 (add-hook 'romacs-mail-reconnect-functions #'romacs-mail-tree--on-reconnect)

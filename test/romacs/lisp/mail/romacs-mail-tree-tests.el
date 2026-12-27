@@ -84,5 +84,60 @@
             (should (equal (date nil) "2h"))
             (should (eq source romacs-mail-tree--source))))))))
 
+(ert-deftest romacs-mail-tree-cut-refresh-resumes-a-buried-tree ()
+  "A full reply must let the viewer step again even with no visible tree."
+  (with-temp-buffer
+    (romacs-mail-tree-mode)
+    (cl-flet ((fetch ()
+                (romacs-mail-tree--take-reply
+                 (romacs-agent-rpc-object "thread" 7 "rows" (romacs-mail-tests--tree-rows)) nil nil)))
+      (fetch)
+      (cl-letf (((symbol-function 'romacs-rows-ask) (lambda (&rest _) (signal 'quit nil))))
+        (should (condition-case nil (progn (romacs-mail-tree--redisplay t) nil) (quit t))))
+      (should (romacs-list-pending-p))
+      (should-error (romacs-mail-tree--viewer-match 1 "m1@example.org") :type 'user-error)
+      (fetch)
+      (should (= 1 (romacs-mail-tree--viewer-match 1 "m1@example.org"))))))
+
+(ert-deftest romacs-mail-tree-cut-snippets-wait-for-resume ()
+  "A late snippet can fill a row but must leave the interrupted page at rest."
+  (with-temp-buffer
+    (romacs-mail-tree-mode)
+    (save-window-excursion
+      (set-window-buffer nil (current-buffer))
+      (cl-letf (((symbol-function 'romacs-rows-ask) (lambda (&rest _) (signal 'quit nil))))
+        (should (condition-case nil
+                    (romacs-mail-tree--take-reply
+                     (romacs-agent-rpc-object "thread" 7 "rows" (romacs-mail-tests--tree-rows)) t nil)
+                  (quit t))))
+      (should (romacs-list-pending-p))
+      (romacs-mail-tree--on-snippets
+       (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "m1@example.org" "late words")))
+      (should (eq romacs-list-rows--rests t))
+      (romacs-list-rows-first)
+      (should (string-search "late words" (buffer-string))))))
+
+(ert-deftest romacs-mail-tree-cut-local-filter-includes-late-matches-on-resume ()
+  "A snippet can change which messages match while a local filter is paused."
+  (with-temp-buffer
+    (romacs-mail-tree-mode)
+    (save-window-excursion
+      (set-window-buffer nil (current-buffer))
+      (let ((romacs-mail--conn nil)
+            (rows (vector (romacs-mail-tests--tree-row 1 nil 0 "Ann <a@x>" nil "" "Topic" t)
+                          (romacs-mail-tests--tree-row 2 nil 0 "Bo <b@x>" nil "needle" "Topic" t))))
+        (romacs-mail-tree--take-reply (romacs-agent-rpc-object "thread" 7 "rows" rows) t nil)
+        (romacs-mail-tree-filter "needle")
+        (should (equal (mapcar #'romacs-mail-name romacs-mail-tree--visible) '("m2@example.org")))
+        (cl-letf (((symbol-function 'romacs-rows-ask) (lambda (&rest _) (signal 'quit nil))))
+          (should (condition-case nil (progn (romacs-mail-tree--redisplay t) nil) (quit t))))
+        (romacs-mail-tree--on-snippets
+         (romacs-agent-rpc-object "thread" 7 "snippets" (romacs-agent-rpc-object "m1@example.org" "new needle")))
+        (should (romacs-list-pending-p))
+        (should (eq romacs-list-rows--rests t))
+        (romacs-list-rows-first)
+        (should (equal (romacs-mail-tree--id-at-point) "m1@example.org"))
+        (should (equal (length romacs-mail-tree--visible) 2))))))
+
 (provide 'romacs-mail-tree-tests)
 ;;; romacs-mail-tree-tests.el ends here
