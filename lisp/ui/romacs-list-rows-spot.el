@@ -96,6 +96,7 @@ windows on them, stay as they are, and so does what shows TEXT already."
 (defun romacs-list-rows--to-last ()
   "Move to the last row there is text of that row motion stops on."
   (goto-char (romacs-list-rows--to))
+  (forward-line 0)
   (while (and (not (bobp)) (or (eobp) (not (romacs-list--stop-p)))) (forward-line -1)))
 
 (defun romacs-list-rows--off-sides ()

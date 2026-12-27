@@ -162,6 +162,14 @@ keys and mixed directions."
     (should (equal (romacs-rows-tests--walk source nil 4 nil) expected))
     (should (equal (romacs-rows-tests--walk source nil 4 t) expected))))
 
+;; Defect: a row asked for by its number is another than the pages have there.
+(ert-deftest romacs-rows-sql-nth-is-the-pages ()
+  (let* ((source (romacs-rows-sql (romacs-rows-tests--table) :from "item" :columns '("title") :order '(("a" . desc)) :where "a > ? or b = ?" :args '(1 "b1")))
+         (rows (plist-get (romacs-rows-ask source nil 'first 60 #'ignore) :rows)))
+    (dolist (n (list 1 2 (length rows) (1+ (length rows)) 999))
+      (let ((row (nth (1- (min n (length rows))) rows)))
+        (should (equal (funcall (romacs-rows-source-nth source) nil n) (cons (car row) (nthcdr 2 row))))))))
+
 (ert-deftest romacs-rows-sql-plans-are-index-ranges ()
   "No page sorts: each arm is one range of the order's index."
   (let ((db (romacs-rows-tests--table)) (plans nil))

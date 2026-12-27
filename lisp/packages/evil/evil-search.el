@@ -234,8 +234,8 @@ START is the position to search from; if unspecified, it is
 one more than the current position."
   (when (and (stringp string)
              (not (string= string "")))
-    (run-hooks 'romacs-text-search-hook)
-    (let* ((orig (point))
+    (let* ((partly (romacs-text-search-begin))
+           (orig (point))
            (start (or start
                       (if forward
                           (min (point-max) (1+ orig))
@@ -258,8 +258,8 @@ one more than the current position."
           (funcall search-func string)
         (search-failed
          (goto-char orig)
-         (user-error "\"%s\": %s not found"
-                     string (if regexp-p "pattern" "string"))))
+         (user-error "\"%s\": %s not found%s"
+                     string (if regexp-p "pattern" "string") partly)))
       ;; always position point at the beginning of the match
       (goto-char (match-beginning 0))
       ;; determine message for echo area
@@ -272,7 +272,7 @@ one more than the current position."
         (setq string "Search wrapped around TOP of buffer"))
        (t
         (setq string (evil-search-message string forward))))
-      (evil-flash-search-pattern string t))))
+      (evil-flash-search-pattern (concat string partly) t))))
 
 (defun evil-search-word (forward unbounded symbol)
   "Search for word near point.
@@ -716,12 +716,12 @@ This function does nothing if `evil-ex-search-interactive' or
   "Search forward or backward COUNT times for the current Ex search pattern.
 The search pattern is determined by `evil-ex-search-pattern', and the
 direction by `evil-ex-search-direction'."
-  (run-hooks 'romacs-text-search-hook)
-  (setq evil-ex-search-start-point (point)
-        evil-ex-last-was-search t
-        count (or count 1))
-  (let ((orig (point))
+  (setq count (or count 1))
+  (let ((partly (romacs-text-search-begin))
+        (orig (point))
         wrapped)
+    (setq evil-ex-search-start-point orig
+          evil-ex-last-was-search t)
     (dotimes (_ (or count 1))
       (when (and (eq evil-ex-search-direction 'forward) (not (eobp)))
         (forward-char)
@@ -733,12 +733,11 @@ direction by `evil-ex-search-direction'."
          ((not res)
           (goto-char orig)
           (signal 'search-failed
-                  (list (evil-ex-pattern-regex evil-ex-search-pattern))))
+                  (list (concat (evil-ex-pattern-regex evil-ex-search-pattern) partly))))
          ((eq res 'wrapped) (setq wrapped t)))))
-    (if wrapped
-        (let (message-log-max)
-          (when evil-search-wrap-ring-bell (ding))
-          (message "Search wrapped")))
+    (when (and wrapped evil-search-wrap-ring-bell) (ding))
+    (unless (equal "" (concat (and wrapped "Search wrapped") partly))
+      (let (message-log-max) (message "%s" (concat (and wrapped "Search wrapped") partly))))
     (goto-char (match-beginning 0))
     (setq evil-ex-search-match-beg (match-beginning 0)
           evil-ex-search-match-end (match-end 0))
@@ -999,10 +998,12 @@ current search result."
             (goto-char (+ beg count))
             (setq evil-this-type 'inclusive))))))))
 
+(defvar evil-ex-search-partly "" "What the search being typed says of text that is missing.")
+
 (defun evil-ex-start-search (direction count)
   "Start a new search in a certain DIRECTION."
-  (run-hooks 'romacs-text-search-hook)
-  (setq evil-ex-search-count count
+  (setq evil-ex-search-partly (romacs-text-search-begin) ; Point may move with the text.
+        evil-ex-search-count count
         evil-ex-search-direction direction
         evil-ex-search-start-point (point)
         evil-ex-last-was-search t)
@@ -1039,6 +1040,7 @@ current search result."
               evil-ex-search-match-end (match-end 0))
         (evil-ex-search-goto-offset offset)
         (evil-push-search-history search-string (eq direction 'forward))
+        (unless (equal evil-ex-search-partly "") (message "%s%s" search-string evil-ex-search-partly))
         (if evil-ex-search-incremental
             (unless evil-ex-search-persistent-highlight
               (evil-ex-delete-hl 'evil-ex-search))
@@ -1047,7 +1049,7 @@ current search result."
        (t
         (goto-char evil-ex-search-start-point)
         (evil-ex-delete-hl 'evil-ex-search)
-        (signal 'search-failed (list search-string)))))))
+        (signal 'search-failed (list (concat search-string evil-ex-search-partly))))))))
 
 (declare-function evil-ex-search-next "evil-commands")
 (defun evil-ex-start-word-search (unbounded direction count &optional symbol)
