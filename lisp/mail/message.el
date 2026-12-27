@@ -3959,6 +3959,9 @@ To use this automatically, you may add this function to
       (while (re-search-forward citexp nil t)
 	(replace-match (if remove "" "\n"))))))
 
+(defvar message--yank-quoting nil
+  "Non-nil while `message--yank-original-internal' owns MML quoting.")
+
 (defun message--yank-original-internal (arg)
   (let (body-text)
 	(when (and message-reply-buffer
@@ -3987,7 +3990,8 @@ To use this automatically, you may add this function to
 				 (insert ?\n))
 			       (point)))
 		  (unless arg
-		    (funcall message-cite-function)
+		    (let ((message--yank-quoting t))
+		      (funcall message-cite-function))
 		    (unless (eq (char-before (mark t)) ?\n)
 		      (let ((pt (point)))
 			(goto-char (mark t))
@@ -4048,61 +4052,69 @@ If STRIP-SIGNATURE is non-nil, strips off the signature from the
 original message.
 
 This function uses `mail-citation-hook' if that is non-nil."
-  (if (and (boundp 'mail-citation-hook)
-	   mail-citation-hook)
-      (run-hooks 'mail-citation-hook)
-    (let* ((start (point))
-	   (end (mark t))
-	   (x-no-archive nil)
-	   (functions
-	    (when message-indent-citation-function
-	      (if (listp message-indent-citation-function)
-		  message-indent-citation-function
-		(list message-indent-citation-function))))
-	   ;; This function may be called by `gnus-summary-yank-message' and
-	   ;; may insert a different article from the original.  So, we will
-	   ;; modify the value of `message-reply-headers' with that article.
-	   (message-reply-headers
-	    (save-restriction
-	      (narrow-to-region start end)
-	      (message-narrow-to-head-1)
-	      (setq x-no-archive (message-fetch-field "x-no-archive"))
-	      (make-full-mail-header
-               0
-	       (or (message-fetch-field "subject") "none")
-	       (or (message-fetch-field "from") "nobody")
-	       (message-fetch-field "date")
-	       (message-fetch-field "message-id" t)
-	       (message-fetch-field "references")
-	       0 0 ""))))
-      (when strip-signature
-	;; Allow undoing.
-	(undo-boundary)
-	(goto-char end)
-	(when (re-search-backward message-signature-separator start t)
-	  ;; Also peel off any blank lines before the signature.
-	  (forward-line -1)
-	  (while (looking-at "^[ \t]*$")
-	    (forward-line -1))
-	  (forward-line 1)
-	  (delete-region (point) end)
-	  (unless (search-backward "\n\n" start t)
-	    ;; Insert a blank line if it is peeled off.
-	    (insert "\n"))))
-      (goto-char start)
-      (mapc #'funcall functions)
-      (when message-citation-line-function
-	(unless (bolp)
-	  (insert "\n"))
-	(funcall message-citation-line-function))
-      (when (and x-no-archive
-		 (not message-cite-articles-with-x-no-archive)
-		 (string-match "yes" x-no-archive))
-	(undo-boundary)
-	(delete-region (point) (mark t))
-	(insert "> [Quoted text removed due to X-No-Archive]\n")
-	(push-mark)
-	(forward-line -1)))))
+  (let ((quote-start (point))
+	(quote-end (copy-marker (or (mark t) (point-max)) t)))
+    (unwind-protect
+	(if (and (boundp 'mail-citation-hook)
+		 mail-citation-hook)
+	    (run-hooks 'mail-citation-hook)
+	  (let* ((start (point))
+		 (end (mark t))
+		 (x-no-archive nil)
+		 (functions
+		  (when message-indent-citation-function
+		    (if (listp message-indent-citation-function)
+			message-indent-citation-function
+		      (list message-indent-citation-function))))
+		 ;; This function may be called by `gnus-summary-yank-message' and
+		 ;; may insert a different article from the original.  So, we will
+		 ;; modify the value of `message-reply-headers' with that article.
+		 (message-reply-headers
+		  (save-restriction
+		    (narrow-to-region start end)
+		    (message-narrow-to-head-1)
+		    (setq x-no-archive (message-fetch-field "x-no-archive"))
+		    (make-full-mail-header
+		     0
+		     (or (message-fetch-field "subject") "none")
+		     (or (message-fetch-field "from") "nobody")
+		     (message-fetch-field "date")
+		     (message-fetch-field "message-id" t)
+		     (message-fetch-field "references")
+		     0 0 ""))))
+	    (when strip-signature
+	      ;; Allow undoing.
+	      (undo-boundary)
+	      (goto-char end)
+	      (when (re-search-backward message-signature-separator start t)
+		;; Also peel off any blank lines before the signature.
+		(forward-line -1)
+		(while (looking-at "^[ \t]*$")
+		  (forward-line -1))
+		(forward-line 1)
+		(delete-region (point) end)
+		(unless (search-backward "\n\n" start t)
+		  ;; Insert a blank line if it is peeled off.
+		  (insert "\n"))))
+	    (goto-char start)
+	    (mapc #'funcall functions)
+	    (when message-citation-line-function
+	      (unless (bolp)
+		(insert "\n"))
+	      (funcall message-citation-line-function))
+	    (when (and x-no-archive
+		       (not message-cite-articles-with-x-no-archive)
+		       (string-match "yes" x-no-archive))
+	      (undo-boundary)
+	      (delete-region (point) (mark t))
+	      (insert "> [Quoted text removed due to X-No-Archive]\n")
+	      (push-mark)
+	      (forward-line -1))))
+      ;; Direct callers outside `message--yank-original-internal' still quote
+      ;; the full cited text and attribution without double-quoting yank paths.
+      (unless message--yank-quoting
+	(mml-quote-region quote-start quote-end))
+      (set-marker quote-end nil))))
 
 (defun message-cite-original ()
   "Cite function in the standard Message manner."
@@ -7406,6 +7418,7 @@ is for the internal use."
 	     (let ((case-fold-search t))
 	       (re-search-forward "^mime-version:" nil t)))
 	    (message-inhibit-ecomplete t)
+	    (mml-inhibit-html-img-expansion t)
 	    ;; We don't want smtpmail.el to encode anything, either.
 	    (sendmail-coding-system 'raw-text)
 	    (select-safe-coding-system-function nil)

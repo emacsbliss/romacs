@@ -489,6 +489,9 @@ If MML is non-nil, return the buffer up till the correspondent mml tag."
 (declare-function libxml-parse-html-region "xml.c"
 		  (start end &optional base-url discard-comments))
 
+(defvar mml-inhibit-html-img-expansion nil
+  "Non-nil disables attaching local files referenced by HTML `<img>' tags.")
+
 (defun mml-generate-mime (&optional multipart-type content-type)
   "Generate a MIME message based on the current MML document.
 MULTIPART-TYPE defaults to \"mixed\", but can also
@@ -506,7 +509,8 @@ type detected."
 		 content-type)
         (when-let* ((spec (assq 'type (cdr (car cont)))))
 	  (setcdr spec content-type)))
-      (setq cont (mapcar #'mml-expand-all-html-into-multipart-related cont))
+      (unless mml-inhibit-html-img-expansion
+	(setq cont (mapcar #'mml-expand-all-html-into-multipart-related cont)))
       (prog1
 	  (with-temp-buffer
 	    (set-buffer-multibyte nil)
@@ -679,7 +683,8 @@ type detected."
 		      (save-restriction
 			(message-narrow-to-head)
 			(mml--unquote-buffer))
-		      (let ((mail-header-separator ""))
+		      (let ((mail-header-separator "")
+			    (mml-inhibit-html-img-expansion t))
 			(mml-to-mime))
 		      ;; Update handle so mml-compute-boundary can
 		      ;; detect collisions with the nested parts.

@@ -79,7 +79,7 @@
 
 (defun romacs-agent-mail--header-value (value)
   "Flatten newlines in header VALUE so it cannot split the header block."
-  (replace-regexp-in-string "[\r\n]+[ \t]*" " " value))
+  (and value (replace-regexp-in-string "[\r\n]+[ \t]*" " " value)))
 
 (defun romacs-agent-mail--replace-or-remove-header (arguments key header)
   "Update HEADER from ARGUMENTS KEY: set value when nonempty, remove when empty."
@@ -109,6 +109,8 @@
     (maphash (lambda (k v)
                (unless (and (stringp k) (stringp v))
                  (user-error "Extra header %S must map to a string" k))
+               (unless (string-match-p "\\`[A-Za-z0-9-]+\\'" k)
+                 (user-error "Invalid extra header name %S" k))
                (save-excursion (message-replace-header k (romacs-agent-mail--header-value v))))
              extra)))
 
@@ -155,15 +157,16 @@
 (defun romacs-agent-mail--compose-new (arguments)
   "Build a fresh compose buffer from ARGUMENTS without changing windows."
   (require 'romacs-mail-send)
-  (let* ((to (romacs-agent-mail--join-addrs arguments "to"))
-         (subject (or (romacs-mcp-arg arguments "subject") ""))
-         (from (romacs-agent-mail--resolve-from (romacs-mcp-arg arguments "from")))
+  (let* ((to (romacs-agent-mail--header-value (romacs-agent-mail--join-addrs arguments "to")))
+         (subject (romacs-agent-mail--header-value (or (romacs-mcp-arg arguments "subject") "")))
+         (from (romacs-agent-mail--header-value
+                (romacs-agent-mail--resolve-from (romacs-mcp-arg arguments "from"))))
          (other (delq nil
                       (list (and from (cons "From" from))
                             (when-let* ((cc (romacs-agent-mail--join-addrs arguments "cc")))
-                              (cons "Cc" cc))
+                              (cons "Cc" (romacs-agent-mail--header-value cc)))
                             (when-let* ((bcc (romacs-agent-mail--join-addrs arguments "bcc")))
-                              (cons "Bcc" bcc)))))
+                              (cons "Bcc" (romacs-agent-mail--header-value bcc))))))
          (buf nil))
     (save-window-excursion
       (romacs-mail-compose to subject other)
