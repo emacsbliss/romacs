@@ -315,7 +315,8 @@ fn no_page_shows_under_an_open_input() {
                 (romacs-input-open S W))"#)).unwrap();
             let snapshot = vm.frame_snapshot(1280, 800).unwrap();
             let [input] = &snapshot.children[..] else { panic!("{} layers", snapshot.children.len()) };
-            assert_eq!(i64::from(input.y) + i64::from(input.height + input.ground.expect("it hides the page")), end, "{lines}");
+            let [below, ..] = input.ground.expect("it hides the page");
+            assert_eq!(i64::from(input.y) + i64::from(input.height + below), end, "{lines}");
             heights.push(input.height);
         }
         assert!(heights[0] < heights[1], "{heights:?}");
