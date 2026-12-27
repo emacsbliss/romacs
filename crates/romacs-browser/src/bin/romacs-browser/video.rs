@@ -47,6 +47,7 @@ struct Evidence {
     links: playlist::Links,
     files: BTreeSet<String>,
     playing: BTreeMap<i32, Playback>,
+    reported_playback: bool,
     overflow: bool,
 }
 
@@ -130,6 +131,7 @@ impl Registry {
 struct Snapshot {
     sources: Vec<Value>,
     playing: Vec<(String, Playback)>,
+    players: Vec<String>,
 }
 
 impl Frames {
@@ -171,6 +173,7 @@ impl Frames {
             if evidence.playing.len() == MAX_ITEMS {
                 evidence.overflow = true;
             } else {
+                evidence.reported_playback = true;
                 evidence.playing.insert(player, Playback { src: url, location });
             }
         }
@@ -179,6 +182,7 @@ impl Frames {
     fn snapshot(&self, main: &str) -> Option<Snapshot> {
         let mut sources = Vec::new();
         let mut playing = Vec::new();
+        let mut players = Vec::new();
         let frames = self.0.lock().ok()?;
         if main.is_empty() || main != frames.main { return None }
         let mut active = Vec::new();
@@ -186,6 +190,9 @@ impl Frames {
         for (frame, evidence) in &frames.entries {
             if !evidence.committed { continue }
             let evidence = evidence.data.lock().ok()?;
+            if frame != main && evidence.reported_playback {
+                players.push(frame.clone());
+            }
             if evidence.overflow {
                 if evidence.playing.is_empty() { continue }
                 return None;
@@ -210,7 +217,7 @@ impl Frames {
         sources.append(&mut files);
         sources.truncate(MAX_ITEMS * 2 - active.len() - playing.len());
         active.append(&mut sources);
-        Some(Snapshot { sources: active, playing })
+        Some(Snapshot { sources: active, playing, players })
     }
 }
 
@@ -226,16 +233,24 @@ fn snapshot(page: u64) -> Option<String> {
         if !matches!(entry.life, Life::Open(Profile::Normal)) || !web(&url) || url != entry.state.url { return None }
         Some((entry.video.epoch, entry.video.frames.snapshot(&main)?))
     })??;
+    // A chooser can outlive playback. Only consult live subframes that
+    // actually played video, bounded by the committed frame registry.
+    let locations: BTreeMap<_, _> = snapshot.players.into_iter().filter_map(|id| {
+        let frame = browser.frame_by_identifier(Some(&CefString::from(id.as_str())))?;
+        Some((id, location(&frame)?))
+    }).collect();
     let playing: Vec<_> = snapshot.playing.into_iter().map(|(id, video)| {
         let mut row = json!({ "frame": id, "url": video.src, "main": id == main });
-        let current = browser.frame_by_identifier(Some(&CefString::from(id.as_str()))).as_ref().and_then(location);
-        if current.is_none() || current != video.location {
+        let current = if id == main { Some(&url) } else { locations.get(&id) };
+        if current.is_none() || current != video.location.as_ref() {
             row["locationChanged"] = Value::Bool(true);
         }
-        if let Some(url) = current { row["frameUrl"] = Value::String(url); }
+        if let Some(url) = current { row["frameUrl"] = Value::String(url.clone()); }
         row
     }).collect();
-    Some(json!({ "url": url, "document": document, "sources": snapshot.sources, "playing": playing }).to_string())
+    let players: Vec<_> = locations.into_iter().map(|(frame, url)| json!({ "frame": frame, "frameUrl": url })).collect();
+    Some(json!({ "url": url, "document": document, "sources": snapshot.sources,
+                 "playing": playing, "players": players }).to_string())
 }
 
 pub fn reply(page: u64, request: u64) {

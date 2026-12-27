@@ -84,6 +84,7 @@ fn video_snapshot_tracks_embed_playback_only_in_the_current_document() {
     let preload = snapshot(&mut session, 1).expect("video snapshot supported");
     assert!(preload["url"] == url);
     assert_eq!(preload["playing"], json!([]));
+    assert!(preload["players"] == json!([]));
     let sources = preload["sources"].as_array().expect("sources");
     assert_eq!(sources.len(), 2);
     let sources: Vec<_> = sources.iter().filter(|s| s["kind"] == "hls").collect();
@@ -100,9 +101,11 @@ fn video_snapshot_tracks_embed_playback_only_in_the_current_document() {
     assert!(changed["playing"][0]["frameUrl"] == format!("{url}watch"));
     assert!(changed["playing"][0]["locationChanged"] == true);
     session.evaluate(3, "((v) => { v.remove(); v.pause() })(frames[0].v); true");
-    wait_for(&mut session, |v| v["playing"] == json!([]));
+    let paused = wait_for(&mut session, |v| v["playing"] == json!([]));
+    assert!(paused["players"] == json!([{ "frame": video["frame"], "frameUrl": format!("{url}watch") }]));
     session.evaluate(4, "document.querySelector('iframe').remove(); true");
-    wait_for(&mut session, |v| v["sources"].as_array().is_some_and(|s| s.len() == 1));
+    let removed = wait_for(&mut session, |v| v["sources"].as_array().is_some_and(|s| s.len() == 1));
+    assert!(removed["players"] == json!([]));
     session.send(&Request::Navigate { page: 1, url: format!("{url}blank"), load: 2 });
     session.wait_for_load(1, 2);
     let next = snapshot(&mut session, 1).expect("next document");
