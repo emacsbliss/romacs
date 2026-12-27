@@ -2,7 +2,7 @@
 use std::ops::Range;
 mod advance;
 mod blocks;
-pub use blocks::{Block, Extent, Moves, blocks_fit};
+pub use blocks::{Block, BlockRule, Extent, Moves, blocks_fit};
 pub mod cancel;
 mod films;
 mod line_numbers;

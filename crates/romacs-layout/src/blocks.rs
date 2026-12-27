@@ -7,7 +7,7 @@ use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
 use romacs_display_protocol::frame_glyphs::{BoxLight, Selected};
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
 use crate::wrap::{Lie, inline::Covered};
-use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Inline, Inlined, Sides, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Extent, Inline, Inlined, Sides, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -99,8 +99,8 @@ impl Line {
 
 /// Less than a device pixel at any scale: a box is drawn one wide at least.
 const HAIRLINE: f32 = 0.01;
-/// Past any block's: a line between columns lies over the boxes of its rows.
-const COLUMN_DEPTH: u8 = 8;
+/// Lower-edge progress bar thickness, matching `RAIL` in `renderer/blocks.rs`.
+const LIGHT: f32 = 3.0;
 
 /// Where a line's byte starts, from the line's number and the byte.
 type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
@@ -119,6 +119,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
             if !railed { made.rail = None; }
             found.push(Made { block, shape: made, rows: first..end });
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
+            if block.extent == Extent::Tile && let Some(rule) = rule_block(snapshot, block, &made) { out.push(rule); }
         };
         if matches!(block.extent, Extent::Tile | Extent::Inline) {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
@@ -127,7 +128,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
             continue;
         }
         let outside = lines[first].outside(outside);
-        let rows = tall((block, outside), lines, first..end);
+        let (rows, below) = tall((block, outside), lines, first..end);
         let width = match block.extent {
             Extent::Fit => fitted((block, outside), area, first..end, lines, edge)?,
             Extent::Full | Extent::Inline | Extent::Tile => (area.x + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right),
@@ -143,6 +144,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
         if whole.shown().is_some() && paints(&whole) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
         out.extend(columns(snapshot, block, start + f32::from(lines[first].room.sides.left), &whole));
+        if !below && let Some(rule) = rule_block(snapshot, block, &whole) { out.push(rule); }
     }
     let lights = lights::all(snapshot, &found, area, lines, edge)?;
     join_tiles(&mut out);
@@ -203,31 +205,53 @@ fn stands_on(a: Rect, b: Rect) -> bool {
 
 fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool { outer.start <= inner.start && inner.end <= outer.end }
 
-/// The lines between the columns of BLOCK, and the one along its bottom,
-/// where its box is WHOLE and its text area's left edge is LEFT.
-fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBlock) -> Vec<TextBlock> {
-    let line = |bounds: Rect, face: FaceHandle, within| {
-        let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
-        TextBlock { depth: COLUMN_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within, selected: None, ..*whole }
+/// The rule along BLOCK's bottom edge, where its box is WHOLE: a full-width
+/// hairline when `share` is none, or a lower-edge progress bar across `share`
+/// of the box's width, clipped to its rounded corners or outline.
+fn rule_block(snapshot: &WindowSnapshot, block: &Block, whole: &TextBlock) -> Option<TextBlock> {
+    let rule = block.rule?;
+    let round = whole.within.or((whole.radius > 0.0 || whole.edge.is_some())
+        .then_some(RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() }));
+    let bounds = match rule.share {
+        None => {
+            let base = round.map_or(whole.bounds, |round| round.bounds);
+            let inset = if whole.edge.is_some() && whole.within.is_none() { 2.0 } else { 1.0 };
+            Rect { y: whole.bounds.bottom() - inset, height: HAIRLINE, ..base }
+        }
+        Some(share) => {
+            let width = whole.bounds.width * share;
+            if share <= 0.0 || width <= 0.0 { return None; }
+            let height = LIGHT.min(whole.bounds.height);
+            Rect { x: whole.bounds.x, y: whole.bounds.bottom() - height, width, height }
+        }
     };
-    let down = block.columns.iter().map(|column| Rect { x: left + column, width: HAIRLINE, ..whole.bounds })
+    let fill = Some(color(snapshot.faces[rule.face.0 as usize].foreground));
+    let made = TextBlock { depth: TextBlock::RULE_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within: round, selected: None, ..*whole };
+    made.shown().is_some().then_some(made)
+}
+
+/// The lines between the columns of BLOCK, where its box is WHOLE and its text
+/// area's left edge is LEFT.
+fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBlock) -> Vec<TextBlock> {
+    block.columns.iter().map(|column| Rect { x: left + column, width: HAIRLINE, ..whole.bounds })
         .filter(|line| line.x > whole.bounds.x && line.right() < whole.bounds.right())
-        .filter_map(|bounds| Some(line(bounds, block.face?, None)));
-    let round = whole.within.or((whole.radius > 0.0).then_some(RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() }));
-    // From side to side of a table, though its own row is no wider than its text.
-    let along = Rect { y: whole.bounds.bottom() - 1.0, height: HAIRLINE, ..round.map_or(whole.bounds, |round| round.bounds) };
-    down.chain(block.rule.map(|face| line(along, face, round))).filter(|line| line.shown().is_some()).collect()
+        .filter_map(|bounds| {
+            let fill = Some(color(snapshot.faces[block.face?.0 as usize].foreground));
+            let made = TextBlock { depth: TextBlock::RULE_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within: None, selected: None, ..*whole };
+            made.shown().is_some().then_some(made)
+        }).collect()
 }
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them
 /// where it goes on beyond what the window shows, by more than its corners
-/// and what it stands inside them; else inside them by its OUTSIDE.
-fn tall((block, outside): (&Block, Sides), lines: &[Line], covered: Range<usize>) -> (f32, f32) {
+/// and what it stands inside them; else inside them by its OUTSIDE. Also
+/// returns whether the block continues below the last shown line.
+fn tall((block, outside): (&Block, Sides), lines: &[Line], covered: Range<usize>) -> ((f32, f32), bool) {
     let (first, last) = (&lines[covered.start], &lines[covered.end - 1]);
     let [above_by, below_by] = block.bleed.1.map(|reach| block.radius + 2.0 + (-reach).max(0.0));
     let above = block.bytes.start < first.bytes.start || (block.open[0] && covered.start == 0);
     let below = block.bytes.end > last.bytes.end || (block.open[1] && covered.end == lines.len());
-    (first.top + if above { -above_by } else { outside.top.into() }, last.bottom + if below { below_by } else { -f32::from(outside.bottom) })
+    ((first.top + if above { -above_by } else { outside.top.into() }, last.bottom + if below { below_by } else { -f32::from(outside.bottom) }), below)
 }
 
 /// The width of BLOCK as its widest line of COVERED has it: from its left,
