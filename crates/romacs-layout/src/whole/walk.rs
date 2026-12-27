@@ -260,7 +260,7 @@ impl<'a> Walk<'a> {
                        shift: shift(snapshot, point_line, start), continued: 0.0, cut: None, continuation: !drawing, drawing },
             ink: Ink { first: frame.rows.len(), settle: false, baseline: Baseline::default(), images: vec![], box_open: false, inside: 0, cluster_rise: (ascent, height) },
             cursor: Cursor::default(),
-            end: WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte,
+            end: WindowEnd { publication: 0, id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte,
                              body_height: area.height, rows: vec![], visual_spans: vec![], origin_y: area.y, point: None },
             marks: vec![],
         }

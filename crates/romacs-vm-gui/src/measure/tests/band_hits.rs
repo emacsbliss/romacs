@@ -71,8 +71,11 @@ fn band_hits_track_replaced_properties_and_window_contents() {
     assert!(h.vm.display_apply_layout(&invalid).is_err());
     h.vm.collect_garbage();
     assert_eq!(h.eval(probe), r#"(t "first" t)"#);
-    // The host accepts a visually unchanged frame by reapplying its old ends.
+    // Replaying the old layout alone cannot accept new properties, even
+    // when the publications share the same window snapshot.
     h.vm.display_apply_layout(&ends).unwrap();
+    assert_eq!(h.eval(probe), r#"(t "first" t)"#);
+    h.vm.display_apply_kept_layout(&next, &ends).unwrap();
     h.eval("(setq painted-map hit-map)");
     h.vm.collect_garbage();
     assert_eq!(h.eval(probe), r#"(t "second" t)"#);

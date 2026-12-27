@@ -61,7 +61,7 @@ fn child_frames_alike(a: &ChildFrameSnapshot, b: &ChildFrameSnapshot) -> bool {
 
 fn windows_alike(a: &[PlacedWindowSnapshot], b: &[PlacedWindowSnapshot]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
-        let PlacedWindowSnapshot { x, y, buffer_id, snapshot } = a;
+        let PlacedWindowSnapshot { x, y, buffer_id, snapshot, publication: _ } = a;
         (*x, *y, *buffer_id) == (b.x, b.y, b.buffer_id)
             && snapshot.paints_like(&b.snapshot)
     })
@@ -86,7 +86,7 @@ pub(super) struct Shown {
 /// the same frame lays out to the same ends.
 pub(super) fn changed_frame(vm: &mut Vm, shown: &Shown, next: Frame, presentation: u64, force: bool) -> Result<Option<Frame>, String> {
     if force || shown.presentation != presentation || shown.frame != next { return Ok(Some(next)); }
-    vm.display_apply_layout(&shown.ends)?;
+    vm.display_apply_kept_layout(&next.snapshot, &shown.ends)?;
     Ok(None)
 }
 

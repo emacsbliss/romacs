@@ -106,6 +106,9 @@ pub(super) struct DisplayState {
     /// GNU's redisplay shortcuts (`Vm::reuse_shown`).
     #[snapshot(fresh)]
     shown: BTreeMap<u64, Shown>,
+    /// Each placement names a distinct publication, including those
+    /// that share all their glyphs with the preceding frame.
+    last_publication: u64,
     /// The last accepted bands survive a failed or interrupted refresh.
     /// Both `shown` and `previous` may already describe the next frame.
     #[snapshot(fresh)]
@@ -349,6 +352,16 @@ impl DisplayState {
             spans
         })
     }
+    pub(super) fn place_window(&mut self, id: u64) -> u64 {
+        self.last_publication += 1;
+        if let Some(shown) = self.shown.get_mut(&id) { shown.publication = self.last_publication; }
+        self.last_publication
+    }
+
+    pub(super) fn publication(&self, id: u64) -> Option<u64> {
+        self.shown.get(&id).map(|shown| shown.publication)
+    }
+
     /// Window END.id's last publication was painted as END reports, ending
     /// at buffer byte BYTE.
     pub(super) fn painted_rows(&mut self, end: &romacs_layout_input::WindowEnd, byte: usize) {

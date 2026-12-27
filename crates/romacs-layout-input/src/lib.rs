@@ -231,7 +231,7 @@ impl FrameSnapshot {
 /// Whether window lists A and B lay out alike (`WindowSnapshot::lays_out_like`).
 pub(crate) fn windows_lay_out_like(a: &[PlacedWindowSnapshot], b: &[PlacedWindowSnapshot], point: bool) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
-        let PlacedWindowSnapshot { x, y, buffer_id, snapshot } = a;
+        let PlacedWindowSnapshot { x, y, buffer_id, snapshot, publication: _ } = a;
         (*x, *y, *buffer_id) == (b.x, b.y, b.buffer_id) && snapshot.lays_out_like_with(&b.snapshot, point)
     })
 }
@@ -275,6 +275,9 @@ pub struct ChildFrameSnapshot {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedWindowSnapshot {
+    /// VM publication of this placement, even when the same glyphs were
+    /// reused with different Lisp bindings. Zero for standalone layouts.
+    pub publication: u64,
     pub x: u32,
     pub y: u32,
     /// The buffer it shows, by an opaque id no other has: whose busy badge

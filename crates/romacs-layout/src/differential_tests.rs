@@ -187,7 +187,7 @@ pub(super) fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
     let width = windows.iter().map(|w| w.width + w.chrome.insets().0 + w.chrome.insets().1).max().unwrap_or(1);
     let mut y = 0;
     let windows = windows.into_iter().map(|snapshot| {
-        let placed = PlacedWindowSnapshot { buffer_id: None, x: snapshot.chrome.insets().0, y, snapshot: snapshot.into() };
+        let placed = PlacedWindowSnapshot { publication: 0, buffer_id: None, x: snapshot.chrome.insets().0, y, snapshot: snapshot.into() };
         y += placed.snapshot.height;
         placed
     }).collect::<Vec<_>>();
@@ -213,7 +213,7 @@ fn generated_windows_in_a_glass_layer_lay_out_as_whole() {
         let (left, right) = window.chrome.insets();
         let (width, height) = (window.width + left + right + 20, window.height + 20);
         let layer = romacs_layout_input::ChildFrameSnapshot { id: 3, x: 0, y: 0, width, height, border: 10, border_color: [0; 3], background: [20; 3],
-            background_alpha: 1.0, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 10 + left, y: 10, snapshot: window.into() }],
+            background_alpha: 1.0, windows: vec![PlacedWindowSnapshot { publication: 0, buffer_id: None, x: 10 + left, y: 10, snapshot: window.into() }],
             selection: None, radius: 8, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None };
         let mut root = frame(vec![snapshot(&mut rng, 1)]);
         root.children = vec![layer];

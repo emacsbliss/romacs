@@ -237,6 +237,8 @@ impl ShownKey {
 
 #[derive(romacs_snapshot::Snapshot)]
 pub(super) struct Shown {
+    /// Zero until placed in a frame. A standalone window has no placement.
+    pub(super) publication: u64,
     pub(super) view_generation: u64,
     pub(super) text_revision: Option<u64>,
     pub(super) key: ShownKey,
@@ -280,6 +282,7 @@ impl Vm {
     ) -> Result<Arc<WindowSnapshot>> {
         match self.reuse_shown(root, slot, width, height)? {
             Some(snapshot) => {
+                if let Some(shown) = self.display_state.shown.get_mut(&snapshot.id) { shown.publication = 0; }
                 self.display_state.stats.reused += 1;
                 let snapshot = self.publish_window(snapshot);
                 self.check_reuse(self.var(root), height, &snapshot)?;
@@ -334,7 +337,7 @@ impl Vm {
         // A band form may have replaced what the window shows.
         let clicks = if before == view_generation { clicks } else { Clicks::default() };
         let band = super::bands::PublishedBands { literal, clicks, stamp: self.band_stamp(key.buffer) };
-        self.display_state.shown.insert(id, Shown { band, region, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
+        self.display_state.shown.insert(id, Shown { publication: 0, band, region, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
     }
@@ -702,7 +705,7 @@ mod tests {
             assert!(reused.paints_like(&fresh), "{change}");
             let len = fresh.text.utf8.len();
             vm.display_apply_layout(&[crate::WindowEnd {
-                id: fresh.id, end: len, visible_end: len + 1, body_height: 580.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
+                publication: 0, id: fresh.id, end: len, visible_end: len + 1, body_height: 580.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
             }]).unwrap();
         }
     }

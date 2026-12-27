@@ -482,7 +482,7 @@ impl Vm {
             fontsets: self.fontset_state(), width, height, background_alpha: 1.0,
             id: { let frame = self.window(window)?.frame; self.frame(frame)?.id },
             children: vec![], tab_bar: None, chrome: FrameChrome::default(), pane_headers: None,
-            windows: vec![romacs_layout_input::PlacedWindowSnapshot { buffer_id: None, x: 0, y: 0, snapshot: snapshot.into() }],
+            windows: vec![romacs_layout_input::PlacedWindowSnapshot { publication: 0, buffer_id: None, x: 0, y: 0, snapshot: snapshot.into() }],
             no_font: self.no_font_display(),
         };
         let end = self.host_lay_out(&frame, buffer)?;
