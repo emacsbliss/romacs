@@ -164,6 +164,34 @@
       (should-not (romacs-agent-log-activity--at-point))
       (should cursor-type))))
 
+(ert-deftest romacs-agent-log-sides-step-between-overflow-and-subagent ()
+  "The round menu is a stop in both directions.  Its section label is not."
+  (romacs-agent-log-tests--with
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (draw :type 'input :text "Look into the redraw")
+      (romacs-agent-log-activity-cursor-setup)
+      (let ((rows (cl-loop for i from 1 to romacs-agent-log-threads-cap
+                           collect (list :id (number-to-string i) :key 'working :started i))))
+        (setf (romacs-agent-round-at session) 1
+              (romacs-agent-crew session)
+              (romacs-agent-crew-fill (romacs-agent-crew--make) (append romacs-agent-log-sides-tests--rows rows))))
+      (romacs-agent-log--activity-refresh)
+      (romacs-agent-log-sides-tests--find "1 more working")
+      (execute-kbd-macro (kbd "C-n"))
+      (should (looking-at-p "Measure"))
+      (should-not cursor-type)
+      (execute-kbd-macro (kbd "C-p"))
+      (should (eq (romacs-agent-log-activity--at-point t) 'more))
+      (should (eq (key-binding (kbd "RET")) #'romacs-agent-menu-round-threads))
+      (should-not cursor-type)
+      (let ((transient-mark-mode t))
+        (push-mark nil t t)
+        (execute-kbd-macro (kbd "C-n"))
+        (should (region-active-p))
+        (should (string-prefix-p "Subagents" (buffer-substring (pos-bol) (pos-eol))))
+        (should cursor-type)))))
+
 (defun romacs-agent-log-sides-tests--pointer (button at &optional window)
   "Decode BUTTON over AT in WINDOW with one pixel per character in batch."
   (cl-letf (((symbol-function 'posn-at-x-y)

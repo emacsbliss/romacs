@@ -58,7 +58,7 @@ is when its mark last showed that something was heard.")
 (defvar-local romacs-agent-log-activity--groups nil
   "The harness's own workers at their last change of order, by heading.")
 (defvar-local romacs-agent-log-activity--on nil
-  "The key of the worker point was on when the command that runs began, or nil.")
+  "The worker or round action at point when the command began, or nil.")
 (defvar-local romacs-agent-log-activity--cursor nil
   "The `cursor-type' to have again off a worker's row, in a list, or nil.")
 (defvar-local romacs-agent-log-activity--width nil
@@ -255,8 +255,8 @@ the TITLE of one without any.")
        (next-single-property-change start 'romacs-agent-log-thread-title)))
 
 (defun romacs-agent-log-activity--before ()
-  "Note the worker at point, for `romacs-agent-log-activity--rest'."
-  (setq romacs-agent-log-activity--on (romacs-agent-log-activity--at-point)))
+  "Note the worker or round action at point, for `romacs-agent-log-activity--rest'."
+  (setq romacs-agent-log-activity--on (romacs-agent-log-activity--at-point t)))
 
 (defun romacs-agent-log-activity--marking-p ()
   "Whether point is the end of a selection or what a search found."
@@ -269,7 +269,7 @@ stands for the draft and its cursor."
        (fboundp 'romacs-agent-composer-pill-p) (romacs-agent-composer-pill-p (current-buffer))))
 
 (defun romacs-agent-log-activity--cross-heading ()
-  "Step past the inner heading only between two adjacent worker rows."
+  "Step past the inner heading only between adjacent actionable rows."
   (when-let* ((romacs-agent-log-activity--on)
               ((memq this-command '(next-line previous-line)))
               ((not (or current-prefix-arg (romacs-agent-log-activity--marking-p))))
@@ -277,10 +277,10 @@ stands for the draft and its cursor."
               (heading (gethash 'Subagents romacs-agent-log-activity--nodes))
               ((= (pos-bol) (ewoc-location heading)))
               ((romacs-agent-log-activity--card 'Threads))
-              (title (save-excursion
-                       (forward-line (if (eq this-command 'next-line) 1 -1))
-                       (romacs-agent-log-activity--title-at (point)))))
-    (goto-char title)))
+              (row (save-excursion
+                     (forward-line (if (eq this-command 'next-line) 1 -1))
+                     (and (romacs-agent-log-activity--at-point t) (point)))))
+    (goto-char row)))
 
 (defun romacs-agent-log-activity--rest ()
   "Rest point on the title of a worker that a key brought it to, clear of
