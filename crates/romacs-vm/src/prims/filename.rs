@@ -238,7 +238,10 @@ pub(super) fn complete_names(cx: &mut Leaf<'_>, args: &[Value], path: &Path, pre
         };
         if args.len() > 3 {
             candidates.push(Candidate { name: cx.string_bytes(value)?, value, directoryp, regexps: accepted });
-        } else if accepted && filter.accepts(path, &entry, directoryp) {
+        } else if accepted {
+            // Each access can block, even in a listing shorter than POLL.
+            if filter.access.is_some() { cx.native_poll()?; }
+            if !filter.accepts(path, &entry, directoryp) { continue; }
             let shown = if directoryp {
                 entry.raw.push(b'/');
                 cx.file_name_value(entry.raw)

@@ -263,14 +263,14 @@ pub(super) fn complete_directory(cx: &mut Leaf<'_>, path: PathBuf, prefix: Vec<u
         let mut hits = vec![];
         for entry in entries {
             if stop() { return Answer::failed(); }
-            let mut entry = match entry {
+            let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => { hits.push(Err(error)); break; }
             };
             if !entry.raw.starts_with(&prefix) { continue; }
             let directory = entry.is_directory(&path);
-            entry.directory = Some(directory);
-            if filter.accepts(&path, &entry, directory) { hits.push(Ok(entry)); }
+            if stop() { return Answer::failed(); }
+            if filter.accepts(&path, &entry, directory) { hits.push(Ok(Completion { directory: Some(directory), ..entry })); }
         }
         Answer(Ok(Contents::Completions(path, hits)))
     }, args)
@@ -394,7 +394,7 @@ pub(super) mod wait_tests {
 
     /// DIR with a, b, c.txt (5 bytes), the directory d.txt, é and
     /// `RAW_NAME`.
-    fn corpus(dir: &Path) -> String {
+    pub(crate) fn corpus(dir: &Path) -> String {
         std::fs::write(dir.parent().unwrap().join("test-hold"), "").unwrap();
         std::fs::create_dir_all(dir.join("d.txt")).unwrap();
         for name in [&b"b"[..], b"a", "\u{e9}".as_bytes()].into_iter().chain(RAW_NAME.map(|(name, _)| name)) {
@@ -410,7 +410,7 @@ pub(super) mod wait_tests {
     }
 
     /// Run FORM as ID, asserting it parked inside the held listing of DIR.
-    fn parked(vm: &mut crate::Vm, id: TurnId, form: &str, dir: &Path) -> Step {
+    pub(crate) fn parked(vm: &mut crate::Vm, id: TurnId, form: &str, dir: &Path) -> Step {
         let step = vm.run_turn(id, form).unwrap();
         assert!(matches!(step, Step::Waiting(Wait::Poll { .. })), "the listing ran in place: {step:?}");
         appears(&PathBuf::from(format!("{}.holding", dir.display())));
@@ -418,7 +418,7 @@ pub(super) mod wait_tests {
     }
 
     /// Resume ID until it ends, collecting between wakes; answer its parks.
-    fn resumed(vm: &mut crate::Vm, id: TurnId, mut step: Step) -> usize {
+    pub(crate) fn resumed(vm: &mut crate::Vm, id: TurnId, mut step: Step) -> usize {
         let mut parks = 0;
         while let Step::Waiting(Wait::Poll { fds, .. }) = &step {
             parks += 1;
