@@ -184,19 +184,15 @@ in `done'."
     (should (= (romacs-list-rows-pending-tests--id two) 101))))
 
 (ert-deftest romacs-list-rows-a-window-waiting-for-its-row-has-none ()
-  "Until that comes, or the user moves there."
+  "And is on none, until that comes or a key there needs it."
   (romacs-list-rows-pending-tests--with 900 100 '(38 798)
     (should (romacs-list-rows-held))
     (execute-kbd-macro (kbd "C-x o d"))
     (should-not done)
     (should-not (romacs-list-row-bounds))
-    (let ((line (line-number-at-pos)))
-      (execute-kbd-macro (kbd "n"))
-      (should (= (line-number-at-pos) (1+ line)))
-      (execute-kbd-macro (kbd "p"))
-      (should (= (line-number-at-pos) line)))
-    (execute-kbd-macro (kbd "d"))
-    (should (= done (romacs-list-rows-pending-tests--id)))
+    (should-not (get-text-property (pos-bol) 'romacs-list-id))
+    (execute-kbd-macro (kbd "n d"))
+    (should (= done 799 (romacs-list-rows-pending-tests--id)))
     ;; It stays there.
     (romacs-list-rows-redraw)
     (romacs-list-rows-pending-tests--full)

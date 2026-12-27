@@ -352,12 +352,7 @@ a restart brought back, if that is still to be shown."
 (defun library-ui-down (n)
   "Move N rows down, or lines of what Home shows."
   (interactive "p" library-ui-mode)
-  (if (library-ui--results-p) (library-ui--next-row n) (library-ui-home-move n 0)))
-
-(defun library-ui--next-row (n)
-  "Move N rows down, which need not be text yet."
-  (romacs-list-rows-reach (max n 0))
-  (romacs-list-next n))
+  (if (library-ui--results-p) (romacs-list-next n) (library-ui-home-move n 0)))
 
 (defun library-ui-up (n)
   "Move N rows up, or lines of what Home shows."
@@ -377,7 +372,7 @@ a restart brought back, if that is still to be shown."
 (defun library-ui-next (n)
   "Move N rows on, or over N things on Home, after its last to the first."
   (interactive "p" library-ui-mode)
-  (if (library-ui--results-p) (library-ui--next-row n) (library-ui-home-step n)))
+  (if (library-ui--results-p) (romacs-list-next n) (library-ui-home-step n)))
 
 (defun library-ui-previous (n)
   "Move N rows, or things on Home, back."

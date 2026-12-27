@@ -111,5 +111,79 @@
       (romacs-list-rows-held-tests--idle)
       (should (= (get-text-property (window-point other) 'romacs-list-id) 2400)))))
 
+;; Defect: a few rows are jumped over too, and the list then ends in the middle.
+(ert-deftest romacs-list-rows-an-end-not-far-has-the-rows-between ()
+  (romacs-list-rows-held-tests--with
+    (romacs-list-rows-show (romacs-rows-sequence (vconcat (cl-loop for i below 400 collect (vector i "title")))))
+    (setq-local romacs-list-rows-ahead 5000)
+    (should-not (cdr (romacs-list-rows-held)))
+    (call-interactively #'romacs-list-rows-last)
+    (should (equal (romacs-list-rows-held-tests--ids) '(0 399 400)))))
+
+(defun romacs-list-rows-held-tests--quits-at (nth command)
+  "Call COMMAND, quit in the NTH print of rows; return whether it was."
+  (let ((insert (symbol-function 'romacs-insert-rows)) (calls 0))
+    (condition-case nil
+        (cl-letf (((symbol-function 'romacs-insert-rows)
+                   (lambda (&rest args) (if (= (cl-incf calls) nth) (signal 'quit nil) (apply insert args)))))
+          (call-interactively command)
+          nil)
+      (quit t))))
+
+;; Defect: after C-g in a jump the list never goes on, or the quit is lost.
+(ert-deftest romacs-list-rows-a-jump-quit-goes-on ()
+  (dolist (nth '(1 2))
+    (romacs-list-rows-held-tests--with
+      (let ((two (split-window)) (romacs-list-rows--budget 1))
+        (set-window-point two (save-excursion (romacs-list-goto 200) (point)))
+        (should (romacs-list-rows-held-tests--quits-at nth #'romacs-list-rows-last))
+        ;; The next command, and an idle Romacs.
+        (run-hooks 'pre-command-hook)
+        (romacs-list-next)
+        (run-hooks 'post-command-hook)
+        (should-not romacs-list-rows--due)
+        ;; With this set, no turn is arranged.
+        (should-not (eq romacs-list-rows--rests t))
+        (romacs-list-rows-held-tests--idle)
+        (should (= (get-text-property (window-point two) 'romacs-list-id) 200))
+        (call-interactively #'romacs-list-rows-last)
+        (should (= (plist-get (romacs-list-row) :id) 2999))
+        (romacs-list-rows-first)
+        (should (= (plist-get (romacs-list-row) :id) 0))))))
+
+;; Defect: a window that waits for its row stands on one nobody went to there.
+(ert-deftest romacs-list-rows-a-window-a-jump-leaves-is-on-no-row ()
+  (dolist (jump '(romacs-list-rows-last romacs-list-rows-first))
+    (romacs-list-rows-held-tests--with
+      (let ((two (split-window)) (romacs-list-rows--budget 0) (row (lambda (w) (get-text-property (save-excursion (goto-char (window-point w)) (pos-bol)) 'romacs-list-id))))
+        (when (eq jump 'romacs-list-rows-first) (romacs-list-rows-last))
+        (let ((there (if (eq jump 'romacs-list-rows-first) 2950 40)))
+          (set-window-point two (save-excursion (romacs-list-goto there) (point)))
+          (call-interactively jump)
+          (let ((turns 0))
+            (while (not (eql (funcall row two) there))
+              (should-not (funcall row two))
+              (should (romacs-list-pending-p two))
+              (should (< (cl-incf turns) 1000))
+              (romacs-list-rows--turn (current-buffer))))
+          (should-not (romacs-list-pending-p two)))))))
+
+;; Defect: a list at the most rows it holds is marked as if it were whole.
+(ert-deftest romacs-list-rows-marked-as-far-as-it-goes-says-so ()
+  (romacs-list-rows-held-tests--with
+    (dolist (case '((1000 . t) (1000000)))
+      (let ((romacs-list-rows-limit (car case)) (said nil))
+        (cl-letf (((symbol-function 'message) (lambda (&rest args) (when (car args) (push (apply #'format args) said)))))
+          (call-interactively #'romacs-list-rows-mark-whole))
+        (should (eq (cdr case) (and (string-prefix-p "Marked the 1" (or (car said) "")) t)))))))
+
+;; Defect: Evil's keys go to the ends of the text.
+(ert-deftest romacs-list-rows-evil-goes-to-the-lists-ends ()
+  (romacs-list-rows-held-tests--with
+    (cl-flet ((goes (command &optional n) (let ((current-prefix-arg n)) (call-interactively (command-remapping command)) (plist-get (romacs-list-row) :id))))
+      (should (= (goes 'evil-goto-line) 2999))
+      (should (= (goes 'evil-goto-first-line) 0))
+      (should (= (goes 'evil-goto-line 2500) 2499)))))
+
 (provide 'romacs-list-rows-held-tests)
 ;;; romacs-list-rows-held-tests.el ends here

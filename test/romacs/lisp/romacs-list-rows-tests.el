@@ -1487,5 +1487,31 @@ deletions regardless of which window is selected."
           (should (= requests (if undo 1 2)))
           (unless undo (should (= (get-text-property (window-point two) 'romacs-list-id) 100))))))))
 
+;; Defect: a row a filter had passed, said to be changed while later ones were
+;; made, stays in the list, or out of it.
+(ert-deftest romacs-list-rows-a-row-changed-as-a-filter-passed-it-is-read-again ()
+  (dolist (filter '("yes" nil))
+    (let* ((titles (make-vector 300 "no")) (source nil) (changes '((0 . "no") (3 . "yes"))))
+      (aset titles 0 "yes")
+      (aset titles 299 "yes")
+      (setq source (romacs-rows-sequence
+                    (vconcat (number-sequence 0 299))
+                    :make (lambda (ids)
+                            (when (and changes (memq 150 ids))
+                              (pcase-dolist (`(,id . ,title) (prog1 changes (setq changes nil)))
+                                (aset titles id title)
+                                (romacs-rows-changed source (list id))))
+                            (mapcar (lambda (id) (vector id (aref titles id) "k")) ids))))
+      (let ((romacs-rows--budget 1))
+        (romacs-list-rows-tests--with (romacs-rows-sequence [])
+          (romacs-list-rows-show source `(:filter ,filter :cells (1)))
+          (cl-loop repeat 50 while (or (romacs-list-rows--drawable-p) (romacs-list-rows--growable-p)) do (romacs-list-rows--turn (current-buffer)))
+          (should-not changes)
+          (let ((romacs-list-pending nil))
+            (should (equal (cl-loop for row in (romacs-list-shown-rows) for cells = (plist-get row :cells)
+                                    when (equal (aref cells 1) "yes") collect (aref cells 0))
+                           '(3 299)))
+            (when filter (should (length= (romacs-list-shown-rows) 2)))))))))
+
 (provide 'romacs-list-rows-tests)
 ;;; romacs-list-rows-tests.el ends here
