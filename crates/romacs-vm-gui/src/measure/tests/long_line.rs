@@ -746,12 +746,12 @@ fn check_published_motion(h: &mut Hosted, reads: &std::cell::Cell<usize>, twin: 
 #[test]
 fn published_motion_observes_a_glyphless_override() {
     let mut h = hosted();
-    h.eval(r#"(progn (erase-buffer)
+    h.eval("(progn (erase-buffer)
         (delete-other-windows) (setq noninteractive nil truncate-partial-width-windows nil)
         (setq-local truncate-lines nil word-wrap nil)
         (put 'glyphless-char-display 'char-table-extra-slots 1)
         (setq-local glyphless-char-display (make-char-table 'glyphless-char-display))
-        (insert (make-string 6000 ?x)) (goto-char 1) (set-window-start nil 1))"#);
+        (insert (make-string 6000 ?x)) (goto-char 1) (set-window-start nil 1))");
     h.paint();
     let next = "(save-excursion (vertical-motion 1) (point))";
     let x = h.eval(next).parse::<usize>().unwrap();
