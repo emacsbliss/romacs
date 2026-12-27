@@ -232,9 +232,7 @@ Never loads `romacs-mail' when it is not already loaded."
   "Optionally fetch `hits' for ROWS, show UI if SHOW, and RESOLVE search answer."
   (when show
     (require 'romacs-mail-search)
-    (save-window-excursion (romacs-mail-search query))
-    (when-let* ((buf (get-buffer (format "*romacs-mail-search: %s*" query))))
-      (romacs-display-buffer-beside buf)))
+    (romacs-display-buffer-beside (save-window-excursion (romacs-mail-search query))))
   (let ((next-off (if (< (+ offset (length rows)) total) (+ offset (length rows)) :null)))
     (cl-flet ((answer (hit-map)
                 (funcall resolve

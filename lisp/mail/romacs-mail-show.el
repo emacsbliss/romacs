@@ -743,7 +743,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
-  (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start)
+  (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start romacs-mail-point-keep-function #'romacs-mail-desktop-keep-place)
   (romacs-mail-point-guard #'romacs-mail-show--at-point))
 
 ;; Across a restart: `romacs-mail-show--take' takes the reply.

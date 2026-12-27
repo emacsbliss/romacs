@@ -301,6 +301,44 @@ MARK is the bar of a row in a card, or whether another is outlined."
           (set-window-buffer other page)
           (check `(,other (days 2) romacs-ui-accent)))))))
 
+;; Red when a window that showed something else comes back on another item.
+(ert-deftest romacs-page-a-window-comes-back-to-its-items ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2) '(3)) (romacs-page-tests--chips "ash" "elm"))
+    (let ((page (current-buffer)) (window (selected-window)))
+      (cl-flet ((comes-back (chips rows)
+                  (let ((view (with-current-buffer page (romacs-page-view window))))
+                    (set-window-buffer window "*scratch*")
+                    (with-current-buffer page
+                      (romacs-page-replace (apply #'romacs-page-tests--rows rows))
+                      (romacs-page-replace (apply #'romacs-page-tests--chips chips)))
+                    (set-window-buffer window page)
+                    (with-current-buffer page (romacs-page-view-back window view))
+                    (mapcar (lambda (at) (get-text-property at 'romacs-page-item page)) (list (window-start window) (window-point window))))))
+        (romacs-page-goto 'trees "elm")
+        (set-window-start window (romacs-page--find '(days 2)) t)
+        (should (equal (comes-back '("ash" "yew" "elm") '((1) (4) (2) (3))) '((days 2) (trees "elm"))))
+        ;; On a heading, what is under it is selected.
+        (romacs-page-goto 'trees "ash")
+        (set-window-point window (1- (window-point window)))
+        (should-not (get-text-property (window-point window) 'romacs-page-stop))
+        (should (equal (cadr (comes-back '("yew" "ash" "elm") '((1) (4) (2) (3)))) '(trees "ash")))
+        (romacs-page-goto 'trees "elm")
+        ;; Gone, it is the last of its section, as in sight.
+        (should (equal (comes-back '("ash" "yew") '((1) (4) (2) (3))) '((days 2) (trees "yew"))))))))
+
+;; Red when a window too short for the field and the first item scrolls to that as
+;; one starts to type: the field is gone, and what is typed is nowhere near it.
+(ert-deftest romacs-page-field-stays-in-reach-in-a-short-window ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2) '(3) '(4) '(5) '(6)))
+    (let ((window (selected-window)) (first (progn (romacs-page-first) (point))))
+      ;; A batch frame is lower than the field alone.
+      (pcase-dolist (`(,fits . ,at) `((t . ,first) (nil . ,(point-min))))
+        (cl-letf (((symbol-function 'pos-visible-in-window-p) (lambda (&rest _) fits)))
+          (romacs-page-goto 'days 6)
+          (set-window-start window (point) t)
+          (should (romacs-page--reach-field))
+          (should (equal (list fits (window-start) (point)) (list fits (point-min) at))))))))
+
 (ert-deftest romacs-page-moves-over-its-items ()
   "By rows as the window has them, and by the text; what is only to read is no stop."
   (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2)) (romacs-page-tests--chips "ash" "elm")

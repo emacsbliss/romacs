@@ -235,6 +235,21 @@ the second quits (crates/romacs-vm-gui/tests/quit_in_host_lisp.rs)."
         (should-not (romacs-desktop-view-supersede))
         (should (length= romacs-desktop-view-tests--filled 2))))))
 
+;; Red when news, or a key, reads the view again under what is typed over it.
+(ert-deftest romacs-desktop-view-held-is-read-by-nothing-until-let-go ()
+  (romacs-desktop-view-tests--with
+    (let ((buffer (romacs-desktop-view-tests--restore record)) (romacs-desktop-view-tests--late t))
+      (warm-restart--activate)
+      (romacs-desktop-view-tests--show buffer)
+      (with-current-buffer buffer
+        (romacs-desktop-view-hold
+         (romacs-desktop-view-current)
+         (lambda ()
+           (call-interactively (key-binding "g"))
+           (should (length= romacs-desktop-view-tests--filled 1))))
+        (call-interactively (key-binding "g"))
+        (should (length= romacs-desktop-view-tests--filled 2))))))
+
 (ert-deftest romacs-desktop-view-entering-the-mode-again-drops-the-recipe ()
   (romacs-desktop-view-tests--with
     (let ((buffer (romacs-desktop-view-tests--restore record)))

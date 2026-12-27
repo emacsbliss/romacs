@@ -139,6 +139,22 @@ fn a_search_cut_to_its_newest_says_not_which_it_showed() {
     mail.handle.stop();
 }
 
+/// All mail and one tag are read where the index keeps them: how many threads
+/// these have is said as of any other search, as one types and of the list.
+#[test]
+fn a_search_says_how_many_it_finds() {
+    let mut mail = Mail::new();
+    mail.write("two", "");
+    mail.rescan();
+    for query in ["*", "tag:inbox", "blue"] {
+        for asked in [json!({"query": query, "limit": 1}), json!({"query": query})] {
+            let reply = mail.ask("search", &asked);
+            assert_eq!(reply["result"]["total"], 2, "{asked}: {reply}");
+        }
+    }
+    mail.handle.stop();
+}
+
 /// The number of a mail that went is another mail's before the daemon knows.
 #[test]
 fn a_number_that_is_another_mails_is_not_changed() {
@@ -169,5 +185,30 @@ fn a_row_changes_its_own_messages_when_threads_join() {
     let change = names.iter().map(|name| format!("id:\"{name}\"")).collect::<Vec<_>>().join(" or ");
     assert_eq!(mail.tag(json!({"change": change}), "row")["result"], json!({"messages": 2}));
     assert_eq!(mail.count("tag:row and (subject:two or subject:late)"), 0);
+    mail.handle.stop();
+}
+
+/// A list that is closed leaves nothing in the index: not one that says so,
+/// nor one whose editor went, and what others show stays.
+#[test]
+fn the_results_of_a_list_go_with_it() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let kept = |mail: &Mail, wanted: i64| {
+        let index = mail.index();
+        let count = || index.query_row("SELECT COUNT(*) FROM search_results", [], |row| row.get::<_, i64>(0)).unwrap();
+        (0..200).any(|_| count() == wanted || { std::thread::sleep(std::time::Duration::from_millis(10)); false })
+    };
+    let mine = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
+    let mut other = connect(&mail.handle);
+    call(&mut other, &json!({"id": 1, "method": "search", "params": {"query": "blue"}}));
+    assert!(kept(&mail, 2));
+    call(&mut other, &json!({"id": 2, "method": "release", "params": {"search": mine}}));
+    assert_eq!(mail.ask("release", &json!({"search": 99}))["result"], json!({}));
+    assert!(mail.ask("release", &json!({}))["error"].is_object());
+    drop(other);
+    assert!(kept(&mail, 1));
+    mail.ask("release", &json!({"search": mine}));
+    assert!(kept(&mail, 0));
     mail.handle.stop();
 }
