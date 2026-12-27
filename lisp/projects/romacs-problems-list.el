@@ -73,19 +73,45 @@ With a prefix, limit to errors and warnings.  See `flymake-wrap-around'."
     map))
 
 (defvar-local romacs-problems--list-refresh nil
-  "Nil for current rows, t for a dirty hidden list, or its refresh timer.")
+  "Nil for current rows, t for stale rows, or the pending refresh timer.
+During a rebuild this is `reading', then `again' if a new report arrives.")
 
-(defun romacs-problems--cancel-list-refresh ()
+(defun romacs-problems--cancel-list-refresh (&optional next)
+  "Cancel a queued refresh and set the list state to NEXT."
   (when (timerp romacs-problems--list-refresh)
     (cancel-timer romacs-problems--list-refresh))
-  (setq romacs-problems--list-refresh nil))
+  (setq romacs-problems--list-refresh next))
+
+(defun romacs-problems--queue-list-refresh ()
+  "Queue one refresh when shown, otherwise wait for display or use."
+  (setq romacs-problems--list-refresh
+        (if (get-buffer-window (current-buffer) t)
+            (run-at-time 0 nil #'romacs-problems--refresh-visible (current-buffer))
+          t)))
+
+(defun romacs-problems--revert-project (&rest _)
+  "Keep changes pending through both reading and printing project rows."
+  (romacs-problems--cancel-list-refresh 'reading)
+  (let (done)
+    (unwind-protect
+        (prog1 (tabulated-list-revert) (setq done t))
+      (pcase romacs-problems--list-refresh
+        ('reading (setq romacs-problems--list-refresh (not done)))
+        ('again (romacs-problems--queue-list-refresh))))))
 
 (defun romacs-problems--ensure-list (&optional window)
   "Read pending changes before use or when WINDOW starts showing this list.
 Both the outgoing and incoming buffers receive a window change."
   (when (and romacs-problems--list-refresh
+             (not (memq romacs-problems--list-refresh '(reading again)))
              (or (not window) (and (window-live-p window) (eq (window-buffer window) (current-buffer)))))
     (revert-buffer)))
+
+(defun romacs-problems--before-list-command ()
+  "Report a failed refresh without losing the pre-command hook."
+  (condition-case err
+      (romacs-problems--ensure-list)
+    ((error quit) (message "Cannot update problem list: %s" (error-message-string err)))))
 
 (defun romacs-problems--refresh-visible (listing)
   "Refresh LISTING after a burst unless it has since been hidden."
@@ -221,7 +247,6 @@ Return `romacs-problems--listed'."
 
 (defun romacs-problems--read-list ()
   "List the saved project or source buffer."
-  (romacs-problems--cancel-list-refresh)
   (if romacs-problems--project
       (romacs-problems--rows (romacs-problems-project-diagnostics romacs-problems--project)
                              (project-root romacs-problems--project))
@@ -316,11 +341,14 @@ take precedence over them.")
 
 (define-derived-mode flymake-project-diagnostics-mode tabulated-list-mode
   "Flymake diagnostics"
-  "A mode for listing Flymake diagnostics in a project."
+  "A mode for listing Flymake diagnostics in a project.
+A buried list can keep old rows until shown.  Lisp callers should use
+`romacs-problems-project-diagnostics' for current results."
   :interactive nil
   (romacs-problems--setup-list)
+  (setq-local revert-buffer-function #'romacs-problems--revert-project)
   (add-hook 'window-buffer-change-functions #'romacs-problems--ensure-list nil t)
-  (add-hook 'pre-command-hook #'romacs-problems--ensure-list nil t)
+  (add-hook 'pre-command-hook #'romacs-problems--before-list-command nil t)
   (add-hook 'kill-buffer-hook #'romacs-problems--cancel-list-refresh nil t)
   (add-hook 'change-major-mode-hook #'romacs-problems--cancel-list-refresh nil t))
 
@@ -381,17 +409,19 @@ subsequent reports for the same project until its list is needed."
              (or (eq buffer romacs-problems--source-buffer)
                  (memq romacs-problems--source-buffer changed)))
         (with-demoted-errors "Cannot update problem list: %S" (revert-buffer)))
+       ;; A window excursion can hide and restore a list between redisplays.
+       ((eq romacs-problems--list-refresh t)
+        (romacs-problems--queue-list-refresh))
        ((and romacs-problems--project
-             (not romacs-problems--list-refresh)
+             (memq romacs-problems--list-refresh '(nil reading))
              (if files
                  (let ((root (expand-file-name (project-root romacs-problems--project))))
                    (seq-some (lambda (path) (string-prefix-p root path)) files))
                (let ((members (project-buffers romacs-problems--project)))
                  (or (memq buffer members) (seq-intersection changed members #'eq)))))
-        (setq romacs-problems--list-refresh
-              (if (get-buffer-window probe t)
-                  (run-at-time 0 nil #'romacs-problems--refresh-visible probe)
-                t)))))))
+        (if (eq romacs-problems--list-refresh 'reading)
+            (setq romacs-problems--list-refresh 'again)
+          (romacs-problems--queue-list-refresh)))))))
 
 (defun romacs-problems-set-list-only (file problems)
   "List PROBLEMS for FILE until a checker reports for its buffer.

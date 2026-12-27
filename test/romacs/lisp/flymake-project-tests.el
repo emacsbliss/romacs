@@ -79,5 +79,58 @@
         (mapc #'kill-buffer sources)
         (delete-directory dir)))))
 
+(defmacro flymake-project-tests--with-list (&rest body)
+  "Run BODY with a project listing and a reporter for one unvisited file."
+  `(save-window-excursion
+     (let* ((root (expand-file-name "flymake-list/" temporary-file-directory))
+            (file (expand-file-name "main.c" root))
+            (listing (generate-new-buffer "project problems"))
+            (flymake-list-only-diagnostics nil))
+       (unwind-protect
+           (with-current-buffer listing
+             (flymake-project-diagnostics-mode)
+             (setq romacs-problems--project (cons 'transient root))
+             (revert-buffer)
+             (switch-to-buffer listing)
+             (romacs--run-window-change-functions)
+             (cl-flet ((report (text)
+                         (romacs-problems-set-list-only
+                          file (list (flymake-make-diagnostic file '(1 . 0) nil :error text)))))
+               ,@body))
+         (kill-buffer listing)))))
+
+(ert-deftest flymake-project-restored-before-redisplay ()
+  "A later push wakes a list hidden and restored within one command."
+  (flymake-project-tests--with-list
+   (save-window-excursion
+     (switch-to-buffer (other-buffer listing))
+     (report "hidden"))
+   (romacs--run-window-change-functions)
+   (should (eq (window-buffer) listing))
+   (report "visible")
+   (should (memq romacs-problems--list-refresh timer-list))
+   (timer-event-handler romacs-problems--list-refresh)
+   (should (string-match-p "visible" (buffer-string)))))
+
+(ert-deftest flymake-project-retries-an-interrupted-rebuild ()
+  "A failed refresh keeps its hook and a report during the retry survives."
+  (flymake-project-tests--with-list
+   (let ((attempt 0))
+     (add-hook 'tabulated-list-revert-hook
+               (lambda ()
+                 (pcase (cl-incf attempt)
+                   (1 (error "Project unavailable"))
+                   (2 (signal 'quit nil))
+                   (3 (report "during retry"))))
+               90 t)
+     (report "initial")
+     (dotimes (_ 3) (romacs--safe-run-hooks 'pre-command-hook))
+     (should (string-match-p "initial" (buffer-string)))
+     (should (memq romacs-problems--list-refresh timer-list))
+     (timer-event-handler romacs-problems--list-refresh)
+     (should (string-match-p "during retry" (buffer-string)))
+     (romacs--safe-run-hooks 'pre-command-hook)
+     (should (= attempt 4)))))
+
 (provide 'flymake-project-tests)
 ;;; flymake-project-tests.el ends here
