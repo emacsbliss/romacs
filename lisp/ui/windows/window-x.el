@@ -200,6 +200,8 @@ appear on the top and a window on the right appear on the left (or
 vice-versa), consider running `window-layout-flip-leftright' and
 `window-layout-flip-topdown' instead."
   (interactive (list (window--rotate-interactive-arg)))
+  ;; Rebuilding the tree needs split-window to revive deleted windows.
+  (user-error "Romacs cannot yet rearrange window layouts")
   (setq window (or window (window-main-window)))
   (when (window-live-p window)
     (user-error "No windows to rotate"))
@@ -278,6 +280,8 @@ VERTICAL-SPLIT as third argument of `split-window' for a window that was
 previously vertically split.  If NO-RESIZE is nil, the SIDE argument of
 the window-split is converted from vertical to horizontal or vice versa,
 with the same proportion of the total split."
+  ;; Rebuilding the tree needs split-window to revive deleted windows.
+  (user-error "Romacs cannot yet rearrange window layouts")
   (when (or (not window) (window-live-p window))
     (user-error "No windows to transpose"))
   (let* ((frame (window-frame window))
