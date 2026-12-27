@@ -255,6 +255,11 @@ The group last chosen gives way when one of the two is in it."
       (library-ui-parts--draw)
       (when before (library-ui-parts--went-on before)))))
 
+(defun library-ui-parts--entered (window)
+  "Have the page tell where what plays beside it now is, once WINDOW is selected."
+  (when (and (eq window (selected-window)) (eq (window-buffer window) (current-buffer)) (library-playing library-ui-parts--id))
+    (library-ui-parts--draw)))
+
 (defun library-ui-parts--heard (id)
   "Have the page of the item ID, if a window shows it, tell where that now is.
 Its rows and what is selected stay: it plays beside them."
@@ -454,6 +459,7 @@ text was given here.  With KILL, a prefix, this page goes."
               header-line-format '((:eval (library-ui-parts--header))))
   (romacs-page-mode)
   (add-hook 'window-buffer-change-functions #'library-ui-parts--seen nil t)
+  (add-hook 'window-selection-change-functions #'library-ui-parts--entered nil t)
   (add-hook 'window-size-change-functions #'library-ui-parts--fit nil t)
   ;; After the page has taken up that size itself.
   (add-hook 'text-scale-mode-hook #'library-ui-parts--fit 10 t))
