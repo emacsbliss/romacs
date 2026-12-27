@@ -395,6 +395,48 @@ AxQACAAIADYlm13CQSQ1BQAAAAMAAAABAAAAAAAAAAEAAACkgQAAAABhUEsFBgAAAAABAAEALwAAADQA
   (romacs-inherited-archive--write-out
    "i.tar" (romacs-inherited-archive--tar "page" "abc")))
 
+(ert-deftest romacs-inherited-archive-directory-move ()
+  "Dired must not detach a member as if the user had written it out."
+  (require 'dired-aux)
+  (let* ((dir (make-temp-file "move-parent" t))
+         (old (expand-file-name "old" dir)) (new (expand-file-name "new" dir))
+         (file (expand-file-name "outer.tar" old))
+         parent child)
+    (unwind-protect
+        (save-window-excursion
+          (make-directory old)
+          (write-region (romacs-inherited-archive--tar "a" "abc") nil file nil 'silent)
+          (switch-to-buffer (setq parent (find-file-noselect file)))
+          (tar-extract)
+          (setq child (current-buffer))
+          (dired-rename-file old new nil)
+          (should (eq tar-superior-buffer parent))
+          (should (file-in-directory-p buffer-file-name new))
+          (insert "d")
+          (save-buffer)
+          (should (buffer-modified-p parent))
+          (with-current-buffer parent (save-buffer))
+          (should (equal "dabc" (substring (romacs-inherited-archive--bytes (expand-file-name "outer.tar" new)) 512 516))))
+      (dolist (buffer (list child parent))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-inherited-archive-concatenated ()
+  "Padding an edited archive must never overwrite a second archive."
+  (let* ((file (make-temp-file "concat" nil ".tar"))
+         (data (concat (romacs-inherited-archive--tar "a" "abc") (romacs-inherited-archive--tar "b" "def"))))
+    (unwind-protect
+        (progn
+          (write-region data nil file nil 'silent)
+          (with-current-buffer (find-file-noselect file)
+            (tar-chmod-entry #o600)
+            (unwind-protect
+                (progn (should-error (save-buffer)) (should (buffer-modified-p))
+                       (should (equal data (romacs-inherited-archive--bytes file))))
+              (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-file file))))
+
 (ert-deftest romacs-inherited-archive-sparse ()
   "A pax sparse map is not ordinary file content."
   (let ((records (romacs-inherited-archive-tests--pax

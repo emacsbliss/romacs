@@ -755,7 +755,9 @@ See also: variables `tar-update-datestamp' and `tar-anal-blocksize'.
                                        (file-name-nondirectory
                                         (or buffer-file-name (buffer-name))))))
   (condition-case err
-      (progn
+      ;; Generating the listing is not an edit of the visited file.  A
+      ;; restored visit may already know a newer version is on disk.
+      (let ((buffer-file-truename nil))
         (tar-swap-data)
         (tar-summarize-buffer)
         (tar-next-line 0))

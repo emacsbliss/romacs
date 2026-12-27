@@ -172,6 +172,13 @@ disk for the one read.  An older image's record does not say."
     (let ((state (romacs-checkpoint--disk-state file)))
       (not (and state (romacs-checkpoint--unchanged-p state record))))))
 
+(defun warm-restart--restore-modtime (record)
+  "Keep RECORD's protection against saving over a newer file."
+  (let ((changed (warm-restart--replaced-p record)))
+    (when (and changed (plist-get record :file-view))
+      (warm-restart--buffer-problem "Archive changed on disk. Check it before saving your edits."))
+    (ignore-errors (set-visited-file-modtime (if changed -1 (plist-get record :modtime))))))
+
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer,
 known as made here (`warm-restart--made') unless it was there before or a
@@ -200,10 +207,12 @@ still visiting it: with neither, it is reported, not restored empty."
       (error "%s is no file now: %s" (plist-get record :file) (buffer-local-value 'major-mode buffer)))
     (with-current-buffer buffer
       (warm-restart--put-coding record)
+      (when (and warm-restart--defer (plist-get record :file-view) (not text))
+        (set-buffer-multibyte nil))
       (when text
         (warm-restart--put-text text (plist-get record :unibyte))
         (set-buffer-modified-p (plist-get record :modified))
-        (ignore-errors (set-visited-file-modtime (if (warm-restart--replaced-p record) -1 (plist-get record :modtime))))
+        (warm-restart--restore-modtime record)
         (when (plist-get record :modified) (setq-local warm-restart-lock-pending t)))
       (warm-restart--put-properties (plist-get record :properties))
       (warm-restart--initialize-modes record text file-mode)
@@ -228,6 +237,10 @@ still visiting it: with neither, it is reported, not restored empty."
       (warm-restart--initialize-modes record text nil))
     (set-buffer-modified-p (plist-get record :modified))
     (warm-restart--apply-common record)
+    (when (plist-get record :member)
+      (warm-restart--offer-member)
+      (when (buffer-modified-p)
+        (warm-restart--buffer-problem header-line-format)))
     (warm-restart--put-undo record)
     (current-buffer)))
 
@@ -278,6 +291,7 @@ or nil when there is neither."
       (when (and (plist-get record :file) (plist-get record :blob))
         (setq buffer-file-name (plist-get record :file))
         (set-visited-file-modtime (if (warm-restart--replaced-p record) -1 (plist-get record :modtime))))
+      (when (plist-get record :member) (warm-restart--offer-member))
       (set-buffer-modified-p t)
       (setq default-directory (plist-get record :directory))
       (push (list :buffer (plist-get record :name) :text t
@@ -329,7 +343,7 @@ mode, a directory's listing say, is somebody's, as is a text two buffers share."
     (warm-restart--take-id (plist-get record :id))
     (warm-restart--hold record)
     (setq default-directory (or (plist-get record :directory) default-directory))
-    (setq-local buffer-offer-save t)
+    (if (plist-get record :member) (warm-restart--offer-member) (setq-local buffer-offer-save t))
     (set-buffer-modified-p t)
     (push (list :buffer (plist-get record :name) :reason (format "%s; the carried text is in %s" why (buffer-name)))
           warm-restart--problems)))
@@ -560,7 +574,9 @@ modified stay, however that ends."
                                                    (run-hooks 'find-file-hook))))
            (warm-restart--on-whole-text buffer (lambda ()
                                                  (warm-restart--set-mode record)
-                                                 (warm-restart--apply-package-state record)))))
+                                                 (warm-restart--apply-package-state record)
+                                                 (when (and (plist-get record :member) (not buffer-file-name))
+                                                   (warm-restart--offer-member))))))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer (set-buffer-modified-p modified))))))
 

@@ -74,20 +74,41 @@ each buffer after when UNSEEN; the report."
       (let ((file (expand-file-name "edited.tar" dir)) (auto-save-default t) hash)
         (with-temp-file file
           (set-buffer-multibyte nil)
-          (insert (tar-header-serialize (tar-new-regular-file-header "a") t)
-                  (make-string 1024 0)))
+          (insert (tar-header-serialize (tar-new-regular-file-header "a") t))
+          (dotimes (n 140)
+            (insert (tar-header-serialize (tar-new-regular-file-header (format "drop-%s" n)) t)))
+          (insert (make-string 1024 0)))
         (with-current-buffer (find-file-noselect file)
           (save-window-excursion
             (tar-extract)
             (insert "unfinished"))
-          (tar-new-entry "b" 0)
+          (tar-new-entry "b" 1)
+          (do-auto-save nil t)
+          ;; After expunging enough entries to trip the shrink guard,
+          ;; recover-file must replace the bytes, not the listing.
+          (goto-char (point-min))
+          (forward-line 1)
+          (tar-flag-deleted 140)
+          (tar-expunge t)
           (setq hash (buffer-hash tar-data-buffer))
           (do-auto-save nil t)
           (let ((auto buffer-auto-save-file-name))
             (with-temp-buffer
               (insert-file-contents-literally auto)
-              (should (equal (buffer-hash) hash)))))
-        (warm-restart-records-tests--restart '("edited.tar" "a (edited.tar)") unseen)
+              (should (equal (buffer-hash) hash))))
+          (when unseen
+            (save-window-excursion
+              (warm-restart-records-tests--kill "edited.tar")
+              (cl-letf (((symbol-function 'read-answer) (lambda (&rest _) "yes")))
+                (recover-file file))
+              (should (equal (buffer-hash tar-data-buffer) hash)))))
+        (let ((report (warm-restart-records-tests--restart '("edited.tar" "a (edited.tar)") unseen)))
+          (with-current-buffer "a (edited.tar)"
+            (should (memq (current-buffer) (files--buffers-needing-to-be-saved nil)))
+            (should (memq (current-buffer) (files--buffers-needing-to-be-saved t)))
+            (should (stringp header-line-format))
+            (should (member header-line-format
+                            (mapcar (lambda (problem) (plist-get problem :reason)) (plist-get report :problems))))))
         ;; A draft must never visit the synthetic name edited.tar!./a.
         (with-current-buffer "a (edited.tar)"
           (should (buffer-modified-p))
@@ -99,6 +120,49 @@ each buffer after when UNSEEN; the report."
           (should (= (tar-header-data-start (cadr tar-parse-info)) 1025))
           (save-buffer)
           (should-not (buffer-modified-p)))))))
+
+(ert-deftest warm-restart-records-archive-conflict ()
+  "A changed file must not prevent the carried listing from coming back."
+  (require 'tar-mode)
+  (warm-restart-records-tests--with '("work.tar")
+    (let ((file (expand-file-name "work.tar" dir)) image hash)
+      (write-region (make-string 1024 0) nil file nil 'silent)
+      (with-current-buffer (find-file-noselect file)
+        (tar-new-entry "δοκιμή" 0)
+        (setq hash (buffer-hash tar-data-buffer) image (warm-restart-write)))
+      (warm-restart-records-tests--kill "work.tar")
+      (write-region (make-string 2048 0) nil file nil 'silent)
+      (let ((report (warm-restart-restore-image image)))
+        (with-current-buffer (get-file-buffer file)
+          (should (eq major-mode 'tar-mode))
+          (should (equal (buffer-hash tar-data-buffer) hash))
+          (should (equal "δοκιμή" (tar-header-name (car tar-parse-info))))
+          (should (buffer-modified-p))
+          (should-not (verify-visited-file-modtime (current-buffer)))
+          (should (plist-get report :problems)))))))
+
+(ert-deftest warm-restart-records-compressed-archive ()
+  "Saving a restored archive must retire the image, even before release.
+A later deferred visit sees the same contents through compression."
+  (require 'tar-mode)
+  (warm-restart-records-tests--with '("work.tar.gz")
+    (let ((file (expand-file-name "work.tar.gz" dir)) (tar-anal-blocksize nil))
+      (write-region (make-string 1024 0) nil file nil 'silent)
+      (with-current-buffer (find-file-noselect file) (tar-new-entry "δοκιμή" 0))
+      (let* ((image (warm-restart-write))
+             (record (seq-find (lambda (r) (equal (plist-get r :file) file))
+                               (plist-get (car (warm-restart--read image)) :buffers))))
+        (warm-restart-records-tests--kill "work.tar.gz")
+        (let ((release (symbol-function 'romacs-checkpoint--let-go)))
+          (cl-letf (((symbol-function 'romacs-checkpoint--let-go)
+                     (lambda (claim records)
+                       (with-current-buffer (get-file-buffer file) (save-buffer))
+                       (funcall release claim records))))
+            (should-not (plist-get (warm-restart-restore-image image) :problems))))
+        (should (eq (romacs-checkpoint--record-action record) 'already-saved))
+        (should-not (plist-get (warm-restart-records-tests--restart '("work.tar.gz") t) :problems))
+        (with-current-buffer (get-file-buffer file)
+          (should (equal "δοκιμή" (tar-header-name (car tar-parse-info)))))))))
 
 (ert-deftest warm-restart-records-a-binary-file-keeps-its-files-mode ()
   ;; Its buffer is unibyte, as one visited literally is, which has none.
