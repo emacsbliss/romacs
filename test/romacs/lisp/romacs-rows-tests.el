@@ -112,12 +112,6 @@ MADE is called with the ids each time."
     (romacs-rows-changed source)
     (should-error (romacs-rows-ask source nil 'first 2 #'ignore))))
 
-(ert-deftest romacs-rows-one-that-went-while-shown-has-its-id ()
-  "Until its source is told, it is a row of no text."
-  (let* ((source (romacs-rows-sequence [5 6] :id 1 :make (lambda (ids) (mapcar (lambda (id) (and (= id 5) (vector "five" id))) ids)))))
-    (should (equal (romacs-rows-tests--ids source (romacs-rows-ask source nil 'first 2 #'ignore)) '(5 6)))
-    (should (equal (romacs-rows-tests--walk source '(:filter "five" :cells (0 2)) 2 nil) '(5)))))
-
 (ert-deftest romacs-rows-empty-sources ()
   (let ((page (romacs-rows-ask (romacs-rows-sequence []) nil 'first 5 #'ignore)))
     (should (equal (list (plist-get page :n) (plist-get page :less) (plist-get page :more)) '(0 nil nil))))
@@ -180,6 +174,18 @@ keys and mixed directions."
       (romacs-rows-tests--walk (romacs-rows-sql db :from "item" :columns '("title") :order '(("a" . asc) ("b" . asc))) nil 7 t))
     (should plans)
     (should-not (string-match-p "TEMP B-TREE" (format "%S" plans)))))
+
+;; Defect: a row that is no more shows as its bare id, to be selected and acted on.
+(ert-deftest romacs-rows-a-made-row-that-is-no-more-does-not-show ()
+  (let ((source (romacs-rows-sequence (vconcat (number-sequence 0 299))
+                                      :make (lambda (ids) (mapcar (lambda (id) (unless (or (< 50 id 200) (= id 299)) (vector id (format "title %d" id)))) ids))))
+        (romacs-rows--budget 1) (left (append (number-sequence 0 50) (number-sequence 200 298))))
+    (dolist (view '(nil (:filter "title" :cells (1))))
+      (let ((ids nil) (page (romacs-rows-ask source view 'first 20 #'ignore)) (asks 0))
+        (while (progn (setq ids (append ids (romacs-rows-tests--ids source page)))
+                      (and (plist-get page :more) (< (cl-incf asks) 100)))
+          (setq page (romacs-rows-ask source view `(after nil . ,(plist-get page :last)) 20 #'ignore)))
+        (should (equal ids left))))))
 
 (provide 'romacs-rows-tests)
 ;;; romacs-rows-tests.el ends here

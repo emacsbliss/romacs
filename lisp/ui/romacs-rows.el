@@ -38,6 +38,7 @@
 ;;           change: a page stamped otherwise is not added to one read before
 ;;
 ;; A row that has gone anchors by its KEY: `at' it are the rows after it.
+;; An ID names one row of a source: no two have the same.
 ;; A page may have no row, or fewer than N, and :more t (:less t, backward)
 ;; with a :last (:first): nothing in what was looked at, and the rows after
 ;; that KEY are still to see.
@@ -214,14 +215,15 @@ they were: none of these is kept then."
     (when-let* ((missing (cl-loop for at from start below (+ start n) unless (aref made at) collect at)))
       (let ((rows (funcall (romacs-rows--vector-make vector) (mapcar (lambda (at) (romacs-rows--id-at vector at)) missing))))
         (when (eql changes (romacs-rows--vector-changes vector))
-          (dolist (at missing) (aset made at (or (pop rows) (romacs-rows--gone vector at)))))))
+          (dolist (at missing) (aset made at (or (pop rows) 'gone))))))
     (eql changes (romacs-rows--vector-changes vector))))
 
-(defun romacs-rows--gone (vector at)
-  "A row of its id alone, for VECTOR's at the index AT, which is no more."
-  (let ((row (make-vector (1+ (romacs-rows--vector-id vector)) nil)))
-    (aset row (romacs-rows--vector-id vector) (romacs-rows--id-at vector at))
-    row))
+(defun romacs-rows--without-gone (page)
+  "PAGE of a vector's made rows, less those that are no more."
+  (pcase-let (((map :rows :start :n) page))
+    (if (cl-loop for at from start below (+ start n) never (eq (aref rows at) 'gone)) page
+      (let ((left (cl-loop for at from start below (+ start n) for row = (aref rows at) unless (eq row 'gone) collect row)))
+        `(:rows ,left :start 0 :n ,(length left) ,@page)))))
 
 (defun romacs-rows--vector-page (vector anchor n &optional again)
   "The page of VECTOR's N rows at ANCHOR, read AGAIN while they change."
@@ -234,7 +236,8 @@ they were: none of these is kept then."
                            :start start :n size :first start :last (1- end) :less (> start 0)
                            :more (< end (length (romacs-rows--vector-rows vector)))
                            :stamp (romacs-rows--vector-stamp vector))))
-    (cond ((or (null make) (romacs-rows--fill vector start size)) page)
+    (cond ((null make) page)
+          ((romacs-rows--fill vector start size) (romacs-rows--without-gone page))
           ((< (or again 0) 2) (romacs-rows--vector-page vector anchor n (1+ (or again 0))))
           (t (error "Rows change whenever they are read")))))
 
@@ -251,8 +254,9 @@ they were: none of these is kept then."
   "A source over the vector ROWS, in its order; a row's KEY is its index.
 PROPS are `romacs-rows-source''s, and :make: with it ROWS are the rows'
 ids, and MAKE, called with a list of some, returns their rows, in that
-order, nil for one that is no more.  Few are made at once, when a page or a
-filter needs them.  `romacs-rows-replace' gives it other ROWS."
+order, nil for one that is no more, which then does not show.  Few are made
+at once, when a page or a filter needs them.  `romacs-rows-replace' gives it
+other ROWS."
   (let* ((make (plist-get props :make))
          (vector (romacs-rows--vector :rows rows :make make :made (and make (make-vector (length rows) nil))
                                       :id (or (plist-get props :id) 0))))
