@@ -285,6 +285,12 @@ MODE overrides the thread mode.  CONTEXT supplies liveness and options."
                      '((:type handshake :state (:compact-turn nil :turn nil))))
                    (list (list :type 'done :error t :text error :reason error)))
          (romacs-agent--codex-turn-ack context result)))
+      ("feedback/upload"
+       (let ((thread (and (hash-table-p result) (gethash "threadId" result))))
+         (list (list :type 'status :text
+                     (cond (error (format "Codex feedback failed: %s" error))
+                           ((stringp thread) (format "Feedback sent to OpenAI for thread %s" thread))
+                           (t "Codex did not confirm feedback delivery"))))))
       ("thread/sample" (romacs-agent--codex-title-answer state id result error))
       ("thread/read" (and (hash-table-p result) (romacs-agent--codex-title-events result)))
       ("turn/steer" (romacs-agent--codex-steered state id error))

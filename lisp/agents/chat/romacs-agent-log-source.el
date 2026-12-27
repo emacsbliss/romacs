@@ -140,8 +140,30 @@ source takes this editor's commands only (`romacs-agent-log--commands-p')."
   (unless (romacs-agent-log--commands-p) (user-error "This chat's session takes no commands from here"))
   (romacs-agent-log--loaded romacs-agent-log--session))
 
+(defun romacs-agent-log--read-feedback (session args)
+  "Confirm feedback about SESSION, using ARGS as the report when supplied."
+  (let ((connection (romacs-agent-connection session))
+        (thread (romacs-agent-harness-session session))
+        (categories '(("Bug" . "bug") ("Bad result" . "bad_result") ("Good result" . "good_result")
+                      ("Safety check" . "safety_check") ("Other" . "other"))))
+    (unless (and thread (romacs-agent--control-ready-p session connection) (romacs-agent--ready-p session))
+      (user-error "Resume this Codex chat before sending feedback"))
+    (let* ((choice (completing-read "Feedback category: " categories nil t nil nil "Bug"))
+           (text (if (string-empty-p args) (string-trim (read-string "Feedback for OpenAI: ")) args)))
+      (when (string-empty-p text) (user-error "Write a description after /feedback"))
+      (let ((logs (y-or-n-p "Include Codex logs and conversation history (including subagents)? ")))
+        (unless (yes-or-no-p (format "Send %s feedback and thread ID to OpenAI %s? "
+                                    choice (if logs "with logs and history" "without logs")))
+          (user-error "Feedback cancelled"))
+        (list connection thread (cdr (assoc choice categories)) text logs)))))
+
 (cl-defmethod romacs-agent-log-source-submit ((_source romacs-agent-log-local-source) session intent callback)
-  (romacs-agent-submit (romacs-agent-id (romacs-agent-log--loaded session)) intent callback))
+  (let* ((loaded (romacs-agent-log--loaded session))
+         (command (romacs-agent-slash-command (string-trim (plist-get intent :text)))))
+    (when (and (equal (car command) "feedback") (not (plist-get intent :attachments))
+               (romacs-agent--harness-get loaded :feedback))
+      (setq intent (cl-list* :feedback (romacs-agent-log--read-feedback loaded (cddr command)) intent)))
+    (romacs-agent-submit (romacs-agent-id loaded) intent callback)))
 
 (cl-defmethod romacs-agent-log-source-interrupt ((_source romacs-agent-log-local-source) session)
   (romacs-agent-interrupt (romacs-agent-log--loaded session)))
