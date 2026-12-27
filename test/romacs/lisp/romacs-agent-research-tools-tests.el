@@ -9,21 +9,23 @@
 (require 'romacs-agent-tools)
 
 (ert-deftest romacs-agent-research-tools-startup ()
-  "Each harness receives journal guidance in its outgoing startup payload."
+  "Each harness receives journal guidance only when requested."
   (let ((dir (make-temp-file "research-start" t)))
     (unwind-protect
         (cl-flet ((session (harness)
                     (romacs-agent--make :id "writer" :cwd dir :dir dir
                                         :provider (symbol-name harness) :harness harness)))
-          (let* ((codex (romacs-agent--codex-thread (session 'codex) 1))
-                 (claude (romacs-agent--claude-argv (session 'claude) nil))
-                 (agy (romacs-agent--agy-session-request (session 'agy) 1))
-                 (meta (gethash "_meta" (gethash "params" agy))))
-            (dolist (prompt (list (gethash "developerInstructions" (gethash "params" codex))
-                                  (cadr (member "--append-system-prompt" claude))
-                                  (gethash "append" (gethash "systemPrompt" (gethash "antigravity" meta)))))
-              (dolist (name '("romacs_research_search" "romacs_research_read" "romacs_research_record"))
-                (should (string-search name prompt))))))
+          (dolist (hooks '(nil (romacs-agent-research-instructions)))
+            (let* ((romacs-agent-directory-functions hooks)
+                   (codex (romacs-agent--codex-thread (session 'codex) 1))
+                   (claude (romacs-agent--claude-argv (session 'claude) nil))
+                   (agy (romacs-agent--agy-session-request (session 'agy) 1))
+                   (meta (gethash "_meta" (gethash "params" agy))))
+              (dolist (prompt (list (gethash "developerInstructions" (gethash "params" codex))
+                                    (cadr (member "--append-system-prompt" claude))
+                                    (gethash "append" (gethash "systemPrompt" (gethash "antigravity" meta)))))
+                (dolist (name '("romacs_research_search" "romacs_research_read" "romacs_research_record"))
+                  (should (eq (not (null hooks)) (not (null (string-search name prompt))))))))))
       (delete-directory dir t))))
 
 (defun romacs-agent-research-tools-tests--search ()
@@ -71,7 +73,8 @@
             (romacs-mcp--call
              (romacs-mcp--object "name" "romacs_research_record" "arguments"
                                  (romacs-mcp--object "kind" "finding" "text" "Changed"
-                                                     "evidence" "v2" "supersedes" id)) t)
+                                                     "evidence" "v2" "requestId" "obs-1" "supersedes" id)) t)
+            (should (equal (plist-get (nth 3 sent) :requestId) "obs-1"))
             (should (equal (plist-get (nth 3 sent) :supersedes) id)))
           (let* ((noninteractive nil) (call (romacs-agent-research-tools-tests--search)))
             (should (equal sent '("/project" "owner" "claude" (:op "search" :query ""))))

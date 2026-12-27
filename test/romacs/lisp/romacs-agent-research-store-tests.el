@@ -36,7 +36,7 @@
            (file (expand-file-name "000000000001.org" directory)))
       (with-temp-buffer
         (insert-file-contents file)
-        (should (looking-at "#[+]TITLE: finding$"))
+        (should (looking-at "#[+]TITLE: finding note$"))
         (should (search-forward (concat ":ID: " (plist-get result :id) "\n") nil t))
         (should-not (re-search-forward "^\\(?:\\* note\\|\\* forged\\|#[+]\\)\\|Local Variables:" nil t))
         (should-not (re-search-forward "[\r\t\177\u0085\u009f]" nil t)))

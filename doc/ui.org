@@ -138,31 +138,68 @@ with =RET=, continue with =N= and return to the results with =b=.
 Use =a= to add a finding, decision or failed approach. Include the
 revision, scope and enough evidence for someone to reproduce the result.
 
-Open an entry and press =e= to record a correction. The original stays
-readable by ID. Search returns current entries by default. Toggle =h=
-to include earlier entries. Repeating an identical entry returns its
-original ID, even after correction.
+Write down an observation even if no question covers it yet. To ask a
+question later, record a finding with the question in its text and
+links to the evidence. Use two opening brackets, =id:=, the full
+entry ID and two closing brackets. Follow links with =RET= and search
+literally for the ID to find later references. Links are optional.
+
+Press =e= to correct an entry. Search includes earlier wording, showing
+the latest correction once and identifying the entry that matched.
+Toggle =h= to see the original matches. The originals remain readable
+by ID. Check the revision and the evidence before reusing a result.
 
 If a save fails, retry with =a= or =e= in the same journal buffer.
 If someone else amended the entry first, press =g=, follow the
 correction and press =e=. Confirm the new target before reusing your
 text and evidence. Closing the buffer discards the unsaved draft.
 
-Agents use =romacs_research_search= for literal search,
-=romacs_research_read= to check the evidence and =romacs_research_record=
-to save a result. Pass the original ID as =supersedes= when correcting it.
-The journal contains only explicit contributions. It never imports
-conversations or inserts past findings in a prompt. Check the current
-code before relying on an old result. Turn recurring failures into tests.
+Agents use =romacs_research_search= for case-insensitive literal search
+in text and evidence. Use =romacs_research_read= for the current =id=
+or earlier =matchedId=. With =history= true each literal hit stands on
+its own. Use =romacs_research_record= to save a result. Supply a fresh
+project-wide =requestId= for each independent run and reuse that key
+only for the identical retry. With no key, each call records a new
+observation. Pass the original ID as =supersedes= to correct it.
+The journal never imports conversations or inserts findings in a prompt.
 
-Back up the numbered JSON records under
+Journal tools are available on demand. To include a short reminder in
+new local sessions, add this to your init.
+
+#+begin_src emacs-lisp
+(add-hook 'romacs-agent-directory-functions #'romacs-agent-research-instructions)
+#+end_src
+
+*** Backups and moves
+
+The numbered Org files in each project directory under
 =$XDG_STATE_HOME/romacs/agents/research/= (normally
-=~/.local/state/romacs/agents/research/=). Each project directory is
-named by the hash of its canonical path, also recorded in the JSON.
-A different checkout at the same path will see that journal. Restore
-the complete sequence to its original directory with no journal calls
-in flight. Leave out =index.sqlite= and its side files. The next request
-rebuilds the index. Use corrections instead of editing records in place.
+=~/.local/state/romacs/agents/research/=) are the journal. Keep the
+whole sequence and its project directory name. Use corrections instead
+of editing records. SQLite is a cache. With journal clients stopped,
+restore the Org files into a clean project directory under that root,
+omitting =index.sqlite= and its side files. The next request rebuilds it.
+
+Renaming a checkout on the same filesystem preserves the local binding
+while its Git metadata retains the same device, inode and creation
+time. Outside Git the directory itself supplies these values. The
+worker requires =/usr/bin/stat= and a filesystem reporting creation
+time. If either is unavailable, the journal refuses access to avoid
+guessing which checkout owns the records. For a different disk,
+device number or new clone, explicitly attach the restored project
+before recording anything. With journal clients stopped, evaluate
+the following with the new main checkout as =default-directory=.
+Replace PROJECT-ID with the restored directory name (the PROJECT
+property in every record). Keep any existing local records separate.
+
+#+begin_src emacs-lisp
+(require 'romacs-agent-research-project)
+(require 'romacs-agent-project)
+(romacs-agent-research-project-attach
+ (expand-file-name "research" (romacs-agent--state-root))
+ (romacs-agent-project-of (file-truename default-directory))
+ "PROJECT-ID")
+#+end_src
 
 ** Workspace navigation
 

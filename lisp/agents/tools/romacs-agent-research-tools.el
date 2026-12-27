@@ -12,6 +12,12 @@
 (require 'romacs-agent-relay)
 (require 'romacs-agent-research)
 
+(defun romacs-agent-research-instructions (_directory)
+  "Offer journal guidance via `romacs-agent-directory-functions' when enabled."
+  '(:note "For project research, use romacs_research_search and romacs_research_read. \
+Verify conclusions against current code. Use romacs_research_record with a fresh requestId for each \
+independent result. Cite evidence and use supersedes to correct obsolete conclusions."))
+
 (defun romacs-agent-research-tools--submit (request)
   "Submit REQUEST for the calling relay's loaded session only."
   (let* ((id (romacs-agent-tools--caller))
@@ -51,16 +57,19 @@
              (and offset (list :offset offset))))))
 
 (defun romacs-agent-research-tools--record (args)
-  (let ((supersedes (gethash "supersedes" args)))
+  (let ((supersedes (gethash "supersedes" args))
+        (request (gethash "requestId" args)))
     (romacs-agent-research-tools--submit
      (append (list :op "record" :kind (gethash "kind" args)
                    :text (gethash "text" args) :evidence (gethash "evidence" args))
+             (and request (list :requestId request))
              (and supersedes (list :supersedes supersedes))))))
 
 (romacs-mcp-register-instance-tool "romacs_research_search"
   "Search your session's project journal, newest first. Match query literally in text or evidence, \
 ignoring case, or browse with an empty query. Pass cursor for the next page, history true to include \
-superseded entries. Use romacs_research_read with an item id for evidence."
+superseded entries. Current hits can match an earlier version (matchedId). Read either id with \
+romacs_research_read. Search [[id:ID]] for references."
   '(("query" . "string") ("cursor" . "string") ("history" . "boolean")) '("query")
   #'romacs-agent-research-tools--search (romacs-mcp--object "readOnlyHint" t))
 
@@ -73,9 +82,11 @@ to continue. Check supersededBy for a correction."
 (romacs-mcp-register-instance-tool "romacs_research_record"
   "Record a finding, decision or failure in your session's project journal. Supply text and evidence \
 (revision, scope, method and references as applicable), each nonblank and at most 16384 UTF-8 bytes. \
-Omit private transcripts. To correct an entry, give its id as supersedes. Exact retries return the same id."
+Omit private transcripts. To correct an entry, give its id as supersedes. Use a unique \
+requestId (1-128 ASCII letters, digits or ._:-) and reuse it only to retry the same record. \
+Omitting it creates an independent record. Link evidence with [[id:ID]]."
   `(("kind" . ,(romacs-mcp--object "type" "string" "enum" ["finding" "decision" "failure"]))
-    ("text" . "string") ("evidence" . "string") ("supersedes" . "string"))
+    ("text" . "string") ("evidence" . "string") ("supersedes" . "string") ("requestId" . "string"))
   '("kind" "text" "evidence") #'romacs-agent-research-tools--record)
 
 (provide 'romacs-agent-research-tools)
