@@ -192,8 +192,6 @@ its column."
 
 ;;; What waits for its row
 
-(defvar romacs-list-rows--settling nil "Non-nil during synchronous redraw growth so fallback runs before drop.")
-
 (defun romacs-list-rows--left-p (spot)
   "Whether SPOT is of a window that moved while it waited for its row, or that
 shows the list no more."
@@ -234,7 +232,7 @@ come it falls back on another, but goes on waiting, for others to show."
   "Put what waits for rows in FROM..TO, but a window that moved since; with
 EXHAUST, drop unfound windows once an unfiltered source has both `:more' and
 `:less' nil."
-  (let ((done (and exhaust (not romacs-list-rows--settling) romacs-list-rows--ends (not (plist-get romacs-list-rows--view :filter)) (not (plist-get romacs-list-rows--ends :more)) (not (plist-get romacs-list-rows--ends :less)))))
+  (let ((done (and exhaust romacs-list-rows--ends (not (plist-get romacs-list-rows--view :filter)) (not (plist-get romacs-list-rows--ends :more)) (not (plist-get romacs-list-rows--ends :less)))))
     (romacs-list-rows--wait
      (seq-remove (pcase-lambda ((and whole `(,where . ,spot)))
                    (or (romacs-list-rows--left-p whole) (not (romacs-list-rows--here-p where))
@@ -244,15 +242,30 @@ EXHAUST, drop unfound windows once an unfiltered source has both `:more' and
                        (and done (windowp where) (romacs-list-rows--fall-back whole))))
                  romacs-list-rows--spots))))
 
+(defun romacs-list-rows--marked (spots)
+  "SPOTS, each (WHERE . SPOT), as `romacs-list-rows--spots' has them."
+  (mapcar (pcase-lambda (`(,where . ,spot)) (cons (if (eq where 'mark) (copy-marker (mark-marker)) where) spot)) spots))
+
+(defun romacs-list-rows--ask-for (spots)
+  "Note that the list is asked for with SPOTS, each (WHERE . SPOT), on their
+rows: what moves until it is drawn stays there.  Without a row of its source
+yet, the rows of SPOTS are where the windows and the mark are, whatever asks."
+  (setq romacs-list-rows--asked (cons t (romacs-list-rows--points)))
+  (unless romacs-list-rows--ends (setq romacs-list-rows--spots (romacs-list-rows--marked (seq-filter #'car spots)))))
+
+(defun romacs-list-rows--forget-asked ()
+  "Have nothing count as moved since a draw that was cut short was asked for."
+  (setq romacs-list-rows--asked nil))
+
 (defun romacs-list-rows--await (spots)
   "Put the windows and the mark of SPOTS, or where they have moved since, on
 their rows, now or as they come."
   (setq romacs-list-rows--spots
-        (mapcar (pcase-lambda (`(,where . ,spot)) (cons (if (eq where 'mark) (copy-marker (mark-marker)) where) spot))
-                (append romacs-list-rows--moved
-                        (seq-remove (lambda (spot) (or (null (car spot)) (assq (car spot) romacs-list-rows--moved)
-                                                       (and (markerp (car spot)) (assq 'mark romacs-list-rows--moved))))
-                                    spots)))
+        (romacs-list-rows--marked
+         (append romacs-list-rows--moved
+                 (seq-remove (lambda (spot) (or (null (car spot)) (assq (car spot) romacs-list-rows--moved)
+                                                (and (markerp (car spot)) (assq 'mark romacs-list-rows--moved))))
+                             spots)))
         romacs-list-rows--moved nil)
   (romacs-list-rows--settle (point-min) (point-max))
   ;; No region ends at a row that does not show.
