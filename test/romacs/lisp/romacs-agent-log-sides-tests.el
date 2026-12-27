@@ -407,7 +407,7 @@
              (down (list 'down-mouse-1 (list (selected-window) at '(0 . 0) 0))))
         (dolist (pos (list nil (list (selected-window) nil) (list (selected-window) 'mode-line)
                            (list (selected-frame) nil)))
-          (romacs-gesture-hold down '(session . "zoom") (list (selected-window) (current-buffer)))
+          (romacs-gesture-hold down '(session . "zoom") (list (selected-window) (current-buffer) nil))
           (should romacs--gesture)
           (romacs-agent-log-worker-click (list 'mouse-1 pos))
           (should-not romacs--gesture))))))
