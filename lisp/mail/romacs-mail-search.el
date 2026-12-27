@@ -129,10 +129,11 @@ list is shown."
                                    (romacs-mail-search-state-count romacs-mail-search--state) romacs-mail-search--field-map)))
 
 (defun romacs-mail-search--fit ()
-  "Draw what is as wide as this list's windows are, or as large: its field, and
-what is said without rows."
+  "Draw what is as wide as this list's windows are, or as large: its field, what
+is said without rows and, for other columns than they are cut to, its rows."
   (romacs-mail-search--draw-field)
-  (when (romacs-mail-search--none-p) (romacs-list-rows-redraw)))
+  (when (or (romacs-mail-search--none-p) (and romacs-mail-search--source (romacs-mail-search--fit-columns)))
+    (romacs-list-rows-redraw)))
 
 (defun romacs-mail-search--reach-field ()
   "Have the selected window show this list's field, and return that it does."
@@ -579,6 +580,7 @@ persists in the image, as `romacs-option-save' does."
 \\{romacs-mail-search-mode-map}"
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              romacs-measure romacs-mail-find-measure
               romacs-list-rows-columns romacs-mail-search--columns
               romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-search-filter
@@ -601,19 +603,16 @@ persists in the image, as `romacs-option-save' does."
 
 (put 'romacs-mail-search-mode 'romacs-mail-keep-index-open t)
 (add-hook 'romacs-mail-search-mode-hook #'romacs-mail-find-disable-hl-line)
-(defvar-local romacs-mail-search--narrow nil "Whether the list was last laid out narrow.")
+(defvar-local romacs-mail-search--fitted nil "The columns the rows were last cut to.")
 (defun romacs-mail-search--fit-columns ()
-  "Note whether the list is narrow for its width; non-nil when that changed."
-  (let ((narrow (romacs-mail-search--narrow-p (romacs-list-columns (current-buffer)))))
-    (unless (eq narrow romacs-mail-search--narrow)
-      (setq romacs-mail-search--narrow narrow) t)))
+  "Note the columns this list has for its rows; non-nil when these changed."
+  (let ((columns (romacs-list-columns (current-buffer))))
+    (unless (eql columns romacs-mail-search--fitted)
+      (setq romacs-mail-search--fitted columns) t)))
 (defun romacs-mail-search--resized (window)
-  "Lay the list in WINDOW out again when its width crosses into narrow or out,
-and its field for any width."
+  "Fit the list in WINDOW, whose size changed, to what that has now."
   (with-current-buffer (window-buffer window)
-    (when romacs-mail-search--state (romacs-mail-search--fit))
-    (when (and romacs-mail-search--source (romacs-mail-search--fit-columns))
-      (romacs-list-rows-redraw))))
+    (when romacs-mail-search--state (romacs-mail-search--fit))))
 
 ;;; Across a restart
 

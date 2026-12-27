@@ -37,13 +37,12 @@ narrowed by, or nil, and COUNT, how many threads it has, where there is room for
 it: at the right, as while it is typed in.  KEYMAP has what the mouse does
 there."
   (let* ((line (concat (romacs-ui-field-mark) (and filter (romacs-mail-search-field-lead base)) (romacs-mail-find-coloured (or filter base))))
-         (count (romacs-mail-find-count-fitting count (- (romacs-page-field-columns romacs-mail-find-measure) (string-width line) 3))))
+         (count (romacs-mail-find-count-fitting count (- (romacs-page-field-columns) (string-width line) 3))))
     (romacs-list-rows-frame
      'head (propertize (romacs-page-field-over
                         (concat line (and (not (string-empty-p count))
                                           (romacs-ui-field-at-right (propertize count 'face 'romacs-ui-muted) 0))
-                                "\n")
-                        romacs-mail-find-measure)
+                                "\n"))
                        'keymap keymap 'pointer 'hand 'help-echo "Edit this search"))))
 
 (defun romacs-mail-search-field-none ()
@@ -51,7 +50,7 @@ there."
 left where it has none, as while that is typed in a prompt."
   (romacs-ui-block (propertize "No matching threads." 'face 'romacs-mail-muted)
                    :id 'none :pad (list (if (eq romacs-mail-search-typing-over 'prompt) (romacs-ui-space 'l)
-                                          (romacs-page-field-edge romacs-mail-find-measure))
+                                          (romacs-ui-space 'l))
                                         0 0 0)))
 
 (defun romacs-mail-search-field--named-p (base width)
@@ -92,10 +91,8 @@ what narrows them, or nil, PENDING if it does not yet; the first command is
 then to clear it.  ASKED says that threads are still to come, and
 BUSY that the daemon works."
   (let* ((window (if (eq (window-buffer) (current-buffer)) (selected-window) (get-buffer-window)))
-         (width (cond ((not window) (frame-width))
-                      ;; Drawn as large as the list.
-                      ((= 0 (romacs-ui-zoom)) (window-body-width window))
-                      ((/ (window-body-width window t) (default-font-width)))))
+         ;; From side to side of the window, past the page, and as large as the list.
+         (width (if window (/ (+ (window-body-width window t) (window-measure-room window)) (default-font-width)) (frame-width)))
          (base (if (romacs-mail-search-field--named-p base width) "" base))
          (clear (if filter (string-width (romacs-key-hints (take 1 commands) 'romacs-mail-muted width)) 0))
          (more (if asked (propertize " ..." 'face 'romacs-mail-count) "")) (mark (if busy (concat " " (romacs-working-mark 4)) ""))

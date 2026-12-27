@@ -33,9 +33,10 @@
 (defconst romacs-mail-find-slice 20
   "The rows a mail list grows by at once: each is fitted by its pixels.")
 
-(defconst romacs-mail-find-measure 96
-  "The columns of the field a search is typed in, at the top of Mail's home and
-over a list alike, that it stays where it is from one to the other.")
+(defconst romacs-mail-find-measure 120
+  "The columns of Mail's home and of a list of threads (`romacs-measure'): the
+field a search is typed in stays where it is from one to the other.  A subject
+of 75 columns is whole in them.")
 
 (defconst romacs-mail-find-live-delay 0.12
   "Idle seconds after a key before the query typed so far is acted on.")
