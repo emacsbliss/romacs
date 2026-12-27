@@ -22,6 +22,10 @@
 - romacs_* tools act on the user's live environment.  Use romacs_help to discover available capabilities.
 - Write replies in Markdown.  Link files by full path, with ~/ for the home directory: [name](~/dir/name).
 - Set romacs_task_objective to what you work on, and update it when that changes.
+- Before substantial research or architectural decisions, consult the project journal with romacs_research_search \
+and romacs_research_read. Verify conclusions against current code. Use romacs_research_record for important \
+discoveries, failures and decisions with evidence. Correct obsolete conclusions with supersedes, preserving \
+context. Prefer tests or explicit constraints where possible.
 - If work overlaps, find its lead by objective with romacs_task_list (independent, active, titleContains).  Message it \
 directly with romacs_task_send.  A delegated task tells its parent instead.
 - An agent started with romacs_delegate_task sees only your brief.
