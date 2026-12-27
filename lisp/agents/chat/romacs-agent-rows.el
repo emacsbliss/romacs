@@ -21,8 +21,7 @@
 ;;                 row heads a card of them once it ended well.
 ;;   :body FN      (INPUT OUTPUT): the details RET on the row shows above
 ;;                 the raw answer (a table, a list), or nil.
-;; A call that ended well is its row alone: what it answered is one key
-;; away.
+;;   :label        A short activity name when the tool name is unwieldy.
 ;; INPUT is the call's arguments, a hash table; OUTPUT its result's text.
 ;; The functions are pure: they read the session table at most, and the
 ;; chat draws what they return.
@@ -46,16 +45,15 @@
   "Each tool's renderer, by the tool's name (`romacs-agent-rows-define').")
 
 (defun romacs-agent-rows-define (name &rest renderer)
-  "Draw tool NAME's calls by RENDERER, a plist of :row :ended :body
-\(this file's Commentary)."
+  "Draw tool NAME's calls by RENDERER, the plist described in the Commentary."
   (puthash name renderer romacs-agent-rows))
 
-(defun romacs-agent-rows-name (name)
-  "A tool's NAME as a row shows it and its renderer is known by: an MCP
-tool by its own name."
-  (if (and (stringp name) (string-match "\\`mcp__[^_]+\\(?:_[^_]+\\)*__\\(.+\\)\\'" name))
-      (match-string 1 name)
-    (or name "tool")))
+(defun romacs-agent-rows-name (name &optional brief)
+  "Tool NAME without its MCP prefix, the key to its renderer.
+With BRIEF, prefer the renderer's short label for display."
+  (let ((key (if (and (stringp name) (string-match "\\`mcp__[^_]+\\(?:_[^_]+\\)*__\\(.+\\)\\'" name))
+                 (match-string 1 name) (or name "tool"))))
+    (or (and brief (plist-get (gethash key romacs-agent-rows) :label)) key)))
 
 (defun romacs-agent-rows-get (name)
   "Tool NAME's renderer: its own, Romacs's generic one for any other
@@ -456,8 +454,8 @@ and its usage after it).  RET still shows all of it."
                                       (concat cell (make-string (- (+ 2 width) (string-width cell)) ?\s))))))
                  rows "\n"))))
 
-(romacs-agent-rows-define
- "romacs_orchestrator_capabilities"
+(romacs-agent-rows-define "romacs_orchestrator_capabilities"
+ :label "instances"
  :row (lambda (_input) (romacs-agent-rows--romacs (concat (romacs-agent-glyph-styled 'listing) " instances")))
  :ended (lambda (_input output)
           (let* ((providers (romacs-agent-rows--records output "providers"))

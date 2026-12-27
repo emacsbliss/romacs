@@ -50,6 +50,17 @@ WIDTH columns wide."
                     (should (string-match-p "[[:alnum:]]" (cadr lines)))
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
 
+(ert-deftest romacs-agent-board-gallery-reopens-past-a-heading ()
+  "A drawer whose saved point was at the top opens on a full entry."
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (let ((romacs-agent-board--name (buffer-name))
+            (romacs-agent-board-display 'window))
+        (draw 55)
+        (goto-char (point-min))
+        (romacs-agents)
+        (should (eq (plist-get (romacs-list-row) :kind) 'thread))))))
+
 ;; Defect: moving stopped on headings, a box of another size between threads.
 (ert-deftest romacs-agent-board-gallery-moves-from-thread-to-thread ()
   (romacs-agent-board-gallery-tests--with
@@ -153,7 +164,7 @@ WIDTH columns wide."
       (when (romacs-agent-board--stop-p row)
         (romacs-list-goto (plist-get row :id))
         (let ((footer (substring-no-properties (romacs-agent-board--footer))))
-          (should (string-match-p "\\` RET \\(?:open\\|show\\)  \\(?:s settle\\|        \\)  " footer))
+          (should (string-match-p "\\` RET \\(?:open\\|show\\)  \\(?:s settle\\|/ filter\\)  " footer))
           ;; What only some rows have comes between.
           (unless (or (plist-get row :worker-asks) (memq (plist-get row :key) '(approval question)))
             (should (string-prefix-p ". project" (substring footer 21)))))))))

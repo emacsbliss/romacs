@@ -503,7 +503,9 @@ after it."
                     ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "open" "fold")))
                     ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "hide" "show")))
                     (_ '(romacs-agent-board-open . "open")))
-                  (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
+                  (pcase kind
+                    ('thread '(romacs-agent-board-settle . "settle"))
+                    ((or 'section 'fold) '(romacs-agent-board-filter . "filter")))
                   (pcase key
                     ('approval '(romacs-agent-board-approve . "approve"))
                     ('question '(romacs-agent-board-approve . "answer")))
@@ -514,7 +516,7 @@ after it."
                     '(romacs-agent-board-settle-finished . "settle finished"))
                   '(romacs-agent-board-toggle-settled . "settled")
                   (when romacs-agent-board--settled-undo '(romacs-agent-board-undo-settle . "undo"))
-                  '(romacs-agent-board-filter . "filter")
+                  (unless (memq kind '(section fold)) '(romacs-agent-board-filter . "filter"))
                   '(romacs-agent-board-new . "new"))))))
 
 (defun romacs-agent-board--footer-string (width row)
@@ -527,12 +529,7 @@ it, and how full the thread's context is."
                   ('nil (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
                   (_ "")))
          (limit (max 8 (- width (string-width right) 3)))
-         (hints (lambda (specs room) (romacs-key-hints specs 'romacs-popup-also room "  ")))
-         (left (if (not (memq (plist-get row :kind) '(section fold))) (funcall hints specs limit)
-                 ;; None to settle: the place stays empty, the rest where it is.
-                 (let ((first (concat (funcall hints (list (car specs)) limit) "  "
-                                      (make-string (+ 2 (string-width (funcall hints '((romacs-agent-board-settle . "settle")) nil))) ?\s))))
-                   (concat first (funcall hints (cdr specs) (max 0 (- limit (string-width first)))))))))
+         (left (romacs-key-hints specs 'romacs-ui-card-note limit "  ")))
     (romacs-agent-board--band (concat " " left) right width)))
 
 (defun romacs-agent-board--footer ()
@@ -684,7 +681,11 @@ those recorded by others that want it."
         (romacs-agent-board--catch-up))
       (when window (romacs-agent-board--acknowledge window)))
     (when window
-      (set-window-start window (with-current-buffer buffer (point-min)) t)
+      (with-selected-window window
+        (when (romacs-agent-board--heading-p (romacs-list-row))
+          (romacs-list-next)
+          (romacs-list-highlight))
+        (set-window-start window (point-min) t))
       (unless (frame-parameter (window-frame window) 'no-accept-focus)
         (unless (eq (window-frame window) (selected-frame)) (select-frame-set-input-focus (window-frame window)))
         (select-window window)))))

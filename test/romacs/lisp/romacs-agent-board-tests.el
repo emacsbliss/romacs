@@ -412,7 +412,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board
-          (should (string-match-p "one · make\\_>.* Bash" (buffer-string)))
+          (should (string-match-p "make · one +Bash" (buffer-string)))
           (ask "r2" "rm -r build")
           (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
             (romacs-agent-board-approve)
@@ -542,9 +542,9 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (let* ((ask-row (funcall by-id "ask"))
                (lines (split-string (substring-no-properties (romacs-agent-board--line ask-row 54)) "\n")))
           (should (string-match-p (concat "\\` +" (romacs-agent-glyph 'chip-you) " +Approve build") (car lines)))
-          (should (string-match-p "\\` +one · Needs approval" (cadr lines)))
-          ;; A long name leaves room for what `a' would allow.
-          (should (string-search "Needs" (romacs-agent-board--line (plist-put (copy-sequence ask-row) :project (make-string 60 ?p)) 36))))
+          (should (string-match-p "\\` +Needs approval · one" (cadr lines)))
+          ;; A long project name leaves room for what `a' would allow.
+          (should (string-search "Needs approval" (romacs-agent-board--line (plist-put (copy-sequence ask-row) :project (make-string 60 ?p)) 36))))
         ;; News has a mark in its colour; what rests a quiet one.
         (should (eq (get-text-property 0 'face (romacs-agent-board-state (funcall by-id "done"))) 'romacs-agent-done))
         (dolist (row (list (funcall by-id "seen") (funcall by-id "archived" t)))

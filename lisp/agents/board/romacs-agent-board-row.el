@@ -167,9 +167,11 @@ whole, with what the thread is about."
 (defun romacs-agent-board--level (text)
   "TEXT with its wide letters and emoji small: at full size the fonts they
 come from are taller than the board's own and would raise their row."
-  (dotimes (at (length text) text)
-    (when (> (char-width (aref text at)) 1)
-      (add-face-text-property at (1+ at) 'romacs-agent-board-small nil text))))
+  (when (string-match-p "[^[:ascii:]]" text)
+    (dotimes (at (length text))
+      (when (> (char-width (aref text at)) 1)
+        (add-face-text-property at (1+ at) 'romacs-agent-board-small nil text))))
+  text)
 
 (defun romacs-agent-board--workers (row)
   "How many of ROW's workers still go on, in words, or nil."
@@ -186,9 +188,10 @@ stands for them, but in Settled, where all have one."
                  (or (romacs-agent-board--workers row)
                      (pcase key
                        ('working (if-let* ((tool (romacs-agent-summary-active-tool summary)))
-                                     (romacs-agent-rows-name tool)
+                                     (romacs-agent-rows-name tool t)
                                    (if romacs-agent-glyphs "thinking" "working")))
                        ('watching (nth 2 state))
+                       ('completed (when (romacs-agent-board--handoff row) "review"))
                        ((or 'waiting 'queued 'limited) (symbol-name key))
                        (_ (unless (or romacs-agent-glyphs romacs-agent-board--settled) (nth 2 state))))))))
     ;; Its mark says its state in colour, so its words are quiet, but for a
@@ -255,7 +258,7 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
           ((and (memq key '(failed unstarted))
                 (or (romacs-agent-summary-failure-reason summary) (romacs-agent-board--reply row))))
           ((cddr (romacs-agent-summary-ask summary)))
-          ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "presents its plan")
+          ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "Review plan")
           (t (nth 2 (romacs-agent-ui--state-of key))))))
 
 (defun romacs-agent-board--about (row)
@@ -272,27 +275,19 @@ last said, or nil."
     (nth 2 (romacs-agent-ui--state-of 'history))))
 
 (defun romacs-agent-board--note (row)
-  "What ROW's second line says, whole and small, as (PROJECT . TEXT): its
-project where no heading says it, or nil, and what it asks of the user or
-runs on."
+  "The ask or model of ROW and optional project as (MAIN . PROJECT)."
   (let* ((tone (romacs-agent-board--tone row))
          (text (romacs-agent-board--one-line (if tone (romacs-agent-board--ask row) (romacs-agent-board--runs-on row)))))
-    (cons (when (or tone (romacs-agent-board--names-project-p row))
-            (romacs-agent-board--small (concat (plist-get row :project) " · ") 'romacs-ui-card-note))
-          (romacs-agent-board--small text (unless tone 'romacs-ui-card-note)))))
+    (cons (romacs-agent-board--small text (unless tone 'romacs-ui-card-note))
+          (when (or tone (romacs-agent-board--names-project-p row))
+            (propertize (concat " · " (plist-get row :project)) 'face 'romacs-agent-board-meta)))))
 
 (defun romacs-agent-board--note-in (note room)
-  "NOTE, as `romacs-agent-board--note' answers it, in ROOM columns.
-Its project is cut to what the rest leaves, but for a third; a text that
-is cut is whole on hover."
-  (pcase-let* ((`(,project . ,text) note)
-               (most (max (/ room 3) (- room (string-width text) 3)))
-               (project (if project (concat (romacs-agent-board--cut (substring project 0 -3) most) (substring project -3)) "")))
-    (romacs-agent-board--cut
-     (concat project (if (> (+ (string-width project) (string-width text)) room)
-                         (propertize text 'help-echo (substring-no-properties text))
-                       text))
-     room)))
+  "Fit NOTE in ROOM.  Omit the separator if no project name fits."
+  (let ((whole (concat (car note) (cdr note))))
+    (if (<= (string-width whole) room) whole
+      (let ((text (if (< (- room (string-width (car note))) 5) (car note) whole)))
+        (propertize (romacs-agent-board--cut text room) 'help-echo (substring-no-properties whole))))))
 
 ;;; Boxes
 
@@ -310,7 +305,7 @@ the user, `error' when it failed or never started, else nil."
 
 (defun romacs-agent-board--box (row face &optional edge)
   "The `romacs-block' of ROW: a box in FACE, with an outline when EDGE."
-  (romacs-ui-row-box (plist-get row :id) face :edge edge :card (not (romacs-agent-board--heading-p row))
+  (romacs-ui-row-box (plist-get row :id) face :edge edge :card t
                      :spaced (and (eq (plist-get row :kind) 'section) (not (plist-get row :first)))))
 
 (defun romacs-agent-board--selected-box (row &optional _window)
@@ -352,8 +347,13 @@ while ROW works."
 
 (defun romacs-agent-board--title-line (row width)
   "The first line of ROW, WIDTH columns wide: its mark, title and time."
-  (let* ((time (romacs-agent-board--cell #'romacs-agent-board-time row romacs-agent-board--time-columns))
-         (room (max 8 (- width romacs-agent-board--text-column 2 (romacs-agent-board--columns romacs-agent-board--time-columns)))))
+  (let* ((time (if (eq (plist-get row :key) 'working)
+                   (romacs-agent-board--cell #'romacs-agent-board-time row romacs-agent-board--time-columns)
+                 (romacs-agent-board-time row)))
+         ;; The display aligns the time inside the edge.  Plain text needs
+         ;; both the inset and two spaces between the title and time.
+         (gap (if (display-graphic-p) 1 3))
+         (room (max 8 (- width romacs-agent-board--text-column gap (romacs-agent-board--columns (string-width time))))))
     (romacs-agent-board--align-right
      (concat (romacs-agent-board--lead (romacs-agent-board-state row))
              (propertize (romacs-agent-board--cut (romacs-agent-board-title row) room) 'romacs-agent-board-title t))
@@ -367,8 +367,10 @@ it does at the right, where a tool that comes and goes moves nothing."
          (whole (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)))
          ;; A name may take what a short note leaves free, but no more than that.
          (most (max (min romacs-agent-board--doing-columns (/ width 3))
-                    (min romacs-agent-board--doing-most (- whole 2 (string-width (concat (car note) (cdr note)))))))
-         (columns (cond ((eq (plist-get row :key) 'working) most) (doing (min most (string-width doing))) (t 0)))
+                    (min romacs-agent-board--doing-most
+                         (- whole 2 (string-width (car note)) (string-width (or (cdr note) ""))))))
+         (columns (cond ((eq (romacs-agent-board--row-priority row) 'working) most)
+                        (doing (min most (string-width doing))) (t 0)))
          (room (- whole columns (if (zerop columns) 0 2))))
     (romacs-agent-board--align-right
      (concat romacs-agent-board--indent (romacs-agent-board--note-in note room))
@@ -415,7 +417,7 @@ and `:asks', those of what needs the user.")
   "The heading of the section ROW, WIDTH columns wide, under a blank line
 but for the first, right under the header's rule.  Folded, it is an entry
 that says what is in it."
-  (let ((name (propertize (if (eq (plist-get row :section) 'needs) "Needs you" (or (plist-get row :project) ""))
+  (let ((name (propertize (if (eq (plist-get row :section) 'needs) "Your turn" (or (plist-get row :project) ""))
                           'face 'romacs-agent-board-heading 'help-echo (plist-get row :cwd))))
     (concat (if (plist-get row :first) "" "\n")
             (if (romacs-agent-board--heading-p row)

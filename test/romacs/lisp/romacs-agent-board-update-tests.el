@@ -126,9 +126,12 @@ state root of its own: a board reads and settles what is on disk too."
             (working)
             (tick)
             (ready)
+            (should (string-search "review" (buffer-string)))
             (romacs-agent-mark-seen session)
             (romacs-agent-board-update-tests--flush)
-            (ready)
+            (should (string-search "nothing needs you" header-line-format))
+            (should (eq (plist-get (romacs-list-row) :section) 'needs))
+            (should-not (string-search "review" (buffer-string)))
             (romacs-agent--raise session '(:type input :seq 9 :text "next scope"))
             (romacs-agent-board-update-tests--flush)
             (working)))))))
@@ -160,6 +163,23 @@ state root of its own: a board reads and settles what is on disk too."
           (romacs-agent--changed old)
           (romacs-agent-board-update-tests--flush)
           (should-not drawn))))))
+
+(ert-deftest romacs-agent-board-reading-keeps-the-next-result-in-place ()
+  "Reading the first of two results must not swap them at the next sort."
+  (romacs-agent-board-update-tests--with
+    (let ((first (romacs-agent-board-update-tests--add "first" 'codex 20))
+          (next (romacs-agent-board-update-tests--add "next" 'agy 10)))
+      (dolist (session (list first next))
+        (setf (romacs-agent-seen-seq session) 0)
+        (romacs-agent-ui--announce session))
+      (romacs-agent-board--redraw t)
+      (should (string-search "2 need you" header-line-format))
+      (should (equal (plist-get (romacs-list-row) :id) "first"))
+      (romacs-agent-mark-seen first)
+      (romacs-agent-board-update-tests--flush)
+      (should (string-search "1 needs you" header-line-format))
+      (should (equal (mapcar (lambda (row) (plist-get row :id)) (romacs-agent-board-update-tests--threads))
+                     '("first" "next"))))))
 
 (ert-deftest romacs-agent-board-updates-worker-rollup-and-coalesces-a-batch ()
   (romacs-agent-board-update-tests--with
@@ -249,9 +269,9 @@ state root of its own: a board reads and settles what is on disk too."
         (romacs-agent-board--render (current-buffer))
         (should (string-search "X" (buffer-string)))
         (should (string-search "Z" (buffer-string)))
-        (setcdr (car romacs-agent-glyph-alist) "Y")
+        (setcdr (car romacs-agent-glyph-alist) "Q")
         (romacs-agent-board--refresh)
-        (should (string-search "Y" (buffer-string)))
+        (should (string-search "Q" (buffer-string)))
         (setq drawable nil)
         (run-hooks 'after-setting-font-hook)
         (romacs-agent-board--refresh)
@@ -260,7 +280,7 @@ state root of its own: a board reads and settles what is on disk too."
         (should-not (string-search "Z" (buffer-string)))
         (setq romacs-agent-glyphs nil)
         (romacs-agent-board--refresh)
-        (should-not (string-search "Y" (buffer-string)))))))
+        (should-not (string-search "Q" (buffer-string)))))))
 
 (ert-deftest romacs-agent-board-refresh-restores-selection-after-removal ()
   (romacs-agent-board-update-tests--with

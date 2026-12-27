@@ -5,7 +5,7 @@
 
 ;;; Commentary:
 ;; Busy threads change many times a second.  Their rows change in place:
-;; a row moves only when its thread comes to another group (needs you,
+;; a row moves only when its thread comes to another group (Your turn,
 ;; failed, at work, done, idle), all such moves together, and none while
 ;; the user picks a row.  A project's section keeps its place whatever goes
 ;; on in it.  Opening or reverting the board, or another view, sorts it
@@ -55,13 +55,14 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
                            (_ key))))
 
 (defun romacs-agent-board--group (row)
-  "The rank of ROW's group: a thread and its workers at work are one."
-  (romacs-agent-board--rank (romacs-agent-board--row-priority row)))
+  "Keep a read result at its former rank while the board stays open."
+  (romacs-agent-board--rank
+   (or (and (eq (plist-get row :key) 'idle) (romacs-agent-board--handoff row))
+       (romacs-agent-board--row-priority row))))
 
 (defun romacs-agent-board--grouped (rows)
   "ROWS by group, each group's in the order they have."
-  (sort (copy-sequence rows)
-        (lambda (a b) (< (romacs-agent-board--group a) (romacs-agent-board--group b)))))
+  (sort rows :key #'romacs-agent-board--group :lessp #'<))
 
 (defun romacs-agent-board--held (rows ids)
   "ROWS in the order of IDS, one not in IDS after the row it follows in ROWS."
@@ -133,7 +134,7 @@ it follows in ROWS; what needs the user is always first."
                (grouped (if held (romacs-agent-board--grouped still) rows)))
     (when held (pcase-dolist (`(,id . ,section) places) (puthash id section was)))
     (cl-flet ((own (row) (romacs-agent-board--own-section row))
-              (kept (row) (gethash (plist-get row :id) was (romacs-agent-board--own-section row))))
+              (kept (row) (or (gethash (plist-get row :id) was) (romacs-agent-board--own-section row))))
       (let* ((moves (not (and (cl-every #'eq still grouped)
                               (cl-every (lambda (row) (equal (own row) (kept row))) still))))
              (move (and moves (romacs-agent-board--may-move-p moved-at)))
@@ -162,7 +163,7 @@ it follows in ROWS; what needs the user is always first."
                                           (when (romacs-list-windows buffer) (funcall function))))))))))
 
 (defvar romacs-agent-board--return-seconds 2
-  "Seconds an ordinary finish may resume before it returns to Needs you.")
+  "Seconds an ordinary finish may resume before it returns to Your turn.")
 
 (defvar-local romacs-agent-board--return-timer nil
   "Redraw when the first thread waiting to return is due.")
