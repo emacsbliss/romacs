@@ -1,5 +1,5 @@
-"""The pinned tools of a checkout, for tools/gate, tools/dev-check and those that
-prepare their shell with the gate.
+"""The pinned tools of a checkout, for tools/test and callers that prepare their
+shell from the checkout's pins.
 
 Each setting comes from the first of these that has it:
   1. the caller's environment, unless it only repeats 3: systemd exports that
