@@ -37,10 +37,9 @@ pub(super) fn attach_cells(vm: &mut Vm) {
 }
 
 /// GNU's `emacs --batch ARGS`: the GNU-loadup chain `--loadup` shares with
-/// the batch package runner, then startup.el's `command-line` as a batch
-/// session takes it: the leading options it consumes, no init file and no
-/// packages (startup.el:1367), the end of initialization
-/// (`romacs--after-init`), then `command-line-1` over the rest (`-L`,
+/// the batch package runner, then the startup of a batch session:
+/// the leading options it consumes, no init file and no packages, the end
+/// of initialization (`romacs--after-init`), then `command-line-1` over the rest (`-L`,
 /// `-l`, `-f`, `--eval` and the others), then `(kill-emacs t)`
 /// (startup.el:1748-1751), all of it under `top-level`'s catch, as GNU's
 /// `top_level_1` evaluates `normal-top-level`. An error that reaches top

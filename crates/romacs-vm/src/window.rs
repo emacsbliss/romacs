@@ -5,7 +5,7 @@ use crate::{data::Object, prim::Fault, Known, Result, Value, Vm, annotations, co
 
 mod affinity;
 mod redisplay;
-pub(crate) use redisplay::{line_start, newlines, shown_bytes};
+pub(crate) use redisplay::{line_start, shown_bytes};
 mod config;
 mod change;
 mod frames;

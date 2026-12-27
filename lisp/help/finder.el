@@ -132,8 +132,7 @@ cus-load\\|finder-inf\\|esh-groups\\|subdirs\\|leim-list\\)\\.el$\\)"
   ;; I have no idea whether these are supposed to be capitalized
   ;; and/or end in a full-stop.  Existing file headers are inconsistent,
   ;; but mainly seem to not do so.
-  '((emacs . "the extensible text editor")
-    (nxml . "a new XML mode"))
+  '((emacs . "the extensible text editor"))
   "Alist of built-in package descriptions.
 Entries have the form (PACKAGE-SYMBOL . DESCRIPTION).
 When generating `package--builtins', this overrides what the description
@@ -149,11 +148,6 @@ would otherwise be.")
     ("quail" . emacs)
     ("mh-e" . mh-e)
     ("obsolete" . emacs)
-    ;; This should really be ("nxml" . nxml-mode), because nxml-mode.el
-    ;; is the main file for the package.  Then we would not need an
-    ;; entry in finder--builtins-descriptions.  But I do not know if
-    ;; it is safe to change this, in case it is already in use.
-    ("nxml" . nxml)
     ("org"  . org)
     ("srecode" . srecode)
     ("term" . emacs)
@@ -238,7 +232,6 @@ from; the default is `load-path'."
 		         package--builtins))
 		  ;; The idea here is that eg calc.el gets to define
 		  ;; the description of the calc package.
-		  ;; This does not work for eg nxml-mode.el.
 		  ((eq base-name package)
 		   (setq desc (cdr entry))
 		   (aset desc 0 version)

@@ -67,11 +67,10 @@ fn allowlist() -> BTreeMap<&'static str, &'static str> {
         ),
         (
             "src/renderer/svg_mask.rs",
-            "Renderer-owned mark masks (the busy mark's and the text \
-             animations') at their device-pixel size, bounded by MASK_SLOTS \
-             and MAX_TEXTURE_EDGE, independent of document images; and the \
-             landing's words (renderer/wordmark.rs) at theirs, WORD_SLOTS of \
-             them, dropped with the landing.",
+            "Renderer-owned masks of the busy mark at their device-pixel \
+             size, bounded by MASK_SLOTS and MAX_TEXTURE_EDGE, independent of \
+             document images; and the logo's word (renderer/wordmark.rs) at \
+             its, one, dropped with the logo.",
         ),
         (
             "src/shader_surface_cache.rs",

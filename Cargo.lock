@@ -3744,7 +3744,6 @@ dependencies = [
  "romacs-keeper",
  "romacs-layout",
  "romacs-layout-input",
- "romacs-logo",
  "romacs-model",
  "romacs-motion",
  "romacs-record",

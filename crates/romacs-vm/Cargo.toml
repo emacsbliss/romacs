@@ -91,7 +91,6 @@ unicode-general-category.workspace = true
 serde.workspace = true
 romacs-core = { path = "../romacs-core" }
 romacs-allocator.workspace = true
-romacs-logo = { path = "../romacs-logo" }
 # What `define-film` takes (prims/film.rs).
 romacs-motion.workspace = true
 # Romacs Icons' glyph names (prims/icons.rs).

@@ -122,6 +122,32 @@
         (should-not (string-search "late" page))
         (should (string-match-p "\n\nM a\\.el .*\n\nNext\n" page))))))
 
+;; Defect: a cut failure's outcome overlaps the failure or leaves two blank
+;; rows before the next prompt or the composer.
+(ert-deftest romacs-agent-log-work-failed-turn-outcome-keeps-one-gap ()
+  (let* ((input (romacs-agent-log-tests--input "file_path" "/work/a.el" "old_string" "a" "new_string" "b"))
+         (start (list :type 'tool :state 'started :name "Edit" :id "1" :input input))
+         (finish '(:type tool :state completed :id "1" :output "ok")))
+    (cl-flet ((render (cut late end next)
+                (romacs-agent-log-work-tests--with
+                  (cl-flet ((earlier ()
+                              (romacs-agent-log-draw session '(:type input :text "Fix it"))
+                              (unless late (romacs-agent-log-draw session start) (romacs-agent-log-draw session finish))))
+                    (if cut (setq romacs-agent-log--from 'transcript) (earlier))
+                    (when late (apply #'draw start))
+                    (apply #'draw end)
+                    (when next (apply #'draw next))
+                    (when late
+                      (apply #'draw finish)
+                      (let ((shows (romacs-agent-log-work-shows (car romacs-agent-log-work--over))))
+                        (should (< (cadar shows) (caadr shows)))))
+                    (when cut (romacs-agent-log--draw-above session nil #'earlier))
+                    (list (romacs-agent-log-work-tests--page) (get-text-property romacs-agent-log--end 'invisible))))))
+      (dolist (late '(nil t))
+        (dolist (end '((:type done :error t :reason "Failed") (:type done :interrupted t)))
+          (dolist (next '(nil (:type input :text "Next") (:type arrival :from "peer" :text "Built.")))
+            (should (equal (render nil late end next) (render t late end next)))))))))
+
 ;; Defect: a message sent meanwhile ends the turn, or it or its answer is hidden.
 (ert-deftest romacs-agent-log-work-keeps-what-was-asked-meanwhile ()
   (romacs-agent-log-work-tests--with
@@ -349,7 +375,7 @@
         (should-not (invisible-p (window-start other)))))))
 
 ;; Defect: a turn that two pages have shows other words than one read whole:
-;; its answer is folded, or a call it made is counted twice.
+;; its answer is folded, a call is counted twice or the clock starts anew.
 (ert-deftest romacs-agent-log-work-reads-the-same-wherever-it-is-cut ()
   (cl-flet* ((says (text &optional commentary) `((:type delta :text ,text) (:type message-end :commentary ,commentary)))
              (begins (id) `((:type tool :state started :id ,id :name "Edit"
@@ -364,6 +390,9 @@
                        ,(begins "4") ,(ends "4") ,(says "Fixed.")
                        ,@(and ended '(((:type done :duration 9))))))
             (whole nil))
+        ;; The first words and the next call fall on opposite sides of a minute.
+        (setq records (cl-loop for record in records for time from 1700000038
+                               collect (mapcar (lambda (event) (cl-list* :time time event)) record)))
         (dotimes (cut (length records))
           (romacs-agent-log-work-tests--with
             (when (> cut 0) (setq romacs-agent-log--from 'transcript))

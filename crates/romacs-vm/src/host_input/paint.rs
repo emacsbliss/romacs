@@ -36,8 +36,6 @@ pub struct HostFrame<'a> {
     /// The host's receipt for the scene it submitted, left None when it
     /// submitted none: either settles the pending step (typing.rs).
     pub submission: &'a mut Option<romacs_display_protocol::submission::SubmissionReceipt>,
-    /// The text animations drawn over this frame (`Vm::text_animations`).
-    pub text_animations: Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>,
 }
 
 /// The frame frozen at START (`threaded::redisplay`), handed to the host to
@@ -47,13 +45,12 @@ pub(super) fn paint(vm: &mut Vm, started: std::time::Instant, frame: Result<roma
     let snapshot = crate::host::monotonic().saturating_duration_since(started);
     let selected = vm.selected_window_id()?;
     let minibuffer = vm.window(vm.mini_window())?.id;
-    let text_animations = vm.text_animations()?;
     let typing = vm.typing_picture(&frame);
     let input = vm.typing_awaits_frame();
     let mut submission = None;
     let roots = (!vm.initial_root_only()).then(|| vm.native_roots());
     let asks_for_input = vm.reads.asks_for_input();
-    let painted = HostFrame { frame, roots, selected, minibuffer, asks_for_input, snapshot, text_animations, typing, input, submission: &mut submission };
+    let painted = HostFrame { frame, roots, selected, minibuffer, asks_for_input, snapshot, typing, input, submission: &mut submission };
     let ends = vm.ui.waiting(|wait| wait.host.redisplay(painted))?;
     match &submission { Some(receipt) => vm.typing_submitted(receipt), None => vm.typing_unchanged() }
     hand_typing(vm);

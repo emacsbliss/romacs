@@ -70,9 +70,8 @@ Likely values are `wget', `w3m', `lynx' and `curl'."
   :type '(repeat string))
 
 
-;;; Internal variables
+;;; Entity decoding and multipart forms
 
-;; Stolen from w3.
 (defvar mm-url-html-entities
   '(
     ;;(excl        .  33)
@@ -236,97 +235,6 @@ Likely values are `wget', `w3m', `lynx' and `curl'."
     )
   "An assoc list of entity names and how to actually display them.")
 
-(defconst mm-url-unreserved-chars
-  '(
-    ?a ?b ?c ?d ?e ?f ?g ?h ?i ?j ?k ?l ?m ?n ?o ?p ?q ?r ?s ?t ?u ?v ?w ?x ?y ?z
-    ?A ?B ?C ?D ?E ?F ?G ?H ?I ?J ?K ?L ?M ?N ?O ?P ?Q ?R ?S ?T ?U ?V ?W ?X ?Y ?Z
-    ?0 ?1 ?2 ?3 ?4 ?5 ?6 ?7 ?8 ?9
-    ?- ?_ ?. ?! ?~ ?* ?' ?\( ?\))
-  "A list of characters that are _NOT_ reserved in the URL spec.
-This is taken from RFC 2396.")
-
-(defun mm-url-load-url ()
-  "Load `url-insert-file-contents'."
-  (unless (condition-case ()
-	      (progn
-		(require 'url-handlers)
-		(require 'url-parse)
-		(require 'url-vars))
-	    (error nil))
-    (require 'url)))
-
-;;;###autoload
-(defun mm-url-insert-file-contents (url)
-  "Insert file contents of URL.
-If `mm-url-use-external' is non-nil, use `mm-url-program'."
-  (if mm-url-use-external
-      (progn
-	(if (string-match "^file:/+" url)
-	    (insert-file-contents (substring url (1- (match-end 0))))
-	  (mm-url-insert-file-contents-external url))
-	(goto-char (point-min))
-	(setq url-current-object (url-generic-parse-url url))
-	(list url (buffer-size)))
-    (mm-url-load-url)
-    (let ((name buffer-file-name)
-	  result)
-      (setq result (url-insert-file-contents url))
-      (save-excursion
-	(goto-char (point-min))
-	(while (re-search-forward "\r 1000\r ?" nil t)
-	  (replace-match "")))
-      (setq buffer-file-name name)
-      (when (listp result)
-	(setq url-current-object
-	      (url-generic-parse-url (car result))))
-      result)))
-
-;;;###autoload
-(defun mm-url-insert-file-contents-external (url)
-  "Insert file contents of URL using `mm-url-program'."
-  (let (program args)
-    (if (symbolp mm-url-program)
-	(let ((item (cdr (assq mm-url-program mm-url-predefined-programs))))
-	  (setq program (car item)
-		args (append (cdr item) (list url))))
-      (setq program mm-url-program
-	    args (append mm-url-arguments (list url))))
-    (unless (eq 0 (apply #'call-process program nil t nil args))
-      (error "Couldn't fetch %s" url))))
-
-(defvar mm-url-timeout 30
-  "The number of seconds before timing out an URL fetch.")
-
-(defvar mm-url-retries 10
-  "The number of retries after timing out when fetching an URL.")
-
-(defun mm-url-insert (url &optional follow-refresh)
-  "Insert the contents from an URL in the current buffer.
-If FOLLOW-REFRESH is non-nil, redirect refresh url in META."
-  (let ((times mm-url-retries)
-	(done nil)
-	(first t)
-	result)
-    (while (and (not (zerop (decf times)))
-		(not done))
-      (with-timeout (mm-url-timeout)
-	(unless first
-	  (message "Trying again (%s)..." (- mm-url-retries times)))
-	(setq first nil)
-	(if follow-refresh
-	    (save-restriction
-	      (narrow-to-region (point) (point))
-	      (mm-url-insert-file-contents url)
-	      (goto-char (point-min))
-	      (when (re-search-forward
-		     "<meta[ \t\r\n]*http-equiv=\"Refresh\"[^>]*URL=\\([^\"]+\\)\"" nil t)
-		(let ((url (match-string 1)))
-		  (delete-region (point-min) (point-max))
-		  (setq result (mm-url-insert url t)))))
-	  (setq result (mm-url-insert-file-contents url)))
-	(setq done t)))
-    result))
-
 (defun mm-url-decode-entities ()
   "Decode all HTML entities."
   (goto-char (point-min))
@@ -351,42 +259,11 @@ If FOLLOW-REFRESH is non-nil, redirect refresh url in META."
 	(setq elem (char-to-string elem)))
       (replace-match elem t t))))
 
-(defun mm-url-decode-entities-nbsp ()
-  "Decode all HTML entities and &nbsp; to a space."
-  (let ((mm-url-html-entities (cons '(nbsp . 32) mm-url-html-entities)))
-    (mm-url-decode-entities)))
-
 (defun mm-url-decode-entities-string (string)
   (with-temp-buffer
     (insert string)
     (mm-url-decode-entities)
     (buffer-string)))
-
-(defun mm-url-form-encode-xwfu (chunk)
-  "Escape characters in a string for application/x-www-form-urlencoded.
-Blasphemous crap because someone didn't think %20 was good enough for encoding
-spaces.  Die Die Die."
-  ;; This will get rid of the 'attributes' specified by the file type,
-  ;; which are useless for an application/x-www-form-urlencoded form.
-  (if (consp chunk)
-      (setq chunk (cdr chunk)))
-
-  (if chunk
-      (mapconcat
-       (lambda (char)
-	 (cond
-	  ((= char ?  ) "+")
-	  ((memq char mm-url-unreserved-chars) (char-to-string char))
-	  (t (upcase (format "%%%02x" char)))))
-       (encode-coding-string chunk (car (find-coding-systems-string chunk))))))
-
-(defun mm-url-encode-www-form-urlencoded (pairs)
-  "Return PAIRS encoded for forms."
-  (mapconcat
-   (lambda (data)
-     (concat (mm-url-form-encode-xwfu (car data)) "="
-	     (mm-url-form-encode-xwfu (cdr data))))
-   pairs "&"))
 
 (autoload 'mml-compute-boundary "mml")
 
@@ -439,16 +316,54 @@ Lowercase strings above are literals and uppercase are not."
     (insert "--" boundary "--\r\n")
     (buffer-string)))
 
-(defun mm-url-remove-markup ()
-  "Remove all HTML markup, leaving just plain text."
-  (goto-char (point-min))
-  (while (search-forward "<!--" nil t)
-    (delete-region (match-beginning 0)
-                   (or (search-forward "-->" nil t)
-                       (point-max))))
-  (goto-char (point-min))
-  (while (re-search-forward "<[^>]+>" nil t)
-    (replace-match "" t t)))
+(defun mm-url-load-url ()
+  "Load `url-insert-file-contents'."
+  (unless (condition-case ()
+	      (progn
+		(require 'url-handlers)
+		(require 'url-parse)
+		(require 'url-vars))
+	    (error nil))
+    (require 'url)))
+
+;;;###autoload
+(defun mm-url-insert-file-contents (url)
+  "Insert file contents of URL.
+If `mm-url-use-external' is non-nil, use `mm-url-program'."
+  (if mm-url-use-external
+      (progn
+	(if (string-match "^file:/+" url)
+	    (insert-file-contents (substring url (1- (match-end 0))))
+	  (mm-url-insert-file-contents-external url))
+	(goto-char (point-min))
+	(setq url-current-object (url-generic-parse-url url))
+	(list url (buffer-size)))
+    (mm-url-load-url)
+    (let ((name buffer-file-name)
+	  result)
+      (setq result (url-insert-file-contents url))
+      (save-excursion
+	(goto-char (point-min))
+	(while (re-search-forward "\r 1000\r ?" nil t)
+	  (replace-match "")))
+      (setq buffer-file-name name)
+      (when (listp result)
+	(setq url-current-object
+	      (url-generic-parse-url (car result))))
+      result)))
+
+;;;###autoload
+(defun mm-url-insert-file-contents-external (url)
+  "Insert file contents of URL using `mm-url-program'."
+  (let (program args)
+    (if (symbolp mm-url-program)
+	(let ((item (cdr (assq mm-url-program mm-url-predefined-programs))))
+	  (setq program (car item)
+		args (append (cdr item) (list url))))
+      (setq program mm-url-program
+	    args (append mm-url-arguments (list url))))
+    (unless (eq 0 (apply #'call-process program nil t nil args))
+      (error "Couldn't fetch %s" url))))
 
 (provide 'mm-url)
 

@@ -18,13 +18,14 @@
 ;; its `flymake-diagnostic' property, the name packages read.  How a mark
 ;; looks is its source's to say (`romacs-problem-properties').
 ;;
-;; Flymake (flymake.el) is a protocol over this: its backends are sources
-;; and its diagnostics are problems.
+;; `romacs-problems-check' schedules the checks.  The backends packages
+;; register with Flymake are sources and their diagnostics are problems.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'thingatpt)
+(require 'warnings)
 
 (cl-defstruct romacs-problem
   "Something wrong from BEG to END of LOCUS, a buffer or a file's name.
@@ -33,8 +34,71 @@ the source gave them, (BEG . END), and BEG and END become those of the
 mark.  LEVEL is `error', `warning' or `note'.  SOURCE found it and names
 it by ORIGIN and CODE, strings or nil, with a MESSAGE and DATA of its own.
 PROPERTIES is an alist of its mark's overlay properties.  OVERLAY is the
-mark it had last, or nil."
-  locus beg end given level origin code message data source properties overlay)
+mark it had last, or nil.  TYPE and OVERLAY-PROPERTIES are the original
+checker type and any overrides, before deriving LEVEL and PROPERTIES."
+  locus beg end given level origin code message data source properties overlay type overlay-properties)
+
+(defun romacs-problems-diagnostic (locus beg end type info &optional data overlay-properties)
+  "Make a problem at LOCUS from BEG to END of TYPE with INFO and DATA.
+INFO is a message or (ORIGIN CODE MESSAGE).  OVERLAY-PROPERTIES override
+the properties of TYPE."
+  (pcase-let ((`(,origin ,code ,message) (if (stringp info) (list nil nil info) info)))
+    (make-romacs-problem :locus (if (stringp locus) (expand-file-name locus) locus)
+                         :beg beg :end end :given (cons beg end) :type type
+                         :origin origin :code (if (numberp code) (number-to-string code) code)
+                         :message message :data data :overlay-properties overlay-properties)))
+
+(cl-defun romacs-problems-diagnostic-text (diag &optional (parts '(origin code message)))
+  "Describe DIAG using PARTS from `flymake-diagnostic-format-alist' in order."
+  (cl-loop
+   with headline-seen
+   for prev-part = nil then part
+   for part in parts
+   while part
+   for text = (pcase part
+                ('origin (romacs-problem-origin diag))
+                ('code (when-let* ((code (romacs-problem-code diag)))
+                         (concat "[" code "]")))
+                ('message (romacs-problem-message diag))
+                ('oneliner
+                 (let ((msg (romacs-problem-message diag)))
+                   (substring msg 0 (cl-loop for i from 0 for a across msg
+                                             when (eq a ?\n) return i)))))
+   when (and (memq part '(origin code)) text) do (setq headline-seen t)
+   when (and (memq part '(message oneliner)) headline-seen) concat ":"
+   when prev-part concat " "
+   when text concat it))
+
+(defvar flymake-diagnostic-types-alist nil
+  "Legacy alist of diagnostic types and their display properties.")
+(make-obsolete-variable
+ 'flymake-diagnostic-types-alist
+ "Set properties on the diagnostic symbols instead.  See Info
+Node `(Flymake)Flymake error types'"
+ "27.1")
+
+(defun romacs-problems--type-property (type prop &optional default)
+  "Look up PROP for diagnostic TYPE.
+If TYPE doesn't declare PROP in its plist or in the symbol of its
+associated `flymake-category' return DEFAULT."
+  ;; An explicit nil on the type suppresses the fallback.
+  (if (plist-member (symbol-plist type) prop)
+      (get type prop)
+    (let* ((legacy (alist-get type flymake-diagnostic-types-alist))
+           (category (or (get type 'flymake-category) (alist-get 'flymake-category legacy))))
+      (or (alist-get prop legacy) (and (symbolp category) (get category prop)) default))))
+
+(defun romacs-problems--severity (type)
+  "Get the severity for diagnostic TYPE."
+  (romacs-problems--type-property type 'severity
+                                 (warning-numeric-level :error)))
+
+(defun romacs-problems--level (type)
+  "The `romacs-problem-level' of diagnostic TYPE."
+  (let ((severity (romacs-problems--severity type)))
+    (cond ((>= severity (romacs-problems--severity :error)) 'error)
+          ((>= severity (romacs-problems--severity :warning)) 'warning)
+          (t 'note))))
 
 (cl-defstruct romacs-problems--item
   "A PROBLEM found from the buffer HOME, with its MARK or nil.
@@ -45,10 +109,11 @@ has not said this yet."
 
 (cl-defstruct romacs-problems--store
   "What BUFFER's sources found and what it shows.
+RUNS maps registered checkers to their current runs, even before a reply.
 FOUND maps each source to its items, here and elsewhere.  SHOWN is
 whether the buffer marks problems.  AWAY is whether any found was ever in
 another file.  COUNTS caches `romacs-problems-counts'."
-  buffer shown away counts (found (make-hash-table :test #'eq)))
+  buffer shown away counts (runs (make-hash-table :test #'eq)) (found (make-hash-table :test #'eq)))
 
 (defvar-local romacs-problems--store nil
   "This buffer's `romacs-problems--store', or nil before the first.
@@ -72,7 +137,8 @@ A clone's copies of its base's marks go, whose problems are the base's."
           (save-restriction
             (widen)
             (dolist (mark (overlays-in (point-min) (point-max)))
-              (when (overlay-get mark 'flymake-diagnostic) (delete-overlay mark)))))
+              (when (or (overlay-get mark 'flymake-diagnostic) (overlay-get mark 'flymake--eol-overlay))
+                (delete-overlay mark)))))
         (setq romacs-problems--store (make-romacs-problems--store :buffer (current-buffer))))))
 
 ;;;; Reading
@@ -330,9 +396,11 @@ They replace all it found before.  KEEP says what stays: all if t, and if
 a function those it is non-nil for, given a problem and its mark or nil.
 A problem said before stays the same one unless something in it is new.
 Return the buffers whose marks changed."
-  (let* (;; First: to find a remote file's buffer may let another report in.
-         (groups (romacs-problems--by-buffer problems source))
-         (store (romacs-problems--here))
+  (romacs-problems--replace source (romacs-problems--by-buffer problems source) keep))
+
+(defun romacs-problems--replace (source groups keep)
+  "Apply SOURCE's GROUPS using KEEP as in `romacs-problems-publish'."
+  (let* ((store (romacs-problems--here))
          (found (romacs-problems--store-found store))
          (before (gethash source found))
          (stays-p (lambda (item)
@@ -348,6 +416,14 @@ Return the buffers whose marks changed."
              (items (nconc new kept)))
         (dolist (item gone) (when (romacs-problems--item-gone item) (romacs-problems--unmark item)))
         (if items (puthash source items found) (remhash source found))))))
+
+(defun romacs-problems--forget (store sources)
+  "Remove SOURCES' findings from STORE together, including foreign marks."
+  (let ((found (romacs-problems--store-found store)))
+    (romacs-problems--batch
+      (dolist (source sources)
+        (mapc #'romacs-problems--unmark (gethash source found))
+        (remhash source found)))))
 
 ;;;; A buffer's marks as a whole
 
@@ -391,6 +467,7 @@ Again it marks those of other buffers that lost to one since cleared."
 (defun romacs-problems-hide ()
   "Forget what this buffer's sources found, and mark nothing in it."
   (let* ((store (romacs-problems--here)) (found (romacs-problems--store-found store)))
+    (setf (romacs-problems--store-runs store) (make-hash-table :test #'eq))
     (romacs-problems--batch
       (maphash (lambda (_source items) (mapc #'romacs-problems--unmark items)) found)
       (clrhash found)

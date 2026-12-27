@@ -21,8 +21,8 @@
 
 ;;; Commentary:
 
-;; This package is an abstraction layer from the different low-level
-;; file notification packages `inotify', `kqueue' and `gfilenotify'.
+;; Local watches use the native watcher.  File name handlers supply
+;; their own notifications through `file-notify-callback'.
 
 ;;; Code:
 
@@ -33,15 +33,9 @@
   "Use for debug messages.")
 
 (defconst file-notify--library
-  (cond
-   ((featurep 'inotify) 'inotify)
-   ((and (eq system-type 'darwin) (fboundp 'romacs--file-watch-add)) 'kqueue)
-   ((featurep 'kqueue) 'kqueue)
-   ((featurep 'gfilenotify) 'gfilenotify))
-  "Non-nil when Romacs has been compiled with file notification support.
-The value is the name of the low-level file notification package
-to be used for local file systems.  Remote file notifications
-could use another implementation.")
+  (when (fboundp 'romacs--file-watch-add)
+    (if (eq system-type 'darwin) 'kqueue 'inotify))
+  "Local notification backend, or nil without native file watches.")
 
 (cl-defstruct (file-notify--watch
                (:constructor nil)
@@ -66,8 +60,7 @@ Used in `file-notify-descriptors'."
 
 (defvar file-notify-descriptors (make-hash-table :test 'equal)
   "Hash table for registered file notification descriptors.
-A key in this hash table is the descriptor as returned from
-`inotify', `kqueue', `gfilenotify' or a file name handler.
+A key is a native descriptor or one returned by a file name handler.
 The value in the hash table is a `file-notify--watch' struct.")
 
 (defun romacs--file-watch-event (event)
@@ -89,10 +82,6 @@ the callback, and settles bookkeeping before a terminal `stopped' callback."
   "A file system monitoring event, coming from the backends."
   -event -callback)
 
-;; This function is used by `inotify', `kqueue', `gfilenotify'
-;; and remote file system handlers.  Usually, we call the
-;; argument `event' for such handlers.  But in the following, `event'
-;; means a part of the argument only, so we call the argument `object'.
 ;;;###autoload
 (defun file-notify-handle-event (object)
   "Handle a file system monitoring event, coming from backends.
@@ -130,54 +119,6 @@ image they are the session's (`romacs--live-image-adopted')."
        (concat (file-remote-p (file-notify--watch-directory watch))
                (file-local-name file))
      (expand-file-name file (file-notify--watch-directory watch)))))
-
-(cl-defun file-notify--callback-inotify ((desc actions file
-                                          &optional file1-or-cookie))
-  "Notification callback for inotify."
-  (file-notify--handle-event
-   desc
-   (delq nil (mapcar (lambda (action)
-                       (cond
-                        ((eq action 'create) 'created)
-                        ((eq action 'modify) 'changed)
-                        ((eq action 'attrib) 'attribute-changed)
-                        ((memq action '(delete delete-self move-self)) 'deleted)
-                        ((eq action 'moved-from) 'renamed-from)
-                        ((eq action 'moved-to) 'renamed-to)
-                        ((memq action '(stopped ignored unmount)) 'stopped)))
-                     actions))
-   file file1-or-cookie))
-
-(cl-defun file-notify--callback-kqueue ((desc actions file
-                                         &optional file1-or-cookie))
-  "Notification callback for kqueue."
-  (file-notify--handle-event
-   desc
-   (delq nil (mapcar (lambda (action)
-                       (cond
-                        ((eq action 'create) 'created)
-                        ((eq action 'write) 'changed)
-                        ((memq action '(attrib link)) 'attribute-changed)
-                        ((eq action 'delete) 'deleted)
-                        ((eq action 'rename) 'renamed)
-                        ((memq action '(stopped revoke)) 'stopped)))
-                     actions))
-   file file1-or-cookie))
-
-(cl-defun file-notify--callback-gfilenotify ((desc actions file
-                                              &optional file1-or-cookie))
-  "Notification callback for gfilenotify."
-  (file-notify--handle-event
-   desc
-   (delq nil (mapcar (lambda (action)
-                       (cond
-                        ((memq action
-                               '(created changed attribute-changed deleted))
-                         action)
-                        ((eq action 'moved) 'renamed)
-                        ((memq action '(stopped unmounted)) 'stopped)))
-                     (if (consp actions) actions (list actions))))
-   file file1-or-cookie))
 
 (cl-defun file-notify-callback ((desc actions file &optional file1-or-cookie))
   "Notification callback for file name handlers."
@@ -342,43 +283,10 @@ DESC is the back-end descriptor.  ACTIONS is a list of:
             (setf (file-notify--watch-callback watch) nil))
           (file-notify-rm-watch desc))))))
 
-(declare-function inotify-add-watch "inotify.c" (file flags callback))
-(declare-function kqueue-add-watch "kqueue.c" (file flags callback))
-(declare-function gfile-add-watch "gfilenotify.c" (file flags callback))
 (declare-function romacs--file-watch-add "prims/file_watch.rs"
                   (dir name change attributes &optional buffer))
 (declare-function romacs--file-watch-rm "prims/file_watch.rs" (id))
 (declare-function romacs--file-watch-valid-p "prims/file_watch.rs" (id))
-
-(defun file-notify--add-watch-inotify (_file dir flags)
-  "Add a watch for FILE in DIR with FLAGS, using inotify."
-  (inotify-add-watch dir
-                     (append
-                      '(dont-follow ignored unmount)
-                      (and (memq 'change flags)
-                           '(create delete delete-self modify move-self move))
-                      (and (memq 'attribute-change flags)
-                           '(attrib)))
-                     #'file-notify--callback-inotify))
-
-(defun file-notify--add-watch-kqueue (file _dir flags)
-  "Add a watch for FILE in DIR with FLAGS, using kqueue."
-  ;; kqueue does not report changes to file contents when watching
-  ;; directories, so we watch each file directly.
-  (kqueue-add-watch file
-                    (append
-                     '(revoke)
-                     (and (memq 'change flags)
-	                  '(create delete write extend rename))
-                     (and (memq 'attribute-change flags)
-                          '(attrib)))
-                    #'file-notify--callback-kqueue))
-
-(defun file-notify--add-watch-gfilenotify (_file dir flags)
-  "Add a watch for FILE in DIR with FLAGS, using gfilenotify."
-  (gfile-add-watch dir
-                   (append '(watch-mounts send-moved) flags)
-                   #'file-notify--callback-gfilenotify))
 
 (defun file-notify--add-watch-native (file dir flags buffer)
   "Add a watch for FILE in DIR with FLAGS via Romacs's native watcher.
@@ -412,25 +320,10 @@ When BUFFER is non-nil and FILE is local, register a native buffer watch."
     (unless (file-directory-p dir)
       (signal 'file-notify-error `("Directory does not exist" ,dir)))
 
-    (let* ((native (and (null handler)
-                        (memq file-notify--library '(inotify kqueue))
-                        (fboundp 'romacs--file-watch-add)))
-           (desc
-            (cond
-             (handler
-              (funcall handler 'file-notify-add-watch dir flags callback))
-             (native
-              (file-notify--add-watch-native file dir flags buffer))
-             (t
-              (funcall
-               (pcase file-notify--library
-                 ('inotify     #'file-notify--add-watch-inotify)
-                 ('kqueue      #'file-notify--add-watch-kqueue)
-                 ('gfilenotify #'file-notify--add-watch-gfilenotify)
-                 (_ (signal 'file-notify-error
-		            '("No file notification package available"))))
-               file dir flags)))))
-
+    (let ((desc (cond
+                 (handler (funcall handler 'file-notify-add-watch dir flags callback))
+                 (file-notify--library (file-notify--add-watch-native file dir flags buffer))
+                 (t (signal 'file-notify-error '("No file notification package available"))))))
       ;; Modify `file-notify-descriptors'.
       (let ((watch (file-notify--watch-make
                     ;; We do not want to enter quoted file names into the hash.
@@ -506,19 +399,9 @@ DESCRIPTOR should be an object returned by `file-notify-add-watch'."
           (let ((handler (find-file-name-handler
                           (file-notify--watch-directory watch)
                           'file-notify-rm-watch)))
-            (condition-case nil
-                (if handler
-                    ;; A file name handler could exist even if there is no
-                    ;; local file notification support.
-                    (funcall handler 'file-notify-rm-watch descriptor)
-
-                  (funcall
-                   (cond
-                    ((eq file-notify--library 'inotify) 'inotify-rm-watch)
-                    ((eq file-notify--library 'kqueue) 'kqueue-rm-watch)
-                    ((eq file-notify--library 'gfilenotify) 'gfile-rm-watch))
-                   descriptor))
-              (file-notify-error nil)))
+            (when handler
+              (ignore-error file-notify-error
+                (funcall handler 'file-notify-rm-watch descriptor))))
           ;; Flush a pending `renamed-from' on this watch before `stopped',
           ;; matching `file-notify--handle-event'.
           (when (and file-notify--pending-rename
@@ -555,17 +438,7 @@ DESCRIPTOR should be an object returned by `file-notify-add-watch'."
       (let ((handler (find-file-name-handler
                       (file-notify--watch-directory watch)
                       'file-notify-valid-p)))
-        (and (if handler
-                 ;; A file name handler could exist even if there is no
-                 ;; local file notification support.
-                 (funcall handler 'file-notify-valid-p descriptor)
-               (funcall
-                (cond
-                 ((eq file-notify--library 'inotify) 'inotify-valid-p)
-                 ((eq file-notify--library 'kqueue) 'kqueue-valid-p)
-                 ((eq file-notify--library 'gfilenotify) 'gfile-valid-p))
-                descriptor))
-             t)))))
+        (and handler (funcall handler 'file-notify-valid-p descriptor) t)))))
 
 ;; TODO:
 

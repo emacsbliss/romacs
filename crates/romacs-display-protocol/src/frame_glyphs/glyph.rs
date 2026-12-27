@@ -45,7 +45,7 @@ impl GlyphRowRole {
 }
 
 /// Stable identity for one materialized display slot within a frame: the
-/// grid cell a glyph occupies, which text animation and retained pictures
+/// grid cell a glyph occupies, which the logo and retained pictures
 /// key glyphs by. A cursor is never placed by it; layout gives each cursor
 /// its exact rect ([`WindowCursor`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

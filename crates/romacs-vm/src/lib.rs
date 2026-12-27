@@ -108,7 +108,7 @@ pub use command_loop::IdleRound;
 pub use host_input::{ClipboardAnswer, HostEvent, HostFrame, HostInput, NativeWindow, PeerScene, QUIT_CHAR};
 pub use subprocess::{ProcessWatch, poll_now, ready_now};
 pub use layout_host::LayoutHost;
-pub use display::{cursor_colour, placed_animations};
+pub use display::cursor_colour;
 pub use display_host::{DECODE_QUIT, DisplayHost, DocumentCreate, FaceFont, FontEntity, FontQuery, GlyphMetrics, ModelCreate, NO_MODELS, OpenedFont, OtfTable};
 pub use graphics::{ImageFacts, ImageQuery, ImageSource};
 pub use session_end::SessionVm;

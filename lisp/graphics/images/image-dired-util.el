@@ -28,7 +28,7 @@
 ;;; Code:
 
 (require 'xdg)
-(eval-when-compile (require 'cl-lib))
+(eval-when-compile (require 'cl-lib) (require 'dired))
 
 (defvar image-dired-dir)
 (defvar image-dired-thumb-naming)
@@ -131,6 +131,19 @@ See also `image-dired-thumbnail-storage' and
 (defun image-dired-associated-dired-buffer ()
   "Get associated Dired buffer for thumbnail at point."
   (get-text-property (point) 'associated-dired-buffer))
+
+(defun image-dired--dired-mark-faces ()
+  "Index marked files in this Dired buffer without unhiding subdirectories."
+  (let ((faces (make-hash-table :test #'equal)))
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward dired-re-mark nil t)
+        (let* ((mark (char-after (match-beginning 0)))
+               (face (cond ((eq mark dired-marker-char) 'image-dired-thumb-mark)
+                           ((eq mark dired-del-marker) 'image-dired-thumb-flagged)))
+               (file (and face (save-excursion (dired-get-filename nil t)))))
+          (when file (puthash file face faces)))))
+    faces))
 
 (defmacro image-dired--with-dired-buffer (&rest body)
   "Run BODY in the Dired buffer associated with thumbnail at point.
