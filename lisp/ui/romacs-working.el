@@ -195,13 +195,6 @@ asked for: much that loads this shows none."
       (put film 'romacs-working-stage stage))
     film))
 
-(defun romacs-working-still (cols)
-  "The working mark COLS columns long, with no animation."
-  (let ((film (intern (format "romacs-working-%d-still" cols))))
-    (unless (get film 'romacs-film)
-      (define-film film :columns cols :frames (list (cons 66 (romacs-working--picture cols 1.0 0.0)))))
-    (propertize (make-string cols ?⠤) 'face 'romacs-working-running 'romacs-film film)))
-
 (defun romacs-working-mark (cols &optional face silent)
   "COLS characters, 2 or 4, that say work goes on here, in FACE.
 A thread in an eight with a light going round it, or with SILENT one that

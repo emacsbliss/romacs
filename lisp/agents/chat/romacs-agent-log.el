@@ -51,6 +51,8 @@ not filled yet while SESSION replays (`romacs-agent--replaying-p')."
   (when-let* ((buffer (gethash (romacs-agent-id session) romacs-agent-log--chats))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
+      (when (and romacs-agent-log-sides (eq (plist-get event :type) 'changed))
+        (romacs-sides-refresh))
       (cond ((eq romacs-agent-log--filled t) (romacs-agent-log--draw-live session event))
             ;; Not drawn yet: its fill will draw this.  A copy a journal
             ;; is replayed into names the same chat, and says nothing here;
@@ -435,11 +437,18 @@ the session."
   (interactive "p" romacs-agent-log-mode)
   (romacs-agent-log-sides-move (- n)))
 
-(defun romacs-agent-log--open-delegated-thread (id)
-  "Open the delegated thread with ID in this window."
-  (if-let* ((child (romacs-agent-get id)))
-      (romacs-agent-show child)
-    (user-error "That delegated thread is no longer available")))
+(defun romacs-agent-log--visit-worker (worker)
+  "Visit WORKER's thread or the subagent's call in this chat."
+  (if (consp worker)
+      (if-let* ((child (romacs-agent-get (cdr worker))))
+          (romacs-agent-show child)
+        (user-error "That delegated thread is no longer available"))
+    (if-let* ((call (romacs-agent-log--block worker))
+              (start (romacs-agent-log-call-start call)))
+        (let ((head (romacs-agent-log-work-at start)))
+          (unless (= start head) (romacs-agent-log-work-toggle head))
+          (romacs-sides-jump start))
+      (user-error "This subagent has no open call in the transcript"))))
 
 (defun romacs-agent-log-copy-job-unit ()
   "Copy the full unit name from the watched job row at point."
@@ -521,12 +530,20 @@ When MODE is one of those symbols, set it directly."
     (romacs-agent-display buffer)
     buffer))
 
+(defun romacs-agent-log-worker-click (event)
+  "Visit the thread or subagent clicked in EVENT."
+  (interactive "e" romacs-agent-log-mode)
+  (posn-set-point (event-start event))
+  (romacs-agent-log-open))
+
+(keymap-set romacs-agent-log-worker-map "<mouse-1>" #'romacs-agent-log-worker-click)
+
 (defun romacs-agent-log-open ()
-  "Open the work, thread, earlier turns, journal, reasoning, tool or link at point."
+  "Open the work, worker, earlier turns, journal, reasoning, tool or link at point."
   (interactive nil romacs-agent-log-mode)
   (cond ((romacs-agent-log-work-toggle (point)))
-        ((romacs-agent-log-activity--at-point)
-         (romacs-agent-log--open-delegated-thread (romacs-agent-log-activity--at-point)))
+        ((when-let* ((worker (romacs-agent-log-activity--at-point)))
+           (romacs-agent-log--visit-worker worker) t))
         ((get-text-property (point) 'romacs-agent-log-earlier) (romacs-agent-log-earlier))
         ((get-text-property (point) 'romacs-agent-log-journal)
          (romacs-agent-log-open-journal romacs-agent-log--session))
@@ -768,7 +785,7 @@ On the transcript's text:
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)
   (romacs-agent-log-foot-setup)
   (romacs-agent-log-fit-setup)
-  (romacs-agent-log-sides-setup #'romacs-agent-log--open-delegated-thread)
+  (romacs-agent-log-sides-setup #'romacs-agent-log--visit-worker)
   (romacs-agent-log-attach-setup)
   (add-hook 'after-change-functions #'romacs-agent-log--composer-plain nil t)
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))
