@@ -1,6 +1,7 @@
 //! Certify geometry with the live window's face table. No resolved
 //! metrics are cached in the buffer or shared between windows.
-use super::{FaceHandle, Key, PropSet, Range, Result, ViewFaces, spell_marks, store_key};
+use super::{BufferView, FaceHandle, Key, Known, PropSet, Range, Result, SpellStyle, Text, Value, ViewFaces, Vm,
+    WindowSnapshot, has_annotations, prefixes, spell_marks, store_key};
 
 impl ViewFaces<'_> {
     fn samples(&self, range: Range<usize>) -> Result<Option<impl Iterator<Item = PropSet> + use<>>> {
@@ -80,5 +81,27 @@ impl ViewFaces<'_> {
             if at == range.end { return Ok(true); }
         }
         Ok(false)
+    }
+}
+
+impl Vm {
+    /// With no marks, overlays or properties a query needs no face reader.
+    pub(super) fn query_face_inputs(&mut self, buffer: Value) -> Option<([Value; 3], Option<SpellStyle>)> {
+        let text = self.shown_text(buffer).ok()?;
+        let marked = text.spell.borrow().errors_from(0).next().is_some();
+        if !marked && !has_annotations(text) { return None; }
+        let keys = [self.known_symbol(Known::Face), self.intern("window"), self.intern("priority")];
+        Some((keys, marked.then(|| self.spell_style(buffer))))
+    }
+}
+
+impl<'a> BufferView<'a> {
+    /// A decorated range must register the bytes it reads, even when
+    /// another line in the same window has already been laid out.
+    pub(super) fn prepare(&mut self, text: &Text, wrap: romacs_layout_input::LineWrap, prefixes: Option<bool>,
+                          boxes: bool, published: Option<&'a (std::sync::Arc<WindowSnapshot>, usize)>) {
+        if prefixes == Some(true) { self.prefixes = Some(std::cell::RefCell::default()); }
+        self.decorations = prefixes::Reads::new(text, wrap, prefixes.is_some(), boxes);
+        if self.decorations.is_none() { self.published = published.map(|(s, base)| (s.as_ref(), *base)); }
     }
 }

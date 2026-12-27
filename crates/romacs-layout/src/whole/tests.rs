@@ -34,7 +34,7 @@ fn measurement_charges_the_drawn_cell_once_per_grapheme() {
     let snapshot = window("سَلَام 12\nשָלוֹם");
     let input = MeasureInput {
         font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(), fontsets: Arc::default(),
-        faces: snapshot.faces.clone(), text: snapshot.text.clone(), no_font: NoFont::default(),
+        faces: snapshot.faces.clone(), text: snapshot.text.clone().into(), no_font: NoFont::default(),
     };
     let mut engine = test_fonts::engine();
     let measured = engine.measure(&input, &OneColumn).unwrap();

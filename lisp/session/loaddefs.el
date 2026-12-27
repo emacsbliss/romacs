@@ -3426,6 +3426,11 @@ REGEXP-GROUP is the regular expression group in REGEXP to use.
 (register-definition-prefixes "comint" '("comint-"))
 
 
+;;; Generated autoloads from ../terminal/command-completion.el
+
+(register-definition-prefixes "command-completion" '("command-completion-files"))
+
+
 ;;; Generated autoloads from ../elisp/compiler/comp-common.el
 
 (autoload 'comp-function-type-spec "comp-common"
@@ -28863,8 +28868,9 @@ Falls back to `vc-diff-mergebase' for backends without `change-files'.
 SCOPE is a plist: :revisions, the revisions whose history it lists (by
 default the head), :all non-nil for every ref's, :exclude, revisions
 whose history it leaves out, and :file, a file, relative to ROOT, whose
-history it follows through renames.  A log of the same scope is shown
-as it is; `vc-log-graph-refresh' lists it anew.
+history it follows through renames.  A log of the same scope lists
+its commits anew, and stays on the commit at point unless that was the
+first.
 
 (fn ROOT SCOPE &optional TITLE)")
 (autoload 'vc-log-graph-repository "vc-log-graph"

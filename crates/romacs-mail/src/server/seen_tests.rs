@@ -15,6 +15,10 @@ struct Mail {
     scans: u64,
 }
 
+fn soon(is: impl Fn() -> bool) -> bool {
+    (0..200).any(|_| is() || { std::thread::sleep(std::time::Duration::from_millis(10)); false })
+}
+
 impl Mail {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -57,6 +61,12 @@ impl Mail {
 
     fn index(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(&self.handle.shared.paths.index_path).unwrap()
+    }
+
+    /// Whether as many rows are kept of searches, by now or soon.
+    fn keeps(&self, wanted: i64) -> bool {
+        let index = self.index();
+        soon(|| index.query_row("SELECT COUNT(*) FROM search_results", [], |row| row.get::<_, i64>(0)).unwrap() == wanted)
     }
 
     /// Mail `id` comes, with what more its head has.
@@ -188,27 +198,111 @@ fn a_row_changes_its_own_messages_when_threads_join() {
     mail.handle.stop();
 }
 
+/// What an accented word finds is one set for the list, the count and the change.
+#[test]
+fn all_shown_by_a_word_without_its_accents_is_changed() {
+    let mut mail = Mail::new();
+    mail.write("καφές", "");
+    mail.write("καφες", "");
+    mail.rescan();
+    let seen = mail.seen("subject:καφες");
+    let reply = mail.tag(json!({"query": "subject:καφες", "shown": true, "seen": seen}), "listed");
+    assert_eq!(reply["result"], json!({"messages": 2}), "{reply}");
+    mail.write("ΚΑΦΈΣ", "");
+    mail.rescan();
+    mail.refuses("subject:καφες", &seen);
+    assert_eq!(mail.count("tag:listed"), 2);
+    mail.handle.stop();
+}
+
+/// The next key is read while a search waits, and `cancel`s that one alone.
+#[test]
+fn a_search_is_given_up_before_it_is_answered() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let shared = std::sync::Arc::clone(&mail.handle.shared);
+    let busy = shared.fast_index.write().unwrap();
+    let mut send = |request: Value| std::io::Write::write_all(mail.socket.get_mut(), format!("{request}\n").as_bytes()).unwrap();
+    for id in [json!("typed"), json!("whole"), Value::Null] {
+        send(json!({"id": id, "method": "search", "params": {"query": "blue"}}));
+    }
+    assert_eq!(mail.ask("cancel", &json!({}))["result"], json!({}));
+    assert_eq!(mail.ask("cancel", &json!({"id": "typed"}))["result"], json!({}));
+    drop(busy);
+    let mut kinds = std::collections::BTreeMap::new();
+    while kinds.len() < 3 {
+        let reply: Value = serde_json::from_str(&super::tests::line(&mut mail.socket)).unwrap();
+        if reply.get("id").is_some() {
+            kinds.insert(reply["id"].to_string(), reply["error"]["data"]["kind"].clone());
+        }
+    }
+    assert_eq!(json!(kinds), json!({"\"typed\"": "given_up", "\"whole\"": null, "null": null}));
+    mail.handle.stop();
+}
+
 /// A list that is closed leaves nothing in the index: not one that says so,
 /// nor one whose editor went, and what others show stays.
 #[test]
 fn the_results_of_a_list_go_with_it() {
     let mut mail = Mail::new();
     mail.rescan();
-    let kept = |mail: &Mail, wanted: i64| {
-        let index = mail.index();
-        let count = || index.query_row("SELECT COUNT(*) FROM search_results", [], |row| row.get::<_, i64>(0)).unwrap();
-        (0..200).any(|_| count() == wanted || { std::thread::sleep(std::time::Duration::from_millis(10)); false })
-    };
     let mine = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
     let mut other = connect(&mail.handle);
     call(&mut other, &json!({"id": 1, "method": "search", "params": {"query": "blue"}}));
-    assert!(kept(&mail, 2));
+    assert!(mail.keeps(2));
     call(&mut other, &json!({"id": 2, "method": "release", "params": {"search": mine}}));
     assert_eq!(mail.ask("release", &json!({"search": 99}))["result"], json!({}));
     assert!(mail.ask("release", &json!({}))["error"].is_object());
     drop(other);
-    assert!(kept(&mail, 1));
+    assert!(mail.keeps(1));
     mail.ask("release", &json!({"search": mine}));
-    assert!(kept(&mail, 0));
+    assert!(mail.keeps(0));
+    mail.handle.stop();
+}
+
+/// A client can release what it was just told of: its slot is known by then.
+#[test]
+fn a_slot_can_be_released_as_soon_as_it_is_answered() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    for _ in 0..200 {
+        let slot = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
+        mail.ask("release", &json!({"search": slot}));
+    }
+    assert!(mail.keeps(0));
+    mail.handle.stop();
+}
+
+/// The search of a client that went is not worked through, and one that was
+/// done by then leaves no rows.
+#[test]
+fn a_search_ends_with_its_client() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let shared = std::sync::Arc::clone(&mail.handle.shared);
+    let clients = || crate::lock::hold(&shared.clients).len();
+    let search = json!({"id": 1, "method": "search", "params": {"query": "blue"}});
+    let send = |socket: &mut BufReader<UnixStream>| std::io::Write::write_all(socket.get_mut(), format!("{search}\n").as_bytes()).unwrap();
+    let index = mail.index();
+    index.execute_batch("CREATE TABLE done (id); CREATE TRIGGER kept AFTER INSERT ON search_results BEGIN INSERT INTO done VALUES (new.search_id); END").unwrap();
+    let busy = shared.fast_index.write().unwrap();
+    let mut other = connect(&mail.handle);
+    send(&mut other);
+    assert!(soon(|| clients() == 2));
+    drop(other);
+    assert!(soon(|| clients() == 1));
+    drop(busy);
+    // The writer comes to this one after that.
+    let slot = mail.ask("search", &json!({"query": "blue"}))["result"]["search"].clone();
+    let done: Vec<i64> = index.prepare("SELECT id FROM done").unwrap().query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(json!(done), json!([slot]));
+    mail.ask("release", &json!({"search": slot}));
+    for _ in 0..200 {
+        send(&mut connect(&mail.handle));
+        while clients() > 1 {
+            std::thread::yield_now();
+        }
+    }
+    assert!(mail.keeps(0));
     mail.handle.stop();
 }

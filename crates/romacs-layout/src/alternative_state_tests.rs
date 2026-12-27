@@ -19,7 +19,7 @@ fn alternative_snapshot_skipped_round_trip_reaches_retained_resolver() {
             snapshot: WindowSnapshot {
                 width: 400,
                 height: 300,
-                text: TextSlice { utf8: "A".into(), face_runs: vec![], raw: vec![], extends: vec![] },
+                text: TextSlice { utf8: "A".into(), face_runs: vec![], raw: vec![], extends: vec![] }.into(),
                 ..metrics_snapshot(&Face {
                     foreground: [255; 3], background: [0; 3], family: "monospace".into(),
                     pixel_size: 16.0, weight: 400, italic: false, width: 5, decor: Decor::default(),
