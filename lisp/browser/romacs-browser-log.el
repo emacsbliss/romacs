@@ -97,7 +97,7 @@ owner-only (`#o600'), and ignores I/O errors so logging never disrupts browsing.
 
 (defun romacs-browser-log--on-event (page type plist)
   "Log PAGE's event TYPE with PLIST when it is an error or death edge."
-  (when (memq type '(crashed dead start-failed load-failed))
+  (when (and (not romacs-browser-private-p) (memq type '(crashed dead start-failed load-failed)))
     (romacs-browser-log--append (romacs-browser-log--format-event page type plist))))
 
 (defvar romacs-browser-log-mode-map

@@ -60,7 +60,8 @@ has answered it (`romacs-browser-answer'), and the user is not asked.")
   "Queue PAGE's question PLIST, a `prompt' event's, to be asked soon,
 unless one of `romacs-browser-dialogs-claim-functions' answered it."
   (unless (run-hook-with-args-until-success 'romacs-browser-dialogs-claim-functions page plist)
-    (setq romacs-browser-dialogs--queue (append romacs-browser-dialogs--queue (list (cons page plist))))
+    (let ((question (if (romacs-browser--private-page-p page) (append '(:private t) plist) plist)))
+      (setq romacs-browser-dialogs--queue (append romacs-browser-dialogs--queue (list (cons page question)))))
     (romacs-browser-dialogs--schedule)))
 
 ;;;###autoload
@@ -96,9 +97,12 @@ asked; then schedule the next."
 they quit, the asking fails, or there is no user.  An answer its page no
 longer waits for is dropped."
   (let ((answer (condition-case nil
-                    (if noninteractive
-                        (romacs-browser-dialogs--unattended plist)
-                      (funcall romacs-browser-dialogs-ask-function page plist))
+                    (cond (noninteractive (romacs-browser-dialogs--unattended plist))
+                          ((plist-get plist :private)
+                           (let ((history-add-new-input nil) (file-name-history nil)
+                                 (minibuffer-history nil) (message-log-max nil))
+                             (funcall romacs-browser-dialogs-ask-function page plist)))
+                          (t (funcall romacs-browser-dialogs-ask-function page plist)))
                   ((quit error) (list nil)))))
     (condition-case nil
         (romacs-browser-answer (plist-get plist :prompt) (car answer) (cdr answer))
@@ -201,16 +205,17 @@ kept denied, `allow' when all are kept allowed, else nil."
     (setf (alist-get (cons origin permission) romacs-browser-permissions nil nil #'equal) answer)))
 
 (defun romacs-browser-dialogs--permission (plist)
-  "Answer the permission question PLIST: as this session keeps it, else as
-the user chooses, keeping a session choice."
+  "Answer PLIST using session choices only for regular pages."
   (let* ((origin (plist-get plist :origin))
          (permissions (plist-get plist :permissions))
-         (kept (romacs-browser-dialogs--kept origin permissions)))
+         (private (plist-get plist :private))
+         (kept (unless private (romacs-browser-dialogs--kept origin permissions))))
     (if kept
         (list (eq kept 'allow))
       (let ((choice (car (read-multiple-choice
                           (format "%s asks for %s" (romacs-browser-dialogs--site origin) (string-join permissions ", "))
-                          '((?y "allow once") (?a "allow this session") (?n "deny") (?d "deny this session"))))))
+                          (if private '((?y "allow once") (?n "deny"))
+                            '((?y "allow once") (?a "allow this session") (?n "deny") (?d "deny this session")))))))
         (pcase choice
           (?a (romacs-browser-dialogs--keep origin permissions 'allow))
           (?d (romacs-browser-dialogs--keep origin permissions 'deny)))

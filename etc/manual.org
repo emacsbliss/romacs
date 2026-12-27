@@ -67,6 +67,16 @@ too. To use another browser, set ~browse-url-browser-function~.
 Pages come back after a restart by loading again, so submit any form first.
 Set ~romacs-browser-restore-pages~ to nil to leave them out.
 
+Use ~romacs-browser-private~ for a private URL or search. Look for
+=Private= in the mode line. Links, popups and new pages opened with =O=
+stay private. Use ~romacs-browser~ to open a regular page again.
+
+Private pages keep site data separate from your regular profile. Romacs
+leaves them out of browser history and restart, and skips the browser
+log and prompt history for those pages. Sites and your network can still
+see your traffic. Downloads, bookmarks and anything you copy can remain
+after you close a page.
+
 * Mail
 
 Add each account to your init file. =:pass= names an entry in the password

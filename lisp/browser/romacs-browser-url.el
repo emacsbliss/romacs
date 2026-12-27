@@ -321,5 +321,9 @@ searches the typed text unless a bookmark or history entry is chosen."
         (romacs-browser--candidate-url text)
         (romacs-browser-url-from-input text))))
 
+(defun romacs-browser--read-private-url ()
+  "Read a private URL or search outside the command's interactive arguments."
+  (romacs-browser-url-from-input (read-string "Open privately: " nil t)))
+
 (provide 'romacs-browser-url)
 ;;; romacs-browser-url.el ends here
