@@ -322,84 +322,78 @@ Populated by `tabulated-list-init-header'.")
                                             tabulated-list-sort-key tabulated-list-sort-button-map)))
     (if tabulated-list-use-header-line
         (setq header-line-format (list "" 'header-line-indent text))
-      (setq-local tabulated-list--header-string text))))
+      (setq-local tabulated-list--header-string (tabulated-list--literal-header text)))))
 
 (defun tabulated-list-header-string (columns padding key map)
   "Return the header for COLUMNS, with PADDING on the left.
 COLUMNS have the form of `tabulated-list-format', KEY that of
 `tabulated-list-sort-key'.  MAP handles clicks on sortable labels."
-  (let* ((tabulated-list-format columns)
-         (tabulated-list--near-rows (list (mapcar #'car columns)))
-         (x (max padding 0))
-         ;; Pointer events measure the plain text without display stretches.
+  (require 'romacs-truncate)
+  (let* ((x (max padding 0))
          (cursor x)
          (buttons `(help-echo "Click to sort by column"
                     mouse-face tabulated-list-header-hover keymap ,map))
-         (cols (list (propertize (make-string (max 1 x) ?\s) 'display
-                                 `(space :align-to (+ header-line-indent-width ,x))))))
+         ;; The alignment anchor precedes the table's own padding.
+         (cols (list (tabulated-list--header-space (1+ x) x))))
     (dotimes (n (length columns))
-      (let* ((col (aref columns n))
-             (width (nth 1 col))
-             (props (nthcdr 3 col))
-             (gap (or (plist-get props :pad-right) 1))
-             (right (plist-get props :right-align))
-             (space (and (< (1+ n) (length columns)) (if right width (tabulated-list--available-space width n))))
-             (label (tabulated-list--header-cell col x right space key buttons))
-             (size (string-width label))
-             (start (if right (+ x (- width size)) x)))
+      (pcase-let* ((col (aref columns n))
+                   (width (nth 1 col))
+                   (props (nthcdr 3 col))
+                   (gap (or (plist-get props :pad-right) 1))
+                   (right (plist-get props :right-align))
+                   (last (= (1+ n) (length columns)))
+                   (`(,label . ,size) (tabulated-list--header-cell col x right last key buttons))
+                   (start (if right (+ x (max 0 (- width size))) x)))
         (when (> start cursor)
-          (push (propertize (make-string (- start cursor) ?\s) 'display
-                            `(space :align-to (+ header-line-indent-width ,start))) cols))
+          (push (tabulated-list--header-space (- start cursor) start) cols))
+        ;; The zero-column alignment stretch is part of the first label.
+        (when (and (zerop n) (zerop start) (> size 0))
+          (add-text-properties 0 1 (text-properties-at 0 label) (car cols)))
         (push label cols)
         (setq cursor (+ (max start cursor) size)
               x (+ x width gap))
-        (when (and (>= gap 0) (or (not space) (> x cursor)))
-          (push (propertize (make-string (if space (- x cursor) 1) ?\s)
-                            'display `(space :align-to (+ header-line-indent-width ,x))
-                            'face 'fixed-pitch) cols)
+        (when (and (>= gap 0) (or last (> x cursor)))
+          (push (tabulated-list--header-space (if last 1 (- x cursor)) x) cols)
           (setq cursor x))))
-    (apply #'concat (nreverse cols))))
+    (let ((text (apply #'concat (nreverse cols))))
+      (if (string-search "%" text) (replace-regexp-in-string "%" "\\&\\&" text) text))))
 
-(defun tabulated-list--header-cell (col x right space key buttons)
-  "Fit COL's label at X, aligned RIGHT or left, within SPACE if given."
-  (let* ((label (car col)) (len (length label)) (width (nth 1 col))
-         (label (if (and space (>= len 3) (> len space))
-                    (truncate-string-to-width label space nil nil t)
-                  label)))
-    (tabulated-list--header-label
-     col label
-     (and space (or (< len 3) (and right (> (+ (string-width label) 2) width))))
-     (and right (- (+ x width) (string-width label))) key buttons)))
+(defun tabulated-list--literal-header (text)
+  "Decode doubled percent signs in TEXT, preserving the label's properties."
+  (if (string-search "%%" text) (replace-regexp-in-string "\\(%\\)%" "\\1" text) text))
 
-(defun tabulated-list--header-label (col label short right key button-props)
-  "COL's LABEL in the header line, with BUTTON-PROPS where COL sorts.
-The sorted column's label is followed by the sort indicator in a run of
-its own, unless SHORT, its label alone in the sorted face.  A
-right-aligned column's, whose label starts at column RIGHT, is led by
-it, a space where the column has room for one, and a space aligned to
-RIGHT, so the label ends where the column's cells do however wide the
-indicator's glyph draws, apart from it, never running into the next
-column."
-  (let ((name (car col)))
-    (cond
-     ((not (nth 2 col))
-      (propertize label 'tabulated-list-column-name name 'face 'tabulated-list-header))
-     ((equal name (car key))
-      (let* ((mark (if (cdr key)
-                       tabulated-list-gui-sort-indicator-desc
-                     tabulated-list-gui-sort-indicator-asc))
-             (indicator (cond (short "")
-                              (right (concat (string mark)
-                                             (and (<= (+ (string-width label) 3) (nth 1 col)) " ")
-                                             (propertize " " 'display `(space :align-to (+ header-line-indent-width ,right)))))
-                              (t (format " %c" mark))))
-             (indicator (apply #'propertize indicator 'face 'tabulated-list-sort-indicator
-                               'tabulated-list-column-name name button-props))
-             (label (apply #'propertize label 'face 'tabulated-list-header-sort
-                           'tabulated-list-column-name name button-props)))
-        (if right (concat indicator label) (concat label indicator))))
-     (t (apply #'propertize label 'face 'tabulated-list-header
-               'tabulated-list-column-name name button-props)))))
+(defun tabulated-list--header-space (count x)
+  "COUNT spaces to column X, in the grid font for pointer measurement."
+  (propertize (make-string count ?\s) 'display `(space :align-to (+ header-line-indent-width ,x))))
+
+(defun tabulated-list--header-cell (col x right last key buttons)
+  "The label for COL at X and its width, with the sort mark if it fits."
+  (let* ((name (car col))
+         (width (nth 1 col))
+         (text (tabulated-list--literal-header name))
+         (text (if last text (romacs-truncate text width)))
+         (sortable (nth 2 col))
+         (sorted (and sortable (equal name (car key))))
+         (props (append (list 'tabulated-list-column-name name) (and sortable buttons)))
+         (face (if sorted 'tabulated-list-header-sort 'tabulated-list-header))
+         (label (apply #'propertize text 'face face props))
+         (size (string-width label))
+         (room (- width size)))
+    (if (not sorted) (cons label size)
+      (let* ((mark (string (if (cdr key) tabulated-list-gui-sort-indicator-desc
+                             tabulated-list-gui-sort-indicator-asc)))
+             ;; A fallback font can draw the triangle two cells wide.
+             (cells (max (string-width mark)
+                         (round (string-pixel-width mark (current-buffer))
+                                (max 1 (string-pixel-width " " (current-buffer))))))
+             (spare (- room cells)))
+        (if (and (or right (not last)) (< spare 1)) (cons label size)
+          (let* ((sign (if right
+                           (concat mark (and (> spare 1) " ") (tabulated-list--header-space 1 (+ x room)))
+                         (concat " " mark)))
+                 (indicator (apply #'propertize sign 'face 'tabulated-list-sort-indicator props)))
+            (cons (if right (concat indicator label) (concat label indicator))
+                  (+ size cells (1- (length sign))))))))))
 
 (defun tabulated-list-print-fake-header ()
   "Insert a fake Tabulated List \"header line\" at the start of the buffer.
@@ -1004,6 +998,7 @@ this is the vector stored within it."
           (when-let* (((listp header-line-format))
                       (header (nth 2 header-line-format))
                       ((stringp header))
+                      (header (tabulated-list--literal-header header))
                       ((string-suffix-p header (car obj)))
                       (at (- (cdr obj) (- (length (car obj)) (length header))))
                       ((>= at 0)))
