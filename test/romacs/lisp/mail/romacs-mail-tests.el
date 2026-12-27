@@ -3216,13 +3216,13 @@ Why a row matched before its thread changed is not why it does now."
 ;; Red when a filter refused or an answer not drawn ends the list it was for, or
 ;; a quick RET leaves the daemon one more search to keep.
 (ert-deftest romacs-mail-search-goes-on-after-what-failed ()
-  (let ((places 0) (asked nil) (said nil))
+  (let ((rejected "one m ) (") (places 0) (asked nil) (said nil))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (if (not (equal method "search")) (romacs-mail-tests--default-handler method params id)
             (let ((query (gethash "query" params)))
               (push (list query (gethash "limit" params)) asked)
-              (if (string-search "(()" query)
+              (if (equal rejected query)
                   (romacs-agent-rpc-parse (format "{\"id\":%s,\"error\":{\"code\":1,\"message\":\"nothing after it\"}}" id))
                 (romacs-agent-rpc-result
                  id (romacs-agent-rpc-object
@@ -3249,13 +3249,13 @@ Why a row matched before its thread changed is not why it does now."
             ;; Narrowed by what is not whole: the list says so and stays, all of it.
             (romacs-mail-search--run "one m" nil t)
             (idle)
-            (romacs-mail-search--run "one m (()" "(" t)
+            (romacs-mail-search--run rejected "(" t)
             (idle)
             (setq asked nil)
             (romacs-mail-search-filter "(")
             (should (romacs-mail-tests--wait (lambda () (cdr asked))))
             (idle)
-            (should (equal (nreverse asked) '(("one m (()" nil) ("one m" nil))))
+            (should (equal (nreverse asked) `((,rejected nil) ("one m" nil))))
             (should (equal said '("Search error: nothing after it")))
             (should (equal (rows) '("one m" (1))))
             (should-not (romacs-mail-search-filtered-p)))
