@@ -244,10 +244,11 @@ MARK is the bar of a row in a card, or whether another is outlined."
 ;; Defect: a name that is cut and said nowhere.
 (ert-deftest romacs-page-says-all-of-a-name-it-cuts ()
   (let ((name (make-string 50 ?a)))
-    (romacs-page-tests--with (list (romacs-page-tests--chips name "ash"))
-      (romacs-page-goto 'trees name)
-      (should (equal (nth 2 (car (romacs-page-items))) (concat (make-string 39 ?a) "…")))
-      (should (equal (get-text-property (point) 'help-echo) name)))))
+    (pcase-dolist (`(,help . ,said) `((nil . ,name) ("7 leaves" . ,(concat name " · 7 leaves"))))
+      (romacs-page-tests--with (list (romacs-page-section 'trees nil 'chips (list (romacs-page-item 1 name :help help))))
+        (romacs-page-goto 'trees 1)
+        (should (equal (nth 2 (car (romacs-page-items))) (concat (make-string 39 ?a) "…")))
+        (should (equal (get-text-property (point) 'help-echo) said))))))
 
 ;;;; Places and what is selected
 

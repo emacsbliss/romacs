@@ -6,15 +6,16 @@ use romacs_display_protocol::frame_glyphs::TextBlock;
 /// The glyphs of a window with the page, `(CHAR LEFT TOP RIGHT BOTTOM)`, and its boxes.
 type Shown = (Vec<(char, [f32; 4])>, Vec<TextBlock>);
 
-/// A page of more chips than a line of its buffer has, in the frame's one window.
+/// A page of more chips than are one line of its buffer, all in sight in the
+/// frame's one window: it has lines of 64.
 fn chips() -> Hosted {
-    let mut h = hosted_with(Some((1212, 1400)));
+    let mut h = hosted_with(Some((1212, 4800)));
     h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
     assert!(h.vm.open_display());
     h.eval(r#"(progn (require 'romacs-page) (delete-other-windows) (romacs-page-mode)
       (setq mode-line-format nil romacs-page-draw-function (lambda ()
         (romacs-page-show (list (romacs-page-section 'tags nil 'chips
-          (mapcar (lambda (n) (romacs-page-item n (format "x%dx" (* n n n)) :note "xx")) (number-sequence 1 90)))))))
+          (mapcar (lambda (n) (romacs-page-item n (format "x%dx" (mod (* n n n) 99991)) :note "xx")) (number-sequence 1 330)))))))
       (funcall romacs-page-draw-function))"#);
     h
 }
@@ -63,7 +64,7 @@ fn chips_have_the_scale_s_room_on_all_sides_selected_or_not() {
                 // The selection is a box of its own over the chip's.
                 let (selection, chips): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.selected.is_some());
                 let bounds: Vec<_> = chips.iter().map(|block| block.bounds).collect();
-                assert_eq!(bounds.len(), 90, "{arrange} {zoom}: every chip is one piece");
+                assert_eq!(bounds.len(), 330, "{arrange} {zoom}: every chip is one piece");
                 assert_eq!(selection.iter().map(|block| block.bounds).collect::<Vec<_>>(), [bounds[at - 1]], "{arrange} {zoom}: chip {at}");
                 for block in &chips {
                     let room = room(block, &glyphs);

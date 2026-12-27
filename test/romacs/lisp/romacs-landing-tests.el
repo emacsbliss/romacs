@@ -301,6 +301,30 @@
        (should (eq (get-text-property (point) 'romacs-page-action)
                    'project-switch-project))))))
 
+;; Defect: another picture as another pane is selected, whose lines wrap otherwise.
+(ert-deftest romacs-landing-fits-its-picture-to-every-pane ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let* ((first (selected-window)) (second (split-window-right)) (high (list second)))
+       (cl-letf (((symbol-function 'window-text-pixel-size) (lambda (window &rest _) (cons 10 (if (memq window high) 9000 -9000)))))
+         (dolist (window (list first second))
+           (select-window window)
+           (setq romacs-landing--low nil)
+           (romacs-landing--draw)
+           (should romacs-landing--low))
+         (setq high nil)
+         (romacs-landing--draw)
+         (should-not romacs-landing--low))))))
+
+;; Defect: a key cut off with the end of a long name.
+(ert-deftest romacs-landing-keeps-the-key-of-a-long-name-whole ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (local-set-key (kbd "C-c C-x C-l") #'forward-word)
+     (push (list nil 'forward-word (make-string 60 ?a) 'live 'romacs-ui-hue-3) romacs-landing--pins)
+     (romacs-landing--draw)
+     (should (string-match-p "a… C-c C-x C-l" (buffer-string))))))
+
 ;; Defects: point taken to the start of its button, or to another button of the
 ;; same command, when the page is drawn anew.
 (ert-deftest romacs-landing-keeps-each-panes-place-through-a-zoom ()

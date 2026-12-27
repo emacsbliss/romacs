@@ -89,8 +89,11 @@
   (pcase-let ((`(,_ ,_ ,_ ,icon ,face) entry)) (romacs-icon icon face)))
 
 (defun romacs-landing--name (entry)
-  "The name of the shortcut ENTRY.  A command added may have a long one."
-  (propertize (truncate-string-to-width (nth 2 entry) 30 nil nil "…") 'face 'romacs-landing-name))
+  "The name of the shortcut ENTRY.  A command added may have a long one, which
+is cut to leave its key whole."
+  (let ((key (string-width (or (romacs-landing--key (cadr entry)) ""))))
+    (propertize (truncate-string-to-width (nth 2 entry) (max 1 (min 30 (- romacs-page-chip-columns 1 key))) nil nil "…")
+                'face 'romacs-landing-name)))
 
 (defun romacs-landing--spare (entry width)
   "The pixels a shortcut for ENTRY with a text of WIDTH has before its key."
@@ -293,12 +296,13 @@ AIR pixels are over it."
   "The pixels between the texts of a page HEIGHT pixels high."
   (romacs-ui-space (if (romacs-landing--tall-p height) 'l 'm)))
 
-(defun romacs-landing--fit (room height)
-  "Show the low panorama if the page, ROOM wide, is higher than HEIGHT with the
-whole one."
-  (let* ((air (romacs-landing--air height)) (end (or romacs-landing--end (point-max)))
-         (rest (cdr (window-text-pixel-size nil (next-single-property-change (point-min) 'romacs-page-section nil end) end)))
-         (low (> (+ air (romacs-landing--panorama-height room nil) rest) height)))
+(defun romacs-landing--fit (windows room air)
+  "Show the low panorama if the page is higher than any of WINDOWS with the
+whole one, ROOM wide and AIR pixels under the top."
+  (let* ((end (or romacs-landing--end (point-max))) (rest (next-single-property-change (point-min) 'romacs-page-section nil end))
+         (whole (+ air (romacs-landing--panorama-height room nil)))
+         ;; Lines wrap in each as its own width has them.
+         (low (and (seq-some (lambda (window) (> (+ whole (cdr (window-text-pixel-size window rest end))) (window-body-height window t))) windows) t)))
     (unless (eq low romacs-landing--low)
       (setq romacs-landing--low low)
       (romacs-page-replace (romacs-landing--illustration room air)))))
@@ -424,7 +428,7 @@ whole one."
              (room (max 1 (- width (* 2 (romacs-ui-space 'l))))))
         (setq-local line-spacing (if (romacs-landing--tall-p height) 0.22 0))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
-        (romacs-landing--fit room height)
+        (romacs-landing--fit windows room (romacs-landing--air height))
         (unless romacs-landing--end (romacs-landing--run-hook))
         (setq romacs-landing--drawn (list windows romacs-editing-style (romacs-key-hint-generation)))))))
 

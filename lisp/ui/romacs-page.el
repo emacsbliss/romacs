@@ -64,7 +64,7 @@ is of.  Chips are as many to a row as fit, or ACROSS at the most."
 
 ;;;; How it is drawn
 
-(defconst romacs-page--name-columns 40 "The most columns of a chip's text.")
+(defconst romacs-page-chip-columns 40 "The most columns of a chip's text.")
 (defconst romacs-page--one-line '(320 . 8192)
   "The most chips and bytes of a section that is one line of the buffer.")
 (defconst romacs-page--many-lines '(64 . 4096)
@@ -157,12 +157,13 @@ Their keys are in one column, after the longest name."
             items)))
 
 (defun romacs-page--cut (item)
-  "ITEM, or one that says as much of its text as a chip has and all in its help."
-  (let ((text (romacs-page-item-text item)))
-    (if (<= (string-width text) romacs-page--name-columns) item
+  "ITEM, or one that says as much of its text as a chip has, and all of it before
+its help."
+  (let ((text (romacs-page-item-text item)) (help (romacs-page-item-help item)))
+    (if (<= (string-width text) romacs-page-chip-columns) item
       (let ((cut (copy-sequence item)))
-        (setf (romacs-page-item-text cut) (truncate-string-to-width text romacs-page--name-columns nil nil "…")
-              (romacs-page-item-help cut) (or (romacs-page-item-help item) (substring-no-properties text)))
+        (setf (romacs-page-item-text cut) (truncate-string-to-width text romacs-page-chip-columns nil nil "…")
+              (romacs-page-item-help cut) (concat (substring-no-properties text) (and help (concat " · " help))))
         cut))))
 
 (defun romacs-page--chip (item)
