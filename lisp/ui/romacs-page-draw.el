@@ -29,7 +29,8 @@ and nil for something to read.  ICON is a text before it, NOTE a quiet one
 after it, KEY the keys that open it too and HELP what the mouse is told.
 PROGRESS, 0.0 to 1.0, is how far a card's is.  PICTURE is for a card to show
 beside its text, and not drawn yet.
-TONE is `strong' for what waits, `accent' or nil.  STATE is `running' or
+TONE is `strong' for what waits, `accent', `tint' (accent without a chip's
+outline) or nil.  STATE is `running' or
 `failed', and its NOTE says which, or `pending' for what is not known yet: a
 dash is in the place of NOTE, the last that was known, then."
   id text action icon note tone state key help progress picture)
@@ -72,7 +73,7 @@ much as the lines in sight are long, and those are shorter.")
     (concat (if (member icon '(nil "")) "" (concat icon " "))
             (propertize (romacs-page--styled (romacs-page-item-text item)
                                              (pcase (or (romacs-page-item-tone item) tone)
-                                               ('strong 'bold) ('accent '(bold romacs-ui-accent))))
+                                               ('strong 'bold) ((or 'accent 'tint) '(bold romacs-ui-accent))))
                         'romacs-page-part 'text))))
 
 (defun romacs-page--state (item)
@@ -152,12 +153,13 @@ before its help."
 
 (defun romacs-page--chip (item)
   "ITEM as a chip: a plain text if only to read."
-  (let* ((note (romacs-page--note item)) (accent (eq (romacs-page-item-tone item) 'accent))
+  (let* ((note (romacs-page--note item)) (tone (romacs-page-item-tone item))
          (text (concat (romacs-page--title item) (if (string-empty-p note) "" (concat " " note)))))
     (cond ((romacs-page-item-action item)
            (propertize (romacs-page--live text item)
-                       ;; Its fill alone may be all but the page's own colour.
-                       'romacs-block (romacs-ui-item-chip (romacs-page-item-id item) (romacs-ui-surface-face (and accent 'accent)) accent)
+                       'romacs-block (romacs-ui-item-chip (romacs-page-item-id item)
+                                                         (romacs-ui-surface-face (and (memq tone '(accent tint)) 'accent))
+                                                         (eq tone 'accent))
                        'romacs-page-stop 'chip))
           ;; It is in the place of a row of chips, and as high.
           ((eq (romacs-page-item-state item) 'pending) (romacs-ui-block text :pad (cons 0 (romacs-ui-space 'xs))))
@@ -202,7 +204,8 @@ reaches the edge."
 rest, and the light at its edge is not to be the only sign."
   (if-let* ((progress (romacs-page-item-progress item)))
       (let ((far (copy-sequence item)) (note (romacs-page-item-note item)))
-        (setf (romacs-page-item-note far) (concat (format "%d%%" (floor (* 100 progress))) (and note " · ") note))
+        (setf (romacs-page-item-note far) (concat (format "%d%%" (floor (+ (* 100 progress) 1e-9)))
+                                                  (and note (not (string-empty-p note)) " · ") note))
         far)
     item))
 

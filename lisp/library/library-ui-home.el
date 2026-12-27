@@ -37,7 +37,7 @@
   "What Home shows of the Library now, a plist."
   (cl-flet ((named (counts) (seq-filter #'car counts)))
     (let ((types (library-count-by 'type)))
-      (list :total (apply #'+ (mapcar #'cdr types)) :types (named types)
+      (list :total (apply #'+ (mapcar #'cdr types)) :types (library-ui-home--as-shown (named types) (mapcar #'car library-types))
             :sources (named (library-count-by 'source))
             :tags (named (library-count-by 'tag nil library-ui-home--tags))
             :tag-count (library-count-values 'tag)
@@ -54,10 +54,10 @@
           (seq-remove (lambda (counted) (member (car counted) names)) counts)))
 
 (defun library-ui-home-as-shown (facts items)
-  "FACTS with the names in the order of ITEMS, `romacs-page-items''s of Home.
+  "FACTS with subjects and sources in the order of Home's ITEMS.
 A new one comes after them: nothing moves as a count changes.  Nor does a tag
 leave that others have come to be more used than."
-  (cl-loop for (fact key) in '((:types types) (:tags tags) (:sources sources))
+  (cl-loop for (fact key) in '((:tags tags) (:sources sources))
            for names = (library-ui-home--shown key items) for counts = (plist-get facts fact)
            for unread = (and (eq key 'tags) (seq-remove (lambda (name) (assoc name counts)) names))
            do (setq facts (plist-put facts fact (library-ui-home--as-shown (append counts (library-count-tagged unread)) names)))
@@ -122,10 +122,9 @@ places of the COUNT there are, or nil without any.  FIELD and HELP are
   "A search to type, of a type and a short tag that FACTS has."
   (let ((type (caar (plist-get facts :types)))
         (tag (seq-find (lambda (tag) (<= (string-width tag) library-ui--short-tag)) (mapcar #'car (plist-get facts :tags)))))
-    (mapconcat #'library-ui-search-field
-               (delq nil (list (and type (library-query-term "type" (symbol-name type)))
-                               (and tag (library-query-term "tag" tag)) "…"))
-               " ")))
+    (string-join (delq nil (list (and type (library-query-term "type" (symbol-name type)))
+                                 (and tag (library-query-term "tag" tag)) "…"))
+                 " ")))
 
 (defun library-ui-home-page (facts)
   "The sections of Home, of FACTS, `library-ui-home-read''s."
@@ -137,7 +136,7 @@ places of the COUNT there are, or nil without any.  FIELD and HELP are
                                                        :note (and (library-refreshing-p) "looking at your folders…")))))
      (if (= total 0) (library-ui-home--empty)
        (romacs-page-section 'types nil 'chips
-                            (cons (romacs-page-item '(type) "All" :note (romacs-grouped total) :tone 'accent :help "Show all items")
+                            (cons (romacs-page-item '(type) "All" :note (romacs-grouped total) :tone 'tint :help "Show all items")
                                   (mapcar #'library-ui-home--type types))))
      (and items (romacs-page-section 'continue "Continue" 'cards (mapcar #'library-ui-home--card items)
                                      :note (number-to-string (length items))))

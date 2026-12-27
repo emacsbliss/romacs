@@ -219,6 +219,11 @@ is written all the same, and stays so."
         (when (or (not key) (romacs-page-shown-p))
           (let ((at (if key (romacs-page--section key) (cons (point-min) (or end (point-max))))))
             (unless at (error "The page has no section %S" key))
+            ;; A tile needs a newline between rows, but none after the last
+            ;; one at EOF.  Otherwise line numbers show an extra empty row.
+            (when-let* (((= (cdr at) (point-max))) (tail (last texts)) (tile (car tail))
+                        ((get-text-property 0 'romacs-tiles tile)) ((> (length tile) 1)))
+              (setcar tail (substring tile 0 -1)))
             (romacs-page--change-at (car at) (cdr at) texts))))
     (romacs-list-highlight)))
 

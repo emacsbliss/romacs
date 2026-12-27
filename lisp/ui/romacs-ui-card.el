@@ -297,7 +297,7 @@ nothing moves."
 ;;;; Tiles, which each window has as many of side by side as it has room for
 
 (defconst romacs-ui-tile-kinds
-  '((card :columns 28 :most 3 :rows 2 :sides l :ends m :gap m) (link :columns 21 :most 5 :rows 1 :sides s :ends none :gap xs))
+  '((card :columns 34 :most 3 :rows 2 :sides l :ends m :gap m) (link :columns 21 :most 5 :rows 1 :sides s :ends none :gap s))
   "What tiles there are: the least columns of one, the most side by side, its
 rows, the space beside its text and over and under that, and the one between.")
 
@@ -309,7 +309,7 @@ rows, the space beside its text and over and under that, and the one between.")
   (pcase-let* (((map :columns :most :rows :sides :ends :gap) (alist-get kind romacs-ui-tile-kinds))
                (look (list :min columns :max most :gap (romacs-ui-space gap) :rows rows
                            :pad (cons (romacs-ui-space sides) (romacs-ui-space ends)))))
-    (with-memoization (gethash (cons id look) romacs-ui-tiles--runs) look)))
+    (with-memoization (gethash (list id look (romacs-ui-tiles-margin kind)) romacs-ui-tiles--runs) look)))
 
 (defun romacs-ui-tiles-margin (kind)
   "The pixels beside a page's tiles of KIND: a card's edge is where the other

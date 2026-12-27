@@ -1051,6 +1051,14 @@ cursor is on."
         (romacs--run-window-change-functions))
       (should (equal (list reads (car (romacs-page-selected-name))) '(1 continue))))))
 
+(ert-deftest library-ui-home-type-targets-follow-library-types ()
+  (library-ui-tests--with (append (library-ui-tests--books 1)
+                                  '(("demo:a" "A" :type film) ("demo:b" "B" :type film)))
+    (should (equal (library-ui-home--shown 'types (romacs-page-items)) '(book film)))
+    (library-ui-tests--add '(("demo:c" "C" :type course)))
+    (run-hooks 'library-refresh-hook)
+    (should (equal (library-ui-home--shown 'types (romacs-page-items)) '(book course film)))))
+
 ;; Defects: a count that changes moves the names after it, under the eye; or
 ;; Home, opened again, is still in the order of before.
 (ert-deftest library-ui-home-keeps-its-order-while-shown ()

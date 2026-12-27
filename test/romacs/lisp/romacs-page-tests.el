@@ -111,6 +111,24 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (romacs--run-window-change-functions)
       (should (equal (romacs-page-selected-name) '(cards 2))))))
 
+(ert-deftest romacs-page-cards-truncate-only-fractional-percentages ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'cards '(1 "" 0.29) '(2 nil 0.57) '(3 nil 0.58) '(4 nil 0.299)))
+    (should (string-search "Path 1 29%\nPath 2 57%\nPath 3 58%\nPath 4 29%" (buffer-string)))))
+
+(ert-deftest romacs-page-link-margin-follows-fractional-zoom ()
+  (let ((links (list (romacs-page-tests--tiles 'links '(1 "1")))))
+    (romacs-page-tests--with links
+      (let ((romacs-ui-spaces (cons '(l . 17) romacs-ui-spaces)))
+        (romacs-page-show links)
+        (let ((box (get-text-property (romacs-page-goto 'links 1) 'romacs-block)))
+          (should (= (car (plist-get (cdr box) :pad)) (romacs-ui-tiles-margin 'link))))))))
+
+(ert-deftest romacs-page-last-tile-ends-the-page ()
+  (romacs-page-tests--with (list (romacs-page-section 'links nil 'links (list (romacs-page-item 1 "One") (romacs-page-item 2 "Two"))))
+    (romacs-page-last)
+    (should (equal (romacs-page-selected-name) '(links 2)))
+    (should (eq (char-before (point-max)) ?o))))
+
 ;;;; What is written
 
 ;; Defect: a layout for one window, the narrowest or the first found.
