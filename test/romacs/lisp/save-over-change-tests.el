@@ -60,4 +60,31 @@
           (with-temp-buffer (insert-file-contents file) (should (equal "disk" (buffer-string)))))
       (delete-directory dir t))))
 
+(ert-deftest save-over-change-refused-rename-cleans-up ()
+  "A directory at the destination must not leave the staged text beside it."
+  (let* ((dir (make-temp-file "strict" t)) (file (expand-file-name "file" dir))
+         (old (concat file ".old")) (rename (symbol-function 'rename-file))
+         (make-backup-files nil))
+    (unwind-protect
+        (progn
+          (write-region "disk" nil file nil 'silent)
+          (with-current-buffer (find-file-noselect file)
+            (setq-local file-precious-flag 'require-rename)
+            (insert "edit")
+            (cl-letf (((symbol-function 'rename-file)
+                       (lambda (from to &optional overwrite)
+                         (when (equal to file)
+                           (funcall rename file old)
+                           (make-directory file))
+                         (funcall rename from to overwrite))))
+              (should-error (save-buffer) :type 'file-error))
+            (should (buffer-modified-p))
+            (should (equal "editdisk" (buffer-string)))
+            (set-buffer-modified-p nil)
+            (kill-buffer))
+          (should (file-directory-p file))
+          (with-temp-buffer (insert-file-contents old) (should (equal "disk" (buffer-string))))
+          (should-not (directory-files dir nil "\\`file\\.tmp")))
+      (delete-directory dir t))))
+
 ;;; save-over-change-tests.el ends here

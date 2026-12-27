@@ -66,6 +66,30 @@ it was dropped instead."
   "RECORD's carried text from BLOBS, or nil when the file holds it."
   (and (plist-get record :blob) (aref blobs (plist-get record :blob))))
 
+(defun warm-restart--archive-warning (record blobs)
+  "Why RECORD carries a listing in BLOBS that must never visit its archive.
+Older tar buffers lost the hidden data.  Archive mode prepends its listing
+to the data.  An earlier failed restore may have lost the mode itself."
+  (when (and (eq (plist-get record :strategy) 'file) (plist-get record :blob)
+             (not (plist-get record :file-view)))
+    (let ((mode (plist-get record :mode)) (file (plist-get record :file))
+          (text (warm-restart--carried-text record blobs)))
+      (cond
+       ;; A rollback can leave the actual tar bytes in tar-mode.  Toggling
+       ;; multibyte characters can also make either listing unibyte.  A tar
+       ;; listing lacks the NUL padding of the archive itself.
+       ((and (or (eq mode 'tar-mode)
+                 (and (eq mode 'fundamental-mode)
+                      (string-match-p (rx "." (or "tgz" "tbz" "tbz2" "txz" "tzst"
+                                                  (seq "tar" (? "." (+ alnum)))) eos) file)
+                      (or (string-empty-p text)
+                          (string-match-p (rx bos (any " *D") nonl (= 9 (any "-rwxstST")) " ") text))))
+             (or (not (plist-get record :unibyte)) (not (string-search "\0" text))))
+        "Only the listing of the edited archive was recovered. The archive on disk is untouched")
+       ((or (eq mode 'archive-mode)
+            (and (eq mode 'fundamental-mode) (string-match-p "\\`M .*Filename\n- --" text)))
+        "Recovered the listing and archive data together. The archive on disk is untouched")))))
+
 (defun warm-restart--verify (records buffers &optional text)
   "Problems where a buffer restored from RECORDS is gone again, or, with
 TEXT, no longer has the text it came back with."

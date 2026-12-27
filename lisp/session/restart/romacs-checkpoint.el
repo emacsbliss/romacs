@@ -49,6 +49,7 @@
 (require 'warm-restart-text)
 (require 'romacs-quantity)
 
+(declare-function warm-restart--put-copy "warm-restart-buffer" (record text &optional header))
 (declare-function warm-restart--restore-one "warm-restart-buffer" (record blobs buffers))
 (declare-function warm-restart--rescued-text "warm-restart-buffer" (record blobs condition))
 (declare-function warm-restart--handler "warm-restart-capture" ())
@@ -381,15 +382,7 @@ Register it in BUFFERS for verification and return the result of ACTION."
     (if (not text)
         (list :buffer name :action action :lost t)
       (with-current-buffer (generate-new-buffer (format "%s (recovered)" name))
-        (warm-restart--put-text text (plist-get record :unibyte))
-        (setq default-directory (or (plist-get record :directory) default-directory))
-        (if (plist-get record :member)
-            (warm-restart--offer-member)
-          (setq-local header-line-format (romacs-checkpoint--beside-header action record))
-          (setq-local buffer-offer-save t))
-        (warm-restart--take-id (plist-get record :id))
-        (warm-restart--hold record)
-        (set-buffer-modified-p t)
+        (warm-restart--put-copy record text (romacs-checkpoint--beside-header action record))
         (goto-char (max (point-min) (min (or (plist-get record :point) 1) (point-max))))
         (puthash (plist-get record :id) (current-buffer) buffers)
         (list :buffer name :action action :into (buffer-name) :conflict (eq action 'conflict-beside))))))
@@ -409,7 +402,8 @@ when no buffer holds its text."
 
 (defun romacs-checkpoint--recover-record (record blobs buffers)
   "Recover RECORD with BLOBS into BUFFERS; its result plist."
-  (let ((action (romacs-checkpoint--record-action record)))
+  (let ((action (if (warm-restart--archive-warning record blobs) 'listing-beside
+                  (romacs-checkpoint--record-action record))))
     (pcase action
       ('unreadable
        (let ((result (romacs-checkpoint--beside record blobs buffers 'conflict-beside)))
