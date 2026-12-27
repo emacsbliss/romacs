@@ -49,7 +49,7 @@ fn private_request(page: u64, url: &str) -> Request {
     Request::OpenPrivate { page, url: url.into(), viewport: viewport(), hidden: false, load: 1 }
 }
 
-fn open_private(session: &mut Session, page: u64, url: &str) {
+pub(super) fn open_private(session: &mut Session, page: u64, url: &str) {
     session.send(&private_request(page, url));
     session.wait_for_load(page, 1);
 }
