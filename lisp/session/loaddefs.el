@@ -28766,8 +28766,8 @@ current buffer, or nil to discard output.
 DESTINATION can also have the form (REAL-BUFFER STDERR-FILE); in that
 case, REAL-BUFFER says what to do with standard output, as above, while
 STDERR-FILE says what to do with standard error in the child.
-STDERR-FILE may only be nil which means to discard standard error
-output or t which means to mix it with standard output.
+STDERR-FILE nil discards standard error, t mixes it with standard output.
+With OKSTATUS `async', it may also be a pipe process to receive it.
 If the destination for standard output is a buffer that is not the
 current buffer, set up the buffer properly and erase it.
 
