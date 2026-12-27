@@ -27,13 +27,12 @@ type Entries<V> = FxHashMap<usize, Entry<V>>;
 fn prune<V>(cache: &mut Entries<V>) {
     cache.retain(|_, entry| entry.branch.is_live());
     let target = MAX_ENTRIES * 7 / 8;
-    // Include a few sizes so old paths don't crowd out every small sample.
-    let mut limit = 5 * MIN_RUNS;
-    while cache.len() > target {
-        let excess = cache.len() - target;
-        cache.extract_if(|_, entry| entry.branch.count() < limit).take(excess).for_each(drop);
-        limit *= 2;
-    }
+    // Don't protect large branches indefinitely. With many snapshots,
+    // old paths alone can fill the cache.
+    let excess = cache.len().saturating_sub(target);
+    cache.extract_if(|_, entry| entry.branch.count() < 5 * MIN_RUNS).take(excess).for_each(drop);
+    let remaining = cache.len().saturating_sub(target);
+    cache.extract_if(|_, _| true).take(remaining).for_each(drop);
 }
 
 /// Disposable evidence for a reader of property runs. Neither a mapped
