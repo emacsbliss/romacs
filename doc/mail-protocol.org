@@ -431,7 +431,8 @@ without the capability =sent_copy_error= answers that with an error, so
 Lisp takes any error of its =send= for =unconfirmed=.  Errors: =kind=
 =refused= (recipient allowlist, below), =auth=, =network=, =smtp=, and
 =unconfirmed= when the whole message went out and no answer came: it may
-have been sent, as it may when the socket closes before the reply.
+have been sent, as it may when the socket closes before the reply or the
+daemon fails on it.
 
 ** sync ={account, dry_run}=
 → ={}= at once; the sync runs in the background.  No =account=: all.

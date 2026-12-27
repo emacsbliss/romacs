@@ -43,11 +43,14 @@ mod identity;
 mod parts;
 mod rescan;
 mod retire;
+pub(crate) mod unfinished;
 mod waiting;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod seen_tests;
+#[cfg(test)]
+mod unfinished_tests;
 mod writer;
 
 const TREE_PAYLOAD: usize = MAX_LINE_BYTES - 4096;
@@ -198,7 +201,7 @@ impl SharedState {
             .map_err(|_| writer_unavailable())?;
         result
             .recv()
-            .map_err(|_| MailError::Internal("writer dropped reply".into()))?
+            .map_err(|_| unfinished::error(""))?
     }
 
     fn config(&self) -> MailConfig {
@@ -469,7 +472,7 @@ impl Client {
                 }
             };
             let connected = match request {
-                Ok(req) => self.dispatch(req),
+                Ok(req) => self.answer(req),
                 Err(err) => reply(&self.out, &Value::Null, Err(err)),
             };
             if !connected {
@@ -527,7 +530,8 @@ impl Client {
         let mut jobs = self.jobs.borrow_mut();
         jobs.retain(|job| !job.is_finished());
         jobs.push(thread::spawn(move || {
-            reply(&out, &req.id, handler(&req.params, &shared));
+            let result = unfinished::survive(|| handler(&req.params, &shared));
+            reply(&out, &req.id, result.unwrap_or_else(|| Err(unfinished::error(&req.method))));
         }));
         true
     }
@@ -664,7 +668,8 @@ fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError>
         .map_err(|e| MailError::Invalid(format!("cannot read message {}: {e}", spool.display())))?;
     let receipt = send_message(&account, &raw)?;
     let sent = shared.sync.sent_folder(&cfg.root, &account);
-    let copied = keep_sent_copy(&cfg, &account, sent, &raw, shared);
+    let copied = unfinished::survive(|| keep_sent_copy(&cfg, &account, sent, &raw, shared))
+        .unwrap_or_else(|| Err(unfinished::error("")));
     Ok(accepted(receipt.message_id, copied, spool))
 }
 

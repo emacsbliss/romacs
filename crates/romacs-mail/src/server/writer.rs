@@ -1,6 +1,6 @@
 //! The daemon's only writable connection, search slots and Maildir rescan schedule.
 
-use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan};
+use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan, unfinished};
 use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
 use crate::db::search::{drop_search_result, execute_search};
@@ -38,8 +38,7 @@ impl Writer {
         while !self.shared.shutdown.load(Ordering::SeqCst) {
             let wait = interval.saturating_sub(last_rescan.elapsed());
             if wait.is_zero() {
-                self.rescan(true);
-                self.shared.find.retry_book(&self.shared.paths.index_path);
+                self.pass();
                 last_rescan = Instant::now();
                 continue;
             }
@@ -49,7 +48,10 @@ impl Writer {
                 Ok(cmd) => {
                     let rescanned =
                         matches!(cmd, WriteCmd::TriggerIndex | WriteCmd::Configure { .. });
-                    self.apply(cmd);
+                    let searches = matches!(cmd, WriteCmd::MaterializeSearch(_) | WriteCmd::DropSearch(_));
+                    if !self.survives(|writer| writer.apply(cmd)) && !searches {
+                        self.index_failure.get_or_insert_default();
+                    }
                     if rescanned {
                         last_rescan = Instant::now();
                     }
@@ -57,6 +59,33 @@ impl Writer {
             }
         }
         drop(rx); // Disconnect senders before closing SQLite.
+    }
+
+    /// Whether `work` ended without a panic, which costs what it was asked for
+    /// and no more: the database has its last commit.  The index in memory can
+    /// lack that, as after an error, or be no index, and then the daemon ends.
+    fn survives(&mut self, work: impl FnOnce(&mut Self)) -> bool {
+        let whole = unfinished::survive(|| work(self)).is_some();
+        if !whole {
+            self.shared.index_status().indexing = None;
+        }
+        if self.shared.fast_index.is_poisoned() {
+            self.shared.retirement.begin();
+        }
+        whole
+    }
+
+    /// The regular pass, for which nobody waits: say once that it fails.
+    fn pass(&mut self) {
+        let whole = self.survives(|writer| {
+            writer.rescan(true);
+            writer.shared.find.retry_book(&writer.shared.paths.index_path);
+        });
+        let why = unfinished::error("").to_string();
+        if !whole && self.index_failure.as_ref() != Some(&why) {
+            self.shared.emit_failed("index", &why);
+            self.index_failure = Some(why);
+        }
     }
 
     fn rescan(&mut self, quiet: bool) {
@@ -130,6 +159,8 @@ impl Writer {
         };
         let result = lock::read(&self.shared.fast_index)
             .and_then(|index| apply_tags(&mut self.conn, &index, &edit));
+        #[cfg(test)]
+        assert!(!cmd.add.iter().any(|tag| tag == unfinished::PLANTED));
         match result {
             Ok(tags) => {
                 // Tags add no message and no thread: the counts stay.

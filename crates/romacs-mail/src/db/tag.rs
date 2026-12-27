@@ -160,6 +160,8 @@ fn change_tags(
     for &tid in &thread_list {
         refresh_one_thread(&tx, tid)?;
     }
+    #[cfg(test)]
+    assert!(!remove.iter().any(|tag| tag == crate::server::unfinished::PLANTED));
     tx.commit()?;
     renames.keep();
 

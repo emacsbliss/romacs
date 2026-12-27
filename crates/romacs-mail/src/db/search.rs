@@ -14,6 +14,8 @@ use rusqlite::{Connection, types::Value};
 /// # Errors
 /// Returns `MailError::Query` on a bad query, `MailError::Db` on `SQLite` failure.
 pub fn parse_for(conn: &Connection, query: &str, clock: Clock) -> Result<Expr, MailError> {
+    #[cfg(test)]
+    assert!(!query.contains(crate::server::unfinished::PLANTED));
     let expr = parse_query(query)?;
     for leaf in expr.leaves() {
         if let Expr::Term(Term::Date(spec)) = leaf {

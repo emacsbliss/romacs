@@ -42,9 +42,14 @@ impl Retirement {
         let other = theirs.is_some() && self.program.is_some() && theirs != self.program;
         let retire = other || params["retire"] == true;
         if retire {
-            let _ = self.begin.send(());
+            self.begin();
         }
         retire
+    }
+
+    /// Have the daemon give way to a new one, which the editor then starts.
+    pub(super) fn begin(&self) {
+        let _ = self.begin.send(());
     }
 }
 

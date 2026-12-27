@@ -170,7 +170,7 @@ fn sync_commit_waits_for_its_writer_and_reports_a_lost_reply() {
     assert!(host.upgrade().is_some(), "in-flight commit lost its host");
     drop(request);
     let error = account.join().unwrap().unwrap_err();
-    assert_eq!(error.to_string(), "writer dropped reply");
+    assert_eq!(error.to_string(), super::unfinished::error("").to_string());
     assert!(host.upgrade().is_none());
 }
 

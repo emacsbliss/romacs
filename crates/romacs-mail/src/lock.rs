@@ -10,9 +10,9 @@ pub(crate) fn hold<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The index in memory changes in many steps, and one cut short is no index:
-/// nothing answers from it any more.
+/// nothing answers from it any more, and the writer has the daemon end.
 fn broken<T>(_: PoisonError<T>) -> MailError {
-    MailError::Internal("index lock poisoned".into())
+    MailError::Internal("internal error in the mail helper: it starts again".into())
 }
 
 pub(crate) fn read(index: &RwLock<FastIndex>) -> Result<RwLockReadGuard<'_, FastIndex>, MailError> {
