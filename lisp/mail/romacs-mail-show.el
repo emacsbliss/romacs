@@ -270,12 +270,17 @@ Return nil once it is."
 
 (defun romacs-mail-show--open (thread &optional one)
   "Have this buffer be of THREAD, or of its message ONE: neither is read yet."
-  (romacs-mail-point-reset)
+  (if one (romacs-mail-point-drawn) (romacs-mail-point-reset))
   (romacs-mail-show--swap
    (propertize (if one "Loading message...\n" "Loading thread...\n") 'face 'romacs-mail-muted)
    (romacs-mail-show--header-line "(no subject)" (romacs-mail-show--window-width))
    `((romacs-mail-show--thread-id . ,thread) (romacs-mail-show--message-id . ,one)
-     (romacs-mail-tag-visit . ,(list nil)) (romacs-mail-show--pending-refresh) (romacs-mail-show--number) (romacs-mail-show--messages) (romacs-mail-show--expanded))))
+     (romacs-mail-tag-visit . ,(list nil)) (romacs-mail-show--pending-refresh) (romacs-mail-show--number) (romacs-mail-show--messages) (romacs-mail-show--expanded)))
+  (when one
+    ;; The opening window chose ONE.  Other windows still saw the previous mail.
+    (romacs-mail-point-drawn)
+    (romacs-mail-point-chosen)
+    (romacs-mail-point-seen)))
 
 (defun romacs-mail-show--render (&optional keep state)
   "Show this view's messages, point on the message KEEP, else where it was

@@ -65,6 +65,31 @@
             (dolist (kind '(sender all forward))
               (should (member (list kind first renamed) composed)))))))))
 
+(ert-deftest romacs-mail-show-only-the-stepping-window-chose-the-reply ()
+  "Opening the next message in one window does not select it in another."
+  (romacs-mail-e2e--with-seeded-tree root
+    (let ((first (romacs-mail-name (aref romacs-mail-tree--visible 0)))
+          (second (romacs-mail-name (aref romacs-mail-tree--visible 1))))
+      (romacs-mail-tree--goto first)
+      (romacs-mail-point-seen)
+      (romacs-mail-tree-show-message)
+      (set-buffer (window-buffer))
+      (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+      (save-window-excursion
+        (delete-other-windows)
+        (split-window-below)
+        (romacs-mail-point-seen)
+        (let* ((display (romacs-mail-show-tests--hold (lambda () (execute-kbd-macro (kbd "n")))))
+               (reply (romacs-mail-show-tests--hold (lambda () (execute-kbd-macro (kbd "r"))))))
+          (should-not romacs-mail-show--messages)
+          (should (equal second (romacs-mail-point-name)))
+          (execute-kbd-macro (kbd "C-x o"))
+          (romacs-mail-show-tests--hold
+           (lambda () (should-error (execute-kbd-macro (kbd "R")) :type 'user-error)))
+          (let ((draft (car (romacs-mail-show-tests--deliver reply))))
+            (should (equal (list 'sender second) (seq-take draft 2))))
+          (mapc #'funcall display))))))
+
 (ert-deftest romacs-mail-show-never-guesses-a-reply-target ()
   "Neither a loading thread nor a different view gives show a message."
   (with-temp-buffer
