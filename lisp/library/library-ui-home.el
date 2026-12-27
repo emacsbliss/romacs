@@ -44,6 +44,20 @@
             :items (library-continue library-ui-continue-limit)
             :manuals (with-memoization library-ui-home--manuals (romacs-manual-contents))))))
 
+(defun library-ui-home--as-shown (counts key items)
+  "COUNTS, (NAME . COUNT) each, those that ITEMS has in the section KEY first,
+in their order there."
+  (let ((shown (cl-loop for (section (_ . name)) in items when (and name (eq section key)) collect name)))
+    (append (delq nil (mapcar (lambda (name) (assoc name counts)) shown))
+            (seq-remove (lambda (counted) (member (car counted) shown)) counts))))
+
+(defun library-ui-home-as-shown (facts items)
+  "FACTS with the names in the order of ITEMS, `romacs-page-items''s of Home.
+A new one comes after them: nothing moves as a count changes."
+  (cl-loop for (fact key) in '((:types types) (:tags tags) (:sources sources))
+           do (setq facts (plist-put facts fact (library-ui-home--as-shown (plist-get facts fact) key items)))
+           finally return facts))
+
 ;;;; What is on it
 
 (defun library-ui-home--type (counted)

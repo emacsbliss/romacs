@@ -361,6 +361,17 @@ From the first one show the start of the page."
   (goto-char (or (romacs-page--stop-after (point-min)) (point-min)))
   (romacs-page-from-top nil))
 
+(defun romacs-page-section-first (&optional last)
+  "Move to the first item of the section point is in, or to its LAST."
+  (interactive nil romacs-page-mode)
+  (when-let* ((at (romacs-page-selected)) (section (romacs-page--section (get-text-property at 'romacs-page-section))))
+    (goto-char (if last (romacs-page--stop-before (cdr section)) (romacs-page--stop-after (car section))))))
+
+(defun romacs-page-section-last ()
+  "Move to the last item of the section point is in, as to what more there is."
+  (interactive nil romacs-page-mode)
+  (romacs-page-section-first t))
+
 (defun romacs-page--reach-field ()
   "Show the start of the page if its field is there and out of sight, which
 moves point.  Return nil without a field."
@@ -446,6 +457,10 @@ point or, where that is on no item, the one selected by it."
                   (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
           (spot (window-start window)))))
 
+(defun romacs-page-view-there-p (view)
+  "Whether the item that VIEW (`romacs-page-view') has selected is on the page."
+  (when-let* ((name (caaar view))) (and (romacs-page--find name) t)))
+
 (defun romacs-page-view-back (window view)
   "Have WINDOW, which shows this page, show it where VIEW has it: on the same
 items, however the page changed meanwhile, as when that does in sight."
@@ -488,6 +503,8 @@ tells of, if its state is `running'."
   "<remap> <right-char>" #'romacs-page-right
   "<remap> <backward-char>" #'romacs-page-left
   "<remap> <left-char>" #'romacs-page-left
+  "<remap> <move-beginning-of-line>" #'romacs-page-section-first
+  "<remap> <move-end-of-line>" #'romacs-page-section-last
   "<remap> <beginning-of-buffer>" #'romacs-page-first
   "<remap> <end-of-buffer>" #'romacs-page-last
   "TAB" #'romacs-page-next

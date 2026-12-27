@@ -402,6 +402,9 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'romacs-page-next) '(days 1)))
       (should (equal (go #'romacs-page-last) '(trees "elm")))
       (should (equal (go #'romacs-page-left 1) '(trees "ash")))
+      ;; To the ends of a section, and no further.
+      (should (equal (go #'execute-kbd-macro (kbd "C-e C-e")) '(trees "elm")))
+      (should (equal (go #'execute-kbd-macro (kbd "C-a C-a")) '(trees "ash")))
       ;; Wherever else point is put, the next is selected, else the last.
       (should (equal (go #'goto-char (point-min)) '(days 1)))
       (should (equal (go #'goto-char (point-max)) '(trees "elm"))))
