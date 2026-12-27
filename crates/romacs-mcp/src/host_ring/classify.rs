@@ -144,7 +144,8 @@ pub(super) fn handshake_out(
     }
     let reply = matches!(kind, Some("control_response" | "thread.started"))
         || (method.is_none() && payload.get("result").is_some()
-            && payload.get("id").is_some() && !rpc_id_prefix(payload, "initialize:"));
+            && payload.get("id").is_some() && !rpc_id_prefix(payload, "initialize:")
+            && !rpc_id_prefix(payload, "turn/steer:"));
     if reply { Handshake::Reply } else { Handshake::Other }
 }
 

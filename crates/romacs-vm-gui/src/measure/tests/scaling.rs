@@ -325,11 +325,9 @@ fn truncated_tail_size_cost() {
 fn tail_command_costs(sizes: &[usize]) -> Vec<(usize, Option<u64>)> {
     let sizes = sizes.to_vec();
     crate::evaluator::on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(960, 800, 20, 10).unwrap();
-        vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
-        crate::test_home::private_home(&mut vm, "truncated-tail-command");
-        crate::startup::initialize_loadup(&mut vm, None).unwrap();
+        let (mut vm, _) = crate::test_world::session_with((960, 800, 20, 10), "truncated-tail-command", |vm, _| {
+            vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+        });
         let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
         let measured = count_layout(&mut vm, engine);
         let mut costs = Vec::new();
@@ -380,6 +378,8 @@ fn copying_the_whole_buffer_lays_out_the_window_only() {
     crate::evaluator::on_evaluator(|| {
         let mut costs = vec![];
         for lines in [300, 30_000] {
+            // Both from source: a process restores one world, and a
+            // restored session's cost is not compared with a source one's.
             let mut vm = Vm::new();
             vm.set_frame_geometry(960, 800, 20, 10).unwrap();
             vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));

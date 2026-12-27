@@ -130,6 +130,22 @@
           (should (= (romacs-agent-turns session) turns)))
         (should (equal (hash-table-keys pending) (list detached)))))))
 
+(ert-deftest romacs-agent-agy-steers-stay-in-order-across-a-tool-call ()
+  (romacs-agent-agy-request-tests--with
+    (prompt 10)
+    (update "sessionUpdate" "agent_message_chunk" "content" (romacs-mcp--object "type" "text" "text" "Checking"))
+    (let* ((seen nil)
+           (romacs-agent-event-functions
+            (list (lambda (_ event)
+                    (pcase (plist-get event :type)
+                      ('input (push (plist-get event :text) seen))
+                      ('usage (push 'usage seen)))))))
+      (feed "in" (romacs-agent--agy-input session "A" 11))
+      (update "sessionUpdate" "tool_call" "toolCallId" "t1" "name" "read_file" "status" "in_progress")
+      (feed "in" (romacs-agent--agy-input session "B" 12))
+      (update "sessionUpdate" "usage_update" "used" 500)
+      (should (equal (nreverse seen) '(usage "A" "B"))))))
+
 (ert-deftest romacs-agent-agy-late-text-leaves-the-queue-open ()
   (dolist (stop '("cancelled" "end_turn"))
     (romacs-agent-agy-request-tests--with

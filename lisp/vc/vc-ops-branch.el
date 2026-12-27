@@ -206,12 +206,12 @@ meanwhile.  Then THEN."
               (vc-ops-ask finish (funcall question (length files) loose)
                           (lambda () (vc-ops--remove-as-asked root path entry files loose here finish then))))))))))))
 
-(defun vc-ops-worktree-remove (path &optional expect)
+(defun vc-ops-worktree-remove (path &optional expect then)
   "Remove the worktree at PATH after asking, with every file in it: the
 question says how many are changed or untracked, that the ignored ones,
 build outputs, go too, and how many commits no branch has.  Never the main
 worktree, nor the one this runs in; with EXPECT, a plist of :branch and
-:head, nor one not as it says."
+:head, nor one not as it says.  Call THEN with no arguments on success."
   (interactive (list (directory-file-name (read-directory-name "Remove worktree: " nil nil t))))
   (let* ((root (vc-ops-root)) (path (directory-file-name (expand-file-name path)))
          (name (abbreviate-file-name path)) (here (vc-ops-in-use)))
@@ -219,7 +219,9 @@ worktree, nor the one this runs in; with EXPECT, a plist of :branch and
                 (lambda (finish)
                   (vc-ops--remove-step root path expect here
                                        (lambda (dirty loose) (format "Remove %s? " (vc-ops--worktree-goes name dirty loose)))
-                                       finish (lambda () (funcall finish nil)))))))
+                                       finish (lambda ()
+                                                (when then (funcall then))
+                                                (funcall finish nil)))))))
 
 (defun vc-ops-worktree-visit (path)
   "Show the status of the worktree at PATH."

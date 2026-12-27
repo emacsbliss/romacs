@@ -362,7 +362,7 @@ impl Vm {
     /// When a timer list's variable cannot be read.
     pub fn next_timer_deadline(&mut self) -> Result<Option<std::time::Duration>> {
         let mut cx = crate::prim::Leaf::new(self);
-        let nanos = crate::prim::prims::timer::next_deadline(&mut cx).map_err(crate::watchers::fault_text)?;
+        let nanos = crate::prim::prims::timer::next_deadline(&mut cx, true).map_err(crate::watchers::fault_text)?;
         Ok(nanos.map(|nanos| std::time::Duration::from_nanos(u64::try_from(nanos.max(0)).unwrap_or(u64::MAX))))
     }
 

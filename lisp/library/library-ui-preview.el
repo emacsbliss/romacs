@@ -59,7 +59,9 @@ the notes' titles.")
   (let-alist (plist-get item :place)
     (cond ((plist-get item :done) (propertize "Finished" 'face 'romacs-ui-success))
           ((and (integerp .page) (integerp .pages)) (format "Left at p. %d of %d" .page .pages))
-          (t (when-let* ((place (library-place-text item))) (concat "Left at " place))))))
+          ((and-let* (((library-part-finished-p item)) (part (library-part-text item)))
+             (concat (propertize "Finished" 'face 'romacs-ui-success) " " part)))
+          (t (when-let* ((place (library-ui--place-text item))) (concat "Left at " place))))))
 
 (defun library-ui-preview--unplaced (item)
   "What to say of ITEM when it was left nowhere."
@@ -92,7 +94,7 @@ the notes' titles.")
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
 last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
 to say as well what there is not, so that every item takes as many lines."
-  (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-progress item)))
+  (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-ui--progress item)))
          (place (or (library-ui-preview--place item)
                     (and whole (library-ui-preview--unplaced item))))
          (fields (or (library-ui-preview--fields item width)

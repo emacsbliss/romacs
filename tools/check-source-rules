@@ -31,7 +31,7 @@ def commands(rules, profile='dev-fast', offline=False):
 
 def main(argv=None):
     sys.path.insert(0, str(ROOT / 'tools/lib'))
-    from gate_loader import load_gate
+    import tool_env
     import impact
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -39,7 +39,7 @@ def main(argv=None):
     parser.add_argument('--offline', action='store_true', help='pass --offline to cargo nextest')
     parser.add_argument('--list', action='store_true', help='print commands without running them')
     args = parser.parse_args(argv)
-    load_gate().prepare_shell()
+    tool_env.prepare_shell(ROOT)
     planned = commands(impact.SOURCE_RULES, profile=args.profile, offline=args.offline)
     for cmd in planned:
         if args.list:

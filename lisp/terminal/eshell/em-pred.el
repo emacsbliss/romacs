@@ -471,6 +471,7 @@ before the closing delimiter.  This allows modifiers like
       (let* ((file (or (eshell-get-delimited-modifier-argument)
                        (error "Malformed %s time modifier `%c'"
                               mod-type mod-char)))
+             (absolute-file-names-on-host t) ; This runs as the command is read.
              (attrs (or (file-attributes file)
                         (error "Cannot stat file `%s'" file))))
         (setq when (nth attr-index attrs))))

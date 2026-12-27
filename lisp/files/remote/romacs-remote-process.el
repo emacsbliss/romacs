@@ -191,6 +191,19 @@ DISPLAY non-nil shows BUF."
     (prog1 (romacs-remote--start-file-process "Shell" buf "/bin/sh" "-c" command)
       (display-buffer buf))))
 
+(defun romacs-remote--signal-process (process sigcode &optional remote)
+  "Send the process whose id is PROCESS on the host REMOTE the signal SIGCODE.
+Return 0, or -1 when that failed; nil when this is no process of a host."
+  (when (and remote (integerp process))
+    (let ((default-directory remote)
+          (signal (string-remove-prefix "SIG" (upcase (format "%s" sigcode)))))
+      ;; The shell has a `kill' where the host may have no other.
+      (if (eql 0 (process-file "/bin/sh" nil nil nil "-c" "kill \"$@\"" "sh"
+                               (concat "-" signal) (number-to-string process)))
+          0 -1))))
+
+(add-hook 'signal-process-functions #'romacs-remote--signal-process)
+
 ;;;; Remote file-notify bridge
 
 (defvar romacs-remote--watches (make-hash-table :test #'equal)

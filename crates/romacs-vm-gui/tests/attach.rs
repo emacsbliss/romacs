@@ -9,14 +9,9 @@ use output::printed;
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
-use romacs_vm_gui::{fonts, startup};
-use romacs_vm::Vm;
-#[path = "support/home.rs"]
-mod home;
+use crate::test_world::displayed;
 #[path = "support/ert.rs"]
 mod ert;
-
-const LINE: u32 = 20;
 
 /// The helper, another package's binary, as the workspace built it beside this test.
 fn helper() -> std::path::PathBuf {
@@ -30,11 +25,7 @@ fn helper() -> std::path::PathBuf {
 fn romacs_attach_lisp_tests_pass() {
     let tool = helper();
     let failures = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
-        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-        home::private_home(&mut vm, "attach");
-        startup::initialize_loadup(&mut vm, None).unwrap();
+        let mut vm = displayed("attach");
         assert!(vm.open_display());
         printed(&mut vm, &format!("(setq romacs-attach-test-helper \"{}\")", tool.display()));
         ert::failures(&mut vm, "crates/romacs-vm-gui/tests/romacs-attach-test.el")

@@ -79,7 +79,8 @@ impl Vm {
     }
 
     /// The lock and unlock calls share one activation. Unbinding on
-    /// either return or escape releases its pipe, like a held cursor.
+    /// either return or escape releases its pipe, like a held cursor. So
+    /// does a borrowed write that waited for its buffer (`turn_claims.rs`).
     pub(crate) fn hold_output(&mut self, key: romacs_core::ClaimKey) {
         let depth = self.mutator_rest.output_claims.len();
         self.mutator_rest.output_claims.push(key);

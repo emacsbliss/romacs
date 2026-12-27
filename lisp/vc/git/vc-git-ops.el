@@ -179,6 +179,15 @@ CALLBACK gets nil or git's error.  Return a stopper."
 or git's error.  Return a stopper."
   (vc-git--ops-run root (list "branch" (concat "--set-upstream-to=" upstream) branch) callback))
 
+(autoload 'vc-ops-worktree-remove "vc-ops-branch")
+
+(defun vc-git-delete-working-tree (directory)
+  "Ask and asynchronously remove linked DIRECTORY without using trash.
+Refuse the main or current worktree.  Forget the project only on success."
+  (require 'project)
+  (let ((root (file-name-as-directory (expand-file-name directory))))
+    (vc-ops-worktree-remove root nil (lambda () (project-forget-project (abbreviate-file-name root))))))
+
 (defun vc-git-ops-worktrees (root callback)
   "Start listing the worktrees of ROOT's repository, the main one first,
 as `vc-git-review-parse-worktrees' reads them; CALLBACK gets them and
@@ -199,12 +208,15 @@ nil or git's error.  Return a stopper."
   "Start listing the files changed in the worktree at ROOT, each untracked
 one too, whatever the configuration hides, sorted.  CALLBACK gets them
 and nil, or nil and an error.  Return a stopper."
-  (vc-git--async root '("status" "--porcelain=v2" "-z" "--untracked-files=all" "--ignore-submodules=none")
-                 (vc-git--change-output
-                  callback (lambda (text)
-                             (sort (seq-uniq (mapcar (lambda (f) (plist-get f :file))
-                                                     (plist-get (vc-git-status-parse text) :files)))
-                                   #'string<)))))
+  (vc-git--async
+   root '("status" "--porcelain=v2" "--branch" "--no-ahead-behind" "-z"
+          "--untracked-files=all" "--ignore-submodules=none")
+   (vc-git--ops-then
+    (lambda (error) (funcall callback nil error))
+    (lambda (out)
+      (let* ((status (with-current-buffer out (vc-git-status-parse (buffer-string) t)))
+             (paths (mapcar (lambda (f) (plist-get f :file)) (plist-get status :files))))
+        (funcall callback (sort (seq-uniq paths) #'string<) nil))))))
 
 (defun vc-git-ops-loose-commits (root revision callback)
   "Start counting the commits of REVISION in ROOT that no branch, tag or
