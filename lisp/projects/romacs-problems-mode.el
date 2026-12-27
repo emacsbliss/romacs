@@ -254,12 +254,12 @@ correctly.")
 
 (defun romacs-problems--scroll-prev (event)
   "Visit the previous problem matching the counter under EVENT."
-  (interactive "e")
+  (interactive "e" flymake-mode)
   (romacs-problems--scroll event -1))
 
 (defun romacs-problems--scroll-next (event)
   "Visit the next problem matching the counter under EVENT."
-  (interactive "e")
+  (interactive "e" flymake-mode)
   (romacs-problems--scroll event 1))
 
 (defvar romacs-problems--mode-line-counter-map
