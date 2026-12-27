@@ -463,12 +463,12 @@ string, an overlay."
       (romacs-agent-ui--summarize-children session)
       (romacs-agent-ui--header-refresh session)
       (let* ((header header-line-format) (at (text-property-any 0 (length header) 'help-echo #'romacs-agent-ui--workers-told header)))
-        (dolist (title '("First title" "Next title"))
+        (pcase-dolist (`(,title ,shown) '(("First title" "First title") ("Next title" "Next title") ("" "task") (" \t " "task")))
           (setf (romacs-agent-title child) title)
           (romacs-agent-ui--make-rows session child)
           (romacs-agent-ui--header-refresh session)
           (should (eq header header-line-format))
-          (should (equal (romacs-agent-header-tests--hover at header) (concat title ": working"))))))))
+          (should (equal (romacs-agent-header-tests--hover at header) (concat shown ": working"))))))))
 
 (ert-deftest romacs-agent-header-and-composer-resolve-their-own-switch-keys ()
   (romacs-agent-header-tests--with
