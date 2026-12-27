@@ -7,13 +7,15 @@ use super::Value;
 // nothing while HIDDEN: its id.  PLIST: `:cef-path' (the directories to
 // look for CEF in), `:profile' (a directory; nil for a temporary profile)
 // and `:helper' (the program; nil for `romacs-browser' beside Romacs).
+// Non-nil PRIVATE requires a private browsing context.
 // Returns at once: the first page starts the helper in the background,
 // and its requests wait for it; a helper that cannot start ends the page
 // with a `start-failed' event.  Its events come from
 // `romacs-browser--take-events'.
 defsubr! { name = "romacs-browser--open", gnu = "romacs:browser", effect = Global,
-fn romacs_browser_open(cx, url: Value, width: Value, height: Value, scale: Value, hidden: Value, plist: Value) {
-    cx.browser_open(url, (width, height), scale, hidden, plist)
+#[expect(clippy::too_many_arguments, reason = "an explicit seventh Lisp argument makes legacy VMs reject private opens instead of ignoring the flag")]
+fn romacs_browser_open(cx, url: Value, width: Value, height: Value, scale: Value, hidden: Value, plist: Value; optional private: Value) {
+    cx.browser_open(url, (width, height), scale, hidden, plist, private)
 }}
 
 // Load URL in page ID.

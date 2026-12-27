@@ -8,7 +8,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 
-use romacs_browser_proto::{Push, Request, WATCHED_VERSION};
+use romacs_browser_proto::{PRIVATE_VERSION, Push, Request, WATCHED_VERSION};
 use romacs_record::record::MAX_PAYLOAD;
 use romacs_record::{Decoder, Hello, Record};
 
@@ -114,6 +114,9 @@ impl Receiver {
                 continue;
             }
             if let Ok(Some(request)) = Request::decode(record.kind, &record.payload) {
+                if self.version < PRIVATE_VERSION && matches!(request, Request::OpenPrivate { .. }) {
+                    continue;
+                }
                 if self.version < WATCHED_VERSION {
                     self.implied = implied(&request);
                 }
@@ -213,6 +216,18 @@ mod tests {
         session.shutdown(std::net::Shutdown::Write).expect("the session ends");
         let (_, mut receiver) = hello(helper).expect("hello");
         std::iter::from_fn(|| receiver.next_request()).collect()
+    }
+
+    #[test]
+    fn v8_skips_private_open_and_continues_with_normal_open() {
+        use romacs_browser_proto::{CLASS, NAME, control_class};
+        let viewport = Viewport { width: 8, height: 8, scale: 1.0 };
+        let private = Request::OpenPrivate { page: 1, url: "about:blank".into(), viewport, hidden: false, load: 1 };
+        let normal = Request::Open { page: 2, url: "about:blank".into(), viewport, hidden: false, load: 1 };
+        let requests = [private, normal];
+        let v8 = romacs_record::ClassRange::new(CLASS, NAME, WATCHED_VERSION..=WATCHED_VERSION);
+        assert_eq!(heard(v8, &requests), requests[1..]);
+        assert_eq!(heard(control_class(), &requests), requests);
     }
 
     #[test]

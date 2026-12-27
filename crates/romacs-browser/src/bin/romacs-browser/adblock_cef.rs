@@ -8,6 +8,7 @@
 //!   calls tracked separately from Lisp's `helper.calls`.
 //! - `Romacs.adblock.{configure,status,refresh}` RPCs are handled in-process.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -396,7 +397,7 @@ fn inject_live_css(page: u64, host: &BrowserHost, seq: u64, css_js: String) {
 }
 
 struct CosmeticPlan {
-    browser: Browser,
+    browser: Rc<Browser>,
     need_enable: bool,
     bootstrap: bool,
     at_blank: bool,
@@ -481,7 +482,7 @@ fn handle_adblock_script(page: u64, kind: ScriptKind, seq: u64, bootstrap: bool,
     }
 }
 
-fn browser_if_seq(page: u64, seq: u64) -> Option<Browser> {
+fn browser_if_seq(page: u64, seq: u64) -> Option<Rc<Browser>> {
     state::with(|helper| {
         let entry = helper.pages.get(&page)?;
         (entry.cosmetics.seq == seq).then(|| entry.browser.clone()).flatten()

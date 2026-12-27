@@ -23,6 +23,8 @@ mod loads;
 mod mailto;
 #[path = "support/paint.rs"]
 mod paint;
+#[path = "support/private.rs"]
+mod private;
 #[path = "support/processes.rs"]
 mod processes;
 #[path = "support/runtime.rs"]
@@ -538,12 +540,20 @@ fn a_page_closed_before_its_download_starts_cancels_it() {
     let dir = scratch("download-asked-close");
     let (url, stop) = http_serve(|_| http_response("200 OK", "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"asked.bin\"\r\n", "payload"));
     let (child, mut session) = page_with(&dir, &runtime, "<p>asked");
-    session.send(&Request::Navigate { page: 1, url: format!("{url}asked.bin"), load: 2 });
-    let (_, ask) = next_prompt(&mut session);
-    let Ask::Download { download: asked, .. } = ask else { panic!("{ask:?}") };
-    session.send(&Request::Close { page: 1 });
-    let ended = session.until("its end", |push| matches!(push, Push::Download { download, .. } if download.status.ended()) || matches!(push, Push::Closed { .. }));
-    assert!(matches!(&ended, Push::Download { page: 1, download } if download.id == asked && download.status == DownloadStatus::Canceled && download.url.ends_with("asked.bin")), "said canceled before the close: {ended:?}");
+    private::open_private(&mut session, 2, "about:blank");
+    let target = format!("{url}asked.bin");
+    for (page, expected) in [(1, target.as_str()), (2, "")] {
+        session.send(&Request::Navigate { page, url: target.clone(), load: 2 });
+        let prompt = session.until("download prompt", |push| matches!(push, Push::Prompt { page: p, .. } if *p == page));
+        let Push::Prompt { ask: Ask::Download { download: asked, url, .. }, .. } = prompt else { panic!("{prompt:?}") };
+        assert_eq!(url, expected, "prompt URL on page {page}");
+        session.send(&Request::Close { page });
+        let ended = session.until("its end", |push| matches!(push, Push::Download { download, .. } if download.status.ended()) || matches!(push, Push::Closed { .. }));
+        let Push::Download { page: p, download } = ended else { panic!("expected cancellation before close: {ended:?}") };
+        assert_eq!((p, download.id, download.status), (page, asked, DownloadStatus::Canceled));
+        assert_eq!(download.url, expected, "cancellation URL on page {page}");
+        session.until("page closed", |push| matches!(push, Push::Closed { page: p, .. } if *p == page));
+    }
     stop.store(true, Ordering::Release);
     shut(child, session);
 }

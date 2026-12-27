@@ -145,7 +145,7 @@ impl Helper {
     /// push it after the page's state. Leaves SLOT full when the page is
     /// gone or closing or the push failed: the caller refuses it.
     fn hold(&mut self, page: u64, slot: &mut Option<Callback>, ask: Ask) {
-        if self.pages.get(&page).is_none_or(|entry| entry.closing) {
+        if self.pages.get(&page).is_none_or(|entry| matches!(entry.life, state::Life::Closing)) {
             return;
         }
         self.next_prompt += 1;

@@ -67,6 +67,29 @@ too. To use another browser, set ~browse-url-browser-function~.
 Pages come back after a restart by loading again, so submit any form first.
 Set ~romacs-browser-restore-pages~ to nil to leave them out.
 
+Use ~romacs-browser-private~ for a private URL or search. Look for
+=Private= in the pane header. From a private page, =O= in Normal state
+opens another private page. Links, popups and ~browse-url~ stay private.
+~romacs-browser~, ~romacs-browser-other-window~ and jumps to browser
+bookmarks open regular pages.
+
+In ~browse-url-with-browser-kind~, keep the =internal= default to stay
+private. Choosing =external= hands the URL to a separate browser.
+
+Private pages share temporary site data separate from your regular
+profile. Romacs releases that storage when the last private page closes.
+Private pages cannot change the shared list of sites exempt from ad
+blocking. Romacs leaves private pages out of browser history and restart
+and skips the browser log and prompt history for those pages.
+
+Lisp and agents can still inspect open private pages. Agent page listings
+include their URLs and titles, which can appear in chat transcripts.
+
+Private downloads always ask where to save the file. With no one to
+answer, Romacs cancels the download. Saved files, bookmarks and anything
+you copy can remain after you close a page. Sites and your network can
+still see your traffic.
+
 * Mail
 
 Add each account to your init file. =:pass= names an entry in the password

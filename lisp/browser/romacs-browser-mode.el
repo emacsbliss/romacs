@@ -65,12 +65,6 @@
   "Face of the mode line's Passthrough badge in a browser buffer."
   :group 'romacs-browser)
 
-(defcustom romacs-browser-buffer-name-format "*web: %s*"
-  "Format string for naming a browser buffer from its page's title.
-Must contain one `%s' placeholder for the page title."
-  :type 'string
-  :group 'romacs-browser)
-
 (defconst romacs-browser--header-line-format
   '(:eval (plist-get romacs-browser-state :url))
   "Header-line format showing the current page URL when enabled.")
@@ -109,6 +103,7 @@ Defaults to nil so the web page fills the entire viewport."
   (let ((map (make-sparse-keymap)))
     (define-key map "o" #'romacs-browser)
     (define-key map "w" #'romacs-browser)
+    (define-key map "p" #'romacs-browser-private)
     (define-key map "O" #'romacs-browser-other-window)
     (define-key map "b" #'romacs-browser-switch-buffer)
     (define-key map "s" #'romacs-browser-search-words)
@@ -319,9 +314,9 @@ TIMEOUT seconds (10 by default); return its value."
              :value))
 
 (defun romacs-browser--badge ()
-  "The mode line's key-state badge, in its state's face, plus zoom, adblock
-and the active downloads."
+  "Show privacy, key state, zoom, adblock and active downloads."
   (concat
+   (when romacs-browser-private-p (propertize " Private ·" 'face 'mode-line-emphasis))
    (pcase romacs-browser-key-state
      ('insert (propertize " Insert" 'face 'romacs-browser-insert-state))
      ('passthrough (propertize " Pass" 'face 'romacs-browser-passthrough-state))
@@ -329,14 +324,6 @@ and the active downloads."
    (romacs-browser--zoom-badge)
    (romacs-browser-adblock--badge)
    (romacs-browser-downloads-badge)))
-
-(defun romacs-browser--retitle (title)
-  "Name this buffer after TITLE using `romacs-browser-buffer-name-format'.
-Ignore empty titles and ones containing URL credentials."
-  (unless (or (null title) (string-empty-p title) (romacs-browser--credentials-p title))
-    (let ((name (format romacs-browser-buffer-name-format title)))
-      (unless (equal (buffer-name) name)
-        (rename-buffer name t)))))
 
 (defun romacs-browser--focus-edge (editable)
   "Follow the page's focus into a text field (EDITABLE) or out of one:
@@ -357,12 +344,9 @@ included), and the key that opens the page again."
           (substitute-command-keys "  \\<romacs-browser-mode-map>\\[romacs-browser-reload] opens it again.")))
 
 (defun romacs-browser--gone (type plist)
-  "Show that this buffer's page died by event TYPE (`crashed', `dead' or
-`start-failed') with PLIST, with the key that opens it again, and put
-the keys in Normal.  A failed start's whole message goes to the echo
-area too."
+  "Show the failure TYPE with PLIST and the retry key.  Enter Normal."
   (romacs-browser-view-gone (romacs-browser--gone-line type plist))
-  (when (eq type 'start-failed) (message "%s" (plist-get plist :message)))
+  (when (and (eq type 'start-failed) (not romacs-browser-private-p)) (message "%s" (plist-get plist :message)))
   (romacs-browser--set-key-state 'normal)
   (romacs-browser--use-state-map))
 
@@ -397,7 +381,8 @@ in place of the page; a page a page opened that closed itself leaves
     ('state (romacs-browser--retitle (plist-get plist :title))
             (romacs-browser--focus-edge (and (plist-get plist :editable-focus) t))
             (romacs-browser-view-headless (plist-get (romacs-browser-status) :headless)))
-    ('load-finished (when-let* ((state (ignore-errors (romacs-browser-page-state romacs-browser-page))))
+    ('load-finished (when-let* (((not romacs-browser-private-p))
+                                (state (ignore-errors (romacs-browser-page-state romacs-browser-page))))
                       (romacs-browser-history-add (plist-get state :url) (plist-get state :title)))
                     (unless (eq romacs-browser-key-state 'passthrough)
                       (romacs-browser--set-key-state (if romacs-browser--editable-focus 'insert 'normal))))))
@@ -450,24 +435,28 @@ the mode line names the state.
 (with-eval-after-load 'desktop
   (add-to-list 'desktop-buffer-mode-handlers '(romacs-browser-mode . romacs-browser--desktop-restore)))
 
-(defun romacs-browser-make-buffer (url)
-  "A new browser buffer opening URL, its page sized to the selected
-window and shown in the buffer (`romacs-browser-view-open')."
-  (let ((buffer (generate-new-buffer "*web*")))
-    (with-current-buffer buffer
-      (romacs-browser-mode)
-      (romacs-browser-view-open url))
-    buffer))
+(defun romacs-browser-make-buffer (url &optional private)
+  "Open URL in a new browser buffer, with private storage when PRIVATE."
+  (let ((buffer (generate-new-buffer "*web*")) opened)
+    (unwind-protect
+        (with-current-buffer buffer
+          (romacs-browser-mode)
+          (when private (romacs-browser--make-private))
+          (romacs-browser-view-open url)
+          (setq opened buffer))
+      (unless opened (kill-buffer buffer)))))
 
 (defun romacs-browser-open-url (url &optional new-buffer)
   "Open URL: in this browser buffer's page, else (or with NEW-BUFFER) in a
-new browser buffer, which is shown.  Returns the buffer.  A `mailto:'
+new browser buffer, which is shown.  NEW-BUFFER `private' requests
+a new private page.  Returns the buffer.  A `mailto:'
 URL is no page: its mail is composed (`romacs-browser-compose-mail')."
   (cond ((romacs-browser-mailto-p url) (romacs-browser-compose-mail url) (window-buffer))
         ((and (not new-buffer) (derived-mode-p 'romacs-browser-mode) romacs-browser-page)
          (romacs-browser-navigate (romacs-browser--page) url)
          (current-buffer))
-        (t (let ((buffer (romacs-browser-make-buffer url)))
+        (t (let ((buffer (if (eq new-buffer 'private) (romacs-browser-make-buffer url t)
+                           (romacs-browser-make-buffer url))))
              (pop-to-buffer-same-window buffer)
              buffer))))
 
@@ -491,6 +480,13 @@ target window first so the page is sized to it, and returns the buffer."
       (romacs-browser-mode)
       (romacs-browser-view-open url))
     buffer))
+
+;;;###autoload
+(defun romacs-browser-private (&optional url)
+  "Open URL or prompt for a URL or search in a new private browser buffer.
+Private pages skip history and restart and never use a fallback browser."
+  (interactive)
+  (romacs-browser-open-url (or url (romacs-browser--read-private-url)) 'private))
 
 ;;;###autoload
 (defun romacs-browser-switch-buffer (&optional other-window)
@@ -535,10 +531,10 @@ Install your distribution's cef package for the browser."
   "Open URL in a new browser buffer; a `browse-url-browser-function'.
 With no CEF runtime in `romacs-browser-cef-path', hand URL and ARGS to
 `browse-url-secondary-browser-function' instead, saying why in the
-echo area."
-  (if (romacs-browser-cef-runtime)
-      (romacs-browser-open-url url t)
-    (romacs-browser--fallback url args)))
+echo area.  From a private page, always open a private page here."
+  (cond (romacs-browser-private-p (romacs-browser-private url))
+        ((romacs-browser-cef-runtime) (romacs-browser-open-url url t))
+        (t (romacs-browser--fallback url args))))
 
 ;;;###autoload
 (defun romacs-browser-search-words ()
@@ -557,17 +553,19 @@ secondary browser when no CEF runtime is available)."
 
 ;;;; Commands: pages
 
-(defun romacs-browser-open (url)
-  "Open URL in this buffer's page, read with completion over bookmarks
-and history."
-  (interactive (list (romacs-browser-read-url "Open: ")) romacs-browser-mode)
-  (romacs-browser-open-url url))
+(defun romacs-browser-open (&optional url)
+  "Open URL in this page, prompting without history in a private buffer."
+  (interactive (unless romacs-browser-private-p (list (romacs-browser-read-url "Open: "))) romacs-browser-mode)
+  (if romacs-browser-private-p
+      (romacs-browser-open-url (or url (romacs-browser--read-private-url)) (unless romacs-browser-page 'private))
+    (romacs-browser-open-url (or url (romacs-browser-read-url "Open: ")))))
 
-(defun romacs-browser-open-new-buffer (url)
-  "Open URL, read with completion over bookmarks and history, in a new
-browser buffer."
-  (interactive (list (romacs-browser-read-url "Open in new buffer: ")) romacs-browser-mode)
-  (romacs-browser-open-url url t))
+(defun romacs-browser-open-new-buffer (&optional url)
+  "Open URL in a new buffer, staying private from a private page."
+  (interactive (unless romacs-browser-private-p (list (romacs-browser-read-url "Open in new buffer: ")))
+               romacs-browser-mode)
+  (if romacs-browser-private-p (romacs-browser-private url)
+    (romacs-browser-open-url (or url (romacs-browser-read-url "Open in new buffer: ")) t)))
 
 (defun romacs-browser-back ()
   "Go back in this page's history."
@@ -599,7 +597,7 @@ start dies in turn, and the same key tries again."
          (url (plist-get (romacs-browser-page-state dead) :url)))
     (when (member url '(nil "")) (user-error "This buffer's page had no URL"))
     (romacs-browser-view-open url (romacs-browser--view-window (current-buffer)))
-    (remhash dead romacs-browser--buffers)
+    (romacs-browser-own-page dead nil)
     (ignore-errors (romacs-browser-close-page dead))
     (setq romacs-browser--editable-focus nil)
     (romacs-browser--forget-page-zoom)))
@@ -620,11 +618,9 @@ start dies in turn, and the same key tries again."
   (romacs-browser--zoom (romacs-browser--page) (list :level 0.0)))
 
 (defun romacs-browser-copy-url ()
-  "Copy this page's URL to the kill ring, and say it."
+  "Copy this page's URL to the kill ring."
   (interactive nil romacs-browser-mode)
-  (let ((url (plist-get (romacs-browser-page-state (romacs-browser--page)) :url)))
-    (kill-new url)
-    (message "Copied %s" url)))
+  (romacs-browser--copy-url (plist-get (romacs-browser-page-state (romacs-browser--page)) :url)))
 
 (defun romacs-browser--find (text backward)
   "Find TEXT in this page; search backwards when BACKWARD is non-nil.
@@ -635,17 +631,19 @@ Empty TEXT repeats `romacs-browser--find-text'."
     (unless (romacs-browser--eval
              (format "window.find(%s, false, %s, true)"
                      (romacs-browser-json text) (if backward "true" "false")))
-      (message "Not found: %s" text))))
+      (if romacs-browser-private-p (message "Not found") (message "Not found: %s" text)))))
 
-(defun romacs-browser-find (text)
+(defun romacs-browser-find (&optional text)
   "Find TEXT in this page after the last match; empty, the last TEXT."
-  (interactive (list (read-string (format-prompt "Find" romacs-browser--find-text))) romacs-browser-mode)
-  (romacs-browser--find text nil))
+  (interactive (unless romacs-browser-private-p
+                 (list (read-string (format-prompt "Find" romacs-browser--find-text)))) romacs-browser-mode)
+  (romacs-browser--find (or text (read-string "Find privately: " nil t)) nil))
 
-(defun romacs-browser-find-backward (text)
+(defun romacs-browser-find-backward (&optional text)
   "Find TEXT in this page before the last match; empty, the last TEXT."
-  (interactive (list (read-string (format-prompt "Find backward" romacs-browser--find-text))) romacs-browser-mode)
-  (romacs-browser--find text t))
+  (interactive (unless romacs-browser-private-p
+                 (list (read-string (format-prompt "Find backward" romacs-browser--find-text)))) romacs-browser-mode)
+  (romacs-browser--find (or text (read-string "Find backward privately: " nil t)) t))
 
 ;;;; Commands: keys
 
@@ -758,10 +756,10 @@ field enters Insert."
          ;; Insert now, so the next key goes to the field.
          (when (eq (romacs-browser-hint-act page element action) 'editable)
            (romacs-browser--set-key-state 'insert)))
-        ('new-buffer (if (plist-get element :href) (romacs-browser-open-url (plist-get element :href) t)
+        ('new-buffer (if (plist-get element :href) (romacs-browser-open-new-buffer (plist-get element :href))
                        (romacs-browser-hint-act page element 'follow)))
         ('yank (let ((url (or (plist-get element :href) (plist-get element :name))))
-                 (kill-new url) (message "Copied %s" url))))
+                 (romacs-browser--copy-url url))))
       element)))
 
 (defun romacs-browser-follow-hint ()
