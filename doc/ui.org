@@ -910,6 +910,8 @@ tile.  Resizing, zooming and showing line numbers can change the count.
 #+end_src
 
 =:min= gives the minimum width in default-face columns, including padding.
+An optional positive integer =:max= caps the number of tiles in a row.
+The slots still share all the available width.
 =:gap= separates tiles horizontally and rows vertically, in pixels.
 =:pad= has the same forms as a box's padding.  Both default to zero.
 =:rows= reserves that many lines inside each tile, one by default.  A run
@@ -925,8 +927,10 @@ With it off, they move by source line, one tile at a time.
 
 Use =:extent tile= on a =romacs-block= to paint a tile or select it
 without moving its text.  A click in a gap belongs to the tile on its
-left.  Empty slots belong to the last tile.  Give the run its own lines
-at the top level, outside boxes that take up room.  If a tile's reserved
+left.  Empty slots belong to the last tile.  Give the run its own lines.
+Boxes enclosing the run may nest.  Their side padding and gaps reduce
+the available width.  Keep them the same throughout the run, since the
+first character determines this space.  If a tile's reserved
 height exceeds the pane, or the run contains an invisible span, its lines
 use ordinary text layout until they can be shown again.
 

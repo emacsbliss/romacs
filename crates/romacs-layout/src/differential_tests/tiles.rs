@@ -3,8 +3,8 @@
 use super::{Rng, both, frame, runs, snapshot};
 use romacs_layout_input::{Sides, Strip, StripShape, TextSlice, WindowSnapshot};
 
-fn strip(rng: &mut Rng, text: &mut String, rows: u16) -> Strip {
-    let columns = 1 + u16::try_from(rng.below(4)).unwrap();
+fn strip(rng: &mut Rng, text: &mut String, rows: u16, count: Option<u16>) -> Strip {
+    let columns = count.unwrap_or_else(|| 1 + u16::try_from(rng.below(4)).unwrap());
     let start = text.len();
     let mut tiles = vec![];
     for i in 0..=rng.below(usize::from(columns)) {
@@ -20,23 +20,50 @@ fn strip(rng: &mut Rng, text: &mut String, rows: u16) -> Strip {
         }
         tiles.push(tile);
     }
-    let gap = *rng.pick(&[0, 5, 12]);
+    let gap = if count.is_some() { 6 } else { *rng.pick(&[0, 5, 12]) };
     let mut side = || *rng.pick(&[0, 4, 16]);
     let pad = Sides { top: side(), bottom: side(), left: side(), right: side() };
     Strip { start, shape: StripShape { columns, rows, pad, gap, below: gap, tiles }.into() }
 }
 
+/// The bare width admits five 240px tiles. With the two enclosing
+/// levels it only admits four. Vary the cap on both sides of that edge.
+fn nested(page: &mut WindowSnapshot, max: u16) -> u16 {
+    use romacs_layout_input::{BoxRoom, Extent, Rooms};
+    page.width = 1236;
+    page.chrome = super::WindowChrome::default();
+    page.blocks.clear();
+    let sides = Sides { left: 8, right: 8, ..Sides::default() };
+    for depth in [0, 1] {
+        let room = if depth == 0 { BoxRoom { pad: sides, ..BoxRoom::default() } }
+            else { BoxRoom { gap: sides, ..BoxRoom::default() } };
+        let mut block = super::rooms::chip(0..0, room);
+        block.extent = Extent::Full;
+        block.depth = depth;
+        page.blocks.push(block);
+    }
+    let sides = Rooms::enclosing(&page.blocks);
+    let count = StripShape::capacity(page.width, sides, 10, 24, max, 6);
+    assert_eq!(count, max.min(4));
+    count
+}
+
 fn page(seed: u64) -> WindowSnapshot {
     let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let mut page = snapshot(&mut rng, 1);
+    let count = (seed > 48).then(|| nested(&mut page, 3 + u16::try_from(seed % 3).unwrap()));
     let mut text = String::from("Field notes\n");
     for rows in [1, 2, 2] {
-        page.strips.push(strip(&mut rng, &mut text, rows));
+        page.strips.push(strip(&mut rng, &mut text, rows, count));
         text.push('\n');
     }
     if rng.chance(50) { text.push_str("End"); }
     page.text = TextSlice { face_runs: runs(&mut rng, &text, page.faces.len()), utf8: text, raw: vec![], extends: vec![] }.into();
-    page.width = *rng.pick(&[1212, 558, 320, 100]);
+    if count.is_some() {
+        for block in &mut page.blocks { block.bytes = page.strips[0].start..page.text.utf8.len(); }
+    } else {
+        page.width = *rng.pick(&[1212, 558, 320, 100]);
+    }
     page.start_byte = if rng.chance(30) { page.strips[0].start } else { 0 };
     page.line_numbers = None;
     page.images.clear();
@@ -48,7 +75,7 @@ fn page(seed: u64) -> WindowSnapshot {
 #[test]
 fn tiles_draw_as_whole_at_every_character() {
     let mut engine = crate::test_fonts::engine();
-    for seed in 1..=48 {
+    for seed in 1..=66 {
         let mut page = page(seed);
         for at in page.text.utf8.char_indices().map(|(i, _)| i).chain([page.text.utf8.len()]) {
             println!("tile seed {seed}, byte {at}");

@@ -23,6 +23,16 @@ pub struct StripShape {
 }
 
 impl StripShape {
+    /// Count slots before replacing the separators between source lines.
+    /// The slots share all the space inside the enclosing boxes.
+    #[must_use]
+    pub fn capacity(body: u32, sides: Sides, cell: u32, min: u16, max: u16, gap: u16) -> u16 {
+        let width = body.saturating_sub(u32::from(sides.left) + u32::from(sides.right));
+        let step = u64::from(min) * u64::from(cell) + u64::from(gap);
+        let count = (u64::from(width) + u64::from(gap)) / step.max(1);
+        u16::try_from(count).unwrap_or(u16::MAX).min(max).max(1)
+    }
+
     #[must_use]
     pub fn fits(&self, line: &str) -> bool {
         if self.tiles.is_empty() || self.tiles.len() > usize::from(self.columns) { return false; }

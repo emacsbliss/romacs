@@ -99,7 +99,7 @@ impl Vm {
         }
         for (value, span) in asked {
             self.note_read(value);
-            let Some(mut look) = self.block_level(value, shown).look else { continue };
+            let Some(mut look) = self.block_level(value, Some(shown)).look else { continue };
             look.open = [
                 span.start < range.start && self.seen_before(reader, range.start)?.is_some_and(|at| at >= span.start),
                 range.end < span.end && self.seen_from(reader, range.end)?.is_some_and(|at| at < span.end),
