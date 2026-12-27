@@ -349,7 +349,7 @@
         (should-not (invisible-p (window-start other)))))))
 
 ;; Defect: a turn that two pages have shows other words than one read whole:
-;; its answer is folded, or a call it made is counted twice.
+;; its answer is folded, a call is counted twice or the clock starts anew.
 (ert-deftest romacs-agent-log-work-reads-the-same-wherever-it-is-cut ()
   (cl-flet* ((says (text &optional commentary) `((:type delta :text ,text) (:type message-end :commentary ,commentary)))
              (begins (id) `((:type tool :state started :id ,id :name "Edit"
@@ -364,6 +364,9 @@
                        ,(begins "4") ,(ends "4") ,(says "Fixed.")
                        ,@(and ended '(((:type done :duration 9))))))
             (whole nil))
+        ;; The first words and the next call fall on opposite sides of a minute.
+        (setq records (cl-loop for record in records for time from 1700000038
+                               collect (mapcar (lambda (event) (cl-list* :time time event)) record)))
         (dotimes (cut (length records))
           (romacs-agent-log-work-tests--with
             (when (> cut 0) (setq romacs-agent-log--from 'transcript))

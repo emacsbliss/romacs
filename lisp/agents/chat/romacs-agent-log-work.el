@@ -84,7 +84,8 @@
   (inputs nil :documentation "What each call that has not ended was given, by its id.")
   (unseen nil :documentation "Each call that ended and did not begin here: (ID ITEM EVENT), its row and its end.")
   (tally (romacs-agent-log-tally-make) :documentation "What came of it.")
-  (facts nil :documentation "What its line says at the right, once it is over.")
+  (facts nil :documentation "The opening clock or what its end says instead.")
+  (done nil :documentation "For a cut turn, the completion's location and whether it supplied the heading.")
   (folds nil :documentation "Whether it has work to show or hide.")
   (open nil :documentation "Whether its work shows: t, or `read' while a reader keeps it as it was.")
   (hides nil :documentation "The overlays that hide the rest."))
@@ -555,7 +556,10 @@ subagent's in that of its own call, whichever turn goes on."
       (romacs-agent-log--put (romacs-agent-log-work--outcome rows event))
       (romacs-agent-log-fit--range (cons at romacs-agent-log--end) (romacs-agent-log-fit-known-width)))
     (romacs-agent-log--put "\n"))
-  (when (romacs-agent-log-work-tells-end-p event) (setf (romacs-agent-log-work-facts work) (romacs-agent-log-work--facts event)))
+  (let ((heading (romacs-agent-log-work-tells-end-p event)))
+    (when (romacs-agent-log-work-cut work)
+      (setf (romacs-agent-log-work-done work) (list :seq (plist-get event :seq) :at (plist-get event :at) :heading heading)))
+    (when heading (setf (romacs-agent-log-work-facts work) (romacs-agent-log-work--facts event))))
   (romacs-agent-log-work--close))
 
 (defun romacs-agent-log-work--close ()
@@ -591,7 +595,7 @@ subagent's in that of its own call, whichever turn goes on."
     (set-marker (romacs-agent-log-item-start item) nil))
   (setf (romacs-agent-log-work-cut work) nil (romacs-agent-log-work-leads work) nil (romacs-agent-log-work-unseen work) nil
         (romacs-agent-log-work-items work) nil (romacs-agent-log-work-stands work) nil (romacs-agent-log-work-talk work) nil
-        (romacs-agent-log-work-said work) nil (romacs-agent-log-work-kept work) nil))
+        (romacs-agent-log-work-said work) nil (romacs-agent-log-work-kept work) nil (romacs-agent-log-work-done work) nil))
 
 (defun romacs-agent-log-work--fell (work)
   "WORK was folded: keep the end down in the windows that follow it."
@@ -706,6 +710,8 @@ the chat's first turn or nil, and what is before any."
     (romacs-agent-log-work--join-text above under halved)
     (when halved (romacs-agent-log-work--join-words above under halved)))
   (romacs-agent-log-work--join-calls above under)
+  (unless (plist-get (romacs-agent-log-work-done under) :heading)
+    (setf (romacs-agent-log-work-facts under) (romacs-agent-log-work-facts above)))
   (let ((tally (romacs-agent-log-work-tally under))
         (items (append (romacs-agent-log-work-items under) (romacs-agent-log-work-leads under) (romacs-agent-log-work-items above))))
     (setf (romacs-agent-log-work-head under) (romacs-agent-log-work-head above)
@@ -716,10 +722,9 @@ the chat's first turn or nil, and what is before any."
           (romacs-agent-log-work-calls under) 0 (romacs-agent-log-work-steps under) 0)
     (dolist (item (nreverse items)) (romacs-agent-log-work--add under item))
     (let ((more (romacs-agent-log-tally-join (romacs-agent-log-work-tally above) tally)) (end (romacs-agent-log-work-end under)))
-      (cond (end (when more (romacs-agent-log-work--retell under))
-                 (romacs-agent-log-work--finish under (romacs-agent-log-work-end under)))
-            (t (setq romacs-agent-log-work--came 'words)
-               (romacs-agent-log-work--keep under)))))
+      (when (and more (romacs-agent-log-work-done under)) (romacs-agent-log-work--retell under))
+      (if end (romacs-agent-log-work--finish under end)
+        (setq romacs-agent-log-work--came 'words) (romacs-agent-log-work--keep under))))
   (romacs-agent-log-work--lay-out under))
 
 (defun romacs-agent-log-work--halved (above under)
@@ -746,12 +751,12 @@ it goes on in the middle of a message when HALVED."
     (save-excursion
       (goto-char (romacs-agent-log-work-head under))
       (delete-region (save-excursion (skip-chars-backward "\n") (1+ (point))) (pos-bol 3))
-      ;; Two rows stand close, all else apart.
+      ;; Two rows stand close.  The gap goes before UNDER, even if only its end remains.
       (let ((last (car (or (romacs-agent-log-work-leads under) (romacs-agent-log-work-items above)))))
         (unless (or halved
                     (and last (romacs-agent-log-work--row-p last)
                          (memq (get-text-property (point) 'romacs-agent-log-entry) romacs-agent-log-work--rows)))
-          (insert (romacs-agent-log--sealed "\n")))))))
+          (insert-before-markers (romacs-agent-log--sealed "\n")))))))
 
 (defun romacs-agent-log-work--join-calls (above under)
   "Count in ABOVE the calls that began in it and ended in UNDER, a row of
@@ -775,23 +780,19 @@ which each has in both; those that go on are UNDER's."
     (romacs-agent-log--writing
       (save-excursion
         (if told (progn (goto-char (car told)) (delete-region (point) (cadr told)))
-          (goto-char (romacs-agent-log-work--outcome-place work)))
+          (let ((romacs-agent-log--end (romacs-agent-log-work-end work)))
+            (goto-char romacs-agent-log--end)
+            (cond ((romacs-agent-log--blank-p) (backward-char))
+                  ((romacs-agent-log-work-done work) (insert-before-markers (romacs-agent-log--sealed "\n")) (backward-char)))
+            (insert (romacs-agent-log--sealed "\n"))))
         (let ((at (copy-marker (point))))
-          (insert (romacs-agent-log--sealed (romacs-agent-log-work--outcome rows nil)))
+          (insert (romacs-agent-log--sealed (romacs-agent-log-work--outcome rows (romacs-agent-log-work-done work))))
           (romacs-agent-log-fit--range (cons at (point)) (romacs-agent-log-fit-known-width))
           (when (< (romacs-agent-log-work-end work) (point)) (set-marker (romacs-agent-log-work-end work) (point)))
           (cl-callf2 delq told (romacs-agent-log-work-shows work))
           (cl-callf append (romacs-agent-log-work-shows work) `((,at ,(point-marker) . t)))
           (when (and (not told) (romacs-agent-log-work-items work))
             (romacs-agent-log-work--add work (romacs-agent-log-work--item 'outcome at))))))))
-
-(defun romacs-agent-log-work--outcome-place (work)
-  "Make room at the end of WORK and return where what came of it goes:
-before the blank line there, if it ends in one."
-  (goto-char (romacs-agent-log-work-end work))
-  (when (and (eq (char-before) ?\n) (eq (char-before (1- (point))) ?\n)) (backward-char))
-  (insert (romacs-agent-log--sealed "\n"))
-  (point))
 
 (setq romacs-agent-log--entry-function #'romacs-agent-log-work--take)
 
