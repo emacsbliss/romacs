@@ -81,8 +81,8 @@ fn close(session: &mut Session, page: u64) {
 
 fn popup(session: &mut Session, opener: u64, url: &str) {
     evaluate_on(session, opener, 12, "window.open('/', 'child', 'width=400,height=300') !== null");
-    let opened = session.until("popup", |push| matches!(push, Push::PrivatePopupOpened { .. } | Push::PopupOpened { .. }));
-    assert_eq!(opened, Push::PrivatePopupOpened { opener, page: POPUP, url: url.into(), disposition: PopupDisposition::Popup });
+    let announcement = session.until("popup", |push| matches!(push, Push::PrivatePopupOpened { .. } | Push::PopupOpened { .. }));
+    assert_eq!(announcement, Push::PrivatePopupOpened { opener, page: POPUP, url: url.into(), disposition: PopupDisposition::Popup });
     session.wait_for_load(POPUP, 1);
 }
 
