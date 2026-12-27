@@ -18,6 +18,11 @@ fn zoomed_band_hits_the_painted_sort_button() {
     let score = paint.glyphs.iter().filter(|g| g.5 == GlyphRowRole::HeaderLine)
         .skip_while(|g| g.0 != 'S').take(5).collect::<Vec<_>>();
     assert_eq!(score.iter().map(|g| g.0).collect::<String>(), "Score");
+    let title = paint.glyphs.iter().find(|g| g.5 == GlyphRowRole::HeaderLine && g.0 == 'T').unwrap();
+    assert!(title.1 > 1.0, "the margin must precede the first label");
+    assert_eq!(h.eval(r"(let ((p (romacs--band-string-at
+             (list (selected-window) 'header-line '(1 . 0)))))
+          (and p (get-text-property (cdr p) 'keymap (car p)) (cdr p)))"), "nil");
     let gap = score[0].1.ceil() - 2.0;
     assert_eq!(h.eval(&format!(r"(let ((p (romacs--band-string-at
              (list (selected-window) 'header-line (cons {gap} 0)))))
@@ -38,16 +43,18 @@ fn zoomed_band_hits_the_painted_sort_button() {
 fn band_hits_track_replaced_properties_and_window_contents() {
     let mut h = windowed();
     h.eval(r#"(progn
-      (setq hit-count 0 hit-help "first" hit-map (make-sparse-keymap))
+      (switch-to-buffer (get-buffer-create "first publication"))
+      (setq hit-count 0 hit-help "first" hit-map (make-sparse-keymap) painted-map hit-map)
       (setq-local mode-line-format
         '((:eval (progn (setq hit-count (1+ hit-count))
                         (propertize "Z" 'local-map hit-map 'help-echo hit-help))))))"#);
     let probe = r"(let ((p (romacs--band-string-at (list (selected-window) 'mode-line '(2 . 0)))))
-      (and p (list (eq hit-map (get-text-property (cdr p) 'local-map (car p)))
+      (and p (list (eq painted-map (get-text-property (cdr p) 'local-map (car p)))
                    (get-text-property (cdr p) 'help-echo (car p))
                    (= hit-count painted-count))))";
     h.vm.collect_garbage();
     let first = Rc::new(h.vm.frame_snapshot(h.width, h.height).unwrap());
+    assert_eq!(h.eval(probe), "nil");
     let (_, ends) = h.engine.borrow_mut().layout_frame(&first, 1, None).unwrap();
     h.vm.display_apply_layout(&ends).unwrap();
     h.eval("(setq painted-count hit-count)");
@@ -58,13 +65,15 @@ fn band_hits_track_replaced_properties_and_window_contents() {
     assert!(std::sync::Arc::ptr_eq(&first.windows[0].snapshot, &next.windows[0].snapshot),
             "property changes should reuse the painted window");
     h.eval("(setq painted-count hit-count)");
-    assert_eq!(h.eval(probe), "nil");
+    assert_eq!(h.eval(probe), r#"(t "first" t)"#);
     let mut invalid = ends.clone();
     invalid.last_mut().unwrap().id = u64::MAX;
     assert!(h.vm.display_apply_layout(&invalid).is_err());
-    assert_eq!(h.eval(probe), "nil");
+    h.vm.collect_garbage();
+    assert_eq!(h.eval(probe), r#"(t "first" t)"#);
     // The host accepts a visually unchanged frame by reapplying its old ends.
     h.vm.display_apply_layout(&ends).unwrap();
+    h.eval("(setq painted-map hit-map)");
     h.vm.collect_garbage();
     assert_eq!(h.eval(probe), r#"(t "second" t)"#);
     h.eval(r#"(set-window-buffer nil (get-buffer-create "replacement"))"#);
@@ -99,4 +108,35 @@ fn band_hits_follow_boxes_controls_and_replaced_text_in_another_window() {
         }
     }
     assert_eq!(seen, "α^IXY");
+}
+
+#[test]
+fn interrupted_layout_keeps_the_accepted_band_geometry_and_help() {
+    use romacs_layout_input::cancel;
+    let mut h = windowed();
+    h.eval(r#"(setq-local mode-line-format
+        (list "" (propertize " " 'display '(space :width (20))) (propertize "Z" 'help-echo "old")))"#);
+    h.paint();
+    let help = |h: &mut Hosted, x: i32| h.eval(&format!(r"(let ((p (romacs--band-string-at
+            (list (selected-window) 'mode-line (cons {x} 0)))))
+          (and p (get-text-property (cdr p) 'help-echo (car p))))"));
+    assert_eq!(help(&mut h, 22), r#""old""#);
+
+    h.eval(r#"(progn
+      (setq-local mode-line-format
+        (list "" (propertize " " 'display '(space :width (80))) (propertize "Z" 'help-echo "new")))
+      (force-window-update (selected-window)))"#);
+    let next = Rc::new(h.vm.frame_snapshot(h.width, h.height).unwrap());
+    let result = cancel::with_probe(|| true, || h.engine.borrow_mut().layout_frame(&next, 2, None));
+    assert_eq!(result.err().as_deref(), Some(cancel::STOPPED));
+    h.vm.collect_garbage();
+    assert_eq!(help(&mut h, 22), r#""old""#);
+    assert_eq!(help(&mut h, 82), "nil");
+
+    h.paint();
+    assert_eq!(help(&mut h, 22), "nil");
+    assert_eq!(help(&mut h, 82), r#""new""#);
+    h.eval("(setq-local mode-line-format nil)");
+    h.paint();
+    assert_eq!(help(&mut h, 82), "nil");
 }
