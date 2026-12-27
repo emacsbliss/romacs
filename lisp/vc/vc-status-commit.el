@@ -97,7 +97,7 @@
   "Show the change of ROOT from BASE to TARGET, called TITLE, as it is now;
 return its view, in which `vc-change-show' alone leaves what it listed."
   (let ((view (vc-change-show root base target title)))
-    (with-current-buffer view (unless (vc-change-busy-p) (vc-change-refresh)))
+    (with-current-buffer view (unless (or vc-change--writing (vc-change-busy-p)) (vc-change-refresh)))
     view))
 
 (defun vc-status--show-staged (root base)

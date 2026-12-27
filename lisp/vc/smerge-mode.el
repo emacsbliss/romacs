@@ -935,13 +935,7 @@ Point is moved to the end of the conflict."
 (defvar smerge-refine-forward-function #'smerge--refine-forward
   "Function used to determine an \"atomic\" element.
 You can set it to `forward-char' to get char-level granularity.
-Its behavior has mainly two restrictions:
-- if this function encounters a newline, it's important that it stops right
-  after the newline.
-  This only matters if `smerge-refine-ignore-whitespace' is nil.
-- it needs to be unaffected by changes performed by the `preproc' argument
-  to `smerge-refine-regions'.
-  This only matters if `smerge-refine-weight-hack' is nil.")
+When whitespace matters, stop immediately after each newline.")
 
 (defcustom smerge-refine-ignore-whitespace t
   "If non-nil, `smerge-refine' should try to ignore change in whitespace."
@@ -950,179 +944,90 @@ Its behavior has mainly two restrictions:
   :group 'diff)
 
 (defvar smerge-refine-weight-hack t
-  "If non-nil, pass to diff as many lines as there are chars in the region.
-I.e. each atomic element (e.g. word) will be copied as many times (on different
-lines) as it has chars.  This has two advantages:
-- if `diff' tries to minimize the number *lines* (rather than chars)
-  added/removed, this adjust the weights so that adding/removing long
-  symbols is considered correspondingly more costly.
-- `smerge-refine-forward-function' only needs to be called when chopping up
-  the regions, and `forward-char' can be used afterwards.
-It has the following disadvantages:
-- cannot use `diff -w' because the weighting causes added spaces in a line
-  to be represented as added copies of some line, so `diff -w' can't do the
-  right thing any more.
-- Is a bit more costly (may in degenerate cases use temp files that are 10x
-  larger than the refined regions).")
+  "If non-nil, weight each word by its character length when comparing.
+Otherwise give all words equal weight.")
 
 (defun smerge--refine-forward (n)
   (let ((case-fold-search nil)
         (re "[[:upper:]]?[[:lower:]]+\\|[[:upper:]]+\\|[[:digit:]]+\\|.\\|\n"))
     (when (and smerge-refine-ignore-whitespace
-               ;; smerge-refine-weight-hack causes additional spaces to
-               ;; appear as additional lines as well, so even if diff ignores
-               ;; whitespace changes, it'll report added/removed lines :-(
                (not smerge-refine-weight-hack))
       (setq re (concat "[ \t]*\\(?:" re "\\)")))
     (dotimes (_i n)
       (unless (looking-at re) (error "Smerge refine internal error"))
       (goto-char (match-end 0)))))
 
-(defvar smerge--refine-long-words)
+(defun smerge--refine-token (word words weight)
+  "Give WORD in WORDS a unique pair of character codes.
+Use an even code at the start and its odd successor for the rest
+of WEIGHT.  Start above 255 so both inputs are multibyte."
+  (or (gethash word words)
+      (let* ((id (+ 256 (* 2 (hash-table-count words))))
+             (text (make-string weight (1+ id))))
+        (aset text 0 id)
+        (puthash word text words))))
 
-(defun smerge--refine-chopup-region (overlay file &optional preproc)
-  "Chopup the region covered by OVERLAY into small elements, one per line.
-Save the result into FILE.
-If non-nil, PREPROC is called with no argument in a buffer that contains
-a copy of the text, just before chopping it up.  It can be used to replace
-chars to try and eliminate some spurious differences."
-  ;; We used to chop up char-by-char rather than word-by-word like ediff
-  ;; does.  It had the benefit of simplicity and very fine results, but it
-  ;; often suffered from problem that diff would find correlations where
-  ;; there aren't any, so the resulting "change" didn't make much sense.
-  ;; You can still get this behavior by setting
-  ;; `smerge-refine-forward-function' to `forward-char'.
+(defun smerge--refine-encode (overlay words preproc)
+  "Encode OVERLAY using shared WORDS, after running PREPROC on a copy.
+Return (TEXT . OFFSETS).  Length weighting preserves character offsets.
+Otherwise record the original offset of each word boundary."
   (with-temp-buffer
     (insert-buffer-substring (overlay-buffer overlay)
-                             (overlay-start overlay)
-                             (overlay-end overlay))
+                             (overlay-start overlay) (overlay-end overlay))
     (when preproc (goto-char (point-min)) (funcall preproc))
     (when smerge-refine-ignore-whitespace
-      ;; It doesn't make much of a difference for diff-fine-highlight
-      ;; because we still have the _/+/</>/! prefix anyway.  Can still be
-      ;; useful in other circumstances.
       (subst-char-in-region (point-min) (point-max) ?\n ?\s))
     (goto-char (point-min))
-    (while (not (eobp))
-      (cl-assert (bolp))
-      (let ((start (point)))
-        (funcall smerge-refine-forward-function 1)
-        (let ((len (- (point) start)))
-          (cl-assert (>= len 1))
-          ;; We add \n after each chunk except after \n, so we get
-          ;; one line per text chunk, where each line contains
-          ;; just one chunk, except for \n chars which are
-          ;; represented by the empty line.
-          (unless (bolp) (insert ?\n))
-          (when (and smerge-refine-weight-hack (> len 1))
-            (let ((s (buffer-substring-no-properties start (point))))
-              ;; The weight-hack inserts N copies of words of size N,
-              ;; so it naturally suffers from an O(N²) blow up.
-              ;; To circumvent this, we map each long word
-              ;; to a shorter (but still unique) replacement.
-              ;; Another option would be to change smerge--refine-forward
-              ;; so it chops up long words into smaller ones.
-              (when (> len 8)
-                (let ((short (gethash s smerge--refine-long-words)))
-                  (unless short
-                    ;; To avoid accidental conflicts with ≤8 words,
-                    ;; we make sure the replacement is >8 chars.  Overall,
-                    ;; this should bound the blowup factor to ~10x,
-                    ;; tho if those chars end up encoded as multiple bytes
-                    ;; each, it could probably still reach ~30x in
-                    ;; pathological cases.
-                    (setq short
-                          (concat (substring s 0 7)
-                                  " "
-                                  (string
-                                   (+ ?0
-                                      (hash-table-count
-                                       smerge--refine-long-words)))
-                                  "\n"))
-                    (puthash s short smerge--refine-long-words))
-                  (delete-region start (point))
-                  (insert short)
-                  (setq s short)))
-              (dotimes (_i (1- len)) (insert s)))))))
-    (unless (bolp) (error "Smerge refine internal error"))
-    (let ((coding-system-for-write 'utf-8-emacs-unix))
-      (write-region (point-min) (point-max) file nil 'nomessage))))
+    (let ((offsets (unless smerge-refine-weight-hack (list 0)))
+          chunks)
+      (while (not (eobp))
+        (let ((start (point)))
+          (funcall smerge-refine-forward-function 1)
+          (unless (> (point) start) (error "Smerge word mover did not advance"))
+          (let ((word (buffer-substring-no-properties start (point))))
+            (when offsets
+              (push (1- (point)) offsets)
+              (when smerge-refine-ignore-whitespace
+                (setq word (replace-regexp-in-string "[[:space:]]+" "" word))))
+            (push (smerge--refine-token word words (if offsets 1 (- (point) start)))
+                  chunks))))
+      (cons (mapconcat #'identity (nreverse chunks) "")
+            (and offsets (vconcat (nreverse offsets)))))))
 
-(defun smerge--refine-highlight-change (ol match-num1 match-num2 props)
-  ;; TODO: Add a property pointing to the corresponding text in the
-  ;; other region.
-  (with-current-buffer (overlay-buffer ol)
-    (goto-char (overlay-start ol))
-    (let* ((startline (- (string-to-number match-num1) 1))
-           (beg (progn (funcall (if smerge-refine-weight-hack
-                                    #'forward-char
-                                  smerge-refine-forward-function)
-                                startline)
-                       (point)))
-           (end (if (eq t match-num2) beg
-                  (funcall (if smerge-refine-weight-hack
-                               #'forward-char
-                             smerge-refine-forward-function)
-                           (if match-num2
-                               (- (string-to-number match-num2)
-                                  startline)
-                             1))
-                  (point))))
-      (cl-assert (<= beg end))
-      (when (and (eq t match-num2) (not (eolp)))
-        ;; FIXME: No idea where this off-by-one comes from, nor why it's only
-        ;; within lines.
-        (setq beg (1+ beg))
-        (setq end (1+ end))
-        (goto-char end))
-      (let ((olbeg beg)
-            (olend end))
+(defun smerge--refine-highlight-change (region offsets from to props)
+  "Highlight the change FROM..TO in REGION with PROPS, mapping via OFFSETS."
+  (with-current-buffer (overlay-buffer region)
+    (save-excursion
+      (let* ((start (overlay-start region))
+             (beg (+ start (if offsets (aref offsets from) from)))
+             (end (+ start (if offsets (aref offsets to) to)))
+             (olbeg beg)
+             (olend end)
+             adjust)
         (cond
-         ((> end beg)
-          (when smerge-refine-ignore-whitespace
-            (let* ((newend (progn (skip-chars-backward " \t\n" beg) (point)))
-                   (newbeg (progn (goto-char beg)
-                                  (skip-chars-forward " \t\n" newend) (point))))
-              (unless (= newend newbeg)
-                (push `(smerge--refine-adjust ,(- newbeg beg) . ,(- end newend))
-                      props)
-                (setq olend newend)
-                (setq olbeg newbeg)))))
-         (t
-          (cl-assert (= end beg))
-          ;; If BEG=END, we have nothing to highlight, but we still want
-          ;; to create an overlay that we can find with char properties,
-          ;; so as to keep track of the position where a text was
-          ;; inserted/deleted, so make it span at a char.
-          (push (cond
-                 ((< beg (point-max))
-                  (setq olend (1+ beg))
-                  '(smerge--refine-adjust 0 . -1))
-                 (t (cl-assert (< (point-min) end))
-                    (setq olbeg (1- end))
-                    '(smerge--refine-adjust -1 . 0)))
-                props)))
-
-        (let ((ol (make-overlay
-                   olbeg olend nil
-                   ;; Make them tend to shrink rather than spread when editing.
-                   'front-advance nil)))
-          ;; (overlay-put ol 'smerge--debug
-          ;;                 (list match-num1 match-num2 startline))
+         ((= beg end)
+          ;; A normalized newline can match the space before an added word.
+          ;; Keep its shadow on the newline, not in the following line.
+          (when (and (> beg start) (eq (char-before beg) ?\n))
+            (setq olbeg (1- beg)))
+          ;; Cover a character so the shadow cursor can find an empty side.
+          (if (< olbeg (point-max))
+              (setq olend (1+ olbeg) adjust '(0 . -1))
+            (setq olbeg (max (point-min) (1- end)) adjust '(-1 . 0))))
+         (smerge-refine-ignore-whitespace
+          (goto-char end)
+          (skip-chars-backward " \t\n" beg)
+          (unless (= (point) beg)
+            (setq olend (point))
+            (goto-char beg)
+            (skip-chars-forward " \t\n" olend)
+            (setq olbeg (point) adjust (cons (- olbeg beg) (- end olend))))))
+        (let ((ol (make-overlay olbeg olend nil 'front-advance nil)))
           (overlay-put ol 'evaporate t)
-          (dolist (x props)
-            (if (or (> end beg)
-                    (not (memq (car-safe x) '(face font-lock-face))))
-                (overlay-put ol (car x) (cdr x))
-              ;; Don't highlight the char we cover artificially.
-              ;; FIXME: We don't want to insert any space because it
-              ;; causes misalignment.  A `:box' face with a line
-              ;; only on one side would be a good solution.
-              ;; (overlay-put ol (if (= beg olbeg) 'before-string 'after-string)
-              ;;              (propertize
-              ;;               " " (car-safe x) (cdr-safe x)
-              ;;               'display '(space :width 0.5)))
-              ))
+          (when adjust (overlay-put ol 'smerge--refine-adjust adjust))
+          (dolist (prop props)
+            (unless (and (= beg end) (memq (car prop) '(face font-lock-face)))
+              (overlay-put ol (car prop) (cdr prop))))
           ol)))))
 
 (defcustom smerge-refine-shadow-cursor t
@@ -1160,18 +1065,73 @@ variable `smerge-refine-shadow-cursor'.")
       (overlay-put ol1 (car prop) (cdr prop))
       (overlay-put ol2 (car prop) (cdr prop)))))
 
-(defun smerge--refine-prepare-regions (ol1 ol2 preproc)
-  (let* ((file1 (make-temp-file "diff1"))
-         (file2 (make-temp-file "diff2"))
-         (smerge--refine-long-words
-          (if smerge-refine-weight-hack (make-hash-table :test #'equal))))
+(defun smerge--refine-boundary (text pos)
+  "Find the first word start at or after POS in encoded TEXT.
+Only the match of the initial character counts.  The remaining
+weight can match parts of other copies of the same word."
+  (while (and (< pos (length text)) (= 1 (logand (aref text pos) 1)))
+    (setq pos (1+ pos)))
+  pos)
 
-    (let ((write-region-inhibit-fsync t)) ; Don't fsync temp files (Bug#12747).
-      ;; Chop up regions into smaller elements and save into files.
-      (smerge--refine-chopup-region ol1 file1 preproc)
-      (smerge--refine-chopup-region ol2 file2 preproc))
+(defun smerge--refine-join (left right first second)
+  "Join FIRST and SECOND if their unchanged gap can move to either
+end of the combined span in LEFT and RIGHT at the same edit cost."
+  (pcase-let* ((`(,a ,b ,c ,_) first)
+               (`(,next ,end ,_ ,other) second)
+               (gap (- next b)))
+    (cond
+     ((eq t (compare-strings left a (+ a gap) right c (+ c gap)))
+      (list (+ a gap) end (+ c gap) other))
+     ((eq t (compare-strings left (- end gap) end right (- other gap) other))
+      (list a (- end gap) c (- other gap))))))
 
-    `(,file1 ,file2)))
+(defun smerge--refine-runs (left right)
+  "Return zero-based whole-word changes, or t if comparison stopped early."
+  (let ((runs (with-temp-buffer
+                (insert left)
+                ;; A cost of 1600 preserves most ordinary word matches.
+                ;; Bound the search even when an idle timer inhibits quit.
+                (romacs--replace-runs (point-min) (point-max) right 1600 0.016))))
+    (if (eq runs t) t (smerge--refine-word-runs left right runs))))
+
+(defun smerge--refine-word-runs (left right runs)
+  "Round and join character RUNS from comparing LEFT with RIGHT."
+  (let (result)
+    ;; Runs arrive last first.  LEFT uses buffer positions, RIGHT string indices.
+    (dolist (run runs result)
+      (pcase-let* ((`(,x ,y ,u ,v) run)
+                   (a (smerge--refine-boundary left (1- x)))
+                   (b (smerge--refine-boundary left (1- y)))
+                   (c (smerge--refine-boundary right u))
+                   (d (smerge--refine-boundary right v)))
+        (when (or (< a b) (< c d))
+          (let ((change (list a b c d)) joined)
+            (while (and result
+                        (setq joined (smerge--refine-join left right change (car result))))
+              (pop result)
+              (setq change joined))
+            (push change result)))))))
+
+(defun smerge--refine-compare (ol1 ol2 preproc props-c props-r props-a)
+  "Link changed ranges and return t, or nil if comparison was abandoned."
+  (let* ((words (make-hash-table :test #'equal))
+         (left (smerge--refine-encode ol1 words preproc))
+         (right (smerge--refine-encode ol2 words preproc))
+         (runs (smerge--refine-runs (car left) (car right))))
+    (unless (eq runs t)
+      (dolist (run runs)
+        (pcase-let* ((`(,a ,b ,c ,d) run)
+                     (changed (and (< a b) (< c d) props-c))
+                     (removed (smerge--refine-highlight-change
+                               ol1 (cdr left) a b
+                               (or changed props-r props-c)))
+                     (added (smerge--refine-highlight-change
+                             ol2 (cdr right) c d (or changed props-a props-c))))
+          (overlay-put removed 'smerge--refine-other added)
+          (overlay-put added 'smerge--refine-other removed)))
+      ;; Setting `evaporate' detaches a region if that side was empty.
+      (smerge--refine-set-overlay-props ol1 ol2 props-c props-r props-a)
+      t)))
 
 ;;;###autoload
 (defun smerge-refine-regions (beg1 end1 beg2 end2 props-c &optional preproc props-r props-a)
@@ -1186,112 +1146,24 @@ If PROPS-C, PROPS-R and PROPS-A are non-nil, put PROPS-C on changed characters,
 PROPS-A on added characters, and PROPS-R on removed characters.
 
 If non-nil, PREPROC is called with no argument in a buffer that contains
-a copy of a region, just before preparing it to for `diff'.  It can be
-used to replace chars to try and eliminate some spurious differences.
+a copy of a region.  It may replace characters without changing the
+length to eliminate spurious differences.
 The two regions can be in different buffers (in which case, BEG1 and BEG2
 need to be markers to indicate the corresponding buffers)."
-  (pcase-let*
-      ;; Cover the two regions with one `smerge--refine-region' overlay each.
-      ((ol1 (make-overlay beg1 end1 (if (markerp beg1) (marker-buffer beg1))
-                          ;; Make it shrink rather than spread when editing.
-                          'front-advance nil))
-       (ol2 (make-overlay beg2 end2 (if (markerp beg2) (marker-buffer beg2))
-                          ;; Make it shrink rather than spread when editing.
-                          'front-advance nil))
-       (`(,file1 ,file2) (smerge--refine-prepare-regions ol1 ol2 preproc)))
-    (smerge--refine-set-overlay-props ol1 ol2 props-c props-r props-a)
-
-    ;; Call diff on those files.
-    (with-temp-buffer
-      ;; Allow decoding the EOL format, as on MS-Windows the Diff
-      ;; utility might produce CR-LF EOLs.
-      (let ((coding-system-for-read 'utf-8-emacs))
-        (unwind-protect
-            (call-process diff-command nil t nil
-                          (if (and smerge-refine-ignore-whitespace
-                                   (not smerge-refine-weight-hack))
-                              ;; Pass -a so diff treats it as a text file even
-                              ;; if it contains \0 and such.
-                              ;; Pass -d so as to get the smallest change, but
-                              ;; also and more importantly because otherwise it
-                              ;; may happen that diff doesn't behave like
-                              ;; smerge-refine-weight-hack expects it to.
-                              ;; See https://lists.gnu.org/r/emacs-devel/2007-11/msg00401.html
-                              "-awd" "-ad")
-                          file1 file2)
-          (delete-file file1)
-          (delete-file file2)))
-      ;; Process diff's output.
-      (smerge--refine-apply-diff (current-buffer) ol1 ol2
-                                 props-c props-r props-a))))
+  (let ((ol1 (make-overlay beg1 end1 (and (markerp beg1) (marker-buffer beg1))
+                           'front-advance nil))
+        (ol2 (make-overlay beg2 end2 (and (markerp beg2) (marker-buffer beg2))
+                           'front-advance nil))
+        complete)
+    (unwind-protect
+        (save-match-data
+          (setq complete (smerge--refine-compare ol1 ol2 preproc props-c props-r props-a))
+          nil)
+      (unless complete
+        (delete-overlay ol1)
+        (delete-overlay ol2)))))
 (define-obsolete-function-alias 'smerge-refine-subst
   #'smerge-refine-regions "26.1")
-
-
-(defun smerge--refine-apply-diff ( diffbuf ol1 ol2
-                                   props-c props-r props-a)
-  ;; `smerge--refine-apply-diff-1' isn't careful to preserve the
-  ;; position of point, so do it here.
-  (let ((pt1 (with-current-buffer (overlay-buffer ol1) (point)))
-        (pt2 (with-current-buffer (overlay-buffer ol2) (point))))
-    (unwind-protect
-        (smerge--refine-apply-diff-1 diffbuf ol1 ol2
-                                     props-c props-r props-a)
-      (with-current-buffer (overlay-buffer ol1)
-        (goto-char pt1)
-        ;; Usually ol1 and ol2 are in the same buffer, so do the `set-buffer'
-        ;; from ol1 to maximize the chance that it's a no-op.
-        (with-current-buffer (overlay-buffer ol2) (goto-char pt2))))))
-
-(defun smerge--refine-apply-diff-1 ( diffbuf ol1 ol2
-                                   props-c props-r props-a)
-  (with-current-buffer diffbuf
-    (goto-char (point-min))
-    (let ((last1 nil)
-          (last2 nil)
-          (end1 (overlay-end ol1))
-          (end2 (overlay-end ol2)))
-      (while (not (eobp))
-        (if (not (looking-at "\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)?\\([acd]\\)\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)?$"))
-            (error "Unexpected patch hunk header: %s"
-                   (buffer-substring (point) (line-end-position))))
-        (let ((op (char-after (match-beginning 3)))
-              (m1 (match-string 1))
-              (m2 (match-string 2))
-              (m4 (match-string 4))
-              (m5 (match-string 5)))
-          (setq last1
-                (smerge--refine-highlight-change
-		 ol1 m1 (if (eq op ?a) t m2)
-		 ;; Try to use props-c only for changed chars,
-		 ;; fallback to props-r for changed/removed chars,
-		 ;; but if props-r is nil then fallback to props-c.
-		 (or (and (eq op '?c) props-c) props-r props-c)))
-          (setq last2
-                (smerge--refine-highlight-change
-		 ol2 m4 (if (eq op ?d) t m5)
-		 ;; Same logic as for removed chars above.
-		 (or (and (eq op '?c) props-c) props-a props-c))))
-        (overlay-put last1 'smerge--refine-other last2)
-        (overlay-put last2 'smerge--refine-other last1)
-        (forward-line 1)                            ;Skip hunk header.
-        (and (re-search-forward "^[0-9]" nil 'move) ;Skip hunk body.
-             (goto-char (match-beginning 0))))
-      ;; (cl-assert (or (null last1) (< (overlay-start last1) end1)))
-      ;; (cl-assert (or (null last2) (< (overlay-start last2) end2)))
-      (if smerge-refine-weight-hack
-          (progn
-            ;; (cl-assert (or (null last1) (<= (overlay-end last1) end1)))
-            ;; (cl-assert (or (null last2) (<= (overlay-end last2) end2)))
-            )
-        ;; smerge-refine-forward-function when calling in chopup may
-        ;; have stopped because it bumped into EOB whereas in
-        ;; smerge-refine-weight-hack it may go a bit further.
-        (if (and last1 (> (overlay-end last1) end1))
-            (move-overlay last1 (overlay-start last1) end1))
-        (if (and last2 (> (overlay-end last2) end2))
-            (move-overlay last2 (overlay-start last2) end2))
-        ))))
 
 (defun smerge--refine-at-right-margin-p (pos window)
   ;; FIXME: `posn-at-point' seems to be costly/slow.

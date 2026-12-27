@@ -676,51 +676,32 @@ this command is analyzed for error and warning messages."
   (unless (executable-find (car perl-flymake-command))
     (error "Cannot find a suitable checker"))
 
-  (when (process-live-p perl--flymake-proc)
-    (kill-process perl--flymake-proc))
-
-  (let ((source (current-buffer)))
-    (save-restriction
-      (widen)
-      (setq
-       perl--flymake-proc
-       (make-process
-        :name "perl-flymake" :noquery t :connection-type 'pipe
-        :buffer (generate-new-buffer " *perl-flymake*")
-        :command perl-flymake-command
-        :sentinel
-        (lambda (proc _event)
-          (when (eq 'exit (process-status proc))
-            (unwind-protect
-                (if (with-current-buffer source (eq proc perl--flymake-proc))
-                    (with-current-buffer (process-buffer proc)
-                      (goto-char (point-min))
-                      (cl-loop
-                       while (search-forward-regexp
-                              "^\\(.+\\) at - line \\([0-9]+\\)"
-                              nil t)
-                       for msg = (match-string 1)
-                       for (beg . end) = (flymake-diag-region
-                                          source
-                                          (string-to-number (match-string 2)))
-                       for type =
-                       (if (string-match
-                            "\\(Scalar value\\|Useless use\\|Unquoted string\\)"
-                            msg)
-                           :warning
-                         :error)
-                       collect (flymake-make-diagnostic source
-                                                        beg
-                                                        end
-                                                        type
-                                                        msg)
-                       into diags
-                       finally (funcall report-fn diags)))
-                  (flymake-log :debug "Canceling obsolete check %s"
-                               proc))
-              (kill-buffer (process-buffer proc)))))))
-      (process-send-region perl--flymake-proc (point-min) (point-max))
-      (process-send-eof perl--flymake-proc))))
+  (require 'romacs-problems-process)
+  (romacs-problems-run-process
+   'perl--flymake-proc "perl-flymake"
+   perl-flymake-command
+   (lambda (_proc source)
+     (cl-loop
+      while (search-forward-regexp
+             "^\\(.+\\) at - line \\([0-9]+\\)"
+             nil t)
+      for msg = (match-string 1)
+      for (beg . end) = (flymake-diag-region
+                         source
+                         (string-to-number (match-string 2)))
+      for type =
+      (if (string-match
+           "\\(Scalar value\\|Useless use\\|Unquoted string\\)"
+           msg)
+          :warning
+        :error)
+      collect (flymake-make-diagnostic source
+                                       beg
+                                       end
+                                       type
+                                       msg)
+      into diags
+      finally (funcall report-fn diags)))))
 
 
 (defvar perl-mode-hook nil

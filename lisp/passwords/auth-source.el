@@ -49,13 +49,6 @@
 (declare-function gnutls-symmetric-decrypt "gnutls.c")
 (declare-function gnutls-ciphers "gnutls.c")
 
-(autoload 'secrets-create-item "secrets")
-(autoload 'secrets-delete-item "secrets")
-(autoload 'secrets-get-alias "secrets")
-(autoload 'secrets-get-attributes "secrets")
-(autoload 'secrets-get-secret "secrets")
-(autoload 'secrets-list-collections "secrets")
-(autoload 'secrets-search-items "secrets")
 
 (autoload 'rfc2104-hash "rfc2104")
 
@@ -74,7 +67,6 @@
 
 (autoload 'help-mode "help-mode" nil t)
 
-(defvar secrets-enabled)
 
 (defgroup auth-source nil
   "Authentication sources."
@@ -244,10 +236,6 @@ the choices can get pretty complex."
          (repeat :tag "Authentication Sources"
                  (choice
                   (string :tag "Just a file")
-                  (const :tag "Default Secrets API Collection" default)
-                  (const :tag "Login Secrets API Collection" "secrets:Login")
-                  (const :tag "Temp Secrets API Collection" "secrets:session")
-
                   (const :tag "Default internet Mac OS Keychain"
                          macos-keychain-internet)
 
@@ -258,15 +246,6 @@ the choices can get pretty complex."
                         (const :format "" :value :source)
                         (choice :tag "Authentication backend choice"
                                 (string :tag "Authentication Source (file)")
-                                (list
-                                 :tag "Secret Service API/KWallet/GNOME Keyring/KeyPassXC"
-                                 (const :format "" :value :secrets)
-                                 (choice :tag "Collection to use"
-                                         (string :tag "Collection name")
-                                         (const :tag "Default" default)
-                                         (const :tag "Login" "Login")
-                                         (const
-                                          :tag "Temporary" "session")))
                                 (list
                                  :tag "Mac OS internet Keychain"
                                  (const :format ""
@@ -448,6 +427,7 @@ Supported backend types are `netrc', `plstore' and `json'."
                         "")))
     (cond
      ((or (not (stringp source))
+          (string-prefix-p "secrets:" source)
           (and auth-source-ignore-non-existing-file
                (not (file-exists-p source))))
       (when auth-source-debug
@@ -526,52 +506,6 @@ Supported backend types are `netrc', `plstore' and `json'."
 
 (add-hook 'auth-source-backend-parser-functions
           #'auth-source-backends-parser-macos-keychain)
-
-(defun auth-source-backends-parser-secrets (entry)
-  ;; take secrets:XYZ and use it as Secrets API collection "XYZ"
-  ;; matching any user, host, and protocol
-  (when (and (stringp entry) (string-match "^secrets:\\(.+\\)" entry))
-    (setq entry `(:source (:secrets ,(match-string 1 entry)))))
-  ;; take 'default and use it as a Secrets API default collection
-  ;; matching any user, host, and protocol
-  (when (eq entry 'default)
-    (setq entry '(:source (:secrets default))))
-  (cond
-   ;; the Secrets API.  We require the package, in order to have a
-   ;; defined value for `secrets-enabled'.
-   ((and
-     (not (null (plist-get entry :source))) ; the source must not be nil
-     (listp (plist-get entry :source))      ; and it must be a list
-     (not (null (plist-get
-                 (plist-get entry :source)
-                 :secrets))) ; the source must have :secrets
-     (require 'secrets nil t)               ; and we must load the Secrets API
-     secrets-enabled)                       ; and that API must be enabled
-
-    ;; the source is either the :secrets key in ENTRY or
-    ;; if that's missing or nil, it's "session"
-    (let ((source (plist-get (plist-get entry :source) :secrets)))
-
-      ;; if the source is a symbol, we look for the alias named so,
-      ;; and if that alias is missing, we use "Login"
-      (when (symbolp source)
-        (setq source (or (secrets-get-alias (symbol-name source))
-                         "Login")))
-
-      (if (featurep 'secrets)
-          (auth-source-backend
-           :source source
-           :type 'secrets
-           :search-function #'auth-source-secrets-search
-           :create-function #'auth-source-secrets-create)
-        (auth-source-do-warn
-         "auth-source-backend-parse: no Secrets API, ignoring spec: %S" entry)
-        (auth-source-backend
-         :source ""
-         :type 'ignore))))))
-
-(add-hook 'auth-source-backend-parser-functions
-          #'auth-source-backends-parser-secrets)
 
 (defun auth-source-backend-parse-parameters (entry backend)
   "Fill in the extra `auth-source-backend' parameters of ENTRY.
@@ -716,8 +650,7 @@ property.
 Use `auth-source-delete' in Lisp code instead of calling
 `auth-source-search' directly with this parameter.
 
-:type (X Y Z) will check only those backend types.  `netrc' and
-`secrets' are the only ones supported right now.
+:type (X Y Z) will check only those backend types.
 
 :max N means to try to return at most N items (defaults to 1).
 More than N items may be returned, depending on the search and
@@ -1748,307 +1681,6 @@ Respects `auth-source-save-behavior'.  Uses
               (message "Saved new authentication information to %s" file)
               nil))))
       (auth-source--aput auth-source-netrc-cache key "ran"))))
-
-;;; Backend specific parsing: Secrets API backend
-
-(defun auth-source-secrets-listify-pattern (pattern)
-  "Convert a PATTERN with lists to a list of string patterns.
-
-auth-source patterns can have values of the form :foo (\"bar\"
-\"qux\"), which means to match any secret with :foo equal to
-\"bar\" or :foo equal to \"qux\".  The secrets backend supports
-only string values for patterns, so this routine returns a list
-of patterns that is equivalent to the single original PATTERN
-when interpreted such that if a secret matches any pattern in the
-list, it matches the original PATTERN."
-  (if (null pattern)
-      '(nil)
-    (let* ((key (pop pattern))
-           (value (pop pattern))
-           (tails (auth-source-secrets-listify-pattern pattern))
-           (heads (if (stringp value)
-                      (list (list key value))
-                    (mapcar (lambda (v) (list key v)) value))))
-      (cl-loop for h in heads
-               nconc (cl-loop for tl in tails collect (append h tl))))))
-
-(cl-defun auth-source-secrets-search (&rest spec
-                                      &key backend create delete label max
-                                      &allow-other-keys)
-  "Search the Secrets API; spec is like `auth-source'.
-
-The :label key specifies the item's label.  It is the only key
-that can specify a substring.  Any :label value besides a string
-will allow any label.
-
-All other search keys must match exactly.  If you need substring
-matching, do a wider search and narrow it down yourself.
-
-You'll get back all the properties of the token as a plist.
-
-Here's an example that looks for the first item in the `Login'
-Secrets collection:
-
- (let ((auth-sources \\='(\"secrets:Login\")))
-    (auth-source-search :max 1))
-
-Here's another that looks for the first item in the `Login'
-Secrets collection whose label contains `gnus':
-
- (let ((auth-sources \\='(\"secrets:Login\")))
-    (auth-source-search :max 1 :label \"gnus\"))
-
-And this one looks for the first item in the `Login' Secrets
-collection that's a Google Chrome entry for the git.gnus.org site
-authentication tokens:
-
- (let ((auth-sources \\='(\"secrets:Login\")))
-    (auth-source-search :max 1 :signon_realm \"https://git.gnus.org/Git\"))"
-
-  ;; TODO
-  ;; (secrets-delete-item coll elt)
-  (cl-assert (not delete) nil
-             "The Secrets API auth-source backend doesn't support deletion yet")
-
-  (let* ((coll (oref backend source))
-         (max (or max 5000))     ; sanity check: default to stop at 5K
-         (items
-          (cl-loop
-           for search-spec in
-           (auth-source-secrets-listify-pattern (auth-source-search-spec spec))
-           nconc
-           (cl-loop for item in (apply #'secrets-search-items coll search-spec)
-                    unless (and (stringp label)
-                                (not (string-match label item)))
-                    collect item)))
-         ;; TODO: respect max in `secrets-search-items', not after the fact
-         (items (take max items))
-         ;; convert the item name to a full plist
-         (items (mapcar (lambda (item)
-                          (append
-                           ;; make an entry for the secret (password) element
-                           (list
-                            :secret
-                            (let ((v (secrets-get-secret coll item)))
-                              (lambda () v)))
-                           ;; rewrite the entry from ((k1 v1) (k2 v2)) to plist
-                           (apply #'append
-                                  (mapcar (lambda (entry)
-                                            (list (car entry) (cdr entry)))
-                                          (secrets-get-attributes coll item)))))
-                        items))
-         ;; Ensure each item has each key in `auth-source-returned-keys'.
-         (items (mapcar (lambda (plist)
-                          (append
-                           (apply #'append
-                                  (mapcar (lambda (req)
-                                            (if (plist-get plist req)
-                                                nil
-                                              (list req nil)))
-                                          (auth-source-returned-keys spec)))
-                           plist))
-                        items)))
-    (cond
-     ;; if we need to create an entry AND none were found to match
-     ((and create
-           (not items))
-
-      ;; create based on the spec and record the value
-      (setq items (or
-                   ;; if the user did not want to create the entry
-                   ;; in the file, it will be returned
-                   (apply (slot-value backend 'create-function) spec)
-                   ;; if not, we do the search again without :create
-                   ;; to get the updated data.
-
-                   ;; the result will be returned, even if the search fails
-                   (apply #'auth-source-secrets-search
-                          (plist-put spec :create nil))))))
-    items))
-
-(cl-defun auth-source-secrets-create (&rest spec
-                                      &key backend host port create user
-                                      &allow-other-keys)
-  (let* ((base-required '(host user port secret label))
-         ;; we know (because of an assertion in auth-source-search) that the
-         ;; :create parameter is either t or a list (which includes nil)
-         (create-extra (if (eq t create) nil create))
-         (current-data (car (auth-source-search :max 1
-                                                :host host
-                                                :user user
-                                                :port port)))
-         (required (append base-required create-extra))
-         (collection (oref backend source))
-         ;; Whether to set save-function.
-         save-function
-         ;; `args' are the arguments for `secrets-create-item'.
-         args
-         ;; `valist' is an alist
-         valist
-         ;; `artificial' will be returned if no creation is needed
-         artificial)
-
-    ;; only for base required elements (defined as function parameters):
-    ;; fill in the valist with whatever data we may have from the search
-    ;; we complete the first value if it's a list and use the value otherwise
-    (dolist (br base-required)
-      (let ((val (plist-get spec (auth-source--symbol-keyword br))))
-        (when val
-          (let ((br-choice (cond
-                            ;; all-accepting choice (predicate is t)
-                            ((eq t val) nil)
-                            ;; just the value otherwise
-                            (t val))))
-            (when br-choice
-              (auth-source--aput valist br br-choice))))))
-
-    ;; for extra required elements, see if the spec includes a value for them
-    (dolist (er create-extra)
-      (let ((k (auth-source--symbol-keyword er))
-            (keys (auth-source-keys spec)))
-        (when (memq k keys)
-          (auth-source--aput valist er (plist-get spec k)))))
-
-    ;; for each required element
-    (dolist (r required)
-      (let* ((data (auth-source--aget valist r))
-             ;; take the first element if the data is a list
-             (data (or (auth-source-netrc-element-or-first data)
-                       (plist-get current-data
-                                  (auth-source--symbol-keyword r))))
-             ;; this is the default to be offered
-             (given-default (auth-source--aget
-                             auth-source-creation-defaults r))
-             ;; the default supplementals are simple:
-             ;; for the user, try `given-default' and then (user-login-name);
-             ;; for the label, try `given-default' and then user@host;
-             ;; otherwise take `given-default'
-             (default (cond
-                       ((and (not given-default) (eq r 'user))
-                        (user-login-name))
-                       ((and (not given-default) (eq r 'label))
-                        (format "%s@%s"
-                                (or (auth-source-netrc-element-or-first
-                                     (auth-source--aget valist 'user))
-                                    (plist-get artificial :user))
-                                (or (auth-source-netrc-element-or-first
-                                     (auth-source--aget valist 'host))
-                                    (plist-get artificial :host))))
-                       (t given-default)))
-             (printable-defaults (list
-                                  (cons 'user
-                                        (or
-                                         (auth-source-netrc-element-or-first
-                                          (auth-source--aget valist 'user))
-                                         (plist-get artificial :user)
-                                         "[any user]"))
-                                  (cons 'host
-                                        (or
-                                         (auth-source-netrc-element-or-first
-                                          (auth-source--aget valist 'host))
-                                         (plist-get artificial :host)
-                                         "[any host]"))
-                                  (cons 'port
-                                        (or
-                                         (auth-source-netrc-element-or-first
-                                          (auth-source--aget valist 'port))
-                                         (plist-get artificial :port)
-                                         "[any port]"))
-                                  (cons 'label
-                                        (or
-                                         (auth-source-netrc-element-or-first
-                                          (auth-source--aget valist 'label))
-                                         (plist-get artificial :label)
-                                         "[any label]"))))
-             (prompt (or (auth-source--aget auth-source-creation-prompts r)
-                         (cl-case r
-                           (secret "%p password for %u@%h")
-                           (user "%p user name for %h")
-                           (host "%p host name for user %u")
-                           (port "%p port for %u@%h")
-                           (label "Enter label for %u@%h"))
-                         (format "Enter %s (%%u@%%h:%%p)" r)))
-             (prompt (auth-source-format-prompt
-                      prompt
-                      `((?u ,(auth-source--aget printable-defaults 'user))
-                        (?h ,(auth-source--aget printable-defaults 'host))
-                        (?p ,(auth-source--aget printable-defaults 'port))))))
-
-        ;; Store the data, prompting for the password if needed.
-        (setq data (or data
-                       (if (eq r 'secret)
-                           (or (eval default)
-                               (read-passwd  (format-prompt prompt nil)))
-                         (if (and (stringp default) auth-source-save-behavior)
-                             (read-string
-                              (format-prompt prompt default) nil nil default)
-                           (eval default)))))
-
-        (when data
-          (setq artificial (plist-put artificial
-                                      (auth-source--symbol-keyword r)
-                                      (if (eq r 'secret)
-                                          (let ((data data))
-                                            (lambda () data))
-                                        data))))
-
-        ;; When r is not an empty string...
-        (when (and (stringp data)
-                   (< 0 (length data)))
-          (if (eq r 'secret)
-              (setq save-function t)
-            (if (not (eq r 'label))
-                ;; append the key (the symbol name of r)
-                ;; and the value in r
-                (setq args (append args (list (auth-source--symbol-keyword r)
-                                              data))))))))
-
-    (when save-function
-      (plist-put
-       artificial
-       :save-function
-       (let ((collection collection)
-             (item (plist-get artificial :label))
-             (secret (auth-info-password artificial)))
-         (lambda ()
-	   (auth-source-secrets-saver collection item secret args)))))
-
-    (list artificial)))
-
-(defun auth-source-secrets-saver (collection item secret args)
-  "Wrapper around `secrets-create-item', prompting along the way.
-Respects `auth-source-save-behavior'."
-  (let ((prompt (format "Save auth info to secrets collection %s? " collection))
-        (done (not (eq auth-source-save-behavior 'ask)))
-        (doit (eq auth-source-save-behavior t))
-        (bufname "*auth-source Help*")
-        k)
-    (while (not done)
-      (setq k (auth-source-read-char-choice prompt '(?y ?n ?N ??)))
-      (cl-case k
-        (?y (setq done t doit t))
-        (?? (save-excursion
-              (with-output-to-temp-buffer bufname
-                (princ
-                 (concat "(y)es, save\n"
-                         "(n)o but use the info\n"
-                         "(N)o and don't ask to save again\n"
-                         "(?) for help as you can see.\n"))
-                ;; Why?  Doesn't with-output-to-temp-buffer already do
-                ;; the exact same thing anyway?  --Stef
-                (set-buffer standard-output)
-                (help-mode))))
-        (?n (setq done t doit nil))
-        (?N (setq done t doit nil)
-            (customize-save-variable 'auth-source-save-behavior nil))
-        (t nil)))
-
-    (when doit
-      (progn
-        (auth-source-do-debug
-         "secrets-create-item: wrote 1 new item to %s" collection)
-        (message "Saved new authentication information to %s" collection)
-	(apply 'secrets-create-item collection item secret args)))))
 
 ;;; Backend specific parsing: Mac OS Keychain (using /usr/bin/security) backend
 

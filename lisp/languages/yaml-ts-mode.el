@@ -195,11 +195,9 @@ Return nil if there is no name or if NODE is not a defun node."
 (defun yaml-ts-mode-flymake (report-fn &rest _args)
   "YAML backend for Flymake.
 Calls REPORT-FN directly."
-  (when (process-live-p yaml-ts-mode--flymake-process)
-    (kill-process yaml-ts-mode--flymake-process))
+  (require 'romacs-problems-process)
   (let ((yamllint (executable-find "yamllint"))
         (params (append yaml-ts-mode-yamllint-options '("-f" "parsable" "-")))
-        (source (current-buffer))
         (diagnostics-pattern (eval-when-compile
                                (rx bol (+? nonl) ":" ; every diagnostic line start with the filename
                                    (group (1+ digit)) ":" ; 1: line
@@ -210,51 +208,34 @@ Calls REPORT-FN directly."
                                    (group (+? nonl)) ;; 4: message
                                    eol))))
 
-    (if (not yamllint)
-        (error "Unable to find yamllint command")
-      (save-restriction
-        (widen)
-        (setq yaml-ts-mode--flymake-process
-              (make-process
-               :name "yaml-ts-mode-flymake"
-               :noquery t
-               :connection-type 'pipe
-               :buffer (generate-new-buffer " *yaml-ts-mode-flymake*")
-               :command `(,yamllint ,@params)
-               :sentinel
-               (lambda (proc _event)
-                 (when (eq 'exit (process-status proc))
-                   (unwind-protect
-                       (if (with-current-buffer source
-                             (eq proc yaml-ts-mode--flymake-process))
-                           (with-current-buffer (process-buffer proc)
-                             (goto-char (point-min))
-                             (let (diags)
-                               (while (search-forward-regexp
-                                       diagnostics-pattern
-                                       nil t)
-                                 (let* ((beg
-                                         (car (flymake-diag-region
-                                               source
-                                               (string-to-number (match-string 1))
-                                               (string-to-number (match-string 2)))))
-                                        (end
-                                         (cdr (flymake-diag-region
-                                               source
-                                               (string-to-number (match-string 1))
-                                               (string-to-number (match-string 2)))))
-                                        (msg (match-string 4))
-                                        (type (if (string= "[warning]" (match-string 3))
-                                                  :warning
-                                                :error)))
-                                   (push (flymake-make-diagnostic
-                                          source beg end type msg)
-                                         diags)))
-                               (funcall report-fn diags)))
-                         (flymake-log :warning "Canceling obsolete check %s" proc))
-                     (kill-buffer (process-buffer proc)))))))
-        (process-send-region yaml-ts-mode--flymake-process (point-min) (point-max))
-        (process-send-eof yaml-ts-mode--flymake-process)))))
+    (unless yamllint
+      (error "Unable to find yamllint command"))
+    (romacs-problems-run-process
+     'yaml-ts-mode--flymake-process "yaml-ts-mode-flymake"
+     `(,yamllint ,@params)
+     (lambda (_proc source)
+       (let (diags)
+         (while (search-forward-regexp
+                 diagnostics-pattern
+                 nil t)
+           (let* ((beg
+                   (car (flymake-diag-region
+                         source
+                         (string-to-number (match-string 1))
+                         (string-to-number (match-string 2)))))
+                  (end
+                   (cdr (flymake-diag-region
+                         source
+                         (string-to-number (match-string 1))
+                         (string-to-number (match-string 2)))))
+                  (msg (match-string 4))
+                  (type (if (string= "[warning]" (match-string 3))
+                            :warning
+                          :error)))
+             (push (flymake-make-diagnostic
+                    source beg end type msg)
+                   diags)))
+         (funcall report-fn diags))))))
 
 ;;;###autoload
 (define-derived-mode yaml-ts-mode text-mode "YAML"

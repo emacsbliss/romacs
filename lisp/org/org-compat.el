@@ -872,12 +872,6 @@ INCLUDE-LINKED is passed to `org-display-inline-images'."
 		   "No images to display inline"))))))
 
 
-;; The function was made obsolete by commit 65399674d5 of 2013-02-22.
-;; This make-obsolete call was added 2016-09-01.
-(make-obsolete 'org-capture-import-remember-templates
-	       "use the `org-capture-templates' variable instead."
-	       "9.0")
-
 (defun org-show-block-all ()
   "Unfold all blocks in the current buffer."
   (interactive)

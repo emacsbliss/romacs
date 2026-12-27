@@ -330,9 +330,9 @@ their specialness at run time, after later defvars."
 
 (defun romacs-compile--openable-p (lambda candidates)
   "Whether LAMBDA can be open-coded given variable CANDIDATES.
-The compiler inlines a defsubst's body (`byte-compile-unfold-bcf'),
-whose free variables mean what they meant at its definition.  A `let'
-of its source means the same only when every free variable is special:
+Free variables in an inlined defsubst must retain their meaning
+from its definition.  A `let' of its source means the same only
+when every free variable is special:
 a lexical variable of the caller's could capture another."
   (let ((free (condition-case nil
                   (car (cconv-fv `(function ,lambda) candidates nil))
