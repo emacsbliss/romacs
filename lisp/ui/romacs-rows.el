@@ -60,12 +60,13 @@
   "A source whose pages ASK gives (romacs-rows.el).
 PROPS: :id, the index in a row of what names it (0), :key, a function of a
 row, the KEY of the first one shown and how many rows after it, to the row's
-KEY when it was read, :nth, a function of a VIEW and N, the (ID . KEY) of its
-row N, counted from 1, or of the last (without one pages are counted), :cancel, called with a ticket no longer wanted,
-:filters, non-nil when ASK filters by VIEW's :filter itself, and :current, a
-function of a page's :stamp and the time it was read, whether its rows would
-be the same read now.  A source without one can't tell.  :change is called
-with the ids `romacs-rows-changed' names, before the lists are told."
+KEY when it was read, :nth, a function of a VIEW and N, the (ID . KEY) of
+its row N, counted from 1, or of the last (without one pages are counted),
+:cancel, called with a ticket no longer wanted, :filters, non-nil when ASK
+filters by VIEW's :filter itself, and :current, a function of a page's
+:stamp and the time it was read, whether its rows would be the same read
+now.  A source without one can't tell.  :change is called with the ids
+`romacs-rows-changed' names, before the lists are told."
   (apply #'romacs-rows--make :ask ask props))
 
 (defconst romacs-rows--budget 0.002 "The seconds one ask looks for rows that match.")
