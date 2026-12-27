@@ -708,18 +708,19 @@ When the source has it no more, call GONE and stay, or show the first page."
   (let ((there (lambda () (romacs-list-goto id))) (windows (romacs-list-windows (current-buffer))))
     (cond ((or (funcall there) (and (cdr windows) (romacs-list-rows--grow-until there nil))))
           ((not (or (buffer-narrowed-p) (and (cdr windows) (< (plist-get romacs-list-rows--ends :rows) romacs-list-rows-limit))))
+           (setq romacs-list-rows--jump 'end) ; Quit, it is dropped as one to an end is.
            (romacs-list-rows--show-spots
             `((,(car windows) ,id ,key ,(if windows (/ (window-body-height (car windows)) 2) 0) 0)
-              ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots))) t gone)
+              ,@(assq-delete-all (car windows) (romacs-list-rows--window-spots)))
+            t (and gone (lambda () (romacs-list-rows--drop-jump) (funcall gone))))
+           (unless romacs-list-rows--due (setq romacs-list-rows--jump nil))
            (funcall there)))))
 
 (defun romacs-list-rows--count-to (n)
   "Move to row N, or the last, past the most rows the list has as text, by
 showing its page.  Non-nil if its place is known at once: there the jump ends."
   (when-let* ((row (romacs-list-rows--nth n)))
-    (setq romacs-list-rows--jump 'end)  ; Quit, it is dropped as one to an end is.
-    (romacs-list-rows-find (car row) (cdr row) (lambda () (romacs-list-rows--drop-jump) (message "Row %d is gone" n)))
-    (unless romacs-list-rows--due (setq romacs-list-rows--jump nil))
+    (romacs-list-rows-find (car row) (cdr row) (lambda () (message "Row %d is gone" n)))
     t))
 
 (defun romacs-list-rows--to-nth (n)

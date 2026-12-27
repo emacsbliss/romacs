@@ -155,9 +155,11 @@ call CHECK with the ids the windows were on and what came of it."
 ;; window is on a row it did not choose, which the next command deletes.
 (ert-deftest romacs-list-rows-a-jump-cut-short-changes-nothing ()
   (pcase-dolist (`(,what . ,command)
-                 `(("row 3" . ,(lambda () (interactive) (romacs-list-rows-goto 3)))
-                   ("row 60" . ,(lambda () (interactive) (romacs-list-rows-goto 60)))
-                   ("find" . ,(lambda () (interactive) (romacs-list-rows-find "id-00030" 30)))
+                 `(,@(cl-loop for (what . jump) in '(("row 3" romacs-list-rows-goto 3) ("row 60" romacs-list-rows-goto 60)
+                                                     ("find" romacs-list-rows-find "id-00030" 30))
+                              ;; Nor is it to go on by itself later.
+                              collect (let ((jump jump))
+                                        (cons what (lambda () (interactive) (unwind-protect (apply jump) (should-not romacs-list-rows--due))))))
                    ("a draw" . ,(lambda () (interactive) (romacs-list-rows-redraw t)))
                    ("a filter" . ,(lambda () (interactive) (romacs-list-rows--filter "keep" (romacs-list-rows--window-spots t))))
                    ("a row read anew" . ,(lambda ()
