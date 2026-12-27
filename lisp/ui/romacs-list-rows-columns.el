@@ -36,11 +36,12 @@ With nil, return to the source's own order.  Show WINDOW's row first."
 
 (defun romacs-list-rows-sort (&optional n)
   "Sort by the column at point, or column N counting from zero.
-Repeat to reverse the order.  With -1 restore the source's default order."
+Repeat to reverse the order.
+With -1 or a bare minus, restore the source's default order."
   (interactive "P" romacs-list-rows-table-mode)
   (romacs-list-rows--sort-column
    (cond ((null n) (romacs-list-rows--current-column))
-         ((equal n -1) nil)
+         ((or (eq n '-) (equal n -1)) nil)
          ((and (natnump n) (< n (length romacs-list-rows-columns))) (nth n romacs-list-rows-columns))
          (t (user-error "Invalid column number")))))
 

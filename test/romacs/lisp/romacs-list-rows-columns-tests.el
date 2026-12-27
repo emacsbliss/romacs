@@ -78,7 +78,9 @@
         (should (equal (romacs-list-rows-columns-tests--ids) '(2 1)))
         (should (string-search "▲" (nth 2 header-line-format)))
         (should (equal (plist-get (romacs-list-row) :id) 2))
-        (romacs-list-rows-sort -1)
+        (let ((current-prefix-arg '-))
+          (call-interactively (key-binding "S")))
+        (should-not (plist-get (romacs-list-rows-view) :order))
         (should (equal (get-text-property (window-start) 'romacs-list-id) 1))
         (should (equal (romacs-list-rows-columns-tests--ids) '(1 2)))
         (should (equal (romacs-list-rows-filter-text) "red"))
@@ -86,7 +88,9 @@
               (cons '("Name" 1 6 :gap 0 :sort "name") (cdr romacs-list-rows-columns)))
         (romacs-list-rows-sort 0)
         (let ((header (nth 2 header-line-format)))
-          (should (= (string-width (substring header 1 (string-search "Score" header))) 9)))))))
+          (should (= (string-width (substring header 1 (string-search "Score" header))) 9)))
+        (romacs-list-rows-sort -1)
+        (should-not (plist-get (romacs-list-rows-view) :order))))))
 
 (ert-deftest romacs-list-rows-sort-header-waits-for-the-winning-page ()
   (with-temp-buffer
