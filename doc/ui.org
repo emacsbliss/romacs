@@ -853,6 +853,31 @@ With a column count in place of =t= it gives the sum of the free pixels
 a page that wide would leave, excluding the numbers.
 =romacs-markdown-view-mode= and an agent's chat read in 100 columns.
 
+** The centre and its sides (=romacs-sides=)
+
+The centre of a page owns what one reads and the order it is read in.  The
+room at either side is for extras: places to go to on the left, context on
+the right.
+
+- Put what the reader needs in the centre.  A narrow window has no sides, so
+  the page must read whole without them, and a side's places need a way there
+  by keyboard, such as Imenu.
+- A side comes and goes without moving the centre: its edges, rows, point and
+  scroll stay.
+- A drawer is there for a moment and comes first.  A side it would overlap,
+  even by a column, hides at once.  It shows again, up to date, when the drawer
+  has faded out.  A side clear of the drawer stays.
+- A drawer has the width it was asked for, in columns or as a fraction of the
+  frame, but at least 32 columns and never more than the frame has.  This holds
+  as the frame is resized.  Where the margin is narrower it covers the edge of
+  the centre until it goes, and moves nothing there.
+- Every other floating layer is drawn over the sides, and none of this moves
+  the focus.
+
+A page calls =romacs-sides-setup= with a function that says what its sides
+show, and =romacs-sides-refresh= when that changes.  The rest is shared: a page
+does nothing about drawers, nor a drawer about pages.
+
 ** Rules
 
 A rule is a =(space ... :rule STYLE)= stretch: the GPU draws a

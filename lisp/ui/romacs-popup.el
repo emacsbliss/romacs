@@ -758,6 +758,21 @@ it.  Return its window, or nil when it cannot show."
         (set-window-parameter window 'mode-line-format 'none)
         window))))
 
+(defun romacs-popup--drawers-fit ()
+  "Give the visible drawers the edges they would have if opened now."
+  (dolist (frame (romacs-popup-drawers))
+    (add-hook 'window-size-change-functions #'romacs-popup--drawers-follow)
+    (when-let* ((asked (frame-parameter frame 'romacs-popup-drawer)) (edges (frame-edges frame)) (root (frame-parent frame)))
+      (romacs-layer-show (window-buffer (frame-root-window frame)) :root root :position (list 'drawer (car asked))
+                         :columns (romacs-popup--drawer-columns root (cdr asked)))
+      (unless (equal edges (frame-edges frame)) (run-hook-with-args 'romacs-floater-show-functions frame 'drawer)))))
+
+(defun romacs-popup--drawers-follow (&rest _)
+  "Fit the drawers once after redisplay, and follow on while any is open.
+A drawer resized while the window change functions run would miss its own."
+  (remove-hook 'window-size-change-functions #'romacs-popup--drawers-follow)
+  (when (romacs-popup-drawers) (run-at-time 0 nil #'romacs-popup--drawers-fit)))
+
 ;;;###autoload
 (defun romacs-popup-drawer-display-buffer (buffer alist)
   "Show BUFFER as a floating glass side `drawer' taking its keys
@@ -766,15 +781,12 @@ is `left' (default) or `right', `window-width' is a column count or
 fraction of the frame's width (default 56, clamped to the frame), and
 non-nil `footer' keeps BUFFER's `mode-line-format' pinned at the bottom
 as a glass footer (otherwise hidden).  Return its window, or nil."
-  (let* ((root (romacs-chrome-root-frame))
-         (total (frame-width root))
-         (side (or (alist-get 'side alist) 'left))
-         (width (or (alist-get 'window-width alist) 56))
-         (raw (if (integerp width) width (floor (* total width))))
-         (columns (max 32 (min raw (- total 6))))
-         (frame (progn (romacs-popup--style-drawer-bands buffer)
-                       (romacs-popup-show 'drawer buffer :anchor side :columns columns))))
-    (when frame
+  (romacs-popup--style-drawer-bands buffer)
+  (let* ((side (or (alist-get 'side alist) 'left)) (width (or (alist-get 'window-width alist) 56))
+         (columns (romacs-popup--drawer-columns (romacs-chrome-root-frame) width)))
+    (when-let* ((frame (romacs-popup-show 'drawer buffer :anchor side :columns columns)))
+      (set-frame-parameter frame 'romacs-popup-drawer (cons side width))
+      (add-hook 'window-size-change-functions #'romacs-popup--drawers-follow)
       (romacs-popup-take-keys buffer)
       (let* ((win (frame-root-window frame))
              (footer (or (alist-get 'footer alist)
