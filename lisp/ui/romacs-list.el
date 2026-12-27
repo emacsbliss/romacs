@@ -128,7 +128,8 @@ again of, once a second.")
     (or (text-property-any (point-min) (point-max) 'romacs-list-id id)
         (save-excursion
           (goto-char (point-min))
-          (when-let* ((at (if (get-text-property (point) 'romacs-list-id)
+          ;; The first line may be a heading, which names no row.
+          (when-let* ((at (if (text-property-not-all (point-min) (point-max) 'romacs-list-id nil)
                               (text-property-search-forward 'romacs-list-id id #'equal)
                             (text-property-search-forward 'romacs-list-row id
                                                           (lambda (id row) (equal id (plist-get row :id)))))))

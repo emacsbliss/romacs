@@ -277,10 +277,15 @@ when they are.  A quit leaves point and the windows where they were."
     (when said (message nil))
     (not (or romacs-list-rows--due (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less)))))
 
+(defun romacs-list-rows--bring-or-say (what done)
+  "Have every row be text for WHAT; return what to say of a command that has
+DONE it to only some, or nil.  What is narrowed to is all a command is for."
+  (unless (or (buffer-narrowed-p) (romacs-list-rows--bring what)) (romacs-list-rows--partly done romacs-list-rows--due)))
+
 (defun romacs-list-rows--to-search ()
   "Have every row be text before a command searches that: nil, or what to say
 when more are missing, for `romacs-text-search-functions'."
-  (unless (romacs-list-rows--bring "to search them") (romacs-list-rows--partly "Searched")))
+  (romacs-list-rows--bring-or-say "to search them" "Searched"))
 
 (defun romacs-list-rows--reach (step)
   "The list's `romacs-list-reach-function', called with STEP."
@@ -716,8 +721,9 @@ No text yet, its page is shown; with more windows, it is grown to if it can."
 
 (defun romacs-list-rows--count-to (n)
   "Move to row N, or the last, past the most rows the list has as text, by
-showing its page.  Non-nil if its rows come at once."
-  (when-let* ((row (romacs-list-rows--nth n))) (romacs-list-rows-find (car row) (cdr row))))
+showing its page.  Non-nil if its place is known at once: that is the end of
+the jump, wherever it got, as growing from there would lead away from it."
+  (when-let* ((row (romacs-list-rows--nth n))) (romacs-list-rows-find (car row) (cdr row)) t))
 
 (defun romacs-list-rows-goto (n)
   "Move to row N, counted from 1."
@@ -733,16 +739,16 @@ showing its page.  Non-nil if its rows come at once."
           (or (and (= (forward-line (1- n)) 0) (get-text-property (point) 'romacs-list-row))
               (and (romacs-list-rows--full-p) (plist-get romacs-list-rows--ends :more) (romacs-list-rows--count-to n))))
         'more)
-       (unless (get-text-property (pos-bol) 'romacs-list-row) (forward-line -1))
+       (unless (get-text-property (pos-bol) 'romacs-list-row) (romacs-list-rows--to-last))
        t))
    'less))
 
 (defun romacs-list-rows-mark-whole ()
   "Mark the whole list, every row of it text first, or say that it is not whole."
   (interactive nil romacs-list-rows-mode)
-  (let ((whole (romacs-list-rows--bring "to mark them")))
+  (let ((partly (romacs-list-rows--bring-or-say "to mark them" "Marked")))
     (call-interactively #'mark-whole-buffer)
-    (unless whole (message "%s" (romacs-list-rows--partly "Marked")))))
+    (when partly (message "%s" partly))))
 
 (defun romacs-list-rows-last-or (n)
   "Move to row N, or without one to the last."

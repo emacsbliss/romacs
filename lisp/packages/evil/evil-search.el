@@ -1040,12 +1040,12 @@ current search result."
               evil-ex-search-match-end (match-end 0))
         (evil-ex-search-goto-offset offset)
         (evil-push-search-history search-string (eq direction 'forward))
+        (unless (equal evil-ex-search-partly "") (message "%s%s" search-string evil-ex-search-partly))
         (if evil-ex-search-incremental
             (unless evil-ex-search-persistent-highlight
               (evil-ex-delete-hl 'evil-ex-search))
           (when evil-ex-search-highlight-all
-            (evil-ex-search-activate-highlight pattern)))
-        (unless (equal evil-ex-search-partly "") (message "%s%s" search-string evil-ex-search-partly)))
+            (evil-ex-search-activate-highlight pattern))))
        (t
         (goto-char evil-ex-search-start-point)
         (evil-ex-delete-hl 'evil-ex-search)
