@@ -852,12 +852,10 @@ See `browse-url' for details."
       (narrow-to-region min max)
       (browse-url-of-buffer))))
 
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Browser-independent commands
 
-;; A generic command to call the current browse-url-browser-function
-
 (declare-function pgtk-backend-display-class "pgtkfns.c" (&optional terminal))
+(declare-function romacs-browser-private "romacs-browser-mode" (&optional url))
 
 ;;;###autoload
 (defun browse-url (url &rest args)
@@ -883,26 +881,28 @@ If ARGS are omitted, the default is to pass
 `browse-url-new-window-flag' as ARGS.  Interactively, pass the
 prefix arg as ARGS; if `browse-url-new-window-flag' is non-nil,
 invert the prefix arg instead."
-  (interactive (browse-url-interactive-arg "URL: "))
-  (unless (called-interactively-p 'interactive)
-    (setq args (or args (list browse-url-new-window-flag))))
-  (when browse-url-transform-alist
-    (dolist (trans browse-url-transform-alist)
-      (when (string-match (car trans) url)
-        (setq url (replace-match (cdr trans) nil t url)))))
+  ;; M-x records the interactive arguments before running the command.
+  (interactive (if (bound-and-true-p romacs-browser-private-p) '(:private)
+                 (browse-url-interactive-arg "URL: ")))
+  (if (eq url :private)
+      (romacs-browser-private)
+    (browse-url--dispatch url (or args (list browse-url-new-window-flag)))))
+
+(defun browse-url--dispatch (url args)
+  "Transform URL and pass it with ARGS to the selected browser."
+  (dolist (trans browse-url-transform-alist)
+    (when (string-match (car trans) url)
+      (setq url (replace-match (cdr trans) nil t url))))
   (when (and url-handler-mode
              (not (file-name-absolute-p url))
              (not (string-match "\\`[a-z]+:" url)))
     (setq url (expand-file-name url)))
   (let ((process-environment (copy-sequence process-environment))
-	(function (or (browse-url-select-handler url)
-                      browse-url-browser-function))
+	(function (or (browse-url-select-handler url) browse-url-browser-function))
 	;; Ensure that `default-directory' exists and is readable (bug#6077).
 	(default-directory (or (unhandled-file-name-directory default-directory)
 			       (expand-file-name "~/"))))
-    ;; When connected to various displays, be careful to use the display of
-    ;; the currently selected frame, rather than the original start display,
-    ;; which may not even exist any more.
+    ;; The original display may be gone.  Use the selected frame's.
     (let ((dpy (frame-parameter nil 'display))
           classname)
       (if (stringp dpy)

@@ -69,7 +69,9 @@ Set ~romacs-browser-restore-pages~ to nil to leave them out.
 
 Use ~romacs-browser-private~ for a private URL or search. Look for
 =Private= in the mode line. Links, popups and new pages opened with =O=
-stay private. Use ~romacs-browser~ to open a regular page again.
+or =M-x browse-url= stay private. Private pages cannot change the shared
+list of sites exempt from ad blocking. Use ~romacs-browser~ to open a
+regular page again.
 
 Private pages keep site data separate from your regular profile. Romacs
 leaves them out of browser history and restart, and skips the browser
