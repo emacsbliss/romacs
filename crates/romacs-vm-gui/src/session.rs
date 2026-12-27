@@ -1,6 +1,6 @@
 //! The evaluator owns the VM. Prompt reads share its display resources
 //! and borrow the command loop's current presentation and geometry.
-use crate::{Evaluator, Lent, Opening, SCENE, SessionEnd, cli, exit, latency, next_presentation,
+use crate::{Evaluator, Lent, SCENE, SessionEnd, cli, exit, latency, launch, next_presentation,
             prompt, roots, startup, title, tracing, trigger, world};
 use crate::render::{Paints, Shown, Wait, frame, paint};
 use romacs_display_runtime::paint_host::PaintSender;
@@ -60,17 +60,23 @@ pub(super) fn evaluate(
     let mut vm = romacs_vm::SessionVm::new(vm);
     let session = Session::install(&mut vm, sender, host, options, &evaluator.display, evaluator.size)?;
     let size = if options.live {
-        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)
+        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size, &mut evaluator.early_window)
     } else {
         vm.eval_source(SCENE)?;
-        Ok(evaluator.size)
+        Ok(Some(evaluator.size))
     };
     // User init can edit files and read from the display before the
     // listener starts. Its errors need the same recovery decision.
     let result = size.and_then(|size| {
+        let Some(size) = size else {
+            let (width, height) = evaluator.size;
+            let mut view = View { width, height, presentation: presentation::Presentation::default() };
+            crate::terminate(&mut vm, host, view.lend())?;
+            return Ok(exit::Exit::new("window-closed-during-startup", "", 0));
+        };
         lisp::listen(&mut vm, host, &options.server, size)?;
-        session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)
-    }).and_then(|commands| commands.run(&mut vm));
+        session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?.run(&mut vm)
+    });
     // A failed paint can beat the end of the input stream and even the
     // render loop's return. The command receiver is already gone then.
     let clean = result.as_ref().is_ok_and(|end| end.status == 0);
@@ -129,7 +135,7 @@ impl<'a> Session<'a> {
 
     fn last_presentation(&self) -> u64 { self.host.borrow().presentation }
 
-    fn first_frame(self, vm: &mut Vm, (mut width, mut height): (u32, u32), early_window: &mut Option<Opening>,
+    fn first_frame(self, vm: &mut Vm, (mut width, mut height): (u32, u32), early_window: &mut launch::Window,
                    writable: Option<romacs_vm::world::store::World>) -> Result<CommandLoop<'a>, String> {
         let live = self.options.live;
         let host = self.host;
@@ -142,8 +148,9 @@ impl<'a> Session<'a> {
         // A startup prompt used this presentation. Reserve the next one
         // before opening the server invalidates the prompt's snapshot.
         if host.borrow().painted.is_some() { next_presentation(host)?; }
-        if let Some(ready) = early_window.take() {
-            host.borrow_mut().open_server(romacs_display_runtime::paint_host::INITIAL_FRAME, ready);
+        if matches!(early_window, launch::Window::Ready) {
+            *early_window = launch::Window::Session;
+            host.borrow_mut().begin_window(prompt::ServerState::Shown);
         }
         // The session's first paint takes the window from the launch screen,
         // which a restart keeps until its layout is (prompt/discard.rs).

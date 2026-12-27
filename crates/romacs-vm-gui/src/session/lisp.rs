@@ -11,7 +11,8 @@ pub(super) fn initialize(
     carry: Option<world::Carry>,
     store_problem: Option<&str>,
     size: (u32, u32),
-) -> Result<(u32, u32), String> {
+    window: &mut crate::launch::Window,
+) -> Result<Option<(u32, u32)>, String> {
     let options = session.options;
     // Only an interactive prompt can take the early window from the
     // loading screen before the server chooses its landing or first file.
@@ -22,6 +23,10 @@ pub(super) fn initialize(
     }
     let (started, font) = start(vm, carry)?;
     startup::mark_phase("session-lisp");
+    if matches!(window, crate::launch::Window::Opening(_)) {
+        if !window.ready(&mut session.host.borrow_mut(), session.sender.input(), &session.native_ready)? { return Ok(None); }
+        startup::mark_phase("surface-ready");
+    }
     if let Err(error) = echo::install(vm) { diagnostic_line(&format!("romacs: echo area: {error}")); }
     // This process's command log, from before the init (lisp/session/romacs-usage-log.el).
     if let Err(error) = vm.eval_source("(romacs-usage-log-start)") {
@@ -43,7 +48,7 @@ pub(super) fn initialize(
     finish(vm, session.sender, &started, store_problem);
     report(&started);
     let size = launch_size(vm, &mut session.host.borrow_mut(), &options.server, size);
-    geometry(vm, &session.engine, font.as_ref(), size)
+    geometry(vm, &session.engine, font.as_ref(), size).map(Some)
 }
 
 fn start(vm: &mut Vm, carry: Option<world::Carry>) -> Result<(startup::Started, Option<world::LaunchFont>), String> {

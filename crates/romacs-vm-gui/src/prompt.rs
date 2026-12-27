@@ -142,9 +142,13 @@ impl Shared {
     }
 
     pub fn open_server(&mut self, root: u64, ready: crate::Opening) {
+        self.begin_window(ServerState::Opening { root, ready, watched: false });
+    }
+
+    pub fn begin_window(&mut self, state: ServerState) {
         if let Some(server) = self.server.as_mut() {
             self.opening_id = self.opening_id.wrapping_add(1);
-            server.state = ServerState::Opening { root, ready, watched: false };
+            server.state = state;
             self.in_flight = None;
             self.painted = None;
             self.settled = None;

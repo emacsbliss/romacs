@@ -13,6 +13,9 @@ use romacs_display_protocol::{FrameGlyphBuffer, Px};
 /// first window shows. Every other frame has the id the evaluator gave it.
 pub const INITIAL_FRAME: u64 = 1;
 
+/// A pending window closed by the user. Its reply can beat the close event.
+pub const STARTUP_CLOSED: &str = "Native window closed during GPU startup";
+
 pub use crate::input_bridge::PaintDiagnostic;
 
 pub struct PaintHost {

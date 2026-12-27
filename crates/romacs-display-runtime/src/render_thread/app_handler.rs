@@ -11,7 +11,7 @@ impl RenderApp {
         let frame = self.frame_windows.primary_event_frame_id();
         self.cancel_gpu_startup();
         self.frame_windows
-            .reject_ready(frame, "Native window closed during GPU startup");
+            .reject_ready(frame, crate::paint_host::STARTUP_CLOSED);
         self.retire_primary_window();
         if frame != 0 {
             self.send_window_close(frame);
