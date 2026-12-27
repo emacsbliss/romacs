@@ -48,6 +48,31 @@
             (romacs-mail-place-tests--settled (window-buffer) 1)
             (should (equal two (romacs-mail-place-tests--id (selected-window))))))))))
 
+(ert-deftest romacs-mail-place-canceling-a-filter-does-not-accept-a-replacement ()
+  "One went before or during the prompt.  Switching away and back still asks."
+  (dolist (when-lost '(before during))
+    (romacs-mail-place-tests--with-view 'list
+      (romacs-mail-place-tests--two buffer two one)
+      (when (eq when-lost 'before) (lose one))
+      (should-not (romacs-mail-place-tests--type "C-x o"))
+      (let ((romacs-mail-place-tests--do (lambda () (lose one))))
+        (romacs-mail-place-tests--type (if (eq when-lost 'before) "/ C-g" "/ <f8> C-g")))
+      (should (equal two (romacs-mail-place-tests--here)))
+      (let ((said (romacs-mail-place-tests--type "C-x o C-x o d")))
+        (ert-info ((symbol-name when-lost))
+          (should-not (romacs-mail-identity-tests--tagged "deleted"))
+          (should (and said (string-search "another mail" said) (string-search "Two" said)))
+          (should-not (romacs-mail-place-tests--type "d"))
+          (should (equal (list two) (romacs-mail-identity-tests--tagged "deleted"))))))))
+
+(ert-deftest romacs-mail-place-taking-a-filter-accepts-the-restored-row ()
+  "The user takes the list with Two selected after One disappeared."
+  (romacs-mail-place-tests--with-view 'list
+    (romacs-mail-place-tests--two buffer two one)
+    (lose one)
+    (should-not (romacs-mail-place-tests--type "C-x o / RET d"))
+    (should (equal (list two) (romacs-mail-identity-tests--tagged "deleted")))))
+
 (ert-deftest romacs-mail-place-the-filter-answers-in-the-window-that-asked ()
   "The user left that window before the answer.  Its new row is intentional."
   (romacs-mail-place-tests--holding

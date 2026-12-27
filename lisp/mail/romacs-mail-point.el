@@ -33,8 +33,8 @@
 (defvar-local romacs-mail-point--seen nil
   "What each window's user saw at its point: (NAME REQUEST NEW LEFT), by window.
 The answer to REQUEST may take its place; NEW while the command that asked
-runs.  LEFT is the replacement a background or interrupted draw left at
-point.  What t has is for windows with none.")
+runs.  LEFT is the replacement at point after a background draw, an
+interrupted draw or a canceled prompt.  What t has is for windows with none.")
 
 (defvar-local romacs-mail-point-keep-function #'romacs-list-rows-keep-place
   "Function of a window that shows this view: a function that has it there again,
@@ -121,17 +121,22 @@ the one that was seen in this window: then it is from now on."
 to be typed over it is given up.  That shows its user no other mail: they still
 saw the one they did, and are told if point cannot be on that."
   (let ((view (current-buffer)) (back (funcall romacs-mail-point-keep-function window))
-        (saw (romacs-mail-point-saved window)))
+        (saw (romacs-mail-point-saved window)) (left (nth 3 (gethash window romacs-mail-point--seen))))
     (lambda ()
       (funcall back)
       (when (and saw (buffer-live-p view) (window-live-p window))
         (with-current-buffer view
-          (romacs-mail-point--see window saw)
+          ;; The mail may have gone while reading.  A pending row tells us nothing yet.
+          (let ((name (romacs-mail-point-name window)))
+            (romacs-mail-point--see window saw nil nil
+                                    (if name (unless (romacs-mail-point--same-p saw name) name) left)))
           (setq romacs-mail-point--kept t))))))
 
 (defun romacs-mail-point-chosen ()
   "Have the mail at point be seen as this command ends, though its window was put
 back in it: the user took what was typed, and with it what is selected."
+  (when-let* ((window (romacs-mail-point--window)) (seen (gethash window romacs-mail-point--seen)) ((nth 3 seen)))
+    (romacs-mail-point--see window (car seen)))
   (setq romacs-mail-point--kept nil))
 
 (defun romacs-mail-point-saved (&optional window)
