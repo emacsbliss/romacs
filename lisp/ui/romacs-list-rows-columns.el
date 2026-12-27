@@ -17,9 +17,9 @@
   "COLUMN's key in the source's order, or nil if it cannot sort."
   (plist-get (nthcdr 3 column) :sort))
 
-(defun romacs-list-rows--sort-column (column)
+(defun romacs-list-rows--sort-column (column &optional window)
   "Order by COLUMN, reversing the current order on a second click.
-With nil, return to the source's own order."
+With nil, return to the source's own order.  Show WINDOW's row first."
   (let* ((view (romacs-list-rows-view))
          (last (car (plist-get view :order)))
          (key (romacs-list-rows--sort-key column))
@@ -27,7 +27,7 @@ With nil, return to the source's own order."
          (order (and key (list (cons key (if reverse 'desc 'asc))))))
     (when (and column (not key)) (user-error "Cannot sort by %s" (car column)))
     (romacs-list-rows--set-view (plist-put (copy-sequence view) :order order)
-                                (romacs-list-rows--window-spots t) 'sort)))
+                                (romacs-list-rows--window-spots (or window t)) 'sort)))
 
 (defun romacs-list-rows--current-column ()
   "The column containing point, including its padding and gap."
@@ -51,7 +51,7 @@ Repeat to reverse the order.  With -1 restore the source's default order."
     (with-current-buffer (window-buffer (posn-window pos))
       (when-let* (((derived-mode-p 'romacs-list-rows-table-mode))
                   (column (assoc (tabulated-list--clicked-column pos) romacs-list-rows-columns)))
-        (romacs-list-rows--sort-column column)))))
+        (romacs-list-rows--sort-column column (posn-window pos))))))
 
 (defvar-keymap romacs-list-rows--sort-button-map
   "<header-line> <mouse-1>" #'romacs-list-rows-col-sort

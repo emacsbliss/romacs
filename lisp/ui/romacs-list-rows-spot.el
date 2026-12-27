@@ -373,9 +373,11 @@ Pass it to `romacs-list-rows-show' to show another source the same way."
 
 (defun romacs-list-rows--window-spots (&optional selected)
   "Every window's spot, the selected one's first (or, but for SELECTED, the
-earliest when all windows fit inside `romacs-list-rows-limit'), and the mark's."
+earliest when all windows fit inside `romacs-list-rows-limit'), and the mark's.
+When SELECTED is a window, put that window first without selecting it."
   (let* ((windows (romacs-list-windows (current-buffer)))
-         (windows (if (memq (selected-window) windows) (cons (selected-window) (delq (selected-window) windows)) windows))
+         (first (if (windowp selected) selected (selected-window)))
+         (windows (if (memq first windows) (cons first (delq first windows)) windows))
          (waiting (cl-loop for spot in romacs-list-rows--spots
                            when (and (romacs-list-rows--here-p (car spot)) (not (romacs-list-rows--left-p spot)))
                            collect (take 5 spot)))
