@@ -6,7 +6,7 @@
 
 ;; Where a page's download goes, and what became of it.  A download is
 ;; saved under a fresh name in `romacs-browser-download-directory', or
-;; where the user says when `romacs-browser-download-prompt' is set; a
+;; where the user says on private pages or when prompting is enabled.  A
 ;; name given to a download stays taken until it ends, so two at once
 ;; never share a file.  `romacs-browser-downloads' holds the session's
 ;; downloads, newest first; the echo area says when one starts and ends,
@@ -27,8 +27,8 @@
 
 (defcustom romacs-browser-download-prompt nil
   "Non-nil means ask where to save each download.
-Nil saves it in `romacs-browser-download-directory' under the name the
-site suggests, made unique."
+Nil saves regular downloads in `romacs-browser-download-directory'
+under the name the site suggests, made unique.  Private pages always ask."
   :type 'boolean
   :group 'romacs-browser)
 
@@ -109,15 +109,19 @@ program asked for, which tells it itself."
   "Download ID has ended, or never starts: its file is free for others."
   (remhash id romacs-browser-downloads--live))
 
+(defun romacs-browser-downloads--prompt-p (plist)
+  "Whether the download question PLIST needs a destination from the user."
+  (or (plist-get plist :private) romacs-browser-download-prompt))
+
 ;;;###autoload
 (defun romacs-browser-downloads-destination (plist)
   "The file to save the download PLIST asks about (a `download' prompt's):
 a fresh file for its :name in `romacs-browser-download-directory', made
-when missing, or the file the user names when
+when missing, or the file the user names on a private page or when
 `romacs-browser-download-prompt' is set."
   (let* ((dir (file-name-as-directory (expand-file-name romacs-browser-download-directory)))
          (fresh (romacs-browser-downloads--fresh-name dir (plist-get plist :name)))
-         (file (if romacs-browser-download-prompt
+         (file (if (romacs-browser-downloads--prompt-p plist)
                    (romacs-browser-downloads--read-file plist dir (file-name-nondirectory fresh))
                  (make-directory dir t)
                  fresh)))
@@ -140,7 +144,7 @@ when missing, or the file the user names when
         (status (plist-get download :status))
         (percent (romacs-browser-downloads--percent download)))
     (concat (cond ((not (string-empty-p name)) name)
-                  ((string-empty-p (or url "")) "Private download")
+                  ((string-empty-p (or url "")) "Download")
                   (t url))
             " "
             (pcase status
@@ -157,10 +161,9 @@ when missing, or the file the user names when
          (known (gethash id romacs-browser-downloads--by-id))
          (was-ended (and known (romacs-browser-downloads--ended-p known)))
          (quiet (plist-get (gethash id romacs-browser-downloads--live) :quiet))
-         (record (append plist (list :page page)))
-         (private (or (equal (plist-get plist :url) "")
-                      (and (eq page (plist-get known :page)) (equal (plist-get known :url) ""))
+         (private (or (and (eq page (plist-get known :page)) (plist-get known :private))
                       (romacs-browser--private-page-p page)))
+         (record (append plist (list :page page :private private)))
          (download (romacs-browser-downloads--record id known (if private (plist-put record :url "") record))))
     (if (romacs-browser-downloads--ended-p download)
         (romacs-browser-downloads-release id)

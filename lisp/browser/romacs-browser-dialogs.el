@@ -57,12 +57,14 @@ has answered it (`romacs-browser-answer'), and the user is not asked.")
 
 ;;;###autoload
 (defun romacs-browser-dialogs-handle (page plist)
-  "Queue PAGE's question PLIST, a `prompt' event's, to be asked soon,
-unless one of `romacs-browser-dialogs-claim-functions' answered it."
-  (unless (run-hook-with-args-until-success 'romacs-browser-dialogs-claim-functions page plist)
+  "Reject PAGE's question PLIST if its owner is gone.
+Otherwise queue it unless a claim function answers it first."
+  (if (romacs-browser--released-page-p page)
+      (ignore-errors (romacs-browser-answer (plist-get plist :prompt) nil))
     (let ((question (if (romacs-browser--private-page-p page) (append '(:private t) plist) plist)))
-      (setq romacs-browser-dialogs--queue (append romacs-browser-dialogs--queue (list (cons page question)))))
-    (romacs-browser-dialogs--schedule)))
+      (unless (run-hook-with-args-until-success 'romacs-browser-dialogs-claim-functions page question)
+        (setq romacs-browser-dialogs--queue (append romacs-browser-dialogs--queue (list (cons page question))))
+        (romacs-browser-dialogs--schedule)))))
 
 ;;;###autoload
 (defun romacs-browser-dialogs-forget (_page plist)
@@ -116,7 +118,7 @@ download goes where `romacs-browser-downloads-destination' says unless
 the user should choose, and the rest is refused."
   (pcase (plist-get plist :type)
     ('alert (list t))
-    ('download (if romacs-browser-download-prompt
+    ('download (if (romacs-browser-downloads--prompt-p plist)
                    (list nil)
                  (list t (romacs-browser-downloads-destination plist))))
     (_ (list nil))))

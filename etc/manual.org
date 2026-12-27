@@ -68,7 +68,7 @@ Pages come back after a restart by loading again, so submit any form first.
 Set ~romacs-browser-restore-pages~ to nil to leave them out.
 
 Use ~romacs-browser-private~ for a private URL or search. Look for
-=Private= in the mode line. Links, popups and pages opened with =O= or
+=Private= in the pane header. Links, popups and pages opened with =O= or
 ~browse-url~ stay private. In ~browse-url-with-browser-kind~, keep the
 =internal= default to stay private. Choosing =external= hands the URL to
 a separate browser. Use ~romacs-browser~ to open a regular page again.
@@ -79,8 +79,10 @@ Private pages cannot change the shared list of sites exempt from ad
 blocking. Romacs leaves private pages out of browser history and restart
 and skips the browser log and prompt history for those pages.
 
-Sites and your network can still see your traffic. Downloads, bookmarks
-and anything you copy can remain after you close a page.
+Private downloads always ask where to save the file. With no one to
+answer, Romacs cancels the download. Saved files, bookmarks and anything
+you copy can remain after you close a page. Sites and your network can
+still see your traffic.
 
 * Mail
 

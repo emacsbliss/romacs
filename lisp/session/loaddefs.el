@@ -1599,7 +1599,8 @@ The variables `browse-url-browser-function',
 `browse-url-default-handlers' determine which browser function to use.
 
 Interactively, prompt for a URL, defaulting to the URL at or before point.
-On a private page, use `romacs-browser-private' instead, without fallback.
+On a private page, interactive and Lisp calls use `romacs-browser-private'
+without consulting handlers or falling back to an external browser.
 
 The additional ARGS are passed to the browser function.  See the
 doc strings of the actual functions, starting with

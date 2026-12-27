@@ -316,7 +316,7 @@ TIMEOUT seconds (10 by default); return its value."
 (defun romacs-browser--badge ()
   "Show privacy, key state, zoom, adblock and active downloads."
   (concat
-   (when romacs-browser-private-p (propertize " Private" 'face 'mode-line-emphasis))
+   (when romacs-browser-private-p (propertize " Private ·" 'face 'mode-line-emphasis))
    (pcase romacs-browser-key-state
      ('insert (propertize " Insert" 'face 'romacs-browser-insert-state))
      ('passthrough (propertize " Pass" 'face 'romacs-browser-passthrough-state))
@@ -437,12 +437,14 @@ the mode line names the state.
 
 (defun romacs-browser-make-buffer (url &optional private)
   "Open URL in a new browser buffer, with private storage when PRIVATE."
-  (let ((buffer (generate-new-buffer "*web*")))
-    (with-current-buffer buffer
-      (romacs-browser-mode)
-      (when private (romacs-browser--make-private))
-      (romacs-browser-view-open url))
-    buffer))
+  (let ((buffer (generate-new-buffer "*web*")) opened)
+    (unwind-protect
+        (with-current-buffer buffer
+          (romacs-browser-mode)
+          (when private (romacs-browser--make-private))
+          (romacs-browser-view-open url)
+          (setq opened buffer))
+      (unless opened (kill-buffer buffer)))))
 
 (defun romacs-browser-open-url (url &optional new-buffer)
   "Open URL: in this browser buffer's page, else (or with NEW-BUFFER) in a
@@ -453,7 +455,8 @@ URL is no page: its mail is composed (`romacs-browser-compose-mail')."
         ((and (not new-buffer) (derived-mode-p 'romacs-browser-mode) romacs-browser-page)
          (romacs-browser-navigate (romacs-browser--page) url)
          (current-buffer))
-        (t (let ((buffer (romacs-browser-make-buffer url (eq new-buffer 'private))))
+        (t (let ((buffer (if (eq new-buffer 'private) (romacs-browser-make-buffer url t)
+                           (romacs-browser-make-buffer url))))
              (pop-to-buffer-same-window buffer)
              buffer))))
 
