@@ -465,30 +465,18 @@ In a message opened from a tree, show the tree's previous matching message."
     (romacs-mail-show--previous)))
 
 (defun romacs-mail-show--next ()
-  "Move point to the next message header in the thread."
-  (let ((cur (get-text-property (point) 'romacs-mail-message-id))
-        (pos (point)))
-    (while (and (< pos (point-max))
-                (let ((at-id (get-text-property pos 'romacs-mail-message-id)))
-                  (or (null at-id) (equal at-id cur)
-                      (not (get-text-property pos 'romacs-mail-header)))))
-      (setq pos (or (next-single-property-change pos 'romacs-mail-header) (point-max))))
-    (when (< pos (point-max))
-      (goto-char pos))))
+  "Move to the next message, even when two folded headers touch."
+  (when-let* ((next (next-single-property-change (point) 'romacs-mail-message-id)))
+    (goto-char next)))
 
 (defun romacs-mail-show--previous ()
-  "Move point to the previous message header in the thread."
-  (let ((cur (get-text-property (point) 'romacs-mail-message-id))
-        (pos (point)))
-    (while (and (> pos (point-min))
-                (let ((prev (or (previous-single-property-change pos 'romacs-mail-header)
-                                (point-min))))
-                  (setq pos prev)
-                  (let ((at-id (get-text-property pos 'romacs-mail-message-id)))
-                    (or (null at-id) (equal at-id cur)
-                        (not (get-text-property pos 'romacs-mail-header)))))))
-    (when (get-text-property pos 'romacs-mail-header)
-      (goto-char pos))))
+  "Move to the previous message, skipping the start of the current one."
+  (let* ((id 'romacs-mail-message-id)
+         (prev (previous-single-property-change (point) id nil (point-min))))
+    (when (equal (get-text-property prev id) (get-text-property (point) id))
+      (setq prev (previous-single-property-change prev id nil (point-min))))
+    (when (get-text-property prev 'romacs-mail-header)
+      (goto-char prev))))
 
 (defun romacs-mail-show-toggle ()
   "Fold or unfold the quote at point, or collapse or expand the message."
@@ -582,20 +570,20 @@ the one opened from a tree.  One message shown is all: its thread is not seen."
                        :path (gethash "path" msg) :tags (romacs-mail-message-tags msg)
                        :query thread))))
 
-(defun romacs-mail-show-archive-then-next ()
-  "Archive the message at point, then move to the next one."
+(defun romacs-mail-show-archive-then-next (&optional quit-at-end)
+  "Archive this message and advance.  With QUIT-AT-END, quit after the last."
   (interactive nil romacs-mail-show-mode)
-  (romacs-mail-archive)
-  (romacs-mail-show-next))
+  ;; A tree whose filter has not been drawn must refuse the step before the tag change.
+  (let ((last (if-let* ((last-p (romacs-mail-show--tree-op :last-p)))
+                  (funcall last-p romacs-mail-show--message-id)
+                (and quit-at-end (eq (romacs-mail-show--current-message) (car (last romacs-mail-show--messages)))))))
+    (romacs-mail-archive)
+    (if (and quit-at-end last) (romacs-mail-show-quit) (romacs-mail-show-next))))
 
 (defun romacs-mail-show-archive-then-next-or-exit ()
   "Archive the message at point, then move to the next one, or quit after the last."
   (interactive nil romacs-mail-show-mode)
-  (let ((last (if-let* ((last-p (romacs-mail-show--tree-op :last-p)))
-                  (funcall last-p romacs-mail-show--message-id)
-                (eq (romacs-mail-show--current-message) (car (last romacs-mail-show--messages))))))
-    (romacs-mail-archive)
-    (if last (romacs-mail-show-quit) (romacs-mail-show-next))))
+  (romacs-mail-show-archive-then-next t))
 
 (defun romacs-mail-show-archive-thread ()
   "Archive every message of the thread."
