@@ -161,9 +161,7 @@ fn change_tags(
         refresh_one_thread(&tx, tid)?;
     }
     #[cfg(test)]
-    for tag in remove {
-        crate::server::unfinished::planted(tag);
-    }
+    crate::server::unfinished::planted(remove);
     tx.commit()?;
     renames.keep();
 

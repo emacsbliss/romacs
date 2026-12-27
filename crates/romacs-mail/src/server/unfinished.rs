@@ -10,10 +10,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(test)]
 pub(crate) const PLANTED: &str = "planted-panic";
 
-/// Panic if a test planted that in `text`.
+/// Panic if a test planted that among `texts`.
 #[cfg(test)]
-pub(crate) fn planted(text: &str) {
-    assert_ne!(text, PLANTED);
+pub(crate) fn planted<T: AsRef<str>>(texts: &[T]) {
+    assert!(!texts.iter().any(|text| text.as_ref() == PLANTED));
 }
 
 /// Run `work`, or `None` when it panics.  What it leaves is then as whole as
