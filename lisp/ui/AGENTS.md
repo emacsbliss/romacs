@@ -30,6 +30,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
 - Theme face roles only (zero raw hex), live key hints; derived faces update on
   `romacs-chrome-faces-functions` and floor contrast against their own realized
   background (`romacs-color-legible`, `romacs-theme-roles-floors`).
+- The centre owns what is read, a side (`lisp/ui/romacs-sides.el`) adds to it, and a drawer hides a side it overlaps (`doc/ui.org`, "The centre and its sides").
 - Rules are `(space ... :rule STYLE)` stretches in a foreground-only face.
 - A box behind text is one `romacs-block`, which `romacs-ui-card.el` alone writes. A page's text is the same whatever windows show it.
 - A click in a layer runs only its own bindings (`doc/ui.org`, "The mouse on layers").

@@ -344,3 +344,83 @@ fn a_card_on_top_of_an_input_covers_the_page_too() {
             "(t 0 t)");
     });
 }
+
+/// A page with places on its left and context on its right, and a composer
+/// focused over it. `fl-sides` runs the timers due, as an idle editor does,
+/// then says what each side shows. `fl-state` is what a drawer may not
+/// change: the page's edges, point and scroll, the focus, and a layer table
+/// with no dead buffer in it.
+const SIDES: &str = "(progn
+  (require 'romacs-sides)
+  (setq fl-places [(\"One\" . 1) (\"Two\" . 11)])
+  (defun fl-page (name)
+    (set-window-buffer W (get-buffer-create name))
+    (with-selected-window W
+      (erase-buffer)
+      (insert \"One\\n\\ntext\\nTwo\\n\\ntext\") (goto-char 12)
+      (setq-local romacs-measure 40)
+      (romacs-sides-setup (lambda (&rest _) (list fl-places \"Context\"))))
+    (fl-sides))
+  (defun fl-side (buffer)
+    (let ((frame (gethash buffer romacs-layer--frames)))
+      (and frame (frame-visible-p frame)
+           (with-current-buffer buffer (split-string (buffer-substring-no-properties 1 (point-max)) \"[^[:alpha:]]+\" t)))))
+  (defun fl-sides (&optional fading)
+    (unless fading (setq romacs-sides--hold 0))
+    (dotimes (_ 3)
+      (dolist (timer (copy-sequence timer-list))
+        (when (time-less-p (timer--time timer) (time-add nil 0.2)) (timer-event-handler timer))))
+    (let ((view (cdr (assq W romacs-sides--views))))
+      (list (fl-side (romacs-sides--view-left view)) (fl-side (romacs-sides--view-right view)))))
+  (defun fl-state ()
+    (list (window-edges W t nil t) (window-point W) (window-start W) (window-vscroll W t) (selected-window)
+          (let ((view (cdr (assq W romacs-sides--views))))
+            (mapcar (lambda (side) (frame-position (gethash side romacs-layer--frames)))
+                    (list (romacs-sides--view-left view) (romacs-sides--view-right view))))
+          (seq-every-p #'buffer-live-p (hash-table-keys romacs-layer--frames))))
+  (defun fl-drawer (side &optional width name)
+    (setq D (window-frame (romacs-popup-drawer-display-buffer (get-buffer-create (or name \"fl-menu\"))
+                                                              `((side . ,side) (window-width . ,(or width 56))))))
+    (fl-sides t))
+  (fl-page \"page\")
+  (romacs-input-open S W)
+  (fl-sides))";
+
+/// The centre owns the page. A drawer hides the side it is over, whichever
+/// was made first, and the side comes back at its place as the page then is,
+/// however the drawer goes. Nothing else changes.
+#[test]
+fn a_drawer_hides_only_the_side_it_is_over() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        assert_eq!(printed(vm, SIDES), "((\"One\" \"Two\") (\"Context\"))");
+        vm.eval_source("(setq fl-was (fl-state))").unwrap();
+        assert_eq!(printed(vm, "(fl-drawer 'left)"), "(nil (\"Context\"))");
+        assert_eq!(printed(vm, "(progn (setq fl-places (vconcat fl-places [(\"Three\" . 13)]))
+            (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides))"), "(nil (\"Context\"))");
+        // It fades out first. Not even an update of the page draws over what is left of it.
+        assert_eq!(printed(vm, "(progn (romacs-popup-dismiss \"fl-menu\")
+            (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t))"), "(nil (\"Context\"))");
+        assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        // Another drawer, over sides now older than it, then the same again.
+        for _ in 0..2 {
+            assert_eq!(printed(vm, "(fl-drawer 'right)"), "((\"One\" \"Two\" \"Three\") nil)");
+            assert_eq!(printed(vm, "(progn (romacs-popup-dismiss \"fl-menu\") (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        }
+        // One opened as another goes, whether it was closed first or not, makes its own room at once.
+        for (between, name) in [("(romacs-popup-dismiss \"fl-menu\")", "fl-menu"), ("nil", "fl-other")] {
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'left) {between} (fl-drawer 'right nil \"{name}\"))")), "((\"One\" \"Two\" \"Three\") nil)");
+            vm.eval_source(&format!("(romacs-popup-dismiss \"{name}\")")).unwrap();
+        }
+        assert_eq!(printed(vm, "(progn (fl-sides) (equal fl-was (fl-state)))"), "t");
+        // A page shown under an open drawer, whose buffer then dies.
+        vm.eval_source("(fl-drawer 'left)").unwrap();
+        assert_eq!(printed(vm, "(fl-page \"other\")"), "(nil (\"Context\"))");
+        // Made last, its side is still under the drawer and the composer.
+        let children = vm.frame_snapshot(1280, 800).unwrap().children;
+        let context = window_id(vm, "(get-buffer-window (romacs-sides--view-right (cdr (assq W romacs-sides--views))) t)");
+        assert_eq!(children[0].windows[0].snapshot.id, context);
+        assert_eq!(printed(vm, "(progn (fl-sides) (kill-buffer \"fl-menu\") (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        assert_eq!(printed(vm, "(equal fl-was (fl-state))"), "t");
+    });
+}
