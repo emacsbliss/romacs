@@ -70,11 +70,11 @@ impl Leaf<'_> {
         Ok((cef_path, self.browser_path(profile)?, self.browser_path(helper)?))
     }
 
-    /// `romacs-browser--open` URL WIDTH HEIGHT SCALE HIDDEN PLIST: the new page's id.
-    pub(crate) fn browser_open(&mut self, url: Value, size: (Value, Value), scale: Value, hidden: Value, plist: Value) -> Out {
+    /// `romacs-browser--open` URL WIDTH HEIGHT SCALE HIDDEN PLIST &optional PRIVATE: the new page's id.
+    pub(crate) fn browser_open(&mut self, url: Value, size: (Value, Value), scale: Value, hidden: Value, plist: Value, private: Value) -> Out {
         let (cef_path, profile, helper) = self.browser_open_plist(plist)?;
         let open = BrowserOpen { url: self.string_text(url)?, width: dimension(size.0)?, height: dimension(size.1)?,
-                                 scale: self.browser_scale(scale)?, hidden: hidden != Value::NIL, cef_path, profile, helper };
+                                 scale: self.browser_scale(scale)?, hidden: hidden != Value::NIL, private: private != Value::NIL, cef_path, profile, helper };
         let id = self.vm.ui.with_browser(|host| host.open(&open)).map_err(Fault::Error)?.map_err(Fault::Error)?;
         Value::integer(i64::try_from(id).map_err(|e| Fault::Error(e.to_string()))?).map_err(Fault::Error)
     }

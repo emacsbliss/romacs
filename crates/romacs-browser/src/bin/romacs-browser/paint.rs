@@ -147,12 +147,12 @@ fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
     }
     let due = state::with(|helper| {
         let entry = helper.pages.get_mut(&page)?;
-        if let Outcome::TooLarge { width, height } = outcome && entry.oversized.insert((width, height)) {
-            let limit = romacs_record::surface::MAX_REGION >> 20;
-            eprintln!("frame-too-large: page {page}, {width}x{height} BGRA exceeds the {limit} MiB software frame limit, resize the view");
-        }
         let (upkeep, due) = entry.upkeep.after(element, &outcome);
         entry.upkeep = upkeep;
+        if let Outcome::TooLarge { width, height } = outcome && entry.oversized.insert((width, height)) {
+            let limit = romacs_record::surface::MAX_REGION >> 20;
+            helper.diagnostic(format_args!("frame-too-large: page {page}, {width}x{height} BGRA exceeds the {limit} MiB software frame limit, resize the view"));
+        }
         Some(due)
     });
     let Some(due) = due.flatten() else { return };
@@ -166,8 +166,10 @@ fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
 
 /// The frame socket broke for REASON.
 fn closed(reason: &str) {
-    eprintln!("frames-closed: {reason}; later paints are dropped");
-    state::with(|helper| helper.hang_up());
+    state::with(|helper| {
+        helper.diagnostic(format_args!("frames-closed: {reason}; later paints are dropped"));
+        helper.hang_up();
+    });
 }
 
 /// Follow PAINT, which was late, to its ack or the socket's end: its page

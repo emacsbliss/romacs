@@ -25,9 +25,11 @@
 or words to search, as at the browser's prompt.  The legacy BUFFER
 argument is accepted for compatibility and ignored.  With no CEF runtime
 in `romacs-browser-cef-path', fall back to
-`browse-url-secondary-browser-function'."
-  (interactive (list (romacs-browser-read-url "Open: ") current-prefix-arg))
-  (let ((resolved (romacs-browser-url-from-input url)))
+`browse-url-secondary-browser-function' except on private pages."
+  (interactive (list (unless romacs-browser-private-p (romacs-browser-read-url "Open: ")) current-prefix-arg))
+  (let ((resolved (cond (url (romacs-browser-url-from-input url))
+                        (romacs-browser-private-p (romacs-browser--read-private-url))
+                        (t (romacs-browser-read-url "Open: ")))))
     (if (and (not new-buffer) (derived-mode-p 'romacs-browser-mode) romacs-browser-page)
         (romacs-browser-open-url resolved nil)
       (romacs-browser-browse-url resolved))))
@@ -38,10 +40,15 @@ in `romacs-browser-cef-path', fall back to
   "Open FILE in the Romacs browser, by its file:// URL: in this browser
 buffer's page, else (or with NEW-BUFFER) in a new browser buffer.  With no
 CEF runtime in `romacs-browser-cef-path', fall back to
-`browse-url-secondary-browser-function'."
-  (interactive "fFile: \nP")
+`browse-url-secondary-browser-function' except on private pages."
+  (interactive (list (unless romacs-browser-private-p (read-file-name "File: " nil nil t)) current-prefix-arg))
   (require 'browse-url)
-  (let ((url (browse-url-file-url (expand-file-name file))))
+  (let* ((file (cond (file)
+                     (romacs-browser-private-p
+                      (let ((history-add-new-input nil) (file-name-history nil))
+                        (read-file-name "Private file: " nil nil t)))
+                     (t (read-file-name "File: " nil nil t))))
+         (url (browse-url-file-url (expand-file-name file))))
     (if (and (not new-buffer) (derived-mode-p 'romacs-browser-mode) romacs-browser-page)
         (romacs-browser-open-url url nil)
       (romacs-browser-browse-url url))))
