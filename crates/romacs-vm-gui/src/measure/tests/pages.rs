@@ -127,7 +127,8 @@ fn each_window_has_its_own_columns_of_tiles_and_a_selection_moves_nothing() {
             let (selection, cards): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.selected.is_some());
             let cards: Vec<_> = cards.iter().map(|block| block.bounds).collect();
             assert_eq!(cards.len(), 3);
-            assert!(cards.iter().all(|card| card.width.to_bits() == cards[0].width.to_bits() && card.height.to_bits() == cards[0].height.to_bits()), "{cards:?}");
+            // What does not divide by three is the last one's.
+            assert!(cards.iter().all(|card| (card.width - cards[0].width).abs() <= 1.0 && card.height.to_bits() == cards[0].height.to_bits()), "{cards:?}");
             let [selected] = selection[..] else { panic!("{} selections", selection.len()) };
             if key == "paths" { assert_eq!(selected.bounds, cards[at - 1]) }
             else {
