@@ -17,7 +17,7 @@
 (declare-function romacs-mail-account-from "romacs-mail" (entry))
 (declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
 (declare-function romacs-mail-reply "romacs-mail-send" (msg &optional all))
-(declare-function romacs-mail-forward "romacs-mail-send" (msg))
+(declare-function romacs-mail-compose-forward "romacs-mail-send" (msg paths))
 (declare-function romacs-mail-send-extract-from "romacs-mail-send" (buf))
 (declare-function romacs-mail-send-spool-buffer "romacs-mail-send" (buf))
 (declare-function romacs-mail-send-forget-failed "romacs-mail-send" (&optional buffer))
@@ -170,6 +170,9 @@
       (setq buf (current-buffer)))
     buf))
 
+(defvar romacs-agent-mail--forward-paths nil
+  "Attachment paths fetched for the message being forwarded.")
+
 (defun romacs-agent-mail--build-compose (mode arguments &optional orig-msg)
   "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG."
   (require 'romacs-mail-send)
@@ -189,7 +192,7 @@
          (setq buf (current-buffer)))
         ("forward"
          (unless orig-msg (user-error "forward requires a target message or thread"))
-         (romacs-mail-forward orig-msg)
+         (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths)
          (setq buf (current-buffer)))
         ("compose"
          (setq buf (romacs-agent-mail--compose-new arguments)))

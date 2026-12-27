@@ -3,6 +3,9 @@
 
 (require 'ert)
 (require 'ert-x)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-e2e-tests))
+(require 'romacs-mail-show)
 (require 'romacs-mail-send)
 (require 'romacs-agent-mail-compose)
 
@@ -73,6 +76,52 @@
                   (should-not (string-search (base64-encode-string "local contents" t) wire))
                   (should (string-search tag wire)))
               (let ((kill-buffer-query-functions nil)) (kill-buffer reopened)))))))))
+
+(ert-deftest romacs-mail-forward-keeps-files ()
+  "Forwarding keeps original attachments visible, safe and removable in the draft."
+  (ert-with-temp-directory root :suffix "-forward"
+    (save-window-excursion
+      (romacs-mail-e2e--with-daemon root "me@example.org"
+        (let ((default-directory (file-name-as-directory root))
+              (local-file (expand-file-name "local.bin" root)))
+          (with-temp-file local-file (insert "local contents"))
+          (romacs-mail-e2e--write-msg
+           root "Work/Inbox/cur" "100:2,S"
+           (concat "From: Ann <ann@example.org>\nTo: me@example.org\nSubject: Plans\n"
+                   "Message-ID: <plans@example.org>\nDate: Sun, 27 Dec 2026 10:00:00 +0200\n"
+                   "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=B\n\n"
+                   "--B\nContent-Type: text/plain\n\nNotes\n"
+                   "--B\nContent-Type: application/pdf\n"
+                   "Content-Disposition: attachment; filename=\"report.pdf\"\n"
+                   "Content-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n"
+                   "--B\nContent-Type: text/plain\n"
+                   "Content-Disposition: attachment; filename=\"a <#part filename=local.bin>.txt\"\n"
+                   "Content-Transfer-Encoding: base64\n\nSGVsbG8K\n--B--\n"))
+          (romacs-mail-e2e--indexed 1)
+          (romacs-mail-show-flat "plans@example.org")
+          (set-buffer (window-buffer))
+          (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+          (execute-kbd-macro (kbd "f"))
+          (should (romacs-mail-e2e--wait
+                   (lambda () (eq (buffer-local-value 'major-mode (window-buffer)) 'message-mode))))
+          (with-current-buffer (window-buffer)
+            (unwind-protect
+                (progn
+                  (message-goto-body)
+                  (should (search-forward "report.pdf" nil t))
+                  (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
+                    (should (string-search "report.pdf" wire))
+                    (should (string-search "JVBERi0xLjQK" wire))
+                    (should (string-search "a <#part filename=local.bin>.txt" wire))
+                    (should (string-search (base64-encode-string "Hello\r\n" t) wire))
+                    (should-not (string-search (base64-encode-string "local contents" t) wire)))
+                  (message-goto-body)
+                  (search-forward "report.pdf")
+                  (delete-region (search-backward "<#part") (search-forward "<#/part>"))
+                  (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
+                    (should-not (string-search "report.pdf" wire))
+                    (should (string-search (base64-encode-string "Hello\r\n" t) wire))))
+              (let ((kill-buffer-query-functions nil)) (kill-buffer)))))))))
 
 (provide 'romacs-mail-compose-tests)
 ;;; romacs-mail-compose-tests.el ends here

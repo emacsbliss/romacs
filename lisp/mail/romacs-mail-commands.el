@@ -308,11 +308,31 @@ CALLBACK is as in `romacs-mail-request'."
                                    "digest" (gethash "digest" msg :null))
    callback))
 
+(defun romacs-mail-with-attachments (msg ready &optional on-error)
+  "Call READY with MSG and its attachment paths in order, or report failure.
+Fetch the parts of the exact file shown before opening an editable draft."
+  (let ((attachments (gethash "attachments" msg)) paths)
+    (cl-labels
+        ((fetch (index)
+           (if (= index (length attachments))
+               (funcall ready msg (nreverse paths))
+             (let* ((part (aref attachments index))
+                    (name (or (gethash "name" part) (format "part-%s" (gethash "part" part)))))
+               (romacs-mail-request-part
+                msg (gethash "part" part)
+                (lambda (result err)
+                  (if-let* ((path (and (not err) (hash-table-p result) (gethash "path" result))))
+                      (progn (push path paths) (fetch (1+ index)))
+                    (let ((why (format "Cannot forward without attachment %s" name)))
+                      (if on-error (funcall on-error why)
+                        (romacs-mail--notify why 'error))))))))))
+      (fetch 0))))
+
 (defun romacs-mail-attachment-name (name)
   "The last part of NAME, which a sender chose, as a name in any directory.
 What a file prompt, the display or a remote file name reads as more is a _."
   (let* ((file-name-handler-alist nil)
-         (leaf (file-name-nondirectory name)))
+         (leaf (if (stringp name) (file-name-nondirectory name) "")))
     (if (member leaf '("" "." "..")) "attachment"
       (replace-regexp-in-string "\\`~\\|[$:\0-\x1f\x7f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]" "_" leaf t t))))
 

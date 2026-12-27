@@ -22,6 +22,7 @@
 (declare-function romacs-mail-index-db "romacs-mail" ())
 (declare-function romacs-mail-tag-message "romacs-mail-tag" (name add remove))
 (declare-function romacs-mail-term "romacs-mail" (field name))
+(declare-function romacs-mail-with-attachments "romacs-mail-commands" (msg ready &optional on-error))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 (declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool why))
 (declare-function romacs-mail-send-unconfirmed-text "romacs-mail-send" (reason))
@@ -420,8 +421,10 @@ BY-NAME when QUERY names each message, so that it can reach no other."
 
 ;;;; mail_draft, mail_send, mail_sync
 
-(defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err &optional admit)
+(defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err &optional admit with-attachments)
   "Fetch the target message for reply/forward in ARGUMENTS and pass it to ON-MSG.
+When WITH-ATTACHMENTS is non-nil, bind `romacs-agent-mail--forward-paths'
+to the extracted attachment paths while calling ON-MSG.
 ADMIT is checked before the fetch goes out."
   (let ((target (or (romacs-agent-mail--target arguments)
                     (user-error "Specify message or thread to reply to or forward"))))
@@ -430,7 +433,14 @@ ADMIT is checked before the fetch goes out."
      (lambda (res)
        (let* ((msgs (and (hash-table-p res) (gethash "messages" res)))
               (msg (and (vectorp msgs) (> (length msgs) 0) (aref msgs (1- (length msgs))))))
-         (if msg (funcall on-msg msg) (funcall on-err "Target thread has no messages"))))
+         (cond ((not msg) (funcall on-err "Target thread has no messages"))
+               (with-attachments
+                (require 'romacs-mail-commands)
+                (romacs-mail-with-attachments
+                 msg (lambda (m paths)
+                       (let ((romacs-agent-mail--forward-paths paths)) (funcall on-msg m)))
+                 on-err))
+               (t (funcall on-msg msg)))))
      on-err admit)))
 
 (defun romacs-agent-mail--draft (arguments)
@@ -467,7 +477,7 @@ ADMIT is checked before the fetch goes out."
                         (funcall resolve summary))))
             (if (equal mode "compose")
                 (finish nil)
-              (romacs-agent-mail--fetch-target-message arguments #'finish reject waiting-p))))
+              (romacs-agent-mail--fetch-target-message arguments #'finish reject waiting-p (equal mode "forward")))))
         nil #'identity))
       (_ (user-error "Unknown mail_draft action %S; expected create, list, get, update, or discard" action)))))
 
@@ -587,7 +597,7 @@ RELEASE is called when DRAFT-BUF may be sent again."
                             (funcall reject (error-message-string err))))))))
          (cond (draft-name (send (romacs-agent-mail--find-draft-buffer draft-name) nil))
                ((equal mode "compose") (finish nil))
-               (t (romacs-agent-mail--fetch-target-message arguments #'finish reject)))))
+               (t (romacs-agent-mail--fetch-target-message arguments #'finish reject nil (equal mode "forward"))))))
      ;; The daemon can take minutes to start, and to say that nothing went.
      (lambda () (unless dispatched (funcall release)))
      ;; Once dispatched the answer still comes, and tidies up.
