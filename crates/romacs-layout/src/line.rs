@@ -200,7 +200,8 @@ pub(crate) struct ViewSpan<'a> {
 }
 
 impl LineView {
-    /// Reset per-line lists while keeping allocated capacities, and seed slot 0.
+    /// A pass reads every line with the same table. Keep its default
+    /// face in slot zero, even across a strip, and drop only added slots.
     fn reset(&mut self, start: usize, end: usize, has_newline: bool, table: &mut Table, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<(), String> {
         self.start = start;
         self.end = end;
@@ -209,13 +210,16 @@ impl LineView {
         self.prefixes.clear();
         self.films.clear();
         self.runs.clear();
-        self.faces.clear();
-        for &index in &self.indexes { self.slot_of[index as usize] = 0; }
-        self.indexes.clear();
+        if self.indexes.is_empty() {
+            self.slot(0, table, faces, fonts)?;
+        } else if self.indexes.len() > 1 {
+            for &index in &self.indexes[1..] { self.slot_of[index as usize] = 0; }
+            self.indexes.truncate(1);
+            self.faces.truncate(1);
+        }
         self.stretches.clear();
         self.images.clear();
         self.extend = None;
-        self.slot(0, table, faces, fonts)?;
         self.newline = has_newline.then_some(0);
         Ok(())
     }
@@ -467,6 +471,7 @@ fn chars_shows(text: &str, raw: &[usize], bytes: std::ops::Range<usize>, shows: 
 /// step with the text.
 pub(crate) struct Lines<'a> {
     snapshot: &'a WindowSnapshot,
+    bare: bool,
     at: usize,
     run: usize,
     raw: usize,
@@ -485,7 +490,12 @@ impl<'a> Lines<'a> {
     /// The lines of SNAPSHOT's text from the one starting at FROM, a line start.
     pub(crate) fn from(snapshot: &'a WindowSnapshot, from: usize) -> Self {
         let text = &snapshot.text;
-        Lines { snapshot, at: from, done: false,
+        // Check the optional lists once per snapshot, so a plain window
+        // pays for neither a strip lookup nor a walk of empty lists.
+        let bare = snapshot.strips.is_empty() && snapshot.bidi.objects().is_empty() && snapshot.prefixes.is_empty()
+            && text.face_runs.is_empty() && text.raw.is_empty() && snapshot.stretches.is_empty() && snapshot.images.is_empty()
+            && snapshot.wrap_flips.is_empty() && snapshot.films.is_empty() && text.extends.is_empty();
+        Lines { snapshot, bare, at: from, done: false,
             run: text.face_runs.partition_point(|run| run.bytes.end <= from),
             raw: text.raw.partition_point(|&byte| byte < from),
             stretch: snapshot.stretches.partition_point(|s| s.byte < from),
@@ -508,6 +518,13 @@ impl<'a> Lines<'a> {
         let reach = newline.map_or(end, |at| at + 1);
         view.reset(start, end, newline.is_some(), table, faces, fonts)?;
         view.direction = Direction::new(&snapshot.bidi, snapshot.bidi.at(start));
+        self.done = newline.is_none();
+        self.at = reach;
+        if self.bare {
+            view.strip = None;
+            view.objects.clear();
+            return Ok(true);
+        }
         view.strip = strip_at(&snapshot.strips, start).cloned();
         view.set_objects(snapshot.bidi.objects());
         view.read_prefixes(&snapshot.prefixes, table, faces, fonts)?;
@@ -540,9 +557,6 @@ impl<'a> Lines<'a> {
             while snapshot.stretches.get(self.stretch).is_some_and(|s| s.byte <= at) { self.stretch += 1; }
             while snapshot.images.get(self.image).is_some_and(|i| i.byte <= at) { self.image += 1; }
             while snapshot.wrap_flips.get(self.flip).is_some_and(|&byte| byte <= at) { self.flip += 1; }
-            self.at = at + 1;
-        } else {
-            self.done = true;
         }
         Ok(true)
     }
