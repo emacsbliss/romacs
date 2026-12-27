@@ -9,7 +9,7 @@ fn window(rng: &mut Rng, wrap: LineWrap) -> WindowSnapshot {
     let long = (0..400).map(|_| simple_word(rng)).collect::<Vec<_>>().join(" ");
     (window.wrap, window.hscroll, window.height, window.width, window.vscroll_px, window.start_byte) = (wrap, Hscroll::default(), 900, 500, 0, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
-    window.text = TextSlice { utf8: long + "\n", face_runs: vec![], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: long + "\n", face_runs: vec![], raw: vec![], extends: vec![] }.into();
     window
 }
 

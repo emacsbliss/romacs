@@ -390,7 +390,7 @@ impl Vm {
             bidi,
             id, width, height, start_byte, point_byte,
             buffer_version: self.display_state.version,
-            text,
+            text: text.into(),
             mode_line,
             mode_line_face: self.named(self.face_table(&table), band_face).ok_or("mode-line face required")?,
             header_line,
@@ -628,10 +628,7 @@ impl Vm {
             return Ok(None);
         }
         let Some(shown_point) = self.display_state.shown.get(&id).map(|s| s.point) else { return Ok(None) };
-        let Some(key) = self.shown_key_if_headed(id, window, width, height)? else { return Ok(None) };
-        if self.display_state.shown.get(&id).is_none_or(|s| s.key != key || s.reported_start != key.start) || !self.read_as_published(id) {
-            return Ok(None);
-        }
+        let Some(key) = self.published_key(id, window, width, height)? else { return Ok(None) };
         let point = self.window_point_value(window)?.as_integer()?;
         let mut snapshot = self.display_state.previous[&id].clone();
         // The frame's `cursor-type' is no part of the key.

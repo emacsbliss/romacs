@@ -412,7 +412,8 @@ FEED is BUFFER's listing; dropped once it is not."
 
 (defun vc-log-graph-refresh (&optional keep)
   "List the log's commits anew, from one new backend listing; with KEEP,
-each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot')."
+each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot').
+The row filter stays."
   (interactive nil vc-log-graph-mode)
   (unless (romacs-desktop-view-refill) (vc-log-graph--list keep)))
 
@@ -431,7 +432,7 @@ each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot')."
                            (vc-log-graph--current buffer feed #'vc-log-graph--arrived)
                            (vc-log-graph--current buffer feed #'vc-log-graph--ended))
           vc-log-graph--stops)
-    (romacs-list-rows-show (vc-log-graph-source feed) nil keep)))
+    (romacs-list-rows-show (vc-log-graph-source feed) (romacs-list-rows-view) keep)))
 
 ;;; Commands
 
@@ -663,13 +664,13 @@ without the rows between; any command meanwhile stays where it is."
 SCOPE is a plist: :revisions, the revisions whose history it lists (by
 default the head), :all non-nil for every ref's, :exclude, revisions
 whose history it leaves out, and :file, a file, relative to ROOT, whose
-history it follows through renames.  A log of the same scope is shown
-as it is; `vc-log-graph-refresh' lists it anew."
+history it follows through renames.  A log of the same scope lists
+its commits anew, and stays on the commit at point unless that was the
+first."
   (vc-log-graph--show nil root scope title))
 
-(defun vc-log-graph--show (backend root scope title &optional refresh)
-  "Display SCOPE in ROOT under TITLE, detecting BACKEND if nil.
-With REFRESH, list commits anew even when reusing the same log."
+(defun vc-log-graph--show (backend root scope title)
+  "Display SCOPE in ROOT under TITLE, detecting BACKEND if nil."
   (let* ((root (file-name-as-directory (expand-file-name root)))
          (backend (or backend (vc-responsible-backend root t)
                       (user-error "%s is under no version control" root)))
@@ -678,7 +679,7 @@ With REFRESH, list commits anew even when reusing the same log."
     (with-current-buffer buffer
       (if (and (derived-mode-p 'vc-log-graph-mode) (eq vc-log-graph--backend backend)
                (equal vc-log-graph--scope scope))
-          (when refresh (vc-log-graph-refresh))
+          (vc-log-graph-refresh (not (romacs-list-rows-at-first-p)))
         (vc-log-graph-mode)
         (setq default-directory root vc-log-graph--root root vc-log-graph--backend backend
               vc-log-graph--scope scope vc-log-graph--base-scope scope vc-log-graph--title title)

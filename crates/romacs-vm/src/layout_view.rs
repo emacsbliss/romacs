@@ -31,6 +31,7 @@ fn to_layout_slice(slice: romacs_store::Slice<'_>) -> Slice<'_> {
 /// cursor so row walks scan in O(chunk) without per-line tree seeks.
 pub(crate) struct BufferView<'a> {
     body: &'a TextBody,
+    published: Option<(&'a WindowSnapshot, usize)>,
     paragraph: Option<&'a dyn Fn(usize) -> bool>,
     bounds: Range<usize>,
     decorations: Option<prefixes::Reads>,
@@ -52,7 +53,7 @@ impl<'a> BufferView<'a> {
         Self {
             body,
             bounds: r.start.0..r.end.0,
-            paragraph: None,
+            paragraph: None, published: None,
             decorations: None,
             cursor: RefCell::new(body.store_text().cursor()),
             faces: None,
@@ -298,6 +299,8 @@ impl BufferView<'_> {
 }
 
 impl TextView for BufferView<'_> {
+    fn published(&self) -> Option<(&WindowSnapshot, usize)> { self.published }
+
     fn paragraph_rtl(&self, at: usize) -> Option<bool> {
         self.paragraph.map(|rtl| rtl(at))
     }
@@ -458,15 +461,6 @@ impl Vm {
         Ok(faces[region.0 as usize].lays_out_as(&faces[0]))
     }
 
-    /// With no marks, overlays or properties a query needs no face reader.
-    fn query_face_inputs(&mut self, buffer: Value) -> Option<([Value; 3], Option<SpellStyle>)> {
-        let text = self.shown_text(buffer).ok()?;
-        let marked = text.spell.borrow().errors_from(0).next().is_some();
-        if !marked && !has_annotations(text) { return None; }
-        let keys = [self.known_symbol(Known::Face), self.intern("window"), self.intern("priority")];
-        Some((keys, marked.then(|| self.spell_style(buffer))))
-    }
-
     /// QUERY's reply over WINDOW, and the faces a plain view, reading
     /// TABLE's faces, lacked for it; SHOWN's own faces when given.
     fn query_window(&mut self, window: Value, buffer: Value, shown: Option<&ShownText>, direct: Option<(&TableRef, Option<bool>)>, opts: QueryOpts, q: Query) -> Result<(Option<Reply>, Vec<Vec<Value>>)> {
@@ -481,6 +475,7 @@ impl Vm {
         self.font_alternative_state()?;
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
         let spacing = self.window_spacing(window, buffer)?;
+        let published = self.motion_publication(window, (width, height), direct.map(|d| d.0), q)?;
         let boxes = shown.is_none() && self.holds_boxes(buffer);
         let rooms = shown.map(|s| Rooms::of(&s.blocks, &s.text.utf8)).unwrap_or_default();
         let result = self.with_layout_bidi(window, buffer, |vm, policy, base| {
@@ -507,10 +502,9 @@ impl Vm {
                 return Ok(Answer { reply, ..Answer::default() });
             }
             let Ok(text) = vm.shown_text(buffer) else { return Ok(Answer::default()) };
-            let mut view = BufferView::new(text).with_paragraph(base);
             let (table, prefixes) = direct.ok_or("missing query face table")?;
-            if prefixes == Some(true) { view.prefixes = Some(RefCell::default()); }
-            view.decorations = prefixes::Reads::new(text, wrap, prefixes.is_some(), boxes);
+            let mut view = BufferView::new(text).with_paragraph(base);
+            view.prepare(text, wrap, prefixes, boxes, published.as_ref());
             if let Some((keys, spell)) = inputs {
                 view.faces = Some(ViewFaces::new(vm, text, vm.face_table(table), window, buffer, keys, spell)?);
             }

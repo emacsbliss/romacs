@@ -177,7 +177,7 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     let spacing = *rng.pick(&[(0, 0), (2, 1), (9, 8), (0, 5)]);
     let spacing = Spacing { above: spacing.0, below: spacing.1 };
     WindowSnapshot { id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1,
-        text: TextSlice { utf8, face_runs, raw, extends }, mode_line, mode_line_face: FaceHandle(0), header_line, header_line_face: FaceHandle(1),
+        text: TextSlice { utf8, face_runs, raw, extends }.into(), mode_line, mode_line_face: FaceHandle(0), header_line, header_line_face: FaceHandle(1),
         vscroll_px: if rng.chance(10) { *rng.pick(&[5, 30]) } else { 0 }, hscroll, faces: faces.into(), tab_width: *rng.pick(&[8, 4]), wrap, cursor_off: false,
         cursor: CursorKinds::default(), stretches, images, wrap_flips, prefixes: vec![], spacing, blocks: vec![], films: vec![], line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
 }
@@ -273,7 +273,7 @@ fn edits_to_a_long_line_lay_out_as_whole() {
         let mut window = snapshot(&mut rng, 1);
         (window.wrap, window.hscroll, window.height, window.start_byte, window.vscroll_px) = (wrap, Hscroll::default(), 700, 0, 0);
         let long = (0..300).map(|i| word(&mut Rng(i + seed))).collect::<Vec<_>>().join(if seed % 3 == 1 { " \t" } else { " " });
-        window.text = TextSlice { utf8: format!("head\n{long}\ntail"), face_runs: vec![], raw: vec![], extends: vec![] };
+        window.text = TextSlice { utf8: format!("head\n{long}\ntail"), face_runs: vec![], raw: vec![], extends: vec![] }.into();
         window.text.face_runs = runs(&mut rng, &window.text.utf8, window.faces.len());
         (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
         for step in 0..60 {
@@ -323,7 +323,7 @@ fn an_append_wraps_its_last_rows() {
     (window.wrap, window.hscroll, window.height, window.width, window.vscroll_px) = (LineWrap::Word, Hscroll::default(), 700, 600, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], vec![], None, None, None);
     window.faces.truncate(1);
-    window.text = TextSlice { utf8: format!("{long}\n"), face_runs: vec![], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: format!("{long}\n"), face_runs: vec![], raw: vec![], extends: vec![] }.into();
     window.start_byte = 0;
     window.point_byte = window.text.utf8.len() - 1;
     both(&mut engine, &frame(vec![window.clone()]), 1);
@@ -375,7 +375,7 @@ fn a_deletion_a_tab_absorbs_takes_the_rows_after_it_again() {
     window.faces.truncate(1);
     window.point_byte = 0;
     let long: String = (0..400).map(|i| ["cdefgh", "ijk", "lmnopq"][i % 3]).collect::<Vec<_>>().join(" ");
-    window.text = TextSlice { utf8: format!("head\nab\t{long}\ntail"), face_runs: vec![], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: format!("head\nab\t{long}\ntail"), face_runs: vec![], raw: vec![], extends: vec![] }.into();
     both(&mut engine, &frame(vec![window.clone()]), 1);
     window.text.utf8.remove(5);
     both(&mut engine, &frame(vec![window.clone()]), 2);
@@ -390,7 +390,7 @@ fn faces_of_new_colours_stay_bounded() {
     let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(31);
     let mut window = snapshot(&mut rng, 1);
-    window.text = TextSlice { utf8: "a fading line\nand another".into(), face_runs: vec![FaceRun { bytes: 2..8, face: FaceHandle(1) }], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: "a fading line\nand another".into(), face_runs: vec![FaceRun { bytes: 2..8, face: FaceHandle(1) }], raw: vec![], extends: vec![] }.into();
     (window.start_byte, window.point_byte) = (0, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
     for step in 0..(small(crate::MAX_FACES) + 50) {
@@ -412,7 +412,7 @@ fn edits_beside_numbers_lay_out_as_whole() {
     (window.stretches, window.images, window.wrap_flips, window.mode_line, window.header_line) = (vec![], vec![], vec![], None, None);
     window.faces.truncate(1);
     let long = (0..300).map(|i| ["tab\tstop", "words", "of", "a reply"][i % 4]).collect::<Vec<_>>().join(" ");
-    window.text = TextSlice { utf8: format!("head\n{long}\ntail"), face_runs: vec![], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: format!("head\n{long}\ntail"), face_runs: vec![], raw: vec![], extends: vec![] }.into();
     for step in 0..30usize {
         let text = &mut window.text.utf8;
         let at = 5 + (step * 37) % 400;
@@ -527,7 +527,7 @@ fn rows_no_edit_reached_keep_their_ids() {
     (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
     let long = (0..80).map(|i| simple_word(&mut Rng(i))).collect::<Vec<_>>().join(" ");
     window.text = TextSlice { utf8: format!("{long}
-tail"), face_runs: vec![], raw: vec![], extends: vec![] };
+tail"), face_runs: vec![], raw: vec![], extends: vec![] }.into();
     (window.start_byte, window.point_byte) = (0, 0);
     let mut lay_out = |window: &WindowSnapshot, presentation| placed_rows(&engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), presentation, None).unwrap().0);
     let before = lay_out(&window, 1);
@@ -623,7 +623,7 @@ fn header_icon_survives_max_faces_clear() {
     let mut engine = crate::test_fonts::engine();
     assert!(engine.store.check, "Store::check must be enabled under cfg(test)");
     let mut window = snapshot(&mut Rng(9), 1);
-    window.text = TextSlice { utf8: "abcdef".into(), face_runs: vec![], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: "abcdef".into(), face_runs: vec![], raw: vec![], extends: vec![] }.into();
     (window.start_byte, window.point_byte) = (0, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], vec![], None, None, None);
     let bar_faces = vec![face("Liberation Sans", 16.0), face("Liberation Mono", 14.0)];
@@ -640,7 +640,7 @@ fn header_icon_survives_max_faces_clear() {
         s
     };
     let mut filler = snapshot(&mut Rng(31), 2);
-    filler.text = TextSlice { utf8: "a fading line".into(), face_runs: vec![FaceRun { bytes: 2..8, face: FaceHandle(1) }], raw: vec![], extends: vec![] };
+    filler.text = TextSlice { utf8: "a fading line".into(), face_runs: vec![FaceRun { bytes: 2..8, face: FaceHandle(1) }], raw: vec![], extends: vec![] }.into();
     (filler.start_byte, filler.point_byte) = (0, 0);
     (filler.stretches, filler.images, filler.wrap_flips, filler.line_numbers, filler.mode_line, filler.header_line) = (vec![], vec![], vec![], None, None, None);
     let mut step = 0u32;
@@ -689,7 +689,7 @@ fn header_icon_survives_max_faces_clear() {
 fn a_changed_tree_alone_paints_the_new_connector() {
     let mut engine = crate::test_fonts::engine();
     let mut window = snapshot(&mut Rng(9), 1);
-    (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "  ab\n  cd\n".into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);
+    (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "  ab\n  cd\n".into(), face_runs: vec![], raw: vec![], extends: vec![] }.into(), 0, 0);
     (window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], None);
     let row = |lit: u64| TreeConnector { step_px: 12, lane: 1, parent: Some(0), cont: true, child: true, rails: 0, active_rails: lit,
         active_branch: lit != 0, node: TreeNodeKind::Ring, rail_color: [90; 3], active_color: [20, 90, 200], node_color: [200, 40, 40] };
@@ -729,7 +729,7 @@ fn a_tree_connector_survives_vscroll_on_a_tall_row() {
         ],
         raw: vec![],
         extends: vec![],
-    };
+    }.into();
     window.start_byte = 0;
     window.point_byte = 0;
     (window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], None, None, None);
@@ -773,7 +773,7 @@ fn an_edge_aligned_rule_survives_a_truncating_window_without_a_fringe() {
     let mut engine = crate::test_fonts::engine();
     let mut window = snapshot(&mut Rng(13), 1);
     (window.faces, window.width, window.wrap, window.chrome) = (vec![face("Liberation Mono", 20.0)].into(), 120, LineWrap::Truncate, WindowChrome::default());
-    (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "ab \ncd".into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);
+    (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "ab \ncd".into(), face_runs: vec![], raw: vec![], extends: vec![] }.into(), 0, 0);
     (window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], None, None, None);
     window.stretches = vec![Stretch { byte: 2, width: StretchWidth::AlignTo(120, AlignEdge::Left), tree: None, rule: Some(RuleStyle::Hairline) }];
     both(&mut engine, &frame(vec![window.clone()]), 1);
@@ -799,7 +799,7 @@ fn a_line_of_many_faces_inks_each_glyph_its_own() {
     window.faces = (0..=FACES).map(|i| { let [r, g, b, _] = small(i).to_le_bytes(); Face { foreground: [r, g, b], ..face("Liberation Mono", 16.0) } }).collect::<Vec<_>>().into();
     let utf8: String = (0..FACES).map(|i| if i >= 21_835 && i % 2 == 0 { '\u{0378}' } else { 'x' }).collect();
     let face_runs = utf8.char_indices().enumerate().map(|(i, (byte, c))| FaceRun { bytes: byte..byte + c.len_utf8(), face: FaceHandle(1 + small(i)) }).collect();
-    window.text = TextSlice { utf8, face_runs, raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8, face_runs, raw: vec![], extends: vec![] }.into();
     let (shown, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), 1, None).unwrap();
     let advance = shown.glyph_list().iter().find_map(|glyph| match glyph { romacs_display_protocol::FrameGlyph::Char { width, .. } => Some(*width), _ => None }).unwrap();
     window.hscroll = Hscroll::uniform(small(crate::px::cells(21_830.0 * advance)));

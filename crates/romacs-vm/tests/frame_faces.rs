@@ -7,7 +7,7 @@ use romacs_layout_input::{Face, FrameSnapshot, WindowSnapshot};
 use romacs_vm::Vm;
 include!("support/eval_ok.rs");
 #[path = "support/gui_probe.rs"]
-#[expect(dead_code, reason = "only uses the display host on a prelude-only VM")]
+#[expect(dead_code, reason = "uses the display host and session without the probe runner")]
 mod gui_probe;
 
 #[path = "support/frame_session.rs"]
@@ -71,6 +71,42 @@ fn a_frame_not_selected_paints_in_its_own_faces() {
     assert_eq!(shown(&mut vm, 1), f_faces, "F in F's faces");
     assert_eq!(shown(&mut vm, g), g_faces, "G's again");
     assert_eq!(eval(&mut vm, unmoved), "(t t t)");
+}
+
+/// A buffer can edit a remapping in place while two frames paint it.
+/// Even the same list and filter value can then mean a different colour.
+#[test]
+fn a_remapping_follows_edits_filters_themes_and_frames() {
+    let mut vm = gui_probe::gnu_session();
+    vm.set_host_input(Some(Box::new(frame_session::Display)));
+    let g = eval(&mut vm, r##"(progn
+      (defface probe '((t :foreground "#ff0000")) "")
+      (defface accent '((t :foreground "#0000ff")) "")
+      (erase-buffer)
+      (insert (propertize "probe" 'face 'probe))
+      (setq-local face-remapping-alist (list (list 'probe 'accent)))
+      (setq G (romacs--create-frame '((width . 30) (height . 8))))
+      (set-window-buffer (frame-root-window G) (current-buffer))
+      (frame-id G))"##).parse().unwrap();
+    let ink = |vm: &mut Vm, id| {
+        let frame = vm.frame_snapshot_of(id, 300, 200).unwrap();
+        face_at(window_with(&frame, "probe"), 0).foreground
+    };
+    assert_eq!(ink(&mut vm, 1), [0, 0, 255]);
+    eval(&mut vm, "(setcdr (car face-remapping-alist) '((:filtered (:window wide t) accent) probe))");
+    assert_eq!(ink(&mut vm, 1), [255, 0, 0]);
+    eval(&mut vm, "(set-window-parameter nil 'wide t)");
+    assert_eq!(ink(&mut vm, 1), [0, 0, 255]);
+    eval(&mut vm, r##"(progn (deftheme tint)
+      (custom-theme-set-faces 'tint '(accent ((t :foreground "#ffff00"))))
+      (enable-theme 'tint))"##);
+    assert_eq!(ink(&mut vm, 1), [255, 255, 0]);
+    eval(&mut vm, r##"(progn (set-window-parameter (frame-root-window G) 'wide t)
+      (set-face-attribute 'accent G :foreground "#00ff00"))"##);
+    assert_eq!(ink(&mut vm, g), [0, 255, 0]);
+    assert_eq!(ink(&mut vm, 1), [255, 255, 0]);
+    eval(&mut vm, "(setcar face-remapping-alist 42)");
+    assert_eq!(ink(&mut vm, 1), [255, 0, 0]);
 }
 
 /// G's tab bar, painted while F is selected, is G's: its row made with G
