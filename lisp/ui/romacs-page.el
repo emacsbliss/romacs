@@ -153,13 +153,14 @@ says where they are, but reading it to there costs all that is before.")
 
 (defun romacs-page--back (place at beg end)
   "Where PLACE is, now that BEG to END were written, or AT, where its text
-went, or by that the last item of its section when that ends there."
+went, or by that the last item of its section when that ends there.
+With nil AT return nil for an item that is gone."
   (pcase place
     ('end end)
     (`((,key . ,id) . ,offset)
      (if-let* ((start (romacs-page--find (cons key id))))
          (min (+ start offset) (1- (romacs-page--end start)))
-       (if (and (> at beg) (not (eq (get-text-property at 'romacs-page-section) key))
+       (if (and at (> at beg) (not (eq (get-text-property at 'romacs-page-section) key))
                 (eq (get-text-property (1- at) 'romacs-page-section) key))
            (romacs-page--start (1- at))
          at)))))
@@ -287,12 +288,12 @@ typed in: the keys are that one's."
 
 ;;;; Moving
 
+(defvar-local romacs-page--goal-key nil "A token distinguishing this page's goal columns from another's.")
+
 (defun romacs-page--column ()
-  "The column of its window that motion up and down goes by, a float.
-The window parameter `romacs-page-goal' has the one that such motion keeps to,
-and where it led: (COLUMN POINT . BUFFER)."
+  "The column kept through consecutive vertical moves in this window."
   (pcase (window-parameter nil 'romacs-page-goal)
-    ((and `(,column ,at . ,buffer) (guard (and (eq at (point)) (eq buffer (current-buffer))))) column)
+    ((and `(,column ,at . ,key) (guard (and (eq at (point)) (eq key romacs-page--goal-key)))) column)
     (_ (if-let* ((x (car (posn-x-y (posn-at-point))))) (/ (float x) (frame-char-width)) 0.0))))
 
 (defun romacs-page--on-row (from)
@@ -326,7 +327,7 @@ From the last one show what is under it."
         (cond ((< step 0) (romacs-page-from-top nil))
               ;; Its last line, and not the empty one after that.
               ((not (pos-visible-in-window-p (max (point-min) (1- (point-max))))) (scroll-up 1)))))
-    (set-window-parameter nil 'romacs-page-goal `(,column ,(point) . ,(current-buffer)))))
+    (set-window-parameter nil 'romacs-page-goal `(,column ,(point) . ,romacs-page--goal-key))))
 
 (defun romacs-page-up (n)
   "Move N rows of items up, as the window has them.
@@ -441,10 +442,13 @@ the room in its boxes is as large as that.")
 
 (defun romacs-page-goto (key id)
   "Move to the item of the section KEY that ID names, and return where it is,
-or nil when there is none.  The window that shows the page moves too."
+or nil when there is none.  This choice supersedes the showing window's
+saved place, even when made by the function refreshing the page on return."
   (when-let* ((at (romacs-page--find (list key id))))
     (goto-char at)
-    (when-let* ((window (get-buffer-window nil t))) (set-window-point window at))
+    (when-let* ((window (get-buffer-window nil t)))
+      (romacs-page--live-views (list window))
+      (set-window-point window at))
     (romacs-list-highlight)
     at))
 
@@ -454,31 +458,62 @@ point's own under nil."
   (cons (cons nil (romacs-page--place (point)))
         (mapcar (lambda (window) (cons window (romacs-page--place (window-point window)))) (get-buffer-window-list nil nil t))))
 
+(defvar-local romacs-page--left nil
+  "Windows away from this page and their last views, each used once.")
+
+(defun romacs-page--live-views (&optional returned)
+  "Read the views of live windows, consuming those of RETURNED."
+  (let ((live (seq-filter (lambda (entry) (window-live-p (car entry))) romacs-page--left)))
+    (setq romacs-page--left (if returned (seq-remove (lambda (entry) (memq (car entry) returned)) live) live))
+    (unless romacs-page--left (remove-hook 'window-configuration-change-hook #'romacs-page--live-views t))
+    live))
+
 (defun romacs-page-view (window)
-  "Where WINDOW shows this page, for `romacs-page-view-back': its start, and
-point or, where that is on no item, the one selected by it.
-If it shows another buffer, where it did last, or nil if it never did."
-  (cl-flet ((spot (at) (cons (romacs-page--place at) (copy-marker at))))
-    (pcase (if (eq (window-buffer window) (current-buffer)) (list (window-start window) (window-point window))
-             (cdr (assq (current-buffer) (window-prev-buffers window))))
-      (`(,start ,point . ,_)
-       (list (spot (save-excursion
-                     (goto-char point)
-                     (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
-             (spot start))))))
+  "The selection and start of WINDOW, for `romacs-page-view-back'.
+For a window away from the page, its view when it left, if known."
+  (if (not (eq (window-buffer window) (current-buffer))) (alist-get window (romacs-page--live-views))
+    (cl-flet ((spot (at) (cons (romacs-page--place at) (copy-marker at))))
+      (list (spot (save-excursion
+                    (goto-char (window-point window))
+                    (or (and (not (get-text-property (point) 'romacs-page-stop)) (romacs-page-selected)) (point))))
+            (spot (window-start window))))))
 
-(defun romacs-page-view-there-p (view)
-  "Whether the item that VIEW (`romacs-page-view') has selected is on the page."
-  (when-let* ((name (caaar view))) (and (romacs-page--find name) t)))
+(defun romacs-page-view-back (window view &optional returning)
+  "Put WINDOW back on the items of VIEW, as for a change in sight.
+When RETURNING to the page, start over if the selected item is gone."
+  (cl-flet ((now (spot &optional exact)
+              (let ((at (unless exact (marker-position (cdr spot)))))
+                (if (car spot) (romacs-page--back (car spot) at (point-min) (point-max)) at))))
+    (if-let* ((point (now (car view) returning)))
+        (progn (set-window-start window (now (cadr view)) t) (set-window-point window point))
+      (romacs-page-start window))))
 
-(defun romacs-page-view-back (window view)
-  "Have WINDOW, which shows this page, show it where VIEW has it: on the same
-items, however the page changed meanwhile, as when that does in sight."
-  (cl-flet ((now (spot) (if (car spot) (romacs-page--back (car spot) (marker-position (cdr spot)) (point-min) (point-max))
-                          (cdr spot))))
-    (pcase-let ((`(,point ,start) view))
-      (set-window-start window (now start) t)
-      (set-window-point window (now point)))))
+(defun romacs-page-leave (&optional window)
+  "Remember WINDOW, or all shown windows before another view takes the page.
+A search can bring its field into sight before replacing the page."
+  (let ((left (romacs-page--live-views (and window (list window)))))
+    (dolist (pane (if window (list window) (get-buffer-window-list nil nil t)))
+      (when (or window (not (assq pane left))) (push (cons pane (romacs-page-view pane)) romacs-page--left))))
+  (when romacs-page--left (add-hook 'window-configuration-change-hook #'romacs-page--live-views nil t)))
+
+(defun romacs-page-start (window)
+  "Show the first card or first item in WINDOW, or at point for nil."
+  (let ((at (or (text-property-any (point-min) (point-max) 'romacs-page-stop 'card)
+                (romacs-page--stop-after (point-min)) (point-min))))
+    (when window (romacs-page-from-top window) (set-window-point window at))
+    (when (or (null window) (eq window (selected-window))) (goto-char at))))
+
+(defun romacs-page-return (&optional window)
+  "Restore WINDOW by item, or all windows after another view gives way.
+A split made in that view shares the original window's place."
+  (when (or (null window) (and (window-live-p window) (eq (window-buffer window) (current-buffer))))
+    (let* ((windows (if window (list window) (get-buffer-window-list nil nil t)))
+           (left (romacs-page--live-views windows))
+           (original (seq-some (lambda (pane) (alist-get pane left)) windows)))
+      (when (or original (not window))
+        (dolist (pane (or windows '(nil)))
+          (if original (romacs-page-view-back pane (alist-get pane left original) t) (romacs-page-start pane)))
+        (romacs-list-highlight)))))
 
 (defun romacs-page-goto-from (places key id)
   "Move to the item of the section KEY that ID names, for one that came late:
@@ -526,13 +561,13 @@ tells of, if its state is `running'."
 (defconst romacs-page--settings
   '((truncate-lines . nil) (truncate-partial-width-windows . nil) (word-wrap . t)
     (cursor-type . nil) (buffer-undo-list . t)
-    ;; A page is written where it differs, so a window has its place to return to.
-    (switch-to-buffer-preserve-window-point . t)
     (romacs-ui-field-reach-function . romacs-page--reach-field))
   "How a page's buffer shows its text: (VARIABLE . VALUE).")
 
 (defconst romacs-page--hooks
-  '((text-scale-mode-hook . romacs-page--zoomed) (romacs-ui-field-reading-hook . romacs-list-highlight))
+  '((window-record-buffer-functions . romacs-page-leave)
+    (window-buffer-change-functions . romacs-page-return)
+    (text-scale-mode-hook . romacs-page--zoomed) (romacs-ui-field-reading-hook . romacs-list-highlight))
   "What a page's buffer keeps up with: (HOOK . FUNCTION).")
 
 (defvar-local romacs-page--before nil
@@ -544,8 +579,9 @@ what `buffer-local-restore-state' takes.")
   "Have this buffer show its text and what is selected as a page's."
   (let ((states (mapcar (pcase-lambda (`(,variable . ,_)) (list variable (local-variable-p variable) (symbol-value variable))) romacs-page--settings)))
     (pcase-dolist (`(,variable . ,value) romacs-page--settings) (set (make-local-variable variable) value))
-    (pcase-dolist (`(,hook . ,function) romacs-page--hooks) (add-hook hook function nil t))
-    (setq romacs-page--before (cons (romacs-list-select-setup #'romacs-page--selection) states))))
+    (pcase-dolist (`(,hook . ,function) romacs-page--hooks) (add-hook hook function (and (eq hook 'window-buffer-change-functions) 10) t))
+    (setq romacs-page--goal-key (make-symbol "page")
+          romacs-page--before (cons (romacs-list-select-setup #'romacs-page--selection) states))))
 
 (defun romacs-page--finish ()
   "Give this buffer back what it had before `romacs-page--begin'."

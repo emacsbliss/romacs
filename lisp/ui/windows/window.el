@@ -4531,6 +4531,10 @@ This may be a useful alternative binding for \\[delete-other-windows]
 ;; 'switch-to-prev-buffer' pushes the buffer it just replaced on it,
 ;; 'switch-to-next-buffer' pops the last pushed buffer from it.
 
+(defvar-local window-record-buffer-functions nil
+  "Functions called with WINDOW in the buffer it is about to leave.
+They run even for buffers omitted from window history.")
+
 ;; The following function is called by 'set-window-buffer' _before_ it
 ;; replaces the buffer of the argument window with the new buffer.  It
 ;; does not record a non-minibuffer buffer (like the one created by
@@ -4539,24 +4543,18 @@ This may be a useful alternative binding for \\[delete-other-windows]
 ;; function exclusively to arrange minibuffers shown in minibuffer
 ;; windows.
 (defun record-window-buffer (&optional window)
-  "Record WINDOW's buffer.
-Add the buffer currently shown in WINDOW to the list of WINDOW's
-previous buffers.  WINDOW must be a live window and defaults to the
-selected one.
-
-If WINDOW is not a minibuffer window, do not record insignificant
-buffers (buffers whose name starts with a space).  If WINDOW is a
-minibuffer window, record its buffer if and only if that buffer is a
-live minibuffer (`minibufferp' with LIVE argument non-nil must return
-non-nil for it).
-
-Run `buffer-list-update-hook' if and only if WINDOW is not a minibuffer
-window."
+  "Record the buffer of live WINDOW, by default the selected window.
+Run `window-record-buffer-functions' before recording previous buffers.
+Record only live minibuffers in minibuffer windows and only buffers
+whose names do not start with a space elsewhere.  In the latter case
+also run `buffer-list-update-hook' after recording the buffer."
   (let* ((window (window-normalize-window window t))
 	 (mini (window-minibuffer-p window))
          (buffer (window-buffer window))
          (prev-buffers (window-prev-buffers window))
          (entry (assq buffer prev-buffers)))
+    (when (buffer-local-value 'window-record-buffer-functions buffer)
+      (with-current-buffer buffer (run-hook-with-args 'window-record-buffer-functions window)))
     (when entry
       (setq prev-buffers (assq-delete-all buffer prev-buffers)))
 
