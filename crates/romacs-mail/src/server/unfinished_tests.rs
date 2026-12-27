@@ -1,12 +1,11 @@
 //! A request that panics costs its own answer alone.
 
-use super::tests::serve;
+use super::tests::{self, serve};
 use super::unfinished::{self, PLANTED};
 use super::{ServerHandle, WriteCmd};
 use crate::client::MailClient;
+use crate::model::IndexingProgress;
 use serde_json::json;
-use std::sync::Arc;
-use std::time::Duration;
 
 fn connect(handle: &ServerHandle) -> MailClient {
     MailClient::connect(&handle.shared.paths.socket_path).unwrap()
@@ -53,7 +52,14 @@ fn a_panic_after_the_commit_has_the_next_pass_read_the_index_anew() {
     let config = json!({"root": tmp.path(), "ignore": [], "readonly": false, "accounts": []});
     client.call("configure", &config).unwrap();
     let tagged = || crate::lock::read(&handle.shared.fast_index).unwrap().tagged(PLANTED).count();
+    // The writer answers this after the pass that `configure` began.
+    client.call("search", &json!({"query": "blue"})).unwrap();
+    let mut observer = tests::connect(&handle);
+    handle.shared.index_status().indexing = Some(IndexingProgress { done: 1, total: 2 });
     client.call("tag", &json!({"query": "*", "add": [PLANTED]})).unwrap_err();
+    let mut told = || serde_json::from_str::<serde_json::Value>(&tests::line(&mut observer)).unwrap();
+    let status = std::iter::repeat_with(&mut told).find(|event| event["method"] == "status").unwrap();
+    assert!(status["params"]["index"]["indexing"].is_null(), "{status}");
     assert_eq!(tagged(), 0);
     handle.shared.writer_tx.send(WriteCmd::TriggerIndex).unwrap();
     // The writer takes this after the pass, and it reads no thread anew.
@@ -61,21 +67,4 @@ fn a_panic_after_the_commit_has_the_next_pass_read_the_index_anew() {
     assert_eq!(tagged(), 1);
     drop(client);
     handle.stop();
-}
-
-#[test]
-fn a_broken_index_in_memory_ends_the_daemon() {
-    let tmp = tempfile::tempdir().unwrap();
-    let handle = serve(tmp.path());
-    let mut client = connect(&handle);
-    let shared = Arc::clone(&handle.shared);
-    let broken = std::thread::spawn(move || {
-        let _index = shared.fast_index.write().unwrap();
-        panic!("planted");
-    });
-    broken.join().unwrap_err();
-    client.call("tag", &json!({"query": "*", "add": ["test"]})).unwrap_err();
-    let (ended, wait) = crossbeam_channel::bounded(1);
-    std::thread::spawn(move || ended.send(handle.serve()));
-    wait.recv_timeout(Duration::from_secs(20)).expect("still serving");
 }

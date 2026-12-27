@@ -62,14 +62,12 @@ impl Writer {
 
     /// Whether `work` ended without a panic, which costs what it was asked for
     /// and no more: the database has its last commit.  The index in memory can
-    /// lack that, as after an error, or be no index, and then the daemon ends.
+    /// lack that, as after an error, or be no index (`lock`).
     fn survives(&mut self, work: impl FnOnce(&mut Self)) -> bool {
         let whole = unfinished::survive(|| work(self)).is_some();
         if !whole {
             self.shared.index_status().indexing = None;
-        }
-        if self.shared.fast_index.is_poisoned() {
-            self.shared.retirement.begin();
+            self.shared.emit_status(true);
         }
         whole
     }
