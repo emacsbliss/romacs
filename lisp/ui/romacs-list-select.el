@@ -55,12 +55,12 @@ there is no row.  It runs after each command, so there it should be quick:
 nothing else is done.
 A view that draws itself anew without a command then calls
 `romacs-list-highlight'.  Leaving the major mode ends it, and so does a
-FUNCTION of nil."
+FUNCTION of nil.  Returns the one there was, for who has this for a while."
   (require 'romacs-ui-card)
-  (setq romacs-list--at-point function)
   (pcase-dolist (`(,hook . ,shows) romacs-list--selection-hooks)
     (if function (add-hook hook shows nil t) (remove-hook hook shows t)))
-  (unless function (romacs-list--clear-selection)))
+  (unless function (romacs-list--clear-selection))
+  (prog1 romacs-list--at-point (setq romacs-list--at-point function)))
 
 (defun romacs-list--clear-selection ()
   "Take the row at point of each window off."

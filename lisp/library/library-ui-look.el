@@ -34,10 +34,6 @@
                  (const :tag "Emoji" emoji))
   :group 'library-ui)
 
-(defface library-ui-heading '((t :inherit romacs-ui-section-heading :height 1.2))
-  "Face for Library section headings."
-  :group 'library-ui)
-
 (defface library-ui-muted '((t :inherit romacs-ui-muted))
   "Face for counts, years, places, and subtle labels."
   :group 'library-ui)
@@ -100,28 +96,9 @@
 
 ;;;; Room
 
+(defconst library-ui-measure 112 "The most columns the screen's text has, on Home and in results (`romacs-measure').")
+
 (defconst library-ui--spacing 0.35 "What a row has more than its text, in rows (`line-spacing').")
-
-(defconst library-ui--room 12 "The pixels over the text of a card, and under it.")
-
-(defun library-ui--boxes (at &optional text)
-  "The boxes at AT in TEXT or the buffer, the outermost first."
-  (let ((boxes (get-text-property at 'romacs-block text)))
-    (if (eq (car boxes) 'romacs-block) (list boxes) boxes)))
-
-(defun library-ui--roomy (cards)
-  "CARDS, or rows of them, each with room over and under its text.
-The innermost box of a row has it, and so do those that are round it."
-  (let ((at 0) (end (length cards)))
-    (while (setq at (text-property-not-all at end 'romacs-block nil cards))
-      (let* ((next (next-single-property-change at 'romacs-block cards end))
-             (boxes (mapcar (lambda (box) (cons (car box) (plist-put (copy-sequence (cdr box)) :bleed '(0 . 0))))
-                            (library-ui--boxes at cards)))
-             (inner (car (last boxes))))
-        (setcdr inner (plist-put (cdr inner) :pad (cons 0 library-ui--room)))
-        (put-text-property at next 'romacs-block boxes cards)
-        (setq at next)))
-    cards))
 
 ;;;; Texts
 
@@ -130,9 +107,10 @@ The innermost box of a row has it, and so do those that are round it."
 As its font has them, in whole pixels, and not as it was asked for."
   (if (= (romacs-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
 
-(defun library-ui-margin ()
-  "The frame's columns at each side of what the screen shows, 2 of its own."
-  (* 2 (library-ui-scale)))
+(defun library-ui-inner (width)
+  "The columns of text that a box of a screen WIDTH columns wide has: the search
+line, or the card of the preview."
+  (- width (ceiling (* 4 (romacs-ui-space 'l)) (* (library-ui-scale) (frame-char-width)))))
 
 (defun library-ui-drawn-width (columns)
   "COLUMNS of the screen's text as the frame's, which a bar and a rule take."
@@ -194,10 +172,6 @@ A part of many that is finished has a check mark and no time."
   "How far ITEM is, as `library-progress', or nil where its part is finished:
 that would be how far the episode was that is no longer to be gone on with."
   (unless (library-part-finished-p item) (library-progress item)))
-
-(defun library-ui--stop (text id help)
-  "TEXT as what ID names, to act on: with RET, or by a click as HELP says."
-  (propertize text 'library-ui-stop id 'mouse-face 'highlight 'pointer 'hand 'help-echo help))
 
 (provide 'library-ui-look)
 ;;; library-ui-look.el ends here

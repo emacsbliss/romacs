@@ -7,10 +7,10 @@
 ;; finds (library-ui-results.el) as it is typed (library-ui-search.el), and
 ;; more of the item selected (library-ui-preview.el).
 ;;
-;; The screen is a list of a source's rows (romacs-list-rows.el).  Under a
-;; search line, its head, are the rows of what it finds; Home is a head over
-;; none.  What a screen shows is one record, `library-ui--screen'; what is
-;; selected is the item, or the stop of Home, at point.  A command that takes an
+;; The screen is a list of a source's rows (romacs-list-rows.el), those of what
+;; is searched for under a search line, its head.  While it shows Home it is a
+;; page (romacs-page.el) and has no row.  What a screen shows is one record,
+;; `library-ui--screen'; what is selected is the item, or what of Home, at point.  A command that takes an
 ;; item takes its id before it asks anything, and tells every screen what it
 ;; changed.
 ;;
@@ -34,6 +34,7 @@
 (require 'romacs-list-rows)
 (require 'romacs-manual)
 (require 'romacs-mode-menu)
+(require 'romacs-page)
 
 (declare-function romacs-tutorial "romacs-tutorial" (&optional restart))
 
@@ -106,23 +107,34 @@ What a restart brought back is kept until then, and while a search is typed."
 
 (defvar-local library-ui--uneven nil "Whether what is shown was drawn for uneven windows.")
 
+(defun library-ui--enter-home ()
+  "Have the screen be a page, unless it is one: its list has no row then."
+  (unless romacs-page-mode
+    (romacs-list-rows-show (romacs-rows-sequence []))
+    (romacs-list-rows-frame 'head nil)
+    (setq-local line-spacing library-ui-home-spacing)
+    (romacs-page-mode)))
+
+(defun library-ui--leave-home ()
+  "Have the screen be a list again, if it is a page, with nothing in it."
+  (when romacs-page-mode
+    (romacs-page-mode -1)
+    (setq-local line-spacing library-ui--spacing)
+    (let ((inhibit-read-only t)) (with-silent-modifications (erase-buffer)))))
+
 (defun library-ui--draw-home (places)
-  "Draw Home, its windows at PLACES, or on the card of an item, its id."
+  "Draw Home, its windows at PLACES, or on the card of an item, its id.
+What is as it was is not touched, and has the windows where they are."
   (library-ui--tell nil)
   (library-ui-search-counted nil (library-ui-width) "")
-  (romacs-list-rows-show (romacs-rows-sequence []))
-  (romacs-list-rows-frame
-   'head (library-ui-home-text (library-ui--facts) (library-ui-width) (library-ui-height)
-                               (setq library-ui--uneven (library-ui-uneven-p))))
-  (library-ui-home-index)
-  (library-ui-home-first-card)
-  (dolist (window (romacs-list-windows (current-buffer))) (set-window-point window (point)))
-  (if (stringp places) (library-ui-home-select places) (library-ui-home-go-back places))
-  (library-ui--sync))
+  (library-ui--enter-home)
+  (romacs-page-show (library-ui-home-page (library-ui--facts)))
+  (unless (and (consp places) (seq-every-p #'cdr places)) (library-ui-home-start))
+  (if (stringp places) (romacs-page-goto 'continue (cons 'card places)) (library-ui-home-go-back places)))
 
 (defun library-ui--draw-results (places)
   "Draw what the search finds now, its windows at PLACES."
-  (library-ui-home-leave)
+  (library-ui--leave-home)
   (cl-symbol-macrolet ((query (library-ui--screen-query library-ui--now))
                        (source (library-ui--screen-source library-ui--now)))
     ;; None while it fails: what the query says is not what the rows before are of.
@@ -196,6 +208,11 @@ beside it.  The others do once they are shown."
 
 (add-hook 'library-left-functions #'library-ui--heard)
 
+(defun library-ui--fit (&rest _)
+  "Draw results in the windows as they are now.  Home, a page, has the same text
+in all."
+  (when (library-ui--results-p) (library-ui--redraw)))
+
 (defun library-ui--redraw (&optional anew)
   "Draw the screen in its windows as they are now, from facts read ANEW if so."
   (unless (romacs-desktop-view-refill)
@@ -207,7 +224,7 @@ beside it.  The others do once they are shown."
 (defun library-ui--item ()
   "The item selected, or nil."
   (if (library-ui--results-p) (library-ui-results-item)
-    (pcase (library-ui-home-stop) (`(card . ,id) (library-item id)))))
+    (pcase (romacs-page-selected-name) (`(continue (card . ,id)) (library-item id)))))
 
 (defun library-ui--id ()
   "The id of the item selected, or an error."
@@ -231,10 +248,7 @@ is typed from, or the first there is."
 
 (defun library-ui--sync ()
   "Show what is selected in each window, and the preview of the item at point."
-  (cond ((not (library-ui--results-p))
-         (library-ui-home-settle)
-         (library-ui-home-highlight))
-        ((romacs-list-rows-dim-p) (library-ui--draw-head nil)))
+  (when (and (library-ui--results-p) (romacs-list-rows-dim-p)) (library-ui--draw-head nil))
   ;; Whatever moved, the text or its size.
   (when-let* ((window (library-ui--window)) (at (window-point window)))
     (library-ui-preview-keep-clear window)
@@ -288,7 +302,7 @@ has the card there, and among several it is over the one whose item it tells."
 (defun library-ui--lines (item width &optional whole)
   "What to tell of ITEM on a card in a window WIDTH columns wide.
 WHOLE is `library-ui-preview-lines''s."
-  (and item (library-ui-preview-lines item (max 20 (- width 8))
+  (and item (library-ui-preview-lines item (max 20 (library-ui-inner width))
                                       `(,@(and (directory-name-p (plist-get item :path)) `((library-ui-episodes . ,(library-ui-parts-noun item))))
                                         (library-ui-cite . "cite") (library-ui-done . "done")
                                         (library-ui-tag . "tag"))
@@ -313,7 +327,7 @@ WHOLE is `library-ui-preview-lines''s."
 (defun library-ui--reach-search ()
   "Bring the selected window to its start if its search line is out of sight."
   (unless (romacs-ui-field-place (selected-window))
-    (if (library-ui--results-p) (romacs-list-rows-show-first) (library-ui-first))))
+    (if (library-ui--results-p) (romacs-list-rows-show-first) (romacs-page-first))))
 
 (defun library-ui--placeholder ()
   "What the search line says while nothing is searched."
@@ -359,55 +373,11 @@ a restart brought back, if that is still to be shown."
   (interactive nil library-ui-mode)
   (library-ui--show nil))
 
-;;;; Moving
-
-(defun library-ui-down (n)
-  "Move N rows down, or lines of what Home shows."
-  (interactive "p" library-ui-mode)
-  (if (library-ui--results-p) (romacs-list-next n) (library-ui-home-move n 0)))
-
-(defun library-ui-up (n)
-  "Move N rows up, or lines of what Home shows."
-  (interactive "p" library-ui-mode)
-  (library-ui-down (- n)))
-
-(defun library-ui-right (n)
-  "Move over N things to the right on Home."
-  (interactive "p" library-ui-mode)
-  (unless (library-ui--results-p) (library-ui-home-move 0 n)))
-
-(defun library-ui-left (n)
-  "Move over N things to the left on Home."
-  (interactive "p" library-ui-mode)
-  (library-ui-right (- n)))
-
-(defun library-ui-next (n)
-  "Move N rows on, or over N things on Home, after its last to the first."
-  (interactive "p" library-ui-mode)
-  (if (library-ui--results-p) (romacs-list-next n) (library-ui-home-step n)))
-
-(defun library-ui-previous (n)
-  "Move N rows, or things on Home, back."
-  (interactive "p" library-ui-mode)
-  (library-ui-next (- n)))
-
-(defun library-ui-first ()
-  "Move to the first row, or the first thing on Home."
-  (interactive nil library-ui-mode)
-  (if (library-ui--results-p) (romacs-list-rows-first)
-    (library-ui-home-goto 0)
-    (set-window-start nil (point-min))))
-
-(defun library-ui-last ()
-  "Move to the last row, or the last thing on Home."
-  (interactive nil library-ui-mode)
-  (if (library-ui--results-p) (romacs-list-rows-last) (library-ui-home-goto nil)))
-
 ;;;; Acting
 
-(defun library-ui--open-stop (stop)
-  "Open what STOP names, or show what it finds."
-  (pcase stop
+(defun library-ui--open-action (action)
+  "Open what ACTION, of an item of Home, names, or show what it finds."
+  (pcase action
     ('(search) (library-ui-filter))
     ('(type) (library-ui--show t))
     ('(tags) (library-ui-filter "tag:"))
@@ -423,8 +393,7 @@ a restart brought back, if that is still to be shown."
   "Open the item selected where it was left, or what is selected on Home.
 A show, or another item of many parts, opens on the page of those."
   (interactive nil library-ui-mode)
-  (if-let* ((stop (get-text-property (point) 'library-ui-stop)))
-      (library-ui--open-stop stop)
+  (if (not (library-ui--results-p)) (romacs-page-open)
     (let ((id (library-ui--id)))
       (if (library-ui-parts-p (library-ui--item)) (library-ui-parts id) (library-open id)))))
 
@@ -504,18 +473,13 @@ Only tags given by hand can go, and it asks for those if there are any."
 (defvar-keymap library-ui-mode-map
   :doc "Keys of the Library screen."
   :parent romacs-list-rows-mode-map
-  "n" #'library-ui-down
-  "p" #'library-ui-up
-  "<remap> <next-line>" #'library-ui-down
-  "<remap> <previous-line>" #'library-ui-up
-  "<remap> <forward-char>" #'library-ui-right
-  "<remap> <right-char>" #'library-ui-right
-  "<remap> <backward-char>" #'library-ui-left
-  "<remap> <left-char>" #'library-ui-left
-  "<remap> <beginning-of-buffer>" #'library-ui-first
-  "<remap> <end-of-buffer>" #'library-ui-last
-  "TAB" #'library-ui-next
-  "<backtab>" #'library-ui-previous
+  ;; A row is one thing: there is nowhere to go in it.
+  "<remap> <forward-char>" #'ignore
+  "<remap> <right-char>" #'ignore
+  "<remap> <backward-char>" #'ignore
+  "<remap> <left-char>" #'ignore
+  "TAB" #'romacs-list-next
+  "<backtab>" #'romacs-list-previous
   "RET" #'library-ui-open
   "<mouse-2>" #'library-ui-open-clicked
   "<follow-link>" 'mouse-face
@@ -576,10 +540,10 @@ line: the name's icon, lock and box, and the gaps between them.")
            (library-ui-home . "home") (library-ui-toggle-preview . ,(if library-ui--telling "hide preview" "preview"))
            (quit-window . "quit")))
         ((library-ui--empty-p)
-         `((library-ui-open . "open") (library-ui-add . "add")
+         `((romacs-page-open . "open") (library-ui-add . "add")
            ,@(unless (library-refreshing-p) '((library-ui-refresh . "refresh")))
            (quit-window . "quit")))
-        (t '((library-ui-open . "open") (library-ui-filter . "search")
+        (t '((romacs-page-open . "open") (library-ui-filter . "search")
              (library-ui-refresh . "refresh") (quit-window . "quit")))))
 
 (defun library-ui--header ()
@@ -616,7 +580,7 @@ width in columns, for which the list is drawn anew (`romacs-list--resized')."
   (when (eq (window-buffer window) (current-buffer))
     (if (eq (not library-ui--uneven) (not (library-ui-uneven-p)))
         (library-ui--sync)
-      (library-ui--redraw))))
+      (library-ui--fit))))
 
 (defun library-ui--windows-changed (frame)
   "Leave nothing of a screen in FRAME's windows that show it no more, or are
@@ -628,7 +592,6 @@ closed."
 
 (defun library-ui--unshown ()
   "Leave nothing of this screen that its window, or any, shows no more."
-  (library-ui-home-highlight)
   (cond ((not (get-buffer-window nil t)) (library-ui--tell nil))
         ((when-let* ((window (library-ui-preview-over))) (not (and (window-live-p window) (eq (window-buffer window) (current-buffer)))))
          (setq library-ui--told nil)
@@ -646,17 +609,20 @@ closed."
               romacs-list-rows-columns '(("Item" 1 nil))
               romacs-list-rows-limit library-ui-filter-limit
               romacs-list-rows-slice 10
-              romacs-list-redraw-function #'library-ui--redraw
+              romacs-list-redraw-function #'library-ui--fit
               romacs-list-shown-function (lambda () (library-ui--redraw t))
               romacs-list-empty-function #'library-ui--none
               romacs-list-filter-lighter-function #'ignore
               romacs-list-rows-filter-command #'library-ui-filter
+              romacs-measure library-ui-measure
+              romacs-page-open-function #'library-ui--open-action
+              romacs-page-draw-function #'library-ui--redraw
               header-line-format '((:eval (library-ui--header))))
   (add-hook 'romacs-list-rows-held-hook #'library-ui--held nil t)
   (add-hook 'romacs-ui-field-reading-hook #'library-ui--search-typed nil t)
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)
   (add-hook 'post-command-hook #'library-ui--sync nil t)
-  (add-hook 'text-scale-mode-hook #'library-ui--redraw nil t)
+  (add-hook 'text-scale-mode-hook #'library-ui--fit nil t)
   (add-hook 'window-size-change-functions #'library-ui--resized 10 t)
   (add-hook 'kill-buffer-hook #'library-ui-preview-hide nil t)
   (add-hook 'change-major-mode-hook #'library-ui-preview-hide nil t))
@@ -680,7 +646,7 @@ closed."
 the selected item's or nil."
   (if (library-ui--results-p)
       (cons (string-trim (library-ui--screen-text library-ui--now)) (plist-get (library-ui-results-item) :id))
-    (cons nil (pcase (library-ui-home-stop) (`(card . ,id) id)))))
+    (cons nil (pcase (romacs-page-selected-name) (`(continue (card . ,id)) id)))))
 
 (defun library-ui--fill (search id)
   "Show again what SEARCH finds, or Home when it is no text, each window on the

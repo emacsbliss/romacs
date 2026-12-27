@@ -383,7 +383,7 @@ ID is as `romacs-ui-card's.  Ends in a newline."
 
 ;;;; A page's
 
-(defconst romacs-ui-spaces '((xs . 6) (s . 8) (m . 12) (l . 16) (xl . 24))
+(defconst romacs-ui-spaces '((none . 0) (xs . 6) (s . 8) (m . 12) (l . 16) (xl . 24))
   "The pixels of each space a page has between and inside its boxes, beside
 text of the frame's size.")
 
@@ -467,6 +467,33 @@ smaller with its text, and not larger."
 nothing moves."
   (romacs-ui-box :id id :face face :edge t :radius (plist-get (cdr chip) :radius) :extent 'inline
                  :bleed (plist-get (cdr chip) :pad)))
+
+;;;; Tiles, which each window has as many of side by side as it has room for
+
+(defconst romacs-ui-tile-kinds
+  '((card :columns 28 :rows 2 :sides l :ends m :gap m) (link :columns 24 :rows 1 :sides s :ends none :gap xs))
+  "What tiles there are: the least columns of one, its rows, the space beside
+its text and over and under that, and the one between two.")
+
+(defvar romacs-ui-tiles--runs (make-hash-table :test #'equal)
+  "The `romacs-tiles' given out: a run of tiles has the very same all through.")
+
+(defun romacs-ui-tiles (id kind)
+  "The `romacs-tiles' of the run ID of tiles of KIND, of `romacs-ui-tile-kinds'."
+  (pcase-let* (((map :columns :rows :sides :ends :gap) (alist-get kind romacs-ui-tile-kinds))
+               (look (list :min columns :gap (romacs-ui-space gap) :rows rows
+                           :pad (cons (romacs-ui-space sides) (romacs-ui-space ends)))))
+    (with-memoization (gethash (cons id look) romacs-ui-tiles--runs) look)))
+
+(defun romacs-ui-tiles-margin (kind)
+  "The pixels beside a page's tiles of KIND: a card's edge is where the other
+boxes have theirs, and what has none has its words there."
+  (- (romacs-ui-space 'l) (if (eq kind 'card) 0 (romacs-ui-space (plist-get (alist-get kind romacs-ui-tile-kinds) :sides)))))
+
+(defun romacs-ui-tile (id kind &optional face)
+  "The `romacs-block' of the tile ID of KIND, all of its place, or in FACE the
+one for an overlay over that."
+  (romacs-ui-box :id id :face (or face 'romacs-ui-surface) :edge t :radius (if (eq kind 'card) 10 7) :extent 'tile))
 
 ;;;; Rows
 
