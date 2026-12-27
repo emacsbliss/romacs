@@ -285,10 +285,12 @@ when they are.  A quit leaves point and the windows where they were."
                         ;; Only a wait shows a message.
                         (sit-for 0.001))
                 nil))
-      ;; As it says so, what changes the rows may run.
-      (cl-loop repeat 3 do (while (and (romacs-list-rows--draw-on) (not (say))))
+      ;; Rows may change meanwhile, or their source land them later.
+      (cl-loop with changes = 0
+               do (while (and (romacs-list-rows--draw-on) (not (say))))
                (romacs-list-rows--grow-until #'say nil)
-               while romacs-list-rows--due))
+               while (cond (romacs-list-rows--ticket (say) (accept-process-output nil 0.02) t)
+                           (romacs-list-rows--due (< (cl-incf changes) 3)))))
     (when said (message nil))
     (not (or romacs-list-rows--due (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less)))))
 

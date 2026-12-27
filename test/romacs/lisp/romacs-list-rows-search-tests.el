@@ -63,5 +63,20 @@
       (should told)
       (should (= (plist-get (romacs-list-row) :id) 2500)))))
 
+;; Defect: a source that lands its pages later is searched before they came.
+(ert-deftest romacs-list-rows-a-search-waits-for-pages-that-land ()
+  (romacs-list-rows-held-tests--with
+    (let* ((plain (romacs-rows-sequence (vconcat (cl-loop for i below 3000 collect (vector i (format "title %04d" i))))))
+           (late (romacs-rows-source
+                  (lambda (view anchor n land)
+                    (let ((page (romacs-rows-ask plain view anchor n #'ignore)))
+                      (if (eq anchor 'first) page
+                        (run-at-time 0 nil land page)
+                        'ticket)))
+                  :cancel #'ignore :key (romacs-rows-source-key plain))))
+      (romacs-list-rows-show late)
+      (romacs-list-rows-search-tests--type "<f7> 2 5 0 0 RET")
+      (should (= (plist-get (romacs-list-row) :id) 2500)))))
+
 (provide 'romacs-list-rows-search-tests)
 ;;; romacs-list-rows-search-tests.el ends here
