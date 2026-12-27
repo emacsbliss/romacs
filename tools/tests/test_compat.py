@@ -68,6 +68,29 @@ class CompareTest(unittest.TestCase):
         self.assertFalse((out / 'world-store').exists())
         self.assertEqual(json.loads((out / 'run.json').read_text()), data)
 
+    def test_short_runs_are_refused_before_starting_the_host(self):
+        for count in ('0', '1'):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as parent:
+                out = Path(parent) / 'record'
+                result = self.compat('run', '--repeat', count, '--out', out, '--binary', sys.executable,
+                                     '--parts', 'journeys', '--journey', 'type-text')
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(out.exists())
+
+    def test_short_baselines_cannot_hide_a_changed_journey(self):
+        for key, count in [('wayland:pkg-view', 0), ('wayland:type-text', 1)]:
+            with self.subTest(key=key):
+                data = run_record()
+                data['journeys'][key]['runs'] = [STATE] * count
+                base = self.record(data)
+                data['journeys'][key]['runs'] = [dict(STATE, kill='z')] * 2
+                cand = self.record(data)
+                for pair in [(base, cand), (cand, base)]:
+                    result = self.compat('compare', *pair)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn(key, result.stderr)
+                self.assertIn(f'incomplete {key}', self.compat('summary', base).stdout)
+
     def test_a_late_repeat_changes_the_verdict_and_the_summary(self):
         data = run_record()
         base = self.record(data)

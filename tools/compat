@@ -6,10 +6,11 @@
   tools/compat summary DIR
 
 `run' records, on BIN, the ERT outcome of every test of the units and the end
-state of every journey, each journey twice, in DIR/run.json.  The units are
+state of every journey, each journey at least twice, in DIR/run.json.  The units are
 the tree's check modules (`make check-list') and the external packages FILE
 names.  `compare' prints the packages percentage, the interface journeys'
 percentage and every miss with its reason; it exits 1 when anything is missed.
+Incomplete journey records prevent comparison (exit 2).
 
 TREE (default: this checkout) supplies the suites and the runner; give a
 checkout of BIN's own commit, so the suites match the Lisp BIN ships.  An
@@ -92,7 +93,11 @@ def run(args):
 def compare(args):
     base = json.loads((Path(args.base) / 'run.json').read_text())
     cand = json.loads((Path(args.cand) / 'run.json').read_text())
-    result = compat_compare.compare(base, cand)
+    try:
+        result = compat_compare.compare(base, cand)
+    except ValueError as error:
+        print(f'compat: {error}', file=sys.stderr)
+        return 2
     print(f"base {base['sha256'][:12]} ({base.get('tree_commit', '')[:12]})  "
           f"cand {cand['sha256'][:12]} ({cand.get('tree_commit', '')[:12]})")
     print(compat_compare.render(result))
@@ -124,7 +129,7 @@ def main():
     r.add_argument('--display', type=lambda s: s.split(','), default=['wayland', 'x11'])
     r.add_argument('--unit', action='append', help='only these ERT units (smoke runs)')
     r.add_argument('--journey', action='append', help='only these journeys')
-    r.add_argument('--repeat', type=int, default=2, help='runs of each journey (flake detection)')
+    r.add_argument('--repeat', type=int, default=2, help='runs of each journey (at least 2)')
     r.add_argument('--resume', action='store_true', help='keep DIR and run.json; rerun only the parts given')
     c = commands.add_parser('compare', help='judge CAND against BASE')
     c.add_argument('base')
@@ -132,6 +137,8 @@ def main():
     s = commands.add_parser('summary', help="one run's counts, flakes and journeys that could not run")
     s.add_argument('dir')
     args = parser.parse_args()
+    if args.command == 'run' and args.repeat < 2:
+        r.error('--repeat must be at least 2')
     return dict(run=run, compare=compare, summary=summary)[args.command](args)
 
 
