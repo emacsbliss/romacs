@@ -187,7 +187,7 @@ const PRIORITY_STEP: u32 = 0x9E37_79B9;
 /// and every item occupies at least one.
 fn rank(n: usize) -> usize {
     let draw = mix_priority(NEXT_DRAW.fetch_add(PRIORITY_STEP, Ordering::Relaxed));
-    usize::try_from((u64::from(draw) * n as u64) >> 32).expect("high word")
+    usize::try_from((u64::from(draw) * n as u64) >> 32).unwrap_or(0)
 }
 
 /// The anchor and overlay trees recompute each priority from its arena slot.
@@ -249,8 +249,9 @@ fn insert_interior<T: Item>(
     let Some(root) = link.as_mut() else { return };
     let choice = rank(root.count + 2);
     if choice < 2 {
-        let (left, right, cut) = split_apart(link.take(), at);
-        let mut tail = cut.expect("strictly inside an item");
+        let (left, right, Some(mut tail)) = split_apart(link.take(), at) else {
+            unreachable!("an interior replacement always splits an item")
+        };
         shrink(&mut tail);
         *link = Some(if choice == 0 {
             node(now, left, merge(Some(single(tail)), right))
@@ -548,7 +549,7 @@ where
         if n == 0 { return Self::default(); }
         let before = if n == 1 { 0 } else { rank(n) };
         let left = Self::build(items, before);
-        let item = items.next().expect("item count");
+        let Some(item) = items.next() else { return left };
         let right = Self::build(items, n - before - 1);
         Self::rooted(left, item, right)
     }
