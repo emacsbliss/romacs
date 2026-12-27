@@ -155,15 +155,20 @@ instead, and the second, with NEXT, on the row after its own."
       (with-selected-window other
         (romacs-mail-cut-tests--interrupt-filter)
         (should (equal '("start" "last") (mapcar #'romacs-mail-cut-tests--short romacs-mail-tree--visible))))
-      (dolist (key '("n" "p" "x"))
+      (dolist (key '("n" "p" "x" "a"))
         (should (romacs-mail-place-tests--type key)))
       (should (equal "start" (romacs-mail-place-tests--here)))
       (should-not (romacs-mail-identity-tests--tagged "archived"))
       (should (equal '("last") (romacs-mail-identity-tests--tagged "unread")))
       (with-selected-window other (should-not (romacs-mail-place-tests--type "M-<")))
-      (should-not (romacs-mail-place-tests--type "n"))
+      (should-not (romacs-mail-place-tests--type "a"))
       (should (romacs-mail-e2e--wait (lambda () (equal "last" (romacs-mail-place-tests--here)))))
-      (should-not (romacs-mail-identity-tests--tagged "unread")))))
+      (should (equal '("start") (romacs-mail-identity-tests--tagged "archived")))
+      (should-not (romacs-mail-identity-tests--tagged "unread"))
+      (should-not (romacs-mail-place-tests--type "a"))
+      (should (equal '("last" "start") (romacs-mail-identity-tests--tagged "archived")))
+      (should (with-current-buffer (window-buffer) (derived-mode-p 'romacs-mail-show-mode)))
+      (should (equal "last" (romacs-mail-place-tests--here))))))
 
 (ert-deftest romacs-mail-cut-resumed-tree-tags-only-matches ()
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
