@@ -123,3 +123,18 @@ fn every_spelling_is_found() {
     assert_eq!(found(&conn, "ααα not \"αααβ σπανιο\""), all[..511]);
     assert_eq!(found(&conn, "subject:ααα or \"αααβ σπανιο\""), [512]);
 }
+
+/// A word ends where the index has it end: a newer emoji is in the word.
+#[test]
+fn words_are_split_as_in_the_index() {
+    let (_dir, conn) = index(["foo🫖bar", "foo bar", "foo☕bar", "x καφές🫖"].map(|body| ("a@example.org", body)));
+    for (query, mails) in [
+        ("foo🫖bar", &[1][..]),
+        ("not foo🫖bar", &[2, 3, 4]),
+        ("foo☕bar", &[2, 3]),
+        ("καφες🫖", &[4]),
+        ("καφες", &[]),
+    ] {
+        assert_eq!(found(&conn, query), mails, "{query}");
+    }
+}

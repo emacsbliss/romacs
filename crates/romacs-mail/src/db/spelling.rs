@@ -71,7 +71,7 @@ fn mails_of(expr: &mut Expr) -> Option<(bool, &mut Bitset)> {
 /// What finds `text` as typed or in any spelling the index has. Of a phrase
 /// no spellings are put together: `places` has where each word's stand.
 fn found(conn: &Connection, text: &FullText) -> Result<Term, MailError> {
-    let typed = words(text.text);
+    let typed = words(conn, text.text)?;
     let mut words = Vec::with_capacity(typed.len());
     for (at, word) in typed.iter().enumerate() {
         let prefix = text.prefix && at + 1 == typed.len();
@@ -106,10 +106,22 @@ fn quoted(phrase: &str, prefix: bool) -> String {
     format!("\"{}\"{}", phrase.replace('"', "\"\""), if prefix { "*" } else { "" })
 }
 
-/// The words of `text`, folded, split where the index splits them.
-fn words(text: &str) -> Vec<Vec<char>> {
+/// The words of `text`, folded, split as the index splits them.
+fn words(conn: &Connection, text: &str) -> Result<Vec<Vec<char>>, MailError> {
     let fold = |word: &str| word.chars().flat_map(|c| folded(c).unwrap_or_else(|| vec![c])).collect();
-    text.split(|c| !is_searchable(c)).filter(|word| !word.is_empty()).map(fold).collect()
+    // Letters are in words to all versions of Unicode.  Of the rest, such as
+    // a newer emoji, only the index's own can tell.
+    if text.chars().all(|c| c.is_ascii() || is_searchable(c)) {
+        return Ok(text.split(|c| !is_searchable(c)).filter(|word| !word.is_empty()).map(fold).collect());
+    }
+    let index: String = conn.query_row("SELECT sql FROM main.sqlite_schema WHERE name = 'fts'", [], |row| row.get(0))?;
+    let typed = Connection::open_in_memory()?;
+    typed.execute_batch(&index)?;
+    typed.execute_batch(WORDS)?;
+    typed.execute("INSERT INTO fts (rowid, body) VALUES (1, ?1)", [text])?;
+    let mut stmt = typed.prepare("SELECT term FROM temp.words ORDER BY offset")?;
+    let words = stmt.query_map([], |row| Ok(fold(row.get_ref(0)?.as_str()?)))?;
+    Ok(words.collect::<Result<_, _>>()?)
 }
 
 /// What `c` folds to, or nothing where that has a mark, which tells words

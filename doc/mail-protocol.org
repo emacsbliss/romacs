@@ -239,7 +239,7 @@ there are.  A phrase is found by where its words stand.  Hence:
 - =not= leaves out all of them too: =not καφες= hides mail that says =καφές=.
 - A word is split where the index splits it, at the marks that are no accents
   and at some vowel points, as of pointed Hebrew.  It is found as it is
-  written there.
+  written there.  A newer emoji beside a word is part of it.
 - A phrase takes longer the more often its words occur, however many spellings
   they have, and up to 36 MB meanwhile.  A =search= for one stops at =cancel=.
 
