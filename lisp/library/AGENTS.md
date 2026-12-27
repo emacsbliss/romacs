@@ -40,8 +40,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
 - A folder that is another source's own is not looked into: `library-scan--apart`.
 - A screen's command takes its item's id before it asks. Parts have one order, `library-parts-in-order`, and
-  one next, `library-part-to-go-on`. `library-part-after` alone says what becomes of one: only its player tells
-  a time, only the user or its end that it is done. All saves go by `library--save-in-turn`, in their order.
+  one next, `library-part-to-go-on`. `library-part-after` alone says what becomes of one, and `library--reported` alone
+  what plays: only a player's report begins it or has a time, of when it was told. All saves go by `library--save-in-turn`, in order.
 
 ## Tests
 

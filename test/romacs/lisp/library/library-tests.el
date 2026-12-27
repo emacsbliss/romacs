@@ -760,10 +760,11 @@ Each is a function that has it arrive."
           (opened path (library--fields `((filename . ,(concat path "Μέρος 2.mp4")) (time . 23)) path))
           (should (equal (list (alist-get 'filename shown) (alist-get 'time shown)) (list (concat path "Μέρος 2.mp4") 23)))
           (should (equal (alist-get 'parts shown) (list (concat path "01.mp4") (concat path "Μέρος 2.mp4"))))
-          ;; Of one that is not there, or none, the time is nobody's.
+          ;; Of one that is not there, or none, the time is nobody's; and what
+          ;; no player told of was not played.
           (dolist (fields '("filename=./gone.mp4&time=23" "filename=/etc/passwd&time=23" "time=23"))
             (opened path fields)
-            (should (equal (list (alist-get 'filename shown) (alist-get 'time shown)) (list (concat path "Μέρος 2.mp4") 0))))
+            (should (equal (list (alist-get 'filename shown) (alist-get 'time shown)) (list (concat path "01.mp4") 0))))
           ;; It was left in a part that is not played, which another viewer showed.
           (library--write-place `((filename . ,(concat library-scan-mark "00 Intro.pdf")) (page . 3) (handler . documents-bookmark-jump))
                                 (library--now) (library-id path))
@@ -1266,13 +1267,13 @@ The player goes on by itself, and nothing is saved between."
                 romacs-media--source (concat path "1.mp4"))
           (setq-local bookmark-make-record-function #'romacs-media-bookmark-record)
           (library--track id path)
-          (plays 0 47) (plays 0 48) (plays 1 nil)
+          (plays 0 47) (plays 0 48) (plays 1 nil) (plays 1 70)
           (should (equal (kept "1.mp4") '(nil 48.0 100.0 nil)))
-          (plays 1 70) (plays 0 nil)
-          ;; It is still loading.
+          (plays 0 nil)
+          ;; It is still loading: the other is what was played last.
           (library-save)
           (should (equal (kept "1.mp4") '(nil 48.0 100.0 nil)))
-          (should (equal (let-alist (plist-get (library-item id) :place) (list .filename .time)) (list (concat path "1.mp4") 48.0)))
+          (should (equal (let-alist (plist-get (library-item id) :place) (list .filename .time)) (list (concat path "2.mp4") 70)))
           ;; Going there is not playing it.
           (plays 0 48) (plays 0 94) (plays 0 94)
           (romacs-media--status '((index . 0) (time . 99) (duration . 100) (pause . t)))

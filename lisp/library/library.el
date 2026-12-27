@@ -42,6 +42,12 @@ It is then listed and goes on where it was left.  Batch runs keep none."
 
 (defvar-local library--item nil "(ID . PATH) of the item this buffer shows.")
 (defvar-local library--saved nil "The place last saved from this buffer.")
+(defvar-local library--playing nil
+  "What the player here told last, (PART TIME DURATION AT), AT being when, or nil.")
+(defvar-local library--begun nil
+  "Whether what the player here plays is begun: `over' once it is done as well,
+and nil if what the player tells next begins it.")
+(defvar-local library--told nil "What the player here told and is not saved, (PLACE . AT), or nil.")
 (defvar library--left nil
   "What is still to be saved, the oldest first: each a function that writes it
 and its arguments.  It is empty but while another Romacs has the database
@@ -87,10 +93,15 @@ Return nil if it cannot be saved."
   (library--save-left))
 
 (defun library-save ()
-  "Save the place of the item the current buffer shows, if it moved."
+  "Save the place of the item the current buffer shows, if it moved.
+Where a player is, is what it told last, as of when it did."
   (pcase-let ((`(,id . ,path) library--item))
-    (when-let* ((id) (place (library--place path)) ((not (equal place library--saved))) ((not (library--loading-p place))))
-      (when (library--save-in-turn #'library--write-place place (library--now) id) (setq library--saved place)))))
+    (cond ((null id))
+          ((derived-mode-p 'romacs-media-mode)
+           (pcase library--told
+             (`(,place . ,at) (when (library--save-in-turn #'library--write-place place at id) (setq library--told nil)))))
+          (t (when-let* ((place (library--place path)) ((not (equal place library--saved))))
+               (when (library--save-in-turn #'library--write-place place (library--now) id) (setq library--saved place)))))))
 
 (defun library--leave ()
   "Save the place as its buffer goes, which nothing here keeps from going."
@@ -110,27 +121,50 @@ Return nil if it cannot be saved."
 (defun library--track (id path)
   "Keep the place of the item ID at PATH, which the current buffer shows."
   (unless (equal library--item (cons id path))
-    ;; What it says before it has loaded is no place to keep.
-    (setq library--item (cons id path) library--saved nil library--saved (library--place path)))
+    ;; Where it opens is no place to keep.
+    (setq library--item (cons id path) library--saved nil library--saved (library--place path)
+          library--playing nil library--told nil))
+  ;; The user started it, also if it plays.
+  (setq library--begun nil)
   (library--save-in-turn #'library--write-opened id (library--now))
-  (add-hook 'kill-buffer-hook #'library--leave -90 t)
-  (add-hook 'romacs-media-played-functions #'library--played nil t)
-  (add-hook 'romacs-media-leave-hook #'library--leave nil t)
-  (add-hook 'romacs-media-next-functions #'library--went-on nil t)
+  (add-hook 'kill-buffer-hook #'library--closed -90 t)
+  (add-hook 'romacs-media-report-functions #'library--reported nil t)
   (add-hook 'kill-emacs-hook #'library-save-all)
   (unless library--timer
     (setq library--timer (run-with-timer library-save-interval library-save-interval #'library-save-all))))
 
-(defun library--played (file)
-  "Note that the part FILE of the item this buffer plays is done."
-  (pcase-let* ((`(,id . ,path) library--item) (part (library-part-named file path)))
-    (when part (library--save-in-turn #'library-part-done id (list part) nil (library--now)))))
+(defun library--closed ()
+  "Save the place as its buffer goes, and tell that a player here plays no more."
+  (library--leave)
+  (when library--playing
+    (setq library--playing nil library--begun nil)
+    (library--tell-left (car library--item))))
 
-(defun library--went-on (file files)
-  "Note that the player here began to play FILE, one of FILES, by itself or by
-its keys."
-  (pcase-let ((`(,id . ,path) library--item))
-    (when (library-part-named file path) (library--begin id path file files))))
+(defun library--reported (time duration how)
+  "Keep what the player here says: it is at TIME of DURATION, and HOW, as
+`romacs-media-report-functions' have it.  Without a TIME it plays no more.
+All that is known of what plays comes by here: where that is, that it began,
+which is what is told of it first, and that it is over (`library-part-over-p')."
+  (if (null time) (library--closed)
+    (when-let* ((place (library--place (cdr library--item))))
+      (let ((at (library--now)) (part (library--player-part place)) (id (car library--item))
+            (begins (or (eq how 'first) (null library--begun))) (before (nth 1 library--playing)))
+        (when begins (library--leave))
+        (setq library--playing (list part time duration at) library--told (cons place at))
+        (cond (begins (setq library--begun t library--told nil)
+                      (library--save-in-turn #'library--write-place place at id 'begun))
+              ((and part (eq library--begun t) (library-part-over-p before time duration (eq how 'paused)))
+               (setq library--begun 'over)
+               (library--save-in-turn #'library-part-done id (list part) nil at)))))))
+
+(defun library-playing (id)
+  "What plays of the item ID, as its player told last: (PART TIME DURATION AT).
+Of more players it is what was told last, and nil if there is none."
+  (let ((told nil))
+    (dolist (buffer (buffer-list) told)
+      (let ((playing (buffer-local-value 'library--playing buffer)))
+        (when (and playing (equal id (car (buffer-local-value 'library--item buffer))) (or (null told) (> (nth 3 playing) (nth 3 told))))
+          (setq told playing))))))
 
 (defun library--clock (seconds)
   "SECONDS as 14:30 or 1:02:03."
@@ -238,22 +272,22 @@ Of an item that has PARTS it is in one of them."
       (with-selected-window (if (window-live-p where) where (selected-window))
         (library--show request (library-parts-in-order parts))))))
 
-(defun library--ended-p (buffer path)
-  "Whether BUFFER, a player of the item at PATH, has played to its end."
-  (let-alist (with-current-buffer buffer (library--place path)) (and .duration (equal .time 0))))
+(defun library--ended-p (buffer)
+  "Whether BUFFER, a player, told last that it is at the end."
+  (pcase (buffer-local-value 'library--playing buffer)
+    (`(,_ ,time ,duration ,_) (> time (* 0.98 duration)))))
 
 (defun library--show-part (request item fields parts)
   "Show what REQUEST asks for of ITEM: the one of PARTS that FIELDS name, at
-their time, else where to go on, where that was left.  Return its place.
+their time, else where to go on, where that was left.
 One that plays now goes on playing."
   (pcase-let* (((map :id :path) item) (asked (library--linked-part fields path parts)) (kept (library-parts-kept item))
                (part (or asked (library-part-to-go-on item parts kept (library-part-left item))))
                (time (and asked (library--linked-time fields))) (live (library--live id path (list part)))
                (place (library--part-place item part (or time (cadr (gethash part kept)) 0) parts)))
     (library--say-opening item place)
-    (if (and live (null time) (not (library--ended-p live path))) (library--display live request)
-      (library--jump request path place))
-    place))
+    (if (and live (null time) (not (library--ended-p live))) (library--display live request)
+      (library--jump request path place))))
 
 (defun library--show-whole (request item fields)
   "Show what REQUEST asks for of ITEM: where FIELDS say, else where it was left,
@@ -275,25 +309,13 @@ or its start."
   ;; What plays now is where it is, not where it was last saved.
   (library-save-all)
   (let* ((item (library--item-or-lose (library--request-id request))) (id (plist-get item :id)) (path (plist-get item :path))
-         (fields (library--read-fields (or (library--request-fields request) ""))) (before (window-buffer))
-         (place (if parts (library--show-part request item fields parts) (library--show-whole request item fields) nil)))
+         (fields (library--read-fields (or (library--request-fields request) ""))) (before (window-buffer)))
+    (if parts (library--show-part request item fields parts) (library--show-whole request item fields))
     ;; A viewer may wait, and another item be asked for.
     (when (library--awaited-p request)
       (library--track id path)
-      (when parts (library--begin id path (alist-get 'filename place) (alist-get 'parts place)))
       (library--close-replaced before)
       (library--finish request (current-buffer)))))
-
-(defun library--begin (id path file files)
-  "Note that the current buffer began to play FILE, a part of the item ID at
-PATH, one of FILES if it is to play more.  It is done again once it has played
-again."
-  (library--save-in-turn #'library--write-place
-                         `((filename . ,(concat library-scan-mark (library-part-named file path))) (time . 0)
-                           ,@(and files `((part . ,(seq-position files file)) (parts-count . ,(length files))))
-                           (handler . romacs-media-bookmark-jump))
-                         (library--now) id 'begun)
-  (when (derived-mode-p 'romacs-media-mode) (romacs-media-tell-again)))
 
 (defun library--close-replaced (buffer)
   "Close BUFFER, which a window showed until now, if it is a player that no
@@ -397,8 +419,7 @@ or the window to show it in, which is not selected, or t for the selected one."
 was left."
   (let* ((item (library-item id)) (part (library-part-named buffer-file-name path)) (time (or (cadr (gethash part (library-parts-kept item))) 0))
          (place (assq-delete-all 'parts (library--part-place item part time nil))))
-    (library--resume id path (and (> time 0) place))
-    (library--begin id path (alist-get 'filename place) nil)))
+    (library--resume id path (and (> time 0) place))))
 
 ;;;###autoload
 (defun library-track-visit ()

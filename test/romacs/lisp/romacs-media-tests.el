@@ -266,14 +266,14 @@
       (unwind-protect
           (cl-flet ((jump (&rest place) (with-temp-buffer (romacs-media-bookmark-jump (cons "x" place)) (current-buffer))))
             (let ((film (jump '(filename . "/c/film.mp4") '(time . 5))) (course (jump '(filename . "/c/1.mp4") `(parts . ,parts))))
-              (dolist (buffer (list film course)) (with-current-buffer buffer (setq romacs-media--surface 7 romacs-media--duration 100 romacs-media--begin nil)))
+              (dolist (buffer (list film course)) (with-current-buffer buffer (setq romacs-media--surface 7 romacs-media--duration 100 romacs-media--wanted nil)))
               (should (eq film (jump '(filename . "/c/film.mp4") '(time . 40))))
               (should (equal sent '(("seek" "40" "absolute"))))
               (should (= opened 2))
               ;; Another part is loaded first, and gone to when it is there.
               (should (eq course (jump '(filename . "/c/2.mp4") '(time . 9) `(parts . ,parts))))
               (should (equal (buffer-local-value 'romacs-media--index course) 1))
-              (should (equal (buffer-local-value 'romacs-media--begin course) t))
+              (should (equal (buffer-local-value 'romacs-media--wanted course) '(9)))
               (should (= opened 3))
               (should (length= sent 1))
               ;; One that failed has no place, and is tried again.

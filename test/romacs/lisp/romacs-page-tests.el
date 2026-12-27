@@ -59,11 +59,12 @@
       (should (edge "elm")))))
 
 (defun romacs-page-tests--boxes ()
-  "The selected items as they show: ((WINDOW NAME FOCUSED) ...)."
+  "The selected items as they show: ((WINDOW NAME MARK) ...).
+MARK is the bar of a row in a card, or whether another is outlined."
   (cl-loop for overlay in (sort (overlays-in (point-min) (point-max)) :key #'overlay-start)
            for box = (cdr (overlay-get overlay 'romacs-block))
            when (eq (plist-get box :motion) 'selection)
-           collect (list (overlay-get overlay 'window) (plist-get box :id) (plist-get box :edge))))
+           collect (list (overlay-get overlay 'window) (plist-get box :id) (or (plist-get box :rail) (plist-get box :edge)))))
 
 ;;;; What is written
 
@@ -248,7 +249,7 @@
       (switch-to-buffer "*scratch*")
       (set-window-buffer window page)
       (romacs--run-window-change-functions)
-      (with-current-buffer page (should (equal (romacs-page-tests--boxes) `((,window (days 1) nil)))))
+      (with-current-buffer page (should (equal (romacs-page-tests--boxes) `((,window (days 1) romacs-ui-muted)))))
       (delete-frame frame t)
       (with-current-buffer page (should-not (romacs-page-tests--boxes))))))
 
@@ -268,19 +269,19 @@
                     (should (equal (get-text-property (window-start two) 'romacs-page-item page) top))))
                 (change (&rest sections)
                   (with-current-buffer page (mapc #'romacs-page-replace sections))))
-        (check `(,one (days 3) t) `(,two (trees "elm") t))
+        (check `(,one (days 3) romacs-ui-accent) `(,two (trees "elm") t))
         (change (romacs-page-tests--rows '(1 . "100") '(4) '(3) '(2)) (romacs-page-tests--chips "yew" "elm" "oak" "ash"))
-        (check `(,one (days 3) t) `(,two (trees "elm") t))
+        (check `(,one (days 3) romacs-ui-accent) `(,two (trees "elm") t))
         ;; The one of a window goes: that is on what is in its place, or the last.
         (change (romacs-page-tests--rows '(1) '(4) '(2)) (romacs-page-tests--chips "ash"))
-        (check `(,one (days 2) t) `(,two (trees "ash") t))
+        (check `(,one (days 2) romacs-ui-accent) `(,two (trees "ash") t))
         ;; Elsewhere has the focus, one window leaves the page, then the other goes.
         (let ((other (split-window nil 4)))
           (set-window-buffer other "*scratch*")
           (select-window other)
           (change (romacs-page-tests--rows '(5) '(1) '(2)))
           (setq top '(days 2))
-          (check `(,one (days 2) nil) `(,two (trees "ash") t))
+          (check `(,one (days 2) romacs-ui-muted) `(,two (trees "ash") t))
           (set-window-buffer one "*scratch*")
           (check `(,two (trees "ash") t))
           (delete-window two)
@@ -288,7 +289,7 @@
           (change (romacs-page-tests--rows '(1) '(2)))
           (check)
           (set-window-buffer other page)
-          (check `(,other (days 2) t)))))))
+          (check `(,other (days 2) romacs-ui-accent)))))))
 
 (ert-deftest romacs-page-moves-over-its-items ()
   "By rows as the window has them, and by the text; what is only to read is no stop."

@@ -418,17 +418,17 @@ An icon is drawn up to two past its place, and stands clear of it by the rest.")
 Their boxes stand in from its edge a little, on all sides alike."
   (romacs-ui-box :id id :face 'romacs-ui-surface :edge t :radius 10 :pad (romacs-ui-space 'xs)))
 
-(defun romacs-ui-inner-row (id &optional face edge)
+(defun romacs-ui-inner-row (id &optional face rail)
   "The `romacs-block' of the row ID of a `romacs-ui-rows-card': the room it
-keeps free around its text.  In FACE, outlined with EDGE, the box over all of
-that for an overlay: it keeps none, so nothing moves."
+keeps free around its text.  In FACE, with a bar in the face RAIL at its left,
+the box over all of that for an overlay: it keeps none, so nothing moves."
   ;; Each has a surface, the card's: that of an overlay lies where it is.
-  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :edge edge) (list :pad romacs-ui-row-room))))
+  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :rail rail) (list :pad romacs-ui-row-room))))
 
 (defun romacs-ui-only-row (id &optional face edge)
   "The `romacs-block' of a card that is the row ID alone, with the room that one
-of more rows has.  FACE and EDGE are as in `romacs-ui-inner-row': the outline
-of the row is the card's own."
+of more rows has.  In FACE it is the box over that for an overlay, outlined with
+EDGE: the outline of the row is the card's own."
   (pcase-let ((room (romacs-ui-space 'xs)) (`(,sides . ,ends) romacs-ui-row-room))
     (apply #'romacs-ui-box :id id :radius 10 :face (or face 'romacs-ui-surface)
            (if face (list :edge edge) (list :edge t :pad (cons (+ room sides) (+ room ends)))))))

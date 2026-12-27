@@ -1317,7 +1317,7 @@ quitting is back at the show among the results."
     (library-ui-tests--keys "M-<" "RET")
     (should-not (derived-mode-p 'library-ui-mode))
     (should (string-match-p "2004 · 3 seasons · 6 episodes" (buffer-string)))
-    (should (string-match-p "^S1 E2 Two 0:30 of 1:40$" (library-ui-tests--section "Continue")))
+    (should (string-match-p "^▸ S1 E2 Two 0:30 of 1:40$" (library-ui-tests--section "Continue")))
     (library-ui-tests--keys "RET")
     (should (equal asked (list id)))
     ;; By number, the specials last; and of one season alone.
@@ -1356,7 +1356,9 @@ quitting is back at the show among the results."
     (should (string-match-p "S1 E2 Two" (library-ui-tests--section "Continue")))
     (should (string-match-p "S1 1/2" (library-ui-tests--section "Seasons")))
     ;; Up to the first of the second season, without the specials.
-    (library-ui-tests--keys "]" "M->" "p" "D")
+    (library-ui-tests--keys "]" "M->" "p")
+    (should (memq 'romacs-ui-accent (ensure-list (get-text-property (string-search "1/2" (buffer-string)) 'face (buffer-string)))))
+    (library-ui-tests--keys "D")
     (should (string-match-p "3 done" (buffer-string)))
     (should-not (car (gethash (car library-ui-tests--show-parts) (library-parts-kept (library-item id)))))
     (should (string-match-p "S2 E2 Four" (library-ui-tests--section "Continue")))
@@ -1403,45 +1405,54 @@ plays nothing."
     (should (library-ui-tests--section "Continue"))))
 
 (defmacro library-ui-tests--playing (id path part time &rest body)
-  "BODY while a buffer plays PART, a variable, of the item ID at PATH, at TIME."
+  "BODY while a player plays PART, a variable, of the item ID at PATH, at TIME.
+In it (tells) has the player say so, which is saved, and (closes) ends it."
   (declare (indent 4) (debug t))
   `(with-temp-buffer
+     (setq major-mode 'romacs-media-mode library--item (cons ,id ,path))
      (setq-local bookmark-make-record-function
                  (lambda () `("x" (filename . ,(concat ,path ,part)) (time . ,,time) (duration . 1000))))
-     (setq library--item (cons ,id ,path))
-     (with-current-buffer (window-buffer) ,@body)))
+     (let ((player (current-buffer)))
+       (cl-flet ((tells () (with-current-buffer player (library--reported ,time 1000 nil)) (library-save-all))
+                 (closes () (with-current-buffer player (library--closed))))
+         (ignore #'closes)
+         (with-current-buffer (window-buffer) ,@body)))))
 
-;; Defect: what is saved as it plays on takes back that it was marked.
-(ert-deftest library-ui-a-part-marked-as-it-plays-stays-done ()
-  "Until it is started again, and the page beside it follows."
+;; Defects: the page says a length, or to continue, of what plays; what is saved
+;; as it plays on takes back that it was marked.
+(ert-deftest library-ui-show-says-what-plays ()
+  "And where that is, from the first the player told to when it is closed.  What
+is marked done meanwhile stays so until it is started again."
   (library-ui-tests--on-show library-ui-tests--show-parts
-    (let ((one "Season 1/A.Show.S01E01.One.mkv") (two "Season 1/A.Show.S01E02.Two.mkv") (time 30))
-      (cl-flet ((next () (car (string-lines (library-ui-tests--section "Continue") t))))
+    (let ((one "Season 1/A.Show.S01E01.One.mkv") (two "Season 1/A.Show.S01E02.Two.mkv") (time 0))
+      (cl-flet ((next (title) (car (string-lines (library-ui-tests--section title) t)))
+                (done-p () (library-parts-finished-p (gethash one (library-parts-kept (library-item id))))))
         (library-ui "a show")
         (library-ui-tests--playing id "/demo/show/" one time
-          (library-save-all)
           (library-ui-tests--keys "RET")
-          ;; Far on since it was last saved.
-          (setq time 144)
+          (should (equal (next "Start") "▸ S1 E1 One"))
+          (tells)
+          (should (equal (next "Playing") "▸ S1 E1 One 0:00 of 16:40"))
+          (should (string-match-p "1 One 0:00 of 16:40$" (library-ui-tests--section "Season 1")))
           (library-ui-tests--keys "M->" "p" "d")
-          (should (equal (next) "S1 E2 Two"))
-          (setq time 147)
-          (library-save-all)
-          (should (equal (next) "S1 E2 Two"))
-          (setq time 300)
-          (library-save-all)
-          (should (equal (next) "S1 E2 Two"))
-          (library-ui-tests--left id one 0 'begun)
-          (library-save-all)
-          (library-ui-parts--heard id)
-          (should (equal (next) "S1 E1 One 5:00 of 16:40"))
-          ;; The player goes on by itself, which a save shows.
+          (dolist (at '(147 300))
+            (setq time at)
+            (tells)
+            (should (done-p)))
+          (should (equal (next "Playing") "▸ S1 E1 One 5:00 of 16:40"))
+          (library-ui-tests--keys "g" "M-<" "RET")
+          (should (equal (cadr asked) (library-ui-tests--part-link one)))
+          (closes)
+          (should (equal (next "Continue") "▸ S1 E2 Two"))
+          ;; It is started again, and the player goes on by itself.
+          (tells)
+          (should-not (done-p))
           (library-part-done id (list one))
           (setq one two time 5)
-          (library-save-all)
-          (should (equal (next) "S1 E2 Two 0:05 of 16:40"))
-          (should (equal (romacs-page-selected-name) '(parts "Season 1/A.Show.S01E01.One.mkv")))
-          (should (library-ui-tests--section "Season 1")))))))
+          (tells)
+          (should (equal (next "Playing") "▸ S1 E2 Two 0:05 of 16:40"))
+          (closes)
+          (should (equal (next "Continue") "▸ S1 E2 Two 0:05 of 16:40")))))))
 
 ;; Defect: the selection goes to an episode as the player goes on to the next.
 (ert-deftest library-ui-what-to-go-on-with-stays-selected ()
@@ -1450,12 +1461,12 @@ plays nothing."
     (let ((part "Season 1/A.Show.S01E01.One.mkv") (time 30))
       (library-ui "a show")
       (library-ui-tests--playing id "/demo/show/" part time
-        (library-save-all)
+        (tells)
         (library-ui-tests--keys "RET")
         (dolist (next '("Season 1/A.Show.S01E02.Two.mkv" "Season 2/A.Show.S02E01.Three.mkv"))
           (library-part-done id (list part))
           (setq part next time (1+ time))
-          (library-save-all)
+          (tells)
           (should (equal library-ui-parts--next next))
           (should (equal (romacs-page-selected-name) '(next next))))))))
 
@@ -1594,7 +1605,8 @@ plays nothing."
       (library-ui-tests--keys "RET")
       ;; A column is a pixel here, and the room beside a row is in pixels.
       (cl-letf* ((wide 0) ((symbol-function 'window-body-width) (lambda (&rest _) wide)))
-        (pcase-dolist (`(,room . ,row) '((120 . "The One With A Name.*All Of It 0:30 of 1:40") (50 . "The One [^\n]*… 0:30 of 1:40") (120 . "All Of It 0:30")))
+        (pcase-dolist (`(,room . ,row) '((120 . "The One With A Name.*All Of It 0:30 of 1:40") (50 . "The One [^\n]*[^ ]… 0:30 of 1:40")
+                                  (46 . "The One [^\n]*[^ ]… 0:30") (43 . "The One [^\n]*[^ ]… 0:30") (40 . "The One [^\n]*[^ ]… 0:30") (120 . "All Of It 0:30")))
           (setq wide (+ 68 room))
           (run-hook-with-args 'window-size-change-functions (selected-window))
           (should (string-match-p row (library-ui-tests--section "Episodes")))

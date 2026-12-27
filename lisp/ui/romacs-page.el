@@ -484,16 +484,19 @@ else the last, or nil on a page without any.  It is stored nowhere."
     (when-let* ((at (romacs-page-selected))) (get-text-property at 'romacs-page-item))))
 
 (defun romacs-page--selection (focused &optional _window)
-  "The selected item as `romacs-list-select-setup' asks for it, a row outlined
-when FOCUSED.  A chip always is, else by a quiet line: it lies on the page
+  "The selected item as `romacs-list-select-setup' asks for it.
+A row in a card has a bar at its left, an only one its card's outline when
+FOCUSED.  A chip always is outlined, else by a quiet line: it lies on the page
 itself, whose colour its fill has in a light theme."
   (when-let* ((at (romacs-page-selected)))
-    (let* ((stop (get-text-property at 'romacs-page-stop)) (row (memq stop '(row only-row))) (end (romacs-page--end at)))
+    (let* ((stop (get-text-property at 'romacs-page-stop)) (end (romacs-page--end at)) (id (get-text-property at 'romacs-page-item))
+           (face (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused)))
       ;; What parts a chip from the next is no part of it.
       (list at (if (get-text-property (1- end) 'romacs-page-stop) end (previous-single-property-change end 'romacs-page-stop))
-            (funcall (pcase stop ('row #'romacs-ui-inner-row) ('only-row #'romacs-ui-only-row) (_ #'romacs-ui-item-chip))
-                     (get-text-property at 'romacs-page-item)
-                     (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused) (or focused (not row)))))))
+            (pcase stop
+              ('row (romacs-ui-inner-row id face (if focused 'romacs-ui-accent 'romacs-ui-muted)))
+              ('only-row (romacs-ui-only-row id face focused))
+              (_ (romacs-ui-item-chip id face t)))))))
 
 ;;;; Moving
 

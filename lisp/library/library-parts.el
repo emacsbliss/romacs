@@ -163,6 +163,12 @@ since it was done."
     (list done (and time (not (and goes-on duration (>= time (* 0.9 duration)))) time) duration
           (and done begun (>= begun done)))))
 
+(defun library-part-over-p (before time duration paused)
+  "Whether a player at TIME of DURATION has all but played to the end.
+What plays goes on a little at a time, from BEFORE, what it told last of it, or
+nil: going there is no playing, nor is going on while PAUSED."
+  (and before (not paused) (> duration 0) (< 0 (- time before) 10) (>= time (* 0.9 duration))))
+
 (defun library-parts-finished-p (told)
   "Whether the part of which TOLD (`library-part-told') is over: done, and not
 begun again since."
@@ -259,11 +265,6 @@ A document in the folder is none."
     (and .time (stringp .filename) (string-prefix-p library-scan-mark .filename) (not (equal .filename library-scan-mark))
          (substring .filename (length library-scan-mark)))))
 
-(defun library--loading-p (place)
-  "Whether PLACE is of a player that has not loaded: one that knows how much
-there is to play tells that.  Its time is where it is to begin, and none."
-  (let-alist place (and .time (null .duration))))
-
 (defun library--at-its-own-time (place told)
   "PLACE, in a part of which TOLD (`library-part-told'), at the time of that."
   (pcase-let ((`(,_ ,time ,duration) told) (place (copy-alist place)))
@@ -281,12 +282,14 @@ Of a part it is at the time that FACTS, those of its parts, have of that."
                  (and place (prin1-to-string place)) (if newer at opened) (plist-get item :id))))
 
 (defun library--write-place (place at id &optional begun)
-  "Save that a buffer had the item ID at PLACE AT a time, or, with BEGUN, that
-a player began it then, which says no time (`library-part-after')."
+  "Save that a buffer had the item ID at PLACE AT a time.
+With BEGUN a player began the part that is in then."
   (with-sqlite-transaction (library--database)
     (when-let* ((item (library-item id)))
       (let ((facts (library--parts-facts item)) (part (library--player-part place)))
-        (when part (library--note-part id facts part (if begun 'begin (let-alist place (list 'left .time .duration))) at))
+        (when part
+          (when begun (library--note-part id facts part 'begin at))
+          (library--note-part id facts part (let-alist place (list 'left .time .duration)) at))
         (library--write-left item facts place at))))
   (library--tell-left id))
 
