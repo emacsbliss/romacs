@@ -42,6 +42,9 @@
 ;; HFS-Normalization is useful for normalizing text involving CJK Ideographs.
 ;;
 ;;;
+;; Plain strings use ICU. Region edits, HFS, text properties and characters
+;; newer than ICU's normalization data use the tables below on first use.
+;;
 ;;; Implementation Notes on NFC/HFS-NFC.
 ;;;
 ;;
@@ -109,14 +112,11 @@
 
 (defconst ucs-normalize-version "1.2")
 
-(eval-when-compile
-  (require 'cl-lib)
-  (require 'regexp-opt))
+(require 'cl-lib)
+(require 'regexp-opt)
+(declare-function romacs--normalize-string "normalize.rs" (str form))
 
-(declare-function nfd "ucs-normalize" (char))
-
-(eval-when-compile
-
+(progn
   (defconst ucs-normalize-composition-exclusions
     '(#x0958 #x0959 #x095A #x095B #x095C #x095D #x095E #x095F
       #x09DC #x09DD #x09DF #x0A33 #x0A36 #x0A59 #x0A5A #x0A5B
@@ -139,12 +139,11 @@
   ;;
   ;;                  gawk -F";" "$6 != \"\" {print $0}"
 
-  (defvar check-range nil)
-    (setq check-range
-          '((#x00A0 . #x3400) (#xA600 . #xAC00) (#xF900 . #x11100)
-            (#x11100 . #x11A00) (#x16100 . #x16DFF) (#x1B100 . #x1B12F)
-            (#x1CCD0 . #x1CCFF) (#x1D000 . #x1E100) (#x1EE00 . #x1F300)
-            (#x1FBF0 . #x1FC00) (#x2F800 . #x2FB00)))
+  (defconst ucs-normalize--check-range
+    '((#x00A0 . #x3400) (#xA600 . #xAC00) (#xF900 . #x11100)
+      (#x11100 . #x11A00) (#x16100 . #x16DFF) (#x1B100 . #x1B12F)
+      (#x1CCD0 . #x1CCFF) (#x1D000 . #x1E100) (#x1EE00 . #x1F300)
+      (#x1FBF0 . #x1FC00) (#x2F800 . #x2FB00)))
 
   ;; Basic normalization functions
   (defun nfd (char)
@@ -169,83 +168,59 @@
               (>= char #x30000))
       (nfd char))))
 
-(eval-and-compile
 (defun ucs-normalize-hfs-nfd-comp-p (char)
   (and (>= char #x2000) (< char #x3000)))
 
 (defsubst ucs-normalize-ccc (char)
   (get-char-code-property char 'canonical-combining-class))
-)
 
 ;; Data common to all normalizations
 
-(eval-when-compile
-
-  (defvar combining-chars nil)
-    (setq combining-chars nil)
-  (defvar decomposition-pair-to-composition nil)
-    (setq decomposition-pair-to-composition nil)
-  (defvar non-starter-decompositions nil)
-    (setq non-starter-decompositions nil)
-  ;; This file needs to access these 2 Unicode properties, but when we
-  ;; compile it during bootstrap, charprop.el was not built yet, and
-  ;; therefore is not yet loaded into bootstrap-emacs, so
-  ;; char-code-property-alist is nil, and get-char-code-property
-  ;; always returns nil, something the code here doesn't like.
-  (define-char-code-property 'decomposition "uni-decomposition.el")
-  (define-char-code-property 'canonical-combining-class "uni-combining.el")
-  (let (ccc decomposition)
-    (mapc
-     (lambda (start-end)
-       (cl-do ((char (car start-end) (+ char 1))) ((> char (cdr start-end)))
-         (setq ccc (ucs-normalize-ccc char))
-         (setq decomposition (get-char-code-property
-                              char 'decomposition))
-	 (if (and (= (length decomposition) 1)
-		  (= (car decomposition) char))
-	     (setq decomposition nil))
-         (if (and ccc (/= 0 ccc)) (add-to-list 'combining-chars char))
-         (if (and (numberp (car decomposition))
-                  (/= (ucs-normalize-ccc (car decomposition))
-                      0))
-             (add-to-list 'non-starter-decompositions char))
-         (when (numberp (car decomposition))
-           (if (and (= 2 (length decomposition))
-                    (null (memq char ucs-normalize-composition-exclusions))
-                    (null (memq char non-starter-decompositions)))
-               (setq decomposition-pair-to-composition
-                     (cons (cons decomposition char)
-                           decomposition-pair-to-composition)))
-           ;; If not singleton decomposition, second and later characters in
-           ;; decomposition will be the subject of combining characters.
-           (if (cdr decomposition)
-               (dolist (char (cdr decomposition))
-                 (add-to-list 'combining-chars char))))))
-     check-range))
-
-  (setq combining-chars
-        (append combining-chars
-                '(?ᅡ ?ᅢ ?ᅣ ?ᅤ ?ᅥ ?ᅦ ?ᅧ ?ᅨ ?ᅩ ?ᅪ
-                ?ᅫ ?ᅬ ?ᅭ ?ᅮ ?ᅯ ?ᅰ ?ᅱ ?ᅲ ?ᅳ ?ᅴ ?ᅵ
-                ?ᆨ ?ᆩ ?ᆪ ?ᆫ ?ᆬ ?ᆭ ?ᆮ ?ᆯ ?ᆰ ?ᆱ ?ᆲ ?ᆳ ?ᆴ
-                ?ᆵ ?ᆶ ?ᆷ ?ᆸ ?ᆹ ?ᆺ ?ᆻ ?ᆼ ?ᆽ ?ᆾ ?ᆿ ?ᇀ ?ᇁ ?ᇂ)))
-  )
-
-(eval-and-compile
+(defvar ucs-normalize-combining-chars nil)
+(defvar ucs-normalize--non-starters nil)
+(defvar ucs-normalize-combining-chars-regexp nil
+  "Regular expression to match sequence of combining characters.")
+(defvar ucs-normalize-decomposition-pair-to-primary-composite nil
+  "Hash table of decomposed pair to primary composite.
+Note that Hangul are excluded.")
 (defun ucs-normalize-make-hash-table-from-alist (alist)
   (let ((table (make-hash-table :test 'equal :size 2000)))
     (mapc (lambda (x) (puthash (car x) (cdr x) table)) alist)
     table))
 
-(defvar ucs-normalize-decomposition-pair-to-primary-composite nil
-  "Hash table of decomposed pair to primary composite.
-Note that Hangul are excluded.")
-  (setq ucs-normalize-decomposition-pair-to-primary-composite
-        (ucs-normalize-make-hash-table-from-alist
-         (eval-when-compile decomposition-pair-to-composition)))
+(defun ucs-normalize--collect ()
+  "Collect the combining characters and primary composites for region edits."
+  (let (combining-chars non-starters pairs)
+    (dolist (range ucs-normalize--check-range)
+      (cl-loop for char from (car range) to (cdr range)
+               for ccc = (ucs-normalize-ccc char)
+               for decomposition = (nfd char)
+               do (when (and ccc (/= 0 ccc)) (push char combining-chars))
+               when decomposition do
+               (cond ((/= (ucs-normalize-ccc (car decomposition)) 0)
+                      (push char non-starters))
+                     ((and (= 2 (length decomposition))
+                           (not (memq char ucs-normalize-composition-exclusions)))
+                      (push (cons decomposition char) pairs)))
+               (dolist (part (cdr decomposition)) (push part combining-chars))))
+    ;; Keep the first occurrence of each character, in reverse scan order.
+    (setq combining-chars (nreverse (delete-dups (nreverse combining-chars))))
+    (setq ucs-normalize--non-starters non-starters
+          ucs-normalize-decomposition-pair-to-primary-composite
+          (ucs-normalize-make-hash-table-from-alist pairs)
+          ucs-normalize-combining-chars
+          (append combining-chars
+                  '(?ᅡ ?ᅢ ?ᅣ ?ᅤ ?ᅥ ?ᅦ ?ᅧ ?ᅨ ?ᅩ ?ᅪ
+                  ?ᅫ ?ᅬ ?ᅭ ?ᅮ ?ᅯ ?ᅰ ?ᅱ ?ᅲ ?ᅳ ?ᅴ ?ᅵ
+                  ?ᆨ ?ᆩ ?ᆪ ?ᆫ ?ᆬ ?ᆭ ?ᆮ ?ᆯ ?ᆰ ?ᆱ ?ᆲ ?ᆳ ?ᆴ
+                  ?ᆵ ?ᆶ ?ᆷ ?ᆸ ?ᆹ ?ᆺ ?ᆻ ?ᆼ ?ᆽ ?ᆾ ?ᆿ ?ᇀ ?ᇁ ?ᇂ)))
+    (setq ucs-normalize-combining-chars-regexp
+          (concat (regexp-opt-charset ucs-normalize-combining-chars) "+"))))
 
 (defun ucs-normalize-primary-composite (decomposition-pair composition-predicate)
   "Convert DECOMPOSITION-PAIR to primary composite using COMPOSITION-PREDICATE."
+  (unless ucs-normalize-combining-chars-regexp
+    (ucs-normalize--collect))
   (let ((char (or (gethash decomposition-pair
                            ucs-normalize-decomposition-pair-to-primary-composite)
                   (and (<= #x1100 (car decomposition-pair))
@@ -266,24 +241,8 @@ Note that Hangul are excluded.")
              (functionp composition-predicate)
              (null (funcall composition-predicate char)))
         nil char)))
-)
 
-(defvar ucs-normalize-combining-chars nil)
-  (setq ucs-normalize-combining-chars (eval-when-compile combining-chars))
-
-(defvar ucs-normalize-combining-chars-regexp nil
-  "Regular expression to match sequence of combining characters.")
-  (setq ucs-normalize-combining-chars-regexp
-        (eval-when-compile (concat (regexp-opt-charset combining-chars) "+")))
-
-(declare-function decomposition-translation-alist "ucs-normalize"
-                  (decomposition-function))
-(declare-function decomposition-char-recursively "ucs-normalize"
-                  (char decomposition-function))
-(declare-function alist-list-to-vector "ucs-normalize" (alist))
-
-(eval-when-compile
-
+(progn
   (defun decomposition-translation-alist (decomposition-function)
     (let (decomposition alist)
       (mapc
@@ -298,7 +257,7 @@ Note that Hangul are excluded.")
                                                          x decomposition-function))
                                                       decomposition)))
                                  alist)))))
-       check-range)
+       ucs-normalize--check-range)
       alist))
 
   (defun decomposition-char-recursively (char decomposition-function)
@@ -311,42 +270,25 @@ Note that Hangul are excluded.")
         (list char))))
 
   (defun alist-list-to-vector (alist)
-    (mapcar (lambda (x) (cons (car x) (apply 'vector (cdr x)))) alist))
+    (mapcar (lambda (x) (cons (car x) (apply 'vector (cdr x)))) alist)))
 
-  (defvar nfd-alist nil)
-    (setq nfd-alist (alist-list-to-vector (decomposition-translation-alist 'nfd)))
-  (defvar nfkd-alist nil)
-    (setq nfkd-alist (alist-list-to-vector (decomposition-translation-alist 'nfkd)))
-  (defvar hfs-nfd-alist nil)
-    (setq hfs-nfd-alist (alist-list-to-vector (decomposition-translation-alist 'hfs-nfd)))
-  )
-
-(eval-and-compile
 (defvar ucs-normalize-hangul-translation-alist nil)
-  (setq ucs-normalize-hangul-translation-alist
-        (let ((i 0) entries)
-          (while (< i 11172)
-            (setq entries
-                  (cons (cons (+ #xac00 i)
-                              (if (= 0 (% i 28))
-                                  (vector (+ #x1100 (/ i 588))
-                                          (+ #x1161 (/ (% i 588) 28)))
-                                (vector (+ #x1100 (/ i 588))
-                                        (+ #x1161 (/ (% i 588) 28))
-                                        (+ #x11a7 (% i 28)))))
-                        entries)
-                  i (1+ i))) entries))
+(defun ucs-normalize--hangul ()
+  "Return the Hangul decomposition mappings."
+  (or ucs-normalize-hangul-translation-alist
+      (let (entries)
+        (dotimes (i 11172)
+          (let ((l (+ #x1100 (/ i 588)))
+                (v (+ #x1161 (/ (% i 588) 28)))
+                (tail (% i 28)))
+            (push (cons (+ #xac00 i) (if (zerop tail) (vector l v)
+                                      (vector l v (+ #x11a7 tail))))
+                  entries)))
+        (setq ucs-normalize-hangul-translation-alist entries))))
 
 (defun ucs-normalize-make-translation-table-from-alist (alist)
   (make-translation-table-from-alist
-     (append alist ucs-normalize-hangul-translation-alist)))
-
-(define-translation-table 'ucs-normalize-nfd-table
-  (ucs-normalize-make-translation-table-from-alist (eval-when-compile nfd-alist)))
-(define-translation-table 'ucs-normalize-nfkd-table
-  (ucs-normalize-make-translation-table-from-alist (eval-when-compile nfkd-alist)))
-(define-translation-table 'ucs-normalize-hfs-nfd-table
-  (ucs-normalize-make-translation-table-from-alist (eval-when-compile hfs-nfd-alist)))
+     (append alist (ucs-normalize--hangul))))
 
 (defun ucs-normalize-sort (chars)
   "Sort by canonical combining class of CHARS."
@@ -393,14 +335,8 @@ If COMPOSITION-PREDICATE is not given, then do nothing."
     (if composition-predicate
         (ucs-normalize-compose-chars chars composition-predicate)
       chars)))
-)
 
-(declare-function quick-check-list "ucs-normalize"
-                  (decomposition-translation &optional composition-predicate))
-(declare-function quick-check-list-to-regexp "ucs-normalize" (quick-check-list))
-
-(eval-when-compile
-
+(progn
   (defun quick-check-list (decomposition-translation
                            &optional composition-predicate)
     "Quick-Check List for DECOMPOSITION-TRANSLATION and COMPOSITION-PREDICATE.
@@ -422,29 +358,13 @@ decomposition."
                    (ucs-normalize-block-compose-chars decomposition composition-predicate))
              (when (not (equal composition (list i)))
                (setq entries (cons i entries)))))
-         check-range))
-      ;;(remove-duplicates
-       (append entries
-               ucs-normalize-composition-exclusions
-               non-starter-decompositions)))
-  ;;)
-
-  (defvar nfd-quick-check-list nil)
-    (setq nfd-quick-check-list     (quick-check-list 'ucs-normalize-nfd-table      ))
-  (defvar nfc-quick-check-list nil)
-    (setq nfc-quick-check-list     (quick-check-list 'ucs-normalize-nfd-table     t ))
-  (defvar nfkd-quick-check-list nil)
-    (setq nfkd-quick-check-list    (quick-check-list 'ucs-normalize-nfkd-table      ))
-  (defvar nfkc-quick-check-list nil)
-    (setq nfkc-quick-check-list    (quick-check-list 'ucs-normalize-nfkd-table    t ))
-  (defvar hfs-nfd-quick-check-list nil)
-    (setq hfs-nfd-quick-check-list (quick-check-list 'ucs-normalize-hfs-nfd-table
-                                                     'ucs-normalize-hfs-nfd-comp-p))
-  (defvar hfs-nfc-quick-check-list nil)
-    (setq hfs-nfc-quick-check-list (quick-check-list 'ucs-normalize-hfs-nfd-table t ))
+         ucs-normalize--check-range))
+      (append entries
+              ucs-normalize-composition-exclusions
+              ucs-normalize--non-starters)))
 
   (defun quick-check-list-to-regexp (quick-check-list)
-    (regexp-opt-charset (append quick-check-list combining-chars)))
+    (regexp-opt-charset (append quick-check-list ucs-normalize-combining-chars)))
 
   (defun quick-check-decomposition-list-to-regexp (quick-check-list)
     (concat (quick-check-list-to-regexp quick-check-list) "\\|[가-힣]"))
@@ -453,30 +373,47 @@ decomposition."
     (quick-check-list-to-regexp quick-check-list))
 )
 
-
-;; NFD/NFC
 (defvar ucs-normalize-nfd-quick-check-regexp nil)
-  (setq ucs-normalize-nfd-quick-check-regexp
-  (eval-when-compile (quick-check-decomposition-list-to-regexp nfd-quick-check-list)))
 (defvar ucs-normalize-nfc-quick-check-regexp nil)
-  (setq ucs-normalize-nfc-quick-check-regexp
-  (eval-when-compile (quick-check-composition-list-to-regexp nfc-quick-check-list)))
-
-;; NFKD/NFKC
 (defvar ucs-normalize-nfkd-quick-check-regexp nil)
-  (setq ucs-normalize-nfkd-quick-check-regexp
-  (eval-when-compile (quick-check-decomposition-list-to-regexp nfkd-quick-check-list)))
 (defvar ucs-normalize-nfkc-quick-check-regexp nil)
-  (setq ucs-normalize-nfkc-quick-check-regexp
-  (eval-when-compile (quick-check-composition-list-to-regexp nfkc-quick-check-list)))
-
-;; HFS-NFD/HFS-NFC
 (defvar ucs-normalize-hfs-nfd-quick-check-regexp nil)
-  (setq ucs-normalize-hfs-nfd-quick-check-regexp
-  (eval-when-compile (concat (quick-check-decomposition-list-to-regexp hfs-nfd-quick-check-list))))
 (defvar ucs-normalize-hfs-nfc-quick-check-regexp nil)
-  (setq ucs-normalize-hfs-nfc-quick-check-regexp
-  (eval-when-compile (quick-check-composition-list-to-regexp hfs-nfc-quick-check-list)))
+
+(defun ucs-normalize--translation (function)
+  (ucs-normalize-make-translation-table-from-alist
+   (alist-list-to-vector (decomposition-translation-alist function))))
+
+(defun ucs-normalize--ensure-tables (&optional name)
+  "Prepare the legacy region tables once and return the table named NAME."
+  (unless ucs-normalize-hfs-nfc-quick-check-regexp
+    (unless ucs-normalize-combining-chars-regexp
+      (ucs-normalize--collect))
+    (let ((nfd (ucs-normalize--translation #'nfd))
+          (nfkd (ucs-normalize--translation #'nfkd))
+          (hfs (ucs-normalize--translation #'hfs-nfd)))
+      (define-translation-table 'ucs-normalize-nfd-table nfd)
+      (define-translation-table 'ucs-normalize-nfkd-table nfkd)
+      (define-translation-table 'ucs-normalize-hfs-nfd-table hfs)
+      (setq ucs-normalize-nfd-quick-check-regexp
+            (quick-check-decomposition-list-to-regexp (quick-check-list nfd))
+            ucs-normalize-nfc-quick-check-regexp
+            (quick-check-composition-list-to-regexp (quick-check-list nfd t))
+            ucs-normalize-nfkd-quick-check-regexp
+            (quick-check-decomposition-list-to-regexp (quick-check-list nfkd))
+            ucs-normalize-nfkc-quick-check-regexp
+            (quick-check-composition-list-to-regexp (quick-check-list nfkd t))
+            ucs-normalize-hfs-nfd-quick-check-regexp
+            (quick-check-decomposition-list-to-regexp
+             (quick-check-list hfs #'ucs-normalize-hfs-nfd-comp-p))
+            ucs-normalize-hfs-nfc-quick-check-regexp
+            (quick-check-composition-list-to-regexp (quick-check-list hfs t)))))
+  (when name (get name 'translation-table)))
+
+(dolist (name '(ucs-normalize-nfd-table ucs-normalize-nfkd-table
+                ucs-normalize-hfs-nfd-table))
+  (unless (get name 'translation-table)
+    (define-translation-table name #'ucs-normalize--ensure-tables)))
 
 ;;------------------------------------------------------------------------------------------
 
@@ -551,6 +488,7 @@ COMPOSITION-PREDICATE will be used to compose region."
 This replaces the text between FROM and TO with its canonical decomposition,
 a.k.a. the \"Unicode Normalization Form D\"."
   (interactive "r")
+  (ucs-normalize--ensure-tables)
   (ucs-normalize-region from to
                         ucs-normalize-nfd-quick-check-regexp
                         'ucs-normalize-nfd-table nil))
@@ -561,7 +499,8 @@ This returns a new string that is the canonical decomposition of STR,
 a.k.a. the \"Unicode Normalization Form D\" of STR.  For instance:
 
   (ucs-normalize-NFD-string \"Å\") => \"Å\""
-  (ucs-normalize-string ucs-normalize-NFD-region))
+  (or (romacs--normalize-string str 'NFD)
+      (ucs-normalize-string ucs-normalize-NFD-region)))
 
 (defun ucs-normalize-NFC-region (from to)
   "Compose the region between FROM and TO according to the Unicode NFC.
@@ -569,6 +508,7 @@ This replaces the text between FROM and TO with the result of its
 canonical decomposition (see `ucs-normalize-NFD-region') followed by
 canonical composition, a.k.a. the \"Unicode Normalization Form C\"."
   (interactive "r")
+  (ucs-normalize--ensure-tables)
   (ucs-normalize-region from to
                         ucs-normalize-nfc-quick-check-regexp
                         'ucs-normalize-nfd-table t))
@@ -601,13 +541,15 @@ composition, a.k.a. the \"Unicode Normalization Form C\" of STR.
 For instance:
 
   (string-glyph-compose \"Å\") => \"Å\""
-  (ucs-normalize-string ucs-normalize-NFC-region))
+  (or (romacs--normalize-string str 'NFC)
+      (ucs-normalize-string ucs-normalize-NFC-region)))
 
 (defun ucs-normalize-NFKD-region (from to)
   "Decompose the region between FROM and TO according to the Unicode NFKD.
 This replaces the text between FROM and TO with its compatibility
 decomposition, a.k.a. \"Unicode Normalization Form KD\"."
   (interactive "r")
+  (ucs-normalize--ensure-tables)
   (ucs-normalize-region from to
                         ucs-normalize-nfkd-quick-check-regexp
                         'ucs-normalize-nfkd-table nil))
@@ -621,7 +563,8 @@ characters.  For instance:
 
   (ucs-normalize-NFD-string \"ﬁ\") => \"ﬁ\"
   (ucs-normalize-NFKD-string \"ﬁ\") = \"fi\""
-  (ucs-normalize-string ucs-normalize-NFKD-region))
+  (or (romacs--normalize-string str 'NFKD)
+      (ucs-normalize-string ucs-normalize-NFKD-region)))
 
 (defun ucs-normalize-NFKC-region (from to)
   "Compose the region between FROM and TO according to the Unicode NFKC.
@@ -629,6 +572,7 @@ This replaces the text between FROM and TO with the result of its
 compatibility decomposition (see `ucs-normalize-NFC-region') followed by
 canonical composition, a.k.a. the \"Unicode Normalization Form KC\"."
   (interactive "r")
+  (ucs-normalize--ensure-tables)
   (ucs-normalize-region from to
                         ucs-normalize-nfkc-quick-check-regexp
                         'ucs-normalize-nfkd-table t))
@@ -643,11 +587,13 @@ differs for precomposed characters.  For instance:
 
   (ucs-normalize-NFC-string \"ﬁ\") => \"ﬁ\"
   (ucs-normalize-NFKC-string \"ﬁ\") = \"fi\""
-  (ucs-normalize-string ucs-normalize-NFKC-region))
+  (or (romacs--normalize-string str 'NFKC)
+      (ucs-normalize-string ucs-normalize-NFKC-region)))
 
 (defun ucs-normalize-HFS-NFD-region (from to)
   "Normalize region between FROM and TO by Unicode NFD and Mac OS's HFS Plus."
   (interactive "r")
+  (ucs-normalize--ensure-tables)
   (ucs-normalize-region from to
                         ucs-normalize-hfs-nfd-quick-check-regexp
                         'ucs-normalize-hfs-nfd-table
@@ -660,6 +606,7 @@ differs for precomposed characters.  For instance:
 (defun ucs-normalize-HFS-NFC-region (from to)
   "Normalize region between FROM and TO by Unicode NFC and Mac OS's HFS Plus."
   (interactive "r")
+  (ucs-normalize--ensure-tables)
   (ucs-normalize-region from to
                         ucs-normalize-hfs-nfc-quick-check-regexp
                         'ucs-normalize-hfs-nfd-table t))
