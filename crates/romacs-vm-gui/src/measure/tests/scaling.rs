@@ -70,6 +70,7 @@ impl romacs_layout_input::TextView for CountingView<'_> {
     fn images(&self, range: std::ops::Range<usize>, out: &mut Vec<romacs_layout_input::InlineImage>) { self.inner.images(range, out); }
     fn wrap_flips(&self, range: std::ops::Range<usize>, out: &mut Vec<usize>) { self.inner.wrap_flips(range, out); }
     fn prefixes(&self) -> &[romacs_layout_input::PrefixRun] { self.inner.prefixes() }
+    fn strips(&self) -> &[romacs_layout_input::Strip] { self.inner.strips() }
     fn rooms(&self) -> &romacs_layout_input::Rooms { self.inner.rooms() }
 }
 
