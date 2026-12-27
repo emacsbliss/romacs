@@ -163,8 +163,17 @@ it never was: what streams asks often."
           (setq romacs-agent-log-fit--target width))
         (funcall romacs-agent-log-fit-rows-function)))))
 
+(defun romacs-agent-log-fit--zoom ()
+  "Fit the chat after its font changes, even when no window resized."
+  (let ((before romacs-agent-log-fit--target))
+    (romacs-agent-log-fit)
+    ;; At the same column count only the rows with pixel insets need fitting.
+    (when (eql before romacs-agent-log-fit--target)
+      (funcall romacs-agent-log-fit-rows-function))))
+
 (defun romacs-agent-log-fit-setup ()
   "Keep the current chat fitted to the columns its windows give it."
+  (add-hook 'text-scale-mode-hook #'romacs-agent-log-fit--zoom nil t)
   (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
   ;; A narrower pane can leave the chat without resizing any pane still in it.
   (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)

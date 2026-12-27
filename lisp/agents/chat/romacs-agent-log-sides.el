@@ -1,10 +1,13 @@
-;;; romacs-agent-log-sides.el --- Asks and workers beside a chat -*- lexical-binding: t; -*-
+;;; romacs-agent-log-sides.el --- Asks and current task beside a chat -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
 ;; Prompt motion, Imenu and the left side share one index of asks.
-;; The right side borrows the activity view's workers and their bounds.
+;;
+;; The centre is the conversation.  Side columns add context.  Messages,
+;; threads and subagent cards keep their place in the reading order as
+;; the sides appear, resize or disappear.
 
 ;;; Code:
 
@@ -12,13 +15,12 @@
 (require 'imenu)
 (require 'romacs-sides)
 (require 'romacs-agent-log-activity)
-(require 'romacs-agent-log-work)
 
-(defvar-local romacs-agent-log-sides--open nil
-  "Function that visits a delegated chat by id.")
+(defvar-local romacs-agent-log-sides--visit nil
+  "Chat action that visits a worker by its activity key.")
 
 (defcustom romacs-agent-log-sides t
-  "Show asks and active workers beside a centred chat."
+  "Show earlier prompts and the current task beside a centred chat."
   :type 'boolean :group 'romacs-agent :set #'romacs-sides-set-option)
 
 (defvar-local romacs-agent-log-sides--index nil
@@ -32,13 +34,18 @@
                (vconcat romacs-agent-log-sides--index
                         (vector (cons (car romacs-agent-log--prompts) (copy-marker prompts t)))))))
   (setq imenu--index-alist nil)
-  (when romacs-agent-log-sides (romacs-sides-refresh)))
+  (when (and prompts romacs-agent-log-sides) (romacs-sides-refresh)))
+
+(defun romacs-agent-log-sides--words (text)
+  "First words of TEXT on one line, without bindings or empty labels."
+  (when (stringp text)
+    (let ((words (substring-no-properties text 0 (min 240 (length text)))))
+      (unless (string-blank-p words)
+        (replace-regexp-in-string "[[:space:]]+" " " words)))))
 
 (defun romacs-agent-log-sides--title (text)
-  "First words of TEXT, in one line, without any of its bindings."
-  (let ((words (substring-no-properties text 0 (min 240 (length text)))))
-    (if (string-blank-p words) "Attachment"
-      (replace-regexp-in-string "[[:space:]]+" " " words))))
+  "The label for a prompt or worker described by TEXT."
+  (or (romacs-agent-log-sides--words text) "Attachment"))
 
 (defun romacs-agent-log-sides--asks ()
   "Read prompt positions once per batch of asks, never for a streamed reply."
@@ -76,21 +83,9 @@
       (append (when threads (list (cons "Threads" threads)))
               (when agents (list (cons "Subagents" agents)))))))
 
-(defun romacs-agent-log-sides--visit (worker)
-  "Visit WORKER's thread or the subagent's call in this chat."
-  (if (consp worker)
-      (funcall romacs-agent-log-sides--open (cdr worker))
-    (if-let* ((call (romacs-agent-log--block worker))
-              (start (romacs-agent-log-call-start call)))
-        (progn
-          (unless (= start (romacs-agent-log-work-at start))
-            (romacs-agent-log-work-toggle (romacs-agent-log-work-at start)))
-          (romacs-sides-jump start))
-      (user-error "This subagent has no open call in the transcript"))))
-
 (defun romacs-agent-log-sides--visit-item (_name _pos worker)
   "Follow WORKER from Imenu."
-  (romacs-agent-log-sides--visit worker))
+  (funcall romacs-agent-log-sides--visit worker))
 
 (defun romacs-agent-log-sides--name (row)
   "Name the worker in ROW."
@@ -106,49 +101,38 @@
                                                               #'romacs-agent-log-sides--visit-item
                                                               (romacs-agent-log-activity--id row)))))))
 
-(defun romacs-agent-log-sides--row (row width)
-  "One worker ROW, including any exceptional state, in WIDTH columns."
-  (let* ((name (romacs-agent-log-sides--name row))
-         (title (propertize name 'face 'romacs-ui-muted))
-         (agent (plist-get row :tool))
-         (mark (when (or agent (eq (romacs-agent-log-threads-key row) 'working))
-                 (romacs-working-still 2)))
-         (line (if agent (romacs-agent-log-threads-row mark title "" 0 width)
-                 (romacs-agent-log-threads-line row mark width title))))
-    (romacs-sides-link (string-remove-suffix "\n" line)
-                       (if agent name (romacs-agent-log-activity--thread-help row mark))
-                       #'romacs-agent-log-sides--visit (romacs-agent-log-activity--id row))))
-
-(defun romacs-agent-log-sides--section (section width)
-  "Draw SECTION in WIDTH columns."
-  (let* ((rows (cdr section))
-         (threads (and (equal (car section) "Threads") romacs-agent-log-activity--threads))
-         (more (and threads (romacs-agent-log-threads-more threads width))))
-    (concat (romacs-agent-log-threads-heading (car section) (if threads (romacs-agent-log-threads-total threads) (length rows)))
-            (mapconcat (lambda (row) (romacs-agent-log-sides--row row width)) rows "\n")
-            (and more (concat "\n" (string-remove-suffix "\n" more))))))
+(defun romacs-agent-log-sides--task (objective width)
+  "Show OBJECTIVE in at most four lines of WIDTH under a quiet heading."
+  (let ((lines
+         (cl-loop with rest = objective
+                  repeat 3
+                  for head = (romacs-truncate-head rest width)
+                  while (length< head (length rest))
+                  for space = (unless (eq (aref rest (length head)) ?\s) (cl-position ?\s head :from-end t))
+                  for end = (or space (length head))
+                  collect (substring head 0 end) into rows
+                  do (setq rest (string-trim-left (substring rest end)))
+                  finally return (append rows (list (romacs-truncate-words rest width))))))
+    (concat (propertize "Current task" 'face 'romacs-ui-section-heading) "\n"
+            (propertize (string-join lines "\n") 'face 'romacs-ui-muted 'help-echo objective))))
 
 (defun romacs-agent-log-sides--view (_window room)
-  "Asks and workers that fit in ROOM beside this window."
+  "Show the prompt index and, where ROOM permits, the live local task."
   (when romacs-agent-log-sides
-    (let* ((index (romacs-agent-log-sides--asks))
-           (groups (and (>= room romacs-sides-wide) (romacs-agent-log-sides--workers)))
-           (bounds (and groups (romacs-agent-log-activity-worker-bounds))))
-      (if (or (not bounds) (< (+ (length index) (cl-loop for group in groups sum (length (cdr group)))) 2))
-          (list index)
-        (list index (mapconcat (lambda (group) (romacs-agent-log-sides--section group room)) groups "\n\n")
-              (car bounds) (cdr bounds))))))
+    (list (romacs-agent-log-sides--asks)
+          (when-let* (((>= room romacs-sides-wide))
+                      ((eq romacs-agent-log--source romacs-agent-log-local))
+                      ((not romacs-agent-log--replaying))
+                      (session romacs-agent-log--session)
+                      ((romacs-agent-log--running-p session))
+                      ((romacs-agent--live-p session))
+                      (objective (romacs-agent-log-sides--words (plist-get (romacs-agent-options session) :objective))))
+            (romacs-agent-log-sides--task (string-trim objective) room)))))
 
-(defun romacs-agent-log-sides--cover-changed ()
-  "Restore the cursor and keep the end down after moving worker rows."
-  (romacs-agent-log-activity--show-cursor)
-  (romacs-agent-log-foot-keep-down))
-
-(defun romacs-agent-log-sides-setup (open)
-  "Follow asks and activity in this chat.  OPEN visits a thread by id."
-  (setq-local romacs-agent-log-sides--open open
+(defun romacs-agent-log-sides-setup (visit)
+  "Follow asks and activity in this chat.  VISIT opens a worker."
+  (setq-local romacs-agent-log-sides--visit visit
               romacs-agent-log-places-changed-function #'romacs-agent-log-sides--changed
-              romacs-sides-cover-changed-function #'romacs-agent-log-sides--cover-changed
               romacs-sides-label-function #'romacs-agent-log-sides--title
               imenu-create-index-function #'romacs-agent-log-sides--imenu)
   (romacs-sides-setup #'romacs-agent-log-sides--view))
