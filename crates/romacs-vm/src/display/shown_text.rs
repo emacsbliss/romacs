@@ -76,6 +76,7 @@ pub(crate) struct ShownText {
     pub(super) stretches: Vec<romacs_layout_input::Stretch>,
     /// The characters shown as images, in byte order.
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
+    pub(super) indicators: Vec<romacs_layout_input::RowIndicator>,
     pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
     pub(crate) strips: Vec<romacs_layout_input::Strip>,
     pub(crate) blocks: Vec<romacs_layout_input::Block>,
@@ -740,7 +741,7 @@ mod tests {
             merged: std::collections::HashMap::new(),
             segments: Some(segments.clone()),
             stretches: vec![],
-            images: vec![],
+            images: vec![], indicators: vec![],
             wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: vec![],
             marks: None,
             region: None,
