@@ -23,7 +23,7 @@ use romacs_layout_input::{Extend, Face, FaceRun, WindowSnapshot};
 
 /// What a reused snapshot and the full build can differ in, in the order
 /// told; a cause's index is its bit in `DisplayState::check_told`.
-const CAUSES: [&str; 14] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks", "films"];
+const CAUSES: [&str; 15] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks", "films", "strips"];
 const NO_BUILD: usize = 11;
 const COVERAGE: usize = CAUSES.len();
 
@@ -78,6 +78,7 @@ fn differences(reused: &WindowSnapshot, rebuilt: &ShownText, faces: &[Face]) -> 
         (10, first_difference(&reused.prefixes, &rebuilt.prefixes)),
         (12, first_difference(&reused.blocks, &rebuilt.blocks)),
         (13, first_difference(&reused.films, &rebuilt.films)),
+        (14, first_difference(&reused.strips, &rebuilt.strips)),
     ];
     out.extend(listed.into_iter().filter_map(|(cause, detail)| detail.map(|detail| (cause, detail))));
     out
@@ -90,7 +91,7 @@ fn rows_differ(a: &ShownText, b: &ShownText) -> Option<String> {
         ("text", a.text.utf8 != b.text.utf8), ("face runs", a.text.face_runs != b.text.face_runs), ("raw bytes", a.text.raw != b.text.raw),
         ("line ends", a.text.extends != b.text.extends), ("start", a.start_byte != b.start_byte), ("point", a.point_byte != b.point_byte),
         ("base", a.base != b.base), ("range", a.range != b.range), ("end", a.at_zv != b.at_zv), ("segments", a.segments != b.segments), ("stretches", a.stretches != b.stretches),
-        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("films", a.films != b.films),
+        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("films", a.films != b.films), ("strips", a.strips != b.strips),
     ];
     fields.iter().find(|(_, differ)| *differ).map(|(name, _)| (*name).to_owned())
 }

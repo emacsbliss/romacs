@@ -94,7 +94,7 @@ impl Vm {
 
     /// VALUE as the pixels at a box's sides: `N`, `(H . V)` or `(LEFT TOP
     /// RIGHT BOTTOM)`.
-    pub(super) fn block_sides(&self, value: Value) -> Option<Sides> {
+    pub(in crate::display) fn block_sides(&self, value: Value) -> Option<Sides> {
         let size = |value| self.number_value(value).filter(|size| (0.0..=f64::from(u16::MAX)).contains(size)).and_then(|size| u16::try_from(px::truncate64(size)).ok());
         let sides = |[left, top, right, bottom]: [Value; 4]| Some(Sides { left: size(left)?, top: size(top)?, right: size(right)?, bottom: size(bottom)? });
         let Some((h, v)) = self.cons_pair_if(value) else { return sides([value; 4]) };

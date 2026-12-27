@@ -433,7 +433,7 @@ impl Vm {
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             spacing: self.window_spacing(window, buffer)?, cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
-            strips: vec![], prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: None, chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
+            strips: std::mem::take(&mut shown.strips), prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: None, chrome, blocks: std::mem::take(&mut shown.blocks), films: std::mem::take(&mut shown.films),
         };
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,
@@ -447,6 +447,7 @@ impl Vm {
         let end = self.host_lay_out(&frame, buffer)?;
         let snap = frame.windows.into_iter().next().ok_or("layout host laid out no window")?.snapshot;
         let snap = std::sync::Arc::unwrap_or_clone(snap);
+        shown.strips = snap.strips;
         (shown.text, shown.stretches, shown.images, shown.wrap_flips, shown.prefixes, shown.films) = (snap.text, snap.stretches, snap.images, snap.wrap_flips, snap.prefixes, snap.films);
         Ok(Some((end, shown)))
     }

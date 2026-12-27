@@ -185,6 +185,19 @@ struct Placed {
 }
 
 impl Placed {
+    fn paint(self, frame: &mut FrameGlyphBuilder<'_>, placing: &frozen::Window, pass: &Pass<'_>, fonts: &mut Fonts<'_>) {
+        let (ox, oy) = (placing.area.x, placing.area.y);
+        let slots = pass.slots(&self.seen);
+        let rtl = self.seen.rtl;
+        let origin = (if rtl { ox + self.shift } else { ox - self.shift }, oy + self.y);
+        let cut = (self.shift > 0.0, !self.row.continued && self.row.truncated);
+        let cut = if rtl { (cut.1, cut.0) } else { cut };
+        for tile in self.row.tiles() {
+            placing.place_tile(frame, tile, slots, origin.1, fonts);
+        }
+        if let Some(row) = self.row.ops { frozen::place(frame, (row, slots), (origin, cut.0, cut.1), placing, fonts); }
+    }
+
     /// The row as a block's box needs it, in a text AREA, no
     /// prefix before it when BARE.
     fn line(&self, area: Rect, bare: bool, (sides, inline): (Sides, Option<&Inlined>)) -> crate::blocks::Line {
@@ -388,16 +401,10 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
         frame.glows.lights.extend(lights);
     }
     for placed in view.placed {
-        let rtl = placed.seen.rtl;
-        let origin = (if rtl { ox + placed.shift } else { ox - placed.shift }, oy + placed.y);
-        let cut = (placed.shift > 0.0, !placed.row.continued && placed.row.truncated);
-        let cut = if rtl { (cut.1, cut.0) } else { cut };
-        for tile in placed.row.tiles() {
-            placing.place_tile(frame, tile, pass.slots(&placed.seen), origin.1, kept.fonts);
-        }
-        if let Some(row) = placed.row.ops { frozen::place(frame, (row, pass.slots(&placed.seen)), (origin, cut.0, cut.1), &placing, kept.fonts); }
-        if let Some(x) = placed.scroll_mark {
-            crate::glyph(frame, layout.geom.left_glyph, ox + x, oy + placed.y, spaced, FaceId::new(face_base));
+        let mark = placed.scroll_mark.map(|x| (ox + x, oy + placed.y));
+        placed.paint(frame, &placing, &pass, kept.fonts);
+        if let Some((x, y)) = mark {
+            crate::glyph(frame, layout.geom.left_glyph, x, y, spaced, FaceId::new(face_base));
         }
     }
     let chrome = crate::chrome::Chrome { snapshot, rooms: &pass.rooms, window, area, face_base, metrics: &metrics, glyphless: &glyphless };

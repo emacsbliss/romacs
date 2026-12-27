@@ -20,6 +20,7 @@ mod publication;
 mod region;
 mod rows;
 mod spacing;
+mod tiles;
 mod scaling;
 mod scroll_pixels;
 mod long_line;

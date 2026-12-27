@@ -325,7 +325,7 @@ impl Vm {
         let mut shown = ShownText {
             text: walk.text, start_byte: 0, point_byte: len, faces, base: 0, range: question.shown.clone(),
             at_zv: question.at_zv, table, merged: walk.merged.into_iter().collect(), segments: Some(walk.segments),
-            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: walk.films, marks: None, region: None,
+            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: walk.films, marks: None, region: None,
         };
         if question.shown.contains(&question.point_byte) { shown.point_byte = shown.display_byte(question.point_byte); }
         Ok(shown)
@@ -450,7 +450,7 @@ impl Vm {
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
+                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
         }
         let marks = &walk.marks[first..last];
         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
@@ -467,7 +467,7 @@ impl Vm {
             self.relative_stretches(relative, published, &mut stretches)?;
         }
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
-            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(Published { first, last, from }), region })
+            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(Published { first, last, from }), region })
     }
 }
 

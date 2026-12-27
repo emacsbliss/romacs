@@ -120,25 +120,9 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
             found.push(Made { block, shape: made, rows: first..end });
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
-        if block.extent == Extent::Tile {
-            for part in lines[first..end].iter().flat_map(|line| line.slots(&block.bytes)) {
-                add(grown(block.bleed, part.across, part.down), part.open, true);
-            }
-            continue;
-        }
-        if block.extent == Extent::Inline {
+        if matches!(block.extent, Extent::Tile | Extent::Inline) {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
-                if let Some(parts) = line.part(number) {
-                    // One without room looks the same on every line.
-                    let has_room = block.room != BoxRoom::default();
-                    for Part { across, down, open } in parts {
-                        add(grown(block.bleed, across, down), open.map(|open| open && has_room), !has_room || !open[0] && line.bytes.start <= block.bytes.start);
-                    }
-                    continue;
-                }
-                for (left, right) in runs(line, at, &block.bytes, edge)? {
-                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)), [false; 2], true);
-                }
+                pieces((block, number), (line, at), edge, &mut add)?;
             }
             continue;
         }
@@ -163,6 +147,24 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
     let lights = lights::all(snapshot, &found, area, lines, edge)?;
     join_tiles(&mut out);
     Ok((out, lights))
+}
+
+/// A tile's bounds come from the slot even when its text is empty.
+/// Inline boxes without room instead follow the painted runs.
+fn pieces((block, number): (&Block, usize), (line, at): (&Line, usize), edge: &mut Edge<'_>, add: &mut impl FnMut(Rect, [bool; 2], bool)) -> Result<(), String> {
+    if block.extent == Extent::Tile {
+        for part in line.slots(&block.bytes) { add(grown(block.bleed, part.across, part.down), part.open, true); }
+    } else if let Some(parts) = line.part(number) {
+        let has_room = block.room != BoxRoom::default();
+        for Part { across, down, open } in parts {
+            add(grown(block.bleed, across, down), open.map(|open| open && has_room), !has_room || !open[0] && line.bytes.start <= block.bytes.start);
+        }
+    } else {
+        for across in runs(line, at, &block.bytes, edge)? {
+            add(grown(block.bleed, across, (line.top + line.room.over, line.bottom - line.room.under)), [false; 2], true);
+        }
+    }
+    Ok(())
 }
 
 /// Which of LINES show some of BYTES, if any do.

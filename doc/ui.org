@@ -890,6 +890,36 @@ Its spaces are =romacs-ui-spaces=, by name, and its headings and quiet lines
 are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
 =romacs-ui-caption-key=.
 
+** Tiles
+
+Give consecutive whole lines the same =romacs-tiles= text property to
+show them side by side.  Each window fits as many tiles as its text area
+allows, with at least one per row.  The buffer still has one line per
+tile.  Resizing, zooming and showing line numbers can change the count.
+
+#+begin_src emacs-lisp
+(let ((start (point)))
+  (dolist (name '("Rain" "Mist" "Snow"))
+    (insert name (propertize " " 'romacs-tile-break t) "Tomorrow\n"))
+  (put-text-property start (point) 'romacs-tiles
+                     '(:min 18 :gap 12 :pad (10 . 6) :rows 2)))
+#+end_src
+
+=:min= gives the minimum width in default-face columns, including padding.
+=:gap= separates tiles horizontally and rows vertically, in pixels.
+=:pad= has the same forms as a box's padding.  Both default to zero.
+=:rows= reserves that many lines inside each tile, one by default.  A run
+of characters marked =romacs-tile-break= separates successive lines.
+Short tiles keep the space of the missing lines.  Each line has its own
+text direction and truncates with an ellipsis.
+
+Use =:extent tile= on a =romacs-block= to paint a tile or select it
+without moving its text.  A click in a gap belongs to the tile on its
+left.  Empty slots belong to the last tile.  Give the run its own lines
+at the top level, outside boxes that take up room.  If a tile's reserved
+height exceeds the pane, or the run contains an invisible span, its lines
+use ordinary text layout until they can be shown again.
+
 ** Blocks
 
 The =romacs-block= property, on text or an overlay, draws a rounded box
@@ -905,7 +935,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:edge=        | Non-nil draws a one device pixel outline in =:face='s foreground              |
 | =:rail=        | A face whose foreground draws a 3px bar down the left side                   |
 | =:radius=      | Corner radius in logical pixels, 8 by default                                |
-| =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
+| =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row behind the characters, =tile= for the entire tile |
 | =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
 | =:pad=         | Pixels the box keeps free around its text: =N=, =(H . V)= or =(LEFT TOP RIGHT BOTTOM)= (below) |

@@ -256,7 +256,7 @@ impl Vm {
         Level { value: spec, id: members[0].unwrap_or(Value::NIL), look }
     }
 
-    fn block_symbol(&self, value: Value) -> Option<&str> {
+    pub(super) fn block_symbol(&self, value: Value) -> Option<&str> {
         self.symbol_names.get(value.index_if(7)?.checked_sub(1)?).map(String::as_str)
     }
 
@@ -277,6 +277,7 @@ impl Vm {
             None | Some(Some("full")) => Extent::Full,
             Some(Some("fit")) => Extent::Fit,
             Some(Some("inline")) => Extent::Inline,
+            Some(Some("tile")) => Extent::Tile,
             Some(_) => return None,
         };
         let radius = radius.map_or(Some(RADIUS), |v| self.block_size(v))?;

@@ -46,7 +46,7 @@ impl Walk<'_> {
     /// Distribute the remainder one pixel at a time.
     fn cells(&self, start: usize, shape: &StripShape) -> Vec<Cell> {
         let gap = u32::from(shape.gap);
-        let total = u32::try_from(px::cells(self.ends.inner - self.pen.x0)).unwrap() + gap;
+        let total = px::extent(self.ends.inner - self.pen.x0) + gap;
         let count = u32::from(shape.columns);
         let mut left = self.pen.x0;
         let mut remainder = 0;
@@ -56,7 +56,7 @@ impl Walk<'_> {
             let step = total / count + remainder / count;
             remainder %= count;
             let width = step.saturating_sub(gap);
-            let spare = u32::try_from(px::cells((px::of(width) - self.metrics[0].2).max(0.0))).unwrap();
+            let spare = px::extent(px::of(width) - self.metrics[0].2);
             let inset = spare.min(shape.pad.left.into());
             let right = (spare - inset).min(shape.pad.right.into());
             for (band, row) in tile.iter().enumerate() {
@@ -101,7 +101,7 @@ impl Walk<'_> {
         let x = (origin + x).clamp(cell.left, cell.left + cell.width - width);
         if let Some(glyph) = &mut glyph {
             glyph.x += origin;
-            glyph.byte = glyph.byte.map(|b| b + u32::try_from(cell.start).unwrap());
+            glyph.byte = glyph.byte.and_then(|b| b.checked_add(u32::try_from(cell.start).ok()?));
         }
         self.cursor.own = true;
         self.cursor.rect = Some((x, y + dy, width, height, ascent, glyph, rtl));
@@ -122,8 +122,9 @@ impl Cell {
         let chrome = Chrome { snapshot: &self.window, area, rooms: &NO_ROOMS, ..*outer };
         let begin = frame.rows.len();
         let (end, _, cursor) = layout(&chrome, frame, resolver, crate::ink::Room::default(), no_font)?;
+        let offset = u32::try_from(self.start).map_err(|e| e.to_string())?;
         frame.rows.update(begin..usize::MAX, |_, glyph| match glyph {
-            FrameGlyph::Char { byte: Some(b), .. } | FrameGlyph::Shaped { byte: Some(b), .. } => *b += u32::try_from(self.start).unwrap(),
+            FrameGlyph::Char { byte: Some(b), .. } | FrameGlyph::Shaped { byte: Some(b), .. } => *b += offset,
             _ => {}
         });
         Ok((end.rows[0].height, cursor))

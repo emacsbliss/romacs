@@ -50,6 +50,7 @@ impl Grid<'_> {
         Context {
             x0: pad.left.into(), width, last_x: width - self.mark, shift: 0.0, dollar: 0.0,
             glyphs_mark: true, special: '…', left_glyph: '…', mode: Mode::Truncate,
+            rare: self.outer.rare.as_ref().and_then(|rare| crate::wrap::Rare::of(None, rare.ghosts.clone())),
             room: Room { spacing: self.outer.room.spacing, ..Room::default() }, ..self.outer.clone()
         }
     }
