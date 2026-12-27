@@ -29,6 +29,36 @@
     (goto-char 2)
     (treesit-cycle-sexp-thing)
     (dolist (move '(forward-sexp backward-sexp forward-list backward-list))
-      (should-error (funcall move) :type 'scan-error))))
+      (should-error (funcall move) :type 'scan-error))
+    (goto-char 3)
+    (backward-list 2)
+    (should (= (point) 2))))
+
+(ert-deftest treesit-motion-count-past-last-sexp ()
+  "A count beyond the last expression still selects the available text."
+  (with-temp-buffer
+    (insert "(a);\n(b)")
+    (rust-ts-mode)
+    (goto-char (point-min))
+    (mark-sexp 9)
+    (should (= (mark) (point-max)))))
+
+(ert-deftest treesit-motion-count-past-last-child ()
+  "Running out of nodes after a descent keeps the partial move."
+  (with-temp-buffer
+    (insert "fn f() {}")
+    (rust-ts-mode)
+    (goto-char (point-min))
+    (treesit-cycle-sexp-thing)
+    (down-list 9)
+    (should (= (point) (point-max)))))
+
+(ert-deftest treesit-motion-indent-at-end ()
+  "There is no following expression to indent at the end of the buffer."
+  (with-temp-buffer
+    (insert "(a)")
+    (rust-ts-mode)
+    (prog-indent-sexp)
+    (should (equal (buffer-string) "(a)"))))
 
 ;;; treesit-motion-tests.el ends here
