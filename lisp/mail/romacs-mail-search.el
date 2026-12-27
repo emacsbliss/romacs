@@ -391,9 +391,10 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
     (when (and had-view romacs-mail-search--source)
       (romacs-list-rows-show romacs-mail-search--source))
     (if (and (romacs-mail-search-state-settled-p wanting) (not (romacs-mail-search-state-partial wanting)))
-        (romacs-mail-search--become (romacs-mail-search-state-taken wanting))
-      (romacs-mail-search--run whole filter))
-    (romacs-mail-view-await "search")))
+        (progn (romacs-mail-search--become (romacs-mail-search-state-taken wanting))
+               (romacs-mail-point-chosen))
+      (romacs-mail-search--run whole filter)
+      (romacs-mail-view-await "search"))))
 
 (defun romacs-mail-search--say (typing minibuffer)
   "Say beside what is typed in MINIBUFFER what TYPING has for it: what its

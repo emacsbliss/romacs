@@ -95,5 +95,54 @@
       (should-not (romacs-mail-place-tests--type "d"))
       (should (equal (list two) (romacs-mail-identity-tests--tagged "deleted"))))))
 
+(ert-deftest romacs-mail-place-a-tree-filter-chooses-only-in-its-own-window ()
+  "The dim ancestor is still there when both windows move to its reply."
+  (romacs-mail-place-tests--with-view 'tree
+    (romacs-mail-tag-message (concat two "@example.org") '("held") nil)
+    (romacs-mail-place-tests--shows buffer "held")
+    (romacs-mail-place-tests--two buffer one one)
+    (should-not (romacs-mail-place-tests--type "/ t a g : h e l d RET"))
+    (should (equal two (romacs-mail-place-tests--here)))
+    (should (equal two (romacs-mail-place-tests--id (next-window))))
+    (romacs-mail-point-check)
+    (should-not (romacs-mail-place-tests--type "C-x o"))
+    (let ((said (romacs-mail-place-tests--deletes-only one)))
+      (should (and said (string-search "Re: Plans" said))))))
+
+(ert-deftest romacs-mail-place-tree-filters-choose-the-replacement ()
+  "The user takes the reply by filtering or clearing the query in this window."
+  (dolist (keys '("/ t a g : h e l d RET" "t h e l d RET" "L"))
+    (ert-info (keys)
+      (romacs-mail-place-tests--with-view 'tree
+        (romacs-mail-tag-message (concat two "@example.org") '("held") nil)
+        (romacs-mail-place-tests--shows buffer "held")
+        (romacs-mail-place-tests--two buffer two one)
+        (lose one)
+        (should (equal two (romacs-mail-place-tests--id (next-window))))
+        (should-not (romacs-mail-place-tests--type (concat "C-x o " keys " d")))
+        (should (equal (list two) (romacs-mail-identity-tests--tagged "deleted")))))))
+
+(ert-deftest romacs-mail-place-taking-the-same-tag-filter-chooses-the-row ()
+  "An empty tag filter takes the unfiltered list without a new answer."
+  (romacs-mail-place-tests--with-view 'list
+    (romacs-mail-place-tests--two buffer two one)
+    (lose one)
+    (should-not (romacs-mail-place-tests--type "C-x o t RET d"))
+    (should (equal (list two) (romacs-mail-identity-tests--tagged "deleted")))))
+
+(ert-deftest romacs-mail-place-a-prompt-given-up-does-not-choose-a-replacement ()
+  "A draw in the window under a prompt leaves no new target on quit."
+  (dolist (keys '("+" "M-:"))
+    (ert-info (keys)
+      (romacs-mail-place-tests--with-view 'list
+        (delete-other-windows)
+        (switch-to-buffer buffer)
+        (romacs-mail-place-tests--go one)
+        (let ((romacs-mail-place-tests--do (lambda () (lose one))))
+          (romacs-mail-place-tests--type (concat keys " <f8> C-g")))
+        (should (equal two (romacs-mail-place-tests--here)))
+        (let ((said (romacs-mail-place-tests--deletes-only one)))
+          (should (and said (string-search "Two" said))))))))
+
 (provide 'romacs-mail-place-window-tests)
 ;;; romacs-mail-place-window-tests.el ends here

@@ -466,9 +466,8 @@ Falls back to TREE's row at point when ID is nil."
                       at
                     (romacs-mail-tree--find romacs-mail-tree--visible -1 1 #'romacs-mail-tree--matching-p))))
       (when index (romacs-mail-tree--goto (gethash "id" (aref romacs-mail-tree--visible index))))
-      ;; Typed in the minibuffer, the tree's windows keep their own points.
-      (dolist (window (get-buffer-window-list nil nil t))
-        (set-window-point window (point)))
+      (dolist (window (get-buffer-window-list nil nil t)) (set-window-point window (point)))
+      (romacs-mail-point-drawn)
       (romacs-mail-find-mark-row)
       (romacs-mail-tree--mark-ancestors)
       (romacs-mail-tree--tell-reader)
@@ -561,7 +560,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (interactive (list (romacs-mail-tree--read-filter)) romacs-mail-tree-mode)
   (romacs-mail-tree--thread)
   (romacs-mail-tree--set-filter text)
-  (romacs-mail-view-await "filter"))
+  (if (romacs-mail-view-asked-p "filter") (romacs-mail-view-await "filter") (romacs-mail-point-chosen)))
 (put 'romacs-mail-tree-filter :advertised-binding [?/])
 
 (defun romacs-mail-tree-filter-by-tag (tag)
@@ -571,7 +570,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
                                       nil nil nil 'romacs-mail-tag-history))
                romacs-mail-tree-mode)
   (let ((tag (string-trim (or tag ""))))
-    (romacs-mail-tree--set-filter (and (not (string-empty-p tag)) (concat "tag:" tag)))))
+    (romacs-mail-tree-filter (and (not (string-empty-p tag)) (concat "tag:" tag)))))
 
 (defun romacs-mail-tree-clear-filter ()
   "Clear every active or pending filter and show all messages of the thread."
@@ -583,7 +582,8 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
     (setq romacs-mail-tree--query nil romacs-mail-tree--query-matches nil romacs-mail-tree--query-terms nil)
     (romacs-mail-view-forget "filter")
     (if romacs-mail-tree--rows (romacs-mail-tree--refilter) (force-mode-line-update))
-    (romacs-mail-tree--mark-viewer)))
+    (romacs-mail-tree--mark-viewer)
+    (romacs-mail-point-chosen)))
 
 (defun romacs-mail-tree-only-author ()
   "Show only the messages from the sender at point; again, show all."

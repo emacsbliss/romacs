@@ -33,8 +33,8 @@
 (defvar-local romacs-mail-point--seen nil
   "What each window's user saw at its point: (NAME REQUEST NEW LEFT), by window.
 The answer to REQUEST may take its place; NEW while the command that asked
-runs.  LEFT is the replacement at point after a background draw, an
-interrupted draw or a canceled prompt.  What t has is for windows with none.")
+runs.  LEFT is the replacement at point after a draw in another window,
+under a prompt or cut short.  What t has is for windows with none.")
 
 (defvar-local romacs-mail-point-keep-function #'romacs-list-rows-keep-place
   "Function of a window that shows this view: a function that has it there again,
@@ -156,27 +156,30 @@ its REQUEST's callback.  A cut that left another mail revokes that leave."
           ((null was) (unless (eq event 'cut) (list name awaited)))
           (same (when left (list was awaited new)))
           ((eq event 'cut) (list was nil nil name))
-          ((and (eq event 'background) (not (equal left name))) (list was awaited new name)))))
+          ((and (memq event '(background prompt)) (not (equal left name))) (list was awaited new name)))))
 
 (defun romacs-mail-point--windows (event &optional request)
   "Note each window after EVENT, a command, draw or cut.
 A command can add a new window.  Only a draw can answer REQUEST."
   (when romacs-mail-point--seen
-    (let ((before (gethash t romacs-mail-point--seen))
-          (here (or (minibuffer-selected-window) (selected-window))))
+    (let* ((before (gethash t romacs-mail-point--seen))
+           (origin (minibuffer-selected-window)) (here (or origin (selected-window))))
       (dolist (window (get-buffer-window-list nil nil t))
         (let* ((seen (or (gethash window romacs-mail-point--seen) before))
                (was (car seen))
-               (kind (if (and (eq event 'draw) (not (eq window here))) 'background event)))
+               (kind (cond ((not (eq event 'draw)) event)
+                           ((not (eq window here)) 'background)
+                           (origin 'prompt)
+                           (t 'draw))))
           (unless (and was (eq event 'command))
             (let* ((name (romacs-mail-point-name window))
-                   (same (and was name (or (nth 3 seen) (memq kind '(background cut))) (romacs-mail-point--same-p was name)))
+                   (same (and was name (or (nth 3 seen) (memq kind '(background prompt cut))) (romacs-mail-point--same-p was name)))
                    (next (romacs-mail-point--after seen name kind request same)))
               (when next (puthash window next romacs-mail-point--seen)))))))))
 
 (defun romacs-mail-point-drawn (&optional request)
   "Note what each window has at point after a draw, possibly for REQUEST.
-Selecting another window does not accept a replacement drawn there."
+Neither selecting a window nor quitting a prompt accepts a replacement."
   (romacs-mail-point--windows 'draw request))
 
 (defun romacs-mail-point--cut ()
