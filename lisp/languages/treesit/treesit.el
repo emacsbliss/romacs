@@ -3230,12 +3230,15 @@ This is used by `treesit-up-list'.")
 ;; Avoid interpreting the symbol `list' as a function.
 (put 'list 'treesit-thing-symbol t)
 
-(defun treesit--scan-error (pred arg)
-  (when-let* ((parent (treesit-thing-at (point) pred t))
-              (boundary (treesit-node-child parent (if (> arg 0) -1 0))))
-    (signal 'scan-error (list (format-message "No more %S to move across" pred)
-                              (treesit-node-start boundary)
-                              (treesit-node-end boundary)))))
+(defun treesit--check-motion (start pred arg)
+  "Signal `scan-error' if moving across ARG things matching PRED stalled.
+A missing parent or an empty node can leave point at START."
+  (when (and (= start (point)) (/= arg 0))
+    (let* ((parent (treesit-thing-at start pred t))
+           (boundary (treesit-node-child parent (if (> arg 0) -1 0))))
+      (signal 'scan-error (list (format-message "No more %S to move across" pred)
+                                (or (treesit-node-start boundary) start)
+                                (or (treesit-node-end boundary) start))))))
 
 (defun treesit-forward-sexp (&optional arg)
   "Tree-sitter implementation for `forward-sexp-function'.
@@ -3246,8 +3249,7 @@ If point is inside a text environment where tree-sitter is not
 supported, go forward a sexp using `forward-sexp-default-function'.
 If point is inside code, use tree-sitter functions with the
 following behavior.  If there are no further sexps to move across,
-signal `scan-error' like `forward-sexp' does.  If point is already
-at top-level, return nil without moving point.
+signal `scan-error' like `forward-sexp' does.
 
 What constitutes as text and source code sexp is determined
 by `text' and `sexp' in `treesit-thing-settings'.
@@ -3259,25 +3261,19 @@ across atoms (such as symbols or words) inside the list."
   (interactive "^p")
   (let ((arg (or arg 1))
         (pred (or treesit-sexp-thing 'sexp))
-        (node-at-point
-         (treesit-node-at (point) (treesit-language-at (point)))))
-    (or (when (and node-at-point
-                   ;; Make sure point is strictly inside node.
-                   (< (treesit-node-start node-at-point)
-                      (point)
-                      (treesit-node-end node-at-point))
-                   (treesit-node-match-p node-at-point 'text t))
+        (start (point))
+        (node (treesit-node-at (point) (treesit-language-at (point)))))
+    (prog1
+        (cond
+         ((and node
+               (< (treesit-node-start node) start (treesit-node-end node))
+               (treesit-node-match-p node 'text t))
           (forward-sexp-default-function arg)
           t)
-        (if (> arg 0)
-            (treesit-end-of-thing pred (abs arg) 'restricted)
-          (let ((treesit--parser-overlay-offset -1))
-            (treesit-beginning-of-thing pred (abs arg) 'restricted)))
-        ;; If we couldn't move, we should signal an error and report
-        ;; the obstacle, like `forward-sexp' does.  If we couldn't
-        ;; find a parent, we simply return nil without moving point,
-        ;; then functions like `up-list' will signal "at top level".
-        (treesit--scan-error pred arg))))
+         ((> arg 0) (treesit-end-of-thing pred arg 'restricted))
+         (t (let ((treesit--parser-overlay-offset -1))
+              (treesit-beginning-of-thing pred (- arg) 'restricted))))
+      (treesit--check-motion start pred arg))))
 
 (defun treesit--forward-list-with-default (arg default-function)
   "Move forward across a list.
@@ -3291,7 +3287,8 @@ ARG is described in the docstring of `forward-list'."
          (cnt arg)
          (inc (if (> arg 0) 1 -1)))
     (while (/= cnt 0)
-      (let* ((default-pos
+      (let* ((start (point))
+             (default-pos
               (condition-case _
                   (save-excursion
                     (funcall default-function inc)
@@ -3327,8 +3324,8 @@ ARG is described in the docstring of `forward-list'."
             (when sibling
               (goto-char (if (> arg 0)
                              (treesit-node-end sibling)
-                           (treesit-node-start sibling))))
-            (treesit--scan-error pred arg)))
+                           (treesit-node-start sibling)))))
+        (treesit--check-motion start pred inc))
       (setq cnt (- cnt inc)))))
 
 (defun treesit-forward-sexp-list (&optional arg)
@@ -3379,7 +3376,8 @@ ARG is described in the docstring of `down-list'."
          (cnt arg)
          (inc (if (> arg 0) 1 -1)))
     (while (/= cnt 0)
-      (let* ((default-pos
+      (let* ((start (point))
+             (default-pos
               (condition-case _
                   (save-excursion
                     (down-list-default-function inc)
@@ -3401,8 +3399,8 @@ ARG is described in the docstring of `down-list'."
             (when child
               (goto-char (if (> arg 0)
                              (treesit-node-end child)
-                           (treesit-node-start child))))
-            (treesit--scan-error pred arg)))
+                           (treesit-node-start child)))))
+        (treesit--check-motion start pred inc))
       (setq cnt (- cnt inc)))))
 
 (defun treesit-up-list (&optional arg escape-strings no-syntax-crossing)
