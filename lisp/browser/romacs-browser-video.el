@@ -306,40 +306,51 @@ manifest."
                   (message "Could not load video formats"))))
           (when (eq romacs-browser-video--pending token) (setq romacs-browser-video--pending nil)))))))
 
+(defun romacs-browser-video--pick-source (candidates)
+  "Prompt for one source from CANDIDATES using sanitized labels."
+  (let ((i 0))
+    (cdr (romacs-browser-video--read-choice
+          "Video source: "
+          (mapcar (lambda (s) (setq i (1+ i)) (cons (romacs-browser-video--source-label i s) s))
+                  candidates)))))
+
 ;;;###autoload
 (defun romacs-browser-video-choose ()
   "Choose a detected video source and quality on this page to download."
   (interactive)
-  (let* ((page (car (romacs-browser-video--assert-supported)))
-         (snap (romacs-browser-video--fetch-snapshot page))
-         (snap-url (plist-get snap :url)) (snap-doc (plist-get snap :document))
-         (candidates (romacs-browser-video--all-candidates snap))
-         (buf (current-buffer)) (token (list page snap-url snap-doc)) (handed-off nil))
-    (unless (romacs-browser-video--live-state page snap-url snap-doc)
-      (user-error "Page changed while inspecting video sources"))
-    (unless candidates (user-error "No video sources found on this page"))
+  (pcase-let* ((`(,page . ,init-state) (romacs-browser-video--assert-supported))
+               (buf (current-buffer))
+               (token (list page (plist-get init-state :url) nil))
+               (handed-off nil))
     (setq romacs-browser-video--pending token)
     (unwind-protect
-        (let* ((prompted (> (length candidates) 1))
-               (selected (if (not prompted) (car candidates)
-                           (let ((i 0))
-                             (cdr (romacs-browser-video--read-choice
-                                   "Video source: "
-                                   (mapcar (lambda (s) (setq i (1+ i)) (cons (romacs-browser-video--source-label i s) s))
-                                           candidates))))))
-               (source-url (plist-get selected :url)))
-          (unless (and (eq romacs-browser-video--pending token)
-                       (if prompted
-                           (romacs-browser-video--same-document-p page snap-url snap-doc)
-                         (romacs-browser-video--live-state page snap-url snap-doc))
-                       (eq romacs-browser-video--pending token))
-            (user-error "Page changed while choosing video source"))
-          (setq handed-off t)
-          (message "Loading video formats...")
-          (romacs-browser-video-formats
-           source-url (lambda (formats) (romacs-browser-video--on-formats buf token source-url formats))))
+        (let* ((snap (romacs-browser-video--fetch-snapshot page))
+               (snap-url (plist-get snap :url)) (snap-doc (plist-get snap :document))
+               (candidates (romacs-browser-video--all-candidates snap)))
+          (unless (and (buffer-live-p buf) (eq (current-buffer) buf)
+                       (eq romacs-browser-video--pending token)
+                       (romacs-browser-video--live-state page snap-url snap-doc))
+            (user-error "Page changed while inspecting video sources"))
+          (setcar (cdr token) snap-url)
+          (setcar (cddr token) snap-doc)
+          (unless candidates (user-error "No video sources found on this page"))
+          (let* ((prompted (> (length candidates) 1))
+                 (selected (if prompted (romacs-browser-video--pick-source candidates) (car candidates)))
+                 (source-url (plist-get selected :url)))
+            (unless (and (eq romacs-browser-video--pending token)
+                         (if prompted
+                             (romacs-browser-video--same-document-p page snap-url snap-doc)
+                           (romacs-browser-video--live-state page snap-url snap-doc))
+                         (eq romacs-browser-video--pending token))
+              (user-error "Page changed while choosing video source"))
+            (setq handed-off t)
+            (message "Loading video formats...")
+            (romacs-browser-video-formats
+             source-url (lambda (formats) (romacs-browser-video--on-formats buf token source-url formats)))))
       (unless handed-off
-        (when (eq romacs-browser-video--pending token) (setq romacs-browser-video--pending nil))))))
+        (when (buffer-live-p buf)
+          (with-current-buffer buf
+            (when (eq romacs-browser-video--pending token) (setq romacs-browser-video--pending nil))))))))
 
 ;;;###autoload
 (defun romacs-browser-video-toggle-auto ()
@@ -420,7 +431,9 @@ manifest."
   "Revalidate PAGE, BEFORE-HOST, consent, and SNAP, then auto-start if due."
   (let* ((snap-url (plist-get snap :url)) (snap-doc (plist-get snap :document))
          (snap-host (romacs-browser-video--host snap-url))
-         (state (and (integerp snap-doc) (equal snap-host before-host)
+         (state (and (not romacs-browser-video--pending)
+                     (not romacs-browser-download-prompt)
+                     (integerp snap-doc) (equal snap-host before-host)
                      (romacs-browser-video--host-enabled-p snap-host)
                      (romacs-browser-video--live-state page snap-url snap-doc))))
     (when state

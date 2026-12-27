@@ -219,7 +219,7 @@
           (should (= rpc-hits 0))
           (should (buffer-local-value 'romacs-browser-video--timer b1)))
         (setq on-rpc nil)
-        ;; Pending manual chooser defers auto both before and after RPC wait (B-01).
+        ;; Pending manual chooser defers auto before, during initial RPC, and after RPC wait (B-01).
         (with-current-buffer b1 (setq romacs-browser-video--pending (list p1 cur-url 1)))
         (romacs-browser-video--poll-buffer b1)
         (should-not starts)
@@ -228,6 +228,24 @@
         (romacs-browser-video--poll-buffer b1)
         (should-not starts)
         (with-current-buffer b1 (setq romacs-browser-video--pending nil))
+        ;; Poll finishing during choose's initial snapshot RPC sees reserved token; failure/newer token safe.
+        (let ((newer (list p1 cur-url 9)))
+          (setq on-rpc (lambda ()
+                         (with-current-buffer b1
+                           (should romacs-browser-video--pending)
+                           (romacs-browser-video--maybe-auto-start p1 "media.example" cur-snap))
+                         (error "RPC failed")))
+          (with-current-buffer b1
+            (should-error (romacs-browser-video-choose) :type 'user-error)
+            (should-not romacs-browser-video--pending)
+            (should-not starts))
+          (setq on-rpc (lambda ()
+                         (with-current-buffer b1 (setq romacs-browser-video--pending newer))
+                         (error "RPC failed")))
+          (with-current-buffer b1
+            (should-error (romacs-browser-video-choose) :type 'user-error)
+            (should (eq romacs-browser-video--pending newer))
+            (setq romacs-browser-video--pending nil)))
         (setq on-rpc nil)
         ;; Failure surfaces once (sanitized) and never relaunches for same document.
         (setq fail t msgs nil)
