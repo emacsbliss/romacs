@@ -392,7 +392,26 @@
               (funcall cb '((:id "720" :label "720p")))))
           (should (= (length starts) 4))
           (romacs-browser-video--poll-buffer b1)
-          (should (= (length starts) 4)))
+          (should (= (length starts) 4))
+          ;; Choosing Page while A plays, then playback switches to B during probe, must NOT mark B attempted.
+          (setq cur-url "https://media.example/5"
+                cur-snap (list :url cur-url :document 1
+                               :sources [(:frame "f1" :url "https://cdn.example/a5.m3u8" :kind "hls")]
+                               :playing [(:frame "f1" :url "blob:https://media.example/5a" :main t)]))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_p col &rest _)
+                       (or (cl-find-if (lambda (s) (string-search "Page" s)) (mapcar #'car col)) (caar col))))
+                    ((symbol-function 'romacs-browser-video-formats) (lambda (_u fn &optional _r) (setq cb fn))))
+            (with-current-buffer b1
+              (romacs-browser-video-choose)
+              (setq cur-snap (list :url cur-url :document 1
+                                   :sources [(:frame "f1" :url "https://cdn.example/b5.m3u8" :kind "hls")]
+                                   :playing [(:frame "f1" :url "blob:https://media.example/5b" :main t)]))
+              (funcall cb '((:id "720" :label "720p")))))
+          (should (= (length starts) 5))
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length starts) 6))
+          (should (equal (nth 1 (car starts)) "https://cdn.example/b5.m3u8")))
         (setq cur-url "https://media.example/1"
               cur-snap (list :url cur-url :document 1
                              :sources [(:frame "f1" :url "https://cdn.example/a.m3u8" :kind "hls")]

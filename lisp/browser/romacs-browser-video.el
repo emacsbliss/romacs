@@ -383,8 +383,8 @@ embedded player frame and current page extractors."
         (when-let* ((live (romacs-browser-video--live-state page expected-url expected-doc)))
           (cons live fresh))))))
 
-(defun romacs-browser-video--on-formats (buf token source formats)
-  "Handle async FORMATS reply for BUF's pending choice TOKEN and SOURCE."
+(defun romacs-browser-video--on-formats (buf token source assoc-url formats)
+  "Handle async FORMATS reply for BUF's TOKEN, SOURCE, and ASSOC-URL."
   (when (buffer-live-p buf)
     (with-current-buffer buf
       (when (eq romacs-browser-video--pending token)
@@ -398,7 +398,7 @@ embedded player frame and current page extractors."
                                 ((eq romacs-browser-video--pending token))
                                 (now (romacs-browser-video--same-document-p page snap-url snap-doc source))
                                 ((eq romacs-browser-video--pending token)))
-                      (when-let* ((assoc-url (romacs-browser-video--associated-playing-url source (cdr now))))
+                      (when (and assoc-url (equal assoc-url (romacs-browser-video--associated-playing-url source (cdr now))))
                         (romacs-browser-video--mark-attempted page snap-doc assoc-url))
                       (romacs-browser-video--start-source page snap-doc source (plist-get (car now) :title) (cdr picked))
                       (message "%s" (propertize "Started video download" 'face 'romacs-browser-video-status)))
@@ -436,17 +436,19 @@ embedded player frame and current page extractors."
           (setcar (cddr token) snap-doc)
           (unless candidates (user-error "No video sources found on this page"))
           (let* ((prompted (> (length candidates) 1))
-                 (selected (if prompted (romacs-browser-video--pick-source candidates) (car candidates))))
-            (unless (and (eq romacs-browser-video--pending token)
-                         (if prompted
-                             (romacs-browser-video--same-document-p page snap-url snap-doc selected)
-                           (romacs-browser-video--live-state page snap-url snap-doc))
-                         (eq romacs-browser-video--pending token))
+                 (selected (if prompted (romacs-browser-video--pick-source candidates) (car candidates)))
+                 (checked (and (eq romacs-browser-video--pending token)
+                               (if prompted
+                                   (romacs-browser-video--same-document-p page snap-url snap-doc selected)
+                                 (and (romacs-browser-video--live-state page snap-url snap-doc)
+                                      (cons nil snap)))))
+                 (assoc-url (and checked (romacs-browser-video--associated-playing-url selected (cdr checked)))))
+            (unless (and checked (eq romacs-browser-video--pending token))
               (user-error "Page changed while choosing video source"))
             (setq handed-off t)
             (message "Loading video formats...")
             (romacs-browser-video--probe-formats
-             selected (lambda (formats) (romacs-browser-video--on-formats buf token selected formats)))))
+             selected (lambda (formats) (romacs-browser-video--on-formats buf token selected assoc-url formats)))))
       (unless handed-off
         (when (buffer-live-p buf)
           (with-current-buffer buf
