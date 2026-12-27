@@ -238,6 +238,27 @@ menu too; the way back is the row above."
 
 ;;; Filters
 
+(ert-deftest romacs-mail-seen-viewer-keeps-its-place-among-unread-replies ()
+  "Step from the opened reply even after reading it hides its row."
+  (romacs-mail-seen-tests--eight t
+    (let ((names (mapcar #'romacs-mail-identity-tests--name '("m101" "m102" "m103" "m104"))))
+      (romacs-mail-tag-named (romacs-mail-names-terms names) '("unread") nil))
+    (should (romacs-mail-e2e--wait
+             (lambda () (= 4 (seq-count #'romacs-mail-tree--unread-p romacs-mail-tree--rows)))))
+    (romacs-mail-tree-filter "tag:unread")
+    (romacs-mail-place-tests--go "m102")
+    (pcase-dolist (`(,key ,mail) '(("RET" "m102") ("n" "m103") ("x" "m104") ("p" "m101")))
+      (should-not (romacs-mail-place-tests--type key))
+      (let ((id (romacs-mail-identity-tests--name mail)))
+        (should (equal id (buffer-local-value 'romacs-mail-show--message-id (window-buffer))))
+        (should (romacs-mail-e2e--wait
+                 (lambda () (with-current-buffer buffer (not (gethash id romacs-mail-tree--index))))))))
+    (should (equal '("m103") (romacs-mail-identity-tests--tagged "archived")))
+    (should (zerop (length (buffer-local-value 'romacs-mail-tree--visible buffer))))
+    (should-not (romacs-mail-place-tests--type "x"))
+    (should (eq buffer (window-buffer)))
+    (should (equal '("m101" "m103") (romacs-mail-identity-tests--tagged "archived")))))
+
 (ert-deftest romacs-mail-seen-a-filter-that-failed-gives-no-leave ()
   "Its mail goes while the filter is asked, then the daemon does."
   (dolist (view '(tree list))

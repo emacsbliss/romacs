@@ -229,19 +229,34 @@ A command acts on `romacs-list-row', which is none while rows are to come."
       (user-error "No message on this line")))
 
 (defun romacs-mail-tree--visible-index (&optional id)
-  "Return the visible index of message ID, falling back to the row at point."
-  (or (and id romacs-mail-tree--index (gethash id romacs-mail-tree--index))
-      (gethash (gethash "id" (romacs-mail-tree--row-at-point)) romacs-mail-tree--index)
-      (user-error "No message on this line")))
+  "Return the visible index of ID, or nil if hidden.  Without ID use point."
+  (if id
+      (and romacs-mail-tree--index (gethash id romacs-mail-tree--index))
+    (or (gethash (gethash "id" (romacs-mail-tree--row-at-point)) romacs-mail-tree--index)
+        (user-error "No message on this line"))))
 
 (defun romacs-mail-tree--matching-p (row)
   "Return non-nil when ROW shows as a match, not only as context."
   (not (gethash (gethash "id" row) romacs-mail-tree--context)))
 
+(defun romacs-mail-tree--match-from-hidden (rows row step index context)
+  "From hidden ROW in ROWS, go STEP to the next visible match.
+Return its position in INDEX, skipping messages shown only as CONTEXT."
+  (when-let* ((from (seq-position rows row #'eq))
+              (match (lambda (candidate)
+                       (let ((id (gethash "id" candidate)))
+                         (and (gethash id index) (not (gethash id context))))))
+              (next (romacs-mail-tree--find rows from step match)))
+    (gethash (gethash "id" (aref rows next)) index)))
+
 (defun romacs-mail-tree--matching-index (step &optional id)
-  "Find the next match going STEP from message ID or the row at point."
-  (romacs-mail-tree--find romacs-mail-tree--visible (romacs-mail-tree--visible-index id)
-                          step #'romacs-mail-tree--matching-p))
+  "Find the next match going STEP from ID, even if hidden.
+Use point only when ID is omitted."
+  (if-let* ((from (romacs-mail-tree--visible-index id)))
+      (romacs-mail-tree--find romacs-mail-tree--visible from step #'romacs-mail-tree--matching-p)
+    (when-let* ((row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
+      (romacs-mail-tree--match-from-hidden romacs-mail-tree--rows row step
+                                           romacs-mail-tree--index romacs-mail-tree--context))))
 
 (defun romacs-mail-tree--first-row (visible)
   "Index in VISIBLE of the newest search match, keeping reply order on ties.
