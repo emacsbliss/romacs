@@ -1,4 +1,4 @@
-//! A persistent treap of items that each cover a length of text.
+//! A persistent randomized search tree of items that each cover a length of text.
 //!
 //! Nodes are shared through `Arc`: cloning a tree is O(1), and a write
 //! copies only the nodes on its path (`Arc::make_mut`), so a snapshot taken
@@ -14,7 +14,7 @@ use crate::live::Seen;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Length-bearing summary cached at each treap node (zero bounds on holders).
+/// Length-bearing summary cached at each tree node (zero bounds on holders).
 pub(crate) trait Summary {
     fn len(&self) -> usize;
 }
@@ -77,7 +77,6 @@ where
 
 struct Node<T: Summarized> {
     item: T,
-    prio: u32,
     summary: T::Summary,
     count: usize,
     left: Link<T>,
@@ -91,7 +90,6 @@ where
     fn clone(&self) -> Self {
         Self {
             item: self.item.clone(),
-            prio: self.prio,
             summary: self.summary.clone(),
             count: self.count,
             left: self.left.clone(),
@@ -136,21 +134,28 @@ where
     }
 }
 
-fn single<T: Item>(item: T, prio: u32) -> Arc<Node<T>>
+fn node<T: Item>(item: T, left: Link<T>, right: Link<T>) -> Arc<Node<T>>
 where
     T::Summary: MonoidSummary,
 {
-    let summary = item.summary();
-    Arc::new(Node {
-        item,
-        prio,
-        summary,
-        count: 1,
-        left: None,
-        right: None,
-    })
+    let mut n = Node { summary: item.summary(), item, count: 1, left, right };
+    if n.left.is_some() || n.right.is_some() {
+        n.fix();
+    }
+    Arc::new(n)
 }
 
+fn single<T: Item>(item: T) -> Arc<Node<T>>
+where
+    T::Summary: MonoidSummary,
+{
+    node(item, None, None)
+}
+
+/// Choose a root in proportion to the number of items on each side
+/// (Martínez and Roura). Draw anew at each join, even when both inputs
+/// share the very same nodes. Stored priorities made repeated copies tie
+/// forever, turning ordinary appends of a propertized string into a spine.
 fn merge<T: Item>(a: Link<T>, b: Link<T>) -> Link<T>
 where
     T::Summary: MonoidSummary,
@@ -159,7 +164,7 @@ where
         (None, b) => b,
         (a, None) => a,
         (Some(mut a), Some(mut b)) => {
-            if a.prio >= b.prio {
+            if rank(a.count + b.count) < a.count {
                 let n = Arc::make_mut(&mut a);
                 n.right = merge(n.right.take(), Some(b));
                 n.fix();
@@ -174,15 +179,15 @@ where
     }
 }
 
-/// The process's priority stream. Every node takes the next one, whatever
-/// tree it is made for: a per-tree seed gave each fresh one-run tree the
-/// same first priority, and appending those built a spine.
-static NEXT_PRIO: AtomicU32 = AtomicU32::new(1);
+static NEXT_DRAW: AtomicU32 = AtomicU32::new(1);
 
 const PRIORITY_STEP: u32 = 0x9E37_79B9;
 
-fn next_prio() -> u32 {
-    mix_priority(NEXT_PRIO.fetch_add(PRIORITY_STEP, Ordering::Relaxed))
+/// Scale the high word into 0..n. A buffer holds fewer than 2^32 bytes
+/// and every item occupies at least one.
+fn rank(n: usize) -> usize {
+    let draw = mix_priority(NEXT_DRAW.fetch_add(PRIORITY_STEP, Ordering::Relaxed));
+    usize::try_from((u64::from(draw) * n as u64) >> 32).expect("high word")
 }
 
 /// The anchor and overlay trees recompute each priority from its arena slot.
@@ -197,17 +202,8 @@ fn mix_priority(n: u32) -> u32 {
     x ^ (x >> 15)
 }
 
-/// LINK cut at AT, an item AT falls inside cut too: its second half heads the
-/// right tree with `SPLIT_PRIO`, merged in at the top. Hung where the cut was,
-/// under a lower priority, it broke the heap order, and edits made a spine.
-fn split_with_prio<T: Item>(link: Link<T>, at: usize, split_prio: u32) -> (Link<T>, Link<T>)
-where
-    T::Summary: MonoidSummary,
-{
-    let (a, b, cut) = split_apart(link, at);
-    (a, if let Some(y) = cut { merge(Some(single(y, split_prio)), b) } else { b })
-}
-
+/// Keep the initial part of a divided item in place. Its other half is
+/// a new item, so it must compete for the root of the entire right tree.
 fn split_apart<T: Item>(link: Link<T>, at: usize) -> (Link<T>, Link<T>, Option<T>)
 where
     T::Summary: MonoidSummary,
@@ -238,42 +234,43 @@ where
     }
 }
 
-/// Replace `at..at+len` strictly inside a single existing item (`run.start < at && at + len < run.end`),
-/// touching only the tiny subtree where `p1.max(p2)` lands and updating ancestors in O(1) each.
-#[expect(clippy::too_many_arguments, reason = "Internal treap recursion carrying pre-rolled priorities")]
+/// Replacing a strict interior adds two items: NOW and the tail. Each
+/// has one chance in n+2 to take the root. If neither does, only descend
+/// towards AT and extend the summaries of the unchanged ancestors.
 fn insert_interior<T: Item>(
     link: &mut Link<T>,
     at: usize,
-    len: usize,
     now: T,
-    p1: u32,
-    p2: u32,
     shrink: &impl Fn(&mut T),
     update: &impl Fn(&mut T::Summary),
 ) where
     T::Summary: MonoidSummary,
 {
-    let Some(node) = link.as_mut() else { return };
-    if node.prio < p1.max(p2) {
-        let (left, mut rest) = split_with_prio(link.take(), at, p2);
-        shrink_first(&mut rest, -len.cast_signed(), shrink);
-        let with_now = merge(Some(single(now, p1)), rest);
-        *link = merge(left, with_now);
+    let Some(root) = link.as_mut() else { return };
+    let choice = rank(root.count + 2);
+    if choice < 2 {
+        let (left, right, cut) = split_apart(link.take(), at);
+        let mut tail = cut.expect("strictly inside an item");
+        shrink(&mut tail);
+        *link = Some(if choice == 0 {
+            node(now, left, merge(Some(single(tail)), right))
+        } else {
+            node(tail, merge(left, Some(single(now))), right)
+        });
         return;
     }
-    let n = Arc::make_mut(node);
+    let n = Arc::make_mut(root);
     let before = total(n.left.as_ref());
     let item_bytes = item_len(n);
     if at < before {
-        insert_interior(&mut n.left, at, len, now, p1, p2, shrink, update);
+        insert_interior(&mut n.left, at, now, shrink, update);
     } else if at >= before + item_bytes {
-        insert_interior(&mut n.right, at - before - item_bytes, len, now, p1, p2, shrink, update);
+        insert_interior(&mut n.right, at - before - item_bytes, now, shrink, update);
     } else {
         let (left_part, mut tail) = n.item.split(at - before);
         shrink(&mut tail);
         n.item = left_part;
-        let pair = merge(Some(single(now, p1)), Some(single(tail, p2)));
-        n.right = merge(pair, n.right.take());
+        n.right = merge(merge(Some(single(now)), Some(single(tail))), n.right.take());
     }
     n.count += 2;
     update(&mut n.summary);
@@ -302,43 +299,6 @@ where
     };
     if edited { bump(n); }
     edited
-}
-
-/// Adjust ONLY the length of the leftmost item in place without calling `fix()`.
-fn shrink_first<T: Item>(link: &mut Link<T>, delta: isize, f: impl FnOnce(&mut T))
-where
-    T::Summary: MonoidSummary,
-{
-    let Some(node) = link.as_mut() else { return };
-    let n = Arc::make_mut(node);
-    if n.left.is_some() {
-        shrink_first(&mut n.left, delta, f);
-    } else {
-        f(&mut n.item);
-    }
-    n.summary.add_len(delta);
-}
-
-struct BuildNode<T: Summarized> {
-    item: T,
-    prio: u32,
-    left: Link<T>,
-}
-
-fn finish_node<T: Item>(b: BuildNode<T>, right: Link<T>) -> Arc<Node<T>>
-where
-    T::Summary: MonoidSummary,
-{
-    let mut node = Node {
-        summary: b.item.summary(),
-        item: b.item,
-        prio: b.prio,
-        count: 1,
-        left: b.left,
-        right,
-    };
-    node.fix();
-    Arc::new(node)
 }
 
 #[cfg(test)]
@@ -570,29 +530,31 @@ where
         walk_new(self.root.as_ref(), seen, f);
     }
 
-    /// A tree of ITEMS in order, built in O(k) via a Cartesian stack with
-    /// fresh priorities for every node.
+    /// Choose a uniform root for each subtree and consume the items in
+    /// order, in O(n). Only an iterator of unknown length needs staging.
     pub(crate) fn from_items(items: impl IntoIterator<Item = T>) -> Self {
-        let mut stack: Vec<BuildNode<T>> = Vec::new();
-        for item in items {
-            let prio = next_prio();
-            let mut last: Link<T> = None;
-            while stack.last().is_some_and(|top| top.prio < prio) {
-                if let Some(top) = stack.pop() {
-                    last = Some(finish_node(top, last));
-                }
-            }
-            stack.push(BuildNode {
-                item,
-                prio,
-                left: last,
-            });
+        let mut items = items.into_iter();
+        let (n, upper) = items.size_hint();
+        if upper == Some(n) {
+            Self::build(&mut items, n)
+        } else {
+            let staged = items.collect::<Vec<_>>();
+            let len = staged.len();
+            Self::build(&mut staged.into_iter(), len)
         }
-        let mut root: Link<T> = None;
-        while let Some(top) = stack.pop() {
-            root = Some(finish_node(top, root));
-        }
-        Self { root }
+    }
+
+    fn build(items: &mut impl Iterator<Item = T>, n: usize) -> Self {
+        if n == 0 { return Self::default(); }
+        let before = if n == 1 { 0 } else { rank(n) };
+        let left = Self::build(items, before);
+        let item = items.next().expect("item count");
+        let right = Self::build(items, n - before - 1);
+        Self::rooted(left, item, right)
+    }
+
+    pub(crate) fn rooted(left: Self, item: T, right: Self) -> Self {
+        Self { root: Some(node(item, left.root, right.root)) }
     }
 
     pub(crate) fn summary(&self) -> T::Summary {
@@ -610,33 +572,32 @@ where
         depth(self.root.as_ref())
     }
 
-    /// Append ITEM with a fresh priority.
+    /// Append ITEM.
     pub(crate) fn push(&mut self, item: T) {
-        self.root = merge(self.root.take(), Some(single(item, next_prio())));
+        self.root = merge(self.root.take(), Some(single(item)));
     }
 
-    /// Prepend ITEM with a fresh priority.
+    /// Prepend ITEM.
     pub(crate) fn push_front(&mut self, item: T) {
-        self.root = merge(Some(single(item, next_prio())), self.root.take());
+        self.root = merge(Some(single(item)), self.root.take());
     }
 
-    /// Replace `at..at+len` strictly inside one existing item with NOW.
+    /// Replace `now.item_len()` bytes at AT strictly inside one existing item with NOW.
     pub(crate) fn insert_interior(
         &mut self,
         at: usize,
-        len: usize,
         now: T,
         shrink: impl Fn(&mut T),
         update: impl Fn(&mut T::Summary),
     ) {
-        insert_interior(&mut self.root, at, len, now, next_prio(), next_prio(), &shrink, &update);
+        insert_interior(&mut self.root, at, now, &shrink, &update);
     }
 
     /// The tree cut at AT: this keeps what is before AT, the result the rest.
     pub(crate) fn split_off(&mut self, at: usize) -> Self {
-        let (a, b) = split_with_prio(self.root.take(), at, next_prio());
-        self.root = a;
-        Self { root: b }
+        let (left, right, cut) = split_apart(self.root.take(), at);
+        self.root = left;
+        Self { root: merge(cut.map(single), right) }
     }
 
     /// Append OTHER after this tree.

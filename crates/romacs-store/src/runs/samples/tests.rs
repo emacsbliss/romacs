@@ -264,20 +264,25 @@ fn check_masks(runs: &Runs<PropSet<V>>) {
 
 #[test]
 fn uneven_left_child_keeps_internal_and_boundary_changes() {
-    // Order singleton priorities so the left child's root precedes its last run.
-    let mut nodes = [8; 3].map(|len| Runs::new(len, PropSet::default()));
-    nodes.sort_by_key(|r| r.tree.branch().expect("singleton").id());
-    let [mut last, mut left, mut root] = nodes;
-    left.put_props(0..8, &[(FACE, V::N(1), Typed::None), (FONT, V::Nil, Typed::None)]);
-    last.put_props(0..8, &[(FACE, V::N(2), Typed::None), (FONT, V::Nil, Typed::None)]);
-    root.put_props(0..8, &[(FACE, V::N(1), Typed::None)]);
-    left.join(last);
-    left.join(root);
+    use crate::runs::Run;
+    use crate::tree::Tree;
+
+    // The left child's root precedes its last run.
+    let run = |n| Run { len: 8, value: PropSet::from_pairs(&[
+        (FACE, V::N(n), Typed::None), (FONT, V::Nil, Typed::None),
+    ]) };
+    let root = Run { len: 8, value: PropSet::default().put(FACE, &V::N(1), &Typed::None) };
+    let child = Tree::rooted(Tree::default(), run(1), Tree::from_items([run(2)]));
+    let left = Runs { tree: Tree::rooted(child, root, Tree::default()) };
     let top = left.tree.branch().expect("three runs");
     let child = top.children().next().expect("left subtree");
     assert_eq!(child.count(), 2);
     assert_eq!(pair(&child.item().value), [Some(&V::N(1)), Some(&V::Nil)]);
     check_masks(&left);
+}
+
+fn expanded(runs: &Runs<PropSet<V>>) -> Vec<PropSet<V>> {
+    runs.runs().flat_map(|(n, set)| std::iter::repeat_n(set.clone(), n)).collect()
 }
 
 #[test]
@@ -288,20 +293,27 @@ fn random_edits_and_snapshots_match_adjacent_masks_and_linear_search() {
         usize::try_from(seed >> 40).expect("24 bits") % n
     };
     let mut runs = Runs::new(2048, PropSet::default().put(FACE, &V::N(0), &Typed::None));
+    let shared = striped(2);
     for step in 0..96 {
         let snapshot = runs.clone();
         let before: Vec<_> = runs.runs().map(|(n, set)| (n, set.clone())).collect();
         let start = 1 + pick(runs.len() - 33);
         let range = start..start + 1 + pick(32);
         let key = [FACE, FONT, TAG][pick(3)];
-        match step % 4 {
+        match step % 5 {
             0 => { runs.put_props(range, &[(key, V::Nil, Typed::None)]); }
             1 => {
                 let set = PropSet::default().put(key, &V::N(step), &Typed::None);
                 runs.splice(range, Runs::new(1 + pick(48), set));
             }
             2 => { runs.remove_props(range, &[key]); }
-            _ => check_masks(&runs.remove(range)),
+            3 => check_masks(&runs.remove(range)),
+            _ => {
+                let mut expected = expanded(&runs);
+                expected.splice(range.clone(), expanded(&shared));
+                runs.splice(range, shared.clone());
+                assert_eq!(expanded(&runs), expected);
+            }
         }
         check_masks(&runs);
         check_masks(&snapshot);
@@ -326,12 +338,12 @@ fn a_smaller_version_with_a_retained_snapshot_is_cached_after_one_read() {
     let len = runs.len();
     check(&mut reader, &runs, 0..len);
     let snapshot = runs.clone();
-    // Delete at the end opposite the root item, keeping its priority.
+    // Delete at the end opposite the root item, keeping its value.
     let root = runs.tree.branch().unwrap();
     let at_front = std::ptr::eq(&raw const root.item().value, runs.at(0).unwrap().0);
-    let id = root.id();
+    let value = root.item().value.clone();
     drop(runs.remove(if at_front { len - 128..len } else { 0..128 }));
-    assert_eq!(runs.tree.branch().unwrap().id(), id);
+    assert!(crate::runs::Masked::same_repr(&runs.tree.branch().unwrap().item().value, &value));
     check(&mut reader, &runs, 0..runs.len());
     assert_eq!(reader.in_range(&runs, 0..runs.len(), KEYS, &mut 0).unwrap().len(), 2);
     assert_eq!(snapshot.len(), len);

@@ -1,7 +1,7 @@
 //! Exact raw property inputs for a region. Weak references to fixed-size
 //! run nodes let the property arrays go when their last owner drops.
 
-use super::{Run, Runs};
+use super::{Masked, Run, Runs};
 use crate::props::{Key, PropSet, Value, key_is_exact_bit, keys_mask};
 use crate::tree::{Branch, Cover, WeakBranch};
 use rustc_hash::FxHashMap;
@@ -9,7 +9,7 @@ use std::ops::Range;
 
 const LIMIT: usize = 16;
 const MIN_RUNS: usize = 32;
-const SLOTS: u32 = 8192;
+const SLOTS: u64 = 8192;
 
 type Part<'a, V> = Branch<'a, Run<PropSet<V>>>;
 type WeakPart<V> = WeakBranch<Run<PropSet<V>>>;
@@ -20,7 +20,7 @@ struct Entry<V> {
     nodes: Box<[WeakPart<V>]>,
 }
 
-type Entries<V> = FxHashMap<u32, Entry<V>>;
+type Entries<V> = FxHashMap<u64, Entry<V>>;
 
 /// Disposable evidence for a reader of property runs. Neither a mapped
 /// face nor a property value survives a query. An empty reader allocates
@@ -70,8 +70,9 @@ impl<V: Value, F: FnMut() -> bool> Query<'_, V, F> {
     fn visit(&mut self, into: &mut Inputs<V>, node: &Part<'_, V>) -> Option<()> {
         if node.summary().changed_mask & keys_mask(&into.keys) == 0 { return into.add(node); }
         if node.count() < MIN_RUNS { return self.collect(into, node); }
-        // The priority selects a slot. Only the exact allocation is a hit.
-        let slot = node.id() % SLOTS;
+        // Spread aligned addresses across the slots. Only a live weak
+        // reference to this exact allocation is a hit.
+        let slot = node.allocation_hash() % SLOTS;
         if let Some(entry) = self.cache.0.as_ref().and_then(|c| c.get(&slot))
             && entry.keys == into.keys && entry.branch.matches(node) {
             // The matching root owns every representative, even after a shift.
@@ -82,10 +83,11 @@ impl<V: Value, F: FnMut() -> bool> Query<'_, V, F> {
         // A later small subtree must not evict a large sibling. After a
         // change along the opposite spine that sibling may be needed whole.
         let cache = self.cache.0.get_or_insert_with(Box::default);
-        // A shorter revision of the same root can replace a snapshot.
-        // Equal priorities allow eviction, never a cache hit.
-        let prior = cache.get(&slot).and_then(|old| old.branch.priority_and_count());
-        if prior.is_none_or(|(id, count)| id == node.id() || count <= node.count()) {
+        // A shorter revision with the same root value can replace a snapshot.
+        let larger = cache.get(&slot).and_then(|old| old.branch.visit(|prior| {
+            (prior.count() > node.count() && !prior.item().value.same_repr(&node.item().value)).then_some(())
+        }));
+        if larger.is_none() {
             let nodes = here.sets.iter().map(|(_, rep)| rep.clone()).collect();
             cache.insert(slot, Entry { branch: node.weak(), keys: here.keys, nodes });
         }

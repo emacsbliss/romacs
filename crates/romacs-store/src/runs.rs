@@ -1,4 +1,4 @@
-//! A run-length map from byte ranges to values, on the persistent treap.
+//! A run-length map from byte ranges to values, on the persistent tree.
 //!
 //! Adjacent runs always hold different values (`==`), so a run boundary is a
 //! change: `next_change` is GNU's `next-property-change` over these runs.
@@ -196,7 +196,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
     }
 
     /// Build `Runs` directly from non-empty, already-coalesced `(length, value)`
-    /// runs in O(k) without an intermediate `Vec` or redundant `same_order` pass.
+    /// runs in O(k). Exact-size iterators need no intermediate `Vec`.
     pub fn from_coalesced(runs: impl IntoIterator<Item = (usize, V)>) -> Self {
         Self {
             tree: Tree::from_items(runs.into_iter().map(|(len, value)| {
@@ -291,7 +291,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
 
     /// Slice RANGE into a new `Runs`. Single-run and short slices build fresh
     /// nodes (sharing `V` only) so extracting substrings never pins the
-    /// buffer's treap nodes onto COW paths.
+    /// buffer's tree nodes onto COW paths.
     #[must_use]
     pub fn slice(&self, range: Range<usize>) -> Self {
         if range.is_empty() { return Self::default(); }
@@ -392,7 +392,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
             }
             if changed && !at_start && !at_end {
                 let add_mask = now.mask();
-                self.tree.insert_interior(range.start, len, Run { len, value: now }, |r| r.len -= len, |s| {
+                self.tree.insert_interior(range.start, Run { len, value: now }, |r| r.len -= len, |s| {
                     s.mask |= add_mask;
                     s.changed_mask |= diff_bits;
                 });
@@ -596,5 +596,54 @@ mod tests {
         }
         assert_eq!((r.len(), r.count()), (n, n));
         assert!(r.tree.depth() < 80, "depth {}", r.tree.depth());
+    }
+
+    #[test]
+    fn reusing_string_runs_stays_shallow_through_insertions_and_deletions() {
+        let unit = Runs::from_runs([(1, 'a'), (1, 'b')]);
+        let letters = [Runs::new(1, 'a'), Runs::new(1, 'b')];
+        let mut seed = 55_u64;
+        let mut pick = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 40).expect("24 bits") % n
+        };
+        let mut repeated = unit.clone();
+        let mut alternating = unit.clone();
+        let mut doubled = unit.clone();
+        let mut middle = unit.clone();
+        let mut scattered = unit.clone();
+        for i in 1_usize..4096 {
+            repeated.insert_runs(repeated.len(), unit.clone());
+            for letter in &letters {
+                alternating.insert_runs(alternating.len(), letter.clone());
+            }
+            if i.is_power_of_two() {
+                doubled.join(doubled.clone());
+            }
+            middle.insert_runs(2 * (i / 2), unit.clone());
+            scattered.insert_runs(2 * pick(i + 1), unit.clone());
+            if (i + 1).is_power_of_two() {
+                for tree in [&repeated, &alternating, &doubled, &middle, &scattered] {
+                    assert_eq!(tree.count(), 2 * (i + 1));
+                    check_depth(tree);
+                }
+            }
+        }
+        let snapshot = scattered.clone();
+        for i in (2..=4096).rev() {
+            let at = 2 * pick(i);
+            assert_eq!(flat(&scattered.remove(at..at + 2)), flat(&unit));
+            if (i - 1).is_power_of_two() {
+                check_depth(&scattered);
+            }
+        }
+        assert_eq!(flat(&scattered), flat(&unit));
+        assert!(snapshot.runs().eq([(1, &'a'), (1, &'b')].into_iter().cycle().take(8192)));
+    }
+
+    fn check_depth(runs: &Runs<char>) {
+        let depth = runs.tree.depth();
+        let count = runs.count();
+        assert!(depth <= 6 * count.ilog2() as usize, "depth {depth} for {count} runs");
     }
 }
