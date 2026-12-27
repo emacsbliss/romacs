@@ -20,7 +20,7 @@ fn paint(engine: &mut LayoutEngine, frame: &FrameSnapshot, presentation: u64) ->
 /// Plain, multilingual and emoji text in window 1.
 fn multilingual() -> WindowSnapshot {
     let mut window = snapshot(&mut Rng(5), 1);
-    window.text = TextSlice { utf8: "ascii Ж 漢字 \u{2764}\u{FE0F} שלום".into(), face_runs: vec![], raw: vec![], extends: vec![] };
+    window.text = TextSlice { utf8: "ascii Ж 漢字 \u{2764}\u{FE0F} שלום".into(), face_runs: vec![], raw: vec![], extends: vec![] }.into();
     (window.start_byte, window.point_byte, window.line_numbers) = (0, 0, None);
     (window.stretches, window.images, window.wrap_flips) = (vec![], vec![], vec![]);
     window

@@ -176,6 +176,8 @@ fn configure_connection(conn: &Connection, writable: bool) -> Result<(), MailErr
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     conn.pragma_update(None, "cache_size", -65_536)?;
+    // Before `query_only`, which refuses even a temporary table.
+    conn.execute_batch(crate::db::spelling::WORDS)?;
     if writable {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;

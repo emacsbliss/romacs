@@ -59,7 +59,7 @@ fn malformed_snapshot_is_rejected() {
 fn tabs_stretch_to_tab_stops_and_controls_show_escapes() {
     let mut s = scene();
     s.tab_width = 4;
-    s.text = support::slice("a\tb\u{c}\u{85}\n\tc");
+    s.text = support::slice("a\tb\u{c}\u{85}\n\tc").into();
     let frame = romacs_layout::layout(&s, 1).unwrap();
     let shown: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char, x, y, .. } => Some((*char, *x, *y)),
@@ -76,7 +76,7 @@ fn tabs_stretch_to_tab_stops_and_controls_show_escapes() {
 fn rows_continue_and_truncate_as_gnu_without_fringes() {
     let mut s = scene();
     s.width = 120; // ten 12px columns
-    s.text = support::slice("abcdefghijkl\nxy");
+    s.text = support::slice("abcdefghijkl\nxy").into();
     let shown = |s: &WindowSnapshot| -> Vec<(char, f32, f32)> {
         romacs_layout::layout(s, 1).unwrap().glyph_list().iter().filter_map(|g| match g {
             FrameGlyph::Char { char, x, y, .. } => Some((*char, *x, *y)),
@@ -97,7 +97,7 @@ fn a_row_that_fits_exactly_is_not_truncated() {
     let mut s = scene();
     s.width = 120; // ten 12px columns: nine before the `$' column
     s.wrap = romacs_layout_input::LineWrap::Truncate;
-    s.text = support::slice("abcdefghi\nabcdefghij\nabcdefghi");
+    s.text = support::slice("abcdefghi\nabcdefghij\nabcdefghi").into();
     let rows = |snapshot: &WindowSnapshot| {
         let glyphs = romacs_layout::layout(snapshot, 1).unwrap().glyph_list();
         let mut rows = vec![String::new(); 3];
@@ -119,7 +119,7 @@ fn a_row_that_fits_exactly_is_not_truncated() {
 fn a_window_start_on_a_continuation_row_keeps_the_rows_above() {
     let mut s = scene();
     s.width = 120; // ten 12px columns: a row holds nine before its `\'
-    s.text = support::slice("abcdefghijkl\tz");
+    s.text = support::slice("abcdefghijkl\tz").into();
     let z = |s: &WindowSnapshot| romacs_layout::layout(s, 1).unwrap().glyph_list().iter().find_map(|g| match g {
         FrameGlyph::Char { char: 'z', x, y, .. } => Some((*x, *y)),
         _ => None,
@@ -138,7 +138,7 @@ fn a_window_start_on_a_continuation_row_keeps_the_rows_above() {
 fn stretches_paint_as_gnus_window_system_stretches() {
     use romacs_layout_input::{Stretch, StretchWidth};
     let mut snapshot = scene();
-    snapshot.text = support::slice("a b\nc d\n \nz");
+    snapshot.text = support::slice("a b\nc d\n \nz").into();
     snapshot.stretches = vec![
         Stretch { byte: 1, width: StretchWidth::Width { width: 30, zero_ok: true }, tree: None, rule: None },
         Stretch { byte: 5, width: StretchWidth::AlignTo(200, romacs_layout_input::AlignEdge::Left), tree: None, rule: None },
@@ -203,7 +203,7 @@ fn a_row_s_extend_face_paints_to_the_text_area_s_edge() {
     use romacs_layout_input::Extend;
     let mut snapshot = scene();
     snapshot.faces.push(Face { background: [0x20, 0x30, 0x40], ..snapshot.faces[0].clone() });
-    snapshot.text = TextSlice { extends: vec![Extend { byte: 2, face: FaceHandle(2) }], ..support::slice("ab\ncd\nef") };
+    snapshot.text = TextSlice { extends: vec![Extend { byte: 2, face: FaceHandle(2) }], ..support::slice("ab\ncd\nef") }.into();
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let stretches: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Stretch { x, y, width, bg, .. } => Some((*x, *y, *width, *bg)),
@@ -232,7 +232,7 @@ fn underlines_go_where_gnu_puts_them_and_a_band_s_face_fills_it() {
     snapshot.text = TextSlice {
         face_runs: vec![FaceRun { bytes: 0..1, face: FaceHandle(1) }, FaceRun { bytes: 1..2, face: FaceHandle(2) }],
         ..support::slice("ab")
-    };
+    }.into();
     snapshot.underline_rules = UnderlineRules { minimum_offset: 7, at_descent_line: false, use_position: false };
     snapshot.mode_line = Some(support::slice("x"));
     snapshot.mode_line_face = FaceHandle(3);
@@ -262,7 +262,7 @@ fn a_box_run_owns_its_edges_and_widens_its_row() {
     snapshot.text = TextSlice {
         face_runs: vec![FaceRun { bytes: 1..4, face: FaceHandle(1) }, FaceRun { bytes: 7..9, face: FaceHandle(2) }],
         ..support::slice("xabcy\nxdey")
-    };
+    }.into();
     let plain = { let mut s = snapshot.clone(); s.faces[1].decor = Decor::default(); s.faces[2].decor = Decor::default();
                   romacs_layout::layout(&s, 1).unwrap() };
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
@@ -318,7 +318,7 @@ fn a_boxed_run_shares_its_row_s_baseline_and_carries_over_rows() {
     use romacs_layout_input::{BoxLine, Decor, LineWrap};
     let mut snapshot = scene();
     snapshot.faces[1].decor = Decor { boxed: Some(BoxLine { vertical: 4, horizontal: 2, color: None, style: 1 }), ..Default::default() };
-    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 1..3, face: FaceHandle(1) }], ..support::slice("xab") };
+    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 1..3, face: FaceHandle(1) }], ..support::slice("xab") }.into();
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let chars: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char, x, baseline, width, box_vertical_edges, .. } => Some((*char, *x, *baseline, *width, *box_vertical_edges)), _ => None }).collect();
@@ -332,7 +332,7 @@ fn a_boxed_run_shares_its_row_s_baseline_and_carries_over_rows() {
     // A run wider than the row: its continued part opens no left edge.
     let cells = support::whole(400.0 / frame.char_width) as usize;
     let long = "b".repeat(cells + 4);
-    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..long.len(), face: FaceHandle(1) }], ..support::slice(long.clone()) };
+    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..long.len(), face: FaceHandle(1) }], ..support::slice(long.clone()) }.into();
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let lefts = frame.glyph_list().iter().filter(|g| matches!(g, FrameGlyph::Stretch { box_vertical_edges: BoxVerticalEdges::Left, .. })).count();
     assert_eq!(lefts, 1);
@@ -340,7 +340,7 @@ fn a_boxed_run_shares_its_row_s_baseline_and_carries_over_rows() {
     // to the next row.
     let word = "c".repeat(cells - 2);
     snapshot.wrap = LineWrap::Word;
-    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 2..2 + word.len(), face: FaceHandle(1) }], ..support::slice(format!("a {word}")) };
+    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 2..2 + word.len(), face: FaceHandle(1) }], ..support::slice(format!("a {word}")) }.into();
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let rows: std::collections::BTreeSet<_> = frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char: 'c', y, .. } => Some(support::coordinate(*y)), _ => None }).collect();
@@ -412,7 +412,7 @@ fn tabs_and_bands_keep_their_box_runs_whole() {
     let mut snapshot = scene();
     let boxed = |vertical, horizontal| Decor { boxed: Some(BoxLine { vertical, horizontal, color: None, style: 1 }), ..Default::default() };
     snapshot.faces[1].decor = boxed(2, -1);
-    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..3, face: FaceHandle(1) }], ..support::slice("a\tb") };
+    snapshot.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..3, face: FaceHandle(1) }], ..support::slice("a\tb") }.into();
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let lefts = frame.glyph_list().iter().filter(|g| matches!(g.box_vertical_edges(), Some(BoxVerticalEdges::Left | BoxVerticalEdges::Both))).count();
     assert_eq!(lefts, 1, "one run: {:?}", frame.glyph_list().iter().filter_map(FrameGlyph::box_vertical_edges).collect::<Vec<_>>());
@@ -430,7 +430,7 @@ fn tabs_and_bands_keep_their_box_runs_whole() {
     {
         use romacs_layout_input::{Stretch, StretchWidth};
         let mut zero = snapshot.clone();
-        zero.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..3, face: FaceHandle(1) }], ..support::slice("a b") };
+        zero.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..3, face: FaceHandle(1) }], ..support::slice("a b") }.into();
         zero.stretches = vec![Stretch { byte: 1, width: StretchWidth::Width { width: 0, zero_ok: true }, tree: None, rule: None }];
         let frame = romacs_layout::layout(&zero, 1).unwrap();
         assert!(!frame.glyph_list().iter().any(|g| matches!(g, FrameGlyph::Stretch { width, .. } if *width > 0.0 && *width < 2.0)));
@@ -469,7 +469,7 @@ fn tabs_and_bands_keep_their_box_runs_whole() {
 fn images_take_their_slots_on_the_rows_baseline() {
     use romacs_layout_input::InlineImage;
     let mut snapshot = scene();
-    snapshot.text = support::slice("a b\nc d\nz");
+    snapshot.text = support::slice("a b\nc d\nz").into();
     let image = InlineImage { byte: 1, image: 7, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 48, ascent: 40, descent: 10, body_x: 4, body_y: 5,
         source: (10, 0, 40, 40), full: (80, 40), relief: 2, relief_background: None };
     snapshot.images = vec![image, InlineImage { byte: 5, image: 0, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 30, ascent: 15, descent: 15, body_x: 0, body_y: 0,
@@ -517,7 +517,7 @@ fn a_surface_takes_its_slot_on_the_rows_baseline() {
     use romacs_display_protocol::{SurfaceFilter, SurfaceFit, SurfacePresentation};
     use romacs_layout_input::InlineImage;
     let mut snapshot = scene();
-    snapshot.text = support::slice("a b");
+    snapshot.text = support::slice("a b").into();
     let presentation = SurfacePresentation { fit: SurfaceFit::Contain, aspect: Some(4.0 / 3.0), filter: SurfaceFilter::Nearest };
     snapshot.images = vec![InlineImage { byte: 1, image: 0, surface: 9, presentation, width: 64, ascent: 48, descent: 0, body_x: 0,
         body_y: 0, source: (0, 0, 64, 48), full: (64, 48), relief: 0, relief_background: None }];
@@ -554,7 +554,7 @@ fn two_sizes_of_a_font_share_their_rows_baseline() {
         let mut s = scene();
         s.faces[1] = support::face("Liberation Mono", 14.0);
         let small = text.find('b').unwrap();
-        s.text = TextSlice { face_runs: vec![FaceRun { bytes: small..small + 1, face: FaceHandle(1) }], ..support::slice(text) };
+        s.text = TextSlice { face_runs: vec![FaceRun { bytes: small..small + 1, face: FaceHandle(1) }], ..support::slice(text) }.into();
         let frame = romacs_layout::LayoutEngine::new().unwrap().layout(&s, 1).unwrap();
         let baselines: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
             FrameGlyph::Char { char: 'a' | 'b', baseline, .. } => Some(Px(*baseline)),
@@ -594,7 +594,7 @@ fn an_escape_rises_as_its_face_whatever_else_the_window_shows() {
     snapshot.faces[0].decor = Decor { boxed: Some(BoxLine { vertical: 1, horizontal: 2, color: None, style: 1 }), ..Default::default() };
     let escape_heights = |text: &str, raw: usize| {
         let mut s = snapshot.clone();
-        s.text = TextSlice { raw: vec![raw], ..support::slice(text) };
+        s.text = TextSlice { raw: vec![raw], ..support::slice(text) }.into();
         romacs_layout::layout(&s, 1).unwrap().glyph_list().iter().filter_map(|g| match g {
             FrameGlyph::Char { char: '\\' | '3' | '5' | '1', height, ascent, .. } => Some((*height, *ascent)),
             _ => None,
@@ -639,7 +639,7 @@ fn tree_connector_spans_full_settled_row_height() {
             FaceRun { bytes: 1..5, face: FaceHandle(0) },
         ],
         ..support::slice("X a\nb")
-    };
+    }.into();
     let tree = TreeConnector {
         step_px: 12, lane: 1, parent: Some(0), cont: true, child: true,
         rails: 1, active_rails: 0, active_branch: false,
@@ -675,7 +675,7 @@ fn rails_on_adjacent_lines_meet_without_a_gap() {
     use romacs_display_protocol::frame_glyphs::RuleStyle as Drawn;
     use romacs_layout_input::{RuleStyle, Stretch, StretchWidth};
     let mut s = scene();
-    s.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..9, face: FaceHandle(0) }], ..support::slice(" a\n b\n c\n") };
+    s.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..9, face: FaceHandle(0) }], ..support::slice(" a\n b\n c\n") }.into();
     let rail = |byte| Stretch { byte, width: StretchWidth::Width { width: 1, zero_ok: false }, tree: None, rule: Some(RuleStyle::Rail) };
     s.stretches = vec![rail(0), rail(3), rail(6)];
     let frame = romacs_layout::layout(&s, 1).unwrap();
@@ -697,7 +697,7 @@ fn a_ruled_stretch_carries_its_rule_into_the_frame() {
     use romacs_display_protocol::frame_glyphs::RuleStyle as Drawn;
     use romacs_layout_input::{RuleStyle, Stretch, StretchWidth};
     let mut s = scene();
-    s.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..6, face: FaceHandle(0) }], ..support::slice("a b c\n") };
+    s.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..6, face: FaceHandle(0) }], ..support::slice("a b c\n") }.into();
     s.stretches = vec![
         Stretch { byte: 1, width: StretchWidth::Width { width: 30, zero_ok: false }, tree: None, rule: Some(RuleStyle::Double) },
         Stretch { byte: 3, width: StretchWidth::AlignTo(200, romacs_layout_input::AlignEdge::Left), tree: None, rule: Some(RuleStyle::Dashed) },

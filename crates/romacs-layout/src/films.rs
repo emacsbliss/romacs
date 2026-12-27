@@ -97,7 +97,7 @@ pub(crate) mod tests {
     fn a_mark_taken_away_takes_its_film() {
         let mut engine = crate::test_fonts::engine();
         let mut window = snapshot(&mut Rng(5), 1);
-        window.text = romacs_layout_input::TextSlice { utf8: "head\nthe mark\ntail".into(), face_runs: vec![], raw: vec![], extends: vec![] };
+        window.text = romacs_layout_input::TextSlice { utf8: "head\nthe mark\ntail".into(), face_runs: vec![], raw: vec![], extends: vec![] }.into();
         (window.start_byte, window.point_byte) = (0, 0);
         (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
         window.films = marked(&window.text.utf8);

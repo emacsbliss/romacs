@@ -15,6 +15,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
+(require 'romacs-mail-view)
 (require 'romacs-desktop-view)
 (require 'romacs-page)
 (require 'romacs-quantity)

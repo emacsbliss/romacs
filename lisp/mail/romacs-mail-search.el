@@ -30,6 +30,7 @@
 (require 'romacs-mail-search-slot)
 (require 'romacs-mail-search-state)
 (require 'romacs-mail-search-typing)
+(require 'romacs-mail-view)
 (require 'romacs-working)
 (require 'romacs-rows)
 (require 'romacs-list-rows)
@@ -666,6 +667,7 @@ there are threads."
            (romacs-mail-search--show-preview typing))))
       (if (or filter (and base (buffer-live-p page) (romacs-mail-search-state-filter (buffer-local-value 'romacs-mail-search--state page))))
           (romacs-mail-search--run query (and base filter) t)
+        (romacs-mail-view-end-search)
         (romacs-mail-search--become (romacs-mail-search-state-dropped romacs-mail-search--state))
         (romacs-mail-search-typing-back typing t)))))
 

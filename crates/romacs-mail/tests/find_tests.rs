@@ -8,7 +8,7 @@ use romacs_mail::db::fast_index::{FastIndex, ThreadFacts};
 use romacs_mail::db::hits::{thread_hits, thread_matches};
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::message_id;
-use romacs_mail::db::schema::open_writer;
+use romacs_mail::db::schema::{open_reader, open_writer};
 use romacs_mail::db::search::{execute_count, execute_search, read_thread_page};
 use crate::support::apply_tags;
 use romacs_mail::db::thread_text;
@@ -278,7 +278,7 @@ fn hit_lines_read_files_without_holding_the_index() {
         let fi = Arc::clone(&fi);
         let index = dir.path().join("index.sqlite");
         std::thread::spawn(move || {
-            let conn = Connection::open(index).unwrap();
+            let conn = open_reader(&index).unwrap();
             thread_hits(&fi, &conn, &parse_query("seq").unwrap(), NOW, &[thread]).unwrap()
         })
     };

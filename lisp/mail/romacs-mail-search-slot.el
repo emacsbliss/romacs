@@ -15,6 +15,7 @@
 
 (require 'romacs-mail)
 (require 'romacs-mail-find)
+(require 'romacs-mail-view)
 
 (defvar-local romacs-mail-search--slot nil
   "(CONNECTION . NUMBER) of the slot the daemon keeps this list's rows in, or nil.")
@@ -56,7 +57,8 @@ unless that is LIST's own."
       (romacs-mail-search-slot--release slot))))
 
 (defun romacs-mail-search-slot-end ()
-  "Release this list's slot: it ends."
+  "Release this list's slot, and give up what it asked: it ends."
+  (romacs-mail-view-end-search)
   (romacs-mail-search-slot-set nil))
 
 (defun romacs-mail-search-slot-track ()

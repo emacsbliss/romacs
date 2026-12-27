@@ -31,6 +31,10 @@ pub enum Slice<'a> {
 /// Scratch `&mut Vec` sinks avoid steady-state allocations and keep the trait
 /// usable through `dyn LayoutHost`.
 pub trait TextView {
+    /// An unchanged publication with a direct mapping to this view, and
+    /// the view byte corresponding to its first byte. Only complete hard
+    /// lines can be reused. Other views always read their own inputs.
+    fn published(&self) -> Option<(&crate::WindowSnapshot, usize)> { None }
     /// Certify that the entire accessible hard line at AT needs no
     /// direction analysis or shaping under an LTR base.
     fn simple_ltr(&self, _at: usize) -> bool { false }

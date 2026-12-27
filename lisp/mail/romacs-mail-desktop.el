@@ -16,6 +16,7 @@
 
 (require 'cl-lib)
 (require 'romacs-mail)
+(require 'romacs-mail-point)
 (require 'romacs-desktop-view)
 (require 'romacs-list-rows)
 
