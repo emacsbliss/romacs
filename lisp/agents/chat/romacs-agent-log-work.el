@@ -773,7 +773,7 @@ which each has in both; those that go on are UNDER's."
   (cl-callf append (romacs-agent-log-work-unseen under) (romacs-agent-log-work-unseen above)))
 
 (defun romacs-agent-log-work--retell (work &optional done)
-  "Redraw WORK's outcome at completion DONE when joining pages, or after a late call."
+  "Redraw WORK's outcome at completion DONE as pages join, or after a late call."
   (let* ((told (seq-find (pcase-lambda (`(,start . ,_)) (eq (get-text-property start 'romacs-agent-log-entry) 'outcome))
                          (romacs-agent-log-work-shows work)))
          (rows (romacs-agent-log-tally-rows (romacs-agent-log-work-tally work) (expand-file-name default-directory))))
