@@ -1,7 +1,7 @@
 //! A client's searches, and those it no longer waits for, as with every key of
 //! one being typed: the writer stops at them, or never starts them.
 
-use super::{Answer, Client, SearchCmd, WriteCmd, answer, clock, limit, reply};
+use super::{Answer, Client, SearchCmd, WriteCmd, answer, clock, limit, reply, unfinished};
 use crate::db::search::{count_direct, seen_by};
 use crate::lock;
 use crate::model::{MailError, SearchReply};
@@ -64,7 +64,7 @@ impl Client {
         match asked {
             Ok(Ok(wait)) => {
                 let slots = Arc::clone(&self.slots);
-                self.answer_later(req.id.clone(), move || {
+                self.answer_later(req.id.clone(), req.method.clone(), move || {
                     let found = answer(&wait)?;
                     lock::hold(&slots).extend(found.search);
                     Ok(serde_json::to_value(found)?)
@@ -105,6 +105,7 @@ impl Client {
 }
 
 /// What `search` does with `conn`, or `MailError::GivenUp` as soon as that is so.
+/// One that panics changed nothing: it is an error.
 pub(super) fn unless<T>(
     given_up: &GivenUp,
     conn: &mut Connection,
@@ -115,7 +116,7 @@ pub(super) fn unless<T>(
     }
     let seen = Arc::clone(given_up);
     conn.progress_handler(STEPS, Some(move || seen.load(Ordering::Relaxed)))?;
-    let result = search(conn);
+    let result = unfinished::survive(|| search(conn)).unwrap_or_else(|| Err(unfinished::error("")));
     // The writer's next command is not this client's to stop.
     conn.progress_handler(0, None::<fn() -> bool>)?;
     result.map_err(|err| if given_up.load(Ordering::Relaxed) { MailError::GivenUp } else { err })
@@ -137,6 +138,13 @@ mod tests {
         });
         assert!(matches!(result, Err(MailError::GivenUp)), "{result:?}");
         let long = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 9999) SELECT count(*) FROM n";
-        assert_eq!(conn.query_row(long, [], |row| row.get::<_, i64>(0)).unwrap(), 9999);
+        let goes_on = |conn: &Connection| assert_eq!(conn.query_row(long, [], |row| row.get::<_, i64>(0)).unwrap(), 9999);
+        goes_on(&conn);
+        // One that panics, whose client then leaves.
+        let given_up = GivenUp::default();
+        let result = unless(&given_up, &mut conn, |_| -> Result<(), MailError> { panic!("planted") });
+        assert_eq!(result.unwrap_err().kind(), "internal");
+        given_up.store(true, Ordering::Relaxed);
+        goes_on(&conn);
     }
 }

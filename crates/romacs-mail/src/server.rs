@@ -43,11 +43,14 @@ mod parts;
 mod rescan;
 mod retire;
 mod search;
+pub(crate) mod unfinished;
 mod waiting;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod seen_tests;
+#[cfg(test)]
+mod unfinished_tests;
 mod writer;
 
 const TREE_PAYLOAD: usize = MAX_LINE_BYTES - 4096;
@@ -164,7 +167,7 @@ impl SyncHost for Weak<SharedState> {
 }
 
 fn answer<T>(result: &Answer<T>) -> Result<T, MailError> {
-    result.recv().map_err(|_| MailError::Internal("writer dropped reply".into()))?
+    result.recv().map_err(|_| unfinished::error(""))?
 }
 
 fn writer_unavailable() -> MailError {
@@ -484,7 +487,7 @@ impl Client {
                 }
             };
             let connected = match request {
-                Ok(req) => self.dispatch(req),
+                Ok(req) => self.answer(req),
                 Err(err) => reply(&self.out, &Value::Null, Err(err)),
             };
             if !connected {
@@ -542,15 +545,16 @@ impl Client {
         handler: fn(&Value, &SharedState) -> Result<Value, MailError>,
     ) -> bool {
         let shared = Arc::clone(&self.shared);
-        self.answer_later(req.id, move || handler(&req.params, &shared))
+        self.answer_later(req.id, req.method, move || handler(&req.params, &shared))
     }
 
-    fn answer_later(&self, id: Value, answer: impl FnOnce() -> Result<Value, MailError> + Send + 'static) -> bool {
+    fn answer_later(&self, id: Value, method: String, answer: impl FnOnce() -> Result<Value, MailError> + Send + 'static) -> bool {
         let out = self.out.clone();
         let mut jobs = self.jobs.borrow_mut();
         jobs.retain(|job| !job.is_finished());
         jobs.push(thread::spawn(move || {
-            reply(&out, &id, answer());
+            let result = unfinished::survive(answer).unwrap_or_else(|| Err(unfinished::error(&method)));
+            reply(&out, &id, result);
         }));
         true
     }
@@ -664,7 +668,8 @@ fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError>
         .map_err(|e| MailError::Invalid(format!("cannot read message {}: {e}", spool.display())))?;
     let receipt = send_message(&account, &raw)?;
     let sent = shared.sync.sent_folder(&cfg.root, &account);
-    let copied = keep_sent_copy(&cfg, &account, sent, &raw, shared);
+    let copied = unfinished::survive(|| keep_sent_copy(&cfg, &account, sent, &raw, shared))
+        .unwrap_or_else(|| Err(unfinished::error("")));
     Ok(accepted(receipt.message_id, copied, spool))
 }
 

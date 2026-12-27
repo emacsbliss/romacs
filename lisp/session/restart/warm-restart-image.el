@@ -177,8 +177,9 @@ changed: each checkpoint asks for every unsaved buffer's."
 
 (defun warm-restart--identity (&optional fresh)
   "Record the current text's identity, hashing afresh for a FRESH proof."
-  (list :hash (if fresh (buffer-hash) (warm-restart--text-hash))
-        :size (buffer-size) :unibyte (not enable-multibyte-characters)))
+  (nconc (list :hash (if fresh (buffer-hash) (warm-restart--text-hash))
+               :size (buffer-size) :unibyte (not enable-multibyte-characters))
+         (unless enable-multibyte-characters (list :literal (and find-file-literally t)))))
 
 (defun warm-restart--file-identity ()
   "The file and text a save of the current visitor would write."
@@ -188,17 +189,17 @@ changed: each checkpoint asks for every unsaved buffer's."
 
 (defun warm-restart--read-contents (file record)
   "Read FILE as RECORD's text, without setting up a view.
-A view reads bytes through the file handlers, including decompression.
-Other unibyte records, including older ones, read literal bytes."
-  (let ((coding (plist-get record :coding)))
-    (cond ((plist-get record :file-view)
-           (set-buffer-multibyte nil)
-           (let ((coding-system-for-read 'no-conversion)) (insert-file-contents file)))
-          ((plist-get record :unibyte)
-           (set-buffer-multibyte nil)
-           (insert-file-contents-literally file))
-          (t (let ((coding-system-for-read (and (coding-system-p coding) coding)))
-               (insert-file-contents file))))))
+Unibyte describes the buffer, not the visit.  Only a literal visit
+bypasses decompression and line-ending conversion.  Older images read
+unibyte files literally except for file views."
+  (let ((coding (plist-get record :coding))
+        (bytes (plist-get record :unibyte))
+        (view (plist-get record :file-view)))
+    (when bytes (set-buffer-multibyte nil))
+    (if (and bytes (not view) (or (not (plist-member record :literal)) (plist-get record :literal)))
+        (insert-file-contents-literally file)
+      (let ((coding-system-for-read (if view 'no-conversion (and (coding-system-p coding) coding))))
+        (insert-file-contents file)))))
 
 ;;;; What of a buffer is data
 
