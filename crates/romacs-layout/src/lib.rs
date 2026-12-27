@@ -284,7 +284,9 @@ impl LayoutEngine {
         let store = &mut self.store;
         store.frame_rules(snapshot);
         snapshot.windows.first().ok_or("empty frame")?;
-        store.pass(|store| placed_windows(&snapshot.windows, (snapshot.width, snapshot.height)).map(|placed| placed.and_then(|placed| store.window(&placed.snapshot, None, ((px::of(placed.x), px::of(placed.y)), ink::Room::default()), None, &snapshot.no_font, columns))).collect())
+        let mut ends: Vec<_> = store.pass(|store| placed_windows(&snapshot.windows, (snapshot.width, snapshot.height)).map(|placed| placed.and_then(|placed| store.window(&placed.snapshot, None, ((px::of(placed.x), px::of(placed.y)), ink::Room::default()), None, &snapshot.no_font, columns))).collect())?;
+        snapshot.bind_ends(&mut ends);
+        Ok(ends)
     }
     /// What the layouts so far did (`Counts`), and how often a layout
     /// checked against the whole one differed from it.

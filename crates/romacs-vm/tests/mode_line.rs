@@ -11,7 +11,7 @@ const SCENE: &str = r##"
 fn paint(vm: &mut Vm, snapshot: &romacs_layout_input::WindowSnapshot) {
     let end = snapshot.text.utf8.len();
     vm.display_apply_layout(&[romacs_vm::WindowEnd {
-        id: snapshot.id, end, visible_end: end, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
+        publication: 0, id: snapshot.id, end, visible_end: end, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
     }]).unwrap();
 }
 

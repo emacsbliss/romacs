@@ -125,10 +125,16 @@ impl Roots {
 
     /// Like the selected frame, a peer can lose its window ends without
     /// changing the paint. NEXT is absent when the trigger found it current.
-    fn keep_peer(&self, vm: &mut Vm, id: u64, next: Option<&Frame>) -> Result<bool, String> {
-        let Some(shown) = self.windows.get(&id).and_then(|w| w.shown.as_ref()) else { return Ok(false) };
-        if next.is_some_and(|frame| *frame != shown.frame) { return Ok(false); }
-        vm.display_apply_layout(&shown.ends)?;
+    fn keep_peer(&mut self, vm: &mut Vm, id: u64, next: Option<&Frame>) -> Result<bool, String> {
+        let Some(shown) = self.windows.get_mut(&id).and_then(|w| w.shown.as_mut()) else { return Ok(false) };
+        if let Some(frame) = next {
+            if *frame != shown.frame { return Ok(false); }
+            vm.display_apply_kept_layout(&frame.snapshot, &shown.ends)?;
+            frame.snapshot.bind_ends(Rc::make_mut(&mut shown.ends));
+            shown.frame.snapshot = Rc::clone(&frame.snapshot);
+        } else {
+            vm.display_apply_layout(&shown.ends)?;
+        }
         Ok(true)
     }
 
@@ -302,7 +308,7 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         let lost = paints.images.borrow().must_repaint(paints.sender, id);
         let current = !lost && !stale(vm, host, id);
         if vm.root_size(id).is_none() { continue; }
-        if current && host.borrow().roots.keep_peer(vm, id, None)? { continue; }
+        if current && host.borrow_mut().roots.keep_peer(vm, id, None)? { continue; }
         // Titles, tab captions and mode lines can delete their own frame.
         crate::title::peer(vm, paints.sender, host, id);
         if vm.root_size(id).is_none() { continue; }
@@ -311,7 +317,7 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         let snapshot = result?;
         let frame = Frame { snapshot: Rc::new(snapshot), selected: None };
         let accepted = vm.display_acceptance()?;
-        if !lost && host.borrow().roots.keep_peer(vm, id, Some(&frame))? {
+        if !lost && host.borrow_mut().roots.keep_peer(vm, id, Some(&frame))? {
             if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) { w.accepted = Some(accepted); }
             continue;
         }
@@ -504,6 +510,52 @@ mod tests {
         assert_eq!(end(&mut vm), limit);
         vm.eval_source("(read-event)").unwrap();
         assert_eq!(end(&mut vm), painted);
+    }
+
+    #[test]
+    fn skipped_peer_layout_cannot_publish_replacement_band_bindings() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.set_frame_geometry(800, 400, 20, 10).unwrap();
+        vm.set_host_input(Some(Box::new(Reader(Roots::default()))));
+        vm.display_apply_layout(&[]).unwrap();
+        vm.set_collection_floor(usize::MAX);
+        vm.eval_source(r#"(set-buffer (window-buffer))
+            (setq peer (frame-selected-window (romacs--create-frame '((height . 10)))))
+            (with-current-buffer (get-buffer-create "A")
+              (insert "one") (setq mode-line-format (propertize "Z" 'help-echo 11))
+              (set-window-buffer peer (current-buffer)))
+            (with-current-buffer (get-buffer-create "B")
+              (insert "two") (setq mode-line-format (propertize "Z" 'help-echo 22)))"#).unwrap();
+        let root = vm.native_roots().into_iter().find(|r| r.id != vm.selected_root_id()).unwrap();
+        let snapshot = |vm: &mut Vm| Rc::new(vm.frame_snapshot_of(root.id, root.width, root.height).unwrap());
+        let help = |vm: &mut Vm| vm.eval_source("(let ((p (romacs--window-line-string-at peer nil 2)))
+            (if p (get-text-property (cdr p) 'help-echo (car p)) 0))").unwrap().as_integer().unwrap();
+        let mut engine = romacs_layout::LayoutEngine::new().unwrap();
+        let mut roots = Roots::default();
+        roots.opened(root.id);
+        let first = snapshot(&mut vm);
+        let (_, ends) = engine.layout_frame(&first, 1, None).unwrap();
+        vm.display_apply_layout(&ends).unwrap();
+        let ends = roots.prompt_peer(first, 1, ends, vec![], vm.display_acceptance().unwrap());
+        let scene = roots.peer_scene(root.id);
+        assert_eq!(help(&mut vm), 11);
+        assert!(!vm.peer_stale(&scene).unwrap());
+
+        vm.eval_source(r#"(set-window-buffer peer (get-buffer "B"))"#).unwrap();
+        let next = snapshot(&mut vm);
+        let stale = vm.peer_stale(&scene).unwrap();
+        vm.display_apply_layout(&ends).unwrap();
+        assert_eq!((stale, help(&mut vm)), (true, 0));
+
+        let (_, next_ends) = engine.layout_frame(&next, 2, None).unwrap();
+        vm.display_apply_layout(&next_ends).unwrap();
+        assert_eq!(help(&mut vm), 22);
+
+        roots.prompt_peer(next, 2, next_ends, vec![], vm.display_acceptance().unwrap());
+        let equal = Frame { snapshot: snapshot(&mut vm), selected: None };
+        assert!(roots.keep_peer(&mut vm, root.id, Some(&equal)).unwrap());
+        assert!(!vm.peer_stale(&roots.peer_scene(root.id)).unwrap());
     }
 
     #[test]
