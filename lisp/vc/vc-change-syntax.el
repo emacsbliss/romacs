@@ -16,7 +16,7 @@
 
 (defvar vc-change-syntax)
 (defvar vc-change-refine)
-(defvar vc-change--refined)
+(defvar vc-change--refined) ; Hunk to `queued', a resume marker, or t.
 (defvar vc-change--refine-timer)
 (defvar vc-change--refine-queue)
 
@@ -143,15 +143,20 @@ rest of the hunk, or nil when it is done."
                   (t (set-marker pos nil) nil))))))))
 
 (defun vc-change--refine-hunk (hunk)
-  "Refine HUNK word by word, if it is still in its view; return the job
-that colors its code, if any."
-  (puthash hunk t vc-change--refined)
+  "Refine HUNK until input arrives.  Return HUNK to resume it later,
+or the first syntax job once all pairs have been refined."
   (when (romacs-sections-live-p hunk)
-    (let ((inhibit-read-only t))
-      (when vc-change-refine
-        (diff--refine-hunk (romacs-section-start hunk) (romacs-section-end hunk) t)))
-    (when vc-change-syntax
-      (list 'syntax hunk ?+ (copy-marker (romacs-section-body hunk))))))
+    (let* ((inhibit-read-only t)
+           (state (gethash hunk vc-change--refined))
+           (next (and vc-change-refine
+                      (diff--refine-hunk (romacs-section-start hunk)
+                                         (romacs-section-end hunk) 'idle
+                                         (and (markerp state) state)))))
+      (if (markerp next)
+          (progn (puthash hunk next vc-change--refined) hunk)
+        (puthash hunk t vc-change--refined)
+        (when vc-change-syntax
+          (list 'syntax hunk ?+ (copy-marker (romacs-section-body hunk))))))))
 
 (defun vc-change--refine (buffer)
   "Refine BUFFER's queued hunks and color their code, the last shown

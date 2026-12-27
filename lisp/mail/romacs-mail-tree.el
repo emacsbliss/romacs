@@ -533,7 +533,7 @@ Its words go to the daemon, the tree following its answer."
 (defun romacs-mail-tree--read-filter ()
   "Read a filter over the tree's header line, completing tags and authors."
   (romacs-mail-tree--thread)
-  (let ((tree (current-buffer))
+  (let ((tree (current-buffer)) (back (romacs-mail-point-keep (selected-window)))
         (old (romacs-mail-tree--filter))
         (cands (romacs-mail-tree--filter-candidates romacs-mail-tree--rows)))
     (unwind-protect
@@ -550,7 +550,7 @@ Its words go to the daemon, the tree following its answer."
                             nil t))
               (romacs-mail-find-over-window
                (lambda () (completing-read "Words or tag: " cands nil nil old 'romacs-mail-tree--filter-history))))
-          (quit (with-current-buffer tree (romacs-mail-tree--set-filter old) (romacs-mail-view-await "filter"))
+          (quit (with-current-buffer tree (romacs-mail-tree--set-filter old) (funcall back))
                 (signal 'quit nil)))
       (when (buffer-live-p tree)
         (with-current-buffer tree (setq romacs-mail-tree--reader nil))))))
@@ -562,6 +562,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (romacs-mail-tree--thread)
   (romacs-mail-tree--set-filter text)
   (romacs-mail-view-await "filter"))
+(put 'romacs-mail-tree-filter :advertised-binding [?/])
 
 (defun romacs-mail-tree-filter-by-tag (tag)
   "Show the messages tagged TAG, read from this thread's tags; empty clears."
@@ -600,8 +601,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
          (terms (romacs-mail-tree--marked-terms))
          (buf (romacs-mail-tree--viewer-buffer)))
     (pop-to-buffer-same-window buf)
-    (romacs-mail-show-message-in buf id tree terms
-                                 (romacs-mail-tree--viewer-ops tree))))
+    (romacs-mail-show-message-in buf id tree terms (romacs-mail-tree--viewer-ops tree))))
 
 (defun romacs-mail-tree-reply ()
   "Reply to all recipients of the message at point."
@@ -632,6 +632,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-archive-thread ()
   "Archive every message of the thread."
   (interactive nil romacs-mail-tree-mode)
+  (romacs-mail-point-check)
   (romacs-mail-tag-named (romacs-mail-tree--messages romacs-mail-tree--rows) '("archived") '("inbox" "unread") t))
 (defun romacs-mail-tree-archive-thread-then-exit ()
   "Archive every message of the thread, then quit."
@@ -784,8 +785,7 @@ QUERY, the search it was found by, marks the messages it matches."
       ;; Opened anew, a buried tree forgets how it was narrowed.
       (romacs-mail-tree--narrow nil nil)
       ;; No fold hides what a search found.
-      (when romacs-mail-tree--query
-        (setq romacs-mail-tree--collapsed nil))
+      (when romacs-mail-tree--query (setq romacs-mail-tree--collapsed nil))
       (romacs-mail-view-forget "filter"))
     (pop-to-buffer-same-window buf)
     (with-current-buffer buf

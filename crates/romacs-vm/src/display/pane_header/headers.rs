@@ -3,7 +3,7 @@
 //! the key of what it shows (`HeaderKey`), so a change in one pane's buffer
 //! never expands another's header again; their palettes merged into the
 //! frame's one (`PaneHeaders::faces`).
-use super::render::{BarState, HeaderBand};
+use super::render::{BarFaces, BarState, HeaderBand};
 use super::spec::{BarItem, Builtin, HeaderLook, has_builtin};
 use crate::{Known, Result, Value, Vm, frame::PaneHeaderStyle, window::HeaderPlacement};
 use romacs_layout_input::{Face, FaceHandle, HeaderShape, PaneHeaderSnapshot, PaneHeaders, PlacedWindowSnapshot};
@@ -14,6 +14,9 @@ pub(super) type Motion = (i64, i64, u64, Option<i64>, u32);
 
 /// A value's content as `Vm::content_key` gives it.
 type Content = (u64, u64);
+
+/// What a buffer is known by in a header (`Vm::header_buffer_facts`).
+type BufferFacts = (u64, u64, [bool; 3]);
 
 /// Both the full header and its embedded band track string formats by
 /// their inputs. Lisp forms, symbols and `%@` can read arbitrary state, so
@@ -40,7 +43,10 @@ pub(super) struct HeaderKey {
     stamp: u64,
     /// `HostLisp::ended`: what a quit cut short is not kept.
     ended: u64,
-    buffer: (u64, u64, [bool; 3]),
+    buffer: BufferFacts,
+    /// The buffer its tab is of (`tab_buffer`) and the name of its mode,
+    /// where that is another than its own.
+    tab: Option<(BufferFacts, Content)>,
     mode: (Content, Content, (u64, u64, Content)),
     vars: Vec<Content>,
     frame_wide: (usize, bool, bool),
@@ -58,6 +64,9 @@ pub(crate) struct HeaderRecord {
     pub(super) painted: Option<(HeaderKey, HeaderBand)>,
     pub(super) width: u32,
     pub(super) height: u32,
+    /// How wide a column of its text is, for the faces and focus it was
+    /// measured under (`Vm::header_column`).
+    column: Option<((u64, u64, bool), u32)>,
 }
 
 /// Where a pane header goes: its window's id, look and box, and the
@@ -116,17 +125,34 @@ impl Vm {
             let Some(v) = self.live_window(placed.snapshot.id) else { continue };
             let tab = self.window_tab_line_height(v)?;
             let active = placed.snapshot.id == active;
-            let column = self.window_state.column;
             if tab > 0 {
                 let look = HeaderLook { active, focused: active && focused, host: false, shape: style.shape() };
+                let column = self.header_column(v, look)?;
                 places.push((HeaderPlace::above(placed, look, tab, column), self.window(v)?.use_time));
             } else if !active && self.window_header_placement(v)? == HeaderPlacement::FloatUnfocused
-                && let Some(place) = HeaderPlace::floating(placed, self.float_header_height()?, column)
+                && let Some(place) = HeaderPlace::floating(placed, self.float_header_height()?, self.window_state.column)
             {
                 places.push((place, 0));
             }
         }
         Ok(HeaderPlace::choose_host(places))
+    }
+
+    /// How wide a column of WINDOW's header in LOOK is: its text is larger
+    /// than the frame's where its buffer's is (`text-scale-set`).
+    fn header_column(&mut self, window: Value, look: HeaderLook) -> Result<u32> {
+        let frame = self.window_state.column;
+        if !(self.display_state.hosted && self.ui.has_layout()) { return Ok(frame); }
+        let table = self.window_faces(window)?;
+        let key = (self.display_state.face_revision, table.id(), look.active);
+        let id = self.window(window)?.id;
+        if let Some((measured, column)) = self.pane_headers.0.get(&id).and_then(|record| record.column) && measured == key { return Ok(column); }
+        let faces = self.face_table(&table);
+        let Some(face) = BarFaces::bases(Some(look)).iter().find_map(|name| self.named(faces, name)) else { return Ok(frame) };
+        let input = self.measure_input(vec![faces.face(face)].into(), "0".into(), vec![])?;
+        let column = self.host_layout(&input)?.glyphs[0].0.max(1);
+        self.pane_headers.0.entry(id).or_default().column = Some((key, column));
+        Ok(column)
     }
 
     /// Keep a window's last full band and lend it directly to the frame.
@@ -187,9 +213,11 @@ impl Vm {
         if motion.is_none() && state.spec.iter().any(|i| matches!(i, BarItem::Builtin(Builtin::Position | Builtin::Selection, _))) {
             motion = Some(self.window_motion(window)?);
         }
+        let of = self.tab_buffer(buf)?;
+        let tab = if of == buf { None } else { Some((self.header_buffer_facts(of)?, self.bar_known(Known::ModeName, of).map(|v| self.content_key(v))?)) };
         Ok(HeaderKey {
             look, spec: state.spec_epoch, icons: state.icon_epoch, faces: (self.display_state.face_revision, table.id()), columns,
-            stamp: self.mode_line_stamp(buf), ended: self.mutator.host_lisp.ended, buffer: self.header_buffer_facts(buf)?,
+            stamp: self.mode_line_stamp(buf), ended: self.mutator.host_lisp.ended, buffer: self.header_buffer_facts(buf)?, tab,
             mode: (self.bar_known(Known::ModeName, buf).map(|v| self.content_key(v))?, self.bar_known(Known::VcMode, buf).map(|v| self.content_key(v))?, self.buffer_process_key(buf)),
             vars, frame_wide, motion, header_line: (placement, format),
         })
@@ -215,7 +243,7 @@ impl Vm {
 
     /// BUF's identity as a header shows it: the buffer's stable id, its
     /// name's hash, and whether it is modified, read-only and narrowed.
-    fn header_buffer_facts(&mut self, buf: Value) -> Result<(u64, u64, [bool; 3])> {
+    fn header_buffer_facts(&mut self, buf: Value) -> Result<BufferFacts> {
         let read_only = self.bar_known_on(Known::BufferReadOnly, buf)?;
         let text = self.text(buf)?;
         let (state, accessible, len) = (text.state(), text.accessible(), text.len_bytes());

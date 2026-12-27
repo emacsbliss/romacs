@@ -392,26 +392,49 @@ format.  See `ibuffer-update-saved-filters-format' and
 	 (ibuffer-included-in-filters-p buf ibuffer-filtering-qualifiers)
 	 (ibuffer-buf-matches-predicates buf ibuffer-always-show-predicates)))))
 
+(defvar ibuffer--auto-views nil)
+(defvar ibuffer--auto-timer nil)
+
+(defun ibuffer--auto-remove ()
+  (setq ibuffer--auto-views (delq (current-buffer) ibuffer--auto-views))
+  (remove-hook 'kill-buffer-hook #'ibuffer--auto-remove t)
+  (remove-hook 'change-major-mode-hook #'ibuffer--auto-remove t)
+  (unless ibuffer--auto-views
+    (remove-hook 'post-command-hook #'ibuffer-auto-update-changed)
+    (when ibuffer--auto-timer
+      (cancel-timer ibuffer--auto-timer)
+      (setq ibuffer--auto-timer nil))))
+
 ;;;###autoload
 (define-minor-mode ibuffer-auto-mode
   "Toggle use of Ibuffer's auto-update facility (Ibuffer Auto mode)."
   :lighter nil
   (unless (derived-mode-p 'ibuffer-mode)
     (error "This buffer is not in Ibuffer mode"))
-  (cond (ibuffer-auto-mode
-         (frame-or-buffer-changed-p 'ibuffer-auto-buffers-changed) ; Initialize state vector
-         (add-hook 'post-command-hook #'ibuffer-auto-update-changed))
-        (t
-         (remove-hook 'post-command-hook #'ibuffer-auto-update-changed))))
+  (if (not ibuffer-auto-mode)
+      (ibuffer--auto-remove)
+    (unless ibuffer--auto-views
+      (frame-or-buffer-changed-p 'ibuffer-auto-buffers-changed)
+      (add-hook 'post-command-hook #'ibuffer-auto-update-changed))
+    (cl-pushnew (current-buffer) ibuffer--auto-views)
+    (add-hook 'kill-buffer-hook #'ibuffer--auto-remove nil t)
+    (add-hook 'change-major-mode-hook #'ibuffer--auto-remove nil t)))
+
+(defun ibuffer--auto-refresh ()
+  (setq ibuffer--auto-timer nil)
+  (when (and ibuffer--auto-views
+             (frame-or-buffer-changed-p 'ibuffer-auto-buffers-changed))
+    (dolist (buf ibuffer--auto-views)
+      (when (buffer-live-p buf)
+        (with-current-buffer buf
+          (when ibuffer-auto-mode
+            (with-demoted-errors "Ibuffer auto-update: %S"
+              (ibuffer-update nil t))))))))
 
 (defun ibuffer-auto-update-changed ()
-  (when (frame-or-buffer-changed-p 'ibuffer-auto-buffers-changed)
-    (dolist (buf (buffer-list))
-      (ignore-errors
-	(with-current-buffer buf
-	  (when (and ibuffer-auto-mode
-		     (derived-mode-p 'ibuffer-mode))
-	    (ibuffer-update nil t)))))))
+  "Check for changed buffers once when the command stream goes idle."
+  (when (and ibuffer--auto-views (not ibuffer--auto-timer))
+    (setq ibuffer--auto-timer (run-with-idle-timer 0.1 nil #'ibuffer--auto-refresh))))
 
 ;;;###autoload
 (defun ibuffer-mouse-filter-by-mode (event)
@@ -2044,9 +2067,5 @@ defaults to one."
 (define-obsolete-function-alias 'ibuffer-remove-duplicates #'seq-uniq "29.1")
 
 (provide 'ibuf-ext)
-
-;; Local Variables:
-;; generated-autoload-file: "ibuffer-loaddefs.el"
-;; End:
 
 ;;; ibuf-ext.el ends here

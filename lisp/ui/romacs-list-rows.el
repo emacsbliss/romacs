@@ -65,11 +65,6 @@ a function of it or nil.  `ignore' where the header says it.")
 
 ;;; The stretch
 
-(defmacro romacs-list-rows--drawing (&rest body)
-  "Change the list's text in BODY."
-  (declare (indent 0) (debug t))
-  `(let ((inhibit-read-only t)) (with-silent-modifications ,@body)))
-
 (defun romacs-list-rows--pend ()
   "Have no row until a page of what is asked for now is drawn.
 What shows until then is dim, but not at once: most pages come within a key."
@@ -510,6 +505,28 @@ narrowed list only when ASKED: it is widened."
         (setq romacs-list-rows--due (cons #'romacs-list-rows-redraw #'romacs-list-rows-redraw)
               romacs-list-rows--named nil)))))
 
+(defun romacs-list-rows-keep-place (window &optional now)
+  "A function that has WINDOW, if it shows this list, show what it does now
+again: the same row as far from its top, however the list changed meanwhile,
+or where that would be.  Rows are found by their ids: where another source
+can have given these to other rows by then, NOW, called with the spot
+\(`romacs-list-rows-spot'), returns that with the id its row has then."
+  (let ((list (current-buffer)) (spot (romacs-list-rows--spot window)) (scrolled (window-vscroll window t))
+        (start (copy-marker (window-start window))) (at (copy-marker (window-point window))))
+    (lambda ()
+      (when (and (buffer-live-p list) (window-live-p window) (eq (window-buffer window) list))
+        (with-current-buffer list
+          (if-let* ((spot (and spot (if now (funcall now spot) spot))))
+              (romacs-list-rows--go-back window spot)
+            (set-window-start window start t)
+            (set-window-point window at))
+          (set-window-vscroll window scrolled t))))))
+
+(defun romacs-list-rows--go-back (window spot)
+  "Have WINDOW at SPOT, the list drawn from there if its row is no text."
+  (if-let* ((row (romacs-list-rows--find (car spot) (point-min) (point-max)))) (romacs-list-rows--put window spot row)
+    (romacs-list-rows--show-spots (cons (cons window spot) (assq-delete-all window (romacs-list-rows--window-spots))))))
+
 ;;; Rows as they were, or changed in place
 
 (defun romacs-list-rows--laid-out-p ()
@@ -545,25 +562,6 @@ when neither the list nor its source has it; or `moved'."
     (if (not (romacs-rows-page-p page)) (progn (romacs-rows-cancel romacs-list-rows--source page) 'moved)
       (let ((there (and (> (romacs-list-rows--size page) 0) (equal id (car (romacs-list-rows--end page nil))))))
         (if (and (eq there (and at t)) (or (not at) (equal key (plist-get page :first)))) (cons at page) 'moved)))))
-
-(defun romacs-list-rows--rewrite (at page)
-  "Write the line at AT anew as PAGE's row, each window, the mark and point at
-its column."
-  (let* ((windows (seq-filter (lambda (window) (= (romacs-list-rows--bol window) at)) (romacs-list-windows (current-buffer))))
-         (columns (mapcar (lambda (window) (save-excursion (goto-char (window-point window)) (current-column))) windows))
-         (column (and (= (pos-bol) at) (current-column)))
-         (mark (and (mark t) (save-excursion (goto-char (mark t)) (and (= (pos-bol) at) (current-column))))))
-    (save-excursion
-      (goto-char at)
-      (romacs-list-rows--drawing
-        ;; Its newline last: what is on the next line's start stays there.
-        (delete-region at (pos-eol))
-        (romacs-list-rows--insert page)
-        (delete-char 1)))
-    (when mark (set-marker (mark-marker) (save-excursion (goto-char at) (move-to-column mark) (point))))
-    (when column (goto-char at) (move-to-column column))
-    (cl-loop for window in windows for column in columns
-             do (set-window-point window (save-excursion (goto-char at) (move-to-column column) (point))))))
 
 (defun romacs-list-rows--renew ()
   "Write the rows of `romacs-list-rows--named' anew, each in its place; draw
@@ -721,11 +719,12 @@ list does not reach there yet (`romacs-list-rows--show-end')."
 (defun romacs-list-rows-show-first ()
   "Show the list from its start, point on the first row, for a while: the mark
 stays.  When the list does not reach there yet its source's first page alone
-is read, and the other windows are back on their rows once those come."
+is read, and the other windows are back on their rows once those come.  In a
+window too short for the head and a row, the row shows."
   (if (and (plist-get romacs-list-rows--ends :less) (not romacs-list-rows--due)) (romacs-list-rows--show-end 'first)
     (goto-char (romacs-list-rows--from))
     (romacs-list--to-stop))
-  (set-window-start nil (point-min)))
+  (set-window-start nil (point-min) t))
 
 (defun romacs-list-rows--pop-mark ()
   "Before the mark is popped while its row has not come, show that row

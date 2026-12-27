@@ -301,6 +301,10 @@ A theme's own spec for one still wins, as does one set by hand
 record, overwrite and branch.")
 (defvar romacs-pane-header--icon-epoch 0 "Bumped whenever `romacs-pane-header--icons' changes.")
 (defvar-local romacs-pane-header--mode-icon "" "The current buffer's major mode glyph.")
+(defvar-local romacs-pane-header-tab-buffer nil
+  "The buffer whose icon, name, state and mode this one's header shows, not its
+own: that which it stands in for in the window, as what is found while a search
+is typed over a page.  Its own show while that is nil or killed.")
 (defvar romacs-pane-header--spec-epoch 0 "Bumped whenever the segment lists are rewired.")
 (defvar romacs-pane-header--triggers (make-hash-table :test 'eq)
   "Each hook or variable a segment refreshes on: (KIND CALLBACK RUN...).")

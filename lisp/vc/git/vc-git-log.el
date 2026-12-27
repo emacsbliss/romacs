@@ -45,8 +45,8 @@ parents, refs, author, time and subject.")
      (and (plist-get scope :no-merges) '("--no-merges")))))
 
 (defun vc-git--log-args (scope)
-  "The arguments listing SCOPE, a plist of :revisions, :all, :exclude,
-:file and filter keys as `vc-log-graph-show' takes it."
+  "List SCOPE as in `vc-log-graph-show'.  For a review, :branch and
+:exclude-branch name local branches even when tags share their names."
   (let ((file (plist-get scope :file)) (all (plist-get scope :all)))
     (append (list "-c" "log.graphColors=red,green,yellow,blue,magenta,cyan"
                   "log" "--graph" "--color=always" "--no-show-signature" "--decorate=full"
@@ -55,7 +55,9 @@ parents, refs, author, time and subject.")
             (and file '("--follow"))
             (and all '("--all"))
             '("--end-of-options")
-            (or (plist-get scope :revisions) (and (not all) '("HEAD")))
+            (if-let* ((branch (plist-get scope :branch))) (list (concat "refs/heads/" branch))
+              (or (plist-get scope :revisions) (and (not all) '("HEAD"))))
+            (when-let* ((base (plist-get scope :exclude-branch))) (list (concat "^refs/heads/" base)))
             (mapcar (lambda (rev) (concat "^" rev)) (plist-get scope :exclude))
             '("--")
             (and file (list file)))))

@@ -494,18 +494,24 @@ its buffer, `(setq-local romacs-measure 72)'."
   :local t
   :group 'windows)
 
-(defun window-measure-room (&optional window parts)
+(defun window-measure-room (&optional window measure)
   "Return the pixels WINDOW keeps beside its text, past fringes and margins.
-This includes line numbers and what `romacs-measure' leaves over.
-With PARTS non-nil return (FREE-LEFT NUMBERS FREE-RIGHT) in pixels
-instead of their sum.  Each pixel belongs to just one part.
+With MEASURE nil, count both line numbers and the space left free
+by `romacs-measure'.  With t, return (FREE-LEFT NUMBERS FREE-RIGHT).
+With an integer MEASURE, return just the free pixels a page of that
+many columns would leave on both sides, excluding line numbers.
 WINDOW must be a live window and defaults to the selected one.
 Use `window--free-room' when sizing a window for its text."
-  (romacs--window-room window parts))
+  (if (integerp measure)
+      (let ((window (window-normalize-window window t)))
+        (with-current-buffer (window-buffer window)
+          (let ((romacs-measure measure))
+            (window--free-room window))))
+    (romacs--window-room window measure)))
 
 (defun window--free-room (window)
   "Return the pixels WINDOW can give back to its text on either side."
-  (pcase-let ((`(,left ,_ ,right) (window-measure-room window t)))
+  (pcase-let ((`(,left ,_ ,right) (romacs--window-room window t)))
     (+ left right)))
 
 (defcustom window-min-width 10

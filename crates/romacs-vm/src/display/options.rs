@@ -321,7 +321,7 @@ impl Vm {
     }
     /// Whether `redisplay-highlight-region-function` leaves WINDOW's region
     /// to the native highlight: it is `romacs--native-region` itself, which
-    /// runs no Lisp (`pre_redisplay_has_work`), or the window's last answer,
+    /// runs no Lisp (`pre_redisplay_work`), or the window's last answer,
     /// kept as its `internal-region-overlay`, was `romacs--native-region`'s,
     /// or no highlight Lisp has answered for the window (a session that
     /// runs none). A wrapper that answered otherwise (rect.el's rectangle,

@@ -843,7 +843,6 @@ since it could result in memory overflow and make Romacs crash."
 	     (scroll-bar-adjust-thumb-portion windows boolean "24.4")
              (x-scroll-event-delta-factor mouse float "29.1")
              (x-gtk-use-native-input keyboard boolean "29.1")
-             (x-dnd-disable-motif-drag dnd boolean "29.1")
              (x-auto-preserve-selections x
                                          (choice (const :tag "Always preserve selections" t)
                                                  (repeat symbol))
@@ -875,7 +874,6 @@ since it could result in memory overflow and make Romacs crash."
                   ((memq symbol
                          '(scroll-bar-adjust-thumb-portion
                            x-scroll-event-delta-factor
-                           x-dnd-disable-motif-drag
                            x-auto-preserve-selections))
 		   (featurep 'x))
 		  ((string-prefix-p "x-" sym-name)

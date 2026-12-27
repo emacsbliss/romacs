@@ -1838,7 +1838,7 @@ disabled.
 
 ;;; Generated autoloads from ../elisp/compiler/byte-opt.el
 
-(register-definition-prefixes "byte-opt" '("byte" "disassemble-offset"))
+(register-definition-prefixes "byte-opt" '("byte"))
 
 
 ;;; Generated autoloads from ../elisp/compiler/bytecomp.el
@@ -4717,20 +4717,10 @@ See also `dabbrev-abbrev-char-regexp' and \\[dabbrev-completion].
 
 ;;; Generated autoloads from ../network/dbus.el
 
-(autoload 'dbus-handle-event "dbus"
-"Handle events from the D-Bus.
-EVENT is a D-Bus event, see `dbus-check-event'.  HANDLER, being
-part of the event, is called with arguments ARGS (without type information).
-If the HANDLER returns a `dbus-error', it is propagated as return message.
+(autoload 'dbus-ignore-errors "dbus"
+"Run BODY, suppressing only D-Bus errors unless `dbus-debug' is set.
 
-(fn EVENT)" t)
-(function-put 'dbus-handle-event 'completion-predicate #'ignore)
-(autoload 'dbus-monitor "dbus"
-"Invoke `dbus-register-monitor' interactively, and switch to the buffer.
-BUS is either a Lisp keyword, `:system' or `:session', or a
-string denoting the bus address.  The value nil defaults to `:session'.
-
-(fn &optional BUS)" t)
+(fn &rest BODY)" nil t)
 (register-definition-prefixes "dbus" '("dbus-"))
 
 
@@ -5823,11 +5813,10 @@ from `default-directory'.
 ;;; Generated autoloads from ../elisp/compiler/disass.el
 
 (autoload 'disassemble "disass"
-"Print disassembled code for OBJECT in (optional) BUFFER.
-OBJECT can be a symbol defined as a function, or a function itself
-(a lambda expression or a byte-code-function object).
-If OBJECT is not already compiled, we compile it, but do not
-redefine OBJECT if it is a symbol.
+"Show OBJECT's arguments, documentation and available body in BUFFER.
+OBJECT can be a function name, a function or a Lisp expression.
+A compiled function may no longer hold its source.  With no BUFFER,
+display the result in *Disassemble*.
 
 (fn OBJECT &optional BUFFER INDENT INTERACTIVE-P)" t)
 (register-definition-prefixes "disass" '("disassemble-" "re-disassemble"))
@@ -10015,30 +10004,13 @@ generated it.
 
 (fn LEVEL MSG &rest ARGS)" nil t)
 (autoload 'flymake-make-diagnostic "flymake"
-"Make a Flymake diagnostic for LOCUS's region from BEG to END.
-LOCUS is a buffer object or a string designating a file name.
-
-TYPE is a diagnostic symbol (see Info Node `(Flymake)Flymake error
-types')
-
-INFO is a description of the problem detected.  It may be a string, or
-list (ORIGIN CODE MESSAGE) appropriately categorizing and describing the
-diagnostic.  ORIGIN may be a string or nil.  CODE maybe be a string, a
-number or nil.  MESSAGE must be a string.
-
-DATA is any object that the caller wishes to attach to the created
-diagnostic for later retrieval with `flymake-diagnostic-data'.
-
-If LOCUS is a buffer, BEG and END should be buffer positions inside it.
-If LOCUS designates a file, BEG and END should be a cons (LINE . COL)
-indicating a file position.  In this second case, END may be omitted in
-which case the region is computed using `flymake-diag-region' if the
-diagnostic is appended to an actual buffer.
-
-OVERLAY-PROPERTIES is an alist of properties attached to the created
-diagnostic, overriding the default properties and any properties listed
-in the `flymake-overlay-control' property of the diagnostic's type
-symbol.
+"Make a diagnostic of TYPE for LOCUS from BEG to END.
+For a buffer use positions.  For a file name use (LINE . COLUMN)
+pairs and optionally nil for END to infer the region on visit.
+INFO is a message or (ORIGIN CODE MESSAGE).  ORIGIN and CODE can be
+nil, and CODE may be numeric.  DATA is returned unchanged by
+`flymake-diagnostic-data'.  OVERLAY-PROPERTIES overrides the mark
+properties of TYPE, including `flymake-overlay-control'.
 
 (fn LOCUS BEG END TYPE INFO &optional DATA OVERLAY-PROPERTIES)")
 (autoload 'flymake-diagnostics "flymake"
@@ -10056,44 +10028,18 @@ region is invalid.  This function saves match data.
 
 (fn BUFFER LINE &optional COL)")
 (autoload 'flymake-mode "flymake"
-"Toggle Flymake mode on or off.
+"Toggle automatic checks and display the problems they find.
 
-Flymake is a minor mode for on-the-fly syntax checking.
-Flymake collects diagnostic information from multiple sources,
-called backends, and visually annotates the buffer with the
-results.
+Checkers in `flymake-diagnostic-functions' report to Problems.  See
+`flymake-start-on-flymake-mode', `flymake-no-changes-timeout' and
+`flymake-start-on-save-buffer' for when checks run.
 
-Flymake performs these checks while the user is editing.
-The customization variables `flymake-start-on-flymake-mode',
-`flymake-no-changes-timeout' determine the exact circumstances
-whereupon Flymake decides to initiate a check of the buffer.
+Visit marks with `flymake-goto-next-error' and `flymake-goto-prev-error'.
+Use `flymake-show-buffer-diagnostics' or `flymake-show-project-diagnostics'
+to list them.  See `flymake-inline-diagnostics' for display options.
 
-The commands `flymake-goto-next-error' and
-`flymake-goto-prev-error' can be used to navigate among Flymake
-diagnostics annotated in the buffer.
-
-By default, `flymake-mode' doesn't override the \\[next-error] command, but
-if you're using Flymake a lot (and don't use the regular compilation
-mechanisms that often), it can be useful to put something like
-the following in your init file:
-
-  (setq next-error-function \\='flymake-goto-next-error)
-
-The visual appearance of each type of diagnostic can be changed
-by setting properties `flymake-overlay-control', `flymake-bitmap'
-and `flymake-severity' on the symbols of diagnostic types (like
-`:error', `:warning' and `:note').
-
-Activation or deactivation of backends used by Flymake in each
-buffer happens via the special hook
-`flymake-diagnostic-functions'.
-
-Some backends may take longer than others to respond or complete,
-and some may decide to disable themselves if they are not
-suitable for the current buffer.  The commands
-`flymake-running-backends', `flymake-disabled-backends' and
-`flymake-reporting-backends' summarize the situation, as does the
-special *Flymake log* buffer.
+Inspect `flymake-running-backends', `flymake-disabled-backends',
+`flymake-reporting-backends' and the *Flymake log* buffer for status.
 
 This is a minor mode.  If called interactively, toggle the `Flymake
 mode' mode.  If the prefix argument is positive, enable the mode, and if
@@ -12757,6 +12703,317 @@ You may also want to set `hfy-page-header' and `hfy-page-footer'.
 
 ;;; Generated autoloads from ../editing/buffers/ibuf-ext.el
 
+(autoload 'ibuffer-auto-mode "ibuf-ext"
+"Toggle use of Ibuffer's auto-update facility (Ibuffer Auto mode).
+
+This is a minor mode.  If called interactively, toggle the `Ibuffer-Auto
+mode' mode.  If the prefix argument is positive, enable the mode, and if
+it is zero or negative, disable the mode.
+
+If called from Lisp, toggle the mode if ARG is `toggle'.  Enable the
+mode if ARG is nil, omitted, or is a positive number.  Disable the mode
+if ARG is a negative number.
+
+To check whether the minor mode is enabled in the current buffer,
+evaluate the variable `ibuffer-auto-mode'.
+
+The mode's hook is called both when the mode is enabled and when it is
+disabled.
+
+(fn &optional ARG)" t)
+(autoload 'ibuffer-mouse-filter-by-mode "ibuf-ext"
+"Enable or disable filtering by the major mode chosen via mouse.
+
+(fn EVENT)" t)
+(autoload 'ibuffer-interactive-filter-by-mode "ibuf-ext"
+"Enable or disable filtering by the major mode at point.
+
+(fn EVENT-OR-POINT)" t)
+(autoload 'ibuffer-mouse-toggle-filter-group "ibuf-ext"
+"Toggle the display status of the filter group chosen with the mouse.
+
+(fn EVENT)" t)
+(autoload 'ibuffer-toggle-filter-group "ibuf-ext"
+"Toggle the display status of the filter group on this line." t)
+(autoload 'ibuffer-forward-filter-group "ibuf-ext"
+"Move point forwards by COUNT filtering groups.
+
+(fn &optional COUNT)" t)
+(autoload 'ibuffer-backward-filter-group "ibuf-ext"
+"Move point backwards by COUNT filtering groups.
+
+(fn &optional COUNT)" t)
+ (autoload 'ibuffer-do-shell-command-pipe "ibuf-ext")
+ (autoload 'ibuffer-do-shell-command-pipe-replace "ibuf-ext")
+ (autoload 'ibuffer-do-shell-command-file "ibuf-ext")
+ (autoload 'ibuffer-do-eval "ibuf-ext")
+ (autoload 'ibuffer-do-view-and-eval "ibuf-ext")
+ (autoload 'ibuffer-do-rename-uniquely "ibuf-ext")
+ (autoload 'ibuffer-do-revert "ibuf-ext")
+(autoload 'ibuffer-do-isearch "ibuf-ext"
+"Perform a `isearch-forward' in marked buffers." '(ibuffer-mode))
+(autoload 'ibuffer-do-isearch-regexp "ibuf-ext"
+"Perform a `isearch-forward-regexp' in marked buffers." '(ibuffer-mode))
+ (autoload 'ibuffer-do-replace-regexp "ibuf-ext")
+ (autoload 'ibuffer-do-query-replace "ibuf-ext")
+ (autoload 'ibuffer-do-query-replace-regexp "ibuf-ext")
+ (autoload 'ibuffer-do-print "ibuf-ext")
+(autoload 'ibuffer-included-in-filters-p "ibuf-ext"
+"Return non-nil if BUF passes all FILTERS.
+
+BUF is a Lisp buffer object, and FILTERS is a list of filter
+specifications with the same structure as
+`ibuffer-filtering-qualifiers'.
+
+(fn BUF FILTERS)")
+(autoload 'ibuffer-filters-to-filter-group "ibuf-ext"
+"Make the current filters into a filtering group.
+
+(fn NAME)" t)
+(autoload 'ibuffer-set-filter-groups-by-mode "ibuf-ext"
+"Set the current filter groups to filter by mode." t)
+(autoload 'ibuffer-pop-filter-group "ibuf-ext"
+"Remove the first filter group." t)
+(autoload 'ibuffer-decompose-filter-group "ibuf-ext"
+"Decompose the filter group GROUP into active filters.
+
+(fn GROUP)" t)
+(autoload 'ibuffer-clear-filter-groups "ibuf-ext"
+"Remove all filter groups." t)
+(autoload 'ibuffer-jump-to-filter-group "ibuf-ext"
+"Move point to the filter group whose name is NAME.
+
+(fn NAME)" t)
+(autoload 'ibuffer-kill-filter-group "ibuf-ext"
+"Kill the filter group named NAME.
+The group will be added to `ibuffer-filter-group-kill-ring'.
+
+(fn NAME)" t)
+(autoload 'ibuffer-kill-line "ibuf-ext"
+"Kill the filter group at point.
+See also `ibuffer-kill-filter-group'.
+
+(fn &optional ARG INTERACTIVE-P)" t)
+(autoload 'ibuffer-yank "ibuf-ext"
+"Yank the last killed filter group before group at point." t)
+(autoload 'ibuffer-yank-filter-group "ibuf-ext"
+"Yank the last killed filter group before group named NAME.
+
+(fn NAME)" t)
+(autoload 'ibuffer-save-filter-groups "ibuf-ext"
+"Save all active filter groups GROUPS as NAME.
+They are added to `ibuffer-saved-filter-groups'.  Interactively,
+prompt for NAME, and use the current filters.
+
+(fn NAME GROUPS)" t)
+(autoload 'ibuffer-delete-saved-filter-groups "ibuf-ext"
+"Delete saved filter groups with NAME.
+They are removed from `ibuffer-saved-filter-groups'.
+
+(fn NAME)" t)
+(autoload 'ibuffer-switch-to-saved-filter-groups "ibuf-ext"
+"Set this buffer's filter groups to saved version with NAME.
+The value from `ibuffer-saved-filter-groups' is used.
+
+(fn NAME)" t)
+(autoload 'ibuffer-filter-disable "ibuf-ext"
+"Disable all filters currently in effect in this buffer.
+With optional arg DELETE-FILTER-GROUPS non-nil, delete all filter
+group definitions by setting `ibuffer-filter-groups' to nil.
+
+(fn &optional DELETE-FILTER-GROUPS)" t)
+(autoload 'ibuffer-pop-filter "ibuf-ext"
+"Remove the top filter in this buffer." t)
+(autoload 'ibuffer-decompose-filter "ibuf-ext"
+"Separate this buffer's top compound filter (AND, OR, NOT, or SAVED).
+
+This means that the topmost filter on the filtering stack, which must
+be a complex filter like (OR [name: foo] [mode: bar-mode]), will be
+turned into separate filters, like [name: foo] and [mode: bar-mode]." t)
+(autoload 'ibuffer-exchange-filters "ibuf-ext"
+"Exchange the top two filters on the stack in this buffer." t)
+(autoload 'ibuffer-negate-filter "ibuf-ext"
+"Negate the sense of the top filter in the current buffer." t)
+(autoload 'ibuffer-or-filter "ibuf-ext"
+"Replace the top two filters in this buffer with their logical OR.
+If optional argument DECOMPOSE is non-nil, instead break the top OR
+filter into parts.
+
+(fn &optional DECOMPOSE)" t)
+(autoload 'ibuffer-and-filter "ibuf-ext"
+"Replace the top two filters in this buffer with their logical AND.
+If optional argument DECOMPOSE is non-nil, instead break the top AND
+filter into parts.
+
+(fn &optional DECOMPOSE)" t)
+(autoload 'ibuffer-save-filters "ibuf-ext"
+"Save FILTERS in this buffer with name NAME in `ibuffer-saved-filters'.
+Interactively, prompt for NAME, and use the current filters.
+
+(fn NAME FILTERS)" t)
+(autoload 'ibuffer-delete-saved-filters "ibuf-ext"
+"Delete saved filters with NAME from `ibuffer-saved-filters'.
+
+(fn NAME)" t)
+(autoload 'ibuffer-add-saved-filters "ibuf-ext"
+"Add saved filters from `ibuffer-saved-filters' to this buffer's filters.
+
+(fn NAME)" t)
+(autoload 'ibuffer-switch-to-saved-filters "ibuf-ext"
+"Set this buffer's filters to filters with NAME from `ibuffer-saved-filters'.
+
+(fn NAME)" t)
+ (autoload 'ibuffer-filter-by-mode "ibuf-ext")
+ (autoload 'ibuffer-filter-by-used-mode "ibuf-ext")
+ (autoload 'ibuffer-filter-by-derived-mode "ibuf-ext")
+ (autoload 'ibuffer-filter-by-name "ibuf-ext")
+ (autoload 'ibuffer-filter-by-process "ibuf-ext")
+ (autoload 'ibuffer-filter-by-starred-name "ibuf-ext")
+ (autoload 'ibuffer-filter-by-filename "ibuf-ext")
+ (autoload 'ibuffer-filter-by-basename "ibuf-ext")
+ (autoload 'ibuffer-filter-by-file-extension "ibuf-ext")
+ (autoload 'ibuffer-filter-by-directory "ibuf-ext")
+ (autoload 'ibuffer-filter-by-size-gt  "ibuf-ext")
+ (autoload 'ibuffer-filter-by-size-lt  "ibuf-ext")
+ (autoload 'ibuffer-filter-by-modified "ibuf-ext")
+ (autoload 'ibuffer-filter-by-visiting-file "ibuf-ext")
+ (autoload 'ibuffer-filter-by-content "ibuf-ext")
+ (autoload 'ibuffer-filter-by-predicate "ibuf-ext")
+ (autoload 'ibuffer-filter-chosen-by-completion "ibuf-ext")
+(autoload 'ibuffer-toggle-sorting-mode "ibuf-ext"
+"Toggle the current sorting mode.
+Default sorting modes are:
+ Recency - the last time the buffer was viewed
+ Name - the name of the buffer
+ Major Mode - the name of the major mode of the buffer
+ Size - the size of the buffer" t)
+(autoload 'ibuffer-invert-sorting "ibuf-ext"
+"Toggle whether or not sorting is in reverse order." t)
+ (autoload 'ibuffer-do-sort-by-major-mode "ibuf-ext")
+ (autoload 'ibuffer-do-sort-by-mode-name "ibuf-ext")
+ (autoload 'ibuffer-do-sort-by-alphabetic "ibuf-ext")
+ (autoload 'ibuffer-do-sort-by-size "ibuf-ext")
+ (autoload 'ibuffer-do-sort-by-filename/process "ibuf-ext")
+(autoload 'ibuffer-bs-show "ibuf-ext"
+"Emulate `bs-show' from the bs.el package." t)
+(autoload 'ibuffer-add-to-tmp-hide "ibuf-ext"
+"Add REGEXP to `ibuffer-tmp-hide-regexps'.
+This means that buffers whose name matches REGEXP will not be shown
+for this Ibuffer session.
+
+(fn REGEXP)" t)
+(autoload 'ibuffer-add-to-tmp-show "ibuf-ext"
+"Add REGEXP to `ibuffer-tmp-show-regexps'.
+This means that buffers whose name matches REGEXP will always be shown
+for this Ibuffer session.
+
+(fn REGEXP)" t)
+(autoload 'ibuffer-forward-next-marked "ibuf-ext"
+"Move forward by COUNT marked buffers (default 1).
+
+If MARK is non-nil, it should be a character denoting the type of mark
+to move by.  The default is `ibuffer-marked-char'.
+
+If DIRECTION is non-nil, it should be an integer; negative integers
+mean move backwards, non-negative integers mean move forwards.
+
+(fn &optional COUNT MARK DIRECTION)" t)
+(autoload 'ibuffer-backwards-next-marked "ibuf-ext"
+"Move backwards by COUNT marked buffers (default 1).
+
+If MARK is non-nil, it should be a character denoting the type of mark
+to move by.  The default is `ibuffer-marked-char'.
+
+(fn &optional COUNT MARK)" t)
+(autoload 'ibuffer-do-kill-lines "ibuf-ext"
+"Hide all of the currently marked lines." t)
+(autoload 'ibuffer-jump-to-buffer "ibuf-ext"
+"Move point to the buffer whose name is NAME.
+
+If called interactively, prompt for a buffer name and go to the
+corresponding line in the Ibuffer buffer.  If said buffer is in a
+hidden group filter, open it.
+
+If `ibuffer-jump-offer-only-visible-buffers' is non-nil, only offer
+visible buffers in the completion list.  Calling the command with
+a prefix argument reverses the meaning of that variable.
+
+(fn NAME)" t)
+(autoload 'ibuffer-diff-with-file "ibuf-ext"
+"View the differences between marked buffers and their associated files.
+If no buffers are marked, use buffer at point.
+This requires the external program `diff-command' to be in your
+`exec-path'." t)
+(autoload 'ibuffer-copy-filename-as-kill "ibuf-ext"
+"Copy filenames of marked (or next ARG) buffers into the kill ring.
+
+The names are separated by a space.
+If a buffer has no filename, it is ignored.
+
+With no prefix arg, use the filename sans its directory of each marked file.
+With a zero prefix arg, use the complete filename of each marked file.
+With \\[universal-argument], use the filename of each marked file relative
+to `ibuffer-default-directory' if non-nil, otherwise `default-directory'.
+
+You can then feed the file name(s) to other commands with \\[yank].
+
+(fn &optional ARG)" t)
+(autoload 'ibuffer-copy-buffername-as-kill "ibuf-ext"
+"Copy buffer names of marked (or next ARG) buffers into the kill ring.
+The names are separated by a space.
+You can then feed the file name(s) to other commands with \\[yank].
+
+(fn &optional ARG)" t)
+(autoload 'ibuffer-mark-by-name-regexp "ibuf-ext"
+"Mark all buffers whose name matches REGEXP.
+
+(fn REGEXP)" t)
+(autoload 'ibuffer-mark-by-locked "ibuf-ext"
+"Mark all locked buffers." t)
+(autoload 'ibuffer-mark-by-mode-regexp "ibuf-ext"
+"Mark all buffers whose major mode matches REGEXP.
+
+(fn REGEXP)" t)
+(autoload 'ibuffer-mark-by-file-name-regexp "ibuf-ext"
+"Mark all buffers whose file name matches REGEXP.
+
+(fn REGEXP)" t)
+(autoload 'ibuffer-mark-by-content-regexp "ibuf-ext"
+"Mark all buffers whose content matches REGEXP.
+Optional arg ALL-BUFFERS, if non-nil, then search in all buffers.
+Otherwise buffers whose name matches an element of
+`ibuffer-never-search-content-name' or whose major mode is on
+`ibuffer-never-search-content-mode' are excluded.
+
+(fn REGEXP &optional ALL-BUFFERS)" t)
+(autoload 'ibuffer-mark-by-mode "ibuf-ext"
+"Mark all buffers whose major mode equals MODE.
+
+(fn MODE)" t)
+(autoload 'ibuffer-mark-modified-buffers "ibuf-ext"
+"Mark all modified buffers." t)
+(autoload 'ibuffer-mark-unsaved-buffers "ibuf-ext"
+"Mark all modified buffers that have an associated file." t)
+(autoload 'ibuffer-mark-dissociated-buffers "ibuf-ext"
+"Mark all buffers whose associated file does not exist." t)
+(autoload 'ibuffer-mark-help-buffers "ibuf-ext"
+"Mark buffers whose major mode is in variable `ibuffer-help-buffer-modes'." t)
+(autoload 'ibuffer-mark-compressed-file-buffers "ibuf-ext"
+"Mark buffers whose associated file is compressed." t)
+(autoload 'ibuffer-mark-old-buffers "ibuf-ext"
+"Mark buffers which have not been viewed in `ibuffer-old-time' hours." t)
+(autoload 'ibuffer-mark-special-buffers "ibuf-ext"
+"Mark all buffers whose name begins and ends with `*'." t)
+(autoload 'ibuffer-mark-read-only-buffers "ibuf-ext"
+"Mark all read-only buffers." t)
+(autoload 'ibuffer-mark-dired-buffers "ibuf-ext"
+"Mark all `dired' buffers." t)
+(autoload 'ibuffer-do-occur "ibuf-ext"
+"View lines which match REGEXP in all marked buffers.
+Optional argument NLINES says how many lines of context to display: it
+defaults to one.
+
+(fn REGEXP &optional NLINES)" t)
 (register-definition-prefixes "ibuf-ext" '("ibuffer-"))
 
 
@@ -17775,8 +18032,6 @@ agenda will use the date at point as the default date.  Then, a
 of the day at point (if any) or the current HH:MM time.
 
 (fn &optional GOTO KEYS)" t)
-(autoload 'org-capture-import-remember-templates "org-capture"
-"Set `org-capture-templates' to be similar to `org-remember-templates'." t)
 (register-definition-prefixes "org-capture" '("org-capture-"))
 
 
@@ -21860,19 +22115,6 @@ disabled.
 (register-definition-prefixes "scroll-lock" '("scroll-lock-"))
 
 
-;;; Generated autoloads from ../passwords/secrets.el
-
-(register-definition-prefixes "secrets" '("secrets-"))
-
-
-;;; Generated autoloads from ../passwords/secrets-view.el
-
-(when (featurep 'dbusbind)
- (autoload 'secrets-show-secrets "secrets-view" nil t)
- (autoload 'secrets-mode "secrets-view" nil t))
-(register-definition-prefixes "secrets-view" '("secrets-"))
-
-
 ;;; Generated autoloads from ../system/send-to.el
 
 (autoload 'send-to-supported-p "send-to"
@@ -22819,8 +23061,8 @@ If PROPS-C, PROPS-R and PROPS-A are non-nil, put PROPS-C on changed characters,
 PROPS-A on added characters, and PROPS-R on removed characters.
 
 If non-nil, PREPROC is called with no argument in a buffer that contains
-a copy of a region, just before preparing it to for `diff'.  It can be
-used to replace chars to try and eliminate some spurious differences.
+a copy of a region.  It may replace characters without changing the
+length to eliminate spurious differences.
 The two regions can be in different buffers (in which case, BEG1 and BEG2
 need to be markers to indicate the corresponding buffers).
 
@@ -28443,8 +28685,8 @@ current buffer, or nil to discard output.
 DESTINATION can also have the form (REAL-BUFFER STDERR-FILE); in that
 case, REAL-BUFFER says what to do with standard output, as above, while
 STDERR-FILE says what to do with standard error in the child.
-STDERR-FILE may only be nil which means to discard standard error
-output or t which means to mix it with standard output.
+STDERR-FILE nil discards standard error, t mixes it with standard output.
+With OKSTATUS `async', it may also be a pipe process to receive it.
 If the destination for standard output is a buffer that is not the
 current buffer, set up the buffer properly and erase it.
 
@@ -30457,11 +30699,6 @@ Word-Wrap-Whitespace mode.
 (register-definition-prefixes "word-wrap-mode" '("word-wrap-whitespace-characters"))
 
 
-;;; Generated autoloads from ../ui/mouse/x-dnd.el
-
-(register-definition-prefixes "x-dnd" '("x-dnd-"))
-
-
 ;;; Generated autoloads from ../system/xdg.el
 
 (register-definition-prefixes "xdg" '("xdg-"))
@@ -30789,11 +31026,6 @@ data (a string).
 (autoload 'yenc-extract-filename "yenc"
 "Extract file name from an yenc header.")
 (register-definition-prefixes "yenc" '("yenc-"))
-
-
-;;; Generated autoloads from ../network/zeroconf.el
-
-(register-definition-prefixes "zeroconf" '("zeroconf-"))
 
 ;;; End of scraped data
 

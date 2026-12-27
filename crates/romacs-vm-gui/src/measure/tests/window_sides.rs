@@ -258,6 +258,7 @@ fn the_page_and_its_numbers_follow_the_windows_font() {
     let narrow = width - 4 * (zoom - column);
     assert_eq!(measure(&mut h), (8 + 4 * zoom, narrow, 0));
     assert_eq!(h.eval("(window-measure-room nil t)"), format!("(0 {} 0)", 4 * zoom));
+    assert_eq!(h.eval("(window-measure-room nil 22)"), "0");
     h.eval("(setq romacs-measure nil)");
     assert_eq!(measure(&mut h), (8 + 4 * zoom, narrow, 4 * zoom));
     h.eval("(progn (delete-other-windows) (setq romacs-measure 30))");
@@ -266,6 +267,9 @@ fn the_page_and_its_numbers_follow_the_windows_font() {
     // A list beside the page can use the space up to the numbers.
     let free = x - 8 - 4 * zoom;
     assert_eq!(h.eval("(window-measure-room nil t)"), format!("({free} {} {})", 4 * zoom, h.width - x - page - 8));
+    // A mail field over a list asks about a different page width.
+    assert_eq!(h.eval("(window-measure-room nil 22)"), (h.width - 16 - (22 + 4) * zoom).to_string());
+    assert_eq!(measure(&mut h).1, page);
     h.eval("(progn (setq-local calls 0)
                    (add-hook 'window-configuration-change-hook (lambda () (setq calls (1+ calls))) nil t)
                    (setq-local display-line-numbers-width 6))");

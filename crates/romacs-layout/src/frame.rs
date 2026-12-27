@@ -340,8 +340,8 @@ fn layer_look(child: &ChildFrameSnapshot, root: &FrameSnapshot) -> romacs_displa
         glow_light: style.glow,
         shadow: child.shadow.then_some(style.shadow),
         outline: child.outline.map(color),
-        ground: child.ground.zip(page).map(|(below, color)| romacs_display_protocol::Ground {
-            below: px::of(below), outlined: root.chrome.border.is_some(), color,
+        ground: child.ground.zip(page).map(|([below, left, right], color)| romacs_display_protocol::Ground {
+            below: px::of(below), beside: [px::of(left), px::of(right)], outlined: root.chrome.border.is_some(), color,
         }),
     }
 }

@@ -6642,40 +6642,35 @@ By default messages are considered errors."
 
 (defvar-local python--flymake-proc nil)
 
-(defun python--flymake-parse-output (source proc report-fn)
-  "Collect diagnostics parsing checker tool's output line by line."
-  (let ((rx (nth 0 python-flymake-command-output-pattern))
-        (lineidx (nth 1 python-flymake-command-output-pattern))
-        (colidx (nth 2 python-flymake-command-output-pattern))
-        (typeidx (nth 3 python-flymake-command-output-pattern))
-        (msgidx (nth 4 python-flymake-command-output-pattern)))
-    (with-current-buffer (process-buffer proc)
-      (goto-char (point-min))
-      (cl-loop
-       while (search-forward-regexp rx nil t)
-       for msg = (match-string msgidx)
-       for (beg . end) = (flymake-diag-region
-                          source
-                          (string-to-number
-                           (match-string lineidx))
-                          (and colidx
-                               (match-string colidx)
-                               (string-to-number
-                                (match-string colidx))))
-       for type = (or (and typeidx
-                           (match-string typeidx)
-                           (assoc-default
-                            (match-string typeidx)
-                            python-flymake-msg-alist
-                            #'string-match))
-                      (assoc-default msg
-                                     python-flymake-msg-alist
-                                     #'string-match)
-                      :error)
-       collect (flymake-make-diagnostic
-                source beg end type msg)
-       into diags
-       finally (funcall report-fn diags)))))
+(defun python--flymake-parse-output (source report-fn)
+  "Collect diagnostics in the current output buffer for SOURCE."
+  (pcase-let ((`(,rx ,lineidx ,colidx ,typeidx ,msgidx)
+               (buffer-local-value 'python-flymake-command-output-pattern source)))
+    (cl-loop
+     while (search-forward-regexp rx nil t)
+     for msg = (match-string msgidx)
+     for (beg . end) = (flymake-diag-region
+                        source
+                        (string-to-number
+                         (match-string lineidx))
+                        (and colidx
+                             (match-string colidx)
+                             (string-to-number
+                              (match-string colidx))))
+     for type = (or (and typeidx
+                         (match-string typeidx)
+                         (assoc-default
+                          (match-string typeidx)
+                          python-flymake-msg-alist
+                          #'string-match))
+                    (assoc-default msg
+                                   python-flymake-msg-alist
+                                   #'string-match)
+                    :error)
+     collect (flymake-make-diagnostic
+              source beg end type msg)
+     into diags
+     finally (funcall report-fn diags))))
 
 (defun python-flymake (report-fn &rest _args)
   "Flymake backend for Python.
@@ -6685,31 +6680,11 @@ REPORT-FN is Flymake's callback function."
   (unless (executable-find (car python-flymake-command))
     (error "Cannot find a suitable checker"))
 
-  (when (process-live-p python--flymake-proc)
-    (kill-process python--flymake-proc))
-
-  (let ((source (current-buffer)))
-    (save-restriction
-      (widen)
-      (setq python--flymake-proc
-            (make-process
-             :name "python-flymake"
-             :noquery t
-             :connection-type 'pipe
-             :buffer (generate-new-buffer " *python-flymake*")
-             :command python-flymake-command
-             :sentinel
-             (lambda (proc _event)
-               (when (memq (process-status proc) '(exit signal))
-                 (let ((output (process-buffer proc)))
-                   (unwind-protect
-                       (when (and (eq 'exit (process-status proc))
-                                  (buffer-live-p source) (buffer-live-p output)
-                                  (eq proc (buffer-local-value 'python--flymake-proc source)))
-                         (python--flymake-parse-output source proc report-fn))
-                     (when (buffer-live-p output) (kill-buffer output))))))))
-      (process-send-region python--flymake-proc (point-min) (point-max))
-      (process-send-eof python--flymake-proc))))
+  (require 'romacs-problems-process)
+  (romacs-problems-run-process
+   'python--flymake-proc "python-flymake" python-flymake-command
+   (lambda (_proc source)
+     (python--flymake-parse-output source report-fn))))
 
 
 ;;; Import management

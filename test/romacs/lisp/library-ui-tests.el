@@ -61,7 +61,7 @@ Idle timers run in no batch session by themselves."
 (defun library-ui-tests--painted ()
   "Show what is typed so far, as the screen does once the key is painted."
   (dolist (timer timer-idle-list)
-    (when (eq (timer--function timer) 'library-ui-search--tell) (timer-event-handler timer))))
+    (when (eq (timer--function timer) 'romacs-ui-field--tell) (timer-event-handler timer))))
 
 (defun library-ui-tests--keys (&rest keys)
   "Type KEYS, as `kbd' has them, in the selected window; then wait."
@@ -725,11 +725,11 @@ cursor is on."
     (let ((seen nil) (hint nil) (margin nil))
       (minibuffer-with-setup-hook
           (lambda ()
-            (setq hint (overlay-get (car library-ui-search--overlays) 'after-string))
+            (setq hint (overlay-get (car romacs-ui-field--overlays) 'after-string))
             (should (text-property-not-all (point-min) (point) 'display nil))
             (push (library-ui-tests--input) seen)
             (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen)
-                                  (pcase (get-text-property 1 'display (overlay-get library-ui-search--note 'after-string))
+                                  (pcase (get-text-property 1 'display (overlay-get romacs-ui-field--note 'after-string))
                                     (`(space :align-to (- right ,_ ,_ (,columns))) (setq margin columns))))))
         (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
       (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic  · 1 result"))
@@ -753,7 +753,7 @@ cursor is on."
             (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) before)) 80 t)
             (local-set-key [f7] (lambda () (interactive) (minibuffer--delete-message-overlay)
                                   (dolist (timer timer-list)
-                                    (when (eq (timer--function timer) 'library-ui-search--draw-note-in) (timer-event-handler timer)))
+                                    (when (eq (timer--function timer) 'romacs-ui-field--draw-note-in) (timer-event-handler timer)))
                                   (setq after (car (library-ui-tests--input)))))
             (local-set-key [f5] (lambda () (interactive) (library-ui-tests--painted)
                                   (push (car (library-ui-tests--input)) seen)))
@@ -816,6 +816,47 @@ cursor is on."
         (library-ui-tests--keys "/ C-g"))
       (should (equal seen '((nil t) (nil t))))
       (should (library-ui-tests--boxed-p one)))))
+
+;; Defect: a search in a second window ends the first one's: its keys, that it is
+;; typed in, or what a restart meanwhile saves.
+(ert-deftest library-ui-a-search-within-another-leaves-that-one ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (library-ui-tests--keys "/ type:book RET")
+    (let* ((enable-recursive-minibuffers t) (screen (current-buffer)) (one (selected-window)) (two (split-window-below))
+           (recipe (romacs-desktop-view-current)) (seen nil))
+      (cl-flet ((look () (push (with-current-buffer screen
+                                 (list (romacs-ui-field-typed-p one) (romacs-ui-field-typed-p two)
+                                       (equal (romacs-desktop-view-current) recipe)
+                                       (and (with-selected-window one (romacs-ui-field-keys nil)) t)))
+                               seen)))
+        (minibuffer-with-setup-hook
+            (:append (lambda ()
+                       (local-set-key [f5] (lambda () (interactive) (look)))
+                       (local-set-key [f6] (lambda () (interactive)
+                                             (with-selected-window two (library-ui-tests--keys "/ SPC 0 1 <f5> C-g"))))))
+          (library-ui-tests--keys "/ SPC 0 2 <f5> <f6> <f5> C-g"))
+        (should (equal (nreverse seen) '((t nil t t) (t t t nil) (t nil t t))))
+        (should-not (or (romacs-ui-field-typed-p one) romacs-desktop-view--held))))))
+
+;; Defect: what a search in a second window found stays on the screen while the
+;; first one's search line says something else.
+(ert-deftest library-ui-a-search-shows-its-own-again-after-another ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let* ((enable-recursive-minibuffers t) (screen (current-buffer)) (two (split-window-below)) (seen nil))
+      (cl-flet ((look () (push (with-current-buffer screen
+                                 (list (string-trim (library-ui--screen-text library-ui--now)) (library-ui-tests--result-count)
+                                       (and (string-search "Book 002" (buffer-string)) t) (and (string-search "Book 001" (buffer-string)) t)))
+                               seen)))
+        (dolist (end '("RET" "C-g"))
+          (minibuffer-with-setup-hook
+              (:append (lambda ()
+                         (local-set-key [f5] (lambda () (interactive) (look)))
+                         (local-set-key [f6] (lambda () (interactive)
+                                               (with-selected-window two
+                                                 (library-ui-tests--keys (concat "/ C-a C-k type:book SPC 0 1 <f5> " end)))))))
+            (library-ui-tests--keys "/ type:book SPC 0 2 <f6> <f5> C-g"))
+          (should (equal (nreverse seen) '(("type:book 01" (1) nil t) ("type:book 02" (1) t nil))))
+          (setq seen nil))))))
 
 ;; Defect: the header names keys that do nothing, as TAB with nothing to complete;
 ;; or the page such as are now typed, or no more once the search is closed.
@@ -1667,19 +1708,19 @@ is marked done meanwhile stays so until it is started again."
     (library-ui "type:series")
     (text-scale-set 2)
     (library-ui-tests--keys "RET")
-    (should (= (library-ui-zoom) 2))
+    (should (= (romacs-ui-zoom) 2))
     (text-scale-set 3)
     (library-ui-tests--keys "q")
     (should (derived-mode-p 'library-ui-mode))
     (should (equal (library-ui-tests--selected) "A Show"))
-    (should (= (library-ui-zoom) 3))
+    (should (= (romacs-ui-zoom) 3))
     ;; Changed in the results meanwhile, that stays; and it opens as they are.
     (library-ui-tests--keys "RET")
     (with-current-buffer "*Library*" (text-scale-set 0))
     (library-ui-tests--keys "q")
-    (should (= (library-ui-zoom) 0))
+    (should (= (romacs-ui-zoom) 0))
     (library-ui-tests--keys "RET")
-    (should (= (library-ui-zoom) 0))))
+    (should (= (romacs-ui-zoom) 0))))
 
 ;; Defect: a window split off the page's shows the player twice once it quits.
 (ert-deftest library-ui-show-goes-back-from-any-window ()

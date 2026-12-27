@@ -273,8 +273,12 @@ fn a_key_past_the_parse_budget_shows_before_its_parse() {
     let seen = on_evaluator(move || {
         let mut vm = bootstrapped(&user);
         let mut seen = Vec::new();
+        // The key goes inside nested blocks: each holds the edit, so the
+        // reparse builds every one again. A long list before it costs the
+        // reparse nothing, as it reuses the list whole.
+        let text = format!("int f (void)\n{}  retur 0;\n{}", "{\n".repeat(200), "}\n".repeat(200));
         for budget in [1, 0] {
-            typing_buffer(&mut vm, "c-ts-mode", "c-ts-mode", &format!("{}int f (void)\n{{\n  retur 0;\n}}\n", "int a;\n".repeat(200)));
+            typing_buffer(&mut vm, "c-ts-mode", "c-ts-mode", &text);
             vm.eval_source(&format!("(setq romacs-treesit-parse-budget {budget})")).unwrap();
             let (inherited, left) = type_n(&mut vm);
             vm.defer_parse().unwrap();
