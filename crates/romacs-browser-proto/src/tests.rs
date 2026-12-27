@@ -8,6 +8,7 @@ fn viewport() -> Viewport { Viewport { width: 1280, height: 720, scale: 1.5 } }
 fn requests() -> Vec<Request> {
     vec![
         Request::Open { page: 1, url: "https://example.org/".into(), viewport: viewport(), hidden: true, load: 1 },
+        Request::OpenPrivate { page: 1, url: "https://example.org/".into(), viewport: viewport(), hidden: true, load: 1 },
         Request::Navigate { page: 2, url: "about:blank".into(), load: 2 },
         Request::Go { page: 3, go: Go::Reload, load: 3 },
         Request::Resize { page: 4, viewport: viewport() },
@@ -63,6 +64,7 @@ fn pushes() -> Vec<Push> {
         Push::PromptGone { page: 1, prompt: 7 },
         Push::Download { page: 1, download: Download { id: 9, url: "http://h/f.zip".into(), path: "/tmp/f.zip".into(), received: 10, total: 20, speed: 5, status: DownloadStatus::Progress } },
         Push::PopupOpened { opener: 1, page: POPUP_BASE + 1, url: "https://id.example/auth?λ".into(), disposition: PopupDisposition::Popup },
+        Push::PrivatePopupOpened { opener: 1, page: POPUP_BASE + 1, url: "https://id.example/auth?λ".into(), disposition: PopupDisposition::Popup },
         Push::PopupOpened { opener: POPUP_BASE + 1, page: POPUP_BASE + 2, url: String::new(), disposition: PopupDisposition::ForegroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 3, url: "about:blank".into(), disposition: PopupDisposition::BackgroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 4, url: "x".into(), disposition: PopupDisposition::NewWindow },
@@ -280,7 +282,8 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     let v6 = [class()];
     let every = [control_class()];
     let v7 = [presentation_class()];
-    let v9 = [romacs_record::ClassRange::new(CLASS, NAME, 9..=9)];
+    let v8 = [romacs_record::ClassRange::new(CLASS, NAME, 6..=8)];
+    let v10 = [romacs_record::ClassRange::new(CLASS, NAME, 10..=10)];
 
     // Legacy v6 peer supports Headless and Dmabuf, and is explicitly refused for Shm.
     assert_eq!(Presentation::Headless.agree_control(&v6), Ok(VERSION));
@@ -289,7 +292,7 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     assert!(shm_v6.contains("v6") && shm_v6.contains("v7") && shm_v6.contains("shared-memory"), "{shm_v6}");
 
     // Later peers negotiate their highest for every presentation mode.
-    for (peer, highest) in [(&every, WATCHED_VERSION), (&v7, PRESENTATION_VERSION)] {
+    for (peer, highest) in [(&every, 9), (&v8, WATCHED_VERSION), (&v7, PRESENTATION_VERSION)] {
         for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
             assert_eq!(presentation.agree_control(peer), Ok(highest));
         }
@@ -299,7 +302,7 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     let renamed = [romacs_record::ClassRange::new(CLASS, "other", 6..=7)];
     for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
         assert!(presentation.agree_control(&v5).is_err());
-        assert!(presentation.agree_control(&v9).is_err());
+        assert!(presentation.agree_control(&v10).is_err());
         assert!(presentation.agree_control(&[]).is_err());
         assert!(presentation.agree_control(&renamed).is_err());
     }
@@ -313,9 +316,11 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     assert_eq!(Presentation::from_startup_request(VERSION, req6), Ok(dmabuf.clone()));
     let req7 = dmabuf.startup_request(PRESENTATION_VERSION).expect("v7 dmabuf").expect("request");
     assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, req7), Ok(dmabuf.clone()));
-    for presentation in [Presentation::Shm, dmabuf] {
-        let request = presentation.startup_request(WATCHED_VERSION).expect("v8").expect("request");
-        assert_eq!(Presentation::from_startup_request(WATCHED_VERSION, request), Ok(presentation));
+    for version in [WATCHED_VERSION, PRIVATE_VERSION] {
+        for presentation in [Presentation::Shm, dmabuf.clone()] {
+            let request = presentation.startup_request(version).expect("compatible").expect("request");
+            assert_eq!(Presentation::from_startup_request(version, request), Ok(presentation));
+        }
     }
 
     // Frame class v5 and popup wire contract remain unchanged.

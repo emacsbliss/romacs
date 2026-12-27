@@ -18,7 +18,7 @@
 //! for a page a page opened (a popup, a link to a new tab), by the id the
 //! helper gave it, from the base [`Request::PopupIds`] gives it (at least
 //! [`POPUP_BASE`]): one id everywhere, the frame socket's included. Each side
-//! speaks control [`VERSION`] to [`WATCHED_VERSION`], and exactly [`FRAME_VERSION`]
+//! speaks control [`VERSION`] to [`PRIVATE_VERSION`], and exactly [`FRAME_VERSION`]
 //! on the frame socket.
 //!
 //! What a page asks the user (a dialog, a file, a permission, credentials,
@@ -50,6 +50,8 @@ pub const VERSION: u16 = 6;
 pub const PRESENTATION_VERSION: u16 = 7;
 /// Control v8: adds [`Request::Watched`]. A session of an older one sends none.
 pub const WATCHED_VERSION: u16 = 8;
+/// Control v9 adds [`Request::OpenPrivate`] and [`Push::PrivatePopupOpened`].
+pub const PRIVATE_VERSION: u16 = 9;
 /// Maximum DMA-BUF `(fourcc, modifier)` pairs a [`DmabufDisplay`] may carry (`u16::MAX`).
 pub const MAX_DMABUF_FORMATS: usize = u16::MAX as usize;
 /// The least base of the ids the helper gives pages pages open; the
@@ -66,7 +68,7 @@ pub const FRAME_VERSION: u16 = 5;
 /// The control class of a peer of v6 alone, which tests speak as.
 #[must_use] pub fn class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=VERSION) }
 /// Every control version a helper speaks, legacy v6 Linux peers' included.
-#[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=WATCHED_VERSION) }
+#[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=PRIVATE_VERSION) }
 /// The control class of a peer of v7 alone, which has [`Presentation`] negotiation and no [`Request::Watched`].
 #[must_use] pub fn presentation_class() -> ClassRange { ClassRange::new(CLASS, NAME, PRESENTATION_VERSION..=PRESENTATION_VERSION) }
 #[must_use] pub fn frame_class() -> ClassRange { ClassRange::new(FRAME_CLASS, FRAME_NAME, FRAME_VERSION..=FRAME_VERSION) }
@@ -134,6 +136,8 @@ pub enum Request {
     /// Open page ID at URL. Hidden pages paint nothing until shown. LOAD
     /// (here and below) is the page's load serial as of this request.
     Open { page: u64, url: String, viewport: Viewport, hidden: bool, load: u32 },
+    /// Open in a private context. Requires control v9.
+    OpenPrivate { page: u64, url: String, viewport: Viewport, hidden: bool, load: u32 },
     Navigate { page: u64, url: String, load: u32 },
     Go { page: u64, go: Go, load: u32 },
     Resize { page: u64, viewport: Viewport },
@@ -250,68 +254,7 @@ pub mod modifier {
 }
 
 /// Request kinds. Each line: the body.
-pub mod kind {
-    /// page u64, url str, viewport, hidden u8, load u32.
-    pub const OPEN: u16 = 1;
-    /// page u64, url str, load u32.
-    pub const NAVIGATE: u16 = 2;
-    /// page u64, go u8, load u32.
-    pub const GO: u16 = 3;
-    /// page u64, viewport.
-    pub const RESIZE: u16 = 4;
-    /// page u64, hidden u8.
-    pub const HIDDEN: u16 = 5;
-    /// page u64, focused u8.
-    pub const FOCUS: u16 = 6;
-    /// page u64, request u64, method str, params str (JSON).
-    pub const CALL: u16 = 7;
-    /// page u64.
-    pub const CLOSE: u16 = 8;
-    /// No body.
-    pub const SHUTDOWN: u16 = 9;
-    /// render node u64, count u32, then count × (fourcc u32, modifier u64).
-    pub const DISPLAY: u16 = 10;
-    /// page u64, key u16, mods u8, text str, count u8, then count × str.
-    pub const KEY: u16 = 11;
-    /// page u64, text str.
-    pub const TEXT: u16 = 12;
-    /// page u64, action (tag u8: 0 move, 1 down and 2 up with button u8
-    /// and clicks u8, 3 wheel with dx u32 and dy u32, 4 leave), x u32,
-    /// y u32 (both two's complement), mods u8.
-    pub const MOUSE: u16 = 13;
-    /// prompt u64, ok u8, count u16, then count × str.
-    pub const PROMPT_REPLY: u16 = 14;
-    /// download u32, action u8 (0 cancel, 1 pause, 2 resume).
-    pub const DOWNLOAD: u16 = 15;
-    /// base u64.
-    pub const POPUP_IDS: u16 = 16;
-    /// Control v7 software presentation (`Request::SoftwareDisplay`): no body.
-    pub const SOFTWARE_DISPLAY: u16 = 17;
-    /// page u64, watched u8.
-    pub const WATCHED: u16 = 18;
-
-    /// Helper: cef version str, chromium version str, api version u32.
-    /// Sent once, after libcef initialised.
-    pub const READY: u16 = 20;
-    /// Helper: page u64, then [`super::PageState`].
-    pub const STATE: u16 = 21;
-    /// Helper: page u64, event u8, status i64, load u32.
-    pub const EVENT: u16 = 22;
-    /// Helper: request u64, ok u8, result str (JSON, or an error message).
-    pub const REPLY: u16 = 23;
-    /// Helper: page u64, itself u8 (it closed itself). The page is gone; its id is free.
-    pub const CLOSED: u16 = 24;
-    /// Helper: page u64, prompt u64, then [`super::Ask`] (tag u8 and its fields).
-    pub const PROMPT: u16 = 25;
-    /// Helper: page u64, prompt u64. The page no longer waits on it.
-    pub const PROMPT_GONE: u16 = 26;
-    /// Helper: page u64, then [`super::Download`].
-    pub const DOWNLOAD_STATE: u16 = 27;
-    /// Helper: opener u64, page u64, url str, disposition u8 (0 popup,
-    /// 1 foreground tab, 2 background tab, 3 new window).
-    pub const POPUP_OPENED: u16 = 28;
-    pub const MAILTO: u16 = 29; // Helper: page u64, url str.
-}
+pub mod kind;
 
 impl Request {
     #[must_use]
@@ -319,6 +262,7 @@ impl Request {
         let w = Writer::default();
         let (kind, w) = match self {
             Request::Open { page, url, viewport, hidden, load } => (kind::OPEN, viewport.write(w.u64(*page).str(url)).u8(u8::from(*hidden)).u32(*load)),
+            Request::OpenPrivate { page, url, viewport, hidden, load } => (kind::OPEN_PRIVATE, viewport.write(w.u64(*page).str(url)).u8(u8::from(*hidden)).u32(*load)),
             Request::Navigate { page, url, load } => (kind::NAVIGATE, w.u64(*page).str(url).u32(*load)),
             Request::Go { page, go, load } => (kind::GO, w.u64(*page).u8(go.code()).u32(*load)),
             Request::Resize { page, viewport } => (kind::RESIZE, viewport.write(w.u64(*page))),
@@ -360,6 +304,7 @@ impl Request {
         let mut r = Reader(payload);
         Ok(Some(match kind {
             kind::OPEN => Request::Open { page: r.u64()?, url: r.str()?.to_owned(), viewport: Viewport::read(&mut r)?, hidden: r.u8()? != 0, load: r.u32()? },
+            kind::OPEN_PRIVATE => Request::OpenPrivate { page: r.u64()?, url: r.str()?.to_owned(), viewport: Viewport::read(&mut r)?, hidden: r.u8()? != 0, load: r.u32()? },
             kind::NAVIGATE => Request::Navigate { page: r.u64()?, url: r.str()?.to_owned(), load: r.u32()? },
             kind::GO => Request::Go { page: r.u64()?, go: Go::of(r.u8()?)?, load: r.u32()? },
             kind::RESIZE => Request::Resize { page: r.u64()?, viewport: Viewport::read(&mut r)? },
@@ -509,6 +454,8 @@ pub enum Push {
     /// yet), which wants to be shown as DISPOSITION says: it comes before
     /// anything else of PAGE's, whose first load's serial is 1.
     PopupOpened { opener: u64, page: u64, url: String, disposition: PopupDisposition },
+    /// A popup in its opener’s private context. Requires control v9.
+    PrivatePopupOpened { opener: u64, page: u64, url: String, disposition: PopupDisposition },
     /// The user followed a `mailto:` link in PAGE, which stays where it is.
     Mailto { page: u64, url: String },
 }
@@ -527,6 +474,7 @@ impl Push {
             Push::PromptGone { page, prompt } => (kind::PROMPT_GONE, w.u64(*page).u64(*prompt)),
             Push::Download { page, download } => (kind::DOWNLOAD_STATE, download.write(w.u64(*page))),
             Push::PopupOpened { opener, page, url, disposition } => (kind::POPUP_OPENED, w.u64(*opener).u64(*page).str(url).u8(disposition.code())),
+            Push::PrivatePopupOpened { opener, page, url, disposition } => (kind::PRIVATE_POPUP_OPENED, w.u64(*opener).u64(*page).str(url).u8(disposition.code())),
             Push::Mailto { page, url } => (kind::MAILTO, w.u64(*page).str(url)),
         };
         (kind, w.finish())
@@ -552,10 +500,14 @@ impl Push {
             kind::PROMPT => Push::Prompt { page: r.u64()?, prompt: r.u64()?, ask: Ask::read(&mut r)? },
             kind::PROMPT_GONE => Push::PromptGone { page: r.u64()?, prompt: r.u64()? },
             kind::DOWNLOAD_STATE => Push::Download { page: r.u64()?, download: Download::read(&mut r)? },
-            kind::POPUP_OPENED => {
+            kind::POPUP_OPENED | kind::PRIVATE_POPUP_OPENED => {
                 let (opener, page, url) = (r.u64()?, r.u64()?, r.str()?.to_owned());
                 let Some(disposition) = PopupDisposition::of(r.u8()?) else { return Ok(None) };
-                Push::PopupOpened { opener, page, url, disposition }
+                if kind == kind::PRIVATE_POPUP_OPENED {
+                    Push::PrivatePopupOpened { opener, page, url, disposition }
+                } else {
+                    Push::PopupOpened { opener, page, url, disposition }
+                }
             }
             kind::MAILTO => Push::Mailto { page: r.u64()?, url: r.str()?.to_owned() },
             _ => return Ok(None),
@@ -756,7 +708,7 @@ impl Presentation {
     #[must_use] pub fn label(&self) -> &'static str { match self { Self::Headless => "headless", Self::Shm => "shm", Self::Dmabuf(_) => "dmabuf" } }
     #[must_use] pub fn uses_frame_socket(&self) -> bool { !matches!(self, Self::Headless) }
     #[must_use] pub fn min_control_version(&self) -> u16 { if matches!(self, Self::Shm) { PRESENTATION_VERSION } else { VERSION } }
-    #[must_use] pub fn control_class(&self) -> ClassRange { ClassRange::new(CLASS, NAME, self.min_control_version()..=WATCHED_VERSION) }
+    #[must_use] pub fn control_class(&self) -> ClassRange { ClassRange::new(CLASS, NAME, self.min_control_version()..=PRIVATE_VERSION) }
     /// # Errors
     /// Returns a human-readable refusal when `theirs` lacks a compatible version.
     pub fn agree_control(&self, theirs: &[ClassRange]) -> Result<u16, String> {
@@ -772,9 +724,9 @@ impl Presentation {
     /// Returns [`PresentationError::UnsupportedVersion`] for unsupported versions or v6 `Shm`.
     pub fn startup_request(&self, agreed_version: u16) -> Result<Option<Request>, PresentationError> {
         match (agreed_version, self) {
-            (VERSION..=WATCHED_VERSION, Self::Headless) => Ok(None),
-            (VERSION..=WATCHED_VERSION, Self::Dmabuf(d)) => Ok(Some(Request::Display { render_node: d.render_node(), formats: d.raw_formats() })),
-            (PRESENTATION_VERSION..=WATCHED_VERSION, Self::Shm) => Ok(Some(Request::SoftwareDisplay)),
+            (VERSION..=PRIVATE_VERSION, Self::Headless) => Ok(None),
+            (VERSION..=PRIVATE_VERSION, Self::Dmabuf(d)) => Ok(Some(Request::Display { render_node: d.render_node(), formats: d.raw_formats() })),
+            (PRESENTATION_VERSION..=PRIVATE_VERSION, Self::Shm) => Ok(Some(Request::SoftwareDisplay)),
             _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: self.label() }),
         }
     }
@@ -782,12 +734,12 @@ impl Presentation {
     /// Rejects `Request::SoftwareDisplay` on v6, invalid DMA-BUF formats, or non-display requests.
     pub fn from_startup_request(agreed_version: u16, request: Request) -> Result<Self, PresentationError> {
         match (agreed_version, request) {
-            (VERSION..=WATCHED_VERSION, Request::Display { render_node, formats }) => {
+            (VERSION..=PRIVATE_VERSION, Request::Display { render_node, formats }) => {
                 DmabufDisplay::from_raw(render_node, formats).map(Self::Dmabuf).map_err(PresentationError::Display)
             }
-            (PRESENTATION_VERSION..=WATCHED_VERSION, Request::SoftwareDisplay) => Ok(Self::Shm),
+            (PRESENTATION_VERSION..=PRIVATE_VERSION, Request::SoftwareDisplay) => Ok(Self::Shm),
             (VERSION, Request::SoftwareDisplay) => Err(PresentationError::UnsupportedVersion { version: VERSION, presentation: "shm" }),
-            (VERSION..=WATCHED_VERSION, _) => Err(PresentationError::UnexpectedRequest { version: agreed_version }),
+            (VERSION..=PRIVATE_VERSION, _) => Err(PresentationError::UnexpectedRequest { version: agreed_version }),
             _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: "display" }),
         }
     }
