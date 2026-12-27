@@ -148,9 +148,14 @@ something."
 where both can keep their minimum width."
   (max 2 (- width romacs-agent-log-threads--title-column (if (> width 20) 3 2))))
 
+(defun romacs-agent-log-threads--distance (columns)
+  "COLUMNS of buffer text for `:align-to', which counts frame columns."
+  (let ((cell (default-font-width)))
+    (if (= cell (frame-char-width)) columns (list (* columns cell)))))
+
 (defun romacs-agent-log-threads--stand-in ()
   "The room before a line's words that has no mark."
-  (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column)))
+  (propertize " " 'display `(space :align-to ,(romacs-agent-log-threads--distance romacs-agent-log-threads--title-column))))
 
 (defun romacs-agent-log-threads-heading (title count separate &optional meta)
   "Label COUNT rows with TITLE.  A SEPARATE section keeps its rule and META."
@@ -169,7 +174,8 @@ TITLE does not take."
          (state (romacs-agent-log-threads-clip state (- room (string-width title)))))
     (concat mark (romacs-agent-log-threads--stand-in) (propertize title 'romacs-agent-log-thread-title t)
             (unless (string-empty-p state)
-              (concat (propertize " " 'display `(space :align-to (- right ,(string-width state)))) state))
+              (concat (propertize " " 'display `(space :align-to (- right ,(romacs-agent-log-threads--distance (string-width state)))))
+                      state))
             "\n")))
 
 (defun romacs-agent-log-threads--face (row)

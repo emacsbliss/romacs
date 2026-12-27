@@ -58,7 +58,7 @@ is when its mark last showed that something was heard.")
 (defvar-local romacs-agent-log-activity--width nil
   "How many columns wide its lines are.")
 (defvar-local romacs-agent-log-activity--format nil
-  "The lines' width, truncation style, the key bindings used in job hover
+  "The lines' width, cell size, truncation style, key bindings used in job hover
 text, and when the round began.")
 
 (defvar romacs-agent-log-activity--buffers (make-hash-table :test #'eq)
@@ -165,7 +165,7 @@ changes all the time.")
 
 (defun romacs-agent-log-activity--columns (group)
   "Columns left in GROUP after the card's horizontal padding."
-  (let ((width romacs-agent-log-activity--width) (cell (frame-char-width)))
+  (let ((width romacs-agent-log-activity--width) (cell (default-font-width)))
     (if (romacs-agent-log-activity--card group)
         ;; A character-only frame models the full inset as two columns.
         (max 1 (- width (ceiling (* 2 (romacs-agent-log-activity--pad))
@@ -747,7 +747,7 @@ when EWOC deletes and reinserts that row."
   (let* ((crew (romacs-agent-crew session)) (version (if crew (romacs-agent-crew-version crew) 0))
          (since (romacs-agent-round-at session))
          (width (romacs-agent-log-fit-known-width))
-         (style (list width (frame-char-width) truncate-string-ellipsis (romacs--keymap-generation) since))
+         (style (list width (default-font-width) truncate-string-ellipsis (romacs--keymap-generation) since))
          (same (equal style romacs-agent-log-activity--format))
          (changes (and same (romacs-agent-ui-worker-change session romacs-agent-log-activity--version))))
     (unless (and same (eql version romacs-agent-log-activity--version))

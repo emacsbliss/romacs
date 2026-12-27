@@ -165,6 +165,8 @@ it never was: what streams asks often."
 
 (defun romacs-agent-log-fit-setup ()
   "Keep the current chat fitted to the columns its windows give it."
+  ;; A page can keep its column count while the card's pixel insets take more columns.
+  (add-hook 'text-scale-mode-hook romacs-agent-log-fit-rows-function nil t)
   (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
   ;; A narrower pane can leave the chat without resizing any pane still in it.
   (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)
