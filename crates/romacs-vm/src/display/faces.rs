@@ -471,21 +471,22 @@ impl Vm {
         let frame = self.window_painted_frame(window);
         let alist = self.buffer_known(buffer, crate::known::Known::FaceRemappingAlist)?;
         if alist == Value::NIL || alist == Value::UNBOUND { return self.plain_faces_for(frame, buffer); }
-        // A remapping the faces cannot read paints as none (VM2-FACE-REMAP).
-        let Ok(alist) = BoundedDatum::from_graph(&Graph(self), alist.0) else { return self.plain_faces_for(frame, buffer) };
-        let revision = self.display_state.face_revision;
-        let state = &self.display_state.faces;
-        // Lisp can edit the list in place. Compare its contents, but only
-        // parse them on a miss, using the saved filter names on a hit.
-        if let Some(at) = state.remapped.iter().position(|entry| {
-            entry.revision == revision && state.get(&entry.table).frame == frame && entry.alist == alist
-                && entry.filters.iter().all(|(name, value)| self.window_parameter_datum(window, name) == *value)
+        let collections = self.gc.stats.collections;
+        if let Some(entry) = self.remapping(window, frame, |vm, entry| {
+            entry.collections == collections && entry.read.as_ref().is_some_and(|copy| vm.reads_as(alist, copy))
         }) {
-            let table = &state.remapped[at].table;
-            if self.display_state.table_serves(table) { return Ok(table.clone()); }
-            self.display_state.faces.remapped.remove(at);
+            return Ok(entry.table.clone());
         }
-        let Ok(remap) = romacs_face::Remap::from_alist(&alist) else { return self.plain_faces_for(frame, buffer) };
+        // A remapping the faces cannot read paints as none (VM2-FACE-REMAP).
+        let Ok(datum) = BoundedDatum::from_graph(&Graph(self), alist.0) else { return self.plain_faces_for(frame, buffer) };
+        let read = self.read_copy(alist);
+        // A collection or an equal replacement can change the words alone.
+        if let Some(entry) = self.remapping(window, frame, |_, entry| entry.alist == datum) {
+            entry.collections = collections;
+            entry.read = read;
+            return Ok(entry.table.clone());
+        }
+        let Ok(remap) = romacs_face::Remap::from_alist(&datum) else { return self.plain_faces_for(frame, buffer) };
         let filters: Vec<_> = remap.filter_parameters().into_iter().map(|name| {
             let value = self.window_parameter_datum(window, &name);
             (name, value)
@@ -501,14 +502,31 @@ impl Vm {
             })
         };
         let table = self.new_face_table(frame, &remap, true)?;
+        let revision = self.display_state.face_revision;
         let faces = &mut self.display_state.faces;
-        faces.remapped.insert(0, tables::Remapped { revision, alist, filters, table: table.clone() });
+        faces.remapped.insert(0, tables::Remapped { revision, alist: datum, collections, read, filters, table: table.clone() });
         if faces.remapped.len() > 8 {
             faces.remapped.truncate(8);
             faces.reap();
         }
         Ok(table)
     }
+    /// Find a usable table for this alist and the filters its layers read.
+    fn remapping(&mut self, window: Value, frame: u64, matches: impl Fn(&Self, &tables::Remapped) -> bool) -> Option<&mut tables::Remapped> {
+        let state = &self.display_state;
+        let at = state.faces.remapped.iter().position(|entry| {
+            entry.revision == state.face_revision && state.faces.get(&entry.table).frame == frame && matches(self, entry)
+                && entry.filters.iter().all(|(name, value)| self.window_parameter_datum(window, name) == *value)
+        })?;
+        let serves = state.table_serves(&state.faces.remapped[at].table);
+        let entries = &mut self.display_state.faces.remapped;
+        if !serves {
+            entries.remove(at);
+            return None;
+        }
+        Some(&mut entries[at])
+    }
+
     /// BUFFER's faces with no remapping in the top-level frame whose id is
     /// FRAME: the frame's shared table, or a terminal's own there, since
     /// any colour a program prints makes a row there.
