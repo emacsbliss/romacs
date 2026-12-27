@@ -7,7 +7,7 @@ use romacs_display_protocol::frame_glyphs::TextBlock;
 type Shown = (Vec<(char, [f32; 4])>, Vec<TextBlock>);
 
 /// The glyphs of a window with tiles, and where its cards are.
-type Tiled = (Vec<(char, [f32; 4])>, Vec<Rect>);
+type Tiled = (Vec<(char, [f32; 4])>, Vec<romacs_display_protocol::types::Rect>);
 
 /// A page of more chips than are one line of its buffer, all in sight in the
 /// frame's one window: it has lines of 64.
