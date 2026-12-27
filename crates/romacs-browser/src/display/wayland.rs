@@ -84,9 +84,11 @@ impl Bound {
     pub fn serve(self) -> Result<Server, String> {
         let (stop, wake) = UnixStream::pair().map_err(|error| format!("the display's stop: {error}"))?;
         let Self { listener, display, state } = self;
+        // HOST(acquisition): the browser redirects stderr before starting Chromium.
+        let mut diagnostics = File::from(io::stderr().as_fd().try_clone_to_owned().map_err(|error| format!("the display's diagnostics: {error}"))?);
         let worker = thread::Builder::new().name("browser-wayland".into()).spawn(move || {
             if let Err(error) = serve(&listener, display, state, &wake) {
-                eprintln!("romacs-browser: the Wayland endpoint stopped: {error}");
+                let _ = writeln!(diagnostics, "romacs-browser: the Wayland endpoint stopped: {error}");
             }
         }).map_err(|error| format!("the display's thread: {error}"))?;
         Ok(Server { stop: Some(stop), worker: Some(worker) })

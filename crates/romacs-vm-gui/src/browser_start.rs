@@ -56,6 +56,7 @@ pub(crate) struct Helper {
     pub(crate) decoder: Decoder,
     pub(crate) cef_dir: PathBuf,
     pub(crate) cef_version: String,
+    pub(crate) control_version: u16,
     /// A note for `romacs-browser-status`: a temporary profile in place of
     /// a locked one.
     pub(crate) note: Option<String>,
@@ -244,8 +245,8 @@ fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_te
     match ready {
         // Keep `waiting` populated across the handoff until `connect` moves
         // the child into `Link::Running` (or `ending`) under `lock(owned)`.
-        Ok((decoder, cef_version)) => Ok(Helper {
-            child, stream, decoder, cef_dir: cef_dir.to_path_buf(), cef_version, note: None,
+        Ok((decoder, cef_version, control_version)) => Ok(Helper {
+            child, stream, decoder, control_version, cef_dir: cef_dir.to_path_buf(), cef_version, note: None,
             headless: None, profile: profile.to_path_buf(), stderr_done, log: start.log.clone(),
             staged: staged.clone(),
         }),
@@ -409,8 +410,8 @@ impl HandshakeError {
 /// Hellos exchanged on STREAM, negotiating the control version for PRESENTATION,
 /// then the startup display request (`Request::Display` or v7
 /// `Request::SoftwareDisplay`) sent for framed helpers before CEF starts,
-/// then the helper's `Ready`: what it sent after, and its CEF version.
-fn handshake(stream: &UnixStream, presentation: &Presentation) -> Result<(Decoder, String), HandshakeError> {
+/// then the helper's `Ready`: what it sent after, CEF version and agreed control version.
+fn handshake(stream: &UnixStream, presentation: &Presentation) -> Result<(Decoder, String, u16), HandshakeError> {
     let mut wire = Vec::new();
     Hello { epoch: 0, pid: std::process::id(), classes: vec![presentation.control_class()] }.record().encode_into(&mut wire);
     (&*stream).write_all(&wire).map_err(|e| HandshakeError::Transport(format!("cannot greet the helper: {e}")))?;
@@ -424,14 +425,14 @@ fn handshake(stream: &UnixStream, presentation: &Presentation) -> Result<(Decode
         .map_err(|e| HandshakeError::Incompatible(e.to_string()))?
     {
         let wire = crate::browser_link::wire(&request).map_err(HandshakeError::Transport)?;
-        (&*stream).write_all(&wire).map_err(|e| HandshakeError::Transport(format!("cannot tell the helper its display: {e}")))?;
+        (&*stream).write_all(&wire.bytes).map_err(|e| HandshakeError::Transport(format!("cannot tell the helper its display: {e}")))?;
     }
     loop {
         let record = next_record(stream, &mut decoder, until).map_err(HandshakeError::Transport)?;
         if record.class != proto::CLASS { continue; }
         if let Ok(Some(Push::Ready { cef, chromium, .. })) = Push::decode(record.kind, &record.payload) {
             stream.set_read_timeout(None).map_err(|e| HandshakeError::Transport(e.to_string()))?;
-            return Ok((decoder, format!("{cef} (Chromium {chromium})")));
+            return Ok((decoder, format!("{cef} (Chromium {chromium})"), agreed));
         }
     }
 }
@@ -561,7 +562,7 @@ mod tests {
         }
     }
 
-    type ExchangeResult = (Result<String, HandshakeError>, Option<(u16, Vec<u8>)>);
+    type ExchangeResult = (Result<u16, HandshakeError>, Option<(u16, Vec<u8>)>);
 
     fn peer_exchange(peer_classes: &[romacs_record::ClassRange], presentation: &Presentation, expect_startup: bool) -> ExchangeResult {
         let (session, mut peer) = UnixStream::pair().expect("pair");
@@ -590,7 +591,7 @@ mod tests {
                 peer.write_all(&ready).expect("send Ready");
                 got
             });
-            let result = handshake(&session, presentation).map(|(_, version)| version);
+            let result = handshake(&session, presentation).map(|(_, _, version)| version);
             drop(session);
             (result, thread.join().expect("peer thread"))
         })
@@ -602,7 +603,7 @@ mod tests {
 
         // Legacy v6 peer: Headless (no startup request) and Dmabuf (Request::Display) work; Shm is refused.
         let (res, rec) = peer_exchange(&[proto::class()], &Presentation::Headless, false);
-        assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
+        assert!(matches!(res, Ok(proto::VERSION)) && rec.is_none(), "{res:?} {rec:?}");
         let (res, rec) = peer_exchange(&[proto::class()], &dmabuf, true);
         assert!(res.is_ok(), "{res:?}");
         let (kind, payload) = rec.expect("v6 display record");
@@ -614,20 +615,20 @@ mod tests {
         assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
 
         // Later peers (of every version and of v7 alone): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
-        for peer in [vec![proto::control_class()], vec![proto::presentation_class()]] {
+        for (peer, version) in [([proto::control_class()], proto::PRIVATE_VERSION), ([proto::presentation_class()], proto::PRESENTATION_VERSION)] {
             let (res, rec) = peer_exchange(&peer, &Presentation::Headless, false);
-            assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
+            assert!(matches!(res, Ok(v) if v == version) && rec.is_none(), "{res:?} {rec:?}");
             for mode in [&Presentation::Shm, &dmabuf] {
                 let (res, rec) = peer_exchange(&peer, mode, true);
                 assert!(res.is_ok(), "{res:?}");
                 let (kind, payload) = rec.expect("v7 startup record");
                 let req = proto::Request::decode(kind, &payload).expect("decode").expect("request");
-                assert_eq!(Presentation::from_startup_request(proto::PRESENTATION_VERSION, req), Ok(mode.clone()));
+                assert_eq!(Presentation::from_startup_request(version, req), Ok(mode.clone()));
             }
         }
 
-        // Incompatible v5 and v9 peers are rejected explicitly.
-        for bad in [5, 9] {
+        // Incompatible v5 and v10 peers are rejected explicitly.
+        for bad in [5, 10] {
             let peer = vec![romacs_record::ClassRange::new(proto::CLASS, proto::NAME, bad..=bad)];
             for mode in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
                 let (res, _) = peer_exchange(&peer, mode, false);

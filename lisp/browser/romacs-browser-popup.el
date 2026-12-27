@@ -81,6 +81,10 @@ its own, shown as `romacs-browser-popup-action' says for PLIST's
 :disposition, unless one of `romacs-browser-popup-claim-functions' took
 it; the `popup' event's handler.  Returns the buffer, or nil when the
 page is gone already (it closed in the same batch of events)."
+  ;; Refuse private prompts until a claimant or view takes ownership.
+  ;; The page may already be gone while its closed event is still pending.
+  (when (plist-get plist :private)
+    (romacs-browser-own-page (plist-get plist :popup-page) nil))
   ;; The mode needs this file: it loads here, not at its top.
   (require 'romacs-browser-mode)
   (or (run-hook-with-args-until-success 'romacs-browser-popup-claim-functions opener plist)
@@ -90,6 +94,7 @@ page is gone already (it closed in the same batch of events)."
         (when buffer
           (with-current-buffer buffer
             (romacs-browser-mode)
+            (when (plist-get plist :private) (romacs-browser--make-private))
             (setq-local romacs-browser-popup-p t desktop-save-buffer nil)
             (romacs-browser-view-attach page)
             ;; Its first states came before its buffer did.

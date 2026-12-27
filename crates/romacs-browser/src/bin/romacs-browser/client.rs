@@ -19,11 +19,12 @@ use crate::{adblock_cef, state};
 /// The client of the page called PAGE.
 pub fn client(
     page: u64,
+    private: bool,
     blocker: Arc<ArcSwap<BlockerState>>,
     page_host: Arc<ArcSwap<String>>,
     blocked_count: Arc<AtomicU64>,
 ) -> Client {
-    PageClient::new(page, blocker, page_host, blocked_count)
+    PageClient::new(page, private, blocker, page_host, blocked_count)
 }
 
 /// A `DevTools` observer for PAGE's calls.
@@ -83,6 +84,7 @@ wrap_task! {
 wrap_client! {
     struct PageClient {
         page: u64,
+        private: bool,
         blocker: Arc<ArcSwap<BlockerState>>,
         page_host: Arc<ArcSwap<String>>,
         blocked_count: Arc<AtomicU64>,
@@ -95,7 +97,7 @@ wrap_client! {
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> { Some(crate::dialogs::scripts(self.page)) }
         fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::dialogs::files(self.page)) }
         fn permission_handler(&self) -> Option<PermissionHandler> { Some(crate::dialogs::permissions(self.page)) }
-        fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::handler(self.page)) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::handler(self.page, self.private)) }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(Requests::new(
                 self.page,
@@ -359,7 +361,7 @@ wrap_life_span_handler! {
             })
         }
         fn on_before_popup_aborted(&self, _browser: Option<&mut Browser>, popup_id: ::std::os::raw::c_int) {
-            state::with(|helper| helper.popup_aborted(self.page, popup_id));
+            state::with(|helper| helper.discard_popups(self.page, Some(popup_id)));
         }
         /// A session's page is made inside the call that opens it
         /// (`requests.rs`); a page's popup here.
@@ -369,18 +371,24 @@ wrap_life_span_handler! {
             }
         }
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            let (gone, downloads, quit) = state::with(|helper| {
-                let downloads = helper.close_downloads(self.page);
-                helper.opener_closed(self.page);
-                (helper.closed(self.page), downloads, helper.ending && helper.pages.is_empty())
-            })
-            .unwrap_or_default();
-            crate::prompts::cancel_all(gone.map(|entry| entry.prompts).unwrap_or_default());
-            crate::downloads::cancel_all(downloads);
-            if quit {
-                cef::quit_message_loop();
-            }
+            closed(self.page);
         }
+    }
+}
+
+/// A failed creation needs the same cleanup as CEF's final callback.
+/// Return all handles from the borrow before canceling or releasing any.
+pub fn closed(page: u64) {
+    let (gone, downloads, pending, quit) = state::with(|helper| {
+        let downloads = helper.close_downloads(page);
+        let pending = helper.discard_popups(page, None);
+        (helper.closed(page), downloads, pending, helper.ending && helper.pages.is_empty())
+    }).unwrap_or_default();
+    drop(pending);
+    crate::prompts::cancel_all(gone.map(|entry| entry.prompts).unwrap_or_default());
+    crate::downloads::cancel_all(downloads);
+    if quit {
+        cef::quit_message_loop();
     }
 }
 

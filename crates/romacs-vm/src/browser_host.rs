@@ -133,6 +133,8 @@ pub struct BrowserOpen {
     pub height: u32,
     pub scale: f32,
     pub hidden: bool,
+    /// Require a private browsing context, even when sharing a helper.
+    pub private: bool,
     /// The directories to look for a CEF runtime in, in order.
     pub cef_path: Vec<PathBuf>,
     /// The persistent profile; None for a temporary one.

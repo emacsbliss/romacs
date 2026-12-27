@@ -28,7 +28,7 @@
 
 (require 'xdg)
 
-(declare-function romacs-browser--open "prims/browser.rs" (url width height scale hidden plist))
+(declare-function romacs-browser--open "prims/browser.rs" (url width height scale hidden plist &optional private))
 (declare-function romacs-browser--navigate "prims/browser.rs" (id url))
 (declare-function romacs-browser--close "prims/browser.rs" (id))
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
@@ -41,6 +41,7 @@
 (declare-function romacs-browser--download "prims/browser.rs" (id action))
 
 (defvar browse-url-mailto-function)
+(defvar romacs-pane-header)
 (declare-function browse-url-mail "browse-url" (url &optional new-window))
 
 (defgroup romacs-browser nil
@@ -106,18 +107,31 @@ or a record, called with (PAGE PLIST) before
 TYPE ...)) waits for `romacs-browser-answer'; a `prompt-gone' (PLIST
 (:prompt N)) no longer does; a `download' (PLIST (:download N :status
 STATUS ...)) is a download's latest change; a `popup' (PLIST (:popup-page
-N :url URL :disposition WHERE)) is a page PAGE opened, its id N, which
+N :url URL :disposition WHERE), with :private t for private pages)
+is a page PAGE opened, its id N, which
 wants to be shown as WHERE says (romacs-browser-popup.el); a `mailto'
 \(PLIST (:url URL)) is a link the user followed in PAGE.")
 
 (defvar romacs-browser--buffers (make-hash-table)
   "The buffer that owns each page by id, or nil while its view closes.")
 
+(defvar-local romacs-browser-private-p nil
+  "Non-nil in a browser buffer whose pages use private storage.")
+
 (defvar-local romacs-browser-page nil
   "The page this buffer shows, or nil.")
 
 (defvar-local romacs-browser-state nil
   "This buffer's page's state as its last event gave it.")
+
+(defun romacs-browser--make-private ()
+  "Keep this browser buffer out of desktop and restart before attaching its page."
+  (setq-local romacs-browser-private-p t
+              desktop-save-buffer nil
+              warm-restart-left-out "Private browser page")
+  (when (eq (bound-and-true-p romacs-pane-header) 'auto)
+    (setq-local romacs-pane-header 'embed))
+  (rename-buffer "*web: Private*" t))
 
 (defun romacs-browser-cef-runtime ()
   "The directory of the CEF runtime a start would try first: the first of
@@ -136,11 +150,13 @@ A `--batch' session uses a temporary profile."
   "Open URL in a new page owned by BUFFER, and return the page's id.
 The page is WIDTH x HEIGHT device pixels (1280 x 800 by default) at
 SCALE device pixels per CSS pixel (1 by default).  BUFFER, when non-nil,
-gets the page's state as it changes.  Returns at once: the first page
+gets the page's state as it changes and selects private storage when
+its `romacs-browser-private-p' is set.  Returns at once: the first page
 starts the browser in the background.  When no browser can start, the
 page is dead and its `start-failed' event says what to do."
-  (let ((page (romacs-browser--open url (or width 1280) (or height 800) (or scale 1.0) nil
-                                    (romacs-browser--open-plist))))
+  (let* ((private (and buffer (buffer-local-value 'romacs-browser-private-p buffer)))
+         (page (apply #'romacs-browser--open url (or width 1280) (or height 800) (or scale 1.0) nil
+                      (romacs-browser--open-plist) (and private '(t)))))
     (when buffer (romacs-browser-own-page page buffer))
     (run-hook-wrapped 'romacs-browser-opened-functions
                       (lambda (function)
@@ -160,6 +176,16 @@ A nil BUFFER releases the owner while its view closes."
   "The live buffer that owns PAGE, or nil."
   (let ((buffer (gethash page romacs-browser--buffers)))
     (and (buffer-live-p buffer) buffer)))
+
+(defun romacs-browser--private-page-p (page)
+  "Whether PAGE belongs to a private browser buffer."
+  (when-let* ((owner (romacs-browser-page-buffer page)))
+    (buffer-local-value 'romacs-browser-private-p owner)))
+
+(defun romacs-browser--released-page-p (page)
+  "Whether PAGE had an owner that has died or released it."
+  (let ((owner (gethash page romacs-browser--buffers 'unowned)))
+    (and (not (eq owner 'unowned)) (not (buffer-live-p owner)))))
 
 (defun romacs-browser-pages ()
   "The pages live buffers own, by id."
@@ -350,8 +376,7 @@ with no live buffer only runs `romacs-browser-page-functions'."
     ;; The helper can die with the close still in its queue.  A page
     ;; never assigned a buffer has no entry and stays available to its caller.
     (when (and (memq type '(dead start-failed))
-               (not (buffer-live-p buffer))
-               (or buffer (null (gethash page romacs-browser--buffers t)))
+               (romacs-browser--released-page-p page)
                ;; Killing the view after death already removed the page.
                (ignore-errors (romacs-browser-page-state page)))
       (romacs-browser-close-page page))
