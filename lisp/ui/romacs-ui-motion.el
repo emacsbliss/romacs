@@ -1,4 +1,4 @@
-;;; romacs-ui-motion.el --- Reusable GPU motion: marks, sweeps, beacons, flashes  -*- lexical-binding: t -*-
+;;; romacs-ui-motion.el --- Reusable GPU motion: marks, sweeps, beacons  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -10,7 +10,6 @@
 ;;   `romacs-ui-mark-insert'        the Romacs R, glitching, fading or spinning
 ;;   `romacs-ui-rule-sweep-insert'  a rule a band of light runs along
 ;;   `romacs-ui-beacon-insert'      a status dot, pulsing while live, else still
-;;   `romacs-ui-flash'              a one-shot wash over existing text
 ;;   `romacs-ui-floating-badge'     a glass card with a mark, a rule and text
 ;;
 ;; Each anchors on a character it inserted (a block it marks with the text
@@ -147,71 +146,6 @@ for no frames.  Return ID."
     (romacs-ui-motion-start id (romacs-ui-motion--insert-block id (propertize "●" 'face face)) 1 1
                             (lambda (epoch) (list 'beacon epoch face)))
     (when still (romacs-animate-pause id))
-    id))
-
-;;;; Flash
-
-(defvar romacs-ui-motion--flash-count 0
-  "Flashes started so far in any buffer: each flash's epoch, never reused,
-so a cleanup bound to one flash never matches a later one.")
-
-(defvar-local romacs-ui-motion--flash-timer nil
-  "The timer that forgets this buffer's flash once it settles.")
-
-(defun romacs-ui-motion--extent (start end)
-  "The (COLS . ROWS) block from START over the text up to END."
-  (save-excursion
-    (goto-char start)
-    (let ((from (current-column)) (cols 1) (rows 1))
-      (while (progn (goto-char (min end (line-end-position)))
-                    (setq cols (max cols (- (current-column) from)))
-                    (and (< (point) end) (zerop (forward-line 1)) (< (point) end)))
-        (setq rows (1+ rows)))
-      (cons cols rows))))
-
-(defun romacs-ui-motion--settle (id buffer epoch)
-  "Stop flash ID in BUFFER when it is still the flash of EPOCH."
-  (when (and (buffer-live-p buffer) (eq (romacs-animate-buffer id) buffer)
-             (= epoch (with-current-buffer buffer (romacs-ui-motion-epoch id))))
-    (with-current-buffer buffer (setq romacs-ui-motion--flash-timer nil))
-    (romacs-ui-motion-stop id)))
-
-(defun romacs-ui-motion--schedule-settle (id epoch seconds)
-  "Forget flash ID of EPOCH in the current buffer after SECONDS, in place
-of the cleanup of the flash it replaced; or when the buffer's major mode
-changes, which clears the timer and epoch this buffer keeps."
-  (when (timerp romacs-ui-motion--flash-timer)
-    (cancel-timer romacs-ui-motion--flash-timer))
-  (add-hook 'change-major-mode-hook #'romacs-ui-motion--forget-flash nil t)
-  (setq romacs-ui-motion--flash-timer
-        (run-at-time seconds nil #'romacs-ui-motion--settle id (current-buffer) epoch)))
-
-(defun romacs-ui-motion--forget-flash ()
-  "Cancel this buffer's flash cleanup and stop its flash, before a new
-major mode clears the locals that track them."
-  (when (timerp romacs-ui-motion--flash-timer)
-    (cancel-timer romacs-ui-motion--flash-timer))
-  (setq romacs-ui-motion--flash-timer nil)
-  (let ((id (list 'romacs-ui-flash (current-buffer))))
-    (when (romacs-animate-buffer id) (romacs-ui-motion-stop id))))
-
-(cl-defun romacs-ui-flash (start end &key face (duration-ms 240) cols)
-  "Wash the text from START to END in FACE (`romacs-ui-flash') once, over
-DURATION-MS milliseconds, drawn by the GPU over the text where it is.
-COLS is its width, by default the text's.  When START is a marker the
-flash follows it, and is not drawn while it points nowhere.
-A buffer has one flash and one cleanup: a new flash replaces the last
-and its cleanup, and is forgotten once it settles.  Return the flash's
-animation ID."
-  (let* ((id (list 'romacs-ui-flash (current-buffer)))
-         (face (romacs-ui-motion--face face 'romacs-ui-flash))
-         (extent (romacs-ui-motion--extent start (max start end)))
-         (epoch (cl-incf romacs-ui-motion--flash-count)))
-    (setf (alist-get id romacs-ui-motion--epochs nil nil #'equal) epoch)
-    (romacs-ui-motion-start id (if (markerp start) start (copy-marker start)) (or cols (car extent)) (cdr extent)
-                            (lambda (e) (list 'flash e face duration-ms))
-                            (lambda (marker) (marker-buffer marker)))
-    (romacs-ui-motion--schedule-settle id epoch (+ 0.25 (/ duration-ms 1000.0)))
     id))
 
 ;;;; Floating badge

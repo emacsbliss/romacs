@@ -20,8 +20,9 @@ use crate::proto::{
 use crate::query::compiler::direct_search;
 use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
-use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
+use crate::sync::{SentFolder, SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
+pub use retire::lock_offline;
 use retire::{Retirement, Session};
 use waiting::Waiting;
 use rusqlite::Connection;
@@ -633,12 +634,14 @@ fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError>
     let raw = std::fs::read(spool)
         .map_err(|e| MailError::Invalid(format!("cannot read message {}: {e}", spool.display())))?;
     let receipt = send_message(&account, &raw)?;
-    let copied = keep_sent_copy(&cfg, &account, &raw, shared);
+    let sent = shared.sync.sent_folder(&cfg.root, &account);
+    let copied = keep_sent_copy(&cfg, &account, sent, &raw, shared);
     Ok(accepted(receipt.message_id, copied, spool))
 }
 
-/// The reply once the server took the message: never an error, whose
-/// remedy is to send again.  Mail without its Sent copy stays at `spool`.
+/// Once accepted, never invite a resend. Release the spool only after a
+/// local copy was saved, settings require none, or the server keeps its own.
+/// Otherwise report the copy failure and leave the accepted bytes in place.
 fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &Path) -> Value {
     let mut reply = json!({ "message_id": message_id.unwrap_or_default() });
     match copied {
@@ -653,18 +656,27 @@ fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &P
 fn keep_sent_copy(
     cfg: &MailConfig,
     account: &AccountConfig,
+    sent: SentFolder,
     raw: &[u8],
     shared: &SharedState,
 ) -> Result<(), MailError> {
     if cfg.readonly {
         return Ok(());
     }
-    if !account.saves_local_sent() {
+    let local = match sent {
+        SentFolder::NotListed | SentFolder::NoMatch => account.saves_local_sent(),
+        SentFolder::Mapped(mode) => mode == crate::net::SyncMode::PullPush,
+        SentFolder::Uncertain => {
+            let _ = shared.sync.request(Some(&account.name));
+            return Err(MailError::Invalid(format!("cannot confirm the Sent folder for {}", account.name)));
+        }
+    };
+    if !local {
         let _ = shared.sync.request(Some(&account.name));
         return Ok(());
     }
     if cfg.root.is_empty() {
-        return Ok(());
+        return Err(MailError::Invalid("no mail root for the Sent copy".into()));
     }
     let root = expand_tilde(&cfg.root);
     let (sent_dir, folder) = resolve_sent_folder(&root, &account.maildir, account.sent_folder());

@@ -23,10 +23,10 @@
 (defvar org-fold-core-change-hook)
 (require 'org-table-display-render)
 (require 'org-presentation-blocks)
-(require 'romacs-ui-motion)
+(require 'romacs-glow)
 
 (defcustom romacs-org-table-transition-motion t
-  "When non-nil, play a subtle GPU flash as a table enters or leaves edit mode."
+  "When non-nil, play a subtle light as a table enters or leaves edit mode."
   :type 'boolean :group 'romacs-org-table)
 
 ;;;; Buffer scanning
@@ -63,9 +63,6 @@ FIT is `romacs-org-table--fit's.")
 
 (defvar-local romacs-org-table--refresh-timer nil
   "Idle timer coalescing table refreshes after edits.")
-
-(defvar-local romacs-org-table--settle-timers nil
-  "One-shot timers running the table crystallize settle cascade.")
 
 (defvar-local romacs-org-table--raw-remap nil
   "Face-remap cookie keeping raw Org table cell text at primary contrast.")
@@ -462,14 +459,6 @@ end when that end is a table line itself.  Narrowing never cuts it short."
     (goto-char pos)
     (when (romacs-org-table--line-p) (romacs-org-table--widen-bounds pos pos))))
 
-(defun romacs-org-table--transition-flash (beg end &optional duration-ms)
-  "Wash BEG..END with a subtle one-shot GPU flash when motion is active."
-  (when (and romacs-org-table-transition-motion (display-graphic-p)
-             (fboundp 'romacs-animate-motion-p) (romacs-animate-motion-p) (< beg end))
-    (let ((flash-end (save-excursion (goto-char beg) (min end (line-end-position)))))
-      (when (> flash-end beg)
-        (romacs-ui-flash beg flash-end :face 'romacs-ui-flash :duration-ms (or duration-ms 260))))))
-
 (defun romacs-org-table--clear-editing ()
   "Detach and clear raw-editing markers."
   (when romacs-org-table--editing
@@ -498,7 +487,8 @@ point leaves.  A table merged into it goes raw too."
   (romacs-org-table--clear-editing)
   (setq romacs-org-table--editing (cons (copy-marker beg nil) (copy-marker end t)))
   (romacs-org-table--clear beg end)
-  (when flash (romacs-org-table--transition-flash beg end 180)))
+  (when (and flash romacs-org-table-transition-motion)
+    (romacs-ui-glow beg (save-excursion (goto-char beg) (line-end-position)) 'romacs-flash :ms 180)))
 
 (defun romacs-org-table--open-raw (ov)
   "Clear overlays for OV's table block so the user edits raw Org text."
@@ -518,44 +508,18 @@ point leaves.  A table merged into it goes raw too."
   (and (romacs-org-table--line-p)
        (romacs-org-table--editing-contains-p (1- (line-beginning-position)) (1+ (line-end-position)))))
 
-(defun romacs-org-table--cancel-settle-timers ()
-  "Cancel any pending table crystallize cascade timers."
-  (dolist (tm romacs-org-table--settle-timers)
-    (when (timerp tm) (cancel-timer tm)))
-  (setq romacs-org-table--settle-timers nil))
+(define-glow 'romacs-org-table-settle :ms 240 :keys (romacs-glow--falling 0.14))
 
-(defun romacs-org-table--cascade-row (buf ov delay)
-  "Briefly highlight OV in BUF starting at DELAY seconds, then settle."
-  (push (run-at-time delay nil (lambda ()
-                                 (when (and (buffer-live-p buf) (overlay-buffer ov))
-                                   (with-current-buffer buf (romacs-org-table--settle-row buf ov)))))
-        romacs-org-table--settle-timers))
-
-(defun romacs-org-table--settle-row (buf ov)
-  "Highlight OV now and schedule its settle in BUF."
-  (romacs-org-table--set-row-active ov t)
-  (push (run-at-time 0.14 nil (lambda ()
-                                (when (and (buffer-live-p buf) (overlay-buffer ov))
-                                  (with-current-buffer buf
-                                    (unless (eq ov romacs-org-table--active-row)
-                                      (romacs-org-table--set-row-active ov nil))))))
-        romacs-org-table--settle-timers))
-
-(defun romacs-org-table--crystallize-pulse (beg end)
-  "Ripple a smooth top-to-bottom settle cascade over the selected window's
-rows in BEG..END."
-  (when (and romacs-org-table-transition-motion (display-graphic-p)
-             (fboundp 'romacs-animate-motion-p) (romacs-animate-motion-p))
-    (romacs-org-table--cancel-settle-timers)
-    (let ((ovs nil) (buf (current-buffer)) (idx 0))
-      (dolist (ov (romacs-org-table--overlays-in beg (1+ end) (selected-window)))
-        (when-let* ((meta (overlay-get ov 'romacs-org-table-meta))
-                    ((not (memq (plist-get meta :kind) '(hline header)))))
-          (push ov ovs)))
-      (dolist (ov (sort ovs (lambda (a b) (< (overlay-start a) (overlay-start b)))))
-        (when (< idx 6)
-          (romacs-org-table--cascade-row buf ov (* idx 0.032))
-          (setq idx (1+ idx)))))))
+(defun romacs-org-table--settle (beg end)
+  "Light the selected window's first rows of the table in BEG..END.
+They go out from the top down."
+  (when (and romacs-org-table-transition-motion (romacs-animate-motion-p))
+    (cl-flet ((row-p (ov) (when-let* ((meta (overlay-get ov 'romacs-org-table-meta)))
+                            (not (memq (plist-get meta :kind) '(hline header))))))
+      (cl-loop for ov in (sort (cl-remove-if-not #'row-p (romacs-org-table--overlays-in beg (1+ end) (selected-window)))
+                               :key #'overlay-start)
+               for ms from 140 below 340 by 32
+               do (romacs-ui-glow (overlay-start ov) (overlay-end ov) 'romacs-org-table-settle :ms ms)))))
 
 (defun romacs-org-table--post-command ()
   "Re-fit a raw-edited table once point leaves it, with a subtle transition."
@@ -571,7 +535,7 @@ rows in BEG..END."
           (if (not (and flash-beg flash-end))
               (romacs-org-table-refresh)
             (romacs-org-table--sync (cons flash-beg flash-end))
-            (romacs-org-table--crystallize-pulse flash-beg flash-end))))))
+            (romacs-org-table--settle flash-beg flash-end))))))
   (romacs-org-table--update-active-row))
 
 (defun romacs-org-table--may-change-tables-p (beg end old-len)
@@ -649,11 +613,9 @@ may have taken a table's only `|'."
 copied from its base is only forgotten: the base still owns its timers
 and markers."
   (if (not (eq romacs-org-table--owner (current-buffer)))
-      (setq romacs-org-table--editing nil romacs-org-table--refresh-timer nil
-            romacs-org-table--settle-timers nil)
+      (setq romacs-org-table--editing nil romacs-org-table--refresh-timer nil)
     (when (timerp romacs-org-table--refresh-timer) (cancel-timer romacs-org-table--refresh-timer))
     (setq romacs-org-table--refresh-timer nil)
-    (romacs-org-table--cancel-settle-timers)
     (romacs-org-table--clear-editing))
   (setq romacs-org-table--layouts nil romacs-org-table--layout-tick nil
         romacs-org-table--ranges nil romacs-org-table--views nil romacs-org-table--active-row nil)

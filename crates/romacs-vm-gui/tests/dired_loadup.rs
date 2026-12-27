@@ -4,10 +4,7 @@
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
-use romacs_vm_gui::startup;
-use romacs_vm::Vm;
-#[path = "support/home.rs"]
-mod home;
+use crate::test_world::editor;
 
 /// The bench's 3.2/3.3 steps, with dired.el loaded first as eshell, vc or
 /// an init loads it: in a directory's Dired buffer, `m` on
@@ -42,12 +39,7 @@ fn dired_marks_and_copies_through_gnu_dired_mode_map() {
     let expected = r#"(dired-mark dired-do-copy dired-show-file-type "g" ("README.md") "tally
 " t t)"#;
     let mine = on_evaluator(|| {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        home::private_home(&mut vm, "dired");
-        let started = startup::initialize_loadup(&mut vm, None).unwrap();
-        vm.eval_source("(setq inhibit-startup-screen t)").unwrap();
-        startup::finish_loadup(&mut vm, &started).unwrap();
+        let mut vm = editor((1200, 800, 20, 10), "dired");
         vm.eval_source(&format!("(prin1-to-string {FORM})")).unwrap().display().unwrap()
     });
     assert_eq!(mine, format!("{expected:?}"));

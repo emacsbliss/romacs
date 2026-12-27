@@ -517,7 +517,8 @@ fn input_pending_p(cx; optional check_timers: Value) -> Next {
     // Requeued input first; else, with CHECK-TIMERS, the ripe timers run
     // (readable_events' READABLE_EVENTS_DO_TIMERS_NOW), then the host's
     // input is looked at, with what the timers requeued.
-    if check_timers == Value::NIL || pending(cx)? || crate::prim::prims::timer::next_deadline(cx)? != Some(0) {
+    let idle = crate::prim::prims::timer::wait_runs_idle(cx);
+    if check_timers == Value::NIL || pending(cx)? || crate::prim::prims::timer::next_deadline(cx, idle)? != Some(0) {
         return timers_ran(cx, Value::NIL, &[]);
     }
     let check = crate::prim::subr_named("romacs--timer-check").ok_or_else(|| Fault::VoidFunction(cx.intern("romacs--timer-check")))?;

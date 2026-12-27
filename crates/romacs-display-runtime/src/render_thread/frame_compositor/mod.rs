@@ -25,9 +25,11 @@ mod motion_test;
 #[derive(Debug, enumset::EnumSetType, strum::EnumCount, strum::VariantNames)]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum Mover {
-    /// Text animations: marks, sweeps, flashes, the landing.
+    /// Text animations: marks, sweeps, the landing.
     Text,
     Films,
+    /// Light on boxes.
+    Lights,
     /// Text easing into another face.
     Faces,
     /// The afterglow of a selection.
@@ -40,8 +42,8 @@ pub(crate) enum Mover {
     Documents,
 }
 
-/// Whether nobody looks at a window. Films, face changes, glows and the busy
-/// mark then rest. The text animations keep their own, as they stop midway.
+/// Whether nobody looks at a window. Films, lights, face changes, glows and
+/// the busy mark then rest. The text animations keep their own, as they stop midway.
 #[derive(Default)]
 struct Unwatched {
     unfocused: bool,
@@ -119,11 +121,13 @@ impl FrameCompositor {
     pub(in crate::render_thread) fn plays(&self, allows: bool) -> bool { allows && self.watched() }
 
     /// What each mover the compositor holds asks of the window's clock, films
-    /// only where `PLAYS_MOVE`.
-    pub(in crate::render_thread) fn motions(&self, plays_move: bool) -> [(Mover, Motion); 5] {
+    /// and lights only where `PLAYS_MOVE`.
+    pub(in crate::render_thread) fn motions(&self, plays_move: bool) -> [(Mover, Motion); 6] {
+        let playing = |motion: Motion| if self.plays(plays_move) { motion } else { Motion::default() };
         [
             (Mover::Text, self.text_animations.motion()),
-            (Mover::Films, if self.plays(plays_move) { self.playing.motion() } else { Motion::default() }),
+            (Mover::Films, playing(self.playing.films())),
+            (Mover::Lights, playing(self.playing.lights())),
             (Mover::Faces, self.face_transitions.motion()),
             (Mover::Glow, self.afterglow.motion()),
             (Mover::Layers, self.child_frames.motion()),

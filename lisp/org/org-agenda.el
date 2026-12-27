@@ -4398,7 +4398,8 @@ items if they have an hour specification like [h]h:mm."
       (setq start-day (time-to-days (org-read-date nil t start-day))))
     (org-compile-prefix-format 'agenda)
     (org-set-sorting-strategy 'agenda)
-    (let* ((span (org-agenda-ndays-to-span (or span org-agenda-span)))
+    (let* ((org--diary-sexp-entry-cache (make-hash-table :test #'equal))
+           (span (org-agenda-ndays-to-span (or span org-agenda-span)))
 	   (today (org-today))
 	   (sd (or start-day today))
 	   (ndays (org-agenda-span-to-ndays span sd))
@@ -6452,11 +6453,13 @@ scheduled items with an hour specification like [h]h:mm."
 	 (today (org-today))
 	 (todayp (org-agenda-today-p date)) ; DATE bound by calendar.
 	 (current (calendar-absolute-from-gregorian date))
-	 (deadline-pos
-	  (mapcar (lambda (d)
-		    (let ((m (get-text-property 0 'org-hd-marker d)))
-		      (and m (marker-position m))))
-		  deadlines))
+         (deadline-pos
+          (when (and deadlines (memq org-agenda-skip-scheduled-if-deadline-is-shown
+                                     '(t not-today)))
+            (let ((positions (make-hash-table :test 'eq)))
+              (dolist (item deadlines positions)
+                (when-let* ((marker (get-text-property 0 'org-hd-marker item)))
+                  (puthash (marker-position marker) t positions))))))
          (org-romacs-engine--read-only-cache-map
           (org-agenda--planning-window t current todayp))
          scheduled-items)
@@ -6581,24 +6584,17 @@ scheduled items with an hour specification like [h]h:mm."
                        ;; FIXME: Backwards-compatibility.
                        (eq org-agenda-skip-scheduled-if-deadline-is-shown
                            'repeated-after-deadline))
-               (let ((deadline
-                      (time-to-days
-                       (when (org-element-property :deadline el)
-                         (org-time-string-to-time
-                          (org-element-interpret-data
-                           (org-element-property :deadline el)))))))
-		 (when (and (or (<= (org-agenda--timestamp-to-absolute s) deadline)
-                                (not (= schedule current)))
+               (when-let* ((stamp (org-element-property :deadline el))
+                           (deadline (time-to-days
+                                      (org-time-string-to-time
+                                       (org-element-interpret-data stamp)))))
+                 (when (and (or (<= (org-agenda--timestamp-to-absolute s) deadline)
+                                (/= schedule current))
                             (> current deadline))
                    (throw :skip nil))))
-	     (when (pcase org-agenda-skip-scheduled-if-deadline-is-shown
-		     ((guard
-		       (or (not (memq (line-beginning-position 0) deadline-pos))
-			   habitp))
-		      nil)
-		     (`not-today pastschedp)
-		     (`t t)
-		     (_ nil))
+             (when (and deadline-pos (not habitp)
+                        (or pastschedp (eq org-agenda-skip-scheduled-if-deadline-is-shown t))
+                        (gethash (line-beginning-position 0) deadline-pos))
 	       (throw :skip nil))
 	     ;; Skip habits if `org-habit-show-habits' is nil, or if we
 	     ;; only show them for today.  Also skip done habits.

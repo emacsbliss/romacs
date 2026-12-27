@@ -79,9 +79,9 @@ import test_modules  # noqa: E402
 # so running them never compiles romacs-vm.
 SOURCE_RULES = tuple(f'romacs-vm-test-build::{name}' for name in (
     'fault_lazy_lint', 'host_boundary_lint', 'no_remote_references', 'quit_polls', 'reentry_sites', 'rooting_brand_rules'))
-# The crates they read (`CRATES` of host_boundary_lint.rs), and their own.
+# host_boundary_lint.rs reads CRATES, rooting_brand_rules.rs also reads romacs-brand.
 SOURCE_RULE_CRATES = re.compile(
-    r'^crates/romacs-(?:vm|face|layout-input|display-protocol|regex|agent-log|vm-test-build)/')
+    r'^crates/romacs-(?:vm|brand|face|layout-input|display-protocol|regex|agent-log|vm-test-build)/')
 
 # The rules a change can break anywhere, which no path would select: what may
 # run Lisp, what may hold a value across it, what each primitive declares,
@@ -593,11 +593,11 @@ def includers(support, sources, tests_dir):
 
 
 def cross_includers(support, sources, tests_dir, by_dir):
-    """Cross-crate Rust files outside TESTS_DIR that include SUPPORT via a path
-    naming `PACKAGE/tests/support/NAME.rs`."""
-    qualified = support.split('/', 1)[1] if '/' in support else support
+    """Rust files outside TESTS_DIR naming one of the crate-qualified SUPPORT paths."""
+    paths = [support] if isinstance(support, str) else support
+    qualified = re.compile('|'.join(re.escape(p.split('/', 1)[-1]) for p in paths))
     return sorted(path for path, text in sources.items()
-                  if not path.startswith(tests_dir) and qualified in text and owner_of(path, by_dir)[0])
+                  if not path.startswith(tests_dir) and qualified.search(text) and owner_of(path, by_dir)[0]) if paths else []
 
 
 def harness_importers(changed, root, *, exclude=()):

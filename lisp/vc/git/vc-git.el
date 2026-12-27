@@ -349,16 +349,11 @@ In particular, handle the case where this is a linked working
 tree, such that .git is a plain file.
 
 See the --git-dir and --git-path options to git-rev-parse(1)."
-  (if (and path (not (string-empty-p path)))
-      ;; Canonicalize in this branch because --git-dir always returns
-      ;; an absolute file name.
-      (expand-file-name
-       (string-trim-right
-        (vc-git--run-command-string nil "rev-parse"
-                                    "--git-path" path)))
-    (concat (string-trim-right
-             (vc-git--run-command-string nil "rev-parse" "--git-dir"))
-            "/")))
+  (let* ((path (and path (not (string-empty-p path)) path))
+         (name (string-trim-right
+                (if path (vc-git--run-command-string nil "rev-parse" "--git-path" path)
+                  (vc-git--run-command-string nil "rev-parse" "--git-dir")))))
+    (concat (file-name-on-host name default-directory) (unless path "/"))))
 
 (defun vc-git--git-status-to-vc-state (code-list)
   "Convert CODE-LIST to a VC status.
@@ -631,7 +626,7 @@ or an empty string if none."
        (setq next-stage (if (vc-git--empty-db-p) 'ls-files-added 'diff-index)))
       ('ls-files-added
        (setq next-stage 'ls-files-unknown)
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} 0\t\\([^\0]+\\)\0" nil t)
+       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} 0\t\\([^\0]+\\)\0" nil t)
          (let ((new-perm (string-to-number (match-string 1) 8))
                (name (match-string 2)))
            (vc-git-dir-status-update-file
@@ -639,7 +634,7 @@ or an empty string if none."
             (vc-git-create-extra-fileinfo 0 new-perm)))))
       ('ls-files-up-to-date
        (setq next-stage 'ls-files-unknown)
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} \\([0-3]\\)\t\\([^\0]+\\)\0" nil t)
+       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} \\([0-3]\\)\t\\([^\0]+\\)\0" nil t)
          (let* ((perm (string-to-number (match-string 1) 8))
                 (state (match-string 2))
                 (name (match-string 3))
@@ -656,7 +651,7 @@ or an empty string if none."
       ('ls-files-conflict
        (setq next-stage 'ls-files-unknown)
        ;; It's enough to look for "3" to notice a conflict.
-       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} 3\t\\([^\0]+\\)\0" nil t)
+       (while (re-search-forward "\\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} 3\t\\([^\0]+\\)\0" nil t)
          (let ((perm (string-to-number (match-string 1) 8))
                (name (match-string 2)))
            (vc-git-dir-status-update-file
@@ -687,7 +682,7 @@ or an empty string if none."
        ;; of those just set to `removed', to `missing'.
        (setq next-stage 'ls-files-missing)
        (while (re-search-forward
-               ":\\([0-7]\\{6\\}\\) \\([0-7]\\{6\\}\\) [0-9a-f]\\{40\\} [0-9a-f]\\{40\\} \\(\\([ADMUT]\\)\0\\([^\0]+\\)\\|\\([CR]\\)[0-9]*\0\\([^\0]+\\)\0\\([^\0]+\\)\\)\0"
+               ":\\([0-7]\\{6\\}\\) \\([0-7]\\{6\\}\\) [0-9a-f]\\{40,64\\} [0-9a-f]\\{40,64\\} \\(\\([ADMUT]\\)\0\\([^\0]+\\)\\|\\([CR]\\)[0-9]*\0\\([^\0]+\\)\0\\([^\0]+\\)\\)\0"
                nil t 1)
          (let ((old-perm (string-to-number (match-string 1) 8))
                (new-perm (string-to-number (match-string 2) 8))
@@ -2785,7 +2780,8 @@ page for the meanings of these attributes."
               (let ((k (intern (match-string 2)))
                     (v (or (match-string 3) t)))
                 (cond ((and (not current-root) (eq k 'worktree))
-                       (setq current-root (file-name-as-directory v)))
+                       (setq current-root (file-name-as-directory
+                                           (file-name-on-host v default-directory))))
                       ((not (eq k 'worktree))
                        (push (cons k v) current-rest))
                       (t
@@ -2819,12 +2815,6 @@ page for the meanings of these attributes."
                        (t
                         (list "-b" branch dir (vc-git--read-start-point))))))
     (apply #'vc-git-command nil 0 nil "worktree" "add" args)))
-
-(defun vc-git-delete-working-tree (directory)
-  "Implementation of `delete-working-tree' backend function for Git."
-  ;; Avoid assuming we have 'git worktree remove' which older Git lacks.
-  (delete-directory directory t t)
-  (vc-git-command nil 0 nil "worktree" "prune"))
 
 (defun vc-git-move-working-tree (from to)
   "Implementation of `move-working-tree' backend function for Git."

@@ -28,18 +28,24 @@ impl ParsedEnvelope {
 /// Parse From, To, Cc, Bcc, and Message-ID from raw RFC 5322 message bytes.
 #[must_use]
 pub fn parse_envelope(raw: &[u8]) -> ParsedEnvelope {
+    envelope_and_invalid_recipient(raw).0
+}
+
+/// Reading headers can skip an unrecognised mailbox. Sending must refuse it.
+pub(super) fn envelope_and_invalid_recipient(raw: &[u8]) -> (ParsedEnvelope, Option<String>) {
     let (header_bytes, _) = split_header_body(raw);
+    let mut invalid = None;
     let headers = unfold_headers(header_bytes);
     let mut env = ParsedEnvelope::default();
     for (name, value) in headers {
         if name.eq_ignore_ascii_case("from") && env.from.is_none() {
             env.from = extract_addresses(&value).into_iter().next();
         } else if name.eq_ignore_ascii_case("to") {
-            env.to.extend(extract_addresses(&value));
+            collect_addresses(&value, &mut env.to, &mut invalid);
         } else if name.eq_ignore_ascii_case("cc") {
-            env.cc.extend(extract_addresses(&value));
+            collect_addresses(&value, &mut env.cc, &mut invalid);
         } else if name.eq_ignore_ascii_case("bcc") {
-            env.bcc.extend(extract_addresses(&value));
+            collect_addresses(&value, &mut env.bcc, &mut invalid);
         } else if name.eq_ignore_ascii_case("message-id") && env.message_id.is_none() {
             let trimmed = value.trim();
             if !trimmed.is_empty() {
@@ -47,7 +53,7 @@ pub fn parse_envelope(raw: &[u8]) -> ParsedEnvelope {
             }
         }
     }
-    env
+    (env, invalid)
 }
 
 /// Extract the `Message-ID` header value from a header block (such as IMAP `BODY[HEADER.FIELDS (MESSAGE-ID)]`).
@@ -88,12 +94,18 @@ pub fn prepare_smtp_data(raw: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn extract_addresses(header_value: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for segment in split_address_segments(header_value) {
+    collect_addresses(header_value, &mut out, &mut None);
+    out
+}
+
+fn collect_addresses(value: &str, out: &mut Vec<String>, invalid: &mut Option<String>) {
+    for segment in split_address_segments(value, invalid) {
         if let Some(addr) = extract_single_address(&segment) {
             out.push(addr);
+        } else {
+            invalid.get_or_insert(segment);
         }
     }
-    out
 }
 
 fn split_header_body(raw: &[u8]) -> (&[u8], Option<&[u8]>) {
@@ -197,7 +209,7 @@ fn strip_crlf_end(bytes: &[u8], start: usize, line_end: usize) -> usize {
     end
 }
 
-fn split_address_segments(input: &str) -> Vec<String> {
+fn split_address_segments(input: &str, invalid: &mut Option<String>) -> Vec<String> {
     let mut segments = Vec::new();
     let mut cur = String::new();
     let mut in_quotes = false;
@@ -232,11 +244,14 @@ fn split_address_segments(input: &str) -> Vec<String> {
         }
         if !in_quotes && (ch == ',' || ch == ';') {
             push_non_empty(&mut segments, &mut cur);
-        } else if !in_quotes && ch == ':' {
+        } else if !in_quotes && ch == ':' && !cur.contains(['@', '<', '>']) {
             cur.clear();
         } else {
             cur.push(ch);
         }
+    }
+    if in_quotes || comment_depth > 0 {
+        invalid.get_or_insert_with(|| input.to_owned());
     }
     push_non_empty(&mut segments, &mut cur);
     segments
@@ -250,19 +265,51 @@ fn push_non_empty(segments: &mut Vec<String>, cur: &mut String) {
     cur.clear();
 }
 
-fn extract_single_address(segment: &str) -> Option<String> {
-    let candidate = if let Some(start) = segment.rfind('<')
-        && let Some(end_rel) = segment[start + 1..].find('>')
-    {
-        segment[start + 1..start + 1 + end_rel].trim()
-    } else {
-        segment.trim()
-    };
-    if candidate.contains('@') && !candidate.contains(char::is_whitespace) {
-        Some(candidate.to_string())
-    } else {
-        None
+fn has_unquoted_address(display: &str) -> bool {
+    let mut quoted = false;
+    let mut chars = display.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => quoted = !quoted,
+            '\\' if quoted => { let _ = chars.next(); }
+            '@' | '<' | '>' if !quoted => return true,
+            _ => {}
+        }
     }
+    quoted
+}
+
+fn extract_single_address(segment: &str) -> Option<String> {
+    let candidate = match segment.rsplit_once('<') {
+        Some((display, rest)) => {
+            let name = display.trim();
+            let name = name.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).unwrap_or(name);
+            let mailbox = rest.strip_suffix('>')?.trim();
+            // An unquoted different address may be a missing comma.
+            if !name.eq_ignore_ascii_case(mailbox) && has_unquoted_address(name) {
+                return None;
+            }
+            mailbox
+        }
+        None => segment,
+    };
+    let (local, domain) = candidate.rsplit_once('@')?;
+    if local.is_empty() || domain.is_empty() || candidate.contains(char::is_control)
+        || domain.contains(['<', '>', '"', '@']) || domain.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    if let Some(quoted) = local.strip_prefix('"') {
+        let mut chars = quoted.strip_suffix('"')?.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '"' || (ch == '\\' && chars.next().is_none()) {
+                return None;
+            }
+        }
+    } else if local.contains(char::is_whitespace) || local.contains(['<', '>', '"', '@']) {
+        return None;
+    }
+    Some(candidate.to_owned())
 }
 
 #[cfg(test)]

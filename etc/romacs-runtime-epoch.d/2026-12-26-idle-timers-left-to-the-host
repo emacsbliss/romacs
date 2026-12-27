@@ -1,0 +1,1 @@
+`romacs--timer-check' takes IDLE and, without it, leaves the idle timers to a host that can park the turn.

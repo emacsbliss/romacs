@@ -15,6 +15,7 @@
 (defvar org-tag-line-re)
 (defvar org-tags-column)
 (defvar org-todo-line-regexp)
+(defvar org-todo-keyword-faces)
 
 (declare-function org-presentation--local-faces "org-display" ())
 (declare-function org-presentation-blocks--delimiter "org-presentation-blocks" (beg end label))
@@ -160,18 +161,75 @@
                     (1- end) 'org-display-items nil pmax))))
     (cons cbeg cend)))
 
+(defface org-display-items-complete '((t :inherit romacs-ui-success :height 0.9 :weight semibold))
+  "Completed state in a heading."
+  :group 'org-faces)
+
+(defconst org-display-items--chip-pad 5)
+
+(defun org-display-items--state-box (&optional tone)
+  "An outlined state chip in TONE, neutral by default."
+  (romacs-ui-box :id 'org-heading-chip :extent 'inline
+                 :face (romacs-ui-surface-face tone) :edge t
+                 :radius 9 :pad (cons org-display-items--chip-pad 0) :bleed '(0 . -3)))
+
+(defconst org-display-items--active (org-display-items--state-box))
+(defconst org-display-items--complete (org-display-items--state-box 'success))
+(defconst org-display-items--input (org-display-items--state-box 'warning))
+(defconst org-display-items--tags
+  (romacs-ui-box :id 'org-heading-chip :extent 'inline :face 'romacs-ui-surface
+                 :radius 5 :pad (cons org-display-items--chip-pad 0) :bleed '(0 . -3)))
+
+(defun org-display-items--chip (beg end box &optional ink)
+  "Draw BOX behind BEG..END within the section rule, optionally adding INK."
+  (let ((outer (get-text-property beg 'romacs-block)))
+    (when (or (not outer) (equal outer romacs-ui-section-rule))
+      (when ink (org-display-items--add-face beg end ink))
+      (put-text-property beg end 'romacs-block (if outer (list outer box) box)))))
+
+(defun org-display-items--custom-state ()
+  "Start of a keyword with a custom face on this heading, if any.
+Such a face replaces Org's usual state face in Font Lock."
+  (and org-todo-keyword-faces (looking-at org-todo-line-regexp)
+       (match-beginning 2) (assoc (match-string-no-properties 2) org-todo-keyword-faces)
+       (match-beginning 2)))
+
+(defun org-display-items--state (beg end face custom)
+  "Chip for a state in BEG..END with FACE, respecting a CUSTOM keyword face.
+A keyword given `warning' or `romacs-ui-warning' in `org-todo-keyword-faces'
+gets a warning surface.  Other custom faces keep a neutral surface."
+  (cond
+   (custom
+    (org-display-items--chip beg end (if (memq face '(warning romacs-ui-warning))
+                                        org-display-items--input org-display-items--active)))
+   ((and (eq face 'org-done)
+         (not (member (buffer-substring-no-properties beg end) '("CANCELLED" "CANCELED"))))
+    (org-display-items--chip beg end org-display-items--complete 'org-display-items-complete))
+   (t (org-display-items--chip beg end org-display-items--active 'romacs-ui-caption))))
+
 (defun org-display-items--headline-metadata (beg end)
-  "Keep metadata at body size within the headline fragment BEG..END."
-  (while (< beg end)
-    (let ((next (next-single-property-change beg 'face nil end))
-          (faces (get-text-property beg 'face)))
-      (when (and (consp faces)
-                 (memq (car faces) '(org-priority org-tag org-checkbox-statistics-todo
-                                     org-checkbox-statistics-done)))
-        (when-let* ((level (car (last faces)))
-                    ((memq level org-level-faces)))
-          (font-lock--remove-face-from-text-property beg next 'face level)))
-      (setq beg next))))
+  "Style metadata in the headline fragment BEG..END, leaving its text editable."
+  (let ((custom (org-display-items--custom-state)))
+    (while (< beg end)
+      (let* ((next (next-single-property-change beg 'face nil end))
+             (faces (get-text-property beg 'face))
+             (face (if (consp faces) (car faces) faces))
+             (state (or (eq beg custom) (memq face '(org-todo org-done))))
+             (tag (or (eq face 'org-tag) (and (consp faces) (memq 'org-tag faces)))))
+        (when (or state tag (memq face '(org-priority org-checkbox-statistics-todo
+                                         org-checkbox-statistics-done)))
+          (when-let* (((consp faces)) (level (car (last faces))) ((memq level org-level-faces)))
+            (font-lock--remove-face-from-text-property beg next 'face level))
+          (cond (state (org-display-items--state beg next face (eq beg custom)))
+                (tag (org-display-items--chip beg next org-display-items--tags))))
+        (setq beg next)))))
+
+(defun org-display-items--heading-box-p (box)
+  "Whether BOX is a section rule or one of our heading chips."
+  (or (equal box romacs-ui-section-rule)
+      (let ((chip (if (equal (car-safe box) romacs-ui-section-rule) (cadr box) box)))
+        (and (eq (car-safe chip) 'romacs-block)
+             (eq (plist-get (cdr chip) :id) 'org-heading-chip)))))
 
 (defun org-display-items--tag-gap (lend wbeg wend)
   "Align existing tag padding on the current headline within WBEG..WEND."
@@ -193,7 +251,10 @@
                               (- (- org-tags-column) (string-width tags))))))
             (when (and (> (- tbeg (point)) 2)
                        (org-display-items--within-p sbeg tbeg wbeg wend))
-              (org-display-items--display sbeg tbeg `(space :align-to ,col)))))))))
+              (let ((target (if (and (< org-tags-column 0) (> col 0))
+                                `(- ,col (,(* 2 org-display-items--chip-pad)))
+                              col)))
+                (org-display-items--display sbeg tbeg `(space :align-to ,target))))))))))
 
 (defun org-display-items--list (wbeg wend)
   "Style a checkbox and/or unordered bullet at point within WBEG..WEND."
@@ -327,7 +388,7 @@
         (let ((at pos))
           (while (setq at (text-property-not-all at end 'romacs-block nil))
             (let ((next (next-single-property-change at 'romacs-block nil end)))
-              (when (equal (get-text-property at 'romacs-block) romacs-ui-section-rule)
+              (when (org-display-items--heading-box-p (get-text-property at 'romacs-block))
                 (remove-list-of-text-properties at next '(romacs-block)))
               (setq at next))))
         (while (setq pos (text-property-not-all pos end 'org-display-items nil))

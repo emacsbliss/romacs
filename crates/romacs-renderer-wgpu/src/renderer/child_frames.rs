@@ -8,8 +8,8 @@ use super::layer_media::textured_quad_vertices;
 use super::paint::color_pass;
 use super::scissor::SurfaceScissor;
 use crate::vertex::{RectVertex, RoundedRectVertex};
-use romacs_display_protocol::RootSurfaceRect;
-use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
+use romacs_display_protocol::{RootSurfaceRect, TextBlock};
+use romacs_display_protocol::frame_glyphs::{FrameGlyphBuffer, Glows};
 use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
 
@@ -65,17 +65,80 @@ fn child_alpha(alpha: f32) -> f32 {
     }
 }
 
-fn needs_picture(child: &FrameGlyphBuffer, alpha: f32) -> bool {
-    !super::is_opaque(child.background_alpha) || !super::is_opaque(alpha)
+// A selected row's face can erase its own box edge, and a nested fill
+// can erase an outer edge or rail. For an unselected box we accept
+// keeping the edge under a glyph with its own background.
+fn box_needs_picture(block: &TextBlock) -> bool {
+    let TextBlock {
+        selected, depth, fill,
+        // Placement and clipping, and the colour identifying default text.
+        window: _, bounds: _, clip: _, radius: _, within: _, base: _,
+        // Edges and rails blend over the box.
+        edge: _, rail: _,
+    } = block;
+    selected.is_some() || (*depth > 0 && fill.is_some())
 }
 
 impl<'a> PreparedChildFrame<'a> {
+    /// A fade scales the whole drawing once. A background alone blends
+    /// straight onto the parent. Other backgrounds (windows, faces, blocks)
+    /// *replace* the frame fill at its alpha, so a partially filled frame
+    /// with such content needs its own destination. On a clear page with
+    /// only ink, zero-alpha backgrounds can simply be omitted.
+    #[must_use]
+    pub fn needs_picture(child: &FrameGlyphBuffer, alpha: f32) -> bool {
+        if !super::is_opaque(child_alpha(alpha)) {
+            return true;
+        }
+        // Name every field so adding a paint requires deciding whether
+        // it blends over the parent or needs a private destination.
+        let FrameGlyphBuffer {
+            background_alpha, rows, blocks, rounded_fills, glows, border_width, layer,
+            // Geometry, input and identity carry no paint.
+            width: _, height: _, char_width: _, char_height: _, font_pixel_size: _,
+            presentation_id: _, frame_placement: _, pointer_passthrough: _, layout_identity: _,
+            // Colours of the fill and rim already counted above.
+            background: _, border_color: _,
+            // Glyph resources. Row ink blends over, and ink_only skips
+            // replacement backgrounds in the clear case.
+            faces: _, fonts: _, char_fonts: _, shaped_clusters: _, fringe_bitmaps: _,
+            font_catalog_generation: _,
+            // Panes and busy marks belong to the root.
+            panes: _, busy_logo_text_area: _, busy_logo_owner_areas: _,
+            busy_logo_foreground: _, busy_caption: _, busy_plate: _,
+            // Cursor and motion ink blend over.
+            window_cursors: _, cursor_blinked_off: _, motion_overlays: _,
+        } = child;
+        // What a selection leaves glowing is drawn beside a selected box
+        // alone, and that box needs a picture itself.
+        let Glows { selections: _, lights } = glows;
+        if super::is_opaque(*background_alpha) {
+            return false;
+        }
+        // Rounded backgrounds and light replace even in an ink_only pass.
+        if !rounded_fills.is_empty() || !lights.is_empty() {
+            return true;
+        }
+        let content = !rows.is_empty() || !blocks.is_empty();
+        if *background_alpha != 0.0 {
+            return content;
+        }
+        // A theme supplies glow_light even without a glow. It only sizes
+        // and dims the glow when one is present.
+        let romacs_display_protocol::Layer {
+            radius, outline, shadow, glow, ground, glow_light: _,
+        } = layer;
+        let decorated = *border_width > 0.0 || *radius > 0.0 || outline.is_some()
+            || shadow.is_some() || glow.is_some() || ground.is_some();
+        (decorated && content) || blocks.iter().any(box_needs_picture)
+    }
+
     /// Validate pre-admitted resources without allocating or drawing anything.
     /// Opacity and frame payload travel with the proof, so the draw cannot
     /// independently replace them with inputs requiring unreserved resources.
     ///
     /// # Errors
-    /// Translucent children require a scratch picture matching the target size.
+    /// Isolated children require a scratch picture matching the target size.
     pub fn new(
         child: &'a FrameGlyphBuffer,
         alpha: f32,
@@ -83,7 +146,7 @@ impl<'a> PreparedChildFrame<'a> {
         picture: Option<&'a super::SnapshotLease>,
     ) -> Result<Self, ChildPreparationError> {
         let alpha = child_alpha(alpha);
-        let composition = if needs_picture(child, alpha) {
+        let composition = if PreparedChildFrame::needs_picture(child, alpha) {
             let picture = picture.ok_or(ChildPreparationError::MissingPicture)?;
             if picture.size() != size {
                 return Err(ChildPreparationError::WrongSize);
@@ -185,21 +248,26 @@ impl ChildChrome<'_> {
         (!light.is_empty()).then_some(Layer::Outline(light))
     }
 
-    fn drop_shadow(&self) -> Layer {
-        let mut vertices = Vec::new();
-        if let Some(shadow) = &self.shadow {
-            let (x, y) = self.offset;
-            let (width, height) = (self.child.width, self.child.height);
-            for layer in (1..=shadow.layers).rev() {
-                let off = px::of(layer) * shadow.offset;
-                let opacity = shadow.opacity * (1.0 - px::of(layer - 1) / px::of(shadow.layers));
-                let shade = Color::new(0.0, 0.0, 0.0, opacity);
-                add_rect(&mut vertices, x + off, y + height, width, off, &shade);
-                add_rect(&mut vertices, x + width, y + off, off, height, &shade);
-                add_rect(&mut vertices, x + width, y + height, off, off, &shade);
-            }
+    fn drop_shadow(&self, scissor: SurfaceScissor, scale: f32) -> Option<Layer> {
+        // These strips start at the outer edges. Most child clips stop
+        // there too. Keep strips when a fractional edge lets pixels through.
+        let shadow = self.shadow.as_ref()?;
+        let (x, y) = self.offset;
+        let (width, height) = (self.child.width, self.child.height);
+        let bounds = scissor.bounds();
+        if shadow.offset >= 0.0 && bounds.right() <= (x + width) * scale && bounds.bottom() <= (y + height) * scale {
+            return None;
         }
-        Layer::Solid(vertices)
+        let mut vertices = Vec::new();
+        for layer in (1..=shadow.layers).rev() {
+            let off = px::of(layer) * shadow.offset;
+            let opacity = shadow.opacity * (1.0 - px::of(layer - 1) / px::of(shadow.layers));
+            let shade = Color::new(0.0, 0.0, 0.0, opacity);
+            add_rect(&mut vertices, x + off, y + height, width, off, &shade);
+            add_rect(&mut vertices, x + width, y + off, off, height, &shade);
+            add_rect(&mut vertices, x + width, y + height, off, off, &shade);
+        }
+        Some(Layer::Solid(vertices))
     }
 
     fn rounded(&self, thickness: f32, color: &Color) -> Vec<RoundedRectVertex> {
@@ -218,18 +286,19 @@ impl ChildChrome<'_> {
         vertices
     }
 
-    fn background(&self) -> Layer {
+    fn background(&self) -> Option<Layer> {
+        if self.child.background_alpha == 0.0 { return None; }
         let color = Color {
             a: self.child.background_alpha,
             ..self.child.background
         };
         if self.radius > 0.0 {
-            Layer::Fill(self.rounded(0.0, &color))
+            Some(Layer::Fill(self.rounded(0.0, &color)))
         } else {
             let mut vertices = Vec::with_capacity(6);
             let (x, y) = self.offset;
             add_rect(&mut vertices, x, y, self.child.width, self.child.height, &color);
-            Layer::Solid(vertices)
+            Some(Layer::Solid(vertices))
         }
     }
 
@@ -285,7 +354,7 @@ impl WgpuRenderer {
         let size = super::SnapshotSize::new(surface_width, surface_height)
             .expect("child target dimensions are nonzero");
         let alpha = child_alpha(alpha);
-        let picture = if needs_picture(child, alpha) {
+        let picture = if PreparedChildFrame::needs_picture(child, alpha) {
             Some(self.acquire_snapshot(size)?)
         } else {
             None
@@ -333,11 +402,7 @@ impl WgpuRenderer {
         shadow_offset: f32,
         shadow_opacity: f32,
     ) {
-        let PreparedChildFrame {
-            child,
-            size,
-            composition,
-        } = prepared;
+        let PreparedChildFrame { child, size, composition } = prepared;
         let target = match composition {
             ChildComposition::Picture { picture, .. } => {
                 self.clear_child_picture(picture.view());
@@ -357,16 +422,18 @@ impl WgpuRenderer {
                 opacity: shadow_opacity,
             }),
         };
-        let logical = [
-            px::of(size.width()) / self.scale_factor,
-            px::of(size.height()) / self.scale_factor,
-        ];
-        if let Some(scissor) = child_scissor(clip_in_root, self.scale_factor, size.width(), size.height()) {
+        let logical = [px::of(size.width()) / self.scale_factor, px::of(size.height()) / self.scale_factor];
+        let scissor = child_scissor(clip_in_root, self.scale_factor, size.width(), size.height());
+        if let Some(scissor) = scissor {
             self.child_chrome(target, logical, &chrome, scissor);
+        }
+        if let Some(scissor) = scissor
+            && (!child.is_empty() || !child.window_cursors.is_empty() || !child.blocks.is_empty() || !child.rounded_fills.is_empty() || !child.glows.lights.is_empty()) {
             let content = ChildContent {
                 surface,
                 offset,
                 alpha: 1.0,
+                ink_only: child.background_alpha == 0.0 && matches!(composition, ChildComposition::Direct),
                 scissor: Some(scissor),
                 clip: (chrome.radius > 0.0).then(|| content_clip(child, offset, chrome.radius)),
             };
@@ -444,50 +511,27 @@ impl WgpuRenderer {
             child.border_width,
             child.len(),
         );
+        let beyond = [chrome.ground(self.scale_factor), chrome.lighting()];
+        let inside = [chrome.drop_shadow(scissor, self.scale_factor), chrome.background(), chrome.border()];
+        if beyond.iter().chain(&inside).all(Option::is_none) { return; }
         let draw = self.parameters(logical);
-        // Ground and lighting extend beyond the child's rectangle. Only the surface clips them.
-        let beyond = [("Child Frame Ground Pass", chrome.ground(self.scale_factor)), ("Child Frame Light Pass", chrome.lighting())];
-        if beyond.iter().any(|(_, layer)| layer.is_some()) {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Child Frame Light Encoder"),
-                });
-            for (label, layer) in &beyond {
-                if let Some(layer) = layer {
-                    self.child_layer(&mut encoder, view, label, &draw, None, layer);
-                }
+        let mut drawing = self.color_drawing(view, wgpu::LoadOp::Load, None);
+        if beyond.iter().any(Option::is_some) {
+            drawing.bind(&draw, None);
+            for layer in beyond.iter().flatten() {
+                self.child_layer(&mut drawing.pass, layer);
             }
-            self.submit_commands([encoder.finish()]);
         }
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Child Frame Chrome Encoder"),
-            });
-        let mut paint =
-            |label, layer| self.child_layer(&mut encoder, view, label, &draw, Some(scissor), &layer);
-        paint("Child Frame Chrome Pass", chrome.drop_shadow());
-        paint("Child Frame BG Pass", chrome.background());
-        if let Some(border) = chrome.border() {
-            paint("Child Frame Border Pass", border);
+        if inside.iter().any(Option::is_some) {
+            drawing.bind(&draw, Some(scissor));
+            for layer in inside.iter().flatten() {
+                self.child_layer(&mut drawing.pass, layer);
+            }
         }
-        self.submit_commands([encoder.finish()]);
+        self.record_drawing(drawing);
     }
 
-    fn child_layer(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        label: &'static str,
-        draw: &super::draw::DrawParameters,
-        scissor: Option<SurfaceScissor>,
-        layer: &Layer,
-    ) {
-        let mut pass = color_pass(encoder, view, label, wgpu::LoadOp::Load, None);
-        if let Some(clip) = scissor {
-            clip.apply(&mut pass);
-        }
+    fn child_layer(&mut self, pass: &mut wgpu::RenderPass<'_>, layer: &Layer) {
         let (pipeline, vertices) = match layer {
             Layer::Solid(v) => (
                 &self.pipelines.rect,
@@ -504,7 +548,6 @@ impl WgpuRenderer {
         };
         if let Some(vertices) = vertices {
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, draw.binding(), &[]);
             pass.set_vertex_buffer(0, vertices.upload.buffer_slice());
             pass.draw(0..vertices.count, 0..1);
         }

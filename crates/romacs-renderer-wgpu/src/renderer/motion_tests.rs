@@ -92,11 +92,7 @@ fn a_looping_sweep_is_a_comet_that_never_rests() {
 }
 
 #[test]
-fn a_flash_fades_to_nothing_and_a_still_beacon_is_one_dot() {
-    let flash = TextAnimationKind::Flash { epoch: 1, colour: C, duration_ms: 240 };
-    let start = overlay_paint(&overlay(flash.clone(), 0.0, false), (0.0, 0.0), 1.0);
-    assert!((start.boxes[0].2.a - 0.30).abs() < 1e-6);
-    assert!(overlay_paint(&overlay(flash, 0.3, false), (0.0, 0.0), 1.0).is_empty());
+fn a_still_beacon_is_one_dot() {
     let beacon = TextAnimationKind::Beacon { epoch: 1, colour: C };
     let still = overlay_paint(&overlay(beacon.clone(), 1.1, true), (0.0, 0.0), 1.0);
     let breathing = overlay_paint(&overlay(beacon, 1.1, false), (0.0, 0.0), 1.0);

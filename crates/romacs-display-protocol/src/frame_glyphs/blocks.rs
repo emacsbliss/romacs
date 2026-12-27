@@ -31,6 +31,29 @@ pub struct TextBlock {
     pub selected: Option<Selected>,
 }
 
+/// Light on a box, over the backgrounds of the rows it lies on and under
+/// their text: it is drawn at each frame's own time, and nothing kept of a
+/// frame knows of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoxLight {
+    pub bounds: Rect,
+    /// The window's text area.
+    pub clip: Rect,
+    pub radius: f32,
+    /// The round box it is cut to: its own, or the one that is in.
+    pub within: Option<RoundBox>,
+    pub colour: Color,
+    pub lit: romacs_motion::Lit,
+}
+
+/// What glows on a frame's boxes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Glows {
+    /// Whether the box a selection leaves glows a while (`:motion-selection`).
+    pub selections: bool,
+    pub lights: Vec<BoxLight>,
+}
+
 /// The row or tile of a buffer that a box marks as selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selected {

@@ -44,7 +44,7 @@ fn a_block_carries_its_plist() {
     let card = plain.blocks[0].face.expect("a face");
     assert_eq!(plain.faces[card.0 as usize].background, [0x10, 0x20, 0x30]);
     assert_eq!(plain.blocks, [Block { bytes: 0..4, depth: 0, face: Some(card), edge: false, rail: None, extent: Extent::Full, radius: 8.0, left: 0.0,
-                                      inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], selected: None }]);
+                                      inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], moves: None }]);
     // Columns of ten pixels, or pixels in a list, as a `space' display's.
     eval(&mut vm, r#"(progn (erase-buffer) (insert (blk "one\n" :face '(:inherit blk-card :weight bold) :edge t :rail 'blk-rail :radius 3.5 :extent 'fit
                                                        :left 1.5 :inset-right '(7) :bleed '(14 . 6) :columns '(2 (35)) :rule 'blk-rail)))"#);
@@ -105,7 +105,7 @@ fn a_selection_says_which_row_it_is_on() {
     let mut vm = session();
     eval(&mut vm, r#"(progn (insert "one\ntwo\n") (setq ov (make-overlay 1 5))
         (defun blk-on (id &rest more) (overlay-put ov 'romacs-block (setq v `(romacs-block :id ,id :face blk-card ,@more :motion selection)))))"#);
-    let mut on = |form: &str| { eval(&mut vm, form); let shown = blocks(&mut vm).remove(0); (shown.selected, shown.edge) };
+    let mut on = |form: &str| { eval(&mut vm, form); let shown = blocks(&mut vm).remove(0); (shown.selected(), shown.edge) };
     let one = on("(blk-on 'one)").0.expect("it is selected");
     assert_ne!(on("(blk-on 'two)").0, Some(one));
     assert_eq!(on("(blk-on 'one :edge t)"), (Some(one), true));
@@ -125,7 +125,7 @@ fn a_selection_lies_on_its_row_s_card() {
         (setq ov (make-overlay 1 6)))"#);
     let mut found = |block: &str| {
         eval(&mut vm, &format!("(overlay-put ov 'romacs-block '(romacs-block :id row :face blk-card {block}))"));
-        blocks(&mut vm).iter().map(|block| (block.bytes.clone(), block.depth, block.rail.is_some(), block.selected.is_some())).collect::<Vec<_>>()
+        blocks(&mut vm).iter().map(|block| (block.bytes.clone(), block.depth, block.rail.is_some(), block.selected().is_some())).collect::<Vec<_>>()
     };
     assert_eq!(found(""), [(0..5, 0, false, false)]);
     assert_eq!(found(":motion selection"), [(0..5, 0, true, false), (0..5, 0, false, true), (0..2, 1, true, false)]);
@@ -138,8 +138,49 @@ fn a_selection_lies_under_the_tags_of_a_plain_row() {
     eval(&mut vm, r#"(progn
         (insert "a " (blk "tag" :rail 'blk-rail :extent 'inline) "\nb " (blk "tag" :rail 'blk-rail :extent 'inline) "\n")
         (overlay-put (make-overlay 1 7) 'romacs-block '(romacs-block :id row :face blk-card :motion selection)))"#);
-    let found: Vec<_> = blocks(&mut vm).iter().map(|block| (block.bytes.clone(), block.depth, block.selected.is_some())).collect();
+    let found: Vec<_> = blocks(&mut vm).iter().map(|block| (block.bytes.clone(), block.depth, block.selected().is_some())).collect();
     assert_eq!(found, [(0..6, 0, true), (2..5, 1, false), (8..11, 1, false)]);
+}
+
+/// A light over a card, which splits its text in three, leaves it the one box
+/// it was and keeps no room; it is the glow as its symbol has it now, and a
+/// `:motion` that is no glow is a box.
+#[test]
+fn a_light_leaves_the_boxes_under_it_as_they_are() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (defun blk-glow (&rest keys) (put 'blk-glow 'romacs-glow (romacs--glow-compile 100 keys)) (force-window-update)) (blk-glow '(0 1) '(1 0))
+        (insert (blk "one\ntwo\nsix\n" :face 'blk-card :pad 3) "x\n")
+        (setq ov (make-overlay 5 9))
+        ; Where a box is an overlay's, what paints and what keeps room are read apart.
+        (overlay-put (make-overlay 13 14) 'romacs-block '(romacs-block)))"#);
+    let card = blocks(&mut vm);
+    let mut lit = |form: &str| {
+        eval(&mut vm, form);
+        let mut shown = blocks(&mut vm);
+        let light = shown.pop().unwrap();
+        assert_eq!(shown, card, "{form}");
+        assert_eq!((light.bytes.clone(), light.room), (4..8, BoxRoom::default()));
+        light.lit().unwrap().clone()
+    };
+    let once = lit("(overlay-put ov 'romacs-block '(romacs-block :face blk-card :pad 9 :motion (blk-glow 40 70)))").once.unwrap();
+    assert_eq!((once.start.as_millis(), once.length.as_millis()), (40, 70));
+    let first = lit("(overlay-put ov 'romacs-block '(romacs-block :face blk-card :motion blk-glow))");
+    assert_eq!((first.once, first.still().to_bits()), (None, 1.0f32.to_bits()));
+    assert_eq!(lit("(blk-glow '(0 0) '(1 1))").still().to_bits(), 0);
+    eval(&mut vm, "(progn (put 'blk-glow 'romacs-glow nil) (force-window-update))");
+    assert!(blocks(&mut vm).iter().all(|block| block.lit().is_none()));
+}
+
+/// A light that goes on past a fold longer than what is read with its
+/// neighbours is one light still. Defect: each visible part gave its own.
+#[test]
+fn a_light_across_a_fold_is_one() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (put 'blk-glow 'romacs-glow (romacs--glow-compile 100 '((0 1) (1 0))))
+        (setq buffer-invisibility-spec '(gone))
+        (insert "one\n" (propertize (make-string 2000 ?h) 'invisible 'gone) "two\n")
+        (overlay-put (make-overlay 1 (point-max)) 'romacs-block '(romacs-block :face blk-card :motion blk-glow)))"#);
+    assert_eq!(blocks(&mut vm).iter().filter(|block| block.lit().is_some()).count(), 1);
 }
 
 #[test]

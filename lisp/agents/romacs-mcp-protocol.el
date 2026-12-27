@@ -48,6 +48,8 @@ native endpoint (`romacs-server') call them directly.")
 name and a function of no arguments that runs it and returns its value.
 romacs-agent-tools.el records each session's calls through it.")
 
+(defvar userlock-inhibit-questions)
+
 (define-error 'romacs-mcp-protocol-error "MCP protocol error")
 
 (defun romacs-mcp-register-method (name handler)
@@ -335,7 +337,8 @@ A deferred result carries MODERN before its optional cleanup."
            (value (condition-case failure
                       ;; Quit is the call's error (`with-local-quit' would
                       ;; return nil for it): C-g or a deadline tells the caller.
-                      (let ((inhibit-quit nil))
+                      (let ((inhibit-quit nil)
+                            (userlock-inhibit-questions t))
                         ;; With no request active (a call made from Lisp), no peer and no id.
                         (funcall romacs-mcp-call-function
                                  (plist-get romacs-mcp--active :peer)

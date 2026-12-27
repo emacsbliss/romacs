@@ -700,8 +700,8 @@ back as Org's own rebuild makes it."
       (org-mode)
       (font-lock-ensure)
       (goto-char 8)
-      (run-hooks 'post-command-hook)
-      (should romacs-org-chrome--reveal-range)
+      (insert "x")
+      (should-not (invisible-p 6))
       (narrow-to-region (point) (point-max))
       (fundamental-mode)
       (should (eq major-mode 'fundamental-mode)))))
@@ -792,21 +792,6 @@ back as Org's own rebuild makes it."
         (font-lock-ensure)
         (should-not (local-variable-p 'org-hide-emphasis-markers))
         (should-not (funcall marker-p "*Optic vesicle*"))))))
-
-(ert-deftest org-display-reveals-emphasis-markers-at-point ()
-  "Hidden emphasis markers reveal when point enters the span and re-hide on exit."
-  (let ((org-hide-emphasis-markers t) (org-presentation t))
-    (with-temp-buffer
-      (insert "* Heading\n+ *Optic vesicle* -> lens\n")
-      (org-mode)
-      (font-lock-ensure)
-      (goto-char (point-min))
-      (search-forward "*Optic")
-      (let ((star (match-beginning 0)))
-        (dolist (step `((,(point-min) . t) (,(+ star 2) . nil) (,(point-min) . t)))
-          (goto-char (car step))
-          (run-hooks 'post-command-hook)
-          (should (eq (cdr step) (and (get-text-property star 'invisible) t))))))))
 
 (ert-deftest org-display-block-delimiters-are-text ()
   "Keep both lines visible before, during and after editing a block."

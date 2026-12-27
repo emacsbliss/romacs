@@ -1,5 +1,6 @@
 //! The production allocator for Romacs: jemalloc, with its statistics.
 
+pub mod blocks;
 pub mod file_heap;
 
 pub use tikv_jemallocator::Jemalloc as PlatformAllocator;

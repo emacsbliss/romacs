@@ -183,13 +183,8 @@ pub(crate) fn clock() -> u64 {
     clock_at(EventTime::from_observed_instant(crate::host::monotonic()))
 }
 
-fn epoch(now: EventTime) -> EventTime {
-    static EPOCH: std::sync::OnceLock<EventTime> = std::sync::OnceLock::new();
-    *EPOCH.get_or_init(|| now)
-}
-
 fn clock_at(now: EventTime) -> u64 {
-    u64::try_from(now.saturating_since(epoch(now)).as_nanos()).unwrap_or(u64::MAX)
+    u64::try_from(now.on_clock().as_nanos()).unwrap_or(u64::MAX)
 }
 
 impl QuitSignal {
@@ -215,9 +210,9 @@ impl QuitSignal {
 
     pub(super) fn terminal_closed(&self) -> bool { self.poll_word() & TURN_CLOSED != 0 }
 
-    fn try_interrupt(&self, frame: Option<u64>, key: Option<&InputReceipt>) -> Interrupt {
+    /// A press made at NOW ([`Self::interrupt_from`]).
+    fn try_interrupt(&self, frame: Option<u64>, key: Option<&InputReceipt>, now: u64) -> Interrupt {
         let mut outcome = Interrupt::Queued;
-        let now = clock();
         let _ = self.word.try_update(Ordering::AcqRel, Ordering::Acquire, |word| {
             if word & BUSY == 0 {
                 outcome = Interrupt::Queued;

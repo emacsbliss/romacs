@@ -410,7 +410,8 @@ impl Leaf<'_> {
             }
         }
         let runs = decoder.runs.finish(decoder.out.len());
-        decoder.out.extend_from_slice(&tokens[decoder.src.at..]);
+        let tail = &tokens[decoder.src.at..];
+        if !pass.hold(tail.iter().copied()) { decoder.out.extend_from_slice(tail); }
         Ok((decoder.out, runs))
     }
 

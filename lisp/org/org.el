@@ -180,6 +180,7 @@ This regular expression matches these groups:
 (declare-function org-clocktable-shift "org-clock" (dir n))
 (declare-function org-columns-quit "org-colview" ())
 (declare-function org-columns-insert-dblock "org-colview" ())
+(declare-function org-display-reveal-before-delete "org-display-headings" (n))
 (declare-function org-duration-from-minutes "org-duration" (minutes &optional fmt canonical))
 (declare-function org-duration-to-minutes "org-duration" (duration &optional canonical))
 (declare-function org-element-at-point "org-element" (&optional pom cached-only))
@@ -15163,40 +15164,48 @@ D may be an absolute day number, or a calendar-type list (month day year)."
   (let ((hl (calendar-check-holidays org-agenda-current-date)))
     (and hl (mapconcat #'identity hl "; "))))
 
-(defvar org--diary-sexp-entry-cache (make-hash-table :test #'equal)
-  "Hash table holding return values of `org-diary-sexp-entry'.")
+(defvar org--diary-sexp-entry-cache nil
+  "Results shared by identical diary entries during one agenda build.")
+
 (defun org-diary-sexp-entry (sexp entry d)
   "Process a SEXP diary ENTRY for date D."
+  (let* ((cache org--diary-sexp-entry-cache)
+         (key (and cache (list sexp entry d)))
+         (cached (and cache (gethash key cache 'none))))
+    (cond ((not cache) (org--eval-diary-sexp sexp entry d))
+          ((eq cached 'none) (puthash key (org--eval-diary-sexp sexp entry d) cache))
+          (t cached))))
+
+(defvar org--reported-diary-errors (make-hash-table :test #'equal)
+  "Diary entries whose evaluation errors were already reported this session.")
+
+(defun org--eval-diary-sexp (sexp entry d)
+  "Evaluate diary SEXP with ENTRY and date D dynamically bound."
   (require 'diary-lib)
-  ;; `org-anniversary' and alike expect ENTRY and DATE to be bound
-  ;; dynamically.
-  (let ((cached (gethash (list sexp entry d) org--diary-sexp-entry-cache 'none)))
-    (if (not (eq 'none cached)) cached
-      (puthash (list sexp entry d)
-               (let* ((sexp `(let ((entry ,entry)
-		                   (date ',d))
-		               ,(car (read-from-string sexp))))
-                      ;; FIXME: Do not use (eval ... t) in the following sexp as
-                      ;; diary vars are still using dynamic scope.
-	              (result (if calendar-debug-sexp (eval sexp)
-		                (condition-case nil
-		                    (eval sexp)
-		                  (error
-		                   (beep)
-		                   (message "Bad sexp at line %d in %s: %s"
-			                    (org-current-line)
-			                    (buffer-file-name) sexp)
-		                   (sleep-for 2))))))
-                 (cond ((stringp result) (split-string result "; "))
-	               ((and (consp result)
-		             (not (consp (cdr result)))
-		             (stringp (cdr result)))
-	                (cdr result))
-	               ((and (consp result)
-		             (stringp (car result)))
-	                result)
-	               (result entry)))
-               org--diary-sexp-entry-cache))))
+  (let* ((form `(let ((entry ,entry)
+                     (date ',d))
+                 ,(car (read-from-string sexp))))
+         ;; Diary variables rely on dynamic scope.
+         (result (if calendar-debug-sexp (eval form)
+                   (condition-case nil
+                       (eval form)
+                     (error
+                      (let ((key (list (buffer-file-name) sexp entry)))
+                        (unless (gethash key org--reported-diary-errors)
+                          (puthash key t org--reported-diary-errors)
+                          (beep)
+                          (message "Bad sexp at line %d in %s: %s"
+                                   (org-current-line) (buffer-file-name) form)
+                          (sleep-for 2))))))))
+    (cond ((stringp result) (split-string result "; "))
+          ((and (consp result)
+                (not (consp (cdr result)))
+                (stringp (cdr result)))
+           (cdr result))
+          ((and (consp result)
+                (stringp (car result)))
+           result)
+          (result entry))))
 
 (defun org-closest-date (start current prefer)
   "Return closest date to CURRENT starting from START.
@@ -16905,32 +16914,31 @@ overwritten, and the table is not marked as requiring realignment."
 
 (defun org-delete-backward-char (N)
   "Like `delete-backward-char', insert whitespace at field end in tables.
-When deleting backwards, in tables this function will insert whitespace in
-front of the next \"|\" separator, to keep the table aligned.  The table will
-still be marked for re-alignment if the field did fill the entire column,
-because, in this case the deletion might narrow the column."
-  (interactive "p")
-  (save-match-data
-    (if (and (= N 1)
-	     (not overwrite-mode)
-	     (not (org-region-active-p))
-	     (not (eq (char-before) ?|))
-	     (save-excursion (skip-chars-backward " \t") (not (bolp)))
-	     (looking-at-p ".*?|")
-	     (org-at-table-p))
-	(progn (forward-char -1) (org-delete-char 1))
-      (funcall-interactively #'backward-delete-char N)
-      (when org-auto-align-tags (org-fix-tags-on-the-fly)))))
-
-(defun org-delete-char (N)
-  "Like `delete-char', but insert whitespace at field end in tables.
-When deleting characters, in tables this function will insert whitespace in
-front of the next \"|\" separator, to keep the table aligned.  The table will
-still be marked for re-alignment if the field did fill the entire column,
-because, in this case the deletion might narrow the column."
+The first press on a hidden emphasis mark shows it and deletes nothing.
+Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
   (interactive "p")
   (save-match-data
     (cond
+     ((and org-display--active (org-display-reveal-before-delete (- N))))
+     ((and (= N 1) (not overwrite-mode) (not (org-region-active-p))
+           (not (eq (char-before) ?|))
+           (save-excursion (skip-chars-backward " \t") (not (bolp)))
+           (looking-at-p ".*?|")
+           (org-at-table-p))
+      (forward-char -1) (org-delete-char 1))
+     (t (funcall-interactively #'backward-delete-char N)
+        (when org-auto-align-tags (org-fix-tags-on-the-fly))))))
+
+(defun org-delete-char (N)
+  "Like `delete-char', but insert whitespace at field end in tables.
+The first press on a hidden emphasis mark shows it and deletes nothing.
+Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
+  (interactive "p")
+  (save-match-data
+    (cond
+     ((and org-display--active (org-display-reveal-before-delete N)))
+     ((eq this-original-command 'delete-forward-char)
+      (funcall-interactively #'delete-forward-char N current-prefix-arg))
      ((or (/= N 1)
 	  (eq (char-after) ?|)
 	  (save-excursion (skip-chars-backward " \t") (bolp))
@@ -18258,15 +18266,17 @@ inserts its newline, skipping the parse."
                          (org--return-in-open-bracket-p))))))))
 
 (defun org--return-in-open-bracket-p ()
-  "Non-nil when a bracket link or citation opened earlier in point's
-paragraph is still open."
+  "Non-nil when a link or citation opened earlier in the paragraph is still open."
   (save-excursion
     (let ((limit (save-excursion
                    (if (re-search-backward "^[ \t]*$" nil t) (match-end 0) (point-min))))
           (depth 0))
-      (while (and (>= depth 0) (re-search-backward "[][]" limit t))
-        (setq depth (+ depth (if (eq (char-after) ?\]) 1 -1))))
-      (< depth 0))))
+      (or (save-excursion
+            (and (re-search-backward "[<>]" limit t) (eq (char-after) ?<)))
+          (progn
+            (while (and (>= depth 0) (re-search-backward "[][]" limit t))
+              (setq depth (+ depth (if (eq (char-after) ?\]) 1 -1))))
+            (< depth 0))))))
 
 (defun org--return-newline (indent arg interactive)
   "Insert `org-return''s plain newline with INDENT, ARG and INTERACTIVE.

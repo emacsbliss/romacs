@@ -125,15 +125,12 @@ fn a_moving_cover_replays_what_it_covers_until_the_cover_changes() {
     let mut recoloured = child.clone();
     recoloured.background = Color::RED;
     let (upper, lower, over_child) = (mark(1, 16.0), mark(1, 40.0), mark(7, 16.0));
-    let flash = TextAnimation { kind: TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 60_000 }, ..lower.clone() };
     // What covers the frames, the child, and whether each of the two replays.
-    let steps: [(&str, Vec<TextAnimation>, &FrameGlyphBuffer, [u64; 2]); 15] = [
+    let steps: [(&str, Vec<TextAnimation>, &FrameGlyphBuffer, [u64; 2]); 13] = [
         ("plain", vec![], &child, [0, 0]),
         ("plain again", vec![], &child, [1, 1]),
         ("a cover starts", vec![upper.clone()], &child, [0, 1]),
         ("it turns", vec![upper.clone()], &child, [1, 1]),
-        ("a flash beside it", vec![upper.clone(), flash], &child, [1, 1]),
-        ("the flash ends", vec![upper.clone()], &child, [1, 1]),
         ("a second in its window", vec![upper.clone(), lower.clone()], &child, [0, 1]),
         ("both turn", vec![upper.clone(), lower.clone()], &child, [1, 1]),
         ("the first ends", vec![lower.clone()], &child, [0, 1]),

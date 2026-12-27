@@ -1,0 +1,1 @@
+A send that leaves early says so (`romacs--proc-send-quit'), and the end of input drops only its rest.

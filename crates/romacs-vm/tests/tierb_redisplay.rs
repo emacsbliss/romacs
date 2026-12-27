@@ -137,6 +137,19 @@ fn visible_point_never_moves_the_start() {
 }
 
 #[test]
+fn a_scroll_hook_can_rewrite_the_footer_before_it_is_painted() {
+    let mut vm = long_buffer(12);
+    eval(&mut vm, r#"(setq noninteractive nil mode-line-format (list "old" " foot"))"#);
+    redisplay(&mut vm, 12);
+    eval(&mut vm, r#"(setq window-scroll-functions (list (lambda (_w _s)
+            (setcar mode-line-format "new") (force-mode-line-update))))"#);
+    goto_line(&mut vm, 120);
+    let shown = vm.frame_snapshot(80 * COLUMN, 14 * LINE).unwrap();
+    assert_eq!(eval(&mut vm, r#"(equal (car mode-line-format) "new")"#), "t");
+    assert_eq!(shown.windows[0].snapshot.mode_line.as_ref().unwrap().utf8, "new foot");
+}
+
+#[test]
 fn forced_scroll_precedes_point_correction_and_mode_line() {
     // GNU xdisp.c force_start walks to the first row bottom >= half the body.
     for explicit in [false, true] {

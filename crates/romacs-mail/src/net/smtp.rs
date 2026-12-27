@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use super::allowlist::{ALLOW_RCPT_ENV, allow_recipients};
 use super::auth::resolve_password;
 use super::config::{AccountConfig, SecretString, SmtpConfig, TlsMode};
-use super::message::{parse_envelope, prepare_smtp_data};
+use super::message::{envelope_and_invalid_recipient, prepare_smtp_data};
 use super::tls::TlsStream;
 use super::{ErrorKind, NetError, NetTimeouts};
 
@@ -71,7 +71,10 @@ pub fn send_raw_message(
     allow_rcpt: Option<&str>,
     timeouts: NetTimeouts,
 ) -> Result<SendReceipt, NetError> {
-    let envelope = parse_envelope(raw);
+    let (envelope, invalid) = envelope_and_invalid_recipient(raw);
+    if let Some(segment) = invalid {
+        return Err(NetError::new(ErrorKind::Config, format!("invalid recipient: {segment}")));
+    }
     let recipients = envelope.all_recipients();
     if recipients.is_empty() {
         return Err(NetError::new(
@@ -454,7 +457,7 @@ mod tests {
             .authenticate("alice@example.org", &SecretString::new("s3cr3t".into()))
             .expect("auth");
         let raw = b"From: alice@example.org\nTo: bob@example.net\nBcc: bcc@example.net\n\nHello\n.dot\n";
-        let env = parse_envelope(raw);
+        let env = crate::net::parse_envelope(raw);
         let wire = prepare_smtp_data(raw);
         client
             .submit("alice@example.org", &env.all_recipients(), &wire)
@@ -505,6 +508,44 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::Auth);
         assert!(err.message.contains("535"));
         let _ = server.join();
+    }
+
+    #[test]
+    fn send_never_submits_a_subset_of_recipients() {
+        let account: AccountConfig = serde_json::from_str(r#"{"name":"test"}"#).unwrap();
+        let send = |to: &str| {
+            let raw = format!("To: undisclosed:;, alice@example.org\nCc: {to}\n\nhi\n");
+            send_raw_message(&account, raw.as_bytes(), Some("alice@example.org"), NetTimeouts::default()).unwrap_err()
+        };
+        let quoted = r#""a b"@example.org"#;
+        let err = send(quoted);
+        assert_eq!(err.kind, ErrorKind::Refused, "{err}");
+        assert!(err.message.contains(quoted));
+        let reply = send(r#"bar@example.net <bar@example.net>, "'foo@example.org' via List" <list@example.org>"#);
+        assert_eq!(reply.kind, ErrorKind::Refused, "{reply}");
+        assert!(reply.message.contains("bar@example.net") && reply.message.contains("list@example.org"));
+        let repeated = send("'foo@example.org' <foo@example.org>");
+        assert_eq!(repeated.kind, ErrorKind::Refused, "{repeated}");
+        assert!(repeated.message.contains("foo@example.org"));
+        for bad in ["missing domain", "a@x.org b@y.org", "a@x.org <b@y.org>"] {
+            let err = send(bad);
+            assert_eq!(err.kind, ErrorKind::Config);
+            assert!(err.message.contains(bad), "{err}");
+        }
+    }
+
+    #[test]
+    fn mixed_display_name_reaches_the_recipient_allowlist() {
+        let account: AccountConfig = serde_json::from_str(r#"{"name":"test"}"#).unwrap();
+        let raw = b"To: =?utf-8?Q?Ren=C3=A9?= \"B @ Work\" <b@example.org>\n\nhi\n";
+        let err = send_raw_message(&account, raw, Some("alice@example.org"), NetTimeouts::default()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Refused, "{err}");
+        assert!(err.message.contains("b@example.org"));
+
+        let missing_comma = b"To: \"A\" a@x.org \"B\" <b@y.org>\n\nhi\n";
+        let err = send_raw_message(&account, missing_comma, Some("alice@example.org"), NetTimeouts::default()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Config);
+        assert!(err.message.contains("a@x.org") && err.message.contains("b@y.org"));
     }
 
     #[test]

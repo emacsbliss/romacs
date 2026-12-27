@@ -281,3 +281,48 @@ fn filesave_faults_and_handler_reentry() {
         "HANDLER_REENTRY_INHIBITED"
     );
 }
+
+/// As a command each gives an integer: a name that is taken is a question,
+/// and no leaves both files alone.
+#[test]
+fn a_taken_name_is_asked_about() {
+    let f = Fixture::new("ask");
+    let mut vm = Vm::new();
+    eval(&mut vm, "(progn (setq answer nil asked nil) (fset 'yes-or-no-p (lambda (question) (setq asked question) answer)))");
+    for operation in ["copy-file", "rename-file"] {
+        let (from, to) = (f.path("from"), f.path("to"));
+        std::fs::write(&from, "new").unwrap();
+        std::fs::write(&to, "old").unwrap();
+        let call = format!("(condition-case e ({operation} {} {} 1) (error (car e)))", q(&from), q(&to));
+        assert_eq!(eval(&mut vm, &format!("(progn (setq answer nil) {call})")), "file-already-exists", "{operation}");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "new");
+        assert_eq!(eval(&mut vm, &format!("(progn (setq answer t) {call})")), "nil", "{operation}");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        assert!(eval(&mut vm, "asked").contains("already exists"), "{operation}");
+    }
+}
+
+/// `backup-buffer` makes its other backup on a file-error only.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_access_list_is_not_copied_is_a_file_error() {
+    let f = Fixture::new("acl");
+    let (from, to) = (f.path("from"), f.path("to"));
+    std::fs::write(&from, "text").unwrap();
+    // Version 2, then tag, permissions and id of: owner, user 65534, group, mask, others.
+    let mut acl = 2u32.to_le_bytes().to_vec();
+    for (tag, bits, id) in [(1u16, 6u16, u32::MAX), (2, 4, 65534), (4, 4, u32::MAX), (16, 4, u32::MAX), (32, 0, u32::MAX)] {
+        acl.extend(tag.to_le_bytes());
+        acl.extend(bits.to_le_bytes());
+        acl.extend(id.to_le_bytes());
+    }
+    let set = rustix::fs::setxattr(&from, "system.posix_acl_access", &acl, rustix::fs::XattrFlags::empty());
+    // Not every file system has access lists.
+    if set == Err(rustix::io::Errno::OPNOTSUPP) { return; }
+    set.unwrap();
+    let mut vm = Vm::new();
+    let call = format!("(condition-case e (copy-file {} {} nil t t t) (error (car e)))", q(&from), q(&to));
+    assert_eq!(eval(&mut vm, &call), "file-error");
+    assert!(!to.exists());
+}

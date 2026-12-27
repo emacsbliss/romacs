@@ -2009,6 +2009,7 @@ files.  If FOLLOW-SYMLINKS is non-nil, symlinked `.el' files will
 also be compiled."
   (interactive "DByte recompile directory: \nP")
   (if arg (setq arg (prefix-numeric-value arg)))
+  (setq directory (expand-file-name directory)) ; Other buffers read it.
   (if noninteractive
       nil
     (save-some-buffers
@@ -2019,7 +2020,7 @@ also be compiled."
                   (file-in-directory-p file directory)))))
     (force-mode-line-update))
   (with-current-buffer (get-buffer-create byte-compile-log-buffer)
-    (setq default-directory (expand-file-name directory))
+    (setq default-directory directory)
     ;; compilation-mode copies value of default-directory.
     (unless (derived-mode-p 'compilation-mode)
       (emacs-lisp-compilation-mode))

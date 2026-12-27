@@ -466,6 +466,7 @@
           (setq ulist (gethash ulist undo-equiv-table))))
       (setq undo-elt (car ulist))
       (cond
+       ((and (integerp undo-elt) (null (car selective-list))) nil)
        ((null undo-elt)
         (when (car selective-list) (push nil selective-list)))
        ((and (consp undo-elt) (eq (car undo-elt) t))

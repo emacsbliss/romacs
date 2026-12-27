@@ -13,7 +13,7 @@ fn sides(rng: &mut Rng) -> Sides {
 /// A box on BYTES, part of a line, that keeps ROOM.
 fn chip(bytes: std::ops::Range<usize>, room: BoxRoom) -> Block {
     Block { bytes, depth: 1, face: Some(FaceHandle(0)), edge: false, rail: None, extent: Extent::Inline, radius: 4.0, left: 0.0, inset_right: 0.0,
-        bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None, open: [false; 2], selected: None }
+        bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None, open: [false; 2], moves: None }
 }
 
 /// Plain TEXT from its start in a wide window.
@@ -36,7 +36,7 @@ fn nest(rng: &mut Rng, text: &str, bytes: std::ops::Range<usize>, depth: u8, blo
             blocks.push(Block { bytes: starts[at]..to, depth, face: rng.chance(60).then_some(FaceHandle(1)), edge: rng.chance(50), rail: None,
                 extent: *rng.pick(&[Extent::Full, Extent::Fit]), radius: 4.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]),
                 room: BoxRoom { pad: sides(rng), gap: if rng.chance(50) { sides(rng) } else { Sides::default() } }, columns: vec![], rule: None,
-                open: [at == 0 && rng.chance(10), end == starts.len() && rng.chance(10)], selected: None });
+                open: [at == 0 && rng.chance(10), end == starts.len() && rng.chance(10)], moves: None });
             nest(rng, text, starts[at]..to, depth + 1, blocks);
         }
         at = end;
@@ -56,7 +56,7 @@ fn parts(rng: &mut Rng, text: &str, bytes: std::ops::Range<usize>, depth: u8, bl
             if rng.chance(5) { *[&mut room.pad.left, &mut room.pad.right, &mut room.gap.left, &mut room.gap.right][rng.below(4)] = 2000; }
             blocks.push(Block { bytes: at..to, depth, face: rng.chance(60).then_some(FaceHandle(1)), edge: rng.chance(50), rail: None,
                 extent: Extent::Inline, radius: 4.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room, columns: vec![], rule: None,
-                open: [at == 0 && rng.chance(10), to == text.len() && rng.chance(10)], selected: None });
+                open: [at == 0 && rng.chance(10), to == text.len() && rng.chance(10)], moves: None });
             parts(rng, text, at..to, depth + 1, blocks);
         }
         at = if rng.chance(40) { to } else { text.ceil_char_boundary((to + 1 + rng.below(6)).min(bytes.end)) };
