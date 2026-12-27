@@ -44,7 +44,6 @@ threads-required = 2
 # took 2 to 7 min at load 30 and 19 min under heavier load. An installer's
 # tree compile (compiled_lisp_install.rs) is the same over the libraries its
 # session loads, in a fresh store. A wrong verdict is its failure, not time.
-# tools/gate writes the same override for its runs.
 [[profile.default.overrides]]
 filter = 'test(/(^|::)(every_file_of_the_lisp_tree_compiles_but_the_known_failures|an_installers_tree_compile_keys_by_the_world_its_first_compile_built)$/)'
 slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "0s" }
@@ -55,8 +54,7 @@ filter = 'test(/(^|::)every_file_of_the_lisp_tree_compiles_but_the_known_failure
 success-output = "final"
 
 # Tests that may open a display or a GPU device, four at a time. The audited
-# headless modules (BATCH in tools/gate) take any thread. tools/gate writes the
-# same groups, with --display-threads as the limit.
+# headless modules take any thread.
 [test-groups.graphics]
 max-threads = 4
 

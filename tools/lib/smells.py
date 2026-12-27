@@ -87,7 +87,7 @@ tree there and writes the checkout's path into the tree's `checkout` file;
 check-functions holds what one file's text shows (tools/lib/source_census.py):
 long files, long functions and wide structs of both languages, the Rust floors
 and mutable statics, the merge-base's read from git's objects: no checkout and
-no build, so tools/dev-check runs it. What each file held is kept for the next
+no build, so tools/test preflight runs it. What each file held is kept for the next
 check, which measures only files with another text.
 
 usage: smells.py check [--base REV] [--root ROOT] [--clippy-json FILE]
