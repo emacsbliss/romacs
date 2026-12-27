@@ -74,6 +74,37 @@ impl Stops {
     }
 }
 
+/// Bands are ordered left to right by tile. Within a band use its own
+/// paragraph order, including its end, just as on a separate line.
+#[derive(Default)]
+pub(super) struct BandStops {
+    physical: Vec<usize>,
+    logical: Vec<usize>,
+}
+
+impl BandStops {
+    pub(super) fn append(&mut self, start: usize, text: &str, stops: Option<&Stops>) -> Result<(), String> {
+        use unicode_segmentation::UnicodeSegmentation;
+        let base = self.physical.len();
+        if let Some(stops) = stops {
+            self.physical.extend(stops.physical.iter().map(|byte| start + byte));
+            self.logical.extend(stops.logical.iter().map(|index| base + index));
+        } else {
+            for (byte, _) in text.grapheme_indices(true) {
+                if self.physical.len().is_multiple_of(512) { romacs_layout_input::cancel::check()?; }
+                self.physical.push(start + byte);
+            }
+            self.physical.push(start + text.len());
+            self.logical.extend(base..self.physical.len());
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self) -> Stops {
+        Stops { physical: self.physical.into(), logical: self.logical.into() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Stops;

@@ -3,6 +3,7 @@
 //! via `BufferView` with zero snapshot or text copying; buffers with display
 //! specs, invisibility, overlays, or face properties fall back to `ShownText`.
 mod affinity;
+mod lines;
 
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::display::ShownText;
@@ -82,6 +83,10 @@ impl Vm {
     /// them, so rows away can be PT again and point would never get past:
     /// it then goes to the row beyond them, if there is one.
     pub(crate) fn rows_point_motion(&mut self, window: Value, pt: usize, lines: i64, goal_x: Option<f32>) -> Result<Option<(usize, i64)>> {
+        // beginning-of-visual-line uses zero motion without a goal.
+        if lines == 0 && goal_x.is_none() && let Some(tile) = self.tile_line(window, pt)? {
+            return Ok(Some((tile.start, 0)));
+        }
         let motion = self.rows_vertical_motion(window, pt, lines, goal_x)?;
         let Some((at, moved)) = motion else { return Ok(None) };
         if at != pt || moved == 0 { return Ok(motion); }
@@ -134,7 +139,7 @@ impl Vm {
 
     fn shown_vertical_motion(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin) -> Result<Option<(usize, i64, Option<usize>)>> {
         let (begv, start) = self.motion_bounds(window, buffer)?;
-        if origin == Origin::Point {
+        if origin == Origin::Point && self.window_line_wrap(window, buffer)? == LineWrap::Truncate {
             let line = self.visible_line_start(window, buffer, pt)?;
             let anchor = if line < start && start <= pt { start } else { line };
             let (fast_at, fast_moved) = if lines == 0 { (anchor, 0) } else { self.line_motion(buffer, if lines > 0 { anchor } else { pt }, lines)? };
@@ -158,17 +163,26 @@ impl Vm {
         Ok(Some((at, moved, next)))
     }
 
+    /// The line to shape and, for tiles, the end of the entire strip.
+    fn motion_line(&mut self, window: Value, buffer: Value, pt: usize, row_start: bool) -> Result<(usize, Option<usize>)> {
+        if let Some(row) = self.tile_row(window, buffer, pt)? {
+            return Ok((row.start, Some(row.end)));
+        }
+        let line = if row_start { pt } else { self.source_line_start(window, buffer, pt)? };
+        Ok((line, None))
+    }
+
     #[expect(clippy::too_many_arguments, reason = "internal step helper for ShownText motion fallback")]
     fn shown_motion_step(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin, begv: usize, win_start: usize) -> Result<Option<MotionStep>> {
         let row_start = origin == Origin::Row;
         let zv = self.shown_text(buffer)?.accessible().end.0;
-        let line = if row_start { pt } else { self.visible_line_start(window, buffer, pt)? };
+        let (line, strip_end) = self.motion_line(window, buffer, pt, row_start)?;
         let anchor = if !row_start && line < win_start && win_start <= pt { win_start } else { line };
         let request = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX).saturating_add(usize::from(lines >= 0));
         // A single wrapped line often covers the entire request. Avoid
         // converting later lines unless the measured result needs them.
         let mut span = request;
-        if lines > 0 && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
+        if lines > 0 && strip_end.is_none() && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
             let columns = (self.window(window)?.width / self.window_state.column.max(1)) as usize;
             let end = self.shown_text(buffer)?.newline_after(pt, zv).unwrap_or(zv);
             if end - pt > columns.saturating_mul(request - 1) { span = 1; }
@@ -177,7 +191,10 @@ impl Vm {
             let (from, to) = {
                 let b = self.shown_text(buffer)?;
                 if lines >= 0 {
-                    let found = b.newlines_after(pt, zv, span);
+                    // Start at the last separator in the current strip.
+                    // Otherwise even a one-row move can need several layouts.
+                    let at = strip_end.filter(|&end| end < zv).map_or(pt, |end| end - 1);
+                    let found = b.newlines_after(at, zv, span);
                     (anchor, found.last.filter(|_| found.count == span).map_or(zv, |nl| nl + 1))
                 } else {
                     let found = b.newlines_before(line, begv, span.saturating_add(1));
@@ -220,7 +237,7 @@ impl Vm {
             to = self.shown_text(buffer)?.newline_after(run_end, zv).map_or(zv, |nl| nl + 1);
             self.native_poll_text()?;
         }
-        Ok(to)
+        self.tile_row_end(window, buffer, to)
     }
 
     fn shown_row_goal(&mut self, window: Value, buffer: Value, from: usize, goal_x: f32) -> Result<Option<usize>> {
@@ -235,7 +252,7 @@ impl Vm {
 
     /// Explicit shown spans start at the line head for shaping. The
     /// window's marker can be further along, after display substitutions.
-    pub(crate) fn query_start_byte(&self, window: Value, buffer: Value, shown: Option<&ShownText>, q: Query) -> Result<Option<usize>> {
+    pub(crate) fn query_start_byte(&mut self, window: Value, buffer: Value, shown: Option<&ShownText>, q: Query) -> Result<Option<usize>> {
         if !matches!(q, Query::XOf { .. } | Query::Visual { .. }) { return Ok(None); }
         let (_, start) = self.motion_bounds(window, buffer)?;
         Ok(match shown {
@@ -245,7 +262,7 @@ impl Vm {
         })
     }
 
-    fn motion_bounds(&self, window: Value, buffer: Value) -> Result<(usize, usize)> {
+    fn motion_bounds(&mut self, window: Value, buffer: Value) -> Result<(usize, usize)> {
         let start = self.window(window)?.start;
         let offset = if self.marker(start)?.buffer == buffer {
             // A unibyte buffer and its display mirror agree on characters, not bytes.
@@ -254,7 +271,8 @@ impl Vm {
             CharOffset(0)
         };
         let b = self.shown_text(buffer)?;
-        Ok((b.accessible().start.0, b.byte_of_char(offset)?.0))
+        let (begv, at) = (b.accessible().start.0, b.byte_of_char(offset)?.0);
+        Ok((begv, self.tile_row_start(window, buffer, at)?))
     }
 
     /// RUN with WINDOW showing BUFFER (`wset_buffer`) for a question.
@@ -490,70 +508,14 @@ impl Vm {
         Ok(Some(Visibility { start: shown_row_start(&shown, self.shown_text(buffer)?, from, off), point: pos, vscroll: Some(0) }))
     }
 
-    /// Motion by LINES buffer lines from byte PT of BUFFER's accessible text.
-    pub(crate) fn line_motion(&self, buffer: Value, pt: usize, lines: i64) -> Result<(usize, i64)> {
-        // Only the newlines it crosses are read, never a count to ZV.
-        let b = self.shown_text(buffer)?;
-        let (begv, zv) = (b.accessible().start.0, b.accessible().end.0);
-        let pt = pt.clamp(begv, zv);
-        if lines > 0 {
-            let wanted = crate::text::newline_count(lines);
-            let found = b.newlines_after(pt, zv, wanted);
-            return Ok(found.last.filter(|_| found.count == wanted).map_or((zv, found.lines()), |nl| (nl + 1, lines)));
-        }
-        let wanted = crate::text::newline_count(lines).saturating_add(1);
-        let found = b.newlines_before(pt, begv, wanted);
-        Ok(found.last.filter(|_| found.count == wanted).map_or((begv, -found.lines()), |nl| (nl + 1, lines)))
-    }
-
-    /// LINES buffer lines from byte PT of BUFFER as `line-move' counts
-    /// them: with HIDE, a newline WINDOW hides ends no line
-    /// (`line-move-ignore-invisible'). Where it stopped, a line start
-    /// unless it ran out of lines going down, and the lines moved.
-    pub(crate) fn visible_line_motion(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, hide: bool) -> Result<(usize, i64)> {
-        let (at, moved) = self.line_motion(buffer, pt, lines)?;
-        let invisible = self.known_symbol(Known::Invisible);
-        if !hide || self.char_property_absent(buffer, invisible, pt.min(at).saturating_sub(1)..pt.max(at)) { return Ok((at, moved)); }
-        let (begv, zv) = { let r = self.shown_text(buffer)?.accessible(); (r.start.0, r.end.0) };
-        let (mut at, mut moved) = (pt, 0);
-        while moved != lines {
-            if lines > 0 {
-                let Some(next) = self.next_visible_line(window, buffer, at, zv)? else { at = zv; break };
-                (at, moved) = (next, moved + 1);
-            } else {
-                at = self.visible_line_start(window, buffer, at)?;
-                if at <= begv { break; }
-                (at, moved) = (self.visible_line_start(window, buffer, at - 1)?, moved - 1);
-            }
-            self.native_poll_text()?;
-        }
-        Ok((at, moved))
-    }
-
-    /// The start of the line after the first newline past AT that WINDOW
-    /// shows; none when every newline to ZV is hidden.
-    fn next_visible_line(&mut self, window: Value, buffer: Value, mut at: usize, zv: usize) -> Result<Option<usize>> {
-        while let Some(newline) = self.shown_text(buffer)?.newline_after(at, zv) {
-            if !self.hides_at(window, buffer, newline)? { return Ok(Some(newline + 1)); }
-            at = self.hidden_run_end(window, buffer, newline, zv)?;
-            self.native_poll_text()?;
-        }
-        Ok(None)
+    fn next_visible_line(&mut self, window: Value, buffer: Value, at: usize, zv: usize) -> Result<Option<usize>> {
+        let next = self.next_source_line(window, buffer, at, zv)?;
+        next.map(|end| self.tile_row_end(window, buffer, end)).transpose()
     }
 
     pub(crate) fn visible_line_start(&mut self, window: Value, buffer: Value, at: usize) -> Result<usize> {
-        let line_start = |vm: &Self, at: usize| -> Result<(usize, usize)> {
-            let b = vm.shown_text(buffer)?;
-            let begv = b.accessible().start.0;
-            Ok((begv, crate::window::line_start(b, begv, at)))
-        };
-        let (begv, mut start) = line_start(self, at)?;
-        while start > begv && self.hides_at(window, buffer, start - 1)? {
-            let run = self.hidden_run_start(window, buffer, start - 1, begv)?;
-            start = line_start(self, run)?.1;
-            self.native_poll_text()?;
-        }
-        Ok(start)
+        let start = self.source_line_start(window, buffer, at)?;
+        self.tile_row_start(window, buffer, start)
     }
 
     /// Whether WINDOW hides the character at AT of BUFFER.
@@ -631,7 +593,7 @@ impl Vm {
     }
 
     fn rows_are_lines(&mut self, window: Value, buffer: Value, at: std::ops::Range<usize>) -> Result<bool> {
-        if self.window_line_wrap(window, buffer)? != LineWrap::Truncate || self.window(window)?.display_table != Value::NIL { return Ok(false); }
+        if self.window(window)?.display_table != Value::NIL || self.holds_tiles(buffer) { return Ok(false); }
         if self.display_table_shows(buffer)? || !matches!(self.buffer_known(buffer, Known::SelectiveDisplay)?, Value::NIL | Value::UNBOUND) { return Ok(false); }
         let around = {
             let b = self.shown_text(buffer)?;
@@ -651,6 +613,10 @@ impl Vm {
     }
 
     pub(crate) fn visual_row_end(&mut self, window: Value, exclusive: bool) -> Result<Option<usize>> {
+        let buffer = self.window(window)?.buffer;
+        if self.holds_tiles(buffer) && let Some(tile) = self.tile_line(window, self.shown_text(buffer)?.point.0)? {
+            return Ok(Some(tile.end));
+        }
         let reply = self.query_point_row(window, |from, anchor| Query::RowEnd { from, anchor, exclusive })?;
         Ok(match reply { Some(Reply::PositionAt(at)) => Some(at), _ => None })
     }

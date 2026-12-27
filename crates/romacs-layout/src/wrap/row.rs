@@ -1,6 +1,8 @@
 //! Walk one row. The same pen measures, probes point and emits glyphs.
 //! A break carries the state before its character into the next row.
 mod visual;
+mod strip;
+pub(crate) use strip::Tile;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +34,7 @@ struct Progress {
 impl Walk<'_> {
     pub(crate) fn row(&mut self, from: &Standing, restart: &Restart, mut ask: Ask) -> Result<Walked, String> {
         debug_assert!(ask.ops.as_ref().is_none_or(|ops| ops.is_empty()), "a row's glyphs start their own list");
+        if let Some(strip) = &self.line.strip { return self.strip_row(strip, from, restart, &ask); }
         let default = self.default_metrics();
         let mut row = Progress {
             pen: *from, restart: *restart, started: if ask.starting { Started::Never } else { Started::Row },
@@ -157,7 +160,7 @@ impl Walk<'_> {
         let context = self.context;
         let (free, width, right) = (pen.x, advance.own, pen.x + advance.total());
         if ask.goal.is_some_and(|goal| match goal {
-            Goal::Window(x) => right > x.max(pen.x0 + context.shift),
+            Goal::Window(x) | Goal::At(x, _) => right > x.max(pen.x0 + context.shift),
             Goal::Text(x) => right > pen.x0 + x,
         }) { return true; }
         pen.row_height = pen.row_height.max(item.height);
@@ -238,7 +241,7 @@ impl Walk<'_> {
             let mut place = pen.place(context, pen.x);
             place.at_eol = true;
             place.truncated_left &= !empty;
-            row.point = Some(Pointed { rtl: false, rect: (place.x, cell, pen.row_height, ascent), cell: None, place, room: context.room.spacing });
+            row.point = Some(Pointed { offset: 0.0, rtl: false, rect: (place.x, cell, pen.row_height, ascent), cell: None, place, room: context.room.spacing });
         }
         if let Some(point) = &mut row.point { point.place.truncated_right = pen.cut.is_some(); }
         let shows = below(ask.clip, pen.row_height) && (line.newline.is_none() || ask.clip.is_none_or(|c| c.body > 0.0));
@@ -305,7 +308,7 @@ impl Progress {
     fn truncated_point(&mut self, context: &Context, width: f32, ascent: f32) {
         let place = self.pen.place(context, self.pen.x);
         let cell = CharCell { x: place.x, width, byte: None };
-        self.point = Some(Pointed { rtl: false, rect: (place.x, cell.width, self.pen.row_height, ascent), cell: Some(cell), place, room: context.room.spacing });
+        self.point = Some(Pointed { offset: 0.0, rtl: false, rect: (place.x, cell.width, self.pen.row_height, ascent), cell: Some(cell), place, room: context.room.spacing });
     }
 
     /// Point inside a sequence shows on its composed glyph. Point off
@@ -328,7 +331,7 @@ impl Progress {
             self.first_in_view = !in_view;
             ((place.x, w, pen.row_height, item.ascent), cell, context.spacing(&item.shown))
         };
-        self.point = Some(Pointed { rtl: false, rect, cell, place, room });
+        self.point = Some(Pointed { offset: 0.0, rtl: false, rect, cell, place, room });
     }
 
     fn finish(self, (line, context): (&super::LineText, &Context), next: Option<Restart>, ask: Ask) -> Walked {
@@ -351,7 +354,7 @@ impl Progress {
         let row = Row { restart: self.restart, end: next.map_or(line.len(), |r| r.at), horizon: self.horizon,
             min_height: self.min_height, raw_height: pen.row_height + over + under, height: height + over + under, settled, continued: next.is_some(), truncated: pen.cut.is_some(),
             mixed: pen.baseline.mixed, pen: pen.x, x0: pen.x0, stops: None,
-            lie: context.inline().map(|_| Rc::new(Lie { spans: None, boxes: self.boxes.covered(end).collect() })), ops: None };
+            lie: context.inline().map(|_| Rc::new(Lie { tiles: Box::default(), spans: None, boxes: self.boxes.covered(end).collect() })), ops: None };
         Walked::Row { row, next, point: self.point, unsettled, started: self.started }
     }
 }
