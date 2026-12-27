@@ -130,8 +130,7 @@ impl Rooms {
             for block in here.iter().filter(|block| block.first == line || block.last == line) {
                 let outside = less(added(&here, line, block.block.depth).and(own_gap(&here, line, block.block.depth)));
                 let kept = &mut rooms.outside[block.at];
-                // A block has its sides on any of its lines, its top on the first alone.
-                *kept = kept.with(outside, u16::max);
+                *kept = kept.with(block.at_line(line, outside), u16::max);
             }
             on = here;
         }
@@ -273,6 +272,19 @@ mod tests {
         let expected = [(0, sides(0, 0, 0, 0)), (2, sides(8, 8, 8, 0)), (5, sides(11, 3, 11, 3)), (8, sides(8, 0, 8, 8)), (11, sides(0, 0, 0, 0)), (13, sides(0, 0, 0, 0))];
         for (line, sides) in expected { assert_eq!((rooms.at(line), rooms.at(line + 1)), (sides, sides), "line at {line}"); }
         assert_eq!((rooms.outside(0), rooms.outside(1)), (sides(0, 0, 0, 0), sides(8, 0, 8, 0)));
+    }
+
+    #[test]
+    fn a_box_spanning_two_others_takes_each_inset_at_its_own_end() {
+        let outer = |bytes, pad| block(bytes, 0, BoxRoom { pad, ..BoxRoom::default() });
+        let blocks = [
+            outer(0..2, Sides { left: 6, top: 2, right: 1, bottom: 8 }),
+            outer(2..4, Sides { left: 3, top: 9, right: 4, bottom: 3 }),
+            block(0..4, 1, pad(5)),
+        ];
+        let rooms = Rooms::of(&blocks, "a\nb\n");
+        // Two 25 px lines take 40 and 42 px. The inner box runs from y=2 to y=79.
+        assert_eq!(rooms.outside(2), Sides { left: 6, top: 2, right: 4, bottom: 3 });
     }
 
     /// Defect: a flash on the second of two cards in one was the outermost
