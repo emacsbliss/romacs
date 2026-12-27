@@ -24,9 +24,9 @@
 ;;; Code:
 
 (require 'url-vars)
-(require 'auth-source)
 (eval-when-compile (require 'cl-lib))
 
+(autoload 'auth-source-search "auth-source")
 (autoload 'url-scheme-get-property "url-methods")
 
 (cl-defstruct (url

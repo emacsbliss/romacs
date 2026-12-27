@@ -250,7 +250,7 @@ There should be no more than seven characters after the final `/'."
     ;; then recompress it when writing it
     ;; even if the contents look compressed already.
     (if (and jka-compr-really-do-compress
-             (or (null start)
+             (or (null start) (stringp start)
                  (= (- end start) (buffer-size))))
 	(setq magic nil))
 

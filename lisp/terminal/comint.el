@@ -3996,12 +3996,11 @@ REGEXP-GROUP is the regular expression group in REGEXP to use."
       (erase-buffer)
       (comint-redirect-send-command-to-process command
 					       output-buffer process nil t)
-      ;; Wait for the process to complete
-      (set-buffer (process-buffer process))
-      (while (and (null comint-redirect-completed)
-		  (accept-process-output process)))
-      ;; Collect the output
-      (set-buffer output-buffer)
+      (let ((buf (process-buffer process)))
+        (unless (buffer-live-p buf) (error "No live buffer for %s" process))
+        (with-current-buffer buf
+          (while (and (null comint-redirect-completed)
+                      (accept-process-output process)))))
       (goto-char (point-min))
       ;; Skip past the command, if it was echoed
       (and (looking-at (regexp-quote command))
@@ -4132,11 +4131,8 @@ setting."
 
   (add-function :around (local 'font-lock-fontify-region-function)
                 #'comint--fontify-input-fontify-region)
-  ;; `before-change-functions' are only run in the current buffer and
-  ;; not in its indirect buffers, which means that we must manually
-  ;; flush ppss cache
-  (add-hook 'before-change-functions
-            #'comint--fontify-input-ppss-flush-indirect 99 t)
+  (when comint--indirect-buffer
+    (comint--watch-indirect-syntax))
 
   ;; Set up contextual fontification
   (unless (booleanp jit-lock-contextually)
@@ -4162,6 +4158,11 @@ setting."
       (jit-lock-mode t)))
 
   (font-lock-flush))
+
+(defun comint--watch-indirect-syntax ()
+  ;; Changes in the base buffer bypass the indirect buffer's hooks.
+  (add-hook 'before-change-functions
+            #'comint--fontify-input-ppss-flush-indirect 99 t))
 
 (defun comint--fontify-input-ppss-flush-indirect (beg &rest rest)
   (when-let* ((buf (comint-indirect-buffer t)))
@@ -4358,15 +4359,13 @@ return nil."
                 (list comint-indirect-setup-hook)))
            (setup-fun comint-indirect-setup-function))
 
-       (add-hook 'change-major-mode-hook #'comint--indirect-cleanup
-                 nil t)
-
-       (with-current-buffer
-           (setq comint--indirect-buffer
-                 (make-indirect-buffer
-                  (current-buffer)
-                  (generate-new-buffer-name
-                   (concat " " (buffer-name) "-comint-indirect"))))
+       (add-hook 'change-major-mode-hook #'comint--indirect-cleanup nil t)
+       (setq comint--indirect-buffer
+             (make-indirect-buffer
+              (current-buffer)
+              (generate-new-buffer-name (concat " " (buffer-name) "-comint-indirect"))))
+       (when comint-fontify-input-mode (comint--watch-indirect-syntax))
+       (with-current-buffer comint--indirect-buffer
          (setq-local delay-mode-hooks t)
          (when setup-fun
            (let ((change-major-mode-hook nil)

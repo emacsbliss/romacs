@@ -89,7 +89,7 @@
 
 (ert-deftest recentf-list-filter-keeps-each-digit-with-its-file ()
   (recentf-tests--with-list (append recentf-tests--files '("/tmp/doc/Σημειώσεις.org"))
-    (setq recentf--filter "σημειωσεις")
+    (setq recentf--filter "ΣΗΜΕΙΏΣΕΙΣ")
     (recentf-tests--key "g")
     (should (equal (recentf-tests--shown) '("/tmp/doc/Σημειώσεις.org")))
     (setq recentf--filter "txt 3")

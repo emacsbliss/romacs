@@ -207,4 +207,248 @@ match data's positions."
           (should (= (count-lines (point-min) (point-max)) 5)))
       (kill-buffer buffer))))
 
+(defun romacs-inherited-archive-tests--reject-lossy-edit (parent)
+  "Check a failed edit preserves PARENT and its bytes."
+  (let* ((owner (buffer-local-value 'tar-data-buffer parent))
+         (before (with-current-buffer owner (buffer-string)))
+         (buffer-file-coding-system 'iso-latin-1))
+    (insert "π")
+    (should-error (tar-subfile-save-buffer))
+    (should (buffer-modified-p))
+    (should-not (buffer-modified-p parent))
+    (should (equal before (with-current-buffer owner (buffer-string))))
+    (delete-char -1)))
+
+(ert-deftest romacs-inherited-archive-save-growing-member ()
+  "Saving across a block boundary must preserve the following member."
+  (let* ((file (make-temp-file "members" nil ".tar"))
+         (make-backup-files nil)
+         parent child)
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (dolist (name '("a" "b"))
+              (insert (tar-header-serialize (tar-new-regular-file-header name 1) t)
+                      name (make-string 511 0)))
+            (insert (make-string 1024 0))
+            (write-region (point-min) (point-max) file nil 'silent))
+          (switch-to-buffer (setq parent (find-file-noselect file)))
+          (tar-extract)
+          (setq child (current-buffer))
+          (goto-char (point-max))
+          (romacs-inherited-archive-tests--reject-lossy-edit parent)
+          (erase-buffer)
+          (insert "z")
+          (save-buffer)
+          (should (buffer-modified-p parent))
+          (insert (make-string 512 ?x))
+          (save-buffer)
+          (should-not (buffer-modified-p))
+          (with-current-buffer parent
+            (should (buffer-modified-p))
+            (should (= (tar-header-data-start (cadr tar-parse-info)) 2049))
+            (save-buffer)
+            (should-not (buffer-modified-p)))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally file)
+            (should (= 513 (tar-header-size (tar-header-block-tokenize 1 nil))))
+            (should (equal (buffer-substring 513 1026) (concat "z" (make-string 512 ?x))))
+            (should (equal (buffer-substring 2049 2050) "b"))))
+      (dolist (buffer (list child parent))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-file file))))
+
+(defun romacs-inherited-archive--tar (name bytes)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (tar-header-serialize (tar-new-regular-file-header name (length bytes)) t)
+            bytes (make-string (+ 1024 (mod (- (length bytes)) 512)) 0))
+    (buffer-string)))
+
+(defun romacs-inherited-archive--filter (program bytes &rest args)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert bytes)
+    (let ((coding-system-for-read 'no-conversion) (coding-system-for-write 'no-conversion))
+      (should (zerop (apply #'call-process-region (point-min) (point-max) program t t nil args))))
+    (buffer-string)))
+
+(defun romacs-inherited-archive--bytes (file)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (buffer-string)))
+
+(defun romacs-inherited-archive--edit (member &optional nested)
+  (let* ((dir (make-temp-file "member" t))
+         (file (expand-file-name "outer.tar" dir))
+         (make-backup-files nil)
+         (data (if nested (romacs-inherited-archive--tar "page" "old") "old"))
+         (gzip (string-suffix-p ".gz" member))
+         (bytes (if gzip (romacs-inherited-archive--filter "gzip" data "-c") data))
+         buffers)
+    (unwind-protect
+        (save-window-excursion
+          (write-region (romacs-inherited-archive--tar member bytes) nil file nil 'silent)
+          (switch-to-buffer (find-file-noselect file))
+          (push (current-buffer) buffers)
+          (dotimes (_ (if nested 2 1))
+            (tar-extract)
+            (push (current-buffer) buffers))
+          (erase-buffer)
+          (insert "manual page\n")
+          (cl-letf (((symbol-function 'y-or-n-p) #'always)
+                    ((symbol-function 'yes-or-no-p) #'always))
+            (dolist (b buffers) (with-current-buffer b (save-buffer))))
+          (should (equal (directory-files dir nil "^[^.#]") '("outer.tar")))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally file)
+            (let* ((size (tar-header-size (tar-header-block-tokenize 1 nil)))
+                   (saved (buffer-substring 513 (+ 513 size)))
+                   (plain (if gzip (romacs-inherited-archive--filter "gzip" saved "-dc") saved)))
+              (should (equal "manual page\n" (if nested (substring plain 512 524) plain))))))
+      (dolist (b buffers)
+        (when (buffer-live-p b) (with-current-buffer b (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-inherited-archive-compressed-member ()
+  (romacs-inherited-archive--edit "m.1.gz"))
+
+(ert-deftest romacs-inherited-archive-nested ()
+  (romacs-inherited-archive--edit "inner.tar" t)
+  (romacs-inherited-archive--edit "inner.tar.gz" t))
+
+(ert-deftest romacs-inherited-archive-compressed-parent ()
+  "The first member name looks like bzip2 data."
+  (let ((file (make-temp-file "archive" nil ".tar.bz2")))
+    (unwind-protect
+        (progn
+          (let ((jka-compr-inhibit t))
+            (write-region (romacs-inherited-archive--filter "bzip2" (romacs-inherited-archive--tar "BZh" "a") "-c")
+                          nil file nil 'silent))
+          (with-current-buffer (find-file-noselect file)
+            (tar-chmod-entry #o700)
+            (save-buffer)
+            (kill-buffer))
+          (let ((data (romacs-inherited-archive--bytes file)))
+            (should (equal (substring (romacs-inherited-archive--filter "bzip2" data "-dc") 0 3) "BZh"))))
+      (delete-file file))))
+
+(ert-deftest romacs-inherited-archive-greek ()
+  (let ((file (make-temp-file "archive" nil ".tar")))
+    (unwind-protect
+        (progn
+          (write-region (romacs-inherited-archive--tar "other" "a") nil file nil 'silent)
+          (with-current-buffer (find-file-noselect file)
+            (tar-new-entry "κόσμε" 0)
+            (save-buffer)
+            (kill-buffer))
+          (should (equal (substring (romacs-inherited-archive--bytes file) 0 10)
+                         (encode-coding-string "κόσμε" 'utf-8-unix))))
+      (delete-file file))))
+
+(defvar warm-restart-directory)
+
+(defun romacs-inherited-archive--write-out (name data &optional restart)
+  "Open NAME in a tar and write its DATA to an independent file."
+  (let* ((dir (make-temp-file "write-out" t))
+         (file (expand-file-name "outer.tar" dir))
+         (copy (expand-file-name name dir))
+         (tar-anal-blocksize nil)
+         parent child)
+    (unwind-protect
+        (save-window-excursion
+          (write-region (romacs-inherited-archive--tar name data) nil file nil 'silent)
+          (switch-to-buffer (setq parent (find-file-noselect file)))
+          (tar-extract)
+          (setq child (current-buffer))
+          (when restart
+            (require 'warm-restart)
+            (let* ((warm-restart-directory (expand-file-name "images" dir))
+                   (draft (buffer-name))
+                   (image (warm-restart-write)))
+              (kill-buffer child)
+              (warm-restart-restore-image image)
+              (switch-to-buffer (setq child (get-buffer draft)))))
+          (write-file copy)
+          (should (file-exists-p copy))
+          (should (equal data (romacs-inherited-archive--bytes copy)))
+          (should-not (buffer-modified-p parent))
+          (should-not tar-superior-buffer))
+      (dolist (buffer (list child parent))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-inherited-archive-write-out ()
+  "Save As must write only the archive bytes and leave the parent alone."
+  ;; One file a containing abc, generated with zip -X.
+  (let ((zip (base64-decode-string
+              "UEsDBBQACAAIADYlm10AAAAAAAAAAAMAAAABAAAAYUtMSgYAUEsHCMJBJDUFAAAAAwAAAFBLAQIe
+AxQACAAIADYlm13CQSQ1BQAAAAMAAAABAAAAAAAAAAEAAACkgQAAAABhUEsFBgAAAAABAAEALwAAADQAAAAAAA==")))
+    (romacs-inherited-archive--write-out "i.zip" zip)
+    (romacs-inherited-archive--write-out "i.zip" zip t))
+  (romacs-inherited-archive--write-out
+   "i.tar" (romacs-inherited-archive--tar "page" "abc")))
+
+(ert-deftest romacs-inherited-archive-directory-move ()
+  "Dired must not detach a member as if the user had written it out."
+  (require 'dired-aux)
+  (let* ((dir (make-temp-file "move-parent" t))
+         (old (expand-file-name "old" dir)) (new (expand-file-name "new" dir))
+         (file (expand-file-name "outer.tar" old))
+         parent child)
+    (unwind-protect
+        (save-window-excursion
+          (make-directory old)
+          (write-region (romacs-inherited-archive--tar "a" "abc") nil file nil 'silent)
+          (switch-to-buffer (setq parent (find-file-noselect file)))
+          (tar-extract)
+          (setq child (current-buffer))
+          (dired-rename-file old new nil)
+          (should (eq tar-superior-buffer parent))
+          (should (file-in-directory-p buffer-file-name new))
+          (insert "d")
+          (save-buffer)
+          (should (buffer-modified-p parent))
+          (with-current-buffer parent (save-buffer))
+          (should (equal "dabc" (substring (romacs-inherited-archive--bytes (expand-file-name "outer.tar" new)) 512 516))))
+      (dolist (buffer (list child parent))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-inherited-archive-concatenated ()
+  "Padding an edited archive must never overwrite a second archive."
+  (let* ((file (make-temp-file "concat" nil ".tar"))
+         (data (concat (romacs-inherited-archive--tar "a" "abc") (romacs-inherited-archive--tar "b" "def"))))
+    (unwind-protect
+        (progn
+          (write-region data nil file nil 'silent)
+          (with-current-buffer (find-file-noselect file)
+            (tar-chmod-entry #o600)
+            (unwind-protect
+                (progn (should-error (save-buffer)) (should (buffer-modified-p))
+                       (should (equal data (romacs-inherited-archive--bytes file))))
+              (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-file file))))
+
+(ert-deftest romacs-inherited-archive-sparse ()
+  "A pax sparse map is not ordinary file content."
+  (let ((records (romacs-inherited-archive-tests--pax
+                  "GNU.sparse.major" "1" "GNU.sparse.minor" "0"
+                  "GNU.sparse.name" "s" "GNU.sparse.realsize" "65536")))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert (romacs-inherited-archive-tests--archive
+               `((:name "PaxHeader/s" :magic ,romacs-inherited-archive-tests--posix :type "x"
+                  :size ,(romacs-inherited-archive-tests--size records))
+                 ,records (:name "GNUSparseFile.0/s") "0\n" ,(make-string 1024 0))))
+      (tar-mode)
+      (should (string-match-p "sparse" (error-message-string (should-error (tar-get-descriptor))))))))
+
 ;;; romacs-inherited-archive-tests.el ends here

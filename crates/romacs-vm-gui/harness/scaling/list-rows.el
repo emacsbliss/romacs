@@ -18,4 +18,12 @@
       (romacs-list-rows-grow))
     list))
 
+(defun scaling--list-of-made-rows (n)
+  "A list buffer in the selected window, and a source of N rows made as asked for."
+  (let ((list (scaling--list-of-rows 0)))
+    (set-window-buffer (selected-window) (car list))
+    (cons (car list)
+          (romacs-rows-sequence (vconcat (number-sequence 0 (1- n)))
+                                :make (lambda (ids) (mapcar (lambda (id) (vector id (format "title %06d" id) "kind")) ids))))))
+
 (provide 'scaling-list-rows)

@@ -31,21 +31,42 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
     (unwind-protect
         (progn
           (clear-visited-file-modtime)
-          (write-region nil nil temp nil file buffer-file-truename)
+          (let ((coding-system-for-write (if files--contents-buffer 'no-conversion coding-system-for-write)))
+            (write-region (files--contents-bytes) nil temp nil file buffer-file-truename))
           (cons (cddr romacs--pending-visit) last-coding-system-used))
       (when (and (equal buffer-file-name file)
                  (or (null (cddr romacs--pending-visit))
                      (eql (caddr romacs--pending-visit) (romacs--file-visit-id))))
         (set-visited-file-modtime old-time)))))
 
-(defun romacs-save--install (pending temp file)
-  "Install TEMP at FILE if the PENDING write still owns this visit."
+(defun romacs-save--replacement-time (target temp)
+  "Return TEMP's time, refusing a change of ownership for a file view."
+  (let ((new (file-attributes temp 'integer)))
+    (when-let* ((files--contents-buffer) (old (file-attributes target 'integer)))
+      (unless (equal (file-attribute-user-id old) (file-attribute-user-id new))
+        (error "Replacing %s would change its owner" target))
+      (let ((group (file-attribute-group-id old)))
+        (unless (equal group (file-attribute-group-id new))
+          (let ((default-directory (file-name-directory temp)))
+            (unless (and (integerp group)
+                         (eq 0 (process-file "chgrp" nil nil nil
+                                             (number-to-string group) (file-local-name temp)))
+                         (equal group (file-attribute-group-id (file-attributes temp 'integer))))
+              (error "Cannot preserve group %s of %s" group target))))))
+    (file-attribute-modification-time new)))
+
+(defun romacs-save--target (file)
+  "Return the file to replace for a visit to FILE."
+  (if (and file-preserve-symlinks-on-save (file-symlink-p file))
+      (file-chase-links file)
+    file))
+
+(defun romacs-save--install (pending temp file target)
+  "Install TEMP at TARGET if the PENDING write still owns FILE's visit."
   (let* ((stamp (car pending))
-         (target (if (and file-preserve-symlinks-on-save (file-symlink-p file))
-                     (file-chase-links file)
-                   file))
-         (time (file-attribute-modification-time (file-attributes temp))))
-    (unless (and stamp time (equal buffer-file-name file))
+         (time (romacs-save--replacement-time target temp)))
+    (unless (and stamp time (equal buffer-file-name file)
+                 (equal target (romacs-save--target file)))
       (error "File changed during save of %s" file))
     (cond
      ((eql (car stamp) (romacs--file-visit-id))
@@ -87,11 +108,12 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
 (defun romacs-save-by-rename (modes)
   "Replace the visited file and return MODES or the attributes to restore."
   (let* ((file (copy-sequence buffer-file-name))
-         (temp (make-temp-file (concat file ".tmp"))))
+         (target (romacs-save--target file))
+         (temp (make-temp-file (concat target ".tmp"))))
     (unwind-protect
         (let* ((pending (romacs-save--stage temp file))
                (attributes (or modes (romacs-save--modes file))))
-          (romacs-save--install pending temp file)
+          (romacs-save--install pending temp file target)
           attributes)
       ;; Keep the temporary file for recovery if installation failed.
       (when (and (buffer-modified-p) (equal buffer-file-name file))
