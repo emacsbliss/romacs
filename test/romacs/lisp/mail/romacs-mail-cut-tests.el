@@ -64,6 +64,16 @@ instead, and the second, with NEXT, on the row after its own."
                    (should (or (memq did '(nil asked refused)) (member did (mapcar #'list may))))))
                finally (should (> nth 1))))))
 
+(defun romacs-mail-cut-tests--row (n)
+  "The mail in row N, counted from 1, of the list, all of it text for that."
+  (prog1 (let ((romacs-list-rows-limit 1000))
+           (romacs-list-rows-grow)
+           (goto-char (romacs-list-rows--from))
+           (forward-line (1- n))
+           (romacs-mail-place-tests--here))
+    (romacs-list-rows-first)
+    (romacs-list-rows-redraw t)))
+
 ;; Defect: the new page is text before the rows around it have come, and the
 ;; other window is on whatever is there now, which the key deletes.
 (ert-deftest romacs-mail-cut-short-a-list-deletes-no-other-mail ()
@@ -76,6 +86,8 @@ instead, and the second, with NEXT, on the row after its own."
       (romacs-list-rows-first) (setq first (romacs-mail-place-tests--here))
       (romacs-mail-cut-tests--each "a waiting window's next row" '(9 84) "M-> C-x o n" (list last) t)
       (romacs-mail-cut-tests--each "the last and the first" '(9 84) "M-> M-<" (list last first))
+      ;; By numbers past the text's, counted by the index.
+      (romacs-mail-cut-tests--each "a row by number" '(9 84) "C-u 145 M-g g" (list (romacs-mail-cut-tests--row 145)))
       (dolist (rows '((9 84) (84 9)))
         ;; As an idle turn draws it.
         (let ((romacs-mail-place-tests--do (lambda () (romacs-list-rows-redraw) (romacs-list-rows--freshen t))))
