@@ -470,8 +470,31 @@ OWN records locally redefined key readers."
     (let ((letter (aref key 1)))
       (and (integerp letter) (or (<= ?a letter ?z) (<= ?A letter ?Z)) letter)))))
 
-(defun romacs-lint-modules--check-keys (form own emit)
-  "Warn via EMIT when package FORM binds a user key.  Respect definitions in OWN."
+(defun romacs-lint-modules--table-keys (key command binding own)
+  "Read literal KEY arguments from a quoted dolist BINDING without evaluation.
+Check direct setters only, so another scope cannot shadow the loop variable."
+  (pcase-let* ((`(,var (quote ,rows) . ,_) binding)
+               (reader (and (memq (car-safe key) '(kbd key-parse read-kbd-macro)) (car key)))
+               (ref (if reader (cadr key) key))
+               (pairs (equal ref (list 'car var))))
+    (when (and (or (eq ref var) pairs) (proper-list-p rows)
+               (not (and pairs (gethash 'car own))))
+      (cl-loop for row in rows
+               when (and (or (not pairs) (consp row))
+                         (or (not (equal command (list 'cdr var))) (cdr-safe row)))
+               collect (let ((value (if pairs (car row) row)))
+                         (if reader (list reader value) value))))))
+
+(defun romacs-lint-modules--check-keys (form own emit &optional binding)
+  "Warn via EMIT if FORM binds a user key directly or via dolist BINDING.
+Respect definitions in OWN."
+  (when (and (not binding) (not (gethash 'dolist own)))
+    (pcase form
+      (`(dolist (,(and var (pred symbolp)) (quote ,_) . ,_) . ,body)
+       (when var
+         (dolist (call body)
+           (when (and (consp call) (proper-list-p call))
+             (romacs-lint-modules--check-keys call own emit (cadr form))))))))
   (let* ((head (car form))
          (pairs (memq head '(define-keymap defvar-keymap)))
          (args (pcase head
@@ -483,11 +506,14 @@ OWN records locally redefined key readers."
       (let ((description (or pairs (memq head '(keymap-set keymap-set-after
                                                 keymap-global-set keymap-local-set)))))
         (while args
-          (when-let* (((cadr args))
-                      (letter (romacs-lint-modules--user-key (car args) description own)))
-            (funcall emit "reserved-key" "warning" head
-                     (format "C-c %c is reserved for user configuration. In a major mode use C-c C-%c."
-                             letter (downcase letter))))
+          (when (cadr args)
+            (dolist (key (if binding
+                             (romacs-lint-modules--table-keys (car args) (cadr args) binding own)
+                           (list (car args))))
+              (when-let* ((letter (romacs-lint-modules--user-key key description own)))
+                (funcall emit "reserved-key" "warning" head
+                         (format "C-c %c is reserved for user configuration. In a major mode use C-c C-%c."
+                                 letter (downcase letter))))))
           (setq args (and pairs (cddr args))))))))
 
 (defun romacs-lint-modules-check-call (form known own emit &optional live)
