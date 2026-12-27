@@ -224,6 +224,53 @@
        (romacs-landing--draw)
        (should-not (car (window-margins other)))))))
 
+;; Defects: a window too small to split for the margins that centre the page;
+;; what lets it, left in a window with another buffer, or in a split's new one.
+(ert-deftest romacs-landing-lets-a-window-with-margins-split ()
+  (let ((other (generate-new-buffer "other")))
+    (unwind-protect
+        (romacs-landing-tests--visit
+         (lambda ()
+           (let ((wide (split-window-right 12)))
+             (romacs-landing--draw)
+             (should (> (* 2 (car (window-margins wide))) (/ (window-total-width wide) 2)))
+             (let ((page (current-buffer)) (new (split-window-right nil wide)))
+               ;; As redisplay says it, which batch has none of.
+               (cl-flet ((show (window buffer)
+                           (set-window-buffer window buffer)
+                           (with-current-buffer page (run-hook-with-args 'window-buffer-change-functions window)))
+                         (free (window) (window-parameter window 'min-margins)))
+                 (show new other)
+                 (should-not (free new))
+                 (delete-window new)
+                 (show wide page)
+                 (should (free wide))
+                 (show wide other)
+                 (should-not (free wide))
+                 (show wide page)
+                 (should (free wide))
+                 ;; The page is killed.
+                 (romacs-landing--cleanup)
+                 (should-not (free wide)))))))
+      (kill-buffer other))))
+
+;; Defect: the page moves, or changes, as the styles open in a window that two
+;; shortcuts to a row were too high for; a page narrower than it has to be.
+(ert-deftest romacs-landing-is-no-wider-than-leaves-the-styles-room ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 10))
+               ;; Four to a row from 830 pixels on.
+               ((symbol-function 'romacs-landing--across) (lambda (room _) (if (>= room 830) 4 2))))
+       (cl-flet ((columns (n &rest heights) (romacs-landing--columns n (* 10 n) heights)))
+         (dolist (case '((60 982 60) (76 982 67) (84 982 67) (87 982 87) (84 1142 75) (84 1217 81) (84 1363 84)
+                         ;; Too low for any.
+                         (84 862 84)))
+           (should (= (columns (car case) (cadr case)) (nth 2 case))))
+         ;; Of two windows, the lowest that it can fit in.
+         (should (= (columns 84 862 982) 67))
+         (should (= (columns 84 1100 982) 67)))))))
+
 (ert-deftest romacs-landing-respects-existing-pane-margins ()
   (romacs-landing-tests--visit
    (lambda ()
@@ -266,6 +313,42 @@
          (romacs-landing--draw)
          (should (= (or (car (window-margins child)) 0) left)))))))
 
+;; Defect: the padding taken for the user's own margins, and doubled, as the
+;; windows change twice before the page is drawn.
+(ert-deftest romacs-landing-removes-inherited-padding-of-a-window-that-grew ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let ((other (split-window-right 30)))
+       (romacs-landing--draw)
+       (should (car (window-margins other)))
+       (delete-other-windows other)
+       (let ((child (split-window-right -30 other)))
+         (dolist (_ '(1 2))
+           (romacs-landing--draw)
+           (should-not (car (window-margins child)))))))))
+
+;; Defect: a column lost at each split, as the odd one, in the right margin
+;; alone, was taken for the user's: a margin of 0 is told as nil.
+(ert-deftest romacs-landing-is-as-wide-after-each-split ()
+  (dolist (own '((nil) (nil . 1) (1)))
+    (romacs-landing-tests--visit
+     (lambda ()
+       (delete-other-windows)
+       (set-window-margins nil (car own) (cdr own))
+       (romacs-landing--draw)
+       (let ((width (window-body-width)) (odd nil))
+         (dotimes (_ 3)
+           (let ((new (split-window-right)))
+             (dotimes (_ 2) (romacs-landing--draw))
+             (dolist (window (list (selected-window) new))
+               (when (equal (window-margins window) '(nil . 1)) (setq odd t)))
+             (select-window new)
+             (delete-other-windows)
+             (dotimes (_ 2) (romacs-landing--draw))
+             (should (equal (window-margins) own))
+             (should (= (window-body-width) width))))
+         (when (equal own '(nil)) (should odd)))))))
+
 (ert-deftest romacs-landing-changing-pane-order-does-not-redraw-the-mark ()
   (romacs-landing-tests--visit
    (lambda ()
@@ -300,6 +383,167 @@
        (select-window first)
        (should (eq (get-text-property (point) 'romacs-page-action)
                    'project-switch-project))))))
+
+;; Defect: the picture changes as the key styles open or another pane is selected.
+(ert-deftest romacs-landing-picks-its-picture-by-the-windows-alone ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let ((panes (list (selected-window) (split-window-right))) (high 0))
+       (cl-letf (((symbol-function 'display-images-p) #'always)
+                 ((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (cl-flet ((picture () (romacs-landing--draw)
+                     (plist-get (cdr (get-text-property (text-property-not-all (point-min) (point-max) 'display nil) 'display)) :file)))
+           (dolist (size (number-sequence 10 60))
+             (setq high size romacs-landing--show-styles nil)
+             (let ((before (picture)))
+               (dolist (pane panes)
+                 (select-window pane)
+                 (dolist (styles '(t nil))
+                   (setq romacs-landing--show-styles styles)
+                   (should (equal (picture) before))))))
+           (setq high 1000)
+           (let ((low (picture)))
+             (setq high 1300)
+             (should-not (equal (picture) low)))))))))
+
+(defun romacs-landing-tests--scrolled (window)
+  "The start of WINDOW and the pixels it is scrolled by."
+  (list (window-start window) (window-vscroll window t)))
+
+;; Defects: the panorama gone, or the styles out of sight, as they open in a low
+;; window; another place of the page as they close than before.
+(ert-deftest romacs-landing-scrolls-by-what-the-styles-need ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (romacs-landing--draw)
+     (let ((window (selected-window)) (low (romacs-page--find '(look romacs-landing-core))))
+       (dolist (before (list (list (point-min) 0) (list low 0)))
+         (set-window-point window low)
+         (set-window-start window (car before) t)
+         (romacs-landing-key-style)
+         (let ((over (- (cdr (window-text-pixel-size nil (point-min) romacs-landing--end)) (window-body-height nil t))))
+           (should (> over 0))
+           (should (equal (romacs-landing-tests--scrolled window) (list (point-min) over))))
+         (romacs-landing-key-style)
+         (should (equal (romacs-landing-tests--scrolled window) before))
+         (should (= (window-point window) low)))))))
+
+;; Defects: a sliver of the styles in a pane that is not selected; what is
+;; selected there out of sight for them; a scroll of the user's undone.
+(ert-deftest romacs-landing-makes-room-for-the-styles-in-every-pane ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let* ((first (selected-window)) (second (split-window-right)) (high 1000) (last (romacs-page--find '(look romacs-landing-core))))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing--draw)
+         (setq high (- (cdr (window-text-pixel-size nil (point-min) (point-max))) 2))
+         (cl-flet ((now () (romacs-landing-tests--scrolled second)))
+           (set-window-point second last)
+           (romacs-landing-key-style)
+           (should (> (cadr (now)) 0))
+           (should (equal (now) (romacs-landing-tests--scrolled first)))
+           (romacs-landing-key-style)
+           (should (equal (now) (list (point-min) 0)))
+           (should (= (window-point second) last))
+           ;; Scrolled on by the user while they show.
+           (romacs-landing-key-style)
+           (set-window-start second last t)
+           (romacs-landing-key-style)
+           (should (equal (car (now)) last))
+           ;; So low that its first item would go.
+           (set-window-start second (point-min) t)
+           (set-window-vscroll second 0 t)
+           (set-window-point second (romacs-page--find '(open romacs-agent-start)))
+           (setq high 6)
+           (romacs-landing-key-style)
+           (should (equal (now) (list (point-min) 0)))))))))
+
+;; Defect: a pane just split off starts partway down the page, where the display
+;; scrolled it while its margins were another's.
+(ert-deftest romacs-landing-starts-a-new-pane-at-the-top ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (romacs-landing--draw)
+     (let ((old (selected-window)) (new (split-window-right)) (low (romacs-page--find '(open romacs-agent-start))))
+       (dolist (window (list old new)) (set-window-start window low t))
+       (romacs-landing--draw)
+       (should (equal (romacs-landing-tests--scrolled new) (list (point-min) 0)))
+       (should (= (window-start old) low))))))
+
+;; Defect: a page that fits stays scrolled in the pane where the styles were
+;; opened, once another closes them.
+(ert-deftest romacs-landing-is-at-its-top-again-in-every-pane ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let* ((panes (list (selected-window) (split-window-right))) (high 1000))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing--draw)
+         (setq high (cdr (window-text-pixel-size nil (point-min) (point-max))))
+         (romacs-landing-key-style)
+         (should (> (window-vscroll (car panes) t) 0))
+         (select-window (cadr panes))
+         (romacs-landing-key-style)
+         (dolist (pane panes)
+           (should (equal (romacs-landing-tests--scrolled pane) (list (point-min) 0)))))))))
+
+;; Defect: an empty foot under a page that still does not fit, after a zoom.
+(ert-deftest romacs-landing-is-scrolled-by-no-more-than-it-lacks ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let ((high 1000))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing--draw)
+         (setq high (- (cdr (window-text-pixel-size nil (point-min) (point-max))) 2))
+         (dolist (scroll '((9 . 2) (1 . 1)))
+           (set-window-vscroll nil (car scroll) t)
+           (romacs-landing--draw)
+           (should (equal (romacs-landing-tests--scrolled nil) (list (point-min) (cdr scroll))))))))))
+
+;; Defect: the panorama stays away after a zoom in and out, for which the
+;; display scrolled to the selected style.
+(ert-deftest romacs-landing-is-at-its-top-again-once-it-fits ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let ((high 1000))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing-key-style)
+         (setq high 10)
+         (romacs-landing--draw)
+         (let ((scrolled (list (romacs-page--find '(open romacs-agent-start)) 0)))
+           (set-window-start nil (car scrolled) t)
+           (romacs-landing--draw)
+           (should (equal (romacs-landing-tests--scrolled nil) scrolled)))
+         (setq high 1000)
+         (romacs-landing--draw)
+         (should (equal (romacs-landing-tests--scrolled nil) (list (point-min) 0))))))))
+
+;; Defect: a key cut off with the end of a long name.
+(ert-deftest romacs-landing-keeps-the-key-of-a-long-name-whole ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (local-set-key (kbd "C-c C-x C-l") #'forward-word)
+     (push (list nil 'forward-word (make-string 60 ?a) 'live 'romacs-ui-hue-3) romacs-landing--pins)
+     (romacs-landing--draw)
+     (should (string-match-p "a… C-c C-x C-l" (buffer-string))))))
+
+;; Defects: point taken to the start of its button, or to another button of the
+;; same command, when the page is drawn anew.
+(ert-deftest romacs-landing-keeps-each-panes-place-through-a-zoom ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (push '(nil romacs-landing-use-vim "Vim" live romacs-ui-hue-3) romacs-landing--pins)
+     (setq romacs-landing--show-styles t)
+     (romacs-landing--draw)
+     (let ((second (split-window-below)) (places '((open find-file) (styles romacs-landing-use-vim))))
+       (cl-flet ((places () (mapcar (lambda (window)
+                                      (list (romacs-page-selected-name window) (- (window-point window) (save-excursion (goto-char (window-point window)) (romacs-page-selected)))))
+                                    (list (selected-window) second))))
+         (set-window-point nil (+ 3 (romacs-page--find (car places))))
+         (set-window-point second (+ 2 (romacs-page--find (cadr places))))
+         (should (equal (places) `((,(car places) 3) (,(cadr places) 2))))
+         (dolist (zoom '(2 0))
+           (text-scale-set zoom)
+           (should (equal (places) `((,(car places) 3) (,(cadr places) 2))))))))))
 
 (ert-deftest romacs-landing-preserves-button-focus-when-bindings-change ()
   (romacs-landing-tests--visit

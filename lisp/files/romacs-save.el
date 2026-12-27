@@ -39,8 +39,8 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
                      (eql (caddr romacs--pending-visit) (romacs--file-visit-id))))
         (set-visited-file-modtime old-time)))))
 
-(defun romacs-save--replacement-time (target temp)
-  "Return TEMP's time, refusing a change of ownership for a file view."
+(defun romacs-save--replacement-attributes (target temp)
+  "Return TEMP's attributes, refusing a change of ownership for a file view."
   (let ((new (file-attributes temp 'integer)))
     (when-let* ((files--contents-buffer) (old (file-attributes target 'integer)))
       (unless (equal (file-attribute-user-id old) (file-attribute-user-id new))
@@ -51,9 +51,10 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
             (unless (and (integerp group)
                          (eq 0 (process-file "chgrp" nil nil nil
                                              (number-to-string group) (file-local-name temp)))
-                         (equal group (file-attribute-group-id (file-attributes temp 'integer))))
+                         (setq new (file-attributes temp 'integer))
+                         (equal group (file-attribute-group-id new)))
               (error "Cannot preserve group %s of %s" group target))))))
-    (file-attribute-modification-time new)))
+    new))
 
 (defun romacs-save--target (file)
   "Return the file to replace for a visit to FILE."
@@ -61,16 +62,30 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
       (file-chase-links file)
     file))
 
+(defun romacs-save--rename (temp target attributes stamp)
+  "Replace TARGET, cleaning up a refused rename while the staged text is safe."
+  (condition-case err
+      (rename-file temp target t)
+    (file-error
+     ;; A handler may have changed the visit or reused the temporary name.
+     (with-demoted-errors "Cannot remove temporary file: %s"
+       (when (and (equal attributes (file-attributes temp 'integer))
+                  (eql (car stamp) (romacs--file-visit-id))
+                  (= (cdr stamp) (buffer-modified-tick)))
+         (delete-file temp)))
+     (signal (car err) (cdr err)))))
+
 (defun romacs-save--install (pending temp file target)
   "Install TEMP at TARGET if the PENDING write still owns FILE's visit."
   (let* ((stamp (car pending))
-         (time (romacs-save--replacement-time target temp)))
+         (attributes (romacs-save--replacement-attributes target temp))
+         (time (file-attribute-modification-time attributes)))
     (unless (and stamp time (equal buffer-file-name file)
                  (equal target (romacs-save--target file)))
       (error "File changed during save of %s" file))
     (cond
      ((eql (car stamp) (romacs--file-visit-id))
-      (rename-file temp target t)
+      (romacs-save--rename temp target attributes stamp)
       (unless (equal buffer-file-name file)
         (error "Buffer changed files during save of %s" file))
       (set-visited-file-modtime time)
@@ -115,7 +130,6 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
                (attributes (or modes (romacs-save--modes file))))
           (romacs-save--install pending temp file target)
           attributes)
-      ;; Keep the temporary file for recovery if installation failed.
       (when (and (buffer-modified-p) (equal buffer-file-name file))
         (with-demoted-errors "Cannot restore file lock: %s" (lock-buffer))))))
 
