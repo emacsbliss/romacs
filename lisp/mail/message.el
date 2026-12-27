@@ -3959,6 +3959,9 @@ To use this automatically, you may add this function to
       (while (re-search-forward citexp nil t)
 	(replace-match (if remove "" "\n"))))))
 
+(defvar message--yank-quoting nil
+  "Non-nil while `message--yank-original-internal' owns MML quoting.")
+
 (defun message--yank-original-internal (arg)
   (let (body-text)
 	(when (and message-reply-buffer
@@ -3971,24 +3974,32 @@ To use this automatically, you may add this function to
 	      (delete-region (message-goto-body) (point-max))))
 	  (if (bufferp message-reply-buffer)
 	      (delete-windows-on message-reply-buffer t))
-	  (push-mark (save-excursion
-		       (cond
-			((bufferp message-reply-buffer)
-			 (insert-buffer-substring message-reply-buffer))
-			((and (consp message-reply-buffer)
-			      (functionp (car message-reply-buffer)))
-			 (apply (car message-reply-buffer)
-				(cdr message-reply-buffer))))
-		       (unless (bolp)
-			 (insert ?\n))
-		       (point)))
-	  (unless arg
-	    (funcall message-cite-function)
-	    (unless (eq (char-before (mark t)) ?\n)
-	      (let ((pt (point)))
-		(goto-char (mark t))
-		(insert-before-markers ?\n)
-		(goto-char pt))))
+	  (let ((start (point))
+		(end (copy-marker (point) t)))
+	    (unwind-protect
+		(progn
+		  (push-mark (save-excursion
+			       (cond
+				((bufferp message-reply-buffer)
+				 (insert-buffer-substring message-reply-buffer))
+				((and (consp message-reply-buffer)
+				      (functionp (car message-reply-buffer)))
+				 (apply (car message-reply-buffer)
+					(cdr message-reply-buffer))))
+			       (unless (bolp)
+				 (insert ?\n))
+			       (point)))
+		  (unless arg
+		    (let ((message--yank-quoting t))
+		      (funcall message-cite-function))
+		    (unless (eq (char-before (mark t)) ?\n)
+		      (let ((pt (point)))
+			(goto-char (mark t))
+			(insert-before-markers ?\n)
+			(goto-char pt)))))
+	      ;; Quote the whole yanked/cited region including attributions.
+	      (mml-quote-region start end)
+	      (set-marker end nil)))
 	  (pcase message-cite-reply-position
 	    ('above
 	     (message-goto-body)
@@ -4041,62 +4052,69 @@ If STRIP-SIGNATURE is non-nil, strips off the signature from the
 original message.
 
 This function uses `mail-citation-hook' if that is non-nil."
-  (if (and (boundp 'mail-citation-hook)
-	   mail-citation-hook)
-      (run-hooks 'mail-citation-hook)
-    (let* ((start (point))
-	   (end (mark t))
-	   (x-no-archive nil)
-	   (functions
-	    (when message-indent-citation-function
-	      (if (listp message-indent-citation-function)
-		  message-indent-citation-function
-		(list message-indent-citation-function))))
-	   ;; This function may be called by `gnus-summary-yank-message' and
-	   ;; may insert a different article from the original.  So, we will
-	   ;; modify the value of `message-reply-headers' with that article.
-	   (message-reply-headers
-	    (save-restriction
-	      (narrow-to-region start end)
-	      (message-narrow-to-head-1)
-	      (setq x-no-archive (message-fetch-field "x-no-archive"))
-	      (make-full-mail-header
-               0
-	       (or (message-fetch-field "subject") "none")
-	       (or (message-fetch-field "from") "nobody")
-	       (message-fetch-field "date")
-	       (message-fetch-field "message-id" t)
-	       (message-fetch-field "references")
-	       0 0 ""))))
-      (mml-quote-region start end)
-      (when strip-signature
-	;; Allow undoing.
-	(undo-boundary)
-	(goto-char end)
-	(when (re-search-backward message-signature-separator start t)
-	  ;; Also peel off any blank lines before the signature.
-	  (forward-line -1)
-	  (while (looking-at "^[ \t]*$")
-	    (forward-line -1))
-	  (forward-line 1)
-	  (delete-region (point) end)
-	  (unless (search-backward "\n\n" start t)
-	    ;; Insert a blank line if it is peeled off.
-	    (insert "\n"))))
-      (goto-char start)
-      (mapc #'funcall functions)
-      (when message-citation-line-function
-	(unless (bolp)
-	  (insert "\n"))
-	(funcall message-citation-line-function))
-      (when (and x-no-archive
-		 (not message-cite-articles-with-x-no-archive)
-		 (string-match "yes" x-no-archive))
-	(undo-boundary)
-	(delete-region (point) (mark t))
-	(insert "> [Quoted text removed due to X-No-Archive]\n")
-	(push-mark)
-	(forward-line -1)))))
+  (let ((quote-start (point))
+	(quote-end (copy-marker (or (mark t) (point-max)) t)))
+    (unwind-protect
+	(if (and (boundp 'mail-citation-hook)
+		 mail-citation-hook)
+	    (run-hooks 'mail-citation-hook)
+	  (let* ((start (point))
+		 (end (mark t))
+		 (x-no-archive nil)
+		 (functions
+		  (when message-indent-citation-function
+		    (if (listp message-indent-citation-function)
+			message-indent-citation-function
+		      (list message-indent-citation-function))))
+		 ;; This function may be called by `gnus-summary-yank-message' and
+		 ;; may insert a different article from the original.  So, we will
+		 ;; modify the value of `message-reply-headers' with that article.
+		 (message-reply-headers
+		  (save-restriction
+		    (narrow-to-region start end)
+		    (message-narrow-to-head-1)
+		    (setq x-no-archive (message-fetch-field "x-no-archive"))
+		    (make-full-mail-header
+		     0
+		     (or (message-fetch-field "subject") "none")
+		     (or (message-fetch-field "from") "nobody")
+		     (message-fetch-field "date")
+		     (message-fetch-field "message-id" t)
+		     (message-fetch-field "references")
+		     0 0 ""))))
+	    (when strip-signature
+	      ;; Allow undoing.
+	      (undo-boundary)
+	      (goto-char end)
+	      (when (re-search-backward message-signature-separator start t)
+		;; Also peel off any blank lines before the signature.
+		(forward-line -1)
+		(while (looking-at "^[ \t]*$")
+		  (forward-line -1))
+		(forward-line 1)
+		(delete-region (point) end)
+		(unless (search-backward "\n\n" start t)
+		  ;; Insert a blank line if it is peeled off.
+		  (insert "\n"))))
+	    (goto-char start)
+	    (mapc #'funcall functions)
+	    (when message-citation-line-function
+	      (unless (bolp)
+		(insert "\n"))
+	      (funcall message-citation-line-function))
+	    (when (and x-no-archive
+		       (not message-cite-articles-with-x-no-archive)
+		       (string-match "yes" x-no-archive))
+	      (undo-boundary)
+	      (delete-region (point) (mark t))
+	      (insert "> [Quoted text removed due to X-No-Archive]\n")
+	      (push-mark)
+	      (forward-line -1))))
+      ;; Direct callers outside `message--yank-original-internal' still quote
+      ;; the full cited text and attribution without double-quoting yank paths.
+      (unless message--yank-quoting
+	(mml-quote-region quote-start quote-end))
+      (set-marker quote-end nil))))
 
 (defun message-cite-original ()
   "Cite function in the standard Message manner."
@@ -6381,7 +6399,8 @@ Two messages can start in the same second."
     ;; Save the draft in a regular file in `message-auto-save-directory',
     ;; with a time-based suffix so that several drafts can coexist.
     (setq buffer-file-name (message--free-draft-name))
-    (setq buffer-auto-save-file-name (make-auto-save-file-name))
+    (let ((auto-save-visited-file-name nil))
+      (auto-save-mode 1))
     (clear-visited-file-modtime)
     (setq buffer-file-coding-system message-draft-coding-system)))
 
@@ -7133,24 +7152,33 @@ Optional DIGEST will use digest to forward."
       (message-mail nil subject))
     (message-forward-make-body cur digest)))
 
+(defun message--insert-forward (buffer)
+  "Insert BUFFER as forwarded body text, keeping only MIME-imported MML."
+  (save-restriction
+    (narrow-to-region (point) (point))
+    (if message-forward-decoded-p
+	(mml-insert-buffer buffer)
+      (let ((contents (with-current-buffer buffer (buffer-string))))
+	(unless (multibyte-string-p contents)
+	  (error "Attempt to insert unibyte string from the buffer \"%s\"\
+ to the multibyte buffer \"%s\""
+		 buffer
+		 (buffer-name)))
+	(insert (mm-with-multibyte-buffer
+		  (insert contents)
+		  (mime-to-mml)
+		  (mml-quote-headers)
+		  (buffer-string)))))
+    (goto-char (point-min))
+    (when (looking-at "From ")
+      (replace-match "X-From-Line: "))
+    (goto-char (point-max))))
+
 (defun message-forward-make-body-plain (forward-buffer)
   (insert
    "\n-------------------- Start of forwarded message --------------------\n")
-  (let ((b (point))
-	(contents (with-current-buffer forward-buffer (buffer-string)))
-	e)
-    (unless (multibyte-string-p contents)
-      (error "Attempt to insert unibyte string from the buffer \"%s\"\
- to the multibyte buffer \"%s\""
-             forward-buffer
-	     (buffer-name)))
-    (insert (mm-with-multibyte-buffer
-	      (insert contents)
-	      (mime-to-mml)
-	      (goto-char (point-min))
-	      (when (looking-at "From ")
-		(replace-match "X-From-Line: "))
-	      (buffer-string)))
+  (let ((b (point)) e)
+    (message--insert-forward forward-buffer)
     (unless (bolp) (insert "\n"))
     (setq e (point))
     (insert
@@ -7219,27 +7247,7 @@ Optional DIGEST will use digest to forward."
 (defun message-forward-make-body-mml (forward-buffer)
   (insert "\n\n<#mml type=message/rfc822 disposition=inline>\n")
   (let ((b (point)) e)
-    (if (not message-forward-decoded-p)
-	(let ((contents (with-current-buffer forward-buffer (buffer-string))))
-	  (unless (multibyte-string-p contents)
-	    (error "Attempt to insert unibyte string from the buffer \"%s\"\
- to the multibyte buffer \"%s\""
-                   forward-buffer
-		   (buffer-name)))
-	  (insert (mm-with-multibyte-buffer
-		    (insert contents)
-		    (mime-to-mml)
-		    (goto-char (point-min))
-		    (when (looking-at "From ")
-		      (replace-match "X-From-Line: "))
-		    (buffer-string))))
-      (save-restriction
-	(narrow-to-region (point) (point))
-	(mml-insert-buffer forward-buffer)
-	(goto-char (point-min))
-	(when (looking-at "From ")
-	  (replace-match "X-From-Line: "))
-	(goto-char (point-max))))
+    (message--insert-forward forward-buffer)
     (setq e (point))
     (insert "<#/mml>\n")
     (when (not message-forward-decoded-p)
@@ -7255,7 +7263,7 @@ Optional DIGEST will use digest to forward."
 (defun message-forward-make-body-digest-mime (forward-buffer)
   (insert "\n<#multipart type=digest>\n")
   (let ((b (point)) e)
-    (insert-buffer-substring forward-buffer)
+    (mml-insert-buffer forward-buffer)
     (setq e (point))
     (insert "<#/multipart>\n")
     (save-restriction
@@ -7410,6 +7418,7 @@ is for the internal use."
 	     (let ((case-fold-search t))
 	       (re-search-forward "^mime-version:" nil t)))
 	    (message-inhibit-ecomplete t)
+	    (mml-inhibit-html-img-expansion t)
 	    ;; We don't want smtpmail.el to encode anything, either.
 	    (sendmail-coding-system 'raw-text)
 	    (select-safe-coding-system-function nil)
@@ -7426,6 +7435,8 @@ is for the internal use."
                             (eq mail-envelope-from 'header)))
                   (not (eq message-sendmail-envelope-from 'header))
                   message-sendmail-envelope-from)))
+	(unless message-inhibit-body-encoding
+	  (mml-quote-region (message-goto-body) (point-max)))
 	(message-send-mail))
       (when gcc
 	(message-goto-eoh)
@@ -8378,15 +8389,16 @@ to the E-mail."
     (dolist (arg args)
       (unless (equal (car arg) "body")
 	(message-position-on-field (capitalize (car arg)))
-	(insert (string-replace
-		 "\r\n" "\n"
+	(insert (replace-regexp-in-string
+		 "[\r\n]+[ \t]*" " "
 		 (mapconcat #'identity (reverse (cdr arg)) ", ")))))
     (if (assoc "body" args)
         (progn
           (message-goto-body)
-          (dolist (body (cdr (assoc "body" args)))
-	    (insert body "\n")))
-
+          (let ((start (point)))
+            (dolist (body (cdr (assoc "body" args)))
+              (insert body "\n"))
+            (mml-quote-region start (point))))
       (setq need-body t))
     (if (assoc "subject" args)
 	(message-goto-body)
@@ -8398,10 +8410,12 @@ to the E-mail."
     (when (or need-body need-subject)
       (when (and need-body body)
         (message-goto-body)
-        (insert body))
+        (let ((start (point)))
+          (insert body)
+          (mml-quote-region start (point))))
       (when (and need-subject subject)
         (message-goto-subject)
-        (insert subject)
+        (insert (replace-regexp-in-string "[\r\n]+[ \t]*" " " subject))
         (message-goto-body)))
     ;; Subsequently insert each attachment enumerated within
     ;; FILE-ATTACHMENTS.

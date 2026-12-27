@@ -135,16 +135,24 @@ all transcripts.  A project's heading folds it, or shows it again."
       (progn (romacs-agent-board--redraw t)
              (user-error "That thread is gone: the board is drawn again"))))
 
+(defun romacs-agent-board--shown-approval ()
+  "Request id on the detail line at point, only for a complete preview."
+  (when-let* ((bounds (romacs-list-row-bounds)))
+    (save-excursion
+      (goto-char (car bounds))
+      (forward-line 1)
+      (when (< (point) (cdr bounds))
+        (get-text-property (point) 'romacs-agent-board-approval)))))
+
 (defun romacs-agent-board-approve ()
-  "Allow the tool call this thread waits on; a question opens its chat.
-Only a row that shows that very call allows it: another may have come
-since the row was drawn."
+  "Allow the pending tool call if shown in full, else open its chat.
+Questions and calls that arrived since the row was drawn open there too."
   (interactive nil romacs-agent-board-mode)
   (let* ((session (romacs-agent-board--session))
          (key (plist-get (romacs-list-row) :key))
          (asks (romacs-agent-asks session))
          (tool (car (seq-difference asks (romacs-agent-questions session))))
-         (shown (car (romacs-agent-summary-ask (plist-get (romacs-list-row) :summary)))))
+         (shown (romacs-agent-board--shown-approval)))
     (cond ((and tool (eq key 'approval) (equal shown tool))
            (romacs-agent-respond session tool t nil 'user))
           ((or asks (eq key 'question)) (romacs-agent-board--show-chat session))
@@ -451,7 +459,8 @@ after it."
 (defun romacs-agent-board-close ()
   "Close the agent board drawer or window."
   (interactive nil romacs-agent-board-mode)
-  (if (romacs-popup-drawer-p romacs-agent-board--name)
+  (if (or (romacs-popup-drawer-p romacs-agent-board--name)
+          (eq (frame-parameter nil 'romacs-popup-kind) 'drawer))
       (romacs-popup-dismiss romacs-agent-board--name)
     (quit-window)))
 
@@ -510,7 +519,8 @@ after it."
                     ('thread '(romacs-agent-board-settle . "settle"))
                     ((or 'section 'fold) '(romacs-agent-board-filter . "filter")))
                   (pcase key
-                    ('approval '(romacs-agent-board-approve . "approve"))
+                    ('approval (cons 'romacs-agent-board-approve
+                                     (if (romacs-agent-board--shown-approval) "approve" "review")))
                     ('question '(romacs-agent-board-approve . "answer")))
                   (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "worker"))
                   (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
@@ -526,7 +536,7 @@ after it."
   "Pinned 1-line footer WIDTH columns wide for ROW: what can be done with
 it, and how full the thread's context is."
   (let* ((specs (romacs-agent-board--footer-specs row))
-         (close (unless row (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also)))
+         (close (unless row (romacs-key-hints '((romacs-agent-board-close . "close")) 'romacs-popup-also)))
          (limit (max 8 (- width 3 (if close (string-width close) 0))))
          ;; Drop settle before the response to a request when all three
          ;; bindings won't fit.  Keep the usual positions otherwise.
@@ -572,9 +582,12 @@ it, and how full the thread's context is."
   "TAB" #'romacs-agent-board-toggle-fold
   "M-n" #'romacs-agent-board-next-project "M-p" #'romacs-agent-board-previous-project
   "M-RET" #'romacs-agent-board-toggle-settled
+  "q" #'romacs-agent-board-close
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
   "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open)
+
+(put 'romacs-agent-board-close :advertised-binding [?q])
 
 ;; The drawer only keeps taking keys for events bound in its own map.
 (dolist (wheel '("wheel-up" "wheel-down" "mouse-4" "mouse-5"))

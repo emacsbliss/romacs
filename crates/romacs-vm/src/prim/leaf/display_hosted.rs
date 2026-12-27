@@ -17,7 +17,13 @@ use romacs_layout_input::{InlineImage, Stretch, StretchWidth};
 /// elements, and beside them the images (`ShownKind::Image`) and the
 /// decorated stretches, trees' and ruled spaces' (`ShownKind::Tree`), each at byte 0.
 /// The final position is the buffer limit the iterator reached.
-pub(crate) type Elements = (Vec<Shown>, Vec<InlineImage>, Vec<Stretch>, i64);
+pub(crate) struct Elements {
+    pub shown: Vec<Shown>,
+    pub images: Vec<InlineImage>,
+    pub trees: Vec<Stretch>,
+    pub indicators: Vec<(usize, crate::fringe::Indicator)>,
+    pub end: i64,
+}
 
 /// The face a display element shows in: the buffer's at a position (GNU
 /// `face_at_buffer_position`), or a string's own at STRPOS over that
@@ -202,7 +208,7 @@ impl Leaf<'_> {
                 break;
             }
         }
-        Ok((out, images, trees, end))
+        Ok(Elements { shown: out, images, trees, indicators: source.indicators, end })
     }
 }
 

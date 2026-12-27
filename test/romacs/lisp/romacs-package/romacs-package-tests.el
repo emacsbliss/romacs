@@ -105,6 +105,22 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (should (assq 'simple-single package-archive-contents))
         (should-not romacs-package--refreshes)))))
 
+(ert-deftest romacs-package-refresh-preserves-unrecorded-selections ()
+  "A migrated package and its dependency survive a refresh before the first menu visit."
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (delete-file (romacs-package--selected-file))
+    (setq package-selected-packages nil)
+    (let ((isolate-boot 'source)
+          (isolate-zygotes nil)
+          (after-init-time t))
+      (romacs-package--settled (isolate-await (romacs-package--refresh) 30)))
+    (should-not (file-exists-p (romacs-package--selected-file)))
+    (should (package-installed-p 'simple-depend))
+    (should-not (package--removable-packages))
+    (should (package--user-selected-p 'simple-depend))
+    (should-not (package--user-selected-p 'simple-single))))
+
 (ert-deftest romacs-package-cold-refresh-outlives-a-waiter ()
   "Two callers share a refresh.  A failed refresh allows a new attempt."
   (romacs-package-tests--with-archive
@@ -155,6 +171,55 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (should-not (with-temp-buffer
                     (insert-file-contents (romacs-package--selected-file))
                     (read (current-buffer)))))))
+
+(defun romacs-package-tests--menu-action (name mark)
+  "Mark NAME with MARK and let its worker finish from another buffer."
+  (goto-char (point-min))
+  (search-forward name)
+  (funcall mark)
+  (let ((after-init-time t)
+        (isolate-boot 'source)
+        (isolate-zygotes nil)
+        (romacs-package--queue nil)
+        (romacs-package--running nil))
+    (cl-letf (((symbol-function 'romacs-package--session-p) #'always))
+      (package-menu-execute t))
+    (with-temp-buffer (isolate-await romacs-package--running 30))
+    (should-not romacs-package--running)))
+
+(ert-deftest romacs-package-menu-deleting-last-selection-leaves-removable-dependencies ()
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (with-temp-buffer
+      (rename-buffer "*Packages*")
+      (package-menu-mode)
+      (package-menu--generate nil '(simple-depend simple-single))
+      (romacs-package-tests--menu-action "simple-depend" #'package-menu-mark-delete)
+      (should-not (package-installed-p 'simple-depend))
+      (should-not package-selected-packages)
+      (should-not (with-temp-buffer
+                    (insert-file-contents (romacs-package--selected-file))
+                    (read (current-buffer))))
+      (should (package-installed-p 'simple-single))
+      (package-autoremove t)
+      (should-not (package-installed-p 'simple-single)))))
+
+(ert-deftest romacs-package-menu-updates-on-worker-completion ()
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (rename-buffer "*Packages*")
+      (package-menu-mode)
+      (package-menu--generate nil '(simple-single))
+      (package-menu--set-mode-line-format)
+      (dolist (action '((package-menu-mark-install "installed" "Installed: 1")
+                        (package-menu-mark-delete "available" "Installed: 0")))
+        (romacs-package-tests--menu-action "simple-single" (car action))
+        (goto-char (point-min))
+        (search-forward "simple-single")
+        (should (equal (package-menu-get-status) (cadr action)))
+        (should-not (cl-some (lambda (ov) (overlay-get ov 'pkg-menu-ov))
+                             (overlays-in (point-min) (point-max))))
+        (should (string-match-p (nth 2 action) (apply #'concat package-menu-mode-line-info)))))))
 
 (defun romacs-package-tests--other-archive ()
   "Return a second archive with a distinguishable copy of simple-single."

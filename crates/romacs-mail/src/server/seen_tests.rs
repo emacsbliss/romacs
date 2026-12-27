@@ -5,7 +5,6 @@ use super::ServerHandle;
 use serde_json::{Value, json};
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
 
 /// A daemon with one mail, `One`, and a client of it.
 struct Mail {
@@ -13,6 +12,7 @@ struct Mail {
     handle: ServerHandle,
     socket: BufReader<UnixStream>,
     scans: u64,
+    messages: usize,
 }
 
 fn soon(is: impl Fn() -> bool) -> bool {
@@ -24,7 +24,7 @@ impl Mail {
         let dir = tempfile::tempdir().unwrap();
         let handle = serve(dir.path());
         let socket = connect(&handle);
-        Self { dir, handle, socket, scans: 0 }
+        Self { dir, handle, socket, scans: 0, messages: 1 }
     }
 
     /// The reply to METHOD, past the events that come before it.
@@ -70,13 +70,11 @@ impl Mail {
     }
 
     /// Mail `id` comes, with what more its head has.
-    fn write(&self, id: &str, more: &str) {
+    fn write(&mut self, id: &str, more: &str) {
         let text = format!("Message-ID: <{id}@example.test>\r\n{more}From: A <a@example.test>\r\nSubject: {id}\r\n\r\nA blue bird.\r\n");
-        std::fs::write(self.file(id), text).unwrap();
-    }
-
-    fn file(&self, id: &str) -> std::path::PathBuf {
-        Path::new(self.dir.path()).join(format!("Inbox/cur/{id}:2,"))
+        self.messages += 1;
+        let file = self.dir.path().join(format!("Inbox/cur/{}:2,", self.messages));
+        std::fs::write(file, text).unwrap();
     }
 
     /// Have the index take what changed in the Maildir.

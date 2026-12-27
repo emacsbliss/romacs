@@ -384,7 +384,10 @@ impl WgpuRenderer {
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
                 Self::add_paint_rect(&mut out.stretch, bg, paint, dx, dy);
             }
-            FrameGlyph::Char { x, y, width, height, face_id, row_role, clip_rect, .. } | FrameGlyph::Shaped { x, y, width, height, face_id, row_role, clip_rect, .. } if row_role.is_chrome() => {
+            // Pane headers supply their own ground and rounded fills. A
+            // tab-line face's background is only for blending the glyph.
+            FrameGlyph::Char { x, y, width, height, face_id, row_role, clip_rect, .. } | FrameGlyph::Shaped { x, y, width, height, face_id, row_role, clip_rect, .. }
+                if row_role.is_chrome() && *row_role != GlyphRowRole::TabLine => {
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
                 let rf = cached_face(&mut out.chrome_face, frame, paint.face_id());
                 Self::add_paint_rect(&mut out.chrome_char, &rf.bg, paint, dx, dy);
