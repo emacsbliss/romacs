@@ -1,7 +1,44 @@
 ;;; window-tests.el --- Window placement and resizing tests -*- lexical-binding: t -*-
 
 (require 'ert)
+(require 'ert-x)
 (require 'romacs-display)
+(require 'image-dired-tags)
+(require 'log-edit)
+(require 'romacs-list)
+(require 'romacs-markdown-mode)
+
+(ert-deftest window-page-defaults-on-file-visits ()
+  (ert-with-temp-directory dir :suffix "-pages"
+    (pcase-dolist (`(,name ,mode ,width ,override)
+                   '(("notes.md" romacs-markdown-mode 100 nil)
+                     ("notes.org" org-mode 100 nil)
+                     ("notes.txt" text-mode 100 nil)
+                     ("code.el" emacs-lisp-mode 120 nil)
+                     ("changes.diff" diff-mode nil nil)
+                     ("custom.txt" text-mode 88 88)))
+      (let ((file (expand-file-name name dir)))
+        (with-temp-file file
+          (when override (insert (format "-*- romacs-measure: %d -*-\n" override))))
+        (with-current-buffer (find-file-noselect file)
+          (unwind-protect
+              (progn
+                (should (eq major-mode mode))
+                (should (equal romacs-measure width))
+                (let ((romacs-page-defaults nil))
+                  (normal-mode)
+                  (should (equal romacs-measure override))))
+            (kill-buffer)))))
+    (with-current-buffer (dired-noselect dir)
+      (unwind-protect (should-not romacs-measure) (kill-buffer)))
+    (dolist (mode '(romacs-list-mode log-edit-mode image-dired-edit-mode))
+      (with-temp-buffer
+        (funcall mode)
+        (should-not romacs-measure)))
+    (let ((romacs-page-defaults nil))
+      (with-temp-buffer
+        (romacs-markdown-view-mode)
+        (should (equal romacs-measure 100))))))
 
 (ert-deftest romacs-display-buffer-beside-preserves-work ()
   (save-window-excursion

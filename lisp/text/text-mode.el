@@ -146,6 +146,7 @@ You can thus get the full benefit of adaptive filling
  (see the variable `adaptive-fill-mode').
 \\{text-mode-map}
 Turning on Text mode runs the normal hook `text-mode-hook'."
+  (romacs-set-page-default 100)
   (setq-local text-mode-variant t)
   (setq-local require-final-newline mode-require-final-newline)
 

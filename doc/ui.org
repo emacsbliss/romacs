@@ -813,13 +813,25 @@ mini-window, terminals and batch have no room.
 
 ** Reading width (=romacs-measure=)
 
-A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
-as wide as its frame, alone or in a stack, keeps its lines within that many
-columns and centres them, to the pixel.  With another window beside it, a side
-window too, its text takes all the room it has.  This holds for every mode:
-=window-full-width-p= tells which windows centre.  A click in the room left
-over at either side places point or selects on the row beside it and does
-nothing else: the row's links, buttons and keymaps do not reach there.
+Text modes, including Org and Markdown source, start with a centred page
+of 100 columns.  Programming modes start with 120.  Lists, Dired and diffs
+use the whole window.  A mode that sets its own width keeps it.
+
+Put =(setq romacs-page-defaults nil)= in =init.el= to turn off both
+defaults.  They apply when the major mode starts.  To opt out for one
+mode, use its hook, for example
+=(add-hook 'org-mode-hook (lambda () (setq-local romacs-measure nil)))=.
+In an open buffer, =(setq-local romacs-measure nil)= gives the text the
+whole window immediately.  A number instead of nil sets the page width.
+A file can also set =romacs-measure= as a local variable.
+
+Org fits displayed tables to the page.  Wide Markdown source rows wrap
+like other text.  Use the buffer setting above for more room while editing.
+A window as wide as its frame, alone or in a stack, centres the page to
+the pixel.  With another window beside it, even a side window, its text
+takes all the room it has.  =window-full-width-p= tells which windows
+centre.  A click in the space on either side places point or selects on
+the adjacent row.  The row's links, buttons and keymaps stop at its edge.
 =window-margins= still answers the widths the window was given.
 =window-width= counts the text's columns, =window-total-width= the whole
 window's.  Code that fits a window to its text adds only the free room
