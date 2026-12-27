@@ -89,33 +89,33 @@ HEAD or none, LIMIT of them text at most."
   "What a search of this list says of rows it did not see."
   (string-trim (romacs-text-search-begin)))
 
-;; Defect: a search that saw every row says that there are more.
-(ert-deftest romacs-list-rows-a-search-of-all-there-is-says-nothing ()
+;; Defect: a search says rows are missing that are not, or claims there are
+;; some where nothing has looked.
+(ert-deftest romacs-list-rows-a-search-claims-no-more-than-is-known ()
   (cl-flet ((says (rows filter) (romacs-list-rows-jump-tests--with rows 'vector filter nil 10 (romacs-list-rows-jump-tests--partly))))
     (should (equal (says 10 nil) ""))
-    (should (equal (says 11 nil) "[Searched the 10 rows shown: there are more]"))
-    (should (string-suffix-p " rows shown: there are more]" (says 4000 "keep")))
-    ;; Its first ten rows alone match; the others are still to be looked at.
-    (should (equal (says 4000 "0000") "")))
+    (should (equal (says 11 nil) "[Searched the 10 rows shown: there may be more]"))
+    ;; Its first ten rows alone match.
+    (should (equal (says 4000 "0000") "[Searched the 10 rows shown: there may be more]")))
   (romacs-list-rows-jump-tests--with 4000 'vector nil nil 100
     (narrow-to-region (point-min) (pos-bol 11))
     (should (equal (romacs-list-rows-jump-tests--partly) ""))))
 
-;; Defect: of a source whose rows are still to come it says that there are more.
-(ert-deftest romacs-list-rows-a-search-does-not-claim-rows-unknown ()
-  (let ((ended nil))
-    (romacs-list-rows-jump-tests--with 0 'vector nil nil 100
-      (romacs-list-rows-show
-       (romacs-rows-source
-        (lambda (_view anchor n _land)
-          (let* ((from (if (consp anchor) (1+ (cddr anchor)) 0)) (to (min 100 (+ from n))))
-            (if (and (>= from 100) (not ended)) 'ticket
-              (list :rows (cl-loop for i from from below to collect (vector i (format "row %d" i)))
-                    :first from :last (1- to) :less (> from 0) :more (not (and ended (= to 100)))))))
-        :key (lambda (_row first n) (+ first n))))
-      (should (equal (romacs-list-rows-jump-tests--partly) "[Searched the 100 rows shown: there may be more]"))
-      (setq ended t)
-      (should (equal (romacs-list-rows-jump-tests--partly) "")))))
+;; Defect: C-g while the row is looked for leaves point, the text or a draw
+;; still to come elsewhere.
+(ert-deftest romacs-list-rows-a-jump-quit-leaves-all-as-it-was ()
+  (dolist (start '(5 last))
+    (dolist (in '(romacs-list-rows--nth romacs-list-rows--start))
+      (ert-info ((format "from %s, in %s" start in))
+        (romacs-list-rows-jump-tests--with 3500 'fresh nil t 100
+          (if (eq start 'last) (progn (romacs-list-rows-last) (romacs-list-rows-grow 'less)) (romacs-list-rows-goto 200) (romacs-list-rows-goto 5) (romacs-list-rows-grow 'more))
+          (let ((state (lambda () (list (point) (window-point) (buffer-string) romacs-list-rows--ends (romacs-list-pending-p)))) (before nil))
+            (setq before (funcall state))
+            (cl-letf (((symbol-function in) (lambda (&rest _) (signal 'quit nil))))
+              (should (eq 'quit (condition-case nil (romacs-list-rows-goto 1500) (quit 'quit)))))
+            (let ((this-command #'ignore)) (run-hooks 'pre-command-hook 'post-command-hook))
+            (should-not romacs-list-rows--due)
+            (should (equal (funcall state) before))))))))
 
 (provide 'romacs-list-rows-jump-tests)
 ;;; romacs-list-rows-jump-tests.el ends here

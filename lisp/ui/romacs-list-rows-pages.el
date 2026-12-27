@@ -5,16 +5,13 @@
 
 ;;; Commentary:
 ;; The pages of a list's source (romacs-rows.el) read for where to go on, or to
-;; count its rows or tell whether there are others, none of them made text
-;; (romacs-list-rows.el).
+;; count its rows, none of them made text (romacs-list-rows.el).
 
 ;;; Code:
 
 (require 'romacs-list-rows-print)
 (require 'romacs-list-rows-spot)
 (require 'romacs-rows)
-
-(defconst romacs-list-rows--sure 0.2 "The seconds it is looked for whether rows come past the text.")
 
 (defun romacs-list-rows--backward-p (anchor)
   "Whether the rows of a page at ANCHOR are those before it."
@@ -47,7 +44,7 @@ rows there."
           (key (romacs-rows-source-key romacs-list-rows--source)))
       (cons (romacs-rows-id romacs-list-rows--source row) (and key (funcall key row (plist-get page :first) at))))))
 
-(defun romacs-list-rows--nth (n)
+(defun romacs-list-rows--counted (n)
   "The (ID . KEY) of the source's row N of those shown, counted from 1, or of
 its last; nil when they do not come at once."
   (let ((anchor 'first) (left (max 1 n)) (last nil))
@@ -60,29 +57,12 @@ its last; nil when they do not come at once."
             (setq left (- left size) anchor (romacs-list-rows--further page anchor))))))
     last))
 
-(defun romacs-list-rows--past-p (end)
-  "Whether the source has rows past the text's END, `more' or `less': t, nil,
-or `unsure', when neither is known soon."
-  (pcase-let ((`(,past ,to ,from) (if (eq end 'more) '(:more after :last) '(:less before :first))))
-    (when (plist-get romacs-list-rows--ends past)
-      ;; With no KEY to go on from, the source has none yet.
-      (let ((anchor (and (cdr (plist-get romacs-list-rows--ends from)) `(,to . ,(plist-get romacs-list-rows--ends from)))) (is 'unsure)
-            (until (+ (float-time) romacs-list-rows--sure)))
-        (while (and anchor (eq is 'unsure) (< (float-time) until))
-          (let ((page (romacs-list-rows--look anchor 1)))
-            (cond ((or (null page) (romacs-list-rows--none-yet-p page anchor)) (setq anchor nil))
-                  ((> (romacs-list-rows--size page) 0) (setq is t))
-                  ((not (setq anchor (romacs-list-rows--further page anchor))) (setq is nil)))))
-        is))))
-
-(defun romacs-list-rows--partly (done undrawn)
-  "What to say of a command that has DONE something to the rows shown, when
-the source has, or may have, others; else nil.  UNDRAWN when those shown are
-not yet what is asked for."
-  (let ((past (list (romacs-list-rows--past-p 'more) (romacs-list-rows--past-p 'less))))
-    (when (or undrawn (remq nil past))
-      (format "%s the %d rows shown: there %s more" done (or (plist-get romacs-list-rows--ends :rows) 0)
-              (if (memq t past) "are" "may be")))))
+(defun romacs-list-rows--nth (n)
+  "`romacs-list-rows--counted', without its pages where the source can tell."
+  (let ((nth (romacs-rows-source-nth romacs-list-rows--source)) (view romacs-list-rows--view))
+    (if (and nth (or (not (plist-get view :filter)) (romacs-rows-source-filters romacs-list-rows--source)))
+        (funcall nth view (max 1 n))
+      (romacs-list-rows--counted n))))
 
 (provide 'romacs-list-rows-pages)
 ;;; romacs-list-rows-pages.el ends here

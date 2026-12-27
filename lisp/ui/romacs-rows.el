@@ -52,7 +52,7 @@
 
 (cl-defstruct (romacs-rows-source (:constructor romacs-rows--make) (:copier nil))
   "A source of rows (romacs-rows.el)."
-  ask (id 0) key cancel listeners filters current change)
+  ask (id 0) key nth cancel listeners filters current change)
 
 (define-error 'romacs-rows-unsupported "This source of rows can't show that")
 
@@ -60,7 +60,8 @@
   "A source whose pages ASK gives (romacs-rows.el).
 PROPS: :id, the index in a row of what names it (0), :key, a function of a
 row, the KEY of the first one shown and how many rows after it, to the row's
-KEY when it was read, :cancel, called with a ticket no longer wanted,
+KEY when it was read, :nth, a function of a VIEW and N, the (ID . KEY) of its
+row N, counted from 1, or of the last (without one pages are counted), :cancel, called with a ticket no longer wanted,
 :filters, non-nil when ASK filters by VIEW's :filter itself, and :current, a
 function of a page's :stamp and the time it was read, whether its rows would
 be the same read now.  A source without one can't tell.  :change is called
@@ -337,6 +338,15 @@ one that kept changing has a stamp of its own."
       (setq stamp now page (funcall read) now (romacs-rows--sql-stamp db) reads (1+ reads)))
     (append page (list :stamp (if (equal stamp now) now (list 'changing stamp now))))))
 
+(defun romacs-rows--sql-nth (db from id where args order n)
+  "The (ID . KEY) in ORDER of the row N of FROM, or of the last."
+  (cl-flet ((row (backward skip)
+              (car (sqlite-select db (concat "select " (string-join (cons id (mapcar #'car order)) ", ") " from " from
+                                             (and where (concat " where (" where ")"))
+                                             " order by " (romacs-rows--sql-by order backward) " limit 1 offset " (number-to-string skip))
+                                  args))))
+    (or (row nil (1- n)) (row t 0))))
+
 (defun romacs-rows--sql-key (db from id where args order row-id)
   "The KEY in ORDER of the row of FROM whose ID is ROW-ID now, or nil."
   (car (sqlite-select db (concat "select " (mapconcat #'car order ", ") " from " from " where " id " = ?"
@@ -354,11 +364,13 @@ itself is made to do besides is not: whoever rolls back what the rows were
 read in, defines FROM anew, or attaches or detaches what it reads, says so
 \(`romacs-rows-changed')."
   (let* ((key-of (lambda (row) (nthcdr (1+ (length columns)) row)))
+         (order-of (lambda (view) (romacs-rows--sql-order (or (plist-get view :order) order) id)))
          (source (romacs-rows-source nil :key (lambda (row &rest _) (funcall key-of row))
+                                     :nth (lambda (view n) (romacs-rows--sql-nth db from id where args (funcall order-of view) n))
                                      :current (lambda (stamp _read) (equal stamp (romacs-rows--sql-stamp db))))))
     (setf (romacs-rows-source-ask source)
           (lambda (view anchor n _land)
-            (let* ((order (romacs-rows--sql-order (or (plist-get view :order) order) id))
+            (let* ((order (funcall order-of view))
                    (select (string-join (append (list id) columns (mapcar #'car order)) ", "))
                    (backward (or (eq anchor 'last) (eq (car-safe anchor) 'before))))
               (romacs-rows--sql-at-once

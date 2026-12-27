@@ -109,7 +109,7 @@
             (cl-letf (((symbol-function 'message) (lambda (&rest args) (when (car args) (push (apply #'format args) says)))))
               (let ((said (funcall search))) (when (stringp said) (push said says))))
             (should (eq (= limit 1000)
-                        (and (seq-some (lambda (text) (string-match-p "Searched the 1000 rows shown: there are more" text)) says) t)))))))))
+                        (and (seq-some (lambda (text) (string-match-p "Searched the 1000 rows shown: there may be more" text)) says) t)))))))))
 
 (provide 'romacs-list-rows-search-tests)
 ;;; romacs-list-rows-search-tests.el ends here

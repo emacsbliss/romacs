@@ -277,15 +277,11 @@ when they are.  A quit leaves point and the windows where they were."
     (when said (message nil))
     (not (or romacs-list-rows--due (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less)))))
 
-(defun romacs-list-rows--bring-or-say (what done)
-  "Have every row be text for WHAT; return what to say of a command that has
-DONE it to only some, or nil.  What is narrowed to is all a command is for."
-  (unless (or (buffer-narrowed-p) (romacs-list-rows--bring what)) (romacs-list-rows--partly done romacs-list-rows--due)))
-
-(defun romacs-list-rows--to-search ()
-  "Have every row be text before a command searches that: nil, or what to say
-when more are missing, for `romacs-text-search-functions'."
-  (romacs-list-rows--bring-or-say "to search them" "Searched"))
+(defun romacs-list-rows--bring-or-say (&optional what done)
+  "Have every row be text for WHAT, by default a search; return what to say of
+a command that has DONE it to only some, or nil.  What is narrowed to is all."
+  (unless (or (buffer-narrowed-p) (romacs-list-rows--bring (or what "to search them")))
+    (romacs-list-rows--partly (or done "Searched"))))
 
 (defun romacs-list-rows--reach (step)
   "The list's `romacs-list-reach-function', called with STEP."
@@ -721,27 +717,35 @@ No text yet, its page is shown; with more windows, it is grown to if it can."
 
 (defun romacs-list-rows--count-to (n)
   "Move to row N, or the last, past the most rows the list has as text, by
-showing its page.  Non-nil if its place is known at once: that is the end of
-the jump, wherever it got, as growing from there would lead away from it."
-  (when-let* ((row (romacs-list-rows--nth n))) (romacs-list-rows-find (car row) (cdr row)) t))
+showing its page.  Non-nil if its place is known at once: there the jump ends."
+  (when-let* ((row (romacs-list-rows--nth n)))
+    (setq romacs-list-rows--jump 'end)  ; Quit, it is dropped as one to an end is.
+    (romacs-list-rows-find (car row) (cdr row))
+    (unless romacs-list-rows--due (setq romacs-list-rows--jump nil))
+    t))
+
+(defun romacs-list-rows--to-nth (n)
+  "Move to row N of a text from the first, or past the most rows it may have,
+which returns non-nil; else to its last."
+  (goto-char (romacs-list-rows--from))
+  (or (and (= (forward-line (1- n)) 0) (get-text-property (point) 'romacs-list-row))
+      (and (romacs-list-rows--full-p) (plist-get romacs-list-rows--ends :more) (romacs-list-rows--count-to n))
+      (progn (romacs-list-rows--to-last) nil)))
 
 (defun romacs-list-rows-goto (n)
-  "Move to row N, counted from 1."
+  "Move to row N, counted from 1.  A quit leaves point where it was."
   (interactive "NRow: " romacs-list-rows-mode)
   (romacs-list-rows--push-mark)
-  (romacs-list-rows--until
-   (lambda ()
-     (if (plist-get romacs-list-rows--ends :less)
-         (and (romacs-list-rows--full-p) (romacs-list-rows--count-to n))
-       (romacs-list-rows--until
-        (lambda ()
-          (goto-char (romacs-list-rows--from))
-          (or (and (= (forward-line (1- n)) 0) (get-text-property (point) 'romacs-list-row))
-              (and (romacs-list-rows--full-p) (plist-get romacs-list-rows--ends :more) (romacs-list-rows--count-to n))))
-        'more)
-       (unless (get-text-property (pos-bol) 'romacs-list-row) (romacs-list-rows--to-last))
-       t))
-   'less))
+  (let ((at (point-marker)))
+    (condition-case err
+        (romacs-list-rows--until
+         (lambda ()
+           (if (plist-get romacs-list-rows--ends :less)
+               (and (romacs-list-rows--full-p) (romacs-list-rows--count-to n))
+             (romacs-list-rows--until (lambda () (romacs-list-rows--to-nth n)) 'more)
+             t))
+         'less)
+      ((quit error) (goto-char at) (signal (car err) (cdr err))))))
 
 (defun romacs-list-rows-mark-whole ()
   "Mark the whole list, every row of it text first, or say that it is not whole."
@@ -779,7 +783,7 @@ the jump, wherever it got, as growing from there would lead away from it."
               romacs-list-redraw-function #'romacs-list-rows-redraw
               romacs-list-reach-function #'romacs-list-rows--reach
               romacs-list-shown-function #'romacs-list-rows--shown)
-  (add-hook 'romacs-text-search-functions #'romacs-list-rows--to-search nil t)
+  (add-hook 'romacs-text-search-functions #'romacs-list-rows--bring-or-say nil t)
   (add-hook 'pre-command-hook #'romacs-list-rows--drop-jump nil t)
   (add-hook 'pre-command-hook #'romacs-list-rows--pop-mark nil t)
   (add-hook 'post-command-hook #'romacs-list-rows--stay -20 t)
