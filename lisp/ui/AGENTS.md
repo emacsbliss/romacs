@@ -16,7 +16,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
   at point of any view), `lisp/ui/romacs-rows.el` (sources of rows), `lisp/ui/romacs-list-rows.el` (a list of one's),
   `lisp/ui/romacs-sections.el`, `lisp/ui/romacs-tree.el` (sections whose children come as they open),
   `lisp/ui/romacs-grid.el`, `lisp/ui/romacs-truncate.el`, `lisp/ui/romacs-quantity.el`, `lisp/ui/romacs-working.el`, `lisp/ui/romacs-film.el`, `lisp/ui/romacs-glow.el`.
-- In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces`, `-motion` and `-showcase`. `lisp/ui/romacs-page.el`: a screen as sections of items; `lisp/ui/romacs-ui-field-read.el`: typing in its field.
+- In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces` and `-showcase`. `lisp/ui/romacs-page.el`: a screen as sections of items; `lisp/ui/romacs-ui-field-read.el`: typing in its field.
 - Reusable UI only; never imports domains (`lisp/agents/`, `lisp/packages/gnosis/`,
   `lisp/mail/`, `lisp/browser/`, `lisp/search/`).
 
@@ -30,8 +30,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
 - Theme face roles only (zero raw hex), live key hints; derived faces update on
   `romacs-chrome-faces-functions` and floor contrast against their own realized
   background (`romacs-color-legible`, `romacs-theme-roles-floors`).
-- Rules are `(space ... :rule STYLE)` stretches in a foreground-only face;
-  animated kinds anchor on a real character the kit inserted, never a stretch.
+- Rules are `(space ... :rule STYLE)` stretches in a foreground-only face.
 - A box behind text is one `romacs-block`, which `romacs-ui-card.el` alone writes. A page's text is the same whatever windows show it.
 - A click in a layer runs only its own bindings (`doc/ui.org`, "The mouse on layers").
 - `romacs-layer-glass` nil falls back to a 1px child frame (single-line
@@ -41,7 +40,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
 
 - Focused ERT: `make check-romacs-input`, `make check-romacs-popup`,
   `make check-romacs-key-hint`, `make check-romacs-list`, `make check-romacs-sections`,
-  `make check-romacs-ui`, `make check-romacs-ui-motion`.
+  `make check-romacs-ui`, `make check-romacs-glow`.
 - Look: `romacs-ui-showcase` in `tools/romacs-headless` across themes.
 
 ## Traps
@@ -53,7 +52,6 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
 - Fringeless layers reserve a trailing column (`romacs-layer-display-table`);
   keep window-tracking hooks while any session needs tracking (visible input,
   visible or pending pill), removing them only when none remain.
-- The display's kind parser takes face symbols and natural epochs, at exact arity.
 
 ## Decisions
 

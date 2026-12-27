@@ -601,7 +601,7 @@ it, and how full the thread's context is."
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
               romacs-list-empty-function #'romacs-agent-board--empty
-              romacs-list-empty-mark 'romacs-agent-board-mark
+              romacs-list-empty-mark t
               romacs-list-stop-function #'romacs-agent-board--stop-p
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh

@@ -160,7 +160,7 @@ impl RenderApp {
             // Before the draw, which ends what it shows the end of.
             movers = window.render.movers(plan.tick.frame_time, self.render_policy.plays_move(), &self.documents.gliding());
             window.render.set_dirty(false);
-            window.render.compositor.text_animations.advance(plan.tick.sample());
+            window.render.compositor.logo.advance(plan.tick.sample());
         }
         self.set_play_time(id, &plan);
         let result = self.render_frame_window_hinted(frame, &plan);
@@ -169,7 +169,7 @@ impl RenderApp {
             frame_stats::count_moved(movers);
         }
         if result != SubmissionResult::Submitted && let Some(window) = self.frame_windows.get_mut(frame) {
-            window.render.compositor.text_animations.stop();
+            window.render.compositor.logo.stop();
         }
         let finished = romacs_display_protocol::frame_time::observe_platform_now();
         self.finish_redraw(id, &plan, result, finished);

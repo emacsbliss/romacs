@@ -7,10 +7,11 @@ const REGION: [u8; 3] = [0x10, 0x20, 0x30];
 fn count(h: &mut Hosted, name: &str) -> u64 { h.eval(&format!("(cdr (assq '{name} (romacs--display-stats)))")).parse().unwrap() }
 
 /// A window of TEXT, a Lisp form, with the region's background REGION.
+/// No collection comes in the middle: after one every window is converted again.
 fn with_text(text: &str) -> Hosted {
     let mut h = hosted();
     h.eval(&format!(r##"(progn
-      (transient-mark-mode 1) (setq mode-line-format nil buffer-invisibility-spec t)
+      (setq gc-cons-threshold most-positive-fixnum) (transient-mark-mode 1) (setq mode-line-format nil buffer-invisibility-spec t)
       (set-face-attribute 'region nil :background "#102030" :extend t)
       {text})"##));
     h

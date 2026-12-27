@@ -75,7 +75,8 @@ pub(super) fn all(snapshot: &WindowSnapshot, found: &[Made<'_>], area: Rect, lin
 
 /// The light LIT of BLOCK, on the lines COVERED of LINES: the shape of a box
 /// on its very text, whole lines of the innermost box that holds it, or its
-/// text alone, line by line, cut to the box it is in.
+/// text alone, line by line, cut to the box it is in. A character in no box
+/// has a disc around it, unless it stands for something wide, a rule.
 fn on((block, lit): (&Block, &Lit), index: &Index<'_>, (snapshot, area): (&WindowSnapshot, Rect), (lines, covered): (&[Line], Range<usize>), edge: &mut Edge<'_>) -> Result<Vec<BoxLight>, String> {
     let Some(face) = block.face else { return Ok(vec![]) };
     let colour = color(snapshot.faces[face.0 as usize].foreground);
@@ -91,11 +92,19 @@ fn on((block, lit): (&Block, &Lit), index: &Index<'_>, (snapshot, area): (&Windo
         let whole = block.bytes.start <= first.bytes.start.max(ends.start) && block.bytes.end >= last.text_end.min(ends.end);
         if whole { return Ok(vec![light(outer.part(&covered, lines), 0.0, within)]); }
     }
+    let dot = outer.is_none() && snapshot.text.utf8.get(block.bytes.clone()).is_some_and(|text| text.chars().nth(1).is_none());
     let mut out = vec![];
     for (at, line) in lines.iter().enumerate().take(covered.end).skip(covered.start) {
         for across in runs(line, at, &block.bytes, edge)? {
-            out.push(light(grown((0.0, [0.0; 2]), across, (line.top + line.room.over, line.bottom - line.room.under)), block.radius, within));
+            let bounds = grown((0.0, [0.0; 2]), across, (line.top + line.room.over, line.bottom - line.room.under));
+            out.push(if dot && bounds.width <= bounds.height { light(disc(bounds), f32::MAX, None) } else { light(bounds, block.radius, within) });
         }
     }
     Ok(out)
+}
+
+/// The disc around the middle of CELL that a dot in it glows with.
+fn disc(cell: Rect) -> Rect {
+    let across = cell.width.max(0.75 * cell.height);
+    Rect::new(cell.x + (cell.width - across) / 2.0, cell.y + (cell.height - across) / 2.0, across, across)
 }

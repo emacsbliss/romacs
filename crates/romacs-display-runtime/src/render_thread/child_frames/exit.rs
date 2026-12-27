@@ -1,6 +1,6 @@
 //! A child frame's exit: a frame dismissed where motion is allowed leaves
-//! a ghost, what the render pass last drew of it (its picture with its
-//! animations' overlays frozen in it, where and how it was drawn), that
+//! a ghost, what the render pass last drew of it (its picture, where and
+//! how it was drawn), that
 //! fades out over `EXIT` (quicker than its reveal, so a dismissal feels
 //! snappy) and sinks `DROP` pixels, a cubic ease-out: never brighter, and
 //! never a payload, place or opacity no pass drew.
@@ -160,19 +160,17 @@ impl ChildFrameManager {
         self.exiting.remove(&id).map(|ghost| ghost.entry)
     }
 
-    /// ITEM was drawn at SAMPLE by a pass that succeeded, PAINTED the
-    /// picture drawn where its animations painted over a copy of its
-    /// frame: keep what was drawn of it.
-    pub(crate) fn note_drawn(&mut self, item: ChildDraw, sample: FrameSample, painted: Option<FrameGlyphBuffer>) {
+    /// ITEM was drawn at SAMPLE by a pass that succeeded: keep how.
+    pub(crate) fn note_drawn(&mut self, item: ChildDraw, sample: FrameSample) {
         match item {
             ChildDraw::Live(id) => {
                 if let Some(entry) = self.frames.get_mut(&id) {
-                    entry.last_drawn = Some(entry.snapshot(entry.drawn(sample), painted));
+                    entry.last_drawn = Some(entry.snapshot(entry.drawn(sample)));
                 }
             }
             ChildDraw::Exiting(id) => {
                 if let Some(ghost) = self.exiting.get_mut(&id) {
-                    ghost.entry.last_drawn = Some(ghost.entry.snapshot(ghost.drawn(sample), None));
+                    ghost.entry.last_drawn = Some(ghost.entry.snapshot(ghost.drawn(sample)));
                 }
             }
         }
@@ -180,12 +178,12 @@ impl ChildFrameManager {
 
     /// What a pass that succeeded drew at SAMPLE (`note_drawn`) and did
     /// not (`note_unseen`), and what is over with it (`settle_shown`).
-    pub(crate) fn note_pass(&mut self, sample: FrameSample, drawn: Vec<(ChildDraw, Option<FrameGlyphBuffer>)>, unseen: &[ChildDraw]) {
+    pub(crate) fn note_pass(&mut self, sample: FrameSample, drawn: Vec<ChildDraw>, unseen: &[ChildDraw]) {
         for &item in unseen {
             self.note_unseen(item);
         }
-        for (item, painted) in drawn {
-            self.note_drawn(item, sample, painted);
+        for item in drawn {
+            self.note_drawn(item, sample);
         }
         self.settle_shown(sample);
     }
