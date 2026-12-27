@@ -101,6 +101,12 @@ event carries them: plists of :path :kind (image or file) :alt :size
   (let ((in (gethash "in" record)))
     (and (hash-table-p in) (gethash "romacsRequest" in))))
 
+(defun romacs-agent--turn-request (record)
+  "Return RECORD's numbered request if it can start a replay.
+A Codex steer belongs to the turn that was already in progress."
+  (when-let* ((request (romacs-agent--record-request record)))
+    (unless (equal (gethash "method" (gethash "in" record)) "turn/steer") request)))
+
 (defun romacs-agent--note-p (record type)
   "Whether RECORD is a journal note of TYPE."
   (let ((note (gethash "note" record)))
@@ -150,6 +156,14 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
               (and messages (list :messages messages))
               (and own (list :own own))
               (and steer (list :steer t))))))
+
+(defun romacs-agent--unconfirmed-steers (events)
+  "Keep EVENTS visible when a turn ends without confirming their intake."
+  (mapcar (lambda (event) (append '(:unconfirmed t) event)) events))
+
+(defun romacs-agent--record-exit (state status)
+  "Release the steers held in STATE before the harness exits with STATUS."
+  (nconc (romacs-agent--unconfirmed-steers (plist-get state :deferred-steers)) (list (list :type 'exit :status status))))
 
 (defun romacs-agent--annotate-input-events (events context)
   "Add journal CONTEXT to each input event in EVENTS."

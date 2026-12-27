@@ -36,6 +36,15 @@ fn org_headlines(
     cx.quittable(|cx| cx.org_headlines(beg, end, filter_str, max_count, mode, config))
 }}
 
+// Read the accessible Org headings and ordinary closed clocks in reverse
+// order. Each entry is (POS) for a heading or (POS START END) with local
+// encode-time lists. Recheck other matches in Lisp, including partial
+// sections and nonstandard clocks. CONFIG supplies the Org syntax options.
+defsubr! { name = "romacs-org--clock-lines", gnu = "romacs:org", effect = Global,
+fn org_clock_lines(cx, config: Value) {
+    cx.quittable(|cx| cx.org_clock_lines(config))
+}}
+
 // Return (BEG . END) of the section containing the next candidate planning
 // line at or after POS, or nil. SCHEDULED selects schedules instead of
 // deadlines. FIRST and LAST are inclusive absolute calendar days. Nonliteral

@@ -129,5 +129,16 @@
     ;; Original block is never mutated.
     (should (eq (plist-get (cdr (nth 1 base)) :face) 'romacs-ui-surface))))
 
+;; Red when a field's text is nearer its top on a page with air between lines than in
+;; a list, or nearer its edge than what is typed over it: it moves as that opens.
+(ert-deftest romacs-ui-field-has-the-same-room-on-all-sides ()
+  (cl-letf (((symbol-function 'default-line-height) (lambda () (+ 25 (or line-spacing 0)))))
+    (dolist (spacing '(nil 5 8))
+      (with-temp-buffer
+        (setq-local line-spacing spacing)
+        (pcase-let* ((field (romacs-ui-field "text\n" 'field 0)) (over (ceiling (or spacing 0) 2))
+                     (`(,left ,top ,right ,bottom) (plist-get (cdar (last (get-text-property 0 'romacs-block field))) :pad)))
+          (should (equal (list spacing left (+ top over) right (+ bottom (- (or spacing 0) over))) (list spacing 16 16 16 16))))))))
+
 (provide 'romacs-ui-card-tests)
 ;;; romacs-ui-card-tests.el ends here

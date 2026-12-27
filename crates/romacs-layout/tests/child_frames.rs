@@ -109,7 +109,12 @@ fn a_layer_shows_its_selected_row_in_a_box() {
     // It stands on the page's colour, not its own.
     let page = snapshot.windows[0].snapshot.faces[0].background;
     let color = romacs_display_protocol::Color::from_pixel(u32::from_be_bytes([0, page[0], page[1], page[2]]));
-    assert_eq!(child.layer.ground, Some(romacs_display_protocol::Ground { below: 9.0, outlined: false, color }));
+    assert_eq!(child.layer.ground, Some(romacs_display_protocol::Ground { below: 9.0, beside: [0.0; 2], outlined: false, color }));
+    vm.eval_source("(modify-frame-parameters c '((romacs-layer-ground . (0 16 7))))").unwrap();
+    let beside = vm.frame_snapshot(400, 300).unwrap();
+    let (children, _) = engine.layout_children(&beside, 5, None).unwrap();
+    let ground = children[0].layer.ground.unwrap();
+    assert_eq!((ground.below, ground.beside), (0.0, [16.0, 7.0]));
     let mut outlined = snapshot.clone();
     outlined.chrome.border = Some([9; 3]);
     let (above, _) = engine.layout_children(&outlined, 5, None).unwrap();

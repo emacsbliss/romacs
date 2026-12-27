@@ -116,5 +116,25 @@ HITS maps a thread id to why it matched."
           :more (plist-get page :more)
           :stamp (plist-get page :stamp))))
 
+(defun romacs-mail-search--to-first ()
+  "Move point to the first row there is text of."
+  (goto-char (point-min))
+  (unless (romacs-list-row) (romacs-list-next 1)))
+
+(defun romacs-mail-search--aged ()
+  "The ids of the rows whose date reads otherwise by now than when drawn.
+The newest are first: past the ages, a week back, the dates stay."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (romacs-mail-search--to-first)
+      (cl-loop for row = (and (not (eobp)) (romacs-list-row)) while row
+               for cells = (plist-get row :cells)
+               for newest = (plist-get (aref cells 6) :newest)
+               for aged = (not (equal (aref cells 2) (romacs-mail-compact-date newest)))
+               while (or aged (not newest) (< (- (float-time) newest) (* 7 86400)))
+               when aged collect (plist-get row :id)
+               do (forward-line 1)))))
+
 (provide 'romacs-mail-search-format)
 ;;; romacs-mail-search-format.el ends here

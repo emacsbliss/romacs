@@ -106,6 +106,22 @@ fn a_press_without_a_receipt_is_only_a_key() {
     assert!(signal.interrupt());
 }
 
+/// One that comes just after the counted presses were taken quits once, at
+/// the next look: a second quit would leave the handler of the first, and
+/// what it cleans up, half done.
+#[test]
+fn a_press_between_the_two_looks_quits_once() {
+    let mut vm = Vm::new();
+    let signal = vm.quit_signal();
+    signal.set_busy(true);
+    let late = |signal: &QuitSignal| {
+        let taken = signal.take();
+        assert!(signal.interrupt());
+        taken
+    };
+    assert_eq!([vm.take_presses(late), vm.take_presses(QuitSignal::take), vm.take_presses(QuitSignal::take)], [0, 1, 0]);
+}
+
 /// A VM whose host waits for a key, and its keyboard. `(run S)` runs for S
 /// seconds: 10 where a C-g ends it, so that it ends without one too.
 fn host() -> (Vm, Keys) {

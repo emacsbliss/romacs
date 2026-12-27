@@ -70,12 +70,15 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
     let mut vm = gnu_lisp(&[]);
     vm.set_gc_stress(0);
     vm.eval_source("(require 'treesit)").unwrap();
+    // Each array size wraps what comes before it, so the keys at the start
+    // cost a reparse of them all, which still runs when the next key comes.
+    // Functions after the first would be reused as they are.
     let setup = format!("(progn {SYSTEM_SETUP} \
         (defvar romacs-treesit-show-before-parse 8) \
         (setq parsed 0 pre 0 fontified 0) \
         (defalias 'treesit-test-parsed (lambda (_ranges _parser) (setq parsed (1+ parsed)))) \
         (set-window-buffer nil (get-buffer-create \"ts\")) (set-buffer \"ts\") \
-        (dotimes (i 400) (insert (format \"int f%d (int a) {{ return a + %d; }}\\n\" i i))) \
+        (insert \"int f0 (int a)\") (dotimes (i 3200) (insert (format \" [%d]\\n\" i))) (insert \";\\n\") \
         (setq treesit-test-parser (treesit-parser-create 'c)) \
         (setq treesit-test-twin (treesit-parser-create 'c nil nil 'twin)) \
         (treesit-parser-add-notifier treesit-test-parser 'treesit-test-parsed) \
@@ -86,17 +89,6 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
     vm.frame_snapshot(800, 600).unwrap();
     let counts = |vm: &mut Vm| eval_display(vm, "(list parsed pre (> fontified 0))").unwrap();
     assert_eq!(counts(&mut vm), "(1 1 t)");
-    let landed = |vm: &mut Vm| {
-        for _ in 0..20_000 {
-            if vm.eval_source("(romacs--treesit-parsing-p)").unwrap().display().unwrap() == "nil" {
-                // As the session's loop does when a parse wakes it.
-                vm.land_treesit();
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_micros(500));
-        }
-        panic!("the reparse never landed");
-    };
     let frame = |vm: &mut Vm| {
         vm.defer_parse().unwrap();
         vm.frame_snapshot(800, 600).unwrap();
@@ -108,17 +100,18 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
     vm.eval_source("(progn (setq fontified 0) (goto-char 9) (insert \"x\"))").unwrap();
     frame(&mut vm);
     assert_eq!(counts(&mut vm), "(1 1 nil)", "the key's frame waits for nothing");
-    landed(&mut vm);
+    wait_landed(&mut vm, "ts");
     while frame(&mut vm) {}
     assert_eq!(counts(&mut vm), "(2 2 t)", "the frame after the landing has the tree and the faces");
     // Keys typed while a parse runs: the tree that lands is behind the
     // text, and catches up on its thread.
     vm.eval_source("(progn (setq fontified 0) (insert \"y\"))").unwrap();
     frame(&mut vm);
+    assert_eq!(eval_display(&mut vm, "(romacs--treesit-parsing-p)").unwrap(), "t", "the parse still runs when the next key comes");
     vm.eval_source("(insert \"z\")").unwrap();
     frame(&mut vm);
     for _ in 0..4 {
-        landed(&mut vm);
+        wait_landed(&mut vm, "ts");
         frame(&mut vm);
     }
     assert_eq!(eval_display(&mut vm, "(list parsed (> fontified 0))").unwrap(), "(3 t)",
@@ -129,7 +122,7 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
         (list (equal (treesit-node-string (treesit-parser-root-node treesit-test-parser)) (treesit-node-string (treesit-parser-root-node fresh))) \
               (equal (treesit-node-string (treesit-parser-root-node treesit-test-twin)) (treesit-node-string (treesit-parser-root-node fresh))) \
               (buffer-substring 1 20)))").unwrap();
-    assert_eq!(same, "(t t \"int f0 (xyzint a) {\")");
+    assert_eq!(same, "(t t \"int f0 (xyzint a) [\")");
     // What asks for the tree while its parse runs waits for it, and gets it.
     vm.eval_source("(insert \"w\")").unwrap();
     frame(&mut vm);
@@ -645,17 +638,32 @@ fn deferred_frame(vm: &mut Vm) -> bool {
     vm.deferred_parse_done()
 }
 
-/// Wait for the current buffer's thread parse to land, then land it.
-fn wait_landed(vm: &mut Vm, buffer: &str) {
+/// Wait until DONE.
+fn wait_until(vm: &mut Vm, what: &str, done: impl Fn(&mut Vm) -> bool) {
     for _ in 0..40_000 {
-        let parsing = vm.eval_source(&format!("(with-current-buffer \"{buffer}\" (romacs--treesit-parsing-p))")).unwrap().display().unwrap();
-        if parsing == "nil" {
-            vm.land_treesit();
-            return;
-        }
+        if done(vm) { return; }
         std::thread::sleep(std::time::Duration::from_micros(500));
     }
-    panic!("the first parse never landed");
+    panic!("never: {what}");
+}
+
+/// Wait for BUFFER's thread parse to end.
+fn wait_parsed(vm: &mut Vm, buffer: &str) {
+    let parsing = format!("(with-current-buffer \"{buffer}\" (romacs--treesit-parsing-p))");
+    wait_until(vm, "the parse ends", |vm| eval_display(vm, &parsing).unwrap() == "nil");
+}
+
+/// Wait for BUFFER's thread parse to end, then land it.
+fn wait_landed(vm: &mut Vm, buffer: &str) {
+    wait_parsed(vm, buffer);
+    vm.land_treesit();
+}
+
+/// `wait_landed` where a window waits for BUFFER's first parse. The thread
+/// sends its result just before it records the landing that wakes the window.
+fn wait_shown(vm: &mut Vm, buffer: &str) {
+    wait_parsed(vm, buffer);
+    wait_until(vm, "the landing wakes the window", Vm::land_treesit);
 }
 
 /// Whether the parser's tree is the one a parse of the buffer's text gives,
@@ -677,7 +685,7 @@ fn a_shown_buffer_without_a_tree_takes_its_first_parse_off_the_evaluator() {
     let mut vm = first_parse_vm("ts-first", 4000, true);
     let before = romacs_vm::treesit_parses_on_this_thread();
     deferred_frame(&mut vm);
-    wait_landed(&mut vm, "ts-first");
+    wait_shown(&mut vm, "ts-first");
     while deferred_frame(&mut vm) {}
     assert_eq!(tree_is_a_parse(&mut vm, "ts-first"), "t");
     assert_eq!(romacs_vm::treesit_parses_on_this_thread(), before + 1,
@@ -696,7 +704,7 @@ fn a_first_parse_on_a_thread_reads_the_accessible_text() {
     vm.eval_source("(set-window-buffer nil (get-buffer \"ts-narrow\"))").unwrap();
     let before = romacs_vm::treesit_parses_on_this_thread();
     deferred_frame(&mut vm);
-    wait_landed(&mut vm, "ts-narrow");
+    wait_shown(&mut vm, "ts-narrow");
     while deferred_frame(&mut vm) {}
     assert_eq!(tree_is_a_parse(&mut vm, "ts-narrow"), "t");
     assert_eq!(romacs_vm::treesit_parses_on_this_thread(), before + 1,
@@ -733,12 +741,7 @@ fn a_first_parse_waits_for_a_free_thread() {
     }
     // A thread's end wakes the frame, which starts the waiting parse. The
     // landing is recorded just after the result is sent: wait for it.
-    let mut woke = false;
-    for _ in 0..40_000 {
-        if vm.land_treesit() { woke = true; break; }
-        std::thread::sleep(std::time::Duration::from_micros(500));
-    }
-    assert!(woke, "the ended threads wake the waiting window");
+    wait_until(&mut vm, "the ended threads wake the waiting window", Vm::land_treesit);
     deferred_frame(&mut vm);
     wait_landed(&mut vm, "ts-wait");
     while deferred_frame(&mut vm) {}
@@ -1184,7 +1187,7 @@ fn a_query_waiting_on_a_thread_parse_quits_on_c_g() {
         (condition-case nil (progn (treesit-parser-root-node treesit-test-parser) 'answered) (quit 'quit)))").unwrap();
     assert!(presser.join().unwrap(), "the press was taken");
     assert_eq!(asked, "quit");
-    wait_landed(&mut vm, "ts-quit");
+    wait_shown(&mut vm, "ts-quit");
     let before = romacs_vm::treesit_parses_on_this_thread();
     vm.eval_source("(treesit-parser-root-node treesit-test-parser)").unwrap();
     assert_eq!(romacs_vm::treesit_parses_on_this_thread(), before, "the next query reused the worker's tree");
@@ -1460,7 +1463,7 @@ fn a_window_waiting_on_a_running_parse_owes_no_frame_at_once() {
     assert!(kept, "the small edit's frame is kept");
     assert_eq!(running, "t", "the big buffer's parse still runs");
     assert!(!owed, "the frame after it, deferred by the running parse, owes none at once");
-    wait_landed(&mut vm, "big");
+    wait_shown(&mut vm, "big");
     while deferred_frame(&mut vm) {}
     vm.eval_source("(with-current-buffer \"lc\" (insert \"y\"))").unwrap();
     assert!(deferred_frame(&mut vm), "with no parse running, the kept frame owes the next at once");
@@ -1498,7 +1501,7 @@ fn a_first_screen_fontifies_from_a_parse_of_its_rows() {
     assert_eq!(first, "(t t t)", "the first frame fontified from a view tree while the whole parse ran");
     assert_eq!(romacs_vm::treesit_parses_on_this_thread(), before + 1, "the view was the evaluator's one parse");
     vm.eval_source("(with-current-buffer \"ts-view\" (setq ts-root-ends nil))").unwrap();
-    wait_landed(&mut vm, "ts-view");
+    wait_shown(&mut vm, "ts-view");
     while deferred_frame(&mut vm) {}
     deferred_frame(&mut vm);
     let landed = vm.eval_source("(with-current-buffer \"ts-view\" \
@@ -1550,7 +1553,7 @@ fn first_screen_node_at_line(prefix: &str, line: usize) -> String {
     deferred_frame(&mut vm);
     let first = vm.eval_source("(with-current-buffer \"ts-view-comment\" (list (romacs--treesit-parsing-p) ts-first-type))")
         .unwrap().display().unwrap();
-    wait_landed(&mut vm, "ts-view-comment");
+    wait_shown(&mut vm, "ts-view-comment");
     while deferred_frame(&mut vm) {}
     first
 }

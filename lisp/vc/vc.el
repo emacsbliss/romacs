@@ -5790,14 +5790,15 @@ other working tree: such commands always prompt."
   :version "32.1")
 
 (defun vc--prompt-other-working-tree
-    (backend prompt &optional allow-current)
+    (backend prompt &optional allow-current exclude)
   "Invoke `project-prompter' to choose another working tree.
 BACKEND is the VC backend.
 PROMPT is the prompt string for `project-prompter'.
 If ALLOW-CURRENT is non-nil, allow selecting the current working tree.
+Omit EXCLUDE, a directory name, from the other trees.
 Respects `vc-quick-select-current-working-tree', which see."
   (require 'project)
-  (let* ((trees (vc-call-backend backend 'known-other-working-trees))
+  (let* ((trees (remove exclude (vc-call-backend backend 'known-other-working-trees)))
          (cur (or (project-current nil (vc-root-dir backend))
                   (error "No current project")))
          (root (project-root cur)))
@@ -5877,8 +5878,16 @@ BACKEND is the VC backend."
   (interactive
    (let ((backend (vc-responsible-backend default-directory)))
      (list backend
-           (vc--prompt-other-working-tree backend "Delete working tree"
-                                          'allow-current))))
+           (vc--prompt-other-working-tree
+            backend "Delete working tree" (not (eq backend 'Git))
+            (when (eq backend 'Git)
+              (abbreviate-file-name (vc-call-backend backend 'review-main-root (vc-root-dir backend))))))))
+  (if (eq backend 'Git)
+      (vc-call-backend backend 'delete-working-tree directory)
+    (vc--delete-working-tree backend directory)))
+
+(defun vc--delete-working-tree (backend directory)
+  "Confirm and delete DIRECTORY for a synchronous BACKEND."
   (let* ((delete-this (file-in-directory-p default-directory directory))
          (directory (expand-file-name directory))
          (default-directory
@@ -5888,25 +5897,16 @@ BACKEND is the VC backend."
                   (user-error "No other working trees"))
             default-directory))
          (status (vc-dir-status-files directory nil backend)))
-
-    ;; We could consider not prompting here, thus always failing when
-    ;; there is uncommitted work, and requiring the user to review and
-    ;; revert the uncommitted changes before invoking this command again.
-    ;; But other working trees are often created as throwaways to quickly
-    ;; test some changes, so it is more useful to offer to recursively
-    ;; delete them on the user's behalf.
     (when (and status
                (not (yes-or-no-p (format "\
 %s contains uncommitted work.  Continue to recursively delete it?" directory))))
       (user-error "Aborted due to uncommitted work in %s" directory))
-    ;; Extra prompt to avoid a surprise after accidentally typing 'RET'.
     (when (and (not status) delete-this
                (not (yes-or-no-p (format "Really delete working tree %s?"
                                          directory))))
       (user-error "Aborted"))
-
-    (project-forget-project directory)
     (vc-call-backend backend 'delete-working-tree directory)
+    (project-forget-project directory)
     (when delete-this
       (bury-buffer)
       (while (string-prefix-p directory default-directory)

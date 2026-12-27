@@ -49,6 +49,38 @@ byte written out)."
        "modified" (if (buffer-modified-p) t :false)
        "readOnly" (if buffer-read-only t :false)))))
 
+(defun romacs-mcp--editor-page-size (result entries scanned more)
+  "Fill RESULT with ENTRIES and pagination fields and return its encoded size."
+  (puthash "buffers" entries result)
+  (puthash "scanned" scanned result)
+  (puthash "truncated" (if more t :false) result)
+  (puthash "nextOffset" (if more (+ (gethash "offset" result) scanned) :null) result)
+  (romacs-mcp--editor-result-bytes result))
+
+(defun romacs-mcp--editor-prefix (result entries slots)
+  "Find the longest prefix of ENTRIES fitting RESULT with reserved SLOTS.
+Only reserved sizes are monotone: entries add bytes and both decimal
+fields can only grow.  Each slot is the zero-based index before its entry."
+  (let* ((low 0) (high (length entries)) (probe high)
+         (cap romacs-mcp-editor-output-limit) (projections 3))
+    (while (< low high)
+      (let ((size (romacs-mcp--editor-page-size
+                   result (if (= probe (length entries)) entries (substring entries 0 probe))
+                   (1+ (nth (1- probe) slots)) t)))
+        (if (<= size cap)
+            (setq low probe)
+          (setq high (1- probe)))
+        (when (< low high)
+          ;; Project the first over-budget length from bytes per row.
+          ;; Start at most halfway in, then bisect if row sizes vary.
+          (let ((mid (/ (+ low high 1) 2))
+                (guess (1+ (/ (* probe cap) size))))
+            (setq probe (cond ((= probe (length entries)) (min mid guess))
+                              ((> projections 0) (max (1+ low) (min high guess)))
+                              (t mid)))
+            (cl-decf projections)))))
+    low))
+
 (defun romacs-mcp--buffer-list (arguments)
   "Observe a bounded page of native buffer metadata for ARGUMENTS.
 OFFSET addresses native enumeration slots, including excluded entries.
@@ -59,39 +91,36 @@ A page can be empty and truncated; refresh after native catalogue changes."
   (let* ((offset (romacs-mcp--editor-integer arguments "offset" 0 most-positive-fixnum))
          (limit (romacs-mcp--editor-integer arguments "limit" 1 32))
          (remaining (nthcdr offset (buffer-list)))
-         (scanned 0) (entries nil) (full nil)
          (result (romacs-mcp--object
                   "instance" (gethash "instance" (romacs-mcp-identity)) "offset" offset
                   "buffers" [] "scanned" 0 "truncated" :false "nextOffset" :null
-                  "encodedOutputLimit" romacs-mcp-editor-output-limit)))
-    (while (and remaining (not full) (< (length entries) limit)
-                (< scanned romacs-mcp-editor-scan-limit))
-      (let* ((buffer (car remaining)) (name (buffer-name buffer))
-             (entry (and (buffer-live-p buffer) name
-                         (> (length name) 0) (not (eq (aref name 0) ?\s))
-                         (<= (length name) romacs-mcp--editor-name-limit)
-                         (romacs-mcp--editor-entry buffer))))
-        (when entry
-          (puthash "buffers" (vconcat (reverse (cons entry entries))) result)
-          ;; Reserve final pagination metadata before accepting this slot.
-          (puthash "scanned" (1+ scanned) result)
-          (puthash "nextOffset" (+ offset scanned 1) result)
-          (puthash "truncated" t result)
-          (if (> (romacs-mcp--editor-result-bytes result) romacs-mcp-editor-output-limit)
-              (setq full t)
-            (push entry entries)))
-        (unless full
-          (setq remaining (cdr remaining))
-          (cl-incf scanned))))
-    (puthash "buffers" (vconcat (reverse entries)) result)
-    (puthash "scanned" scanned result)
-    (puthash "truncated" (if remaining t :false) result)
-    (puthash "nextOffset" (if remaining (+ offset scanned) :null) result)
-    (when (> (romacs-mcp--editor-result-bytes result) romacs-mcp-editor-output-limit)
-      (user-error "Editor metadata exceeds encoded output budget"))
-    (when (and full (= scanned 0))
-      (user-error "Buffer metadata cannot fit in encoded output budget"))
-    result))
+                  "encodedOutputLimit" romacs-mcp-editor-output-limit))
+         (scanned 0) entries slots failure)
+    (condition-case err
+        (while (and remaining (> limit 0) (< scanned romacs-mcp-editor-scan-limit))
+          (let* ((buffer (pop remaining)) (name (buffer-name buffer)))
+            (when (and (buffer-live-p buffer) name
+                       (> (length name) 0) (not (eq (aref name 0) ?\s))
+                       (<= (length name) romacs-mcp--editor-name-limit))
+              (cl-decf limit)
+              (push (romacs-mcp--editor-entry buffer) entries)
+              (push scanned slots)))
+          (cl-incf scanned))
+      (error (setq failure err)))
+    (setq entries (vconcat (nreverse entries)) slots (nreverse slots))
+    (let ((fit (romacs-mcp--editor-prefix result entries slots)))
+      ;; A rejected buffer takes precedence over any later read error.
+      (cond ((< fit (length entries))
+             (setq scanned (nth fit slots) remaining t entries (substring entries 0 fit)))
+            (failure (signal (car failure) (cdr failure))))
+      ;; A nonempty reserved prefix is final only at the same native slot.
+      (unless (and remaining (> scanned 0) (= scanned (gethash "scanned" result)))
+        (when (> (romacs-mcp--editor-page-size result entries scanned remaining)
+                 romacs-mcp-editor-output-limit)
+          (user-error "Editor metadata exceeds encoded output budget")))
+      (when (and remaining (= scanned 0))
+        (user-error "Buffer metadata cannot fit in encoded output budget"))
+      result)))
 
 (defun romacs-mcp--buffer-read (arguments)
   "Read a bounded literal character range from the named buffer in ARGUMENTS.

@@ -501,12 +501,12 @@ The first MOST of them when given; none for a TERM that is nothing but accents."
       (setq start (cdr place) most (and most (1- most))))
     (nreverse places)))
 
-(defun romacs-mail-highlight (text terms)
-  "TEXT with each place one of TERMS is in it in `romacs-mail-match'."
+(defun romacs-mail-highlight (text terms &optional face)
+  "TEXT with each place one of TERMS is in it in FACE, or `romacs-mail-match'."
   (let ((text (if terms (copy-sequence text) text)))
     (dolist (term terms text)
       (pcase-dolist (`(,beg . ,end) (romacs-mail-places term text))
-        (add-face-text-property beg end 'romacs-mail-match nil text)))))
+        (add-face-text-property beg end (or face 'romacs-mail-match) nil text)))))
 
 ;;; Theme changes
 

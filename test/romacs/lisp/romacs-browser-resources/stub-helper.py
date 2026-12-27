@@ -29,13 +29,15 @@ are links to the runtime's) changes how it starts: STUB-ABI exits as a
 mismatched libcef does, STUB-LOCKED as a locked profile does unless the
 profile is temporary, and STUB-SLOW takes two seconds to be ready.
 
-With STUB-LOG there, holding a file's name, it appends to that file a
-line for each open, resize, hidden, focus, watched and mouse request: `open PAGE
+With STUB-LOG there, holding a file's name, it opens that file before READY
+so queued requests cannot recreate it during teardown.  It appends a line
+for each open, resize, hidden, focus, watched and mouse request: `open PAGE
 WIDTH HEIGHT SCALE', `resize PAGE WIDTH HEIGHT SCALE', `hidden PAGE 0|1',
 `focus PAGE 0|1', `watched PAGE 0|1', `mouse PAGE ACTION X Y' (ACTION move, down, up or
 wheel); and for each prompt's answer and each download action, `answer
 PROMPT 0|1 VALUE...' and `download ID ACTION'.
 """
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -231,17 +233,16 @@ def popup(sock, opener, request, url, tab):
     record(sock, CLASS, REPLY, u64(request) + u8(1) + text(f'{{"page":{page}}}'))
 
 
-LOG = []
+def request_log(here):
+    try:
+        with open(os.path.join(here, 'STUB-LOG'), encoding='utf-8') as marker:
+            path = marker.read().strip()
+    except FileNotFoundError:
+        return nullcontext()
+    return open(path, 'a', buffering=1, encoding='utf-8') if path else nullcontext()
 
 
-def log(line):
-    path = LOG[0] if LOG else None
-    if path:
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write(line + '\n')
-
-
-def serve(sock):
+def serve(sock, log):
     pages = PAGES
     for cls, kind, payload in records(sock):
         r = Reader(payload)
@@ -334,9 +335,6 @@ def main():
     if os.path.exists(os.path.join(here, 'STUB-ABI')):
         print('cef_api_hash(15100) is NULL: libcef 0.0 does not serve API 15100', file=sys.stderr)
         sys.exit(3)
-    if os.path.exists(os.path.join(here, 'STUB-LOG')):
-        with open(os.path.join(here, 'STUB-LOG'), encoding='utf-8') as f:
-            LOG.append(f.read().strip())
     agreed = greet(sock, here)
     if os.path.exists(os.path.join(here, 'STUB-LOCKED')) and 'romacs-browser-' not in os.path.basename(profile.rstrip('/')):
         print(f'profile-locked: {profile}', file=sys.stderr)
@@ -351,8 +349,13 @@ def main():
     version = '0.0.0+stub-framed' if '--frames-fd' in args else '0.0.0+stub'
     if agreed is not None:
         version = f'0.0.0+v{agreed}'
-    record(sock, CLASS, READY, text(version) + text('0.0.0.0') + u32(15100))
-    serve(sock)
+    with request_log(here) as requests:
+        def log(line):
+            if requests is not None:
+                requests.write(line + '\n')
+
+        record(sock, CLASS, READY, text(version) + text('0.0.0.0') + u32(15100))
+        serve(sock, log)
 
 
 main()

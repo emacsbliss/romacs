@@ -548,6 +548,17 @@ forceinline StackAction pop_pending_callback(void *payload, const StackIterator 
   }
 }
 
+bool ts_stack_may_end_with(const Stack *self, StackVersion version, TSSymbol symbol) {
+  const StackNode *node = array_get(&self->heads, version)->node;
+  while (node->link_count == 1) {
+    Subtree subtree = node->links[0].subtree;
+    if (!subtree.ptr) return false;
+    if (!ts_subtree_extra(subtree)) return ts_subtree_symbol(subtree) == symbol;
+    node = node->links[0].node;
+  }
+  return node->link_count > 1;
+}
+
 StackSliceArray ts_stack_pop_pending(Stack *self, StackVersion version) {
   StackSliceArray pop = stack__iter(self, version, pop_pending_callback, NULL, 0);
   if (pop.size > 0) {

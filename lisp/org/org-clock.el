@@ -34,6 +34,9 @@
 (require 'cl-lib)
 (require 'org)
 
+(declare-function romacs-org--clock-lines "org.rs" (config))
+(declare-function org-romacs-engine--config "org-romacs-engine"
+                  (&optional for-fontify pure-abbrevs parse-titles keep-deferred))
 (declare-function calendar-iso-to-absolute "cal-iso" (date))
 (declare-function notifications-notify "notifications" (&rest params))
 (declare-function org-element-property "org-element-ast" (property node))
@@ -2031,6 +2034,13 @@ With prefix arg SELECT, offer recently clocked tasks for selection."
     (org-clock-sum (car r) (cadr r)
 		   headline-filter (or propname :org-clock-minutes-custom))))
 
+(defun org-clock--sum-seconds (parts stamp fields)
+  "Encode local PARTS or the corresponding FIELDS of a Lisp STAMP."
+  (float-time
+   (org-encode-time
+    (or parts (append '(0) (mapcar (lambda (key) (org-element-property key stamp)) fields)
+                      '(nil -1 nil))))))
+
 ;;;###autoload
 (defun org-clock-sum (&optional tstart tend headline-filter propname)
   "Sum the times for each subtree.
@@ -2046,46 +2056,40 @@ PROPNAME lets you set a custom text property instead of :org-clock-minutes."
 		       "[ \t]*\\(?:\\(\\[.*?\\]\\)-+\\(\\[.*?\\]\\)\\|=>[ \t]+\\([0-9]+\\):\\([0-9]+\\)\\)"))
 	   (lmax 30)
 	   (ltimes (make-vector lmax 0))
-	   (level 0)
 	   (tstart (cond ((stringp tstart) (org-time-string-to-seconds tstart))
 			 ((consp tstart) (float-time tstart))
 			 (t tstart)))
 	   (tend (cond ((stringp tend) (org-time-string-to-seconds tend))
 		       ((consp tend) (float-time tend))
 		       (t tend)))
-	   (t1 0)
-	   time)
+           (lines (and (not (buffer-base-buffer)) (equal org-clock-string "CLOCK:")
+                       (org-romacs-engine--skip-cache-hooks-p)
+                       (romacs-org--clock-lines (org-romacs-engine--config))))
+           (tick (buffer-chars-modified-tick))
+           (t1 0))
       (remove-text-properties (point-min) (point-max)
 			      `(,(or propname :org-clock-minutes) t
 				:org-clock-force-headline-inclusion t))
       (save-excursion
 	(goto-char (point-max))
 	(while (re-search-backward re nil t)
-          (let* ((element (save-match-data (org-element-at-point)))
-                 (element-type (org-element-type element)))
-	    (cond
-	     ((and (eq element-type 'clock) (match-end 2))
-	      ;; Two time stamps.
+          (when (and lines (or (/= tick (buffer-chars-modified-tick))
+                               (and headline-filter (not (org-romacs-engine--skip-cache-hooks-p)))))
+            (setq lines nil))
+          ;; Narrowing may leave a final heading without its space.
+          (while (and lines (> (caar lines) (point))) (pop lines))
+          (let* ((line (and (eq (caar lines) (point)) (pop lines)))
+                 (element (unless line (save-match-data (org-element-at-point))))
+                 (element-type (if line (if (cdr line) 'clock 'headline)
+                                 (org-element-type element))))
+            (cond
+             ((and (eq element-type 'clock) (match-end 2))
               (condition-case nil
-	          (let* ((timestamp (org-element-property :value element))
-		         (ts (float-time
-                              (org-encode-time
-                               (list 0
-                                     (org-element-property :minute-start timestamp)
-                                     (org-element-property :hour-start timestamp)
-                                     (org-element-property :day-start timestamp)
-                                     (org-element-property :month-start timestamp)
-                                     (org-element-property :year-start timestamp)
-                                     nil -1 nil))))
-		         (te (float-time
-                              (org-encode-time
-                               (list 0
-                                     (org-element-property :minute-end timestamp)
-                                     (org-element-property :hour-end timestamp)
-                                     (org-element-property :day-end timestamp)
-                                     (org-element-property :month-end timestamp)
-                                     (org-element-property :year-end timestamp)
-                                     nil -1 nil))))
+                  (let* ((stamp (unless line (org-element-property :value element)))
+                         (ts (org-clock--sum-seconds (nth 1 line) stamp
+                              '(:minute-start :hour-start :day-start :month-start :year-start)))
+                         (te (org-clock--sum-seconds (nth 2 line) stamp
+                              '(:minute-end :hour-end :day-end :month-end :year-end)))
 		         (dt (- (if tend (min te tend) te)
 			        (if tstart (max ts tstart) ts))))
 	            (when (> dt 0) (cl-incf t1 (floor dt 60))))
@@ -2100,22 +2104,18 @@ PROPNAME lets you set a custom text property instead of :org-clock-minutes."
 	      (when (and org-clock-report-include-clocking-task
 		         (eq (org-clocking-buffer) (current-buffer))
 		         (eq (marker-position org-clock-hd-marker) (point))
-		         tstart
-		         tend
+                         tstart tend
 		         (>= (float-time org-clock-start-time) tstart)
 		         (<= (float-time org-clock-start-time) tend))
-	        (let ((time (floor (org-time-convert-to-integer
-				    (time-since org-clock-start-time))
-				   60)))
-		  (setq t1 (+ t1 time))))
+                (cl-incf t1 (floor (org-time-convert-to-integer (time-since org-clock-start-time)) 60)))
 	      (let* ((headline-forced
 		      (get-text-property (point)
 				         :org-clock-force-headline-inclusion))
 		     (headline-included
 		      (or (null headline-filter)
 			  (save-excursion
-			    (save-match-data (funcall headline-filter))))))
-	        (setq level (- (match-end 1) (match-beginning 1)))
+			    (save-match-data (funcall headline-filter)))))
+                     (level (- (match-end 1) (match-beginning 1))))
 	        (when (>= level lmax)
 		  (setq ltimes (vconcat ltimes (make-vector lmax 0)) lmax (* 2 lmax)))
 	        (when (or (> t1 0) (> (aref ltimes level) 0))
@@ -2123,10 +2123,9 @@ PROPNAME lets you set a custom text property instead of :org-clock-minutes."
 		    (if headline-included
 		        (cl-loop for l from 0 to level do
 			         (aset ltimes l (+ (aref ltimes l) t1))))
-		    (setq time (aref ltimes level))
 		    (goto-char (match-beginning 0))
                     (put-text-property (point) (line-end-position)
-				       (or propname :org-clock-minutes) time)
+				       (or propname :org-clock-minutes) (aref ltimes level))
 		    (when headline-filter
 		      (save-excursion
 		        (save-match-data

@@ -249,7 +249,7 @@
     (if (romacs-agent-events-p session) record
       (cl-loop for line in lines repeat (1- record) sum (string-bytes line)))))
 
-(defun romacs-agent-fill-skip-tests--chat (session from earlier)
+(defun romacs-agent-fill-skip-tests--chat (session from earlier body-only)
   (let ((tail (symbol-function 'romacs-agent-tail-start)))
     (with-temp-buffer
       (romacs-agent-log-mode)
@@ -263,13 +263,14 @@
                  (lambda (&rest args) (or from (apply tail args)))))
         (romacs-agent-log-source-fill romacs-agent-log-local session))
       (when earlier (romacs-agent-log-source-earlier romacs-agent-log-local session))
-      ;; Without the lines of its turns' work, which stand a blank line off
-      ;; what is above them.
-      (while-let ((work (text-property-any (point-min) romacs-agent-log--end 'romacs-agent-log-entry 'work)))
-        (let ((inhibit-read-only t)) (goto-char work) (delete-region work (pos-bol 3))))
+      ;; Partial windows compare just the body.  Whole turns must also
+      ;; preserve the heading, including an interruption reported there.
+      (when body-only
+        (while-let ((work (text-property-any (point-min) romacs-agent-log--end 'romacs-agent-log-entry 'work)))
+          (let ((inhibit-read-only t)) (goto-char work) (delete-region work (pos-bol 3)))))
       (buffer-substring (point-min) romacs-agent-log--end))))
 
-(defun romacs-agent-fill-skip-tests--fill (session from earlier &optional no-skip)
+(defun romacs-agent-fill-skip-tests--fill (session from earlier &optional no-skip body-only)
   "Return (CHAT . PARSED-CLAUDE-DELTAS), disabling the harness skip if NO-SKIP."
   (let ((get (symbol-function 'romacs-agent--harness-get))
         (parse (symbol-function 'json-parse-string))
@@ -288,7 +289,7 @@
                             (string-match-p "\"type\":\"content_block_delta\"" line))
                    (cl-incf parsed))
                  (apply parse line args))))
-      (cons (romacs-agent-fill-skip-tests--chat session from earlier) parsed))))
+      (cons (romacs-agent-fill-skip-tests--chat session from earlier body-only) parsed))))
 
 (defun romacs-agent-fill-skip-tests--faces (chat &optional expected)
   "Keep CHAT's text and faces, allowing added thinking faces on whitespace.
@@ -355,8 +356,8 @@ EXPECTED, when given with identical text, supplies the original faces."
                                          (ert-fail (list 'missing-record needle))))))
             (from (romacs-agent-fill-skip-tests--place session lines record))
             (earlier (eq (cadr window) 'earlier))
-            (baseline (car (romacs-agent-fill-skip-tests--fill session from earlier t)))
-            (actual (car (romacs-agent-fill-skip-tests--fill session from earlier))))
+            (baseline (car (romacs-agent-fill-skip-tests--fill session from earlier t window)))
+            (actual (car (romacs-agent-fill-skip-tests--fill session from earlier nil window))))
        (romacs-agent-fill-skip-tests--required baseline required)
        (romacs-agent-fill-skip-tests--equal actual baseline harness
                                           (and (eq harness 'claude) (eq (cadr window) 'cut) needle))))))
@@ -516,7 +517,7 @@ EXPECTED, when given with identical text, supplies the original faces."
                (lambda (copy record)
                  (when first (setq message (romacs-agent-message copy) first nil))
                  (funcall replay copy record))))
-      (let ((chat (car (romacs-agent-fill-skip-tests--fill session from nil))))
+      (let ((chat (car (romacs-agent-fill-skip-tests--fill session from nil nil t))))
         (should-not first)
         (cons chat message)))))
 
@@ -535,7 +536,7 @@ EXPECTED, when given with identical text, supplies the original faces."
             (from (unless (eq store 'sqlite) place)))
        (when (eq store 'sqlite)
          (should (equal place (romacs-agent-tail-start session romacs-agent-log-turns romacs-agent-log-records))))
-       (let* ((baseline (car (romacs-agent-fill-skip-tests--fill session from nil t)))
+       (let* ((baseline (car (romacs-agent-fill-skip-tests--fill session from nil t t)))
               (fill (romacs-agent-fill-skip-tests--opening-fill session from))
               (chat (car fill))
               (header (substring-no-properties (romacs-agent-log--earlier-line place))))
@@ -566,7 +567,7 @@ EXPECTED, when given with identical text, supplies the original faces."
                           (romacs-agent-fill-skip-tests--claude-text-message "msg-b" reply))))
     (romacs-agent-fill-skip-tests--check-live-window
      store records "msg-b" (cadr first)
-     (concat (apply #'concat first) "\n" (apply #'concat reply) "\n") (cadr first))))
+     (concat (apply #'concat first) "\n\n" (apply #'concat reply) "\n") (cadr first))))
 
 (romacs-agent-fill-skip-tests--case live-window-second-block-cut-short (harness store claude)
   (let* ((first '("First report: " "the index is readable."))

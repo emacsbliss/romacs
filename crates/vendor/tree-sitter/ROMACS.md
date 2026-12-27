@@ -80,6 +80,109 @@ Each is its own commit in Romacs's history.
   bindings, so an edit to the header the C sources include kept the old
   objects. The build script now always watches it.
 
+### From upstream, after 0.27.0
+
+The `lib/src` part of 14 commits, each with its upstream author and message,
+which names the upstream commit. The two on repetitions need the change of
+ours below them. Together they take the work of a typed letter down as
+follows: million instructions of the reparse, the mean of 60 letters in the
+text and at its lines' ends (16 at 4 MB), before and after, and the worst
+letter's in brackets.
+
+| | 50 KB | 1 MB | 4 MB |
+|---|---|---|---|
+| Bash | 7.5, 4.1 (9.5, 7.8) | 148, 75 (151, 151) | 594, 377 (594, 602) |
+| Go | 3.1, 1.0 (7.4, 5.0) | 57, 16 (61, 59) | 228, 88 (228, 235) |
+| Rust | 2.8, 1.2 (8.1, 6.6) | 38, 3.4 (44, 42) | 151, 10 (153, 158) |
+| JavaScript | 2.0, 1.1 (12, 11) | 19, 0.5 (29, 11) | 73, 5.6 (83, 75) |
+| Python | 3.1, 2.9 (36, 36) | 6.6, 3.2 (99, 78) | 24, 10 (230, 154) |
+| C | 1.3, 0.9 (5.6, 5.3) | 7.3, 1.1 (13, 7.3) | 27, 2.2 (28, 27) |
+
+A fresh parse takes 0.5% (C) to 2% (Rust, Python) more.
+
+- `perf(lib): don't mark repetition reductions as fragile` (84cdfbcf) and
+  `perf(lib): reuse rotated repetition nodes` (d3f46095): a reparse reuses
+  whole stretches of a list instead of taking it apart item by item.
+- `perf(lib): skip subtrees both trees share when finding changed ranges`
+  (8da67ca1): the walk over both trees passes what they share in one step.
+- `fix(lib): don't give a rotated node a reused leaf's parse state`
+  (80e2aa24) repairs d3f46095.
+- Reparses that differed from a fresh parse, each seen here on upstream's
+  own example before its fix and equal after it: 26123e09 (lists whose items
+  depend on the column), 6309a715 and d63dc4a6 (a comment after a reused
+  node; in JavaScript, typing in `var a = b // c` moved the comment out of
+  the declaration), 86aa6de5 (a node starting with a missing token),
+  f68e192b (nodes made while a finished tree competes), 2ef426e1 (a token
+  after an external scan that failed because of its column).
+- 21dd10fc and 02eb1c2b, for grammars with `eof()` rules, which generators
+  from 0.27.1 on make: no shipped grammar has one, but typing in one a user
+  installed aborted the process.
+- Changed ranges that left out a change: 0ee93ac8 (included ranges grow) and
+  4d790343 (an error inside a rebuilt node).
+
+Not taken: ac9e2f98, which orders repetitions that tie by their number of
+items and so changes what a fresh parse keeps in 13 of 250 Bash scripts, both
+ways; 0e2ff503, which changes fresh parses of texts with errors (Python's
+`try:.w`) for a defect no shipped grammar showed; and b5c74b4d, which saves under 0.05 Mi a letter once 8da67ca1 is in. Nor
+ac16d13a, which balances lists of over 65,535 items fully: that saves no
+letter anything here, and a 16 MB JSON file then runs 3.5 s without looking
+whether it should stop (38 ms today; Rust 130 ms against 28). 8a476cb8
+corrects how often it looks in very long lists; without either, the longest
+stretch is 41 ms.
+
+- `fix(treesit): Begin a parse again where a reused repetition misleads it`
+  (`src/parser.c`, `src/subtree.c`, `src/subtree.h`, `src/stack.c`,
+  `src/tree.c`, `ParseState::again` in the API and the binding). Ours;
+  84cdfbcf and d3f46095 above must not be taken without it.
+  `ts_subtree_compress` regroups a finished repetition, and a reparse that
+  reuses it can end otherwise than a fresh parse, in two ways. Two readings
+  tie, and `ts_subtree_compare` decides by a grouping no fresh parse has. Or
+  `ts_parser__breakdown_top_of_stack` leaves two parts of one repetition on
+  the stack, a state no parse reaches. In long chains of edits in Bash, 127 of
+  51,128 trees without errors were wrong with the changes from upstream alone,
+  and none with this. In 21 grammars and two seeds each, no tree of a text
+  without errors differs from a fresh parse where it did not before. What is
+  left is in JavaScript, 16 of about 580,000, where 12,360 were wrong before.
+  A parse that meets either begins again, once, and reuses nothing that
+  touches a repetition, which is how every parse went before. For that a node
+  says whether a repetition starts or ends it (`list_left`, `list_right`).
+  The comparison itself is upstream's. A tree whose parse met such a tie says
+  so (`has_list_tie`), and the next parse from it leaves the first try out.
+  A letter that begins again costs what it did before and the first try:
+  up to 6% more at 1 MB and 4 MB. Where a text is full of ties, their
+  comparison itself costs more. Bash of plain lines with `a=$1 b=$2` and
+  then an `if` in every 24 takes, for a letter and a fresh parse, 1% and 7%
+  more at 50 KB, 9% and 16% at 200 KB, 16% and 29% at 1 MB, where that
+  letter took 12 thousand million instructions before. In 40 real files a
+  grammar, all below 60 KB, 173 of 42,840 letters took over 10% and a
+  million instructions more, the worst 27.7 to 44.3 million in a C file (2 ms); the sum over all letters
+  fell in each grammar. Giving the first try a limit made more letters begin
+  again than it saved.
+  The progress callback sees both tries as one parse, and
+  `crates/romacs-vm/src/treesit/bound.rs` holds them to one limit.
+  A cancelled parse must be reset before the parser is used again, as
+  `Parser::parse_checked` in `crates/romacs-vm/src/treesit/native.rs` does.
+  Resumed without `ts_parser_reset`, one cancelled at byte 0 of its second try
+  leaks the old tree and does the first try over, in a grammar without an
+  external scanner.
+  **Known on text with errors**, where a reparse can differ from a fresh parse
+  in any case: over 3,745 real files and 171,231 such states, 593 trees differ
+  and 575 did before. 28 of those before are right now and 46 are new, from
+  three edits: edit 24 of `HybridPdfView.kt` (Kotlin, t3code) and of musl's
+  `strtol.c` (C), both right again after the next edit, and edit 17 of
+  `ComposerPasteTest.kt` (Kotlin, t3code). That edit takes out one of two
+  errors; the other, a stray word before a call, stays for the 44 states left,
+  and so does the difference: the reparse still reads the class around it as a
+  class, a fresh parse as a lambda. It went with the error in each of 28 ways
+  to repair the text, typed letter by letter. All 46 come from the reuse of
+  repetitions itself; beginning again on any error cures none of them and
+  doubles the worst letter of a 50 KB Python file. No tree of the 64,354 states
+  without errors is newly different. In the long chains, three states with
+  errors are new, one each in Bash, CSS and TOML.
+  **Known defect, the published runtime's too**: after `a⏎`, typing `e` on the
+  last line of `b=1 c=2⏎ ` leaves two lines, as Bash runs them, but a fresh
+  parse of the same text takes `e` as the command the assignments belong to.
+
 ### L0
 
 - `refactor(treesit): remove wasm runtime support` removes the unused Wasm
@@ -162,6 +265,11 @@ keeps some recovery a fresh parse makes otherwise, in GNU's C sources a few
 nodes in some of the edits), so those are counted and fail only with
 `--e2-everywhere`. Run it whenever this crate, its patches, or a grammar pin
 in `crates/romacs-grammars` change.
+
+A default run is 51 runs of 200 edits, one after the other, each compared in
+four ways, and the longest files take over a quarter of an hour alone: give
+it one file at a time, several at once, each with a limit on time and memory
+(`tools/treesit-fuzz --edits 60 --seeds 1 FILE`).
 
 Parse states are counted apart and do not fail it; GNU's `treesit` API does
 not show them. One difference there is known: the word-token patch above

@@ -40,7 +40,7 @@
                (when (derived-mode-p 'romacs-list-rows-mode) (romacs-list-rows--freshen t))
                (and (romacs-mail-point-name)
                     (save-excursion
-                      (goto-char (point-min))
+                      (goto-char (romacs-list-rows--from))
                       (while (not (or (eobp) (equal id (romacs-mail-place-tests--here)))) (forward-line))
                       (eobp))))))))
 
@@ -138,7 +138,7 @@ menu too; the way back is the row above."
       (romacs-mail-seen-tests--eight tree
         (let* ((all (mapcar (lambda (row) (string-remove-suffix "@example.org" (romacs-mail-message-id row)))
                             (save-excursion
-                              (goto-char (point-min))
+                              (goto-char (romacs-list-rows--from))
                               (cl-loop until (eobp) collect (romacs-mail-point-name) do (forward-line)))))
                (gone (lambda () (sort (append (romacs-mail-identity-tests--tagged "deleted") (romacs-mail-identity-tests--tagged "spam")
                                               (romacs-mail-identity-tests--tagged "archived"))
