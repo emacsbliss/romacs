@@ -48,6 +48,58 @@
 
 ;;; Tags
 
+(ert-deftest romacs-mail-seen-refresh-during-open-marks-once ()
+  "A refresh can answer for the opening, but cannot undo a later unread mark."
+  (romacs-mail-e2e--with-seeded-tree root
+    (let ((tree (current-buffer)) (id (romacs-mail-tree--id-at-point)))
+      (romacs-mail-point-seen)
+      (romacs-mail-tree-show-message)
+      (set-buffer (window-buffer))
+      (romacs-mail-show-refresh)
+      (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+      (should-not (romacs-mail-identity-tests--tagged "unread"))
+      (should (file-exists-p (expand-file-name "Work/Inbox/cur/1000.1:2,S" root)))
+      ;; Mark it unread while its next opening is still in flight.
+      (switch-to-buffer tree)
+      (romacs-mail-point-seen)
+      (romacs-mail-tree-show-message)
+      (set-buffer (window-buffer))
+      (romacs-mail-point-seen)
+      (romacs-mail-toggle-unread)
+      (romacs-mail-show-refresh)
+      (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "show")))))
+      (should (member "unread" (romacs-mail-message-tags (car romacs-mail-show--messages))))
+      (should (equal '("e2e-root-1") (romacs-mail-identity-tests--tagged "unread")))
+      ;; Quitting a draw must not leave a read for a background update.
+      (switch-to-buffer tree)
+      (romacs-mail-point-seen)
+      (romacs-mail-identity-tests--interrupted 'romacs-mail-show--insert-message
+        (romacs-mail-tree-show-message)
+        (set-buffer (window-buffer))
+        (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "show"))))))
+      (let ((viewer (current-buffer)))
+        (switch-to-buffer tree)
+        (romacs-mail-tag-message id '("flagged") nil)
+        (should (romacs-mail-e2e--wait
+                 (lambda () (with-current-buffer viewer
+                              (member "flagged" (romacs-mail-message-tags (car romacs-mail-show--messages)))))))
+        (should (equal '("e2e-root-1") (romacs-mail-identity-tests--tagged "unread")))))))
+
+(ert-deftest romacs-mail-seen-flat-opening-respects-newer-unread ()
+  "The opening reads just the messages outside a later unread command."
+  (dolist (all '(nil t))
+    (romacs-mail-e2e--with-seeded-tree root
+      (let ((tree (current-buffer)) (reply (romacs-mail-identity-tests--name "e2e-reply-1")))
+        (romacs-mail-point-seen)
+        (romacs-mail-show-flat (romacs-mail-tree--id-at-point))
+        (set-buffer (window-buffer))
+        (with-current-buffer tree
+          (if all (romacs-mail-tag-all '(("unread"))) (romacs-mail-tag-message reply '("unread") nil)))
+        (romacs-mail-show-refresh)
+        (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "show")))))
+        (should (equal (if all '("e2e-reply-1" "e2e-root-1") '("e2e-reply-1"))
+                       (romacs-mail-identity-tests--tagged "unread")))))))
+
 (ert-deftest romacs-mail-seen-a-tag-gives-no-leave ()
   "The tagged mail stays, is drawn so, and goes later: also when it had the tag."
   (dolist (again '(nil t))

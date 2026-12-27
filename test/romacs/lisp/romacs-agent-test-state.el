@@ -7,7 +7,7 @@
 ;; XDG_STATE_HOME or the user's home, and most of what a test calls reads or
 ;; writes there.  A batch Romacs that loads this has a state directory of its
 ;; own, so that a test file run by hand reaches the user's sessions no more
-;; than one run by tools/test-ert.  A session is left as it is: its agents
+;; than one run by tools/test ert.  A session is left as it is: its agents
 ;; need theirs.  There a test binds one (`romacs-agent-test-with-store').
 
 ;;; Code:

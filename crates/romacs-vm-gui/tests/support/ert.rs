@@ -1,4 +1,4 @@
-//! ERT tests that need a session `tools/test-ert` cannot give, a graphical one
+//! ERT tests that need a session `tools/test ert` cannot give, a graphical one
 //! or one with the whole startup chain, run in the session a Rust test made.
 use super::output::printed;
 

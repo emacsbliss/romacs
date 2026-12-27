@@ -42,13 +42,10 @@
   "Plist of callbacks from `romacs-mail-show--tree': :step :last-p :target :thread :read.")
 (defvar-local romacs-mail-show--expanded nil
   "Hash table mapping a mail to non-nil when expanded.")
-(defvar-local romacs-mail-show--visit nil
-  "Identity of the current selection, preserved across tag refreshes.")
 (defvar-local romacs-mail-show--rendering nil
   "Non-nil while `romacs-mail-show--render' is in progress.")
 (defvar-local romacs-mail-show--pending-refresh nil
-  "Non-nil when a refresh arrived while rendering and must run once it ends,
-`read' when it is to mark messages read.")
+  "Whether a refresh arrived while rendering and must run once it ends.")
 (defvar-local romacs-mail-show--last-width nil
   "Window body width in columns used for the last header render.")
 
@@ -222,12 +219,12 @@ and tag chips when collapsed."
 
 (defun romacs-mail-show--flush-pending ()
   "Schedule a deferred refresh when one arrived during rendering."
-  (when-let* ((pending romacs-mail-show--pending-refresh) (buf (current-buffer)))
+  (when romacs-mail-show--pending-refresh
     (setq romacs-mail-show--pending-refresh nil)
-    (run-at-time 0 nil (lambda ()
-                         (when (buffer-live-p buf)
-                           (with-current-buffer buf
-                             (romacs-mail-show--fetch (eq pending 'read))))))))
+    (let ((buf (current-buffer)) (visit romacs-mail-tag-visit))
+      (run-at-time 0 nil (lambda ()
+                           (when (and (buffer-live-p buf) (eq visit (buffer-local-value 'romacs-mail-tag-visit buf)))
+                             (with-current-buffer buf (romacs-mail-show--fetch))))))))
 
 (defconst romacs-mail-show--header-hints
   '(romacs-mail-show-open-or-toggle romacs-mail-show-help romacs-mail-show-reply
@@ -282,7 +279,7 @@ Return nil once it is."
    (propertize (if one "Loading message...\n" "Loading thread...\n") 'face 'romacs-mail-muted)
    (romacs-mail-show--header-line "(no subject)" (romacs-mail-show--window-width))
    `((romacs-mail-show--thread-id . ,thread) (romacs-mail-show--message-id . ,one)
-     (romacs-mail-show--number) (romacs-mail-show--messages) (romacs-mail-show--expanded))))
+     (romacs-mail-tag-visit . ,(list nil)) (romacs-mail-show--pending-refresh) (romacs-mail-show--number) (romacs-mail-show--messages) (romacs-mail-show--expanded))))
 
 (defun romacs-mail-show--render (&optional keep state)
   "Show this view's messages, point on the message KEEP, else where it was
@@ -291,7 +288,7 @@ Commit STATE and text together.  Return non-nil when drawn, nil if
 this view has changed mail or is already drawing.  In the latter
 case, refresh it once the drawing finishes."
   (if romacs-mail-show--rendering
-      (progn (setq romacs-mail-show--pending-refresh (or romacs-mail-show--pending-refresh t)) nil)
+      (progn (setq romacs-mail-show--pending-refresh t) nil)
     (let ((buf (current-buffer)) (of (cons romacs-mail-show--thread-id romacs-mail-show--message-id)))
       (setq-local romacs-mail-show--rendering t)
       (unwind-protect
@@ -346,21 +343,21 @@ stay where they were in their own message while it is there."
   "Mark only the unread mail in MSGS read, leaving later arrivals alone."
   (when-let* ((unread (seq-filter (lambda (m) (member "unread" (romacs-mail-message-tags m))) msgs))
               (names (mapcar #'romacs-mail-name unread)))
-    (let ((on-read (and (member romacs-mail-show--message-id names) (romacs-mail-show--tree-op :read))))
-      (romacs-mail-tag-query (romacs-mail-names-terms names) nil '("unread") nil
+    (let* ((except (cdr romacs-mail-tag-visit))
+           (on-read (and (not except) (member romacs-mail-show--message-id names) (romacs-mail-show--tree-op :read))))
+      (romacs-mail-tag-query (romacs-mail-tag-read-terms names except) nil '("unread") nil
                              (and on-read (funcall on-read romacs-mail-show--message-id))))))
 
 (defun romacs-mail-show--auto-open (msgs)
   "Open the HTML of MSGS when that is asked for, unless another mail is chosen."
-  (when-let* ((buf (current-buffer)) (visit romacs-mail-show--visit) (win (get-buffer-window buf)))
+  (when-let* ((buf (current-buffer)) (visit romacs-mail-tag-visit) (win (get-buffer-window buf)))
     (romacs-mail-html-maybe-auto-open
      msgs (lambda (m) (romacs-mail-show--message-data m t))
      (list :buffer buf :window win
-           :valid-p (lambda () (eq visit (buffer-local-value 'romacs-mail-show--visit buf)))))))
+           :valid-p (lambda () (eq visit (buffer-local-value 'romacs-mail-tag-visit buf)))))))
 
 (defun romacs-mail-show--asks ()
-  "What `show' is asked for: this view's message, or its thread by those it
-knows to be in it, some of which can be gone."
+  "Request this message or the thread by its known members."
   (if romacs-mail-show--message-id
       (romacs-agent-rpc-object "message" romacs-mail-show--message-id)
     (let ((names (delete-dups `(,romacs-mail-show--thread-id
@@ -369,17 +366,20 @@ knows to be in it, some of which can be gone."
       (romacs-agent-rpc-object "thread" (if (cdr names) (vconcat names) (car names))))))
 
 (defun romacs-mail-show--fetch (&optional mark-read)
-  "Read this view's mail asynchronously, then show it.
-When MARK-READ is non-nil, remove `unread' if any message shown is unread."
-  (when mark-read (setq romacs-mail-show--visit (cons romacs-mail-show--thread-id romacs-mail-show--message-id)))
-  (romacs-mail-view-request
-   "show" (romacs-mail-show--asks)
-   (lambda (result err)
-     (let ((msgs (and (hash-table-p result) (append (gethash "messages" result) nil))))
-       (romacs-mail-show--take msgs (or err (unless msgs (romacs-mail--error "not_found" "no messages"))) mark-read)))))
+  "Ask for this view's mail.  MARK-READ begins a visit that a refresh can finish."
+  (when mark-read (setq romacs-mail-tag-visit (list 'read)))
+  (let ((visit romacs-mail-tag-visit))
+    (romacs-mail-view-request
+     "show" (romacs-mail-show--asks)
+     (lambda (result err)
+       (let* ((msgs (and (hash-table-p result) (append (gethash "messages" result) nil)))
+              (error (or err (unless msgs (romacs-mail--error "not_found" "no messages")))))
+         (unwind-protect
+             (romacs-mail-show--take msgs error visit)
+           (when (and visit (or error (not romacs-mail-show--rendering))) (romacs-mail-tag-end-visit visit))))))))
 
-(defun romacs-mail-show--take (msgs err mark-read)
-  "Show MSGS, a reply, or say ERR.  MARK-READ is `romacs-mail-show--fetch''s."
+(defun romacs-mail-show--take (msgs err visit)
+  "Show MSGS or report ERR.  Finish VISIT once, even if a refresh answered first."
   (let ((how (when-let* ((recipe (romacs-desktop-view-recipe)))
                (romacs-mail-desktop-now (cdr recipe) (mapcar #'romacs-mail-name msgs)))))
     (when how (romacs-mail-point-reset (plist-get how :row)))
@@ -391,14 +391,13 @@ When MARK-READ is non-nil, remove `unread' if any message shown is unread."
       (when how (romacs-mail-desktop-goto how))
       (romacs-desktop-view-settle)
       (romacs-mail-rename-for-subject "*romacs-mail-message:" "Message" (gethash "subject" (car msgs)))
-      (when mark-read
+      (when (and (car visit) (eq visit romacs-mail-tag-visit))
+        (setcar visit nil)
         (romacs-mail-show--mark-read msgs)
-        (romacs-mail-show--auto-open msgs)))
-     ((and mark-read romacs-mail-show--rendering) (setq romacs-mail-show--pending-refresh 'read)))))
+        (when (eq visit romacs-mail-tag-visit) (romacs-mail-show--auto-open msgs)))))))
 
 (defun romacs-mail-show--on-changed (params)
-  "Refresh open thread buffers whose thread number is in `changed' PARAMS,
-all when it names none, and those whose mail was not found until now."
+  "Refresh the threads named in PARAMS, or all if none are named."
   (let ((ids (append (and (hash-table-p params) (gethash "threads" params)) nil)))
     (dolist (buf (buffer-list))
       (with-current-buffer buf

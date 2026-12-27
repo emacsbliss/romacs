@@ -30,7 +30,7 @@ RELAY_ONLY = {
 }
 
 # A restart ends the server (restart workflow).  Attaching needs a chat
-# and dev-check needs a source tree (romacs-agent-attach-tests.el and
+# and romacs_dev_check needs a source tree (romacs-agent-attach-tests.el and
 # romacs-mcp-dev-tests.el).  The relay also exercises their refusals.
 ELSEWHERE = {'romacs_restart_request', 'romacs_restart', 'romacs_attach', 'romacs_dev_check', *RELAY_ONLY}
 
