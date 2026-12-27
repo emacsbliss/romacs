@@ -130,7 +130,7 @@ list is shown."
 
 (defun romacs-mail-search--fit ()
   "Draw what is as wide as this list's windows are, or as large: its field, what
-is said without rows and, for other columns than they are cut to, its rows."
+is said without rows and, when they are cut to other columns, its rows."
   (romacs-mail-search--draw-field)
   (when (or (romacs-mail-search--none-p) (and romacs-mail-search--source (romacs-mail-search--fit-columns)))
     (romacs-list-rows-redraw)))
@@ -603,12 +603,13 @@ persists in the image, as `romacs-option-save' does."
 
 (put 'romacs-mail-search-mode 'romacs-mail-keep-index-open t)
 (add-hook 'romacs-mail-search-mode-hook #'romacs-mail-find-disable-hl-line)
-(defvar-local romacs-mail-search--fitted nil "The columns the rows were last cut to.")
+(defvar-local romacs-mail-search--fitted nil "What the rows were last cut to, as `romacs-mail-find-buffer-metrics' has it.")
 (defun romacs-mail-search--fit-columns ()
-  "Note the columns this list has for its rows; non-nil when these changed."
-  (let ((columns (romacs-list-columns (current-buffer))))
-    (unless (eql columns romacs-mail-search--fitted)
-      (setq romacs-mail-search--fitted columns) t)))
+  "Note the columns this list has for its rows, and their pixels, which change
+alone as its text is zoomed; non-nil when either did."
+  (let ((metrics (romacs-mail-find-buffer-metrics (current-buffer))))
+    (unless (equal metrics romacs-mail-search--fitted)
+      (setq romacs-mail-search--fitted metrics) t)))
 (defun romacs-mail-search--resized (window)
   "Fit the list in WINDOW, whose size changed, to what that has now."
   (with-current-buffer (window-buffer window)

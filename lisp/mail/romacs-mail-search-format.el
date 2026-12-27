@@ -80,7 +80,7 @@ highlighted excerpt.  Narrow rows give up tags and count for that excerpt."
          (title (romacs-mail-search--subject-and-hit
                  (romacs-mail-find-subject subject unread-p) total text budget narrow char-px))
          (body (concat author (propertize " " 'display `(space :align-to ,(romacs-mail-find-align column char-px))) title
-                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips-w char-px)) chips))
+                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips char-px)) chips))
          (state (romacs-ui-state-slots
                  (list (and unread-p (romacs-mail-glyph 'unread 'romacs-mail-unread-mark))
                        (romacs-mail-find-secondary-mark tags attach))))
