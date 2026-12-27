@@ -28,14 +28,10 @@
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 (declare-function romacs-mail-tree "romacs-mail-tree" (thread-id &optional query))
 
-(defvar-local romacs-mail-show--thread-id nil
-  "Name of a mail in the thread this buffer is of.")
-(defvar-local romacs-mail-show--number nil
-  "The index's number for that thread, by which `changed' events name it.")
-(defvar-local romacs-mail-show--messages nil
-  "List of message hash tables currently displayed, oldest first.")
-(defvar-local romacs-mail-show--message-id nil
-  "Name of the one mail this buffer is of, or nil for a whole thread.")
+(defvar-local romacs-mail-show--thread-id nil "Name of a mail in this thread.")
+(defvar-local romacs-mail-show--number nil "Index number naming the thread in `changed' events.")
+(defvar-local romacs-mail-show--messages nil "Message hash tables displayed, oldest first.")
+(defvar-local romacs-mail-show--message-id nil "Name of the one mail opened, nil for a whole thread.")
 (defvar-local romacs-mail-show--tree nil
   "The tree buffer this message buffer was opened from, or nil.")
 (defvar-local romacs-mail-show--tree-ops nil
@@ -596,23 +592,28 @@ the one opened from a tree.  One message shown is all: its thread is not seen."
   (romacs-mail-show-archive-thread)
   (romacs-mail-show-quit))
 
+(defun romacs-mail-show--compose (fn)
+  "Call FN with the displayed message or the one opening from a tree."
+  (unless (derived-mode-p 'romacs-mail-show-mode) (user-error "No message here"))
+  (require 'romacs-mail-send)
+  (if romacs-mail-show--messages
+      (romacs-mail-with-file (romacs-mail-show--current-message) fn)
+    (romacs-mail--with-message (lambda (msg) (romacs-mail-with-file msg fn)))))
+
 (defun romacs-mail-show-reply ()
   "Reply to the message at point."
   (interactive nil romacs-mail-show-mode)
-  (require 'romacs-mail-send)
-  (romacs-mail-with-file (romacs-mail-show--current-message) #'romacs-mail-reply))
+  (romacs-mail-show--compose #'romacs-mail-reply))
 
 (defun romacs-mail-show-reply-all ()
   "Reply to all recipients of the message at point."
   (interactive nil romacs-mail-show-mode)
-  (require 'romacs-mail-send)
-  (romacs-mail-with-file (romacs-mail-show--current-message) (lambda (msg) (romacs-mail-reply msg t))))
+  (romacs-mail-show--compose (lambda (msg) (romacs-mail-reply msg t))))
 
 (defun romacs-mail-show-forward ()
   "Forward the message at point."
   (interactive nil romacs-mail-show-mode)
-  (require 'romacs-mail-send)
-  (romacs-mail-with-file (romacs-mail-show--current-message) #'romacs-mail-forward))
+  (romacs-mail-show--compose #'romacs-mail-forward))
 
 (defun romacs-mail-html-open (&optional remote-media)
   "Open the message at point's HTML part in `romacs-browser'.
