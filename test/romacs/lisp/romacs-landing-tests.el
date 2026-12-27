@@ -403,6 +403,19 @@
          (dolist (pane panes)
            (should (equal (romacs-landing-tests--scrolled pane) (list (point-min) 0)))))))))
 
+;; Defect: an empty foot under a page that still does not fit, after a zoom.
+(ert-deftest romacs-landing-is-scrolled-by-no-more-than-it-lacks ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let ((high 1000))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing--draw)
+         (setq high (- (cdr (window-text-pixel-size nil (point-min) (point-max))) 2))
+         (dolist (scroll '((9 . 2) (1 . 1)))
+           (set-window-vscroll nil (car scroll) t)
+           (romacs-landing--draw)
+           (should (equal (romacs-landing-tests--scrolled nil) (list (point-min) (cdr scroll))))))))))
+
 ;; Defect: the panorama stays away after a zoom in and out, for which the
 ;; display scrolled to the selected style.
 (ert-deftest romacs-landing-is-at-its-top-again-once-it-fits ()

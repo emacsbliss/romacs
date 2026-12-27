@@ -283,6 +283,14 @@ AIR pixels are over it.  One that is not WHOLE is a fifth lower."
   (set-window-start window (point-min) t)
   (set-window-vscroll window scrolled t))
 
+(defun romacs-landing--settle (window new)
+  "Show the page in WINDOW from its top if all of it fits, or scrolled from there
+by no more than it lacks.  Any other scroll is the user's, but not of a NEW one:
+its first margins had the display scroll."
+  (let ((over (romacs-landing--over window (point-max))))
+    (cond ((or new (= over 0)) (romacs-landing--from-top window 0))
+          ((and (= (window-start window) (point-min)) (> (window-vscroll window t) over)) (romacs-landing--from-top window over)))))
+
 (defun romacs-landing--make-room (window)
   "Scroll WINDOW by the pixels it lacks for the styles, and return how many.
 By lines all of the panorama would be gone.  Where that takes what is selected
@@ -342,10 +350,12 @@ spaced.  What the page shows has no part in it."
   "The sections of the page for ROOM by HEIGHT pixels."
   (let* ((tall (romacs-landing--tall-p height)) (air (romacs-ui-space (if tall 'l 'm)))
          (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer))))))
-         ;; A heading is nearer to what it is of than to what is over it.  A narrow
-         ;; page has more rows, and in a low window less room for that.
-         (apart (if (or tall wide) (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))) (romacs-ui-zoomed 15)))
-         (whole (and tall (or wide (>= height (romacs-ui-zoomed 1210)))))
+         (roomy (>= height (romacs-ui-zoomed 1210)))
+         ;; A heading is nearer to what it is of than to what is over it.  There is
+         ;; less of that for spaced lines, or the more rows of a narrow page.
+         (apart (cond ((or roomy (and wide (not tall))) (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))))
+                      (t (romacs-ui-zoomed (if tall 20 15)))))
+         (whole (and tall (or wide roomy)))
          (apps (append romacs-landing--apps romacs-landing--pins))
          (across (romacs-landing--across room (append apps romacs-landing--tools))))
     (list (romacs-landing--illustration room air whole)
@@ -463,11 +473,7 @@ spaced.  What the page shows has no part in it."
         (setq-local line-spacing (if (romacs-landing--tall-p height) 0.22 0))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
         (unless romacs-landing--end (romacs-landing--run-hook))
-        ;; A window in which all of it fits shows it from its top, and so does a
-        ;; new one, whose first margins had the display scroll.
-        (dolist (window windows)
-          (when (or (not (memq window (car romacs-landing--drawn))) (= (romacs-landing--over window (point-max)) 0))
-            (romacs-landing--from-top window 0)))
+        (dolist (window windows) (romacs-landing--settle window (not (memq window (car romacs-landing--drawn)))))
         (setq romacs-landing--drawn (list windows romacs-editing-style (romacs-key-hint-generation)))))))
 
 (defun romacs-landing--refresh-style (&rest _)
