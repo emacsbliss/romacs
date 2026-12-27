@@ -323,18 +323,61 @@
              (setq high 1300)
              (should-not (equal (picture) low)))))))))
 
-;; Defect: the panorama gone, or the styles out of sight, as they open in a low window.
+(defun romacs-landing-tests--scrolled (window)
+  "The start of WINDOW and the pixels it is scrolled by."
+  (list (window-start window) (window-vscroll window t)))
+
+;; Defects: the panorama gone, or the styles out of sight, as they open in a low
+;; window; another place of the page as they close than before.
 (ert-deftest romacs-landing-scrolls-by-what-the-styles-need ()
   (romacs-landing-tests--visit
    (lambda ()
-     (cl-flet ((scrolled () (list (window-start) (window-vscroll nil t))))
-       (romacs-landing--draw)
-       (romacs-landing-key-style)
-       (let ((over (- (cdr (window-text-pixel-size nil (point-min) romacs-landing--end)) (window-body-height nil t))))
-         (should (> over 0))
-         (should (equal (scrolled) (list (point-min) over))))
-       (romacs-landing-key-style)
-       (should (equal (scrolled) (list (point-min) 0)))))))
+     (romacs-landing--draw)
+     (let ((window (selected-window)) (low (romacs-page--find '(look romacs-landing-core))))
+       (dolist (before (list (list (point-min) 0) (list low 0)))
+         (set-window-point window low)
+         (set-window-start window (car before) t)
+         (romacs-landing-key-style)
+         (let ((over (- (cdr (window-text-pixel-size nil (point-min) romacs-landing--end)) (window-body-height nil t))))
+           (should (> over 0))
+           (should (equal (romacs-landing-tests--scrolled window) (list (point-min) over))))
+         (romacs-landing-key-style)
+         (should (equal (romacs-landing-tests--scrolled window) before))
+         (should (= (window-point window) low)))))))
+
+;; Defect: a page that fits stays scrolled in the pane where the styles were
+;; opened, once another closes them.
+(ert-deftest romacs-landing-is-at-its-top-again-in-every-pane ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let* ((panes (list (selected-window) (split-window-right))) (high 1000))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing--draw)
+         (setq high (cdr (window-text-pixel-size nil (point-min) (point-max))))
+         (romacs-landing-key-style)
+         (should (> (window-vscroll (car panes) t) 0))
+         (select-window (cadr panes))
+         (romacs-landing-key-style)
+         (dolist (pane panes)
+           (should (equal (romacs-landing-tests--scrolled pane) (list (point-min) 0)))))))))
+
+;; Defect: the panorama stays away after a zoom in and out, for which the
+;; display scrolled to the selected style.
+(ert-deftest romacs-landing-is-at-its-top-again-once-it-fits ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (let ((high 1000))
+       (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) high)))
+         (romacs-landing-key-style)
+         (setq high 10)
+         (romacs-landing--draw)
+         (let ((scrolled (list (romacs-page--find '(open romacs-agent-start)) 0)))
+           (set-window-start nil (car scrolled) t)
+           (romacs-landing--draw)
+           (should (equal (romacs-landing-tests--scrolled nil) scrolled)))
+         (setq high 1000)
+         (romacs-landing--draw)
+         (should (equal (romacs-landing-tests--scrolled nil) (list (point-min) 0))))))))
 
 ;; Defect: a key cut off with the end of a long name.
 (ert-deftest romacs-landing-keeps-the-key-of-a-long-name-whole ()
