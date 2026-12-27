@@ -19,7 +19,7 @@ use romacs_display_protocol::frame_glyphs::BoxLight;
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
-use romacs_layout_input::{FaceHandle, Inlined, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, Inlined, PointPlace, Publication, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
 
 /// What a layout works with beside its snapshot: the lines kept, the
 /// faces realised, and the fonts.
@@ -115,9 +115,12 @@ impl<'a> Pass<'a> {
         while self.seen.len() <= n {
             if !self.lines.next(&mut self.view, &mut self.table, kept.faces, kept.fonts)? { return Ok(None); }
             let seen = see(&self.view, self.snapshot, &mut self.slots, kept)?;
-            // A retained frame can get equal text in a new publication.
-            // A cursor miss must bind that publication too.
-            if (seen.start..=seen.end).contains(&self.snapshot.point_byte) {
+            // Remember a visible tail only if this window start has no
+            // hint. Crossing a blank line must not evict the paragraph.
+            if (seen.start..=seen.end).contains(&self.snapshot.point_byte)
+                || self.seen.is_empty() && seen.end - seen.start >= Publication::MIN
+                    && kept.cache.published(self.snapshot).is_none_or(|hit| hit.window_start != self.snapshot.start_byte)
+            {
                 kept.cache.publish(self.snapshot, seen.key, self.from, seen.start..seen.end, &self.view.indexes);
             }
             self.seen.push(seen);
