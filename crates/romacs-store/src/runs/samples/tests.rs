@@ -124,6 +124,33 @@ fn distant_edits_and_replacing_the_first_representative_repair_local_paths() {
 }
 
 #[test]
+fn live_snapshots_leave_room_to_scroll_a_new_buffer() {
+    let mut cache = Samples::default();
+    let mut history = Vec::new();
+    let mut runs = striped(4096);
+    for i in 0..4096 {
+        let start = (i * 37 % 4096) * 128;
+        runs.put_props(start..start + 8, &[(FACE, V::N(2), Typed::None)]);
+        history.push(runs.clone());
+        assert!(cache.in_range(&runs, 0..runs.len(), KEYS, &mut 8192).is_some());
+        assert!(cache.0.as_ref().unwrap().len() <= super::MAX_ENTRIES);
+    }
+
+    let page = striped(32_768);
+    let len = page.len();
+    assert!(cache.in_range(&page, 0..len, KEYS, &mut 32_768).is_some());
+    for at in 1..10 {
+        let range = at * 37..len - at * 19;
+        assert!(cache.in_range(&page, range, KEYS, &mut 1024).is_some());
+    }
+
+    drop((history, runs, page));
+    let next = striped(32_768);
+    assert!(cache.in_range(&next, 0..next.len(), KEYS, &mut 32_768).is_some());
+    assert!(cache.0.as_ref().unwrap().values().all(|entry| entry.branch.is_live()));
+}
+
+#[test]
 fn shared_readers_can_fill_the_same_proof_during_a_copy_on_write() {
     use std::sync::Barrier;
     let mut cache = Samples::default();

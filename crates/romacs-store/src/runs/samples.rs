@@ -22,17 +22,21 @@ struct Entry<V> {
 
 type Entries<V> = FxHashMap<usize, Entry<V>>;
 
-// A snapshot can keep even a superseded path alive. Make room for a
-// batch, preferring small branches that cost little to sample again.
+// Snapshots can keep every entry alive. Taking a prefix on each sweep
+// packs the far end of the table with old entries and starves new buffers.
+// Spread the excess over the entire traversal, one removal per full share.
 fn prune<V>(cache: &mut Entries<V>) {
     cache.retain(|_, entry| entry.branch.is_live());
+    let live = cache.len();
     let target = MAX_ENTRIES * 7 / 8;
-    // Don't protect large branches indefinitely. With many snapshots,
-    // old paths alone can fill the cache.
-    let excess = cache.len().saturating_sub(target);
-    cache.extract_if(|_, entry| entry.branch.count() < 5 * MIN_RUNS).take(excess).for_each(drop);
-    let remaining = cache.len().saturating_sub(target);
-    cache.extract_if(|_, _| true).take(remaining).for_each(drop);
+    if live <= target { return; }
+    let mut due = 0;
+    cache.retain(|_, _| {
+        due += live - target;
+        if due < live { return true; }
+        due -= live;
+        false
+    });
 }
 
 /// Disposable evidence for a reader of property runs. Neither a mapped

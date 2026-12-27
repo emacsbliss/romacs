@@ -22,10 +22,6 @@ pub(crate) struct WeakBranch<T: Summarized>(Weak<Node<T>>);
 impl<T: Summarized> WeakBranch<T> {
     pub(crate) fn is_live(&self) -> bool { self.0.strong_count() != 0 }
 
-    pub(crate) fn count(&self) -> usize {
-        self.0.upgrade().map_or(0, |node| node.count)
-    }
-
     pub(crate) fn visit(&self, visit: impl FnOnce(Branch<'_, T>) -> Option<()>) -> Option<()> {
         visit(Branch(&self.0.upgrade()?))
     }
