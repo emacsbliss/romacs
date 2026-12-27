@@ -189,6 +189,20 @@ static Length iterator_end_position(Iterator *self) {
   }
 }
 
+static uint32_t iterator_start_byte(const Iterator *self) {
+  const TreeCursorEntry *entry = array_back(&self->cursor.stack);
+  uint32_t result = entry->position.bytes;
+  if (!self->in_padding) result += ts_subtree_padding(*entry->subtree).bytes;
+  return result;
+}
+
+static uint32_t iterator_end_byte(const Iterator *self) {
+  const TreeCursorEntry *entry = array_back(&self->cursor.stack);
+  uint32_t result = entry->position.bytes + ts_subtree_padding(*entry->subtree).bytes;
+  if (!self->in_padding) result += ts_subtree_size(*entry->subtree).bytes;
+  return result;
+}
+
 static bool iterator_tree_is_visible(const Iterator *self) {
   TreeCursorEntry entry = *array_back(&self->cursor.stack);
   if (ts_subtree_visible(*entry.subtree)) return true;
@@ -339,6 +353,25 @@ static void iterator_advance(Iterator *self) {
   }
 }
 
+// Ascends both iterators through each parent that both trees share at the same position.
+static void iterator_ascend_shared(Iterator *old_iter, Iterator *new_iter) {
+  if (old_iter->in_padding || new_iter->in_padding) return;
+  for (;;) {
+    uint32_t old_size = old_iter->cursor.stack.size, new_size = new_iter->cursor.stack.size;
+    if (old_size < 2 || new_size < 2) return;
+    // A stack runs from the root to the iterator's node, so the parent is second from the top.
+    const TreeCursorEntry *old_parent = array_get(&old_iter->cursor.stack, old_size - 2);
+    const TreeCursorEntry *new_parent = array_get(&new_iter->cursor.stack, new_size - 2);
+    // Parents are never inline, so equal pointers mean the same node.
+    if (
+      old_parent->subtree->ptr != new_parent->subtree->ptr ||
+      old_parent->position.bytes != new_parent->position.bytes
+    ) return;
+    iterator_ascend(old_iter);
+    iterator_ascend(new_iter);
+  }
+}
+
 typedef enum {
   IteratorDiffers,
   IteratorMayDiffer,
@@ -381,6 +414,9 @@ static IteratorComparison iterator_compare(
     new_state == TS_TREE_STATE_NONE ||
     ((old_state == ERROR_STATE) != (new_state == ERROR_STATE)) ||
     old_error_cost != new_error_cost ||
+    // Error recovery isn't local, so a rebuilt subtree containing an error can differ inside even
+    // when its summary matches.
+    (old_error_cost > 0 && old_tree.ptr != new_tree.ptr) ||
     old_has_external_tokens != new_has_external_tokens ||
     ts_subtree_has_changes(old_tree) ||
     (
@@ -458,11 +494,24 @@ unsigned ts_subtree_get_changed_ranges(
       comparison = IteratorMayDiffer;
     }
 
+    // A match only shows that a whole subtree is unchanged. Partway through one, after ascending
+    // past a change inside it, its remaining children can still differ.
+    if (
+      comparison == IteratorMatches &&
+      (
+        (!old_iter.in_padding && iterator_start_byte(&old_iter) < position.bytes) ||
+        (!new_iter.in_padding && iterator_start_byte(&new_iter) < position.bytes)
+      )
+    ) {
+      comparison = IteratorMayDiffer;
+    }
+
     bool is_changed = false;
     switch (comparison) {
       // If the subtrees are definitely identical, move to the end
       // of both subtrees.
       case IteratorMatches:
+        iterator_ascend_shared(&old_iter, &new_iter);
         next_position = iterator_end_position(&old_iter);
         break;
 
