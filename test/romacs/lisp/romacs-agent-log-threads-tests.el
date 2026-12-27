@@ -39,18 +39,19 @@
         ;; The one that asks, those that failed, then the others, each as they
         ;; started; what is done and what has no room is counted.
         (should (equal (lines (append open failed (list asks) rest) 50)
-                       (append '("Threads 13 1 waiting on you" "◆ last Asks you" "✗ broke Failed" "✗ late Failed")
+                       (append '("Threads 13" "◆ last Asks you" "✗ broke Failed" "✗ late Failed")
                                (mapcar (lambda (i) (format "~ t%d" i)) (number-sequence 9 5 -1))
                                '("5 more: 4 working, 1 done"))))
+        (should (equal (last (lines open 50)) '("1 more working")))
         ;; One that waits for something is not at work; none is said to be.
         (should (equal (last (lines (append (mapcar (lambda (row) (plist-put (copy-sequence row) :key 'limited)) open) rest) 50))
                        '("2 more: 1 held up, 1 done")))
         ;; What has not ended can stand before what failed.
         (should (equal (lines (list asks (car failed) (car rest)) 50)
-                       '("Threads 3 1 waiting on you" "◆ last Asks you" "✗ late Failed" "1 more: 1 done")))
+                       '("Threads 3" "◆ last Asks you" "✗ late Failed" "1 more done")))
         ;; None that needs the user is only counted: the failed say so there.
         (should (equal (last (lines (append failed (mapcar (lambda (row) (plist-put (copy-sequence row) :key 'approval)) (append open (list asks)))) 50) 2)
-                       '("◆ last Needs approval" "2 more: 2 failed")))
+                       '("◆ last Needs approval" "2 more failed")))
         ;; All ended, those that failed stay until the user writes again.
         (should (equal (lines (append failed rest) 50) '("Threads 3 1 done" "✗ broke Failed" "✗ late Failed")))
         (should (equal (lines failed 50) '("Threads 2" "✗ broke Failed" "✗ late Failed")))
@@ -61,7 +62,7 @@
           (dolist (old (list (car failed) (car rest)))
             (should-not (romacs-agent-log-threads-change threads old (plist-put (copy-sequence old) :title "new")))))
         ;; No one knows when the round began: what goes on is known all the same.
-        (should (equal (lines (append failed (list asks)) nil) '("Threads 1 1 waiting on you" "◆ last Asks you")))))))
+        (should (equal (lines (append failed (list asks)) nil) '("Threads 1" "◆ last Asks you")))))))
 
 (ert-deftest romacs-agent-log-threads-keep-what-is-settled-or-at-its-limit ()
   (cl-letf (((symbol-function 'romacs-working-mark) (lambda (&rest _) "~"))
@@ -81,7 +82,7 @@
 (ert-deftest romacs-agent-log-threads-end-their-line-in-its-state ()
   "Every state ends at the edge and a title has the room before it, all of
 it while the thread works, which its mark alone says."
-  (pcase-dolist (`(,width ,working ,quiet ,asks ,limited) '((80 35 35 35 35) (41 35 31 22 31) (38 35 28 19 28) (24 21 14 8 14)))
+  (pcase-dolist (`(,width ,working ,quiet ,asks ,limited) '((80 35 35 35 35) (41 35 30 21 30) (38 35 27 18 27) (24 21 13 8 13)))
     (dolist (state '(working quiet approval limited))
       (cl-letf* (((symbol-function 'romacs-working-mark-silent-p) (lambda (_) (eq state 'quiet)))
                  (row (romacs-agent-log-threads-tests--row (make-string 35 ?t) (if (eq state 'quiet) 'working state)
@@ -157,7 +158,7 @@ until the user writes again; the menu's digits have that order too."
                   (titles () (mapcar (lambda (line) (nth 1 (split-string line))) offered)))
           (show)
           (should (equal (romacs-agent-menu--workers) '("asks" "broke" "first" "second")))
-          (dolist (line '("Threads  5" "1 more: 1 done"))
+          (dolist (line '("Threads  5" "1 more done"))
             (setq offered nil)
             (open-at line)
             (should (equal (titles) '("asks" "broke" "first" "second" "ended"))))
@@ -169,7 +170,8 @@ until the user writes again; the menu's digits have that order too."
                       ((symbol-function 'romacs-agent--revoke) #'ignore))
               (romacs-agent-stop child)))
           (show)
-          (open-at "2 more: 2 done")
+          (setq offered nil)
+          (open-at "2 more done")
           (should (equal (titles) '("asks" "broke" "first" "second" "ended")))
           (remhash "broke" romacs-agent--sessions)
           (dolist (id '("first" "asks"))

@@ -108,7 +108,7 @@
                   collect (substring head 0 end) into rows
                   do (setq rest (string-trim-left (substring rest end)))
                   finally return (append rows (list (romacs-truncate-words rest width))))))
-    (concat (propertize "Current task" 'face 'romacs-ui-rule-label) "\n"
+    (concat (propertize "Current task" 'face 'romacs-ui-section-heading) "\n"
             (propertize (string-join lines "\n") 'face 'romacs-ui-muted 'help-echo objective))))
 
 (defun romacs-agent-log-sides--view (_window room)

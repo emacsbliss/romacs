@@ -153,10 +153,9 @@ changes all the time.")
 
 (defun romacs-agent-log-activity--card (group)
   "The card shared by the heading and rows of GROUP, if live."
-  (pcase group
-    ('Threads (unless (romacs-agent-log-threads-over-p romacs-agent-log-activity--threads)
-                'romacs-agent-threads))
-    ('Subagents 'romacs-agent-subagents)))
+  (when (or (eq group 'Subagents)
+            (and (eq group 'Threads) (not (romacs-agent-log-threads-over-p romacs-agent-log-activity--threads))))
+    'romacs-agent-workers))
 
 (defun romacs-agent-log-activity--pad ()
   "Keep a smaller inset when the chat has barely twenty columns for text."
@@ -289,10 +288,25 @@ stands for the draft and its cursor."
   (and romacs-agent-log--input (>= (point) romacs-agent-log--input)
        (fboundp 'romacs-agent-composer-pill-p) (romacs-agent-composer-pill-p (current-buffer))))
 
+(defun romacs-agent-log-activity--cross-heading ()
+  "Step past the inner heading only between two adjacent worker rows."
+  (when-let* ((romacs-agent-log-activity--on)
+              ((memq this-command '(next-line previous-line)))
+              ((not (or current-prefix-arg (romacs-agent-log-activity--marking-p))))
+              (romacs-agent-log-activity--nodes)
+              (heading (gethash 'Subagents romacs-agent-log-activity--nodes))
+              ((= (pos-bol) (ewoc-location heading)))
+              ((romacs-agent-log-activity--card 'Threads))
+              (title (save-excursion
+                       (forward-line (if (eq this-command 'next-line) 1 -1))
+                       (romacs-agent-log-activity--title-at (point)))))
+    (goto-char title)))
+
 (defun romacs-agent-log-activity--rest ()
   "Rest point on the title of a worker that a key brought it to, clear of
 its mark.  A click leaves it where it was made, a search on what it found,
 and a selection where it ends."
+  (romacs-agent-log-activity--cross-heading)
   (let* ((id (romacs-agent-log-activity--at-point))
          (bare (or (null id) (romacs-agent-log-activity--marking-p)))
          (shown (and bare (not (romacs-agent-log-activity--on-pill-p)))))
@@ -322,7 +336,9 @@ says where point is: what no command changed, the hook after each does not."
 (defun romacs-agent-log-activity-cursor-setup ()
   "Keep this chat's cursor hidden where something else says where point is:
 a worker's row, a hidden draft's pill."
-  (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
+  ;; Settle on the title before the list highlights the row, even when
+  ;; the composer installed this hook before the activity opened.
+  (add-hook 'post-command-hook #'romacs-agent-log-activity--rest -10 t)
   (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t))
 
 (defun romacs-agent-log-activity--row-at-point (focused &optional _window)
@@ -330,7 +346,8 @@ a worker's row, a hidden draft's pill."
 unless FOCUSED."
   (when-let* ((id (romacs-agent-log-activity--at-point)))
     (list (pos-bol) (1+ (pos-eol))
-          (romacs-ui-band id (if focused (romacs-ui-selected-face) 'romacs-ui-surface-selected-unfocused)))))
+          (if focused (romacs-ui-row-box id (romacs-ui-selected-face) :edge t)
+            (romacs-ui-band id 'romacs-ui-surface-selected-unfocused)))))
 
 (defun romacs-agent-log-activity--untrack ()
   "Remove the current buffer from tracked active-activity buffers."
@@ -486,7 +503,8 @@ Dead or stale entries are pruned."
 
 (defun romacs-agent-log-activity--title (title rows)
   "Sealed heading of TITLE, for ROWS."
-  (romacs-agent-log-activity--field title (romacs-agent-log-threads-heading (symbol-name title) (length rows))))
+  (romacs-agent-log-activity--field
+   title (romacs-agent-log-threads-heading (symbol-name title) (length rows) (eq title 'Commands))))
 
 ;;; What it says, as entries: (KEY TEXT ROW) each
 
@@ -535,14 +553,13 @@ The view opens at AT for its first entry."
         (setq node (romacs-agent-log-activity--put ewoc node key text row))))))
 
 (defun romacs-agent-log-activity--part ()
-  "Have one blank line between each two sections, and close the view when it
-has none."
+  "Keep the live card together, separate other sections and close an empty view."
   (when-let* ((ewoc (car romacs-agent-log-activity--view)))
     (let ((above nil))
       (dolist (title '(Threads Subagents Commands))
         (let* ((key (cons 'gap title)) (gap (gethash key romacs-agent-log-activity--nodes))
                (node (gethash title romacs-agent-log-activity--nodes)))
-          (if (and node above)
+          (if (and node above (not (and (eq title 'Subagents) (romacs-agent-log-activity--card 'Threads))))
               (unless gap (romacs-agent-log-activity--put ewoc node key (romacs-agent-log--separator-field "\n")))
             (when gap (romacs-agent-log-activity--remove ewoc gap)))
           (when node (setq above t)))))

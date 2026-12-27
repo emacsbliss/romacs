@@ -144,18 +144,20 @@ something."
   (or (plist-get row :title) "Delegated thread"))
 
 (defun romacs-agent-log-threads--line-room (width)
-  "The columns a title and a state share on a line WIDTH columns wide: two
-are free between them."
-  (max 2 (- width romacs-agent-log-threads--title-column 2)))
+  "Room for title and state in WIDTH, leaving three columns between them
+where both can keep their minimum width."
+  (max 2 (- width romacs-agent-log-threads--title-column (if (> width 20) 3 2))))
 
 (defun romacs-agent-log-threads--stand-in ()
   "The room before a line's words that has no mark."
   (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column)))
 
-(defun romacs-agent-log-threads-heading (title count &optional meta)
-  "The heading of the section TITLE of COUNT rows, META at its right edge."
-  (concat (romacs-agent-log-threads--stand-in) (propertize title 'face 'romacs-ui-muted)
-          " " (romacs-ui-tag (number-to-string count) :look 'muted) " " (romacs-ui-rule :align-to 'right :meta meta) "\n"))
+(defun romacs-agent-log-threads-heading (title count separate &optional meta)
+  "Label COUNT rows with TITLE.  A SEPARATE section keeps its rule and META."
+  (concat (and separate (romacs-agent-log-threads--stand-in))
+          (propertize title 'face (if separate 'romacs-ui-muted 'romacs-ui-section-heading))
+          " " (romacs-ui-tag (number-to-string count) :look 'muted)
+          (and separate (concat " " (romacs-ui-rule :align-to 'right :meta meta))) "\n"))
 
 (defun romacs-agent-log-threads-row (mark title state kept width)
   "A worker's line WIDTH columns wide: MARK, two columns, TITLE, and STATE
@@ -282,15 +284,15 @@ a new one.  `moved' when that changes which rows there are or their order,
 ;;; What is said of all of them
 
 (defun romacs-agent-log-threads-head (threads)
-  "The heading of THREADS: how many, and who waits or how they ended."
-  (let ((total (romacs-agent-log-threads-total threads)) (asking (romacs-agent-log-threads-count threads 'asks))
+  "Count THREADS and say how the round ended.  Every request has its own row."
+  (let ((total (romacs-agent-log-threads-total threads))
+        (over (romacs-agent-log-threads-over-p threads))
         (done (romacs-agent-log-threads-count threads 'done)))
     (romacs-agent-log-threads-heading
-     "Threads" total
-     (cond ((> asking 0) (propertize (format "%d waiting on you" asking) 'face 'romacs-working-waiting))
-           ((not (romacs-agent-log-threads-over-p threads)) nil)
-           ((= done total) "all done")
-           ((> done 0) (format "%d done" done))))))
+     "Threads" total over
+     (when over
+       (cond ((= done total) "all done")
+             ((> done 0) (format "%d done" done)))))))
 
 (defun romacs-agent-log-threads--hidden (threads)
   "How many of THREADS without a row there are of each kind, as (KIND . N).
@@ -304,15 +306,16 @@ Once all ended the first line counts those that are done."
 (defun romacs-agent-log-threads-more (threads width)
   "The last line of THREADS, WIDTH columns wide, for those without a row:
 how many of each kind, nil for none.  Those that wait for something else
-are held up: the first line has who waits for the user."
+are held up.  Those who need the user always have a row."
   (when-let* ((hidden (romacs-agent-log-threads--hidden threads)))
-    (let ((line (romacs-agent-log-threads-clip
-                 (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
-                         (mapconcat (pcase-lambda (`(,kind . ,n))
-                                      (let ((words (format "%d %s" n (if (eq kind 'waiting) "held up" kind))))
-                                        (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
-                                    hidden ", "))
-                 (max 1 (- width romacs-agent-log-threads--title-column)))))
+    (let* ((mixed (cdr hidden))
+           (counts (mapconcat (pcase-lambda (`(,kind . ,n))
+                                (let ((words (format (if mixed "%d %s" "%d more %s") n (if (eq kind 'waiting) "held up" kind))))
+                                  (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
+                              hidden ", "))
+           (line (romacs-agent-log-threads-clip
+                  (concat (and mixed (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))) counts)
+                  (max 1 (- width romacs-agent-log-threads--title-column)))))
       (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
       (concat (romacs-agent-log-threads--stand-in) line "\n"))))
 
