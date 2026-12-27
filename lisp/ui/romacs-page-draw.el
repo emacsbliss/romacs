@@ -216,8 +216,10 @@ rest, and the light at its edge is not to be the only sign."
 (defun romacs-page--card (item)
   "ITEM as a card: its text over its note, each as much as its place has room
 for."
-  (let ((text (concat (romacs-page--title item 'strong) (propertize " " 'romacs-tile-break t) (romacs-page--note (romacs-page--far item)) "\n")))
-    (romacs-ui-on-block (romacs-page--live text (romacs-page--told item)) (romacs-ui-tile (romacs-page-item-id item) 'card))))
+  (let ((progress (romacs-page-item-progress item))
+        (text (concat (romacs-page--title item 'strong) (propertize " " 'romacs-tile-break t) (romacs-page--note (romacs-page--far item)) "\n")))
+    (romacs-ui-on-block (romacs-page--live text (romacs-page--told item))
+                        (romacs-ui-tile (romacs-page-item-id item) 'card nil (and progress (cons 'romacs-ui-accent progress))))))
 
 (defun romacs-page--link (item)
   "ITEM as a link, its note after its text.

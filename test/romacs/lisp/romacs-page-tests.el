@@ -114,6 +114,18 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go "C-a") '(links 1)))
       (should (equal (go "C-a") '(links 1))))))
 
+(ert-deftest romacs-page-card-keeps-its-progress-when-selected ()
+  (romacs-page-tests--with (list (romacs-page-tests--tiles 'cards '(1 "Book" 0.42) '(2 "Film")))
+    (dolist (id '(1 2))
+      (let* ((at (romacs-page-goto 'cards id))
+             (resting (car (last (get-text-property at 'romacs-block))))
+             (selected (seq-some (lambda (overlay) (overlay-get overlay 'romacs-block)) (overlays-at at))))
+        (should (eq (plist-get (cdr selected) :motion) 'selection))
+        (dolist (box (list resting selected))
+          (if (= id 1)
+              (should (equal (plist-get (cdr box) :rule) '(romacs-ui-accent . 0.42)))
+            (should-not (plist-member (cdr box) :rule))))))))
+
 ;; Defects: a link whose name takes the room of its count; a card that is cut
 ;; and says nowhere what it is; how far it is, only as a light.
 (ert-deftest romacs-page-tiles-say-all-of-what-they-cut ()

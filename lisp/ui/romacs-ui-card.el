@@ -316,10 +316,11 @@ rows, the space beside its text and over and under that, and the one between.")
 boxes have theirs, and what has none has its words there."
   (- (romacs-ui-space 'l) (if (eq kind 'card) 0 (romacs-ui-space (plist-get (alist-get kind romacs-ui-tile-kinds) :sides)))))
 
-(defun romacs-ui-tile (id kind &optional face)
+(defun romacs-ui-tile (id kind &optional face rule)
   "The `romacs-block' of the tile ID of KIND, all of its place, or in FACE the
-one for an overlay over that."
-  (romacs-ui-box :id id :face (or face 'romacs-ui-surface) :edge t :radius (if (eq kind 'card) 10 7) :extent 'tile))
+one for an overlay over that.  RULE lights the lower edge when given."
+  (apply #'romacs-ui-box :id id :face (or face 'romacs-ui-surface) :edge t :radius (if (eq kind 'card) 10 7)
+         :extent 'tile (and rule (list :rule rule))))
 
 ;;;; Rows
 

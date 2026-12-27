@@ -283,7 +283,9 @@ typed in: the keys are that one's."
             (pcase stop
               ('row (romacs-ui-inner-row id face (if focused 'romacs-ui-accent 'romacs-ui-muted)))
               ('only-row (romacs-ui-only-row id face))
-              ((or 'card 'link) (romacs-ui-tile id stop face))
+              ((or 'card 'link)
+               (let ((rule (and (eq stop 'card) (plist-get (cdar (last (get-text-property at 'romacs-block))) :rule))))
+                 (romacs-ui-tile id stop face rule)))
               (_ (romacs-ui-over-chip (car (last (get-text-property at 'romacs-block))) id face)))))))
 
 ;;;; Moving
