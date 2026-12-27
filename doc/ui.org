@@ -875,7 +875,8 @@ page again once its text is zoomed, and shows sections of items:
 - What is selected is the item at point, else the next.  Nothing stores it.
   A row in a card has a fill and a bar at its left, a tile, a chip or an only
   row an outline, all calmer in a window without the focus.
-  Up and down go by the rows a window has.
+  Up and down go by the rows a window has, =C-a= and =C-e= to the first and the
+  last item of a section, as to the one that says how many more there are.
 - A command types in the page's field with =romacs-ui-field-read=
   (=lisp/ui/romacs-ui-field-read.el=), once =romacs-ui-field-reach= says there is
   one: a minibuffer over the field, drawn as it is, with its candidates under
