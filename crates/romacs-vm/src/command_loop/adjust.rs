@@ -73,11 +73,17 @@ pub(super) fn after_command(cx: &mut Leaf<'_>, buffer: Value, tick: Value, old: 
     let old = old.as_integer().map_err(Fault::Error)?;
     let positions @ [point, _, _] = cx.point_positions()?;
     if point == old { return Ok(()); }
+    // Keep the insertion point chosen by typing and its hooks, even when
+    // fontification hides a paired delimiter. Modes can remap self-insert.
+    let vm = cx.vm_mut();
+    let modified = step::modified_tick(vm)? != tick;
+    if modified && get(vm, Known::ThisOriginalCommand) == vm.known_symbol(Known::SelfInsertCommand) {
+        return Ok(());
+    }
     let Some(run) = cx.quittable(|cx| hidden(cx, buffer, window, key, positions))? else { return Ok(()) };
     let display = cx.known_symbol(Known::Display);
     let spec = cx.vm_mut().get_char_property_values(position(run.start)?, display, window).map_err(Fault::Error)?;
     if cx.display_replaces(spec) { return Ok(()); }
-    let modified = step::modified_tick(cx.vm_mut())? != tick;
     let target = run.landing(cx, window, positions, old, modified)?;
     if target != point { cx.goto_char_position(target)?; }
     Ok(())
