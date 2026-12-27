@@ -2,7 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Numbered JSON files are the journal.  Linking the complete file into
+;; Numbered Org files are the journal.  Linking the complete file into
 ;; place publishes a record.  The SQLite transaction serializes publishers
 ;; and indexes a contiguous prefix.  After an interrupted commit, the next
 ;; writer imports the tail before deciding whether a request is a retry.
@@ -11,6 +11,8 @@
 
 (require 'parse-time)
 (require 'romacs-agent-project)
+(require 'romacs-agent-research-org)
+(require 'romacs-agent-research-project)
 
 (defun romacs-agent-research-store--project (cwd)
   (let ((project (and (stringp cwd) (file-name-absolute-p cwd)
@@ -33,11 +35,22 @@
     (user-error "Research %s must be nonblank UTF-8 up to %d bytes" field limit))
   (substring-no-properties value))
 
+(defun romacs-agent-research-store--check-request-id (key)
+  (let ((case-fold-search nil))
+    (unless (and (stringp key) (<= 1 (length key) 128)
+                 (string-match-p "\\`[-A-Za-z0-9._:]+\\'" key))
+      (user-error "Invalid research request ID"))))
+
+(defun romacs-agent-research-store--automatic-id (seq)
+  "Reserve a namespace outside caller keys for the locked journal sequence."
+  (format "/%d" seq))
+
 (defun romacs-agent-research-store--entry (project seq session harness time fields)
   "Build the same entry for a request or a replay of FIELDS."
   (let ((kind (plist-get fields :kind))
         (text (romacs-agent-research-store--string (plist-get fields :text) "text" 16384))
         (evidence (romacs-agent-research-store--string (plist-get fields :evidence) "evidence" 16384))
+        (key (or (plist-get fields :requestId) (romacs-agent-research-store--automatic-id seq)))
         (prior (plist-get fields :supersedes))
         (case-fold-search nil))
     (unless (member kind '("finding" "decision" "failure"))
@@ -45,21 +58,23 @@
     (when (and (plist-member fields :supersedes)
                (not (and (stringp prior) (string-match-p "\\`[0-9a-f]\\{64\\}\\'" prior))))
       (user-error "Invalid research correction ID"))
-    (let* ((body (vector project kind text evidence (or prior :null)))
-           (id (secure-hash 'sha256 (json-serialize body))))
-      (append (list :version 1 :project project :seq seq :id id
-                    :kind kind :text text :evidence evidence
-                    :session (romacs-agent-research-store--string session "session" 128)
-                    :harness (romacs-agent-research-store--string harness "harness" 128)
-                    :time time)
-              (and prior (list :supersedes prior))))))
+    (let ((entry (append (list :project project :seq seq :requestId key
+                               :kind kind :text text :evidence evidence
+                               :session (romacs-agent-research-store--string session "session" 128)
+                               :harness (romacs-agent-research-store--string harness "harness" 128)
+                               :time time)
+                         (and prior (list :supersedes prior)))))
+      (cons :id (cons (secure-hash 'sha256 (json-serialize entry)) entry)))))
 
 (defun romacs-agent-research-store--file (directory seq)
-  (expand-file-name (format "%012d.json" seq) directory))
+  (expand-file-name (format "%012d.org" seq) directory))
+
+(defun romacs-agent-research-store--bytes (entry)
+  (encode-coding-string (romacs-agent-research-org-encode entry) 'utf-8-unix))
 
 (defun romacs-agent-research-store--publish (directory entry)
   (let ((file (romacs-agent-research-store--file directory (plist-get entry :seq)))
-        (bytes (json-serialize entry))
+        (bytes (romacs-agent-research-store--bytes entry))
         (coding-system-for-write 'no-conversion)
         (write-region-inhibit-fsync nil)
         (temporary (make-temp-file (expand-file-name ".entry-" directory))))
@@ -81,15 +96,18 @@
           (user-error "Invalid record file"))
         (insert-file-contents-literally file)
         (let* ((bytes (buffer-string))
-               (fields (json-parse-string bytes :object-type 'plist))
+               (fields (romacs-agent-research-org-decode (decode-coding-string bytes 'utf-8-unix)))
+               (key (plist-get fields :requestId))
                (entry (romacs-agent-research-store--entry
                        project seq (plist-get fields :session) (plist-get fields :harness)
                        (plist-get fields :time) fields)))
+          (unless (equal key (romacs-agent-research-store--automatic-id seq))
+            (romacs-agent-research-store--check-request-id key))
           (let ((time (plist-get fields :time)))
             (unless (and (stringp time) (= (length time) 20)
                          (equal time (format-time-string "%FT%TZ" (parse-iso8601-time-string time) t)))
               (user-error "Invalid research timestamp")))
-          (unless (equal bytes (json-serialize entry))
+          (unless (equal bytes (romacs-agent-research-store--bytes entry))
             (user-error "Record mismatch"))
           entry))
     (error (user-error "Invalid research record %d" seq))))
@@ -105,9 +123,9 @@
     (let ((old (romacs-agent-research-store--lookup db prior)))
       (unless old (user-error "Unknown research record to correct"))
       (when (cadr old) (user-error "Research record already superseded"))))
-  (sqlite-execute db "INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?)"
+  (sqlite-execute db "INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?,?)"
                   (mapcar (lambda (key) (plist-get entry key))
-                          '(:seq :id :kind :text :evidence :session :harness :time :supersedes))))
+                          '(:seq :id :kind :text :evidence :session :harness :time :supersedes :requestId))))
 
 (defun romacs-agent-research-store--sync (db directory project)
   "Index missing records and return the next available sequence number."
@@ -116,7 +134,7 @@
     (user-error "Research index belongs to a different project"))
   (sqlite-execute db "CREATE TABLE IF NOT EXISTS entries (
     seq INTEGER PRIMARY KEY, id TEXT UNIQUE, kind TEXT, text TEXT, evidence TEXT,
-    session TEXT, harness TEXT, time TEXT, supersedes TEXT UNIQUE)")
+    session TEXT, harness TEXT, time TEXT, supersedes TEXT UNIQUE, request TEXT UNIQUE NOT NULL)")
   (let* ((last (caar (sqlite-select db "SELECT coalesce(max(seq),0) FROM entries")))
          (seq (1+ last))
          (file (romacs-agent-research-store--file directory seq)))
@@ -126,14 +144,16 @@
     (while (or (file-exists-p file) (file-symlink-p file))
       (romacs-agent-research-store--index db (romacs-agent-research-store--read file project seq))
       (setq seq (1+ seq) file (romacs-agent-research-store--file directory seq)))
+    (when (and (zerop last) (directory-files directory nil "\\`[0-9]+\\.json\\'" t 1))
+      (user-error "Unsupported JSON research journal"))
     ;; A restore must not silently truncate the journal at a missing file.
     (when (and (zerop last)
-               (/= (1- seq) (length (directory-files directory nil "\\.json\\'" t))))
+               (/= (1- seq) (length (directory-files directory nil "\\.org\\'" t))))
       (user-error "Incomplete research journal at record %d" seq))
     seq))
 
 (defun romacs-agent-research-store--request (project seq session harness request)
-  (let ((keys '(:op :kind :text :evidence :supersedes))
+  (let ((keys '(:op :kind :text :evidence :supersedes :requestId))
         (rest request))
     (while rest
       (let ((key (pop rest)))
@@ -141,24 +161,36 @@
           (user-error "Invalid research record fields"))
         (setq keys (remq key keys))
         (pop rest))))
+  (when (plist-member request :requestId)
+    (romacs-agent-research-store--check-request-id (plist-get request :requestId)))
   (romacs-agent-research-store--entry project seq session harness
                                       (format-time-string "%FT%TZ" nil t) request))
 
 (defun romacs-agent-research-store--record (db directory entry)
-  (let* ((id (plist-get entry :id))
-         (existing (romacs-agent-research-store--lookup db id)))
-    (unless existing
+  (let ((row (car (sqlite-select
+                   db "SELECT e.id,s.id,e.kind,e.text,e.evidence,e.supersedes FROM entries e
+                       LEFT JOIN entries s ON s.supersedes=e.id WHERE e.request=?"
+                   (vector (plist-get entry :requestId))))))
+    (if row
+        (progn
+          (unless (equal (cddr row) (mapcar (lambda (key) (plist-get entry key))
+                                            '(:kind :text :evidence :supersedes)))
+            (user-error "Research request ID already used for a different record"))
+          (append (list :id (car row)) (when (cadr row) (list :supersededBy (cadr row)))))
       (romacs-agent-research-store--index db entry)
-      (romacs-agent-research-store--publish directory entry))
-    (if (cadr existing) (list :id id :supersededBy (cadr existing)) (list :id id))))
+      (romacs-agent-research-store--publish directory entry)
+      (list :id (plist-get entry :id)))))
 
 (defun romacs-agent-research-store (root cwd session harness request query-fn)
   "Run research REQUEST for SESSION and HARNESS in CWD's project under ROOT.
+Supply :requestId before the first write to retry the same payload
+across sessions.  Omitting it records a new entry on every call.
 For reads call QUERY-FN with the synchronized SQLite database and REQUEST.
 Run in a worker.  Return the query result or the recorded ID and successor."
   (condition-case nil
-      (let* ((project (romacs-agent-research-store--project cwd))
-             (directory (expand-file-name (secure-hash 'sha256 project) root))
+      (let* ((checkout (romacs-agent-research-store--project cwd))
+             (directory (romacs-agent-research-project-directory root checkout))
+             (project (file-name-nondirectory (directory-file-name directory)))
              (file (expand-file-name "index.sqlite" directory))
              (record (equal (plist-get request :op) "record"))
              (inhibit-eol-conversion t))
