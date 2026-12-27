@@ -456,14 +456,16 @@ of the row is the card's own."
 (defun romacs-ui-item-chip (id face &optional edge)
   "The `romacs-block' of the chip ID, something to open, in FACE and outlined
 with EDGE.  It is one piece, with room around its text, and as far from those on
-the rows over and under it as from the next one, after a space."
-  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline
+the rows over and under it as from the next one, after a space.  Its corners get
+smaller with its text, and not larger."
+  (romacs-ui-box :id id :face face :edge edge :radius (min 9 (romacs-ui-zoomed 9)) :extent 'inline
                  :pad (cons (romacs-ui-space 's) (romacs-ui-space 'xs)) :gap (list 0 (romacs-ui-chip-gap) 0 0)))
 
 (defun romacs-ui-over-chip (chip id face)
   "The box ID in FACE, outlined, for an overlay over CHIP, a
-`romacs-ui-item-chip': as large, and with no room of its own, so nothing moves."
-  (romacs-ui-box :id id :face face :edge t :radius 9 :extent 'inline
+`romacs-ui-item-chip': as large and as round, and with no room of its own, so
+nothing moves."
+  (romacs-ui-box :id id :face face :edge t :radius (plist-get (cdr chip) :radius) :extent 'inline
                  :bleed (plist-get (cdr chip) :pad)))
 
 ;;;; Rows

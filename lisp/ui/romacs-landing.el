@@ -229,25 +229,20 @@ width do not have at the same place."
   (if (consp action) (romacs-landing--draft action)
     (call-interactively (or (command-remapping action) action))))
 
-(defun romacs-landing--line (key text &optional face air)
-  "Show TEXT as a quiet line in FACE, AIR pixels under what is over it."
+(defun romacs-landing--line (key text &optional face air below)
+  "Show TEXT as a quiet line in FACE, AIR pixels under what is over it and
+BELOW over what is under it."
   (let ((text (if face (propertize text 'face face) text)))
     (romacs-page-section key nil 'chips
-      (list (romacs-page-item key (if air (romacs-ui-block text :pad (list 0 air 0 0)) text) :action nil)))))
+      (list (romacs-page-item key (if (or air below) (romacs-ui-block text :pad (list 0 (or air 0) 0 (or below 0))) text) :action nil)))))
 
-(defvar-local romacs-landing--low nil "Whether the panorama is the low one.")
-
-(defun romacs-landing--panorama-height (room low)
-  "The pixels the panorama is high when ROOM wide, the LOW one or the whole."
-  (max 1 (round (* room (if low 110 170)) 540)))
-
-(defun romacs-landing--illustration (room air)
+(defun romacs-landing--illustration (room air tall)
   "The static panorama for ROOM pixels, or a text title without images.
-AIR pixels are over it."
-  (let ((file (expand-file-name (if romacs-landing--low "images/romacs-landing-low.png" "images/romacs-landing.png") data-directory)))
+AIR pixels are over it.  A page that is not TALL has one a fifth lower."
+  (let ((file (expand-file-name (if tall "images/romacs-landing.png" "images/romacs-landing-low.png") data-directory)))
     (if-let* (((display-images-p)) ((file-readable-p file))
               (image (create-image file 'png nil :scale 1 :width room
-                                   :height (romacs-landing--panorama-height room romacs-landing--low) :ascent 'center)))
+                                   :height (max 1 (round (* room (if tall 170 136)) 540)) :ascent 'center)))
         (romacs-landing--line 'art (propertize " " 'display image) nil air)
       (romacs-landing--line 'art "ROMACS" 'romacs-landing-headline air))))
 
@@ -271,6 +266,15 @@ AIR pixels are over it."
     (vim "Vim" romacs-landing-use-vim)
     (hybrid "Hybrid" romacs-landing-use-hybrid)))
 
+(defun romacs-landing--scroll (window)
+  "Scroll WINDOW from the top of the page by no more pixels than its last line
+needs, if that is one of styles: a scroll by lines would take the panorama away."
+  (let ((over (if romacs-landing--show-styles
+                  (- (cdr (window-text-pixel-size window (point-min) (or romacs-landing--end (point-max)))) (window-body-height window t))
+                0)))
+    (set-window-start window (point-min) t)
+    (set-window-vscroll window (max 0 over) t)))
+
 (defun romacs-landing-key-style ()
   "Show or hide the editing styles on the welcome page."
   (interactive)
@@ -278,7 +282,8 @@ AIR pixels are over it."
   (romacs-landing--draw)
   (if romacs-landing--show-styles
       (romacs-page-goto 'styles (nth 2 (assq romacs-editing-style romacs-landing--styles)))
-    (romacs-page-first)))
+    (romacs-page-first))
+  (when-let* ((window (get-buffer-window))) (romacs-landing--scroll window)))
 
 (defun romacs-landing--heading (id title air)
   "The heading TITLE of ID, AIR pixels under what is over it."
@@ -289,35 +294,21 @@ AIR pixels are over it."
     nil air))
 
 (defun romacs-landing--tall-p (height)
-  "Whether the lines of a page HEIGHT pixels high are spaced."
-  (>= height 1140))
-
-(defun romacs-landing--air (height)
-  "The pixels between the texts of a page HEIGHT pixels high."
-  (romacs-ui-space (if (romacs-landing--tall-p height) 'l 'm)))
-
-(defun romacs-landing--fit (windows room air)
-  "Show the low panorama if the page is higher than any of WINDOWS with the
-whole one, ROOM wide and AIR pixels under the top."
-  (let* ((end (or romacs-landing--end (point-max))) (rest (next-single-property-change (point-min) 'romacs-page-section nil end))
-         (whole (+ air (romacs-landing--panorama-height room nil)))
-         ;; Lines wrap in each as its own width has them.
-         (low (and (seq-some (lambda (window) (> (+ whole (cdr (window-text-pixel-size window rest end))) (window-body-height window t))) windows) t)))
-    (unless (eq low romacs-landing--low)
-      (setq romacs-landing--low low)
-      (romacs-page-replace (romacs-landing--illustration room air)))))
+  "Whether windows HEIGHT pixels high have room for the page with its lines
+spaced and the whole panorama.  What the page shows has no part in it."
+  (>= height (romacs-ui-zoomed 1140)))
 
 (defun romacs-landing--sections (room height)
   "The sections of the page for ROOM by HEIGHT pixels."
-  (let* ((tall (romacs-landing--tall-p height)) (air (romacs-landing--air height))
+  (let* ((tall (romacs-landing--tall-p height)) (air (romacs-ui-space (if tall 'l 'm)))
          ;; A heading is nearer to what it is of than to what is over it.
          (apart (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))))
          (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer))))))
          (apps (append romacs-landing--apps romacs-landing--pins))
          (across (romacs-landing--across room (append apps romacs-landing--tools))))
-    (list (romacs-landing--illustration room air)
+    (list (romacs-landing--illustration room air tall)
           (romacs-landing--line 'title "Think of Romacs as the computer."
-                                'romacs-landing-headline air)
+                                'romacs-landing-headline (romacs-ui-space 'l))
           (romacs-landing--line 'intro
                       (if wide "Your browser, mail client and agents run here. You can change Romacs while it runs."
                         "You and your agents can change Romacs while it runs.") 'romacs-landing-body)
@@ -341,7 +332,8 @@ whole one, ROOM wide and AIR pixels under the top."
             (mapcar (lambda (item) (romacs-landing--request item wide)) romacs-landing--prompts))
           (romacs-landing--heading 'custom "Look inside" apart)
           (romacs-landing--grid 'look romacs-landing--tools room across)
-          (romacs-landing--line 'hint (romacs-landing--hints (if wide "    " "  ")) nil air)
+          (romacs-landing--line 'hint (romacs-landing--hints (if wide "    " "  ")) nil air
+                                (when romacs-landing--show-styles (romacs-ui-space 'xs)))
           (when romacs-landing--show-styles
             (romacs-page-section 'styles nil 'chips (mapcar #'romacs-landing--style-item romacs-landing--styles))))))
 
@@ -428,8 +420,11 @@ whole one, ROOM wide and AIR pixels under the top."
              (room (max 1 (- width (* 2 (romacs-ui-space 'l))))))
         (setq-local line-spacing (if (romacs-landing--tall-p height) 0.22 0))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
-        (romacs-landing--fit windows room (romacs-landing--air height))
         (unless romacs-landing--end (romacs-landing--run-hook))
+        ;; Those scrolled so are of another size, or their text is.
+        (dolist (window windows)
+          (when (and romacs-landing--show-styles (= (window-start window) (point-min)) (> (window-vscroll window t) 0))
+            (romacs-landing--scroll window)))
         (setq romacs-landing--drawn (list windows romacs-editing-style (romacs-key-hint-generation)))))))
 
 (defun romacs-landing--refresh-style (&rest _)
