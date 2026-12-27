@@ -915,7 +915,9 @@ An optional positive integer =:max= caps the number of tiles in a row.
 The slots still share all the available width.
 =:gap= separates tiles horizontally and rows vertically, in pixels.
 =:pad= has the same forms as a box's padding.  Both default to zero.
-=:rows= reserves that many lines inside each tile, one by default.  A run
+=:rows= reserves that many lines inside each tile, one by default.  For an
+image, reserve enough lines for its height and any text below it.  The
+pane height check uses the reservation before images are measured.  A run
 of characters marked =romacs-tile-break= separates successive lines.
 Short tiles keep the space of the missing lines.  Each line has its own
 text direction.  Only a line wider than the space inside the padding
@@ -932,7 +934,9 @@ without moving its text.  A click in a gap belongs to the tile on its
 left.  Empty slots belong to the last tile.  Give the run its own lines.
 Boxes enclosing the run may nest.  Their side padding and gaps reduce
 the available width.  Keep them the same throughout the run, since the
-first character determines this space.  If a tile's reserved
+first character determines this space.  A display table, a replacement
+of a separator or an extra newline in an overlay string can change the
+line boundaries, so they suspend tiling for the run.  If a tile's reserved
 height exceeds the pane, or the run contains an invisible span, its lines
 use ordinary text layout until they can be shown again.
 

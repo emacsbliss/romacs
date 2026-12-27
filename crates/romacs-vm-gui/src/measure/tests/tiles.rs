@@ -155,3 +155,121 @@ fn count_slots_inside_the_enclosing_boxes_and_limit_before_motion() {
         assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion 1) (line-number-at-pos))"), (expected + 1).to_string());
     }
 }
+
+/// A folded section before a run and a picture before the fold must
+/// not spend the viewport budget on hidden lines or individual cards.
+fn after_fold(picture: bool) {
+    let mut h = page(80);
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.eval(r#"(progn (setq buffer-invisibility-spec t) (goto-char 17)
+        (let ((beg (point)))
+          (dotimes (_ 17) (insert "Folded\n"))
+          (remove-text-properties beg (point) '(romacs-tiles nil))
+          (put-text-property beg (point) 'invisible t))
+        (goto-char 1) (set-window-start nil 1))"#);
+    if picture {
+        h.eval(r#"(put-text-property 1 4 'display
+          '(image :type svg :data "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='80'><rect width='24' height='80'/></svg>"))"#);
+    }
+    let paint = h.paint();
+    let body: u32 = h.eval("(window-body-height nil t)").parse().unwrap();
+    let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let view = &frame.windows[0].snapshot;
+    assert!(!view.strips.is_empty());
+    assert_eq!(!view.images.is_empty(), picture);
+    let last = paint.rows.last().unwrap();
+    assert!(last.y + last.height >= super::px::of(body) && last.start < view.text.utf8.len(), "{body} {last:?}");
+}
+
+#[test]
+fn tiles_fill_the_body_after_a_fold() { after_fold(false); }
+
+#[test]
+fn tiles_fill_the_body_after_a_picture_and_fold() { after_fold(true); }
+
+#[test]
+fn a_text_button_keeps_its_slot_until_it_is_hidden() {
+    let mut h = page(80);
+    let count = columns(&mut h);
+    assert!(count > 1);
+    h.eval(r#"(progn (require 'button) (goto-char 20)
+        (insert-text-button "More" 'romacs-tiles (get-text-property (point) 'romacs-tiles))
+        (goto-char 1))"#);
+    assert_eq!(columns(&mut h), count);
+    h.eval("(put-text-property 20 24 'invisible t)");
+    assert_eq!(columns(&mut h), 0);
+}
+
+/// Altering a separator in just one card must not leave the window
+/// snapping to strip boundaries while showing ordinary rows.
+#[test]
+fn separator_changes_have_one_layout_for_paint_and_motion() {
+    let observed = [
+        r#"(put-text-property 26 27 'display "")"#,
+        r#"(overlay-put (make-overlay 41 45) 'before-string "extra\n")"#,
+        r#"(progn (setq buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 10 [36]))"#,
+    ].map(|change| {
+        let mut h = page(80);
+        h.eval(change);
+        h.eval("(progn (goto-char 38) (set-window-start nil 38))");
+        let count = columns(&mut h);
+        let start = h.eval("(window-start)");
+        let step = "(progn (goto-char 38) (vertical-motion 1) (point))";
+        let moved = h.eval(step);
+        h.eval("(remove-text-properties 1 (point-max) '(romacs-tiles nil))");
+        (count, start == "38", moved == h.eval(step))
+    });
+    assert_eq!(observed, [(0, true, true); 3]);
+}
+
+/// Same size, tick and window, different first tiled line.
+#[test]
+fn vertical_motion_in_a_second_buffer_uses_its_own_run() {
+    let mut h = super::hosted();
+    h.eval(r#"(progn
+        (setq one (get-buffer-create "*One*") two (get-buffer-create "*Two*"))
+        (switch-to-buffer one)
+        (dolist (buf (list one two))
+          (with-current-buffer buf
+            (dotimes (_ 10) (insert "abc\n"))
+            (put-text-property (if (eq buf one) 1 5) (point-max) 'romacs-tiles '(:min 4 :max 3))
+            (goto-char 21))))"#);
+    assert_eq!(h.eval("(with-current-buffer one (buffer-modified-tick))"), h.eval("(with-current-buffer two (buffer-modified-tick))"));
+    assert_eq!(h.eval("(with-current-buffer one (vertical-motion 1) (point))"), "25");
+    assert_eq!(h.eval("(with-current-buffer two (vertical-motion 1) (point))"), "29");
+}
+
+/// Keep ASCII and non-ASCII direct reads eligible except for the tile
+/// property. Both a wrapped and a truncated window must use the strip.
+fn greek(truncated: bool, numbers: bool) {
+    let mut h = hosted_with(Some((558, 460)));
+    h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+        (setq truncate-lines nil truncate-partial-width-windows nil ctl-arrow t nobreak-char-display nil glyphless-char-display nil)
+        (dotimes (_ 64) (insert "Αέρας\n"))
+        (put-text-property 1 (point-max) 'romacs-tiles '(:min 8 :max 5))
+        (goto-char 1) (set-window-start nil 1))"#);
+    if truncated { h.eval("(setq truncate-lines t)"); }
+    if numbers { h.eval("(setq display-line-numbers t)"); }
+    let stride = columns(&mut h);
+    assert!(stride > 2);
+    h.eval(&format!("(progn (forward-line {}) (forward-char 1))", 6 * stride + 1));
+    let paint = h.paint();
+    assert_eq!(h.eval("(window-start)"), "1");
+    assert_eq!(h.eval("(pos-visible-in-window-p (point))"), "t");
+    let (x, y, ..) = paint.cursor.unwrap();
+    let here = format!("({} . {})", super::px::truncate(x), super::px::truncate(y));
+    let pos = h.eval("(posn-x-y (posn-at-point))");
+    assert_eq!(pos, here);
+    h.eval("(vertical-motion 1)");
+    assert_eq!(h.eval("(line-number-at-pos)"), (7 * stride + 1).to_string());
+}
+
+#[test]
+fn greek_wrapped_strip_position() { greek(false, false); }
+
+#[test]
+fn greek_truncated_strip_position() { greek(true, false); }
+
+#[test]
+fn greek_strip_position_beside_numbers() { greek(false, true); }
