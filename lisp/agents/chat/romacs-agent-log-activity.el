@@ -695,19 +695,23 @@ when EWOC deletes and reinserts that row."
                     (line-end-position))))))))
 
 (defun romacs-agent-log-activity--anchors ()
-  "Keep point and scroll positions only for windows looking into this view."
-  (let (saved)
+  "Keep the active mark and each window's start and point inside the view."
+  (let (selection saved)
     (when-let* ((bounds (romacs-agent-log-activity-bounds)))
+      (when (region-active-p)
+        (setq selection (romacs-agent-log-activity--anchor (mark))))
       (dolist (win (get-buffer-window-list nil nil t))
         (let ((start (window-start win)) (pos (window-point win)))
           (when (or (<= (car bounds) start (cdr bounds)) (<= (car bounds) pos (cdr bounds)))
             (push (list win (romacs-agent-log-activity--anchor start)
                         (romacs-agent-log-activity--anchor pos)) saved)))))
-    saved))
+    (when (or selection saved) (cons selection saved))))
 
 (defun romacs-agent-log-activity--restore (saved)
   "Restore SAVED positions touched by EWOC, and show the workers at them."
-  (dolist (entry saved)
+  (when-let* ((pos (romacs-agent-log-activity--resolve (car saved))))
+    (set-marker (mark-marker) pos))
+  (dolist (entry (cdr saved))
     (let ((win (car entry))
           (start (romacs-agent-log-activity--resolve (nth 1 entry)))
           (pos (romacs-agent-log-activity--resolve (nth 2 entry))))
