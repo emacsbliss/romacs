@@ -24,11 +24,12 @@
 (defconst hex-view--chunk (* 4 1024 1024) "The bytes a search reads at once.")
 (defconst hex-view--hex (vconcat (cl-loop for byte below 256 collect (format "%02x" byte)))
   "Each byte's two digits.")
+(defconst hex-view--digits 11 "The column a row's first byte is at, after ten digits of offset.")
 
 (defvar-local hex-view--origin nil "Where the bytes come from: (file . NAME) or (bytes . STRING).")
 (defvar-local hex-view--search nil
   "The last search, (NEEDLE . OFFSET), what it found or nil, until the bytes
-are read anew: one that waits goes on while it is this very cons.")
+are read anew or point is sent elsewhere: one that waits goes on while it is this very cons.")
 (defvar hex-view--history nil "What was searched for.")
 
 ;;;; Bytes
@@ -65,7 +66,7 @@ WAIT, called between the reads of a large one, says whether to go on."
 
 (defun hex-view--row (n bytes)
   "Row N, which shows BYTES: [N OFFSET HEX TEXT]."
-  (vector n (format "%08x" (* n hex-view--width))
+  (vector n (format "%010x" (* n hex-view--width))
           (mapconcat (lambda (byte) (aref hex-view--hex byte)) bytes " ")
           (concat (mapcar (lambda (byte) (if (<= ?\s byte ?~) byte ?.)) bytes))))
 
@@ -98,21 +99,11 @@ WAIT, called between the reads of a large one, says whether to go on."
                       :key (lambda (_row first n) (+ first n))
                       :current (lambda (stamp _read) (equal stamp (hex-view--state origin)))))
 
-(defun hex-view--columns (size)
-  "The columns for SIZE bytes: the offset is as wide as the last one's."
-  `(("Offset" 1 ,(max 8 (length (format "%x" size))) :face shadow)
-    ("Bytes" 2 ,(1- (* 3 hex-view--width)))
-    ("Text" 3 ,hex-view--width :face font-lock-string-face)))
-
 ;;;; Places
-
-(defun hex-view--digits-column ()
-  "The column a row's first byte is at."
-  (1+ (nth 2 (car romacs-list-rows-columns))))
 
 (defun hex-view--offset ()
   "The offset of the byte at point."
-  (let* ((column (- (current-column) (hex-view--digits-column)))
+  (let* ((column (- (current-column) hex-view--digits))
          (text (* 3 hex-view--width))
          (byte (if (< column text) (/ column 3) (- column text))))
     (+ (* hex-view--width (or (get-text-property (pos-bol) 'romacs-list-id) 0))
@@ -122,7 +113,7 @@ WAIT, called between the reads of a large one, says whether to go on."
   "Put point on the byte at OFFSET, the mark where it was."
   (push-mark nil t)
   (let* ((row (/ offset hex-view--width))
-         (column (+ (hex-view--digits-column) (* 3 (% offset hex-view--width))))
+         (column (+ hex-view--digits (* 3 (% offset hex-view--width))))
          (window (get-buffer-window))
          (spot (list row row (/ (window-body-height window) 2) column)))
     (if (and (romacs-list-rows-current-p) (romacs-list-goto row)) (move-to-column column)
@@ -148,6 +139,7 @@ own in UTF-8.  Nil when the digits are no whole bytes."
   (let ((offset (or (hex-view--parse-offset text) (user-error "%s is no offset" text)))
         (size (car (hex-view--state hex-view--origin))))
     (unless (< offset size) (user-error "There are only %d bytes" size))
+    (setq hex-view--search nil)
     (hex-view--go offset)))
 
 (defun hex-view-search (text)
@@ -167,7 +159,9 @@ Nothing typed searches for the last again."
                                ;; Keys and other work go on meanwhile, the view's end or another search too.
                                (lambda () (accept-process-output nil 0.001) (funcall wanted-p))))))
     (cond ((not (funcall wanted-p)) (message "Search for %s dropped" text))
-          ((not at) (user-error "No %s after here" text))
+          ((not at)
+           (with-current-buffer view (setq hex-view--search last))
+           (user-error "No %s after here" text))
           (t (with-current-buffer view
                (setcdr search at)
                (if-let* ((window (get-buffer-window))) (with-selected-window window (hex-view--go at))
@@ -181,7 +175,6 @@ Nothing typed searches for the last again."
 
 (defun hex-view--show (keep)
   "List the bytes anew; KEEP as `romacs-list-rows-show' takes it."
-  (setq romacs-list-rows-columns (hex-view--columns (car (hex-view--state hex-view--origin))))
   (romacs-list-rows-show (hex-view--source hex-view--origin) nil keep)
   (romacs-desktop-view-settle))
 
@@ -207,6 +200,10 @@ Nothing typed searches for the last again."
 \\{hex-view-mode-map}"
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              romacs-list-rows-columns
+              `(("Offset" 1 ,(1- hex-view--digits) :face shadow)
+                ("Bytes" 2 ,(1- (* 3 hex-view--width)))
+                ("Text" 3 ,hex-view--width :face font-lock-string-face))
               romacs-list-rows-slice 100   ; A row is made in Lisp.
               romacs-list-empty-function (lambda () (propertize "  No bytes." 'face 'shadow))
               header-line-format '((:eval (hex-view--header)))

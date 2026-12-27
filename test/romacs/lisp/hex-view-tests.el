@@ -26,8 +26,8 @@
   (let ((bytes (apply #'unibyte-string (number-sequence 0 255))))
     (hex-view-tests--with (concat bytes "\r\nend")
       (goto-char (point-min))
-      (should (search-forward "00000080 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f ................" nil t))
-      (should (search-forward "00000100 0d 0a 65 6e 64" nil t))
+      (should (search-forward "0000000080 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f ................" nil t))
+      (should (search-forward "0000000100 0d 0a 65 6e 64" nil t))
       (should (equal (substring (hex-view-tests--line) -7) "  ..end")))))
 
 (ert-deftest hex-view-goes-to-an-offset-and-finds-bytes-far-into-a-large-file ()
@@ -57,8 +57,11 @@
 
 (ert-deftest hex-view-search-touches-nothing-once-its-view-is-gone-or-asked-anew ()
   "A long search lets other work run between its reads."
-  (dolist (meanwhile (list #'kill-buffer (lambda (view) (with-current-buffer view (hex-view-goto "7")))
-                           (lambda (view) (with-current-buffer view (hex-view-refresh)))))
+  (pcase-dolist (`(,meanwhile . ,offset)
+                 `((kill-buffer)
+                   (,(lambda (view) (with-current-buffer view (hex-view-goto "7"))) . 7)
+                   (,(lambda (view) (with-current-buffer view (hex-view-refresh))) . 0)
+                   (,(lambda (view) (with-current-buffer view (hex-view-search "..e"))) . 98)))
     (hex-view-tests--with (concat (make-string 100 ?.) "end")
       (let ((hex-view--chunk 16) (view (current-buffer)) (other (generate-new-buffer "other")))
         (unwind-protect
@@ -68,7 +71,7 @@
               (should-not (buffer-local-value 'hex-view--search other))
               (should-not (with-current-buffer other (mark t)))
               (when (buffer-live-p view)
-                (with-current-buffer view (should (= (hex-view--offset) (if hex-view--search 100 0))))))
+                (with-current-buffer view (should (= (hex-view--offset) offset)))))
           (kill-buffer other))
         (unless (buffer-live-p view) (switch-to-buffer (generate-new-buffer "gone")))))))
 
@@ -86,6 +89,11 @@
     (should (= (hex-view--offset) 1))
     (hex-view-search "12")
     (should (= (hex-view--offset) 1))
+    (hex-view-search "12")
+    (should (= (hex-view--offset) 17))
+    (should-error (hex-view-search "12") :type 'user-error)
+    (should-error (hex-view-search "12") :type 'user-error)
+    (hex-view-goto "17")
     (hex-view-search "12")
     (should (= (hex-view--offset) 17))))
 
@@ -108,7 +116,7 @@
           (with-current-buffer taken (insert "mine"))
           (hex-view-file link)
           (should (string-search "6e 67" (buffer-string)))
-          (should (string-search "00000010" (buffer-string)))
+          (should (string-search "0000000010" (buffer-string)))
           (kill-buffer (current-buffer))
           (should (equal (with-current-buffer taken (buffer-string)) "mine")))
       (kill-buffer taken)
@@ -121,7 +129,7 @@
       (insert "aλ")
       (narrow-to-region 1 1)
       (hex-view)
-      (unwind-protect (should (string-match-p "00000000 61 ce bb " (buffer-string)))
+      (unwind-protect (should (string-match-p "0000000000 61 ce bb " (buffer-string)))
         (kill-buffer (current-buffer))))))
 
 (ert-deftest hex-view-comes-back-from-a-recipe-at-its-byte ()
