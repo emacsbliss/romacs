@@ -58,5 +58,30 @@
                         (list (selected-window) 'header-line '(0 . 0) 0 (cons shown (car hit))))
                        (cdr hit)))))))
 
+(ert-deftest romacs-list-header-clipped-buttons-keep-their-column ()
+  (with-temp-buffer
+    (tabulated-list-mode)
+    (setq tabulated-list-format [("Rate%" 5 t) ("%%CPU" 627 t) ("Topic" 8 t)]
+          tabulated-list-padding 0)
+    (tabulated-list-init-header)
+    (let* ((noninteractive nil)
+           (header-line-indent "prefix")
+           (shown (substring (format-mode-line header-line-format t nil (current-buffer)) 0 40))
+           (rate (string-search "Rate%" shown))
+           (cpu (string-search "%CPU" shown)))
+      (should (string-prefix-p "prefix Rate% %CPU" shown))
+      (should (get-text-property cpu 'keymap shown))
+      (should-not (get-text-property cpu 'tabulated-list-column-name shown))
+      (cl-flet ((hit (text at)
+                  (tabulated-list--clicked-column
+                   (list (selected-window) 'header-line '(0 . 0) 0 (cons text at)))))
+        (should (equal (hit shown (+ rate 4)) "Rate%"))
+        (should (equal (hit shown cpu) "%%CPU"))
+        (should-not (hit shown 2))
+        (should-not (hit shown (1- cpu)))
+        (should-not (hit shown (+ cpu 5)))
+        (should-not (hit (concat (substring shown 0 20) "unrelated") cpu))
+        (should-not (hit (substring-no-properties shown) cpu))))))
+
 (provide 'romacs-list-header-tests)
 ;;; romacs-list-header-tests.el ends here

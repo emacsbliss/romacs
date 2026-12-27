@@ -990,19 +990,34 @@ this is the vector stored within it."
       (put-text-property pos (point) 'tabulated-list-entry entry)
       (goto-char opoint))))
 
+(defun tabulated-list--header-column (shown index)
+  "Recover the column at INDEX in the projected header SHOWN."
+  ;; The bar projects the keymap but drops the column name.  A complete
+  ;; header can follow other text.  A clipped one must start at the
+  ;; declared indent and carry the button at the same position.
+  (when-let* (((listp header-line-format))
+              (header (nth 2 header-line-format))
+              ((stringp header))
+              (header (tabulated-list--literal-header header)))
+    (if (string-suffix-p header shown)
+        (let ((at (- index (- (length shown) (length header)))))
+          (when (>= at 0)
+            (get-text-property at 'tabulated-list-column-name header)))
+      (when-let* ((map (get-text-property index 'keymap shown))
+                  (indent (or (bound-and-true-p header-line-indent) ""))
+                  ((stringp indent))
+                  (at (- index (length indent)))
+                  ((>= at 0))
+                  ((string-prefix-p indent shown))
+                  ((string-prefix-p (substring shown (length indent)) header))
+                  ((eq map (get-text-property at 'keymap header))))
+        (get-text-property at 'tabulated-list-column-name header)))))
+
 (defun tabulated-list--clicked-column (pos)
   "Name of the column at click position POS in its window's buffer."
   (if-let* ((obj (posn-object pos)))
-      ;; `format-mode-line' projects the keymap but drops the column name.
       (or (get-text-property (cdr obj) 'tabulated-list-column-name (car obj))
-          (when-let* (((listp header-line-format))
-                      (header (nth 2 header-line-format))
-                      ((stringp header))
-                      (header (tabulated-list--literal-header header))
-                      ((string-suffix-p header (car obj)))
-                      (at (- (cdr obj) (- (length (car obj)) (length header))))
-                      ((>= at 0)))
-            (get-text-property at 'tabulated-list-column-name header)))
+          (tabulated-list--header-column (car obj) (cdr obj)))
     (get-text-property (posn-point pos) 'tabulated-list-column-name)))
 
 (defun tabulated-list-col-sort (&optional e)
