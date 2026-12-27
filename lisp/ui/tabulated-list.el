@@ -346,9 +346,6 @@ COLUMNS have the form of `tabulated-list-format', KEY that of
                    (start (if right (+ x (max 0 (- width size))) x)))
         (when (> start cursor)
           (push (tabulated-list--header-space (- start cursor) start) cols))
-        ;; The zero-column alignment stretch is part of the first label.
-        (when (and (zerop n) (zerop start) (> size 0))
-          (add-text-properties 0 1 (text-properties-at 0 label) (car cols)))
         (push label cols)
         (setq cursor (+ (max start cursor) size)
               x (+ x width gap))

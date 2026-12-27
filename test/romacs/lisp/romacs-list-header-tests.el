@@ -41,8 +41,11 @@
 (ert-deftest romacs-list-header-first-cell-reaches-the-sort-button ()
   (let ((header (tabulated-list-header-string [("X" 1 t) ("Title" 8 t)]
                                               0 nil tabulated-list-sort-button-map)))
-    (should (eq (get-text-property 0 'keymap header) tabulated-list-sort-button-map))
-    (should (equal (get-text-property 0 'tabulated-list-column-name header) "X"))))
+    (dolist (prop '(keymap help-echo tabulated-list-column-name))
+      (should-not (get-text-property 0 prop header)))
+    (should (eq (get-text-property 1 'keymap header) tabulated-list-sort-button-map))
+    (should (get-text-property 1 'help-echo header))
+    (should (equal (get-text-property 1 'tabulated-list-column-name header) "X"))))
 
 (ert-deftest romacs-list-header-percent-labels-keep-all-sort-keys ()
   (with-temp-buffer
