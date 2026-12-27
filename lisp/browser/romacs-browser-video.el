@@ -345,7 +345,8 @@ Only an explicit download can try the current page after a URL change."
           ((and match (not (romacs-browser-video--source-route match))) match)
           (requests (and (zerop playing) (not (cdr requests)) (car requests)))
           (match match)
-          (t (list :kind "page" :url (plist-get snap :url))))))
+          (t (pcase (romacs-browser-video--all-candidates snap)
+               (`(,only) only))))))
 
 ;;;###autoload
 (defun romacs-browser-video-download ()
@@ -538,8 +539,8 @@ Only an explicit download can try the current page after a URL change."
   "Ensure this buffer has one poll timer iff it is eligible."
   (if (romacs-browser-video--eligible-p)
       (unless (or romacs-browser-video--timer romacs-browser-video--polling)
-        (add-hook 'kill-buffer-hook #'romacs-browser-video--on-kill nil t)
-        (add-hook 'change-major-mode-hook #'romacs-browser-video--on-kill nil t)
+        (add-hook 'kill-buffer-hook #'romacs-browser-video--reset nil t)
+        (add-hook 'change-major-mode-hook #'romacs-browser-video--reset nil t)
         (setq romacs-browser-video--timer
               (run-with-timer romacs-browser-video--poll-interval nil
                               #'romacs-browser-video--poll-buffer (current-buffer))))
@@ -626,8 +627,7 @@ Only an explicit download can try the current page after a URL change."
   "Update this buffer's video state and timer in O(1) on event TYPE with PLIST."
   (pcase type
     ((or 'crashed 'dead 'closed 'start-failed)
-     (setq romacs-browser-video--pending nil romacs-browser-video--doc nil romacs-browser-video--attempted nil)
-     (romacs-browser-video--cancel-timer))
+     (romacs-browser-video--reset))
     ('load-finished
      (romacs-browser-video--sync-buffer))
     ('state
@@ -637,9 +637,12 @@ Only an explicit download can try the current page after a URL change."
        (setq romacs-browser-video--pending nil))
      (romacs-browser-video--sync-buffer))))
 
-(defun romacs-browser-video--on-kill ()
-  "Cancel this buffer's video timer when it dies or changes major mode."
-  (setq romacs-browser-video--pending nil romacs-browser-video--doc nil romacs-browser-video--attempted nil)
+(defun romacs-browser-video--reset ()
+  "Forget this page's video state and cancel its poll timer."
+  (setq romacs-browser-video--pending nil
+        romacs-browser-video--notified nil
+        romacs-browser-video--doc nil
+        romacs-browser-video--attempted nil)
   (romacs-browser-video--cancel-timer))
 
 (provide 'romacs-browser-video)

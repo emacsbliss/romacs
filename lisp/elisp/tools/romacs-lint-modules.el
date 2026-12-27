@@ -475,7 +475,7 @@ OWN records locally redefined key readers."
 Check direct setters only, so another scope cannot shadow the loop variable."
   (pcase-let* ((`(,var (quote ,rows) . ,_) binding)
                (reader (and (memq (car-safe key) '(kbd key-parse read-kbd-macro)) (car key)))
-               (ref (if reader (cadr key) key))
+               (ref (if reader (car-safe (cdr key)) key))
                (pairs (equal ref (list 'car var))))
     (when (and (or (eq ref var) pairs) (proper-list-p rows)
                (not (and pairs (gethash 'car own))))

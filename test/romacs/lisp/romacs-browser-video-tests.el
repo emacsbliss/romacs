@@ -206,6 +206,7 @@
   (should (eq (lookup-key romacs-browser-mode-map (kbd "C-c C-v a")) 'romacs-browser-video-toggle-auto))
   (should (equal (command-modes 'romacs-browser-video-download) '(romacs-browser-mode)))
   (should (equal (command-modes 'romacs-browser-video-choose) '(romacs-browser-mode)))
+  (should (equal (command-modes 'romacs-browser-video-toggle-notify) '(romacs-browser-mode)))
   (should (equal (command-modes 'romacs-browser-video-toggle-auto) '(romacs-browser-mode)))
   (should (or (featurep 'romacs-browser-video-jobs)
               (and (autoloadp (symbol-function 'romacs-browser-video-start))
@@ -260,6 +261,17 @@
           (romacs-browser-video-download)
           (should-not starts)
           (should hists)
+          (funcall cb nil)
+          ;; A changed embed still offers a choice between player and outer page.
+          (setq hists nil probe-args nil
+                cur-snap (lambda ()
+                           (list :url cur-url :document cur-doc :sources []
+                                 :playing [(:frame "f2" :url "blob:https://embed.example/b"
+                                            :frameUrl "https://embed.example/b" :locationChanged t)])))
+          (romacs-browser-video-download)
+          (should-not starts)
+          (should hists)
+          (should (equal (caar probe-args) "https://embed.example/b"))
           (funcall cb nil)
           ;; C-c C-v d falls back to main page via 'page for single playing blob without manifest.
           (setq cur-url "https://www.youtube.com/watch?v=abc" starts nil probe-args nil
@@ -453,10 +465,15 @@
                                           :locationChanged t)]))
           (romacs-browser-video--poll-buffer b1)
           (should (= (length msgs) 2))
+          ;; A replacement helper can reuse a previous document number.
+          (romacs-browser-video--on-event p1 'dead nil)
+          (romacs-browser-video--on-event p1 'load-finished nil)
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length msgs) 3))
           (setq cur-snap (plist-put cur-snap :document 3)
                 on-rpc (lambda () (setq romacs-browser-video-notify-hosts nil)))
           (romacs-browser-video--poll-buffer b1)
-          (should (= (length msgs) 2))
+          (should (= (length msgs) 3))
           (should-not starts)
           (should-not romacs-browser-video--timer)
           (setq msgs nil on-rpc nil cur-snap nil))
