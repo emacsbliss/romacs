@@ -7,7 +7,7 @@ use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::collections::VecDeque;
 include!("support/eval.rs");
 #[path = "support/gui_probe.rs"]
-#[expect(dead_code, reason = "uses a prelude-only VM for the probe")]
+#[expect(dead_code, reason = "uses its session, not its probe")]
 mod gui_probe;
 #[path = "support/frame_session.rs"]
 mod frame_session;
@@ -79,6 +79,23 @@ fn a_second_frame_leaves_the_first_frames_windows_alone() {
     assert_eq!(vm.eval_source(edges).unwrap().display().unwrap(), before);
 }
 
+/// Windows put in a frame that is not selected, as a planned restart lays its
+/// second frame out, are that frame's: closing them there leaves the selected
+/// frame its own.
+#[test]
+fn windows_put_in_an_unselected_frame_are_its_own() {
+    let mut vm = gui_probe::gnu_session();
+    vm.set_host_input(Some(Box::new(frame_session::Display)));
+    let seen = vm.eval_source("(let* ((f (selected-frame)) (main (selected-window))
+             (state (progn (split-window) (prog1 (window-state-get (frame-root-window) t) (delete-other-windows))))
+             (g (romacs--create-frame '((width . 80) (height . 40)))))
+        (select-frame f)
+        (window-state-put state (frame-root-window g) 'safe)
+        (let ((own (mapcar (lambda (w) (eq (window-frame w) g)) (window-list g 'nomini))))
+          (with-selected-frame g (delete-other-windows))
+          (list own (length (window-list g 'nomini)) (equal (window-list f 'nomini) (list main)) (eq (frame-root-window f) main))))").unwrap();
+    assert_eq!(seen.display().unwrap(), "((t t) 1 t t)");
+}
 
 /// A display of several top-level frames whose input comes from a script:
 /// each event names the id of the frame whose window it came from.
