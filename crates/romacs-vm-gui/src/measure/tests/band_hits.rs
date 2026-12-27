@@ -18,6 +18,11 @@ fn zoomed_band_hits_the_painted_sort_button() {
     let score = paint.glyphs.iter().filter(|g| g.5 == GlyphRowRole::HeaderLine)
         .skip_while(|g| g.0 != 'S').take(5).collect::<Vec<_>>();
     assert_eq!(score.iter().map(|g| g.0).collect::<String>(), "Score");
+    let title = paint.glyphs.iter().find(|g| g.5 == GlyphRowRole::HeaderLine && g.0 == 'T').unwrap();
+    assert!(title.1 > 1.0, "the margin must precede the first label");
+    assert_eq!(h.eval(r"(let ((p (romacs--band-string-at
+             (list (selected-window) 'header-line '(1 . 0)))))
+          (and p (get-text-property (cdr p) 'keymap (car p)) (cdr p)))"), "nil");
     let gap = score[0].1.ceil() - 2.0;
     assert_eq!(h.eval(&format!(r"(let ((p (romacs--band-string-at
              (list (selected-window) 'header-line (cons {gap} 0)))))
