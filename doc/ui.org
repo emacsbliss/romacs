@@ -974,7 +974,8 @@ quiet lines are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
 Give consecutive whole lines the same =romacs-tiles= text property to
 show them side by side.  Each window fits as many tiles as its text area
 allows, with at least one per row.  The buffer still has one line per
-tile.  Resizing, zooming and showing line numbers can change the count.
+tile.  Resizing and zooming can change the count.  Line numbers leave
+less room inside each tile.
 
 #+begin_src emacs-lisp
 (let ((start (point)))
@@ -1010,9 +1011,11 @@ Boxes enclosing the run may nest.  Their side padding and gaps reduce
 the available width.  Keep them the same throughout the run, since the
 first character determines this space.  A display table, a replacement
 of a separator or an extra newline in an overlay string can change the
-line boundaries, so they suspend tiling for the run.  If a tile's reserved
-height exceeds the pane, or the run contains an invisible span, its lines
-use ordinary text layout until they can be shown again.
+line boundaries, so they suspend tiling for the run.  Compound display
+specifications also suspend tiling, except for single images and spaces.
+If a tile's reserved height exceeds the pane, or the run contains an
+invisible span, its lines use ordinary text layout until they can be
+shown again.
 
 ** Blocks
 

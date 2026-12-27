@@ -212,6 +212,11 @@ fn separator_changes_have_one_layout_for_paint_and_motion() {
     let observed = [
         r#"(put-text-property 26 27 'display "")"#,
         r#"(overlay-put (make-overlay 41 45) 'before-string "extra\n")"#,
+        "(put-text-property 16 17 'invisible t)",
+        r#"(put-text-property 16 17 'display "-")"#,
+        r#"(overlay-put (make-overlay 1 17) 'after-string "x\n")"#,
+        r#"(put-text-property 18 19 'display '((raise 0.1) "a\nb"))"#,
+        r#"(put-text-property 18 19 'display '(when t "a\nb"))"#,
         "(progn (setq buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 10 [36]))",
     ].map(|change| {
         let mut h = page(80);
@@ -224,7 +229,7 @@ fn separator_changes_have_one_layout_for_paint_and_motion() {
         h.eval("(remove-text-properties 1 (point-max) '(romacs-tiles nil))");
         (count, start == "38", moved == h.eval(step))
     });
-    assert_eq!(observed, [(0, true, true); 3]);
+    assert_eq!(observed, [(0, true, true); 8]);
 }
 
 /// Same size, tick and window, different first tiled line.
@@ -277,3 +282,42 @@ fn greek_truncated_strip_position() { greek(true, false); }
 
 #[test]
 fn greek_strip_position_beside_numbers() { greek(false, true); }
+
+/// An EOL annotation belongs to the last band, including in the last
+/// column where the newline itself must remain the strip separator.
+#[test]
+fn tile_end_strings_stay_in_their_bands() {
+    let mut h = page(80);
+    let stride = columns(&mut h);
+    assert!(stride > 1);
+    let observed = [("after-string", 0), ("before-string", stride - 1)].map(|(key, index)| {
+        h.eval(&format!(r#"(progn (remove-overlays) (goto-char 17) (forward-line {index})
+            (overlay-put (make-overlay (point) (+ 9 (point))) 'after-string "!")
+            (let ((end (line-end-position)))
+              (overlay-put (make-overlay (if (eq '{key} 'before-string) end (point)) end)
+                           '{key} " [tag]"))
+            (goto-char 17))"#));
+        h.paint();
+        let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
+        let view = &frame.windows[0].snapshot;
+        let strip = &view.strips[0];
+        let tile = &strip.shape.tiles[usize::from(index)];
+        let band = |i: usize| &view.text.utf8[strip.start + tile[i].start..strip.start + tile[i].end];
+        let line = h.eval("(progn (vertical-motion 1) (line-number-at-pos))");
+        (band(0).ends_with('!'), band(1).to_owned(), line)
+    });
+    let expected = (true, "Rain later [tag]".to_owned(), (stride + 2).to_string());
+    assert_eq!(observed, [expected.clone(), expected]);
+}
+
+#[test]
+fn horizontal_scroll_keeps_the_first_tile_under_its_cursor() {
+    let mut h = page(80);
+    h.eval("(progn (setq truncate-lines t auto-hscroll-mode nil) (goto-char 18) (set-window-hscroll nil 10))");
+    let (x, y, ..) = h.paint().cursor.unwrap();
+    let (x, y) = (super::px::truncate(x), super::px::truncate(y));
+    assert_eq!(h.eval("(window-hscroll)"), "10");
+    let here = h.eval("(posn-x-y (posn-at-point))");
+    let hit = h.eval(&format!("(posn-point (posn-at-x-y {x} {y}))"));
+    assert_eq!((here, hit), (format!("({x} . {y})"), h.eval("(point)")));
+}

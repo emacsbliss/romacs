@@ -92,7 +92,7 @@ impl Vm {
             return Ok(None);
         }
         let first = text.line_of_byte(ByteOffset(start))?;
-        let category = self.tile_category(buffer, start..end)?;
+        let category = self.tile_category(buffer, start.saturating_sub(1).max(bounds.start)..end)?;
         let source = Source { bytes: start..end, first, category, bounds, buffer: buffer_id, shows, modified };
         self.display_state.tile_sources.insert(id, source.clone());
         Ok(Some((source, value)))
@@ -138,7 +138,10 @@ impl Vm {
     /// Decide for the whole run, including off-screen tiles, before
     /// either motion or publication starts counting lines as slots.
     fn tile_separators(&mut self, window: Value, buffer: Value, source: &Source) -> Result<bool> {
-        let bytes = source.bytes.clone();
+        // The newline before the first tile also separates two rows.
+        // Include overlays ending there in the same indexed lookup.
+        let first = source.bytes.start.saturating_sub(1).max(source.bounds.start);
+        let bytes = first..source.bytes.end;
         if self.window(window)?.display_table != Value::NIL || self.display_table_shows(buffer)? { return Ok(false); }
         if self.tile_string_break(window, buffer, &bytes)? { return Ok(false); }
         let invisible = Key::INVISIBLE.symbol();
@@ -160,6 +163,9 @@ impl Vm {
         {
             return Ok(!self.hides_at(window, buffer, at)?);
         }
+        if !self.tile_boundary(window, buffer, source)? { return Ok(false); }
+        let text = self.shown_text(buffer)?;
+        let bytes = &source.bytes;
         let mut pos = text.char_of_byte(ByteOffset(bytes.start))?.position();
         let end = text.char_of_byte(ByteOffset(bytes.end))?.position();
         let mut at = bytes.start;
@@ -171,6 +177,23 @@ impl Vm {
             let value = self.char_property_at_byte(buffer, at, display, Some(window))?.0;
             if value != Value::NIL && self.changes_separator(buffer, at..next, value)? { return Ok(false); }
             at = next;
+        }
+        Ok(true)
+    }
+
+    /// Folding complete lines preserves a boundary. Hiding just the
+    /// preceding newline joins the first tile to the previous text.
+    fn tile_boundary(&mut self, window: Value, buffer: Value, source: &Source) -> Result<bool> {
+        let mut at = source.bytes.start;
+        while at > source.bounds.start {
+            self.native_poll_text()?;
+            if !self.shown_text(buffer)?.newline_at(at - 1)
+                || self.char_property_at_byte(buffer, at - 1, Key::DISPLAY.symbol(), Some(window))?.0 != Value::NIL
+            {
+                return Ok(false);
+            }
+            if !self.hides_at(window, buffer, at - 1)? { break; }
+            at = self.hidden_run_start(window, buffer, at - 1, source.bounds.start)?;
         }
         Ok(true)
     }
@@ -197,6 +220,12 @@ impl Vm {
             let newline = string.bytes.contains(&b'\n');
             self.note_string(value);
             if newline { return Ok(true); }
+        } else if let Some((head, _)) = self.cons_pair_if(value) {
+            // Compound specs can substitute a string containing a newline.
+            // Avoid a second display interpreter in the motion path.
+            if !matches!(self.block_symbol(head), Some("image" | "space")) { return Ok(true); }
+        } else if crate::prim::Leaf::new(self).is_vector(value) {
+            return Ok(true);
         }
         let text = self.shown_text(buffer)?;
         let key = store_key(Key::ROMACS_TILE_BREAK);
@@ -356,16 +385,20 @@ fn bands(text: &Text, shown: &ShownText, line: Range<usize>, base: usize, rows: 
     let key = store_key(Key::ROMACS_TILE_BREAK);
     let props = text.store().props();
     let local = |byte| shown.display_byte(byte).saturating_sub(base);
+    // An overlay string anchored to a separator comes before the
+    // separator's own byte. Count it in the band on its left.
+    let before = |byte| if byte < shown.range.end { local(byte + 1).saturating_sub(1) }
+        else { shown.text.utf8.len().saturating_sub(base) };
     let mut at = line.start;
     let mut ranges = vec![];
     for _ in 1..rows {
         let cut = if props.at(at).is_some_and(|(set, _)| set.get(key).is_some()) { at }
             else { props.single_prop_change(Forward, at, line.end, key).0 };
         if cut >= line.end { break; }
-        ranges.push(local(at)..local(cut));
+        ranges.push(local(at)..before(cut));
         at = props.single_prop_change(Forward, cut, line.end, key).0;
     }
-    ranges.push(local(at)..local(line.end));
+    ranges.push(local(at)..before(line.end));
     ranges
 }
 
