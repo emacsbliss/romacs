@@ -1,6 +1,6 @@
 ;;; draft-files-tests.el --- Disposable draft filesystem boundary -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; tools/test-ert supplies a private HOME, removed after the run.
+;; tools/test ert supplies a private HOME, removed after the run.
 
 (require 'ert)
 

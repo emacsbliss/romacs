@@ -5,11 +5,11 @@
 ;;; Commentary:
 ;; `romacs-live-test' runs the ERT suites of the Lisp a live update loaded
 ;; (romacs-live.el's ledger), from the source tree they came from, with the
-;; tree's own runner, tools/test-ert: each suite file in a process of its
+;; tree's own runner, tools/test ert: each suite file in a process of its
 ;; own with a private HOME, files in parallel, from a batch world it
 ;; prepares once and keeps.  So a suite passes here as it passes the merge
 ;; queue's Lisp check, which runs the same runner on the same suites
-;; (`tools/test-ert --module LIBRARY': a library's NAME-tests.el and
+;; (`tools/test ert --module LIBRARY': a library's NAME-tests.el and
 ;; NAME-*-tests.el, a package's directory).  Nothing runs in this session:
 ;; its state, files and agents stay as they are.  The runner's lines fill
 ;; *romacs-live-tests* as they come, a card for each library, its logs
@@ -49,9 +49,14 @@
 names), `:exits' (each module's runner's exit status), `:logs' and
 `:seconds'.")
 
-(defun romacs-live-test--tree-p (dir)
-  "Whether DIR is a Romacs source tree with its runner."
-  (and dir (file-readable-p (expand-file-name "tools/test-ert" dir))))
+(defun romacs-live-test--runner (tree)
+  "The ERT command prefix for TREE.  Older trees have tools/test without ert."
+  (or (when tree
+        (let ((legacy (expand-file-name "tools/test-ert" tree))
+              (tool (expand-file-name "tools/test" tree)))
+          (cond ((file-readable-p legacy) (list "python3" "-B" legacy))
+                ((file-readable-p tool) (list "python3" "-B" tool "ert")))))
+      (user-error "Not a Romacs source tree with its runner: %s" tree)))
 
 (defun romacs-live-test-modules ()
   "The libraries the ledger holds live: what their suites test."
@@ -178,9 +183,9 @@ one: in its head what it runs, any other under it, a failure once."
 (defun romacs-live-test--command (tree module logs)
   "The runner of TREE on MODULE's suites, its logs in LOGS, run by this
 session's executable."
-  (list "python3" "-B" (expand-file-name "tools/test-ert" tree)
-        "--binary" (expand-file-name invocation-name invocation-directory)
-        "--module" module "--jobs" (number-to-string romacs-live-test-jobs) "--logs" logs))
+  (append (romacs-live-test--runner tree)
+          (list "--binary" (expand-file-name invocation-name invocation-directory)
+                "--module" module "--jobs" (number-to-string romacs-live-test-jobs) "--logs" logs)))
 
 (defun romacs-live-test--next (run)
   "Run RUN's next module, or finish RUN when none is left."
@@ -314,8 +319,7 @@ with the result (`romacs-live-test-last')."
 
 (defun romacs-live-test--begin (tree modules callback)
   "`romacs-live-test-start' with TREE, MODULES, CALLBACK in a local directory."
-  (unless (romacs-live-test--tree-p tree)
-    (user-error "Not a Romacs source tree with its runner: %s" tree))
+  (romacs-live-test--runner tree) ; Refuse before reserving the run or touching its report.
   (unless modules (user-error "No library to test: update from a source first, or name one"))
   (unless (cl-every (lambda (m) (and (stringp m) (string-match-p "\\`[[:alnum:]_][[:alnum:]_.+-]*\\'" m))) modules)
     (user-error "Library names are strings like romacs-live: %S" modules))

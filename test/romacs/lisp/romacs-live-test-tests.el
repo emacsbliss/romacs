@@ -3,7 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A fake tree's tools/test-ert prints what the real runner prints for each
+;; A fake tree's tools/test ert prints what the real runner prints for each
 ;; module it is given, so the run's plumbing (one runner a module, in
 ;; order; its lines parsed and shown; the result handed back) is tested
 ;; without a world or a host.
@@ -17,12 +17,13 @@
 (defvar romacs-live-ledger)
 
 (defun romacs-live-test-tests--tree (script)
-  "A fake Romacs tree whose tools/test-ert is SCRIPT (Python, as the real
-runner, which is run by python3: git keeps it not executable)."
+  "A fake Romacs tree whose tools/test ert runs the Python SCRIPT."
   (let* ((tree (file-name-as-directory (make-temp-file "romacs-live-test-" t)))
-         (runner (expand-file-name "tools/test-ert" tree)))
+         (runner (expand-file-name "tools/test" tree)))
     (make-directory (file-name-directory runner) t)
-    (with-temp-file runner (insert "import sys\nmodule = sys.argv[sys.argv.index('--module') + 1]\n" script))
+    (with-temp-file runner
+      (insert "import sys\nassert sys.argv[1] == 'ert'\n"
+              "module = sys.argv[sys.argv.index('--module') + 1]\n" script))
     tree))
 
 (defun romacs-live-test-tests--run (tree modules)
@@ -32,6 +33,17 @@ runner, which is run by python3: git keeps it not executable)."
     (with-timeout (30 (error "The run did not end"))
       (while (eq result :none) (accept-process-output nil 0.05)))
     result))
+
+(ert-deftest romacs-live-test-prefers-the-old-trees-runner ()
+  "An older tools/test exists but has no ert subcommand."
+  (let ((tree (romacs-live-test-tests--tree "sys.exit(2)\n")))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "tools/test-ert" tree)
+            (insert "import sys\nassert sys.argv[1] == '--binary'\n"
+                    "print('PASS       test/alpha-tests.el  1/1 skipped=0 0.1s')\n"))
+          (should (romacs-live-test-passed-p (romacs-live-test-tests--run tree '("alpha")))))
+      (delete-directory tree t))))
 
 (ert-deftest romacs-live-test-runs-each-module-and-reads-the-runner ()
   (let* ((tree (romacs-live-test-tests--tree
@@ -124,7 +136,7 @@ failed suite's tests print themselves counts in none."
     (should (equal (dim "FAIL       test/5 skipped-tests.el  1/4 skipped=2 2.5s") "  2 skipped  2.5s"))))
 
 (ert-deftest romacs-live-test-says-when-no-suite-ran ()
-  (let ((tree (romacs-live-test-tests--tree "print('test-ert: error: No suites selected', file=sys.stderr)\nsys.exit(2)\n")))
+  (let ((tree (romacs-live-test-tests--tree "print('tools/test ert: error: No suites selected', file=sys.stderr)\nsys.exit(2)\n")))
     (unwind-protect
         (let ((result (romacs-live-test-tests--run tree '("none"))))
           (should-not (plist-get result :files))
@@ -132,7 +144,7 @@ failed suite's tests print themselves counts in none."
       (delete-directory tree t))))
 
 (ert-deftest romacs-live-test-a-failing-runner-is-no-pass ()
-  ;; test-ert prints PASS rows for a suite whose tests were all skipped
+  ;; tools/test ert prints PASS rows for a suite whose tests were all skipped
   ;; and still exits 1: the exit decides.
   (let ((tree (romacs-live-test-tests--tree
                "print('PASS       test/romacs/lisp/alpha-tests.el  0/0 skipped=3 0.1s')\nsys.exit(1)\n")))
@@ -147,10 +159,10 @@ failed suite's tests print themselves counts in none."
   ;; makes a library one with no suites.
   (let ((tree (romacs-live-test-tests--tree
                (concat "if module == 'odd':\n"
-                       "    print('test-ert: error: argument --module: expected one argument', file=sys.stderr)\n"
+                       "    print('tools/test ert: error: argument --module: expected one argument', file=sys.stderr)\n"
                        "    sys.exit(2)\n"
                        "if module == 'none':\n"
-                       "    print('test-ert: error: No suites selected; make check-list names the modules', file=sys.stderr)\n"
+                       "    print('tools/test ert: error: No suites selected; tools/test ert --list names the modules', file=sys.stderr)\n"
                        "    sys.exit(2)\n"
                        "print('PASS       test/romacs/lisp/alpha-tests.el  1/1 skipped=0 0.1s')\n"))))
     (unwind-protect
