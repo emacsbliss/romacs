@@ -3,6 +3,15 @@
 (require 'elec-pair)
 (require 'ert)
 
+(defun electric-pair-tests--type (keys)
+  "Type KEYS with electric pairing, fontifying between commands."
+  (let ((electric-pair-mode t)
+        (post-self-insert-hook '(electric-pair-post-self-insert-function)))
+    (mapc (lambda (key)
+            (execute-kbd-macro (if (integerp key) (vector key) key))
+            (font-lock-ensure))
+          keys)))
+
 (defun electric-pair-tests--type-link (mode link &optional keys)
   "Type LINK in MODE, fontifying between commands.
 KEYS, if given, edits the text up to the final closing delimiter."
@@ -10,17 +19,11 @@ KEYS, if given, edits the text up to the final closing delimiter."
     (save-window-excursion
       (switch-to-buffer (current-buffer))
       (funcall mode)
-      (let ((electric-pair-mode t)
-            (post-self-insert-hook '(electric-pair-post-self-insert-function)))
-        (mapc (lambda (key)
-                (execute-kbd-macro (if (integerp key) (vector key) key))
-                (font-lock-ensure))
-              (or keys (substring link 0 -1)))
-        ;; The final key should step over the hidden, auto-inserted closer.
-        (should (equal (buffer-string) link))
-        (should (invisible-p (point)))
-        (execute-kbd-macro (substring link -1))
-        (font-lock-ensure))
+      (electric-pair-tests--type (or keys (substring link 0 -1)))
+      ;; The final key should step over the hidden, auto-inserted closer.
+      (should (equal (buffer-string) link))
+      (should (invisible-p (point)))
+      (electric-pair-tests--type (substring link -1))
       (should (equal (buffer-string) link))
       (should (eobp))
       (should (invisible-p (1- (point))))
@@ -32,6 +35,24 @@ KEYS, if given, edits the text up to the final closing delimiter."
 (ert-deftest electric-pair-type-descriptive-markdown-link ()
   (require 'romacs-markdown-mode)
   (electric-pair-tests--type-link #'romacs-markdown-mode "[Romacs](https://romacs.org)"))
+
+(ert-deftest electric-pair-type-link-before-outline-fold ()
+  (require 'romacs-markdown-mode)
+  (require 'outline)
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (insert "# H \nbody\n# Next\n")
+      (romacs-markdown-mode)
+      (outline-minor-mode 1)
+      (goto-char (point-min))
+      (outline-hide-subtree)
+      (end-of-line)
+      (should (eq (invisible-p (point)) 2))
+      (electric-pair-tests--type "[R](https://r)")
+      (should (equal (buffer-string) "# H [R](https://r)\nbody\n# Next\n"))
+      (should (eq (char-before) ?\)))
+      (should (eq (invisible-p (point)) 2)))))
 
 (ert-deftest electric-pair-correct-descriptive-markdown-link ()
   (require 'romacs-markdown-mode)
