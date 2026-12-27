@@ -377,14 +377,14 @@ and unseen."
     (dolist (library--scan '(nil t))
       (library-ui)
       (library-ui-tests--stop "Media")
-      (should (equal (library-ui-home-stop) '(manual . "Media"))))
+      (should (equal (romacs-page-selected-name) '(manuals (manual . "Media")))))
     (library-ui-tests--keys "RET")
     (should-not (derived-mode-p 'library-ui-mode))
     (library-ui)
     (library-ui-tests--add (library-ui-tests--books 2))
     (run-hooks 'library-refresh-hook)
     (should (= (window-start) (point-min)))
-    (should (equal (library-ui-home-stop) '(type)))))
+    (should (equal (romacs-page-selected-name) '(types (type))))))
 
 ;;;; Results
 
@@ -484,7 +484,7 @@ and unseen."
                             (get-text-property (- (search-forward "4 results") 10) 'display)))
       (should-not (before-count))
       (cl-letf (((symbol-function 'library-ui-uneven-p) #'always)) (library-ui--resized (selected-window)))
-      (should (equal (before-count) '(space :align-to (- right (9 . 1) (1 . 1) (2)))))
+      (should (equal (before-count) '(space :align-to (- right (9 . 1) (1 . 1) (0)))))
       (library-ui--resized (selected-window))
       (should-not (before-count)))))
 
@@ -663,7 +663,7 @@ and unseen."
         (apply #'library-ui-tests--keys keys)
         (let ((selected (library-ui-tests--selected)))
           (select-window two)
-          (library-ui-tests--keys "<down>")
+          (library-ui-tests--keys "<down> <down>")
           (should-not (equal selected (library-ui-tests--selected)))
           (should (library-ui-tests--boxed-p one))
           (should (library-ui-tests--boxed-p two))
@@ -733,10 +733,10 @@ cursor is on."
                                     (`(space :align-to (- right ,_ ,_ (,columns))) (setq margin columns))))))
         (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
       (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic  · 1 result"))
-        (should (string-search " some  type:book   tag:topic      1 result\n" (buffer-string)))
-        ;; Two columns are before the line at rest, and one after the note.
+        (should (string-match-p " some  type:book   tag:topic  +1 result\n" (buffer-string)))
+        ;; A column is after the note, for the cursor.
         (goto-char (point-min))
-        (should (= (- (pos-eol) (pos-bol) 2) (- (window-body-width (minibuffer-window)) 1 margin)))
+        (should (= (- (pos-eol) (pos-bol)) (- (window-body-width (minibuffer-window)) 1 margin)))
         (should-not (text-property-not-all 0 (length hint) 'face 'library-ui-muted hint))
         (should (equal (list end before start after)
                        (list (list (substring line 1) 27) (list (substring line 1) 4) (list (substring line 1) 6) (list (substring line 1) 15))))
@@ -902,13 +902,13 @@ cursor is on."
   (library-ui-tests--with (library-ui-tests--books 3)
     (let ((one (selected-window)) (two (split-window-below)))
       (cl-letf (((symbol-function 'romacs-ui-box-place)
-                 (lambda (at window) (list (get-text-property at 'library-ui-stop (window-buffer window)) window))))
+                 (lambda (at window) (list (get-text-property at 'help-echo (window-buffer window)) window))))
         (pcase-dolist (`(,window . ,keys) `((,one . "/ type:book RET") (,two . "/ C-g")))
           (let ((place nil))
             (select-window window)
             (minibuffer-with-setup-hook (lambda () (setq place (funcall romacs-complete-position)))
               (library-ui-tests--keys keys))
-            (should (equal (take 2 place) `((search) ,window)))))))))
+            (should (equal (take 2 place) (list "Search the Library" window)))))))))
 
 ;; Defect: what is typed is not as large as the search line it is typed over, or
 ;; the next prompt's text is so too.
@@ -957,12 +957,15 @@ cursor is on."
       (library-ui-tests--keys "DEL"))))
 
 (ert-deftest library-ui-home-says-how-many-subjects-there-are ()
-  "Those a window shows and those it does not, however many are read."
+  "Those there is a place for and those there is none for, however many are read."
   (library-ui-tests--with
       `(("demo:one" "One" :type book :tags ,(cl-loop for i from 1 to 450 collect (format "topic-%03d" i))))
     (goto-char (point-min))
-    (should (re-search-forward "Subjects +450 +\\+\\([0-9]+\\) more" nil t))
-    (should (= 450 (+ (string-to-number (match-string 1)) (how-many "topic-" (point) (point-max)))))))
+    (should (search-forward "Subjects  450\n" nil t))
+    (let ((named (how-many "topic-" (point) (point-max))))
+      (should (> named 20))
+      (should (re-search-forward "\\+\\([0-9]+\\) more" nil t))
+      (should (= 450 (+ (string-to-number (match-string 1)) named))))))
 
 (ert-deftest library-ui-home-searches-what-it-has-no-room-for ()
   "Of subjects and of sources; to quit that is to be back where it was."
@@ -971,30 +974,21 @@ cursor is on."
                collect `(,(format "demo:%d" i) ,(format "Book %d" i) :type book
                          :source ,(format "Shelf %02d" i) :tags (,(format "topic-%02d" i))))
     (should (< (how-many "Shelf [0-9]") 60))
-    (pcase-dolist (`(,section . ,search) '(("Subjects" . "tag:") ("Sources" . "in:")))
-      (goto-char (point-min))
-      (re-search-forward (concat "^  " section " +60 +"))
-      (let ((stop (library-ui-home-stop)) (typed nil))
+    (pcase-dolist (`(,section . ,search) '((tags . "tag:") (sources . "in:")))
+      (let ((stop (car (last (seq-filter (lambda (item) (eq (car item) section)) (romacs-page-items))))) (typed nil))
+        (should (string-match-p "\\`\\+[0-9]+ more" (nth 2 stop)))
+        (setq stop (take 2 stop))
+        (apply #'romacs-page-goto stop)
         (minibuffer-with-setup-hook (lambda () (setq typed (minibuffer-contents-no-properties)))
           (library-ui-tests--keys "RET C-g"))
         (should (equal typed search))
         (should-not (library-ui--results-p))
-        (should (equal stop (library-ui-home-stop)))))))
+        (should (equal stop (romacs-page-selected-name)))))))
 
-(ert-deftest library-ui-home-names-a-subject-up-to-its-count ()
-  "The columns are part from each other by as little as a name is from that."
-  (let* ((name "charts-and-sailing-directions-for-coastal-waters")
-         (facts (list :tag-count 8 :tags (cl-loop for i below 8 collect (cons (format "%s-%d" name i) 120))))
-         (line (nth 1 (split-string (library-ui-home--subjects facts 4 2 138) "\n"))))
-    ;; Of 34 columns 5 part a name from what is next to it, and 3 are its count's.
-    (should (string-match-p "\\`  charts-and-sailing-direct… +120 " (substring-no-properties line)))
-    (should (= 4 (cl-count ?… line)))
-    ;; A short one has its count beside it all the same.
-    (let ((facts (list :tag-count 2 :tags `(("tides" . 3) (,name . 1200)))))
-      (should (string-match-p "^  tides  3 " (library-ui-home--subjects facts 2 2 138)))
-      ;; And is the one to type.
-      (setq facts (list :types '((book . 2)) :tags (reverse (plist-get facts :tags))))
-      (should (equal (library-ui-home--example facts) "type:book tag:tides …")))))
+(ert-deftest library-ui-home-says-a-search-that-is-short ()
+  "Of what the Library has, whatever has the most."
+  (let ((facts '(:types ((book . 2)) :tags (("charts-and-sailing-directions" . 1200) ("tides" . 3)))))
+    (should (equal (library-ui-home--example facts) "type:book tag:tides …"))))
 
 (ert-deftest library-ui-home-leaves-nothing-behind ()
   "Its selection is drawn once a window, whatever they went through, and not
@@ -1006,7 +1000,8 @@ over the results that come after it."
         ;; As a click on the search line, or a buffer shown there, leaves it.
         (set-window-point two (point-min))
         (library-ui--sync)
-        (should (equal (library-ui-tests--boxes) (list one)))
+        (should (seq-set-equal-p (library-ui-tests--boxes) (list one two)))
+        (should (length= (library-ui-tests--boxes) 2))
         (other-window 1)
         (library-ui-tests--stop "Mail")
         (should (seq-set-equal-p (library-ui-tests--boxes) (list one two)))
@@ -1051,25 +1046,14 @@ over the results that come after it."
         (should (equal keys (funcall header one)))))))
 
 (ert-deftest library-ui-a-place-with-no-room-loses-whole-pieces ()
-  "Of a card in a narrow window, and of a result, never half of a time."
+  "Of a result; and a card, whose text is one for all windows, has it whole and
+ends with what can go."
   (library-ui-tests--with nil
     (let ((item `(:id "x" :title "Drawing" :type course :path "/c/" :opened ,(- (float-time) 18100)
                       :place ((filename . "/c/Part 1/12 Rope.mp4") (time . 600) (duration . 2650) (parts-count . 9)))))
-      (cl-flet ((line (width) (substring-no-properties (nth 1 (plist-get (library-ui-home--card item width nil) :lines)))))
-        (should (equal (line 40) "lesson 12 · 10:00 · 5h ago"))
-        (should (equal (line 29) "lesson 12 · 10:00"))
-        (should (equal (line 20) "lesson 12")))
+      (should (string-match-p "\\`lesson 12 · 10:00 · 5h ago\\'"
+                              (substring-no-properties (romacs-page-item-note (library-ui-home--card item)))))
       (should (equal (substring-no-properties (library-ui-results--place item nil)) "lesson 12 · 10:00")))))
-
-(ert-deftest library-ui-home-in-a-narrow-window ()
-  "Each card is a line of its own, no wider than the window."
-  (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0)
-    (split-window-right 44)
-    (library-ui)
-    (dolist (n '(1 2 3))
-      (goto-char (point-min))
-      (search-forward (format "Book %03d" n))
-      (should (= 1 (how-many "Book 00" (pos-bol) (pos-eol)))))))
 
 (ert-deftest library-ui-home-with-evil-keys ()
   "`l' goes to the next card and `G' to the last stop."
@@ -1081,20 +1065,19 @@ over the results that come after it."
             (library-ui-tests--keys "l")
             (should-not (equal first (library-ui-tests--selected))))
           (library-ui-tests--keys "G")
-          (should (eq (car (library-ui-home-stop)) 'manual))
-          (should-not (text-property-not-all (next-single-char-property-change (point) 'library-ui-stop)
-                                             (point-max) 'library-ui-stop nil))))
+          (should (equal (romacs-page-selected-name) (take 2 (car (last (romacs-page-items))))))
+          (should (eq (car (romacs-page-selected-name)) 'manuals))))
     (romacs-set-editing-style 'emacs)))
 
 (ert-deftest library-ui-titles-are-links ()
-  "On Home and among results; what is beside them is not."
+  "On Home, as all of a card is, and among results; what is beside those is not."
   (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0)
     (dolist (keys '("M-<" "/ type:book RET"))
       (library-ui-tests--keys keys)
       (goto-char (point-min))
       (search-forward "Book 002")
       (should (mouse-on-link-p (1- (point))))
-      (should-not (mouse-on-link-p (pos-bol))))))
+      (when (library-ui--results-p) (should-not (mouse-on-link-p (pos-bol)))))))
 
 ;;;; The preview
 
@@ -1127,23 +1110,16 @@ over the results that come after it."
       (should-not (shown)))))
 
 (ert-deftest library-ui-sees-its-windows-resized-from-another ()
-  "What a screen shows still fits, though no command runs in it."
+  "What results show still fits, though no command runs in them."
   (library-ui-tests--with (library-ui-tests--books 6 :opened 100.0)
     (let* ((screen (current-buffer)) (other (split-window-below))
            (resized (lambda (lines)
                       (with-selected-window other (enlarge-window lines))
                       (romacs--run-window-change-functions)
                       (set-buffer screen)))
-           (shown (lambda () (string-search "· Shelf" (buffer-string))))
-           (beside (lambda ()
-                     (goto-char (point-min))
-                     (re-search-forward "Book 00.*Book 00" nil t))))
+           (shown (lambda () (string-search "· Shelf" (buffer-string)))))
       (set-window-buffer other (get-buffer-create "*scratch*"))
       (romacs--run-window-change-functions)
-      (should (funcall beside))
-      ;; As another window that shows Home grows: this one stays as wide.
-      (cl-letf (((symbol-function 'library-ui-uneven-p) #'always)) (funcall resized 1))
-      (should-not (funcall beside))
       (cl-letf (((symbol-function 'library-ui--leave-room-p) #'always))
         (library-ui-tests--keys "/ type:book RET")
         (should (funcall shown)))

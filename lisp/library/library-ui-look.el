@@ -109,8 +109,11 @@ As its font has them, in whole pixels, and not as it was asked for."
 
 (defun library-ui-inner (width)
   "The columns of text that a box of a screen WIDTH columns wide has: the search
-line, or the card of the preview."
-  (- width (ceiling (* 4 (romacs-ui-space 'l)) (* (library-ui-scale) (frame-char-width)))))
+line, or the card of the preview.  Batch, where a column is a pixel, has no room
+round them."
+  (if (display-graphic-p)
+      (- width (ceiling (* 4 (romacs-ui-space 'l)) (* (library-ui-scale) (frame-char-width))))
+    width))
 
 (defun library-ui-drawn-width (columns)
   "COLUMNS of the screen's text as the frame's, which a bar and a rule take."
