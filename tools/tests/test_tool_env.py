@@ -1,8 +1,7 @@
-"""tools/lib/tool_env.py: whose tools the job of a real tools/gate gets."""
-import importlib.util
-import json
+"""The pinned tools of the caller's shell and the private tools/test environment."""
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -11,45 +10,24 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('tool_env', ROOT / 'tools/lib/tool_env.py')
-tool_env = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tool_env)
+RUNNER = runpy.run_path(str(ROOT / 'tools/test'))
+tool_env = RUNNER['tool_env']
 DISPLAY = ('weston', 'Xvfb', 'xauth', 'xdpyinfo', 'labwc', 'wtype')
-# In place of systemd-run: what the frozen gate it is given would run.
-JOB = '''#!{python}
-import json, os, pathlib, runpy, shutil, subprocess, sys
-frozen = next(word for word in sys.argv if word.endswith('/gate'))
-gate = runpy.run_path(frozen)
-home = pathlib.Path(os.environ['HOME'])
-found = {{name: gate[name] for name in ('TOOLCHAIN', 'NEXTEST', 'SCCACHE', 'LABWC', 'WTYPE', 'DISPLAY_TOOLS')}}
-found['fonts'] = gate['test_env'](home, home / 'private')['FONTCONFIG_FILE']
-# What cargo nextest is in each, told by the directory it was made in.
-found['nextest'] = [subprocess.check_output(gate['nextest_options'](home)[:2], env=e, text=True).strip()
-                    for e in (gate['env'](), gate['test_env'](home, home / 'private'))]
-found['path'] = [str(pathlib.Path(shutil.which(name, path=gate['gate_path']())).resolve().parent)
-                 for name in ('cargo', 'rustc', 'weston', 'Xvfb')]
-(home / 'job.json').write_text(json.dumps(found))
-'''
 
 
-class GateTools(unittest.TestCase):
+class ToolEnvironment(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.repo = self.root / 'repo'
-        (self.repo / 'tools/lib').mkdir(parents=True)
-        shutil.copy(ROOT / 'tools/gate', self.repo / 'tools/gate')
-        shutil.copy(ROOT / 'tools/lib/tool_env.py', self.repo / 'tools/lib')
+        (self.repo / 'tools').mkdir(parents=True)
+        (self.repo / 'tools/fetch-test-fixtures').touch()
         self.programs('path', 'cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY)
-        job = self.root / 'path/systemd-run'
-        job.write_text(JOB.format(python=sys.executable))
-        job.chmod(0o755)
-        git = ('git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false')
-        for command in (('init', '-q', '-b', 'beta'), ('add', '.'), ('commit', '-q', '-m', 'base')):
-            subprocess.run([*git, *command], cwd=self.repo, check=True)
 
     def programs(self, directory, *names):
         place = self.root / directory
         place.mkdir(parents=True, exist_ok=True)
+        if 'cargo' in names and 'rustc' in names:
+            names = (*names, 'cargo-clippy')
         for name in names:
             # Cargo's own search for a subcommand is judged with a real cargo below.
             text = 'exec cargo-nextest' if name == 'cargo' else f'echo {directory}'
@@ -63,7 +41,7 @@ class GateTools(unittest.TestCase):
         fonts = self.root / 'profile/etc/fonts/fonts.conf'
         fonts.parent.mkdir(parents=True)
         fonts.touch()
-        self.agent_env(f'[ "$1" = --wait ] && touch "$HOME/asked" && echo {tools}')
+        self.agent_env(f'[ "$1" = --wait ] && echo {tools}')
         return tools, str(fonts)
 
     def agent_env(self, body):
@@ -76,37 +54,74 @@ class GateTools(unittest.TestCase):
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(''.join(f'{name}={value}\n' for name, value in settings.items()))
 
-    def gate(self, *args, **env):
-        return subprocess.run([sys.executable, '-IB', str(self.repo / 'tools/gate'), *args], cwd=self.repo,
-                              env={'HOME': str(self.root), 'PATH': f'{self.root}/path:{os.defpath}', **env},
-                              text=True, capture_output=True)
+    def job(self, **settings):
+        shell = {'HOME': str(self.root), 'PATH': f'{self.root}/path:{os.defpath}', **settings}
+        prepared = RUNNER['prepared']
+        with mock.patch.dict(os.environ, shell, clear=True), \
+             mock.patch.dict(prepared.__globals__, ROOT=self.repo, HOME=self.root, LINUX=True):
+            tool_env.prepare_shell(self.repo)
+            scratch = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.root)))
+            job = prepared(scratch, False)
+            nextest = [subprocess.check_output(['cargo', 'nextest'], cwd=self.repo, env=env, text=True).strip()
+                       for env in (os.environ, job)]
+            return dict(job, nextest=nextest, shell_path=os.environ['PATH'])
 
-    def job(self, **env):
-        done = self.gate('build', **env)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        return json.loads((self.root / 'job.json').read_text())
+    def test_help_and_usage_errors_build_no_tools(self):
+        for args, code in ((['--help'], 0), (['only'], 2), (['--mem', '0', 'full'], 2)):
+            with self.subTest(args=args), mock.patch.object(sys, 'argv', ['test', *args]), \
+                 mock.patch('sys.stdout'), mock.patch('sys.stderr'), \
+                 mock.patch.object(tool_env, 'prepare_shell', side_effect=AssertionError('asked for tools')):
+                with self.assertRaises(SystemExit) as stopped:
+                    RUNNER['main']()
+                self.assertEqual(stopped.exception.code, code)
+
+    def test_cost_tests_never_inherit_incremental_codegen(self):
+        self.assertEqual(self.job(CARGO_INCREMENTAL='1')['CARGO_INCREMENTAL'], '0')
+
+    def test_runs_have_private_mail_and_no_editor_session(self):
+        launch = ('ROMACS_RUNTIME_ROOT', 'ROMACS_LISP_DIR', 'ROMACS_SOURCE_DIRECTORY', 'ROMACS_USAGE_LOG',
+                  'ROMACS_GUI_FONT', 'ROMACS_GUI_FONT_SIZE', 'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS')
+        job = self.job(MAIL='/caller/mail', **dict.fromkeys(launch, 'set'))
+        self.assertFalse(job.keys() & set(launch))
+        mailbox = Path(job['HOME']) / 'mail'
+        self.assertEqual(job['MAIL'], str(mailbox))
+        self.assertEqual(mailbox.read_bytes(), b'')
+
+    def test_only_literal_host_pins_are_read_and_a_missing_override_fails(self):
+        self.pins(ROMACS_TOOLCHAIN_BIN=self.root / 'path', ROMACS_TEST_LABWC='$HOME/labwc',
+                  ROMACS_TEST_WTYPE='/bin/`touch was-executed`', ROMACS_GATE_CACHE='/other')
+        with mock.patch.dict(os.environ, HOME=str(self.root), clear=True):
+            self.assertEqual(tool_env.host_pins(), {'ROMACS_TOOLCHAIN_BIN': str(self.root / 'path')})
+        with self.assertRaisesRegex(RuntimeError, 'missing: cargo'):
+            self.job(ROMACS_TOOLCHAIN_BIN=str(self.root / 'absent'))
 
     def test_the_flakes_tools_reach_the_job_without_and_before_host_pins(self):
         tools, fonts = self.flake('cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY)
-        expected = {'TOOLCHAIN': tools, 'NEXTEST': tools, 'DISPLAY_TOOLS': tools, 'SCCACHE': f'{tools}/sccache',
-                    'LABWC': f'{tools}/labwc', 'WTYPE': f'{tools}/wtype', 'fonts': fonts,
-                    'nextest': ['profile/bin'] * 2, 'path': [tools] * 4}
-        self.assertEqual(self.job(), expected)
+        expected = {'ROMACS_TOOLCHAIN_BIN': tools, 'ROMACS_NEXTEST_BIN': tools, 'ROMACS_DISPLAY_TOOLS': tools,
+                    'ROMACS_SCCACHE': f'{tools}/sccache',
+                    'ROMACS_TEST_LABWC': f'{tools}/labwc', 'ROMACS_TEST_WTYPE': f'{tools}/wtype',
+                    'FONTCONFIG_FILE': fonts, 'nextest': ['profile/bin'] * 2}
+        found = self.job()
+        self.assertEqual({name: found[name] for name in expected}, expected)
+        for program in ('cargo', 'rustc', 'weston', 'Xvfb'):
+            self.assertEqual(shutil.which(program, path=found['PATH']), f'{tools}/{program}')
         self.pins(ROMACS_TOOLCHAIN_BIN='/pinned', ROMACS_GATE_FONTCONFIG='/pinned/fonts.conf')
-        self.assertEqual(self.job(), expected)
+        found = self.job()
+        self.assertEqual({name: found[name] for name in expected}, expected)
 
     def test_the_callers_settings_win(self):
         tools, _ = self.flake('cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY)
         rust, nextest = (self.programs(name, 'cargo', 'rustc', 'cargo-nextest') for name in ('rust', 'nextest'))
+        mine = self.programs('mine', 'labwc', 'sccache')
         for named, expected in (
-                ({'ROMACS_TOOLCHAIN_BIN': rust}, {'TOOLCHAIN': rust, 'nextest': ['profile/bin'] * 2}),
-                ({'ROMACS_NEXTEST_BIN': nextest}, {'TOOLCHAIN': tools, 'nextest': ['nextest'] * 2}),
+                ({'ROMACS_TOOLCHAIN_BIN': rust}, {'ROMACS_TOOLCHAIN_BIN': rust, 'nextest': ['profile/bin'] * 2}),
+                ({'ROMACS_NEXTEST_BIN': nextest}, {'ROMACS_TOOLCHAIN_BIN': tools, 'nextest': ['nextest'] * 2}),
                 ({'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_NEXTEST_BIN': nextest},
-                 {'TOOLCHAIN': rust, 'nextest': ['nextest'] * 2}),
-                ({'ROMACS_SCCACHE': '/mine/sccache', 'ROMACS_TEST_LABWC': '/mine/labwc'},
-                 {'SCCACHE': '/mine/sccache', 'LABWC': '/mine/labwc', 'WTYPE': f'{tools}/wtype'}),
-                ({'FONTCONFIG_FILE': '/mine/fonts'}, {'fonts': '/mine/fonts'}),
-                ({'ROMACS_GATE_FONTCONFIG': '/gate/fonts', 'FONTCONFIG_FILE': '/mine/fonts'}, {'fonts': '/gate/fonts'})):
+                 {'ROMACS_TOOLCHAIN_BIN': rust, 'nextest': ['nextest'] * 2}),
+                ({'ROMACS_SCCACHE': f'{mine}/sccache', 'ROMACS_TEST_LABWC': f'{mine}/labwc'},
+                 {'ROMACS_SCCACHE': f'{mine}/sccache', 'ROMACS_TEST_LABWC': f'{mine}/labwc', 'ROMACS_TEST_WTYPE': f'{tools}/wtype'}),
+                ({'FONTCONFIG_FILE': '/mine/fonts'}, {'FONTCONFIG_FILE': '/mine/fonts'}),
+                ({'ROMACS_GATE_FONTCONFIG': '/gate/fonts', 'FONTCONFIG_FILE': '/mine/fonts'}, {'FONTCONFIG_FILE': '/gate/fonts'})):
             with self.subTest(named=named):
                 found = self.job(**named)
                 self.assertEqual({name: found[name] for name in expected}, expected)
@@ -118,7 +133,7 @@ class GateTools(unittest.TestCase):
         self.programs('other-home/bin', 'cargo-nextest')
         settings = {}
         for name in ('one', 'two'):
-            settings[name] = self.programs(name, 'rustc', 'cargo-nextest')
+            settings[name] = self.programs(name, 'rustc', 'cargo-clippy', 'cargo-nextest')
             Path(settings[name], 'cargo').symlink_to(Path(shutil.which('cargo')).resolve())
         # A store's program need not be called what cargo looks for.
         Path(settings['two'], 'cargo-nextest').rename(self.root / 'nextest-0.9')
@@ -128,9 +143,7 @@ class GateTools(unittest.TestCase):
                 with self.subTest(rust=rust, nextest=nextest, home=home):
                     named = {'ROMACS_TOOLCHAIN_BIN': settings[rust], 'ROMACS_NEXTEST_BIN': settings[nextest], **home}
                     found = self.job(**named)
-                    self.assertEqual((found['TOOLCHAIN'], found['nextest']), (settings[rust], [nextest] * 2))
-                    # Or no later gate could reuse this one's receipt.
-                    self.assertEqual(self.job(**named), found)
+                    self.assertEqual((found['ROMACS_TOOLCHAIN_BIN'], found['nextest']), (settings[rust], [nextest] * 2))
 
     def test_a_setting_that_repeats_the_hosts_pin_is_no_choice(self):
         # systemd exports the host's file to every session.
@@ -141,21 +154,28 @@ class GateTools(unittest.TestCase):
                 'ROMACS_SCCACHE': f'{host}/sccache', 'ROMACS_GATE_FONTCONFIG': '/pinned/fonts'}
         self.pins(**pins)
         found = self.job(**pins)
-        self.assertEqual(found, self.job())
-        self.assertEqual((found['TOOLCHAIN'], found['SCCACHE'], found['fonts']), (tools, f'{tools}/sccache', fonts))
+        plain = self.job()
+        for name in (pins.keys() - {'ROMACS_GATE_FONTCONFIG'}) | {'FONTCONFIG_FILE', 'nextest'}:
+            self.assertEqual(found.get(name), plain.get(name))
+        self.assertEqual((found['ROMACS_TOOLCHAIN_BIN'], found['ROMACS_SCCACHE'], found['FONTCONFIG_FILE']),
+                         (tools, f'{tools}/sccache', fonts))
         rust = self.programs('rust', 'cargo', 'rustc')
         found = self.job(**pins | {'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_GATE_FONTCONFIG': '/mine/fonts'})
-        self.assertEqual((found['TOOLCHAIN'], found['nextest'], found['fonts']), (rust, ['profile/bin'] * 2, '/mine/fonts'))
-        self.assertEqual(self.job(**pins, FONTCONFIG_FILE='/mine/fonts')['fonts'], '/mine/fonts')
+        self.assertEqual((found['ROMACS_TOOLCHAIN_BIN'], found['nextest'], found['FONTCONFIG_FILE']),
+                         (rust, ['profile/bin'] * 2, '/mine/fonts'))
+        self.assertEqual(self.job(**pins, FONTCONFIG_FILE='/mine/fonts')['FONTCONFIG_FILE'], '/mine/fonts')
         self.agent_env('exit 1')
         found = self.job(**pins)
-        self.assertEqual((found['TOOLCHAIN'], found['SCCACHE'], found['fonts']), (host, f'{host}/sccache', '/pinned/fonts'))
+        self.assertEqual((found['ROMACS_TOOLCHAIN_BIN'], found['ROMACS_SCCACHE'], found['FONTCONFIG_FILE']),
+                         (host, f'{host}/sccache', '/pinned/fonts'))
 
     def test_what_the_flake_lacks_comes_from_host_pins_then_path(self):
         on_path = str(self.root / 'path')
         rust = self.programs('rust', 'cargo', 'rustc')
-        self.pins(ROMACS_TOOLCHAIN_BIN=rust, ROMACS_TEST_LABWC='/pinned/labwc', ROMACS_GATE_FONTCONFIG='/pinned/fonts')
-        expected = {'TOOLCHAIN': rust, 'NEXTEST': on_path, 'LABWC': '/pinned/labwc', 'fonts': '/pinned/fonts'}
+        host = self.programs('pinned', 'labwc')
+        self.pins(ROMACS_TOOLCHAIN_BIN=rust, ROMACS_TEST_LABWC=f'{host}/labwc', ROMACS_GATE_FONTCONFIG='/pinned/fonts')
+        expected = {'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_NEXTEST_BIN': on_path,
+                    'ROMACS_TEST_LABWC': f'{host}/labwc', 'FONTCONFIG_FILE': '/pinned/fonts'}
         for body in (None, 'exit 1', 'true', f'echo {self.root}/absent/bin'):
             with self.subTest(agent_env=body):
                 if body:
@@ -166,13 +186,13 @@ class GateTools(unittest.TestCase):
         tools, _ = self.flake('cargo', 'rustc', 'cargo-nextest', 'sccache')
         Path(tools, 'cargo').chmod(0o644)
         found = self.job()
-        self.assertEqual((found['TOOLCHAIN'], found['nextest'], found['LABWC'], found['WTYPE']),
-                         (rust, ['profile/bin'] * 2, '/pinned/labwc', f'{on_path}/wtype'))
+        self.assertEqual((found['ROMACS_TOOLCHAIN_BIN'], found['nextest'], found['ROMACS_TEST_LABWC'], found['ROMACS_TEST_WTYPE']),
+                         (rust, ['profile/bin'] * 2, f'{host}/labwc', f'{on_path}/wtype'))
 
     def test_half_a_group_in_the_flake_hides_no_whole_one_on_path(self):
         on_path = str(self.root / 'path')
         # A cargo without its rustc, then a weston without its Xvfb.
-        for missing, setting in (('rustc', 'TOOLCHAIN'), ('Xvfb', 'DISPLAY_TOOLS')):
+        for missing, setting in (('rustc', 'ROMACS_TOOLCHAIN_BIN'), ('Xvfb', 'ROMACS_DISPLAY_TOOLS')):
             with self.subTest(missing=missing):
                 shutil.rmtree(self.root / 'profile', ignore_errors=True)
                 tools, _ = self.flake(*({'cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY} - {missing}))
@@ -183,7 +203,13 @@ class GateTools(unittest.TestCase):
                 for before in ('', f'{tools}:', f'{self.root}/link/bin/:{tools}:'):
                     with self.subTest(before=before):
                         found = self.job(PATH=f'{before}{on_path}:{os.defpath}')
-                        self.assertEqual(found['path'], [rust, rust, display, display])
+                        for name in ('cargo', 'rustc', 'weston', 'Xvfb'):
+                            # romacs-infra uses the explicit display pin, even with other tools on PATH.
+                            graphical = name in ('weston', 'Xvfb')
+                            path = found['ROMACS_DISPLAY_TOOLS' if graphical else 'PATH']
+                            for search in (found['shell_path'], path):
+                                chosen = Path(shutil.which(name, path=search)).resolve()
+                                self.assertEqual(chosen, Path(display if graphical else rust) / name)
                         self.assertEqual((found[setting], found['nextest']), (on_path, ['profile/bin'] * 2))
 
     def test_an_agent_env_that_does_not_answer_is_stopped(self):
@@ -194,17 +220,6 @@ class GateTools(unittest.TestCase):
             self.assertIsNone(tool_env.agent_tools(self.repo))
         self.assertIn('tools/agent-env', ''.join(call.args[0] for call in stderr.write.call_args_list))
         self.assertFalse((self.root / 'survived').exists())
-
-    def test_help_and_usage_errors_build_no_tools(self):
-        self.flake('cargo')
-        self.assertEqual(self.gate('--help').returncode, 0)
-        for args in (['focused'], ['reuse'], ['reuse', 'dir', 'build'], ['reuse', 'dir', 'full', 'all()', 'more'],
-                     ['--mem', 'lots', 'full'], ['--mem', '0', 'build']):
-            with self.subTest(args=args):
-                self.assertEqual(self.gate(*args).returncode, 2)
-                self.assertFalse((self.root / 'asked').exists())
-        self.gate('reuse', 'absent')
-        self.assertTrue((self.root / 'asked').exists())
 
 
 if __name__ == '__main__':
