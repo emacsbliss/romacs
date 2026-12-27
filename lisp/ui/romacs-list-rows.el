@@ -453,7 +453,7 @@ not shown, from the first row, or only call GONE.  When STRICT is
           (when (eq (window-buffer (selected-window)) (current-buffer)) (goto-char (window-point (selected-window)))))
         :id (and strict id) :gone gone :first first
         ;; Of the others' rows, those near enough come with it.
-        :around (cons (if fill (apply #'max line (mapcar #'window-body-height fill)) line)
+        :around (cons (if fill (apply #'max line (mapcar #'romacs-list-window-capacity fill)) line)
                       (min (+ (romacs-list-rows--page-size) 200) (+ 2 (apply #'max 0 (mapcar #'cdr offsets)))))))
       (_ (romacs-list-rows--show 'first first)))))
 

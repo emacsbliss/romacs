@@ -346,9 +346,6 @@ COLUMNS have the form of `tabulated-list-format', KEY that of
                    (start (if right (+ x (max 0 (- width size))) x)))
         (when (> start cursor)
           (push (tabulated-list--header-space (- start cursor) start) cols))
-        ;; The zero-column alignment stretch is part of the first label.
-        (when (and (zerop n) (zerop start) (> size 0))
-          (add-text-properties 0 1 (text-properties-at 0 label) (car cols)))
         (push label cols)
         (setq cursor (+ (max start cursor) size)
               x (+ x width gap))
@@ -990,19 +987,31 @@ this is the vector stored within it."
       (put-text-property pos (point) 'tabulated-list-entry entry)
       (goto-char opoint))))
 
+(defun tabulated-list--header-column (shown index)
+  "Recover the column at INDEX in the projected header SHOWN."
+  ;; Complete headers can follow other text.  For a clipped bar, verify
+  ;; both the visible prefix at the declared indent and the projected map.
+  (when-let* ((text (and (listp header-line-format) (nth 2 header-line-format)))
+              ((stringp text))
+              (header (tabulated-list--literal-header text)))
+    (if (string-suffix-p header shown)
+        (let ((start (- (length shown) (length header))))
+          (when (>= index start)
+            (get-text-property (- index start) 'tabulated-list-column-name header)))
+      (when-let* ((map (get-text-property index 'keymap shown))
+                  (indent (or (bound-and-true-p header-line-indent) ""))
+                  ((and (stringp indent) (string-prefix-p indent shown)))
+                  (at (- index (length indent)))
+                  ((>= at 0))
+                  ((string-prefix-p (substring shown (length indent)) header))
+                  ((eq map (get-text-property at 'keymap header))))
+        (get-text-property at 'tabulated-list-column-name header)))))
+
 (defun tabulated-list--clicked-column (pos)
   "Name of the column at click position POS in its window's buffer."
   (if-let* ((obj (posn-object pos)))
-      ;; `format-mode-line' projects the keymap but drops the column name.
       (or (get-text-property (cdr obj) 'tabulated-list-column-name (car obj))
-          (when-let* (((listp header-line-format))
-                      (header (nth 2 header-line-format))
-                      ((stringp header))
-                      (header (tabulated-list--literal-header header))
-                      ((string-suffix-p header (car obj)))
-                      (at (- (cdr obj) (- (length (car obj)) (length header))))
-                      ((>= at 0)))
-            (get-text-property at 'tabulated-list-column-name header)))
+          (tabulated-list--header-column (car obj) (cdr obj)))
     (get-text-property (posn-point pos) 'tabulated-list-column-name)))
 
 (defun tabulated-list-col-sort (&optional e)

@@ -372,13 +372,18 @@ frame shows nothing."
   (seq-filter (lambda (window) (frame-visible-p (window-frame window)))
               (get-buffer-window-list buffer nil t)))
 
+(defun romacs-list-window-capacity (window)
+  "Number of whole default rows that fit in WINDOW, at least one.
+Count the window's text scale and line spacing."
+  (max 1 (/ (window-body-height window t) (window-default-line-height window))))
+
 (defun romacs-list-fill-window (window &optional more)
   "After sorting, show earlier lines if WINDOW would end with blank space.
 Keep point and a full window where they are.  With MORE, wait for the
 following rows first.  Return non-nil if more rows could still fit."
   (save-excursion
     (goto-char (point-max))
-    (let ((short (/= 0 (forward-line (- (max 1 (window-body-height window)))))))
+    (let ((short (/= 0 (forward-line (- (romacs-list-window-capacity window))))))
       (when (and (not more) (> (window-start window) (point)))
         (set-window-start window (point) t))
       (or short (and more (> (window-start window) (point)))))))
