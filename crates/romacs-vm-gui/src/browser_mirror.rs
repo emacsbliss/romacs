@@ -135,14 +135,15 @@ impl Mirror {
                 }
             }
             Push::Download { page, download } => self.download(page, download),
-            Push::PopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition),
+            Push::PopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition, false),
+            Push::PrivatePopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition, true),
             Push::Mailto { page, url } => self.push_fields(page, BrowserEventKind::Mailto, vec![(":url", BrowserField::Text(url))]),
         }
     }
 
     /// OPENER opened PAGE at URL, to be shown as DISPOSITION says: PAGE is
     /// held as an open's, and Lisp hears it as OPENER's `popup`.
-    fn popup(&mut self, opener: u64, page: u64, url: &str, disposition: PopupDisposition) {
+    fn popup(&mut self, opener: u64, page: u64, url: &str, disposition: PopupDisposition, private: bool) {
         self.open(page, url);
         let disposition = match disposition {
             PopupDisposition::Popup => "popup",
@@ -150,8 +151,9 @@ impl Mirror {
             PopupDisposition::BackgroundTab => "background-tab",
             PopupDisposition::NewWindow => "new-window",
         };
-        let fields = vec![(":popup-page", BrowserField::Int(i64::try_from(page).unwrap_or(i64::MAX))), (":url", BrowserField::Text(url.to_owned())),
+        let mut fields = vec![(":popup-page", BrowserField::Int(i64::try_from(page).unwrap_or(i64::MAX))), (":url", BrowserField::Text(url.to_owned())),
                           (":disposition", BrowserField::Symbol(disposition))];
+        if private { fields.push((":private", BrowserField::Flag(true))); }
         self.push_fields(opener, BrowserEventKind::Popup, fields);
     }
 
@@ -282,20 +284,38 @@ impl Mirror {
         }
         let mut ids: Vec<u64> = self.pages.keys().copied().collect();
         ids.sort_unstable();
-        for id in ids {
-            let Some(page) = self.pages.get_mut(&id) else { continue };
-            page.orphan = true;
-            if page.state.dead { continue }
-            (page.state.dead, page.state.loading) = (true, false);
-            self.mark_changed(id);
-            let message = (kind == BrowserEventKind::StartFailed).then(|| why.to_owned());
-            self.edges.push(BrowserEvent { page: id, kind, message, ..BrowserEvent::default() });
-            self.wake_watchers(id);
+        for id in ids { self.end_page(id, kind, why); }
+        self.fail_calls(why, |_| true);
+    }
+
+    pub(crate) fn refuse_opens(&mut self, refused: &std::collections::BTreeMap<u64, bool>, why: &str) {
+        for (&id, &closed) in refused {
+            self.end_page(id, BrowserEventKind::StartFailed, why);
+            if closed { self.forget(id); }
         }
-        for reply in self.replies.values_mut().filter(|reply| reply.answer.is_none()) {
+        self.fail_calls(why, |id| refused.contains_key(&id));
+    }
+
+    fn end_page(&mut self, id: u64, kind: BrowserEventKind, why: &str) {
+        let Some(page) = self.pages.get_mut(&id) else { return };
+        page.orphan = true;
+        if page.state.dead { return }
+        (page.state.dead, page.state.loading) = (true, false);
+        self.mark_changed(id);
+        let message = (kind == BrowserEventKind::StartFailed).then(|| why.to_owned());
+        self.edges.push(BrowserEvent { page: id, kind, message, ..BrowserEvent::default() });
+        self.wake_watchers(id);
+    }
+
+    fn fail_calls(&mut self, why: &str, affected: impl Fn(u64) -> bool) {
+        for reply in self.replies.values_mut().filter(|reply| reply.answer.is_none() && affected(reply.page)) {
             reply.answer = Some(Err(BrowserCallError::Failed(why.to_owned())));
             signal(&reply.ready);
         }
+    }
+
+    pub(crate) fn hosted(&self, id: u64) -> bool {
+        self.pages.get(&id).is_some_and(|page| !page.orphan)
     }
 
     /// Await request ID's answer, a call on PAGE, on READY: whether to send

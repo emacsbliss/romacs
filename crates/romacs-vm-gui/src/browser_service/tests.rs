@@ -7,8 +7,9 @@ use std::time::Instant;
 mod ending;
 mod turns;
 mod watched;
+mod private;
 fn open() -> BrowserOpen {
-    BrowserOpen { url: "about:blank".into(), width: 8, height: 8, scale: 1.0, hidden: false, cef_path: vec![], profile: None, helper: None }
+    BrowserOpen { url: "about:blank".into(), width: 8, height: 8, scale: 1.0, hidden: false, private: false, cef_path: vec![], profile: None, helper: None }
 }
 
 /// Without a runtime directory each user has their own private one, so

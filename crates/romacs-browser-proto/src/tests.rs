@@ -64,7 +64,7 @@ fn pushes() -> Vec<Push> {
         Push::PromptGone { page: 1, prompt: 7 },
         Push::Download { page: 1, download: Download { id: 9, url: "http://h/f.zip".into(), path: "/tmp/f.zip".into(), received: 10, total: 20, speed: 5, status: DownloadStatus::Progress } },
         Push::PopupOpened { opener: 1, page: POPUP_BASE + 1, url: "https://id.example/auth?λ".into(), disposition: PopupDisposition::Popup },
-        Push::PrivatePopupOpened { opener: 1, page: POPUP_BASE + 1, url: "https://id.example/auth?λ".into(), disposition: PopupDisposition::Popup },
+        Push::PrivatePopupOpened { opener: 1, page: POPUP_BASE + 1, url: "https://id.example/auth?λ".into(), disposition: PopupDisposition::BackgroundTab },
         Push::PopupOpened { opener: POPUP_BASE + 1, page: POPUP_BASE + 2, url: String::new(), disposition: PopupDisposition::ForegroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 3, url: "about:blank".into(), disposition: PopupDisposition::BackgroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 4, url: "x".into(), disposition: PopupDisposition::NewWindow },

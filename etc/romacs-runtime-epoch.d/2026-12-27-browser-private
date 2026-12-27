@@ -1,0 +1,1 @@
+romacs-browser--open accepts an optional private argument and private popup events carry :private t.
