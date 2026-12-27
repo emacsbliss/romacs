@@ -3,7 +3,7 @@
 use super::{Chrome, CursorRect, FrameGlyphBuilder, PointPlace, Rect, Walk, layout, px};
 use romacs_display_protocol::{FrameGlyph, frame_glyphs::GlyphRowRole};
 use romacs_font::FontResolver;
-use romacs_layout_input::{BidiPolicy, FaceRun, InlineImage, LineWrap, NO_ROOMS, NoFont, RowCoverage,
+use romacs_layout_input::{BidiPolicy, FaceRun, Hscroll, InlineImage, LineWrap, NO_ROOMS, NoFont, RowCoverage,
                          Stretch, StripShape, TextSlice, WindowChrome, WindowSnapshot};
 use std::ops::Range;
 
@@ -34,7 +34,7 @@ fn subwindow(source: &WindowSnapshot, bytes: Range<usize>, width: u32) -> Window
         width, height: 100_000, start_byte: 0, point_byte: source.point_byte.clamp(bytes.start, bytes.end) - bytes.start,
         bidi: bidi.with_inhibit_bpa(source.bidi.inhibit_bpa()).with_objects(source.bidi.objects().iter().filter_map(extract)),
         chrome: WindowChrome { line_glyphs: [Some('…'), None], ..WindowChrome::default() },
-        wrap: LineWrap::Truncate, hscroll: Default::default(), vscroll_px: 0,
+        wrap: LineWrap::Truncate, hscroll: Hscroll::default(), vscroll_px: 0,
         images: source.images.iter().filter_map(|i| Some(InlineImage { byte: local(i.byte)?, ..*i })).collect(),
         stretches: source.stretches.iter().filter_map(|s| Some(Stretch { byte: local(s.byte)?, ..*s })).collect(),
         strips: vec![], prefixes: vec![], films: vec![], blocks: vec![], wrap_flips: vec![], line_numbers: None,

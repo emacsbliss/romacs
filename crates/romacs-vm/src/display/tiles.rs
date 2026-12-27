@@ -12,7 +12,7 @@ use std::ops::Range;
 
 /// The last run in a window. Only the source boundaries and first line
 /// number survive between questions. Read the plist and geometry afresh.
-#[derive(Clone)]
+#[derive(Clone, romacs_snapshot::Snapshot)]
 pub(super) struct Source {
     bytes: Range<usize>,
     first: usize,
