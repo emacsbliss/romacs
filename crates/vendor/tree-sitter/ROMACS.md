@@ -98,7 +98,7 @@ letter's in brackets.
 | Python | 3.1, 2.9 (36, 36) | 6.6, 3.2 (99, 78) | 24, 10 (230, 154) |
 | C | 1.3, 0.9 (5.6, 5.3) | 7.3, 1.1 (13, 7.3) | 27, 2.2 (28, 27) |
 
-A fresh parse of 1 MB takes 0.5% (C) to 1.3% (Rust) more.
+A fresh parse takes 0.5% (C) to 2% (Rust, Python) more.
 
 - `perf(lib): don't mark repetition reductions as fragile` (84cdfbcf) and
   `perf(lib): reuse rotated repetition nodes` (d3f46095): a reparse reuses
@@ -149,9 +149,13 @@ stretch is 41 ms.
   The comparison itself is upstream's. A tree whose parse met such a tie says
   so (`has_list_tie`), and the next parse from it leaves the first try out.
   A letter that begins again costs what it did before and the first try:
-  up to 6% more at 1 MB and 4 MB. In 40 real files a grammar, all below 60 KB,
-  173 of 42,840 letters took over 10% and a million instructions more, the
-  worst 27.7 to 44.3 million in a C file (2 ms); the sum over all letters
+  up to 6% more at 1 MB and 4 MB. Where a text is full of ties, their
+  comparison itself costs more. Bash of plain lines with `a=$1 b=$2` and
+  then an `if` in every 24 takes, for a letter and a fresh parse, 1% and 7%
+  more at 50 KB, 9% and 16% at 200 KB, 16% and 29% at 1 MB, where that
+  letter took 12 thousand million instructions before. In 40 real files a
+  grammar, all below 60 KB, 173 of 42,840 letters took over 10% and a
+  million instructions more, the worst 27.7 to 44.3 million in a C file (2 ms); the sum over all letters
   fell in each grammar. Giving the first try a limit made more letters begin
   again than it saved.
   The progress callback sees both tries as one parse, and
