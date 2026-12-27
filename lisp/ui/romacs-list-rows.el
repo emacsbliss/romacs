@@ -280,17 +280,16 @@ when they are.  A quit leaves point and the windows where they were."
   (let ((next (+ (float-time) romacs-list-rows--unsaid)) (said nil))
     (cl-flet ((say () (when (> (float-time) next)
                         (setq said t next (+ (float-time) romacs-list-rows--patience))
-                        (let (message-log-max)
-                          (message "Reading every row %s, %d so far…  C-g stops" what (or (plist-get romacs-list-rows--ends :rows) 0)))
-                        ;; Only a wait shows a message.
-                        (sit-for 0.001))
+                        (romacs-list-rows--say-reading what (or (plist-get romacs-list-rows--ends :rows) 0)))
                 nil))
       ;; Rows may change meanwhile, or their source land them later.
-      (cl-loop with changes = 0
+      (cl-loop with changes = 0 and had = nil
                do (while (and (romacs-list-rows--draw-on) (not (say))))
                (romacs-list-rows--grow-until #'say nil)
                while (cond (romacs-list-rows--ticket (say) (accept-process-output nil 0.02) t)
-                           (romacs-list-rows--due (< (cl-incf changes) 3)))))
+                           (romacs-list-rows--due (< (cl-incf changes) 3))
+                           ;; One may have landed as it was said.
+                           ((romacs-list-rows--wants) (not (eq had (setq had romacs-list-rows--ends)))))))
     (when said (message nil))
     (not (or romacs-list-rows--due (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less)))))
 

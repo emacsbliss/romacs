@@ -74,9 +74,12 @@
                         (run-at-time 0 nil land page)
                         'ticket)))
                   :cancel #'ignore :key (romacs-rows-source-key plain))))
-      (romacs-list-rows-show late)
-      (romacs-list-rows-search-tests--type "<f7> 2 5 0 0 RET")
-      (should (= (plist-get (romacs-list-row) :id) 2500)))))
+      ;; Also as it is said that they come, which runs timers.
+      (dolist (seconds '(100 0))
+        (romacs-list-rows-show late)
+        (let ((romacs-list-rows--unsaid seconds) (romacs-list-rows--patience seconds))
+          (romacs-list-rows-search-tests--type "<f7> 2 5 0 0 RET"))
+        (should (= (plist-get (romacs-list-row) :id) 2500))))))
 
 (provide 'romacs-list-rows-search-tests)
 ;;; romacs-list-rows-search-tests.el ends here

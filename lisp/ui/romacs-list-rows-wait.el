@@ -53,5 +53,12 @@ What shows until then is dim, but not at once: most pages come within a key."
   "How a list of a source's rows shows its filter in `mode-line-process',
 a function of it or nil.  `ignore' where the header says it.")
 
+(defun romacs-list-rows--say-reading (what rows)
+  "Say that every row is read for WHAT, ROWS of them so far."
+  (let (message-log-max)
+    (message "Reading every row %s, %d so far…  %s" what rows (substitute-command-keys "\\[keyboard-quit] stops")))
+  ;; Only a wait shows a message.
+  (sit-for 0.001))
+
 (provide 'romacs-list-rows-wait)
 ;;; romacs-list-rows-wait.el ends here
