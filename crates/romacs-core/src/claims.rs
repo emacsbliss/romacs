@@ -167,6 +167,7 @@ impl Claims {
 
     /// Queued writes by waiter and key, each with its current holder.
     /// The first edge for each turn is the one followed by `waits_for`.
+    #[must_use]
     pub fn wait_edges(&self) -> impl ExactSizeIterator<Item = (TurnId, ClaimKey, TurnId)> + '_ {
         self.waiting_on.iter().map(|&(turn, key)| (turn, key, self.held[&key].holder))
     }
