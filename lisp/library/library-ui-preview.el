@@ -244,11 +244,11 @@ but for the gap under it.  No line is lower than one of text."
 on the card and in the place there that they have under a few rows."
   (unless (buffer-live-p library-ui-preview--layer)
     (setq library-ui-preview--layer (generate-new-buffer " *library-preview*")))
-  (let ((zoom (library-ui-zoom)))
+  (let ((zoom (romacs-ui-zoom)))
     ;; Its lines are as high as the screen's.
     (with-current-buffer library-ui-preview--layer
       (setq-local line-spacing library-ui--spacing)
-      (unless (= zoom (library-ui-zoom)) (text-scale-set zoom))))
+      (unless (= zoom (romacs-ui-zoom)) (text-scale-set zoom))))
   (with-current-buffer library-ui-preview--layer
     (let ((inhibit-read-only t))
       (setq-local cursor-type nil truncate-lines t mode-line-format nil header-line-format nil)

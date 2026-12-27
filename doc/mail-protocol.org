@@ -177,9 +177,9 @@ programs do not take turns.  =retire= true asks in any case.
 → ={"from":S,"mail":S,"mails":S,"thread":S,"where":S,"args":[...],"search":N|null,"total":N?,"terms":[S...]?,"seen":S?}=:
 pass =from=, =where= and =args= to =romacs-rows-sql=.  =thread= is SQL
 for the =id= of the thread that the mail named by its one =?= is in now: a
-list keeps its place by it.  With =limit=,
-a materialized result holds only the newest =limit= threads and =total=
-says how many match: a search shown as it is typed.  =terms= are the
+list keeps its place by it.  =total= says how many match.  With =limit=,
+a materialized result holds only the
+newest =limit= threads: a search shown as it is typed.  =terms= are the
 query's text terms (free words, phrases, =subject:= values, outside
 =not=, lowercased, a trailing =*= a prefix), for showing why rows
 matched (=hits=).  =utc_offset= (seconds east of
@@ -188,7 +188,8 @@ to the caller's local time.  When the result is materialized
 in =search_results=, =search= is its slot integer; for direct queries it
 is omitted or null.  Passing a prior slot in =replace= reuses or drops
 that slot (switching a materialized view to a direct query drops it);
-the daemon clears =search_results= on startup.  On =changed=, Lisp
+=release= drops one that nobody shows, a client that hangs up loses its
+own, and the daemon clears =search_results= on startup.  On =changed=, Lisp
 re-runs =search= with =replace= for materialized views and calls
 =romacs-rows-changed= for direct views.  Query errors are =kind= =query=.
 =mails= is a column too: the names of all messages of a thread, a JSON
@@ -241,6 +242,11 @@ copy can be read, the index keeps the message and its tags but also
 drops the old full-text entry.  Restore file access and reopen the
 writer or explicitly index the Maildir to retry.  Periodic checks
 skip these retries.
+
+** release ={search}=
+→ ={}=.  Drop the rows of the slot =search=, once this client's searches
+before are answered: nobody shows them any more.  A slot that is not this
+client's is left alone.
 
 ** count ={query, utc_offset?}=
 → ={"count":N}=, threads.  =utc_offset= as in =search=.

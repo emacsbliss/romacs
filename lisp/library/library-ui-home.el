@@ -422,7 +422,7 @@ nor in one a search is typed over."
     (setq library-ui-home--shown
           (cl-loop for window in (and library-ui-home--grid (get-buffer-window-list nil nil t))
                    for at = (if (eq window (selected-window)) (point) (window-point window))
-                   when (and (library-ui-home-stop at) (not (eq window (car library-ui-search-reading))))
+                   when (and (library-ui-home-stop at) (not (romacs-ui-field-typed-p window)))
                    collect (cons window (library-ui-home--show window at (alist-get window before)))))
     (pcase-dolist (`(,window . ,overlay) before)
       (unless (assq window library-ui-home--shown) (delete-overlay overlay)))))
