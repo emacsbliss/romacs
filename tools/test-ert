@@ -473,6 +473,11 @@ def report(result, logs):
             print(f"ERT incomplete: {shown(path)}: {result['reason']}", file=sys.stderr, flush=True)
 
 
+def required_suites(matches):
+    """A consumer cannot stand in for the edited suite's own tests."""
+    return {p: {p} if p in suites else suites for p, suites in matches.items()}
+
+
 def focused(args):
     roots = (ROOT / 'lisp', *SUITES)
     if args.changed:
@@ -484,8 +489,7 @@ def focused(args):
     valid = {p for p in paths if p.suffix == '.el' and p.is_file() and any(p.is_relative_to(r) for r in roots)}
     matches = impact.ert_suites(valid, ROOT / 'lisp', SUITES, transitive=args.transitive)
     files = sorted(set().union(*matches.values()))
-    # A consumer cannot stand in for the edited suite's own tests.
-    coverage = {p: {p} if p in suites else suites for p, suites in matches.items()}
+    coverage = required_suites(matches)
     coverage.update((p, set()) for p in set(paths) - valid)
     return files, coverage
 
@@ -654,6 +658,12 @@ def name_slow_tests(results):
         print(f'ERT slow: {cpu:.1f}s CPU {name} ({shown(path)})')
 
 
+def missing_coverage(results, coverage):
+    """Inputs with related suites but no completed local test body among them."""
+    ran = {r['path'] for r in results if r.get('local')}
+    return {path for path, suites in coverage.items() if suites and suites.isdisjoint(ran)}
+
+
 def summarize(results, coverage, started):
     name_slow_tests(results)
     total = {key: sum(r[key] for r in results) for key in ('selected', 'started', 'completed', 'passed', 'failed', 'skipped')}
@@ -664,8 +674,7 @@ def summarize(results, coverage, started):
           f"incomplete={classes['incomplete']} elapsed={time.monotonic() - started:.2f}s")
     if any(classes.values()):
         return 1
-    ran = {r['path'] for r in results if r.get('local')}
-    uncovered = {p for p, suites in coverage.items() if suites and suites.isdisjoint(ran)}
+    uncovered = missing_coverage(results, coverage)
     for path in sorted(uncovered):
         print(f'ERT incomplete: no related test bodies completed for {shown(path)}', file=sys.stderr)
     if total['selected'] == total['skipped']:

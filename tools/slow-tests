@@ -40,8 +40,8 @@ def gate_tests(text):
 
 @functools.cache
 def sources(package):
-    """The text of each Rust file under the directory PACKAGE."""
-    return [path.read_text(errors='replace') for path in package.glob('**/*.rs')]
+    """Cache only Rust sources that can explain a slow test in PACKAGE."""
+    return [text for path in package.glob('**/*.rs') if '// SLOW: ' in (text := path.read_text(errors='replace'))]
 
 
 def states_reason(root, binary, test):
