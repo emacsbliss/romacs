@@ -36,6 +36,17 @@
                      (concat "<ul>\n  <li>\n    <PRE\n      class='x'>" body
                              "    <textarea>" area "    <p>x</p>\n  </li>\n</ul>\n")))
       (should (equal (sgml-indent-tests--reindent mode open) open))
+      (dolist (close '("</pre>\n</div>" ""))
+        (with-temp-buffer
+          (insert open close)
+          (funcall mode)
+          (goto-char (point-min))
+          (search-forward "<pre>\n")
+          (narrow-to-region (point) (search-forward "</i>"))
+          (goto-char (point-min))
+          (search-forward "x  ")
+          (newline nil t)
+          (should (equal (buffer-string) "<i>\n x  \n\n</i>"))))
       (with-temp-buffer
         (insert open)
         (funcall mode)

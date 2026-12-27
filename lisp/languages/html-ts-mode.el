@@ -61,27 +61,29 @@
 (defun html-ts-mode--next-preformatted (from limit &optional error-node)
   "Find the next whitespace-sensitive body between FROM and LIMIT.
 With ERROR-NODE, only consider unclosed tags directly under that node."
-  (save-excursion
-    (save-match-data
-      (goto-char from)
-      (let ((case-fold-search t)
-            (regexp (concat "<" (regexp-opt sgml-whitespace-sensitive-tags)
-                            "[ \t\r\n>]"))
-            body)
-        (while (and (not body) (re-search-forward regexp limit t))
-          ;; Check candidates against the HTML tree to exclude comments,
-          ;; attribute values and embedded source.
-          (let* ((node (treesit-node-at (match-beginning 0) treesit-primary-parser))
-                 (tag (treesit-node-parent node))
-                 (parent (treesit-node-parent tag)))
-            (when (and (equal (treesit-node-type tag) "start_tag")
-                       (or (not error-node) (treesit-node-eq parent error-node)))
-              (let ((last (treesit-node-child parent -1)))
-                (setq body (cons (treesit-node-end tag)
-                                 (if (equal (treesit-node-type last) "end_tag")
-                                     (treesit-node-start last)
-                                   (treesit-node-end parent))))))))
-        body))))
+  (save-restriction
+    (widen)
+    (save-excursion
+      (save-match-data
+        (goto-char from)
+        (let ((case-fold-search t)
+              (regexp (concat "<" (regexp-opt sgml-whitespace-sensitive-tags)
+                              "[ \t\r\n>]"))
+              body)
+          (while (and (not body) (re-search-forward regexp limit t))
+            ;; Check candidates against the HTML tree to exclude comments,
+            ;; attribute values and embedded source.
+            (let* ((node (treesit-node-at (match-beginning 0) treesit-primary-parser))
+                   (tag (treesit-node-parent node))
+                   (parent (treesit-node-parent tag)))
+              (when (and (equal (treesit-node-type tag) "start_tag")
+                         (or (not error-node) (treesit-node-eq parent error-node)))
+                (let ((last (treesit-node-child parent -1)))
+                  (setq body (cons (treesit-node-end tag)
+                                   (if (equal (treesit-node-type last) "end_tag")
+                                       (treesit-node-start last)
+                                     (treesit-node-end parent))))))))
+          body)))))
 
 (defun html-ts-mode--indent-region (beg end)
   "Indent BEG to END, advancing through preformatted bodies once.
@@ -117,7 +119,7 @@ positions, so an edit cannot leave a previous parse tree pinned."
   (let* ((beg (treesit-node-start node))
          (end (treesit-node-end node))
          (key (list (buffer-chars-modified-tick) treesit-primary-parser
-                    (point-min) (point-max) beg end
+                    beg end
                     (regexp-opt sgml-whitespace-sensitive-tags))))
     (unless (equal key (car html-ts-mode--unclosed-body))
       (setq html-ts-mode--unclosed-body
@@ -126,23 +128,26 @@ positions, so an edit cannot leave a previous parse tree pinned."
 
 (defun html-ts-mode--preformatted-p (pos)
   "Whether POS lies in whitespace-sensitive HTML content."
-  (treesit-parent-until
-   (treesit-node-at pos treesit-primary-parser)
-   (lambda (node)
-     (pcase (treesit-node-type node)
-       ("element"
-        (let ((tag (treesit-node-child node 0))
-              (end (treesit-node-child node -1)))
-          (and (<= (treesit-node-end tag) pos)
-               (or (not (equal (treesit-node-type end) "end_tag"))
-                   (<= pos (treesit-node-start end)))
-               (assoc-string (treesit-node-text (treesit-node-child tag 0 t) t)
-                             sgml-whitespace-sensitive-tags t))))
-       ;; With an unclosed tag the parser may leave its body as siblings.
-       ("ERROR"
-        (let ((start (html-ts-mode--unclosed-start node)))
-          (and start (<= start pos))))))
-   t))
+  (save-restriction
+    (widen)
+    (treesit-parent-until
+     (treesit-node-at pos treesit-primary-parser)
+     (lambda (node)
+       (pcase (treesit-node-type node)
+         ("element"
+          (let ((tag (treesit-node-child node 0))
+                (end (treesit-node-child node -1)))
+            (and (equal (treesit-node-type tag) "start_tag")
+                 (<= (treesit-node-end tag) pos)
+                 (or (not (equal (treesit-node-type end) "end_tag"))
+                     (<= pos (treesit-node-start end)))
+                 (assoc-string (treesit-node-text (treesit-node-child tag 0 t) t)
+                               sgml-whitespace-sensitive-tags t))))
+         ;; With an unclosed tag the parser may leave its body as siblings.
+         ("ERROR"
+          (let ((start (html-ts-mode--unclosed-start node)))
+            (and start (<= start pos))))))
+     t)))
 
 (defun html-ts-mode--indent-line ()
   "Leave preformatted lines alone."
