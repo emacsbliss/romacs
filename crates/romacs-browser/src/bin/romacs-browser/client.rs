@@ -14,7 +14,7 @@ use romacs_browser::hold::Event;
 use romacs_browser::adblock::{BlockerState, host_of_url};
 use romacs_browser_proto::{PageEvent, PageState, Push};
 
-use crate::{adblock_cef, state};
+use crate::{adblock_cef, state, video};
 
 /// The client of the page called PAGE.
 pub fn client(
@@ -24,7 +24,8 @@ pub fn client(
     page_host: Arc<ArcSwap<String>>,
     blocked_count: Arc<AtomicU64>,
 ) -> Client {
-    PageClient::new(page, private, blocker, page_host, blocked_count)
+    let frames = state::with(|helper| helper.pages.get(&page).map(|entry| entry.video.frames.clone())).flatten().filter(|_| !private);
+    PageClient::new(page, private, blocker, page_host, blocked_count, frames)
 }
 
 /// A `DevTools` observer for PAGE's calls.
@@ -88,11 +89,13 @@ wrap_client! {
         blocker: Arc<ArcSwap<BlockerState>>,
         page_host: Arc<ArcSwap<String>>,
         blocked_count: Arc<AtomicU64>,
+        frames: Option<video::Frames>,
     }
     impl Client {
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new(self.page)) }
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifespan::new(self.page)) }
-        fn load_handler(&self) -> Option<LoadHandler> { Some(Load::new(self.page)) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifespan::new(self.page, self.private)) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(Load::new(self.page, self.frames.clone())) }
+        fn frame_handler(&self) -> Option<FrameHandler> { self.frames.clone().map(video::Lifetime::new) }
         fn render_handler(&self) -> Option<RenderHandler> { Some(Render::new(self.page)) }
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> { Some(crate::dialogs::scripts(self.page)) }
         fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::dialogs::files(self.page)) }
@@ -104,12 +107,19 @@ wrap_client! {
                 Arc::clone(&self.blocker),
                 Arc::clone(&self.page_host),
                 Arc::clone(&self.blocked_count),
+                self.frames.clone(),
             ))
         }
-        /// The render process's word of where the page's focus went.
-        fn on_process_message_received(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
-                                       _source_process: ProcessId, message: Option<&mut ProcessMessage>) -> ::std::os::raw::c_int {
-            let Some(editable) = message.and_then(|message| crate::render::focus_message(message)) else { return 0 };
+        fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
+                                       source_process: ProcessId, message: Option<&mut ProcessMessage>) -> ::std::os::raw::c_int {
+            let Some(message) = message.filter(|_| source_process == ProcessId::RENDERER) else { return 0 };
+            if CefString::from(&message.name()).to_string() == crate::render::VIDEO {
+                if let (Some(frames), Some(frame), Some(args)) = (&self.frames, frame, message.argument_list()) {
+                    frames.playback(frame, &args);
+                }
+                return 1;
+            }
+            let Some(editable) = crate::render::focus_message(message) else { return 0 };
             update(self.page, |state| state.editable_focus = editable);
             1
         }
@@ -141,7 +151,7 @@ wrap_display_handler! {
 const _: () = assert!(romacs_browser::loads::ABORTED == sys::cef_errorcode_t::ERR_ABORTED as i64);
 
 wrap_load_handler! {
-    struct Load { page: u64 }
+    struct Load { page: u64, frames: Option<video::Frames> }
     impl LoadHandler {
         fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: ::std::os::raw::c_int,
                                    can_go_back: ::std::os::raw::c_int, can_go_forward: ::std::os::raw::c_int) {
@@ -155,7 +165,9 @@ wrap_load_handler! {
             }
         }
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
-            let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };
+            let Some(frame) = frame else { return };
+            if let Some(frames) = &self.frames { frames.start(frame); }
+            if frame.is_main() == 0 { return }
             let url = CefString::from(&frame.url()).to_string();
             if is_blank(self.page, &url) {
                 return;
@@ -170,8 +182,8 @@ wrap_load_handler! {
                 entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
                 // Nor is a button down on it.
                 entry.buttons = 0;
-                entry.documents += 1;
-                Some(entry.documents)
+                entry.video.epoch += 1;
+                Some(entry.video.epoch)
             });
             if let Some(document) = document.flatten() { crate::requests::document_started(self.page, document); }
         }
@@ -259,6 +271,7 @@ wrap_request_handler! {
         blocker: Arc<ArcSwap<BlockerState>>,
         page_host: Arc<ArcSwap<String>>,
         blocked_count: Arc<AtomicU64>,
+        frames: Option<video::Frames>,
     }
     impl RequestHandler {
         fn on_before_browse(
@@ -291,7 +304,7 @@ wrap_request_handler! {
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _is_navigation: ::std::os::raw::c_int,
             _is_download: ::std::os::raw::c_int,
@@ -309,6 +322,7 @@ wrap_request_handler! {
                 Arc::clone(&self.page_host),
                 Arc::clone(&self.blocked_count),
                 initiator,
+                frame.and_then(|frame| self.frames.as_ref()?.capture(frame)),
             ))
         }
         /// HTTP credentials, asked of the session (`dialogs.rs`).
@@ -325,6 +339,7 @@ wrap_request_handler! {
         }
         fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, status: TerminationStatus,
                                         _error_code: ::std::os::raw::c_int, _error_string: Option<&CefString>) {
+            if let Some(frames) = &self.frames { frames.clear(); }
             crate::prompts::cancel(self.page, crate::prompts::Which::Page);
             let status = i64::from(*status.as_ref() as i32);
             state::with(|helper| {
@@ -340,7 +355,7 @@ wrap_request_handler! {
 }
 
 wrap_life_span_handler! {
-    struct Lifespan { page: u64 }
+    struct Lifespan { page: u64, private: bool }
     impl LifeSpanHandler {
         /// A page opens another as a page of its own (`popups.rs`), never
         /// a window: one would land on a display the helper must not use.
@@ -349,12 +364,13 @@ wrap_life_span_handler! {
                            target_disposition: WindowOpenDisposition, user_gesture: ::std::os::raw::c_int,
                            _popup_features: Option<&PopupFeatures>, window_info: Option<&mut WindowInfo>,
                            client: Option<&mut Option<Client>>, settings: Option<&mut BrowserSettings>,
-                           _extra_info: Option<&mut Option<DictionaryValue>>,
+                           extra_info: Option<&mut Option<DictionaryValue>>,
                            _no_javascript_access: Option<&mut ::std::os::raw::c_int>) -> ::std::os::raw::c_int {
             let url = text(target_url);
             if keep_mailto(self.page, &url, user_gesture != 0) {
                 return 1;
             }
+            if let Some(info) = extra_info { *info = crate::render::extra_info(self.private); }
             crate::popups::before(crate::popups::Asked {
                 opener: self.page, popup_id, url, disposition: target_disposition,
                 window: window_info, client, settings,

@@ -29,6 +29,7 @@ mod prompts;
 mod render;
 mod requests;
 mod state;
+mod video;
 mod watch;
 
 use std::ffi::{CString, OsString, c_char};
@@ -58,8 +59,8 @@ fn main() {
         eprintln!("romacs-browser: {error}");
         std::process::exit(exit::USAGE);
     });
-    // A render process takes the app for its focus messages (`render`).
-    let code = cef::execute_process(Some(CefArgs::new(invocation.cef.clone()).get()), Some(&mut HelperApp::new()), null_mut());
+    // A render process takes the app for its focus and video messages (`render`).
+    let code = cef::execute_process(Some(CefArgs::new(invocation.cef.clone()).get()), Some(&mut HelperApp::new(render::handler())), null_mut());
     if code >= 0 {
         std::process::exit(code);
     }
@@ -107,7 +108,7 @@ fn browser(ours: &args::Args, mut cef_argv: Vec<OsString>) -> i32 {
         }
     };
     let main_args = CefArgs::new(cef_argv);
-    if cef::initialize(Some(main_args.get()), Some(&settings(&ours.profile)), Some(&mut HelperApp::new()), null_mut()) != 1 {
+    if cef::initialize(Some(main_args.get()), Some(&settings(&ours.profile)), Some(&mut HelperApp::new(render::handler())), null_mut()) != 1 {
         let _ = writeln!(diagnostics, "{}", init_failure(cef::get_exit_code(), &ours.profile));
         return exit::INIT;
     }
@@ -239,7 +240,7 @@ fn disable_native_logs(command_line: &CommandLine) {
 }
 
 wrap_app! {
-    struct HelperApp;
+    struct HelperApp { renderer: RenderProcessHandler }
     impl App {
         /// Pages scroll without animation: Chromium drops a keyboard scroll
         /// that arrives as the last one's smooth-scroll animation ends, so
@@ -262,7 +263,7 @@ wrap_app! {
             }
         }
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> { Some(Process::new()) }
-        fn render_process_handler(&self) -> Option<RenderProcessHandler> { Some(render::handler()) }
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> { Some(self.renderer.clone()) }
     }
 }
 
