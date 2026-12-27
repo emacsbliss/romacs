@@ -296,12 +296,20 @@ changed: each checkpoint asks for every unsaved buffer's."
   "The record of the current buffer, carried by STRATEGY `file' or `text'.
 Its text goes in the image when it is not the file's: push the buffer
 onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
-  (let ((carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p))))
-    (append (warm-restart--common)
+  (let ((carry (or (eq strategy 'text) (buffer-modified-p) (warm-restart--file-gone-p)))
+        (payload (and (bound-and-true-p tar-archive-from-tar) (bound-and-true-p archive-proper-file-start))))
+    ;; Archive mode prepends its listing.  A detached member has no file
+    ;; for that mode to visit, so carry the payload as standalone bytes.
+    (append (if payload
+                (list :id (warm-restart--buffer-id) :name (buffer-name) :directory default-directory
+                      :mode 'fundamental-mode :point 1 :coding 'no-conversion)
+              (warm-restart--common))
             (list :strategy strategy :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p))
             (and (eq strategy 'file) buffer-file-name
                  (list :file (warm-restart--file-name) :modtime (visited-file-modtime)))
-            (with-current-buffer (or files--contents-buffer (current-buffer))
+            (with-current-buffer (cond (files--contents-buffer)
+                                       (payload (warm-restart--starred-copy (current-buffer) payload))
+                                       (t (current-buffer)))
               (when (and carry (warm-restart--buffer-secret-p)) (signal 'warm-restart-secret nil))
               (let ((undo (warm-restart--portable-undo buffer-undo-list)))
                 (append (list :hash (warm-restart--text-hash) :size (buffer-size)
@@ -376,15 +384,19 @@ never its data, which may hold the text it failed on, a secret too."
   "During a write, a cell whose car lists the staging buffers made for its
 blobs (`warm-restart--starred-copy'), killed once it is written.")
 
-(defun warm-restart--starred-copy (buffer)
-  "A staging buffer holding BUFFER's whole text, each secret's characters
-starred one for one (`warm-restart-redacted')."
-  (let ((stage (generate-new-buffer " *warm-restart staged*" t))
-        (text (with-current-buffer buffer (save-restriction (widen) (buffer-string)))))
+(defun warm-restart--starred-copy (buffer &optional payload)
+  "Stage BUFFER's text with secrets starred by `warm-restart-redacted'.
+With PAYLOAD, take only the bytes from that position onwards."
+  (let ((text (with-current-buffer buffer
+                (save-restriction
+                  (widen)
+                  (warm-restart-redacted (buffer-substring (or payload (point-min)) (point-max))))))
+        (stage (generate-new-buffer " *warm-restart staged*" t)))
     (when warm-restart--staging (push stage (car warm-restart--staging)))
     (with-current-buffer stage
-      (set-buffer-multibyte (buffer-local-value 'enable-multibyte-characters buffer))
-      (insert (warm-restart-redacted text)))
+      (buffer-disable-undo)
+      (set-buffer-multibyte (and (not payload) (buffer-local-value 'enable-multibyte-characters buffer)))
+      (insert (if payload (encode-coding-string text 'no-conversion) text)))
     stage))
 
 (defun warm-restart--companion (buffer label header blobs)

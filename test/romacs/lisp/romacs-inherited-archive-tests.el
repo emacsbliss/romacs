@@ -351,7 +351,9 @@ match data's positions."
                          (encode-coding-string "κόσμε" 'utf-8-unix))))
       (delete-file file))))
 
-(defun romacs-inherited-archive--write-out (name data)
+(defvar warm-restart-directory)
+
+(defun romacs-inherited-archive--write-out (name data &optional restart)
   "Open NAME in a tar and write its DATA to an independent file."
   (let* ((dir (make-temp-file "write-out" t))
          (file (expand-file-name "outer.tar" dir))
@@ -364,6 +366,14 @@ match data's positions."
           (switch-to-buffer (setq parent (find-file-noselect file)))
           (tar-extract)
           (setq child (current-buffer))
+          (when restart
+            (require 'warm-restart)
+            (let* ((warm-restart-directory (expand-file-name "images" dir))
+                   (draft (buffer-name))
+                   (image (warm-restart-write)))
+              (kill-buffer child)
+              (warm-restart-restore-image image)
+              (switch-to-buffer (setq child (get-buffer draft)))))
           (write-file copy)
           (should (file-exists-p copy))
           (should (equal data (romacs-inherited-archive--bytes copy)))
@@ -376,11 +386,12 @@ match data's positions."
 
 (ert-deftest romacs-inherited-archive-write-out ()
   "Save As must write only the archive bytes and leave the parent alone."
-  (romacs-inherited-archive--write-out
-   ;; One file a containing abc, generated with zip -X.
-   "i.zip" (base64-decode-string
-            "UEsDBBQACAAIADYlm10AAAAAAAAAAAMAAAABAAAAYUtMSgYAUEsHCMJBJDUFAAAAAwAAAFBLAQIe
-AxQACAAIADYlm13CQSQ1BQAAAAMAAAABAAAAAAAAAAEAAACkgQAAAABhUEsFBgAAAAABAAEALwAAADQAAAAAAA=="))
+  ;; One file a containing abc, generated with zip -X.
+  (let ((zip (base64-decode-string
+              "UEsDBBQACAAIADYlm10AAAAAAAAAAAMAAAABAAAAYUtMSgYAUEsHCMJBJDUFAAAAAwAAAFBLAQIe
+AxQACAAIADYlm13CQSQ1BQAAAAMAAAABAAAAAAAAAAEAAACkgQAAAABhUEsFBgAAAAABAAEALwAAADQAAAAAAA==")))
+    (romacs-inherited-archive--write-out "i.zip" zip)
+    (romacs-inherited-archive--write-out "i.zip" zip t))
   (romacs-inherited-archive--write-out
    "i.tar" (romacs-inherited-archive--tar "page" "abc")))
 
