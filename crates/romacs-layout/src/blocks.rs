@@ -93,9 +93,9 @@ const COLUMN_DEPTH: u8 = 8;
 type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 
 /// The boxes SNAPSHOT's blocks make in WINDOW, whose LINES show in AREA
-/// after a line number GUTTER wide, each inside its rows by its OUTSIDE, and
-/// the light on them. EDGE says where a byte inside a line is.
-pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
+/// each inside its rows by its OUTSIDE, and the light on them.
+/// EDGE says where a byte inside a line is.
+pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area): (DisplayWindowId, Rect), lines: &[Line], edge: &mut Edge<'_>) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
     let mut out = vec![];
     let mut found: Vec<Made<'_>> = vec![];
     for (number, (block, &outside)) in snapshot.blocks.iter().zip(outside).enumerate().filter(|(_, (block, _))| block.lit().is_none()) {
@@ -126,8 +126,8 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         let outside = lines[first].outside(outside);
         let rows = tall((block, outside), lines, first..end);
         let width = match block.extent {
-            Extent::Fit => fitted((block, outside), area, (gutter, first..end), lines, edge)?,
-            Extent::Full | Extent::Inline => (area.x + gutter + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right),
+            Extent::Fit => fitted((block, outside), area, first..end, lines, edge)?,
+            Extent::Full | Extent::Inline => (area.x + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right),
         };
         if width.0 >= width.1 { continue; }
         let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, first..end)), width, rows), area);
@@ -139,7 +139,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         // A row's line alone paints no box.
         if whole.shown().is_some() && paints(&whole) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
-        out.extend(columns(snapshot, block, start + gutter + f32::from(lines[first].room.sides.left), &whole));
+        out.extend(columns(snapshot, block, start + f32::from(lines[first].room.sides.left), &whole));
     }
     let lights = lights::all(snapshot, &found, area, lines, edge)?;
     join_tiles(&mut out);
@@ -212,7 +212,7 @@ fn tall((block, outside): (&Block, Sides), lines: &[Line], covered: Range<usize>
 /// The width of BLOCK as its widest line of COVERED has it: from its left,
 /// or from its right where its text reads from there. The room beside a
 /// line's text is in the box, but for what is OUTSIDE it.
-fn fitted((block, outside): (&Block, Sides), area: Rect, (gutter, covered): (f32, Range<usize>), lines: &[Line], edge: &mut Edge<'_>) -> Result<(f32, f32), String> {
+fn fitted((block, outside): (&Block, Sides), area: Rect, covered: Range<usize>, lines: &[Line], edge: &mut Edge<'_>) -> Result<(f32, f32), String> {
     let mut reach: Option<(f32, f32)> = None;
     let (left_of, right_of) = (f32::from(outside.left), f32::from(outside.right));
     for at in covered.clone() {
@@ -232,7 +232,7 @@ fn fitted((block, outside): (&Block, Sides), area: Rect, (gutter, covered): (f32
     let Some((left, right)) = reach else { return Ok((0.0, 0.0)) };
     Ok(if line.rtl {
         (left, area.right() + (line.origin - area.x) - right_of - block.left)
-    } else { (line.origin + gutter + left_of + block.left, right) })
+    } else { (line.origin + left_of + block.left, right) })
 }
 
 /// Where the text of BYTES ends on LINE, number AT, which is read from the

@@ -5,10 +5,11 @@ use crate::{data::Object, prim::Fault, Known, Result, Value, Vm, annotations, co
 
 mod affinity;
 mod redisplay;
-pub(crate) use redisplay::{line_start, newlines, shown_bytes};
+pub(crate) use redisplay::{line_start, shown_bytes};
 mod config;
 mod change;
 mod frames;
+mod beside;
 mod layout;
 mod metrics;
 mod placement;
@@ -258,13 +259,6 @@ impl Vm {
             Some(Object::Window(w)) => Ok(w),
             _ => Err("window required".into()),
         }
-    }
-
-    /// Whether WINDOW shows no `display-line-numbers` labels whatever its
-    /// buffer asks: a mini-window, or a window of a floating child frame.
-    pub(crate) fn window_hides_line_numbers(&self, window: Value) -> Result<bool> {
-        let w = self.window(window)?;
-        Ok(w.mini || self.frame(w.frame)?.parent != Value::NIL)
     }
 
     /// Whether a window of a shown frame shows BUFFER or shares its text.

@@ -102,11 +102,9 @@ Call `romacs-sides-refresh' when either side changes.")
              collect (romacs-sides--line (aref index i) (= i current) width))))
 
 (defun romacs-sides--room (window)
-  "Free columns on either side of selected WINDOW, reserving the gap,
-a truncation column and the left edge taken by line numbers."
-  (let ((width (frame-char-width (window-frame window))))
-    (max 0 (- (/ (- (/ (window-measure-room window) 2)
-                    (if display-line-numbers (line-number-display-width t) 0)) width)
+  "Free columns on both sides of WINDOW, reserving the gap and truncation."
+  (pcase-let ((`(,left ,_ ,right) (window-measure-room window t)))
+    (max 0 (- (/ (min left right) (frame-char-width (window-frame window)))
               romacs-sides--gap 2))))
 
 (defun romacs-sides--layer (view)
@@ -127,7 +125,7 @@ Centre TICKS vertically."
                (width (frame-char-width root))
                (height (max (frame-char-height root) (default-line-height)))
                (`(,x ,top ,right ,bottom) (window-edges window t nil t))
-               (gap (* romacs-sides--gap width))
+               (gap (+ (* romacs-sides--gap width) (if left (cadr (window-measure-room window t)) 0)))
                (at (list 'pixel (if left (- x gap (* (1+ columns) width)) (+ right gap))
                          (+ top (if ticks (/ (- bottom top (* rows height)) 2) (/ height 2)))))
                (geometry (list at columns rows height width)))
@@ -303,7 +301,6 @@ Centre TICKS vertically."
     (add-hook 'window-buffer-change-functions #'romacs-sides--queue nil t)
     (add-hook 'window-configuration-change-hook #'romacs-sides-refresh nil t)
     (add-hook 'text-scale-mode-hook #'romacs-sides-refresh nil t)
-    (add-hook 'display-line-numbers-mode-hook #'romacs-sides-refresh nil t)
     (add-hook 'post-command-hook #'romacs-sides--follow nil t)
     (add-hook 'window-scroll-functions #'romacs-sides--follow nil t)
     (add-hook 'kill-buffer-hook #'romacs-sides--forget nil t)

@@ -34,7 +34,7 @@ impl Walk<'_> {
                 if let Some(ops) = ops { draw_shaped(ops, shaped, &item, x, byte); }
                 shaped.width + item.step.lead
             } else {
-                let cut = if self.context.guarded() { (row.pen.x0 + visual.shift - x).max(0.0) } else { 0.0 };
+                let cut = if self.context.x0 > 0.0 { (row.pen.x0 + visual.shift - x).max(0.0) } else { 0.0 };
                 let over = self.context.over(x + cell.width - visual.shift);
                 self.draw(&item, (x, (cut, over)), cell.width, byte, ops, &mut row.images)
             };
@@ -88,7 +88,7 @@ impl Visual {
         let x = x - self.shift;
         let end = x + width;
         end > row.pen.x0 && x < context.width
-            && (x >= row.pen.x0 + left || (left <= 0.0 && !context.guarded()))
+            && (x >= row.pen.x0 + left || (left <= 0.0 && context.x0 == 0.0))
             && (right <= 0.0 || end <= context.width - right)
     }
 
@@ -100,7 +100,7 @@ impl Visual {
         let screen = x - self.shift;
         let cut = pen.cut.is_some();
         // An untruncated newline owns the space beyond the text. If
-        // there is none, put it in the fringe, clear of the line number.
+        // there is none, put it in the fringe.
         let (at, width) = if at_eol && !cut && self.rtl && screen < pen.x0 {
             let room = screen + nominal - pen.x0;
             if room > 0.0 { (pen.x0, room) } else { (-nominal, nominal) }
@@ -113,7 +113,7 @@ impl Visual {
         };
         let scrolled = context.shift > 0.0;
         let place = PointPlace {
-            x: at, line_x: x + pen.state.continued, gutter: pen.x0, at_eol,
+            x: at, line_x: x + pen.state.continued, left: pen.x0, at_eol,
             truncated_left: if self.rtl { cut } else { scrolled },
             truncated_right: if self.rtl { scrolled } else { cut },
             coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: self.rtl.then_some(width), right: context.room.sides.right.into(),

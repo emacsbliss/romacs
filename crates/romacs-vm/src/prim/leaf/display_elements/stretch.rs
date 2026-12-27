@@ -18,24 +18,12 @@ use romacs_display_protocol::px;
 use crate::Value;
 use romacs_layout_input::{AlignEdge, FaceHandle, StretchWidth, TreeConnector, TreeNodeKind};
 
-/// A width never counts the line-number gutter. An alignment counts it
-/// once, before the first number or when anchored to the left or center.
+/// Whether a width is asked for, or an alignment, from the text's left edge
+/// until an element anchors it.
 enum Alignment {
     Width,
     Left,
-    AfterGutter,
     Anchored(i64, AlignEdge),
-}
-
-impl Alignment {
-    fn take_gutter(&mut self, width: i64) -> f64 {
-        if matches!(self, Self::Left) {
-            *self = Self::AfterGutter;
-            px::signed64(width)
-        } else {
-            0.0
-        }
-    }
 }
 
 impl Source<'_, '_> {
@@ -189,13 +177,12 @@ impl Source<'_, '_> {
     fn window_element(&self, prop: Value, alignment: &mut Alignment) -> Option<f64> {
         let s = &self.syms;
         let v = &self.view;
-        if prop == s.text { return Some(px::signed64(v.box_width - v.lnum)); }
-        if matches!(alignment, Alignment::Left | Alignment::AfterGutter) {
-            let once = if matches!(alignment, Alignment::Left) { v.lnum } else { 0 };
+        if prop == s.text { return Some(px::signed64(v.box_width)); }
+        if matches!(alignment, Alignment::Left) {
             let right = v.left_margin + v.box_width;
             let elements = [
-                (s.left, v.left_margin + once, AlignEdge::Left), (s.right, right, AlignEdge::Right),
-                (s.center, v.left_margin + i64::midpoint(once, v.box_width), AlignEdge::Center),
+                (s.left, v.left_margin, AlignEdge::Left), (s.right, right, AlignEdge::Right),
+                (s.center, v.left_margin + v.box_width / 2, AlignEdge::Center),
                 (s.left_fringe, v.left_margin, AlignEdge::Left), (s.right_fringe, right, AlignEdge::Right),
                 (s.left_margin, 0, AlignEdge::Left), (s.right_margin, right, AlignEdge::Right),
                 (s.scroll_bar, right + v.right_margin, AlignEdge::Right),
@@ -224,7 +211,7 @@ impl Source<'_, '_> {
             prop = self.leaf.variable_value(prop)?.unwrap_or(Value::NIL);
         }
         if let Some(n) = self.leaf.number_value(prop) {
-            return Ok(Some(n * px::signed64(self.view.column) + alignment.take_gutter(self.view.lnum)));
+            return Ok(Some(n * px::signed64(self.view.column)));
         }
         let Some((mut car, cdr)) = self.leaf.pair(prop) else { return Ok(None) };
         if car == s.image && self.leaf.vm.ui.window_system_open() && let Some(spec) = self.leaf.image_spec(prop)? {
@@ -241,10 +228,8 @@ impl Source<'_, '_> {
             car = self.leaf.variable_value(car)?.unwrap_or(Value::NIL);
         }
         let Some(units) = self.leaf.number_value(car) else { return Ok(None) };
-        // (NUM . UNIT): the line number counted before UNIT's measure.
-        let offset = alignment.take_gutter(self.view.lnum);
-        if cdr == Value::NIL { return Ok(Some(units + offset)); }
-        Ok(self.pixels(cdr, alignment)?.map(|factor| units * factor + offset))
+        if cdr == Value::NIL { return Ok(Some(units)); }
+        Ok(self.pixels(cdr, alignment)?.map(|factor| units * factor))
     }
 
     fn pixel_sum(&mut self, terms: Value, subtract: bool, alignment: &mut Alignment) -> R<Option<f64>> {

@@ -44,8 +44,9 @@ fn agree_painted(h: &mut Hosted, insert: &str, rows: &[&str]) {
     // (buffer.c:1163); Romacs's keeps the last case's.
     h.eval(&format!("(progn (erase-buffer) (delete-all-overlays) (kill-all-local-variables) (setq buffer-invisibility-spec t truncate-partial-width-windows nil) {insert} (goto-char 1) (set-window-start nil 1))"));
     let paint = h.paint();
-    // A row as it shows, its line number's gutter first.
-    let (painted, right) = painted_rows(&paint, GlyphRowRole::is_text_row);
+    let (painted, mut right) = painted_rows(&paint, |role| role == GlyphRowRole::Text);
+    let left = px::of(h.eval("(car (window-edges nil t nil t))").parse().unwrap());
+    for x in &mut right { *x -= left; }
     assert_eq!(painted, rows, "{insert}: painted rows");
     let last = h.eval("(point-max)").parse::<usize>().unwrap();
     let line_ends: Vec<usize> = h.eval("(let (ends) (save-excursion (goto-char 1) (while (search-forward \"\\n\" nil t) (push (1- (point)) ends))) (nreverse ends))")
@@ -62,6 +63,7 @@ fn agree_painted(h: &mut Hosted, insert: &str, rows: &[&str]) {
     for pos in 1..=last {
         h.eval(&format!("(goto-char {pos})"));
         let Some((x, y, width, height)) = h.paint().cursor else { continue };
+        let x = x - left;
         let visible = h.eval(&format!("(pos-visible-in-window-p {pos} nil t)"));
         // Around an ellipsis pos_visible_p answers where the text before
         // it ends, not where the cursor shows (harness/wtps_live.py
@@ -79,7 +81,7 @@ fn agree_painted(h: &mut Hosted, insert: &str, rows: &[&str]) {
 /// the faces GNU merges, and the VM answers from that layout.
 #[test]
 fn display_elements_answer_as_the_host_paints_them() {
-    let mut h = hosted();
+    let mut h = windowed();
     for (insert, rows) in [
         (r#"(insert "a" (propertize "b" 'display "DISP") "c\nnext")"#, &["aDISPc", "next"][..]),
         (r#"(insert "ab" (propertize "hid" 'invisible t) "cd\nx")"#, &["abcd", "x"]),
@@ -96,31 +98,28 @@ fn display_elements_answer_as_the_host_paints_them() {
         (r#"(insert "a" (propertize "bc" 'invisible t) "\nd")"#, &["a", "d"]),
         // Org's table separators: a space as wide as the glyph it covers.
         (r#"(insert "a" (propertize "-" 'display '(space :relative-width 1)) "b" (propertize "W" 'display '(space :relative-width 2) 'face 'hosted-sans) "c")"#, &["a\tb\tc"]),
-        // Line numbers start every row, before its TAB stops and
-        // alignments; point's line shows its own number.
-        (r#"(setq display-line-numbers t) (insert "a\tb\nc" (propertize " " 'display '(space :align-to 6)) "d")"#, &["  1 a\tb", "  2 c\td"]),
-        (r#"(setq display-line-numbers 'relative) (insert "one\ntwo\nthree")"#, &["  1 one", "  1 two", "  2 three"]),
+        // TAB stops and alignment count from the text origin.
+        (r#"(setq display-line-numbers t) (insert "a\tb\nc" (propertize " " 'display '(space :align-to 6)) "d")"#, &["a\tb", "c\td"]),
+        (r#"(setq display-line-numbers 'relative) (insert "one\ntwo\nthree")"#, &["one", "two", "three"]),
     ] { agree_painted(&mut h, insert, rows); }
     // A line after hidden ones shows its own, longer number.
     h.eval(r#"(progn (erase-buffer) (setq buffer-invisibility-spec t display-line-numbers t) (insert "a\n" (propertize (make-string 120 ?\n) 'invisible t) "b") (goto-char 1) (set-window-start nil 1))"#);
     let paint = h.paint();
-    let mut glyphs: Vec<_> = paint.glyphs.iter().filter(|g| g.5.is_text_row()).collect();
-    glyphs.sort_by(|a, b| (a.2, a.1).partial_cmp(&(b.2, b.1)).unwrap());
-    let second: String = glyphs.iter().filter(|g| g.2 > 0.0).map(|g| g.0).collect();
-    assert_eq!(second, "122 b");
-    let b = glyphs.iter().find(|g| g.0 == 'b').unwrap().1;
-    assert_eq!(h.eval("(car (pos-visible-in-window-p (point-max) nil t))"), (px::truncate(b) + 10).to_string());
-    // A continued row's gutter is blanks in the line numbers' face.
+    let numbers = |paint: &Paint| painted_rows(paint, |role| role == GlyphRowRole::LineNumber).0;
+    assert_eq!(numbers(&paint), ["1", "122"]);
+    assert_eq!(painted_rows(&paint, |role| role == GlyphRowRole::Text).0, ["a", "b"]);
+    assert_eq!(h.eval("(car (pos-visible-in-window-p (point-max) nil t))"), h.eval("(frame-char-width)"));
+    // Absolute numbering leaves a continuation empty.
     h.eval(r"(progn (erase-buffer) (setq truncate-partial-width-windows nil display-line-numbers t) (insert (make-string 40 ?x)) (goto-char 1) (set-window-start nil 1))");
     let paint = h.paint();
-    let mut glyphs: Vec<_> = paint.glyphs.iter().filter(|g| g.5.is_text_row()).collect();
-    glyphs.sort_by(|a, b| (a.2, a.1).partial_cmp(&(b.2, b.1)).unwrap());
-    let second: String = glyphs.iter().filter(|g| g.2 > 0.0).map(|g| g.0).collect();
-    assert!(second.starts_with("    x"), "{second:?}");
+    assert_eq!(numbers(&paint), ["1", ""]);
+    h.eval("(setq display-line-numbers 'relative line-move-visual t)");
+    assert_eq!(numbers(&h.paint()), ["1", "1"]);
+    h.eval("(setq display-line-numbers t)");
     // With line numbers, vertical motion moves to the next line's start.
     h.eval(r#"(progn (erase-buffer) (setq display-line-numbers t) (insert "first\nsecond\nthird") (goto-char 3) (set-window-start nil 1))"#);
     h.paint();
-    assert_eq!(h.eval("(list (vertical-motion 1) (point) (line-number-display-width) (line-number-display-width 'columns))"), "(1 7 2 4.0)");
+    assert_eq!(h.eval("(list (vertical-motion 1) (point) (line-number-display-width) (line-number-display-width 'columns))"), "(1 7 0 0.0)");
     // A row's first text glyph stays on it though it does not fit, a
     // TAB after the line number too; the text after it continues.
     h.eval(r#"(progn (erase-buffer) (setq truncate-partial-width-windows nil word-wrap t tab-width 40) (insert "\tafter\nnext") (goto-char 1) (set-window-start nil 1))"#);

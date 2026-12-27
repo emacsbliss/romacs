@@ -5,11 +5,13 @@ mod blocks;
 pub use blocks::{Block, Extent, Moves, blocks_fit};
 pub mod cancel;
 mod films;
+mod line_numbers;
 mod prefix;
 mod inline;
 mod rooms;
 mod spacing;
 pub use films::FilmRun;
+pub use line_numbers::{Count, LineNumbers};
 pub use prefix::{Prefix, PrefixRun};
 pub use inline::{End, Inline, InlineBox, left_beside};
 pub use rooms::{BoxRoom, Inlined, NO_ROOMS, Room, Rooms, Sides};
@@ -459,7 +461,7 @@ pub struct WindowSnapshot {
     pub blocks: Vec<Block>,
     /// The characters of TEXT that show films, in byte order.
     pub films: Vec<FilmRun>,
-    /// `display-line-numbers`: what starts each row.
+    /// `display-line-numbers`: painted beside the rows.
     pub line_numbers: Option<LineNumbers>,
     /// The margins and fringes around the text area: WIDTH is the text
     /// area's, and the window's placed X its left edge.
@@ -484,7 +486,7 @@ pub struct BandStretches {
 }
 
 /// A window's horizontal scroll in pixels (GNU's `first_visible_x`): the x
-/// on each line, from its start after any line number, that shows at the
+/// on each line, from its start inside any box, that shows at the
 /// text area's left edge. ROWS applies to every row but point's, which
 /// shows from `POINT_ROW`: they differ only under `auto-hscroll-mode`
 /// `current-line`, where the other rows keep `min_hscroll` (`init_iterator`,
@@ -587,20 +589,6 @@ pub struct TabBarSnapshot {
     pub text: TextSlice,
     pub face: FaceHandle,
     pub faces: Vec<Face>,
-}
-
-/// GNU's line numbers (xdisp.c `maybe_produce_line_number`): every row
-/// starts with the label of the line starting at its byte, in FACE
-/// (CURRENT for point's line), else as many blanks as its line's label
-/// has glyphs (COLUMNS before any label); a TAB stop and `:align-to`
-/// count from after them.
-#[derive(Clone, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
-pub struct LineNumbers {
-    pub columns: u32,
-    pub face: FaceHandle,
-    pub current: FaceHandle,
-    /// (byte of a line start in the text, its label, whether point's line).
-    pub labels: Vec<(usize, String, bool)>,
 }
 
 /// A `(space ...)` display specification the host lays out in place of
@@ -755,7 +743,7 @@ impl WindowSnapshot {
         (*id, *width, *height, *start_byte, *mode_line_face, *header_line_face, *vscroll_px, *hscroll, *tab_width)
             == (other.id, other.width, other.height, other.start_byte, other.mode_line_face, other.header_line_face, other.vscroll_px, other.hscroll, other.tab_width)
             && match comparison {
-                WindowComparison::Layout { point } => !(point || self.point_moves_glyphs()) || *point_byte == other.point_byte,
+                WindowComparison::Layout { point } => !(point || self.point_moves_glyphs() || self.line_numbers.is_some()) || *point_byte == other.point_byte,
                 WindowComparison::Paint => (*point_byte, *cursor_off) == (other.point_byte, other.cursor_off),
             }
             && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *prefixes == other.prefixes && *spacing == other.spacing && *blocks == other.blocks && *films == other.films && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome

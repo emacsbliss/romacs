@@ -956,7 +956,7 @@ fn a_tick_whose_work_a_scene_drew_ahead_draws_nothing() {
     assert!(c.platform_redraw_plan(w, tick_at(unexplained), false).should_present(), "the next is the platform's own");
 }
 
-/// A window made dirty meanwhile (a text animation, a pane, a resize: each
+/// A window made dirty meanwhile (a pane, a resize: each
 /// asks the window directly) still has its tick drawn in full.
 #[test]
 fn a_dirty_window_still_draws_the_tick_a_scene_drew_ahead_of() {

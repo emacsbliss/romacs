@@ -34,7 +34,7 @@ pub(crate) enum Mode { Truncate, Window, Word }
 /// window without a right fringe shows, `GLYPHS_MARK`, that glyph SPECIAL);
 /// the glyph a scrolled row shows on its left without a left fringe and
 /// its advance (`LEFT_GLYPH`, DOLLAR; 0 with a fringe); the tab width; the
-/// line's gutter X0 and whether the window numbers its lines; the line's
+/// line's left inset X0; the line's
 /// horizontal scroll SHIFT; the ROOM its glyphs and its rows have; the boxes
 /// on parts of it when one keeps room (INLINE); and GHOSTS, the slots
 /// whose face no character
@@ -51,11 +51,7 @@ pub(crate) struct Context {
     pub(crate) left_glyph: char,
     pub(crate) dollar: f32,
     pub(crate) tab_width: u32,
-    /// The gutter and the room before the line's rows, and the width of a
-    /// line number's glyph, which a label inside the line gives its rows.
     pub(crate) x0: f32,
-    pub(crate) number_cell: f32,
-    pub(crate) numbered: bool,
     pub(crate) shift: f32,
     pub(crate) room: Room,
     pub(crate) rare: Option<Rc<Rare>>,
@@ -107,10 +103,6 @@ impl Context {
 
     /// Whether no box keeps room in the line.
     pub(crate) fn unboxed(&self) -> bool { self.room.sides.is_none() && self.inline().is_none() }
-
-    /// Whether something of the window's stands before the line's rows, which
-    /// a glyph half scrolled out would show over.
-    fn guarded(&self) -> bool { self.numbered || self.room.sides.left > 0 }
 }
 
 /// GNU's word wrap (`move_it_in_display_line_to`), one row ahead of the
@@ -282,7 +274,7 @@ pub(crate) struct Row {
     pub(crate) truncated: bool,
     /// A glyph of another font's metrics is on it.
     pub(crate) mixed: bool,
-    /// Where the pen stood when it ended, and its gutter.
+    /// Where the pen stood when it ended, and its left inset.
     pub(crate) pen: f32,
     pub(crate) x0: f32,
     /// Physical cursor order and logical lookup shared by row clones.
@@ -443,19 +435,9 @@ pub(crate) struct Walk<'a> {
 impl Walk<'_> {
     /// The state a row starts in from RESTART.
     pub(crate) fn standing(&self, restart: &Restart, mixed: bool) -> Standing {
-        let x0 = self.x0_at(restart.at);
+        let x0 = self.context.x0;
         Standing { state: *restart, x0, x: x0, has_glyph: false, cut: None, composed_at: None,
                    row_height: self.default_metrics().1, baseline: Baseline { ascent: None, mixed } }
-    }
-
-    /// Where a row of the line that starts at BYTE has its text: after the
-    /// line's gutter, or a label's inside it at or before BYTE. A wider one
-    /// still leaves a cell.
-    pub(crate) fn x0_at(&self, byte: usize) -> f32 {
-        let (labels, context) = (&self.line.labels, self.context);
-        let Some(at) = labels.partition_point(|label| label.0 <= byte).checked_sub(1) else { return context.x0 };
-        let gutter = f32::from(labels[at].1) * context.number_cell;
-        gutter + f32::from(context.room.sides.left).min((context.width - gutter - self.line.faces[0].metrics.2).max(0.0))
     }
 
     /// The metrics of the face in SLOT: none of a face no character of
@@ -515,7 +497,7 @@ impl Walk<'_> {
 
     /// The advance of SHOWN in SLOT's face (CELL wide, SPACE its space's
     /// width) at row X, line x `LINE_X`: a TAB to its next stop as from
-    /// after the line number, a stretch as GNU's (up to the last x on a
+    /// inside its box, a stretch as GNU's (up to the last x on a
     /// continued row), glyphs by their own advances.
     fn shown_advance(&mut self, shown: &Shown, slot: u16, space: f32, (x, line_x, x0): (f32, f32, f32)) -> f32 {
         let context = self.context;
@@ -563,7 +545,7 @@ impl Walk<'_> {
     /// The break of the row AHEAD scans, or none when the line ends on it.
     fn row_break(&mut self, ahead: &mut Ahead, horizon: &mut usize) -> Option<usize> {
         let (line, context) = (self.line, self.context);
-        let (row, x0) = (ahead.row, self.x0_at(ahead.row));
+        let (row, x0) = (ahead.row, context.x0);
         // Where it may end, and where the last box starts that it may not end in.
         let (mut x, mut has_glyph, mut may_wrap, mut wrap_at, mut start) = (x0, false, false, None::<(usize, f32, bool)>, None::<(usize, f32, bool)>);
         if !line.prefixes.is_empty() { x = self.prefix(row, row > 0, x0, |_, _, _, _, _| {}); }

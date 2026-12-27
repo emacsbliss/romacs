@@ -1,7 +1,7 @@
 //! The launch screen's face and colours: the session's before a restart,
 //! which hands them on as its successor starts before any theme is known,
 //! else the bare VM's white on black.
-use romacs_display_protocol::text_animation::LogoColours;
+use romacs_display_protocol::launch_logo::LogoColours;
 use romacs_layout_input::Face;
 use romacs_vm::host::{LAUNCH_COLOURS, take_marker};
 
@@ -52,7 +52,6 @@ impl Look {
         if let Some(Colours { background, foreground, mark, word }) = given {
             (face.background, face.foreground, logo.mark, logo.word) = (background, foreground, mark, word);
         }
-        logo.ribbon = Some(logo.mark);
         Self { face, logo, given }
     }
 

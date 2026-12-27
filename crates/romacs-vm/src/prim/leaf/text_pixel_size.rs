@@ -18,22 +18,6 @@ use romacs_layout_input::{Query, Reply};
 
 const INT_MAX: i64 = i32::MAX as i64;
 
-/// How a window labels its lines (`maybe_produce_line_number`): numbers of
-/// at least WIDTH digits, relative to `POINT_LINE` (an index) or absolute,
-/// point's absolute when `CURRENT_ABSOLUTE`, each glyph X wide.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct LineLabels { pub width: u32, pub x: i64, pub relative: bool, pub current_absolute: bool, pub point_line: i64 }
-
-impl LineLabels {
-    /// The label of the line at index LINE: its number padded to WIDTH
-    /// plus a blank either side, longer when the number is.
-    pub(crate) fn label(&self, line: i64) -> String {
-        let mut shown = if self.relative { (line - self.point_line).abs() } else { line + 1 };
-        if self.relative && shown == 0 && self.current_absolute { shown = self.point_line + 1; }
-        format!("{shown:>width$} ", width = self.width as usize + 1)
-    }
-}
-
 /// The arguments `window_text_pixel_size` takes after WINDOW.
 pub(crate) struct TextSizeArgs { pub from: Value, pub to: Value, pub x_limit: Value, pub y_limit: Value, pub mode_lines: Value, pub ignore_line_at_end: Value }
 
@@ -201,12 +185,10 @@ impl Leaf<'_> {
     }
 
     /// What AREA's window shows of BUFFER, in the host's pixels.
-    fn view(area: &TextArea, buffer: Value, begv: i64, zv: i64, lnum: Option<LineLabels>) -> View {
+    fn view(area: &TextArea, buffer: Value, begv: i64, zv: i64) -> View {
         let column = area.column;
-        // A display specification counts the label of the estimated width.
-        let lnum = lnum.map_or(0, |l| i64::from(l.width + 2) * l.x);
         let [left_margin, right_margin] = area.sides.margins.map(i64::from);
-        View { window: area.window, buffer, begv, zv, column, box_width: area.body_width, left_margin, right_margin, lnum }
+        View { window: area.window, buffer, begv, zv, column, box_width: area.body_width, left_margin, right_margin }
     }
 
     /// The stretch each of SPECS, a list of `(space ...)' display
@@ -216,17 +198,13 @@ impl Leaf<'_> {
     /// an `:align-to' target from its left edge (VM2-MODE-LINE-STRETCH);
     /// None for another display. The window's geometry is read once.
     pub(crate) fn band_stretches(&mut self, window: Value, specs: Value) -> std::result::Result<Vec<Option<romacs_layout_input::StretchWidth>>, Fault> {
-        self.row_stretches(window, specs, None)
-    }
-
-    pub(crate) fn row_stretches(&mut self, window: Value, specs: Value, labels: Option<LineLabels>) -> std::result::Result<Vec<Option<romacs_layout_input::StretchWidth>>, Fault> {
         let mut area = self.windows().text_area(window, "redisplay")?;
         area.hosted = true;
         let buffer = area.buffer;
         self.with_buffer(buffer, |leaf| {
             let (begv, zv) = leaf.accessible_positions(buffer)?;
             let specs = leaf.vm.list_values(specs).map_err(Fault::Error)?;
-            let mut source = Source::new(leaf, Self::view(&area, buffer, begv, zv, labels), begv)?;
+            let mut source = Source::new(leaf, Self::view(&area, buffer, begv, zv), begv)?;
             Ok(specs.into_iter().map(|spec| source.band_stretch(spec)).collect())
         })
     }
@@ -239,10 +217,7 @@ impl Leaf<'_> {
         let buffer = area.buffer;
         self.with_buffer(buffer, |leaf| {
             let (begv, zv) = leaf.accessible_positions(buffer)?;
-            let top = leaf.windows().window_end(window)?.2;
-            let point = leaf.vm.window_point_value(window).map_err(Fault::Error)?.as_integer().map_err(Fault::Error)?;
-            let lnum = leaf.line_numbers(&area, top, point)?;
-            leaf.shown_elements(Self::view(&area, buffer, begv, zv, lnum), from, to, pixels)
+            leaf.shown_elements(Self::view(&area, buffer, begv, zv), from, to, pixels)
         })
     }
 
@@ -312,7 +287,7 @@ impl Leaf<'_> {
     /// The x `vertical-motion` aims for in AREA's rows given COLS, its
     /// canonical columns and the value they came from: GNU's
     /// `window_column_x`, COLS in pixels rounded, counted from the text's
-    /// left edge (after any line-number gutter) and, in a horizontally
+    /// left edge and, in a horizontally
     /// scrolled window, added to the scrolled columns (`first_x + to_x`).
     /// None without COLS.
     fn motion_goal(&mut self, area: &TextArea, cols: Option<(f64, Value)>) -> std::result::Result<Option<i64>, Fault> {
@@ -443,76 +418,6 @@ impl Leaf<'_> {
         text.position(ByteOffset(r.start.0 + at)).map_err(Fault::Error)
     }
 
-    /// The line numbers `display-line-numbers' shows in AREA's window, its
-    /// buffer current, for an iterator whose first row shows FIRST
-    /// (maybe_produce_line_number): the label's digits, the glyphs a row's
-    /// number takes and their x, in pixels once a host lays the window out
-    /// (the `line-number' face's), else columns.
-    pub(crate) fn line_numbers(&mut self, area: &TextArea, first: i64, point: i64) -> std::result::Result<Option<LineLabels>, Fault> {
-        let var = |leaf: &mut Self, name: &str| -> std::result::Result<Value, Fault> {
-            let symbol = leaf.intern(name);
-            Ok(leaf.variable_value(symbol)?.unwrap_or(Value::NIL))
-        };
-        let mode = var(self, "display-line-numbers")?;
-        if mode == Value::NIL || self.vm.window_hides_line_numbers(area.window).map_err(Fault::Error)? { return Ok(None); }
-        let (relative, visual) = (self.intern("relative"), self.intern("visual"));
-        if mode == visual { return Ok(None); }
-        if var(self, "display-line-numbers-offset")?.integer_value().is_some_and(|n| n != 0)
-            || var(self, "display-line-numbers-widen")? != Value::NIL {
-            return Ok(None);
-        }
-        // The first row's line, past text its start hides (handle_stop).
-        let this_line = self.shown_line(area, first)?;
-        // The desired matrix's rows (required_matrix_height): the text
-        // area's lines, from the frame's line height where GNU takes its
-        // smallest font's, a partial one at either edge, and three bands.
-        let line = i64::from(self.vm.window_state.line.max(1));
-        let nrows = (area.body_height + area.vscroll + line - 1) / line + 2 + 3;
-        let current_absolute = var(self, "display-line-numbers-current-absolute")? != Value::NIL;
-        let max_lnum = if mode == relative && !current_absolute { nrows - 2 } else { this_line + nrows - 1 }.max(1);
-        let mut width = max_lnum.ilog10() + 1;
-        if let Some(least) = var(self, "display-line-numbers-width")?.integer_value().filter(|&n| n >= 0) {
-            // The columns between the margins: the text's, its fringes' and its divider's.
-            let beside: i64 = [area.sides.fringes[0], area.sides.fringes[1], area.sides.divider].map(i64::from).iter().sum();
-            let limit = (area.body_width + beside) / area.column.max(1) - 5 - 2;
-            width = width.max(u32::try_from(least.clamp(1, limit.max(1))).unwrap_or(u32::MAX - 2));
-        }
-        let glyphs = i64::from(width + 2);
-        let point_line = self.line_index(point)?;
-        let labels = |x| LineLabels { width, x, relative: mode == relative, current_absolute, point_line };
-        // The text area less the truncation or continuation glyph and
-        // three columns more must hold the number, else there is none.
-        let room = |x: i64, column: i64, special: i64| x < area.body_width.min(area.columns * column) - special - 3 * column;
-        if !area.hosted { return Ok(room(glyphs, 1, 1).then_some(labels(1))); }
-        if !self.vm.ui.has_layout() {
-            return Ok(room(glyphs * area.column, area.column, area.column).then_some(labels(area.column)));
-        }
-        // Both faces' digits and spaces advance alike, in rows no taller
-        // than the default's; an undefined face merges to the default.
-        let window = Some(area.window);
-        let (special, line_height) = self.vm.host_face_advance_in(window, "default", '\\').map_err(Fault::Error)?;
-        let mut digit = None;
-        for (face, c) in [("line-number", '0'), ("line-number", ' '), ("line-number-current-line", '0'), ("line-number-current-line", ' ')] {
-            let (advance, height) = self.vm.host_face_advance_in(window, face, c).or_else(|_| self.vm.host_face_advance_in(window, "default", c)).map_err(Fault::Error)?;
-            if *digit.get_or_insert(advance) != advance || height > line_height {
-                return Ok(None);
-            }
-        }
-        let digit = i64::from(digit.unwrap_or(0));
-        Ok(room(glyphs * digit, area.column, i64::from(special)).then_some(labels(digit)))
-    }
-    /// The line of the first element AREA's window shows of the current
-    /// buffer from POS: past text there it hides or replaces with nothing.
-    /// An iterator error falls back to the line containing POS.
-    fn shown_line(&mut self, area: &TextArea, pos: i64) -> std::result::Result<i64, Fault> {
-        let buffer = self.vm.buffer_cell();
-        let (begv, zv) = self.accessible_positions(buffer)?;
-        let pos = pos.clamp(begv, zv);
-        match Source::new(self, Self::view(area, buffer, begv, zv, None), pos).and_then(|mut source| source.line_at(0)) {
-            Err(Fault::Error(_)) => self.line_index(pos),
-            line => line,
-        }
-    }
     /// BUFFER's accessible text's first and last positions.
     pub(crate) fn accessible_positions(&self, buffer: Value) -> std::result::Result<(i64, i64), Fault> {
         let Ok(b) = self.vm.shown_text(buffer) else { return Err(unsupported("in a unibyte buffer")) };
@@ -525,63 +430,10 @@ impl Leaf<'_> {
         let text = self.vm.text(self.vm.buffer_cell()).map_err(|_| unsupported("in a unibyte buffer"))?;
         text.pt().map_err(Fault::Error)
     }
-    /// The number of lines before POS's in the accessible text.
-    pub(super) fn line_index(&mut self, pos: i64) -> std::result::Result<i64, Fault> {
-        let Ok(b) = self.vm.shown_text(self.vm.buffer_cell()) else {
-            return Err(unsupported("in a unibyte buffer"));
-        };
-        let r = b.accessible();
-        let at = b.byte_of_char(CharOffset::from_position(pos).unwrap_or_default()).map_err(Fault::Error)?.max(r.start).min(r.end);
-        Ok(text_count(b.line_of_byte(at).map_err(Fault::Error)? - b.line_of_byte(r.start).map_err(Fault::Error)?))
-    }
-
-    /// How WINDOW labels its lines shown from position FIRST, its buffer
-    /// current: GNU's iterator sizes the labels from the line it starts on.
-    pub(crate) fn window_line_numbers(&mut self, window: Value, first: i64) -> std::result::Result<Option<LineLabels>, Fault> {
-        // Most windows show none: say so before measuring the window.
-        if self.vm.window_hides_line_numbers(window).map_err(Fault::Error)? { return Ok(None); }
-        let buffer = self.vm.window(window).map_err(Fault::Error)?.buffer;
-        let mode = self.vm.known_symbol(crate::known::Known::DisplayLineNumbers);
-        if self.with_buffer(buffer, |leaf| leaf.variable_value(mode))?.is_none_or(|v| v == Value::NIL) { return Ok(None); }
-        let area = self.windows().text_area(window, "redisplay")?;
-        self.with_buffer(area.buffer, |leaf| {
-            // Redisplay makes the window's point the buffer's.
-            let point = leaf.vm.window_point_value(window).map_err(Fault::Error)?.as_integer().map_err(Fault::Error)?;
-            leaf.line_numbers(&area, first, point)
-        })
-    }
-
-    /// line-number-display-width (indent.c:2150) for the selected window:
-    /// the label's digits, or with PIXELWISE `columns` the row prefix in
-    /// frame columns, else in pixels.
+    /// Line numbers occupy no space inside the text area.
     pub(crate) fn line_number_display_width(&mut self, pixelwise: Value) -> super::super::Out {
-        let window = self.vm.selected_window_value().map_err(Fault::Error)?;
-        let area = self.windows().text_area(window, "line-number-display-width")?;
-        let (width, pixels) = self.line_number_widths(&area)?;
-        // A terminal's column is a pixel.
-        let column = if area.hosted { area.column.max(1) } else { 1 };
-        let columns = self.intern("columns");
-        if pixelwise == columns { return Ok(self.float(px::signed64(pixels) / px::signed64(column))); }
-        Value::integer(if pixelwise == Value::NIL { width } else { pixels }).map_err(Fault::Error)
-    }
-
-    /// GNU's `line_number_display_width` (indent.c:2122) for AREA's window:
-    /// its labels' digits and their row prefix in pixels, as the window
-    /// start's line produces them.
-    fn line_number_widths(&mut self, area: &TextArea) -> std::result::Result<(i64, i64), Fault> {
-        let buffer = area.buffer;
-        let top = self.windows().window_end(area.window)?.2;
-        let numbers = self.with_buffer(buffer, |leaf| {
-            let point = leaf.point_position()?;
-            leaf.line_numbers(area, top, point)
-        })?;
-        Ok(match numbers {
-            Some(labels) => {
-                let top = self.with_buffer(buffer, |leaf| leaf.line_index(top))?;
-                (i64::from(labels.width), text_count(labels.label(top).len()) * labels.x)
-            }
-            None => (0, 0),
-        })
+        if pixelwise == self.intern("columns") { return Ok(self.float(0.0)); }
+        Value::integer(0).map_err(Fault::Error)
     }
 
     /// Sum the tab, header and mode lines requested by MODE-LINES (VM2-WIN3).

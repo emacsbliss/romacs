@@ -36,13 +36,13 @@ mod modifier_sides;
 #[cfg(test)]
 #[path = "tests/legacy_frame_admission_test.rs"]
 mod legacy_frame_admission_test;
+mod launch_logo;
 mod lifecycle;
 mod media;
 mod models;
 mod monitors;
 mod motion_clock;
 mod documents;
-mod page_scenes;
 mod pointer_capture;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
@@ -55,7 +55,6 @@ mod startup;
 mod startup_input;
 mod surface_pointer;
 mod state;
-mod text_animations;
 #[cfg(test)]
 #[path = "tests/core_free_paint_test.rs"]
 mod tests;

@@ -45,7 +45,6 @@
 (require 'color)
 (require 'imenu)
 (require 'seq)
-(require 'sgml-mode)
 (require 'smie)
 (require 'thingatpt)
 (eval-when-compile (require 'subr-x)
@@ -1537,10 +1536,6 @@ the string PROPERTY."
                         (css--property-values (car property)))
                 :company-kind (lambda (_) 'value)))))))
 
-(defvar css--html-tags (mapcar #'car html-tag-alist)
-  "List of HTML tags.
-Used to provide completion of HTML tags in selectors.")
-
 (defvar-local css--nested-selectors-allowed nil
   "Non-nil if nested selectors are allowed in the current mode.")
 
@@ -1567,6 +1562,8 @@ a list of completions."
         (funcall (symbol-value extractor))))
     (buffer-list))))
 
+(defvar html-tag-alist)
+
 (defun css--complete-selector ()
   "Complete part of a CSS selector at point."
   (when (or (= (nth 0 (syntax-ppss)) 0) css--nested-selectors-allowed)
@@ -1583,7 +1580,9 @@ a list of completions."
                 (css--foreign-completions 'css-class-list-function))
                ((eq start-char ?#)
                 (css--foreign-completions 'css-id-list-function))
-               (t css--html-tags))))))))))
+               (t
+                (require 'sgml-mode)
+                (mapcar #'car html-tag-alist)))))))))))
 
 (defun css-completion-at-point ()
   "Complete current symbol at point.

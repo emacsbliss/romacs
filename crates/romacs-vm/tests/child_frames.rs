@@ -365,6 +365,8 @@ fn child_frames_and_the_mini_window_show_no_line_numbers() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.set_display_host(Some(Box::new(AlphaDisplay(Alphas::default()))));
+    assert!(vm.open_display());
     vm.eval_source("(progn (setq f (selected-frame) b (window-buffer)) (set-buffer b) \
                     (dotimes (i 30) (insert \"line\\n\")) (goto-char (point-min)) (set (make-local-variable 'display-line-numbers) 'relative) \
                     (setq c (romacs--create-frame `((parent-frame . ,f) (width . 30) (height . 8) (left . 10) (top . 10)))) \
@@ -379,7 +381,7 @@ fn child_frames_and_the_mini_window_show_no_line_numbers() {
         let child: Vec<_> = snapshot.children.iter().flat_map(|c| &c.windows).map(|w| w.snapshot.line_numbers.is_some()).collect();
         assert_eq!(child, vec![false], "the child frame numbers none");
     }
-    assert_eq!(vm.eval_source("(and (> (line-number-display-width) 0) (> (line-number-display-width 'columns) 0))").unwrap().display().unwrap(), "t");
+    assert_eq!(vm.eval_source(width).unwrap().display().unwrap(), "(0 0.0)");
     assert_eq!(vm.eval_source(&format!("(let ((old (selected-window))) (select-window (frame-root-window c) t) (prog1 {width} (select-window old t)))")).unwrap().display().unwrap(), "(0 0.0)");
     assert_eq!(vm.eval_source(&format!("(let ((old (selected-window))) (select-window (minibuffer-window) t) (prog1 {width} (select-window old t)))")).unwrap().display().unwrap(), "(0 0.0)");
 }

@@ -30,7 +30,7 @@ pub(super) use coverage::Screen;
 use super::region::{Faced, Highlight, Painted, Region, Runs};
 use super::{
     ByteOffset, ElementFaces, FaceHandle, FaceTable, Result, ShownKey, ShownText, TableRef,
-    TextSlice, Value, Vm, WindowFaces, decorated, films, line_numbers, mini_window,
+    TextSlice, Value, Vm, WindowFaces, decorated, films, mini_window,
 };
 use crate::coordinates::{CharOffset, text_count};
 use romacs_layout_input::{Extend, FilmRun, InlineImage, Stretch};
@@ -104,9 +104,6 @@ pub(super) struct Walk {
     marks: Vec<Mark>,
     /// Each row start past FROM: its display byte and buffer byte.
     rows: Vec<(usize, usize)>,
-    /// Where each line's first element is, display byte and the buffer
-    /// byte it shows (an element walk's line numbers label them).
-    starts: Vec<(usize, usize)>,
     /// The merged faces the conversion realized, by `face` value.
     merged: Vec<(u64, FaceHandle)>,
     /// The `face` values it realized, lists and symbols: the lists are what
@@ -148,7 +145,7 @@ fn point_mark(marks: &[Mark], point: i64) -> Option<&Mark> {
 
 /// What one question asks of a window's text: the buffer bytes SHOWN,
 /// where its display starts (`START_BYTE`, START) and point (`POINT_BYTE`,
-/// POINT), whether SHOWN reaches ZV, and its line labels.
+/// POINT), and whether SHOWN reaches ZV.
 pub(super) struct Question {
     pub shown: std::ops::Range<usize>,
     pub start_byte: usize,
@@ -156,7 +153,6 @@ pub(super) struct Question {
     pub point_byte: usize,
     pub point: i64,
     pub at_zv: bool,
-    pub labels: Option<crate::prim::LineLabels>,
     pub screen: Option<Screen>,
 }
 
@@ -221,7 +217,6 @@ impl Walk {
         self.relative.extend(more.relative.iter().map(|r| Relative { display: r.display + shift, ..*r }));
         self.marks.extend(more.marks.iter().map(|m| Mark { display: m.display + shift, ..*m }));
         self.rows.extend(more.rows.iter().map(|&(d, b)| (d + shift, b)));
-        self.starts.extend(more.starts.iter().map(|&(d, b)| (d + shift, b)));
         self.merged.extend(more.merged);
         self.faces.extend(more.faces);
         (self.to, self.open) = (more.to, more.open);
@@ -330,7 +325,7 @@ impl Vm {
         let mut shown = ShownText {
             text: walk.text, start_byte: 0, point_byte: len, faces, base: 0, range: question.shown.clone(),
             at_zv: question.at_zv, table, merged: walk.merged.into_iter().collect(), segments: Some(walk.segments),
-            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: walk.films, line_numbers: None, marks: None, region: None,
+            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: walk.films, marks: None, region: None,
         };
         if question.shown.contains(&question.point_byte) { shown.point_byte = shown.display_byte(question.point_byte); }
         Ok(shown)
@@ -451,15 +446,11 @@ impl Vm {
         let region = walk.lit.as_ref().map(|lit| Region::new(&text, lit.within(from..end)));
         if !walk.elements {
             let base = question.shown.start;
-            let line_numbers = question.labels.map(|labels| {
-                let starts = std::iter::once(0).chain(text.utf8.match_indices('\n').map(|(at, _)| at + 1)).map(|at| (at, base + at)).collect();
-                line_numbers(self, ft, b.body(), b.accessible().start.0, &labels, starts, question.at_zv.then_some(len))
-            });
             let start_byte = question.start_byte.clamp(question.shown.start, question.shown.end) - base;
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), line_numbers, marks: None, region });
+                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
         }
         let marks = &walk.marks[first..last];
         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
@@ -467,11 +458,6 @@ impl Vm {
         let mut segments = segments_in(&walk.segments, from, end);
         // Past the last element: the end of the text published.
         segments.push(mini_window::Segment { display: len, buffer: question.shown.end, len: 1, string: false });
-        let line_numbers = question.labels.map(|labels| {
-            let mut starts = within(&walk.starts, from, end, |s| s.0, |s, at| (at, s.1));
-            if marks.last().is_none_or(|m| m.flags & (OWN | NEWLINE) == OWN | NEWLINE) { starts.push((len, question.shown.end)); }
-            line_numbers(self, ft, b.body(), b.accessible().start.0, &labels, starts, question.at_zv.then_some(len))
-        });
         let mut stretches = within(&walk.stretches, from, end, |s| s.byte, |s, at| Stretch { byte: at, ..s });
         let relative: Vec<_> = within(&walk.relative, from, end, |r| r.display, |r, at| Relative { display: at, ..r }).into_iter().map(|r| (r.display, r.face, r.c, r.factor)).collect();
         let (images, wrap_flips) = (within(&walk.images, from, end, |i| i.byte, |i, at| InlineImage { byte: at, ..i }),
@@ -481,7 +467,7 @@ impl Vm {
             self.relative_stretches(relative, published, &mut stretches)?;
         }
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
-            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), line_numbers, marks: walk.key.is_some().then_some(Published { first, last, from }), region })
+            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(Published { first, last, from }), region })
     }
 }
 
@@ -621,7 +607,7 @@ impl Rows<'_> {
         }
         let open = utf8.ends_with('\n');
         Ok(Walk { key: None, table: self.table.clone(), elements: false, from: shown.start, to: shown.end, open, text: TextSlice { utf8, face_runs: vec![], raw, extends: vec![] }, lit: None,
-            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows, starts: vec![], merged: vec![], faces: vec![] })
+            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows, merged: vec![], faces: vec![] })
     }
 
     /// ELEMENTS, the display elements of the buffer's bytes SHOWN with the
@@ -631,21 +617,16 @@ impl Rows<'_> {
     fn elements(&mut self, shown: std::ops::Range<usize>, elements: &[crate::prim::Shown], placed: (&[InlineImage], &[Stretch]), sources: &mut ElementFaces) -> Result<Walk> {
         let mut walk = Walk { key: None, table: self.table.clone(), elements: true, from: shown.start, to: shown.end, open: false,
             text: TextSlice { utf8: String::new(), face_runs: vec![], raw: vec![], extends: vec![] }, lit: None,
-            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows: vec![], starts: vec![], merged: vec![], faces: vec![] };
-        // The display bytes rows of a new buffer line start at, and the
-        // buffer bytes their first elements show, past any text hidden.
-        let mut pending = Some(0);
+            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows: vec![], merged: vec![], faces: vec![] };
         for e in elements {
             if let crate::prim::ShownKind::Run { byte, len } = e.kind {
-                self.run(&mut walk, e.charpos, byte..byte + len, sources, &mut pending)?;
+                self.run(&mut walk, e.charpos, byte..byte + len, sources)?;
                 continue;
             }
             let at = self.b.byte_of_char(CharOffset::from_position(e.charpos.max(1)).ok_or("index out of range")?)?.0;
-            if let Some(display) = pending.take() { walk.starts.push((display, at)); }
             let own = e.kind == crate::prim::ShownKind::Buffer;
             self.element(&mut walk, e, at, placed, sources)?;
             if own && e.c == '\n' {
-                pending = Some(walk.text.utf8.len());
                 walk.rows.push((walk.text.utf8.len(), at + 1));
             }
         }
@@ -656,13 +637,11 @@ impl Rows<'_> {
 
     /// Add to WALK the buffer's characters at BYTES from position CHARPOS,
     /// each an element that shows as itself (`ShownKind::Run`), as one
-    /// element each would add; PENDING, a line's first display byte
-    /// waiting for its first element.
-    fn run(&mut self, walk: &mut Walk, charpos: i64, bytes: std::ops::Range<usize>, sources: &mut ElementFaces, pending: &mut Option<usize>) -> Result<()> {
+    /// element each would add.
+    fn run(&mut self, walk: &mut Walk, charpos: i64, bytes: std::ops::Range<usize>, sources: &mut ElementFaces) -> Result<()> {
         let text = self.b.slice(ByteOffset(bytes.start)..ByteOffset(bytes.end))?;
         for (offset, ch) in text.char_indices() {
             let at = bytes.start + offset;
-            if let Some(display) = pending.take() { walk.starts.push((display, at)); }
             let display = walk.text.utf8.len();
             let (face, extend) = self.buffer_face(sources, at, ch)?;
             self.painted.end(display, extend);
@@ -676,7 +655,6 @@ impl Rows<'_> {
             let newline = ch == '\n';
             walk.marks.push(Mark { display, charpos: charpos + text_count(offset), flags: OWN | REPLACES | (u8::from(newline) * NEWLINE) });
             if newline {
-                *pending = Some(display + 1);
                 walk.rows.push((display + 1, at + 1));
             }
         }

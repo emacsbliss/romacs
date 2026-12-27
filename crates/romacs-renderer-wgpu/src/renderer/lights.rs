@@ -59,8 +59,8 @@ impl WgpuRenderer {
             if level > 0 { boxes.push(BoxInstance { fill: [r, g, b, level], ..shown }); }
         }
         let Some(upload) = self.arenas.boxes.upload(&self.device, &self.queue, &boxes) else { return };
-        let share = f64::from(frame.background_alpha);
-        ctx.pass.set_blend_constant(wgpu::Color { r: share, g: share, b: share, a: share });
+        // Whole, not at the frame's opacity: light shows on a clear layer too.
+        ctx.pass.set_blend_constant(wgpu::Color::WHITE);
         ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
         ctx.pass.set_pipeline(ctx.pipes.box_fill());
         ctx.pass.draw(QUAD_VERTICES, 0..draw_count(&boxes));

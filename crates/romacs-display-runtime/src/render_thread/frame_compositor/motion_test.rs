@@ -87,7 +87,7 @@ impl Window {
             let (seen, unseen): (Vec<_>, Vec<_>) = looks.into_iter().partition(|(_, look)| look.0 > 0.0);
             let popup = seen.first().map(|(_, look)| *look);
             let unseen: Vec<_> = unseen.into_iter().map(|(item, _)| item).collect();
-            children.note_pass(sample, seen.into_iter().map(|(item, _)| (item, None)).collect(), &unseen);
+            children.note_pass(sample, seen.into_iter().map(|(item, _)| item).collect(), &unseen);
             let step = self.render.overlays.busy_since.and_then(|since| self.render.overlays.draw_step(since, sample));
             self.drawn.push(Shown { at: self.now, popup, step });
         }

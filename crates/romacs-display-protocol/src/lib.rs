@@ -34,7 +34,7 @@ pub mod shared;
 pub mod submission;
 pub mod surface_fit;
 pub mod surface_stream;
-pub mod text_animation;
+pub mod launch_logo;
 pub mod types;
 pub(crate) mod visual_config;
 pub mod x11_colors;

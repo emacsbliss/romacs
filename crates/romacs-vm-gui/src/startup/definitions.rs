@@ -38,11 +38,10 @@ const SESSION_DEFINITIONS: [(Option<&str>, &[&str]); 7] = [
     // `romacs-complete-mode' is enabled; evaluation results in a chip after
     // the sexp, off until `romacs-eval-chip-mode' is enabled.
     (Some("(and (fboundp 'make-frame) (featurep 'minibuffer))"), &["romacs-complete", "romacs-eval-chip"]),
-    // The scheduler for animations drawn in buffer text, and the startup
-    // screen's launcher, where the chain gave them the GNU
-    // Lisp they use (simple.el, nadvice.el, timer.el).
+    // The startup screen's launcher, where the chain gave it the GNU Lisp it
+    // uses (simple.el, nadvice.el, timer.el).
     (Some("(and (fboundp 'buffer-disable-undo) (fboundp 'add-function) (fboundp 'run-at-time) (fboundp 'make-composed-keymap))"),
-     &["romacs-animate", "romacs-landing"]),
+     &["romacs-landing"]),
     // Romacs's interactive defaults and the GNU libraries they set, which
     // [`super::before_init`] turns on, where the chain's tree has those libraries
     // (elec-pair, the first, standing for them; a test's scratch tree may not).

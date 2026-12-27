@@ -1,7 +1,7 @@
 //! The launch screen: from the window's first moment until the session's
 //! first frame. The host lays out the still logo, startup messages and
 //! progress on their own thread before any VM can. The render thread
-//! draws the landing scene over the logo's cells from its assembled pose.
+//! draws the logo over its cells, moving.
 //! A progress change replaces the text without restarting the motion.
 //!
 //! Progress is reported, never guessed.  Every startup phase
@@ -370,8 +370,8 @@ fn first_frame(painted: &Result<(), String>, tx: &std::sync::mpsc::Sender<bool>)
     if painted.is_err() { report().take(); }
 }
 
-/// A frame laid out, and what moves over it.
-type Scene = (romacs_display_protocol::frame_glyphs::FrameGlyphBuffer, Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>);
+/// A frame laid out, and the logo that moves over it.
+type Scene = (romacs_display_protocol::frame_glyphs::FrameGlyphBuffer, Option<romacs_display_protocol::launch_logo::LaunchLogo>);
 
 struct Painter<'a> {
     sender: &'a PaintSender,
@@ -384,8 +384,8 @@ struct Painter<'a> {
 
 impl Painter<'_> {
     fn paint(&mut self, presentation: u64, size: (u32, u32), now: &Now) -> Result<(), String> {
-        let (frame, animations) = self.lay_out(presentation, size, now)?;
-        self.sender.submit_scene(frame, vec![], animations, false)
+        let (frame, logo) = self.lay_out(presentation, size, now)?;
+        self.sender.submit_loading(frame, logo)
     }
 
     fn lay_out(&mut self, presentation: u64, size: (u32, u32), now: &Now) -> Result<Scene, String> {
@@ -406,9 +406,7 @@ impl Painter<'_> {
             let (frame, ends) = engine.layout_frame(&std::rc::Rc::new(screen), presentation, None)?;
             tries += 1;
             if tries > 5 || ends.first().is_none_or(|end| end.visible_end > length) {
-                // Animation keys for Lisp windows include the window id.
-                // The host's own logo uses zero until the first session paint.
-                return Ok((frame, logo.into_iter().map(|logo| (0, logo)).collect()));
+                return Ok((frame, logo));
             }
             *scale *= 0.88;
         }

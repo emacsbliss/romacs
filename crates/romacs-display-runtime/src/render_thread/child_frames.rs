@@ -43,8 +43,7 @@ pub(crate) struct ChildFrameEntry {
 
 /// What a render pass drew of a child frame: its picture, where, and how.
 pub(crate) struct DrawnSnapshot {
-    /// The picture drawn where it is not its entry's frame: its animations
-    /// painted over a copy (`TextAnimations::painted_child`), or a payload
+    /// The picture drawn where it is not its entry's frame: a payload
     /// replaced since.
     pub frame: Option<FrameGlyphBuffer>,
     /// Its place in the root (`ChildFrameEntry::abs_x`, `abs_y`).
@@ -76,10 +75,9 @@ impl ChildFrameEntry {
         Some(drawn)
     }
 
-    /// What drawing it at LOOK, PAINTED the picture drawn when not its
-    /// frame, leaves.
-    fn snapshot(&self, (alpha, offset_y): reveal::Look, painted: Option<FrameGlyphBuffer>) -> DrawnSnapshot {
-        DrawnSnapshot { frame: painted, position: (self.abs_x, self.abs_y), clip: self.clip_in_root, alpha, offset_y }
+    /// What drawing it at LOOK leaves.
+    fn snapshot(&self, (alpha, offset_y): reveal::Look) -> DrawnSnapshot {
+        DrawnSnapshot { frame: None, position: (self.abs_x, self.abs_y), clip: self.clip_in_root, alpha, offset_y }
     }
 }
 
