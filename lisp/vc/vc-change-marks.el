@@ -140,17 +140,11 @@ then write FILE whole, publish the marks and return them: to a file
 beside it first, then renamed over it, so a reader never sees half of it.
 Signal before calling FUNCTION if an existing file cannot be read in full."
   (make-directory (file-name-directory file) t)
-  ;; Making that file can let another turn run, so it comes before FILE is
-  ;; read: no other write falls between the two.
-  (let ((temp (make-temp-file (expand-file-name ".reviewed-" (file-name-directory file))))
-        (coding-system-for-write 'utf-8-unix)
-        marks)
-    (unwind-protect
-        (progn (setq marks (vc-change-marks--for-update file))
-               (funcall function marks)
-               (write-region (vc-change-marks-print marks) nil temp nil 'silent)
-               (rename-file temp file t))
-      (when (file-exists-p temp) (delete-file temp)))
+  (require 'romacs-replace-file)
+  (let ((coding-system-for-write 'utf-8-unix)
+        (marks (vc-change-marks--for-update file)))
+    (funcall function marks)
+    (romacs-replace-file-private file (vc-change-marks-print marks))
     (vc-change-marks--publish file marks)))
 
 (defun vc-change-marks-set (marks key reviewed)

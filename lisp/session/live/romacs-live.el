@@ -105,10 +105,9 @@ relative to its `load-path' directory); return its file."
   (let ((file (expand-file-name name (expand-file-name blob (romacs-live--store)))))
     (unless (file-exists-p file)
       (with-file-modes #o700 (make-directory (file-name-directory file) t))
-      (let ((temporary (make-temp-file (expand-file-name ".put-" (file-name-directory file))))
-            (coding-system-for-write 'no-conversion))
-        (write-region bytes nil temporary nil 'silent)
-        (rename-file temporary file t)))
+      (require 'romacs-replace-file)
+      (let ((coding-system-for-write 'no-conversion))
+        (romacs-replace-file-private file bytes)))
     ;; Used now: a reset elsewhere keeps it from here.  The blob's own
     ;; directory, whatever subdirectory a qualified name puts the file in.
     (ignore-errors (set-file-times (expand-file-name blob (romacs-live--store))))
