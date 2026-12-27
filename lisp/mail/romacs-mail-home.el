@@ -333,6 +333,7 @@ Then call DONE, if given, with the error or nil."
               romacs-mail-home--counts (make-hash-table :test #'equal)
               romacs-measure romacs-mail-find-measure
               romacs-page-open-function #'romacs-mail-home--open
+              romacs-page-draw-function #'romacs-mail-home--draw
               header-line-format '((:eval (or (romacs-ui-field-keys 'romacs-ui-muted)
                                                (romacs-key-hints-after " " romacs-mail-home--hints 'romacs-ui-muted))))
               romacs-mail-context-function (lambda () (list :kind "home" :buffer (buffer-name)))

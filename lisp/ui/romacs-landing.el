@@ -86,29 +86,26 @@
 
 (defun romacs-landing--columns (room)
   "Number of applications across ROOM pixels."
-  (let ((cols (/ room (max 1 (string-pixel-width "M")))))
+  (let ((cols (/ room (max 1 (string-pixel-width "M" (current-buffer))))))
     (cond ((>= cols 80) 4) ((>= cols 40) 2) (t 1))))
 
 (defun romacs-landing--launcher (entry width)
-  "Draw ENTRY as a shortcut WIDTH pixels wide."
+  "Draw ENTRY as a shortcut whose text is WIDTH pixels wide."
   (pcase-let* ((`(,_ ,command ,name ,icon ,face) entry)
                (glyph (romacs-icon icon face))
                (key (romacs-landing--key command))
                (label (propertize name 'face 'romacs-landing-name))
-               (gap (- width (string-pixel-width (concat " " glyph " " label " " key " "))))
-               (space (propertize " " 'display (list 'space :width (list (max 1 gap))))))
-    (romacs-page-item command (concat label space) :icon glyph :note key :help (symbol-name command))))
+               (gap (- width (string-pixel-width (concat glyph " " label key) (current-buffer))))
+               (space (propertize " " 'display (list 'space :width (list (max (romacs-ui-space 'xs) gap))))))
+    ;; The key is no note, which would take a space more before it.
+    (romacs-page-item command (concat label space key) :icon glyph :help (symbol-name command))))
 
-(defun romacs-landing--grid (room entries)
-  "Group ENTRIES into rows fitting ROOM pixels."
-  (let* ((n (romacs-landing--columns room))
-         (width (- (/ (- room (* (1- n) (string-pixel-width "M"))) n) (if (= n 4) 0 5)))
-         (rows nil))
-    (while entries
-      (push (romacs-page-section (cadar entries) nil 'chips
-              (mapcar (lambda (item) (romacs-landing--launcher item width)) (seq-take entries n))) rows)
-      (setq entries (nthcdr n entries)))
-    (nreverse rows)))
+(defun romacs-landing--grid (key room entries)
+  "The section KEY of ENTRIES, equal shortcuts in rows that fill ROOM pixels."
+  (let* ((n (romacs-landing--columns room)) (s (romacs-ui-space 's))
+         ;; Each has S at both sides of its text, and between it and the next.
+         (width (- (/ (- room (* (1- n) s)) n) (* 2 s))))
+    (romacs-page-section key nil 'chips (mapcar (lambda (entry) (romacs-landing--launcher entry width)) entries))))
 
 (defconst romacs-landing--tools
   '(("v" romacs-landing-source "This screen" data romacs-ui-hue-5)
@@ -125,7 +122,7 @@
       (user-error "That command is already on this page"))
     (push (list nil command label 'live 'romacs-ui-hue-3) romacs-landing--pins)
     (romacs-landing--draw)
-    (romacs-page-goto command command)))
+    (romacs-page-goto 'open command)))
 
 (defun romacs-landing-unpin ()
   "Remove the selected custom shortcut."
@@ -208,19 +205,21 @@
   (if (consp action) (romacs-landing--draft action)
     (call-interactively (or (command-remapping action) action))))
 
-(defun romacs-landing--line (key text &optional face)
-  "Show TEXT as a quiet line in FACE."
-  (romacs-page-section key nil 'chips
-    (list (romacs-page-item key (if face (propertize text 'face face) text) :action nil))))
+(defun romacs-landing--line (key text &optional face air)
+  "Show TEXT as a quiet line in FACE, AIR pixels under what is over it."
+  (let ((text (if face (propertize text 'face face) text)))
+    (romacs-page-section key nil 'chips
+      (list (romacs-page-item key (if air (romacs-ui-block text :pad (list 0 air 0 0)) text) :action nil)))))
 
-(defun romacs-landing--illustration (room)
-  "The static panorama for ROOM pixels, or a text title without images."
+(defun romacs-landing--illustration (room air)
+  "The static panorama for ROOM pixels, or a text title without images.
+AIR pixels are over it."
   (let ((file (expand-file-name "images/romacs-landing.png" data-directory)))
     (if-let* (((display-images-p)) ((file-readable-p file))
               (image (create-image file 'png nil :scale 1 :width room
                                    :height (max 1 (round (* room 17) 54)) :ascent 'center)))
-        (romacs-landing--line 'art (propertize " " 'display image))
-      (romacs-landing--line 'art "ROMACS" 'romacs-landing-headline))))
+        (romacs-landing--line 'art (propertize " " 'display image) nil air)
+      (romacs-landing--line 'art "ROMACS" 'romacs-landing-headline air))))
 
 (defun romacs-landing--request (example wide)
   "One EXAMPLE with its language, using the full title on a WIDE page."
@@ -251,49 +250,49 @@
       (romacs-page-goto 'styles (nth 2 (assq romacs-editing-style romacs-landing--styles)))
     (romacs-page-first)))
 
-(defun romacs-landing--heading (id title)
-  "The heading TITLE of ID."
+(defun romacs-landing--heading (id title air)
+  "The heading TITLE of ID, AIR pixels under what is over it."
   (romacs-landing--line id
-    (concat "\n" (propertize title 'face 'romacs-landing-label)
+    (concat (propertize title 'face 'romacs-landing-label)
             (when (eq id 'ask)
-              (concat "    " (romacs-key-hints '((romacs-page-open . "Edit prompt")) 'romacs-ui-caption))))))
+              (concat "    " (romacs-key-hints '((romacs-page-open . "Edit prompt")) 'romacs-ui-caption))))
+    nil air))
 
 (defun romacs-landing--sections (room height)
   "The sections of the page for ROOM by HEIGHT pixels."
-  (let ((gap (and (>= height 1140) "\n"))
-        (wide (>= room (* 83 (max 1 (string-pixel-width "M"))))))
-    (append
-     (list (romacs-landing--line 'space "")
-           (romacs-landing--illustration room)
-           (romacs-landing--line 'title "\nThink of Romacs as the computer."
-                                 'romacs-landing-headline)
-           (romacs-landing--line 'intro
-                       (if wide "Your browser, mail client and agents run here. You can change Romacs while it runs."
-                         "You and your agents can change Romacs while it runs.") 'romacs-landing-body)
-           (romacs-landing--line 'extend
-                       (concat (propertize (if wide "Write extensions in " "Extend it in ") 'face 'romacs-landing-body)
-                               (propertize "any language" 'face '(bold romacs-landing-body))
-                               (propertize (if wide " and glue them together with Elisp." ", with Elisp as the glue.")
-                                           'face 'romacs-landing-body)))
-           (romacs-landing--line 'core
-                       (if wide
-                           (concat gap "Even the Rust core is yours to change. Halfway through writing an email, "
-                                   "you can have an agent rewrite the garbage collector, rebuild Romacs and restart it. "
-                                   "You’re still halfway through the same email, undo history and all.")
-                         (concat gap "Change the Rust core mid-email. Rebuild, restart and "
-                                 "finish the same email, undo history and all."))
-                       'romacs-landing-body)
-           (romacs-landing--heading 'launch "Open"))
-     (romacs-landing--grid room romacs-landing--apps)
-     (romacs-landing--grid room romacs-landing--pins)
-     (list (romacs-landing--heading 'ask "Ask an agent")
-           (romacs-page-section 'prompts nil 'rows
-             (mapcar (lambda (item) (romacs-landing--request item wide)) romacs-landing--prompts))
-           (romacs-landing--heading 'custom "Look inside"))
-     (romacs-landing--grid room romacs-landing--tools)
-     (list (romacs-landing--line 'hint (concat "\n" (romacs-landing--hints (if wide "    " "  "))))
-           (when romacs-landing--show-styles
-             (romacs-page-section 'styles nil 'chips (mapcar #'romacs-landing--style-item romacs-landing--styles)))))))
+  (let* ((tall (>= height 1140))
+         ;; A low window has less between its sections, to show them all.
+         (air (romacs-ui-space (if tall 'l 'm)))
+         (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer)))))))
+    (list (romacs-landing--illustration room air)
+          (romacs-landing--line 'title "Think of Romacs as the computer."
+                                'romacs-landing-headline air)
+          (romacs-landing--line 'intro
+                      (if wide "Your browser, mail client and agents run here. You can change Romacs while it runs."
+                        "You and your agents can change Romacs while it runs.") 'romacs-landing-body)
+          (romacs-landing--line 'extend
+                      (concat (propertize (if wide "Write extensions in " "Extend it in ") 'face 'romacs-landing-body)
+                              (propertize "any language" 'face '(bold romacs-landing-body))
+                              (propertize (if wide " and glue them together with Elisp." ", with Elisp as the glue.")
+                                          'face 'romacs-landing-body)))
+          (romacs-landing--line 'core
+                      (if wide
+                          (concat "Even the Rust core is yours to change. Halfway through writing an email, "
+                                  "you can have an agent rewrite the garbage collector, rebuild Romacs and restart it. "
+                                  "You’re still halfway through the same email, undo history and all.")
+                        (concat "Change the Rust core mid-email. Rebuild, restart and "
+                                "finish the same email, undo history and all."))
+                      'romacs-landing-body (and tall air))
+          (romacs-landing--heading 'launch "Open" air)
+          (romacs-landing--grid 'open room (append romacs-landing--apps romacs-landing--pins))
+          (romacs-landing--heading 'ask "Ask an agent" air)
+          (romacs-page-section 'prompts nil 'rows
+            (mapcar (lambda (item) (romacs-landing--request item wide)) romacs-landing--prompts))
+          (romacs-landing--heading 'custom "Look inside" air)
+          (romacs-landing--grid 'look room romacs-landing--tools)
+          (romacs-landing--line 'hint (romacs-landing--hints (if wide "    " "  ")) nil air)
+          (when romacs-landing--show-styles
+            (romacs-page-section 'styles nil 'chips (mapcar #'romacs-landing--style-item romacs-landing--styles))))))
 
 (defun romacs-landing--style-item (style)
   "Show STYLE and mark the active choice."
@@ -377,7 +376,7 @@
              (height (apply #'min (mapcar (lambda (w) (window-body-height w t)) windows)))
              (room (max 1 (- width (* 2 (romacs-ui-space 'l)))))
              (focus (mapcar (lambda (w) (cons w (get-text-property (window-point w) 'romacs-page-action))) windows)))
-        (setq-local line-spacing (if (> height 1140) 0.22 0.05))
+        (setq-local line-spacing (if (> height 1140) 0.22 0))
         (romacs-page-show (romacs-landing--sections room height) romacs-landing--end)
         (unless romacs-landing--end (romacs-landing--run-hook))
         (pcase-dolist (`(,window . ,command) focus)
@@ -490,7 +489,8 @@
   (romacs-landing--bind-style)
   (romacs-page-mode 1)
   (setq-local romacs-pane-header nil mode-line-format nil
-              romacs-page-open-function #'romacs-landing--open)
+              romacs-page-open-function #'romacs-landing--open
+              romacs-page-draw-function #'romacs-landing--draw)
   (add-hook 'kill-buffer-hook #'romacs-landing--cleanup nil t)
   (add-hook 'post-command-hook #'romacs-landing--refresh-style)
   (add-hook 'window-size-change-functions #'romacs-landing--resize nil t)

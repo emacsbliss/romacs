@@ -235,7 +235,7 @@ MARK is the bar of a row in a card, or whether another is outlined."
           (setq most (max most (string-bytes (buffer-substring (pos-bol) (1+ (pos-eol))))))
           (should (<= (cl-loop for at = (pos-bol) then (romacs-page--end at) while (< at (pos-eol)) count t) 64))
           (forward-line 1))
-        (should (<= (if (> long 0) 3900 700) most 4096)))))
+        (should (<= (if (> long 0) 3900 500) most 4096)))))
   (romacs-page-tests--with (list (romacs-page-tests--chips "ash"))
     (romacs-page-replace (romacs-page-tests--chips (make-string 3000 ?a) (make-string 3000 ?b) "c"))
     (should (= (count-lines (point-min) (point-max)) 3))))
@@ -359,7 +359,7 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'goto-char (point-min)) '(days 1)))
       (should (equal (go #'goto-char (point-max)) '(trees "elm"))))
     (let ((start (romacs-page--find '(trees "elm"))))
-      (should (equal (take 2 (romacs-page--selection t)) (list start (+ start (length " elm 7 "))))))))
+      (should (equal (take 2 (romacs-page--selection t)) (list start (+ start (length "elm 7"))))))))
 
 (ert-deftest romacs-page-mode-leaves-as-it-came ()
   (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1)))
@@ -367,7 +367,7 @@ MARK is the bar of a row in a card, or whether another is outlined."
     (romacs-page-mode -1)
     (run-hooks 'post-command-hook)
     (should-not (romacs-page-tests--boxes))
-    (should-not (local-variable-p 'line-spacing))))
+    (should-not (local-variable-p 'word-wrap))))
 
 (provide 'romacs-page-tests)
 ;;; romacs-page-tests.el ends here

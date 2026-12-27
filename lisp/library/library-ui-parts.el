@@ -467,14 +467,13 @@ text was given here.  With KILL, a prefix, this page goes."
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-measure 96
               romacs-page-open-function #'library-ui-parts--open
+              romacs-page-draw-function #'library-ui-parts--draw
               revert-buffer-function (lambda (&rest _) (library-ui-parts-refresh))
               header-line-format '((:eval (library-ui-parts--header))))
   (romacs-page-mode)
   (add-hook 'window-buffer-change-functions #'library-ui-parts--seen nil t)
   (add-hook 'window-selection-change-functions #'library-ui-parts--entered nil t)
-  (add-hook 'window-size-change-functions #'library-ui-parts--fit nil t)
-  ;; After the page has taken up that size itself.
-  (add-hook 'text-scale-mode-hook #'library-ui-parts--fit 10 t))
+  (add-hook 'window-size-change-functions #'library-ui-parts--fit nil t))
 
 ;;;; Across a restart
 

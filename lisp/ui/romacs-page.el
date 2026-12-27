@@ -22,7 +22,8 @@
 ;; windows show it: the display wraps it and aligns it in each.  An item is
 ;; known by its section's key and its own ID, and what is selected is the one
 ;; at point.  A mode turns on `romacs-page-mode', which has the keys, and sets
-;; `romacs-page-open-function', which is called with an item's action.
+;; `romacs-page-open-function', which is called with an item's action, and
+;; `romacs-page-draw-function', which shows all of the page.
 
 ;;; Code:
 
@@ -108,27 +109,12 @@ is of."
                           'romacs-page-part 'note)
             "")))
 
-(defvar-local romacs-page--unit 1
-  "How wide a column of the text is, to `:align-to' in the page's lines.
-Its columns are the frame's: a zoomed text has others, in pixels.")
-(put 'romacs-page--unit 'risky-local-variable t)
-
-(defvar-local romacs-page--growth 0
-  "What a row's text stands in from its box besides, at both sides: a box's
-room is in pixels, and a zoomed text needs more.")
-(put 'romacs-page--growth 'risky-local-variable t)
-
-(defun romacs-page--zoomed ()
-  "Take up the size the text has now."
-  (let ((width (and (bound-and-true-p text-scale-mode) (default-font-width))))
-    (setq romacs-page--unit (if width (list width) 1)
-          romacs-page--growth (if width (list (max 0 (- width (frame-char-width)))) 0))))
-
-(defun romacs-page--with-note (title note &optional growth)
-  "TITLE, and NOTE, which ends the line, at the right edge, less GROWTH.
+(defun romacs-page--with-note (title note)
+  "TITLE, and NOTE, which ends the line, at the right edge.
 One that is too long comes a space after it, and wraps."
   (if (equal note "\n") (concat title note)
-    (concat title " " (apply #'romacs-ui-at-right note 'romacs-page--unit (and growth (list growth))))))
+    ;; The display's own columns are the frame's: a zoomed text has others.
+    (concat title " " (romacs-ui-at-right note (if (= (romacs-ui-zoom) 0) 1 (list (default-font-width)))))))
 
 (defun romacs-page--live (text item)
   "TEXT, what of ITEM can be opened, with what the mouse is told."
@@ -141,18 +127,18 @@ One that is too long comes a space after it, and wraps."
   "ITEM as a row of the card of the section KEY, its keys at COLUMN.
 Each row has a box of its own, for a selection to lie in the card, but for the
 ONLY one, whose box is the card."
-  (let ((keys (romacs-page-item-key item)) (title (romacs-page--title item)) (stand '(space :width romacs-page--growth)))
+  (let ((keys (romacs-page-item-key item)) (title (romacs-page--title item)))
     (propertize (romacs-page--with-note
                  (if (member keys '(nil "")) title
                    (concat title (make-string (- column (string-width title)) ?\s)
                            (romacs-page--styled keys 'romacs-ui-caption-key)))
-                 (concat (romacs-page--note item) "\n") 'romacs-page--growth)
-                'romacs-block (funcall (if only #'romacs-ui-only-row #'romacs-ui-inner-row) (list key (romacs-page-item-id item))) 'line-prefix stand 'wrap-prefix stand
+                 (concat (romacs-page--note item) "\n"))
+                'romacs-block (funcall (if only #'romacs-ui-only-row #'romacs-ui-inner-row) (list key (romacs-page-item-id item)))
                 'romacs-page-stop (and (romacs-page-item-action item) (if only 'only-row 'row)))))
 
 (defun romacs-page-row-columns ()
   "The columns the text of a row has in the narrowest window of this buffer."
-  (let ((sides (+ (romacs-ui-space 'l) (romacs-ui-space 'xs) (car romacs-ui-row-room) (or (car-safe romacs-page--growth) 0)))
+  (let ((sides (+ (romacs-ui-space 'l) (romacs-ui-space 'xs) (car (romacs-ui-row-room))))
         (windows (or (romacs-list-windows (current-buffer)) (list (selected-window)))))
     (/ (- (apply #'min (mapcar (lambda (window) (window-body-width window t)) windows)) (* 2 sides)) (default-font-width))))
 
@@ -166,17 +152,12 @@ Their keys are in one column, after the longest name."
                                :id (list 'margin key) :pad (cons (romacs-ui-space 'l) 0)))
             items)))
 
-(defun romacs-page--unbroken (text)
-  "TEXT, in which no line breaks."
-  (subst-char-in-string ?\s ?\N{NO-BREAK SPACE} text))
-
 (defun romacs-page--chip (item)
-  "ITEM as a chip, which no line breaks inside: a plain text if only to read."
+  "ITEM as a chip: a plain text if only to read."
   (let* ((note (romacs-page--note item))
          (text (concat (romacs-page--title item) (if (string-empty-p note) "" (concat " " note)))))
     (if (not (or (romacs-page-item-action item) (eq (romacs-page-item-state item) 'pending))) text
-      ;; In a multibyte text: else it would put a byte there.
-      (propertize (romacs-page--unbroken (concat "\N{NO-BREAK SPACE}" text "\N{NO-BREAK SPACE}"))
+      (propertize text
                   'romacs-block (let ((accent (car (memq (romacs-page-item-tone item) '(accent)))))
                                   ;; Its fill alone may be all but the page's own colour.
                                   (romacs-ui-item-chip (romacs-page-item-id item) (romacs-ui-surface-face accent) (and accent t)))
@@ -186,14 +167,20 @@ Their keys are in one column, after the longest name."
   "The bytes to count for CHIP, which shows ITEM, and what parts it from the
 next: as many whether its note is known or not, so that lines end alike."
   (let* ((note (or (romacs-page-item-note item) ""))
-         (known (string-bytes note)) (waiting (string-bytes (romacs-page--unbroken (romacs-page--waiting note)))))
+         (known (string-bytes note)) (waiting (string-bytes (romacs-page--waiting note))))
     (+ 1 (string-bytes chip)
        (max 0 (if (eq (romacs-page-item-state item) 'pending) (- known waiting) (- waiting known))))))
 
+(defun romacs-page--parted (chip)
+  "CHIP and a space, for who reads or copies the text, before the next one.
+The room between two is the gap of their boxes alone."
+  (concat chip (if (get-text-property 0 'romacs-block chip) (propertize " " 'display '(space :width (0))) " ")))
+
 (defun romacs-page--chips (items key)
   "ITEMS as chips of the section KEY, many to a line of the buffer.
-A line that is too long costs each key more: it ends after some."
-  (let ((count 0) (bytes 0))
+A line that is too long costs each key more: it ends after some.  The next one
+is as far under it as its own rows are from each other."
+  (let ((count 0) (bytes 0) (line 0) (l (romacs-ui-space 'l)) (gap (romacs-ui-space 's)))
     (cl-loop for ((chip . size) . more) on (mapcar (lambda (item)
                                                      (let ((chip (romacs-page--live (romacs-page--chip item) item)))
                                                        (cons chip (romacs-page--chip-bytes item chip))))
@@ -202,9 +189,9 @@ A line that is too long costs each key more: it ends after some."
                                         (cl-incf bytes size)
                                         (or (null more) (= count romacs-page--line-items)
                                             (> (+ bytes (cdar more)) romacs-page--line-bytes)))))
-                       (when ends (setq count 0 bytes 0))
-                       (romacs-ui-block (concat chip (if ends "\n" " "))
-                                        :id (list 'chips key) :pad (cons (romacs-ui-space 'l) 0))))))
+                       (prog1 (romacs-ui-block (if ends (concat chip "\n") (romacs-page--parted chip))
+                                               :id (list 'chips key line) :pad (list l (if (= line 0) 0 gap) l 0))
+                         (when ends (setq count 0 bytes 0 line (1+ line))))))))
 
 (defun romacs-page--field (items key)
   "The first of ITEMS as the field of the section KEY, the others as quiet
@@ -224,8 +211,6 @@ lines under it."
                          'keymap romacs-page-field-map 'romacs-page-field t)
              (list 'field key) (list l l l 0))
             (mapcar #'quiet (cdr items))))))
-
-(defconst romacs-page--spacing 0.2 "What a line of a page has more than its text, in lines (`line-spacing').")
 
 (defun romacs-page--field-room (measure)
   "The pixels a page of MEASURE columns would leave beside it in the narrowest
@@ -527,7 +512,7 @@ are that one's."
             (pcase stop
               ('row (romacs-ui-inner-row id face (if focused 'romacs-ui-accent 'romacs-ui-muted)))
               ('only-row (romacs-ui-only-row id face))
-              (_ (romacs-ui-item-chip id face t)))))))
+              (_ (romacs-ui-item-chip id face t t)))))))
 
 ;;;; Moving
 
@@ -628,6 +613,14 @@ moves point.  Return nil without a field."
 (defvar-local romacs-page-open-function #'ignore
   "Called with the action of an item to open it, in the page's buffer.")
 
+(defvar-local romacs-page-draw-function nil
+  "Shows all of the page (`romacs-page-show') once its text has another size:
+the room in its boxes is as large as that.")
+
+(defun romacs-page--zoomed ()
+  "Draw the page again, where there is one, in the size the text has now."
+  (when (and romacs-page-draw-function (romacs-page-shown-p)) (funcall romacs-page-draw-function)))
+
 (defun romacs-page-open (&optional key id)
   "Open the selected item, or the one of the section KEY that ID names."
   (interactive nil romacs-page-mode)
@@ -648,8 +641,7 @@ moves point.  Return nil without a field."
 (defun romacs-page--part (at part)
   "What the item AT has as its PART, `text' or `note', plain, or nil."
   (when-let* ((beg (text-property-any at (romacs-page--end at) 'romacs-page-part part)))
-    (subst-char-in-string ?\N{NO-BREAK SPACE} ?\s
-                          (buffer-substring-no-properties beg (next-single-property-change beg 'romacs-page-part nil (romacs-page--end at))))))
+    (buffer-substring-no-properties beg (next-single-property-change beg 'romacs-page-part nil (romacs-page--end at)))))
 
 (defun romacs-page-items ()
   "The items of the page in order, each (KEY ID TEXT NOTE)."
@@ -735,8 +727,8 @@ tells of, if its state is `running'."
   "<follow-link>" 'mouse-face)
 
 (defconst romacs-page--settings
-  `((truncate-lines . nil) (truncate-partial-width-windows . nil) (word-wrap . t) (nobreak-char-display . nil)
-    (line-spacing . ,romacs-page--spacing) (cursor-type . nil) (buffer-undo-list . t)
+  '((truncate-lines . nil) (truncate-partial-width-windows . nil) (word-wrap . t)
+    (cursor-type . nil) (buffer-undo-list . t)
     (romacs-ui-field-reach-function . romacs-page--reach-field))
   "How a page's buffer shows its text: (VARIABLE . VALUE).")
 
@@ -752,7 +744,6 @@ tells of, if its state is `running'."
     (if romacs-page-mode (set (make-local-variable variable) value) (kill-local-variable variable)))
   (pcase-dolist (`(,hook . ,function) romacs-page--hooks)
     (if romacs-page-mode (add-hook hook function nil t) (remove-hook hook function t)))
-  (romacs-page--zoomed)
   (romacs-list-select-setup (and romacs-page-mode #'romacs-page--selection)))
 
 (provide 'romacs-page)
