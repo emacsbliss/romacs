@@ -37,6 +37,15 @@ use crate::browser_prompts::{self, Asks, Fields, Stall};
 /// A page's first load serial: its open's.
 pub(crate) const FIRST_LOAD: u32 = 1;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hosting {
+    /// A non-self close before the first state means creation failed.
+    OpeningPrivate,
+    Hosted,
+    /// Closing a page without a helper is the mirror's job.
+    Orphan,
+}
+
 /// One page.
 struct Page {
     state: BrowserPageState,
@@ -45,9 +54,7 @@ struct Page {
     /// latest load has settled once that reaches it.
     load: u32,
     ended: u32,
-    /// No helper hosts it any more (it died, or none started): closing it
-    /// is the mirror's alone.
-    orphan: bool,
+    hosting: Hosting,
     /// Its state changed since Lisp last took events.
     changed: bool,
 }
@@ -94,9 +101,10 @@ fn page_state(state: &PageState) -> BrowserPageState {
 
 impl Mirror {
     /// A page opened at URL, loading, its load serial [`FIRST_LOAD`].
-    pub(crate) fn open(&mut self, page: u64, url: &str) {
+    pub(crate) fn open(&mut self, page: u64, url: &str, awaiting_private: bool) {
+        let hosting = if awaiting_private { Hosting::OpeningPrivate } else { Hosting::Hosted };
         let state = BrowserPageState { url: url.to_owned(), loading: true, ..BrowserPageState::default() };
-        self.pages.insert(page, Page { state, load: FIRST_LOAD, ended: 0, orphan: false, changed: false });
+        self.pages.insert(page, Page { state, load: FIRST_LOAD, ended: 0, hosting, changed: false });
     }
 
     /// The serial for PAGE's next request: a new one when it starts a load
@@ -128,7 +136,7 @@ impl Mirror {
             Push::State { page, state } => self.set_state(page, &state),
             Push::Event { page, event, status, load } => self.edge(page, event, status, load),
             Push::Reply { request, ok, result } => self.answer(request, if ok { Ok(result) } else { Err(BrowserCallError::Failed(result)) }),
-            Push::Closed { page, itself } => self.leave(page, itself),
+            Push::Closed { page, itself } => self.closed(page, itself),
             Push::Prompt { page, prompt, ask } => self.ask(page, prompt, &ask),
             Push::PromptGone { page, prompt } => {
                 if let Some(id) = self.asks.gone(prompt) {
@@ -145,7 +153,8 @@ impl Mirror {
     /// OPENER opened PAGE at URL, to be shown as DISPOSITION says: PAGE is
     /// held as an open's, and Lisp hears it as OPENER's `popup`.
     fn popup(&mut self, opener: u64, page: u64, url: &str, disposition: PopupDisposition, private: bool) {
-        self.open(page, url);
+        // The helper has already created a popup, including a private one.
+        self.open(page, url, false);
         let disposition = match disposition {
             PopupDisposition::Popup => "popup",
             PopupDisposition::ForegroundTab => "foreground-tab",
@@ -195,8 +204,15 @@ impl Mirror {
         self.wake_watchers(page);
     }
 
-    /// PAGE is gone: it leaves, and Lisp hears `closed`.
-    fn forget(&mut self, page: u64) { self.leave(page, false); }
+    fn closed(&mut self, page: u64, itself: bool) {
+        if !itself && self.pages.get(&page).is_some_and(|p| p.hosting == Hosting::OpeningPrivate) {
+            let why = "The browser helper could not create a private page.";
+            self.end_page(page, BrowserEventKind::StartFailed, why);
+            self.fail_calls(why, |target| target == Some(page));
+        } else {
+            self.leave(page, itself);
+        }
+    }
 
     /// PAGE is gone, by ITSELF (`window.close()`) or not: it leaves, and
     /// Lisp hears `closed`, with `:itself` when it closed itself.
@@ -207,11 +223,16 @@ impl Mirror {
         self.push_fields(page, BrowserEventKind::Closed, fields);
     }
 
-    /// Close PAGE here when no helper hosts it: whether it was such a page.
-    pub(crate) fn close_orphan(&mut self, page: u64) -> Result<bool, String> {
-        let orphan = self.pages.get(&page).ok_or_else(|| format!("No browser page {page}"))?.orphan;
-        if orphan { self.forget(page); }
-        Ok(orphan)
+    /// Close an orphan locally. Otherwise the next close is expected,
+    /// even if the helper has not sent the first state yet.
+    pub(crate) fn request_close(&mut self, id: u64) -> Result<bool, String> {
+        let page = self.pages.get_mut(&id).ok_or_else(|| format!("No browser page {id}"))?;
+        if page.hosting == Hosting::Orphan {
+            self.leave(id, false);
+            return Ok(true);
+        }
+        page.hosting = Hosting::Hosted;
+        Ok(false)
     }
 
     /// How many pages, requests and watches the mirror holds.
@@ -219,6 +240,8 @@ impl Mirror {
 
     fn set_state(&mut self, id: u64, state: &PageState) {
         let Some(page) = self.pages.get_mut(&id) else { return };
+        if page.hosting == Hosting::Orphan { return }
+        page.hosting = Hosting::Hosted;
         // A dead page stays dead whatever the helper says after.
         page.state = BrowserPageState { dead: page.state.dead, ..page_state(state) };
         self.mark_changed(id);
@@ -258,7 +281,7 @@ impl Mirror {
 
     fn answer(&mut self, request: u64, answer: Result<String, BrowserCallError>) {
         // A request given up has no slot: its late answer is dropped.
-        if let Some(reply) = self.replies.get_mut(&request) {
+        if let Some(reply) = self.replies.get_mut(&request) && reply.answer.is_none() {
             reply.answer = Some(answer);
             signal(&reply.ready);
         }
@@ -291,15 +314,14 @@ impl Mirror {
 
     pub(crate) fn refuse_opens(&mut self, refused: &std::collections::BTreeMap<u64, bool>, why: &str) {
         for (&id, &closed) in refused {
-            self.end_page(id, BrowserEventKind::StartFailed, why);
-            if closed { self.forget(id); }
+            if closed { self.leave(id, false); } else { self.end_page(id, BrowserEventKind::StartFailed, why); }
         }
         self.fail_calls(why, |page| page.is_some_and(|id| refused.contains_key(&id)));
     }
 
     fn end_page(&mut self, id: u64, kind: BrowserEventKind, why: &str) {
         let Some(page) = self.pages.get_mut(&id) else { return };
-        page.orphan = true;
+        page.hosting = Hosting::Orphan;
         if page.state.dead { return }
         (page.state.dead, page.state.loading) = (true, false);
         self.mark_changed(id);
@@ -316,7 +338,7 @@ impl Mirror {
     }
 
     pub(crate) fn hosted(&self, id: u64) -> bool {
-        self.pages.get(&id).is_some_and(|page| !page.orphan)
+        self.pages.get(&id).is_some_and(|page| page.hosting != Hosting::Orphan)
     }
 
     /// Await request ID's answer, a call on PAGE or the helper, on READY: whether to send
@@ -376,7 +398,7 @@ mod tests {
     #[test]
     fn a_pages_changes_are_one_state_event_per_drain() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         assert!(!mirror.pending());
         for title in ["", "A", "B", "C"] { mirror.apply(state(title, true)); }
         mirror.apply(Push::Event { page: 1, event: PageEvent::LoadFinished, status: 200, load: 1 });
@@ -395,7 +417,7 @@ mod tests {
     #[test]
     fn a_crashed_page_says_so_and_stays_dead() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         mirror.apply(Push::Event { page: 1, event: PageEvent::Crashed, status: 9, load: 1 });
         mirror.apply(state("A", false));
         let events = mirror.take_events();
@@ -407,7 +429,7 @@ mod tests {
     #[test]
     fn a_load_settles_on_its_event_not_on_loading_false() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         mirror.apply(state("A", false));
         assert_eq!(mirror.settled(1), Ok(false));
         mirror.apply(Push::Event { page: 1, event: PageEvent::LoadFailed, status: -3, load: 1 });
@@ -420,7 +442,7 @@ mod tests {
     #[test]
     fn an_older_loads_end_is_an_event_but_settles_nothing() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "about:blank");
+        mirror.open(1, "about:blank", false);
         assert_eq!(mirror.load_serial(1, true), Ok(2));
         mirror.apply(Push::Event { page: 1, event: PageEvent::LoadFinished, status: 0, load: 1 });
         assert_eq!(mirror.settled(1), Ok(false), "the blank page's end is not the navigation's");
@@ -448,8 +470,8 @@ mod tests {
     #[test]
     fn the_helpers_death_kills_every_page_and_fails_every_request() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
-        mirror.open(2, "file:///b");
+        mirror.open(1, "file:///a", false);
+        mirror.open(2, "file:///b", false);
         let (reply, watch) = (eventfd(), eventfd());
         mirror.expect_reply(3, Some(1), reply.try_clone().unwrap()).unwrap();
         mirror.watch(4, 2, watch.try_clone().unwrap());
@@ -464,14 +486,14 @@ mod tests {
     #[test]
     fn closed_and_orphaned_pages_leave_and_say_so() {
         let mut mirror = Mirror::default();
-        for page in 1..=3 { mirror.open(page, "file:///a"); }
+        for page in 1..=3 { mirror.open(page, "file:///a", false); }
         mirror.apply(Push::Event { page: 2, event: PageEvent::Crashed, status: 9, load: 1 });
-        assert_eq!(mirror.close_orphan(2), Ok(false), "a crashed page's helper still hosts it");
+        assert_eq!(mirror.request_close(2), Ok(false), "a crashed page's helper still hosts it");
         mirror.apply(Push::Closed { page: 2, itself: false });
         mirror.die();
-        assert_eq!(mirror.close_orphan(1), Ok(true));
-        assert_eq!(mirror.close_orphan(3), Ok(true));
-        assert!(mirror.close_orphan(3).is_err(), "gone");
+        assert_eq!(mirror.request_close(1), Ok(true));
+        assert_eq!(mirror.request_close(3), Ok(true));
+        assert!(mirror.request_close(3).is_err(), "gone");
         let closed: Vec<_> = mirror.take_events().iter().filter(|e| e.kind == BrowserEventKind::Closed).map(|e| e.page).collect();
         assert_eq!(closed, [2, 1, 3]);
         assert_eq!(mirror.sizes(), (0, 0, 0));
@@ -481,7 +503,7 @@ mod tests {
     #[test]
     fn a_failed_start_ends_its_pages_with_the_message() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         let reply = eventfd();
         mirror.expect_reply(2, Some(1), reply.try_clone().unwrap()).unwrap();
         mirror.fail_start("The browser could not start.");
@@ -500,8 +522,8 @@ mod tests {
     #[test]
     fn a_prompt_fails_the_pages_calls_and_ends_its_load_wait() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
-        mirror.open(2, "file:///b");
+        mirror.open(1, "file:///a", false);
+        mirror.open(2, "file:///b", false);
         let (mine, other) = (eventfd(), eventfd());
         mirror.expect_reply(5, Some(1), mine.try_clone().unwrap()).unwrap();
         mirror.expect_reply(6, Some(2), other.try_clone().unwrap()).unwrap();
@@ -524,7 +546,7 @@ mod tests {
     #[test]
     fn a_file_chooser_blocks_calls_until_answered() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         let reply = eventfd();
         mirror.expect_reply(5, Some(1), reply.try_clone().unwrap()).unwrap();
         let ask = Ask::File { mode: romacs_browser_proto::FileMode::Open, title: String::new(), default: String::new(), accept: vec![] };
@@ -539,7 +561,7 @@ mod tests {
     #[test]
     fn a_gone_prompt_says_so_once_and_the_helpers_death_drops_the_rest() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         mirror.apply(confirm(3));
         mirror.apply(confirm(4));
         mirror.apply(Push::PromptGone { page: 1, prompt: 3 });
@@ -553,11 +575,11 @@ mod tests {
     #[test]
     fn a_dead_helpers_prompts_name_nothing_in_the_next() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         mirror.apply(confirm(1));
         mirror.die();
         (mirror.gone, mirror.generation) = (None, mirror.generation + 1);
-        mirror.open(2, "file:///b");
+        mirror.open(2, "file:///b", false);
         let Push::Prompt { ask, .. } = confirm(1) else { unreachable!() };
         mirror.apply(Push::Prompt { page: 2, prompt: 1, ask });
         assert!(mirror.answered(1).is_err(), "the dead helper's prompt");
@@ -584,7 +606,7 @@ mod tests {
     #[test]
     fn the_helpers_death_interrupts_its_running_downloads() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         mirror.apply(download(2, 4, romacs_browser_proto::DownloadStatus::Progress));
         mirror.apply(download(3, 10, romacs_browser_proto::DownloadStatus::Complete));
         let _ = mirror.take_events();
@@ -604,7 +626,7 @@ mod tests {
     #[test]
     fn a_popup_is_its_openers_event_and_a_page_like_an_open() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
+        mirror.open(1, "file:///a", false);
         mirror.apply(popup(1, POPUP));
         mirror.apply(Push::State { page: POPUP, state: PageState { url: "https://id.example/auth".into(), title: "Sign in".into(), loading: true, ..PageState::default() } });
         let events = mirror.take_events();
@@ -627,8 +649,8 @@ mod tests {
     #[test]
     fn a_popup_dies_with_its_helper_and_a_page_the_session_closed_says_nothing_more() {
         let mut mirror = Mirror::default();
-        mirror.open(1, "file:///a");
-        mirror.open(2, "file:///b");
+        mirror.open(1, "file:///a", false);
+        mirror.open(2, "file:///b", false);
         mirror.apply(popup(1, POPUP));
         mirror.apply(Push::Closed { page: 2, itself: false });
         let closed = mirror.take_events().into_iter().find(|e| e.page == 2).map(|e| (e.kind, e.fields));

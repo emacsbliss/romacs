@@ -189,7 +189,7 @@ impl Service {
         match wire.destination {
             Destination::Close(page) => {
                 let mut mirror = self.shared.mirror();
-                if mirror.close_orphan(page)? {
+                if mirror.request_close(page)? {
                     self.shared.publish(&mirror);
                     return Ok(());
                 }
@@ -248,7 +248,7 @@ impl Service {
             mirror.generation = generation;
             (retired, Some(generation))
         };
-        mirror.open(page, &open.url);
+        mirror.open(page, &open.url, open.private);
         let _ = owned.enqueue(wire);
         Ok((retired, generation))
     }
