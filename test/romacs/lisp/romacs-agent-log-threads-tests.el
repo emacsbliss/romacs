@@ -56,7 +56,13 @@
         ;; All ended, those that failed stay until the user writes again.
         (should (equal (lines (append failed rest) 50) '("Threads 3 ▾ 1 done" "✗ broke Failed" "✗ late Failed")))
         (should (equal (lines failed 50) '("Threads 2 ▾" "✗ broke Failed" "✗ late Failed")))
+        (let ((head (romacs-agent-log-threads-head (romacs-agent-log-threads-of failed 50) 18)))
+          (should (string-search "▾" head))
+          (should (equal (get-text-property (- (length head) 2) 'display head)
+                         '(space :align-to right :rule hairline))))
         (should (equal (lines rest 50) '("Threads 1 ▾ all done")))
+        (should (equal (lines rest 50 28) '("Threads 1 ▾ all done")))
+        (should (equal (lines rest 50 27) '("Threads 1 all done")))
         (should (equal (lines rest 50 26) '("Threads 1 all done")))
         (should-not (lines (append failed rest) 63))
         ;; One that ended says a new title: only its own line, if any, does.
@@ -187,7 +193,7 @@ until the user writes again; the menu's digits have that order too."
               (should (eq (plist-get look :id) key))
               (should (eq (plist-get look :edge) (eq key 'more)))
               (when (eq key 'Threads)
-                (should (eq (plist-get look :face) 'romacs-list-row)))
+                (should (eq (plist-get look :face) 'romacs-layer-selection)))
               (should (= (car (plist-get look :bleed)) (- (romacs-ui-space 'xs)))))
             (should-not (romacs-agent-log-activity--at-point))
             (should (equal (titles) '("asks" "broke" "first" "second" "ended"))))
@@ -214,7 +220,7 @@ until the user writes again; the menu's digits have that order too."
           (should-not (string-search "▾" (buffer-substring (pos-bol) (pos-eol))))
           (let ((look (cdr (nth 2 (romacs-agent-log-activity--row-at-point t)))))
             (should-not (plist-get look :edge))
-            (should (eq (plist-get look :face) 'romacs-list-row))
+            (should (eq (plist-get look :face) 'romacs-layer-selection))
             (should (= (car (plist-get look :bleed)) 0)))
           (should (equal (sort (titles) #'string<) '("asks" "ended" "first" "second")))
           ;; Its user wrote again.
