@@ -39,9 +39,9 @@ as the source's :order takes it.")
     (let* ((string (and (stringp object) object))
            (name (get-text-property pos 'tabulated-list-column-name string))
            (row (get-text-property pos 'romacs-list-row string))
-           (column (assoc name romacs-list-rows-columns)))
-      (when (and row column)
-        (format "%s: %s" name (or (elt row (cadr column)) ""))))))
+           (cell (cadr (assoc name romacs-list-rows-columns))))
+      (when (and (natnump cell) (< cell (length row)))
+        (format "%s: %s" name (or (elt row cell) ""))))))
 
 (defun romacs-list-rows--spec (columns width)
   "COLUMNS, WIDTH in all, as `romacs-insert-rows' takes them."

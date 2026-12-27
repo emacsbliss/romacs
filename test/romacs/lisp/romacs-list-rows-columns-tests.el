@@ -217,5 +217,19 @@
                    (cadr (assq 'default face-remapping-alist))))
     (should (eq bidi-paragraph-direction 'left-to-right))))
 
+(ert-deftest romacs-list-rows-hover-during-column-replacement ()
+  (with-temp-buffer
+    (romacs-list-rows-table-mode)
+    (setq romacs-list-rows-columns '(("Name" 1 4) ("Topic" 2 nil)))
+    (romacs-list-rows-show (romacs-rows-sequence [[1 "Zoe" "Greek"]]))
+    (call-interactively (key-binding (kbd "M-<right>")))
+    (should (looking-at "Greek"))
+    (call-interactively (key-binding "}"))
+    (should (= (nth 2 (cadr romacs-list-rows-columns)) 6))
+    (call-interactively (key-binding (kbd "M-<left>")))
+    (should (looking-at "Zoe"))
+    (setq romacs-list-rows-columns '(("Name" 3 4)))
+    (should-not (funcall (get-text-property (point) 'help-echo) nil (current-buffer) (point)))))
+
 (provide 'romacs-list-rows-columns-tests)
 ;;; romacs-list-rows-columns-tests.el ends here
