@@ -20,16 +20,61 @@
      (sqlite-select db "SELECT id,kind,text,evidence,session,harness,time,supersedes
                          FROM entries ORDER BY seq"))))
 
-(defun romacs-agent-research-store-tests--directory (root)
-  (expand-file-name (secure-hash 'sha256 (directory-file-name (file-truename root))) root))
+(defun romacs-agent-research-store-tests--directory (root &optional cwd)
+  (romacs-agent-research-project-directory root (romacs-agent-research-store--project (or cwd root))))
+
+(ert-deftest romacs-agent-research-store-org-roundtrip ()
+  "Org syntax in every free field stays data, including after index loss."
+  (ert-with-temp-directory root :suffix "-research"
+    (let* ((body "* note\r\n:END:\n** Evidence\n#+end_example\n: %0D\n\n")
+           (proof "α\0β\n#+begin_src sh\nLocal Variables:\neval: nil\nEnd:\n")
+           (author "same\t\177\u0085\u009f\n:END:\r\n* forged")
+           (request (list :op "record" :kind "finding" :text body :evidence proof
+                          :requestId "A-z_0.:"))
+           (result (romacs-agent-research-store root root author "codex" request #'ignore))
+           (directory (romacs-agent-research-store-tests--directory root))
+           (file (expand-file-name "000000000001.org" directory)))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (should (looking-at "#[+]TITLE: finding$"))
+        (should (search-forward (concat ":ID: " (plist-get result :id) "\n") nil t))
+        (should-not (re-search-forward "^\\(?:\\* note\\|\\* forged\\|#[+]\\)\\|Local Variables:" nil t))
+        (should-not (re-search-forward "[\r\t\177\u0085\u009f]" nil t)))
+      (delete-file (expand-file-name "index.sqlite" directory))
+      (should (equal result (romacs-agent-research-store-tests--write root request "agy")))
+      (let ((rows (romacs-agent-research-store-tests--rows root)))
+        (should (= (length rows) 1))
+        (should (equal (seq-subseq (car rows) 2 6) (list body proof author "codex")))))))
+
+(ert-deftest romacs-agent-research-store-request-identity ()
+  "Each omission is fresh.  A caller key binds exactly one payload."
+  (ert-with-temp-directory root :suffix "-research"
+    (let* ((body romacs-agent-research-store-tests--finding)
+           (request (append body (list :requestId (make-string 128 ?a))))
+           (one (romacs-agent-research-store-tests--write root body))
+           (two (romacs-agent-research-store-tests--write root body)))
+      (should-not (equal one two))
+      (let ((keyed (romacs-agent-research-store-tests--write root request)))
+        (should-not (member keyed (list one two)))
+        (should (equal keyed (romacs-agent-research-store-tests--write root request "claude"))))
+      (dolist (change (list '(:text "other") '(:evidence "other") '(:kind "failure")
+                            (list :supersedes (plist-get one :id))))
+        (should-error (romacs-agent-research-store-tests--write
+                       root (plist-put (copy-sequence request) (car change) (cadr change)) "agy")
+                      :type 'user-error))
+      (delete-file (expand-file-name "index.sqlite" (romacs-agent-research-store-tests--directory root)))
+      (let ((rows (romacs-agent-research-store-tests--rows root)))
+        (should (= (length rows) 3))
+        (should (equal (mapcar #'car (take 2 rows)) (list (plist-get one :id) (plist-get two :id))))))))
 
 (ert-deftest romacs-agent-research-store-retry-after-correction-and-restore ()
   "A retry retains its first author, even when the record is now history."
   (ert-with-temp-directory root :suffix "-research"
-    (let* ((request romacs-agent-research-store-tests--finding)
+    (let* ((request (append romacs-agent-research-store-tests--finding '(:requestId "r1")))
            (initial (romacs-agent-research-store-tests--write root request))
            (id (plist-get initial :id))
-           (fix (list :op "record" :kind "failure" :text "changed" :evidence "trial 3" :supersedes id))
+           (fix (list :op "record" :kind "failure" :text "changed" :evidence "trial 3"
+                      :supersedes id :requestId "r2"))
            (result (romacs-agent-research-store-tests--write root fix "claude"))
            (rows (romacs-agent-research-store-tests--rows root))
            (directory (romacs-agent-research-store-tests--directory root)))
@@ -39,8 +84,8 @@
       (should (equal (romacs-agent-research-store-tests--write root request "agy")
                      (list :id id :supersededBy (plist-get result :id))))
       (should-error (romacs-agent-research-store-tests--write
-                     root (plist-put (copy-sequence fix) :text "other") "agy") :type 'user-error)
-      (should (= (length (directory-files directory nil "json$")) 2))
+                     root (plist-put (copy-sequence fix) :requestId "r3") "agy") :type 'user-error)
+      (should (= (length (directory-files directory nil "org$")) 2))
       (delete-file (expand-file-name "index.sqlite" directory))
       (should (equal (romacs-agent-research-store-tests--write root fix "agy") result))
       (should (equal (romacs-agent-research-store-tests--rows root) rows)))))
@@ -48,10 +93,11 @@
 (ert-deftest romacs-agent-research-store-busy-and-uncommitted-tail ()
   "A busy correction publishes nothing.  A published tail survives a lost commit."
   (ert-with-temp-directory root :suffix "-research"
-    (let* ((request romacs-agent-research-store-tests--finding)
-           (next (plist-put (copy-sequence request) :kind "decision"))
+    (let* ((request (append romacs-agent-research-store-tests--finding '(:requestId "r1")))
+           (next (list :op "record" :kind "decision" :text "yes" :evidence "trial" :requestId "r2"))
            (first (romacs-agent-research-store-tests--write root request))
-           (correction (append request (list :supersedes (plist-get first :id))))
+           (correction (append romacs-agent-research-store-tests--finding
+                               (list :supersedes (plist-get first :id))))
            (directory (romacs-agent-research-store-tests--directory root))
            (db (sqlite-open (expand-file-name "index.sqlite" directory))))
       (unwind-protect
@@ -61,7 +107,7 @@
               (should (sqlite-select db "SELECT id FROM entries"))
               (should-error (romacs-agent-research-store-tests--write root correction) :type 'user-error)
               (sqlite-execute db "ROLLBACK")
-              (should (= (length (directory-files directory nil "json$")) 1))
+              (should (= (length (directory-files directory nil "org$")) 1))
               (should (equal (romacs-agent-research-store-tests--write root request) first)))
             (let ((result (romacs-agent-research-store-tests--write root next "agy")))
               (should-not (equal first result))
@@ -78,7 +124,7 @@
            (tree (expand-file-name "linked" root))
            (admin (expand-file-name ".git/worktrees/wt" main))
            (sub (expand-file-name "sub" tree))
-           (request romacs-agent-research-store-tests--finding))
+           (request (append romacs-agent-research-store-tests--finding '(:requestId "r1"))))
       (make-directory admin t)
       (make-directory sub t)
       (write-region "../..\n" nil (expand-file-name "commondir" admin))
@@ -86,11 +132,12 @@
       (let ((original (romacs-agent-research-store-tests--write root request "agy" main)))
         (should (equal original (romacs-agent-research-store-tests--write root request "claude" sub)))
         (should-not (equal original (romacs-agent-research-store-tests--write root request)))
-        (should-error (romacs-agent-research-store-tests--write
-                       root (append request (list :supersedes (plist-get original :id)))) :type 'user-error)
+        (let ((fix (append romacs-agent-research-store-tests--finding
+                           (list :supersedes (plist-get original :id)))))
+          (should-error (romacs-agent-research-store-tests--write root fix) :type 'user-error))
         ;; Restoring the wrong project's cache must not expose its rows.
         (copy-file (expand-file-name "index.sqlite"
-                                    (expand-file-name (secure-hash 'sha256 (file-truename main)) root))
+                                    (romacs-agent-research-store-tests--directory root main))
                    (expand-file-name "index.sqlite" (romacs-agent-research-store-tests--directory root)) t)
         (should-error (romacs-agent-research-store-tests--rows root) :type 'user-error))
       (dolist (cwd (list (expand-file-name "gone" root) "/ssh:away:/tmp" "relative"))
@@ -101,16 +148,15 @@
   (ert-with-temp-directory root :suffix "-research"
     (let* ((request romacs-agent-research-store-tests--finding)
            (directory (romacs-agent-research-store-tests--directory root))
-           (first (expand-file-name "000000000001.json" directory)))
+           (first (expand-file-name "000000000001.org" directory)))
       (romacs-agent-research-store-tests--write root request)
       (romacs-agent-research-store-tests--write root (plist-put (copy-sequence request) :text "next"))
       (delete-file (expand-file-name "index.sqlite" directory))
-      (let ((record (with-temp-buffer (insert-file-contents first) (json-parse-buffer :object-type 'plist))))
-        (should (equal (plist-get record :project) (directory-file-name (file-truename root))))
-        (should (= (plist-get record :version) 1))
+      (let ((record (with-temp-buffer (insert-file-contents first) (buffer-string))))
+        (should (string-search (concat ":PROJECT: " (file-name-nondirectory directory) "\n") record))
         (delete-file first)
         (should-error (romacs-agent-research-store-tests--rows root) :type 'user-error)
-        (with-temp-file first (json-insert (plist-put record :text "edited")))
+        (with-temp-file first (insert (string-replace "trial 2" "edited" record)))
         (should-error (romacs-agent-research-store-tests--write root request) :type 'user-error)))))
 
 (ert-deftest romacs-agent-research-store-unavailable ()
@@ -128,7 +174,9 @@
                             '(:text "\u2003") '(:evidence "\u00a0\u2028\u3000")
                             (list :text (make-string 8193 ?α)) (list :text (unibyte-string 255))
                             '(:supersedes nil) (list :supersedes (make-string 64 ?A))
-                            '(:session "forged")))
+                            '(:session "forged") '(:requestId nil) '(:requestId "")
+                            '(:requestId 3) '(:requestId "/1") '(:requestId "α")
+                            '(:requestId "x\n") (list :requestId (make-string 129 ?a))))
         (should-error (romacs-agent-research-store-tests--write
                        root (plist-put (copy-sequence request) (car change) (cadr change))) :type 'user-error))
       (should-error (romacs-agent-research-store-tests--write root request (make-string 65 ?α)) :type 'user-error)
