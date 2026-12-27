@@ -26,14 +26,21 @@ impl Window {
     }
 }
 
+pub(super) fn closes_launch(event: &InputEvent) -> bool {
+    prompt::closes(event) && crate::native::event_root(event) == Some(romacs_display_runtime::paint_host::INITIAL_FRAME)
+}
+
 // Keep the close in arrival order for the server's Lisp policy after
 // listen. An application quit, or a standalone close, ends startup.
-fn stop(event: InputEvent, host: &mut prompt::Shared, closed: &mut bool) -> bool {
-    if prompt::application_quit(&event) { return true; }
-    if prompt::closes(&event) {
-        if host.server.is_none() { return true; }
-        *closed = true;
-    }
+fn stop(event: &InputEvent, server: bool, closed: &mut bool) -> bool {
+    if prompt::application_quit(event) { return true; }
+    if !server { return prompt::closes(event); }
+    *closed |= closes_launch(event);
+    false
+}
+
+fn receive(event: InputEvent, host: &mut prompt::Shared, closed: &mut bool) -> bool {
+    if stop(&event, host.server.is_some(), closed) { return true; }
     host.enqueue(event);
     false
 }
@@ -42,7 +49,12 @@ fn stop(event: InputEvent, host: &mut prompt::Shared, closed: &mut bool) -> bool
 // answers. Keep its events for the first reader, without dispatching Lisp.
 fn wait(reply: &Opening, host: &mut prompt::Shared, input: &Receiver<InputEvent>,
         native: &Receiver<()>, deadline: Instant) -> Result<Window, String> {
-    let (mut retired, mut closed) = (false, false);
+    let (mut retired, mut closed) = (false, host.closed);
+    let server = host.server.is_some();
+    // key_pending can drain the channel during bootstrap.
+    if (!server && closed) || host.pending.iter().any(|event| stop(event, server, &mut closed)) {
+        return Ok(Window::Unavailable);
+    }
     loop {
         if crate::termination_pending() { return Ok(Window::Unavailable); }
         if Instant::now() >= deadline { return Err("launch surface timed out".into()); }
@@ -50,13 +62,11 @@ fn wait(reply: &Opening, host: &mut prompt::Shared, input: &Receiver<InputEvent>
         // The reply and input travel separately. A queued close behind
         // earlier input takes precedence over teardown or disconnection.
         for event in input.try_iter().take(input.len()) {
-            if stop(event, host, &mut closed) { return Ok(Window::Unavailable); }
+            if receive(event, host, &mut closed) { return Ok(Window::Unavailable); }
         }
         match answer {
-            Some(Ok(Ok(()))) => {
-                host.closed = closed;
-                return Ok(Window::Ready);
-            }
+            // The active window's close stays in order for a prompt or the loop.
+            Some(Ok(Ok(()))) => return Ok(Window::Ready),
             Some(Ok(Err(error))) if error == romacs_display_runtime::paint_host::STARTUP_CLOSED => {
                 if host.server.is_none() { return Ok(Window::Unavailable); }
                 retired = true;
@@ -75,7 +85,7 @@ fn wait(reply: &Opening, host: &mut prompt::Shared, input: &Receiver<InputEvent>
         let wake = host_wait::wait(input, native, Some(left.min(crate::FAILED_SIGNAL_LOOK)), &[]);
         romacs_vm_gui::watchdog::resume_startup();
         match wake {
-            host_wait::Wake::Input(event) => if stop(event, host, &mut closed) { return Ok(Window::Unavailable); },
+            host_wait::Wake::Input(event) => if receive(event, host, &mut closed) { return Ok(Window::Unavailable); },
             host_wait::Wake::Closed => return Err("launch surface input disconnected".into()),
             host_wait::Wake::Native | host_wait::Wake::Process | host_wait::Wake::Timeout => {}
         }

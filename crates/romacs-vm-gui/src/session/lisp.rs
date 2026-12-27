@@ -35,7 +35,6 @@ pub(super) fn initialize(
         } else {
             return Ok(None);
         }
-        if host.closed { vm.acknowledge_terminal_close(); }
     }
     if let Err(error) = echo::install(vm) { diagnostic_line(&format!("romacs: echo area: {error}")); }
     // This process's command log, from before the init (lisp/session/romacs-usage-log.el).
@@ -55,10 +54,20 @@ pub(super) fn initialize(
     if options.init == cli::Init::User {
         user_init::configure(vm);
     }
+    if interrupted(vm, session) { return Ok(None); }
     finish(vm, session.sender, &started, store_problem);
+    if interrupted(vm, session) { return Ok(None); }
     report(&started);
     let size = launch_size(vm, &mut session.host.borrow_mut(), &options.server, size);
     geometry(vm, &session.engine, font.as_ref(), size).map(Some)
+}
+
+// Even without a terminal interrupt a closed prompt stops its owner
+// turn. Let the server finish startup, but never proceed past shutdown.
+fn interrupted(vm: &mut Vm, session: &super::Session<'_>) -> bool {
+    if !session.options.server.launches_frame() || !session.host.borrow().closed { return false; }
+    if !crate::display_loss::pending() { vm.acknowledge_terminal_close(); }
+    crate::termination_pending()
 }
 
 fn start(vm: &mut Vm, carry: Option<world::Carry>) -> Result<(startup::Started, Option<world::LaunchFont>), String> {

@@ -294,7 +294,7 @@ struct Evaluator {
     session: cli::Session,
     display: DisplaySelection,
     size: (u32, u32),
-    quit: Option<std::sync::Arc<romacs_vm::QuitSignal>>,
+    quit: Option<std::sync::Arc<quit::QuitHook>>,
     // The session or its failure screen takes the receiver to wait for
     // this window. Dropping the last receiver destroys an opening window.
     early_window: launch::Window,
@@ -315,8 +315,10 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     // small screen: with no size given, it fills the screen instead.
     if live && session.geometry.is_none() && display.wayland_socket().is_none() { host.maximize_primary(); }
     // A live session's C-g quits a busy evaluator out of band (quit.rs).
-    let quit = live.then(|| std::sync::Arc::new(romacs_vm::QuitSignal::new()));
-    if let Some(quit) = &quit { host.set_input_interrupt(std::sync::Arc::new(quit::QuitHook(quit.clone(), sender.input_cutoff().clone()))); }
+    let quit = live.then(|| std::sync::Arc::new(quit::QuitHook::new(
+        std::sync::Arc::new(romacs_vm::QuitSignal::new()), sender.input_cutoff().clone(), session.server.launches_frame(),
+    )));
+    if let Some(quit) = &quit { host.set_input_interrupt(quit.clone()); }
     if let Some(phases) = &mut phases { phases.mark("window"); }
     let (result_tx, result_rx) = crossbeam_channel::bounded(1);
     #[cfg(target_os = "linux")]

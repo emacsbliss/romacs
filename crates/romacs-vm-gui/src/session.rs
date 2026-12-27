@@ -56,7 +56,7 @@ pub(super) fn evaluate(
 ) -> Result<exit::Exit, String> {
     let options = &evaluator.session;
     let world::Boot { restored, isolate_world, store_problem, writable } = boot;
-    let (vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.take())?;
+    let (vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.as_ref().map(|hook| hook.signal.clone()))?;
     let mut vm = romacs_vm::SessionVm::new(vm);
     let session = Session::install(&mut vm, sender, host, options, &evaluator.display, evaluator.size)?;
     let size = if options.live {
@@ -75,7 +75,13 @@ pub(super) fn evaluate(
             return Ok(exit::Exit::new("window-closed-during-startup", "", 0));
         };
         lisp::listen(&mut vm, host, &options.server, size)?;
-        session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?.run(&mut vm)
+        // begin_window resets the prompt's sticky close. A read that
+        // consumed the event already owes Lisp its answer after listen.
+        let prompt_closed = options.server.launches_frame()
+            && matches!(evaluator.early_window, launch::Window::Ready) && host.borrow().closed;
+        let commands = session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?;
+        if let Some(hook) = &evaluator.quit { hook.enter_command_loop(); }
+        commands.run(&mut vm, prompt_closed)
     });
     // A failed paint can beat the end of the input stream and even the
     // render loop's return. The command receiver is already gone then.

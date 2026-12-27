@@ -148,3 +148,52 @@ fn readiness_is_consumed_once_even_if_the_producer_is_gone() {
     assert_eq!(window.ready(&mut host, &never(), &never()), Ok(true));
     assert_eq!(window.ready(&mut host, &never(), &never()), Ok(true));
 }
+
+// A bootstrap GC can ask key_pending and drain the channel before the gate.
+#[test]
+fn launch_observes_input_already_taken_by_the_host() {
+    let (answer, ready) = bounded(1);
+    let mut host = starting_server();
+    host.enqueue(key('a'));
+    host.enqueue(InputEvent::WindowClose { emacs_frame_id: 2 });
+    answer.send(Err(romacs_display_runtime::paint_host::STARTUP_CLOSED.into())).unwrap();
+    let (events, input) = bounded(1);
+    events.send(InputEvent::WindowClose { emacs_frame_id: 1 }).unwrap();
+    prompt::take_arrivals(&mut host, &input, None);
+    drop(events);
+    let until = Instant::now() + Duration::from_secs(5);
+    assert!(matches!(wait(&ready, &mut host, &input, &never(), until), Ok(Window::Closed)));
+    assert!(matches!(host.pending.pop_front(), Some(InputEvent::Key { .. })));
+    assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { emacs_frame_id: 2 })));
+    assert!(matches!(host.pending.pop_front(), Some(InputEvent::WindowClose { emacs_frame_id: 1 })));
+    assert!(host.pending.is_empty());
+}
+
+#[test]
+fn a_buffered_application_quit_or_standalone_close_preempts_success() {
+    for mut host in [starting_server(), prompt::Shared::default()] {
+        let (answer, ready) = bounded(1);
+        answer.send(Ok(())).unwrap();
+        host.enqueue(InputEvent::WindowClose { emacs_frame_id: 1 });
+        if host.server.is_some() {
+            host.enqueue(InputEvent::Key {
+                key: FrontendKey::Event("ns-power-off"), modifiers: 0, pressed: true, emacs_frame_id: 0,
+            });
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        assert!(matches!(wait(&ready, &mut host, &never(), &never(), until), Ok(Window::Unavailable)));
+    }
+}
+
+#[test]
+fn an_unrelated_close_cannot_confirm_retirement() {
+    let (answer, ready) = bounded(1);
+    let (events, input) = bounded(1);
+    events.send(InputEvent::WindowClose { emacs_frame_id: 2 }).unwrap();
+    drop(events);
+    answer.send(Err(romacs_display_runtime::paint_host::STARTUP_CLOSED.into())).unwrap();
+    let mut host = starting_server();
+    let until = Instant::now() + Duration::from_secs(5);
+    assert!(matches!(wait(&ready, &mut host, &input, &never(), until), Err(error) if error.contains("input disconnected")));
+    assert!(matches!(host.pending.front(), Some(InputEvent::WindowClose { emacs_frame_id: 2 })));
+}
