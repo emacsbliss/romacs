@@ -150,5 +150,47 @@ GONE are rows that are no more then."
         (should (equal this "id-00179"))
         (should (member other '("id-00150" nil)))))))
 
+;; Defect: once a source is shown and none of its rows is drawn, no window has a
+;; place, and whatever asks for the list then forgets where the others were, or
+;; takes the text of the source before for its rows.
+(ert-deftest romacs-list-rows-a-source-cut-short-keeps-each-windows-place ()
+  (cl-labels ((id (n) (format "id-%05d" (% (+ n 10) 180))) ; Row N's in the new source, which has it last first.
+              (now (spot) (let ((n (string-to-number (substring (car spot) 3)))) `(,(id n) ,(- 179 n) . ,(cddr spot)))))
+    (pcase-dolist (`(,what ,end . ,next)
+                   `(("nothing" nil . ,#'ignore)
+                     ("a refresh" nil . ,(lambda (_) (romacs-list-rows-show romacs-list-rows--source nil t)))
+                     ("back to a place" nil . ,#'funcall)
+                     ("back to one kept since" nil . ,(lambda (_)
+                                                        (let ((back (romacs-list-rows-keep-place (selected-window))))
+                                                          (romacs-list-rows--freshen t)
+                                                          (goto-char (point-min))
+                                                          (set-window-point nil (point))
+                                                          (funcall back))))
+                     ("the last row" 0 . ,(lambda (_) (romacs-list-rows-show-last)))))
+      (dolist (on '((175 125) (125 175)))
+        (pcase-let ((`(,_ ,_ ,_ ,this ,other)
+                     (romacs-list-rows-cut-tests--cut
+                      (mapcar (lambda (n) (format "id-%05d" n)) on) nil
+                      (lambda ()
+                        (interactive)
+                        (let* ((back (romacs-list-rows-keep-place (selected-window) #'now)) (cut t)
+                               (rows (romacs-rows-sequence (vconcat (cl-loop for n from 179 downto 0 collect (vector (id n) (format "row %d" n))))))
+                               (source (romacs-rows-source (lambda (&rest args) (if cut (signal 'quit '("new")) (apply #'romacs-rows-ask rows args)))
+                                                           :key (romacs-rows-source-key rows)))
+                               (spots (cl-loop for (where . spot) in (cdr (romacs-list-rows-spots))
+                                               ;; Its window can show another list as this one is drawn.
+                                               unless (and (eq next #'funcall) (eq where (selected-window)))
+                                               collect (cons where (now spot)))))
+                          (should (equal '("new") (condition-case err (romacs-list-rows-show source nil (cons :windows spots)) (quit (cdr err)))))
+                          (should-not (romacs-list-row))
+                          (setq cut nil)
+                          (setq-local romacs-list-rows-limit 1000)
+                          (funcall next back)
+                          (romacs-list-rows--freshen t)
+                          (romacs-list-rows-grow)))
+                      'quit -1)))
+          (ert-info ((format "%s, windows on %s" what on))
+            (should (equal (list this other) (list (id (or end (car on))) (id (cadr on)))))))))))
+
 (provide 'romacs-list-rows-cut-tests)
 ;;; romacs-list-rows-cut-tests.el ends here

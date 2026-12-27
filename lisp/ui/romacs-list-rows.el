@@ -377,7 +377,7 @@ window's (`romacs-list-rows-spots')."
   (let ((spots (cond ((eq (car-safe keep) :windows)
                       (seq-remove (lambda (spot) (and (windowp (car spot)) (not (romacs-list-rows--here-p (car spot))))) (cdr keep)))
                      ((consp keep) (mapcar (lambda (w) (cons w keep)) (or (romacs-list-windows (current-buffer)) '(nil))))
-                     ((and keep romacs-list-rows--ends) (romacs-list-rows--window-spots)))))
+                     (keep (romacs-list-rows--window-spots)))))
     (romacs-list-rows--leave)
     (romacs-list-rows--use source view)
     (if spots (romacs-list-rows--show-spots spots)
@@ -438,7 +438,7 @@ more, on the one as far from BASE-POS as its own was."
   "Show the rows at SPOTS, each (WHERE . SPOT): the first window's at once,
 the others' and the mark's as they come.  With no spot, or, STRICT, its row
 not shown, from the first row."
-  (setq romacs-list-rows--asked (cons t (romacs-list-rows--points)))
+  (romacs-list-rows--ask-for spots)
   (let* ((one (seq-find (lambda (spot) (and (or (null (car spot)) (windowp (car spot))) (caddr spot))) spots))
          (others (remq one spots))
          (offsets (when (and (windowp (car one)) (romacs-list-rows--here-p (car one)))
@@ -482,7 +482,7 @@ again: the same row as far from its top, however the list changed meanwhile,
 or where that would be.  Rows are found by their ids: where another source
 can have given these to other rows by then, NOW, called with the spot
 \(`romacs-list-rows-spot'), returns that with the id its row has then."
-  (let ((list (current-buffer)) (spot (romacs-list-rows--spot window)) (scrolled (window-vscroll window t))
+  (let ((list (current-buffer)) (spot (cdr (assq window (romacs-list-rows--window-spots)))) (scrolled (window-vscroll window t))
         (start (copy-marker (window-start window))) (at (copy-marker (window-point window))))
     (lambda ()
       (when (and (buffer-live-p list) (window-live-p window) (eq (window-buffer window) list))
@@ -494,8 +494,9 @@ can have given these to other rows by then, NOW, called with the spot
           (set-window-vscroll window scrolled t))))))
 
 (defun romacs-list-rows--go-back (window spot)
-  "Have WINDOW at SPOT, the list drawn from there if its row is no text."
-  (if-let* ((row (romacs-list-rows--find (car spot) (point-min) (point-max)))) (romacs-list-rows--put window spot row)
+  "Have WINDOW at SPOT, the list drawn from there if its row is no text of
+its source."
+  (if-let* ((romacs-list-rows--ends) (row (romacs-list-rows--find (car spot) (point-min) (point-max)))) (romacs-list-rows--put window spot row)
     (romacs-list-rows--show-spots (cons (cons window spot) (assq-delete-all window (romacs-list-rows--window-spots))))))
 
 ;;; Rows as they were, or changed in place
@@ -622,9 +623,8 @@ a shorter one's text."
 between: those come as they are scrolled to.  Point is there; the mark and
 the other windows go to the rows they are on now, once those come."
   (let ((others (romacs-list-rows--others)))
-    (setq romacs-list-rows--jump (and romacs-list-rows--ends (not romacs-list-rows--due) 'end)
-          ;; Of a draw cut short before, whose windows have moved on since.
-          romacs-list-rows--asked nil)
+    (romacs-list-rows--forget-asked)
+    (setq romacs-list-rows--jump (and romacs-list-rows--ends (not romacs-list-rows--due) 'end))
     (romacs-list-rows--show
      end (lambda ()
            (setq romacs-list-rows--jump nil)
