@@ -4,7 +4,10 @@
 
 ;;; Commentary:
 ;; Prompt motion, Imenu and the left side share one index of asks.
-;; The right side borrows the activity view's workers and their bounds.
+;;
+;; The centre is the conversation.  Side columns add context.  Messages,
+;; threads and subagent cards keep their place in the reading order as
+;; the sides appear, resize or disappear.
 
 ;;; Code:
 
