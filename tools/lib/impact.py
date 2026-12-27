@@ -71,7 +71,7 @@ import re
 import subprocess
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from git_changes import changed  # noqa: E402
 import test_modules  # noqa: E402
 

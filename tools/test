@@ -395,7 +395,8 @@ def quick_filter(rust, paths):
     selected = [f'({term})' for term in (*([rust] if rust else ()), *impact.bootstrap_tests(paths))]
     if not selected:
         return ''
-    return ' + '.join([f"(({' + '.join(selected)}) - group(graphics) - ({slow_tests()}))", *owned(paths)])
+    inner = f"({' + '.join(selected)})" if len(selected) > 1 else selected[0]
+    return ' + '.join([f"({inner} - group(graphics) - ({slow_tests()}))", *owned(paths)])
 
 
 def filters(what):
