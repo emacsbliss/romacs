@@ -115,6 +115,25 @@
                          "Score")))
         (should (equal (plist-get (romacs-list-row) :id) 1))))))
 
+(ert-deftest romacs-list-rows-sort-fills-the-zoomed-window-before-idle ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-list-rows-table-mode)
+      (setq romacs-list-rows-columns '(("Score" 1 8 :sort "score")))
+      (let ((db (sqlite-open)))
+        (sqlite-execute db "create table scores (id integer primary key, score)")
+        (dotimes (i 100) (sqlite-execute db "insert into scores (score) values (?)" (list i)))
+        (romacs-list-rows-show (romacs-rows-sql db :from "scores" :columns '("score"))
+                               '(:order (("score" . asc))))
+        ;; Batch has no zoom.  A 930px body fits 34 frame lines but 46 zoomed rows.
+        (cl-letf (((symbol-function 'window-body-height)
+                   (lambda (&optional _window pixels) (if pixels 930 34)))
+                  ((symbol-function 'window-default-line-height) (lambda (_window) 20)))
+          (romacs-list-rows-sort 0)
+          (should (= (plist-get (romacs-list-row) :id) 1))
+          (should (= (count-lines (window-start) (point-max)) 46)))))))
+
 (ert-deftest romacs-list-rows-sort-fills-until-the-user-scrolls ()
   (save-window-excursion
     (with-temp-buffer
