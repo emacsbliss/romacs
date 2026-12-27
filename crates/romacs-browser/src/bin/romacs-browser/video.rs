@@ -44,10 +44,16 @@ struct FrameEvidence {
 #[derive(Default)]
 struct Evidence {
     sources: BTreeMap<String, &'static str>,
-    variants: BTreeSet<String>,
+    links: playlist::Links,
     files: BTreeSet<String>,
-    playing: BTreeMap<i32, String>,
+    playing: BTreeMap<i32, Playback>,
     overflow: bool,
+}
+
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct Playback {
+    src: String,
+    location: Option<String>,
 }
 
 #[derive(Clone)]
@@ -67,6 +73,11 @@ fn identifier(frame: &Frame) -> String {
     CefString::from(&frame.identifier()).to_string()
 }
 
+fn location(frame: &Frame) -> Option<String> {
+    let url = CefString::from(&frame.url()).to_string();
+    web(&url).then_some(url)
+}
+
 impl Registry {
     fn entry(&mut self, id: String) -> Option<&mut FrameEvidence> {
         if id.is_empty() || (self.entries.len() >= MAX_FRAMES && !self.entries.contains_key(&id)) {
@@ -83,10 +94,10 @@ impl Registry {
             return;
         }
         let mut saved = BTreeMap::new();
-        let mut budget = 2 * MAX_ITEMS + playlist::MAX_VARIANTS;
+        let mut budget = 2 * MAX_ITEMS + 2 * playlist::MAX_LINKS;
         for (frame, entry) in self.entries.extract_if(.., |_, entry| entry.committed) {
             let Ok(mut data) = entry.data.lock() else { continue };
-            let size = data.sources.len() + data.variants.len() + data.files.len();
+            let size = data.sources.len() + data.links.variants.len() + data.links.segments.len() + data.files.len();
             if (!data.sources.is_empty() || !data.files.is_empty()) && !data.overflow && size <= budget {
                 budget -= size;
                 data.playing.clear();
@@ -110,7 +121,7 @@ impl Registry {
             let Ok(mut data) = entry.data.lock() else { continue };
             // The renderer can already have reported resumed playback.
             for (url, kind) in old.sources { data.record(url, kind); }
-            data.link(old.variants);
+            data.link(old.links);
             for url in old.files { data.record(url, "file"); }
         }
     }
@@ -118,7 +129,7 @@ impl Registry {
 
 struct Snapshot {
     sources: Vec<Value>,
-    playing: Vec<(String, String)>,
+    playing: Vec<(String, Playback)>,
 }
 
 impl Frames {
@@ -151,6 +162,7 @@ impl Frames {
         let id = identifier(frame);
         let player = args.int(0);
         let url = CefString::from(&args.string(1)).to_string();
+        let location = location(frame);
         let Ok(mut frames) = self.0.lock() else { return };
         let Some(entry) = frames.entry(id) else { return };
         let Ok(mut evidence) = entry.data.lock() else { return };
@@ -159,7 +171,7 @@ impl Frames {
             if evidence.playing.len() == MAX_ITEMS {
                 evidence.overflow = true;
             } else {
-                evidence.playing.insert(player, url);
+                evidence.playing.insert(player, Playback { src: url, location });
             }
         }
     }
@@ -189,8 +201,8 @@ impl Frames {
             for url in evidence.files.iter().take(MAX_FILES - files.len()) {
                 files.push(json!({ "frame": frame, "url": url, "kind": "video" }));
             }
-            for url in evidence.playing.values().collect::<BTreeSet<_>>() {
-                playing.push((frame.clone(), url.clone()));
+            for video in evidence.playing.values().collect::<BTreeSet<_>>() {
+                playing.push((frame.clone(), video.clone()));
             }
             if active.len() + playing.len() > MAX_ITEMS * 2 { return None }
         }
@@ -214,12 +226,13 @@ fn snapshot(page: u64) -> Option<String> {
         if !matches!(entry.life, Life::Open(Profile::Normal)) || !web(&url) || url != entry.state.url { return None }
         Some((entry.video.epoch, entry.video.frames.snapshot(&main)?))
     })??;
-    let playing: Vec<_> = snapshot.playing.into_iter().map(|(id, src)| {
-        let mut row = json!({ "frame": id, "url": src, "main": id == main });
-        if let Some(frame) = browser.frame_by_identifier(Some(&CefString::from(id.as_str()))) {
-            let frame_url = CefString::from(&frame.url()).to_string();
-            if web(&frame_url) { row["frameUrl"] = Value::String(frame_url); }
+    let playing: Vec<_> = snapshot.playing.into_iter().map(|(id, video)| {
+        let mut row = json!({ "frame": id, "url": video.src, "main": id == main });
+        let current = browser.frame_by_identifier(Some(&CefString::from(id.as_str()))).as_ref().and_then(location);
+        if current.is_none() || current != video.location {
+            row["locationChanged"] = Value::Bool(true);
         }
+        if let Some(url) = current { row["frameUrl"] = Value::String(url); }
         row
     }).collect();
     Some(json!({ "url": url, "document": document, "sources": snapshot.sources, "playing": playing }).to_string())
@@ -300,7 +313,7 @@ impl Capture {
         let (url, kind) = candidate(request, response)?;
         // A seek can cancel a successful media range before completion.
         if kind == "video" {
-            self.record(url, kind, Vec::new());
+            self.record(url, kind, playlist::Links::default());
             return None;
         }
         let pending = self.pending.get_or_init(|| Pending {
@@ -311,40 +324,44 @@ impl Capture {
 
     pub fn complete(&self) {
         let Some(Pending { kind, url, hls }) = self.pending.get() else { return };
-        match hls {
-            Some(body) => self.record(url.clone(), "hls", body.variants(url)),
-            None => self.record(url.clone(), kind, Vec::new()),
-        }
+        let links = hls.as_ref().map(|body| body.links(url)).unwrap_or_default();
+        self.record(url.clone(), kind, links);
     }
 
-    fn record(&self, url: String, kind: &'static str, variants: Vec<String>) {
+    fn record(&self, url: String, kind: &'static str, links: playlist::Links) {
         let Some(target) = self.evidence.upgrade() else { return };
         let Ok(mut evidence) = target.lock() else { return };
-        evidence.link(variants);
+        evidence.link(links);
         evidence.record(url, kind);
     }
 }
 
 impl Evidence {
-    fn link(&mut self, variants: impl IntoIterator<Item = String>) {
-        for variant in variants {
-            if self.variants.len() == playlist::MAX_VARIANTS { break }
+    fn link(&mut self, links: playlist::Links) {
+        for variant in links.variants {
+            if self.links.variants.len() == playlist::MAX_LINKS { break }
             if self.sources.get(&variant) == Some(&"hls") {
                 self.sources.remove(&variant);
             }
-            self.variants.insert(variant);
+            self.links.variants.insert(variant);
+        }
+        for segment in links.segments {
+            self.files.remove(&segment);
+            if self.links.segments.len() < playlist::MAX_LINKS {
+                self.links.segments.insert(segment);
+            }
         }
     }
 
     fn record(&mut self, url: String, kind: &'static str) {
         if kind == "file" {
-            if self.files.len() < MAX_FILES && !self.sources.contains_key(&url) {
+            if self.files.len() < MAX_FILES && !self.sources.contains_key(&url) && !self.links.segments.contains(&url) {
                 self.files.insert(url);
             }
             return;
         }
         self.files.remove(&url);
-        if kind == "hls" && self.variants.contains(&url) { return }
+        if kind == "hls" && self.links.variants.contains(&url) { return }
         if self.sources.len() == MAX_ITEMS && !self.sources.contains_key(&url) {
             self.overflow = true;
             return;

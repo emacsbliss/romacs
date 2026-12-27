@@ -1,12 +1,20 @@
 //! Pass HLS responses through unchanged, retaining only enough to identify
 //! explicitly linked playlists. A segment URI never identifies a variant.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use cef::*;
 
 const LIMIT: usize = 64 * 1024;
-pub const MAX_VARIANTS: usize = 128;
+pub const MAX_LINKS: usize = 128;
+
+// Independent budgets keep long media playlists from hiding master links.
+#[derive(Default)]
+pub struct Links {
+    pub variants: BTreeSet<String>,
+    pub segments: BTreeSet<String>,
+}
 
 #[derive(Clone, Default)]
 pub struct Body(Arc<Mutex<Vec<u8>>>);
@@ -14,29 +22,40 @@ pub struct Body(Arc<Mutex<Vec<u8>>>);
 impl Body {
     pub fn filter(&self) -> ResponseFilter { Playlist::new(self.clone()) }
 
-    pub fn variants(&self, url: &str) -> Vec<String> {
-        let Ok(bytes) = self.0.lock() else { return Vec::new() };
-        let Ok(text) = std::str::from_utf8(&bytes) else { return Vec::new() };
-        if !text.trim_start_matches('\u{feff}').starts_with("#EXTM3U") || bytes.len() == LIMIT { return Vec::new() }
+    pub fn links(&self, url: &str) -> Links {
+        let mut links = Links::default();
+        let Ok(bytes) = self.0.lock() else { return links };
+        let Ok(text) = std::str::from_utf8(&bytes) else { return links };
+        if !text.trim_start_matches('\u{feff}').starts_with("#EXTM3U") || bytes.len() == LIMIT { return links }
         let mut stream = false;
-        text.lines().filter_map(|line| {
-            let line = line.trim();
+        for line in text.lines().map(str::trim) {
             if line.is_empty() || (line.starts_with('#') && !line.starts_with("#EXT")) {
-                return None;
+                continue;
             }
-            if line.starts_with("#EXT-X-STREAM-INF:") {
-                stream = true;
-                return None;
+            let variant = std::mem::take(&mut stream);
+            let (target, uri) = match line.split_once(':') {
+                Some(("#EXT-X-STREAM-INF", _)) => {
+                    stream = true;
+                    continue;
+                }
+                Some(("#EXT-X-MEDIA" | "#EXT-X-I-FRAME-STREAM-INF", attrs)) => (&mut links.variants, attribute(attrs)),
+                Some(("#EXT-X-MAP", attrs)) => (&mut links.segments, attribute(attrs)),
+                _ if line.starts_with('#') => continue,
+                _ if variant => (&mut links.variants, Some(line)),
+                _ if line.split(['?', '#']).next().is_some_and(super::media_file) => (&mut links.segments, Some(line)),
+                _ => continue,
+            };
+            if target.len() < MAX_LINKS && let Some(url) = uri.and_then(|uri| resolve(url, uri)) {
+                target.insert(url);
             }
-            if std::mem::take(&mut stream) && !line.starts_with('#') {
-                return Some(line);
-            }
-            let attrs = line.strip_prefix("#EXT-X-MEDIA:")
-                .or_else(|| line.strip_prefix("#EXT-X-I-FRAME-STREAM-INF:"))?;
-            let uri = attrs.strip_prefix("URI=\"").or_else(|| attrs.split_once(",URI=\"").map(|(_, uri)| uri))?;
-            uri.split_once('"').map(|(uri, _)| uri)
-        }).take(MAX_VARIANTS).filter_map(|uri| resolve(url, uri)).collect()
+        }
+        links
     }
+}
+
+fn attribute(attrs: &str) -> Option<&str> {
+    let uri = attrs.strip_prefix("URI=\"").or_else(|| attrs.split_once(",URI=\"").map(|(_, uri)| uri))?;
+    uri.split_once('"').map(|(uri, _)| uri)
 }
 
 fn resolve(base: &str, uri: &str) -> Option<String> {
