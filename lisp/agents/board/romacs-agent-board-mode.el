@@ -451,7 +451,8 @@ after it."
 (defun romacs-agent-board-close ()
   "Close the agent board drawer or window."
   (interactive nil romacs-agent-board-mode)
-  (if (romacs-popup-drawer-p romacs-agent-board--name)
+  (if (or (romacs-popup-drawer-p romacs-agent-board--name)
+          (eq (frame-parameter nil 'romacs-popup-kind) 'drawer))
       (romacs-popup-dismiss romacs-agent-board--name)
     (quit-window)))
 
@@ -526,7 +527,7 @@ after it."
   "Pinned 1-line footer WIDTH columns wide for ROW: what can be done with
 it, and how full the thread's context is."
   (let* ((specs (romacs-agent-board--footer-specs row))
-         (close (unless row (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also)))
+         (close (unless row (romacs-key-hints '((romacs-agent-board-close . "close")) 'romacs-popup-also)))
          (limit (max 8 (- width 3 (if close (string-width close) 0))))
          ;; Drop settle before the response to a request when all three
          ;; bindings won't fit.  Keep the usual positions otherwise.
@@ -572,9 +573,12 @@ it, and how full the thread's context is."
   "TAB" #'romacs-agent-board-toggle-fold
   "M-n" #'romacs-agent-board-next-project "M-p" #'romacs-agent-board-previous-project
   "M-RET" #'romacs-agent-board-toggle-settled
+  "q" #'romacs-agent-board-close
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
   "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open)
+
+(put 'romacs-agent-board-close :advertised-binding [?q])
 
 ;; The drawer only keeps taking keys for events bound in its own map.
 (dolist (wheel '("wheel-up" "wheel-down" "mouse-4" "mouse-5"))

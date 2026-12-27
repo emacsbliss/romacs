@@ -5346,19 +5346,20 @@ the window has never shown before."
   :version "31.1"
   :group 'windows)
 
+(defun romacs-frame-shown-p (frame)
+  "Non-nil when FRAME is live and it and each of its ancestors is visible."
+  (when (frame-live-p frame)
+    (while (and frame (eq (frame-visible-p frame) t)) (setq frame (frame-parent frame)))
+    (null frame)))
+
 (defun window--quit-restore-select-window (window &optional frame)
-  "Select WINDOW after having quit another one.
-Do not select an inactive minibuffer window."
-  (when (and (window-live-p window)
-             (or (not (window-minibuffer-p window))
-                 (minibuffer-window-active-p window)))
-    ;; If WINDOW is not on the selected frame, don't switch to
-    ;; another frame.
-    (unless (and (eq frame (selected-frame))
-		 (not (eq frame (window-frame window))))
-      (setq frame (window-frame window))
-      (set-frame-selected-window frame window)
-      (select-frame frame))))
+  "Restore a visible WINDOW without leaving FRAME if still selected."
+  (when-let* ((target (and (window-live-p window) (window-frame window)))
+              ((romacs-frame-shown-p target))
+              ((or (eq frame target) (not (eq frame (selected-frame)))))
+              ((or (not (window-minibuffer-p window)) (minibuffer-window-active-p window))))
+    (set-frame-selected-window target window)
+    (select-frame target)))
 
 (defun quit-restore-window (&optional window bury-or-kill)
   "Quit WINDOW and deal with its buffer.
@@ -5506,10 +5507,7 @@ elsewhere.  This value is used by `quit-windows-on'."
 	;; If quit-restore-prev was not used, reset the quit-restore
 	;; parameter
 	(set-window-parameter window 'quit-restore nil))
-      ;; If WINDOW is the selected window and the previously selected
-      ;; window is still alive, try to select that window.  But do that
-      ;; only if WINDOW is either the selected window or we are neither
-      ;; "burying" nor "killing".
+      ;; Leave selection alone when burying or killing in another window.
       (unless (and (not (eq window (selected-window)))
                    (memq bury-or-kill '(killing burying)))
         (window--quit-restore-select-window quit-restore-2)))
