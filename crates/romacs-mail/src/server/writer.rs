@@ -160,7 +160,7 @@ impl Writer {
         let result = lock::read(&self.shared.fast_index)
             .and_then(|index| apply_tags(&mut self.conn, &index, &edit));
         #[cfg(test)]
-        assert!(!cmd.add.iter().any(|tag| tag == unfinished::PLANTED));
+        cmd.add.iter().for_each(|tag| unfinished::planted(tag));
         match result {
             Ok(tags) => {
                 // Tags add no message and no thread: the counts stay.

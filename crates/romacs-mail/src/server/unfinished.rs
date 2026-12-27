@@ -10,6 +10,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(test)]
 pub(crate) const PLANTED: &str = "planted-panic";
 
+/// Panic if a test planted that in `text`.
+#[cfg(test)]
+pub(crate) fn planted(text: &str) {
+    assert_ne!(text, PLANTED);
+}
+
 /// Run `work`, or `None` when it panics.  What it leaves is then as whole as
 /// after an error: a transaction and file renames not kept are undone as they
 /// are dropped, and `lock` says what a panic under a lock means.

@@ -161,7 +161,7 @@ fn change_tags(
         refresh_one_thread(&tx, tid)?;
     }
     #[cfg(test)]
-    assert!(!remove.iter().any(|tag| tag == crate::server::unfinished::PLANTED));
+    remove.iter().for_each(|tag| crate::server::unfinished::planted(tag));
     tx.commit()?;
     renames.keep();
 
