@@ -234,24 +234,8 @@ again."
 ;;; Syntax table
 
 (defvar c-ts-mode--syntax-table
-  (let ((table (make-syntax-table)))
-    ;; Taken from the cc-langs version
-    (modify-syntax-entry ?_  "_"     table)
-    (modify-syntax-entry ?\\ "\\"    table)
-    (modify-syntax-entry ?+  "."     table)
-    (modify-syntax-entry ?-  "."     table)
-    (modify-syntax-entry ?=  "."     table)
-    (modify-syntax-entry ?%  "."     table)
-    (modify-syntax-entry ?<  "."     table)
-    (modify-syntax-entry ?>  "."     table)
-    (modify-syntax-entry ?&  "."     table)
-    (modify-syntax-entry ?|  "."     table)
-    (modify-syntax-entry ?\' "\""    table)
-    (modify-syntax-entry ?\240 "."   table)
-    (modify-syntax-entry ?/  ". 124b" table)
-    (modify-syntax-entry ?*  ". 23"   table)
-    (modify-syntax-entry ?\n "> b"  table)
-    (modify-syntax-entry ?\^m "> b" table)
+  (let ((table (c-ts-compat-make-syntax-table)))
+    (modify-syntax-entry ?\240 "." table)
     table)
   "Syntax table for `c-ts-mode'.")
 
