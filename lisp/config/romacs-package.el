@@ -60,6 +60,13 @@ VALUE nil is valid after startup: the last package was deleted."
       (setq package-selected-packages
             (with-temp-buffer (insert-file-contents file) (read (current-buffer)))))))
 
+(defun romacs-package--user-selected-p (original name)
+  "Infer a selection only for installations without a saved list.
+An empty saved list leaves even the last orphan eligible for autoremove."
+  (unless (and (null package-selected-packages)
+               (file-exists-p (romacs-package--selected-file)))
+    (funcall original name)))
+
 (defun romacs-package--reload (old desc)
   "Reload libraries from OLD in the newly activated package DESC.
 Activation already loaded its autoloads.  package.el's own reload looks for
@@ -100,19 +107,25 @@ A package with a new directory activates and loads from it what the old one had
 loaded; a directory gone leaves `load-path'."
   (let ((before (cl-loop for (name desc) in package-alist
                          collect (cons name (package-desc-dir desc)))))
-    (when changes
+    (when (or (car changes) (cdr changes))
       (romacs-package--save-selected
        (romacs-package--merge-selection package-selected-packages changes)))
     (setq package-alist nil)
     (package-read-all-archive-contents)
     (package-load-all-descriptors)
+    ;; Autoremove can run before a menu status lookup infers the selection.
+    ;; For a migrated installation, infer it without creating a selection file.
+    (when (and package-alist (null package-selected-packages)
+               (not (file-exists-p (romacs-package--selected-file))))
+      (setq package-selected-packages (package--find-non-dependencies)))
     (pcase-dolist (`(,desc . ,old) (romacs-package--activations before package-alist))
       (package-activate-1 desc nil t)
       (when old (romacs-package--reload old desc)))
     (dolist (dir (romacs-package--obsolete-dirs before package-alist))
       (setq load-path (delete (directory-file-name dir)
                               (delete (file-name-as-directory dir) load-path))))
-    (add-hook 'post-command-hook #'package-menu--post-refresh)))
+    (package-menu--post-refresh)
+    (package-menu--set-mode-line-format)))
 
 (defun romacs-package--crossing (argument)
   "Encode descriptors in ARGUMENT by name, version and directory or archive."
@@ -139,10 +152,14 @@ loaded; a directory gone leaves `load-path'."
   "In a worker: run COMMAND on ARGS; what it changed in the selected
 packages, as (ADDED . REMOVED): the session's list may have moved meanwhile."
   (package-initialize)
-  (let ((seed package-selected-packages))
-    (apply command (mapcar #'romacs-package--crossed args))
-    (cons (cl-set-difference package-selected-packages seed)
-          (cl-set-difference seed package-selected-packages))))
+  (let* ((seed package-selected-packages)
+         (result (apply command (mapcar #'romacs-package--crossed args))))
+    ;; The menu already saved the user's choices before dispatch.  Its
+    ;; transaction returns failed deletions, never a selection change.
+    (if (eq command 'package-menu--perform-transaction)
+        (when result (error "Could not delete %s" (string-join result ", ")))
+      (cons (cl-set-difference package-selected-packages seed)
+            (cl-set-difference seed package-selected-packages)))))
 
 (defconst romacs-package--done
   '((package-install . "installed") (package-vc-install . "installed")
@@ -157,10 +174,14 @@ packages, as (ADDED . REMOVED): the session's list may have moved meanwhile."
 
 (defun romacs-package--done-message (command args)
   "What the session says when COMMAND on ARGS has ended well."
-  (let ((verb (alist-get command romacs-package--done)))
-    (if verb
-        (format "%s %s \N{WHITE HEAVY CHECK MARK}" (romacs-package--subject (car args)) verb)
-      "Packages updated \N{WHITE HEAVY CHECK MARK}")))
+  (let ((verb (alist-get command romacs-package--done))
+        (removable (and (eq command 'package-menu--perform-transaction)
+                        (package--removable-packages))))
+    (cond (verb (format "%s %s ✅" (romacs-package--subject (car args)) verb))
+          (removable
+           (format "Packages updated ✅  Packages no longer needed: %d.  Type `%s' to remove them"
+                   (length removable) (substitute-command-keys "\\[package-autoremove]")))
+          (t "Packages updated ✅"))))
 
 (defun romacs-package--notify (text &optional kind)
   "Say TEXT, which the user asked for a while ago: in *Messages*, and as a
@@ -217,7 +238,9 @@ left, and say how it went."
     (error
      (ignore-errors (romacs-package--settled))
      (romacs-package--notify
-      (format "%s failed: %s" (if args (romacs-package--subject (car args)) command)
+      (format "%s failed: %s" (cond ((eq command 'package-menu--perform-transaction) "Package transaction")
+                                    (args (romacs-package--subject (car args)))
+                                    (t command))
               (error-message-string err))
       'error)))
   (romacs-package--next))
@@ -237,11 +260,16 @@ left, and say how it went."
       (unless (or (null (car args)) (yes-or-no-p "Refresh the lists and upgrade all packages? "))
         (user-error "Nothing done"))
       (setq args nil))
+    (when (eq command 'package-menu--perform-transaction)
+      ;; Clear the submitted marks here, before the user can mark more.
+      (remove-overlays (point-min) (point-max) 'pkg-menu-ov t))
     (setq romacs-package--queue
           (append romacs-package--queue
                   (list (cl-list* command current-prefix-arg original package-review-policy args))))
     (romacs-package--next)
-    nil))
+    ;; A nil return tells the menu to report success and count orphans now.
+    (and (eq command 'package-menu--perform-transaction)
+         romacs-package--running 'pending)))
 
 (defvar romacs-package--refreshes nil
   "Pending archive refreshes by worker settings, including the package directory.")
@@ -276,6 +304,7 @@ worker, whose errors are the caller's, and goes on when it has them."
 (advice-add 'package--archives-initialize :around #'romacs-package--archives-initialize)
 (advice-add 'package--compile :override #'ignore)
 (advice-add 'package--save-selected-packages :override #'romacs-package--save-selected)
+(advice-add 'package--user-selected-p :around #'romacs-package--user-selected-p)
 (romacs-package--read-selected)
 
 (provide 'romacs-package)
