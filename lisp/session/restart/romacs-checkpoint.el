@@ -49,6 +49,7 @@
 (require 'warm-restart-text)
 (require 'romacs-quantity)
 
+(declare-function warm-restart--put-coding "warm-restart-buffer" (record))
 (declare-function warm-restart--restore-one "warm-restart-buffer" (record blobs buffers))
 (declare-function warm-restart--rescued-text "warm-restart-buffer" (record blobs condition))
 (declare-function warm-restart--handler "warm-restart-capture" ())
@@ -382,6 +383,11 @@ Register it in BUFFERS for verification and return the result of ACTION."
         (list :buffer name :action action :lost t)
       (with-current-buffer (generate-new-buffer (format "%s (recovered)" name))
         (warm-restart--put-text text (plist-get record :unibyte))
+        (when (eq (plist-get record :strategy) 'file)
+          (warm-restart--put-coding record)
+          (when (and enable-multibyte-characters buffer-file-coding-system
+                     (unencodable-char-position (point-min) (point-max) buffer-file-coding-system))
+            (setq buffer-file-coding-system (coding-system-change-text-conversion buffer-file-coding-system 'utf-8))))
         (setq default-directory (or (plist-get record :directory) default-directory))
         (if (plist-get record :member)
             (warm-restart--offer-member)

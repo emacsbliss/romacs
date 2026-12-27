@@ -7,6 +7,7 @@
 (require 'ert-x)
 (require 'romacs-checkpoint)
 (require 'warm-restart-buffer)
+(require 'romacs-checkpoint-test-support)
 
 (ert-deftest romacs-checkpoint-recovery-requests-a-hash-only-when-needed ()
   (let ((record '(:modtime (26000 100) :disk-meta (:size 5 :inode 7) :hash "draft"))
@@ -127,5 +128,25 @@
       (let ((record (romacs-checkpoint-recovery-tests--visit-link link)))
         (romacs-checkpoint-recovery-tests--replace-target target)
         (should (eq (romacs-checkpoint--record-action record) 'conflict-beside))))))
+
+(ert-deftest romacs-checkpoint-recovery-conflict-keeps-file-coding ()
+  "Saving the recovered copy preserves its encoding and line endings."
+  (pcase-dolist (`(,coding ,edit ,expected)
+                 '((iso-latin-1-dos "été" iso-latin-1-dos)
+                   (utf-16le-with-signature-dos "Ω" utf-16le-with-signature-dos)
+                   (iso-latin-1-dos "Ω" utf-8-dos)))
+    (rct--with
+      (let* ((file (let ((coding-system-for-write coding)) (rct--file "draft.txt" "café\n")))
+             (visitor (let ((coding-system-for-read coding)) (find-file-noselect file)))
+             (copy (expand-file-name "copy.txt" rct-root)))
+        (with-current-buffer visitor (goto-char (point-max)) (insert edit "\n"))
+        (rct--crash)
+        (rct--forget visitor)
+        (rct--file "draft.txt" "different\n")
+        (romacs-checkpoint-recover)
+        (with-current-buffer "draft.txt (recovered)" (write-file copy))
+        (should (equal (rct--bytes file) "different\n"))
+        (should (equal (rct--bytes copy)
+                       (encode-coding-string (concat "café\n" edit "\n") expected)))))))
 
 ;;; romacs-checkpoint-recovery-tests.el ends here
