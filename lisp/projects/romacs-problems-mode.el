@@ -3,6 +3,10 @@
 ;; Copyright (C) 2003-2026 Free Software Foundation, Inc.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; `flymake-mode': its options, hooks, menu and mode-line counts.
+;; Adapted from GNU flymake.el.
+
 ;;; Code:
 
 (require 'romacs-problems-display)

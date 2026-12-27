@@ -7,13 +7,15 @@
 ;; package runner preloads, as that runner does: in batch, as GNU's dump
 ;; preloads.  The bundled packages' autoloads load next, then this file:
 ;; the startup steps an interactive session on a hosted display takes and
-;; batch does not.  Each is commented where it happens.  The GUI's own Romacs layers and the user's init follow.
+;; batch does not.  Each is commented where it happens.  The GUI's own
+;; Romacs layers and the user's init follow.
 
 ;;; Code:
 
 ;; The per-process startup steps an interactive session takes on its
-;; display.  They supersede the batch steps the chain took (`romacs-batch-startup'): a VM restored from a world takes these
-;; instead (`romacs-startup-function', `romacs-world-restart').
+;; display.  They supersede the batch steps the chain took
+;; (`romacs-batch-startup'): a VM restored from a world takes these instead
+;; (`romacs-startup-function', `romacs-world-restart').
 (defun romacs-gui--startup-ellipsis ()
   "Truncate with `…', one column wide as `string-width' counts it: the
 layout shows it in Romacs Icons' one-column ellipsis where a monospace

@@ -3,6 +3,11 @@
 ;; Copyright (C) 2003-2026 Free Software Foundation, Inc.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Lists the problems of a buffer or project and moves between them.  A
+;; shown project list is rebuilt once per burst of reports.
+;; Adapted from GNU flymake.el.
+
 ;;; Code:
 
 (require 'romacs-problems-check)

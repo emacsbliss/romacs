@@ -3,6 +3,11 @@
 ;; Copyright (C) 2003-2026 Free Software Foundation, Inc.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Draws problems: marks in the text, fringe and margin indicators, and
+;; messages at line ends.  The flymake- options set how they look.
+;; Adapted from GNU flymake.el.
+
 ;;; Code:
 
 (require 'romacs-problems-check)
