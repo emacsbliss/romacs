@@ -254,6 +254,11 @@ and with two players nothing is opened."
     ('nil (library-places--saved world) (library-places--beside world) (library-places--open-aside))
     (runs (library-places--runs-on world runs) (library-places--play library-places--other))))
 
+(defun library-places--tells (world at)
+  "Have the first player of WORLD be AT so many seconds, and say so."
+  (library-places--says world (library-places--world-first world) at)
+  (with-current-buffer library-places--player (library-places--tell library-places--engine at)))
+
 (defun library-places--do (world event)
   "Do EVENT, and have WORLD be what should come of it."
   (pcase-exhaustive event
@@ -278,16 +283,8 @@ and with two players nothing is opened."
     ('(next) (library-places--turned world 1) (with-current-buffer library-places--player (library-places--turns 1)))
     ('(previous) (library-places--turned world 0) (with-current-buffer library-places--player (romacs-media-previous)))
     ('(play) (library-places--runs-on world (library-places--world-first world)) (library-places--play library-places--player))
-    ('(end)
-     (dolist (at '(88 91))
-       (library-places--says world (library-places--world-first world) at)
-       (with-current-buffer library-places--player (library-places--tell library-places--engine at))))
-    ('(again)
-     (library-places--says world (library-places--world-first world) 99)
-     (setf (library-places--runs-begin (library-places--world-first world)) t)
-     (library-places--says world (library-places--world-first world) 8)
-     (with-current-buffer library-places--player
-       (dolist (at '(99 8)) (library-places--tell library-places--engine at))))
+    ('(end) (dolist (at '(88 91)) (library-places--tells world at)))
+    ('(again) (library-places--tells world 99) (setf (library-places--runs-begin (library-places--world-first world)) t) (library-places--tells world 8))
     ('(fail)
      (library-places--save world (library-places--world-first world)) (setf (library-places--world-first world) nil)
      (with-current-buffer library-places--player (funcall (library-places--engine-failed library-places--engine) "No such disk"))
