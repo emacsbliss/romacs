@@ -471,35 +471,62 @@ impl Vm {
         let frame = self.window_painted_frame(window);
         let alist = self.buffer_known(buffer, crate::known::Known::FaceRemappingAlist)?;
         if alist == Value::NIL || alist == Value::UNBOUND { return self.plain_faces_for(frame, buffer); }
+        let collections = self.gc.stats.collections;
+        if let Some(entry) = self.remapping(window, frame, |vm, entry| {
+            entry.collections == collections && entry.read.as_ref().is_some_and(|copy| vm.reads_as(alist, copy))
+        }) {
+            return Ok(entry.table.clone());
+        }
         // A remapping the faces cannot read paints as none (VM2-FACE-REMAP).
         let Ok(datum) = BoundedDatum::from_graph(&Graph(self), alist.0) else { return self.plain_faces_for(frame, buffer) };
-        let Ok(remap) = romacs_face::Remap::from_alist(&datum) else { return self.plain_faces_for(frame, buffer) };
-        let parameters = remap.filter_parameters();
-        let values: Vec<Option<romacs_face::Datum>> = parameters.iter().map(|name| self.window_parameter_datum(window, name)).collect();
-        let revision = self.display_state.face_revision;
-        let state = &self.display_state.faces;
-        if let Some(at) = state.remapped.iter().position(|(r, d, v, t)| *r == revision && *d == datum && *v == values && state.get(t).frame == frame) {
-            let table = &state.remapped[at].3;
-            if self.display_state.table_serves(table) { return Ok(table.clone()); }
-            self.display_state.faces.remapped.remove(at);
+        let read = self.read_copy(alist);
+        // A collection or an equal replacement can change the words alone.
+        if let Some(entry) = self.remapping(window, frame, |_, entry| entry.alist == datum) {
+            entry.collections = collections;
+            entry.read = read;
+            return Ok(entry.table.clone());
         }
+        let Ok(remap) = romacs_face::Remap::from_alist(&datum) else { return self.plain_faces_for(frame, buffer) };
+        let filters: Vec<_> = remap.filter_parameters().into_iter().map(|name| {
+            let value = self.window_parameter_datum(window, &name);
+            (name, value)
+        }).collect();
         // evaluate_face_filter compares with EQ: only a symbol, a fixnum, nil or
         // t can be the window's own value; a string or list never is (another
         // object), however equal.
         let eq = |a: &romacs_face::Datum, b: &romacs_face::Datum| a == b && matches!(a,
             romacs_face::Datum::Nil | romacs_face::Datum::T | romacs_face::Datum::Int(_) | romacs_face::Datum::Symbol(_));
-        let remap = if parameters.is_empty() { remap } else {
-            remap.for_window(&|name, value| parameters.iter().position(|p| &**p == name).and_then(|i| values[i].as_ref()).is_some_and(|v| eq(v, value)))
+        let remap = if filters.is_empty() { remap } else {
+            remap.for_window(&|name, value| {
+                filters.iter().any(|(key, current)| key.as_ref() == name && current.as_ref().is_some_and(|v| eq(v, value)))
+            })
         };
         let table = self.new_face_table(frame, &remap, true)?;
+        let revision = self.display_state.face_revision;
         let faces = &mut self.display_state.faces;
-        faces.remapped.insert(0, (revision, datum, values, table.clone()));
+        faces.remapped.insert(0, tables::Remapped { revision, alist: datum, collections, read, filters, table: table.clone() });
         if faces.remapped.len() > 8 {
             faces.remapped.truncate(8);
             faces.reap();
         }
         Ok(table)
     }
+    /// Find a usable table for this alist and the filters its layers read.
+    fn remapping(&mut self, window: Value, frame: u64, matches: impl Fn(&Self, &tables::Remapped) -> bool) -> Option<&mut tables::Remapped> {
+        let state = &self.display_state;
+        let at = state.faces.remapped.iter().position(|entry| {
+            entry.revision == state.face_revision && state.faces.get(&entry.table).frame == frame && matches(self, entry)
+                && entry.filters.iter().all(|(name, value)| self.window_parameter_datum(window, name) == *value)
+        })?;
+        let serves = state.table_serves(&state.faces.remapped[at].table);
+        let entries = &mut self.display_state.faces.remapped;
+        if !serves {
+            entries.remove(at);
+            return None;
+        }
+        Some(&mut entries[at])
+    }
+
     /// BUFFER's faces with no remapping in the top-level frame whose id is
     /// FRAME: the frame's shared table, or a terminal's own there, since
     /// any colour a program prints makes a row there.

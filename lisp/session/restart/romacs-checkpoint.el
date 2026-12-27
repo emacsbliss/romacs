@@ -45,15 +45,13 @@
 (require 'subr-x)
 (require 'romacs-checkpoint-write)
 (require 'warm-restart-paths)
+(require 'warm-restart-image)
 (require 'warm-restart-text)
 (require 'romacs-quantity)
 
-(declare-function warm-restart--buffer-id "warm-restart-image" ())
-(declare-function warm-restart--read "warm-restart-image" (file))
-(declare-function warm-restart--ordered "warm-restart-image" (records))
+(declare-function warm-restart--put-copy "warm-restart-buffer" (record text &optional header))
 (declare-function warm-restart--restore-one "warm-restart-buffer" (record blobs buffers))
 (declare-function warm-restart--rescued-text "warm-restart-buffer" (record blobs condition))
-(declare-function warm-restart--take-id "warm-restart-image" (id))
 (declare-function warm-restart--handler "warm-restart-capture" ())
 (declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function warm-restart--tick "warm-restart-capture" ())
@@ -283,29 +281,26 @@ cannot be made, as when another session claimed it first."
   (and (buffer-live-p buffer) (buffer-modified-p buffer)))
 
 (defun romacs-checkpoint--file-hash (file record)
-  "The `buffer-hash' of FILE's text read as RECORD's buffer read it: its
-bytes when that was unibyte, else decoded with its `:coding'; nil when
-FILE cannot be read."
-  (let ((coding (plist-get record :coding)))
-    (ignore-errors
-      (with-temp-buffer
-        (if (plist-get record :unibyte)
-            (progn (set-buffer-multibyte nil) (insert-file-contents-literally file))
-          (let ((coding-system-for-read (and (coding-system-p coding) coding)))
-            (insert-file-contents file)))
-        (buffer-hash)))))
+  "Hash FILE as RECORD's text, or return nil if the read failed."
+  (ignore-errors
+    (with-temp-buffer
+      (warm-restart--read-contents file record)
+      (buffer-hash))))
 
 (defun romacs-checkpoint--saved-p (record)
   "Whether RECORD's file, a local one, is read and holds its text."
   (let ((file (plist-get record :file)) (hash (plist-get record :hash)))
-    (and file hash (romacs-checkpoint--local-p file) (equal (romacs-checkpoint--file-hash file record) hash))))
+    (and file hash (romacs-checkpoint--local-p file)
+         (if-let* ((actual (romacs-checkpoint--file-hash file record)))
+             (equal hash actual)
+           (when (plist-get record :file-view)
+             (error "Cannot read or decode %s to verify its contents" file))))))
 
 (defun romacs-checkpoint--here-saved-p ()
   "Whether the current buffer's file, a local one, is read and holds its text."
   ;; The flag alone is no proof: a hook may have reset it.
   (and buffer-file-name (not (buffer-modified-p))
-       (romacs-checkpoint--saved-p (list :file buffer-file-name :hash (buffer-hash) :coding buffer-file-coding-system
-                                         :unibyte (not enable-multibyte-characters)))))
+       (romacs-checkpoint--saved-p (warm-restart--file-identity))))
 
 (defun romacs-checkpoint--disk-state (file)
   "Read local FILE's visited target metadata, or nil if missing."
@@ -322,8 +317,9 @@ FILE cannot be read."
          (state (if local (romacs-checkpoint--disk-state file) '(:remote t)))
          (action (romacs-checkpoint--file-recovery-action modified state record)))
     (if (eq action 'check-hash)
-        (romacs-checkpoint--content-action
-         (list :hash (romacs-checkpoint--file-hash file record)) (plist-get record :hash))
+        (if-let* ((hash (romacs-checkpoint--file-hash file record)))
+            (romacs-checkpoint--content-action (list :hash hash) (plist-get record :hash))
+          (if (plist-get record :file-view) 'unreadable 'conflict-beside))
       action)))
 
 (defun romacs-checkpoint--visited-file (buffer)
@@ -386,13 +382,7 @@ Register it in BUFFERS for verification and return the result of ACTION."
     (if (not text)
         (list :buffer name :action action :lost t)
       (with-current-buffer (generate-new-buffer (format "%s (recovered)" name))
-        (warm-restart--put-text text (plist-get record :unibyte))
-        (setq default-directory (or (plist-get record :directory) default-directory))
-        (setq-local header-line-format (romacs-checkpoint--beside-header action record))
-        (setq-local buffer-offer-save t)
-        (warm-restart--take-id (plist-get record :id))
-        (warm-restart--hold record)
-        (set-buffer-modified-p t)
+        (warm-restart--put-copy record text (romacs-checkpoint--beside-header action record))
         (goto-char (max (point-min) (min (or (plist-get record :point) 1) (point-max))))
         (puthash (plist-get record :id) (current-buffer) buffers)
         (list :buffer name :action action :into (buffer-name) :conflict (eq action 'conflict-beside))))))
@@ -405,12 +395,19 @@ when no buffer holds its text."
     (append (list :buffer (plist-get record :name) :action action
                   :into (and (buffer-live-p buffer) (buffer-name buffer)))
             (and problems (list :problems (mapcar (lambda (p) (plist-get p :reason)) problems)))
+            (when-let* (((plist-get record :file-view))
+                        (failure (seq-find (lambda (p) (plist-get p :text)) problems)))
+              (list :error (plist-get failure :reason)))
             (and (not (buffer-live-p buffer)) (list :lost t)))))
 
 (defun romacs-checkpoint--recover-record (record blobs buffers)
   "Recover RECORD with BLOBS into BUFFERS; its result plist."
-  (let ((action (romacs-checkpoint--record-action record)))
+  (let ((action (if (warm-restart--archive-warning record blobs) 'listing-beside
+                  (romacs-checkpoint--record-action record))))
     (pcase action
+      ('unreadable
+       (let ((result (romacs-checkpoint--beside record blobs buffers 'conflict-beside)))
+         (plist-put result :error (format "Cannot read or decode %s" (plist-get record :file)))))
       ('already-saved (list :buffer (plist-get record :name) :action action))
       ((or 'beside 'conflict-beside 'data-beside) (romacs-checkpoint--beside record blobs buffers action))
       (_ (romacs-checkpoint--restore record blobs buffers action)))))
@@ -438,7 +435,9 @@ NAMES the unsaved buffers it never held."
                                 records))
                (why (if-let* ((problem (car (warm-restart--verify records buffers t))))
                         (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason))
-                      (romacs-checkpoint--let-go image records))))
+                      (or (cl-loop for record in records for result in results
+                                   thereis (and (plist-get record :file-view) (plist-get result :error)))
+                          (romacs-checkpoint--let-go image records)))))
     (list :file (or (romacs-checkpoint--image-file image) claim) :records results :ok (not why) :error why
           :left-out (cl-loop for e in (plist-get form :lost) when (plist-get e :unsaved)
                              collect (plist-get e :buffer)))))

@@ -236,6 +236,19 @@ have fast storage with limited space, such as a RAM disk."
 (defvar file-name-invalid-regexp "[\000]"
   "Regexp recognizing file names that aren't allowed by the filesystem.")
 
+(defvar-local files--contents-buffer nil
+  "Unibyte buffer holding a file view's contents, or nil for ordinary text.
+A view marks itself modified on every change to those bytes.  Use with
+`file-precious-flag' set to `require-rename'.")
+
+(defun files--contents-bytes ()
+  "The bytes to save for a file view, or nil to write this buffer."
+  (when files--contents-buffer
+    (with-current-buffer files--contents-buffer
+      (when (or enable-multibyte-characters (buffer-narrowed-p))
+        (error "Expected a complete unibyte file"))
+      (buffer-substring-no-properties (point-min) (point-max)))))
+
 (defcustom file-precious-flag nil
   "Non-nil means protect against I/O errors while saving files.
 Some modes set this non-nil in particular buffers.
@@ -249,12 +262,11 @@ Note that this feature forces backups to be made by copying.
 Yet, at the same time, saving a precious file
 breaks any hard links between it and other files.
 
-This feature is advisory: for example, if the directory in which the
-file is being saved is not writable, Romacs may ignore a non-nil value
-of `file-precious-flag' and write directly into the file.
+With t, Romacs may write directly if the directory is not writable.
+Use `require-rename' to fail the save instead of writing in place.
 
-See also: `break-hardlink-on-save' and `file-preserve-symlinks-on-save'."
-  :type 'boolean
+See also `break-hardlink-on-save' and `file-preserve-symlinks-on-save'."
+  :type '(choice (const nil) (const t) (const require-rename))
   :group 'backup)
 
 (defcustom break-hardlink-on-save nil
@@ -267,7 +279,7 @@ save.
 
 If `buffer-file-name' refers to a symlink, do not break the symlink.
 
-Unlike `file-precious-flag', `break-hardlink-on-save' is not advisory.
+The `break-hardlink-on-save' setting is not advisory.
 For example, if the directory in which a file is being saved is not
 itself writable, then error instead of saving in some
 hardlink-nonbreaking way.
@@ -2672,9 +2684,8 @@ the various files."
 		(unless (or (eq (null rawfile) (null find-file-literally))
 			    nonexistent
 			    ;; It is confusing to ask whether to visit
-			    ;; non-literally if they have the file in
-			    ;; hexl-mode or image-mode.
-			    (memq major-mode '(hexl-mode image-mode)))
+			    ;; non-literally if image-mode has the file.
+			    (eq major-mode 'image-mode))
 		  (if (buffer-modified-p)
 		      (if (let ((help-form
 				 (format-message
@@ -6152,6 +6163,8 @@ Before and after saving the buffer, this function runs
 ;; This returns a value (MODES EXTENDED-ATTRIBUTES BACKUPNAME), like
 ;; backup-buffer.
 (defun basic-save-buffer-2 ()
+  (when (and files--contents-buffer (not (eq file-precious-flag 'require-rename)))
+    (error "Saving a file view requires replacement by rename"))
   (let (tempsetmodes setmodes)
     (if (not (file-writable-p buffer-file-name))
 	(let ((dir (file-name-directory buffer-file-name)))
@@ -6174,7 +6187,8 @@ Before and after saving the buffer, this function runs
 	  (setq setmodes (backup-buffer))))
     (let* ((dir (file-name-directory buffer-file-name))
            (dir-writable (file-writable-p dir)))
-      (if (or (and file-precious-flag dir-writable)
+      (if (or (eq file-precious-flag 'require-rename)
+              (and file-precious-flag dir-writable)
               (and break-hardlink-on-save
                    (file-exists-p buffer-file-name)
                    (> (file-nlinks buffer-file-name) 1)
@@ -7380,6 +7394,7 @@ auto-save file, if that is more recent than the visited file."
 		(insert-directory-safely file switches)
 		(insert-directory-safely file-name switches))))
 	   (switch-to-buffer (find-file-noselect file t))
+           (when files--contents-buffer (fundamental-mode))
 	   (let ((inhibit-read-only t)
 		 ;; Keep the current buffer-file-coding-system.
 		 (coding-system buffer-file-coding-system)

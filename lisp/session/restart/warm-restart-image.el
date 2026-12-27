@@ -155,6 +155,52 @@ one over the transcript."
   "Whether NAME is a transcript's (`warm-restart--transcript-name')."
   (string-match-p " (transcript)\\(<[0-9]+>\\)?\\'" name))
 
+(defun warm-restart--buffer-problem (reason)
+  "Include REASON for the current buffer in the restore report."
+  (push (list :buffer (buffer-name) :reason reason) warm-restart--problems))
+
+;;;; Contents shared by session records and checkpoint proofs
+
+(defvar-local warm-restart--hash nil
+  "The last `warm-restart--text-hash', as (KEY . HASH).")
+
+(defun warm-restart--text-hash ()
+  "The current buffer's `buffer-hash', taken anew only when its text
+changed: each checkpoint asks for every unsaved buffer's."
+  (let ((key (list (current-buffer) (buffer-chars-modified-tick) enable-multibyte-characters)))
+    (unless (equal (car warm-restart--hash) key) (setq warm-restart--hash (cons key (buffer-hash))))
+    (cdr warm-restart--hash)))
+
+(defun warm-restart--contents ()
+  "The buffer whose text a save of this buffer writes."
+  (or files--contents-buffer (current-buffer)))
+
+(defun warm-restart--identity (&optional fresh)
+  "Record the current text's identity, hashing afresh for a FRESH proof."
+  (nconc (list :hash (if fresh (buffer-hash) (warm-restart--text-hash))
+               :size (buffer-size) :unibyte (not enable-multibyte-characters))
+         (unless enable-multibyte-characters (list :literal (and find-file-literally t)))))
+
+(defun warm-restart--file-identity ()
+  "The file and text a save of the current visitor would write."
+  (append (list :file buffer-file-name :coding buffer-file-coding-system)
+          (and files--contents-buffer '(:file-view t))
+          (with-current-buffer (warm-restart--contents) (warm-restart--identity t))))
+
+(defun warm-restart--read-contents (file record)
+  "Read FILE as RECORD's text, without setting up a view.
+Unibyte describes the buffer, not the visit.  Only a literal visit
+bypasses decompression and line-ending conversion.  Older images read
+unibyte files literally except for file views."
+  (let ((coding (plist-get record :coding))
+        (bytes (plist-get record :unibyte))
+        (view (plist-get record :file-view)))
+    (when bytes (set-buffer-multibyte nil))
+    (if (and bytes (not view) (or (not (plist-member record :literal)) (plist-get record :literal)))
+        (insert-file-contents-literally file)
+      (let ((coding-system-for-read (if view 'no-conversion (and (coding-system-p coding) coding))))
+        (insert-file-contents file)))))
+
 ;;;; What of a buffer is data
 
 (defun warm-restart--package-locals (locals)

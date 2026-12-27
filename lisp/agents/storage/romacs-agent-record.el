@@ -124,13 +124,17 @@ A Codex steer belongs to the turn that was already in progress."
         ((and (romacs-agent--note-p record "cwd") (eq (gethash "lost" (gethash "note" record)) t))
          '(:rolled-back t :resume-at nil))
         ((romacs-agent--note-p record "renew")
-         (let ((prompt (gethash "continue" (gethash "note" record))))
-           (list :rolled-back t :resume-at nil :renew-continuation (and (stringp prompt) prompt)
-                 :checkpoint-ready (romacs-agent--value (gethash "checkpoint" (gethash "note" record))))))
+         (let* ((note (gethash "note" record))
+                (prompt (gethash "continue" note)))
+           (list :rolled-back t :resume-at nil
+                 :renew-kind (cond ((stringp (gethash "harness" note)) 'switch)
+                                   ((equal (gethash "why" note) "clear") 'clear))
+                 :renew-continuation (and (stringp prompt) prompt)
+                 :checkpoint-ready (romacs-agent--value (gethash "checkpoint" note)))))
         ((romacs-agent--record-request record)
          (if (eq (gethash "romacsBrief" (gethash "in" record)) t)
-             '(:rolled-back nil :renew-continuation nil)
-           '(:rolled-back nil)))))
+             '(:rolled-back nil :renew-kind nil :renew-continuation nil)
+           '(:rolled-back nil :renew-kind nil)))))
 
 (defun romacs-agent--record-prompt (input kept)
   "Input event for a per-turn INPUT, recovering KEPT text for its prompt."
@@ -151,6 +155,7 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
         (uuid (romacs-agent--value (gethash "uuid" input))))
     (when (or request messages (stringp uuid))
       (append (and request (list :request request))
+              (when-let* ((brief (gethash "romacsHandoff" input)) ((stringp brief))) (list :handoff brief))
               (and (stringp queued) (list :queued queued))
               (and (stringp uuid) (list :uuid uuid))
               (and messages (list :messages messages))
@@ -205,6 +210,16 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
                (t 'attached)))
         (t 'journal)))
 
+(defun romacs-agent--record-renewal (note)
+  "Decode a renewal NOTE, including the selection when changing harness."
+  (let ((harness (gethash "harness" note)))
+    (append (list :type 'renewed :why (romacs-agent--value (gethash "why" note))
+                  :from (romacs-agent--value (gethash "from" note))
+                  :to (romacs-agent--value (gethash "to" note)) :brief (gethash "brief" note)
+                  :provider (romacs-agent--value (gethash "provider" note))
+                  :switch (stringp harness))
+            (and (stringp harness) (list :harness harness :selection (romacs-agent--selection-of note))))))
+
 (defun romacs-agent--record-note-event (note &optional sender-fields)
   "Translate NOTE into its event when it names one.
 SENDER-FIELDS, for a note of messages, as for `romacs-agent--message-sender-of'."
@@ -230,11 +245,7 @@ SENDER-FIELDS, for a note of messages, as for `romacs-agent--message-sender-of'.
     ("checkpoint" (list :type 'checkpoint :source (gethash "source" note)
                         :run (gethash "run" note) :turn (gethash "turn" note)
                         :marker (gethash "marker" note) :continue (romacs-agent--value (gethash "continue" note))))
-    ("renew" (list :type 'renewed :why (romacs-agent--value (gethash "why" note))
-                   :from (romacs-agent--value (gethash "from" note))
-                   :to (romacs-agent--value (gethash "to" note)) :brief (gethash "brief" note)
-                   :provider (romacs-agent--value (gethash "provider" note))
-                   :switch (stringp (gethash "harness" note))))
+    ("renew" (romacs-agent--record-renewal note))
     ("attachments" (list :type 'attachments :id (gethash "id" note)
                          :attachments (romacs-agent--attachments-of (gethash "items" note))
                          :compare (append (romacs-agent--value (gethash "compare" note)) nil)))

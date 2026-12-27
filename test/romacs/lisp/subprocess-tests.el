@@ -82,7 +82,7 @@
       (delete-file err))))
 
 (ert-deftest subprocess-region-keeps-the-text-of-a-program-that-cannot-start ()
-  "Hexl mode without its program emptied the buffer; so did a deleted
+  "A filter without its program emptied the buffer; so did a deleted
 directory, and a script without its interpreter."
   (with-temp-buffer
     (insert "input")

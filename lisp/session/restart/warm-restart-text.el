@@ -10,14 +10,34 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'warm-restart-image)
 
-(defvar warm-restart-buffer-id)
 (declare-function warm-restart--handler-data "warm-restart-capture" ())
 (declare-function warm-restart--unsaved-data "warm-restart-capture" ())
-(declare-function warm-restart--has-id-p "warm-restart-image" (id buffer))
+
+(defvar-local warm-restart--member nil
+  "Non-nil for a recovered draft no longer attached to an archive.")
+
+(defun warm-restart--member-visited ()
+  "Drop the draft notice once the member has a file of its own."
+  (when buffer-file-name
+    (kill-local-variable 'warm-restart--member)
+    (kill-local-variable 'buffer-offer-save)
+    (kill-local-variable 'header-line-format)
+    (remove-hook 'after-set-visited-file-name-hook #'warm-restart--member-visited t)))
+
+(defun warm-restart--offer-member ()
+  "Offer the independent draft on exit and with `save-some-buffers'."
+  (setq warm-restart--member t)
+  (setq-local buffer-offer-save 'always)
+  (setq-local header-line-format
+              (substitute-command-keys "Separate archive member draft. Use \\[write-file] to save it to a file."))
+  (add-hook 'after-set-visited-file-name-hook #'warm-restart--member-visited nil t))
 
 (defun warm-restart--put-text (text unibyte)
   "Replace the current buffer's text with TEXT, recording no change."
+  ;; Discard a clean visitor's generated view before replacing its bytes.
+  (when files--contents-buffer (fundamental-mode))
   (let ((inhibit-read-only t) (inhibit-modification-hooks t) (buffer-undo-list t))
     (widen)
     (erase-buffer)
@@ -35,14 +55,40 @@
 (defun warm-restart--put-undo (record)
   "Install RECORD's undo when the text is the captured text; non-nil when
 it was dropped instead."
-  (if (equal (buffer-hash) (plist-get record :hash))
-      (progn (setq buffer-undo-list (plist-get record :undo)) nil)
-    (setq buffer-undo-list nil)
-    t))
+  ;; The listing has no undo of its own, even before a deferred mode runs.
+  (unless (or files--contents-buffer (plist-get record :file-view))
+    (if (equal (buffer-hash) (plist-get record :hash))
+        (progn (setq buffer-undo-list (plist-get record :undo)) nil)
+      (setq buffer-undo-list nil)
+      t)))
 
 (defun warm-restart--carried-text (record blobs)
   "RECORD's carried text from BLOBS, or nil when the file holds it."
   (and (plist-get record :blob) (aref blobs (plist-get record :blob))))
+
+(defun warm-restart--archive-warning (record blobs)
+  "Why RECORD carries a listing in BLOBS that must never visit its archive.
+Older tar buffers lost the hidden data.  Archive mode prepends its listing
+to the data.  An earlier failed restore may have lost the mode itself."
+  (when (and (eq (plist-get record :strategy) 'file) (plist-get record :blob)
+             (not (plist-get record :file-view)))
+    (let ((mode (plist-get record :mode)) (file (plist-get record :file))
+          (text (warm-restart--carried-text record blobs)))
+      (cond
+       ;; A rollback can leave the actual tar bytes in tar-mode.  Toggling
+       ;; multibyte characters can also make either listing unibyte.  A tar
+       ;; listing lacks the NUL padding of the archive itself.
+       ((and (or (eq mode 'tar-mode)
+                 (and (eq mode 'fundamental-mode)
+                      (string-match-p (rx "." (or "tgz" "tbz" "tbz2" "txz" "tzst"
+                                                  (seq "tar" (? "." (+ alnum)))) eos) file)
+                      (or (string-empty-p text)
+                          (string-match-p (rx bos (any " *D") nonl (= 9 (any "-rwxstST")) " ") text))))
+             (or (not (plist-get record :unibyte)) (not (string-search "\0" text))))
+        "Only the listing of the edited archive was recovered. The archive on disk is untouched")
+       ((or (eq mode 'archive-mode)
+            (and (eq mode 'fundamental-mode) (string-match-p "\\`M .*Filename\n- --" text)))
+        "Recovered the listing and archive data together. The archive on disk is untouched")))))
 
 (defun warm-restart--verify (records buffers &optional text)
   "Problems where a buffer restored from RECORDS is gone again, or, with
@@ -52,7 +98,7 @@ TEXT, no longer has the text it came back with."
            if (and buffer (not (buffer-live-p buffer)))
            collect (list :buffer (plist-get record :name) :reason "buffer was killed during restore" :text t)
            else if (and text buffer (plist-get record :blob)
-                        (not (equal (buffer-hash buffer) (plist-get record :hash))))
+                        (not (with-current-buffer buffer (warm-restart--holds-p record))))
            collect (list :buffer (buffer-name buffer) :reason "text differs from the image" :text t)))
 
 ;;;; Which buffer holds a carried text
@@ -89,8 +135,9 @@ byte mode, or what a view's package gave."
         ((eq (plist-get record :strategy) 'handler)
          (member (plist-get record :unsaved)
                  (list (ignore-errors (warm-restart--unsaved-data)) (save-restriction (widen) (buffer-string)))))
-        (t (and (equal (buffer-hash) (plist-get record :hash))
-                (eq (not enable-multibyte-characters) (plist-get record :unibyte))))))
+        (t (with-current-buffer (warm-restart--contents)
+             (and (equal (buffer-hash) (plist-get record :hash))
+                  (eq (not enable-multibyte-characters) (plist-get record :unibyte)))))))
 
 (defun warm-restart--holders ()
   "Each id's live buffers: those that have it, or were proved to hold a text
@@ -142,13 +189,16 @@ Leave mode overlays intact when setup did not change the characters."
         (save-current-buffer (funcall function))
       (when (and text (buffer-live-p buffer))
         (with-current-buffer buffer
-          (unless (and (= tick (buffer-chars-modified-tick))
-                       (eq unibyte (not enable-multibyte-characters)))
+          ;; A file view built its index over the bytes.  Verify them at
+          ;; the normal proof step, without invalidating its markers here.
+          (unless (or files--contents-buffer
+                      (and (= tick (buffer-chars-modified-tick))
+                           (eq unibyte (not enable-multibyte-characters))))
             (warm-restart--put-text text unibyte)
             (warm-restart--put-properties properties)
             (narrow-to-region start end)
             (goto-char position))
-          (setq buffer-undo-list undo))))))
+          (unless files--contents-buffer (setq buffer-undo-list undo)))))))
 
 (provide 'warm-restart-text)
 ;;; warm-restart-text.el ends here

@@ -22,7 +22,7 @@
     (message "No context usage reported yet")))
 
 (defconst romacs-agent-complete--commands
-  '(("model" . romacs-agent-chat-model)
+  '(("model" . romacs-agent-chat-switch)
     ("effort" . romacs-agent-chat-effort)
     ("mode" . romacs-agent-chat-permission-mode)
     ("attach" . attach)

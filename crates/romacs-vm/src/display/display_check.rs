@@ -222,13 +222,16 @@ mod tests {
     fn count(vm: &mut Vm, name: &str) -> u64 {
         vm.eval_source(&format!("(cdr (assq '{name} (romacs--display-stats)))")).unwrap().display().unwrap().parse().unwrap()
     }
-    /// Record the selected window's key as it is now for its last snapshot:
+    /// Give the old snapshot the selected window's current key and revision:
     /// what a key that missed the input changed since would amount to.
     fn forge_key(vm: &mut Vm, id: u64) {
         let window = vm.selected_window_value().unwrap();
         let (width, height) = vm.window_body_size(window).unwrap();
         let key = vm.shown_key(window, width, height).unwrap();
-        vm.display_state.shown.get_mut(&id).unwrap().key = key;
+        let revision = vm.text_revision(key.buffer);
+        let shown = vm.display_state.shown.get_mut(&id).unwrap();
+        shown.key = key;
+        shown.text_revision = revision;
     }
 
     #[test]

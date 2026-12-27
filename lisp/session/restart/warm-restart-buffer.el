@@ -72,21 +72,17 @@ package's handler made, nor one found after a wait.")
 
 ;;;; Restoring a buffer
 
-(declare-function hexl-mode "hexl" (&optional arg))
-
 (defun warm-restart--set-mode (record &optional force)
   "Put the current buffer in RECORD's major mode (even when already active if
-FORCE).  A file's is the one `normal-mode' gave it, but for a Hexl view,
-whose carried text is the dump.  A shell's mode gives `fundamental-mode'
-and marks it a transcript (`warm-restart--transcript-of') for images
-written before transcripts."
+FORCE).  A file's is the one `normal-mode' gave it.  A shell's mode gives
+`fundamental-mode' and marks it a transcript
+\(`warm-restart--transcript-of') for images written before transcripts."
   (let ((mode (plist-get record :mode)))
     (cond ((warm-restart--shell-mode-p mode)
            (fundamental-mode)
            (setq warm-restart--transcript-of mode)
            (unless (warm-restart--transcript-name-p (buffer-name))
              (rename-buffer (warm-restart--transcript-name (buffer-name) #'get-buffer))))
-          ((and (eq mode 'hexl-mode) (plist-get record :blob)) (hexl-mode 0))
           ((eq (plist-get record :strategy) 'file))
           ((or force (not (eq major-mode mode))) (funcall mode)))))
 
@@ -172,6 +168,13 @@ disk for the one read.  An older image's record does not say."
     (let ((state (romacs-checkpoint--disk-state file)))
       (not (and state (romacs-checkpoint--unchanged-p state record))))))
 
+(defun warm-restart--restore-modtime (record)
+  "Keep RECORD's protection against saving over a newer file."
+  (let ((changed (warm-restart--replaced-p record)))
+    (when (and changed (plist-get record :file-view))
+      (warm-restart--buffer-problem "Archive changed on disk. Check it before saving your edits."))
+    (ignore-errors (set-visited-file-modtime (if changed -1 (plist-get record :modtime))))))
+
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer,
 known as made here (`warm-restart--made') unless it was there before or a
@@ -185,8 +188,9 @@ still visiting it: with neither, it is reported, not restored empty."
     (error "%s no longer exists" (plist-get record :file)))
   (let* ((enable-local-variables :safe) (large-file-warning-threshold nil)
          (text (warm-restart--carried-text record blobs))
-         ;; Any binary file's buffer is unibyte; one visited literally has no mode.
-         (literal (and (plist-get record :unibyte) (eq (plist-get record :mode) 'fundamental-mode)))
+         ;; Older images only have the mode to distinguish a literal visit.
+         (literal (if (plist-member record :literal) (plist-get record :literal)
+                    (and (plist-get record :unibyte) (eq (plist-get record :mode) 'fundamental-mode))))
          (file-mode (not (or literal (plist-get record :transcript-of))))
          (before (buffer-list))
          (buffer (if (and (not warm-restart--defer) (not text) file-mode)
@@ -200,10 +204,12 @@ still visiting it: with neither, it is reported, not restored empty."
       (error "%s is no file now: %s" (plist-get record :file) (buffer-local-value 'major-mode buffer)))
     (with-current-buffer buffer
       (warm-restart--put-coding record)
+      (when (and warm-restart--defer (plist-get record :file-view) (not text))
+        (set-buffer-multibyte nil))
       (when text
         (warm-restart--put-text text (plist-get record :unibyte))
         (set-buffer-modified-p (plist-get record :modified))
-        (ignore-errors (set-visited-file-modtime (if (warm-restart--replaced-p record) -1 (plist-get record :modtime))))
+        (warm-restart--restore-modtime record)
         (when (plist-get record :modified) (setq-local warm-restart-lock-pending t)))
       (warm-restart--put-properties (plist-get record :properties))
       (warm-restart--initialize-modes record text file-mode)
@@ -228,6 +234,10 @@ still visiting it: with neither, it is reported, not restored empty."
       (warm-restart--initialize-modes record text nil))
     (set-buffer-modified-p (plist-get record :modified))
     (warm-restart--apply-common record)
+    (when (plist-get record :member)
+      (warm-restart--offer-member)
+      (when (buffer-modified-p)
+        (warm-restart--buffer-problem header-line-format)))
     (warm-restart--put-undo record)
     (current-buffer)))
 
@@ -278,6 +288,7 @@ or nil when there is neither."
       (when (and (plist-get record :file) (plist-get record :blob))
         (setq buffer-file-name (plist-get record :file))
         (set-visited-file-modtime (if (warm-restart--replaced-p record) -1 (plist-get record :modtime))))
+      (when (plist-get record :member) (warm-restart--offer-member))
       (set-buffer-modified-p t)
       (setq default-directory (plist-get record :directory))
       (push (list :buffer (plist-get record :name) :text t
@@ -321,18 +332,36 @@ mode, a directory's listing say, is somebody's, as is a text two buffers share."
   (with-current-buffer buffer (set-buffer-modified-p nil))
   (let ((kill-buffer-query-functions nil) (kill-buffer-hook nil)) (kill-buffer buffer)))
 
-(defun warm-restart--beside (record blobs why)
-  "Put the text RECORD carries, from BLOBS, in a new buffer, as WHY says."
+(defun warm-restart--put-copy (record text &optional header)
+  "Put RECORD's TEXT in the current non-visiting buffer with HEADER.
+Keep a file's coding if it can still write the copy without loss."
+  (warm-restart--put-text text (plist-get record :unibyte))
+  (when (eq (plist-get record :strategy) 'file)
+    (warm-restart--put-coding record)
+    (when-let* ((coding buffer-file-coding-system))
+      (cond ((not enable-multibyte-characters)
+             (unless (plist-get (coding-system-plist coding) :ascii-compatible-p)
+               (setq buffer-file-coding-system 'raw-text-unix)))
+            ((unencodable-char-position (point-min) (point-max) coding)
+             (setq buffer-file-coding-system (coding-system-change-text-conversion coding 'utf-8))))))
+  (setq default-directory (or (plist-get record :directory) default-directory))
+  (if (plist-get record :member)
+      (warm-restart--offer-member)
+    (when header (setq-local header-line-format header))
+    (setq-local buffer-offer-save t))
+  (warm-restart--take-id (plist-get record :id))
+  (warm-restart--hold record)
+  (set-buffer-modified-p t))
+
+(defun warm-restart--beside (record blobs why &optional show)
+  "Return a new buffer with RECORD's text from BLOBS, reporting WHY.
+With SHOW, display WHY in the buffer header too."
   (with-current-buffer (generate-new-buffer (format "%s (restored)" (plist-get record :name)))
-    (warm-restart--put-text (or (plist-get record :unsaved) (warm-restart--carried-text record blobs))
-                            (plist-get record :unibyte))
-    (warm-restart--take-id (plist-get record :id))
-    (warm-restart--hold record)
-    (setq default-directory (or (plist-get record :directory) default-directory))
-    (setq-local buffer-offer-save t)
-    (set-buffer-modified-p t)
+    (warm-restart--put-copy record (or (plist-get record :unsaved) (warm-restart--carried-text record blobs))
+                            (and show (propertize why 'face 'warning)))
     (push (list :buffer (plist-get record :name) :reason (format "%s; the carried text is in %s" why (buffer-name)))
-          warm-restart--problems)))
+          warm-restart--problems)
+    (current-buffer)))
 
 (defun warm-restart--prove (record blobs buffer why)
   "Note that BUFFER, which RECORD came back as if any did, holds the text
@@ -476,7 +505,10 @@ opened: recentf's list stays.  Its problems."
         (warm-restart-passive t) (create-lockfiles nil) (inhibit-interaction t)
         (vc-follow-symlinks (warm-restart--follow-symlinks)) (warm-restart--problems nil))
     ;; Whatever fails in one record, the next ones are restored.
-    (condition-case err (warm-restart--restore-buffer record blobs buffers)
+    (condition-case err
+        (if-let* ((warning (warm-restart--archive-warning record blobs)))
+            (puthash (plist-get record :id) (warm-restart--beside record blobs warning t) buffers)
+          (warm-restart--restore-buffer record blobs buffers))
       (error (push (list :buffer (plist-get record :name) :reason (format "not restored: %s" (error-message-string err)))
                    warm-restart--problems)))
     warm-restart--problems))
@@ -560,7 +592,9 @@ modified stay, however that ends."
                                                    (run-hooks 'find-file-hook))))
            (warm-restart--on-whole-text buffer (lambda ()
                                                  (warm-restart--set-mode record)
-                                                 (warm-restart--apply-package-state record)))))
+                                                 (warm-restart--apply-package-state record)
+                                                 (when (and (plist-get record :member) (not buffer-file-name))
+                                                   (warm-restart--offer-member))))))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer (set-buffer-modified-p modified))))))
 

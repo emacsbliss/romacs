@@ -137,9 +137,10 @@ instead."
     (when defun
       (end-of-line)
       (beginning-of-defun))
-    (let ((start (point))
-	  (end (progn (forward-sexp 1) (point))))
-      (indent-region start end nil))))
+    (unless (eobp)
+      (let ((start (point)))
+        (forward-sexp 1)
+        (indent-region start (point) nil)))))
 
 (defun prog--text-at-point-p ()
   "Return non-nil if point is in text (comment or string)."

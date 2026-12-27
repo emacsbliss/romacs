@@ -374,6 +374,47 @@ knows; and an indirect buffer of it, edited."
           ;; This session's own checkpoint holds it now, the crashed one gone.
           (should (equal (rct--directory-files) (list (file-name-nondirectory romacs-checkpoint--file)))))))))
 
+(ert-deftest romacs-checkpoint-tests-unreadable-file-releases-saved-drafts ()
+  "An unreadable ordinary file must not bring saved drafts back at every start."
+  (rct--with
+    (let* ((file (rct--file "bin.dat.gz" "on disk"))
+           (visitor (find-file-noselect file))
+           (draft (rct--text "separate draft" "notes")))
+      (with-current-buffer visitor (erase-buffer) (insert "edited"))
+      (rct--crash)
+      (mapc #'rct--forget (list visitor draft))
+      (let ((file-name-handler-alist nil) (coding-system-for-write 'no-conversion))
+        (write-region (substring (rct--bytes file) 0 12) nil file nil 'silent))
+      (romacs-checkpoint-recover)
+      (pcase-dolist (`(,name ,text ,target) '(("bin.dat.gz (recovered)" "edited" "copy.dat")
+                                             ("separate draft" "notes" "notes.txt")))
+        (with-current-buffer name
+          (should (buffer-modified-p))
+          (should (equal text (buffer-string)))
+          (write-file (expand-file-name target rct-root))))
+      (romacs-checkpoint-now)
+      (should-not (rct--directory-files)))))
+
+(ert-deftest romacs-checkpoint-tests-unreadable-archive-keeps-claim ()
+  "A failed decompression cannot prove the edit is on disk."
+  (require 'tar-mode)
+  (rct--with
+    (let* ((file (rct--file "truncated.tar.gz" (make-string 1024 0)))
+           (parent (find-file-noselect file)) hash)
+      (with-current-buffer parent
+        (tar-new-entry "unsaved" 0)
+        (setq hash (buffer-hash tar-data-buffer)))
+      (rct--crash)
+      (rct--forget parent)
+      (let ((file-name-handler-alist nil) (coding-system-for-write 'no-conversion))
+        (write-region (substring (rct--bytes file) 0 12) nil file nil 'silent))
+      (let ((result (car (romacs-checkpoint-recover))))
+        (should (plist-get result :error))
+        (should (file-exists-p (plist-get result :file)))
+        (with-current-buffer "truncated.tar.gz (recovered)"
+          (should (buffer-modified-p))
+          (should (equal hash (buffer-hash))))))))
+
 (ert-deftest romacs-checkpoint-tests-a-saved-file-is-skipped-and-a-changed-one-comes-back-beside-it ()
   (rct--with
     (let* ((saved (rct--file "saved.txt" "old\n")) (changed (rct--file "changed.txt" "old\n")))

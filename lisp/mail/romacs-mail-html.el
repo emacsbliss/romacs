@@ -14,6 +14,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
+(require 'romacs-mail-point)
 
 (declare-function browse-url-file-url "browse-url" (file))
 (declare-function romacs-browser-cef-runtime "romacs-browser" ())

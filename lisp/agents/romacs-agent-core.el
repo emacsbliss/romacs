@@ -357,8 +357,8 @@ kept, not as the line is written.")
   received answering incoming
   ;; A renewal's brief (romacs-agent-renew.el), carried by its next
   ;; message to the new conversation: folded from the note, the message
-  ;; written clears it.  And the seq of a renewal journaled that no run of
-  ;; its harness has followed yet: until one does, messages wait.
+  ;; written clears it.  Until a run follows, renewing holds the target
+  ;; selection for a switch or t for a renewal on the current harness.
   brief renewing
   ;; What Romacs asked of it itself, when its last turn began with such a prompt
   ;; (`romacs-agent--input''s OWN, e.g. a renewal's note), whose end is no answer.
