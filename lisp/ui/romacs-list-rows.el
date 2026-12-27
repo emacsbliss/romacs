@@ -717,35 +717,35 @@ When the source has it no more, call GONE and stay, or show the first page."
            (funcall there)))))
 
 (defun romacs-list-rows--count-to (n)
-  "Move to row N, or the last, past the most rows the list has as text, by
-showing its page.  Non-nil if its place is known at once: there the jump ends."
-  (when-let* ((row (romacs-list-rows--nth n)))
-    (romacs-list-rows-find (car row) (cdr row) (lambda () (message "Row %d is gone" n)))
+  "End the count at N.  Find its page now or later, or report a miss."
+  (let ((row (romacs-list-rows--nth n)) (gone nil))
+    (unless (and (car row) (cdr row)
+                 (or (romacs-list-rows-find (car row) (cdr row) (lambda () (setq gone t) (message "Row %d is gone" n)))
+                     gone romacs-list-rows--ticket))
+      (message "Could not locate row %d" n))
     t))
 
 (defun romacs-list-rows--to-nth (n)
-  "Move to row N of a text from the first, or past the most rows it may have,
-or, when no more come, to its last: whether it did."
-  (or (when-let* ((at (save-excursion
-                        (goto-char (romacs-list-rows--from))
-                        (and (= (forward-line (1- n)) 0) (get-text-property (point) 'romacs-list-row) (point)))))
-        (goto-char at))
-      (and (romacs-list-rows--full-p) (plist-get romacs-list-rows--ends :more) (romacs-list-rows--count-to n))
-      (unless (and (romacs-list-rows--wants 'more) (not (buffer-narrowed-p)))
-        (romacs-list-rows--to-last)
-        t)))
+  "Move to row N from the first, clamping only at a known or narrowed end."
+  (let ((at (save-excursion
+              (goto-char (romacs-list-rows--from))
+              (and (zerop (forward-line (1- n))) (not (eobp)) (get-text-property (point) 'romacs-list-row) (point)))))
+    (cond (at (goto-char at))
+          ((or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends :more))) (romacs-list-rows--to-last) t)
+          ((romacs-list-rows--full-p) (romacs-list-rows--count-to n)))))
 
 (defun romacs-list-rows-goto (n)
-  "Move to row N, counted from 1."
+  "Move to row N, counted from 1 within the restriction."
   (interactive "NRow: " romacs-list-rows-mode)
   (romacs-list-rows--push-mark)
   (let ((n (max 1 n)))
-    (romacs-list-rows--until
-     (lambda ()
-       (if (plist-get romacs-list-rows--ends :less)
-           (and (romacs-list-rows--full-p) (romacs-list-rows--count-to n))
-         (romacs-list-rows--until (lambda () (romacs-list-rows--to-nth n)) 'more) t))
-     'less)))
+    (if (buffer-narrowed-p) (romacs-list-rows--to-nth n)
+      (romacs-list-rows--until
+       (lambda ()
+         (if (plist-get romacs-list-rows--ends :less)
+             (and (romacs-list-rows--full-p) (romacs-list-rows--count-to n))
+           (romacs-list-rows--until (lambda () (romacs-list-rows--to-nth n)) 'more) t))
+       'less))))
 
 (defun romacs-list-rows-mark-whole ()
   "Mark the whole list, every row of it text first, or say that it is not whole."

@@ -101,6 +101,43 @@ HEAD or none, LIMIT of them text at most."
     (narrow-to-region (point-min) (pos-bol 11))
     (should (equal (romacs-list-rows-jump-tests--partly) ""))))
 
+;; Defect: a count that cannot finish sends the next command to the last row shown.
+(ert-deftest romacs-list-rows-a-missing-count-keeps-both-windows ()
+  (dolist (last '(nil t))
+    (romacs-list-rows-jump-tests--with 300 'vector nil t 100
+      (when last (romacs-list-rows-last))
+      (romacs-list-rows-grow)
+      (goto-char (romacs-list-rows--from))
+      (forward-line 9)
+      (set-window-point (split-window) (pos-bol 76))
+      (let ((before (romacs-list-rows-cut-tests--state)))
+        (dolist (reply '(ticket (:rows nil)))
+          (let ((said nil))
+            (setf (romacs-rows-source-ask romacs-list-rows--source) (lambda (&rest _) reply))
+            (cl-letf (((symbol-function 'message)
+                       (lambda (fmt &rest args) (when fmt (push (apply #'format fmt args) said)))))
+              (romacs-list-rows-goto 145))
+            (should (equal (romacs-list-rows-cut-tests--state) before))
+            (should (seq-some (lambda (s) (string-search "145" s)) said))
+            (should-not romacs-list-rows--jump)))))))
+
+;; Defect: counting from the source widens a narrowed list or skips its first row.
+(ert-deftest romacs-list-rows-a-narrowed-jump-stops-at-the-restriction ()
+  (dolist (last '(nil t))
+    (romacs-list-rows-jump-tests--with 300 'vector nil t 100
+      (when last (romacs-list-rows-last))
+      (romacs-list-rows-grow)
+      (goto-char (romacs-list-rows--from))
+      (let ((start (pos-bol 11)) (stop (pos-bol 20)))
+        (dolist (end (list (pos-bol 21) (+ stop 3)))
+          (save-restriction
+            (narrow-to-region start end)
+            (romacs-list-rows-goto 145)
+            (should (equal (list (point-min) (point-max)) (list start end)))
+            (should (= (point) stop))
+            (romacs-list-rows-goto 1)
+            (should (= (point) start))))))))
+
 ;;; What is cut short
 
 ;; Defect: a jump cut short as it counts its row, or reads its page, has moved
