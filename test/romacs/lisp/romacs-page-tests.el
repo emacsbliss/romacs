@@ -295,6 +295,19 @@
         ;; Gone, it is the last of its section, as in sight.
         (should (equal (comes-back '("ash" "yew") '((1) (4) (2) (3))) '((days 2) (trees "yew"))))))))
 
+;; Red when a window too short for the field and the first item scrolls to that as
+;; one starts to type: the field is gone, and what is typed is nowhere near it.
+(ert-deftest romacs-page-field-stays-in-reach-in-a-short-window ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2) '(3) '(4) '(5) '(6)))
+    (let ((window (selected-window)) (first (progn (romacs-page-first) (point))))
+      ;; A batch frame is lower than the field alone.
+      (pcase-dolist (`(,fits . ,at) `((t . ,first) (nil . ,(point-min))))
+        (cl-letf (((symbol-function 'pos-visible-in-window-p) (lambda (&rest _) fits)))
+          (romacs-page-goto 'days 6)
+          (set-window-start window (point) t)
+          (should (romacs-page--reach-field))
+          (should (equal (list fits (window-start) (point)) (list fits (point-min) at))))))))
+
 (ert-deftest romacs-page-moves-over-its-items ()
   "By rows as the window has them, and by the text; what is only to read is no stop."
   (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2)) (romacs-page-tests--chips "ash" "elm")
