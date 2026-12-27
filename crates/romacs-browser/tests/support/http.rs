@@ -29,7 +29,7 @@ pub(super) fn http_serve(respond: fn(&str) -> String) -> (String, Arc<AtomicBool
 
 /// Answer the request STREAM brings, if one comes, with what RESPOND makes
 /// of its head.
-pub(super) fn answer(mut stream: impl Read + Write, respond: fn(&str) -> String) {
+pub(super) fn answer(mut stream: impl Read + Write, respond: impl FnOnce(&str) -> String) {
     if let Some(head) = request_head(&mut stream) {
         let _ = stream.write_all(respond(&head).as_bytes());
         let _ = stream.flush();

@@ -23,6 +23,8 @@ mod loads;
 mod mailto;
 #[path = "support/paint.rs"]
 mod paint;
+#[path = "support/private.rs"]
+mod private;
 #[path = "support/processes.rs"]
 mod processes;
 #[path = "support/runtime.rs"]
