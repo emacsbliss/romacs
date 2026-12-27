@@ -149,6 +149,15 @@ fn clicks_stay_in_the_slot_and_goals_use_its_first_band() {
 fn a_full_tile_keeps_the_last_letter_and_the_cursor() {
     use romacs_display_protocol::FrameGlyph;
     let mut engine = crate::test_fonts::engine();
+    let mut draw = |window| {
+        let frame = std::rc::Rc::new(frame(vec![window]));
+        let selected = Some((frame.windows[0].snapshot.id, super::Color::from_pixel(0x00ff_ffff)));
+        let (glyphs, _) = engine.layout_frame(&frame, 1, selected).unwrap();
+        let text: String = glyphs.glyph_list().iter().filter_map(|g| match g {
+            FrameGlyph::Char { char, .. } => Some(*char), _ => None,
+        }).collect();
+        (text, *glyphs.active_cursor().unwrap())
+    };
     let mut rng = Rng(337);
     for _ in 0..18 {
         let n = 3 + rng.below(24);
@@ -156,28 +165,23 @@ fn a_full_tile_keeps_the_last_letter_and_the_cursor() {
         let pad = Sides { left: side, right: side, ..Sides::default() };
         let mut page = super::rooms::plain(&"m".repeat(n));
         page.point_byte = n;
+        (page.mode_line, page.header_line) = (None, None);
         page.faces = vec![super::face("Liberation Mono", 20.0)].into();
         page.wrap = super::LineWrap::Truncate;
         page.chrome = super::WindowChrome { right_fringe: 8, ..super::WindowChrome::default() };
         let shape = StripShape { columns: 1, rows: 1, gap: 0, below: 0, pad, tiles: vec![std::iter::once(0..n).collect()] };
-        for width in [12 * super::small(n), 12 * super::small(n) - 1, 12 * super::small(n) + 1] {
+        let (whole, end) = draw(page.clone());
+        assert_eq!(whole, page.text.utf8);
+        let exact = crate::px::extent(end.x);
+        for width in [exact, exact - 1, exact + 1] {
             page.width = width;
             let mut tiled = page.clone();
             tiled.width += 2 * u32::from(side);
             tiled.strips.push(Strip { start: 0, shape: shape.clone().into() });
             let right = crate::px::of(tiled.width);
-            let mut draw = |window| {
-                let frame = std::rc::Rc::new(frame(vec![window]));
-                let selected = Some((frame.windows[0].snapshot.id, super::Color::from_pixel(0x00ff_ffff)));
-                let (glyphs, _) = engine.layout_frame(&frame, 1, selected).unwrap();
-                let text: String = glyphs.glyph_list().iter().filter_map(|g| match g {
-                    FrameGlyph::Char { char, .. } => Some(*char), _ => None,
-                }).collect();
-                (text, *glyphs.active_cursor().unwrap())
-            };
             let (letters, _) = draw(page.clone());
             let (shown, cursor) = draw(tiled);
-            assert_eq!(letters.len() == n, width >= 12 * super::small(n));
+            assert_eq!(letters.len() == n, width >= exact, "{letters:?} at {width} of {exact}px");
             if letters.len() == n { assert_eq!(shown, letters); }
             else { assert!(shown.ends_with('…')); }
             assert!(cursor.width > 0.0 && cursor.x + cursor.width <= right);

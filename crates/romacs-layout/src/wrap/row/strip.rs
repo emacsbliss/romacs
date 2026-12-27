@@ -71,7 +71,10 @@ impl Walk<'_> {
             pen.state.at = self.tile_hit(strip, &grid, goal)?;
             return Ok(Walked::At(pen));
         }
-        let mut bands = self.bands(strip, &grid, ask.point.or(ask.until))?;
+        // A cursor probe needs the band heights but never publishes a
+        // new copy of the strip's glyphs. Keep those on the cached row.
+        let keep = ask.keep_stops || ask.ops.is_some();
+        let mut bands = self.bands(strip, &grid, ask.point.or(ask.until), keep)?;
         let mut y = f32::from(shape.pad.top);
         for height in &mut bands.heights { y += std::mem::replace(height, y); }
         let point = bands.point.map(|(i, p)| Pointed { offset: p.offset + bands.heights[i], ..p });
@@ -94,10 +97,10 @@ impl Walk<'_> {
         Ok(Walked::Row { row, next: None, point, started: Started::Row, unsettled: false })
     }
 
-    fn bands(&mut self, strip: &Strip, grid: &Grid, point: Option<usize>) -> Result<Bands, String> {
+    fn bands(&mut self, strip: &Strip, grid: &Grid, point: Option<usize>, keep: bool) -> Result<Bands, String> {
         let mut heights = vec![self.default_metrics().1; usize::from(grid.shape.rows)];
         let mut result = None;
-        let mut tiles = Vec::with_capacity(grid.shape.tiles.len());
+        let mut tiles = if keep { Vec::with_capacity(grid.shape.tiles.len()) } else { vec![] };
         let mut lines = strip.lines.iter();
         for (n, ranges) in grid.shape.tiles.iter().enumerate() {
             let mut tile = grid.tile(n, self.line.len());
@@ -114,10 +117,12 @@ impl Walk<'_> {
                     let eol = point == Some(self.line.len());
                     result = Some((i, tile.position(cursor, grid.outer, range.start, eol)));
                 }
-                move_bytes(&mut ops, range.start);
-                tile.rows.push((0.0, Arc::new(crate::frozen::freeze(&ops, self.line, 0).lasting())));
+                if keep {
+                    move_bytes(&mut ops, range.start);
+                    tile.rows.push((0.0, Arc::new(crate::frozen::freeze(&ops, self.line, 0).lasting())));
+                }
             }
-            tiles.push(tile);
+            if keep { tiles.push(tile); }
         }
         Ok(Bands { heights, point: result, tiles })
     }
@@ -128,6 +133,10 @@ impl Walk<'_> {
         let start = first(line);
         let mut walk = Walk { line, context, faces: self.faces, fonts: self.fonts.reborrow() };
         let from = walk.standing(&start, false);
+        // Before the last column a hit cannot depend on the marker.
+        if let Some(Goal::Window(x)) = ask.goal && x < context.width - mark {
+            return walk.row(&from, &start, ask);
+        }
         let trial = Ask { point: ask.point, ops: ask.ops.as_deref_mut(), ..Ask::default() };
         let result = walk.row(&from, &start, trial)?;
         if !matches!(&result, Walked::Row { row, .. } if row.truncated) {
@@ -149,7 +158,7 @@ impl Walk<'_> {
         let tile = grid.tile(n, self.line.len());
         let mut band = 0;
         if let Some(mut y) = y && tiles[n].len() > 1 {
-            for height in self.bands(strip, grid, None)?.heights {
+            for height in self.bands(strip, grid, None, false)?.heights {
                 if y < height || band + 1 == tiles[n].len() { break; }
                 y -= height;
                 band += 1;
