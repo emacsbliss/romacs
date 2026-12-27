@@ -186,7 +186,7 @@
 ;;   process filter, hence it produces partial results, they can be
 ;;   passed back by doing: (funcall UPDATE-FUNCTION RESULT t) and then
 ;;   do a (funcall UPDATE-FUNCTION RESULT nil) when all the results
-;;   have been computed.
+;;   have been computed.  On failure, pass an error string as RESULT.
 ;;
 ;;   To provide more backend specific functionality for `vc-dir'
 ;;   the following functions might be needed: `dir-extra-headers',
@@ -5720,25 +5720,20 @@ yourself with a function like `vc-file-tree-walk'."
   ;; without having to add a new VC backend function.
   ;; This function is in this file despite its `vc-dir-' prefix to avoid
   ;; having to load `vc-dir' just to get access to this simple wrapper.
-  (let ((morep t) results)
+  (let ((morep t) results failure)
     (with-temp-buffer
       (setq default-directory (expand-file-name directory))
       (vc-call-backend (or backend (vc-responsible-backend directory))
                        'dir-status-files default-directory files
                        (lambda (entries &optional more-to-come)
-                         (let (entry)
-                           (while (setq entry (pop entries))
-                             (unless (and (not files)
-                                          ;; In this case we shouldn't
-                                          ;; actually get any
-                                          ;; `up-to-date' or `ignored'
-                                          ;; entries back, but just in
-                                          ;; case, filter them.
-                                          (memq (cadr entry)
-                                                '(up-to-date ignored)))
+                         (if (stringp entries)
+                             (setq failure entries)
+                           (dolist (entry entries)
+                             (unless (and (not files) (memq (cadr entry) '(up-to-date ignored)))
                                (push entry results))))
                          (setq morep more-to-come)))
       (while morep (accept-process-output)))
+    (when failure (error "%s" failure))
     (nreverse results)))
 
 ;;;###autoload
@@ -5790,14 +5785,15 @@ other working tree: such commands always prompt."
   :version "32.1")
 
 (defun vc--prompt-other-working-tree
-    (backend prompt &optional allow-current)
+    (backend prompt &optional allow-current exclude)
   "Invoke `project-prompter' to choose another working tree.
 BACKEND is the VC backend.
 PROMPT is the prompt string for `project-prompter'.
 If ALLOW-CURRENT is non-nil, allow selecting the current working tree.
+Omit EXCLUDE, a directory name, from the other trees.
 Respects `vc-quick-select-current-working-tree', which see."
   (require 'project)
-  (let* ((trees (vc-call-backend backend 'known-other-working-trees))
+  (let* ((trees (remove exclude (vc-call-backend backend 'known-other-working-trees)))
          (cur (or (project-current nil (vc-root-dir backend))
                   (error "No current project")))
          (root (project-root cur)))
@@ -5877,8 +5873,16 @@ BACKEND is the VC backend."
   (interactive
    (let ((backend (vc-responsible-backend default-directory)))
      (list backend
-           (vc--prompt-other-working-tree backend "Delete working tree"
-                                          'allow-current))))
+           (vc--prompt-other-working-tree
+            backend "Delete working tree" (not (eq backend 'Git))
+            (when (eq backend 'Git)
+              (abbreviate-file-name (vc-call-backend backend 'review-main-root (vc-root-dir backend))))))))
+  (if (eq backend 'Git)
+      (vc-call-backend backend 'delete-working-tree directory)
+    (vc--delete-working-tree backend directory)))
+
+(defun vc--delete-working-tree (backend directory)
+  "Confirm and delete DIRECTORY for a synchronous BACKEND."
   (let* ((delete-this (file-in-directory-p default-directory directory))
          (directory (expand-file-name directory))
          (default-directory
@@ -5888,25 +5892,16 @@ BACKEND is the VC backend."
                   (user-error "No other working trees"))
             default-directory))
          (status (vc-dir-status-files directory nil backend)))
-
-    ;; We could consider not prompting here, thus always failing when
-    ;; there is uncommitted work, and requiring the user to review and
-    ;; revert the uncommitted changes before invoking this command again.
-    ;; But other working trees are often created as throwaways to quickly
-    ;; test some changes, so it is more useful to offer to recursively
-    ;; delete them on the user's behalf.
     (when (and status
                (not (yes-or-no-p (format "\
 %s contains uncommitted work.  Continue to recursively delete it?" directory))))
       (user-error "Aborted due to uncommitted work in %s" directory))
-    ;; Extra prompt to avoid a surprise after accidentally typing 'RET'.
     (when (and (not status) delete-this
                (not (yes-or-no-p (format "Really delete working tree %s?"
                                          directory))))
       (user-error "Aborted"))
-
-    (project-forget-project directory)
     (vc-call-backend backend 'delete-working-tree directory)
+    (project-forget-project directory)
     (when delete-this
       (bury-buffer)
       (while (string-prefix-p directory default-directory)

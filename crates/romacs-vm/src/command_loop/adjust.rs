@@ -21,8 +21,8 @@ struct Hidden {
 impl Hidden {
     /// Entering from outside stops at the near edge. Once there, cross
     /// the run, taking one visible step if both edges look the same.
-    fn landing(&self, [point, low, high]: [i64; 3], old: i64, modified: bool,
-               mut inherits: impl FnMut(i64) -> R<bool>) -> R<i64> {
+    fn landing(&self, cx: &mut Leaf<'_>, window: Value, [point, low, high]: [i64; 3],
+               old: i64, modified: bool) -> R<i64> {
         let (start, end) = (self.start, self.end);
         let forward = point > old;
         let (near, far) = if forward { (start, end) } else { (end, start) };
@@ -36,9 +36,18 @@ impl Hidden {
         if modified || self.ellipsis { return Ok(edge); }
         if edge == far {
             if old != near { return Ok(far); }
-            return Ok(if forward { (end + 1).min(high) } else { (start - 1).max(low) });
+            // A fold can contain newlines. Only the extra visible step
+            // must stay on the line where the command landed.
+            let step = if forward { (end + 1).min(high) } else { (start - 1).max(low) };
+            let ch = cx.character_after(position(far.min(step))?)?;
+            return Ok(if ch.integer_value() == Some(i64::from(b'\n')) { far } else { step });
         }
         // Prefer the edge where inserted text would be visible.
+        let key = cx.known_symbol(Known::Invisible);
+        let mut inherits = |p| -> R<bool> {
+            let prop = cx.get_pos_property(position(p)?, key, window)?;
+            Ok(prop != Value::NIL && cx.invisible_kind(prop)? != 0)
+        };
         Ok(if inherits(near)? && !inherits(far)? { far } else { near })
     }
 }
@@ -69,10 +78,7 @@ pub(super) fn after_command(cx: &mut Leaf<'_>, buffer: Value, tick: Value, old: 
     let spec = cx.vm_mut().get_char_property_values(position(run.start)?, display, window).map_err(Fault::Error)?;
     if cx.display_replaces(spec) { return Ok(()); }
     let modified = step::modified_tick(cx.vm_mut())? != tick;
-    let target = run.landing(positions, old, modified, |p| {
-        let prop = cx.get_pos_property(position(p)?, key, window)?;
-        Ok(prop != Value::NIL && cx.invisible_kind(prop)? != 0)
-    })?;
+    let target = run.landing(cx, window, positions, old, modified)?;
     if target != point { cx.goto_char_position(target)?; }
     Ok(())
 }

@@ -196,6 +196,29 @@ impl Vm {
         }
         out.push_str("]}");
     }
+    /// Parked writers can be absent from the stack. Show their claims by
+    /// native id only, without looking up buffer names, symbols or paths.
+    fn inspect_claim_waits(&self, out: &mut String) {
+        use romacs_core::ClaimKey;
+        const LIMIT: usize = 16;
+        let waits = self.turn_claims.wait_edges();
+        if waits.len() == 0 { return; }
+        let truncated = waits.len() > LIMIT;
+        out.push_str(r#","claim_waits":{"edges":["#);
+        for (i, (waiter, key, holder)) in waits.take(LIMIT).enumerate() {
+            if i > 0 { out.push(','); }
+            let _ = write!(out, r#"{{"waiter":{},"holder":{},"key":{{"#, waiter.0, holder.0);
+            let _ = match key {
+                ClaimKey::Buffer(id) => write!(out, r#""buffer":{}"#, id.0),
+                ClaimKey::Feature(slot) => write!(out, r#""feature":{slot}"#),
+                ClaimKey::File(id) => write!(out, r#""file":{id}"#),
+                ClaimKey::Output { device, inode } => write!(out, r#""output":{{"device":{device},"inode":{inode}}}"#),
+            };
+            out.push_str("}}");
+        }
+        let _ = write!(out, r#"],"truncated":{truncated}}}"#);
+    }
+
     /// The call stack as JSON, innermost frame first.
     pub(crate) fn inspect_snapshot(&self) -> String {
         let mut out = String::from(r#"{"frames":["#);
@@ -213,6 +236,7 @@ impl Vm {
             out.push_str(r#","buffer":"#);
             string(&mut out, name.as_bytes());
         }
+        self.inspect_claim_waits(&mut out);
         out.push('}');
         out
     }

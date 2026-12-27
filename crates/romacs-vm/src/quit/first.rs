@@ -103,11 +103,12 @@ impl QuitSignal {
 impl Vm {
     /// The presses to act on now, taken by TAKE: those the host counted, else
     /// a first one that has waited its time. Either way none ends a second call,
-    /// and the next one in this call counts at once.
+    /// and the next one in this call counts at once. One counted since TAKE
+    /// waits for the next look, or it would end this call and the next.
     pub(crate) fn take_presses(&mut self, take: fn(&QuitSignal) -> u32) -> u32 {
         let signal = &self.mutator.quit;
         let taken = take(signal);
-        let presses = if taken == 0 && self.quit_variables()[1] == Value::NIL && signal.quits() { 1 } else { taken };
+        let presses = if taken == 0 && self.quit_variables()[1] == Value::NIL && signal.ripe(signal.poll_word()) { 1 } else { taken };
         if presses != 0 && signal.poll_word() & FIRST != 0 { signal.word.fetch_and(!(FIRST | DEFER_FIRST_QUIT), Ordering::AcqRel); }
         presses
     }

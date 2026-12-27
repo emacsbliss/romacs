@@ -800,18 +800,18 @@ come from the backend as the prompt shows, hold it."
           (should (string-match-p "b land or drop .*\\] next to review" (vc-change--hints)))
           (goto-char (romacs-section-start (car (romacs-sections-roots))))
           (vc-change-toggle-reviewed)
-          ;; Declined: nothing moves; the question counted the unreviewed.
           (vc-ops-tests--do nil #'vc-review-change-land)
           (should (string-match-p "Land 2 commits of feat into main, 1 of its 2 files unreviewed"
                                   (car vc-ops-tests--questions)))
           (should-not (equal (vc-ops-tests--head root) (vc-ops-tests--head tree)))
-          ;; The work moved on since the view listed it: refused.
           (vc-ops-tests--commit tree "d.txt" "d\n" "feature d")
           (vc-ops-tests--reviewing root)
           (should-error (vc-review-change-land) :type 'user-error)
           (vc-change-refresh)
           (let ((deadline (+ (float-time) 20)))
             (while (and (vc-change-busy-p) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+          (should-error (vc-review-change-land) :type 'user-error)
+          (should (eq view (vc-ops-tests--open-row list (list 'worktree tree))))
           (should-not (vc-ops-tests--do t #'vc-review-change-land))
           (should (string-match-p "2 of its 3 files unreviewed" (car vc-ops-tests--questions)))
           (should (equal (vc-ops-tests--head root) (vc-ops-tests--head tree))))))))
@@ -993,7 +993,7 @@ then show where the trunk is and may land."
         (with-current-buffer next
           (should vc-review-change-mode)
           (should-not (equal (plist-get vc-review--origin :id) first-id))
-          (should (equal (vc-change-target vc-change--change) (if (equal first-id (list 'worktree one)) "second" "first"))))
+          (should (equal (vc-change-target vc-change--change) (vc-ops-tests--head (if (equal first-id (list 'worktree one)) two one)))))
         (with-current-buffer list
           (should (equal (plist-get (romacs-list-row) :id) (plist-get (buffer-local-value 'vc-review--origin next) :id))))))))
 

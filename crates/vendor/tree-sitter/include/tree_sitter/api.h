@@ -91,6 +91,8 @@ typedef struct TSParseState {
   bool has_error;
   // The text is read to its end; the parser only balances its finished tree.
   bool balancing;
+  // The parser began again at the start of the text, to reuse no repetition.
+  bool again;
 } TSParseState;
 
 typedef struct TSParseOptions {

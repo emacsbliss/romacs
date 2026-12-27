@@ -34,8 +34,8 @@
 ;;
 ;; A turn is a list of entries, the first first:
 ;;
-;;   (says ID TEXT . COMMENTARY)  words, COMMENTARY when their harness marks
-;;                                them as said between calls
+;;   (says ID TEXT . PHASE)       words marked final, commentary (also t)
+;;                                or unmarked (nil)
 ;;   (asks)                       the user wrote while the turn went on
 ;;   (wakes)                      another session reported to it
 ;;   (waits)                      a question or a plan, the user's to answer
@@ -103,7 +103,7 @@ Words of any other language are never known for one."
 
 (defun romacs-agent-log-replies--commentary-p (says)
   "Whether the harness of SAYS marks it as said between calls."
-  (nthcdr 3 says))
+  (memq (nthcdr 3 says) '(commentary t)))
 
 (defun romacs-agent-log-replies--substantive-p (says)
   "Whether SAYS is long enough for an answer, and reads as one."
@@ -161,7 +161,7 @@ not among them unless another reason keeps them."
           ('says
            ;; What is said first after the user wrote answers them, however
            ;; its harness marks it.
-           (when asked (puthash (cadr entry) t kept))
+           (when (or asked (eq (nthcdr 3 entry) 'final)) (puthash (cadr entry) t kept))
            (setq asked nil last (cons entry before))
            (when (> (length (romacs-agent-log-replies--text entry)) romacs-agent-log-replies--long) (keep entry)))
           ('waits (keep (romacs-agent-log-replies--waited-on before)))

@@ -11,6 +11,7 @@
 //! signals `(end-of-file "Error reading from stdin")` with none.
 use crate::brand::{Gc, Mx};
 use crate::gc::RootFrame;
+use crate::known::Known;
 use crate::loader::Out;
 use crate::{CommandEvent, Result, Value, Vm, quit, threaded};
 
@@ -238,6 +239,8 @@ impl crate::ui::Ui {
     }
 }
 
+enum RedisplayWork { None, Elsewhere, Selected }
+
 impl Vm {
     /// Whether the host has a key press queued (`HostInput::key_pending`).
     pub fn host_key_pending(&mut self) -> bool {
@@ -254,8 +257,8 @@ impl Vm {
 
     /// `prepare_menu_bars`'s call of `pre-redisplay-function`, with the windows
     /// to redisplay. Lisp runs only when it would do something: never for
-    /// nil or `ignore`, nor for `simple.el`'s default while no window's
-    /// buffer has work on `pre-redisplay-functions`. Whether Lisp ran.
+    /// nil or `ignore`, nor for `simple.el`'s default while no window
+    /// it would visit has work on `pre-redisplay-functions`. Whether Lisp ran.
     pub(crate) fn run_pre_redisplay(&mut self) -> Result<bool> {
         self.recall_set_aside();
         let Some(windows) = self.pre_redisplay_call()? else { return Ok(false) };
@@ -266,28 +269,49 @@ impl Vm {
     /// The windows argument `romacs--pre-redisplay` takes now, when it has
     /// anything to do.
     pub(crate) fn pre_redisplay_call(&mut self) -> Result<Option<Value>> {
-        let slot = self.known_slot(crate::known::Known::PreRedisplayFunction);
+        let slot = self.known_slot(Known::PreRedisplayFunction);
         let function = self.variable_value(slot)?;
-        if matches!(function, Value::NIL | Value::UNBOUND) || function == self.known_symbol(crate::known::Known::Ignore) { return Ok(None); }
-        if function == self.known_symbol(crate::known::Known::RunPreRedisplayFunctions) && !self.pre_redisplay_has_work()? { return Ok(None); }
-        self.pre_redisplay_windows().map(Some)
+        if matches!(function, Value::NIL | Value::UNBOUND) || function == self.known_symbol(Known::Ignore) { return Ok(None); }
+        if function != self.known_symbol(Known::RunPreRedisplayFunctions) || !self.stock_redisplay_function(Known::RunPreRedisplayFunctions) {
+            return self.pre_redisplay_windows().map(Some);
+        }
+        // A nil argument sends simple.el to the selected window alone.
+        // When nobody has work, avoid building the argument altogether.
+        match self.pre_redisplay_work()? {
+            RedisplayWork::None => Ok(None),
+            RedisplayWork::Selected => self.pre_redisplay_windows().map(Some),
+            RedisplayWork::Elsewhere => self.pre_redisplay_windows().map(|arg| (arg != Value::NIL).then_some(arg)),
+        }
     }
-    /// Whether `pre-redisplay-functions', in any shown buffer, holds more
+    /// Advice and redefinition replace the function cell. Compare with
+    /// simple.el's definition on both source boots and restored worlds.
+    fn stock_redisplay_function(&mut self, name: Known) -> bool {
+        let slot = self.known_slot(name);
+        let key = self.known_symbol(Known::PreRedisplayDefinition);
+        let cell = &self.slots[slot];
+        cell.function != Value::NIL && self.plist_lookup(cell.plist, key) == cell.function
+    }
+    /// Where `pre-redisplay-functions' in a shown buffer holds more
     /// than GNU's region overlay, which `romacs--native-region' leaves to
     /// the native highlight unless a package wraps it (rect.el). A window
-    /// whose region a wrapper drew keeps its highlight, overlays to remove
-    /// once the mark goes; the native one's answer is no overlay.
-    fn pre_redisplay_has_work(&mut self) -> Result<bool> {
-        let (hook, mark) = (self.known_slot(crate::known::Known::PreRedisplayFunctions), self.known_slot(crate::known::Known::MarkActive));
-        let (region, global) = (self.known_symbol(crate::known::Known::UpdateRegionHighlight), self.default_value(hook)?);
-        let highlight = self.known_slot(crate::known::Known::HighlightRegionFunction);
-        let native = self.variable_value(highlight)? == self.known_symbol(crate::known::Known::NativeRegion);
-        let (overlay, token) = (self.known_symbol(crate::known::Known::InternalRegionOverlay), self.known_symbol(crate::known::Known::NativeRegionToken));
+    /// whose region a wrapper drew needs cleanup when the mark goes
+    /// or when the native highlighter takes over again.
+    fn pre_redisplay_work(&mut self) -> Result<RedisplayWork> {
+        let (hook, mark) = (self.known_slot(Known::PreRedisplayFunctions), self.known_slot(Known::MarkActive));
+        let (region, global) = (self.known_symbol(Known::UpdateRegionHighlight), self.default_value(hook)?);
+        let stock_region = self.stock_redisplay_function(Known::UpdateRegionHighlight);
+        let highlight = self.known_slot(Known::HighlightRegionFunction);
+        let native = self.variable_value(highlight)? == self.known_symbol(Known::NativeRegion);
+        let (overlay, token) = (self.known_symbol(Known::InternalRegionOverlay), self.known_symbol(Known::NativeRegionToken));
         let saved = self.buffer_cell();
-        let mut work = false;
+        let mut work = RedisplayWork::None;
         for window in self.displayed_windows() {
             let w = self.window(window)?;
-            let (buffer, shown) = (w.buffer, w.parameter(overlay).is_some_and(|v| v != Value::NIL && v != token));
+            let buffer = w.buffer;
+            // A deleted overlay can linger in the parameter. Other wrappers
+            // keep their own state there (rect.el keeps a list).
+            let shown = w.parameter(overlay).is_some_and(|v| v != Value::NIL && v != token
+                && !matches!(self.object(v), Ok(crate::data::Object::Overlay(o)) if o.buffer == Value::NIL));
             self.set_buffer_cell(buffer);
             let (value, marked) = (self.variable_value(hook), self.variable_value(mark));
             self.set_buffer_cell(saved);
@@ -295,11 +319,14 @@ impl Vm {
             let functions = |vm: &Self, list: Value| vm.list_values(list).unwrap_or_else(|_| vec![list]);
             let mut members = functions(self, value);
             if members.contains(&Value::TRUE) { members.extend(functions(self, global)); }
-            work |= members.iter().any(|&f| match f {
+            if members.iter().any(|&f| match f {
                 Value::NIL | Value::TRUE | Value::UNBOUND => false,
-                f if f == region => !native && (marked || shown),
+                f if f == region && stock_region => shown || (!native && marked),
                 _ => true,
-            });
+            }) {
+                if window == self.selected_window_value()? { return Ok(RedisplayWork::Selected); }
+                work = RedisplayWork::Elsewhere;
+            }
         }
         Ok(work)
     }

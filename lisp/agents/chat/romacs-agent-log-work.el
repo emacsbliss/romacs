@@ -59,7 +59,7 @@
   (next nil :documentation "The item after it, nil for the last.")
   (waits nil :documentation "Whether it is a question or a plan, the user's to answer.")
   (ask nil :documentation "The id of the request it is, or nil.")
-  (commentary nil :documentation "Whether its harness marks it as said between calls.")
+  (phase nil :documentation "The harness's mark on its words: `commentary', `final' or nil.")
   (message nil :documentation "The id of the message it is words of, if its harness says one.")
   (calls 0 :documentation "How many calls were made since the one before it of `talk'.")
   (text nil :documentation "Its first words, once it is over."))
@@ -84,7 +84,8 @@
   (inputs nil :documentation "What each call that has not ended was given, by its id.")
   (unseen nil :documentation "Each call that ended and did not begin here: (ID ITEM EVENT), its row and its end.")
   (tally (romacs-agent-log-tally-make) :documentation "What came of it.")
-  (facts nil :documentation "What its line says at the right, once it is over.")
+  (facts nil :documentation "The opening clock or what its end says instead.")
+  (done nil :documentation "For a cut turn, the completion's location and whether it supplied the heading.")
   (folds nil :documentation "Whether it has work to show or hide.")
   (open nil :documentation "Whether its work shows: t, or `read' while a reader keeps it as it was.")
   (hides nil :documentation "The overlays that hide the rest."))
@@ -121,8 +122,7 @@ that goes on is seen to once, after them."
               'mouse-face 'highlight 'pointer 'hand))
 
 (defun romacs-agent-log-work--heading (work)
-  "What WORK's line says: how many calls and, while it goes on, the lines
-they changed; how long it took once it is over."
+  "Show WORK's calls and changes while live, then its timing."
   (let ((live (not (romacs-agent-log-work-end work))) (steps (romacs-agent-log-work-steps work)))
     (concat (when (romacs-agent-log-work-folds work)
               (concat (propertize (if (or live (romacs-agent-log-work-open work)) "▾ " "▸ ") 'face 'romacs-ui-rule-label)
@@ -150,19 +150,19 @@ they changed; how long it took once it is over."
     (add-text-properties 0 1 '(romacs-agent-log-entry work) line)
     (propertize line 'romacs-agent-log-work work)))
 
-(defun romacs-agent-log-work--begin ()
-  "Begin a turn at the transcript's end, over the prompts shown ahead: they
-were sent while it goes on."
+(defun romacs-agent-log-work--begin (event)
+  "Begin EVENT's turn above any prompts shown ahead."
   (romacs-agent-log--close-stream)
   (if (seq-some #'romacs-agent-log-ahead-start romacs-agent-log--drawn-ahead)
-      (romacs-agent-log-ahead-over (romacs-agent-log-work--begin-at-end))
-    (romacs-agent-log-work--begin-at-end)))
+      (romacs-agent-log-ahead-over (romacs-agent-log-work--begin-at-end event))
+    (romacs-agent-log-work--begin-at-end event)))
 
-(defun romacs-agent-log-work--begin-at-end ()
-  "Put the line of a turn that begins, and have it be the one under way."
+(defun romacs-agent-log-work--begin-at-end (event)
+  "Put EVENT's turn heading at the end of the transcript."
   (romacs-agent-log--apart)
   (let ((work (romacs-agent-log-work--make :head (copy-marker romacs-agent-log--end) :cut (not romacs-agent-log-work--led)
-                                           :leads romacs-agent-log-work--loose)))
+                                           :leads romacs-agent-log-work--loose
+                                           :facts (when-let* ((time (plist-get event :time))) (format-time-string "%H:%M" time)))))
     (romacs-agent-log--put (concat (romacs-agent-log-work--line work) "\n" (propertize "\n" 'romacs-agent-decor t)))
     (setq romacs-agent-log-work--now work romacs-agent-log-work--led t romacs-agent-log-work--loose nil)))
 
@@ -254,7 +254,7 @@ calls between two it reads no more than whether there was one, or more."
       (let* ((item (pop talk)) (text (romacs-agent-log-item-text item)))
         (pcase (romacs-agent-log-item-kind item)
           ('text (when says (cl-decf says))
-                 (when text (push `(says ,item ,text . ,(romacs-agent-log-item-commentary item)) entries)))
+                 (when text (push `(says ,item ,text . ,(romacs-agent-log-item-phase item)) entries)))
           ('prompt (push '(asks) entries))
           ('arrival (push '(wakes) entries))
           (_ (push '(waits) entries)))
@@ -450,10 +450,11 @@ before, until something says otherwise."
           ((eq type 'arrival) (setq romacs-agent-log-work--led t romacs-agent-log-work--loose nil))
           ((pcase type
              ('input t)
+             ('done (or midway (plist-get event :interrupted)))
              ((or 'delta 'thinking) (not (string-blank-p (or (plist-get event :text) ""))))
              ('tool (or midway (eq (plist-get event :state) 'started)))
-             ((or 'done 'steps 'plan 'approval 'answered 'attributed 'error) midway))
-           (romacs-agent-log-work--begin)))))
+             ((or 'steps 'plan 'approval 'answered 'attributed 'error) midway))
+           (romacs-agent-log-work--begin event)))))
 
 (defun romacs-agent-log-work-came (event call)
   "Take in EVENT, just drawn: what it did to its turn.  CALL is the open
@@ -464,9 +465,8 @@ call it is of, as before it was drawn, or nil."
       ;; Whatever went on is over.
       (setq romacs-agent-log-work--led t romacs-agent-log-work--loose nil))
     (when-let* ((work romacs-agent-log-work--now) (type))
-      (when (and (eq type 'delta) (romacs-agent-log-work-items work))
-        (setf (romacs-agent-log-item-message (car (romacs-agent-log-work-items work))) (plist-get event :message)))
-      (when (and (eq type 'message-end) (plist-get event :commentary)) (romacs-agent-log-work--mark-commentary work))
+      (when (and (memq type '(delta message-end)) (not (romacs-agent-log--block (plist-get event :parent))))
+        (romacs-agent-log-work--message work event))
       (cond ((eq type 'done) (romacs-agent-log-work--done work event))
             ((eq type 'exit) (romacs-agent-log-work--close))
             (romacs-agent-log-work--at-once)
@@ -518,20 +518,27 @@ subagent's in that of its own call, whichever turn goes on."
           (romacs-agent-log-work--retell work)
           (romacs-agent-log-work--lay-out work))))))
 
-(defun romacs-agent-log-work--mark-commentary (work)
-  "The harness marks what WORK said last as said between calls."
-  (when-let* ((says (romacs-agent-log-work-said work)) ((eq (romacs-agent-log-item-kind says) 'text)))
-    (setf (romacs-agent-log-item-commentary says) t)))
+(defun romacs-agent-log-work--message (work event)
+  "Record the identity and phase of WORK's root text from EVENT."
+  (when-let* ((item (romacs-agent-log-work-said work)) ((eq (romacs-agent-log-item-kind item) 'text)))
+    (let ((id (plist-get event :message)) (known (romacs-agent-log-item-message item)))
+      (if (eq (plist-get event :type) 'delta)
+          (unless known (setf (romacs-agent-log-item-message item) id))
+        (when (equal id known)
+          (cond ((plist-get event :final) (setf (romacs-agent-log-item-phase item) 'final))
+                ((plist-get event :commentary) (setf (romacs-agent-log-item-phase item) 'commentary))))))))
 
 (defun romacs-agent-log-work-tells-end-p (event)
-  "Whether the turn under way says EVENT, its end, on its own line: how long
-it took.  Why it went wrong is said where it did."
+  "Whether EVENT belongs in the turn heading.  Errors stay by the failure."
   (and romacs-agent-log-work--now
-       (not (or (plist-get event :interrupted) (plist-get event :error) (plist-get event :reason)))))
+       (if (plist-get event :interrupted)
+           (member (plist-get event :reason) '("Interrupted" "interrupted"))
+         (not (or (plist-get event :error) (plist-get event :reason))))))
 
 (defun romacs-agent-log-work--facts (event)
   "What a turn's line says of EVENT, its end; its cost on hover."
-  (let ((facts (string-join (delq nil (list (when-let* ((seconds (plist-get event :duration))) (romacs-duration seconds))
+  (let ((facts (string-join (delq nil (list (and (plist-get event :interrupted) "Interrupted")
+                                            (when-let* ((seconds (plist-get event :duration))) (romacs-duration seconds))
                                             (when-let* ((time (plist-get event :time))) (format-time-string "%H:%M" time))))
                             " · ")))
     (if-let* ((cost (plist-get event :cost))) (propertize facts 'help-echo (format "Reported cost so far $%.2f." cost)) facts)))
@@ -549,7 +556,10 @@ it took.  Why it went wrong is said where it did."
       (romacs-agent-log--put (romacs-agent-log-work--outcome rows event))
       (romacs-agent-log-fit--range (cons at romacs-agent-log--end) (romacs-agent-log-fit-known-width)))
     (romacs-agent-log--put "\n"))
-  (when (romacs-agent-log-work-tells-end-p event) (setf (romacs-agent-log-work-facts work) (romacs-agent-log-work--facts event)))
+  (let ((heading (romacs-agent-log-work-tells-end-p event)))
+    (when (romacs-agent-log-work-cut work)
+      (setf (romacs-agent-log-work-done work) (list :seq (plist-get event :seq) :at (plist-get event :at) :heading heading)))
+    (when heading (setf (romacs-agent-log-work-facts work) (romacs-agent-log-work--facts event))))
   (romacs-agent-log-work--close))
 
 (defun romacs-agent-log-work--close ()
@@ -585,7 +595,7 @@ it took.  Why it went wrong is said where it did."
     (set-marker (romacs-agent-log-item-start item) nil))
   (setf (romacs-agent-log-work-cut work) nil (romacs-agent-log-work-leads work) nil (romacs-agent-log-work-unseen work) nil
         (romacs-agent-log-work-items work) nil (romacs-agent-log-work-stands work) nil (romacs-agent-log-work-talk work) nil
-        (romacs-agent-log-work-said work) nil (romacs-agent-log-work-kept work) nil))
+        (romacs-agent-log-work-said work) nil (romacs-agent-log-work-kept work) nil (romacs-agent-log-work-done work) nil))
 
 (defun romacs-agent-log-work--fell (work)
   "WORK was folded: keep the end down in the windows that follow it."
@@ -700,6 +710,8 @@ the chat's first turn or nil, and what is before any."
     (romacs-agent-log-work--join-text above under halved)
     (when halved (romacs-agent-log-work--join-words above under halved)))
   (romacs-agent-log-work--join-calls above under)
+  (unless (plist-get (romacs-agent-log-work-done under) :heading)
+    (setf (romacs-agent-log-work-facts under) (romacs-agent-log-work-facts above)))
   (let ((tally (romacs-agent-log-work-tally under))
         (items (append (romacs-agent-log-work-items under) (romacs-agent-log-work-leads under) (romacs-agent-log-work-items above))))
     (setf (romacs-agent-log-work-head under) (romacs-agent-log-work-head above)
@@ -710,10 +722,9 @@ the chat's first turn or nil, and what is before any."
           (romacs-agent-log-work-calls under) 0 (romacs-agent-log-work-steps under) 0)
     (dolist (item (nreverse items)) (romacs-agent-log-work--add under item))
     (let ((more (romacs-agent-log-tally-join (romacs-agent-log-work-tally above) tally)) (end (romacs-agent-log-work-end under)))
-      (cond (end (when more (romacs-agent-log-work--retell under))
-                 (romacs-agent-log-work--finish under (romacs-agent-log-work-end under)))
-            (t (setq romacs-agent-log-work--came 'words)
-               (romacs-agent-log-work--keep under)))))
+      (when-let* (more (done (romacs-agent-log-work-done under))) (romacs-agent-log-work--retell under done))
+      (if end (romacs-agent-log-work--finish under end)
+        (setq romacs-agent-log-work--came 'words) (romacs-agent-log-work--keep under))))
   (romacs-agent-log-work--lay-out under))
 
 (defun romacs-agent-log-work--halved (above under)
@@ -731,7 +742,7 @@ UNDER, is the rest."
     (cl-callf2 delq first (romacs-agent-log-work-items under))
     ;; Its words are read anew, whole.
     (setf (romacs-agent-log-item-text last) nil
-          (romacs-agent-log-item-commentary last) (romacs-agent-log-item-commentary first))))
+          (romacs-agent-log-item-phase last) (romacs-agent-log-item-phase first))))
 
 (defun romacs-agent-log-work--join-text (above under halved)
   "Take the line of UNDER off, and have what is under it follow ABOVE, which
@@ -740,12 +751,12 @@ it goes on in the middle of a message when HALVED."
     (save-excursion
       (goto-char (romacs-agent-log-work-head under))
       (delete-region (save-excursion (skip-chars-backward "\n") (1+ (point))) (pos-bol 3))
-      ;; Two rows stand close, all else apart.
+      ;; Two rows stand close.  The gap goes before UNDER, even if only its end remains.
       (let ((last (car (or (romacs-agent-log-work-leads under) (romacs-agent-log-work-items above)))))
         (unless (or halved
                     (and last (romacs-agent-log-work--row-p last)
                          (memq (get-text-property (point) 'romacs-agent-log-entry) romacs-agent-log-work--rows)))
-          (insert (romacs-agent-log--sealed "\n")))))))
+          (insert-before-markers (romacs-agent-log--sealed "\n")))))))
 
 (defun romacs-agent-log-work--join-calls (above under)
   "Count in ABOVE the calls that began in it and ended in UNDER, a row of
@@ -761,31 +772,27 @@ which each has in both; those that go on are UNDER's."
   (cl-callf append (romacs-agent-log-work-inputs under) (romacs-agent-log-work-inputs above))
   (cl-callf append (romacs-agent-log-work-unseen under) (romacs-agent-log-work-unseen above)))
 
-(defun romacs-agent-log-work--retell (work)
-  "Say anew what came of WORK, a turn that is over: more is known of it."
+(defun romacs-agent-log-work--retell (work &optional done)
+  "Redraw WORK's outcome at completion DONE as pages join, or after a late call."
   (let* ((told (seq-find (pcase-lambda (`(,start . ,_)) (eq (get-text-property start 'romacs-agent-log-entry) 'outcome))
                          (romacs-agent-log-work-shows work)))
          (rows (romacs-agent-log-tally-rows (romacs-agent-log-work-tally work) (expand-file-name default-directory))))
     (romacs-agent-log--writing
       (save-excursion
         (if told (progn (goto-char (car told)) (delete-region (point) (cadr told)))
-          (goto-char (romacs-agent-log-work--outcome-place work)))
+          (let ((end (romacs-agent-log-work-end work)))
+            (goto-char end)
+            (cond ((let ((romacs-agent-log--end end)) (romacs-agent-log--blank-p)) (backward-char))
+                  (done (romacs-agent-log--apart-at end)))
+            (insert (romacs-agent-log--sealed "\n"))))
         (let ((at (copy-marker (point))))
-          (insert (romacs-agent-log--sealed (romacs-agent-log-work--outcome rows nil)))
+          (insert (romacs-agent-log--sealed (romacs-agent-log-work--outcome rows done)))
           (romacs-agent-log-fit--range (cons at (point)) (romacs-agent-log-fit-known-width))
           (when (< (romacs-agent-log-work-end work) (point)) (set-marker (romacs-agent-log-work-end work) (point)))
           (cl-callf2 delq told (romacs-agent-log-work-shows work))
           (cl-callf append (romacs-agent-log-work-shows work) `((,at ,(point-marker) . t)))
           (when (and (not told) (romacs-agent-log-work-items work))
             (romacs-agent-log-work--add work (romacs-agent-log-work--item 'outcome at))))))))
-
-(defun romacs-agent-log-work--outcome-place (work)
-  "Make room at the end of WORK and return where what came of it goes:
-before the blank line there, if it ends in one."
-  (goto-char (romacs-agent-log-work-end work))
-  (when (and (eq (char-before) ?\n) (eq (char-before (1- (point))) ?\n)) (backward-char))
-  (insert (romacs-agent-log--sealed "\n"))
-  (point))
 
 (setq romacs-agent-log--entry-function #'romacs-agent-log-work--take)
 

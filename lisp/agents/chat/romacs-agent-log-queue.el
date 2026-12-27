@@ -149,7 +149,7 @@ most WIDTH columns wide; the empty string for none.  They are the
 harness's now: no key changes one."
   (mapconcat
    (lambda (text)
-     (let* ((mark (concat "  " (romacs-agent-glyph 'steer) " ")) (end " · queued")
+     (let* ((mark (concat (romacs-agent-glyph 'steer) " ")) (end " · queued")
             (room (max 1 (- width (string-width mark) (string-width end)))))
        (propertize (concat (propertize mark 'face 'romacs-agent-log-queued-mark)
                            (propertize (romacs-first-line text room)
@@ -171,7 +171,7 @@ anew when the messages are others, even ones that read the same."
       (setq romacs-agent-log--rows nil romacs-agent-log-queue--drawn (copy-sequence items)))
     ;; One column stays free: a row as wide as its window wraps.
     (concat (when-let* ((held (romacs-agent--held-messages romacs-agent-log--session)))
-              (romacs-agent-log-queue-held-rows held (1- (romacs-agent-log-fit-known-width))))
+              (concat "\n" (romacs-agent-log-queue-held-rows held (1- (romacs-agent-log-fit-known-width)))))
             (when items
               (romacs-agent-log-queue-rows items (1- (romacs-agent-log-fit-known-width)) romacs-agent-log-queue--editing))
             (romacs-agent-log-queue--resume-line

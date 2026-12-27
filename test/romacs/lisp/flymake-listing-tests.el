@@ -14,7 +14,7 @@
                              (flymake-make-diagnostic source beg end (if (cl-evenp (car place)) :warning :error)
                                                       (cdr place))))
                          places)))
-      (flymake--settle-looks diags)
+      (romacs-problems--settle-looks diags)
       (romacs-problems-publish 'tests diags))))
 
 (defun flymake-listing-tests--row () (buffer-substring-no-properties (pos-bol) (pos-eol)))
@@ -33,7 +33,7 @@ Those on 3 and 5 say the same."
                 source '((2 . "two") (3 . "same") (4 . "four") (5 . "same") (6 . "six")))
                (switch-to-buffer source)
                (flymake-show-buffer-diagnostics)
-               (setq listing (get-buffer (flymake--diagnostics-buffer-name))))
+               (setq listing (get-buffer (romacs-problems--list-name))))
              (select-window (get-buffer-window listing))
              ,@body)
          (when listing (kill-buffer listing))
@@ -79,11 +79,11 @@ were in the window; one that is gone leaves its line."
        (select-window (get-buffer-window source))
        (with-current-buffer listing (goto-char (point-min)))
        (save-excursion (goto-char (point-min)) (insert "above\n"))
-       (flymake--update-diagnostics-listings source)
+       (romacs-problems--refresh-lists source)
        (should (string-match-p "four" (row)))
        (should (= (top) 2))
        (flymake-listing-tests--find source '((2 . "two") (3 . "same") (6 . "six")))
-       (flymake--update-diagnostics-listings source)
+       (romacs-problems--refresh-lists source)
        (should (string-match-p "six" (row)))))))
 
 (ert-deftest flymake-listing-sorts-and-visits ()
@@ -112,10 +112,10 @@ were in the window; one that is gone leaves its line."
   (flymake-listing-tests--with
    (let* ((diags (with-current-buffer source (flymake-diagnostics)))
           (gone (seq-find (lambda (diag) (equal (flymake-diagnostic-message diag) "four")) diags)))
-     (delete-overlay (flymake--diag-overlay gone))
-     (setf (flymake--diag-beg gone) nil)
-     (cl-letf (((symbol-function 'flymake--diag-orig-beg) #'ignore))
-       (flymake--tabulated-setup-1 diags nil))
+     (delete-overlay (romacs-problem-overlay gone))
+     (setf (romacs-problem-beg gone) nil)
+     (setf (romacs-problem-given gone) nil)
+     (romacs-problems--rows diags nil)
      (dolist (key '(nil ("Line") ("Type")))
        (setq tabulated-list-sort-key key)
        (tabulated-list-print)
@@ -123,6 +123,17 @@ were in the window; one that is gone leaves its line."
      (goto-char (point-min))
      (search-forward "four")
      (should-error (flymake-show-diagnostic (point)) :type 'user-error))))
+
+(ert-deftest flymake-listing-previews-the-moved-mark ()
+  "Preview follows the same location the row shows after an edit."
+  (flymake-listing-tests--with
+   (with-current-buffer source (goto-char 1) (insert "above\n"))
+   (revert-buffer)
+   (goto-char (point-min))
+   (search-forward "four")
+   (flymake-show-diagnostic (point) t)
+   (with-current-buffer source
+     (should (= (line-number-at-pos (window-point (get-buffer-window source))) 5)))))
 
 (provide 'flymake-listing-tests)
 ;;; flymake-listing-tests.el ends here

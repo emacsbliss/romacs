@@ -1463,12 +1463,8 @@ PRESERVE-BUFFERS as in `eglot-shutdown', which see."
   (maphash (lambda (f s)
              (when (eq s server) (remhash f eglot--servers-by-xrefed-file)))
            eglot--servers-by-xrefed-file)
-  ;; Cleanup entries in 'flymake-list-only-diagnostics'
-  (setq flymake-list-only-diagnostics
-        (cl-delete-if
-         (lambda (x) (eq server
-                         (get-text-property 0 'eglot--server (car x))))
-         flymake-list-only-diagnostics))
+  (romacs-problems-remove-list-only
+   (lambda (file) (eq server (get-text-property 0 'eglot--server file))))
   ;; Cleanup progress reporters
   (maphash (lambda (_ r)
              (unless (eq (car r) 'eglot--mode-line-reporter )
@@ -3309,8 +3305,8 @@ uses it; didOpen then clears it and recomputes from the new
 
 (defun eglot--flymake-sniff-diagnostics (beg &optional end)
   "Like `flymake-diagnostics', but for Eglot-specific diagnostics."
-  (cl-loop for diag in (flymake-diagnostics beg end)
-           for data = (flymake-diagnostic-data diag)
+  (cl-loop for diag in (romacs-problems beg end)
+           for data = (romacs-problem-data diag)
            for lsp-diag = (alist-get 'eglot-lsp-diag data)
            for version = (alist-get 'eglot--doc-version data)
            when (and lsp-diag (or (null version)
@@ -3432,7 +3428,7 @@ pertaining to DIAG-SPEC."
            (setq end
                  (line-end-position
                   (1+ (plist-get (plist-get range :end) :line)))))))
-      (flymake-make-diagnostic
+      (romacs-problems-diagnostic
        (current-buffer) beg end
        (eglot--flymake-diag-type severity)
        (list source code message)
@@ -3488,7 +3484,7 @@ object.  The originator of this \"push\" is usually either regular
       (with-current-buffer buffer
         (if (and version (/= version eglot--docver))
             (cl-return-from eglot--flymake-handle-push))
-        (setf (alist-get path flymake-list-only-diagnostics nil t #'equal) nil)
+        (romacs-problems-set-list-only path nil)
         ;; if no explicit version received, assume it's current.
         (setq version eglot--docver)
         (funcall then diagnostics))
@@ -3498,16 +3494,14 @@ object.  The originator of this \"push\" is usually either regular
                (let* ((start (plist-get range :start))
                       (line (1+ (plist-get start :line)))
                       (char (1+ (plist-get start :character))))
-                 (flymake-make-diagnostic
+                 (romacs-problems-diagnostic
                   path (cons line char) nil
                   (eglot--flymake-diag-type severity)
                   (list source code message)
                   `((eglot-lsp-diag . ,diag-spec)))))
      into diags
      finally
-     (setf (alist-get (propertize path 'eglot--server server)
-                      flymake-list-only-diagnostics nil nil #'equal)
-           diags))))
+     (romacs-problems-set-list-only (propertize path 'eglot--server server) diags))))
 
 (cl-defun eglot--flymake-pull (&aux (server (eglot--current-server-or-lose))
                                     (origin (current-buffer)))
@@ -3580,15 +3574,15 @@ CELL is as `eglot--pulled-diagnostics' and `eglot--pushed-diagnostics'."
   "Push previously collected diagnostics to `eglot--flymake-report-fn'.
 If KEEP, knowingly push a dummy do-nothing update."
   ;; Maybe hack in diagnostics we previously may have saved in
-  ;; `flymake-list-only-diagnostics', pushed for this file before it was
+  ;; `romacs-problems-list-only', pushed for this file before it was
   ;; visited (github#1531).
   (when-let* ((hack (and (<= eglot--docver 0)
                          (null eglot--pushed-diagnostics)
                          (cdr (assoc (buffer-file-name)
-                                     flymake-list-only-diagnostics)))))
+                                     romacs-problems-list-only)))))
     (cl-loop
      for x in hack
-     collect (alist-get 'eglot-lsp-diag (flymake-diagnostic-data x)) into res
+     collect (alist-get 'eglot-lsp-diag (romacs-problem-data x)) into res
      finally (setq eglot--pushed-diagnostics `(,(vconcat res) ,eglot--docver))))
   (eglot--widening
    (if (and (null eglot--pulled-diagnostics) pushed-outdated-p)
@@ -4688,8 +4682,8 @@ the edit was attempted and optionally why not."
     (cond ((use-region-p) `(,(region-beginning) ,(region-end)))
           ((setq diags (eglot--flymake-sniff-diagnostics (point)))
            (cl-loop for d in diags
-                    minimizing (flymake-diagnostic-beg d) into beg
-                    maximizing (flymake-diagnostic-end d) into end
+                    minimizing (romacs-problem-beg d) into beg
+                    maximizing (romacs-problem-end d) into end
                     finally (cl-return (list beg end))))
           ((setq boftap (bounds-of-thing-at-point 'sexp))
            (list (car boftap) (cdr boftap)))
@@ -4703,7 +4697,7 @@ the edit was attempted and optionally why not."
         :context
         `(:diagnostics
           [,@(mapcar (lambda (x)
-                       (alist-get 'eglot-lsp-diag (flymake-diagnostic-data x)))
+                       (alist-get 'eglot-lsp-diag (romacs-problem-data x)))
                      (eglot--flymake-sniff-diagnostics beg end))]
           ,@(when only `(:only [,only]))
           ,@(when triggerKind `(:triggerKind ,triggerKind)))))

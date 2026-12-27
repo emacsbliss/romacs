@@ -18,10 +18,12 @@ usage: python_tests.py [--root DIR] [--jobs N] [--report FILE] [FILE ...]
 """
 import argparse
 import concurrent.futures
+from functools import cache
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -80,21 +82,45 @@ class Row(NamedTuple):
     why: str | None = None  # Why the file, or the rest of it, has no verdict.
 
 
-def test_files(root):
-    """The tracked unittest files under ROOT, as root-relative paths."""
-    listed = [os.fsdecode(name) for name in
-              subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z']).split(b'\0')]
-    return sorted(path for path in listed
+def test_files(root, edits=()):
+    """Tracked unittest files, accounting for additions and deletions among EDITS."""
+    listed = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z']).split(b'\0')
+    return sorted(path for path in set(edits).union(map(os.fsdecode, listed))
                   if NAME.search(path) and not path.startswith(OUTSIDE)
+                  and (root / path).is_file()
                   and 'unittest' in (root / path).read_text(errors='replace'))
 
 
-def unowned(root, files):
+@cache
+def rust_lexer():
+    """Load this checkout's lexer even when an external caller loads this file by path."""
+    return runpy.run_path(str(Path(__file__).with_name('unsafe_census.py')))
+
+
+def runs_module(source, module):
+    """Match the Rust runners' literal .args arrays, never a comment or diagnostic."""
+    lexer = rust_lexer()
+    code, comments, _ = lexer['lex'](source)
+    text = lexer['blanked'](source, ((a, b) for a, b, _ in comments))
+    for call in re.finditer(r'\.args\s*\(\s*\[([\s,]*)\]\s*\)', code):
+        args = [arg.strip() for arg in text[slice(*call.span(1))].split(',')]
+        if '"-m"' in args:
+            tail = args[args.index('"-m"') + 1:]
+            if tail[:1] == ['"unittest"'] and f'"{module}"' in tail:
+                return True
+    return False
+
+
+def unowned(root, files, *, focused=False):
     """FILES no other runner owns; an ELSEWHERE entry whose file or runner
-    is gone, or whose runner does not name it, is an error."""
+    is gone, or whose runner does not name it, is an error. For a focused
+    request check only the owners of the named files."""
     for path, runner in ELSEWHERE.items():
+        if focused and path not in files:
+            continue
         runner_text = (root / runner).read_text() if (root / runner).is_file() else ''
-        if path not in files or Path(path).stem not in runner_text:
+        if (path not in files or not runs_module(runner_text, Path(path).stem)
+                or focused and 'unittest' not in (root / path).read_text(errors='replace')):
             raise ValueError(f'{path}: listed as run by {runner}, which does not run it')
     return [path for path in files if path not in ELSEWHERE]
 

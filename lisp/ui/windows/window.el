@@ -493,8 +493,9 @@ its buffer, `(setq-local romacs-measure 72)'."
   :local t
   :group 'windows)
 
-(defun window-measure-room (&optional window)
+(defun window-measure-room (&optional window measure)
   "Return the pixels `romacs-measure' leaves empty beside WINDOW's text.
+MEASURE is one to have in its place: what it would leave there.
 WINDOW must be a live window and defaults to the selected one.  Zero
 when its buffer has no measure, or the window is no wider than that or
 has another beside it.
@@ -502,9 +503,9 @@ Code that divides or resizes windows adds it to `window-body-width',
 which counts only the text."
   (setq window (window-normalize-window window t))
   (with-current-buffer (window-buffer window)
-    (if romacs-measure
+    (if-let* ((measure (or measure romacs-measure)))
         (- (let ((romacs-measure nil)) (window-body-width window t))
-           (window-body-width window t))
+           (let ((romacs-measure measure)) (window-body-width window t)))
       0)))
 
 (defcustom window-min-width 10

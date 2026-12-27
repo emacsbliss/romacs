@@ -1,6 +1,6 @@
 //! The bound against a grammar that parses `endless` for ever, upstream's of
 //! Kotlin, whose scanner ours corrects, and against the shipped ones.
-use super::native::{Chunk, Language, Parser, Source, Tree};
+use super::native::{Chunk, InputEdit, Language, Parser, Point, Source, Tree};
 use super::bound::Halt;
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
@@ -22,6 +22,17 @@ impl Source for Text {
     }
 }
 
+/// A parser of the grammar NAME.
+fn parser(name: &str) -> Parser {
+    let grammar = match name {
+        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
+        _ => romacs_grammars::BUNDLED.iter().find(|grammar| grammar.name == name).expect("a bundled grammar").language,
+    };
+    let mut parser = Parser::new();
+    assert!(parser.set_language(&Language::from_function(grammar)));
+    parser
+}
+
 /// How TEXT's parse in the grammar NAME ends, and the reads it took.
 fn parse(name: &str, text: String, wanted: &Weak<()>) -> (Result<bool, Halt>, usize) {
     let (end, reads) = tree(name, text, wanted);
@@ -29,12 +40,7 @@ fn parse(name: &str, text: String, wanted: &Weak<()>) -> (Result<bool, Halt>, us
 }
 /// The end of that parse itself.
 fn tree(name: &str, text: String, wanted: &Weak<()>) -> (Result<Option<Tree>, Halt>, usize) {
-    let grammar = match name {
-        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
-        _ => romacs_grammars::BUNDLED.iter().find(|grammar| grammar.name == name).expect("a bundled grammar").language,
-    };
-    let mut parser = Parser::new();
-    assert!(parser.set_language(&Language::from_function(grammar)));
+    let mut parser = parser(name);
     let text = Text { text, reads: Cell::new(0) };
     let end = parser.parse(None, &text, wanted);
     (end, text.reads.get())
@@ -113,4 +119,50 @@ fn a_view_given_up_is_not_tried_again() {
     assert_eq!(tries(&mut vm, 30, 90), 0, "scrolled");
     vm.eval_source("(insert \" \")").unwrap();
     assert_eq!(tries(&mut vm, 0, 60), 1, "edited");
+}
+
+/// TEXT with INSERTED at the byte AT, a line's start, and OLD, the tree of
+/// TEXT, edited to match.
+fn insert(text: &str, at: usize, inserted: &str, old: &Tree) -> (Text, Tree) {
+    let mut tree = old.duplicate();
+    let point = |text: &str| Point { row: text.matches('\n').count(), column: 0 };
+    let (start, text) = (point(&text[..at]), format!("{}{inserted}{}", &text[..at], &text[at..]));
+    let end = at + inserted.len();
+    tree.edit(&InputEdit {
+        start_byte: at, old_end_byte: at, new_end_byte: end,
+        start_position: start, old_end_position: start, new_end_position: point(&text[..end]),
+    });
+    (Text { text, reads: Cell::new(0) }, tree)
+}
+
+/// Bash can read `shift 2` as the command the assignments above it belong
+/// to. Whether it does rests on a comparison of all that comes before, so
+/// the lines pasted there are parsed, and then once more without reuse of
+/// repetitions. One budget counts both tries and stops either, the parser is
+/// fit for use after, and the tree that comes of it needs no first try.
+#[test]
+fn a_parse_that_begins_again_is_counted_and_stopped_as_one() {
+    let held = Arc::new(());
+    let wanted = Arc::downgrade(&held);
+    let mut parser = parser("bash");
+    let plain = "echo a\n".repeat(50);
+    let (text, pasted) = (format!("{plain}a=$1 b=$2\nshift 2\n{plain}"), "echo b\n".repeat(800));
+    let source = Text { text: text.clone(), reads: Cell::new(0) };
+    let old = parser.parse(None, &source, &wanted).unwrap().unwrap();
+    let mut paste = |text: &str, old: &Tree, mut budget: u32| {
+        let (source, edited) = insert(text, plain.len(), &pasted, old);
+        let end = parser.parse_within(&edited, &source, &mut budget);
+        let mut fresh = parser.parse(None, &source, &wanted).unwrap().unwrap();
+        end.map(|tree| {
+            let mut tree = tree.unwrap();
+            assert_eq!(tree.generation().root().sexp(), fresh.generation().root().sexp());
+            (tree.reparse_checks(), source.text, tree)
+        })
+    };
+    let (both, longer, tree) = paste(&text, &old, u32::MAX).unwrap();
+    let (once, ..) = paste(&longer, &tree, u32::MAX).unwrap();
+    assert!(once > 50 && both > once + 30, "{both} checks for two tries, {once} for one");
+    for budget in 0..both {
+        assert_eq!(paste(&text, &old, budget).err(), Some(Halt::Stopped), "after {budget} checks of {both}");
+    }
 }

@@ -147,6 +147,27 @@
   (org-tags-agenda-test--check-tags "* Task ::\n" nil t)
   (org-tags-agenda-test--check-tags "* Task ::empty::\n" '("" "empty") t))
 
+(ert-deftest org-tags-completion-across-batches ()
+  "Offer tags from every batch without moving point to each heading."
+  (require 'org-romacs-engine-map)
+  (with-temp-buffer
+    (dotimes (i 130) (insert (format "* Θέμα %d :tag%d:\n" i i)))
+    (org-mode)
+    (goto-char (point-min))
+    (let ((org-complete-tags-always-offer-all-agenda-tags nil)
+          (org-use-fast-tag-selection nil)
+          (org-last-tags-completion-table nil)
+          (visit (symbol-function 'org-romacs-engine--map-visit-node))
+          (visits 0))
+      (cl-letf (((symbol-function 'org-romacs-engine--map-visit-node)
+                 (lambda (&rest args) (cl-incf visits) (apply visit args)))
+                ((symbol-function 'completing-read-multiple)
+                 (lambda (_ choices &rest _) (throw 'tags choices))))
+        (let ((tags (catch 'tags (org-set-tags-command))))
+          (should (= (length tags) 130))
+          (should (assoc "tag129" tags))
+          (should (zerop visits)))))))
+
 (ert-deftest org-tags-native-map-narrowing-and-indirect-buffer ()
   "Verify `org-get-buffer-tags' on narrowed and narrowed indirect buffers."
   (org-tags-agenda-test--check-tags
@@ -401,6 +422,17 @@
              (let ((org-agenda-skip-scheduled-repeats-after-deadline t))
                (org-agenda-get-scheduled)))
      0 t)))
+
+(ert-deftest org-agenda-planning-prefix-edits-warning-time ()
+  "A prefix can shift the warning time after the drawer was read."
+  (with-temp-buffer
+    (insert "* Task\nSCHEDULED: <2035-06-05 Tue>\n:PROPERTIES:\n:Effort: 0:30\n:APPT_WARNTIME: 10\n:END:\n")
+    (org-mode)
+    (setq-local buffer-file-name (expand-file-name "planning.org" temporary-file-directory))
+    (let* ((date '(6 5 2035))
+           (org-prefix-format-compiled '(nil (progn (org-entry-put nil "Effort" "12:00") "")))
+           (item (car (org-agenda-get-scheduled))))
+      (should (equal (get-text-property 0 'warntime item) "10")))))
 
 (ert-deftest org-agenda-planning-windows-retain-org-date-semantics ()
   "Compare reordered dates, warning and delay cookies, and repeaters with Org."

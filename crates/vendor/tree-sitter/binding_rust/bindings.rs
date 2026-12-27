@@ -71,6 +71,7 @@ pub struct TSParseState {
     pub current_byte_offset: u32,
     pub has_error: bool,
     pub balancing: bool,
+    pub again: bool,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

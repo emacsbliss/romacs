@@ -34,8 +34,11 @@
 (require 'cl-lib)
 (require 'org)
 
+(declare-function romacs-org--clock-lines "org.rs" (config))
+(declare-function org-romacs-engine--config "org-romacs-engine"
+                  (&optional for-fontify pure-abbrevs parse-titles keep-deferred))
 (declare-function calendar-iso-to-absolute "cal-iso" (date))
-(declare-function notifications-notify "notifications" (&rest params))
+(autoload 'romacs-notify "romacs-notify")
 (declare-function org-element-property "org-element-ast" (property node))
 (declare-function org-element-contents-end "org-element" (node))
 (declare-function org-element-end "org-element" (node))
@@ -50,9 +53,6 @@
 (declare-function org-link-heading-search-string "ol" (&optional string))
 (declare-function org-link-make-string "ol" (link &optional description))
 (declare-function org-table-goto-line "org-table" (n))
-(declare-function dbus-list-activatable-names "dbus" (&optional bus))
-(declare-function dbus-call-method "dbus" (bus service path interface method &rest args))
-(declare-function dbus-get-property "dbus" (bus service path interface property))
 
 (defvar org-frame-title-format-backup nil)
 (defvar org-state)
@@ -286,7 +286,7 @@ also using the face `org-mode-line-clock-overrun'."
 
 (defcustom org-show-notification-timeout 3
   "Number of seconds to wait before closing Org notifications.
-This is applied to notifications sent with `notifications-notify' only,
+This is applied to notifications sent with `notify-send' only,
 not other mechanisms possibly set through `org-show-notification-handler'."
   :group 'org-clock
   :package-version '(Org . "9.4")
@@ -923,30 +923,17 @@ If PLAY-SOUND is non-nil, it overrides `org-clock-sound'."
   "Show notification.
 Use `org-show-notification-handler' if defined,
 use libnotify if available, or fall back on a message."
-  (ignore-errors (require 'notifications))
   (cond ((functionp org-show-notification-handler)
 	 (funcall org-show-notification-handler notification))
 	((stringp org-show-notification-handler)
 	 (start-process "emacs-timer-notification" nil
 			org-show-notification-handler notification))
-        ((fboundp 'ns-do-applescript)
-         (ns-do-applescript
-          (format "display notification \"%s\" with title \"Org mode notification\""
-                  (replace-regexp-in-string "\"" "#" notification))))
-	((fboundp 'notifications-notify)
-	 (notifications-notify
-	  :title "Org mode message"
-	  :body notification
-	  :timeout (* org-show-notification-timeout 1000)
-	  ;; FIXME how to link to the Org icon?
-	  ;; :app-icon "~/.emacs.d/icons/mail.png"
-	  :urgency 'low))
-	((executable-find "notify-send")
-	 (start-process "emacs-timer-notification" nil
-			"notify-send" notification))
-	;; Maybe the handler will send a message, so only use message as
-	;; a fall back option
-	(t (message "%s" notification))))
+        (t
+         (condition-case nil
+             (romacs-notify "Org mode message" notification
+                            (* org-show-notification-timeout 1000) 'low
+                            (lambda (_) (message "%s" notification)))
+           (error (message "%s" notification))))))
 
 (defun org-clock-play-sound (&optional clock-sound)
   "Play sound as configured by `org-clock-sound'.
@@ -1274,27 +1261,6 @@ If `only-dangling-p' is non-nil, only ask to resolve dangling
   "Return the current X11 idle time in seconds."
   (/ (string-to-number (shell-command-to-string org-clock-x11idle-program-name)) 1000))
 
-(defvar org-logind-dbus-session-path
-  (when (and (boundp 'dbus-runtime-version)
-             (require 'dbus nil t)
-             (member "org.freedesktop.login1" (dbus-list-activatable-names)))
-    (ignore-errors
-      (dbus-call-method
-       :system "org.freedesktop.login1"
-       "/org/freedesktop/login1"
-       "org.freedesktop.login1.Manager"
-       "GetSessionByPID" (emacs-pid))))
-  "D-Bus session path for the elogind interface.")
-
-(defun org-logind-user-idle-seconds ()
-  "Return the number of idle seconds for the user according to logind."
-  (- (float-time)
-     (/ (dbus-get-property
-         :system "org.freedesktop.login1"
-         org-logind-dbus-session-path
-         "org.freedesktop.login1.Session" "IdleSinceHint")
-        1e6)))
-
 (defun org-user-idle-seconds ()
   "Return the number of seconds the user has been idle for.
 This routine returns a floating point number."
@@ -1303,13 +1269,6 @@ This routine returns a floating point number."
     (org-mac-idle-seconds))
    ((and (eq window-system 'x) org-x11idle-exists-p)
     (org-x11-idle-seconds))
-   ((and
-     org-logind-dbus-session-path
-     (dbus-get-property
-      :system "org.freedesktop.login1"
-      org-logind-dbus-session-path
-      "org.freedesktop.login1.Session" "IdleHint"))
-    (org-logind-user-idle-seconds))
    (t
     (org-emacs-idle-seconds))))
 
@@ -2031,6 +1990,13 @@ With prefix arg SELECT, offer recently clocked tasks for selection."
     (org-clock-sum (car r) (cadr r)
 		   headline-filter (or propname :org-clock-minutes-custom))))
 
+(defun org-clock--sum-seconds (parts stamp fields)
+  "Encode local PARTS or the corresponding FIELDS of a Lisp STAMP."
+  (float-time
+   (org-encode-time
+    (or parts (append '(0) (mapcar (lambda (key) (org-element-property key stamp)) fields)
+                      '(nil -1 nil))))))
+
 ;;;###autoload
 (defun org-clock-sum (&optional tstart tend headline-filter propname)
   "Sum the times for each subtree.
@@ -2046,46 +2012,40 @@ PROPNAME lets you set a custom text property instead of :org-clock-minutes."
 		       "[ \t]*\\(?:\\(\\[.*?\\]\\)-+\\(\\[.*?\\]\\)\\|=>[ \t]+\\([0-9]+\\):\\([0-9]+\\)\\)"))
 	   (lmax 30)
 	   (ltimes (make-vector lmax 0))
-	   (level 0)
 	   (tstart (cond ((stringp tstart) (org-time-string-to-seconds tstart))
 			 ((consp tstart) (float-time tstart))
 			 (t tstart)))
 	   (tend (cond ((stringp tend) (org-time-string-to-seconds tend))
 		       ((consp tend) (float-time tend))
 		       (t tend)))
-	   (t1 0)
-	   time)
+           (lines (and (not (buffer-base-buffer)) (equal org-clock-string "CLOCK:")
+                       (org-romacs-engine--skip-cache-hooks-p)
+                       (romacs-org--clock-lines (org-romacs-engine--config))))
+           (tick (buffer-chars-modified-tick))
+           (t1 0))
       (remove-text-properties (point-min) (point-max)
 			      `(,(or propname :org-clock-minutes) t
 				:org-clock-force-headline-inclusion t))
       (save-excursion
 	(goto-char (point-max))
 	(while (re-search-backward re nil t)
-          (let* ((element (save-match-data (org-element-at-point)))
-                 (element-type (org-element-type element)))
-	    (cond
-	     ((and (eq element-type 'clock) (match-end 2))
-	      ;; Two time stamps.
+          (when (and lines (or (/= tick (buffer-chars-modified-tick))
+                               (and headline-filter (not (org-romacs-engine--skip-cache-hooks-p)))))
+            (setq lines nil))
+          ;; Narrowing may leave a final heading without its space.
+          (while (and lines (> (caar lines) (point))) (pop lines))
+          (let* ((line (and (eq (caar lines) (point)) (pop lines)))
+                 (element (unless line (save-match-data (org-element-at-point))))
+                 (element-type (if line (if (cdr line) 'clock 'headline)
+                                 (org-element-type element))))
+            (cond
+             ((and (eq element-type 'clock) (match-end 2))
               (condition-case nil
-	          (let* ((timestamp (org-element-property :value element))
-		         (ts (float-time
-                              (org-encode-time
-                               (list 0
-                                     (org-element-property :minute-start timestamp)
-                                     (org-element-property :hour-start timestamp)
-                                     (org-element-property :day-start timestamp)
-                                     (org-element-property :month-start timestamp)
-                                     (org-element-property :year-start timestamp)
-                                     nil -1 nil))))
-		         (te (float-time
-                              (org-encode-time
-                               (list 0
-                                     (org-element-property :minute-end timestamp)
-                                     (org-element-property :hour-end timestamp)
-                                     (org-element-property :day-end timestamp)
-                                     (org-element-property :month-end timestamp)
-                                     (org-element-property :year-end timestamp)
-                                     nil -1 nil))))
+                  (let* ((stamp (unless line (org-element-property :value element)))
+                         (ts (org-clock--sum-seconds (nth 1 line) stamp
+                              '(:minute-start :hour-start :day-start :month-start :year-start)))
+                         (te (org-clock--sum-seconds (nth 2 line) stamp
+                              '(:minute-end :hour-end :day-end :month-end :year-end)))
 		         (dt (- (if tend (min te tend) te)
 			        (if tstart (max ts tstart) ts))))
 	            (when (> dt 0) (cl-incf t1 (floor dt 60))))
@@ -2100,22 +2060,18 @@ PROPNAME lets you set a custom text property instead of :org-clock-minutes."
 	      (when (and org-clock-report-include-clocking-task
 		         (eq (org-clocking-buffer) (current-buffer))
 		         (eq (marker-position org-clock-hd-marker) (point))
-		         tstart
-		         tend
+                         tstart tend
 		         (>= (float-time org-clock-start-time) tstart)
 		         (<= (float-time org-clock-start-time) tend))
-	        (let ((time (floor (org-time-convert-to-integer
-				    (time-since org-clock-start-time))
-				   60)))
-		  (setq t1 (+ t1 time))))
+                (cl-incf t1 (floor (org-time-convert-to-integer (time-since org-clock-start-time)) 60)))
 	      (let* ((headline-forced
 		      (get-text-property (point)
 				         :org-clock-force-headline-inclusion))
 		     (headline-included
 		      (or (null headline-filter)
 			  (save-excursion
-			    (save-match-data (funcall headline-filter))))))
-	        (setq level (- (match-end 1) (match-beginning 1)))
+			    (save-match-data (funcall headline-filter)))))
+                     (level (- (match-end 1) (match-beginning 1))))
 	        (when (>= level lmax)
 		  (setq ltimes (vconcat ltimes (make-vector lmax 0)) lmax (* 2 lmax)))
 	        (when (or (> t1 0) (> (aref ltimes level) 0))
@@ -2123,10 +2079,9 @@ PROPNAME lets you set a custom text property instead of :org-clock-minutes."
 		    (if headline-included
 		        (cl-loop for l from 0 to level do
 			         (aset ltimes l (+ (aref ltimes l) t1))))
-		    (setq time (aref ltimes level))
 		    (goto-char (match-beginning 0))
                     (put-text-property (point) (line-end-position)
-				       (or propname :org-clock-minutes) time)
+				       (or propname :org-clock-minutes) (aref ltimes level))
 		    (when headline-filter
 		      (save-excursion
 		        (save-match-data

@@ -16,7 +16,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
   at point of any view), `lisp/ui/romacs-rows.el` (sources of rows), `lisp/ui/romacs-list-rows.el` (a list of one's),
   `lisp/ui/romacs-sections.el`, `lisp/ui/romacs-tree.el` (sections whose children come as they open),
   `lisp/ui/romacs-grid.el`, `lisp/ui/romacs-truncate.el`, `lisp/ui/romacs-quantity.el`, `lisp/ui/romacs-working.el`, `lisp/ui/romacs-film.el`, `lisp/ui/romacs-glow.el`.
-- In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces`, `-motion` and `-showcase`. `lisp/ui/romacs-page.el`: a screen as sections of items.
+- In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces`, `-motion` and `-showcase`. `lisp/ui/romacs-page.el`: a screen as sections of items; `lisp/ui/romacs-ui-field-read.el`: typing in its field.
 - Reusable UI only; never imports domains (`lisp/agents/`, `lisp/packages/gnosis/`,
   `lisp/mail/`, `lisp/browser/`, `lisp/search/`).
 

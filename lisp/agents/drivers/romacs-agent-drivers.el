@@ -493,13 +493,13 @@ drawing them optimistically on submit."
     (and (plist-get driver :steer-deferred) t)))
 
 (defun romacs-agent--held-messages (session)
-  "The texts of the user's messages SESSION's harness holds, oldest first.
-Its driver's `:held-messages' says, from what the harness reported."
+  "The user's messages held by SESSION's driver and those awaiting intake."
   (when-let* ((session)
               (driver (or (romacs-agent-driver session)
-                          (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table))))
-              (held (plist-get driver :held-messages)))
-    (funcall held session)))
+                          (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
+    (append (when-let* ((held (plist-get driver :held-messages))) (funcall held session))
+            (cl-loop for event in (plist-get (romacs-agent-driver-state session) :deferred-steers)
+                     unless (or (plist-get event :messages) (plist-get event :own)) collect (plist-get event :text)))))
 
 (defun romacs-agent--background-waiting-p (session)
   "Whether SESSION's open turn is parked waiting on background workers.

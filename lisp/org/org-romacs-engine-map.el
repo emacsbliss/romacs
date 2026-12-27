@@ -36,14 +36,16 @@
         from-pos)))))
 
 (defun org-romacs-engine--next-planning-heading (cur to-pos re window)
-  "Find a headline matching RE in [CUR, TO-POS) within planning WINDOW."
-  (let (section found)
+  "Find a headline matching RE in [CUR, TO-POS) within planning WINDOW.
+An optional fourth field rejects a regexp match given its heading start."
+  (let ((reject (and (> (length window) 3) (aref window 3))) section found)
     (while (and (not found) (< cur to-pos)
                 (setq section (romacs-org--next-planning
                                cur (aref window 0) (aref window 1) (aref window 2))))
       (when (and (>= (car section) cur) (< (car section) to-pos))
         (goto-char (car section))
-        (when (re-search-forward re (min to-pos (cdr section)) t)
+        (when (and (re-search-forward re (min to-pos (cdr section)) t)
+                   (not (and reject (save-match-data (funcall reject (car section))))))
           (setq found (romacs-org--heading-nav 'at-or-before (match-beginning 0)))))
       (setq cur (cdr section)))
     found))
@@ -175,9 +177,10 @@
     (list :cur cur :count count :result result :fetched fetched
           :restarted restarted :skipped skipped :done done :ran ran)))
 
-(defun org-romacs-engine--map-batch-loop (func start to-pos filter-re limit-count cfg)
-  "Run bounded batched Rust headline cache-map from START to TO-POS marker."
-  (let ((cur start) (batch-size 1) (count 0)
+(defun org-romacs-engine--map-batch-loop (func start to-pos filter-re limit-count cfg &optional mapc-only)
+  "Map headings from START to TO-POS in bounded batches.
+With MAPC-ONLY, FUNC needs no point movement or edit tracking."
+  (let ((cur start) (batch-size (if mapc-only org-romacs-engine--map-max-batch 1)) (count 0)
         (hbeg-mk (make-marker)) (next-mk (make-marker))
         result done fallback ran)
     (unwind-protect
@@ -187,6 +190,10 @@
             (cond
              ((eq nodes 'fallback) (setq fallback t done t))
              ((null nodes) (setq done t))
+             (mapc-only
+              (save-match-data (mapc func nodes))
+              (setq ran t done (< (length nodes) batch-size)
+                    cur (1+ (org-element-begin (car (last nodes))))))
              (t
               (let ((step (org-romacs-engine--map-run-batch
                            func nodes limit-count count result hbeg-mk next-mk)))
@@ -222,7 +229,8 @@ Returns `(:done . RESULT)' when handled, or nil to fall back to Elisp."
              (or (null restrict-elements)
                  (equal restrict-elements '(headline))
                  (equal restrict-elements '(headline inlinetask))))
-    (let ((window (and (vectorp org-romacs-engine--read-only-cache-map)
+    (let ((mapc-only (and (not limit-count) (eq org-romacs-engine--read-only-cache-map 'mapc)))
+          (window (and (vectorp org-romacs-engine--read-only-cache-map)
                        org-romacs-engine--read-only-cache-map))
           (org-romacs-engine--read-only-cache-map nil))
       (save-excursion
@@ -233,7 +241,7 @@ Returns `(:done . RESULT)' when handled, or nil to fall back to Elisp."
                  (hl-re-p (and (stringp next-re) (string-prefix-p "^\\*" next-re))))
             (cond
              ((and (null next-re) (null fail-re))
-              (org-romacs-engine--map-batch-loop func start to-pos nil limit-count cfg))
+              (org-romacs-engine--map-batch-loop func start to-pos nil limit-count cfg mapc-only))
              ((and hl-re-p (equal next-re fail-re))
               (org-romacs-engine--map-batch-loop func start to-pos next-re limit-count cfg))
              (t

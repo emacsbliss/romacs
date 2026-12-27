@@ -9,18 +9,19 @@
 ;;; Code:
 
 (require 'hl-line)
+(require 'library)
+(require 'library-parts)
 (require 'library-query)
 (require 'romacs-faces)
 (require 'romacs-icons-roles)
 (require 'romacs-list)
 (require 'romacs-quantity)
 (require 'romacs-theme)
+(require 'romacs-truncate)
 (require 'romacs-ui-card)
 (require 'romacs-ui-faces)
 
 (defvar romacs-chrome-faces-functions)
-(defvar text-scale-mode-amount)
-(defvar text-scale-mode-step)
 
 (defgroup library-ui nil
   "The Romacs Library screen."
@@ -124,14 +125,10 @@ The innermost box of a row has it, and so do those that are round it."
 
 ;;;; Texts
 
-(defun library-ui-zoom ()
-  "The steps this buffer's text is larger than the frame's (`text-scale-set')."
-  (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
-
 (defun library-ui-scale ()
   "How wide the screen's characters are, 1 being the frame's own.
 As its font has them, in whole pixels, and not as it was asked for."
-  (if (= (library-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
+  (if (= (romacs-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
 
 (defun library-ui-margin ()
   "The frame's columns at each side of what the screen shows, 2 of its own."
@@ -177,6 +174,26 @@ As its font has them, in whole pixels, and not as it was asked for."
             ((< dt 172800) "yesterday")
             ((< dt 604800) (format-time-string "%A" (seconds-to-time ts)))
             (t (format "%dd ago" (floor dt 86400)))))))
+
+(defun library-ui--fitting (pieces room)
+  "The first of PIECES that fit in ROOM columns, as \"S1 E4 · 14:30\".
+None is there in part, but for the first."
+  (cl-flet ((first (n) (string-join (take n pieces) " · ")))
+    (let ((n (length pieces)))
+      (while (and (> n 1) (> (string-width (first n)) room)) (cl-decf n))
+      (romacs-truncate (first n) room))))
+
+(defun library-ui--place-text (item)
+  "Where ITEM was left, to read, or nil: of a series \"S1 E4 · 12:30\".
+A part of many that is finished has a check mark and no time."
+  (let ((part (library-part-text item)))
+    (if (and part (library-part-finished-p item)) (concat part " " (library-ui--icon 'library-done 'library-ui-muted))
+      (library-place-text item))))
+
+(defun library-ui--progress (item)
+  "How far ITEM is, as `library-progress', or nil where its part is finished:
+that would be how far the episode was that is no longer to be gone on with."
+  (unless (library-part-finished-p item) (library-progress item)))
 
 (defun library-ui--stop (text id help)
   "TEXT as what ID names, to act on: with RET, or by a click as HELP says."

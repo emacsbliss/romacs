@@ -477,7 +477,7 @@ A new run can be the first evidence that the earlier supervisor died."
     ('selection (romacs-agent--apply-selection-event session event))
     ('run (romacs-agent--apply-run-event session event))
     ('handshake (romacs-agent--apply-handshake session (plist-get event :state)))
-    ('input (romacs-agent--apply-input-event session event))
+    ('input (unless (plist-get event :unconfirmed) (romacs-agent--apply-input-event session event)))
     ;; A plan offered to proceed with is a fact of the session, kept with
     ;; it: a replayed one counts, as a restart brings it back.
     ('plan (when (and (plist-get event :proceed) (plist-get (romacs-agent-options session) :plan))

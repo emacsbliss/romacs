@@ -167,7 +167,7 @@ Subtree ts_subtree_new_leaf(
   SubtreePool *pool, TSSymbol symbol, Length padding, Length size,
   uint32_t lookahead_bytes, TSStateId parse_state,
   bool has_external_tokens, bool depends_on_column,
-  bool is_keyword, const TSLanguage *language
+  bool is_keyword, bool is_missing, const TSLanguage *language
 ) {
   TSSymbolMetadata metadata = ts_language_symbol_metadata(language, symbol);
   bool extra = symbol == ts_builtin_sym_end;
@@ -175,6 +175,8 @@ Subtree ts_subtree_new_leaf(
   bool is_inline = (
     symbol <= UINT8_MAX &&
     !has_external_tokens &&
+    // A missing token is fragile, and inline subtrees can't be.
+    !is_missing &&
     ts_subtree_can_inline(padding, size, lookahead_bytes)
   );
 
@@ -193,6 +195,7 @@ Subtree ts_subtree_new_leaf(
       .has_changes = false,
       .is_missing = false,
       .is_keyword = is_keyword,
+      .depends_on_column = depends_on_column,
       .is_inline = true,
     }};
   } else {
@@ -209,13 +212,13 @@ Subtree ts_subtree_new_leaf(
       .visible = metadata.visible,
       .named = metadata.named,
       .extra = extra,
-      .fragile_left = false,
-      .fragile_right = false,
+      .fragile_left = is_missing,
+      .fragile_right = is_missing,
       .has_changes = false,
       .has_external_tokens = has_external_tokens,
       .has_external_scanner_state_change = false,
       .depends_on_column = depends_on_column,
-      .is_missing = false,
+      .is_missing = is_missing,
       .is_keyword = is_keyword,
       {{.first_leaf = {.symbol = 0, .parse_state = 0}}}
     };
@@ -247,7 +250,7 @@ Subtree ts_subtree_new_error(
 ) {
   Subtree result = ts_subtree_new_leaf(
     pool, ts_builtin_sym_error, padding, size, bytes_scanned,
-    parse_state, false, false, false, language
+    parse_state, false, false, false, false, language
   );
   SubtreeHeapData *data = (SubtreeHeapData *)result.ptr;
   data->fragile_left = true;
@@ -319,7 +322,13 @@ void ts_subtree_compress(
       grandchild.data.is_inline ||
       grandchild.ptr->child_count < 2 ||
       atomic_load_count(&grandchild.ptr->ref_count) > 1 ||
-      grandchild.ptr->symbol != symbol
+      grandchild.ptr->symbol != symbol ||
+      // Don't split a node holding a repetition's content (e.g. `seq($.a, $.b)`). Content never
+      // starts with the repetition, and error repeats have no content.
+      (
+        symbol != ts_builtin_sym_error_repeat &&
+        ts_subtree_symbol(ts_subtree_children(grandchild)[0]) != symbol
+      )
     ) break;
 
     ts_subtree_children(tree)[0] = ts_subtree_from_mut(grandchild);
@@ -334,6 +343,16 @@ void ts_subtree_compress(
     MutableSubtree child = ts_subtree_to_mut_unsafe(ts_subtree_children(tree)[0]);
     MutableSubtree grandchild = ts_subtree_to_mut_unsafe(ts_subtree_children(child)[child.ptr->child_count - 1]);
     ts_subtree_summarize_children(grandchild, language);
+    // `grandchild` now starts at its new first child, so its parse state is the state before that
+    // child, unless it has none. A node's parse state is the state before it. A leaf's is the state
+    // it was lexed in, which can come from another parse when the leaf was reused, so then
+    // `grandchild` gets none, and is not reused.
+    if (grandchild.ptr->parse_state != TS_TREE_STATE_NONE) {
+      Subtree first_child = ts_subtree_children(grandchild)[0];
+      grandchild.ptr->parse_state = ts_subtree_child_count(first_child) > 0
+        ? ts_subtree_parse_state(first_child)
+        : TS_TREE_STATE_NONE;
+    }
     ts_subtree_summarize_children(child, language);
     ts_subtree_summarize_children(tree, language);
   }
@@ -374,7 +393,7 @@ void ts_subtree_summarize_children(
     Subtree child = children[i];
 
     if (
-      self.ptr->size.extent.row == 0 &&
+      (i == 0 || self.ptr->size.extent.row == 0) &&
       ts_subtree_depends_on_column(child)
     ) {
       self.ptr->depends_on_column = true;
@@ -473,6 +492,8 @@ void ts_subtree_summarize_children(
 
     if (ts_subtree_fragile_left(first_child)) self.ptr->fragile_left = true;
     if (ts_subtree_fragile_right(last_child)) self.ptr->fragile_right = true;
+    if (!first_child.data.is_inline && first_child.ptr->list_left) self.ptr->list_left = true;
+    if (!last_child.data.is_inline && last_child.ptr->list_right) self.ptr->list_right = true;
 
     if (
       self.ptr->child_count >= 2 &&
@@ -559,16 +580,10 @@ Subtree ts_subtree_new_missing_leaf(
   uint32_t lookahead_bytes,
   const TSLanguage *language
 ) {
-  Subtree result = ts_subtree_new_leaf(
+  return ts_subtree_new_leaf(
     pool, symbol, padding, length_zero(), lookahead_bytes,
-    state, false, false, false, language
+    state, false, false, false,  true, language
   );
-  if (result.data.is_inline) {
-    result.data.is_missing = true;
-  } else {
-    ((SubtreeHeapData *)result.ptr)->is_missing = true;
-  }
-  return result;
 }
 
 void ts_subtree_retain(Subtree self) {
@@ -610,13 +625,20 @@ void ts_subtree_release(SubtreePool *pool, Subtree self) {
   }
 }
 
-int ts_subtree_compare(Subtree left, Subtree right, SubtreePool *pool) {
+// Sets `met_list` when the answer may depend on how a repetition is grouped, or, with `any_list`,
+// when it comes to any repetition that the two do not share.
+int ts_subtree_compare(Subtree left, Subtree right, SubtreePool *pool, bool any_list, bool *met_list) {
   array_push(&pool->tree_stack, ts_subtree_to_mut_unsafe(left));
   array_push(&pool->tree_stack, ts_subtree_to_mut_unsafe(right));
 
   while (pool->tree_stack.size > 0) {
     right = ts_subtree_from_mut(array_pop(&pool->tree_stack));
     left = ts_subtree_from_mut(array_pop(&pool->tree_stack));
+
+    if (left.ptr != right.ptr && ts_subtree_symbol(left) == ts_subtree_symbol(right) && (any_list
+      ? ts_subtree_is_list(left) || ts_subtree_is_list(right)
+      : ts_subtree_is_regrouped(left) || ts_subtree_is_regrouped(right)
+    )) *met_list = true;
 
     int result = 0;
     if (ts_subtree_symbol(left) < ts_subtree_symbol(right)) result = -1;
@@ -725,9 +747,11 @@ Subtree ts_subtree_edit(Subtree self, const TSInputEdit *input_edit, SubtreePool
         data->extra = result.data.extra;
         data->fragile_left = false;
         data->fragile_right = false;
+        data->list_left = false;
+        data->list_right = false;
         data->has_changes = false;
         data->has_external_tokens = false;
-        data->depends_on_column = false;
+        data->depends_on_column = result.data.depends_on_column;
         data->is_missing = result.data.is_missing;
         data->is_keyword = result.data.is_keyword;
         result.ptr = data;

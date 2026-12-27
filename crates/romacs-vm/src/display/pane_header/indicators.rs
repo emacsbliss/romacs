@@ -3,6 +3,7 @@ use super::mode_line::{percent99, pint2hrstr};
 use crate::{Known, Result, Value, Vm, annotations::AnnotatedBuffer, coordinates::{CharOffset, text_count}};
 use std::fmt::Write as _;
 
+#[derive(Clone, Copy)]
 pub(super) enum BufferStatus { Clean, Modified, ReadOnly }
 
 pub(super) struct Indicators {
@@ -25,11 +26,26 @@ fn selection(b: &AnnotatedBuffer, point: usize, mark: Option<usize>) -> Result<O
 }
 
 impl Vm {
+    /// The buffer that the tab of BUF's header is of: BUF, or the live one
+    /// its `romacs-pane-header-tab-buffer` names, for which it stands in.
+    pub(super) fn tab_buffer(&mut self, buf: Value) -> Result<Value> {
+        let of = self.bar_known(Known::RomacsPaneHeaderTabBuffer, buf)?;
+        Ok(if matches!(of, Value::NIL | Value::UNBOUND) || !self.live_buffer_value(of) { buf } else { of })
+    }
+
+    /// What BUF's tab marks: its status, and whether it is narrowed.
+    pub(super) fn buffer_marks(&mut self, buf: Value) -> Result<(BufferStatus, bool)> {
+        let read_only = self.bar_known_on(Known::BufferReadOnly, buf)?;
+        let text = self.text(buf)?;
+        let accessible = text.accessible();
+        let narrow = accessible.start.0 != 0 || accessible.end.0 < text.len_bytes();
+        let status = if read_only { BufferStatus::ReadOnly } else if text.state().modified() { BufferStatus::Modified } else { BufferStatus::Clean };
+        Ok((status, narrow))
+    }
+
     pub(super) fn bar_indicators(&mut self, owner: Value, buf: Value, text_height: u32,
                                  need_position: bool, need_selection: bool) -> Result<Indicators> {
-        let modified = self.buffer_state(buf)?.modified();
-        let status = if self.bar_known_on(Known::BufferReadOnly, buf)? { BufferStatus::ReadOnly }
-            else if modified { BufferStatus::Modified } else { BufferStatus::Clean };
+        let (status, narrow) = self.buffer_marks(buf)?;
         let line_numbers = self.bar_known_on(Known::DisplayLineNumbers, buf)?;
         let size = self.bar_known_on(Known::SizeIndicationMode, buf)?;
         let recording = self.bar_known_on(Known::DefiningKbdMacro, buf)?;
@@ -47,8 +63,6 @@ impl Vm {
         } else { None };
         self.mirror_shown(buf)?;
         let text = self.shown_text(buf)?;
-        let accessible = text.accessible();
-        let narrow = accessible.start.0 != 0 || accessible.end.0 < text.len_bytes();
         let region = selection(text, point, mark)?;
         let position = if need_position {
             let (_, displayed) = self.window_rows(text_height);

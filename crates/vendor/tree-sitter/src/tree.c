@@ -17,6 +17,7 @@ TSTree *ts_tree_new(
   result->included_ranges = ts_calloc(included_range_count, sizeof(TSRange));
   memcpy(result->included_ranges, included_ranges, included_range_count * sizeof(TSRange));
   result->included_range_count = included_range_count;
+  result->has_list_tie = false;
   return result;
 }
 
@@ -28,6 +29,7 @@ TSTree *ts_tree_copy(const TSTree *self) {
     self->included_ranges,
     self->included_range_count
   );
+  result->has_list_tie = self->has_list_tie;
   return result;
 }
 
