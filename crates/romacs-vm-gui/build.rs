@@ -35,9 +35,7 @@ const NATIVE_ENV_PREFIXES: &[&str] = &["SQLITE_", "LIBSQLITE3", "TREE_SITTER"];
 /// `TARGET_CFLAGS`, `HOST_CFLAGS`): every form is hashed and watched.
 const CC_ENV: &[&str] = &["CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "ARFLAGS", "CRATE_CC_NO_DEFAULTS"];
 
-/// Every variable name `CC_ENV` reads for TARGET and HOST. One literal
-/// selector of name templates, the shape `tools/gate` reads to pass the same
-/// variables through to a gated build.
+/// Every spelling of the `CC_ENV` variables for TARGET and HOST.
 fn cc_variants(target: &str, host: &str) -> Vec<String> {
     let mut names = Vec::new();
     for &base in CC_ENV {

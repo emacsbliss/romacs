@@ -4,7 +4,7 @@
 A file that names something gone misleads whoever reads it, so what a file
 names in backticks must exist:
 
-  a path from the repository root        `crates/romacs-vm/src/host.rs`, `tools/gate`
+  a path from the repository root        `crates/romacs-vm/src/host.rs`, `tools/test`
   a file by its name alone               `Cargo.lock`: some file of the tree has the name
   a make target                          `make gate-small`
   a test target of a package             `cargo test -p romacs-vm --test all`

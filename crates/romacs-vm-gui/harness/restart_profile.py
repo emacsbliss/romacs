@@ -97,7 +97,7 @@ SAMPLES = [  # (a library for kind el, else a source relative to the repository;
     ('crates/vendor/tree-sitter/src/node.c', 'c'),
     ('AGENTS.md', 'md'), ('doc/testing.md', 'md'), ('crates/romacs-vm-gui/harness/README.md', 'md'),
     ('crates/romacs-vm-gui/harness/parity_live.py', 'py'), ('crates/romacs-vm-gui/harness/restart_live.py', 'py'),
-    ('tools/test-ert', 'py'),
+    ('tools/test', 'py'),
     ('Cargo.toml', 'toml'), ('README.md', 'md'), ('subr', 'el'), ('startup', 'el'),
 ]
 

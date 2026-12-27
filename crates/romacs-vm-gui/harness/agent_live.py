@@ -2550,11 +2550,7 @@ def mcp_tour(args, base):
             (a.work / 'tour-live.el').write_text(TOUR_LIVE)
             book = a.work / 'tour.pdf'
             book.write_bytes(tour_pdf())
-            relay = {
-                **RELAY_ONLY,
-                'romacs_attach': ({'paths': []}, True, 'reply: you are none'),
-                'romacs_dev_check': ({'worktree': str(a.work)}, True, f'No tools/dev-check under {a.work}/:'),
-            }
+            relay = {**RELAY_ONLY, 'romacs_attach': ({'paths': []}, True, 'reply: you are none')}
             plan = {
                 'romacs_identity': {}, 'romacs_help': {}, 'romacs_observe': {}, 'romacs_context': {},
                 'romacs_eval': {'code': '(+ 1 2)'},
@@ -2579,6 +2575,7 @@ def mcp_tour(args, base):
                 'romacs_task_list': {}, 'romacs_lint': {'code': '(car)', 'image': ['car']},
                 'romacs_live_update': {'files': [str(a.work / 'tour-live.el')], 'plan': True},
                 'romacs_live_test': {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
+                'romacs_dev_check': {'worktree': str(a.work)},
                 'romacs_usage_query': {}, 'romacs_dev_guide': {}, 'romacs_limits': {}, 'romacs_orchestration_issues': {},
                 'romacs_task_adopt': {'taskId': 'tour'}, 'romacs_task_answer': {'taskId': 'tour', 'requestId': 'tour'},
                 'romacs_task_renew': {}, 'romacs_task_objective': {'objective': 'tour'}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
@@ -2638,6 +2635,8 @@ def mcp_tour(args, base):
         friend = '*-jabber-chat-friend@example.org*'
         checked = {name: name in answered and (name in errors) == refused and expected in answered[name]
                    for name, (_, refused, expected) in relay.items()}
+        checked['romacs_dev_check'] = ('romacs_dev_check' in errors
+                                       and answered['romacs_dev_check'].startswith(f'No tools/test under {a.work}/:'))
         if url:
             for name, _, check in web:
                 checked[name] = name in answered and name not in errors and check(answered[name])

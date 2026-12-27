@@ -4,7 +4,7 @@ each unit, running every suite file once, and each test's outcome.
 A unit is a check module (`make check-list`, read from the tree under test)
 or an external package a units file names.  A suite file runs once, however many units name it; a unit's
 tests are its files' tests.  Suites run through the tree's own
-`tools/test-ert`, on the binary under test (`--batch`), each file in its own
+`tools/test ert`, on the binary under test (`--batch`), each file in its own
 process and private HOME.
 """
 import argparse
@@ -13,17 +13,29 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import sys
 import time
 
 PREFIX = 'ERT-SCOREBOARD '
 
 
-def test_ert(tree):
-    """The tree's `tools/test-ert', loaded as a module: its ROOT is TREE."""
-    path = tree / 'tools/test-ert'
+def test_ert(tree: Path):
+    """Use TREE's runner, including checkouts before tools/test ert."""
+    if tree == Path(__file__).parents[2].resolve():
+        import ert_runner
+        return ert_runner
+    lib = tree / 'tools/lib'
+    path = lib / 'ert_runner.py'
+    if not path.is_file():
+        path = tree / 'tools/test-ert'
     loader = importlib.machinery.SourceFileLoader('compat_test_ert', str(path))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
+    previous = sys.path[:]
+    try:
+        sys.path.insert(0, str(lib))
+        loader.exec_module(module)
+    finally:
+        sys.path[:] = previous
     return module
 
 
