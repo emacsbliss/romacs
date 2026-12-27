@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-process "vm/process")
 
 (defun process-callback-exit-tests--outcome (start leave)
   "How the wait for what START starts to call LEAVE ends, then `deactivate-mark'."
@@ -64,6 +65,32 @@ read-only when a change hook signals."
           (accept-process-output nil 0.05))
         (should (> (buffer-size) 0)))
       (should (= (buffer-size) 0)))))
+
+(ert-deftest process-callback-exit-throw-delivers-and-forgets-rest ()
+  "A throw out of one background callback still delivers the rest in order,
+skips a process forgotten by an earlier callback, and forgets every result."
+  (let ((ran nil) (ids nil))
+    (unwind-protect
+        (let* ((start (lambda (cb) (romacs-process-start '("/bin/true") "" temporary-file-directory 5 cb)))
+               (p3 nil)
+               (p1 (funcall start (lambda (_) (push 1 ran) (throw 'top-level 'first))))
+               (p2 (funcall start (lambda (_) (push 2 ran) (romacs-process-forget p3) (throw 'top-level 'second))))
+               (_ (setq p3 (funcall start (lambda (_) (push 3 ran) nil))))
+               (p4 (funcall start (lambda (_) (push 4 ran) t)))
+               (deadline (+ (float-time) 2.0)))
+          (setq ids (list p1 p2 p3 p4))
+          (while (and (not (and (romacs--process-result p1) (romacs--process-result p2)
+                                (romacs--process-result p3) (romacs--process-result p4)))
+                      (< (float-time) deadline))
+            (accept-process-output nil 0.01))
+          (should (and (romacs--process-result p1) (romacs--process-result p2)
+                       (romacs--process-result p3) (romacs--process-result p4)))
+          (should (eq (catch 'top-level (romacs-process-dispatch-ready)) 'second))
+          (should (equal (nreverse ran) '(1 2 4)))
+          (should-not romacs-process-handlers)
+          (dolist (id ids) (should-error (romacs--process-result id))))
+      (dolist (id ids) (ignore-errors (romacs-process-forget id)))
+      (setq romacs-process-handlers nil))))
 
 (provide 'process-callback-exit-tests)
 ;;; process-callback-exit-tests.el ends here

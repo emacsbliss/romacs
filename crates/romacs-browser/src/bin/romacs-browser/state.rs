@@ -57,8 +57,8 @@ pub struct Page {
     pub loads: Loads,
     /// Whether its document takes input, or that waits for its paint.
     pub hold: Hold,
-    /// How many documents its main frame started: the last one's number.
-    pub documents: u64,
+    /// Current main document and its frames' video evidence.
+    pub video: crate::video::Documents,
     /// The session hid it.
     pub hidden: bool,
     /// The mouse buttons down on the page, as CEF's event flags.
@@ -88,7 +88,7 @@ impl Page {
     pub fn new(life: Life, url: String, loads: Loads, viewport: Viewport, hidden: bool, host: Arc<ArcSwap<String>>, blocked_count: Arc<AtomicU64>) -> Self {
         Page {
             browser: None, viewport, state: PageState { url, loading: true, ..PageState::default() }, dirty: true, observer: None,
-            loads, hold: Hold::default(), documents: 0, hidden, buttons: 0, host, blocked_count, cosmetics: PageCosmetics::default(),
+            loads, hold: Hold::default(), video: crate::video::Documents::default(), hidden, buttons: 0, host, blocked_count, cosmetics: PageCosmetics::default(),
             life, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), oversized: HashSet::new(),
         }
     }

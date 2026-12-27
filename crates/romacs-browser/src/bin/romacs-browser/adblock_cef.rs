@@ -108,15 +108,16 @@ fn is_main_resource(kind: ResourceType) -> bool {
     matches!(kind, ResourceType::MAIN_FRAME | ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME)
 }
 
-/// Create the lock-free `TID_IO` resource request handler for one request.
+/// Create the `TID_IO` resource request handler for one request.
 pub fn resource_handler(
     page: u64,
     blocker: Arc<ArcSwap<BlockerState>>,
     page_host: Arc<ArcSwap<String>>,
     blocked_count: Arc<AtomicU64>,
     initiator: String,
+    capture: Option<crate::video::Capture>,
 ) -> ResourceRequestHandler {
-    ResourceRequests::new(page, blocker, page_host, blocked_count, initiator)
+    ResourceRequests::new(page, blocker, page_host, blocked_count, initiator, capture)
 }
 
 wrap_task! {
@@ -182,6 +183,7 @@ wrap_resource_request_handler! {
         page_host: Arc<ArcSwap<String>>,
         blocked_count: Arc<AtomicU64>,
         initiator: String,
+        capture: Option<crate::video::Capture>,
     }
     impl ResourceRequestHandler {
         fn on_before_resource_load(
@@ -212,6 +214,25 @@ wrap_resource_request_handler! {
                 ReturnValue::CANCEL
             } else {
                 ReturnValue::CONTINUE
+            }
+        }
+
+        fn resource_response_filter(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            request: Option<&mut Request>, response: Option<&mut Response>,
+        ) -> Option<ResponseFilter> {
+            self.capture.as_ref()?.filter(request?, response?)
+        }
+
+        fn on_resource_load_complete(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>, _response: Option<&mut Response>,
+            status: UrlrequestStatus, _received_content_length: i64,
+        ) {
+            if status == UrlrequestStatus::SUCCESS
+                && let Some(capture) = &self.capture
+            {
+                capture.complete();
             }
         }
 

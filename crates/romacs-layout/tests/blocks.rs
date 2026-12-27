@@ -5,7 +5,7 @@
 use crate::support;
 use romacs_display_protocol::{Color, FrameGlyph, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::{Block, BoxRoom, Count, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, RuleStyle, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Block, BlockRule, BoxRoom, Count, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, RuleStyle, Sides, Stretch, StretchWidth, Strip, StripShape, WindowEnd, WindowSnapshot};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -356,14 +356,100 @@ fn a_box_grows_over_blank_rows_alone() {
 fn a_rule_goes_along_the_last_row_of_a_box() {
     // A table's first row: it paints nothing itself, and its line goes on
     // to the sides of the wider table, inside its corners.
-    let row = Block { face: None, rule: Some(FaceHandle(1)), radius: 0.0, depth: 1, ..block(0..3, Extent::Fit) };
+    let hairline = Some(BlockRule { face: FaceHandle(1), share: None });
+    let row = Block { face: None, rule: hairline, radius: 0.0, depth: 1, ..block(0..3, Extent::Fit) };
     let made = boxes(&window("ab\ncdef\n", 6, vec![block(0..8, Extent::Fit), row]));
     let (table, rule) = (made[0].bounds, &made[1]);
     assert_eq!((made.len(), rule.bounds.x.to_bits(), rule.bounds.width.to_bits(), Px(rule.bounds.y)), (2, table.x.to_bits(), table.width.to_bits(), Px(cell().0 - 1.0)));
     assert!(rule.bounds.height < 0.1 && rule.fill == Some(Color::from_pixel(0x00c8_6432)) && rule.within.is_some_and(|round| round.bounds == table));
     // On no box it may stand among the letters of the next row.
-    let row = Block { face: None, rule: Some(FaceHandle(1)), radius: 0.0, bleed: (0.0, [0.0, 2.0]), ..block(0..3, Extent::Fit) };
+    let row = Block { face: None, rule: hairline, radius: 0.0, bleed: (0.0, [0.0, 2.0]), ..block(0..3, Extent::Fit) };
     assert_eq!(Px(boxes(&window("ab\ncdef\n", 6, vec![row]))[0].bounds.y), Px(cell().0 + 1.0));
+}
+
+#[test]
+fn a_rule_share_draws_a_lower_edge_progress_bar_clipped_to_corners() {
+    let of = |extent, share| {
+        let card = Block { edge: true, rule: Some(BlockRule { face: FaceHandle(1), share: Some(share) }), ..block(0..8, extent) };
+        boxes(&window("ab\ncdef\n", 6, vec![card]))
+    };
+    for extent in [Extent::Full, Extent::Fit] {
+        let made = of(extent, 0.4);
+        assert_eq!(made.len(), 2, "{extent:?}");
+        let (card, bar) = (&made[0], &made[1]);
+        assert_eq!(Px(bar.bounds.x), Px(card.bounds.x));
+        assert_eq!(Px(bar.bounds.y), Px(card.bounds.bottom() - 3.0));
+        assert_eq!(Px(bar.bounds.width), Px(card.bounds.width * 0.4));
+        assert_eq!(Px(bar.bounds.height), Px(3.0));
+        assert_eq!(bar.fill, Some(Color::from_pixel(0x00c8_6432)));
+        assert_eq!(bar.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
+        assert_eq!(of(extent, 0.0).len(), 1, "{extent:?}: 0% draws no bar, card still paints");
+        let full = of(extent, 1.0);
+        assert_eq!(Px(full[1].bounds.width), Px(full[0].bounds.width), "{extent:?}: 100% spans full width");
+    }
+}
+
+#[test]
+fn a_tile_rule_draws_per_slot_and_inline_draws_none() {
+    let pad = Sides { left: 6, top: 4, right: 6, bottom: 4 };
+    let strip = Strip { start: 0, shape: std::sync::Arc::new(StripShape { columns: 2, rows: 1, gap: 8, below: 0, pad, tiles: vec![vec![0..3], vec![4..7]] }) };
+    let rule = Some(BlockRule { face: FaceHandle(1), share: Some(0.5) });
+    let tiled = WindowSnapshot { strips: vec![strip], ..window("one two\n", 4, vec![Block { rule, ..block(0..8, Extent::Tile) }]) };
+    let made = boxes(&tiled);
+    let (cards, bars): (Vec<&TextBlock>, Vec<&TextBlock>) = made.iter().partition(|b| b.depth == 0);
+    assert_eq!((cards.len(), bars.len()), (2, 2));
+    for (card, bar) in cards.iter().zip(&bars) {
+        assert_eq!(Px(bar.bounds.x), Px(card.bounds.x));
+        assert_eq!(Px(bar.bounds.y), Px(card.bounds.bottom() - 3.0));
+        assert_eq!(Px(bar.bounds.width), Px(card.bounds.width * 0.5));
+        assert_eq!(Px(bar.bounds.height), Px(3.0));
+        assert_eq!(bar.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: false }));
+    }
+    let inline = boxes(&window("one two\n", 4, vec![Block { rule, ..block(0..3, Extent::Inline) }]));
+    assert_eq!(inline.len(), 1, "Extent::Inline draws no rule");
+    let hairline = Some(BlockRule { face: FaceHandle(1), share: None });
+    let tiled_hairline = WindowSnapshot { strips: tiled.strips, ..window("one two\n", 4, vec![Block { rule: hairline, ..block(0..8, Extent::Tile) }]) };
+    let (hcards, hrules): (Vec<TextBlock>, Vec<TextBlock>) = boxes(&tiled_hairline).iter().copied().partition(|b| b.depth == 0);
+    assert_eq!((hcards.len(), hrules.len()), (2, 2));
+    assert!(hcards.iter().zip(&hrules).all(|(c, r)| r.bounds.height < 0.1 && Px(r.bounds.width) == Px(c.bounds.width)));
+}
+
+#[test]
+fn an_inner_square_rule_share_uses_its_own_box_and_clips_to_outer() {
+    let outer = Block { edge: true, ..block(0..12, Extent::Fit) };
+    let inner = Block { depth: 1, radius: 0.0, rule: Some(BlockRule { face: FaceHandle(1), share: Some(0.5) }), ..block(0..3, Extent::Fit) };
+    let made = boxes(&window("ab\ncdefghij\n", 6, vec![outer, inner]));
+    assert_eq!(made.len(), 3);
+    let (card, row, bar) = (&made[0], &made[1], &made[2]);
+    assert!(card.bounds.width > row.bounds.width && card.bounds.bottom() > row.bounds.bottom());
+    assert_eq!(Px(bar.bounds.x), Px(row.bounds.x));
+    assert_eq!(Px(bar.bounds.y), Px(row.bounds.bottom() - 3.0));
+    assert_eq!(Px(bar.bounds.width), Px(row.bounds.width * 0.5));
+    assert_eq!(Px(bar.bounds.height), Px(3.0));
+    assert_eq!(bar.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
+}
+
+#[test]
+fn a_rule_on_a_box_cut_below_the_window_is_suppressed() {
+    let text = "a\nb\nc\nd\ne\nf\ng\nh\n";
+    let rule = Some(BlockRule { face: FaceHandle(1), share: Some(0.5) });
+    let cut = Block { radius: 0.0, rule, ..block(2..text.len(), Extent::Full) };
+    assert!(boxes(&window(text, 3, vec![cut])).iter().all(|b| b.depth < TextBlock::RULE_DEPTH));
+    let open = Block { radius: 0.0, rule, open: [false, true], ..block(0..4, Extent::Full) };
+    assert!(boxes(&window("a\nb\n", 2, vec![open])).iter().all(|b| b.depth < TextBlock::RULE_DEPTH));
+}
+
+#[test]
+fn a_square_or_outlined_box_keeps_rule_within_its_edge() {
+    let bar = Block { radius: 0.0, edge: true, rule: Some(BlockRule { face: FaceHandle(1), share: Some(0.5) }), ..block(0..3, Extent::Fit) };
+    let made = boxes(&window("ab\n", 4, vec![bar]));
+    assert_eq!(made.len(), 2);
+    assert_eq!(made[1].within, Some(RoundBox { bounds: made[0].bounds, radius: 0.0, edge: true }));
+    let hairline = Block { edge: true, rule: Some(BlockRule { face: FaceHandle(1), share: None }), ..block(0..3, Extent::Fit) };
+    let made = boxes(&window("ab\n", 4, vec![hairline]));
+    assert_eq!(made.len(), 2);
+    assert_eq!(Px(made[1].bounds.y), Px(made[0].bounds.bottom() - 2.0));
+    assert_eq!(made[1].within, Some(RoundBox { bounds: made[0].bounds, radius: made[0].radius, edge: true }));
 }
 
 #[test]
@@ -500,5 +586,10 @@ fn a_block_off_the_text_or_the_faces_is_refused() {
     assert!(refused(block(0..2, Extent::Full)));
     assert!(refused(block(0..40, Extent::Full)));
     assert!(refused(Block { rail: Some(FaceHandle(7)), ..block(0..1, Extent::Full) }));
+    assert!(refused(Block { rule: Some(BlockRule { face: FaceHandle(7), share: None }), ..block(0..1, Extent::Full) }));
+    for bad in [-0.01_f32, 1.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(refused(Block { rule: Some(BlockRule { face: FaceHandle(1), share: Some(bad) }), ..block(0..1, Extent::Full) }), "share {bad}");
+    }
+    assert!(!refused(Block { rule: Some(BlockRule { face: FaceHandle(1), share: Some(0.5) }), ..block(0..1, Extent::Full) }));
     assert!(!refused(block(0..1, Extent::Full)));
 }
