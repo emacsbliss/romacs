@@ -29,5 +29,63 @@
     (should (equal (buffer-string)
                    "To: \"Doe, Ann\" <a@example.org>, \"Jan \\\"Jo\\\" (HQ)\" <jk@example.org>, b@example.org\n\n"))))
 
+(ert-deftest romacs-mail-address-refuses-a-changed-recipient ()
+  "An edit during the prompt must survive, even when point stays on Ann."
+  (dolist (change '(append replace move))
+    (with-temp-buffer
+      (insert "To: Ann\n\n")
+      (goto-char (point-min))
+      (end-of-line)
+      (let (edited)
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_ _table _pred _match initial &rest _)
+                     (should (equal initial "Ann"))
+                     (pcase change
+                       ('append (save-excursion (insert ", bob@example.org")))
+                       ('replace (delete-char -3) (insert "Eve"))
+                       ('move (goto-char (point-min))))
+                     (setq edited (buffer-string))
+                     "ann@example.org")))
+          (should-error (funcall (romacs-mail-address-at-point)) :type 'user-error)
+          (should (equal (buffer-string) edited)))))))
+
+(ert-deftest romacs-mail-address-stays-in-the-draft ()
+  "Switching or killing the draft must never redirect completion to another buffer."
+  (dolist (kill '(nil t))
+    (with-temp-buffer
+      (let ((other (current-buffer)))
+        (insert "To: Ann\n\n")
+        (goto-char (point-min))
+        (end-of-line)
+        (with-temp-buffer
+          (insert "To: Ann\n\n")
+          (goto-char (point-min))
+          (end-of-line)
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (&rest _)
+                       (when kill (kill-buffer))
+                       (set-buffer other)
+                       "ann@example.org")))
+            (should-error (funcall (romacs-mail-address-at-point)) :type 'user-error)))
+        (should (equal (buffer-string) "To: Ann\n\n"))))))
+
+(ert-deftest romacs-mail-address-expands-an-alias-and-accepts-a-manual-address ()
+  "Expand an alias before prompting and leave both neighbours of a manual entry intact."
+  (with-temp-buffer
+    (let ((local-abbrev-table (make-abbrev-table)))
+      (define-abbrev local-abbrev-table "team" "team@example.org" nil :system t)
+      (insert "To: team, Ann, bob@example.org\n\n")
+      (goto-char (point-min))
+      (search-forward "team")
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_ _table _pred match initial &rest _)
+                   (should-not match)
+                   (should (equal initial "Ann"))
+                   "ann@example.org")))
+        (funcall (romacs-mail-address-at-point))
+        (search-forward "Ann")
+        (funcall (romacs-mail-address-at-point)))
+      (should (equal (buffer-string) "To: team@example.org, ann@example.org, bob@example.org\n\n")))))
+
 (provide 'romacs-mail-address-tests)
 ;;; romacs-mail-address-tests.el ends here
