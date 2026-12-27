@@ -80,6 +80,14 @@ The [[file:../etc/manual.org][Romacs manual]] covers agents, mail, settings and 
 
 * Upgrade
 
+The welcome page shows a short notice when a newer stable release is
+available.  It checks GitHub in the background with =curl= at most once
+a day.  To disable the check, put this in your init file.
+
+#+begin_src emacs-lisp
+(setq romacs-check-for-updates-at-startup nil)
+#+end_src
+
 Save your work, quit Romacs and run the install command again. It replaces
 the installed release in place and leaves your configuration and data
 alone. Check =~/.local/bin/romacs --version= and start a fresh session.
