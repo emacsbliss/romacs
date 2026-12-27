@@ -212,6 +212,7 @@ tools' groups, short, since every session pays for it.")
      "romacs_visit")
     ("input" "romacs_send_keys" "romacs_wait_idle")
     ("options" . "romacs_option_")
+    ("project research" . "romacs_research_")
     ("agents" "romacs_settle" "romacs_delegate_task" "romacs_task_status" "romacs_task_read" "romacs_task_messages" "romacs_task_send" "romacs_task_list"
      "romacs_task_objective" "romacs_task_watch" "romacs_task_schedule" "romacs_task_switch" "romacs_task_cancel" "romacs_task_adopt" "romacs_task_answer"
      "romacs_orchestrator_capabilities")
