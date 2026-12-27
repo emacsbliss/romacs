@@ -65,4 +65,51 @@ fn region_overlays_follow_both_views_of_an_unselected_buffer() {
     assert_eq!(frame(&mut vm, move_mark, regions), "((3 4) (3 6))");
     let clear = r#"(with-current-buffer "marked" (setq mark-active nil) (insert "y"))"#;
     assert_eq!(frame(&mut vm, clear, regions), "(nil nil)");
+    // The parameters still hold deleted overlays. A later edit needs no cleanup.
+    let edit = r#"(progn (defvar ran nil)
+        (advice-add 'romacs--pre-redisplay :before (lambda (_) (setq ran t)))
+        (with-current-buffer "marked" (insert "z")))"#;
+    assert_eq!(frame(&mut vm, edit, "ran"), "nil");
+}
+
+#[test]
+fn removing_a_region_wrapper_retires_its_overlay_with_or_without_another_hook() {
+    let mut vm = gnu_lisp::gnu_lisp(&[]);
+    let setup = r#"(progn
+        (setq redisplay-highlight-region-function #'romacs--native-region transient-mark-mode t)
+        (insert "abcdef") (set-mark 2) (setq mark-active t)
+        (defun wrap (_orig start end window old)
+          (redisplay--highlight-overlay-function start end window old))
+        (set-window-buffer (split-window) (get-buffer-create "other")))"#;
+    vm.eval_source(setup).unwrap();
+    let add = "(add-function :around redisplay-highlight-region-function #'wrap)";
+    let remove = "(remove-function redisplay-highlight-region-function #'wrap)";
+    let drawn = "(overlayp (setq old (window-parameter nil 'internal-region-overlay)))";
+    let retired = "(list (overlay-buffer old) (window-parameter nil 'internal-region-overlay))";
+    let mut answers = vec![];
+    for hook in [false, true] {
+        if hook {
+            vm.eval_source(r#"(with-current-buffer "other" (add-hook 'pre-redisplay-functions #'ignore nil t))"#).unwrap();
+        }
+        assert_eq!(frame(&mut vm, add, drawn), "t");
+        answers.push(frame(&mut vm, remove, retired));
+    }
+    assert_eq!(answers, ["(nil romacs-native-region)", "(nil romacs-native-region)"]);
+}
+
+#[test]
+fn reloading_simple_keeps_idle_dispatch_quiet_and_advice_live() {
+    let mut vm = gnu_lisp::gnu_lisp(&[]);
+    let setup = r#"(progn
+        (defvar seen nil)
+        (advice-add 'romacs--pre-redisplay :before (lambda (_) (push 'dispatch seen)))
+        (load "simple.el" nil t t))"#;
+    assert_eq!(frame(&mut vm, setup, "seen"), "nil");
+    let reload = r#"(progn
+        (defun note-dispatch (_) (push 'advice seen))
+        (advice-add 'redisplay--pre-redisplay-functions :before #'note-dispatch)
+        (load "simple.el" nil t t))"#;
+    assert_eq!(frame(&mut vm, reload, "seen"), "(advice dispatch)");
+    let remove = "(progn (advice-remove 'redisplay--pre-redisplay-functions #'note-dispatch) (setq seen nil))";
+    assert_eq!(frame(&mut vm, remove, "seen"), "nil");
 }

@@ -294,8 +294,8 @@ impl Vm {
     /// Where `pre-redisplay-functions' in a shown buffer holds more
     /// than GNU's region overlay, which `romacs--native-region' leaves to
     /// the native highlight unless a package wraps it (rect.el). A window
-    /// whose region a wrapper drew keeps its highlight, overlays to remove
-    /// once the mark goes; the native one's answer is no overlay.
+    /// whose region a wrapper drew needs cleanup when the mark goes
+    /// or when the native highlighter takes over again.
     fn pre_redisplay_work(&mut self) -> Result<RedisplayWork> {
         let (hook, mark) = (self.known_slot(Known::PreRedisplayFunctions), self.known_slot(Known::MarkActive));
         let (region, global) = (self.known_symbol(Known::UpdateRegionHighlight), self.default_value(hook)?);
@@ -307,7 +307,11 @@ impl Vm {
         let mut work = RedisplayWork::None;
         for window in self.displayed_windows() {
             let w = self.window(window)?;
-            let (buffer, shown) = (w.buffer, w.parameter(overlay).is_some_and(|v| v != Value::NIL && v != token));
+            let buffer = w.buffer;
+            // A deleted overlay can linger in the parameter. Other wrappers
+            // keep their own state there (rect.el keeps a list).
+            let shown = w.parameter(overlay).is_some_and(|v| v != Value::NIL && v != token
+                && !matches!(self.object(v), Ok(crate::data::Object::Overlay(o)) if o.buffer == Value::NIL));
             self.set_buffer_cell(buffer);
             let (value, marked) = (self.variable_value(hook), self.variable_value(mark));
             self.set_buffer_cell(saved);
@@ -317,7 +321,7 @@ impl Vm {
             if members.contains(&Value::TRUE) { members.extend(functions(self, global)); }
             if members.iter().any(|&f| match f {
                 Value::NIL | Value::TRUE | Value::UNBOUND => false,
-                f if f == region && stock_region => !native && (marked || shown),
+                f if f == region && stock_region => shown || (!native && marked),
                 _ => true,
             }) {
                 if window == self.selected_window_value()? { return Ok(RedisplayWork::Selected); }

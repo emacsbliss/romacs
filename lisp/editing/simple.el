@@ -7592,6 +7592,13 @@ is set to the buffer displayed in that window.")
         (with-current-buffer (window-buffer win)
           (run-hook-wrapped 'pre-redisplay-functions #'romacs--pre-redisplay-call win))))))
 
+;; The VM can skip idle calls only for these definitions.  On reload
+;; defalias preserves advice, so record the function beneath it.
+(dolist (fn '(redisplay--pre-redisplay-functions redisplay--update-region-highlight))
+  (let ((definition (symbol-function fn)))
+    (put fn 'romacs--pre-redisplay-definition
+         (if (fboundp 'advice--cd*r) (advice--cd*r definition) definition))))
+
 (when (eq pre-redisplay-function #'ignore)
   ;; Override the default set in the C code.
   ;; This is not done using `add-function' so as to loosen the bootstrap

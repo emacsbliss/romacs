@@ -153,9 +153,6 @@ Only primitives and subr.el: the chain names it before files.el loads."
 ;; (VM-PASS1).
 (romacs-follow-gnu-file 'auth-source-pass "romacs-auth-source-pass")
 (load "simple.el" nil t t)
-;; Only these definitions let the VM elide an idle pre-redisplay call.
-(dolist (fn '(redisplay--pre-redisplay-functions redisplay--update-region-highlight))
-  (put fn 'romacs--pre-redisplay-definition (symbol-function fn)))
 ;; The region is drawn natively (`snapshot_region'): no overlay for it.
 (setq redisplay-highlight-region-function #'romacs--native-region)
 (require 'romacs-function-documentation)
