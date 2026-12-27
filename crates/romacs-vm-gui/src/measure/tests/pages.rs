@@ -9,7 +9,7 @@ type Shown = (Vec<(char, [f32; 4])>, Vec<TextBlock>);
 /// A page of more chips than are one line of its buffer, all in sight in the
 /// frame's one window: it has lines of 64.
 fn chips() -> Hosted {
-    let mut h = hosted_with(Some((1212, 4800)));
+    let mut h = hosted_with(Some((1212, 5600)));
     h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
     assert!(h.vm.open_display());
     h.eval(r#"(progn (require 'romacs-page) (delete-other-windows) (romacs-page-mode)
