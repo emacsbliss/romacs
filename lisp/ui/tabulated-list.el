@@ -989,23 +989,20 @@ this is the vector stored within it."
 
 (defun tabulated-list--header-column (shown index)
   "Recover the column at INDEX in the projected header SHOWN."
-  ;; The bar projects the keymap but drops the column name.  A complete
-  ;; header can follow other text.  A clipped one must start at the
-  ;; declared indent and carry the button at the same position.
-  (when-let* (((listp header-line-format))
-              (header (nth 2 header-line-format))
-              ((stringp header))
-              (header (tabulated-list--literal-header header)))
+  ;; Complete headers can follow other text.  For a clipped bar, verify
+  ;; both the visible prefix at the declared indent and the projected map.
+  (when-let* ((text (and (listp header-line-format) (nth 2 header-line-format)))
+              ((stringp text))
+              (header (tabulated-list--literal-header text)))
     (if (string-suffix-p header shown)
-        (let ((at (- index (- (length shown) (length header)))))
-          (when (>= at 0)
-            (get-text-property at 'tabulated-list-column-name header)))
+        (let ((start (- (length shown) (length header))))
+          (when (>= index start)
+            (get-text-property (- index start) 'tabulated-list-column-name header)))
       (when-let* ((map (get-text-property index 'keymap shown))
                   (indent (or (bound-and-true-p header-line-indent) ""))
-                  ((stringp indent))
+                  ((and (stringp indent) (string-prefix-p indent shown)))
                   (at (- index (length indent)))
                   ((>= at 0))
-                  ((string-prefix-p indent shown))
                   ((string-prefix-p (substring shown (length indent)) header))
                   ((eq map (get-text-property at 'keymap header))))
         (get-text-property at 'tabulated-list-column-name header)))))
