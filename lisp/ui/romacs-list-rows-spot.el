@@ -261,8 +261,10 @@ more, on the one as far from BASE-POS as its own was."
 (defun romacs-list-rows--filling ()
   "Windows that have not moved since a sort left room for more rows."
   (cl-loop for (window start pos) in (plist-get romacs-list-rows--ends :fill)
-           when (and (romacs-list-rows--here-p window) (= start (window-start window))
-                     (= pos (window-point window)))
+           when (and (romacs-list-rows--here-p window)
+                     (= pos (window-point window))
+                     ;; Redisplay follows a pending point to the end of the page.
+                     (or (= start (window-start window)) (romacs-list-pending-p window)))
            collect window))
 
 (defun romacs-list-rows--fill-windows (windows)

@@ -202,6 +202,12 @@
         (should-not (romacs-list-pending-p two))
         (should (= (get-text-property (window-point two) 'romacs-list-id) 200))
         (should (= (get-text-property (window-start two) 'romacs-list-id) 200))
+        ;; Redisplay scrolls to the waiting point just past the rows.
+        (should (romacs-list-pending-p one))
+        (set-window-start one (save-excursion
+                                (goto-char (window-point one))
+                                (forward-line (- 1 (window-body-height one)))
+                                (point)) t)
         (romacs-list-rows-grow)
         (should-not (romacs-list-pending-p one))
         (should (= (get-text-property (window-point one) 'romacs-list-id) 1))
