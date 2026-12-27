@@ -97,5 +97,49 @@ Return the buffer's text after each, or the error's symbol."
                                        (lambda () (undo-redo 2))))
                  '("aXaa\nbbb\nimport\n"))))
 
+(ert-deftest undo-steps-empty-undo-cannot-be-redone ()
+  "An extra boundary makes an empty undo, not a redo of the prior edit."
+  (dolist (boundaries '(2 3))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "X")
+      (dotimes (_ boundaries) (push nil buffer-undo-list))
+      (let ((last-command nil) (this-command 'undo) (history buffer-undo-list))
+        (undo)
+        (should-error (undo-redo 1) :type 'user-error)
+        (should (equal (buffer-string) "X"))
+        (should (eq history buffer-undo-list))))))
+
+(ert-deftest undo-steps-redo-stops-at-empty-undo ()
+  "Redo a real undo followed by an empty one, then undo the edit again."
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "X")
+    (let ((last-command nil) (this-command 'undo) (edit buffer-undo-list))
+      (undo-boundary)
+      (push nil buffer-undo-list)
+      (undo)
+      (setq last-command this-command)
+      (undo)
+      (should (equal (buffer-string) ""))
+      (undo-boundary)
+      (setq this-command 'undo-redo)
+      (undo-redo 2)
+      (should (equal (buffer-string) "X"))
+      (should (eq buffer-undo-list edit))
+      (should-not pending-undo-list)
+      (should-not (eq this-command 'undo))
+      (setq last-command this-command)
+      (should-error (undo-redo) :type 'user-error)
+      (undo-boundary)
+      (undo)
+      (should (equal (buffer-string) "")))))
+
+(ert-deftest undo-steps-partial-redo-resumes-undo ()
+  "Undo after one redo must undo the restored edit, not redo the next."
+  (should (equal (last (undo-steps--run "X" "Y" "Z" #'undo #'undo #'undo
+                                       (lambda () (undo-redo 1)) #'undo) 2)
+                 '("aXaa\nbbb\n" "aaa\nbbb\n"))))
+
 (provide 'undo-steps-tests)
 ;;; undo-steps-tests.el ends here
