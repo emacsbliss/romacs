@@ -90,6 +90,22 @@ answer, Romacs cancels the download. Saved files, bookmarks and anything
 you copy can remain after you close a page. Sites and your network can
 still see your traffic.
 
+In a regular browser page, =C-c v d= (~romacs-browser-video-download~)
+downloads the currently playing video at best quality, and =C-c v l=
+(~romacs-browser-video-choose~) chooses among detected sources and
+qualities. =C-c v a= (~romacs-browser-video-toggle-auto~) opts the
+current exact host in or out across browser pages for automatic download
+on playback; set ~romacs-browser-video-auto-hosts~ to keep exact hosts
+opted in across sessions. Automatic downloads pause when
+~romacs-browser-download-prompt~ is set. Only non-DRM video-on-demand
+playback exposed as public HTTP(S) HLS, DASH or direct media files is
+supported (known live streams are excluded), using no site extractors,
+browser cookies or =Referer= header, so some hosts may refuse. Downloads
+need =yt-dlp= and =ffmpeg= on =PATH=, save MKV files in
+~romacs-browser-download-directory~, appear in the browser Downloads UI
+(=C-x w d= for status, =C-x w D= for Dired, =C-x w k= to cancel), and
+are not supported on private pages.
+
 * Mail
 
 Add each account to your init file. =:pass= names an entry in the password
