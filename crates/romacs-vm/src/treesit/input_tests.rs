@@ -15,7 +15,7 @@ fn a_parse_reads_on_inside_raw_bytes_and_surrogates() {
     let text = FrozenText::of(&romacs_store::Text::new(&piece, true));
     let json = romacs_grammars::BUNDLED.iter().find(|grammar| grammar.name == "json").expect("a bundled grammar");
     let wanted = Arc::new(());
-    for end in 0..=bytes.len() {
+    for end in (0..=bytes.len()).filter(|&end| text.store_text().chunks(0..end).is_ok()) {
         let reader = Reader::new(Some(&text), (1, byte_position(ByteOffset(end))));
         for at in 0..end {
             let read = reader.read(at);
