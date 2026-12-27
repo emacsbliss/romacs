@@ -135,16 +135,24 @@ all transcripts.  A project's heading folds it, or shows it again."
       (progn (romacs-agent-board--redraw t)
              (user-error "That thread is gone: the board is drawn again"))))
 
+(defun romacs-agent-board--shown-approval ()
+  "Request id on the detail line at point, only for a complete preview."
+  (when-let* ((bounds (romacs-list-row-bounds)))
+    (save-excursion
+      (goto-char (car bounds))
+      (forward-line 1)
+      (when (< (point) (cdr bounds))
+        (get-text-property (point) 'romacs-agent-board-approval)))))
+
 (defun romacs-agent-board-approve ()
-  "Allow the tool call this thread waits on; a question opens its chat.
-Only a row that shows that very call allows it: another may have come
-since the row was drawn."
+  "Allow the pending tool call if shown in full, else open its chat.
+Questions and calls that arrived since the row was drawn open there too."
   (interactive nil romacs-agent-board-mode)
   (let* ((session (romacs-agent-board--session))
          (key (plist-get (romacs-list-row) :key))
          (asks (romacs-agent-asks session))
          (tool (car (seq-difference asks (romacs-agent-questions session))))
-         (shown (car (romacs-agent-summary-ask (plist-get (romacs-list-row) :summary)))))
+         (shown (romacs-agent-board--shown-approval)))
     (cond ((and tool (eq key 'approval) (equal shown tool))
            (romacs-agent-respond session tool t nil 'user))
           ((or asks (eq key 'question)) (romacs-agent-board--show-chat session))
@@ -510,7 +518,8 @@ after it."
                     ('thread '(romacs-agent-board-settle . "settle"))
                     ((or 'section 'fold) '(romacs-agent-board-filter . "filter")))
                   (pcase key
-                    ('approval '(romacs-agent-board-approve . "approve"))
+                    ('approval (cons 'romacs-agent-board-approve
+                                     (if (romacs-agent-board--shown-approval) "approve" "review")))
                     ('question '(romacs-agent-board-approve . "answer")))
                   (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "worker"))
                   (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
