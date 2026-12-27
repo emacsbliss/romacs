@@ -28,14 +28,23 @@
   (require 'mhtml-ts-mode)
   (let ((body "\n \tα\n   \n <b>\n β\n</b>\n     </PRE>\n")
         (area "\n    界\n  </textarea>\n")
-        (open "<pre>\n<i>\n x\n</i>\n"))
+        (open "<div>\n<pre>\n<i>\n x  \n</i>\n"))
     (dolist (mode '(html-ts-mode mhtml-ts-mode))
       (should (equal (sgml-indent-tests--reindent
                       mode (concat "<ul>\n<li>\n<PRE\nclass='x'>" body
                                    "<textarea>" area "<p>x</p>\n</li>\n</ul>\n"))
                      (concat "<ul>\n  <li>\n    <PRE\n      class='x'>" body
                              "    <textarea>" area "    <p>x</p>\n  </li>\n</ul>\n")))
-      (should (equal (sgml-indent-tests--reindent mode open) open)))))
+      (should (equal (sgml-indent-tests--reindent mode open) open))
+      (with-temp-buffer
+        (insert open)
+        (funcall mode)
+        (goto-char (point-min))
+        (search-forward "x  ")
+        (indent-for-tab-command)
+        (should (equal (buffer-string) open))
+        (newline nil t)
+        (should (equal (buffer-string) "<div>\n<pre>\n<i>\n x  \n\n</i>\n"))))))
 
 (defun sgml-indent-tests--calls (function mode text &optional unfontified)
   "Count calls to FUNCTION, without arguments, to indent TEXT's last line.
