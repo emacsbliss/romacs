@@ -10,7 +10,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'romacs-agent-ui-marks)
-(require 'romacs-animate)
+(require 'romacs-film)
 (require 'romacs-list)
 (require 'romacs-glow)
 

@@ -751,8 +751,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (should (eq (get-text-property (match-beginning 0) 'face) 'romacs-agent-dim))
           (should-not (cl-some (lambda (line) (string-search "new" line)) lines)))
         (let ((footer (substring-no-properties (romacs-agent-board--footer))))
-          (should (string-search "q close" footer)))
-        (romacs-animate-stop 'romacs-agent-board-mark)))))
+          (should (string-search "q close" footer)))))))
 
 (ert-deftest romacs-agent-board-starts-with-its-header ()
   (romacs-agent-board-tests--with

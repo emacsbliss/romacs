@@ -1,12 +1,10 @@
-//! What the display tells Lisp's animations (lisp/ui/romacs-animate.el).
-//! The animations themselves travel with each frame (`Vm::text_animations`).
+//! What the display tells Lisp of motion, startup, the pointer and its windows.
 use super::{Kind, Step, Value};
 
-// Whether this display shows animation drawn frame by frame (Lisp's,
-// lisp/ui/romacs-animate.el): t on a GPU, nil on a software rasterizer (every
-// headless harness) unless ROMACS_LAYER_ANIMATION is 1 or more, nil with no
-// window, `unknown' until the window has chosen its adapter and while no
-// host is attached.
+// Whether this display shows animation drawn frame by frame: t on a GPU, nil
+// on a software rasterizer (every headless harness) unless
+// ROMACS_LAYER_ANIMATION is 1 or more, nil with no window, `unknown' until
+// the window has chosen its adapter and while no host is attached.
 defsubr! { name = "romacs--display-animates", gnu = "romacs:display", effect = Reads,
 fn display_animates(cx) -> Value { cx.display_animates() }}
 

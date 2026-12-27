@@ -13,7 +13,6 @@ use std::collections::{HashMap, HashSet};
 use super::child_frames::ChildFrameManager;
 use super::motion_clock::Motion;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
-use romacs_display_protocol::types::Point;
 use romacs_renderer_wgpu::WgpuGlyphAtlas;
 
 mod child_frames;
@@ -25,8 +24,8 @@ mod motion_test;
 #[derive(Debug, enumset::EnumSetType, strum::EnumCount, strum::VariantNames)]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum Mover {
-    /// Text animations: marks, sweeps, the landing.
-    Text,
+    /// The loading screen's mark.
+    Logo,
     Films,
     /// Light on boxes.
     Lights,
@@ -43,7 +42,7 @@ pub(crate) enum Mover {
 }
 
 /// Whether nobody looks at a window. Films, lights, face changes, glows and
-/// the busy mark then rest. The text animations keep their own, as they stop midway.
+/// the busy mark then rest. The logo keeps its own, as it stops midway.
 #[derive(Default)]
 struct Unwatched {
     unfocused: bool,
@@ -55,8 +54,8 @@ pub(crate) struct FrameCompositor {
     /// The presentation drawn from, shared with the draw that reads it: a
     /// draw copies it only to change it (`take_current_frame_for_render`).
     pub current_frame: Option<std::sync::Arc<FrameGlyphBuffer>>,
-    /// Text animations drawn over the current frame at every draw.
-    pub(in crate::render_thread) text_animations: super::text_animations::TextAnimations,
+    /// The loading screen's logo, drawn over the current frame at every draw.
+    pub(in crate::render_thread) logo: super::launch_logo::LogoView,
     /// Text easing into the face it changed to, drawn over the current
     /// frame at every draw.
     pub(in crate::render_thread) face_transitions: super::face_transitions::FaceTransitions,
@@ -93,10 +92,10 @@ pub(crate) struct FrameCompositor {
 }
 
 impl FrameCompositor {
-    /// Halt or resume the text animations and what plays, and settle the
+    /// Halt or resume the logo and what plays, and settle the
     /// face transitions and glows, as the window loses or regains focus.
     pub(in crate::render_thread) fn focus_animations(&mut self, focused: bool) {
-        self.text_animations.focus(focused);
+        self.logo.focus(focused);
         self.unwatched.unfocused = !focused;
         if !focused {
             self.face_transitions.settle();
@@ -106,7 +105,7 @@ impl FrameCompositor {
 
     /// The same, as the window is occluded or exposed.
     pub(in crate::render_thread) fn occlude_animations(&mut self, occluded: bool) {
-        self.text_animations.occlude(occluded);
+        self.logo.occlude(occluded);
         self.unwatched.occluded = occluded;
         if occluded {
             self.face_transitions.settle();
@@ -125,7 +124,7 @@ impl FrameCompositor {
     pub(in crate::render_thread) fn motions(&self, plays_move: bool) -> [(Mover, Motion); 6] {
         let playing = |motion: Motion| if self.plays(plays_move) { motion } else { Motion::default() };
         [
-            (Mover::Text, self.text_animations.motion()),
+            (Mover::Logo, self.logo.motion()),
             (Mover::Films, playing(self.playing.films())),
             (Mover::Lights, playing(self.playing.lights())),
             (Mover::Faces, self.face_transitions.motion()),
@@ -134,9 +133,8 @@ impl FrameCompositor {
         ]
     }
 
-    /// All of them together, the pointer at POINTER.
-    pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>, plays_move: bool) -> Motion {
-        self.text_animations.point(pointer);
+    /// All of them together.
+    pub(in crate::render_thread) fn motion(&self, plays_move: bool) -> Motion {
         self.motions(plays_move).into_iter().fold(Motion::default(), |all, (_, motion)| all.and(motion))
     }
 
@@ -148,7 +146,7 @@ impl FrameCompositor {
     pub(super) fn new(glyph_atlas: Option<WgpuGlyphAtlas>) -> Self {
         Self {
             current_frame: None,
-            text_animations: super::text_animations::TextAnimations::default(),
+            logo: super::launch_logo::LogoView::default(),
             face_transitions: super::face_transitions::FaceTransitions::default(),
             afterglow: super::afterglow::Afterglow::default(),
             playing: super::playing::Playing::default(),

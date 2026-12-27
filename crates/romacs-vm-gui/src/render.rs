@@ -6,7 +6,7 @@ use romacs_display_runtime::paint_host::PaintSender;
 use romacs_display_runtime::thread_comm::InputEvent;
 use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, PlacedWindowSnapshot};
 use romacs_vm_gui::fonts::residency;
-use romacs_vm::{Vm, cursor_colour, placed_animations};
+use romacs_vm::{Vm, cursor_colour};
 use serde_json::{Value as Json, json};
 use std::time::Instant;
 
@@ -16,8 +16,6 @@ pub(super) struct Frame {
     /// (`record_painted`).
     pub(super) snapshot: std::rc::Rc<romacs_layout_input::FrameSnapshot>,
     pub(super) selected: Option<u64>,
-    /// The text animations drawn over it (`Vm::text_animations`).
-    pub(super) animations: Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>,
 }
 
 /// Equal frames paint identically, so an equal one needs no repaint.
@@ -26,9 +24,8 @@ pub(super) struct Frame {
 /// point), and layout never reads it.
 impl PartialEq for Frame {
     fn eq(&self, other: &Self) -> bool {
-        let Self { selected, snapshot, animations } = self;
+        let Self { selected, snapshot } = self;
         *selected == other.selected && frames_alike(snapshot, &other.snapshot)
-            && *animations == other.animations
     }
 }
 
@@ -97,8 +94,7 @@ pub(super) fn frame(vm: &mut Vm, width: u32, height: u32) -> Result<Frame, Strin
     let snapshot = vm.frame_snapshot(width, height)?;
     snapshot_dump::dump(&snapshot);
     let selected = selected_window::id(vm, &snapshot)?;
-    let animations = vm.text_animations()?;
-    Ok(Frame { snapshot: std::rc::Rc::new(snapshot), selected, animations })
+    Ok(Frame { snapshot: std::rc::Rc::new(snapshot), selected })
 }
 
 fn activate(sender: &PaintSender, presentation: u64, host: &std::cell::RefCell<prompt::Shared>) -> Result<(), String> {
@@ -288,9 +284,9 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
     let submit_start = Instant::now();
     images.borrow_mut().publish(sender, std::iter::once(&frame).chain(&children))?;
     if wait == Wait::Peer {
-        sender.submit_scene(frame, children, placed_animations(&shown.animations, &ends), false)?;
+        sender.submit_scene(frame, children, false)?;
     } else {
-        vm.typing_submitted(&submit_scene_receipt(sender, (vm.typing_picture(snapshot).as_ref(), vm.typing_awaits_frame()), &ends, (frame, children), &shown.animations, presentation)?);
+        vm.typing_submitted(&submit_scene_receipt(sender, (vm.typing_picture(snapshot).as_ref(), vm.typing_awaits_frame()), &ends, (frame, children), presentation)?);
     }
     images.borrow_mut().retire_surfaces(sender)?;
     let submit_ns = submit_start.elapsed().as_nanos();
@@ -318,7 +314,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
 pub(super) fn record_painted(shared: &mut prompt::Shared, shown: Shown) -> Shown {
     let frame = &shown.frame;
     shared.roots.panels.painted(&frame.snapshot, shown.presentation);
-    shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, std::rc::Rc::clone(&shown.ends), frame.animations.clone()));
+    shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, std::rc::Rc::clone(&shown.ends)));
     shown
 }
 
@@ -345,7 +341,7 @@ pub(super) fn paint_prompt(
     images.borrow_mut().publish(sender, std::iter::once(&glyphs).chain(&children))?;
     let tab_bar = if frame.is_none() { romacs_layout::tab_bar_extents(&glyphs) } else { Vec::new() };
     let key = frame.map_or((None, false), |f| (f.typing.as_ref(), f.input));
-    let receipt = submit_scene_receipt(sender, key, &ends, (glyphs, children), frame.map_or(&[], |f| &f.text_animations[..]), presentation)?;
+    let receipt = submit_scene_receipt(sender, key, &ends, (glyphs, children), presentation)?;
     images.borrow_mut().retire_surfaces(sender)?;
     if let Some(observed) = observed {
         crate::diagnostic_line(&json!({"diagnostic":"submitted-scene","frame":snapshot.id,"presentation":presentation,"glyphs":observed}));
@@ -374,11 +370,10 @@ fn submit_scene_receipt(
     (picture, input): (Option<&romacs_vm::TypingPicture>, bool),
     ends: &[romacs_vm::WindowEnd],
     (frame, children): (FrameGlyphBuffer, Vec<FrameGlyphBuffer>),
-    animations: &[(u64, romacs_display_protocol::text_animation::TextAnimation)],
     presentation: u64,
 ) -> Result<SubmissionReceipt, String> {
     let window = submitted_window(picture, ends, (&frame, &children));
-    sender.submit_scene(frame, children, placed_animations(animations, ends), input)?;
+    sender.submit_scene(frame, children, input)?;
     let submitted_at = romacs_display_protocol::frame_time::observe_platform_now();
     Ok(SubmissionReceipt { presentation, submitted_at, window })
 }

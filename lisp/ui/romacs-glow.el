@@ -18,15 +18,15 @@
 ;;                       'romacs-block '(romacs-block :face success :motion my-heartbeat)))
 ;;
 ;; The light is the foreground of that `:face'.  It takes the shape of the
-;; box its text has in each window, and else that of the text, lies under
-;; the text and over its background, and moves nothing.  It needs no
-;; stopping: it is its text.  Off screen, unfocused or with motion reduced
+;; box its text has in each window, and else that of the text, a disc about
+;; a single character, lies under the text and over its background, and
+;; moves nothing.  It needs no stopping: it is its text.  Off screen, unfocused or with motion reduced
 ;; it costs nothing.
 
 ;;; Code:
 
 (require 'cl-lib)
-(require 'romacs-animate)
+(require 'romacs-film)
 (require 'romacs-ui-faces)
 
 ;;;###autoload
@@ -49,6 +49,15 @@ Return NAME."
            collect (list (- 1 left) (* level left left left))))
 
 (define-glow 'romacs-flash :ms 240 :keys (romacs-glow--falling 0.3))
+
+(defun romacs-glow--breathing (breaths)
+  "The keys of a soft light that rises and falls BREATHS times."
+  (cl-loop with steps = (* 16 breaths) for step to steps
+           collect (list (/ step (float steps)) (* 0.17 (- 1 (cos (* float-pi 0.125 step)))))))
+
+;; About the dot of a live state, over and over, and once about where one arrived.
+(define-glow 'romacs-ui-beacon :ms 2200 :keys (romacs-glow--breathing 1))
+(define-glow 'romacs-ui-arrival :ms 4400 :keys (romacs-glow--breathing 2))
 
 ;;;; Light that ends
 
