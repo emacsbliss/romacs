@@ -14,6 +14,7 @@
 (require 'subr-x)
 (require 'crm)
 (require 'keymap-popup)
+(require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
 (require 'romacs-mail-tag)
@@ -230,6 +231,7 @@ when its drawing was interrupted, or not yet the filter ASKED."
 
 (keymap-popup-define romacs-mail-stash-map
   "Copy"
+  :exit-key "C-g"
   :group "Copy to the kill ring"
   "i" ("Message-ID" romacs-mail-stash-id)
   "f" ("From" romacs-mail-stash-from)
@@ -368,25 +370,54 @@ has a number, `a.png (2)', when one before it is named so too."
 
 (defun romacs-mail-saved-search-key (entry)
   "Saved search ENTRY's jump key, when it is one a keyboard can type, else nil."
-  (let ((key (plist-get entry :key)))
-    (and (stringp key) (key-valid-p key) key)))
+  (when-let* ((key (plist-get entry :key))
+              ((stringp key)) ((key-valid-p key))
+              (events (key-parse key)))
+    ;; In a keymap t catches even quit, and nil names no physical key.
+    (and (not (seq-some #'booleanp events)) (romacs-key-hint-typed-p events) key)))
 
-(defun romacs-mail--saved-search-menu (open)
-  "A popup keymap of the saved searches: each one's `:key' calls OPEN on its query."
+(defun romacs-mail--jump-control-p (key controls)
+  "Whether KEY starts with a popup control or would take its prefix."
+  (let ((events (keymap-popup--key-events key)))
+    (seq-some (lambda (control)
+                (let ((n (min (length events) (length control))))
+                  (equal (seq-take events n) (seq-take control n))))
+              controls)))
+
+(defun romacs-mail--saved-search-keys (searches open &optional new)
+  "Return (MAP . BINDINGS) for SEARCHES, each binding (ENTRY KEY COMMAND).
+Only keep keys that dispatch to their own command, calling OPEN on the
+query.  A NEW entry may not take an existing command or prefix."
   (let ((map (make-sparse-keymap))
-        (bindings (list :group "Saved searches")))
-    (dolist (entry romacs-mail-saved-searches)
+        (controls (mapcar (lambda (pair) (keymap-popup--key-events (car pair)))
+                          (keymap-popup--core-overrides "C-g")))
+        bindings)
+    (dolist (entry searches)
       (when-let* ((key (romacs-mail-saved-search-key entry))
                   (query (plist-get entry :query))
+                  ((not (romacs-mail--jump-control-p key controls)))
+                  ((or (not (eq entry new))
+                       ;; A number can mean a missing prefix.  Let keymap-set try it.
+                       (let ((old (keymap-lookup map key))) (or (null old) (integerp old)))))
                   (command (lambda () (interactive) (funcall open query)))
-                  (icon (romacs-mail-icon (or (plist-get entry :icon) 'mail)
-                                          (or (plist-get entry :face) 'romacs-icons-blue)))
                   ((ignore-errors (keymap-set map key command) t)))
-        (setq bindings (append bindings
-                               (list key (list (concat (if (string-empty-p icon) "" (concat icon " "))
-                                                       (plist-get entry :name))
-                                               command))))))
-    (keymap-popup-attach map bindings)))
+        (push (list entry key command) bindings)))
+    (cons map (seq-filter (pcase-lambda (`(,_ ,key ,command))
+                            (eq (keymap-lookup map key) command))
+                          (nreverse bindings)))))
+
+(defun romacs-mail--saved-search-menu (open)
+  "A popup keymap of saved searches calling OPEN on the selected query."
+  (pcase-let* ((`(,map . ,bindings) (romacs-mail--saved-search-keys romacs-mail-saved-searches open))
+               (rows (cl-loop for (entry key command) in bindings
+                              for icon = (romacs-mail-icon (or (plist-get entry :icon) 'mail)
+                                                          (or (plist-get entry :face) 'romacs-icons-blue))
+                              for name = (plist-get entry :name)
+                              append (list key (list (if (string-empty-p icon) name (concat icon " " name))
+                                                     command)))))
+    (keymap-popup-attach map (cl-list* :group "Saved searches" rows)
+                         :exit-key (if (keymap-lookup map keymap-popup-default-exit-key)
+                                       "C-g" keymap-popup-default-exit-key))))
 
 (defun romacs-mail-jump-with (open)
   "Pick a saved search by its key from a menu and call OPEN on its query.

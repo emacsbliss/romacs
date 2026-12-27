@@ -14,6 +14,19 @@ use std::ops::Range;
 pub(super) type Without = Cell<[Value; 2]>;
 
 impl Vm {
+    /// A tiled run has one column count, so its enclosing boxes apply
+    /// throughout. Read the room at its first character, including a
+    /// window overlay, without resolving paint faces or walking the run.
+    pub(in crate::display) fn enclosing_sides(&mut self, window: Value, buffer: Value, at: usize) -> Result<Sides> {
+        if self.boxless(buffer) || !self.boxes_keep_room(window, buffer)? { return Ok(Sides::default()); }
+        let mut reader = self.block_reader(window, buffer)?;
+        reader.part = super::Part::Room;
+        let value = self.block_value(&reader, at)?;
+        self.note_read(value);
+        let levels: Vec<_> = self.block_specs(value).into_iter().filter_map(|spec| self.block_level(spec, None).look).collect();
+        Ok(romacs_layout_input::Rooms::enclosing(&levels))
+    }
+
     /// Whether boxes in BUFFER's text keep room in WINDOW: where rows have
     /// `line-spacing` too, so in no terminal, minibuffer or batch session.
     pub(super) fn boxes_keep_room(&self, window: Value, buffer: Value) -> Result<bool> {
@@ -94,7 +107,7 @@ impl Vm {
 
     /// VALUE as the pixels at a box's sides: `N`, `(H . V)` or `(LEFT TOP
     /// RIGHT BOTTOM)`.
-    pub(super) fn block_sides(&self, value: Value) -> Option<Sides> {
+    pub(in crate::display) fn block_sides(&self, value: Value) -> Option<Sides> {
         let size = |value| self.number_value(value).filter(|size| (0.0..=f64::from(u16::MAX)).contains(size)).and_then(|size| u16::try_from(px::truncate64(size)).ok());
         let sides = |[left, top, right, bottom]: [Value; 4]| Some(Sides { left: size(left)?, top: size(top)?, right: size(right)?, bottom: size(bottom)? });
         let Some((h, v)) = self.cons_pair_if(value) else { return sides([value; 4]) };

@@ -269,6 +269,24 @@ menu too; the way back is the row above."
     (should-not (romacs-mail-place-tests--type "d"))
     (should (equal (list one) (romacs-mail-identity-tests--tagged "deleted")))))
 
+(ert-deftest romacs-mail-seen-step-past-a-folded-message ()
+  "Each folded header is a separate stop, even beside other folded headers."
+  (romacs-mail-identity-tests--with
+      (append romacs-mail-identity-tests--mine
+              '(("102" "third" "Re: Plans" "In-Reply-To: <reply@example.org>")
+                ("103" "last" "Re: Plans" "In-Reply-To: <third@example.org>")))
+    (let ((viewer (romacs-mail-identity-tests--open "subject:plans")))
+      (romacs-mail-place-tests--go "reply")
+      (pcase-dolist (`(,key ,mail) '(("n" "third") ("p" "reply") ("a" "third") ("x" "last")))
+        (should-not (romacs-mail-place-tests--type key))
+        (should (equal mail (romacs-mail-place-tests--here))))
+      (should (equal '("reply" "third") (romacs-mail-identity-tests--tagged "archived")))
+      (should-not (romacs-mail-place-tests--type "a"))
+      (should (eq (window-buffer) viewer))
+      (should (equal '("last" "reply" "third") (romacs-mail-identity-tests--tagged "archived")))
+      (should-not (romacs-mail-place-tests--type "x"))
+      (should-not (eq (window-buffer) viewer)))))
+
 ;;; Filters
 
 (ert-deftest romacs-mail-seen-viewer-keeps-its-place-among-unread-replies ()
@@ -356,6 +374,18 @@ menu too; the way back is the row above."
           (should (eq (null said) (equal here "three"))))))))
 
 ;;; Keys before the command
+
+(ert-deftest romacs-mail-seen-copy-query ()
+  "Quit copies nothing.  Query works directly and under Help's Copy menu."
+  (romacs-mail-seen-tests--eight nil
+    (let ((kill-ring '("untouched")) (interprogram-cut-function nil))
+      (romacs-mail-place-tests--type "c C-g")
+      (should-not (keymap-popup--popup-buffer))
+      (should (equal kill-ring '("untouched")))
+      (dolist (keys '("c q" "? c q"))
+        (setq kill-ring nil)
+        (should-not (romacs-mail-place-tests--type keys))
+        (should (equal kill-ring '("tag:inbox")))))))
 
 (ert-deftest romacs-mail-seen-a-key-before-the-command-sees-nothing ()
   "A menu or a count, typed ahead of a draw that puts another mail at point."

@@ -77,6 +77,7 @@ pub(crate) struct ShownText {
     /// The characters shown as images, in byte order.
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
     pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
+    pub(crate) strips: Vec<romacs_layout_input::Strip>,
     pub(crate) blocks: Vec<romacs_layout_input::Block>,
     pub(super) films: Vec<romacs_layout_input::FilmRun>,
     pub(super) wrap_flips: Vec<usize>,
@@ -105,7 +106,7 @@ impl ShownText {
     }
     /// Borrow this `ShownText` as a `SliceView`.
     pub(crate) fn view(&self) -> romacs_layout_input::SliceView<'_> {
-        romacs_layout_input::SliceView { prefixes: &self.prefixes, ..romacs_layout_input::SliceView::with_elements(&self.text, &self.stretches, &self.images, &self.wrap_flips) }
+        romacs_layout_input::SliceView { strips: &self.strips, prefixes: &self.prefixes, ..romacs_layout_input::SliceView::with_elements(&self.text, &self.stretches, &self.images, &self.wrap_flips) }
     }
     pub(crate) fn start_byte(&self) -> usize { self.start_byte }
     /// The display byte where buffer byte `buffer` begins in this `ShownText`.
@@ -433,7 +434,9 @@ impl Vm {
         // every byte of a long line, even outside the viewport.
         // An explicit position can differ from the actual point whose
         // row takes the scroll. Keep both positions in one coordinate space.
-        if region.is_none() && let Some(rows) = rows
+        let tiled = !mini && self.holds_tiles(buffer);
+        if tiled { self.expand_tiles(window, buffer, &mut question, rows)?; }
+        if !tiled && region.is_none() && let Some(rows) = rows
             && (at.is_none() || !self.hscrolls_current_line(window, buffer)?)
             && let Some(shown) = self.project_rows(window, buffer, &mut question, rows)? {
             self.display_state.faces.note_shown(self.window(window)?.id, &shown);
@@ -470,6 +473,7 @@ impl Vm {
             laid.over(shown.display_byte(range.start)..shown.display_byte(range.end)).put(&mut shown.text);
         }
         self.row_prefixes(window, buffer, width, &mut shown)?;
+        if tiled { self.show_tiles(window, buffer, &mut shown)?; }
         // A span asks where text is, and only a box with room moves any.
         if asked.is_some() { self.row_rooms(window, buffer, &mut shown)?; } else {
             self.row_blocks(window, buffer, &mut shown)?;
@@ -737,7 +741,7 @@ mod tests {
             segments: Some(segments.clone()),
             stretches: vec![],
             images: vec![],
-            wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: vec![],
+            wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: vec![],
             marks: None,
             region: None,
         };
