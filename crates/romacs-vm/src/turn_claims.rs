@@ -77,6 +77,10 @@ impl TurnClaims {
         !self.handed.is_empty()
     }
 
+    pub(crate) fn wait_edges(&self) -> impl ExactSizeIterator<Item = (TurnId, ClaimKey, TurnId)> + '_ {
+        self.claims.wait_edges()
+    }
+
     pub(crate) fn held_by_peer(&self, key: ClaimKey) -> bool {
         self.claims.holder(key).is_some_and(|id| Some(id) != self.running)
     }
@@ -435,6 +439,46 @@ fn claimed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 #[cfg(test)]
 mod tests {
     use super::{BufferId, ClaimKey, TurnClaims, TurnId};
+
+    #[test]
+    fn inspect_reports_parked_writers_through_fifo_handoff() {
+        let _turn = crate::inspect::tests::inspection();
+        let mut vm = crate::Vm::new();
+        let inspect = |vm: &mut crate::Vm| {
+            crate::host::inspect_request();
+            vm.inspect_answer_in_wait(std::time::Instant::now());
+            assert!(!crate::host::inspect_pending());
+            let answer = crate::host::inspect_answer().unwrap();
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap()["claim_waits"].clone()
+        };
+        let key = ClaimKey::Buffer(BufferId(42));
+        vm.turn_claims.park(TurnId(1), Some(BufferId(42)));
+        for id in (2..=18).rev() {
+            assert!(vm.turn_claims.enqueue(key, TurnId(id)));
+        }
+        let waits = inspect(&mut vm);
+        assert_eq!(waits["truncated"], true);
+        assert_eq!(waits["edges"].as_array().unwrap().len(), 16);
+        assert_eq!(waits["edges"][0], serde_json::json!({"waiter":2, "key":{"buffer":42}, "holder":1}));
+        vm.turn_claims.end(TurnId(1));
+        assert_eq!(vm.take_handed_turns(), [(TurnId(18), key)]);
+        let waits = inspect(&mut vm);
+        assert_eq!(waits["truncated"], false);
+        assert_eq!(waits["edges"][15], serde_json::json!({"waiter":17, "key":{"buffer":42}, "holder":18}));
+        for id in (2..=18).rev() { vm.turn_claims.end(TurnId(id)); }
+        assert!(inspect(&mut vm).is_null());
+
+        let keys = [ClaimKey::Feature(7), ClaimKey::File(8), ClaimKey::Output { device: 9, inode: 10 }];
+        for (key, waiter) in keys.into_iter().zip(20..=22) {
+            assert!(vm.turn_claims.claims.grant(key, TurnId(19)));
+            assert!(vm.turn_claims.enqueue(key, TurnId(waiter)));
+        }
+        assert_eq!(inspect(&mut vm)["edges"], serde_json::json!([
+            {"waiter":20, "holder":19, "key":{"feature":7}},
+            {"waiter":21, "holder":19, "key":{"file":8}},
+            {"waiter":22, "holder":19, "key":{"output":{"device":9, "inode":10}}}
+        ]));
+    }
 
     /// A write that borrows its turn leaves a free buffer free, and waits in
     /// line for a held one: before who asked later, after who asked first.

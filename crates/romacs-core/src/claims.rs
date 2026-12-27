@@ -165,39 +165,36 @@ impl Claims {
         self.held.get(&key).map(|claim| (key, claim.holder))
     }
 
-    /// The turns that wait on each other through TURN's wait, if it closes
-    /// a cycle: TURN first, then each holder it waits for in turn, each
-    /// with the key it is queued for.
-    #[must_use]
-    pub(crate) fn cycle(&self, turn: TurnId) -> Option<Vec<(TurnId, ClaimKey)>> {
-        let (first_key, first_holder) = self.waits_for(turn)?;
-        if first_holder == turn {
-            return Some(vec![(turn, first_key)]);
-        }
-        let mut at = first_holder;
-        let mut chain = Vec::new();
-        let mut seen = BTreeSet::new();
-        while let Some((key, holder)) = self.waits_for(at) {
-            if !seen.insert(at) {
-                return None;
-            }
-            if chain.is_empty() {
-                chain.push((turn, first_key));
-            }
-            chain.push((at, key));
-            if holder == turn {
-                return Some(chain);
-            }
+    /// Queued writes by waiter and key, each with its current holder.
+    /// The first edge for each turn is the one followed by `waits_for`.
+    pub fn wait_edges(&self) -> impl ExactSizeIterator<Item = (TurnId, ClaimKey, TurnId)> + '_ {
+        self.waiting_on.iter().map(|&(turn, key)| (turn, key, self.held[&key].holder))
+    }
+
+    /// The youngest waiter and its wanted key if the ring includes TURN.
+    fn youngest_in_cycle(&self, turn: TurnId) -> Option<(TurnId, ClaimKey)> {
+        let (key, mut at) = self.waits_for(turn)?;
+        let mut youngest = (turn, key);
+        let mut checkpoint = turn;
+        let mut distance = 1_usize;
+        while at != turn {
+            // A ring away from TURN eventually contains a checkpoint
+            // that stays put for at least one full lap (Brent's algorithm).
+            if at == checkpoint { return None; }
+            if distance.is_power_of_two() { checkpoint = at; }
+            let (wanted, holder) = self.waits_for(at)?;
+            if at > youngest.0 { youngest = (at, wanted); }
             at = holder;
+            distance += 1;
         }
-        None
+        Some(youngest)
     }
 
     /// Queue TURN for KEY, another's, without a ring of turns that wait on
     /// each other: the youngest of one the wait would close leaves the line.
     pub fn queue(&mut self, key: ClaimKey, turn: TurnId) -> Queued {
         let _ = self.claim(key, turn);
-        let Some(&(youngest, wanted)) = self.cycle(turn).as_ref().and_then(|ring| ring.iter().max_by_key(|(turn, _)| *turn)) else {
+        let Some((youngest, wanted)) = self.youngest_in_cycle(turn) else {
             return Queued::Waits;
         };
         self.withdraw(youngest);
