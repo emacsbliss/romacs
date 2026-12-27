@@ -126,18 +126,21 @@ branch has, interactively), BRANCH is made there at HEAD."
 (defun vc-ops--worktree-entry (root path expect here finish then)
   "Give THEN the worktree at PATH of ROOT's repository as it is now, a
 plist of :path :branch and :head; refuse through FINISH when there is
-none, it is the main one, it holds a directory of HERE (in use), or its
-:branch or :head is not as EXPECT, a plist of both, says (nil: whatever
-they are)."
+none, it is the main one, holds another worktree or a directory of
+HERE (in use), or differs from EXPECT, an optional plist of :branch
+and :head."
   (vc-ops-step
    finish root 'ops-worktrees
    (vc-ops-then
     finish
     (lambda (worktrees)
-      (let ((entry (seq-find (lambda (w) (vc-ops--same-path-p (plist-get w :path) path)) worktrees))
-            (name (abbreviate-file-name path)))
+      (let* ((entry (seq-find (lambda (w) (vc-ops--same-path-p (plist-get w :path) path)) worktrees))
+             (inner (cl-loop for w in worktrees for dir = (plist-get w :path)
+                             when (and (not (eq entry w)) (vc-ops--inside-p dir path)) return dir))
+             (name (abbreviate-file-name path)))
         (cond ((not entry) (funcall finish (format "%s is no worktree here" name)))
               ((plist-get entry :main) (funcall finish (format "%s is the main worktree" name)))
+              (inner (funcall finish (format "%s contains worktree %s" name inner)))
               ((seq-some (lambda (dir) (vc-ops--inside-p dir path)) here)
                (funcall finish (format "%s is the worktree this runs in" name)))
               ((and expect (not (and (equal (plist-get entry :branch) (plist-get expect :branch))
@@ -210,8 +213,9 @@ meanwhile.  Then THEN."
   "Remove the worktree at PATH after asking, with every file in it: the
 question says how many are changed or untracked, that the ignored ones,
 build outputs, go too, and how many commits no branch has.  Never the main
-worktree, nor the one this runs in; with EXPECT, a plist of :branch and
-:head, nor one not as it says.  Call THEN with no arguments on success."
+worktree, one containing another worktree or submodules, or the one
+this runs in.  Require the :branch and :head of EXPECT when given.
+Call THEN with no arguments on success."
   (interactive (list (directory-file-name (read-directory-name "Remove worktree: " nil nil t))))
   (let* ((root (vc-ops-root)) (path (directory-file-name (expand-file-name path)))
          (name (abbreviate-file-name path)) (here (vc-ops-in-use)))
@@ -220,8 +224,8 @@ worktree, nor the one this runs in; with EXPECT, a plist of :branch and
                   (vc-ops--remove-step root path expect here
                                        (lambda (dirty loose) (format "Remove %s? " (vc-ops--worktree-goes name dirty loose)))
                                        finish (lambda ()
-                                                (when then (funcall then))
-                                                (funcall finish nil)))))))
+                                                (funcall finish nil)
+                                                (when then (funcall then))))))))
 
 (defun vc-ops-worktree-visit (path)
   "Show the status of the worktree at PATH."

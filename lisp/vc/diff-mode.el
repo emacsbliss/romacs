@@ -2733,11 +2733,6 @@ With non-nil prefix arg, re-diff all the hunks."
   (while (re-search-forward "^[+>]" nil t)
     ;; Remove spurious changes due to the fact that one side of the hunk is
     ;; marked with leading + or > and the other with leading - or <.
-    ;; We used to replace all the prefix chars with " " but this only worked
-    ;; when we did char-based refinement (or when using
-    ;; smerge-refine-weight-hack) since otherwise, the `forward' motion done
-    ;; in chopup do not necessarily do the same as the ones in highlight
-    ;; since the "_" is not treated the same as " ".
     (replace-match (cdr (assq (char-before) '((?+ . "-") (?> . "<"))))))
   )
 
@@ -2780,53 +2775,52 @@ by `diff-refine-hunk'."
   :version "30.1"
   :type 'boolean)
 
-(defun diff--refine-hunk (start end &optional skip-if-large)
+(defun diff--refine-unified (end props-r props-a idle)
+  "Refine unified changes up to END, returning a resume marker on input
+when IDLE is non-nil."
+  (catch 'pause
+    (while (re-search-forward "^[-+]" end t)
+      (beginning-of-line)
+      (when (and idle (input-pending-p))
+        (throw 'pause (point-marker)))
+      (let ((beg (point)))
+        (if (eq (char-after) ?+)
+            (progn
+              (diff--forward-while-leading-char ?+ end)
+              (when diff-refine-nonmodified
+                (diff--refine-propertize beg (point) 'diff-refine-added)))
+          (diff--forward-while-leading-char ?- end)
+          ;; Allow for "\ No newline at end of file".
+          (diff--forward-while-leading-char ?\\ end)
+          (let ((add (point)))
+            (cond
+             ((diff--forward-while-leading-char ?+ end)
+              (diff--forward-while-leading-char ?\\ end)
+              (condition-case err
+                  (smerge-refine-regions beg add add (point)
+                                         nil #'diff-refine-preproc props-r props-a)
+                (error
+                 (if idle (message "Diff refinement: %s" (error-message-string err))
+                   (signal (car err) (cdr err))))))
+             (diff-refine-nonmodified
+              (diff--refine-propertize beg add 'diff-refine-removed)))))))))
+
+(defun diff--refine-hunk (start end &optional skip-if-large resume)
+  "Refine START..END, respecting the threshold if SKIP-IF-LARGE.
+With SKIP-IF-LARGE set to `idle', return a marker to pass as RESUME
+if input interrupts a unified hunk.  Keep the completed pairs intact."
   (require 'smerge-mode)
-  (goto-char start)
-  (let* ((style (diff-hunk-style))      ;Skips the hunk header as well.
+  (goto-char (or resume start))
+  (let* ((style (if resume 'unified (diff-hunk-style)))
          (beg (point))
          (props-c '((diff-mode . fine) (face . diff-refine-changed)))
          (props-r '((diff-mode . fine) (face . diff-refine-removed)))
          (props-a '((diff-mode . fine) (face . diff-refine-added))))
-
-    (remove-overlays beg end 'diff-mode 'fine)
-
-    (goto-char beg)
+    (unless resume (remove-overlays beg end 'diff-mode 'fine))
     (pcase style
-      ((guard (and skip-if-large
-                   ;; FIXME: Maybe instead of testing the hunk size, we
-                   ;; should test the size of each individual "delete+insert"
-                   ;; pairs, since a big hunk with many small del+ins pairs
-                   ;; should not suffer from the usual pathological
-                   ;; complexity problems.
-                   ;; Or maybe even push the test down into
-                   ;; `smerge-refine-regions' where `smerge-mode' could
-                   ;; also use it?
-                   (> (- end beg) diff-refine-threshold)))
-       nil)
+      ((guard (and skip-if-large (> (- end beg) diff-refine-threshold))) nil)
       ('unified
-       (while (re-search-forward "^[-+]" end t)
-         (let ((beg-del (progn (beginning-of-line) (point)))
-               beg-add end-add)
-           (cond
-            ((eq (char-after) ?+)
-             (diff--forward-while-leading-char ?+ end)
-             (when diff-refine-nonmodified
-               (diff--refine-propertize beg-del (point) 'diff-refine-added)))
-            ((and (diff--forward-while-leading-char ?- end)
-                  ;; Allow for "\ No newline at end of file".
-                  (progn (diff--forward-while-leading-char ?\\ end)
-                         (setq beg-add (point)))
-                  (diff--forward-while-leading-char ?+ end)
-                  (progn (diff--forward-while-leading-char ?\\ end)
-                         (setq end-add (point))))
-             (smerge-refine-regions beg-del beg-add beg-add end-add
-                                    nil #'diff-refine-preproc props-r props-a))
-            (t ;; If we're here, it's because
-             ;; (diff--forward-while-leading-char ?+ end) failed.
-             (when diff-refine-nonmodified
-              (diff--refine-propertize beg-del (point)
-                                       'diff-refine-removed)))))))
+       (diff--refine-unified end props-r props-a (eq skip-if-large 'idle)))
       ('context
        (let* ((middle (save-excursion (re-search-forward "^---" end t)))
               (other middle))
@@ -2916,20 +2910,17 @@ Call FUN with two args (BEG and END) for each hunk."
       ;; same hunk.
       (goto-char (next-single-char-property-change
                   (point) 'diff--font-lock-refined nil max)))
-    ;; Ignore errors that diff cannot be found so that custom font-lock
-    ;; keywords after `diff--font-lock-refined' can still be evaluated.
-    (ignore-error file-missing
-      (diff--iterate-hunks
-       max
-       (lambda (beg end)
-         (unless (get-char-property beg 'diff--font-lock-refined)
-           (diff--refine-hunk beg end 'skip-if-large)
-           (let ((ol (make-overlay beg end)))
-             (overlay-put ol 'diff--font-lock-refined t)
-             (overlay-put ol 'diff-mode 'fine)
-             (overlay-put ol 'evaporate t)
-             (overlay-put ol 'modification-hooks
-                          '(diff--overlay-auto-delete)))))))))
+    (diff--iterate-hunks
+     max
+     (lambda (beg end)
+       (unless (get-char-property beg 'diff--font-lock-refined)
+         (diff--refine-hunk beg end 'skip-if-large)
+         (let ((ol (make-overlay beg end)))
+           (overlay-put ol 'diff--font-lock-refined t)
+           (overlay-put ol 'diff-mode 'fine)
+           (overlay-put ol 'evaporate t)
+           (overlay-put ol 'modification-hooks
+                        '(diff--overlay-auto-delete))))))))
 
 (defun diff--overlay-auto-delete (ol _after _beg _end &optional _len)
   (delete-overlay ol))

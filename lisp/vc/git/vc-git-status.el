@@ -49,22 +49,6 @@ the path PATH was renamed from; HEAD and INDEX its object names there."
                 (and unstaged (list :section 'unstaged :file path :status unstaged
                                     :old-oid (vc-git--change-oid index)))))))
 
-(defun vc-git--status-header (line status)
-  "STATUS, a plist, with what LINE, a porcelain v2 `# ' header, says."
-  (pcase (split-string line " ")
-    (`("#" "branch.oid" ,oid) (plist-put status :oid (unless (equal oid "(initial)") oid)))
-    (`("#" "branch.head" ,head) (plist-put status :branch (unless (equal head "(detached)") head)))
-    (`("#" "branch.upstream" ,upstream) (plist-put status :upstream upstream))
-    (`("#" "branch.ab" ,ahead ,behind)
-     (plist-put (plist-put status :ahead (abs (string-to-number ahead))) :behind (abs (string-to-number behind))))
-    (`("#" "stash" ,count) (plist-put status :stash-count (string-to-number count)))
-    (_ status)))
-
-(defconst vc-git--status-record
-  "\\`\\([12]\\) \\(..\\) \\S-+ \\S-+ \\S-+ \\S-+ \\(\\S-+\\) \\(\\S-+\\) "
-  "A changed file's porcelain v2 record up to its path, or a rename's
-score before it: kind, XY, the object names in HEAD and the index.")
-
 (defun vc-git-status-parse (text &optional strict)
   "TEXT, `git status --porcelain=v2 --branch --show-stash -z' output, as a
 plist (:oid :branch :upstream :ahead :behind :stash-count :files).
@@ -73,31 +57,13 @@ of :files is a change-files plist with a :section, `staged',
 `unstaged', `untracked' or `conflict'; a file changed in the index and
 on disk has an entry in each.  With STRICT, insist on complete branch
 headers and file records before a destructive operation."
-  (when (and strict (not (and (string-prefix-p "# branch.oid " text)
-                              (string-search "\0# branch.head " text)
-                              (string-suffix-p "\0" text))))
-    (error "Incomplete worktree status"))
-  (let ((tokens (split-string text "\0" t)) (status (list :oid nil)) (files nil))
-    (while tokens
-      (let ((token (pop tokens)))
-        (cond
-         ((string-prefix-p "# " token) (setq status (vc-git--status-header token status)))
-         ((string-prefix-p "? " token)
-          (push (list :section 'untracked :file (substring token 2) :status 'untracked) files))
-         ((string-match "\\`u \\(..\\) \\(?:\\S-+ \\)\\{8\\}" token)
-          (push (list :section 'conflict :file (substring token (match-end 0)) :status 'unmerged
-                      :conflict (match-string 1 token))
-                files))
-         ((string-match vc-git--status-record token)
-          (let* ((renamed (equal (match-string 1 token) "2"))
-                 (rest (substring token (match-end 0)))
-                 (path (if renamed (substring rest (1+ (string-search " " rest))) rest))
-                 (old (and renamed (pop tokens))))
-            (when (and strict renamed (not old)) (error "Incomplete worktree rename"))
-            (setq files (append (reverse (vc-git--status-entries (match-string 2 token) path old
-                                                                 (match-string 3 token) (match-string 4 token)))
-                                files))))
-         (strict (error "Unrecognized worktree status record")))))
+  (let ((status (or (vc-git--porcelain text strict) (error "Incomplete worktree status"))) files)
+    (pcase-dolist (`(,kind ,xy ,path ,old ,_mh ,_mi ,_mw ,head ,index) (plist-get status :files))
+      (pcase kind
+        (?? (push (list :section 'untracked :file path :status 'untracked) files))
+        (?! (when strict (error "Unexpected ignored file in worktree status")))
+        (?u (push (list :section 'conflict :file path :status 'unmerged :conflict xy) files))
+        (_ (dolist (entry (vc-git--status-entries xy path old head index)) (push entry files)))))
     (plist-put status :files (nreverse files))))
 
 (defun vc-git-status-parse-commits (text)

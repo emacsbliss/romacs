@@ -4,8 +4,8 @@
 
 ;;; Commentary:
 ;; The files GNU's loadup.el preloads on GNU/Linux, as source, in loadup's
-;; order (of its window-system blocks, fringe.el and the PGTK one), then the steps of
-;; startup.el's `command-line' a batch session depends on.  Romacs's own display and
+;; order (including fringe.el and PGTK), then the per-process steps of
+;; batch startup.  Romacs's own display and
 ;; keymap layers load where GNU's C would already be in place.  Each Romacs
 ;; adaptation is commented where it happens.
 ;;
@@ -46,8 +46,7 @@ Only primitives and subr.el: the chain names it before files.el loads."
                            (file-exists-p (expand-file-name "loadup.el" dir)))
                        (throw 'root dir))))))
     (and root (file-name-as-directory root))))
-;; startup.el's `command-line' (startup.el:1337) takes the directory
-;; holding simple.el; in a tree laid out by domain that is one domain's.
+;; In a tree laid out by domain, simple.el's directory is only one domain.
 (setq lisp-directory (romacs-loadup--lisp-directory load-path))
 ;; Romacs's definitions of some GNU files' functions follow each load of
 ;; those files (`romacs-follow-gnu-file').
@@ -422,18 +421,12 @@ settings."
           (set-default (car variable) (if (char-table-p (cdr variable)) (copy-sequence (cdr variable)) (cdr variable)))
         (makunbound variable)))
     (setq standard-display-table (and (nth 1 state) (copy-sequence (nth 1 state))))))
-;; The per-process steps startup.el takes before the init file, in batch
-;; and in an interactive session alike.
 (defun romacs--startup-environment ()
-  "Take the per-process steps startup.el takes before the init file.
-`normal-top-level' (startup.el:639-668) sets Unix's end-of-line
-mnemonics, then the language environment and coding systems from this
-process's LANG and LC_* (`set-locale-environment'), from the state the
-chain left (`romacs--locale-defaults'); `command-line' \(startup.el:1300)
-then begins initialization, in the directory the process started in."
+  "Set up coding systems and begin initialization for this process.
+Apply the locale to the defaults captured at loadup in both batch
+and interactive sessions."
   (setq eol-mnemonic-dos "(DOS)"
         eol-mnemonic-mac "(Mac)")
-  ;; startup.el command-line (startup.el:1343): where this process's Lisp is.
   ;; Loadup already resolved `lisp-directory' for this Lisp tree.
   (unless lisp-directory
     (setq lisp-directory (romacs-loadup--lisp-directory load-path)))
@@ -466,8 +459,7 @@ write no file.  A failure is said and leaves both files as they were."
           (copy-file old new nil t))
       (file-error
        (message "Project list not copied from %s: %s" old (error-message-string err))))))
-;; The steps of startup.el's `command-line' a batch session takes in each
-;; process.  `romacs--startup-phase' marks their extent: a world build may
+;; `romacs--startup-phase' marks per-process startup.  A world build may
 ;; read per-process host facts only inside it, and a VM restored from a
 ;; world runs them again (`romacs-world-restart').
 (defvar romacs--delayed-init-evaluators nil
@@ -484,27 +476,18 @@ no wrapper forms."
     (funcall (or (get symbol 'custom-set) #'set-default) symbol val)))
 (defun romacs--messages-buffer-start ()
   "Make the *Messages* buffer every session starts with.
-emacs.c main logs an empty message, which makes the buffer, so
-`kill-buffer' and `other-buffer' may fall back on it and batch has it
-too; normal-top-level (startup.el:736) puts it in `messages-buffer-mode'
-with *scratch*'s directory.  Romacs's log (lisp/vm/message.el) would
-otherwise make it only at the first message."
+Initialize its mode and directory before the first message so that
+`kill-buffer' and `other-buffer' can fall back on it even in batch."
   (let ((dir default-directory))
     (with-current-buffer (get-buffer-create messages-buffer-name)
       (messages-buffer-mode)
       (setq default-directory (or dir (expand-file-name "~/"))))))
 (defun romacs-batch-startup ()
-  "Take the per-process steps of startup.el's `command-line', as batch does.
-The per-user directory is found as `normal-top-level' finds it, then the
-locale and the start of initialization (`romacs--startup-environment'),
-the delayed variables get their standard values in this process's context,
-and `after-init-time' its clock."
+  "Initialize the per-user directory, locale and delayed settings for batch."
   (unwind-protect
       (progn
         (romacs--startup-phase t)
-        ;; startup.el normal-top-level (startup.el:585-592), before
-        ;; command-line: the per-user directory, which
-        ;; `locate-user-emacs-file' and the delayed standard values build on.
+        ;; Delayed settings depend on the per-user directory.
         ;; A GUI session then names its own (lisp/session/romacs-gui-loadup.el).
         (setq startup--xdg-config-home-emacs
               (let ((xdg-config-home (getenv-internal "XDG_CONFIG_HOME")))
@@ -521,7 +504,6 @@ and `after-init-time' its clock."
         (let ((user-emacs-directory-warning nil))
           (mapc #'romacs--reevaluate-delayed-setting romacs-loadup-delayed-init-variables))
         (setq custom-delayed-init-variables t)
-        ;; startup.el command-line (startup.el:1717): initialization is over.
         (setq after-init-time (current-time)))
     (romacs--startup-phase nil)))
 (defvar romacs-startup-function #'romacs-batch-startup
@@ -535,6 +517,7 @@ takes them again.")
 Preloaded so batch invocations avoid compiling the top-level wrapper form
 on every process start."
   (catch 'top-level
+    (setq command-line-processed t)
     ;; The host moves startup switches ahead of the actions, as sort_args does.
     (while (member (car args) '("--no-site-file" "-no-site-file"
                                 "--no-x-resources" "-no-x-resources"))
@@ -558,10 +541,8 @@ on every process start."
 (defvar warning-fill-prefix nil)
 
 (defun romacs--after-init ()
-  "End initialization as startup.el `command-line' does after the init file.
-`after-init-time' takes the clock, `after-init-hook' and
-`delayed-warnings-hook' run, and *scratch*, while it is still in
-`fundamental-mode', takes `initial-major-mode' (startup.el:1717-1727).
+  "Record `after-init-time', run the init and warning hooks, and set
+the initial mode of *scratch* if it is still in `fundamental-mode'.
 A batch session takes this step before its command-line arguments, the
 GUI once the user's init has loaded (`romacs-gui-loadup-after-init')."
   (setq after-init-time (current-time))
@@ -576,10 +557,7 @@ GUI once the user's init has loaded (`romacs-gui-loadup-after-init')."
     (with-current-buffer "*scratch*"
       (when (eq major-mode 'fundamental-mode)
         (funcall initial-major-mode)))))
-;; startup.el normal-top-level (startup.el:843): the initial frame's faces
-;; for its background mode and display type.  It reads no per-process fact
-;; in batch, and GNU calls it idempotent, so it is loadup's, not startup's:
-;; a world keeps its result.
+;; The initial frame's background mode is independent of the batch process.
 (frame-set-background-mode (selected-frame))
 
 (defconst romacs--world-reseed
@@ -631,12 +609,8 @@ form whose feature is loaded."
 (romacs--make-default-fontsets)
 (romacs--stage-fontsets)
 
-;; startup.el command-line (startup.el:1479): variables whose standard value
-;; depends on the runtime (user-mail-address and friends) get it once the
-;; preloaded files are in.  Romacs does not run command-line in this
-;; bootstrap, so it takes this one step itself, in batch.  A session that
-;; starts in another context evaluates the same list again in its own
-;; (lisp/session/romacs-gui-loadup.el).
+;; Runtime-dependent defaults such as user-mail-address are evaluated
+;; after preload and again in a GUI session's own environment.
 ;; `project-list-file' is delayed for project.el, which the chain loads: a
 ;; chain that stops loading it must drop the delay, or the variable keeps nil.
 (unless (featurep 'project)

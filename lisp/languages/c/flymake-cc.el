@@ -108,43 +108,16 @@ SOURCE."
 This backend uses `flymake-cc-command' (which see) to launch a
 process that is passed the current buffer's contents via stdin.
 REPORT-FN is Flymake's callback."
-  (when (process-live-p flymake-cc--proc)
-    (kill-process flymake-cc--proc))
-  (let ((source (current-buffer)))
-    (save-restriction
-      (widen)
-      (setq
-       flymake-cc--proc
-       (make-process
-        :name "gcc-flymake"
-        :buffer (generate-new-buffer "*gcc-flymake*")
-        :command (if (functionp flymake-cc-command)
-                     (funcall flymake-cc-command)
-                   flymake-cc-command)
-        :noquery t :connection-type 'pipe
-        :sentinel
-        (lambda (p _ev)
-          (unwind-protect
-              (when (eq 'exit (process-status p))
-                (when (with-current-buffer source (eq p flymake-cc--proc))
-                  (with-current-buffer (process-buffer p)
-                    (goto-char (point-min))
-                    (let ((diags
-                           (flymake-cc--make-diagnostics source)))
-                      (if (or diags (zerop (process-exit-status p)))
-                          (funcall report-fn diags)
-                        ;; non-zero exit with no diags is cause
-                        ;; for alarm
-                        (funcall report-fn
-                                 :panic :explanation
-                                 (buffer-substring
-                                  (point-min) (progn (goto-char (point-min))
-                                                     (line-end-position)))))))))
-            (unless (process-live-p p)
-              ;; (display-buffer (process-buffer p)) ; uncomment to debug
-              (kill-buffer (process-buffer p)))))))
-      (process-send-region flymake-cc--proc (point-min) (point-max))
-      (process-send-eof flymake-cc--proc))))
+  (require 'romacs-problems-process)
+  (romacs-problems-run-process
+   'flymake-cc--proc "gcc-flymake" flymake-cc-command
+   (lambda (proc source)
+     (let ((diags (flymake-cc--make-diagnostics source)))
+       (if (or diags (zerop (process-exit-status proc)))
+           (funcall report-fn diags)
+         (goto-char (point-min))
+         (funcall report-fn :panic :explanation
+                  (buffer-substring (point-min) (line-end-position))))))))
 
 (provide 'flymake-cc)
 ;;; flymake-cc.el ends here
