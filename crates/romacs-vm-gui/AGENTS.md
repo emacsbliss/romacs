@@ -12,6 +12,8 @@ host side.
   compiler diagnostics on trunk. The tree check reports recovered files
   and fails new or changed errors. The recorder runs the same test with
   ROMACS_RECORD_LISP_COMPILE_FAILURES=1 on beta or under ROMACS_TRUNK_JOB=1.
+- No test covers `CommandLoop::run` finishing a launch closed while the GPU
+  started before its first pass. Reaching that takes a debugger or a race.
 
 ## Traps
 - A key a test types is the event `native::translate` makes of a host key,
