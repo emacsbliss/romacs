@@ -211,6 +211,7 @@ it while the thread works, which its mark alone says."
                (lambda (child &rest _) (push (romacs-agent-id child) opened))))
       (execute-kbd-macro (kbd "RET"))
       (should (= (length offered) 9))
+      (should (string-search "Delegated thread" (car offered)))
       (setq offered nil)
       (goto-char (point-max))
       (romacs-agent-test-activity-click at)
@@ -246,7 +247,8 @@ it while the thread works, which its mark alone says."
         (setf (romacs-agent-round-at session) 1)
         (dotimes (n 9)
           (let* ((id (format "worker%d" n))
-                 (child (romacs-agent--make :id id :title id :state 'running :created (+ n 2) :input-seq 1 :last-time (+ n 2)
+                 (child (romacs-agent--make :id id :title (if (zerop n) " " id) :state 'running
+                                            :created (+ n 2) :input-seq 1 :last-time (+ n 2)
                                             :dir temporary-file-directory :options '(:parent "L"))))
             (puthash id child romacs-agent--sessions)
             (romacs-agent--index child)))
