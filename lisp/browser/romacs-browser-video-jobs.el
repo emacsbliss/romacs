@@ -102,7 +102,8 @@ Call FILTER on each bounded output line and DONE on exit with t or nil."
         ((not choices) (message "No downloadable video formats. Live streams and automatic playlist downloads are unsupported."))))
 
 (defun romacs-browser-video-formats (url callback &optional route)
-  "Probe public media URL asynchronously using ROUTE as in `romacs-browser-video-start'.
+  "Probe public media URL asynchronously.
+ROUTE has the same meaning as in `romacs-browser-video-start'.
 Call CALLBACK with (:id STRING :label STRING) rows or nil on failure."
   (let ((default-directory temporary-file-directory) choices)
     (condition-case nil
