@@ -190,7 +190,7 @@ impl Remap {
         Ok(Arc::new(Remap { entries, order }))
     }
 
-    fn normalized(&self, view: &LiveView) -> Result<Arc<Self>, FaceError> {
+    fn normalized(&self, view: &LiveView) -> Result<Self, FaceError> {
         let mut entries = FxHashMap::default();
         for name in &self.order {
             entries
@@ -202,7 +202,28 @@ impl Remap {
             order: self.order.clone(),
         };
         check_remap_cycles(view, &normalized)?;
-        Ok(Arc::new(normalized))
+        Ok(normalized)
+    }
+
+    /// Give `default` the height SHOWN where this sets it one: a face list
+    /// that names `default` means the default as shown, so a relative height
+    /// counts once, wherever in the list it stands.
+    fn settle_default_height(&mut self, view: &LiveView, shown: &Slot) {
+        if !self.entries.contains_key("default") {
+            return;
+        }
+        let set = render_named(view, self, "default", &Attrs::default());
+        if let Some(layers) = self.entries.get_mut("default")
+            && !matches!(set.get(Attribute::Height), Slot::Unspecified)
+        {
+            let mut attrs = Attrs::default();
+            attrs.set(Attribute::Height, shown.clone());
+            let inherit = Vec::new();
+            layers.insert(
+                0,
+                Layer::Anonymous(Arc::new(AnonymousFace { attrs, inherit })),
+            );
+        }
     }
 
     /// Every face it remaps or names, for a host to define before binding.
@@ -355,11 +376,12 @@ impl LiveView {
     /// A cycle between distinct remap entries leaves this view unchanged
     /// and returns [`FaceError::InheritanceCycle`].
     pub fn bind(&mut self, remap: &Arc<Remap>) -> Result<(), FaceError> {
-        let normalized = remap.normalized(self)?;
+        let mut normalized = remap.normalized(self)?;
         let own = render_named(self, &Remap::empty(), "default", &Attrs::default());
         self.default_realized = resolve_reset(&own.merge(&self.base), &self.base);
         self.default_realized = render_named(self, &normalized, "default", &self.base);
-        self.resolved = normalized;
+        normalized.settle_default_height(self, self.default_realized.get(Attribute::Height));
+        self.resolved = Arc::new(normalized);
         Ok(())
     }
 

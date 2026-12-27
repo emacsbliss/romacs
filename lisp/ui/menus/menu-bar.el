@@ -1150,12 +1150,6 @@ The selected font will be the default on both the existing and future frames."
       (global-display-line-numbers-mode)
     (display-line-numbers-mode)))
 
-(defun menu-bar--display-line-numbers-mode-visual ()
-  "Turn on visual line number mode."
-  (interactive)
-  (menu-bar-display-line-numbers-mode 'visual)
-  (message "Visual line numbers enabled"))
-
 (defun menu-bar--display-line-numbers-mode-relative ()
   "Turn on relative line number mode."
   (interactive)
@@ -1177,13 +1171,6 @@ The selected font will be the default on both the existing and future frames."
 
 (defvar menu-bar-showhide-line-numbers-menu
   (let ((menu (make-sparse-keymap "Line Numbers")))
-
-    (define-key menu [visual]
-      '(menu-item "Visual Line Numbers"
-                  menu-bar--display-line-numbers-mode-visual
-                  :help "Enable visual line numbers"
-                  :button (:radio . (eq display-line-numbers 'visual))
-                  :visible (menu-bar-menu-frame-live-and-visible-p)))
 
     (define-key menu [relative]
       '(menu-item "Relative Line Numbers"

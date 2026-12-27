@@ -50,6 +50,9 @@ struct TSParser {
   unsigned included_range_difference_index;
   bool canceled_balancing;
   bool has_error;
+  // Whether this parse reuses no repetition, and whether it met one it cannot treat as a new one.
+  bool without_lists;
+  bool met_list;
 };
 
 typedef struct {
@@ -93,6 +96,14 @@ static const char *ts_string_input_read(
 
 // Parser - Private
 
+// Whether `tree` is a node that matches nothing. Only a rule with `eof()` matches nothing, at the
+// end of input, where the parser derives it again.
+static inline bool ts_parser__is_empty_node(const TSParser *self, Subtree tree) {
+  if (ts_subtree_child_count(tree) > 0) return false;
+  TSSymbol symbol = ts_subtree_symbol(tree);
+  return symbol >= self->language->token_count && symbol < self->language->symbol_count;
+}
+
 static bool ts_parser__breakdown_top_of_stack(
   TSParser *self,
   StackVersion version
@@ -110,9 +121,17 @@ static bool ts_parser__breakdown_top_of_stack(
       StackSlice slice = *array_get(&pop, i);
       TSStateId state = ts_stack_state(self->stack, slice.version);
       Subtree parent = *array_front(&slice.subtrees);
+      // A parse joins two parts of a repetition before it reads on, and never has both on its stack.
+      if (
+        ts_subtree_is_list(parent) &&
+        ts_stack_may_end_with(self->stack, slice.version, ts_subtree_symbol(parent))
+      ) self->met_list = true;
 
       for (uint32_t j = 0, n = ts_subtree_child_count(parent); j < n; j++) {
         Subtree child = ts_subtree_children(parent)[j];
+        // An empty node is at the end of input, and so is everything after it. Pushed, it would end
+        // the breakdown before the child that the next token may continue.
+        if (ts_parser__is_empty_node(self, child)) break;
         pending = ts_subtree_child_count(child) > 0;
 
         if (ts_subtree_is_error(child)) {
@@ -409,6 +428,7 @@ static Subtree ts_parser__lex(
       ts_lexer_start(&self->lexer);
       ts_parser__external_scanner_deserialize(self, external_token);
       found_token = ts_parser__external_scanner_scan(self, lex_mode.external_lex_state);
+      called_get_column |= self->lexer.did_get_column;
       ts_lexer_finish(&self->lexer, &lookahead_end_byte);
 
       if (found_token) {
@@ -443,7 +463,6 @@ static Subtree ts_parser__lex(
 
       if (found_token) {
         found_external_token = true;
-        called_get_column = self->lexer.did_get_column;
         break;
       }
 
@@ -533,6 +552,7 @@ static Subtree ts_parser__lex(
       found_external_token,
       called_get_column,
       is_keyword,
+      false,
       self->language
     );
 
@@ -638,6 +658,7 @@ static Subtree ts_parser__reuse_node(
       ts_subtree_is_error(result) ||
       ts_subtree_missing(result) ||
       ts_subtree_is_fragile(result) ||
+      (self->without_lists && ts_subtree_touches_list(result)) ||
       ts_parser__has_included_range_difference(
         self,
         byte_offset,
@@ -650,13 +671,34 @@ static Subtree ts_parser__reuse_node(
         reusable_node_advance(&self->reusable_node);
         ts_parser__breakdown_top_of_stack(self, version);
         *state = ts_stack_state(self->stack, version);
+      } else if (ts_subtree_extra(result)) {
+        // Inside a non-terminal extra, a breakdown can't reach a reused node before the extra, so
+        // break that node down now: where it ends depended on the token after the extra.
+        ts_parser__breakdown_top_of_stack(self, version);
+        *state = ts_stack_state(self->stack, version);
       }
       continue;
     }
 
     TSSymbol leaf_symbol = ts_subtree_leaf_symbol(result);
+
+    // A node that matches nothing has no first token, only itself, and so does a node that starts
+    // with one. Only a rule with `eof()` matches nothing, at the end of input, where the parser
+    // derives it again, so skip it.
+    if (leaf_symbol >= self->language->token_count && leaf_symbol < self->language->symbol_count) {
+      reusable_node_advance(&self->reusable_node);
+      continue;
+    }
+
     ts_language_table_entry(self->language, *state, leaf_symbol, table_entry);
     if (!ts_parser__can_reuse_first_leaf(self, *state, result, table_entry)) {
+      if (ts_subtree_extra(result)) {
+        // A fresh parse lexes this extra before reducing a reused node before it, and lexing it in
+        // this later state can give a different token. Inside a non-terminal extra, a breakdown
+        // couldn't reach that node either. So break it down now.
+        ts_parser__breakdown_top_of_stack(self, version);
+        *state = ts_stack_state(self->stack, version);
+      }
       reusable_node_advance_past_leaf(&self->reusable_node);
       break;
     }
@@ -694,7 +736,7 @@ static bool ts_parser__select_tree(TSParser *self, Subtree left, Subtree right) 
 
   if (ts_subtree_error_cost(left) > 0) return true;
 
-  int comparison = ts_subtree_compare(left, right, &self->tree_pool);
+  int comparison = ts_subtree_compare(left, right, &self->tree_pool, self->without_lists, &self->met_list);
   switch (comparison) {
     case -1:
       return false;
@@ -764,9 +806,12 @@ static StackVersion ts_parser__reduce(
   int dynamic_precedence,
   uint16_t production_id,
   bool is_fragile,
+  bool is_list,
   bool end_of_non_terminal_extra
 ) {
   uint32_t initial_version_count = ts_stack_version_count(self->stack);
+  // A tree that a version already finished competes with the versions left until they finish.
+  bool has_competitors = initial_version_count > 1 || self->finished_tree.ptr;
 
   // Pop the given number of nodes from the given version of the parse stack.
   // If stack versions have previously merged, then there may be more than one
@@ -841,7 +886,8 @@ static StackVersion ts_parser__reduce(
     if (end_of_non_terminal_extra && next_state == state) {
       parent.ptr->extra = true;
     }
-    if (is_fragile || pop.size > 1 || initial_version_count > 1) {
+    if (is_list) parent.ptr->list_left = parent.ptr->list_right = true;
+    if (is_fragile || pop.size > 1 || has_competitors) {
       parent.ptr->fragile_left = true;
       parent.ptr->fragile_right = true;
       parent.ptr->parse_state = TS_TREE_STATE_NONE;
@@ -1017,7 +1063,7 @@ static bool ts_parser__do_all_potential_reductions(
       reduction_version = ts_parser__reduce(
         self, version, action.symbol, action.count,
         action.dynamic_precedence, action.production_id,
-        true, false
+        true, false, false
       );
     }
 
@@ -1525,12 +1571,16 @@ static bool ts_parser__advance(
         }
 
         case TSParseActionTypeReduce: {
-          bool is_fragile = table_entry.action_count > 1;
+          const TSParseAction *last_action = &table_entry.actions[table_entry.action_count - 1];
+          uint32_t action_count = table_entry.action_count;
+          if (last_action->type == TSParseActionTypeShift && last_action->shift.repetition) action_count--;
+          bool is_fragile = action_count > 1;
+          bool is_list = action_count < table_entry.action_count;
           bool end_of_non_terminal_extra = lookahead.ptr == NULL;
           StackVersion reduction_version = ts_parser__reduce(
             self, version, action.reduce.symbol, action.reduce.child_count,
             action.reduce.dynamic_precedence, action.reduce.production_id,
-            is_fragile, end_of_non_terminal_extra
+            is_fragile, is_list, end_of_non_terminal_extra
           );
           did_reduce = true;
           if (reduction_version != STACK_VERSION_NONE) {
@@ -1896,9 +1946,26 @@ void ts_parser_reset(TSParser *self) {
   }
   self->accept_count = 0;
   self->has_error = false;
+  self->without_lists = false;
+  self->met_list = false;
   self->canceled_balancing = false;
   self->parse_options = (TSParseOptions) {0};
   self->parse_state = (TSParseState) {0};
+}
+
+// Starts the parse again, reusing no repetition of the old tree.
+static void ts_parser__begin_again(TSParser *self) {
+  Subtree old_tree = self->old_tree;
+  TSParseOptions options = self->parse_options;
+  ts_subtree_retain(old_tree);
+  ts_parser_reset(self);
+  self->old_tree = old_tree;
+  self->parse_options = options;
+  self->parse_state = (TSParseState) {.payload = options.payload, .again = true};
+  self->without_lists = true;
+  self->included_range_difference_index = 0;
+  ts_parser__external_scanner_create(self);
+  reusable_node_reset(&self->reusable_node, old_tree);
 }
 
 TSTree *ts_parser_parse(
@@ -1931,11 +1998,13 @@ TSTree *ts_parser_parse(
         &self->included_range_differences
       );
       reusable_node_reset(&self->reusable_node, old_tree->root);
+      self->without_lists = old_tree->has_list_tie;
     } else {
       reusable_node_clear(&self->reusable_node);
     }
   }
 
+again:;
   uint32_t position = 0, last_position = 0, version_count = 0;
   do {
     for (
@@ -1948,6 +2017,10 @@ TSTree *ts_parser_parse(
       while (ts_stack_is_active(self->stack, version)) {
         if (!ts_parser__advance(self, version, allow_node_reuse)) {
           return NULL;
+        }
+        if (self->met_list && !self->without_lists && self->old_tree.ptr) {
+          ts_parser__begin_again(self);
+          goto again;
         }
 
         position = ts_stack_position(self->stack, version).bytes;
@@ -1995,6 +2068,7 @@ balance:
     self->lexer.included_ranges,
     self->lexer.included_range_count
   );
+  result->has_list_tie = self->without_lists && self->met_list;
   self->finished_tree = NULL_SUBTREE;
 
   ts_parser_reset(self);

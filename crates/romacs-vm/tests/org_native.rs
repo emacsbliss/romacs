@@ -405,3 +405,70 @@ fn org_r2_nested_links_inline_src_call_and_heading_nav_next() {
     );
     assert_eq!(eval(&mut vm, &code), "(org-data link t t)");
 }
+
+#[test]
+fn org_headlines_only_archive_on_valid_tags() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-unicode-tags*"))
+        (insert "* Release :ARCHIVE:🚀:\n* Done :ARCHIVE:ετικέτα:\n")
+        (let* ((cfg (vector nil nil nil 0 nil nil "ARCHIVE" nil nil))
+               (nodes (romacs-org--headlines nil nil nil nil 'nodes cfg)))
+          (list (plist-get (nth 1 (car nodes)) :archivedp)
+                (plist-get (nth 1 (nth 1 nodes)) :archivedp))))"#;
+    assert_eq!(eval(&mut vm, code), "(nil t)");
+}
+
+#[test]
+fn org_fontify_keeps_apostrophes_inside_plain_links() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-apostrophe*"))
+        (insert "'https://example.org/O'Brien'.\n")
+        (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+          (romacs-org--fontify-region (point-min) (point-max) nil))
+        (get-text-property 3 'help-echo))"#;
+    assert_eq!(eval(&mut vm, code), "LINK: https://example.org/O'Brien");
+}
+
+#[test]
+fn org_fontify_stops_plain_links_before_closing_quotes() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-quoted-url*"))
+        (insert "{'url': 'https://x.org/a'}\n")
+        (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+          (romacs-org--fontify-region (point-min) (point-max) nil))
+        (get-text-property 11 'help-echo))"#;
+    assert_eq!(eval(&mut vm, code), "LINK: https://x.org/a");
+}
+
+#[test]
+fn org_fontify_preserves_unquoted_url_apostrophes() {
+    let mut vm = Vm::new();
+    for url in ["https://fr.wikipedia.org/wiki/L'%C3%89tranger", "https://x.org/getbytitle('Docs')/items"] {
+        let code = format!(
+            r#"(progn
+                (set-buffer (get-buffer-create " *org-unquoted-url*"))
+                (erase-buffer)
+                (insert {url:?})
+                (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+                  (romacs-org--fontify-region (point-min) (point-max) nil))
+                (get-text-property 3 'help-echo))"#
+        );
+        assert_eq!(eval(&mut vm, &code), format!("LINK: {url}"));
+    }
+}
+
+#[test]
+fn org_fontify_trims_trailing_quotes_from_plain_links() {
+    let mut vm = Vm::new();
+    let code = r#"(progn
+        (set-buffer (get-buffer-create " *org-trailing-quote*"))
+        (insert "(https://x.org/a')\nhttps://x.org/O'Brien';\n")
+        (let ((inhibit-modification-hooks t) (buffer-undo-list t))
+          (romacs-org--fontify-region (point-min) (point-max) nil))
+        (list (get-text-property 3 'help-echo)
+              (get-text-property 22 'help-echo)))"#;
+    assert_eq!(eval(&mut vm, code), r#"("LINK: https://x.org/a" "LINK: https://x.org/O'Brien")"#);
+}

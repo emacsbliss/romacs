@@ -114,10 +114,8 @@ pub fn parse_query(input: &str) -> Result<Expr, MailError> {
     let mut parser = Parser { tokens, pos: 0 };
     let expr = parser.parse_or()?;
     if parser.pos < parser.tokens.len() {
-        return Err(MailError::Query(format!(
-            "unexpected token at end of query: {:?}",
-            parser.tokens[parser.pos]
-        )));
+        // What starts no term and joins none is a closing parenthesis.
+        return Err(MailError::Query("a ) without its (".into()));
     }
     Ok(expr)
 }
@@ -180,13 +178,13 @@ fn read_quoted(input: &str, start: usize, address: bool) -> Result<(String, usiz
                 if let Some((_, esc)) = chars.next() {
                     out.push(esc);
                 } else {
-                    return Err(MailError::Query("unterminated escape in quoted string".into()));
+                    break;
                 }
             }
             _ => out.push(ch),
         }
     }
-    Err(MailError::Query("unterminated quoted string".into()))
+    Err(MailError::Query("missing closing \"".into()))
 }
 
 fn read_word_or_prefix(input: &str, start: usize) -> Result<(Token, usize), MailError> {
@@ -238,6 +236,16 @@ fn is_known_prefix(key: &str) -> bool {
         key,
         "tag" | "is" | "from" | "to" | "subject" | "date" | "folder" | "id" | "thread"
     )
+}
+
+/// The word `token` is as an operator.
+fn operator(token: &Token) -> Option<&'static str> {
+    match token {
+        Token::And => Some("and"),
+        Token::Or => Some("or"),
+        Token::Not => Some("not"),
+        _ => None,
+    }
 }
 
 struct Parser {
@@ -316,32 +324,43 @@ impl Parser {
         self.parse_primary()
     }
 
-    fn parse_primary(&mut self) -> Result<Expr, MailError> {
-        let Some(tok) = self.next() else {
-            return Err(MailError::Query("unexpected end of query".into()));
+    /// Why no term starts at token `at`, where one has to.
+    fn no_term(&self, at: usize) -> MailError {
+        let (before, found) = (self.tokens[..at].last(), self.tokens.get(at));
+        let why = match (before.and_then(operator), found.and_then(operator)) {
+            (Some(word), _) => format!("nothing after \"{word}\""),
+            (None, Some(word)) => format!("nothing before \"{word}\""),
+            _ if found.is_none() => "missing closing )".into(),
+            _ if before.is_some() => "nothing inside ( )".into(),
+            _ => "a ) without its (".into(),
         };
-        match tok {
-            Token::LParen => {
+        MailError::Query(why)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, MailError> {
+        let at = self.pos;
+        match self.next() {
+            Some(Token::LParen) => {
                 let inner = self.parse_or()?;
                 if !matches!(self.next(), Some(Token::RParen)) {
-                    return Err(MailError::Query("missing closing ')'".into()));
+                    return Err(MailError::Query("missing closing )".into()));
                 }
                 Ok(inner)
             }
-            Token::Star => Ok(Expr::All),
-            Token::Word(w) => Ok(Expr::Term(Term::Text(searchable(w)?))),
-            Token::Quoted(p) => Ok(Expr::Term(Term::Phrase(searchable(p)?))),
-            Token::AddressGroup { key, negated } => {
+            Some(Token::Star) => Ok(Expr::All),
+            Some(Token::Word(w)) => Ok(Expr::Term(Term::Text(searchable(w)?))),
+            Some(Token::Quoted(p)) => Ok(Expr::Term(Term::Phrase(searchable(p)?))),
+            Some(Token::AddressGroup { key, negated }) => {
                 let mut expr = self.parse_primary()?;
                 address_group(&mut expr, &key)?;
                 Ok(if negated { Expr::Not(Box::new(expr)) } else { expr })
             }
-            Token::Prefixed { key, value, negated } => {
+            Some(Token::Prefixed { key, value, negated }) => {
                 let term = build_prefixed_term(&key, value)?;
                 let expr = Expr::Term(term);
                 Ok(if negated { Expr::Not(Box::new(expr)) } else { expr })
             }
-            other => Err(MailError::Query(format!("unexpected token in query: {other:?}"))),
+            None | Some(Token::RParen | Token::And | Token::Or | Token::Not) => Err(self.no_term(at)),
         }
     }
 }
@@ -380,7 +399,7 @@ fn searchable(text: String) -> Result<String, MailError> {
     if text.chars().any(is_searchable) {
         Ok(text)
     } else {
-        Err(MailError::Query(format!("no letter or digit to search for in {text:?}")))
+        Err(MailError::Query(format!("no letter or digit to search for in \"{text}\"")))
     }
 }
 
@@ -403,7 +422,7 @@ fn build_prefixed_term(key: &str, value: String) -> Result<Term, MailError> {
         "folder" => {
             let folder = value.trim_matches('/');
             if !value.is_empty() && folder.split('/').any(|name| matches!(name, "" | "." | "..")) {
-                return Err(MailError::Query(format!("no folder can have the name {value:?}")));
+                return Err(MailError::Query(format!("no folder can have the name \"{value}\"")));
             }
             Ok(Term::Folder(folder.to_owned()))
         }
@@ -433,6 +452,31 @@ mod tests {
         assert_eq!(parse_query(quoted).expect("quoted prefixes"), parse_query(bare).expect("prefixes"));
         for bad in ["from:()", "to:(dev or)", "-from:(*)", "from:(ann or tag:deleted)", r#"to:"" (bob)"#] {
             assert!(parse_query(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_bad_query_is_refused_in_plain_words() {
+        for (query, why) in [
+            ("budget ()", "nothing inside ( )"),
+            ("-from:()", "nothing inside ( )"),
+            ("budget (", "missing closing )"),
+            ("to:(dev", "missing closing )"),
+            ("budget)", "a ) without its ("),
+            (") budget", "a ) without its ("),
+            ("ann or", "nothing after \"or\""),
+            ("(ann AND )", "nothing after \"and\""),
+            ("ann or and bob", "nothing after \"or\""),
+            ("not", "nothing after \"not\""),
+            ("or ann", "nothing before \"or\""),
+            ("(and ann)", "nothing before \"and\""),
+            ("subject:\"a b", "missing closing \""),
+            ("\"a\\", "missing closing \""),
+            ("\\", "no letter or digit to search for in \"\\\""),
+            ("folder:a\\/../b", "no folder can have the name \"a\\/../b\""),
+        ] {
+            let MailError::Query(said) = parse_query(query).expect_err(query) else { panic!("{query}") };
+            assert_eq!(said, why, "{query}");
         }
     }
 

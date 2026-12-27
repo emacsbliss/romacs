@@ -19,6 +19,8 @@ struct TSTree {
   const TSLanguage *language;
   TSRange *included_ranges;
   unsigned included_range_count;
+  // The parse that made it met a tie that touches a repetition: the next one reuses none.
+  bool has_list_tie;
 };
 
 TSTree *ts_tree_new(Subtree root, const TSLanguage *language, const TSRange *included_ranges, unsigned included_range_count);

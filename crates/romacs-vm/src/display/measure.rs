@@ -91,8 +91,6 @@ impl Vm {
         }
         let mut overlays = vec![];
         for (overlay, range) in covering {
-            // A face-less overlay still ranks the others (the comparator is
-            // not transitive); merging skips its nil face.
             let value = self.overlay_get(overlay, face)?;
             if range.start < range.end && self.overlay_applies_to(overlay, window) {
                 overlays.push((self.overlay_item_in(overlay, range.start.0, range.end.0)?, value));

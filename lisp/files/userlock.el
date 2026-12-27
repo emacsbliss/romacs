@@ -107,7 +107,29 @@ You can <\\`p'>roceed; you edit at your own (and the other user's) risk.
 You can <\\`q'>uit; don't modify this file."))
       (help-mode))))
 
+(defvar userlock-inhibit-questions nil
+  "Non-nil means an edit of a buffer whose file changed on disk is an error.
+Bound while Lisp runs for a program, whose edits the user is not to answer
+for.")
+
 (define-error 'file-supersession nil 'file-error)
+
+;;;###autoload
+(defun userlock--signal-changed (filename action)
+  "Signal that FILENAME changed on disk, for a program that would ACTION."
+  (signal 'file-supersession
+          (list (format-message "File changed on disk; revert the buffer (`revert-buffer'), \
+or to save over the file call `set-visited-file-modtime' and %s again" action)
+                filename)))
+
+(defun userlock--visitor (filename)
+  "Return the buffer visiting FILENAME, by its truename, that is concerned.
+The one whose text the current buffer shows comes before any other."
+  (let* ((base (or (buffer-base-buffer) (current-buffer)))
+         (truename (buffer-local-value 'buffer-file-truename base)))
+    (if (and truename (equal (expand-file-name truename) (expand-file-name filename)))
+        base
+      (find-buffer-visiting filename))))
 
 (defun userlock--check-content-unchanged (filename)
   (with-demoted-errors "Unchanged content check: %S"
@@ -142,16 +164,44 @@ You can <\\`q'>uit; don't modify this file."))
           ;; modtime in that buffer, to cater to use case where the
           ;; file is about to be written to from some buffer that
           ;; doesn't visit any file, like a temporary buffer.
-          (let ((buf (get-file-buffer (file-truename filename))))
+          (let ((buf (userlock--visitor filename)))
             (when buf  ; If we cannot find the visiting buffer, punt.
               (with-current-buffer buf
                 (set-visited-file-modtime))))
           'unchanged)))))
 
+(declare-function auto-revert-active-p "autorevert" ())
+(declare-function auto-revert-buffer "autorevert" (buf))
+(defvar auto-revert-notify-modified-p)
+
+(defun userlock--revert-due (filename)
+  "Revert the buffer visiting FILENAME now if auto-revert would soon.
+Return nil if it is modified, not auto-reverted or could not be.
+If the current buffer shows its text, the edit about to be made there has
+lost its place: signal `file-supersession'.  Else the file is about to be
+written from elsewhere, and the write goes on."
+  (when-let* (((featurep 'autorevert))
+              (visitor (userlock--visitor filename)))
+    (let (tick shown)
+      (with-current-buffer visitor
+        (when (and (not (buffer-modified-p)) (auto-revert-active-p))
+          (setq tick (buffer-chars-modified-tick)
+                auto-revert-notify-modified-p t)
+          (save-match-data (auto-revert-buffer visitor))
+          ;; The file can have changed once more by now.
+          (setq shown (verify-visited-file-modtime visitor))))
+      (when (and tick (eq visitor (or (buffer-base-buffer) (current-buffer)))
+                 (or shown (/= tick (buffer-chars-modified-tick visitor))))
+        (signal 'file-supersession (list "File reverted" filename)))
+      shown)))
+
 ;;;###autoload
 (defun userlock--ask-user-about-supersession-threat (filename)
   ;; Called from filelock.c.
-  (unless (userlock--check-content-unchanged filename)
+  (unless (or (and files--agreed-stamp
+                   (equal files--agreed-stamp (files--stamp filename)))
+              (userlock--check-content-unchanged filename)
+              (userlock--revert-due filename))
     (ask-user-about-supersession-threat filename)))
 
 ;;;###autoload
@@ -163,7 +213,20 @@ in which case the proposed buffer modification will not be made.
 
 You can rewrite this to use any criterion you like to choose which one to do.
 The buffer in question is current when this function is called."
+  (when (or noninteractive inhibit-interaction userlock-inhibit-questions)
+    (userlock--signal-changed filename "edit"))
   (discard-input)
+  ;; The edit goes on at the positions it was asked with: no timer may
+  ;; revert the text meanwhile, which an indirect buffer shares.
+  (let ((buffer (current-buffer)))
+    (with-current-buffer (or (buffer-base-buffer) buffer)
+      (inhibit-auto-revert
+        (with-current-buffer buffer
+          (userlock--ask-about-supersession filename))))))
+
+(defun userlock--ask-about-supersession (filename)
+  "Ask whether to edit this buffer though FILENAME changed on disk.
+Return if so, else signal `file-supersession'."
   (save-window-excursion
     (let ((prompt
            ;; FIXME: Why do we use "C-h" here and "?" above?
@@ -171,26 +234,23 @@ The buffer in question is current when this function is called."
                     "%s changed on disk; \
 really edit the buffer? (\\`y', \\`n', \\`r' or \\`C-h') ")
                    (file-name-nondirectory filename)))
-	  (choices '(?y ?n ?r ?? ?\C-h))
-	  answer)
-      (when noninteractive
-	(message "%s" prompt)
-	(error "Cannot resolve conflict in batch mode"))
+          (choices '(?y ?n ?r ?? ?\C-h))
+          answer)
       (while (null answer)
-	(setq answer (read-char-choice prompt choices))
-	(cond ((memq answer '(?? ?\C-h))
-	       (ask-user-about-supersession-help)
-	       (setq answer nil))
-	      ((eq answer ?r)
-	       ;; Ask for confirmation if buffer modified
-	       (revert-buffer nil (not (buffer-modified-p)))
-	       (signal 'file-supersession
-		       (list "File reverted" filename)))
-	      ((eq answer ?n)
-	       (signal 'file-supersession
-		       (list "File changed on disk" filename)))
-	      ((eq answer ?y))
-	      (t (setq answer nil))))
+        (setq answer (read-char-choice prompt choices))
+        (cond ((memq answer '(?? ?\C-h))
+               (ask-user-about-supersession-help)
+               (setq answer nil))
+              ((eq answer ?r)
+               ;; Ask for confirmation if buffer modified
+               (revert-buffer nil (not (buffer-modified-p)))
+               (signal 'file-supersession
+                       (list "File reverted" filename)))
+              ((eq answer ?n)
+               (signal 'file-supersession
+                       (list "File changed on disk" filename)))
+              ((eq answer ?y))
+              (t (setq answer nil))))
       (message
        "File on disk now will become a backup file if you save these changes.")
       (setq buffer-backed-up nil))))

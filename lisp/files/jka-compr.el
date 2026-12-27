@@ -105,7 +105,13 @@ data appears to be compressed already.")
 
 (define-error 'compression-error nil 'file-error)
 
-(defvar jka-compr-acceptable-retval-list '(0 2 141))
+(defvar jka-compr-acceptable-retval-list '(0 141))
+
+(defun jka-compr-succeeded-p (prog status)
+  "Whether PROG ended with STATUS after all of its work.
+Two is a warning from most; bzip2 and lzip say so that the file is damaged."
+  (or (memq status jka-compr-acceptable-retval-list)
+      (and (eql status 2) (not (member (file-name-nondirectory prog) '("bzip2" "lzip"))))))
 
 
 (defun jka-compr-error (prog args infile message &optional errfile)
@@ -202,7 +208,8 @@ to keep: LEN chars starting BEG chars from the beginning."
 	  (coding-system-for-read (or coding-system-for-read 'undecided))
 	  (coding-system-for-write 'no-conversion))
       (unwind-protect
-	  (or (memq
+	  (or (jka-compr-succeeded-p
+	       prog
 	       (call-process jka-compr-shell infile
 			     (if (stringp output) nil output)
 			     nil
@@ -213,8 +220,7 @@ to keep: LEN chars starting BEG chars from the beginning."
 				     err-file
 				     (if (stringp output)
 					 (concat "> " output)
-				       "")))
-	       jka-compr-acceptable-retval-list)
+				       ""))))
 	      (jka-compr-error prog args infile message err-file))
 	(delete-file err-file)))))
 

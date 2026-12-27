@@ -100,8 +100,15 @@ there."
         ((hash-table-p output) (or (gethash "output" output) (romacs-agent--text-of (or (gethash "content" output) ""))))
         (t "")))
 
+(defun romacs-agent--codex-message-end (id item)
+  "End assistant message ID with the phase of a live or saved Codex ITEM."
+  (append (list :type 'message-end :message id)
+          (pcase (gethash "phase" item)
+            ("commentary" '(:commentary t))
+            ("final_answer" '(:final t)))))
+
 (defun romacs-agent-codex-history--response (type payload message)
-  "Events of a Codex response of TYPE, PAYLOAD and assistant MESSAGE number."
+  "Events of TYPE and PAYLOAD at MESSAGE, a rollout coordinate or ordinal."
   (pcase type
     ("reasoning"
      (when-let* ((parts (romacs-agent-codex-history--summary payload)))
@@ -109,12 +116,12 @@ there."
              (list :type 'message-end))))
     ("message"
      (when (equal (gethash "role" payload) "assistant")
-       (let ((id (format "history:%d" message))
+       (let ((id (if (consp message) (format "history:%d:%d" (car message) (cdr message))
+                   (format "history:%d" message)))
              (text (romacs-agent--text-of (gethash "content" payload))))
          (unless (string-blank-p text)
            (list (list :type 'delta :text (concat text "\n") :message id)
-                 (append (list :type 'message-end :message id)
-                         (when (equal (gethash "phase" payload) "commentary") '(:commentary t))))))))
+                 (romacs-agent--codex-message-end id payload))))))
     ((or "function_call" "custom_tool_call")
      (let ((name (gethash "name" payload)))
        (list (list :type 'tool :state 'started :id (gethash "call_id" payload)
@@ -251,7 +258,7 @@ at the end of the last page closes provisionally."
            (if-let* ((unwrapped (and (eq events completed) (equal type "custom_tool_call_output")
                                      (romacs-agent-codex-history--unwrap events payload))))
                (setq events unwrapped)
-             (emit (romacs-agent-codex-history--response type payload messages) at)))
+             (emit (romacs-agent-codex-history--response type payload (or at messages)) at)))
           (_ (unless (hash-table-p line) (push line events)))))
       (unless below (close '(:provisional t))))
     (nreverse events)))

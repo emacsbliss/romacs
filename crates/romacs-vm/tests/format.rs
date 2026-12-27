@@ -106,3 +106,14 @@ fn percent_s_prints_as_prin1_and_princ_do() {
           "\"a\\nb\\fc\"" "(1 2 ...)" "\"a\"     |" "\"a\\310\"" "g #:g"))"#).unwrap();
     assert_eq!(value.display().unwrap(), "t");
 }
+
+/// A precision past what Rust formats is an error Lisp can catch: it
+/// panicked, which ended the session.
+#[test]
+fn a_float_precision_past_the_limit_is_an_error() {
+    let mut vm = Vm::new();
+    for conversion in ["e", "f", "g"] {
+        let source = format!(r#"(list (stringp (format "%.65535{conversion}" 1.5)) (condition-case nil (format "%.70000{conversion}" 1.5) (error 'refused)))"#);
+        assert_eq!(vm.eval_source(&source).unwrap().display().unwrap(), "(t refused)", "{conversion}");
+    }
+}

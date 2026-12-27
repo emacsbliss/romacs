@@ -262,6 +262,14 @@ impl Vm {
         let glow = named("romacs-layer-glow-face", "romacs-layer-glow")?;
         Ok((self.display_face(&face)?.background, Some(self.display_face(&glow)?.foreground)))
     }
+    /// What a layer hides of the page round it, VALUE being BELOW or
+    /// (BELOW LEFT RIGHT) in pixels: those three.
+    fn layer_ground(&self, value: Value) -> Option<[u32; 3]> {
+        let pixels = |value: Value| value.integer_value().and_then(|n| u32::try_from(n).ok());
+        let Some((below, sides)) = self.cons_pair_if(value) else { return Some([pixels(value)?, 0, 0]) };
+        let (left, rest) = self.cons_pair_if(sides)?;
+        Some([pixels(below)?, pixels(left)?, pixels(self.cons_pair_if(rest)?.0)?])
+    }
     /// Freeze one shown child frame by ID under its top-level STYLE.
     fn child_frame_snapshot(
         &mut self,
@@ -290,8 +298,7 @@ impl Vm {
         let selection = self.frame_parameter_of(frame, "romacs-layer-selection")?
             .and_then(Value::integer_value).and_then(|row| u32::try_from(row).ok());
         let shadow = self.frame_parameter_of(frame, "romacs-layer-shadow")?.is_some_and(|v| v != Value::NIL);
-        let ground = self.frame_parameter_of(frame, "romacs-layer-ground")?
-            .and_then(Value::integer_value).and_then(|below| u32::try_from(below).ok());
+        let ground = self.frame_parameter_of(frame, "romacs-layer-ground")?.and_then(|value| self.layer_ground(value));
         let pointer_passthrough = self.frame_parameter_of(frame, "romacs-layer-pointer-passthrough")? == Some(Value::TRUE);
         let outline = match self.frame_parameter_of(frame, "romacs-layer-outline-face")?.and_then(|v| self.symbol_name_of(v)) {
             Some(face) if face != "nil" => Some(self.display_face(&face)?.foreground),

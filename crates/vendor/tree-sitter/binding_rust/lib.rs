@@ -187,6 +187,13 @@ impl ParseState {
     pub const fn balancing(&self) -> bool {
         unsafe { self.0.as_ref() }.balancing
     }
+
+    /// Whether the parser began again at the start of the text, to reuse no
+    /// repetition of the old tree.
+    #[must_use]
+    pub const fn again(&self) -> bool {
+        unsafe { self.0.as_ref() }.again
+    }
 }
 
 #[derive(Default)]

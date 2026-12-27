@@ -70,6 +70,9 @@ impl Leaf<'_> {
     pub(crate) fn after_change_deferred(&mut self) -> std::result::Result<bool, Fault> {
         self.vm.after_change_deferred()
     }
+    pub(crate) fn after_changes_run_first(&mut self, hooks: bool) -> std::result::Result<bool, Fault> {
+        self.vm.after_changes_run_first(hooks)
+    }
     pub(crate) fn after_changes_pending(&mut self) -> std::result::Result<bool, Fault> {
         self.vm.after_changes_pending()
     }

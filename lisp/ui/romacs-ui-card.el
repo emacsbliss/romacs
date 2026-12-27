@@ -36,6 +36,7 @@
 (require 'romacs-ui)
 (require 'romacs-truncate)
 (autoload 'romacs-style-token "romacs-chrome")
+(defvar text-scale-mode-amount)
 
 (defconst romacs-ui-card--pad "  "
   "What a card's lines stand in from its box's left edge.")
@@ -389,15 +390,23 @@ ID is as `romacs-ui-card's.  Ends in a newline."
   "The pixels of the space NAME, of `romacs-ui-spaces'."
   (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name)))
 
+(defun romacs-ui-zoom ()
+  "The steps this buffer's text is larger than the frame's (`text-scale-set')."
+  (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
+
 (defun romacs-ui-field (line id around &optional columns)
   "LINE, a whole one, as a field to type in, a box that ID names.
 AROUND is the room round it, as `:pad' in `romacs-ui-box', and COLUMNS what
-the box stands in from the sides besides."
-  (romacs-ui-block
-   (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
-          :pad (cons (romacs-ui-space 'l) (romacs-ui-space 'm))
-          (and columns (list :left columns :inset-right columns)))
-   :id (list 'around id) :pad around))
+the box stands in from the sides besides.  Its text has the same room on all
+sides, however the lines of this buffer are spaced: what is typed over it has
+that round a line of its own (`romacs-complete--given'), and so stays there."
+  (let* ((l (romacs-ui-space 'l))
+         (more (- (default-line-height) (let ((line-spacing nil)) (default-line-height)))))
+    (romacs-ui-block
+     (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
+            :pad (list l (max 0 (- l (ceiling more 2))) l (max 0 (- l (floor more 2))))
+            (and columns (list :left columns :inset-right columns)))
+     :id (list 'around id) :pad around)))
 
 (defun romacs-ui-field-mark ()
   "What the line of a field to search in begins with, typed in or not."
@@ -418,17 +427,25 @@ An icon is drawn up to two past its place, and stands clear of it by the rest.")
 Their boxes stand in from its edge a little, on all sides alike."
   (romacs-ui-box :id id :face 'romacs-ui-surface :edge t :radius 10 :pad (romacs-ui-space 'xs)))
 
-(defun romacs-ui-inner-row (id &optional face edge)
+(defun romacs-ui-inner-row (id &optional face rail)
   "The `romacs-block' of the row ID of a `romacs-ui-rows-card': the room it
-keeps free around its text.  In FACE, outlined with EDGE, the box over all of
-that for an overlay: it keeps none, so nothing moves."
+keeps free around its text.  In FACE, with a bar in the face RAIL at its left,
+the box over all of that for an overlay: it keeps none, so nothing moves."
   ;; Each has a surface, the card's: that of an overlay lies where it is.
-  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :edge edge) (list :pad romacs-ui-row-room))))
+  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :rail rail) (list :pad romacs-ui-row-room))))
+
+(defun romacs-ui-only-row (id &optional face)
+  "The `romacs-block' of a card that is the row ID alone, with the room that one
+of more rows has.  In FACE it is the box over that for an overlay: the outline
+of the row is the card's own."
+  (pcase-let ((room (romacs-ui-space 'xs)) (`(,sides . ,ends) romacs-ui-row-room))
+    (apply #'romacs-ui-box :id id :radius 10 :face (or face 'romacs-ui-surface) :edge t
+           (unless face (list :pad (cons (+ room sides) (+ room ends)))))))
 
 (defun romacs-ui-item-chip (id face &optional edge)
   "The `romacs-block' of the chip ID, something to open, in FACE and outlined
-with EDGE."
-  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3)))
+with EDGE.  It keeps clear of those on the rows over and under it."
+  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3) :gap '(0 . 4)))
 
 ;;;; Rows
 

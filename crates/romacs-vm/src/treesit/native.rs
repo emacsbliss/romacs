@@ -400,9 +400,11 @@ pub(crate) struct Parser(Option<tree_sitter::Parser>);
 fn count_memory() {
     static SET: std::sync::Once = std::sync::Once::new();
     let counting = tree_sitter::Allocator { malloc: memory::malloc, calloc: memory::calloc, realloc: memory::realloc, free: memory::free };
-    // SAFETY: the four are libc's own, which the runtime uses unless told,
-    // so a block from before is theirs too, and `Once` lets one thread set
-    // them before it or another makes a parser (`runtime_parser`).
+    // SAFETY: the four take and free each other's blocks. The runtime has
+    // none from before: all it allocates belongs to a parser, or to a tree
+    // or cursor that came from one (a language is static, a query Rust's),
+    // and `Once` lets one thread set them before it or another makes a
+    // parser (`runtime_parser`, the program's only way to one).
     // UNSAFE(the runtime takes its allocator as C functions)
     SET.call_once(|| unsafe { tree_sitter::set_allocator(Some(counting)) });
 }
@@ -497,6 +499,7 @@ impl Parser {
         let mut run = Progress::new(bound, memory::held());
         let (mut stopped, mut within) = (false, true);
         let mut progress = |state: &tree_sitter::ParseState| {
+            if state.again() { run.begin_again(); }
             within = run.check(runtime_field(state.current_byte_offset()), state.balancing(), &reads, memory::held());
             stopped = stop();
             if stopped || !within { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }

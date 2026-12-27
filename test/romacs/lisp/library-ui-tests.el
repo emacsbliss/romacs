@@ -61,7 +61,7 @@ Idle timers run in no batch session by themselves."
 (defun library-ui-tests--painted ()
   "Show what is typed so far, as the screen does once the key is painted."
   (dolist (timer timer-idle-list)
-    (when (eq (timer--function timer) 'library-ui-search--tell) (timer-event-handler timer))))
+    (when (eq (timer--function timer) 'romacs-ui-field--tell) (timer-event-handler timer))))
 
 (defun library-ui-tests--keys (&rest keys)
   "Type KEYS, as `kbd' has them, in the selected window; then wait."
@@ -139,7 +139,7 @@ and unseen."
         (desktop-buffer-major-mode major-mode))
     (switch-to-buffer "*scratch*")
     (kill-buffer name)
-    (funcall (alist-get 'library-ui-mode desktop-buffer-mode-handlers) nil name saved)))
+    (funcall (alist-get desktop-buffer-major-mode desktop-buffer-mode-handlers) nil name saved)))
 
 (defun library-ui-tests--show (screen)
   "Show SCREEN in the selected window, as redisplay notices it."
@@ -725,11 +725,11 @@ cursor is on."
     (let ((seen nil) (hint nil) (margin nil))
       (minibuffer-with-setup-hook
           (lambda ()
-            (setq hint (overlay-get (car library-ui-search--overlays) 'after-string))
+            (setq hint (overlay-get (car romacs-ui-field--overlays) 'after-string))
             (should (text-property-not-all (point-min) (point) 'display nil))
             (push (library-ui-tests--input) seen)
             (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen)
-                                  (pcase (get-text-property 1 'display (overlay-get library-ui-search--note 'after-string))
+                                  (pcase (get-text-property 1 'display (overlay-get romacs-ui-field--note 'after-string))
                                     (`(space :align-to (- right ,_ ,_ (,columns))) (setq margin columns))))))
         (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
       (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic  · 1 result"))
@@ -753,7 +753,7 @@ cursor is on."
             (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) before)) 80 t)
             (local-set-key [f7] (lambda () (interactive) (minibuffer--delete-message-overlay)
                                   (dolist (timer timer-list)
-                                    (when (eq (timer--function timer) 'library-ui-search--draw-note-in) (timer-event-handler timer)))
+                                    (when (eq (timer--function timer) 'romacs-ui-field--draw-note-in) (timer-event-handler timer)))
                                   (setq after (car (library-ui-tests--input)))))
             (local-set-key [f5] (lambda () (interactive) (library-ui-tests--painted)
                                   (push (car (library-ui-tests--input)) seen)))
@@ -816,6 +816,47 @@ cursor is on."
         (library-ui-tests--keys "/ C-g"))
       (should (equal seen '((nil t) (nil t))))
       (should (library-ui-tests--boxed-p one)))))
+
+;; Defect: a search in a second window ends the first one's: its keys, that it is
+;; typed in, or what a restart meanwhile saves.
+(ert-deftest library-ui-a-search-within-another-leaves-that-one ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (library-ui-tests--keys "/ type:book RET")
+    (let* ((enable-recursive-minibuffers t) (screen (current-buffer)) (one (selected-window)) (two (split-window-below))
+           (recipe (romacs-desktop-view-current)) (seen nil))
+      (cl-flet ((look () (push (with-current-buffer screen
+                                 (list (romacs-ui-field-typed-p one) (romacs-ui-field-typed-p two)
+                                       (equal (romacs-desktop-view-current) recipe)
+                                       (and (with-selected-window one (romacs-ui-field-keys nil)) t)))
+                               seen)))
+        (minibuffer-with-setup-hook
+            (:append (lambda ()
+                       (local-set-key [f5] (lambda () (interactive) (look)))
+                       (local-set-key [f6] (lambda () (interactive)
+                                             (with-selected-window two (library-ui-tests--keys "/ SPC 0 1 <f5> C-g"))))))
+          (library-ui-tests--keys "/ SPC 0 2 <f5> <f6> <f5> C-g"))
+        (should (equal (nreverse seen) '((t nil t t) (t t t nil) (t nil t t))))
+        (should-not (or (romacs-ui-field-typed-p one) romacs-desktop-view--held))))))
+
+;; Defect: what a search in a second window found stays on the screen while the
+;; first one's search line says something else.
+(ert-deftest library-ui-a-search-shows-its-own-again-after-another ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let* ((enable-recursive-minibuffers t) (screen (current-buffer)) (two (split-window-below)) (seen nil))
+      (cl-flet ((look () (push (with-current-buffer screen
+                                 (list (string-trim (library-ui--screen-text library-ui--now)) (library-ui-tests--result-count)
+                                       (and (string-search "Book 002" (buffer-string)) t) (and (string-search "Book 001" (buffer-string)) t)))
+                               seen)))
+        (dolist (end '("RET" "C-g"))
+          (minibuffer-with-setup-hook
+              (:append (lambda ()
+                         (local-set-key [f5] (lambda () (interactive) (look)))
+                         (local-set-key [f6] (lambda () (interactive)
+                                               (with-selected-window two
+                                                 (library-ui-tests--keys (concat "/ C-a C-k type:book SPC 0 1 <f5> " end)))))))
+            (library-ui-tests--keys "/ type:book SPC 0 2 <f6> <f5> C-g"))
+          (should (equal (nreverse seen) '(("type:book 01" (1) nil t) ("type:book 02" (1) t nil))))
+          (setq seen nil))))))
 
 ;; Defect: the header names keys that do nothing, as TAB with nothing to complete;
 ;; or the page such as are now typed, or no more once the search is closed.
@@ -1008,6 +1049,17 @@ over the results that come after it."
         (should (equal keys (funcall header two)))
         (library-ui-tests--keys "M-<")
         (should (equal keys (funcall header one)))))))
+
+(ert-deftest library-ui-a-place-with-no-room-loses-whole-pieces ()
+  "Of a card in a narrow window, and of a result, never half of a time."
+  (library-ui-tests--with nil
+    (let ((item `(:id "x" :title "Drawing" :type course :path "/c/" :opened ,(- (float-time) 18100)
+                      :place ((filename . "/c/Part 1/12 Rope.mp4") (time . 600) (duration . 2650) (parts-count . 9)))))
+      (cl-flet ((line (width) (substring-no-properties (nth 1 (plist-get (library-ui-home--card item width nil) :lines)))))
+        (should (equal (line 40) "lesson 12 · 10:00 · 5h ago"))
+        (should (equal (line 29) "lesson 12 · 10:00"))
+        (should (equal (line 20) "lesson 12")))
+      (should (equal (substring-no-properties (library-ui-results--place item nil)) "lesson 12 · 10:00")))))
 
 (ert-deftest library-ui-home-in-a-narrow-window ()
   "Each card is a line of its own, no wider than the window."
@@ -1250,42 +1302,461 @@ esac
               (should (looking-back "SEE" (pos-bol))))))
       (delete-directory bin t))))
 
-;;;; Episodes
+;;;; The page of a show
 
-(ert-deftest library-ui-episodes-are-played-and-done-one-by-one ()
-  "The list starts at the one left, and tells what is done of each season."
-  (let ((parts '("S01E01.One.mkv" "S01E02.Two.mkv" "S02E01.Three.mkv")) (asked nil))
-    (library-ui-tests--with '(("/demo/show/" "Show" :type series))
-      (let ((id (library-ui-tests--id "/demo/show/")))
-        (library--write-place `((filename . ,(concat library-scan-mark "S01E02.Two.mkv")) (time . 30) (duration . 100) (part . 1) (parts-count . 3)) 1.0 id)
-        (cl-letf (((symbol-function 'library-parts-read) (lambda (_ then) (funcall then parts nil)))
-                  ((symbol-function 'library-open) (lambda (&rest what) (setq asked what))))
-          (library-ui "type:series")
-          (library-ui-tests--keys "e")
-          (should (string-match-p "Two" (thing-at-point 'line)))
+(defconst library-ui-tests--show-parts
+  '("Season 0/A.Show.S00E01.Extra.mkv" "Season 1/A.Show.S01E01.One.mkv" "Season 1/A.Show.S01E02.Two.mkv"
+    "Season 2/A.Show.S02E01.Three.mkv" "Season 2/A.Show.S02E02.Four.mkv" "Season 10/A.Show.S10E01.Last.mkv"))
+
+(defun library-ui-tests--left (id part time &optional begun)
+  "Have the item ID be left in PART, TIME of 100 seconds into it, or be BEGUN."
+  (library--write-place `((filename . ,(concat library-scan-mark part)) (time . ,time) (duration . 100) (part . 1) (parts-count . 6)) (library--now) id begun))
+
+(defmacro library-ui-tests--on-show (parts &rest body)
+  "BODY on the results that have a show of PARTS, the id of which is ID.
+ASKED is what is to be opened last, WANTED says if it still is, and READ, a
+list, calls for its parts that wait if it is not nil at first."
+  (declare (indent 1) (debug t))
+  `(library-ui-tests--with '(("/demo/show/" "A Show" :type series :year 2004) ("/demo/film/" "Film" :type film) ("/demo/other/" "Other" :type series)
+                              ("/demo/book/" "Heard" :type audiobook))
+     (let ((id (library-ui-tests--id "/demo/show/")) (asked nil) (wanted nil) (read nil) (library-ui-parts--chosen (make-hash-table :test #'equal)))
+       (ignore id wanted)
+       (cl-letf (((symbol-function 'library-parts-read)
+                  (lambda (_ then) (if read (push then read) (funcall then ,parts nil))))
+                 ((symbol-function 'library-open)
+                  (lambda (id &optional fields _ still) (setq asked (cons id (and fields (list fields))) wanted still))))
+         ,@body))))
+
+(defun library-ui-tests--part-link (part) (concat "filename=" (url-hexify-string (concat "./" part))))
+
+(defun library-ui-tests--section (title)
+  "What the page says from TITLE, which a count may follow, to the end, its
+spaces, and what parts a note from its text, as one."
+  (save-excursion
+    (goto-char (point-min))
+    (re-search-forward (concat "^" title "\\(?:  [0-9]+ [a-z]+\\)?$"))
+    (replace-regexp-in-string "[\N{NO-BREAK SPACE} ·]+" " " (buffer-substring-no-properties (point) (point-max)))))
+
+(defun library-ui-tests--played-on (id part time)
+  "Have PART of the item ID be played for TIME in this window, then go back."
+  (let ((player (generate-new-buffer "player")))
+    (switch-to-buffer player)
+    (romacs--run-window-change-functions)
+    (library-ui-tests--left id part time)
+    (quit-window t)
+    (romacs--run-window-change-functions)
+    (set-buffer (window-buffer))))
+
+(ert-deftest library-ui-show-goes-on-and-comes-back ()
+  "RET RET goes on where a show was left, a season has its own episodes, and
+quitting is back at the show among the results."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui-tests--left id "Season 1/A.Show.S01E02.Two.mkv" 30)
+    (library-ui "type:series,film")
+    ;; Whole, where a row has room for it.
+    (should (string-match-p "A Show .*S1 E2 · 0:30 " (library-ui-results-line (library-item id) (library-ui-results--layout nil 120))))
+    (library-ui-tests--keys "M-<" "RET")
+    (should-not (derived-mode-p 'library-ui-mode))
+    (should (string-match-p "2004 · 3 seasons · 6 episodes" (buffer-string)))
+    (should (string-match-p "^▸ S1 E2 Two 0:30 of 1:40$" (library-ui-tests--section "Continue")))
+    (library-ui-tests--keys "RET")
+    (should (equal asked (list id)))
+    ;; By number, the specials last; and of one season alone.
+    (should (string-match-p "S1 .*S2 .*S10 .*Specials" (library-ui-tests--section "Seasons")))
+    (should (string-match-p "1 One" (library-ui-tests--section "Season 1")))
+    (should-not (string-match-p "Three\\|Last" (buffer-string)))
+    (library-ui-tests--keys "]")
+    (should (string-match-p "1 Three\n.*2 Four" (library-ui-tests--section "Season 2")))
+    (should-not (string-match-p "One" (buffer-string)))
+    ;; From an episode to one of the season that then shows, its name in sight.
+    (library-ui-tests--keys "M->")
+    (set-window-start nil (pos-bol) t)
+    (library-ui-tests--keys "]")
+    (should (string-match-p "\\`Seasons\n" (buffer-substring-no-properties (window-start) (point-max))))
+    (library-ui-tests--keys "RET")
+    (should (equal (cadr asked) (library-ui-tests--part-link "Season 10/A.Show.S10E01.Last.mkv")))
+    (library-ui-tests--keys "]" "RET")
+    (should (equal (cadr asked) (library-ui-tests--part-link "Season 0/A.Show.S00E01.Extra.mkv")))
+    (should-error (library-ui-tests--keys "]") :type 'user-error)
+    (library-ui-tests--keys "q")
+    (should (derived-mode-p 'library-ui-mode))
+    (should (equal (library-ui-tests--selected) "A Show"))
+    ;; The season chosen is remembered, and what is next is selected again.
+    (library-ui-tests--keys "e")
+    (should (library-ui-tests--section "Specials"))
+    (library-ui-tests--keys "RET")
+    (should (equal asked (list id)))))
+
+(ert-deftest library-ui-show-says-what-is-done ()
+  "What is done on the page or was played meanwhile shows at once."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui "a show")
+    (library-ui-tests--keys "RET")
+    (should (string-match-p "S1 E1 One" (library-ui-tests--section "Start")))
+    (library-ui-tests--keys "d")
+    (should (string-match-p "S1 E2 Two" (library-ui-tests--section "Continue")))
+    (should (string-match-p "S1 1/2" (library-ui-tests--section "Seasons")))
+    ;; Up to the first of the second season, without the specials.
+    (library-ui-tests--keys "]" "M->" "p")
+    (should (memq 'romacs-ui-accent (ensure-list (get-text-property (string-search "1/2" (buffer-string)) 'face (buffer-string)))))
+    (library-ui-tests--keys "D")
+    (should (string-match-p "3 done" (buffer-string)))
+    (should-not (car (gethash (car library-ui-tests--show-parts) (library-parts-kept (library-item id)))))
+    (should (string-match-p "S2 E2 Four" (library-ui-tests--section "Continue")))
+    ;; Played on into another season, that one shows, and the part it is in.
+    (library-ui-tests--played-on id "Season 10/A.Show.S10E01.Last.mkv" 9)
+    (should (string-match-p "S10 E1 Last 0:09 of 1:40" (library-ui-tests--section "Continue")))
+    (should (string-match-p "1 Last 0:09 of 1:40" (library-ui-tests--section "Season 10")))
+    (library-ui-tests--keys "RET")
+    (should (equal (cadr asked) (library-ui-tests--part-link "Season 10/A.Show.S10E01.Last.mkv")))
+    (library-ui-tests--keys "C-u D")
+    (should-not (string-match-p "done" (buffer-string)))))
+
+(ert-deftest library-ui-show-plays-before-its-episodes-are-read ()
+  "A disk that sleeps loses no RET, and one pressed for a page that was left
+plays nothing."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (setq read (list #'ignore))
+    (library-ui "a show")
+    (library-ui-tests--keys "RET" "RET")
+    (should (equal asked (list id)))
+    (should (funcall wanted))
+    (funcall (pop read) library-ui-tests--show-parts nil)
+    (should (funcall wanted))
+    (library-ui-tests--keys "q")
+    (should-not (funcall wanted))))
+
+(ert-deftest library-ui-only-what-has-many-parts-has-a-page ()
+  "What is played through goes on at once, and so does a show from Home's cards."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui-tests--left id "Season 1/A.Show.S01E02.Two.mkv" 30)
+    (pcase-dolist (`(,query . ,path) '(("type:film" . "/demo/film/") ("type:audiobook" . "/demo/book/")))
+      (library-ui query)
+      (library-ui-tests--keys "RET")
+      (should (equal asked (list (library-ui-tests--id path)))))
+    (library-ui-tests--keys "e")
+    (should (equal mode-name "Chapters"))
+    (library-ui-tests--keys "q")
+    (library-ui-tests--keys "^")
+    (should (string-match-p "S1 E2 · 0:30 · " (buffer-string)))
+    (library-ui-tests--stop "A Show")
+    (library-ui-tests--keys "RET")
+    (should (equal asked (list id)))
+    (library-ui-tests--keys "e")
+    (should (library-ui-tests--section "Continue"))))
+
+(defmacro library-ui-tests--playing (id path part time &rest body)
+  "BODY while a player plays PART, a variable, of the item ID at PATH, at TIME.
+In it (tells) has the player say so, which is saved, and (closes) ends it."
+  (declare (indent 4) (debug t))
+  `(with-temp-buffer
+     (setq major-mode 'romacs-media-mode library--item (cons ,id ,path))
+     (setq-local bookmark-make-record-function
+                 (lambda () `("x" (filename . ,(concat ,path ,part)) (time . ,,time) (duration . 1000))))
+     (let ((player (current-buffer)))
+       (cl-flet ((tells () (with-current-buffer player (library--reported ,time 1000 nil)) (library-save-all))
+                 (closes () (with-current-buffer player (library--closed))))
+         (ignore #'closes)
+         (with-current-buffer (window-buffer) ,@body)))))
+
+;; Defects: the page says a length, or to continue, of what plays; what is saved
+;; as it plays on takes back that it was marked.
+(ert-deftest library-ui-show-says-what-plays ()
+  "And where that is, from the first the player told to when it is closed.  What
+is marked done meanwhile stays so until it is started again."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (let ((one "Season 1/A.Show.S01E01.One.mkv") (two "Season 1/A.Show.S01E02.Two.mkv") (time 0))
+      (cl-flet ((next (title) (car (string-lines (library-ui-tests--section title) t)))
+                (done-p () (library-parts-finished-p (gethash one (library-parts-kept (library-item id))))))
+        (library-ui "a show")
+        (library-ui-tests--playing id "/demo/show/" one time
           (library-ui-tests--keys "RET")
-          (should (equal asked (list id "filename=.%2FS01E02.Two.mkv&time=30.0")))
-          (library-ui-tests--keys "D")
-          (should (string-match-p "Season 1 +2 of 2 done" (buffer-string)))
-          (should (string-match-p "Two" (thing-at-point 'line)))
-          ;; Over the heading of the next season, and one done begins again.
-          (library-ui-tests--keys "n" "d" "RET")
-          (should (equal asked (list id "filename=.%2FS02E01.Three.mkv&time=0")))
-          (should (string-match-p "Season 2 +1 of 1 done" (buffer-string)))
-          (library-ui-tests--keys "d")
-          (should (string-match-p "Season 2 +0 of 1 done" (buffer-string)))
-          ;; Played on meanwhile, it is at the part that is now left.
-          (library-ui-tests--keys "p")
-          (let ((player (generate-new-buffer "player")))
-            (switch-to-buffer player)
-            (romacs--run-window-change-functions)
-            (library--write-place `((filename . ,(concat library-scan-mark "S02E01.Three.mkv")) (time . 9) (duration . 100) (part . 2) (parts-count . 3)) 2.0 id)
-            (kill-buffer player))
-          (romacs--run-window-change-functions)
-          (set-buffer (window-buffer))
-          (should (string-match-p "Three +0:09 of 1:40" (thing-at-point 'line)))
-          (library-ui-tests--keys "q")
-          (should (derived-mode-p 'library-ui-mode)))))))
+          (should (equal (next "Start") "▸ S1 E1 One"))
+          (tells)
+          (should (equal (next "Playing") "▸ S1 E1 One 0:00 of 16:40"))
+          (should (string-match-p "1 One 0:00 of 16:40$" (library-ui-tests--section "Season 1")))
+          ;; Back at the page, before that is saved.
+          (let* ((page (selected-window)) (other (split-window)))
+            (cl-flet ((goes (window) (select-window window) (romacs--run-window-change-functions)))
+              (goes other)
+              (setq time 65)
+              (with-current-buffer player (library--reported time 1000 nil))
+              (goes page)))
+          (delete-other-windows)
+          (should (equal (next "Playing") "▸ S1 E1 One 1:05 of 16:40"))
+          ;; Beside it, once it says another time than is told by ten seconds.
+          (library-ui-tests--keys "M->")
+          (pcase-dolist (`(,at . ,told) '((74.9 . "1:05") (75 . "1:15") (84 . "1:15") (20 . "0:20") (65 . "1:05")))
+            (setq time at)
+            (with-current-buffer player (library--reported time 1000 nil))
+            (should (equal (next "Playing") (format "▸ S1 E1 One %s of 16:40" told)))
+            (should (string-match-p (format "1 One %s of 16:40$" told) (library-ui-tests--section "Season 1"))))
+          (should (equal (romacs-page-selected-name) (list 'parts two)))
+          (library-ui-tests--keys "M->" "p" "d")
+          (dolist (at '(147 300))
+            (setq time at)
+            (tells)
+            (should (done-p)))
+          (should (equal (next "Playing") "▸ S1 E1 One 5:00 of 16:40"))
+          (library-ui-tests--keys "g" "M-<" "RET")
+          (should (equal (cadr asked) (library-ui-tests--part-link one)))
+          (closes)
+          (should (equal (next "Continue") "▸ S1 E2 Two"))
+          ;; It is started again, and the player goes on by itself.
+          (tells)
+          (should-not (done-p))
+          (library-part-done id (list one))
+          (setq one two time 5)
+          (tells)
+          (should (equal (next "Playing") "▸ S1 E2 Two 0:05 of 16:40"))
+          (closes)
+          (should (equal (next "Continue") "▸ S1 E2 Two 0:05 of 16:40")))))))
+
+;; Defect: the selection goes to an episode as the player goes on to the next.
+(ert-deftest library-ui-what-to-go-on-with-stays-selected ()
+  "Whichever episode that is, and in what season."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (let ((part "Season 1/A.Show.S01E01.One.mkv") (time 30))
+      (library-ui "a show")
+      (library-ui-tests--playing id "/demo/show/" part time
+        (tells)
+        (library-ui-tests--keys "RET")
+        (dolist (next '("Season 1/A.Show.S01E02.Two.mkv" "Season 2/A.Show.S02E01.Three.mkv"))
+          (library-part-done id (list part))
+          (setq part next time (1+ time))
+          (tells)
+          (should (equal library-ui-parts--next next))
+          (should (equal (romacs-page-selected-name) '(next next))))))))
+
+;; Defect: what is marked as the folder is read is marked later, over what was
+;; done meanwhile, or by a list that is not the folder's.
+(ert-deftest library-ui-marking-up-to-here-refuses-while-the-folder-is-read ()
+  "It marks nothing then or later.  One row alone needs no folder."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (cl-flet ((done () (cl-loop for part being the hash-keys of (library-parts-kept (library-item id)) using (hash-values facts)
+                                when (car facts) collect part)))
+      (let* ((one "Season 1/A.Show.S01E01.One.mkv") (two "Season 1/A.Show.S01E02.Two.mkv")
+             (all (list one two "Season 2/A.Show.S02E01.Three.mkv" "Season 2/A.Show.S02E02.Four.mkv")))
+        (library-ui-tests--left id two 30)
+        (setq read (list #'ignore))
+        (library-ui "a show")
+        (library-ui-tests--keys "RET")
+        (dolist (key '("D" "C-u D")) (should-error (library-ui-tests--keys key) :type 'user-error))
+        (library-ui-tests--keys "d" "q" "RET")
+        (should-error (library-ui-tests--keys "D") :type 'user-error)
+        (dotimes (_ 2) (funcall (pop read) library-ui-tests--show-parts nil))
+        (should (equal (done) (list two)))
+        ;; Of the season after it: that and the one before.
+        (library-ui-tests--keys "M->" "D")
+        (should (equal (sort (done)) all))
+        ;; Known from before, it still may be old while it is read again.
+        (library-ui-tests--keys "g")
+        (should-error (library-ui-tests--keys "C-u D") :type 'user-error)
+        (funcall (pop read) nil "The disk is asleep")
+        (should-error (library-ui-tests--keys "C-u D") :type 'user-error)
+        (should (equal (sort (done)) all))))))
+
+;; Defect: the player opens in a window that was selected meanwhile.
+(ert-deftest library-ui-show-plays-in-the-window-it-was-asked-in ()
+  "Of two of one page, before the folder is read too, or not at all."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (setq read (list #'ignore))
+    (library-ui "a show")
+    (library-ui-tests--keys "RET")
+    (let* ((first (selected-window)) (second (split-window)))
+      (library-ui-tests--keys "RET")
+      (select-window second)
+      (should (eq (funcall wanted) first))
+      (funcall (pop read) library-ui-tests--show-parts nil)
+      (should (eq (funcall wanted) first))
+      (delete-window first)
+      (should-not (funcall wanted)))))
+
+;; Defect: a player that was given up takes the place of what is shown since.
+(ert-deftest library-ui-show-left-plays-no-more ()
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui "type:series")
+    (library-ui-tests--keys "RET" "RET")
+    (should (funcall wanted))
+    (library-ui-tests--keys "q")
+    (should-not (funcall wanted))
+    ;; Come back to it is still given up, and what is asked for then is not.
+    (library-ui-tests--keys "RET")
+    (should-not (funcall wanted))
+    (library-ui-tests--keys "RET")
+    (should (funcall wanted))
+    (switch-to-buffer "*Library*")
+    (should-not (funcall wanted))))
+
+;; Defect: the page says for ever that it reads, or fails in the callback.
+(ert-deftest library-ui-show-that-is-removed-says-so ()
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (setq read (list #'ignore))
+    (library-ui "a show")
+    (library-ui-tests--keys "RET")
+    (library--do "DELETE FROM items WHERE id = ?" id)
+    (funcall (pop read) nil "It is no longer there")
+    (should (string-match-p "\\`A Show\n+.*no longer in the Library\n*\\'" (buffer-string)))
+    (dolist (key '("RET" "D" "g")) (ignore-errors (library-ui-tests--keys key)))
+    (should-not asked)
+    (library-ui-tests--keys "q")
+    (should (derived-mode-p 'library-ui-mode))))
+
+;; Defect: each paint of the page asks the database.
+(ert-deftest library-ui-show-header-reads-nothing ()
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui "a show")
+    (library-ui-tests--keys "RET")
+    (cl-letf (((symbol-function 'library--database) (lambda () (error "Asked"))))
+      (let ((header (library-ui-parts--header)))
+        (should (string-match-p "RET play · \\[ \\] season · d done" header))))))
+
+;; Defect: a screen or a card that says a finished episode is where one goes on.
+(ert-deftest library-ui-a-finished-part-has-a-mark-and-no-time ()
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (cl-flet ((row (id) (library-ui-results-line (library-item id) (library-ui-results--layout nil 120))))
+      (let ((part "Season 1/A.Show.S01E02.Two.mkv") (film (library-ui-tests--id "/demo/film/"))
+            (mark (library-ui--icon 'library-done)))
+        (library-ui-tests--left id part 95)
+        (library-part-done id (list part))
+        (should (string-match-p (concat "S1 E2 " (regexp-quote mark) " +2004") (row id)))
+        (library-ui)
+        (should (string-match-p (concat "S1 E2 " (regexp-quote mark) " · ") (buffer-string)))
+        (should (equal (substring-no-properties (library-ui-preview--place (library-item id))) "Finished S1 E2"))
+        ;; Started again it has a time, and so has the one file of a film, which goes on there.
+        (library-ui-tests--left id part 0 'begun)
+        (library-ui-tests--left id part 20)
+        (should (string-match-p "S1 E2 · 0:20" (row id)))
+        ;; That it was done is not forgotten: the page has both.
+        (library-ui-parts id)
+        (set-buffer (window-buffer))
+        (should (string-match-p "· 1 done" (buffer-string)))
+        (should (string-match-p (concat "^" (regexp-quote mark) " +2 Two 0:20 of 1:40") (library-ui-tests--section "Season 1")))
+        (should (string-match-p "S1 E2 Two 0:20" (library-ui-tests--section "Continue")))
+        (library--write-place `((filename . ,(concat library-scan-mark "Film.mkv")) (time . 95) (duration . 100)) (library--now) film)
+        (library-part-done film '("Film.mkv"))
+        (should (string-match-p "1:35 of 1:40" (row film)))))))
+
+;; Defect: the player of another window is shown twice, and the page is gone.
+(ert-deftest library-ui-show-beside-a-player-plays-there ()
+  "In the one that has this show, if there are more, and else in its own place."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (cl-flet ((player (id) (with-current-buffer (generate-new-buffer "player")
+                             (setq major-mode 'romacs-media-mode library--item (cons id "/demo/"))
+                             (current-buffer))))
+      (library-ui "a show")
+      (library-ui-tests--keys "RET" "RET")
+      (should (eq (funcall wanted) (selected-window)))
+      (let ((this (split-window-right)) (other (split-window-below)))
+        (set-window-buffer other (player "another"))
+        (should (eq (funcall wanted) other))
+        (set-window-buffer this (player id))
+        (should (eq (funcall wanted) this))))))
+
+;; Defect: a long name takes two rows, or hides where the episode was left.
+(ert-deftest library-ui-show-has-a-row-for-each-episode ()
+  "As long as its narrowest window has room for, at any size of its text."
+  (let ((long "Season 1/A.Show.S01E01.The.One.With.A.Name.That.Goes.On.And.On.Until.No.Window.Has.Room.For.All.Of.It.mkv"))
+    (library-ui-tests--on-show (list long)
+      (library-ui-tests--left id long 30)
+      (library-ui "a show")
+      (library-ui-tests--keys "RET")
+      ;; A column is a pixel here, and the room beside a row is in pixels.
+      (cl-letf* ((wide 0) ((symbol-function 'window-body-width) (lambda (&rest _) wide)))
+        (pcase-dolist (`(,room . ,row) '((120 . "The One With A Name.*All Of It 0:30 of 1:40") (50 . "The One [^\n]*[^ ]… 0:30 of 1:40")
+                                  (46 . "The One [^\n]*[^ ]… 0:30") (43 . "The One [^\n]*[^ ]… 0:30") (40 . "The One [^\n]*[^ ]… 0:30") (120 . "All Of It 0:30")))
+          (setq wide (+ 68 room))
+          (run-hook-with-args 'window-size-change-functions (selected-window))
+          (should (string-match-p row (library-ui-tests--section "Episodes")))
+          ;; A show of one season does not tell that.
+          (dolist (section '("Episodes" "Continue"))
+            (let ((line (car (string-lines (library-ui-tests--section section) t))))
+              (should (string-match-p "1 The One .* 0:30 of 1:40\\'" line))
+              (should-not (string-search "S1" line))
+              (should (<= (string-width line) room)))))))))
+
+;; Defect: a season of few episodes has their names elsewhere than the others.
+(ert-deftest library-ui-show-has-names-in-one-column ()
+  (library-ui-tests--on-show (cons "Season 0/A.Show.S00E01.Name.mkv" (cl-loop for n from 1 to 10 collect (format "Season 1/A.Show.S01E%02d.Name.mkv" n)))
+    (library-ui "a show")
+    (library-ui-tests--keys "RET" "M->")
+    (cl-flet ((column () (save-excursion (goto-char (point-min)) (re-search-forward "^Season\\|^Specials") (re-search-forward " Name") (current-column))))
+      (let ((first (column)))
+        (library-ui-tests--keys "]")
+        (should (library-ui-tests--section "Specials"))
+        (should (= (column) first))))))
+
+;; Defect: beside the player that finished an episode, a screen still says it plays.
+(ert-deftest library-ui-screens-in-sight-follow-a-player ()
+  "Without what it was, a bar."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (let ((part "Season 1/A.Show.S01E02.Two.mkv"))
+      (library-ui-tests--left id part 85)
+      (dolist (text '("type:series" nil))
+        (library-part-done id (list part) t)
+        (library-ui text)
+        (should (string-search "S1 E2 · 1:25" (buffer-string)))
+        (library-part-done id (list part))
+        (library-ui-tests--settle)
+        (should-not (string-search "S1 E2 · 1:25" (buffer-string)))
+        (should (string-search "S1 E2" (buffer-string))))
+      (should-not (library-ui--progress (library-item id))))))
+
+(ert-deftest library-ui-show-has-the-size-of-the-results ()
+  "It opens at theirs, and one it was given there is theirs once it is left."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui "type:series")
+    (text-scale-set 2)
+    (library-ui-tests--keys "RET")
+    (should (= (romacs-ui-zoom) 2))
+    (text-scale-set 3)
+    (library-ui-tests--keys "q")
+    (should (derived-mode-p 'library-ui-mode))
+    (should (equal (library-ui-tests--selected) "A Show"))
+    (should (= (romacs-ui-zoom) 3))
+    ;; Changed in the results meanwhile, that stays; and it opens as they are.
+    (library-ui-tests--keys "RET")
+    (with-current-buffer "*Library*" (text-scale-set 0))
+    (library-ui-tests--keys "q")
+    (should (= (romacs-ui-zoom) 0))
+    (library-ui-tests--keys "RET")
+    (should (= (romacs-ui-zoom) 0))))
+
+;; Defect: a window split off the page's shows the player twice once it quits.
+(ert-deftest library-ui-show-goes-back-from-any-window ()
+  "To what it was opened from, also where that never was."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui "a show")
+    (library-ui-tests--keys "RET")
+    (let* ((first (selected-window)) (second (split-window)))
+      (switch-to-buffer (generate-new-buffer "player"))
+      (select-window second)
+      (library-ui-tests--keys "q")
+      (should (derived-mode-p 'library-ui-mode))
+      (should (equal (buffer-name (window-buffer first)) "player")))))
+
+(ert-deftest library-ui-show-comes-back-after-a-restart ()
+  "With its season and episode, once they are read, and as it was until then."
+  (library-ui-tests--on-show library-ui-tests--show-parts
+    (library-ui "a show")
+    (library-ui-tests--keys "RET" "]" "M->")
+    (let ((saved (read (prin1-to-string (funcall desktop-save-buffer nil)))) (restored nil))
+      (clrhash library-ui-parts--chosen)
+      (setq read (list #'ignore) restored (library-ui-tests--restart saved))
+      (library-ui-tests--show restored)
+      (set-buffer restored)
+      (should (equal (funcall desktop-save-buffer nil) saved))
+      (funcall (pop read) library-ui-tests--show-parts nil)
+      (library-ui-tests--keys "RET")
+      (should (equal (cadr asked) (library-ui-tests--part-link "Season 2/A.Show.S02E02.Four.mkv")))
+      (should (equal (funcall desktop-save-buffer nil) saved))
+      ;; One not shown since is the show's page, with its season, and no other is made.
+      (clrhash library-ui-parts--chosen)
+      (setq read nil restored (library-ui-tests--restart saved))
+      (library-ui "a show")
+      (library-ui-tests--keys "RET")
+      (should (eq (current-buffer) restored))
+      (should (library-ui-tests--section "Season 2")))))
 
 (provide 'library-ui-tests)
 ;;; library-ui-tests.el ends here

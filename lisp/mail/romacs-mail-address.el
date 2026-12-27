@@ -22,6 +22,18 @@
         ((string-match-p "[][()<>@,;:\\\".]" name) (format "%S <%s>" name address))
         (t (format "%s <%s>" name address))))
 
+(defun romacs-mail-address-reply (alter recipient)
+  "Apply ALTER to RECIPIENT and quote a display phrase containing @.
+Leave a bare address before angle brackets for the daemon to check:
+it might be a separate recipient missing a comma."
+  (let* ((pair (if alter (funcall alter recipient) recipient))
+         (entry (cdr pair)))
+    (if (and (stringp entry)
+             (string-match "\\`[ \t]*\\([^<>\"@]+@[^<>\"@]+?\\)[ \t]+<\\([^<>]+\\)>[ \t]*\\'" entry)
+             (string-match-p "[ \t]" (match-string 1 entry)))
+        (cons (car pair) (romacs-mail-address-format (match-string 1 entry) (match-string 2 entry)))
+      pair)))
+
 ;; A comma in double quotes is part of a name.
 (defun romacs-mail-address--skip-entry ()
   "Move to the comma or line end that ends the entry at point."
@@ -69,7 +81,7 @@ NAMES, a hash table, is given the name of each address found."
                               (let ((address (gethash "address" person)))
                                 (puthash address (gethash "name" person) names)
                                 address))
-                            (romacs-mail-find--people typed (current-buffer)))))
+                            (romacs-mail-find--people nil typed (current-buffer)))))
            (pcase action
              ('nil (if (member string all) t string))
              ('t (if pred (seq-filter pred all) all))

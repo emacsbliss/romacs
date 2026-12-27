@@ -371,4 +371,87 @@ Each time it is back as it was left: unmodified, under its name, sent."
                     (should (string-suffix-p (concat second suffix) buffer-file-name))
                     (should (string-search (concat "To: " to) (buffer-string))))))))
 
+(ert-deftest romacs-mail-drains-send-reply-before-quit ()
+  (let* ((process (make-pipe-process :name "mail-replies" :noquery t))
+         (conn (romacs-mail--conn-make))
+         (pending (romacs-mail--conn-pending conn))
+         sent)
+    (unwind-protect
+        (progn
+          (process-put process 'romacs-mail-conn conn)
+          (puthash 1 (cons "show" (lambda (&rest _) (signal 'minibuffer-quit nil))) pending)
+          (puthash 2 (cons "send" (lambda (result _err) (setq sent result))) pending)
+          (should (condition-case nil
+                      (romacs-mail--filter process '("{\"id\":1}" "{\"id\":2,\"result\":2}"))
+                    (minibuffer-quit t)))
+          (should (equal sent 2))
+          (should (zerop (hash-table-count pending))))
+      (delete-process process))))
+
+(ert-deftest romacs-mail-continued-draft-stays-modified ()
+  (romacs-mail-restart-tests--with-drafts
+    (let ((draft (romacs-mail-restart-tests--compose "reader@example.org")))
+      (should (buffer-modified-p))
+      (romacs-mail-compose nil nil nil t)
+      (should (eq (current-buffer) draft))
+      (should (buffer-modified-p)))))
+
+(ert-deftest romacs-mail-reopened-draft-shows-intervening-bcc ()
+  (save-window-excursion
+    (let* ((text (concat "In-Reply-To: <a@example.org>\nBcc: b@example.org\n"
+                         "References: <a@example.org>\n" mail-header-separator "\nbody"))
+           (draft (romacs-mail-send--reopen-draft text nil)))
+      (unwind-protect
+          (with-current-buffer draft
+            (goto-char (point-min))
+            (search-forward "b@example.org")
+            (should-not (get-char-property (1- (point)) 'display)))
+        (with-current-buffer draft (set-buffer-modified-p nil))
+        (kill-buffer draft)))))
+
+(ert-deftest romacs-mail-spawn-keeps-the-send-queued-during-connect ()
+  (let* ((romacs-mail--conn nil)
+         (process-environment (copy-sequence process-environment))
+         (dir (file-truename (make-temp-file "mail-runtime-" t)))
+         (attrs (symbol-function 'file-attributes))
+         queued checked)
+    (setenv "XDG_RUNTIME_DIR" nil)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mail-runtime--dirs)
+                   (lambda () (list dir (expand-file-name "services" dir))))
+                  ((symbol-function 'romacs-mail--program) (lambda () "fixture"))
+                  ((symbol-function 'romacs-mail--open-socket)
+                   (lambda (_)
+                     (unless queued
+                       (setq queued t)
+                       (romacs-mail-request "send" nil))
+                     (error "No socket yet")))
+                  ((symbol-function 'file-attributes)
+                   (lambda (path &rest args)
+                     (when (and queued (not checked) (equal path dir))
+                       (setq checked t)
+                       (romacs-mail-request "status" nil))
+                     (apply attrs path args)))
+                  ((symbol-function 'run-at-time) (lambda (&rest _) (timer-create)))
+                  ((symbol-function 'executable-find) #'ignore)
+                  ((symbol-function 'call-process) #'ignore))
+          (romacs-mail-connect)
+          (should checked)
+          (should (equal (mapcar #'car (romacs-mail--take-queued romacs-mail--conn))
+                         '("send" "status"))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-mail-wide-reply-quotes-list-name ()
+  (romacs-mail-restart-tests--roundtrip
+   (lambda (&rest _)
+     (ert-with-temp-file original
+       :suffix ".eml"
+       :text "Message-ID: <list@example.invalid>\nFrom: 'foo@example.org' via List <list@example.org>\nTo: bar@example.net <bar@example.net>\nSubject: Example\n\n"
+       (romacs-mail-reply
+        (romacs-agent-rpc-object "mail" "list@example.invalid" "path" original
+                                 "body" "Original text") t)))
+   (lambda ()
+     (should (equal (message-fetch-field "to") "\"'foo@example.org' via List\" <list@example.org>"))
+     (should (string-match-p "bar@example\\.net" (message-fetch-field "cc"))))))
+
 ;;; romacs-mail-restart-tests.el ends here

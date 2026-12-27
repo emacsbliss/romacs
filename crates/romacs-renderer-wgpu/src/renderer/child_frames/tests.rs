@@ -64,7 +64,7 @@ fn child_paints_that_need_a_picture() {
         ("shadow", |c| c.layer.shadow = Some([6.0, 2.0, 0.5]), true),
         ("glow", |c| c.layer.glow = Some(Color::WHITE), true),
         ("ground", |c| c.layer.ground = Some(Ground {
-            below: 2.0, outlined: false, color: Color::BLACK,
+            below: 2.0, beside: [0.0; 2], outlined: false, color: Color::BLACK,
         }), true),
         ("unselected box", |c| c.blocks = vec![outlined_block(c)].into(), false),
         ("selected box", |c| {

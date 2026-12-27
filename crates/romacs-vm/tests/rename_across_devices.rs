@@ -215,3 +215,24 @@ fn copy_file_onto_a_fifo_writes_through_it() {
     assert!(romacs.2, "the destination is still a FIFO");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The kernel says that the name is elsewhere, not that it is taken: as a
+/// command `rename-file` asks all the same, and no leaves both files.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_taken_name_elsewhere_is_asked_about() {
+    let (a, b) = roots("asks");
+    fixture(&a, &b);
+    let mut vm = gnu_lisp::gnu_lisp(&[]);
+    for (answer, value, kept) in [("nil", "file-already-exists", "old\n"), ("t", "nil", "file\n")] {
+        let case = format!("(progn (fset 'yes-or-no-p (lambda (_) {answer}))
+            (condition-case e (rename-file \"{}/f\" \"{}/exists\" 1) (error (car e))))", a.display(), b.display());
+        assert_eq!(eval_display(&mut vm, &case).unwrap(), value);
+        assert_eq!(std::fs::read_to_string(b.join("exists")).unwrap(), kept);
+        assert_eq!(a.join("f").exists(), answer == "nil");
+    }
+    clear(&a);
+    clear(&b);
+    let _ = std::fs::remove_dir(&a);
+    let _ = std::fs::remove_dir_all(&b);
+}

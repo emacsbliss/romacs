@@ -4,7 +4,7 @@ use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_gone;
 use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
-use crate::db::search::{clear_search_results, execute_count, seen_by};
+use crate::db::search::{clear_search_results, count_direct, execute_count, seen_by};
 use crate::db::tags::{folders, tag_counts};
 use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
@@ -20,13 +20,15 @@ use crate::proto::{
 use crate::query::compiler::direct_search;
 use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
-use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
+use crate::sync::{SentFolder, SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
+pub use retire::lock_offline;
 use retire::{Retirement, Session};
 use waiting::Waiting;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::io::{BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -397,9 +399,13 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         out,
         reader,
         named: Cell::new(false),
+        slots: RefCell::default(),
         jobs: RefCell::default(),
     };
     client.serve(stream);
+    for slot in client.slots.take() {
+        client.drop_slot(slot);
+    }
     lock::hold(&client.shared.clients).retain(|other| !other.same_channel(&client.out));
     for job in client.jobs.take() {
         let _ = job.join();
@@ -442,6 +448,8 @@ struct Client {
     reader: Option<Connection>,
     /// Whether it said `client`, and so gives no numbers.
     named: Cell<bool>,
+    /// The search results kept for it: nobody else reads them.
+    slots: RefCell<HashSet<i64>>,
     /// Its requests answered in the background.
     jobs: RefCell<Vec<JoinHandle<()>>>,
 }
@@ -489,6 +497,7 @@ impl Client {
             }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
             "search" => self.query(&req.method, params).and_then(|query| self.search(query, params)),
+            "release" => self.release(params),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -559,16 +568,37 @@ impl Client {
         let clock = clock(params);
         let result = if let Some(mut reply) = direct_search(&parse_query(query)?) {
             if let Some(old) = replace {
-                let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
+                self.drop_slot(old);
             }
             let index = lock::read(&shared.fast_index)?;
-            reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock))?);
+            self.with_reader(|conn| {
+                reply.seen = Some(seen_by(conn, &index, query, clock)?);
+                reply.total = Some(count_direct(conn, &reply)?);
+                Ok(())
+            })?;
             reply
         } else {
             let (query, limit) = (query.to_owned(), limit(params));
             shared.write(|reply| WriteCmd::MaterializeSearch(SearchCmd { query, clock, replace, limit, reply }))?
         };
+        self.slots.borrow_mut().extend(result.search);
         Ok(serde_json::to_value(result)?)
+    }
+
+    /// Have the writer drop the result `slot`, after what it was asked before.
+    fn drop_slot(&self, slot: i64) {
+        self.slots.borrow_mut().remove(&slot);
+        let _ = self.shared.writer_tx.send(WriteCmd::DropSearch(slot));
+    }
+
+    /// The list that `search` answered with a slot shows it no more.  Only one
+    /// of this client's own is dropped.
+    fn release(&self, params: &Value) -> Result<Value, MailError> {
+        let slot = params["search"].as_i64().ok_or_else(|| MailError::Invalid("release needs the search it is of".into()))?;
+        if self.slots.borrow().contains(&slot) {
+            self.drop_slot(slot);
+        }
+        Ok(json!({}))
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {
@@ -633,12 +663,14 @@ fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError>
     let raw = std::fs::read(spool)
         .map_err(|e| MailError::Invalid(format!("cannot read message {}: {e}", spool.display())))?;
     let receipt = send_message(&account, &raw)?;
-    let copied = keep_sent_copy(&cfg, &account, &raw, shared);
+    let sent = shared.sync.sent_folder(&cfg.root, &account);
+    let copied = keep_sent_copy(&cfg, &account, sent, &raw, shared);
     Ok(accepted(receipt.message_id, copied, spool))
 }
 
-/// The reply once the server took the message: never an error, whose
-/// remedy is to send again.  Mail without its Sent copy stays at `spool`.
+/// Once accepted, never invite a resend. Release the spool only after a
+/// local copy was saved, settings require none, or the server keeps its own.
+/// Otherwise report the copy failure and leave the accepted bytes in place.
 fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &Path) -> Value {
     let mut reply = json!({ "message_id": message_id.unwrap_or_default() });
     match copied {
@@ -653,18 +685,27 @@ fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &P
 fn keep_sent_copy(
     cfg: &MailConfig,
     account: &AccountConfig,
+    sent: SentFolder,
     raw: &[u8],
     shared: &SharedState,
 ) -> Result<(), MailError> {
     if cfg.readonly {
         return Ok(());
     }
-    if !account.saves_local_sent() {
+    let local = match sent {
+        SentFolder::NotListed | SentFolder::NoMatch => account.saves_local_sent(),
+        SentFolder::Mapped(mode) => mode == crate::net::SyncMode::PullPush,
+        SentFolder::Uncertain => {
+            let _ = shared.sync.request(Some(&account.name));
+            return Err(MailError::Invalid(format!("cannot confirm the Sent folder for {}", account.name)));
+        }
+    };
+    if !local {
         let _ = shared.sync.request(Some(&account.name));
         return Ok(());
     }
     if cfg.root.is_empty() {
-        return Ok(());
+        return Err(MailError::Invalid("no mail root for the Sent copy".into()));
     }
     let root = expand_tilde(&cfg.root);
     let (sent_dir, folder) = resolve_sent_folder(&root, &account.maildir, account.sent_folder());

@@ -38,10 +38,16 @@ fn frame(vm: &mut Vm) -> RootFrame {
 /// (a C-g typed meanwhile is the read's key, keyboard.c
 /// `quit_throw_to_read_char`, not a `quit` through the read's caller).
 fn call_quiet<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, own: &RootFrame, name: Known, quiet: bool) -> Done<()> {
+    call_quiet_with(m, gc, own, name, quiet, |_, ()| Args::none())
+}
+
+/// `call_quiet` on what ARGS gives.
+fn call_quiet_with<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, own: &RootFrame, name: Known, quiet: bool,
+    args: impl FnOnce(&mut Vm, ()) -> Args + Copy + 'static) -> Done<()> {
     super::non_command_scope(m, gc, |m, gc| {
-        if !quiet { return call_into(m, gc, own, name, (), |_, ()| Args::none()); }
+        if !quiet { return call_into(m, gc, own, name, (), args); }
         let values = m.leaf((), |vm, ()| vm.root_frame(&[Value::TRUE]));
-        bound(m, gc, &["inhibit-quit"], values, |m, gc| call_into(m, gc, own, name, (), |_, ()| Args::none()))
+        bound(m, gc, &["inhibit-quit"], values, |m, gc| call_into(m, gc, own, name, (), args))
     })
 }
 
@@ -239,7 +245,8 @@ fn timers<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, pass: Time
     }
     match due {
         Some(left) if left <= 0.0 => {
-            call_quiet(m, gc, own, Known::RomacsTimerCheck, pass == TimerPass::ReadWait)?;
+            // The idle ones too: the host runs none while the read holds it.
+            call_quiet_with(m, gc, own, Known::RomacsTimerCheck, pass == TimerPass::ReadWait, |_, ()| Args::one(Value::TRUE))?;
             Ok((true, m.leaf(own, |vm, own| seconds(vm, vm.rooted(own, VALUE)))))
         }
         due => Ok((false, due)),

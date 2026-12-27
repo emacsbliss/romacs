@@ -2285,6 +2285,7 @@ Downloads and installs required packages as needed."
 The file can either be a tar file, a Lisp file, or a
 directory."
   (interactive "fPackage file name: ")
+  (setq file (expand-file-name file))
   (with-temp-buffer
     (if (file-directory-p file)
         (progn

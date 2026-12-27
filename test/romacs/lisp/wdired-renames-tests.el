@@ -145,3 +145,61 @@ emptied name is flagged."
                           '(("a" . "a2") ("b" . "b2")))
                          '(nil ("a2" "b2" "c") ("a2" "b2" "c")))))
       (delete-directory dir t))))
+
+(defun wdired-renames-tests--type (dir from to)
+  "In a WDired of DIR replace the text FROM by TO and finish."
+  (with-current-buffer (dired-noselect dir)
+    (let ((wdired-allow-to-redirect-links t) (inhibit-message t))
+      (wdired-change-to-wdired-mode)
+      (goto-char (point-min))
+      (search-forward from)
+      (replace-match to t t)
+      (wdired-finish-edit))
+    (kill-buffer)))
+
+(ert-deftest wdired-renames-take-a-name-as-it-is-typed ()
+  "A dollar sign is part of a name and of a link's target; an absolute name
+moves the file there."
+  (let ((dir (file-name-as-directory (make-temp-file "wdired-" t))))
+    (unwind-protect
+        (progn
+          (make-directory (concat dir "sub"))
+          (write-region "" nil (concat dir "one") nil 'silent)
+          (wdired-renames-tests--type dir "one" "$HOME-$$")
+          (should (file-exists-p (concat dir "$HOME-$$")))
+          (wdired-renames-tests--type dir "$HOME-$$" (concat dir "sub/two"))
+          (should (file-exists-p (concat dir "sub/two")))
+          (make-symbolic-link "target" (concat dir "link"))
+          (wdired-renames-tests--type dir "target" "$HOME/x")
+          (should (equal (file-symlink-p (concat dir "link")) "$HOME/x")))
+      (delete-directory dir t))))
+
+(ert-deftest wdired-renames-keep-a-link-that-cannot-be-changed ()
+  (let ((dir (file-name-as-directory (make-temp-file "wdired-" t))))
+    (unwind-protect
+        (progn
+          (make-symbolic-link "target" (concat dir "link"))
+          ;; Longer than the system takes.
+          (wdired-renames-tests--type dir "target" (make-string 5000 ?x))
+          (should (equal (directory-files dir nil "link") '("link")))
+          (should (equal (file-symlink-p (concat dir "link")) "target")))
+      (delete-directory dir t))))
+
+(ert-deftest wdired-renames-ask-before-a-versioned-file-is-replaced ()
+  "With `dired-vc-rename-file' the file that had the name was deleted."
+  (skip-unless (executable-find "git"))
+  (let* ((dir (file-name-as-directory (make-temp-file "wdired-vc-" t))) (default-directory dir)
+         (dired-vc-rename-file t) (answer nil) (asked 0))
+    (unwind-protect
+        (cl-flet ((rename ()
+                    (wdired-do-renames (list (cons (concat dir "a") (concat dir "b"))))
+                    (list asked (file-exists-p "a") (with-temp-buffer (insert-file-contents "b") (buffer-string)))))
+          (call-process "git" nil nil nil "init" "-q")
+          (dolist (name '("a" "b")) (write-region name nil name nil 'silent))
+          (call-process "git" nil nil nil "add" "a" "b")
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (cl-incf asked) answer))
+                    ((symbol-function 'dired-log) #'ignore))
+            (should (equal (rename) '(1 t "b")))
+            (setq answer t)
+            (should (equal (rename) '(2 nil "a")))))
+      (delete-directory dir t))))

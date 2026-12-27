@@ -197,8 +197,10 @@ impl Vm {
     fn region_lies_over(&mut self, window: Value, bytes: Range<usize>) -> Result<bool> {
         let buffer = self.window(window)?.buffer;
         let table = self.display_faces_for(window, buffer)?;
-        let (items, faces): (Vec<SortItem>, Vec<Value>) = self.face_overlays(window, buffer, bytes)?.into_iter().unzip();
-        let mut equals: Vec<Value> = items.iter().zip(faces).filter(|(item, face)| item.priority == 0 && *face != Value::NIL).map(|(_, face)| face).collect();
+        // One with no face is never among them (`OverlayCursor::new`).
+        let overlays = self.face_overlays(window, buffer, bytes)?.into_iter().filter(|(_, face)| *face != Value::NIL);
+        let (items, faces): (Vec<SortItem>, Vec<Value>) = overlays.unzip();
+        let mut equals: Vec<Value> = items.iter().zip(faces).filter(|(item, _)| item.priority == 0).map(|(_, face)| face).collect();
         equals.sort_unstable_by_key(|face| face.0);
         equals.dedup();
         if !region_keeps_order(items) { return Ok(false); }

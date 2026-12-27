@@ -669,7 +669,7 @@ Concatenate FILE(s), or standard input, to standard output.")
 		  (eshell-external-command "cat" args))))
      (let ((curbuf (current-buffer)))
        (eshell-with-buffered-print
-         (dolist (file args)
+         (dolist (file (mapcar #'expand-file-name args))
 	   (with-temp-buffer
 	     (insert-file-contents file)
 	     (goto-char (point-min))
@@ -763,15 +763,14 @@ This eats up memory, since it leaves the buffers open (to speed future
 searches), and it's very slow.  But, if your system has no grep
 available..."
   (save-selected-window
-    (let ((default-dir default-directory))
+    (let ((default-dir default-directory)
+          (files (mapcar #'expand-file-name (eshell-stringify-list (flatten-tree (cdr args))))))
       (with-current-buffer (get-buffer-create "*grep*")
 	(let ((inhibit-read-only t)
 	      (default-directory default-dir))
 	  (erase-buffer)
 	  (occur-mode)
-	  (let ((files (eshell-stringify-list
-			(flatten-tree (cdr args))))
-		(inhibit-redisplay t)
+	  (let ((inhibit-redisplay t)
 		string)
 	    (when (car args)
 	      (if (get-buffer "*Occur*")

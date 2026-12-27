@@ -146,21 +146,6 @@ fn overlay_faces_rank_the_overlays_covering_each_position() {
     assert_eq!(at(6), Some([0, 0, 255]), "position 7");
 }
 
-/// An overlay without a face still takes part in the ranking: B [2,6)
-/// lifts C [3,9) over A [1,8) at 4, as GNU's sort of all three does.
-#[test]
-fn a_faceless_overlay_still_ranks_the_overlay_faces() {
-    let mut vm = Vm::new();
-    vm.eval_source("(progn (set-buffer (get-buffer-create \"o\")) (insert \"0123456789\")
-        (set-window-buffer (selected-window) (current-buffer))
-        (let ((a (make-overlay 1 8))) (overlay-put a 'face '(:foreground \"#0000ff\")) (overlay-put a 'priority '(0 . 1)))
-        (let ((b (make-overlay 2 6))) (overlay-put b 'priority '(0 . 0)))
-        (let ((c (make-overlay 3 9))) (overlay-put c 'face '(:foreground \"#00ff00\")) (overlay-put c 'priority '(0 . 0))))").unwrap();
-    let s = vm.display_snapshot(640, 480).unwrap();
-    let at = |byte: usize| s.text.face_runs.iter().find(|r| r.bytes.contains(&byte)).map(|r| s.faces[r.face.0 as usize].foreground);
-    assert_eq!(at(3), Some([0, 255, 0]), "position 4");
-}
-
 #[test]
 fn projected_face_runs_follow_aliases_categories_and_overlay_edges() {
     let mut vm = Vm::new();

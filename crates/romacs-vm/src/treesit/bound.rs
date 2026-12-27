@@ -126,16 +126,23 @@ pub(super) struct Progress {
     /// The runtime's memory as the parse began.
     held: isize,
     too_large: bool,
+    /// The parser began again at the start: its place is no longer one it
+    /// stands at, its checks go on counting.
+    again: bool,
 }
 impl Progress {
     pub(super) fn new(bound: Bound, held: isize) -> Self {
-        Self { bound, checks: 0, furthest: 0, since: 0, held, too_large: false }
+        Self { bound, checks: 0, furthest: 0, since: 0, held, too_large: false, again: false }
     }
     pub(super) fn checks(&self) -> u32 {
         self.checks
     }
     pub(super) fn refused(&self) -> Refused {
         Refused { byte: self.furthest, too_large: self.too_large }
+    }
+    /// The runtime parses once more from the start (`ParseState::again`).
+    pub(super) fn begin_again(&mut self) {
+        if !std::mem::replace(&mut self.again, true) { (self.furthest, self.since) = (0, self.checks); }
     }
     /// Whether the parse may go on, its parser at byte AT with READS of its
     /// text so far, or BALANCING its tree, and the runtime holding HELD
@@ -172,5 +179,31 @@ mod tests {
         assert!((0..bound.standing).all(|_| progress.check(9, false, &reads, 0)));
         assert!(!progress.check(9, false, &reads, 0), "it stands still");
         assert_eq!(progress.refused(), Refused { byte: 9, too_large: false });
+    }
+
+    /// A parse that begins again comes past the same bytes once more, which
+    /// is no standing still, but gets no second allowance of work or memory.
+    #[test]
+    fn a_parse_that_begins_again_has_one_bound() {
+        let (bound, reads) = (Bound::of(100_000), Reads::default());
+        let mut progress = Progress::new(bound, 0);
+        let first = bound.total / 2;
+        assert!((0..first).all(|at| progress.check(at, false, &reads, 0)));
+        for at in 0..bound.total - first {
+            progress.begin_again();
+            assert!(progress.check(at, false, &reads, bound.held), "stopped at {at}");
+        }
+        assert!(!progress.check(first + 9, false, &reads, 0), "more work than one parse may do");
+        let mut progress = Progress::new(bound, 0);
+        let mut stands_at_nine = || {
+            progress.begin_again();
+            progress.check(9, false, &reads, 0)
+        };
+        assert!((0..bound.standing).all(|_| stands_at_nine()));
+        assert!(!stands_at_nine(), "it stands still in its second try");
+        let mut progress = Progress::new(bound, 0);
+        assert!(progress.check(9, false, &reads, 0));
+        progress.begin_again();
+        assert!(!progress.check(1, false, &reads, bound.held + 1), "more memory than one parse may take");
     }
 }

@@ -9,7 +9,8 @@
 //! turn inside a minibuffer) goes through, counted by its site, and so does
 //! a callback borrowing its caller's turn (D3). A background process turn
 //! holds free buffers through its waits. A callback cannot queue behind
-//! a command which may be waiting for its reply.
+//! a command which may be waiting for its reply. A timer run in a command's
+//! wait claims nothing for the command, but queues behind a peer.
 use std::collections::BTreeMap;
 
 use romacs_core::claims::{Claims, Queued};
@@ -76,6 +77,10 @@ impl TurnClaims {
         !self.handed.is_empty()
     }
 
+    pub(crate) fn wait_edges(&self) -> impl ExactSizeIterator<Item = (TurnId, ClaimKey, TurnId)> + '_ {
+        self.claims.wait_edges()
+    }
+
     pub(crate) fn held_by_peer(&self, key: ClaimKey) -> bool {
         self.claims.holder(key).is_some_and(|id| Some(id) != self.running)
     }
@@ -106,6 +111,12 @@ impl TurnClaims {
         if !self.claims.grant(ClaimKey::Buffer(buffer), turn) { return false; }
         self.granted = Some(buffer);
         true
+    }
+
+    /// Whether TURN may write BUFFER now: claimed for it, or, by a timer
+    /// that BORROWS the turn's wait, only free of a peer.
+    fn takes(&mut self, buffer: BufferId, turn: TurnId, borrows: bool) -> bool {
+        if borrows { !self.held_by_peer(ClaimKey::Buffer(buffer)) } else { self.grant_buffer(buffer, turn) }
     }
 
     /// Quit can be caught by a command which waits again.
@@ -167,7 +178,8 @@ impl Vm {
             if self.turn_claims.held_by_peer(ClaimKey::Buffer(buffer)) { self.turn_claims.count(site); }
             return Ok(());
         };
-        if self.turn_claims.grant_buffer(buffer, turn) {
+        let borrows = self.marked(crate::Known::RomacsTimerBorrows);
+        if self.turn_claims.takes(buffer, turn, borrows) {
             self.turn_claims.parks = false;
             return Ok(());
         }
@@ -204,7 +216,8 @@ impl Vm {
     pub(crate) fn claim_free(&mut self, index: usize) -> bool {
         let Some(buffer) = self.buffer_to_check(index) else { return true };
         if let Some(turn) = self.claiming_turn() {
-            return self.turn_claims.grant_buffer(buffer, turn);
+            let borrows = self.marked(crate::Known::RomacsTimerBorrows);
+            return self.turn_claims.takes(buffer, turn, borrows);
         }
         !self.turn_claims.held_by_peer(ClaimKey::Buffer(buffer))
     }
@@ -242,7 +255,12 @@ impl Vm {
     }
 
     pub(crate) fn process_turn(&self) -> bool {
-        self.known_slot_peek(crate::Known::RomacsProcessTurn).is_some_and(|slot| !matches!(self.var(slot), Value::NIL | Value::UNBOUND))
+        self.marked(crate::Known::RomacsProcessTurn)
+    }
+
+    /// Whether the turn running now binds NAME to non-nil.
+    fn marked(&self, name: crate::Known) -> bool {
+        self.known_slot_peek(name).is_some_and(|slot| !matches!(self.var(slot), Value::NIL | Value::UNBOUND))
     }
 
     fn callback_process(&self) -> Option<Value> {
@@ -400,6 +418,11 @@ fn claimed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let [buffer, written, target, args @ ..] = saved else { unreachable!("park_for_claim registers") };
     let id = |v: Value| v.integer_value().and_then(|n| u64::try_from(n).ok());
     let vm = cx.vm_mut();
+    // A timer that borrows the turn queued in its place, but keeps nothing:
+    // however this activation ends, the next turn in line has the buffer.
+    if vm.marked(crate::Known::RomacsTimerBorrows) && let Some(base) = id(*buffer) {
+        vm.hold_output(ClaimKey::Buffer(BufferId(base)));
+    }
     if vm.poll_quit().is_err() {
         vm.turn_claims.abandon_wait();
         if let Some(base) = id(*buffer) {
@@ -411,4 +434,69 @@ fn claimed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
         return Err(Fault::Error("Selecting deleted buffer".into()));
     }
     Ok(Step::Call { f: *target, args: args.to_vec(), then: crate::prim::prims::RETURNED, saved: Vec::new() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufferId, ClaimKey, TurnClaims, TurnId};
+
+    #[test]
+    fn inspect_reports_parked_writers_through_fifo_handoff() {
+        let _turn = crate::inspect::tests::inspection();
+        let mut vm = crate::Vm::new();
+        let inspect = |vm: &mut crate::Vm| {
+            crate::host::inspect_request();
+            vm.inspect_answer_in_wait(std::time::Instant::now());
+            assert!(!crate::host::inspect_pending());
+            let answer = crate::host::inspect_answer().unwrap();
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap()["claim_waits"].clone()
+        };
+        let key = ClaimKey::Buffer(BufferId(42));
+        vm.turn_claims.park(TurnId(1), Some(BufferId(42)));
+        for id in (2..=18).rev() {
+            assert!(vm.turn_claims.enqueue(key, TurnId(id)));
+        }
+        let waits = inspect(&mut vm);
+        assert_eq!(waits["truncated"], true);
+        assert_eq!(waits["edges"].as_array().unwrap().len(), 16);
+        assert_eq!(waits["edges"][0], serde_json::json!({"waiter":2, "key":{"buffer":42}, "holder":1}));
+        vm.turn_claims.end(TurnId(1));
+        assert_eq!(vm.take_handed_turns(), [(TurnId(18), key)]);
+        let waits = inspect(&mut vm);
+        assert_eq!(waits["truncated"], false);
+        assert_eq!(waits["edges"][15], serde_json::json!({"waiter":17, "key":{"buffer":42}, "holder":18}));
+        for id in (2..=18).rev() { vm.turn_claims.end(TurnId(id)); }
+        assert!(inspect(&mut vm).is_null());
+
+        let keys = [ClaimKey::Feature(7), ClaimKey::File(8), ClaimKey::Output { device: 9, inode: 10 }];
+        for (key, waiter) in keys.into_iter().zip(20..=22) {
+            assert!(vm.turn_claims.claims.grant(key, TurnId(19)));
+            assert!(vm.turn_claims.enqueue(key, TurnId(waiter)));
+        }
+        assert_eq!(inspect(&mut vm)["edges"], serde_json::json!([
+            {"waiter":20, "holder":19, "key":{"feature":7}},
+            {"waiter":21, "holder":19, "key":{"file":8}},
+            {"waiter":22, "holder":19, "key":{"output":{"device":9, "inode":10}}}
+        ]));
+    }
+
+    /// A write that borrows its turn leaves a free buffer free, and waits in
+    /// line for a held one: before who asked later, after who asked first.
+    #[test]
+    fn a_borrowed_write_holds_nothing_and_keeps_its_place() {
+        let (buffer, key) = (BufferId(7), ClaimKey::Buffer(BufferId(7)));
+        let [command, typed, later] = [1, 2, 3].map(TurnId);
+        let mut claims = TurnClaims::default();
+        let write = |claims: &mut TurnClaims, turn, borrows| {
+            claims.set_running(Some(turn));
+            claims.takes(buffer, turn, borrows) || !claims.enqueue(key, turn)
+        };
+        assert!(write(&mut claims, command, true));
+        assert!(write(&mut claims, typed, false), "the borrowed write held nothing");
+        assert!(!write(&mut claims, command, true), "a held buffer is waited for");
+        assert!(!write(&mut claims, later, false));
+        claims.end(typed);
+        claims.end(command);
+        assert_eq!(claims.handed, [(command, key), (later, key)]);
+    }
 }

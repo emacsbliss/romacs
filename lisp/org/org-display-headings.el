@@ -113,7 +113,8 @@
 ;;;; Heading overlays & active section tracking
 
 (defvar-local romacs-org-chrome--installed nil "Buffer that installed heading display, or nil.")
-(defvar-local romacs-org-chrome--reveal-range nil "List (BEG END INVISIBLE) of revealed emphasis markers.")
+(defvar-local romacs-org-chrome--editing nil
+  "Marker on the edited line followed by its temporary delimiter overlays.")
 (defvar-local romacs-org-chrome--active-l1 nil "Marker at active level-1 heading start, or nil.")
 (defvar-local romacs-org-chrome--active-l1-end nil "Marker at next level-1 heading after cached section.")
 
@@ -426,54 +427,56 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
               (remove-text-properties pos next '(display nil)))
             (setq pos next)))))))
 
-(defun romacs-org-chrome--clear-reveal ()
-  "Restore any emphasis markers currently revealed at point."
-  (when-let* ((range romacs-org-chrome--reveal-range))
-    (pcase-let ((`(,beg ,end ,inv) range))
-      (when (and (marker-buffer beg) (marker-buffer end))
-        (let ((b (marker-position beg)) (e (marker-position end)))
-          ;; Only restore a pair that still bounds the same markup.
-          (org-with-wide-buffer
-           (when (and (< (1+ b) e) (eq (char-after b) (char-before e))
-                      (equal (cons b e) (romacs-org-chrome--emphasis-bounds b)))
-             (with-silent-modifications
-               (put-text-property b (1+ b) 'invisible inv)
-               (put-text-property (1- e) e 'invisible inv))))))
-      (set-marker beg nil) (set-marker end nil))
-    (setq romacs-org-chrome--reveal-range nil)))
+(defun romacs-org-chrome--close-emphasis ()
+  "Drop the visibility overrides without touching shared or refontified text."
+  (when romacs-org-chrome--editing (set-marker (car romacs-org-chrome--editing) nil))
+  (mapc #'delete-overlay (cdr romacs-org-chrome--editing))
+  (setq romacs-org-chrome--editing nil))
 
-(defun romacs-org-chrome--emphasis-bounds (pos)
-  "Return (BEG . END) of an Org emphasis span enclosing POS, or nil."
-  (when-let* ((p (cond ((get-text-property pos 'org-emphasis) pos)
-                       ((and (> pos (point-min)) (get-text-property (1- pos) 'org-emphasis)) (1- pos)))))
-    (cons (if (or (= p (point-min)) (not (get-text-property (1- p) 'org-emphasis))) p
-            (previous-single-property-change p 'org-emphasis nil (point-min)))
-          (next-single-property-change p 'org-emphasis nil (point-max)))))
+(defun romacs-org-chrome--leave-line ()
+  "Close the last edit when point leaves its logical line."
+  (unless (<= (pos-bol) (car romacs-org-chrome--editing) (pos-eol))
+    (romacs-org-chrome--close-emphasis)))
 
-(defun romacs-org-chrome--on-emphasis-p ()
-  "Non-nil when point touches Org emphasis, the only text that hides markers."
-  (or (get-text-property (point) 'org-emphasis)
-      (and (> (point) (point-min)) (get-text-property (1- (point)) 'org-emphasis))))
+(defun romacs-org-chrome--show-mark (beg end)
+  "Override invisibility on BEG..END until the line closes or the mark is deleted."
+  (let ((ov (make-overlay beg end nil t)))
+    ;; An unlisted category overrides invisible=t even after Font Lock.
+    (overlay-put ov 'invisible 'org-editing)
+    (overlay-put ov 'evaporate t)
+    ov))
 
-(defun romacs-org-chrome--update-reveal ()
-  "Reveal hidden Org emphasis markers when point is inside an emphasis span."
-  (let* ((bounds (and romacs-org-chrome-study-polish (bound-and-true-p org-hide-emphasis-markers)
-                      (or romacs-org-chrome--reveal-range (romacs-org-chrome--on-emphasis-p))
-                      (romacs-org-chrome--emphasis-bounds (point))))
-         (prev (and romacs-org-chrome--reveal-range (marker-buffer (nth 0 romacs-org-chrome--reveal-range))
-                    (cons (marker-position (nth 0 romacs-org-chrome--reveal-range))
-                          (marker-position (nth 1 romacs-org-chrome--reveal-range))))))
-    ;; Refontifying an edit can hide the delimiters at unchanged marker positions.
-    (when (or (not (equal bounds prev))
-              (and bounds (or (get-text-property (car bounds) 'invisible)
-                              (get-text-property (1- (cdr bounds)) 'invisible))))
-      (romacs-org-chrome--clear-reveal)
-      (when-let* ((b (car bounds)) (e (cdr bounds))
-                  (inv (or (get-text-property b 'invisible) (get-text-property (1- e) 'invisible))))
-        (with-silent-modifications
-          (remove-text-properties b (min (1+ b) e) '(invisible nil))
-          (remove-text-properties (max b (1- e)) e '(invisible nil)))
-        (setq romacs-org-chrome--reveal-range (list (copy-marker b nil) (copy-marker e t) inv))))))
+(defun romacs-org-chrome--open-emphasis (left right)
+  "Show hidden marks around LEFT and RIGHT, returning non-nil if any opened.
+Inserted text between them need not have been fontified yet."
+  (save-restriction
+    ;; The other mark can be outside a narrowing.
+    (when (buffer-narrowed-p) (widen))
+    (when-let* ((pos (car (org-find-text-property-region left 'org-emphasis)))
+                (end (cdr (org-find-text-property-region right 'org-emphasis))))
+      ;; Query-replace can visit several lines in a single command.
+      (when romacs-org-chrome--editing (romacs-org-chrome--leave-line))
+      ;; One span can contain nested pairs or a newly retyped closer.
+      (let (opened)
+        (while (< pos end)
+          (let ((next (next-single-char-property-change pos 'invisible nil end)))
+            (when (eq t (get-char-property pos 'invisible))
+              (unless romacs-org-chrome--editing
+                (setq romacs-org-chrome--editing (list (copy-marker right t))))
+              (push (romacs-org-chrome--show-mark pos next) (cdr romacs-org-chrome--editing))
+              (setq opened t))
+            (setq pos next)))
+        opened))))
+
+(defun org-display-reveal-before-delete (n)
+  "Show a hidden emphasis mark instead of deleting it for a single step N."
+  (let ((pos (if (< n 0) (1- (point)) (point))))
+    (and (= (abs n) 1) (<= (point-min) pos) (< pos (point-max))
+         (eq t (get-char-property pos 'invisible))
+         ;; C-d deliberately ignores the active region (bindings.el).
+         (or (eq this-original-command 'delete-char)
+             (not delete-active-region) (not (org-region-active-p)))
+         (romacs-org-chrome--open-emphasis pos pos))))
 
 ;;;; Lifecycle & hooks
 
@@ -529,7 +532,7 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
     (romacs-org-motion-flash-line romacs-org-chrome-motion 240 'romacs-ui-success)))
 
 (defun romacs-org-chrome--post-command ()
-  "Flush newline transitions, sync the active section, and reveal markers at point."
+  "Flush newline transitions, sync the active section and close edits on leaving a line."
   (when (org-display-headings--active-p)
     (romacs-org-chrome--flush-transition)
     (when (and romacs-org-chrome-headings (not (romacs-org-chrome--in-active-l1-p)))
@@ -537,7 +540,7 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
             (prev (and romacs-org-chrome--active-l1 (marker-position romacs-org-chrome--active-l1))))
         (if (eql (car section) prev) (romacs-org-chrome--cache-active-l1 section)
           (romacs-org-chrome--sync-active-l1 section prev))))
-    (romacs-org-chrome--update-reveal)))
+    (when romacs-org-chrome--editing (romacs-org-chrome--leave-line))))
 
 (defun romacs-org-chrome--structural-change-p (beg end old-len)
   "Return non-nil if the edit BEG..END (replacing OLD-LEN chars) may affect
@@ -568,12 +571,15 @@ a line's start: a newline typed in prose does not."
                       (when (buffer-live-p buf)
                         (with-current-buffer buf
                           (setq romacs-org-chrome--refresh-timer nil)
-                          (when (org-display-headings--active-p) (romacs-org-chrome--refresh)))))))))
+                          (when (org-display-headings--active-p) (romacs-org-chrome-refresh-headings)))))))))
 
 (defun romacs-org-chrome--schedule-refresh (beg end old-len)
   "Queue newline commit transitions or coalesce chrome refresh after edits.
 A structural edit also drops the cached active level-1 section."
   (when (org-display-headings--active-p)
+    (when (and org-hide-emphasis-markers (> beg (point-min)) (< end (point-max))
+               (get-text-property end 'org-emphasis))
+      (romacs-org-chrome--open-emphasis (1- beg) end))
     (let* ((queued (romacs-org-motion-queue-newline beg end old-len))
            (single-commit
             (and queued (zerop old-len)
@@ -604,15 +610,10 @@ A structural edit also drops the cached active level-1 section."
         (kill-local-variable 'romacs-spell-exclude-faces))
       (setq romacs-org-chrome--saved-spell-exclude nil))))
 
-(defun romacs-org-chrome--refresh ()
-  "Rebuild heading overlays and revealed emphasis markers."
-  (romacs-org-chrome-refresh-headings)
-  (romacs-org-chrome--update-reveal))
-
 (defun romacs-org-chrome-refresh ()
   "Refresh heading display in the current presented Org buffer."
   (interactive)
-  (when (org-display-headings--active-p) (romacs-org-chrome--refresh)))
+  (when (org-display-headings--active-p) (romacs-org-chrome-refresh-headings)))
 
 (defun romacs-org-chrome--set-ellipsis (hide)
   "Hide Org's fold ellipsis when HIDE is non-nil, else restore it.
@@ -641,9 +642,10 @@ Org may share one display table among buffers, so hide it in a private copy."
   "Drop the handles an indirect clone copied from its base buffer.
 The markers, timers and light belong to the base, which still uses them."
   (org-with-wide-buffer
-   (remove-overlays (point-min) (point-max) 'romacs-org-chrome 'heading))
+   (remove-overlays (point-min) (point-max) 'romacs-org-chrome 'heading)
+   (remove-overlays (point-min) (point-max) 'invisible 'org-editing))
   (setq romacs-org-chrome--refresh-timer nil romacs-org-chrome--active-l1 nil
-        romacs-org-chrome--active-l1-end nil romacs-org-chrome--reveal-range nil
+        romacs-org-chrome--active-l1-end nil romacs-org-chrome--editing nil
         romacs-org-chrome--light nil romacs-org-motion--pending nil))
 
 (defun romacs-org-chrome--release-own ()
@@ -651,7 +653,7 @@ The markers, timers and light belong to the base, which still uses them."
   (when (timerp romacs-org-chrome--refresh-timer) (cancel-timer romacs-org-chrome--refresh-timer))
   (setq romacs-org-chrome--refresh-timer nil)
   (romacs-org-chrome--cache-active-l1 nil) (romacs-org-motion-teardown)
-  (romacs-org-chrome--clear-headings) (romacs-org-chrome--clear-reveal))
+  (romacs-org-chrome--clear-headings) (romacs-org-chrome--close-emphasis))
 
 (defun romacs-org-chrome--uninstall ()
   "Remove hooks, timers, markers, remaps and overlays of heading display.
@@ -681,7 +683,7 @@ comes with the caller's refontification through `org-display-headings--fontify'.
         (face-remap-add-relative 'org-document-info-keyword 'romacs-org-chrome-meta-label))
   (romacs-org-chrome--set-ellipsis t) (romacs-org-chrome--exclude-tag-spell t)
   (pcase-dolist (`(,hook ,fn ,depth) romacs-org-chrome--hooks) (add-hook hook fn depth t))
-  (romacs-org-chrome--refresh))
+  (romacs-org-chrome-refresh-headings))
 
 (provide 'org-display-headings)
 ;;; org-display-headings.el ends here

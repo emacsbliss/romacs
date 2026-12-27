@@ -17,6 +17,8 @@ mod restart_end;
 mod other_window;
 #[path = "parked_turns/paste.rs"]
 mod paste;
+#[path = "parked_turns/callbacks.rs"]
+mod callbacks;
 #[cfg(target_os = "linux")]
 #[path = "parked_turns/in_place.rs"]
 mod in_place;

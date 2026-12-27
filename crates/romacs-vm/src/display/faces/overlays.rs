@@ -18,7 +18,10 @@ pub(crate) struct OverlayCursor {
 }
 
 impl OverlayCursor {
+    /// Over ITEMS, less those with no face: they show nothing, so they
+    /// decide nothing among the others.
     pub(crate) fn new(mut items: Vec<FaceOverlay>) -> Self {
+        items.retain(|(_, face)| *face != Value::NIL);
         overlay_order::tree_order(&mut items, |o| o.0);
         Self { items, ..Self::default() }
     }
@@ -42,21 +45,19 @@ impl OverlayCursor {
     }
 
     /// The faces at AT, highest priority first, and the next boundary
-    /// clipped to END. Even a nil face participates in the merge.
+    /// clipped to END.
     pub(crate) fn layers_at(&mut self, at: usize, end: usize) -> (Vec<Value>, usize) {
         let limit = end.max(at.saturating_add(1));
         if self.is_empty() { return (vec![], limit); }
         if !self.run.contains(&at) { self.advance(at); }
-        let layers = self.active.iter().rev().map(|&i| self.items[i].1)
-            .filter(|&face| face != Value::NIL).collect();
+        let layers = self.active.iter().rev().map(|&i| self.items[i].1).collect();
         (layers, limit.min(self.run.end))
     }
 
     /// How many of the faces `layers_at` last answered rank above a region:
     /// those of an overlay with a priority of its own above none.
     pub(in crate::display) fn above_region(&self) -> usize {
-        self.active.iter().rev().map(|&i| &self.items[i])
-            .take_while(|(item, _)| item.priority > 0).filter(|(_, face)| *face != Value::NIL).count()
+        self.active.iter().rev().take_while(|&&i| self.items[i].0.priority > 0).count()
     }
 
     fn advance(&mut self, at: usize) {
@@ -117,36 +118,37 @@ mod tests {
             }
         }
         let layers = overlay_order::sort_overlays(covering, |o| o.0).into_iter().rev()
-            .map(|(_, face)| face).filter(|&face| face != Value::NIL).collect();
+            .map(|(_, face)| face).collect();
         (layers, next)
     }
 
     #[test]
-    fn a_faceless_overlay_can_change_the_precedence_of_the_others() {
+    fn only_an_overlay_with_a_face_can_change_the_precedence_of_the_others() {
         let a = overlay(0, 0..10, 0, 5);
         let c = overlay(1, 1..10, 0, 0);
         let b = overlay(2, 2..12, 0, 0);
         let mut cursor = OverlayCursor::new(vec![b, a, c]);
         assert_eq!(cursor.layers_at(5, 20), (vec![b.1, c.1, a.1], 10));
-        let mut hidden = OverlayCursor::new(vec![b, a, (c.0, Value::NIL)]);
-        assert_eq!(hidden.layers_at(5, 20), (vec![b.1, a.1], 10));
-        let mut absent = OverlayCursor::new(vec![b, a]);
-        assert_eq!(absent.layers_at(5, 20), (vec![a.1, b.1], 10));
+        for others in [vec![b, a], vec![b, a, (c.0, Value::NIL)]] {
+            assert_eq!(OverlayCursor::new(others).layers_at(5, 20), (vec![a.1, b.1], 10));
+        }
     }
 
     /// Every three overlays on five places, of two priorities and two
     /// secondary ones, and every region: where `region_keeps_order` says
     /// so, the region only comes between the others, under those with a
-    /// priority. Flymake's marks (secondary 45) that nest qualify.
+    /// priority. Flymake's marks (secondary 45) that nest qualify. The third
+    /// has a face or none, and without one never counts.
     #[test]
     fn a_region_only_comes_between_overlays_that_keep_their_order() {
         let ranges: Vec<Range<usize>> = (0..5).flat_map(|start| (start + 1..5).map(move |end| start..end)).collect();
         let kinds: Vec<_> = ranges.iter().flat_map(|range| [(0, 0), (0, 45), (1, 0), (1, 45)].map(|(p, s)| (range.clone(), p, s))).collect();
         let region_face = Value::TRUE;
         let (mut kept, mut moved) = (0, 0);
-        for (i, a) in kinds.iter().enumerate() { for b in &kinds { for c in kinds.iter().skip(i % 3).step_by(3) {
-            let items: Vec<_> = [a, b, c].into_iter().enumerate().map(|(id, (range, p, s))| overlay(id, range.clone(), *p, *s)).collect();
-            let keeps = overlay_order::region_keeps_order(items.iter().map(|item| item.0).collect());
+        for (i, a) in kinds.iter().enumerate() { for b in &kinds { for c in kinds.iter().skip(i % 3).step_by(3) { for shown in [2, 3] {
+            let mut items: Vec<_> = [a, b, c].into_iter().enumerate().map(|(id, (range, p, s))| overlay(id, range.clone(), *p, *s)).collect();
+            for (_, face) in &mut items[shown..] { *face = Value::NIL; }
+            let keeps = overlay_order::region_keeps_order(items[..shown].iter().map(|item| item.0).collect());
             let mut without = OverlayCursor::new(items.clone());
             for region in &ranges {
                 let mut with = OverlayCursor::new(items.clone());
@@ -160,7 +162,7 @@ mod tests {
                     if same { kept += 1 } else { moved += 1 }
                 }
             }
-        } } }
+        } } } }
         assert!(kept > 0 && moved > 0, "{kept} {moved}");
         let nested = [overlay(0, 0..9, 0, 45), overlay(1, 2..5, 0, 45), overlay(2, 2..5, 0, 46), overlay(3, 9..12, 0, 45), overlay(4, 4..12, 1, 0)];
         assert!(overlay_order::region_keeps_order(nested.map(|item| item.0).to_vec()));
@@ -179,6 +181,7 @@ mod tests {
                 pair
             }).collect();
             let mut cursor = OverlayCursor::new(items.clone());
+            items.retain(|(_, face)| *face != Value::NIL);
             // Start inside the span, then insert a region with an equal start.
             assert_eq!(cursor.layers_at(11, 80), scan(&items, 11, 80));
             let face = Value::TRUE;

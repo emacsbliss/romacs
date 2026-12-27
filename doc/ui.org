@@ -859,8 +859,18 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
   one is: the display wraps and aligns it in each.  =romacs-measure= says how
   wide it gets.
 - What is selected is the item at point, else the next.  Nothing stores it.
-  It is outlined, and calmer in a window without the focus.
+  A row in a card has a fill and a bar at its left, a chip or an only row an
+  outline, all calmer in a window without the focus.
   Up and down go by the rows a window has.
+- A command types in the page's field with =romacs-ui-field-read=
+  (=lisp/ui/romacs-ui-field-read.el=), once =romacs-ui-field-reach= says there is
+  one: a minibuffer over the field, drawn as it is, with its candidates under
+  it.  The caller gives the completion table, and functions for the hint of an
+  empty field, the note at its right and the keys, which the header line shows
+  by =romacs-ui-field-keys=.  Another buffer that shows what is found has the
+  field at the same place as the head of its list, by =romacs-ui-field-again=,
+  and is told of the read by =romacs-ui-field-read-in=.  Mail's home and the
+  Library do.
 - =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
   =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
   that comes late, =romacs-page-goto-from= moves what was not moved since.
@@ -1161,14 +1171,21 @@ list's banner and the mail home.
   - A source, example or export block stands on the rounded surface that
     code has in chats and Markdown files (=romacs-ui-box-code=).  To have
     your own band instead, give =org-block= a background.
-  - A checkbox replaces its unordered bullet.  Progress, dates and tags
-    stay as text.  The agenda highlights today and the current time.
-    Turning presentation off preserves remote undo and columns.
-  - Tables fit each window.  Each stands on a card with a line between its
-    columns, its header on a band.  Type in a table to edit its source.
-    Leave the table to return to the formatted view.
-  - Heading markers show folded sections and the active heading.  Move
-    into emphasized text to see its delimiters.
+  - A checkbox replaces its unordered bullet.  Task states and tags appear
+    as chips.  Priority, progress and dates stay as text.  The agenda
+    highlights today and the current time.  Turning presentation off
+    preserves remote undo and columns.
+  - Tables fit each window.  A thin line separates the header from the
+    body.  Lines between body rows stay visible too.  Type in a table to
+    edit its source.  Leave the table to return to the formatted view.
+  - Heading markers show folded sections and the active heading.
+  - Moving through emphasized text leaves the marks hidden.  Typing at
+    the end of a marked word adds to the word and shows the marks until
+    you leave the line.  Once they show, move past the closing mark to
+    write outside.  If =DEL=, =C-d= or =Delete= would remove a hidden
+    mark, the first press shows it and deletes nothing.  Press again to
+    delete it.  To see the source throughout,
+    use =M-: (setq-local org-presentation nil)= and =M-x org-display-refresh=.
 - *VC status:* refs are =romacs-ui-tag=s (=lisp/vc/vc-ref-tag.el=), with
   =romacs-ui-fit-chips=, a hairline between the header block and the
   sections, and =romacs-ui-section-heading= headings; clean, ahead and

@@ -402,6 +402,17 @@
                (org-agenda-get-scheduled)))
      0 t)))
 
+(ert-deftest org-agenda-planning-prefix-edits-warning-time ()
+  "A prefix can shift the warning time after the drawer was read."
+  (with-temp-buffer
+    (insert "* Task\nSCHEDULED: <2035-06-05 Tue>\n:PROPERTIES:\n:Effort: 0:30\n:APPT_WARNTIME: 10\n:END:\n")
+    (org-mode)
+    (setq-local buffer-file-name (expand-file-name "planning.org" temporary-file-directory))
+    (let* ((date '(6 5 2035))
+           (org-prefix-format-compiled '(nil (progn (org-entry-put nil "Effort" "12:00") "")))
+           (item (car (org-agenda-get-scheduled))))
+      (should (equal (get-text-property 0 'warntime item) "10")))))
+
 (ert-deftest org-agenda-planning-windows-retain-org-date-semantics ()
   "Compare reordered dates, warning and delay cookies, and repeaters with Org."
   (let* ((today '(6 5 2035))

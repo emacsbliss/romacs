@@ -19,12 +19,14 @@ fn text<'a>(cx: &'a Leaf<'_>, name: Value) -> std::result::Result<&'a [u8], Faul
 }
 
 /// The expand-file-name handler selected by MATCHED, called with NAME and
-/// DEFAULT; its value must be a string.
+/// DEFAULT; its value must be a string. An absolute NAME is no name on the
+/// remote host of DEFAULT, which is then not asked, except where Lisp says so.
 fn handled(cx: &mut Leaf<'_>, matched: Value, name: Value, default: Value) -> std::result::Result<Option<Next>, Fault> {
     let operation = cx.intern("expand-file-name");
     let handler = find_file_name_handler(cx, matched, operation)?;
     if handler == Value::NIL { return Ok(None); }
     if cx.is_native_remote_handler(handler)? {
+        if !cx.eq(matched, name) && super::filename::absolute(text(cx, name)?) && cx.variable_or_nil("absolute-file-names-on-host")? == Value::NIL { return Ok(None); }
         let dir = if default == Value::NIL { cx.variable_or_nil("default-directory")? } else { default };
         return Ok(Some(Ok(Step::Done(cx.remote_expand_file_name(name, dir)?))));
     }

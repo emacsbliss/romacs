@@ -511,26 +511,34 @@ fn a_layers_ground_hides_the_page_round_and_under_it() {
     };
     for outlined in [false, true] {
         let end = if outlined { 46 } else { 47 };
-        let pixels = grounded_layer(&mut h, outlined);
+        let pixels = grounded_layer(&mut h, 8.0, [0.0; 2], outlined);
         for (x, y) in [(10, 10), (69, 10), (10, 39), (40, 40), (10, end), (69, end)] {
             assert!(green(px(&pixels, x, y)), "the page shows at {x}, {y}: {:?}", px(&pixels, x, y));
         }
         for (x, y) in [(9, 25), (70, 25), (40, 9), (40, end + 1)] {
             assert!(lit(px(&pixels, x, y)), "hidden at {x}, {y}");
         }
+        // Beside it too, each side its own, and no lower than the layer goes.
+        let pixels = grounded_layer(&mut h, 0.0, [6.0, 3.0], outlined);
+        for (x, y) in [(4, 10), (4, 39), (9, 25), (70, 25), (72, 39)] {
+            assert!(green(px(&pixels, x, y)), "the page shows at {x}, {y}: {:?}", px(&pixels, x, y));
+        }
+        for (x, y) in [(3, 25), (73, 25), (4, 9), (4, 40), (72, 40)] {
+            assert!(lit(px(&pixels, x, y)), "hidden at {x}, {y}");
+        }
         assert!(!green(px(&pixels, 40, 25)) && !lit(px(&pixels, 40, 25)), "the layer is over its ground");
     }
 }
 
-/// A rounded layer 60 by 30 at 10, 10 on a white page, its green ground 8
-/// pixels below it, OUTLINED or not.
-fn grounded_layer(h: &mut Harness, outlined: bool) -> Vec<u8> {
+/// A rounded layer 60 by 30 at 10, 10 on a white page, its green ground
+/// BELOW it and BESIDE it, OUTLINED or not.
+fn grounded_layer(h: &mut Harness, below: f32, beside: [f32; 2], outlined: bool) -> Vec<u8> {
     clear(h, Color::WHITE);
     let mut child = FrameGlyphBuffer::with_size(60.0, 30.0);
     child.background = Color::rgb(0.1, 0.1, 0.3);
     child.layer.radius = 12.0;
     child.layer.outline = Some(Color::RED);
-    child.layer.ground = Some(romacs_display_protocol::Ground { below: 8.0, outlined, color: Color::GREEN });
+    child.layer.ground = Some(romacs_display_protocol::Ground { below, beside, outlined, color: Color::GREEN });
     h.renderer.render_child_frame(&h.view, &child, 10.0, 10.0,
         romacs_display_protocol::RootSurfaceRect::new(10.0, 10.0, 60.0, 30.0).unwrap(),
         &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");

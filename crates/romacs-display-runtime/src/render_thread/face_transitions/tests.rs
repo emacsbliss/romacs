@@ -29,7 +29,6 @@ fn faces(frame: &mut FrameGlyphBuffer) {
 fn frame(window: i64, rows: &[(&str, u32)]) -> Arc<FrameGlyphBuffer> {
     let mut frame = FrameGlyphBuffer::new();
     frame.char_width = 8.0;
-    frame.layout_identity = 7;
     faces(&mut frame);
     let mut build = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
     build.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
@@ -69,6 +68,7 @@ fn a_recoloured_word_eases_into_its_new_colour_and_settles() {
     assert!(transitions.is_active());
 
     let mut drawn = frame(1, &[("let x", 2)]);
+    Arc::make_mut(&mut drawn).layout_identity = 7;
     assert!(transitions.paint(&mut drawn, t0 + 45 * MS));
     let mid = inks(&drawn);
     assert!(mid.iter().all(|ink| *ink == mid[0]), "one word shares one eased face");
@@ -152,6 +152,31 @@ fn an_unchanged_frame_keeps_running_transitions_and_a_deleted_cell_drops_its_own
     assert_eq!(transitions.active.len(), 4);
     transitions.observe(&frame(1, &[("abc", 2)]), t0 + 20 * MS, DURATION);
     assert_eq!(transitions.active.len(), 3);
+}
+
+#[test]
+fn a_repeated_layout_reads_no_cells_and_keeps_the_last_redraw() {
+    let read = || romacs_display_protocol::call_count::of(romacs_display_protocol::display_rows::GLYPHS_READ);
+    // CLOCK: synthetic observations of one recolouring through its last redraw.
+    let now = Instant::now();
+    let mut transitions = FaceTransitions::default();
+    let mut next = frame(1, &[("word", 2)]);
+    Arc::make_mut(&mut next).layout_identity = 7;
+    transitions.observe(&frame(1, &[("word", 1)]), now, DURATION);
+    transitions.observe(&next, now, DURATION);
+    let first = read();
+    transitions.observe(&next, now + FRAME, DURATION);
+    assert!(transitions.is_active());
+    transitions.observe(&next, now + DURATION, DURATION);
+    assert!(!transitions.is_active());
+    assert_eq!(transitions.motion(), Motion::every_refresh());
+    assert_eq!(read(), first, "another presentation of the same layout");
+    transitions.settle();
+    transitions.observe(&next, now + DURATION, DURATION);
+    assert!(read() > first, "watching again needs a baseline");
+    transitions.observe(&frame(1, &[("word", 1)]), now + DURATION, DURATION);
+    transitions.observe(&next, now + DURATION, DURATION);
+    assert!(transitions.active.values().any(|t| t.to == BLUE));
 }
 
 #[test]

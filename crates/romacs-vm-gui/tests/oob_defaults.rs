@@ -17,10 +17,9 @@ use output::printed;
 mod evaluator;
 use evaluator::on_evaluator;
 use romacs_vm_gui::{command, fonts, grammars, presentation, startup};
+use crate::test_world::session_with;
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::collections::VecDeque;
-#[path = "support/home.rs"]
-mod home;
 
 fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap()
@@ -50,14 +49,14 @@ impl HostInput for Keys {
 /// with -Q when QUICK; and its HOME.
 fn session(name: &str, quick: bool) -> (Vm, std::path::PathBuf) {
     grammars::register();
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
-    vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
-    let home = home::private_home(&mut vm, &format!("oob-{name}"));
-    std::fs::create_dir_all(home.join("config/romacs")).unwrap();
-    std::fs::write(home.join("config/romacs/history"), "(setq extended-command-history '(\"oob-history-command\"))\n").unwrap();
-    std::fs::write(home.join("config/romacs/recentf.eld"), "(setq recentf-list '(\"/oob/kept.txt\"))\n").unwrap();
-    startup::initialize_loadup(&mut vm, None).unwrap();
+    let mut home = std::path::PathBuf::new();
+    let (mut vm, _) = session_with((1280, 800, 20, 10), &format!("oob-{name}"), |vm, dir| {
+        vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
+        std::fs::create_dir_all(dir.join("config/romacs")).unwrap();
+        std::fs::write(dir.join("config/romacs/history"), "(setq extended-command-history '(\"oob-history-command\"))\n").unwrap();
+        std::fs::write(dir.join("config/romacs/recentf.eld"), "(setq recentf-list '(\"/oob/kept.txt\"))\n").unwrap();
+        home = dir.to_path_buf();
+    });
     startup::before_init(&mut vm, quick).unwrap();
     (vm, home)
 }

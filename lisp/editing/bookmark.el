@@ -1674,6 +1674,7 @@ for a file, defaulting to the file defined by variable
 
 (defun bookmark-write-file (file)
   "Write `bookmark-alist' to FILE."
+  (setq file (expand-file-name file))
   (let ((reporter (make-progress-reporter
 		   (format "Saving bookmarks to file %s..." file))))
     (with-current-buffer (get-buffer-create " *Bookmarks*")

@@ -212,10 +212,11 @@ enum Layer {
 impl ChildChrome<'_> {
     fn ground(&self, scale: f32) -> Option<Layer> {
         let ground = self.child.layer.ground?;
-        let below = if ground.outlined { ground.below - 1.0 / scale } else { ground.below };
+        // One that goes no further than the layer is not at the page's end.
+        let below = if ground.outlined { (ground.below - 1.0 / scale).max(0.0) } else { ground.below };
         let mut vertices = Vec::with_capacity(6);
-        let (x, y) = self.offset;
-        add_rect(&mut vertices, x, y, self.child.width, self.child.height + below, &ground.color);
+        let ((x, y), [left, right]) = (self.offset, ground.beside);
+        add_rect(&mut vertices, x - left, y, left + self.child.width + right, self.child.height + below, &ground.color);
         Some(Layer::Solid(vertices))
     }
 
