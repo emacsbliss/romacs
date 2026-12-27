@@ -228,7 +228,7 @@ fn a_column_header_line_is_ruled_off_the_body() {
         FrameGlyph::Char { row_role: GlyphRowRole::HeaderLine, y, height, window_id, .. } if *window_id == DisplayWindowId::new(1) => Some(y + height),
         _ => None,
     }).unwrap();
-    assert!(y >= row - 1.0 && y < 20.0 + 40.0, "the rule at the header line's bottom: {y}, its text ends at {row}");
+    assert!(y >= row && y < 20.0 + 40.0, "the rule sits below the header line's text cells: {y}, its text ends at {row}");
 }
 
 /// An unfocused pane's floating header at X, Y: a lone tab pill outlined in

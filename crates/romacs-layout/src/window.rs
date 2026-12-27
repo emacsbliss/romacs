@@ -380,7 +380,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
         }
         Ok(height)
     };
-    let header = band_height(&snapshot.header_line, snapshot.header_line_face)?;
+    let header = band_height(&snapshot.header_line, snapshot.header_line_face)? + crate::pane_headers::column_header_rule_height(snapshot);
     let mode = band_height(&snapshot.mode_line, snapshot.mode_line_face)?;
     let body_height = (px::of(snapshot.height) - header - mode).max(0.0);
     let geom = WrapGeom::new(

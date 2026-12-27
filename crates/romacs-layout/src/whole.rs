@@ -32,7 +32,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
             .map(|index| metrics[index].1)
             .fold(0.0_f32, f32::max)
     });
-    let header = band_height(&snapshot.header_line, snapshot.header_line_face);
+    let header = band_height(&snapshot.header_line, snapshot.header_line_face) + crate::pane_headers::column_header_rule_height(snapshot);
     let mode = band_height(&snapshot.mode_line, snapshot.mode_line_face);
     let body = (px::of(snapshot.height) - header - mode).max(0.0);
     let area = Rect::new(ox, oy + header, px::of(snapshot.width), body);

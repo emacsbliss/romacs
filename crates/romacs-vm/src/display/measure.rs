@@ -305,17 +305,18 @@ impl Vm {
             let (band, face) = if header { (&snapshot.header_line, snapshot.header_line_face) } else { (&snapshot.mode_line, snapshot.mode_line_face) };
             band.as_ref().map(|band| (snapshot, band, face))
         });
-        let (faces, runs) = if let Some((snapshot, band, face)) = shown {
+        let (faces, runs, rule) = if let Some((snapshot, band, face)) = shown {
             let runs = std::iter::once(face).chain(band.face_runs.iter().map(|run| run.face)).collect();
-            (snapshot.faces.clone(), runs)
+            (snapshot.faces.clone(), runs, header && snapshot.header_line_rule.is_some())
         } else {
             let table = self.window_faces(window)?;
             let band = if header { self.header_line_face_name(window)? } else { self.mode_line_face_name(window)? };
+            let rule = header && self.header_line_rule(window, &table, true)?.is_some();
             let ft = self.face_table(&table);
             let face = self.named(ft, &band).ok_or("band face required")?;
-            (WindowFaces::new(ft).published(ft), vec![face])
+            (WindowFaces::new(ft).published(ft), vec![face], rule)
         };
-        self.face_row_height(faces, runs)
+        Ok(self.face_row_height(faces, runs)? + u32::from(rule))
     }
     /// The height of a row in FACES whose characters are in the faces RUNS
     /// index: a space in each face asks the host for that face's row height.
