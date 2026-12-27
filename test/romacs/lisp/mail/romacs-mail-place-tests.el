@@ -338,6 +338,9 @@ what goes, unasked, also when it is another mail."
         (romacs-mail-place-tests--type "C-x o M-<")
         (index '(("099" "early" "Plans" "In-Reply-To: <m100@example.org>")))
         (romacs-mail-place-tests--settled tree 361)
+        ;; It has none while its row has not come.
+        (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(nil asked (,far))))
+        (romacs-mail-place-tests--drawn (lambda () (romacs-list-rows-grow) (equal far (romacs-mail-place-tests--id (next-window)))))
         (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(asked (,far))))))))
 
 (ert-deftest romacs-mail-place-a-redraw-in-a-prompt-changes-no-target ()
@@ -827,6 +830,30 @@ A new command is one of these, or goes there with its reason."
           (romacs-mail-identity-tests--open "subject:plans")
           (should (romacs-mail-e2e--wait (lambda () came))))
         (should (equal '("late") (romacs-mail-identity-tests--tagged "unread")))))))
+
+;; Defect: a jump in one window has the other stand on the thread's last message
+;; until its own comes, and `d' there deletes that.
+(ert-deftest romacs-mail-place-a-jump-has-another-window-delete-no-other-mail ()
+  (romacs-mail-identity-tests--with
+      (cons '("100" "m100" "Plans")
+            (cl-loop for n from 101 to 459 collect
+                     (list (number-to-string n) (format "m%d" n) "Re: Plans" "In-Reply-To: <m100@example.org>")))
+    (let ((tree (romacs-mail-identity-tests--open "subject:plans" t))
+          (romacs-list-rows--walk 50) (romacs-list-rows--budget 0))
+      (delete-other-windows)
+      (switch-to-buffer tree)
+      (romacs-list-rows-redraw t)
+      (romacs-mail-place-tests--type "M-< C-x 2 C-x o C-u 2 0 <down>")
+      (let ((here (romacs-mail-place-tests--here)))
+        (should here)
+        (should-not (cdr (romacs-list-rows-held)))
+        (romacs-mail-place-tests--type "C-x o M->")
+        (should (romacs-list-pending-p (next-window)))
+        (should-not (romacs-mail-place-tests--id (next-window)))
+        (dolist (seen '(t nil))
+          (should-not (funcall (if seen #'romacs-mail-place-tests--act #'romacs-mail-place-tests--unmarked) #'romacs-mail-delete (next-window))))
+        (romacs-mail-place-tests--drawn (lambda () (romacs-list-rows-grow) (equal here (romacs-mail-place-tests--id (next-window)))))
+        (should (equal (list here) (romacs-mail-place-tests--act #'romacs-mail-delete (next-window))))))))
 
 (provide 'romacs-mail-place-tests)
 ;;; romacs-mail-place-tests.el ends here

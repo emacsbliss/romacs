@@ -85,6 +85,11 @@ first.  Nil: no groups.")
   "Whether row motion stops on a row, a function of it: for a source's
 row, of the row itself.")
 
+(defvar-local romacs-list-reach-function #'ignore
+  "Has a row come that the list has no text of yet: the next one STEP's way,
+its argument, 1 or -1, past those there are, or, STEP 0, the one the selected
+window waits for.  Returns non-nil once it is there.")
+
 (defvar-local romacs-list-rule-face 'romacs-list-rule "The face of the rule before a group.")
 
 (defvar-local romacs-list-empty-function (lambda () "")
@@ -495,15 +500,18 @@ another buffer now runs the list's window hooks too."
 
 (defun romacs-list--step (step)
   "Move one row forward (STEP > 0) or backward (STEP < 0), skipping what
-is no stop (`romacs-list-stop-function')."
+is no stop (`romacs-list-stop-function').  Non-nil unless there is none."
   (let ((start (point)) (current (romacs-list-row)))
     (forward-line step)
     (while (and (or (not (romacs-list--stop-p)) (and current (eq (romacs-list-row) current)))
                 (not (if (> step 0) (eobp) (bobp))))
       (forward-line step))
     (if-let* (((romacs-list--stop-p)) (bounds (romacs-list-row-bounds)))
-        (progn (goto-char (car bounds)) (romacs-list--to-text))
-      (goto-char start))))
+        (progn (goto-char (car bounds)) (romacs-list--to-text)
+               ;; At the first row it is that one still.
+               (not (and (<= (car bounds) start) (< start (cdr bounds)))))
+      (goto-char start)
+      nil)))
 
 (defun romacs-list--to-stop ()
   "Move off a row that is no stop, to the next one that is, else the last."
@@ -512,12 +520,14 @@ is no stop (`romacs-list-stop-function')."
     (unless (romacs-list--stop-p) (romacs-list--step -1))))
 
 (defun romacs-list-next (&optional n)
-  "Move to the Nth next row (previous, N negative)."
+  "Move to the Nth next row (previous, N negative), which need not be text yet."
   (interactive "p" romacs-list-mode)
-  (if (eq romacs-list-pending t) (message "Still looking for the rows")
-    (let ((step (if (< (or n 1) 0) -1 1)))
-      (dotimes (_ (abs (or n 1)))
-        (romacs-list--step step)))))
+  (cond ((eq romacs-list-pending t) (message "Still looking for the rows"))
+        ((and (romacs-list-pending-p) (not (funcall romacs-list-reach-function 0)))
+         (message "Still looking for this window's row"))
+        ((let ((step (if (< (or n 1) 0) -1 1)))
+           (cl-loop repeat (abs (or n 1))
+                    always (cl-loop until (romacs-list--step step) always (funcall romacs-list-reach-function step)))))))
 
 (defun romacs-list-previous (&optional n)
   "Move to the Nth previous row."

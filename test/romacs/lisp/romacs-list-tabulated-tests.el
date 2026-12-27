@@ -490,7 +490,9 @@ nil when WINDOW has none."
     (should (eq (car mode-line-process) tabulated-list--lighter))
     (tabulated-list--set-filter "")
     (should (equal (romacs-list-tabulated-tests--ids) '(apple fig lime)))
-    (should-not tabulated-list--filter)))
+    (should-not tabulated-list--filter)
+    (tabulated-list--set-filter "RE")
+    (should (equal (romacs-list-tabulated-tests--ids) '(apple lime)))))
 
 (ert-deftest romacs-list-tabulated-widening-the-column-at-point ()
   (romacs-list-tabulated-tests--with (list (list 1 ["averyverylongname" "red"]))

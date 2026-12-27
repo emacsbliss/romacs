@@ -75,6 +75,9 @@ selected item, `few' under a few results alone, or nil."
 (defvar-local library-ui--now nil "What this screen shows, a `library-ui--screen'.")
 (defvar-local library-ui--headed nil
   "How long the head over the results is, and what it was drawn of last; or nil.")
+(defvar-local library-ui--most nil
+  "The most results a search was known to have, (TEXT . COUNT): the list may
+have fewer as text later, and the count does not go back.")
 (defvar-local library-ui--told nil "What the preview was drawn of last, or nil for nothing.")
 (defvar-local library-ui--telling nil "Whether the preview shows.")
 
@@ -132,12 +135,21 @@ What a restart brought back is kept until then, and while a search is typed."
     ;; No row was found yet, or the list would have said how many.
     (unless library-ui--headed (library-ui--draw-head nil))))
 
+(defun library-ui--at-least (held text)
+  "HELD (`romacs-list-rows-held'), or while that is not all the most there
+were of TEXT's results."
+  (pcase held
+    (`(,n) (let ((most (if (equal (car library-ui--most) text) (max n (cdr library-ui--most)) n)))
+             (setq library-ui--most (cons text most))
+             (list most)))
+    (_ held)))
+
 (defun library-ui--draw-head (held)
   "Draw the search over its results, HELD of them (`romacs-list-rows-held')."
   (pcase-let* (((cl-struct library-ui--screen text query stored at) library-ui--now)
                (head (list text query (library-ui-width) at
                            (if (romacs-list-rows-dim-p) "searching…"
-                             (library-ui-results-count stored held))
+                             (library-ui-results-count stored (library-ui--at-least held text)))
                            (setq library-ui--uneven (and (library-ui-uneven-p) t)))))
     (unless (equal head (cdr library-ui--headed))
       (let ((drawn (apply #'library-ui-search-head head)))
@@ -352,12 +364,7 @@ a restart brought back, if that is still to be shown."
 (defun library-ui-down (n)
   "Move N rows down, or lines of what Home shows."
   (interactive "p" library-ui-mode)
-  (if (library-ui--results-p) (library-ui--next-row n) (library-ui-home-move n 0)))
-
-(defun library-ui--next-row (n)
-  "Move N rows down, which need not be text yet."
-  (romacs-list-rows-reach (max n 0))
-  (romacs-list-next n))
+  (if (library-ui--results-p) (romacs-list-next n) (library-ui-home-move n 0)))
 
 (defun library-ui-up (n)
   "Move N rows up, or lines of what Home shows."
@@ -377,7 +384,7 @@ a restart brought back, if that is still to be shown."
 (defun library-ui-next (n)
   "Move N rows on, or over N things on Home, after its last to the first."
   (interactive "p" library-ui-mode)
-  (if (library-ui--results-p) (library-ui--next-row n) (library-ui-home-step n)))
+  (if (library-ui--results-p) (romacs-list-next n) (library-ui-home-step n)))
 
 (defun library-ui-previous (n)
   "Move N rows, or things on Home, back."
