@@ -460,3 +460,67 @@ fn a_row_looks_through_the_frame_s_boxes_at_most_once() {
     assert_eq!(picks, 5, "once a row");
     assert_eq!(px(&drawn, 60, 45)[..3], rgb(FILL), "the last row stands on its box");
 }
+
+/// A 2-card tile row (42% unselected, 75% selected with 1px outline) clips
+/// each lower-edge progress bar to its card's rounded interior and keeps
+/// selection text contrast intact even when the bar meets the row's cell.
+#[test]
+fn a_progress_light_clips_inside_cards_and_keeps_selection_contrast() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let unselected = TextBlock { radius: 8.0, fill: Some(FILL), ..block(Rect::new(6.0, 10.0, 38.0, 36.0)) };
+    let u_bar = TextBlock {
+        depth: TextBlock::RULE_DEPTH, radius: 0.0, fill: Some(RAIL),
+        within: Some(RoundBox { bounds: unselected.bounds, radius: 8.0, edge: false }),
+        ..block(Rect::new(6.0, 43.0, 38.0 * 0.42, 3.0))
+    };
+    let selected = TextBlock { radius: 8.0, fill: Some(FILL), edge: Some(EDGE), selected: POINT, ..block(Rect::new(50.0, 10.0, 40.0, 36.0)) };
+    let s_bar = TextBlock {
+        depth: TextBlock::RULE_DEPTH, radius: 0.0, fill: Some(BAND),
+        within: Some(RoundBox { bounds: selected.bounds, radius: 8.0, edge: true }),
+        ..block(Rect::new(50.0, 43.0, 40.0 * 0.75, 3.0))
+    };
+    let shown = frame(1.0, &BLANK, &[unselected, u_bar, selected, s_bar]);
+    let seen = colours(&mut h, &shown, 1.0, &[
+        (6, 45), (16, 44), (25, 44), // unselected: corner clipped, bar lit, past 42% fill
+        (50, 45), (65, 45), (65, 44), (81, 44), // selected: corner clipped, bottom edge intact, bar lit inside edge, past 75% fill
+    ]);
+    assert_eq!(seen, [BASE, RAIL, FILL, BASE, EDGE, BAND, FILL].map(rgb));
+    // A bottom progress light on a 0-pad selected row must not suppress ink() contrast adjustment.
+    let [ground, on, text] = [0x12_1212, 0x2F_2F2F, 0xB0_6A10].map(Color::from_pixel);
+    let sel_row = TextBlock { base: ground, fill: Some(on), selected: POINT, ..block(Rect::new(4.0, 0.0, 80.0, ROW)) };
+    let bar = TextBlock { depth: TextBlock::RULE_DEPTH, base: ground, fill: Some(RAIL), ..block(Rect::new(4.0, ROW - 3.0, 40.0, 3.0)) };
+    let mut draw = |boxes: &[TextBlock]| {
+        let mut f = frame(1.0, &["MMMM"], boxes);
+        f.background = ground;
+        f.set_face_with_font(FaceId::new(0), text, Some(ground), "monospace", 400, false, 9.0, 0, None, 0, None, 1, None);
+        colours(&mut h, &f, 1.0, &[(12, 0)])[0]
+    };
+    assert_eq!(draw(&[sel_row, bar]), draw(&[sel_row]), "progress light at depth 8 must not disable selection ink contrast");
+}
+
+/// A square outlined box (`radius == 0, edge: true`) preserves its 1px left
+/// and bottom outline around a progress light, and a standalone outlined box
+/// with a hairline at `bottom - 2` keeps both its hairline and bottom outline
+/// visible at scale 1.
+#[test]
+fn a_square_outlined_bar_and_outlined_hairline_preserve_edges_at_scale_one() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let square = TextBlock { radius: 0.0, fill: Some(FILL), edge: Some(EDGE), ..block(Rect::new(6.0, 10.0, 38.0, 30.0)) };
+    let sq_bar = TextBlock {
+        depth: TextBlock::RULE_DEPTH, radius: 0.0, fill: Some(RAIL),
+        within: Some(RoundBox { bounds: square.bounds, radius: 0.0, edge: true }),
+        ..block(Rect::new(6.0, 37.0, 19.0, 3.0))
+    };
+    let outlined = TextBlock { radius: 8.0, fill: Some(FILL), edge: Some(EDGE), ..block(Rect::new(50.0, 10.0, 40.0, 30.0)) };
+    let hairline = TextBlock {
+        depth: TextBlock::RULE_DEPTH, radius: 0.0, fill: Some(BAND),
+        within: Some(RoundBox { bounds: outlined.bounds, radius: 8.0, edge: true }),
+        ..block(Rect::new(50.0, 38.0, 40.0, 0.01))
+    };
+    let shown = frame(1.0, &BLANK, &[square, sq_bar, outlined, hairline]);
+    let seen = colours(&mut h, &shown, 1.0, &[
+        (6, 38), (15, 39), (7, 38), (15, 38), (30, 38), // square: left edge, bottom edge, bar inside left, bar body, past 50% fill
+        (50, 38), (70, 39), (70, 38), (70, 37), // outlined hairline: rounded corner clipped, bottom edge, hairline visible, interior above
+    ]);
+    assert_eq!(seen, [EDGE, EDGE, RAIL, RAIL, FILL, BASE, EDGE, BAND, FILL].map(rgb));
+}

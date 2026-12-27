@@ -8,7 +8,7 @@ use super::{Result, ShownText, Value, Vm, mini_window, shown_text::display_in};
 use crate::coordinates::ByteOffset;
 use crate::properties::Key;
 use romacs_display_protocol::px;
-use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Sides};
+use romacs_layout_input::{Block, BlockRule, BoxRoom, Extent, FaceHandle, Sides};
 use romacs_store::Dir::Forward;
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
@@ -290,13 +290,28 @@ impl Vm {
         let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
         let sides = |given: Option<Value>| given.map_or(Some(Sides::default()), |given| self.block_sides(given));
         let room = BoxRoom { pad: sides(pad)?, gap: sides(gap)? };
-        let [face, rail, rule] = match shown {
-            Some(shown) => [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown))),
-            None => [None; 3],
+        let rule = match rule { None => None, Some(v) => Some(self.block_rule(v)?) };
+        let (face, rail, rule) = match shown {
+            Some(shown) => (
+                face.map(|face| self.block_face(face, shown)),
+                rail.map(|rail| self.block_face(rail, shown)),
+                rule.map(|(face, share)| BlockRule { face: self.block_face(face, shown), share }),
+            ),
+            None => (None, None, None),
         };
         (face.is_some() || rail.is_some() || rule.is_some() || room != BoxRoom::default()).then_some(Block {
             bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, room, columns, rule, open: [false; 2], moves: None,
         })
+    }
+
+    /// VALUE as a `:rule` spec: `FACE` for a full-width hairline, or
+    /// `(FACE . SHARE)` with `SHARE` in `0.0..=1.0` for a lower-edge bar.
+    fn block_rule(&self, value: Value) -> Option<(Value, Option<f32>)> {
+        let Some((face, tail)) = self.cons_pair_if(value) else { return Some((value, None)) };
+        if tail == Value::NIL || self.cons_pair_if(tail).is_some() { return Some((value, None)); }
+        if face == Value::NIL { return None; }
+        let share = self.number_value(tail).filter(|share| share.is_finite() && (0.0..=1.0).contains(share)).map(px::narrow)?;
+        Some((face, Some(share)))
     }
 
     fn block_face(&mut self, face: Value, shown: &mut ShownText) -> FaceHandle {

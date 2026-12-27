@@ -77,7 +77,7 @@ pub(super) fn base_behind(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color) -
 /// reads worse on the row at point. A tag's stands on the tag.
 pub(super) fn ink(boxes: &[&TextBlock], glyph: &FrameGlyph, fg: Color, base: Option<Color>) -> Color {
     let Some(base) = base else { return fg };
-    let filled = || behind(boxes, glyph).filter_map(|block| Some((block, block.fill?)));
+    let filled = || behind(boxes, glyph).filter(|block| block.depth < TextBlock::RULE_DEPTH).filter_map(|block| Some((block, block.fill?)));
     let Some((selection, on)) = filled().find(|(block, _)| block.selected.is_some()) else { return fg };
     if filled().any(|(block, _)| block.depth > selection.depth) { return fg; }
     let under = filled().filter(|(block, _)| block.selected.is_none()).last().map_or(base, |(_, fill)| fill);

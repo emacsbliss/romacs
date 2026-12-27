@@ -1,5 +1,4 @@
-//! The helper binary, run as a session runs it: staged beside a CEF
-//! runtime, with a control socket.
+//! The staged helper, driven over a control socket.
 //!
 //! What needs a real CEF runs on the runtime `support/runtime.rs` chooses:
 //! `ROMACS_TEST_CEF` names, and so requires, one; unset, Linux's
@@ -35,6 +34,7 @@ mod session;
 mod software;
 #[path = "support/webstore.rs"]
 mod webstore;
+#[path = "support/video.rs"] mod video;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

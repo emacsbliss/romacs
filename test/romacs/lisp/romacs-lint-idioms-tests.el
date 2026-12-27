@@ -14,6 +14,9 @@
 (ert-deftest romacs-lint-idioms-user-keys ()
   (dolist (code '("(defvar play-mode-map (let ((map (make-sparse-keymap)))
                      (define-key map (kbd \"C-c k\") #'ignore) map))"
+                  "(dolist (binding '((\"C-c C-a\" . one) (\"C-c v\" . prefix-map)))
+                     (define-key map (kbd (car binding)) (cdr binding)))"
+                  "(dolist (key '(\"C-c C-a\" \"C-c B d\")) (keymap-set map key #'play))"
                   "(keymap-set play-mode-map \"C-c M\" #'ignore)"
                   "(with-eval-after-load 'play (keymap-set play-mode-map \"C-c m\" #'ignore))"
                   "(local-set-key \"\\C-cm\" #'ignore)"
@@ -30,6 +33,9 @@
                   "(keymap-set map \"C-c 2\" #'ignore)"
                   "(defvar-keymap map :doc \"C-c m\" \"C-c C-f\" #'ignore)"
                   "(keymap-set map \"C-c m\" nil)"
+                  "(dolist (binding '((\"C-c v\" . nil))) (define-key map (kbd (car binding)) (cdr binding)))"
+                  "(dolist (key '(\"C-c v\")) (keymap-set map other #'play))"
+                  "(dolist (key '(\"C-c v\")) (let ((key \"C-c C-v\")) (keymap-set map key #'play)))"
                   "(define-key map key #'ignore)"
                   "(key-binding (kbd \"C-c k\"))"
                   "(define-key map (kbd \"C-c C-c k\") #'ignore)"

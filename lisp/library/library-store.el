@@ -408,6 +408,15 @@ It is of everything and of one type, tag or source.  No item is looked at."
   "How many values of FIELD, `type', `source' or `tag', there are."
   (or (caar (library--select "SELECT count(*) FROM counts WHERE field = ? AND n > 0 AND value <> ''" (symbol-name field))) 0))
 
+(defun library-count-tagged (tags)
+  "How many items have each of TAGS, as `library-count-by' has it: of those that
+some have, in no order."
+  (when tags
+    (mapcar (pcase-lambda (`(,tag ,n)) (cons tag n))
+            (apply #'library--select (format "SELECT value, n FROM counts WHERE field = 'tag' AND n > 0 AND value IN (%s)"
+                                             (string-join (mapcar (lambda (_) "?") tags) ", "))
+                   tags))))
+
 (defun library-count-by (field &optional query limit)
   "How many items there are by FIELD, `type', `source' or `tag'.
 With LIMIT no more values than that are told of.

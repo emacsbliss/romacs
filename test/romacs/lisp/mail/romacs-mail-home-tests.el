@@ -482,12 +482,16 @@ rest of KEYS would go, and the prompt wait for ever."
 ;; Red when Home comes back on the tag that was put before the selected one.
 (ert-deftest romacs-mail-home-a-search-leaves-its-item-selected ()
   (romacs-mail-home-tests--with-search
+    (setq romacs-mail--tag-counts (append (cl-loop for i below 290 collect (cons (format "item-%03d" i) 1)) '(("work" . 1))))
+    (romacs-mail-home--draw)
     (romacs-page-goto 'tags "tag:work")
+    (set-window-start window (point))
     (search "s x <f5> <f6> C-g"
             (lambda ()
               (with-current-buffer home
                 (setq romacs-mail--tag-counts '(("mid" . 1) ("urgent" . 1) ("work" . 2)))
                 (romacs-mail-home--draw))))
+    (romacs--run-window-change-functions)
     (should (string-search "urgent" (buffer-string)))
     (should (equal (romacs-page-selected-name window) '(tags "tag:work")))))
 

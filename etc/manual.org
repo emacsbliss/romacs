@@ -90,6 +90,42 @@ answer, Romacs cancels the download. Saved files, bookmarks and anything
 you copy can remain after you close a page. Sites and your network can
 still see your traffic.
 
+** Download a video
+
+Install =yt-dlp= and =ffmpeg= on =PATH=. On a regular browser page,
+press =C-c C-v l= (~romacs-browser-video-choose~) to choose a source and
+quality. Romacs lists media requests Chromium saw first, including HLS
+playlists, DASH manifests and direct video files. Choose one to pass its
+URL straight to =yt-dlp=. You can also try the current page or a playing
+embedded player with =yt-dlp='s site extractors.
+
+Press =C-c C-v d= (~romacs-browser-video-download~) to save the best
+quality. Romacs prefers a request matched to the playing video. A single
+captured source works even when the player reports no playback. If the
+choice is unclear, Romacs asks you to pick a source. If Chromium saw only
+chunks, Romacs can try the embedded player or current page URL.
+
+Press =C-c C-v n= (~romacs-browser-video-toggle-notify~) to show a
+“Media source detected” notice on this exact host. It appears once per
+document in the selected tab. A preloaded manifest can trigger the notice.
+You decide when to download. Press the same keys to turn notices off, or
+set ~romacs-browser-video-notify-hosts~ in your init file.
+
+Press =C-c C-v a= (~romacs-browser-video-toggle-auto~) to download videos
+automatically when they play on this exact host. Press it again to
+turn this off across open pages. To keep the setting across sessions,
+set ~romacs-browser-video-auto-hosts~ in your init file. Automatic
+downloads pause while ~romacs-browser-download-prompt~ is set.
+
+Romacs saves MKV files in ~romacs-browser-download-directory~ by default.
+Use =C-x w d= to check progress, =C-x w k= to cancel a download, or
+=C-x w D= to find the file in Dired.
+
+These commands require publicly accessible HTTP(S) media. Romacs does
+not forward browser cookies, credentials or request headers. Some sites
+may refuse the download. Private pages, DRM and known live streams are
+unsupported.
+
 * Mail
 
 Add each account to your init file. =:pass= names an entry in the password
