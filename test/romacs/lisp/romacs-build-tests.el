@@ -11,11 +11,13 @@
 
 (ert-deftest romacs-build-updates-all-readers-when-a-build-is-replaced ()
   (let* ((root (make-temp-file "romacs-build-" t))
+         (invocation-directory (expand-file-name "bin/" root))
          (program (expand-file-name "romacs" root))
          (record (expand-file-name "build.json" root))
          (process-environment (cons (concat "ROMACS_RUNTIME_ROOT=" root) process-environment)))
     (unwind-protect
         (progn
+          (make-directory invocation-directory)
           (with-temp-file program)
           (with-temp-file record
             (insert "{\"commit\":\"a9bb182aa23ef055\",\"tree\":\"4be087ad\",\"binary_sha256\":\"d7e3\"}"))
