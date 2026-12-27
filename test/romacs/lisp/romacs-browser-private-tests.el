@@ -130,7 +130,7 @@
         (delete-file savehist-file)))))
 
 (ert-deftest romacs-browser-private-queued-dialog ()
-  "A dialog still belongs to the private page when its buffer has gone."
+  "A live private page keeps prompt input and permission choices local."
   (romacs-browser-private-tests--pages
     (let ((romacs-browser-dialogs--queue nil) (romacs-browser-dialogs--asking t)
           (romacs-browser-dialogs--timer nil) (minibuffer-history nil)
@@ -140,7 +140,7 @@
       (romacs-browser--deliver romacs-browser-page 'prompt '(:prompt 1 :type prompt :message "Input"))
       (romacs-browser--deliver romacs-browser-page 'prompt
                                '(:prompt 2 :type permission :origin "https://site" :permissions ("camera")))
-      (kill-buffer (current-buffer))
+      (romacs-browser "about:blank")
       (setq romacs-browser-dialogs--asking nil)
       (cl-letf (((symbol-function 'romacs-browser-answer)
                  (lambda (id ok values) (push (list id ok values) answers)))
@@ -152,6 +152,32 @@
           (romacs-browser-dialogs--next)))
       (should (equal answers '((2 nil nil) (1 t ("private-marker")))))
       (should-not minibuffer-history))))
+
+(ert-deftest romacs-browser-private-queued-dialog-after-close ()
+  "Refuse stale questions before asking, even after the closed event."
+  (romacs-browser-private-tests--pages
+    (let* ((romacs-browser-dialogs--queue nil) (romacs-browser-dialogs--asking t)
+           (romacs-browser-dialogs--timer nil)
+           (buffer (romacs-browser-private "about:blank"))
+           (page romacs-browser-page)
+           asked answers
+           (romacs-browser-dialogs-ask-function
+            (lambda (id _) (push id asked) (list t))))
+      (romacs-browser--deliver page 'prompt '(:prompt 1 :type prompt))
+      (romacs-browser--deliver page 'prompt '(:prompt 2 :type permission))
+      (romacs-browser--deliver 99 'prompt '(:prompt 3 :type confirm))
+      (kill-buffer buffer)
+      (setq romacs-browser-dialogs--asking nil)
+      (cl-letf (((symbol-function 'romacs-browser-answer)
+                 (lambda (id ok &optional _) (push (list id ok) answers)))
+                ((symbol-function 'romacs-browser-dialogs--schedule) #'ignore))
+        (let ((noninteractive nil))
+          (romacs-browser-dialogs--next)
+          (romacs-browser--deliver page 'closed nil)
+          (romacs-browser-dialogs--next)
+          (romacs-browser-dialogs--next)))
+      (should (equal asked '(99)))
+      (should (equal answers '((3 t) (2 nil) (1 nil)))))))
 
 (ert-deftest romacs-browser-private-download ()
   "A download must not announce or retain a private URL even after its page closes."
@@ -232,6 +258,25 @@
         (should (equal default "external"))
         (should (equal external '("private-marker" "private-marker")))
         (should (equal minibuffer-history '("private-marker")))))))
+
+(ert-deftest romacs-browser-private-external-without-launcher ()
+  "An unavailable external browser cannot silently open another private pane."
+  (romacs-browser-private-tests--pages
+    (let ((browse-url-browser-function #'romacs-browser-browse-url)
+          (browse-url-secondary-browser-function #'browse-url-default-browser)
+          (browse-url--inhibit-pgtk t) (system-type 'gnu/linux)
+          (url "https://private.example/"))
+      (romacs-browser-private "about:blank")
+      (cl-letf (((symbol-function 'browse-url-can-use-xdg-open) #'ignore)
+                ((symbol-function 'executable-find) #'ignore)
+                ((symbol-function 'romacs-browser-cef-runtime) #'always))
+        (let ((err (should-error (browse-url-with-browser-kind 'external url) :type 'user-error)))
+          (should (string-match-p "external browser" (error-message-string err))))
+        (should (= (length opens) 1))
+        (romacs-browser "about:blank")
+        (browse-url-default-browser "https://regular.example/")
+        (should (equal (caar opens) "https://regular.example/"))
+        (should (= (length (car opens)) 6))))))
 
 (ert-deftest romacs-browser-private-site-adblock ()
   "A private page cannot add its host to the shared blocking policy."

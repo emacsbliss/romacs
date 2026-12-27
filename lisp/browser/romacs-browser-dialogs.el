@@ -42,7 +42,8 @@ An alist of ((ORIGIN . PERMISSION) . ANSWER), ANSWER `allow' or `deny',
 as the permission questions' session choices leave them.")
 
 (defvar romacs-browser-dialogs--queue nil
-  "The questions waiting to be asked, oldest first: each (PAGE . PLIST).")
+  "Questions waiting to be asked, oldest first, each (PAGE . PLIST).
+PLIST retains the original :owner when PAGE had a buffer.")
 
 (defvar romacs-browser-dialogs--timer nil
   "The timer that asks the next queued question, while one is set.")
@@ -61,8 +62,10 @@ has answered it (`romacs-browser-answer'), and the user is not asked.")
 Otherwise queue it unless a claim function answers it first."
   (if (romacs-browser--released-page-p page)
       (ignore-errors (romacs-browser-answer (plist-get plist :prompt) nil))
-    (let ((question (if (romacs-browser--private-page-p page) (append '(:private t) plist) plist)))
+    (let ((owner (romacs-browser-page-buffer page))
+          (question (if (romacs-browser--private-page-p page) (append '(:private t) plist) plist)))
       (unless (run-hook-with-args-until-success 'romacs-browser-dialogs-claim-functions page question)
+        (when owner (setq question (cons :owner (cons owner question))))
         (setq romacs-browser-dialogs--queue (append romacs-browser-dialogs--queue (list (cons page question))))
         (romacs-browser-dialogs--schedule)))))
 
@@ -95,17 +98,18 @@ asked; then schedule the next."
         (romacs-browser-dialogs--schedule)))))
 
 (defun romacs-browser-dialogs--settle (page plist)
-  "Answer PAGE's question PLIST once: as the user says, or refused when
-they quit, the asking fails, or there is no user.  An answer its page no
-longer waits for is dropped."
-  (let ((answer (condition-case nil
-                    (cond (noninteractive (romacs-browser-dialogs--unattended plist))
-                          ((plist-get plist :private)
-                           (let ((history-add-new-input nil) (file-name-history nil)
-                                 (minibuffer-history nil) (message-log-max nil))
-                             (funcall romacs-browser-dialogs-ask-function page plist)))
-                          (t (funcall romacs-browser-dialogs-ask-function page plist)))
-                  ((quit error) (list nil)))))
+  "Answer PAGE's question PLIST once, refusing if its owner has gone,
+the user quits or asking fails.  Drop answers the page no longer awaits."
+  (let* ((owner (plist-get plist :owner))
+         (answer (condition-case nil
+                     (cond ((and owner (not (eq owner (romacs-browser-page-buffer page)))) (list nil))
+                           (noninteractive (romacs-browser-dialogs--unattended plist))
+                           ((plist-get plist :private)
+                            (let ((history-add-new-input nil) (file-name-history nil)
+                                  (minibuffer-history nil) (message-log-max nil))
+                              (funcall romacs-browser-dialogs-ask-function page plist)))
+                           (t (funcall romacs-browser-dialogs-ask-function page plist)))
+                   ((quit error) (list nil)))))
     (condition-case nil
         (romacs-browser-answer (plist-get plist :prompt) (car answer) (cdr answer))
       (error

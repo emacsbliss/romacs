@@ -1060,14 +1060,14 @@ instead of `browse-url-new-window-flag'."
     ((executable-find browse-url-kde-program) 'browse-url-kde)
     ((executable-find browse-url-chrome-program) 'browse-url-chrome)
     ((executable-find browse-url-xterm-program) 'browse-url-text-xterm)
+    ((bound-and-true-p romacs-browser-private-p) (user-error "No external browser found"))
     ((bound-and-true-p romacs-browser--in-fallback)
      (user-error "No CEF runtime in `romacs-browser-cef-path', and no external browser found"))
     (t #'romacs-browser-browse-url))
    url args))
 
-(function-put 'browse-url-default-browser 'browse-url-browser-kind
-              ;; Well, most probably external if we ignore the Romacs browser.
-              'external)
+;; Only regular pages can fall back to the internal browser.
+(function-put 'browse-url-default-browser 'browse-url-browser-kind 'external)
 
 ;; The default `browse-url-browser-function': Romacs's runtime files are
 ;; autoloaded after loadup, which a GNU batch session does not run.
