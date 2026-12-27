@@ -49,11 +49,10 @@ impl Walk<'_> {
             return Ok(Walked::At(row.pen));
         }
         if ask.starting {
-            let at = row.pen.state.at;
             let (how, restart) = if row.pen.x > row.pen.x0 {
                 (Started::Forced, self.continuation(&row.pen))
             } else { (Started::InPlace, row.pen.state) };
-            row.begin(how, restart, self.x0_at(at), self.default_metrics().1);
+            row.begin(how, restart, self.context.x0, self.default_metrics().1);
             self.start_prefix(&mut row, &mut ask);
         }
         let visual = self.arrange(levels, &mut row.pen, self.line.len())?;

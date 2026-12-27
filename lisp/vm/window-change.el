@@ -28,8 +28,9 @@
 (defvar romacs--window-change-record nil
   "Per live frame, (FRAME OLD-SELECTED-WINDOW WINDOW-STATES), as
 window_change_record left them; each window state (WINDOW BUFFER
-PIXEL-WIDTH PIXEL-HEIGHT BODY-PIXEL-WIDTH BODY-PIXEL-HEIGHT SCALE-BITS),
-SCALE-BITS the device scale's, so a new scale is a size change.")
+PIXEL-WIDTH PIXEL-HEIGHT BODY-PIXEL-WIDTH BODY-PIXEL-HEIGHT SCALE-BITS
+NUMBER-PIXELS).  A new device scale or a wider strip for line numbers
+is a size change even when the text stays the same width.")
 
 (defvar romacs-device-scale-change-functions nil
   "Functions called with FRAME, OLD-SCALE and NEW-SCALE when the

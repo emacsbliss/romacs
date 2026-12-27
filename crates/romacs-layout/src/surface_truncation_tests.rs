@@ -87,16 +87,16 @@ fn a_zoomed_image_at_line_start_stays_visible_when_scrolled() {
 }
 
 #[test]
-fn panning_an_image_preserves_the_line_number_gutter() {
+fn panning_an_image_beside_numbers_uses_the_text_clip() {
     let mut snapshot = window(" ", vec![slot(0, 200, false)]);
     snapshot.hscroll = romacs_layout_input::Hscroll::uniform(48);
     snapshot.line_numbers = Some(romacs_layout_input::LineNumbers {
-        columns: 2, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, "1 ".into(), true)],
+        beside: 8, width: 32, ground: true, face: FaceHandle(0), current: FaceHandle(0), count: romacs_layout_input::Count::Rows(1),
     });
     let frame = crate::test_fonts::engine().layout(&snapshot, 1).unwrap();
     let image = frame.glyphs().find_map(|g| match g {
         FrameGlyph::Image { x, width, .. } => Some((x, width)),
         _ => None,
     });
-    assert_eq!(image, Some((24.0, 152.0)));
+    assert_eq!(image, Some((-48.0, 200.0)));
 }

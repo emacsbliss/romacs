@@ -58,7 +58,7 @@ impl<'a> Scripts<'a> {
         let mut fonts = Fonts::Resolver(resolver);
         let mut kept = Kept { cache: &mut crate::rows::Cache::default(), faces: &mut self.faces, fonts: &mut fonts };
         let direction = Direction::Resolve { base: None, inhibit_bpa: false };
-        let span = ViewSpan { direction, objects: &[], start, end: start + text.len(), has_newline: false, line_numbers: None };
+        let span = ViewSpan { direction, objects: &[], start, end: start + text.len(), has_newline: false };
         let _ = self.view.read_from_view(&SliceView::new(slice), span, &mut ViewScratch::default(), &mut vec![], &mut self.table, &mut kept)?;
         let line = self.view.own(text)?;
         line.levels.as_ref().map(|levels| ShapedLine::new(&line, levels, &mut self.faces, &mut fonts)).transpose()

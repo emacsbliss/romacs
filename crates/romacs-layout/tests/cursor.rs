@@ -239,10 +239,7 @@ fn a_cursor_under_a_tall_header_line_is_its_settled_glyph_s_cell() {
     assert!(matches!(covered.as_slice(), [FrameGlyph::Char { char: 'x', .. }]), "{covered:?}");
 }
 
-/// An oversized `line-number-current-line` (2.5 times the text's size):
-/// its label's second digit lands in the cell of the first character
-/// after the gutter, where point is. The box draws that character inverse,
-/// never the digit.
+/// An oversized current number grows to the left, away from point.
 #[test]
 fn an_oversized_current_line_number_is_not_what_the_box_inverts() {
     use romacs_display_protocol::{FrameGlyph, GlyphRowRole};
@@ -255,8 +252,12 @@ fn an_oversized_current_line_number_is_not_what_the_box_inverts() {
     let big = romacs_layout_input::Face { pixel_size: window.faces[0].pixel_size * 2.5, ..window.faces[0].clone() };
     window.faces.push(big);
     let current = FaceHandle(u32::try_from(window.faces.len() - 1).unwrap());
-    window.line_numbers = Some(LineNumbers { columns: 2, face: FaceHandle(0), current, labels: vec![(0, "11".into(), true)] });
+    window.chrome.left_margin = 80;
+    window.width -= 80;
+    let count = romacs_layout_input::Count::Lines { point: 0, starts: vec![(0, 11)], from: None };
+    window.line_numbers = Some(LineNumbers { beside: 8, width: 80, ground: true, face: FaceHandle(0), current, count });
     let id = window.id;
+    snap.windows[0].x += 80;
     let (frame, _) = romacs_layout::layout_frame_with_cursors(&snap, 1, id, Color::WHITE).unwrap();
     let cursor = frame.active_cursor().unwrap();
     let romacs_display_protocol::CharCell { x, width, .. } = cursor.char_cell.expect("point is on a");
@@ -266,7 +267,8 @@ fn an_oversized_current_line_number_is_not_what_the_box_inverts() {
         FrameGlyph::Char { char, row_role, .. } => Some((*char, *row_role)),
         _ => None,
     }).collect();
-    assert_eq!(there, vec![('a', GlyphRowRole::Text), ('1', GlyphRowRole::LineNumber)], "the digit lands in a's cell");
+    assert_eq!(there, vec![('a', GlyphRowRole::Text)]);
+    assert_eq!(frame.glyphs().filter(|g| matches!(g, FrameGlyph::Char { char: '1', row_role: GlyphRowRole::LineNumber, x: at, width, .. } if at + width <= x)).count(), 2);
     let covered: Vec<char> = frame.glyph_list().iter().filter(|g| cursor.covers(g)).filter_map(|g| match g {
         FrameGlyph::Char { char, .. } => Some(*char),
         _ => None,

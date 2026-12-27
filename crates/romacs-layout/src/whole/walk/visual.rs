@@ -179,9 +179,9 @@ impl Walk<'_> {
         let area = self.ends.inner;
         let cut = if self.pen.cut.is_some() { area - self.ends.last_x } else { 0.0 };
         let (left, right) = if self.direction == Some(true) { (cut, self.left_mark()) } else { (self.left_mark(), cut) };
-        let gutter = self.pen.x0;
-        if screen >= area || screen + width <= gutter { return false; }
-        if (left > 0.0 || self.guarded()) && screen < gutter + left { return false; }
+        let inset = self.pen.x0;
+        if screen >= area || screen + width <= inset { return false; }
+        if (left > 0.0 || self.sides.left > 0) && screen < inset + left { return false; }
         right <= 0.0 || screen + width <= area - right
     }
 
@@ -205,7 +205,7 @@ impl Walk<'_> {
             }
         }
         self.end.point = Some(PointPlace {
-            x, line_x: raw + pen.continued, gutter: pen.x0, at_eol, coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: rtl.then_some(width), right: self.sides.right.into(),
+            x, line_x: raw + pen.continued, left: pen.x0, at_eol, coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: rtl.then_some(width), right: self.sides.right.into(),
             truncated_left: if rtl { cut } else { scrolled },
             truncated_right: if rtl { scrolled } else { cut },
         });

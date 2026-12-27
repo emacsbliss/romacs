@@ -64,7 +64,7 @@ pub(crate) fn paint(frame: &mut FrameGlyphBuilder<'_>, snapshot: &WindowSnapshot
     let outer_left = area.ox - px::of(left);
     let width = px::of(snapshot.width);
     let fringe_x = [
-        area.ox - px::of(chrome.left_fringe) - if chrome.outside_margins { px::of(chrome.left_margin) } else { 0.0 },
+        area.ox - px::of(chrome.left_fringe) - crate::before_text(snapshot),
         area.ox + width + if chrome.outside_margins { px::of(chrome.right_margin) } else { 0.0 },
     ];
     let fringe_width = [px::of(chrome.left_fringe), px::of(chrome.right_fringe)];

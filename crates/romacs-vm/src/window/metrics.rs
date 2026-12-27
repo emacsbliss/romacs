@@ -11,7 +11,6 @@ use crate::{Value, coordinates::{CharOffset, text_count}, data::Object, prim::Fa
 pub(crate) struct TextArea {
     pub window: Value,
     pub buffer: Value,
-    pub columns: i64,
     /// What stands beside its text, in pixels.
     pub sides: Sides,
     /// The columns `init_iterator` hides at each line's left
@@ -222,7 +221,6 @@ impl Windows<'_> {
         Ok(TextArea {
             window: w,
             buffer: x.buffer,
-            columns: i64::from(x.width) / column,
             sides,
             first_visible,
             mode_line,
@@ -315,6 +313,16 @@ impl Windows<'_> {
     pub(crate) fn window_body_left(&mut self, window: Value) -> Out {
         let w = self.live(window)?;
         Self::int(i64::from(self.vm.window_sides(w).map_err(internal)?.start()))
+    }
+
+    /// Room kept for a page and its numbers, beyond explicit margins and fringes.
+    pub(crate) fn window_room(&mut self, window: Value, parts: Value) -> Out {
+        let w = self.live(window)?;
+        let sides = self.vm.window_sides(w).map_err(internal)?;
+        let [left, right] = sides.room;
+        if parts == Value::NIL { return Self::int(i64::from(left + right)); }
+        let pixels = |n: u32| Self::int(i64::from(n));
+        Ok(self.vm.list_value(&[pixels(left - sides.numbers)?, pixels(sides.numbers)?, pixels(right)?]))
     }
 
     /// The height of a row of default text in live WINDOW, or of the current

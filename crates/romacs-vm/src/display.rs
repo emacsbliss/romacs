@@ -24,6 +24,7 @@ mod blocks;
 mod faces;
 mod films;
 mod frame;
+mod line_numbers;
 mod measure;
 mod options;
 mod prefixes;
@@ -47,7 +48,7 @@ use measure::ElementFaces;
 use publish::{DISPLAY_VARIABLES, Shown, ShownKey};
 #[cfg(test)]
 use publish::TableEdits;
-use shown_text::{laid, line_numbers, shown_byte};
+use shown_text::{laid, shown_byte};
 
 use romacs_layout_input::{FaceHandle, TextSlice, WindowSnapshot};
 

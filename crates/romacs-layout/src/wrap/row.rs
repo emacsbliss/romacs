@@ -49,7 +49,7 @@ impl Walk<'_> {
             row.pen.state.at = byte;
             if ask.until == Some(byte) { return Ok(Walked::At(row.pen)); }
             if row.started == Started::Never && Px(row.pen.x) == Px(row.pen.x0) {
-                row.begin(Started::InPlace, row.pen.state, self.x0_at(byte), default.1);
+                row.begin(Started::InPlace, row.pen.state, self.context.x0, default.1);
                 self.start_prefix(&mut row, &mut ask);
             }
             // Past truncation only the distance to point matters.
@@ -80,8 +80,8 @@ impl Walk<'_> {
     }
 
     fn start_prefix(&mut self, row: &mut Progress, ask: &mut Ask) {
-        if self.line.prefixes.is_empty() { return; }
         let pen = &mut row.pen;
+        if self.line.prefixes.is_empty() { return; }
         pen.x = self.prefix(pen.state.at, pen.state.continuation, pen.x0, |walk, item, x, width, shaped| {
             pen.row_height = pen.row_height.max(item.height);
             pen.baseline.meet(Some(item.ascent), item.mixed);
@@ -125,7 +125,7 @@ impl Walk<'_> {
 
     /// A break normally finishes the row. At a window start inside a
     /// line it begins the first visible row and the advance is recomputed
-    /// from that row's gutter. Word wrap already checked a break byte.
+    /// from that row's inset. Word wrap already checked a break byte.
     fn fit(&mut self, row: &mut Progress, item: &Character, check_word: bool, ask: &mut Ask) -> ControlFlow<Restart, Advance> {
         let pen = &mut row.pen;
         let context = self.context;
@@ -146,7 +146,7 @@ impl Walk<'_> {
         let start = Restart { continued, continuation: true, ..pen.state };
         if row.started != Started::Never { return ControlFlow::Break(start); }
         let how = if breaking { Started::Broke } else { Started::Forced };
-        row.begin(how, start, self.x0_at(item.byte), self.default_metrics().1);
+        row.begin(how, start, self.context.x0, self.default_metrics().1);
         self.start_prefix(row, ask);
         ControlFlow::Continue(self.advance_at(&row.pen, item, true))
     }
@@ -196,7 +196,7 @@ impl Walk<'_> {
         let at_point = ask.point == Some(item.byte);
         let ops = ask.ops.as_deref_mut().filter(|_| visible);
         let cursor = if ops.is_some() || at_point || first {
-            let cut = if self.context.guarded() { (row.pen.x0 + self.context.shift - x).max(0.0) } else { 0.0 };
+            let cut = if self.context.x0 > 0.0 { (row.pen.x0 + self.context.shift - x).max(0.0) } else { 0.0 };
             let over = self.context.over(x + width - self.context.shift);
             self.draw(item, (x, (cut, over)), width, byte, ops, &mut row.images)
         } else { 0.0 };
@@ -229,7 +229,7 @@ impl Walk<'_> {
         if row.started == Started::Never {
             row.restart = Restart { at: from, ..row.pen.state };
             if line.newline.is_some() {
-                row.begin(Started::InPlace, row.restart, self.x0_at(line.len()), height);
+                row.begin(Started::InPlace, row.restart, self.context.x0, height);
             }
         }
         let pen = &row.pen;
@@ -257,12 +257,12 @@ fn below(clip: Option<Clip>, height: f32) -> bool {
 }
 
 impl Context {
-    /// A partly scrolled glyph shows its rest unless it would overlap a
-    /// line number, a box's edge or the left truncation glyph.
+    /// A partly scrolled glyph shows its rest unless it would overlap
+    /// a box's edge or the left truncation glyph.
     fn in_from_left(&self, x0: f32, x: f32, advance: f32) -> bool {
         let left = x0 + self.shift;
         let mark = self.left_mark();
-        x + advance > left && (x >= left + mark || (!self.guarded() && mark == 0.0))
+        x + advance > left && (x >= left + mark || (self.x0 == 0.0 && mark == 0.0))
     }
 }
 
@@ -283,7 +283,7 @@ impl Standing {
         let shift = context.shift;
         let at = if let Some(cut) = self.cut { cut - shift }
             else if x < self.x0 + shift { self.x0 } else { x - shift };
-        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: at, line_x: x + self.state.continued, gutter: self.x0, right: context.room.sides.right.into(),
+        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: at, line_x: x + self.state.continued, left: self.x0, right: context.room.sides.right.into(),
                      truncated_left: shift > 0.0, truncated_right: self.cut.is_some(), at_eol: false }
     }
 }

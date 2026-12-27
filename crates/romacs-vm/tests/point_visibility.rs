@@ -4,7 +4,8 @@
 //! truncation, line numbers, `auto-hscroll-mode`, `hscroll-margin`,
 //! `hscroll-step`, `scroll-margin` and `scroll-conservatively` varied),
 //! every window's cursor lies inside its text area, and each window's
-//! hscroll, start, point and body width are pinned GNU X11's
+//! hscroll, start, point and body width follow a four-column margin
+//! where numbers stand, otherwise pinned GNU X11's
 //! (`point_visibility.gnu`, `child_frames_oracle.py --probe`). Romacs runs
 //! GNU's Lisp on a window-system frame 100 columns by 24 lines of its
 //! real font, laid out by romacs-layout as the GUI lays it out.
@@ -149,6 +150,27 @@ fn a_collection_changes_no_recorded_display() {
 /// ANSWERS; at least LEAST steps run.
 fn replay(probe: &str, answers: &str, least: usize) { replay_stressed(probe, answers, least, 0) }
 
+/// A step runs its commands, then the runner paints and reads the result.
+fn step(s: &mut Session, line: &str) -> (String, Option<Vec<String>>) {
+    let line = if line.starts_with("(defun pv-step ") { "(defun pv-step (cmds) (pv-run cmds) 'pv-paint)" } else { line };
+    let printed = eval(s, line);
+    if printed != "pv-paint" { return (printed, None); }
+    let (mut outside, shown) = s.paint();
+    if !shown && eval(s, "(window-minibuffer-p)") == "nil" { outside.push("the selected window shows no cursor".into()); }
+    (eval(s, "(pv-state)"), Some(outside))
+}
+
+const NUMBERS: &str = "(setq-local display-line-numbers t)";
+
+/// These fixtures show 120 lines with a fringe. Three digits and a space
+/// take four columns. With those columns in a margin, all motion, including
+/// scrolling by the text width and starting on a wrap, must be identical.
+fn margin_step(s: &mut Session, line: &str) -> String {
+    if !line.contains(NUMBERS) { return step(s, line).0; }
+    let setup = line.replace(NUMBERS, "(setq-local display-line-numbers nil)");
+    step(s, &setup.replace("(pv-step nil)", "(dolist (w (window-list)) (set-window-margins w 4)) (pv-step nil)")).0
+}
+
 /// `replay` collecting at every `STRESS`th Lisp entry.
 fn replay_stressed(probe: &str, answers: &str, least: usize, stress: u32) {
     assert_eq!(forms(probe).count(), forms(answers).count(), "the .gnu answers are stale: rerun child_frames_oracle.py --probe");
@@ -156,32 +178,33 @@ fn replay_stressed(probe: &str, answers: &str, least: usize, stress: u32) {
     if stress != 0 { s.vm.set_gc_stress(stress); }
     let (mut sequence, mut prev, mut mismatches, mut invariant, mut steps) = ("", "", vec![], vec![], 0);
     let mut gnu = forms(answers);
+    let mut margin = probe.contains(NUMBERS).then(session);
+    let mut numbered = false;
     for line in probe.lines().filter(|line| !line.is_empty()) {
         if let Some(name) = line.strip_prefix(";; ").filter(|name| !name.contains(' ')) { sequence = name; prev = ""; continue; }
         if line.starts_with(';') { continue; }
         let expected = gnu.next().unwrap();
-        let printed = gui_probe::printed(&mut s.vm, line);
-        if line.starts_with("(defun pv-step ") {
-            // Here a step runs its commands; the runner paints, then reads.
-            gui_probe::printed(&mut s.vm, "(defun pv-step (cmds) (pv-run cmds) 'pv-paint)");
-        }
-        let actual = if printed == "pv-paint" {
+        if line.contains("(pv-begin '") || line.contains("(rp-begin '") { numbered = line.contains(NUMBERS); }
+        let (actual, paint) = step(&mut s, line);
+        if let Some(outside) = &paint {
             steps += 1;
-            let (outside, shown) = s.paint();
-            invariant.extend(outside.into_iter().map(|o| format!("{sequence} {line}: {o}")));
-            if !shown && gui_probe::printed(&mut s.vm, "(window-minibuffer-p)") == "nil" {
-                invariant.push(format!("{sequence} {line}: the selected window shows no cursor"));
-            }
-            gui_probe::printed(&mut s.vm, "(pv-state)")
-        } else {
-            printed
-        };
+            invariant.extend(outside.iter().map(|o| format!("{sequence} {line}: {o}")));
+        }
+        let control = margin.as_mut().map(|s| margin_step(s, line));
+        if numbered && paint.is_some() {
+            assert_eq!(actual, control.unwrap(), "{sequence} {line}, with numbers and with a margin");
+        }
         // Wide characters' widths are the fonts'; near-move one-rule / fractional-height recenter steps are accepted divergences.
         let exotic = sequence.starts_with("wide-") || EXOTIC.contains(&sequence) || EXOTIC_STEPS.contains(&(sequence, line))
             || sequence.contains("-0-") || sequence.contains("-5-")
             || line.contains("(rp-shrink 0.8) (rp-recenter nil)") || prev.contains("(rp-shrink 0.8) (rp-recenter nil)");
         let expected = if sequence == OWN_RULE.0 { OWN_RULE.1 } else { expected };
-        if !exotic && !same_but_fringe_cursors(expected, &actual) { mismatches.push(format!("{sequence} {line}\n  Wanted {expected}\n  Romacs {actual}")); }
+        let agrees = if numbered && paint.is_some() {
+            // The recording includes numbers in the width. Point and
+            // height still agree. Scroll and start use the control above.
+            numbered_windows(expected, 4) == numbered_windows(&actual, 0)
+        } else { same_but_fringe_cursors(expected, &actual) };
+        if !exotic && !agrees { mismatches.push(format!("{sequence} {line}\n  Wanted {expected}\n  Romacs {actual}")); }
         prev = line;
     }
     assert!(steps > least, "{steps} steps");
@@ -189,6 +212,14 @@ fn replay_stressed(probe: &str, answers: &str, least: usize, stress: u32) {
         invariant.len(), invariant.join("\n"), mismatches.len(), mismatches.join("\n"));
 }
 
+
+/// Point, text width and height in each (hscroll start point width height).
+fn numbered_windows(state: &str, included: u32) -> Vec<(u32, u32, u32)> {
+    state.strip_prefix("((").unwrap().strip_suffix("))").unwrap().split(") (").map(|window| {
+        let mut fields = window.split_whitespace().skip(2).map(|field| field.parse::<u32>().unwrap());
+        (fields.next().unwrap(), fields.next().unwrap() - included, fields.next().unwrap())
+    }).collect()
+}
 
 /// The sequence of `pre_redisplay.el` whose steps follow Romacs's own rule,
 /// and the answer to each. GNU puts one handler round the whole hook, so a

@@ -5932,43 +5932,19 @@ This variable is overridden by any `line-prefix' text or overlay
 property.
 
 To add a prefix to continuation lines, use `wrap-prefix'.Vdisplay-line-numbers
-Non-nil means display line numbers.
-
-If the value is t, display the absolute number of each line of a buffer
-shown in a window.  Absolute line numbers count from the beginning of
-the current narrowing, or from buffer beginning.  The variable
-`display-line-numbers-offset', if non-zero, is a signed offset added
-to each absolute line number; it also forces line numbers to be counted
-from the beginning of the buffer, as if `display-line-numbers-widen'
-were non-nil.  It has no effect when line numbers are not absolute.
-
-If the value is `relative', display for each line not containing the
-window's point its relative number instead, i.e. the number of the line
-relative to the line showing the window's point.
-
-In either case, line numbers are displayed at the beginning of each
-non-continuation line that displays buffer text, i.e. after each newline
-character that comes from the buffer.  The value `visual' is like
-`relative' but counts screen lines instead of buffer lines.  In practice
-this means that continuation lines count as well when calculating the
-relative number of a line.
-
-Lisp programs can disable display of a line number of a particular
-buffer line by putting the `display-line-numbers-disable' text property
-or overlay property on the first visible character of that line.Vdisplay-line-numbers-width
+Show line numbers beside the window's text.
+With t, count absolute lines from the start of the accessible buffer.
+With `visual', count rows from point.  With `relative', count rows
+unless `line-move-visual' is nil or `goal-column' is set, in which
+case count visible buffer lines.Vdisplay-line-numbers-width
 Minimum width of space reserved for line number display.
 A positive number means reserve that many columns for line numbers,
 even if the actual number needs less space.
-The default value of nil means compute the space dynamically.
+The default is at least three digits, enough for the last accessible line.
 Any other value is treated as nil.Vdisplay-line-numbers-current-absolute
 Non-nil means display absolute number of current line.
 This variable has effect only when `display-line-numbers' is
-either `relative' or `visual'.Vdisplay-line-numbers-widen
-Non-nil means display line numbers disregarding any narrowing.Vdisplay-line-numbers-offset
-A signed integer added to each absolute line number.
-When this variable is non-zero, line numbers are always counted from
-the beginning of the buffer even if `display-line-numbers-widen' is nil.
-It has no effect when set to 0, or when line numbers are not absolute.Vdisplay-fill-column-indicator
+either `relative' or `visual'.Vdisplay-fill-column-indicator
 Non-nil means display the fill column indicator.
 If you set this non-nil, make sure `display-fill-column-indicator-character'
 is also non-nil.
@@ -5981,15 +5957,7 @@ See Info node `Displaying Boundaries' for details.Vdisplay-fill-column-indicato
 Character to draw the indicator when `display-fill-column-indicator' is non-nil.
 A good candidate is U+2502, and an alternative is (ascii 124) if the
 font of `fill-column-indicator' face does not support Unicode characters.
-See Info node `Displaying Boundaries' for details.Vdisplay-line-numbers-major-tick
-If an integer N > 0, highlight line number of every Nth line.
-The line number is shown with the `line-number-major-tick' face.
-Otherwise, no special highlighting is done every Nth line.
-Note that major ticks take precedence over minor ticks.Vdisplay-line-numbers-minor-tick
-If an integer N > 0, highlight line number of every Nth line.
-The line number is shown with the `line-number-minor-tick' face.
-Otherwise, no special highlighting is done every Nth line.
-Note that major ticks take precedence over minor ticks.Vinhibit-eval-during-redisplay
+See Info node `Displaying Boundaries' for details.Vinhibit-eval-during-redisplay
 Non-nil means don't eval Lisp during redisplay.Vinhibit-free-realized-faces
 Non-nil means don't free realized faces.  Internal use only.Vinhibit-bidi-mirroring
 Non-nil means don't mirror characters even when bidi context requires that.
@@ -13658,16 +13626,9 @@ Pass the buffer's (point-max) as TO, to limit the scan to the end of the
 visible section of the buffer, and pass LINE and COL as TOPOS.
 
 (fn FROM FROMPOS TO TOPOS WIDTH OFFSETS WINDOW)Fline-number-display-width
-Return the width used for displaying line numbers in the selected window.
-If optional argument PIXELWISE is the symbol `columns', return the width
-in units of the frame's canonical character width.  In this case, the
-value is a float.
-If optional argument PIXELWISE is t or any other non-nil value, return
-the width as an integer number of pixels.
-Otherwise return the value as an integer number of columns of the face
-used to display line numbers, `line-number'.  Note that in the latter
-case, the value doesn't include the 2 columns used for padding the
-numbers on display.
+Return zero.  Line numbers take no columns from the text.
+Popups positioned from a text coordinate should not subtract a gutter.
+If PIXELWISE is `columns', return a float, otherwise an integer.
 
 (fn &optional PIXELWISE)Fvertical-motion
 Move point to start of the screen line LINES lines down.

@@ -27,8 +27,8 @@ pub struct WindowEnd {
 }
 
 /// Where a query's goal x counts from: the text area's left edge
-/// (line numbers included, as a pointer coordinate) or the text's left
-/// edge (after any line-number gutter, as `vertical-motion`'s COLS).
+/// (as a pointer coordinate) or the text's left
+/// edge (inside any box, as `vertical-motion`'s COLS).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Goal {
     Window(f32),
@@ -50,7 +50,7 @@ pub enum RowCoverage {
 /// which a truncated row keeps inside the text area (`set_cursor_from_row`
 /// puts it on the glyph past the row's last position); `LINE_X`, where point
 /// is on its line laid out unscrolled and infinitely wide, from the
-/// line's start; GUTTER, what stands before the text; whether
+/// line's start; LEFT and RIGHT, the room a box keeps beside the text; whether
 /// the row is TRUNCATED on the LEFT (scrolled) or RIGHT; and whether point
 /// is `AT_EOL`, on its line's newline or the text's end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, romacs_snapshot::Snapshot)]
@@ -60,8 +60,7 @@ pub struct PointPlace {
     pub rtl_width: Option<f32>,
     pub x: f32,
     pub line_x: f32,
-    pub gutter: f32,
-    /// The room a box keeps right of the line.
+    pub left: f32,
     pub right: f32,
     pub truncated_left: bool,
     pub truncated_right: bool,
