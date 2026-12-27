@@ -96,11 +96,15 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
       (and (>= (- (float-time) moved-at) romacs-agent-board-still-seconds)
            (not (romacs-agent-board--picking-p)))))
 
+(defun romacs-agent-board--turn-finished-p (summary)
+  "Whether SUMMARY has a result for the latest prompt."
+  (and summary (not (romacs-agent-summary-cancelled summary))
+       (>= (or (romacs-agent-summary-done-seq summary) 0)
+           (max 1 (or (romacs-agent-summary-input-seq summary) 0)))))
+
 (defun romacs-agent-board--result (summary)
   "The result of SUMMARY's latest prompt, if it ended and belongs to the user."
-  (when (and summary (not (romacs-agent-summary-parent summary)) (not (romacs-agent-summary-cancelled summary))
-             (>= (or (romacs-agent-summary-done-seq summary) 0)
-                 (max 1 (or (romacs-agent-summary-input-seq summary) 0))))
+  (when (and (romacs-agent-board--turn-finished-p summary) (not (romacs-agent-summary-parent summary)))
     (if (romacs-agent-summary-failed summary) 'failed 'completed)))
 
 (defun romacs-agent-board--handoff (row)

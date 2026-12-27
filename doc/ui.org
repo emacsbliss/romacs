@@ -1374,19 +1374,21 @@ list's banner and the mail home.
   a list's empty text: the agents board's "All settled" carries it.  The
   board gives every selectable entry two lines.  A session's mark and
   title sit opposite its time.  A solid dot marks work and a hollow one
-  marks rest.  Requests and failures have the project at the right of the
-  second line.  Hovering shows both parts in full.  Other rows show the
-  model and, where no heading names it, the project.  The activity or
-  =review= for an unread result sits at the right.  The footer shows
-  =ctx= and the context percentage when the key hints leave room.
-  =Needs you= counts
-  all sessions awaiting a response, another prompt or settlement.  This
+  marks rest.  In =Needs you= the project sits at the right of the second
+  line, opposite the request, failure or model.  An unread result shows
+  =review= beside the model.  Hovering reveals shortened text.  Project
+  groups show activity at the right.  The footer shows =ctx= and the
+  context percentage when the key hints leave room.
+  =Needs you= counts all sessions awaiting a response, another prompt
+  or settlement.  This
   includes requests, failures, sessions that never started and finished
   sessions.  Reading a result dims it and leaves it in place.  A thread
   finishing on the board stays in its project for two seconds in case it
   resumes automatically.  Questions, approvals and failures show at once
-  on warning and error surfaces.  Folded, =Needs you= repeats the header
-  count and each project lists its working, limited and finished totals.
+  on warning and error surfaces.  Folded, =Needs you= breaks the total
+  into waiting, failed and ready sessions.  Both read and unread results
+  are ready.  Folded projects distinguish idle sessions awaiting a first
+  prompt from workers whose turns are done.
   Quiet titles dim and use a lighter weight on light backgrounds.
   Only the selected row has an outline.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,

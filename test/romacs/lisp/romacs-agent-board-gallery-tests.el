@@ -69,6 +69,8 @@ WIDTH columns wide."
     (let ((row (romacs-list-row)))
       (setf (romacs-agent-summary-ask (plist-get row :summary)) '("r" "Bash"))
       (should (string-match-p "^ +Bash  +a-project" (cadr (romacs-agent-board-gallery-tests--lines row)))))
+    (romacs-list-goto "done")
+    (should (string-match-p "opus-5-6 · review  +romacs$" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))
     (romacs-list-goto "tool-long")
     (should (string-search "instances" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))))
 
@@ -179,8 +181,8 @@ WIDTH columns wide."
                    when (eq (plist-get row :kind) 'section) collect (cons (plist-get row :section) 'closed)))
     (draw 32)
     (should (string-search "10 need you" header-line-format))
-    (should (equal (string-trim (cadr (romacs-agent-board-gallery-tests--lines (car (romacs-list-shown-rows)))))
-                   "10 need you"))
+    (let ((note (cadr (romacs-agent-board-gallery-tests--lines (car (romacs-list-shown-rows))))))
+      (should (string-match-p "5 waiting .*2 failed .*3 ready" note)))
     (dolist (row (romacs-list-shown-rows))
       (let ((lines (romacs-agent-board-gallery-tests--lines row)))
         ;; A box of the size a thread has.
