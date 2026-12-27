@@ -98,6 +98,18 @@ assert api['unowned'](root, api['test_files'](root)) == []
                 self.assertEqual((row.ok, row.tests, row.why), (ok, tests, why), row.tail)
                 self.assertEqual(python_tests.totals([row]), (tests, failed, [f'{path}: {why}'] if why else []))
 
+    def test_background_launch_does_not_disable_interrupts_in_test_programs(self):
+        self.write('test_interrupt.py', """
+import signal, subprocess, unittest
+class Interrupted(unittest.TestCase):
+    def test_ctrl_c(self):
+        child = subprocess.run(['sh', '-c', 'kill -INT $$'])
+        self.assertEqual(child.returncode, -signal.SIGINT)
+""")
+        subprocess.run(['sh', '-c', 'trap "" INT; exec "$@"', 'sh',
+                        sys.executable, '-B', python_tests.__file__, 'test_interrupt.py'],
+                       cwd=self.root, check=True)
+
     def test_a_name_no_module_can_have_is_tested_too(self):
         self.write('tools/test-it.py', 'import unittest\nclass T(unittest.TestCase):\n    def test_x(self): pass\n')
         self.assertTrue(python_tests.measure(self.root, 'tools/test-it.py').ok)

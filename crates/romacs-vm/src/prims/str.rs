@@ -95,7 +95,7 @@ fn widen_bytes_chunked(cx: &mut Leaf<'_>, value: Value, chars: usize, part: usiz
     Ok((crate::data::StrBytes::from_vec(out), ascii))
 }
 
-fn widen_string(cx: &mut Leaf<'_>, value: Value) -> Out {
+pub(super) fn widen_string(cx: &mut Leaf<'_>, value: Value) -> Out {
     // Bytes converted between two polls; a string of one part never polls.
     const PART: usize = 1 << 14;
     let view = cx.string_ref(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
