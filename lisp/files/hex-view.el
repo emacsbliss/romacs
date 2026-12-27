@@ -28,8 +28,9 @@
 
 (defvar-local hex-view--origin nil "Where the bytes come from: (file . NAME) or (bytes . STRING).")
 (defvar-local hex-view--search nil
-  "The last search, (NEEDLE . OFFSET), what it found or nil, until the bytes
-are read anew or point is sent elsewhere: one that waits goes on while it is this very cons.")
+  "The last search, (NEEDLE . OFFSET), OFFSET what it found or nil, until the
+bytes are read anew or point is sent elsewhere.  One that waits goes on while
+it is this very cons.")
 (defvar hex-view--history nil "What was searched for.")
 
 ;;;; Bytes
