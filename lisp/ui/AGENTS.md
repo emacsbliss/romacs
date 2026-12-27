@@ -30,8 +30,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
 - Theme face roles only (zero raw hex), live key hints; derived faces update on
   `romacs-chrome-faces-functions` and floor contrast against their own realized
   background (`romacs-color-legible`, `romacs-theme-roles-floors`).
-- Rules are `(space ... :rule STYLE)` stretches in a foreground-only face;
-  animated kinds anchor on a real character the kit inserted, never a stretch.
+- Rules are `(space ... :rule STYLE)` stretches in a foreground-only face.
 - A box behind text is one `romacs-block`, which `romacs-ui-card.el` alone writes. A page's text is the same whatever windows show it.
 - A click in a layer runs only its own bindings (`doc/ui.org`, "The mouse on layers").
 - `romacs-layer-glass` nil falls back to a 1px child frame (single-line

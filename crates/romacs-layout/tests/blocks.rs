@@ -237,12 +237,12 @@ fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
     }
 }
 
-/// An Org rule is one placeholder with a hairline as wide as the text.
+/// An Org rule is one placeholder with a hairline many columns wide.
 /// Defect: light took it for a dot and lit a disc as large as the window.
 #[test]
 fn a_rule_is_lit_along_its_row() {
     let (line, column) = romacs_layout::frame_metrics(&faces()[0]).unwrap();
-    let across = 20 * column;
+    let across = 10 * column;
     let rule = Stretch { byte: 0, width: StretchWidth::Width { width: i64::from(across), zero_ok: true }, tree: None, rule: Some(RuleStyle::Hairline) };
     let (frame, _) = lay_out(&mut LayoutEngine::new().unwrap(), &WindowSnapshot { stretches: vec![rule], ..window(" \n", 4, vec![light(0..1)]) });
     assert_eq!(frame.glows.lights.iter().map(|light| light.bounds).collect::<Vec<_>>(), [Rect::new(0.0, 0.0, support::px(across), support::px(line))]);

@@ -8,7 +8,7 @@
 ;; laid out together in foldable sections, so one look across themes
 ;; judges the whole visual language: the animated mark, rules in every
 ;; style, pills, chips, the hue wheel, a key-value block, cards,
-;; beacons, sweeps and a flash.
+;; beacons and a flash.
 
 ;;; Code:
 
