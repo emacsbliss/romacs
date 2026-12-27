@@ -102,5 +102,13 @@ group or outside of one."
             (dotimes (_ 2) (romacs-complete--update) (setq romacs-complete--input nil))
             (should (equal (cons query (append romacs-complete--candidates nil)) (cons query offered)))))))))
 
+;; Red when a key that is offered is not in the colour it has once typed, or what it
+;; takes stands elsewhere as others come into view.
+(ert-deftest romacs-mail-find-offers-keys-as-they-are-typed ()
+  (cl-flet ((rows (keys) (romacs-mail-find--rows keys nil "")))
+    (let ((all (rows (mapcar #'car romacs-mail-find--keywords))))
+      (dolist (row all) (should (eq (get-text-property 0 'face (car row)) 'romacs-ui-accent)))
+      (should (equal (rows '("from:" "to:")) (take 2 all))))))
+
 (provide 'romacs-mail-find-tests)
 ;;; romacs-mail-find-tests.el ends here
