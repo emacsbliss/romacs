@@ -261,6 +261,27 @@ they show."
           (romacs-agent-log-fit-tests--zoom 0)
           (should (= (romacs-agent-log-fit-tests--worker "Choose" 11 "Asks you") normal)))))))
 
+(ert-deftest romacs-agent-log-fit-zoom-completed-threads ()
+  "At 100 columns the rule leaves room for all done and its gap through zoom and reset."
+  (romacs-agent-log-fit-tests--with 100
+    (let ((cell 11) (row '(:id "a" :key settled :inactive completed :ended 5)))
+      (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 11))
+                ((symbol-function 'frame-char-height) (lambda (&rest _) 27))
+                ((symbol-function 'default-font-width) (lambda () cell)))
+        (romacs-agent-log-fit-to width)
+        (romacs-agent-log--separator t)
+        (draw :type 'input :text "Look into the redraw")
+        (setf (romacs-agent-round-at session) 1
+              (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) (list row)))
+        (romacs-agent-log--activity-refresh)
+        (pcase-dolist (`(,step ,pixels ,offset) '((2 15 (9 15)) (-2 8 (9 8)) (0 11 9)))
+          (setq cell pixels)
+          (romacs-agent-log-fit-tests--zoom step)
+          (goto-char (car (romacs-agent-log-activity-bounds)))
+          (search-forward "all done" romacs-agent-log--divider)
+          (should (equal (get-text-property (- (match-beginning 0) 2) 'display)
+                         `(space :align-to (- right ,offset) :rule hairline))))))))
+
 (ert-deftest romacs-agent-log-fit-zoom-after-split ()
   "Scaling a split chat changes its available columns without a window resize."
   (romacs-agent-log-fit-tests--with 53

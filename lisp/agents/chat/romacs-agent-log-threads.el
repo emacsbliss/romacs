@@ -177,7 +177,8 @@ where both can keep their minimum width."
 For a round menu, allow MENU-WIDTH columns for the whole line."
   (let* ((label (concat (propertize title 'face (if separate 'romacs-ui-muted 'romacs-ui-section-heading))
                         " " (romacs-ui-tag (number-to-string count) :look 'muted)))
-         (rule (and separate (concat " " (romacs-ui-rule :align-to 'right :meta meta))))
+         (rule (and separate (concat " " (romacs-ui-rule :align-to 'right :meta meta
+                                                         :unit (romacs-agent-log-threads--distance 1)))))
          (room (if (and menu-width rule)
                    (- menu-width romacs-agent-log-threads--title-column (string-width rule))
                  menu-width)))
