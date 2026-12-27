@@ -72,6 +72,9 @@ otherwise if BEG is non-nil and END is nil, consider only
 diagnostics at BEG."
   (romacs-problems beg end))
 
+(defalias 'flymake--project-diagnostics #'romacs-problems-project-diagnostics)
+(defalias 'flymake--lookup-type-property #'romacs-problems--type-property)
+(defalias 'flymake--severity #'romacs-problems--severity)
 (defalias 'flymake-diagnostic-type #'romacs-problem-type)
 (defalias 'flymake-diagnostic-backend #'romacs-problem-source)
 (defalias 'flymake-diagnostic-origin #'romacs-problem-origin)
@@ -82,12 +85,10 @@ diagnostics at BEG."
 (defalias 'flymake-diagnostic-end #'romacs-problem-end)
 (defalias 'flymake-diagnostic-buffer #'romacs-problem-locus)
 (defalias 'flymake-diagnostic-text #'romacs-problems-diagnostic-text)
-
 (defalias 'flymake-diagnostic-oneliner #'romacs-problems-diagnostic-oneliner)
 (defalias 'flymake-eldoc-function #'romacs-problems-eldoc)
 (make-obsolete 'flymake-diagnostic-oneliner
-               "use `flymake-diagnostic-text' instead."
-               "Flymake package version 1.4.0")
+               "use `flymake-diagnostic-text' instead." "Flymake package version 1.4.0")
 
 ;;;###autoload
 (defun flymake-diag-region (buffer line &optional col)

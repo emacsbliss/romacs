@@ -30,5 +30,18 @@
         (should (equal (romacs-problems-project-diagnostics project)
                        (list local first second last)))))))
 
+(ert-deftest flymake-project-diagnostics-for-eca-and-consult ()
+  "ECA can collect a project problem and Consult can label and rank it."
+  (let* ((root (expand-file-name "flymake-eca/" temporary-file-directory))
+         (file (expand-file-name "main.c" root))
+         (project (cons 'transient root))
+         (problem (flymake-make-diagnostic file '(1 . 0) nil :warning "unused"))
+         (flymake-list-only-diagnostics (list (list file problem)))
+         (found (car (flymake--project-diagnostics project)))
+         (type (flymake-diagnostic-type found)))
+    (should (eq problem found))
+    (should (equal (flymake--lookup-type-property type 'flymake-type-name) "warning"))
+    (should (= (flymake--severity type) (warning-numeric-level :warning)))))
+
 (provide 'flymake-project-tests)
 ;;; flymake-project-tests.el ends here
