@@ -323,7 +323,9 @@ Under a drawer it replaces nothing: the page shows those rows itself."
 (defun romacs-sides--faded (room)
   "Let the sides have ROOM, of `romacs-sides--fading', back."
   (setq romacs-sides--fading (delq room romacs-sides--fading))
-  (romacs-sides--queue-all))
+  (romacs-sides--queue-all)
+  ;; A timer is outside redisplay already.  A page left waiting would refuse a click.
+  (romacs-sides--flush))
 
 (defun romacs-sides--drawer-deleted (frame)
   "FRAME dies.  One hidden before left its room when it hid."

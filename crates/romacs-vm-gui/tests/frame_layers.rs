@@ -461,11 +461,11 @@ fn a_click_beside_a_closing_drawer_counts_unless_the_page_changed() {
               (window-point W)))").unwrap();
         for gone in ["(romacs-popup-dismiss \"fl-menu\")", "(kill-buffer \"fl-menu\")"] {
             assert_eq!(printed(vm, &format!("(progn (fl-drawer 'right) {gone} (fl-click #'ignore))")), "11", "{gone}");
-            // The fade ends between the press and the release.
-            assert_eq!(printed(vm, "(list (length romacs-sides--fading) (fl-click #'fl-sides) romacs-sides--fading)"), "(1 11 nil)", "{gone}");
+            // The fade ends between the press and the release, and no other timer runs.
+            assert_eq!(printed(vm, "(list (length romacs-sides--fading) (fl-click (lambda () (mapc #'timer-event-handler (fl-ends)))) romacs-sides--fading)"), "(1 11 nil)", "{gone}");
             assert_eq!(printed(vm, "(fl-click (lambda () (with-current-buffer \"page\" (romacs-sides-refresh))))"), "5", "{gone}");
-            assert_eq!(printed(vm, "(fl-click (lambda () (setq fl-places (vconcat fl-places [(\"Three\" . 13)]))
-                (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t)))"), "5", "{gone}");
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'right) {gone} (fl-click (lambda () (setq fl-places (vconcat fl-places [(\"Three\" . 13)]))
+                (with-current-buffer \"page\" (romacs-sides-refresh)) (mapc #'timer-event-handler (fl-ends)))))")), "5", "{gone}");
         }
     });
 }
