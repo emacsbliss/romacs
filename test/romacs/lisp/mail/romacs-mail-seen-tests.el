@@ -269,6 +269,24 @@ menu too; the way back is the row above."
     (should-not (romacs-mail-place-tests--type "d"))
     (should (equal (list one) (romacs-mail-identity-tests--tagged "deleted")))))
 
+(ert-deftest romacs-mail-seen-step-past-a-folded-message ()
+  "Each folded header is a separate stop, even beside other folded headers."
+  (romacs-mail-identity-tests--with
+      (append romacs-mail-identity-tests--mine
+              '(("102" "third" "Re: Plans" "In-Reply-To: <reply@example.org>")
+                ("103" "last" "Re: Plans" "In-Reply-To: <third@example.org>")))
+    (let ((viewer (romacs-mail-identity-tests--open "subject:plans")))
+      (romacs-mail-place-tests--go "reply")
+      (pcase-dolist (`(,key ,mail) '(("n" "third") ("p" "reply") ("a" "third") ("x" "last")))
+        (should-not (romacs-mail-place-tests--type key))
+        (should (equal mail (romacs-mail-place-tests--here))))
+      (should (equal '("reply" "third") (romacs-mail-identity-tests--tagged "archived")))
+      (should-not (romacs-mail-place-tests--type "a"))
+      (should (eq (window-buffer) viewer))
+      (should (equal '("last" "reply" "third") (romacs-mail-identity-tests--tagged "archived")))
+      (should-not (romacs-mail-place-tests--type "x"))
+      (should-not (eq (window-buffer) viewer)))))
+
 ;;; Filters
 
 (ert-deftest romacs-mail-seen-viewer-keeps-its-place-among-unread-replies ()
