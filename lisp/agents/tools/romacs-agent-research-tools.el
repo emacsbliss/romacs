@@ -69,7 +69,7 @@ independent result. Cite evidence and use supersedes to correct obsolete conclus
   "Search your session's project journal, newest first. Match query literally in text or evidence, \
 ignoring case, or browse with an empty query. Pass cursor for the next page, history true to include \
 superseded entries. Current hits can match an earlier version (matchedId). Read either id with \
-romacs_research_read. Search [[id:ID]] for references."
+romacs_research_read. Search the full bare ID for references, including labelled links."
   '(("query" . "string") ("cursor" . "string") ("history" . "boolean")) '("query")
   #'romacs-agent-research-tools--search (romacs-mcp--object "readOnlyHint" t))
 
