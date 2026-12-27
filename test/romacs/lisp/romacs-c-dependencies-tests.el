@@ -7,6 +7,8 @@
 
 (require 'ert)
 
+(declare-function hide-ifdefs "hideif" (&optional start end nomsg))
+
 (defvar generic-extras-enable-list '(rul-generic-mode))
 
 (ert-deftest romacs-c-syntax-without-cc-mode ()

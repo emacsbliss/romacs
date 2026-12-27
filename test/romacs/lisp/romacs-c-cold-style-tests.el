@@ -8,10 +8,13 @@
 (require 'ert)
 (require 'ert-x)
 
+(defvar c-ts-indent-offset)
+(defvar c-basic-offset)
+
 (ert-deftest romacs-c-cold-style-from-dir-locals ()
   "A void local offset must not break safe style evaluation on first visit."
   (should-not (featurep 'cc-vars))
-  (ert-with-temp-directory dir
+  (ert-with-temp-directory dir :suffix "-c-style"
     (with-temp-file (expand-file-name ".dir-locals.el" dir)
       (insert "((c-mode . ((eval . (c-set-style \"linux\")))))\n"))
     (let ((file (expand-file-name "sample.c" dir)))

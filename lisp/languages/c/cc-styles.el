@@ -639,8 +639,8 @@ CC Mode by making sure the proper entries are present on
     (unless (assoc "user" c-style-alist)
       (let (uservars)
 	(dolist (var c-style-variables)
-	  ;; Tree-sitter can localize an offset before cc-vars defines it.
-	  (let ((val (if (boundp var) (symbol-value var) (default-value var))))
+	  ;; The user style is shared, even when the first buffer has locals.
+	  (let ((val (default-value var)))
 	    (when (if (eq var 'c-offsets-alist) val (not (eq val 'set-from-style)))
 	      (push (cons var val) uservars))))
 	(c-add-style "user" uservars)))
