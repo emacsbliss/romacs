@@ -320,8 +320,21 @@
                    (should (equal (picture) before))))))
            (setq high 1000)
            (let ((low (picture)))
-             (setq high 1200)
+             (setq high 1300)
              (should-not (equal (picture) low)))))))))
+
+;; Defect: the panorama gone, or the styles out of sight, as they open in a low window.
+(ert-deftest romacs-landing-scrolls-by-what-the-styles-need ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (cl-flet ((scrolled () (list (window-start) (window-vscroll nil t))))
+       (romacs-landing--draw)
+       (romacs-landing-key-style)
+       (let ((over (- (cdr (window-text-pixel-size nil (point-min) romacs-landing--end)) (window-body-height nil t))))
+         (should (> over 0))
+         (should (equal (scrolled) (list (point-min) over))))
+       (romacs-landing-key-style)
+       (should (equal (scrolled) (list (point-min) 0)))))))
 
 ;; Defect: a key cut off with the end of a long name.
 (ert-deftest romacs-landing-keeps-the-key-of-a-long-name-whole ()

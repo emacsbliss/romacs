@@ -236,13 +236,13 @@ BELOW over what is under it."
     (romacs-page-section key nil 'chips
       (list (romacs-page-item key (if (or air below) (romacs-ui-block text :pad (list 0 (or air 0) 0 (or below 0))) text) :action nil)))))
 
-(defun romacs-landing--illustration (room air tall)
+(defun romacs-landing--illustration (room air whole)
   "The static panorama for ROOM pixels, or a text title without images.
-AIR pixels are over it.  A page that is not TALL has one a fifth lower."
-  (let ((file (expand-file-name (if tall "images/romacs-landing.png" "images/romacs-landing-low.png") data-directory)))
+AIR pixels are over it.  One that is not WHOLE is a fifth lower."
+  (let ((file (expand-file-name (if whole "images/romacs-landing.png" "images/romacs-landing-low.png") data-directory)))
     (if-let* (((display-images-p)) ((file-readable-p file))
               (image (create-image file 'png nil :scale 1 :width room
-                                   :height (max 1 (round (* room (if tall 170 136)) 540)) :ascent 'center)))
+                                   :height (max 1 (round (* room (if whole 170 136)) 540)) :ascent 'center)))
         (romacs-landing--line 'art (propertize " " 'display image) nil air)
       (romacs-landing--line 'art "ROMACS" 'romacs-landing-headline air))))
 
@@ -267,8 +267,8 @@ AIR pixels are over it.  A page that is not TALL has one a fifth lower."
     (hybrid "Hybrid" romacs-landing-use-hybrid)))
 
 (defun romacs-landing--scroll (window)
-  "Scroll WINDOW from the top of the page by no more pixels than its last line
-needs, if that is one of styles: a scroll by lines would take the panorama away."
+  "Scroll WINDOW from the top of the page by the pixels that the page with the
+styles is higher than it: a scroll by lines would take all of the panorama away."
   (let ((over (if romacs-landing--show-styles
                   (- (cdr (window-text-pixel-size window (point-min) (or romacs-landing--end (point-max)))) (window-body-height window t))
                 0)))
@@ -295,7 +295,7 @@ needs, if that is one of styles: a scroll by lines would take the panorama away.
 
 (defun romacs-landing--tall-p (height)
   "Whether windows HEIGHT pixels high have room for the page with its lines
-spaced and the whole panorama.  What the page shows has no part in it."
+spaced.  What the page shows has no part in it."
   (>= height (romacs-ui-zoomed 1140)))
 
 (defun romacs-landing--sections (room height)
@@ -304,9 +304,11 @@ spaced and the whole panorama.  What the page shows has no part in it."
          ;; A heading is nearer to what it is of than to what is over it.
          (apart (max (romacs-ui-space 'xl) (* 2 (romacs-ui-chip-gap))))
          (wide (>= room (* 83 (max 1 (string-pixel-width "M" (current-buffer))))))
+         ;; A narrow page has more rows, and so room for the whole panorama later.
+         (whole (and tall (or wide (>= height (romacs-ui-zoomed 1210)))))
          (apps (append romacs-landing--apps romacs-landing--pins))
          (across (romacs-landing--across room (append apps romacs-landing--tools))))
-    (list (romacs-landing--illustration room air tall)
+    (list (romacs-landing--illustration room air whole)
           (romacs-landing--line 'title "Think of Romacs as the computer."
                                 'romacs-landing-headline (romacs-ui-space 'l))
           (romacs-landing--line 'intro
