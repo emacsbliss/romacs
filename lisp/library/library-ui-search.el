@@ -36,8 +36,13 @@ nothing where one of that stands already."
   (cdr library-ui-search--asked))
 
 (defun library-ui-search--prefix-p (raw)
-  "Whether RAW is an unfinished field prefix among the last asked candidates."
-  (let ((entry (assoc raw (nth 3 library-ui-search--asked))))
+  "Whether RAW is an unfinished field prefix for the current input."
+  (let* ((candidates
+          (if (minibufferp)
+              (nth 2 (library-ui-search--ask (minibuffer-contents-no-properties)
+                                             (max 0 (- (point) (minibuffer-prompt-end)))))
+            (nth 3 library-ui-search--asked)))
+         (entry (assoc raw candidates)))
     (and entry (null (cadr entry)))))
 
 (defun library-ui-search--table (string _pred action)

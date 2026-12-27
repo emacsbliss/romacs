@@ -1848,5 +1848,49 @@ into field prefixes, respects delimiters and quoting, and matches single-match
                        ("\"hello\"ty" 9 ("\"hello\"type:" . 12))))
         (should (equal (library-ui-search--try text #'library-ui-search--table nil at) expected))))))
 
+;; Defect: a nested search overwrites the global `library-ui-search--asked'
+;; cache so returning to the outer search misclassifies a field prefix on RET.
+(ert-deftest library-ui-search-prefix-drill-survives-nested-search ()
+  (library-ui-tests--with '(("demo:book" "Book One" :type book :source "Shelf")
+                            ("demo:series" "Show One" :type series :source "Shelf"))
+    (let ((enable-recursive-minibuffers t) (two (split-window-below)) (after-drill nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+            (romacs-complete-mode 1)
+            (minibuffer-with-setup-hook
+                (:append (lambda ()
+                           (local-set-key [f5] (lambda () (interactive) (romacs-complete--update)))
+                           (local-set-key [f6] (lambda () (interactive)
+                                                 (with-selected-window two
+                                                   (library-ui-tests--keys "/ type:b <f5> C-g"))))
+                           (local-set-key [f7] (lambda () (interactive)
+                                                 (setq after-drill (library-ui-tests--search-snapshot))))))
+              (library-ui-tests--keys "/ ty <f5> <f6> <down> RET <f7> se <down> RET C-g")))
+        (romacs-complete-mode -1))
+      (should (equal (take 2 after-drill) '("type:" 5)))
+      (should (member "series" (nth 2 after-drill)))
+      (should (equal (library-ui--screen-text library-ui--now) "type:series")))))
+
+;; Defect: completing a value whose spelling matches a field prefix (e.g. a
+;; source named `type:') leaves `romacs-complete--lock-candidate' locked on the
+;; next field list so RET drills into `type:' instead of submitting the query.
+(ert-deftest library-ui-search-value-matching-prefix-clears-selection-lock ()
+  (library-ui-tests--with '(("demo:book" "Book One" :type book :source "type:"))
+    (let ((after-tab nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+            (romacs-complete-mode 1)
+            (minibuffer-with-setup-hook
+                (:append (lambda ()
+                           (local-set-key [f5] (lambda () (interactive)
+                                                 (romacs-complete--update)
+                                                 (setq after-tab (list (minibuffer-contents-no-properties)
+                                                                       romacs-complete--index
+                                                                       romacs-complete--lock-candidate))))))
+              (library-ui-tests--keys "/ in:t <down> TAB <f5> RET C-g")))
+        (romacs-complete-mode -1))
+      (should (equal after-tab '("in:type: " -1 nil)))
+      (should (equal (library-ui--screen-text library-ui--now) "in:type:")))))
+
 (provide 'library-ui-tests)
 ;;; library-ui-tests.el ends here

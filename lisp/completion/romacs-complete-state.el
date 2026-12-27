@@ -355,6 +355,7 @@ When EXITING is non-nil, term-completion tables omit any trailing space."
                         (funcall prefix-fn (aref romacs-complete--candidates romacs-complete--index))
                         exiting)
                      (cons cand tail))))
+        (when prefix-fn (setq romacs-complete--lock-candidate nil))
         (delete-minibuffer-contents)
         (insert before)
         (save-excursion (insert after))))))
