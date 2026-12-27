@@ -207,4 +207,58 @@ match data's positions."
           (should (= (count-lines (point-min) (point-max)) 5)))
       (kill-buffer buffer))))
 
+(defun romacs-inherited-archive-tests--reject-lossy-edit (parent)
+  "Check a failed edit preserves PARENT and its bytes."
+  (let* ((owner (buffer-local-value 'tar-data-buffer parent))
+         (before (with-current-buffer owner (buffer-string)))
+         (buffer-file-coding-system 'iso-latin-1))
+    (insert "π")
+    (should-error (tar-subfile-save-buffer))
+    (should (buffer-modified-p))
+    (should-not (buffer-modified-p parent))
+    (should (equal before (with-current-buffer owner (buffer-string))))
+    (delete-char -1)))
+
+(ert-deftest romacs-inherited-archive-save-growing-member ()
+  "Saving across a block boundary must preserve the following member."
+  (let* ((file (make-temp-file "members" nil ".tar"))
+         (make-backup-files nil)
+         parent child)
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (dolist (name '("a" "b"))
+              (insert (tar-header-serialize (tar-new-regular-file-header name 1) t)
+                      name (make-string 511 0)))
+            (insert (make-string 1024 0))
+            (write-region (point-min) (point-max) file nil 'silent))
+          (switch-to-buffer (setq parent (find-file-noselect file)))
+          (tar-extract)
+          (setq child (current-buffer))
+          (goto-char (point-max))
+          (romacs-inherited-archive-tests--reject-lossy-edit parent)
+          (erase-buffer)
+          (insert "z")
+          (save-buffer)
+          (should (buffer-modified-p parent))
+          (insert (make-string 512 ?x))
+          (save-buffer)
+          (should-not (buffer-modified-p))
+          (with-current-buffer parent
+            (should (buffer-modified-p))
+            (should (= (tar-header-data-start (cadr tar-parse-info)) 2049))
+            (save-buffer)
+            (should-not (buffer-modified-p)))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally file)
+            (should (= 513 (tar-header-size (tar-header-block-tokenize 1 nil))))
+            (should (equal (buffer-substring 513 1026) (concat "z" (make-string 512 ?x))))
+            (should (equal (buffer-substring 2049 2050) "b"))))
+      (dolist (buffer (list child parent))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
+      (delete-file file))))
+
 ;;; romacs-inherited-archive-tests.el ends here

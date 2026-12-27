@@ -249,12 +249,11 @@ Note that this feature forces backups to be made by copying.
 Yet, at the same time, saving a precious file
 breaks any hard links between it and other files.
 
-This feature is advisory: for example, if the directory in which the
-file is being saved is not writable, Romacs may ignore a non-nil value
-of `file-precious-flag' and write directly into the file.
+With t, Romacs may write directly if the directory is not writable.
+Use `require-rename' to fail the save instead of writing in place.
 
-See also: `break-hardlink-on-save' and `file-preserve-symlinks-on-save'."
-  :type 'boolean
+See also `break-hardlink-on-save' and `file-preserve-symlinks-on-save'."
+  :type '(choice (const nil) (const t) (const require-rename))
   :group 'backup)
 
 (defcustom break-hardlink-on-save nil
@@ -267,7 +266,7 @@ save.
 
 If `buffer-file-name' refers to a symlink, do not break the symlink.
 
-Unlike `file-precious-flag', `break-hardlink-on-save' is not advisory.
+The `break-hardlink-on-save' setting is not advisory.
 For example, if the directory in which a file is being saved is not
 itself writable, then error instead of saving in some
 hardlink-nonbreaking way.
@@ -6174,7 +6173,8 @@ Before and after saving the buffer, this function runs
 	  (setq setmodes (backup-buffer))))
     (let* ((dir (file-name-directory buffer-file-name))
            (dir-writable (file-writable-p dir)))
-      (if (or (and file-precious-flag dir-writable)
+      (if (or (eq file-precious-flag 'require-rename)
+              (and file-precious-flag dir-writable)
               (and break-hardlink-on-save
                    (file-exists-p buffer-file-name)
                    (> (file-nlinks buffer-file-name) 1)
