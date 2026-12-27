@@ -343,6 +343,9 @@
             (setf (romacs-agent-round-at session) 1
                   (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) rows))
             (romacs-agent-log--activity-refresh)
+            (let ((group (if native "Subagents" "Threads")))
+              (should (equal (mapcar #'car (cdr (assoc group (funcall imenu-create-index-function))))
+                             (list (if native "Subagent" "Delegated thread") "Named"))))
             (dolist (key '("C-n" "C-p"))
               (romacs-agent-log-sides-tests--find (if (equal key "C-p") "Named" (if native "Subagents" "Threads")))
               (execute-kbd-macro (kbd key))

@@ -89,7 +89,7 @@
 
 (defun romacs-agent-log-sides--name (row)
   "Name the worker in ROW."
-  (romacs-agent-log-sides--title (or (plist-get row :title) (plist-get row :tool) "Delegated thread")))
+  (romacs-agent-log-sides--title (romacs-agent-log-threads-title row (and (plist-get row :tool) "Subagent"))))
 
 (defun romacs-agent-log-sides--imenu ()
   "Offer the same places by keyboard, even in a narrow window."
