@@ -189,6 +189,17 @@ and unseen."
         (library-ui-tests--show (library-ui-tests--restart '("type:book" "bogus")))
         (should (equal (library-ui-tests--selected) "Book 001"))))))
 
+;; Defect: of the windows that a restart brings back, one alone is on the card.
+(ert-deftest library-ui-restart-has-the-item-in-each-window ()
+  (library-ui-tests--with '(("demo:last" "Yarrow" :type film :opened 300.0) ("demo:zinc" "Zinc" :type film :opened 200.0))
+    (library-ui-tests--keys "<right>")
+    (let* ((name (romacs-page-selected-name)) (home (library-ui-tests--restart)) (other (split-window-right)))
+      (set-window-buffer other home)
+      (library-ui-tests--show home)
+      (should (eq (caadr name) 'card))
+      (should (equal (romacs-page-selected-name) name))
+      (should (equal (romacs-page-selected-name other) name)))))
+
 (ert-deftest library-ui-restart-keeps-the-last-settled-search ()
   "What was typed at the restart is not, and a quit as it is read loses nothing."
   (library-ui-tests--with (library-ui-tests--books 9 :tags '("tide"))
@@ -1027,28 +1038,54 @@ cursor is on."
         (library-ui-tests--keys "DEL")
         (should (equal (at) first))))))
 
+;; Defects: what changes while Home is hidden scrolls the window of another
+;; buffer, or takes Home to its first card.
+(ert-deftest library-ui-home-hidden-stays-where-it-was ()
+  (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0 :tags '("tides"))
+    (library-ui-tests--stop "tides")
+    (with-temp-buffer
+      (dotimes (line 200) (insert (format "%d\n" line)))
+      (library-ui-tests--show (current-buffer))
+      (set-window-start nil 160)
+      (library-ui-tests--add '(("demo:film" "Film" :type film)))
+      (run-hooks 'library-refresh-hook)
+      (should (= (window-start) 160))
+      (library-ui-tests--show "*Library*")
+      (should (string-search "Films 1" (buffer-string)))
+      (should (equal (romacs-page-selected-name) '(tags (tag . "tides")))))))
+
 ;; Defects: Home is laid out for one of its windows, or drawn again as they get
-;; other widths; or one more item has more than its counts written.
+;; other widths, or for a new one, which has it read again too; or one more item
+;; has more than its counts drawn and written.
 (ert-deftest library-ui-home-is-one-text-for-all-windows ()
   (library-ui-tests--with (append (library-ui-tests--books 12 :opened 100.0 :tags '("shells" "tides"))
                                   '(("demo:film" "Film" :type film :tags ("tides"))))
-    (let ((whole (buffer-string)) (changes nil))
+    (romacs--run-window-change-functions)
+    (let* ((whole (buffer-string)) (changes nil) (reads 0) (tiles nil)
+           (read (lambda (&rest _) (cl-incf reads))) (tile (lambda (item) (push (romacs-page-item-text item) tiles))))
       (add-hook 'after-change-functions (lambda (beg end _) (push (buffer-substring-no-properties beg end) changes)) nil t)
-      (split-window-right 40)
-      (romacs--run-window-change-functions)
-      (display-line-numbers-mode)
-      (library-ui-tests--settle)
-      (should-not changes)
-      (library-ui--redraw)
-      (should-not changes)
-      (library-ui)
-      (should (equal-including-properties whole (buffer-string)))
-      (setq changes nil)
-      (library-ui-tests--add '(("demo:more" "More" :type film :tags ("tides"))))
-      (run-hooks 'library-refresh-hook)
-      (library-ui-tests--settle)
-      ;; All, films, tides and the shelf.
-      (should (equal (sort (remove "" changes)) '("2" "4" "4" "4"))))))
+      (advice-add 'library--database :before read)
+      (dolist (draw '(romacs-page--link romacs-page--card)) (advice-add draw :before tile))
+      (unwind-protect
+          (progn
+            (split-window-right 40)
+            (romacs--run-window-change-functions)
+            (display-line-numbers-mode)
+            (library-ui-tests--settle)
+            (should (= reads 0))
+            (library-ui--redraw)
+            (should-not (or changes tiles))
+            (library-ui)
+            (should (equal-including-properties whole (buffer-string)))
+            (setq changes nil)
+            (library-ui-tests--add '(("demo:more" "More" :type film :tags ("tides"))))
+            (run-hooks 'library-refresh-hook)
+            (library-ui-tests--settle)
+            ;; All, films, tides and the shelf.
+            (should (equal (sort (remove "" changes)) '("2" "4" "4" "4")))
+            (should (equal (sort tiles) '("Shelf" "tides"))))
+        (advice-remove 'library--database read)
+        (dolist (draw '(romacs-page--link romacs-page--card)) (advice-remove draw tile))))))
 
 (ert-deftest library-ui-home-says-how-many-subjects-there-are ()
   "Those there is a place for and those there is none for, however many are read."

@@ -34,6 +34,8 @@
                  (const :tag "Emoji" emoji))
   :group 'library-ui)
 
+(define-obsolete-face-alias 'library-ui-heading 'romacs-ui-heading "0.4.0")
+
 (defface library-ui-muted '((t :inherit romacs-ui-muted))
   "Face for counts, years, places, and subtle labels."
   :group 'library-ui)

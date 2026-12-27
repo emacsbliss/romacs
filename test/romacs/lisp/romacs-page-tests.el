@@ -95,7 +95,10 @@ MARK is the bar of a row in a card, or whether another is outlined."
     (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--tiles kind '(1 "17") '(2 "…") '(3 "3")))
       (let ((changes nil))
         (add-hook 'after-change-functions (lambda (beg end gone) (push (list (buffer-substring-no-properties beg end) gone) changes)) nil t)
-        (romacs-page-replace (romacs-page-tests--tiles kind '(1 "17") '(2 "8") '(3 "3")))
+        (let ((drawn 0))
+          (cl-letf* ((title (symbol-function 'romacs-page--title)) ((symbol-function 'romacs-page--title) (lambda (&rest item) (cl-incf drawn) (apply title item))))
+            (romacs-page-replace (romacs-page-tests--tiles kind '(1 "17") '(2 "8") '(3 "3"))))
+          (should (= drawn 1)))
         (should (equal (sort changes :key #'cadr) '(("8" 0) ("" 1)))))
       (let* ((beg (text-property-not-all (point-min) (point-max) 'romacs-tiles nil)) (end (next-single-property-change beg 'romacs-tiles nil (point-max))))
         (should (= (how-many "Path" beg end) 3))
@@ -115,6 +118,14 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (forward-line)
       (should (looking-at-p (concat name " 41% · S1 E4$")))
       (should (string-search name (get-text-property (point) 'help-echo))))))
+
+;; Defect: a line break in what a file or a site calls something makes two items
+;; of it, one with no name.
+(ert-deftest romacs-page-has-one-line-for-an-item ()
+  (dolist (kind '(field chips cards links rows))
+    (cl-flet ((page (text note) (list (romacs-page-section kind "Kind" kind (list (romacs-page-item 1 text :note note :help "What it is"))))))
+      (let ((plain (romacs-page-tests--with (page "Two lines" "1 2") (buffer-string))))
+        (should (equal-including-properties plain (romacs-page-tests--with (page "Two\r\n\tlines\n" "1\u20282") (buffer-string))))))))
 
 ;; Defect: a page drawn anew for one number.
 (ert-deftest romacs-page-writes-only-what-differs ()
@@ -400,6 +411,8 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'romacs-page-previous) '(days 1)))
       (should (equal (go #'romacs-page-previous) '(trees "elm")))
       (should (equal (go #'romacs-page-next) '(days 1)))
+      (should (equal (go #'execute-kbd-macro (kbd "C-u 3 TAB")) '(trees "elm")))
+      (should (equal (go #'execute-kbd-macro (kbd "C-u 3 <backtab>")) '(days 1)))
       (should (equal (go #'romacs-page-last) '(trees "elm")))
       (should (equal (go #'romacs-page-left 1) '(trees "ash")))
       ;; To the ends of a section, and no further.
@@ -410,6 +423,36 @@ MARK is the bar of a row in a card, or whether another is outlined."
       (should (equal (go #'goto-char (point-max)) '(trees "elm"))))
     (let ((start (romacs-page--find '(trees "elm"))))
       (should (equal (take 2 (romacs-page--selection t)) (list start (+ start (length "elm 7"))))))))
+
+;; Defect: a window goes down in the column that another one was in.
+(ert-deftest romacs-page-windows-keep-their-columns ()
+  (cl-flet ((row (key &rest names) (romacs-page-section key nil 'chips (mapcar (lambda (name) (romacs-page-item name name)) names))))
+    (romacs-page-tests--with (list (row 'a "ash" "birch" "cedar") (row 'b "elm"))
+      ;; No glyph has a place in a batch session.
+      (cl-letf (((symbol-function 'posn-x-y) (lambda (_) (cons (* (current-column) (frame-char-width)) 0))))
+        (let ((other (split-window)))
+          (romacs-page-goto 'a "cedar")
+          (romacs-page-down 1)
+          (should (equal (romacs-page-selected-name) '(b "elm")))
+          (set-window-point other (point))
+          (should (= (with-selected-window other (romacs-page--column)) 0))
+          (with-selected-window other (romacs-page-down 1))
+          (should (= (romacs-page--column) (length "ash birch "))))))))
+
+;; Defect: a page that no window shows scrolls the one that is selected.
+(ert-deftest romacs-page-hidden-leaves-the-windows-alone ()
+  (romacs-page-tests--with (list (romacs-page-tests--rows '(1) '(2)))
+    (let ((page (current-buffer)))
+      (with-temp-buffer
+        (dotimes (line 200) (insert (format "%d\n" line)))
+        (switch-to-buffer (current-buffer))
+        (set-window-start nil 160)
+        (with-current-buffer page
+          (romacs-page-first)
+          (romacs-page-down -1)
+          (romacs-page-from-top nil 3))
+        (should (= (window-start) 160))
+        (should (= (window-vscroll nil t) 0))))))
 
 (ert-deftest romacs-page-mode-leaves-as-it-came ()
   (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1)))

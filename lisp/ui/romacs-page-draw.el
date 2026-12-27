@@ -50,7 +50,7 @@ is of.  Chips are as many to a row as fit, or ACROSS at the most."
 ;;;; How it is drawn
 
 (defconst romacs-page-chip-columns 40 "The most columns of a chip's text.")
-(defconst romacs-page--one-line '(320 . 8192)
+(defconst romacs-page--single-line '(320 . 8192)
   "The most chips and bytes of a section that is one line of the buffer.")
 (defconst romacs-page--many-lines '(64 . 4096)
   "The most chips and bytes of a line of a section that is not: a key costs as
@@ -177,7 +177,7 @@ alike."
 All of them are one line unless that would cost each key more, or if ACROSS is
 the most."
   (cond (across (cons across most-positive-fixnum))
-        ((and (<= (length sizes) (car romacs-page--one-line)) (<= (apply #'+ sizes) (cdr romacs-page--one-line))) romacs-page--one-line)
+        ((and (<= (length sizes) (car romacs-page--single-line)) (<= (apply #'+ sizes) (cdr romacs-page--single-line))) romacs-page--single-line)
         (t romacs-page--many-lines)))
 
 (defun romacs-page--chips (items key &optional across)
@@ -227,15 +227,30 @@ That is cut for the least place there is, as the note would go first."
       (setq item (romacs-page--cut item (max 8 (- columns 4 (string-width note)))))
       (romacs-page--live (concat (romacs-page--title item) "  " note "\n") item))))
 
+(defvar-local romacs-page--tiles-drawn nil
+  "The tiles of each section as drawn last, ((KEY RUN . TILES) ...), TILES a hash
+table of (ITEM . TEXT) by the item's ID.")
+
+(defun romacs-page--tile (item key run kind draw)
+  "ITEM as a tile of KIND in the RUN of the section KEY, as DRAW has it."
+  (romacs-ui-block (propertize (funcall draw item) 'romacs-tiles run
+                               'romacs-page-stop (and (romacs-page-item-action item) kind))
+                   :id (list 'margin key) :pad (cons (romacs-ui-tiles-margin kind) 0)))
+
 (defun romacs-page--tiles (items key kind draw)
   "ITEMS as tiles of KIND of the section KEY, each as DRAW has it, and a line of
-the buffer.  Each window has as many side by side as it has room for."
-  (let ((run (romacs-ui-tiles key kind)))
-    (mapcar (lambda (item)
-              (romacs-ui-block (propertize (funcall draw item) 'romacs-tiles run
-                                           'romacs-page-stop (and (romacs-page-item-action item) kind))
-                               :id (list 'margin key) :pad (cons (romacs-ui-tiles-margin kind) 0)))
-            items)))
+the buffer.  Each window has as many side by side as it has room for.
+One that says what it did is not drawn again, in text of the same size: the run
+is another in any other.  What has a state shows more than the item says."
+  (let* ((run (romacs-ui-tiles key kind)) (before (alist-get key romacs-page--tiles-drawn))
+         (known (if (eq (car before) run) (cdr before) (make-hash-table :test #'equal))) (now (make-hash-table :test #'equal)))
+    (prog1 (mapcar (lambda (item)
+                     (let ((drawn (gethash (romacs-page-item-id item) known)))
+                       (unless (and drawn (not (romacs-page-item-state item)) (equal-including-properties (car drawn) item))
+                         (setq drawn (cons item (romacs-page--tile item key run kind draw))))
+                       (cdr (puthash (romacs-page-item-id item) drawn now))))
+                   items)
+      (setf (alist-get key romacs-page--tiles-drawn) (cons run now)))))
 
 (defun romacs-page--field (items key)
   "The first of ITEMS as the field of the section KEY, the others as quiet
@@ -285,11 +300,25 @@ and others not, the field is from side to side in each."
   (let ((l (romacs-ui-space 'l)) (room (romacs-page--field-room measure)))
     (romacs-ui-field line 'field (list (+ l (/ room 2)) l (+ l (- room (/ room 2))) l))))
 
+(defun romacs-page--one-line (text)
+  "TEXT, or nil, without what would end its line or is no text to show."
+  (if (and text (string-match-p "[[:cntrl:]\u0085\u2028\u2029]" text))
+      (string-trim (replace-regexp-in-string "[[:cntrl:]\u0085\u2028\u2029]+" " " text))
+    text))
+
+(defun romacs-page--item-on-one-line (item)
+  "ITEM, or one like it whose text and note have no line breaks."
+  (let ((text (romacs-page--one-line (romacs-page-item-text item))) (note (romacs-page--one-line (romacs-page-item-note item))))
+    (if (and (eq text (romacs-page-item-text item)) (eq note (romacs-page-item-note item))) item
+      (let ((line (copy-sequence item)))
+        (setf (romacs-page-item-text line) text (romacs-page-item-note line) note)
+        line))))
+
 (defun romacs-page--heading (section)
   "The heading of SECTION, a list of its line, or nil when it has no title."
-  (when-let* ((title (romacs-page-section-title section)))
+  (when-let* ((title (romacs-page--one-line (romacs-page-section-title section))))
     (list (romacs-ui-block (concat (propertize title 'face (if (romacs-page-section-main section) 'romacs-ui-title 'romacs-ui-heading))
-                                   (if-let* ((note (romacs-page-section-note section))) (concat "  " (propertize note 'face 'romacs-ui-muted)) "")
+                                   (if-let* ((note (romacs-page--one-line (romacs-page-section-note section)))) (concat "  " (propertize note 'face 'romacs-ui-muted)) "")
                                    "\n")
                            :id (list 'heading (romacs-page-section-key section))
                            :pad (mapcar #'romacs-ui-space '(l xl l s))))))
@@ -309,7 +338,7 @@ there is none, or that it is not known."
 (defun romacs-page--drawn (section)
   "SECTION as texts, its heading's and one of each item, named by the property
 `romacs-page-item': (KEY) and (KEY ID)."
-  (let* ((key (romacs-page-section-key section)) (items (romacs-page--items section)) (seen (make-hash-table :test #'equal))
+  (let* ((key (romacs-page-section-key section)) (items (mapcar #'romacs-page--item-on-one-line (romacs-page--items section))) (seen (make-hash-table :test #'equal))
          (draw (pcase (romacs-page-section-kind section)
                  ('field #'romacs-page--field) ('rows #'romacs-page--rows)
                  ('chips (lambda (items key) (romacs-page--chips items key (romacs-page-section-across section))))

@@ -154,14 +154,16 @@ one, the first item there is."
     (romacs-page-from-top window)))
 
 (defun library-ui-home-places ()
-  "Where each window showing Home is: ((WINDOW . VIEW) ...), `romacs-page-view''s.
+  "Where each window showing Home is: ((WINDOW . VIEW) ...), `romacs-page-view''s,
+or `hidden' if none does.
 VIEW is nil at the first of an empty Library's manuals: point was put there, and
-goes elsewhere once there are items."
+goes elsewhere once there are items.  So is all of it where that is hidden."
   (let ((put (and (text-property-any (point-min) (point-max) 'romacs-page-section 'empty)
                   (seq-find (lambda (item) (eq (car item) 'manuals)) (romacs-page-items)))))
-    (mapcar (lambda (window)
-              (cons window (unless (and put (equal (romacs-page-selected-name window) (take 2 put))) (romacs-page-view window))))
-            (get-buffer-window-list nil nil t))))
+    (cl-flet ((put-p (window) (and put (equal (romacs-page-selected-name window) (take 2 put)))))
+      (if-let* ((windows (get-buffer-window-list nil nil t)))
+          (mapcar (lambda (window) (cons window (unless (put-p window) (romacs-page-view window)))) windows)
+        (unless (put-p nil) 'hidden)))))
 
 (defun library-ui-home-go-back (places)
   "Put the windows of PLACES, `library-ui-home-places'', back."

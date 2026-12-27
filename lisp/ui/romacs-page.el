@@ -215,9 +215,11 @@ is written all the same, and stays so."
     (romacs-list-highlight)))
 
 (defun romacs-page-from-top (window &optional pixels)
-  "Show the page in WINDOW from its top, or PIXELS under that."
-  (set-window-start window (point-min) t)
-  (set-window-vscroll window (or pixels 0) t))
+  "Show the page in WINDOW from its top, or PIXELS under that.
+A window that shows another buffer, as when the page is hidden, stays as it is."
+  (when (eq (window-buffer window) (current-buffer))
+    (set-window-start window (point-min) t)
+    (set-window-vscroll window (or pixels 0) t)))
 
 (defun romacs-page-show (sections &optional end)
   "Have the current buffer show the page of SECTIONS, those that are not nil.
@@ -283,13 +285,13 @@ typed in: the keys are that one's."
 
 ;;;; Moving
 
-(defvar-local romacs-page--goal nil
-  "The column that motion up and down keeps to, and where it led: (X . POINT).")
-
 (defun romacs-page--column ()
-  "The column of its window that motion up and down goes by, a float."
-  (if (eq (cdr romacs-page--goal) (point)) (car romacs-page--goal)
-    (if-let* ((x (car (posn-x-y (posn-at-point))))) (/ (float x) (frame-char-width)) 0.0)))
+  "The column of its window that motion up and down goes by, a float.
+The window parameter `romacs-page-goal' has the one that such motion keeps to,
+and where it led: (COLUMN POINT . BUFFER)."
+  (pcase (window-parameter nil 'romacs-page-goal)
+    ((and `(,column ,at . ,buffer) (guard (and (eq at (point)) (eq buffer (current-buffer))))) column)
+    (_ (if-let* ((x (car (posn-x-y (posn-at-point))))) (/ (float x) (frame-char-width)) 0.0))))
 
 (defun romacs-page--on-row (from)
   "The item to stop at on the row of the display point is in, the one at point
@@ -322,7 +324,7 @@ From the last one show what is under it."
         (cond ((< step 0) (romacs-page-from-top nil))
               ;; Its last line, and not the empty one after that.
               ((not (pos-visible-in-window-p (max (point-min) (1- (point-max))))) (scroll-up 1)))))
-    (setq romacs-page--goal (cons column (point)))))
+    (set-window-parameter nil 'romacs-page-goal `(,column ,(point) . ,(current-buffer)))))
 
 (defun romacs-page-up (n)
   "Move N rows of items up, as the window has them.
@@ -343,17 +345,19 @@ From the first one show the start of the page."
   (interactive "p" romacs-page-mode)
   (romacs-page-right (- n)))
 
-(defun romacs-page-next ()
-  "Move to the next item, from the last to the first."
-  (interactive nil romacs-page-mode)
-  (when-let* ((at (romacs-page-selected)))
-    (goto-char (or (romacs-page--stop-after (romacs-page--end at)) (romacs-page--stop-after (point-min))))))
+(defun romacs-page-next (&optional n)
+  "Move N items on, from the last to the first."
+  (interactive "p" romacs-page-mode)
+  (when-let* ((n (or n 1)) (at (romacs-page-selected)))
+    (dotimes (_ (abs n))
+      (setq at (if (> n 0) (or (romacs-page--stop-after (romacs-page--end at)) (romacs-page--stop-after (point-min)))
+                 (or (romacs-page--stop-before at) (romacs-page--stop-before (point-max))))))
+    (goto-char at)))
 
-(defun romacs-page-previous ()
-  "Move to the item before, from the first to the last."
-  (interactive nil romacs-page-mode)
-  (when-let* ((at (romacs-page-selected)))
-    (goto-char (or (romacs-page--stop-before at) (romacs-page--stop-before (point-max))))))
+(defun romacs-page-previous (&optional n)
+  "Move N items back, from the first to the last."
+  (interactive "p" romacs-page-mode)
+  (romacs-page-next (- (or n 1))))
 
 (defun romacs-page-first ()
   "Move to the first item and show the start of the page."

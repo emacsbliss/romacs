@@ -69,9 +69,9 @@ Over many results it shows it."
   "What a Library screen shows: Home, or RESULTS of the search TEXT.
 QUERY is TEXT parsed, SOURCE its rows and STORED how many there are, if that
 is counted.  FACTS are Home's, read once until something changes, and LEFT is
-where its windows were when it was left for results (`library-ui-home-places').
-AT is where the cursor is in TEXT while that is typed.  PREVIEW is t to tell of the
-selected item, `few' under a few results alone, or nil."
+where its windows were (`library-ui-home-places') as it was left for results.
+AT is where the cursor is in TEXT while that is typed.  PREVIEW is t to tell of
+the selected item, `few' under a few results alone, or nil."
   results (text "") query source stored facts left at (preview (and library-ui-preview 'few)))
 
 (defvar-local library-ui--now nil "What this screen shows, a `library-ui--screen'.")
@@ -138,8 +138,9 @@ results a window whose item is gone is at the start."
   (let ((entered (library-ui--enter-home)))
     (romacs-page-show (library-ui-home-page (library-ui--facts)))
     (when (and entered (consp places)) (setq places (seq-filter (lambda (place) (romacs-page-view-there-p (cdr place))) places)))
-    (unless (and (not entered) (consp places) (seq-every-p #'cdr places)) (library-ui-home-start)))
-  (if (stringp places) (romacs-page-goto 'continue (cons 'card places)) (library-ui-home-go-back places)))
+    (unless (and (not entered) (or (eq places 'hidden) (and (consp places) (seq-every-p #'cdr places)))) (library-ui-home-start)))
+  (cond ((stringp places) (romacs-page-goto-from (romacs-page-places) 'continue (cons 'card places)))
+        ((consp places) (library-ui-home-go-back places))))
 
 (defun library-ui--draw-results (places)
   "Draw what the search finds now, its windows at PLACES."
@@ -236,8 +237,9 @@ and sorted if that is `sorted'."
 
 (defun library-ui--shown-again ()
   "Bring the screen up to date in a window that shows it again.  Home is opened
-anew if no other has it."
-  (library-ui--redraw (if (cdr (get-buffer-window-list nil nil t)) t 'sorted)))
+anew, unless another window has it: its text is for both."
+  (cond ((library-ui--results-p) (library-ui--redraw t))
+        ((not (cdr (get-buffer-window-list nil nil t))) (library-ui--redraw 'sorted))))
 
 ;;;; What is selected
 
