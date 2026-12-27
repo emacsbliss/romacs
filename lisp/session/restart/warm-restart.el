@@ -355,39 +355,46 @@ this in the session that serves once it has judged it."
 (defun warm-restart--reason (entry)
   (format "%s (%s)" (plist-get entry :name) (plist-get entry :reason)))
 
-(defun warm-restart--confirm-text (losses asked prompt)
-  "Ask about LOSSES when PROMPT, otherwise refuse.  Extend ASKED only
-for edits the user explicitly chose to lose."
-  (when (and losses (not prompt))
-    (user-error "Cannot restart now: %s" (mapconcat #'warm-restart--reason losses "; ")))
-  (dolist (loss losses)
-    (pcase (read-char-choice
-            (format "%s.  [s]ave, [d]iscard or [c]ancel restart? " (warm-restart--reason loss)) '(?s ?d ?c))
-      (?d (push loss asked))
-      (?s (with-current-buffer (plist-get loss :buffer)
-            (save-buffer)
-            (when (warm-restart--text-at-risk-p)
-              (user-error "Cannot restart: %s is still unsaved" (buffer-name)))))
-      (_ (user-error "Restart cancelled"))))
-  asked)
+(defun warm-restart--confirm-text (loss asked)
+  "Ask about LOSS and extend ASKED only on explicit discard."
+  (pcase (read-char-choice
+          (format "%s.  [s]ave, [d]iscard or [c]ancel restart? " (warm-restart--reason loss)) '(?s ?d ?c))
+    (?d (cons loss asked))
+    (?s (warm-restart--while-live
+         (plist-get loss :buffer)
+         (lambda (buffer)
+           (with-current-buffer buffer
+             (when (warm-restart--text-at-risk-p) (save-buffer))
+             (when (warm-restart--text-at-risk-p)
+               (user-error "Cannot restart: %s is still unsaved" (buffer-name))))))
+        asked)
+    (_ (user-error "Restart cancelled"))))
 
 (defun warm-restart--confirm (plan force asked &optional prompt)
   "Refuse blocked buffers in PLAN and confirm text loss and process exits.
 PROMPT permits text questions.  FORCE permits only ending processes.
-Return ASKED extended by the approved edits and process objects."
-  (when-let* ((blocked (warm-restart--entries plan 'blocked)))
-    (user-error "Cannot restart now: %s" (mapconcat #'warm-restart--reason blocked "; ")))
-  (setq asked (warm-restart--confirm-text (warm-restart--losses plan asked) asked prompt))
-  (let ((asking (and (not force)
+Return ASKED extended by the approved edits and process objects.
+After each question or save, start with a fresh plan: other turns may
+have changed, saved or killed any of the buffers."
+  (while plan
+    (when-let* ((blocked (warm-restart--entries plan 'blocked)))
+      (user-error "Cannot restart now: %s" (mapconcat #'warm-restart--reason blocked "; ")))
+    (let* ((losses (warm-restart--losses plan asked))
+           (asking (unless (or losses force)
                      (cl-loop for process in (process-list)
                               when (and (process-live-p process) (process-query-on-exit-flag process)
                                         (not (memq process asked)))
                               collect process))))
-    (when (and asking
-               (not (yes-or-no-p (format "Not carried, they end: %s.  Restart anyway? "
-                                         (mapconcat #'process-name asking ", ")))))
-      (user-error "Restart cancelled"))
-    (append asking asked)))
+      (cond ((and losses (not prompt))
+             (user-error "Cannot restart now: %s" (mapconcat #'warm-restart--reason losses "; ")))
+            (losses (setq asked (warm-restart--confirm-text (car losses) asked)))
+            (asking
+             (unless (yes-or-no-p (format "Not carried, they end: %s.  Restart anyway? "
+                                          (mapconcat #'process-name asking ", ")))
+               (user-error "Restart cancelled"))
+             (setq asked (append asking asked))))
+      (setq plan (and (or losses asking) (warm-restart-plan)))))
+  asked)
 
 ;;;###autoload
 (defun romacs-restart (&optional force)
@@ -423,21 +430,22 @@ An error or a C-g before it is started takes everything
 back, the image too, and this session goes on.  Once it is, the restart is: its
 supervisor waits for this session's end, and ends it past a deadline, so
 `inhibit-quit', which the caller binds, holds off a C-g from there on."
-  (let ((image written))
+  (let ((image written) publishing)
     (condition-case err
         (progn
+          ;; Capture and disk waits can admit edits after the last question.
+          (warm-restart--confirm (warm-restart-plan) t asked)
           ;; Before anything closes the endpoint: whoever starts this server
           ;; next restores the image, the successor or a server a launcher
           ;; started first (`warm-restart-adopt-pending').
-          (if server (warm-restart--publish-pending image server)
+          (if server
+              (progn (setq publishing t) (warm-restart--publish-pending image server))
             (let ((inhibit-quit t)) (setq image (warm-restart--claim-own written))))
-          ;; Capture and disk waits can admit edits after the last question.
-          (warm-restart--confirm (warm-restart-plan) t asked)
           (romacs-restart--spawn image)
           (setq inhibit-quit t))
       ((error quit)
        (let ((inhibit-quit t))
-         (when server (warm-restart--withdraw-pending image server))
+         (when publishing (warm-restart--withdraw-pending image server))
          (romacs-restart--withdraw image)
          ;; Every text it holds is in a buffer here.
          (ignore-errors (delete-file image)))
@@ -484,13 +492,7 @@ PROMPT lets the command ask about unsaved text it cannot carry."
     ;; What the successor reads is on disk before it starts, and before
     ;; its supervisor's deadline runs.
     (run-hooks 'warm-restart-before-handover-functions)
-    ;; Timers and process output run while those hooks wait, and while a
-    ;; question waits for its answer: the plan is made again until one
-    ;; needs no question, so what they made is carried, refused or asked
-    ;; about.
-    (while (let ((before asked))
-             (setq asked (warm-restart--confirm (warm-restart-plan) force asked prompt))
-             (not (eq asked before))))
+    (setq asked (warm-restart--confirm (warm-restart-plan) force asked prompt))
     ;; The successor's start first: from there nothing a hook does can hold
     ;; the restart.
     (let ((written (warm-restart--write)) (inhibit-quit inhibit-quit))

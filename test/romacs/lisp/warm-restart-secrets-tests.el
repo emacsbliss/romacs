@@ -38,20 +38,21 @@
      (unwind-protect
          (progn (with-current-buffer buffer (text-mode) (buffer-enable-undo) (insert "typed notes"))
                 ,@body)
-       (with-current-buffer buffer (set-buffer-modified-p nil))
-       (kill-buffer buffer)
+       (when (buffer-live-p buffer)
+         (with-current-buffer buffer (set-buffer-modified-p nil))
+         (kill-buffer buffer))
        (delete-directory dir t))))
 
 (defun warm-restart-secrets-tests--bytes (file)
   (with-temp-buffer (insert-file-contents-literally file) (buffer-string)))
 
-(defun warm-restart-secrets-tests--command (answer &optional hook)
+(defun warm-restart-secrets-tests--command (answer &optional hook command)
   "Answer the restart command with ANSWER and stop before writing its image."
   (let ((noninteractive nil)
         (warm-restart-before-handover-functions (and hook (list hook))))
     (cl-letf (((symbol-function 'read-char-choice) answer)
               ((symbol-function 'warm-restart--write) (lambda (&rest _) (throw 'writing t))))
-      (catch 'writing (call-interactively #'romacs-restart)))))
+      (catch 'writing (call-interactively (or command #'romacs-restart))))))
 
 (defun warm-restart-secrets-tests--request ()
   "Give a forced request its first idle look."
@@ -106,13 +107,18 @@
     (should (seq-some (lambda (why) (string-search (buffer-name buffer) why))
                       (warm-restart-secrets-tests--request)))))
 
+(defvar romacs-server-name)
+
 (ert-deftest warm-restart-refuses-text-left-out-while-writing ()
   (warm-restart-secrets-tests--with
-    (let ((warm-restart-image-part-functions
+    (let ((romacs-server-name "wrs")
+          (warm-restart-image-part-functions
            (list (lambda () (with-current-buffer buffer (setq-local warm-restart-left-out t)) nil))))
+      (with-temp-file (warm-restart-pending-file romacs-server-name) (insert "previous"))
       (cl-letf (((symbol-function 'romacs-restart--spawn) (lambda (_) (ert-fail "Started despite late loss"))))
         (let ((err (should-error (romacs-restart t) :type 'user-error)))
-          (should (string-search (buffer-name buffer) (error-message-string err))))))))
+          (should (string-search (buffer-name buffer) (error-message-string err)))))
+      (should (equal "previous" (warm-restart-secrets-tests--bytes (warm-restart-pending-file romacs-server-name)))))))
 
 (ert-deftest warm-restart-needs-no-answer-for-views-or-saved-files ()
   (warm-restart-secrets-tests--with
@@ -127,6 +133,99 @@
       (setq-local warm-restart-regenerable t)
       (should (warm-restart-secrets-tests--command (lambda (&rest _) (ert-fail "Asked about a view"))))
       (should-not (warm-restart-secrets-tests--request)))))
+
+(ert-deftest warm-restart-asks-once-for-a-kept-out-file-and-its-view ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer
+      (set-visited-file-name (expand-file-name "private.txt" dir))
+      (setq-local warm-restart-left-out t))
+    (with-current-buffer (make-indirect-buffer buffer "wrs-view") (insert "typed"))
+    (let ((obstacles (warm-restart-secrets-tests--request)) prompts)
+      (should (warm-restart-secrets-tests--command
+               (lambda (prompt &rest _) (push prompt prompts) (if (cdr prompts) ?c ?s))))
+      (should (= (length prompts) 1))
+      (should (string-search (buffer-name buffer) (car prompts)))
+      (should-not (buffer-modified-p buffer))
+      (should (= (length obstacles) 1))
+      (should (string-search (buffer-name buffer) (car obstacles))))))
+
+(ert-deftest warm-restart-reports-the-editable-view-of-a-kept-out-read-only-base ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer
+      (special-mode)
+      (setq-local warm-restart-left-out t))
+    (with-current-buffer (make-indirect-buffer buffer "wrs-editable")
+      (insert "typed in the view")
+      (let ((obstacles (warm-restart-secrets-tests--request)))
+        (should (= (length obstacles) 1))
+        (should (string-search (buffer-name) (car obstacles)))))))
+
+(ert-deftest warm-restart-skips-buffers-killed-during-a-question ()
+  (dolist (kill-current '(nil t))
+    (warm-restart-secrets-tests--with
+      (with-current-buffer buffer (setq-local warm-restart-left-out t))
+      (with-temp-buffer
+        (rename-buffer "wrs-other" t)
+        (insert "also typed")
+        (setq-local warm-restart-left-out t)
+        (let ((other (current-buffer)) prompts)
+          (should
+           (warm-restart-secrets-tests--command
+            (lambda (prompt &rest _)
+              (push prompt prompts)
+              (if (cdr prompts) ?d
+                (let* ((named (if (string-search (buffer-name buffer) prompt) buffer other))
+                       (next (if (eq named buffer) other buffer)))
+                  (kill-buffer (if kill-current named next)))
+                (if kill-current ?s ?d)))))
+          (should (= (length prompts) (if kill-current 2 1))))))))
+
+(ert-deftest warm-restart-replans-after-saving-at-handover ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer
+      (set-visited-file-name (expand-file-name "first.txt" dir))
+      (save-buffer)
+      (setq-local warm-restart-left-out t))
+    (with-temp-buffer
+      (rename-buffer "wrs-later" t)
+      (setq-local warm-restart-left-out t)
+      (let ((later (current-buffer)) prompts)
+        (should (warm-restart-secrets-tests--command
+                 (lambda (prompt &rest _)
+                   (push prompt prompts)
+                   (if (cdr prompts) ?d
+                     (with-current-buffer later (insert "typed during save"))
+                     ?s))
+                 (lambda () (with-current-buffer buffer (insert "typed during handover")))))
+        (should (= (length prompts) 2))
+        (should (string-search (buffer-name later) (car prompts)))))))
+
+(ert-deftest warm-restart-emacs-command-offers-the-same-choice ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer (setq-local warm-restart-left-out t))
+    (let (question)
+      (should (warm-restart-secrets-tests--command
+               (lambda (prompt &rest _) (setq question prompt) ?d) nil #'restart-emacs))
+      (should (string-search (buffer-name buffer) question)))))
+
+(ert-deftest warm-restart-approval-follows-redaction-not-fontification ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer (insert (warm-restart-secrets-tests--secret)))
+    (dolist (property '(face romacs-secret))
+      (let (prompts)
+        (should (warm-restart-secrets-tests--command
+                 (lambda (prompt &rest _) (push prompt prompts) ?d)
+                 (lambda ()
+                   (with-current-buffer buffer
+                     (with-silent-modifications (put-text-property 1 4 property 'bold))))))
+        (should (= (length prompts) (if (eq property 'face) 1 2)))))))
+
+(ert-deftest warm-restart-ignores-internal-kept-out-buffers ()
+  (with-temp-buffer
+    (setq-local warm-restart-left-out t)
+    (insert "private staging text")
+    (should (warm-restart-secrets-tests--command (lambda (&rest _) (ert-fail "Asked about staging"))))
+    (should-not (warm-restart-secrets-tests--request))))
 
 (ert-deftest warm-restart-secrets-in-any-container-are-starred ()
   (pcase-dolist (`(,name . ,value) (warm-restart-secrets-tests--holders))
