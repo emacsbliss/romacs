@@ -98,8 +98,10 @@
 
 ;;;; Room
 
-(defconst library-ui-measure 112
-  "The most columns of Home and of the results (`romacs-measure').")
+(defconst library-ui-measure 118
+  "The most columns of Home and of the results (`romacs-measure').
+Five links across have room for 21 letters each then, as the longest name of a
+manual has.")
 
 (defconst library-ui--spacing 0.35 "What a row has more than its text, in rows (`line-spacing').")
 

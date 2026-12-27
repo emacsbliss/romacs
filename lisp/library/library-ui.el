@@ -132,12 +132,12 @@ Return nil if it is one already."
 (defun library-ui--draw-home (places)
   "Draw Home, its windows at PLACES, or on the card of an item, its id.
 What is as it was is not touched, and has the windows where they are.  After
-results a window whose item is gone is at the start."
+results one whose item is gone is at the start."
   (library-ui--tell nil)
   (library-ui-search-counted nil (library-ui-width) "")
   (let ((entered (library-ui--enter-home)))
     (romacs-page-show (library-ui-home-page (library-ui--facts)))
-    (when (and entered (consp places)) (setq places (seq-filter (lambda (place) (romacs-page-view-there-p (cdr place))) places)))
+    (when (and entered (consp places)) (setq places (library-ui-home-places-now places)))
     (unless (and (not entered) (or (eq places 'hidden) (and (consp places) (seq-every-p #'cdr places)))) (library-ui-home-start)))
   (cond ((stringp places) (romacs-page-goto-from (romacs-page-places) 'continue (cons 'card places)))
         ((consp places) (library-ui-home-go-back places))))

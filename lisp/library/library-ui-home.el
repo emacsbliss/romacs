@@ -165,6 +165,13 @@ goes elsewhere once there are items.  So is all of it where that is hidden."
           (mapcar (lambda (window) (cons window (unless (put-p window) (romacs-page-view window)))) windows)
         (unless (put-p nil) 'hidden)))))
 
+(defun library-ui-home-places-now (places)
+  "PLACES, of when Home was left, for the windows it has now: a new one is where
+the one it was left from was.  Those whose item is gone have none."
+  (cl-loop for window in (get-buffer-window-list nil nil t)
+           for view = (cdr (or (assq window places) (car places)))
+           when (romacs-page-view-there-p view) collect (cons window view)))
+
 (defun library-ui-home-go-back (places)
   "Put the windows of PLACES, `library-ui-home-places'', back."
   (pcase-dolist (`(,window . ,view) places)

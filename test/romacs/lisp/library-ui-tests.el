@@ -1029,6 +1029,12 @@ cursor is on."
           (should (equal (at) '(tag . "maps")))
           (should (equal (at other) '(tag . "tides")))
           (delete-window other))
+        ;; Also the window that was not there yet.
+        (library-ui-tests--keys "RET")
+        (with-selected-window (split-window-right)
+          (library-ui-tests--keys "DEL")
+          (should (equal (at) '(tag . "maps"))))
+        (delete-other-windows)
         (library-ui-tests--keys "RET")
         (library--do "DELETE FROM items WHERE path = 'demo:film'")
         (run-hooks 'library-refresh-hook)
