@@ -90,6 +90,54 @@
                             :playing []))
                          :status)
               'none))
+  ;; Blob fallback: main page or safe embedded frame only for single playing blob with no manifest.
+  (let ((res (romacs-browser-video--resolve-playing
+              '(:url "https://www.youtube.com/watch?v=abc" :document 3 :sources []
+                :playing [(:frame "f1" :url "blob:https://www.youtube.com/1" :main t
+                           :frameUrl "https://www.youtube.com/watch?v=abc")]))))
+    (should (equal res '(:status ok :source (:url "https://www.youtube.com/watch?v=abc" :kind "page" :playing t)))))
+  (let ((res (romacs-browser-video--resolve-playing
+              '(:url "https://blog.example/post" :document 3 :sources []
+                :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                           :frameUrl "https://player.example/embed/9")]))))
+    (should (equal res '(:status ok :source (:frame "f2" :url "https://player.example/embed/9" :kind "frame" :playing t)))))
+  ;; No fallback on unsafe frameUrl, multiple playing blobs, or uncaptured direct URL.
+  (should (eq (plist-get (romacs-browser-video--resolve-playing
+                          '(:url "https://blog.example/post" :document 3 :sources []
+                            :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                                       :frameUrl "https://u:secret@player.example/embed/9")]))
+                         :status)
+              'none))
+  (should (eq (plist-get (romacs-browser-video--resolve-playing
+                          '(:url "https://site.example/p" :document 3 :sources []
+                            :playing [(:frame "f1" :url "blob:https://site.example/1" :main t)
+                                      (:frame "f2" :url "blob:https://site.example/2" :main nil
+                                       :frameUrl "https://player.example/e")]))
+                         :status)
+              'none))
+  (should (eq (plist-get (romacs-browser-video--resolve-playing
+                          '(:url "https://site.example/p" :document 3 :sources []
+                            :playing [(:frame "f1" :url "https://cdn.example/uncaptured.mp4" :main t)]))
+                         :status)
+              'none))
+  ;; Traffic-first candidates: all network sources before embedded frame and page, even when nothing played.
+  (let* ((cands (romacs-browser-video--all-candidates
+                 '(:url "https://blog.example/post?tok=TOP" :document 4
+                   :sources [(:frame "f1" :url "https://cdn.example/a.m3u8?tok=A" :kind "hls")
+                             (:frame "f2" :url "https://cdn.example/b.mp4?tok=B" :kind "video")]
+                   :playing [(:frame "f2" :url "https://cdn.example/b.mp4?tok=B" :main nil
+                              :frameUrl "https://player.example/embed?tok=E")])))
+         (kinds (mapcar (lambda (s) (plist-get s :kind)) cands)))
+    (should (equal kinds '("video" "hls" "frame" "page")))
+    (should (equal (romacs-browser-video--source-label 3 (nth 2 cands))
+                   "3. Playing · Embedded player (player.example)"))
+    (should (equal (romacs-browser-video--source-label 4 (nth 3 cands))
+                   "4. Page (blog.example)")))
+  (let* ((idle-cands (romacs-browser-video--all-candidates
+                      '(:url "https://blog.example/post" :document 4
+                        :sources [(:frame "f1" :url "https://cdn.example/a.m3u8" :kind "hls")]
+                        :playing []))))
+    (should (equal (mapcar (lambda (s) (plist-get s :kind)) idle-cands) '("hls" "page"))))
   (let ((label (romacs-browser-video--source-label
                 1 '(:url "https://cdn.example/secret/master.m3u8?token=XYZ#f" :kind "hls" :playing t))))
     (should (string-search "master.m3u8" label))
@@ -109,26 +157,28 @@
     (let* ((priv-url "https://private.example/watch?tok=secret")
            (priv (romacs-browser-video-tests--buf priv-url t))
            (url1 "http://127.0.0.1:8080/v1")
-           (cur-url url1) (cur-doc 1)
+           (cur-url url1) (cur-doc 1) (cur-snap nil)
            (buf (romacs-browser-video-tests--buf url1))
-           (cb nil) (starts nil) (hists nil) (minibuffer-history '("kept")))
+           (cb nil) (probe-args nil) (starts nil) (hists nil) (minibuffer-history '("kept")))
+      (setq cur-snap (lambda ()
+                       (list :url cur-url :document cur-doc
+                             :sources [(:frame "f1" :url "http://127.0.0.1:8080/a.m3u8?tok=AAA" :kind "hls")
+                                       (:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB" :kind "video")]
+                             :playing [(:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB" :main t)])))
       (cl-letf (((symbol-function 'romacs-browser-page-state)
                  (lambda (p) (list :url (if (eq p (buffer-local-value 'romacs-browser-page priv)) priv-url cur-url)
                                    :title "Clip")))
                 ((symbol-function 'romacs-browser-call)
                  (lambda (_p method &rest _)
-                   (when (equal method "Romacs.video.sources")
-                     (list :url cur-url :document cur-doc
-                           :sources [(:frame "f1" :url "http://127.0.0.1:8080/a.m3u8?tok=AAA" :kind "hls")
-                                     (:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB" :kind "video")]
-                           :playing [(:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB")]))))
-                ((symbol-function 'romacs-browser-video-formats) (lambda (_u fn) (setq cb fn)))
+                   (when (equal method "Romacs.video.sources") (funcall cur-snap))))
+                ((symbol-function 'romacs-browser-video-formats)
+                 (lambda (&rest args) (setq cb (nth 1 args)) (push args probe-args)))
                 ((symbol-function 'completing-read)
                  (lambda (_p col &optional _pr _req _init hist &rest _)
                    (push (cons hist history-add-new-input) hists)
                    (or (cl-find-if (lambda (s) (string-search "720p" s)) (mapcar #'car col)) (caar col))))
                 ((symbol-function 'romacs-browser-video-start)
-                 (lambda (p u title fmt) (push (list p u title fmt) starts) 1)))
+                 (lambda (&rest args) (push args starts) 1)))
         (with-current-buffer priv
           (dolist (cmd '(romacs-browser-video-download romacs-browser-video-choose romacs-browser-video-toggle-auto))
             (let ((err (should-error (funcall cmd) :type 'user-error)))
@@ -137,10 +187,59 @@
           (should (eql (romacs-browser-video-download) 1))
           (should (equal (car starts) (list romacs-browser-page "http://127.0.0.1:8080/b.mp4?tok=BBB" "Clip" nil)))
           (romacs-browser-video-choose)
+          (should (= (length (car probe-args)) 2))
           (funcall cb '((:id "137" :label "1080p") (:id "136" :label "720p")))
           (should (equal (car starts) (list romacs-browser-page "http://127.0.0.1:8080/b.mp4?tok=BBB" "Clip" "136")))
           (should (equal hists '((t . nil) (t . nil))))
           (should (equal minibuffer-history '("kept")))
+          ;; C-c v d falls back to main page via 'page for single playing blob without manifest.
+          (setq cur-url "https://www.youtube.com/watch?v=abc" starts nil probe-args nil
+                cur-snap (lambda ()
+                           (list :url cur-url :document cur-doc :sources []
+                                 :playing [(:frame "f1" :url "blob:https://www.youtube.com/1" :main t
+                                            :frameUrl "https://www.youtube.com/watch?v=abc")])))
+          (should (eql (romacs-browser-video-download) 1))
+          (should (equal (car starts)
+                         (list romacs-browser-page "https://www.youtube.com/watch?v=abc" "Clip" nil 'page)))
+          ;; C-c v l on page-only site probes and starts via 'page.
+          (setq cb nil starts nil)
+          (romacs-browser-video-choose)
+          (should (equal (nth 2 (car probe-args)) 'page))
+          (funcall cb '((:id "136" :label "720p")))
+          (should (equal (car starts)
+                         (list romacs-browser-page "https://www.youtube.com/watch?v=abc" "Clip" "136" 'page)))
+          ;; B-05: navigating/removing iframe aborts stale embedded frame or traffic target even when top doc unchanged.
+          (let ((frame-snap (list :url url1 :document 1
+                                  :sources [(:frame "f2" :url "https://cdn.example/f2.m3u8" :kind "hls")]
+                                  :playing [(:frame "f2" :url "blob:https://player.example/1" :main nil
+                                             :frameUrl "https://player.example/embed/1")])))
+            (setq cur-url url1 cur-doc 1 cb nil starts nil cur-snap (lambda () frame-snap))
+            ;; Frame navigates while source picker is open -> rejected before probing.
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_p col &rest _)
+                         (setq frame-snap (list :url url1 :document 1 :sources []
+                                                :playing [(:frame "f2" :url "blob:https://player.example/2" :main nil
+                                                           :frameUrl "https://player.example/embed/2")]))
+                         (cl-find-if (lambda (s) (string-search "Embedded player" s)) (mapcar #'car col)))))
+              (should-error (romacs-browser-video-choose) :type 'user-error)
+              (should-not cb))
+            ;; Traffic candidate's frame removed during async format probe -> callback aborts without quality prompt.
+            (setq frame-snap (list :url url1 :document 1
+                                   :sources [(:frame "f2" :url "https://cdn.example/f2.m3u8" :kind "hls")]
+                                   :playing [])
+                  cb nil starts nil)
+            (romacs-browser-video-choose)
+            (should cb)
+            (setq frame-snap (list :url url1 :document 1 :sources [] :playing []))
+            (funcall cb '((:id "720" :label "720p")))
+            (should-not starts))
+          ;; Restore multi-source network fixture for stale-callback, B-02, LEAD-1, and quit checks.
+          (setq cur-url url1
+                cur-snap (lambda ()
+                           (list :url cur-url :document cur-doc
+                                 :sources [(:frame "f1" :url "http://127.0.0.1:8080/a.m3u8?tok=AAA" :kind "hls")
+                                           (:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB" :kind "video")]
+                                 :playing [(:frame "f1" :url "http://127.0.0.1:8080/b.mp4?tok=BBB" :main t)])))
           (setq cb nil starts nil)
           (romacs-browser-video-choose)
           (setq cur-url "http://127.0.0.1:8080/v2")
@@ -233,7 +332,7 @@
           (setq on-rpc (lambda ()
                          (with-current-buffer b1
                            (should romacs-browser-video--pending)
-                           (romacs-browser-video--maybe-auto-start p1 "media.example" cur-snap))
+                           (romacs-browser-video--maybe-auto-start p1 cur-url cur-snap))
                          (error "RPC failed")))
           (with-current-buffer b1
             (should-error (romacs-browser-video-choose) :type 'user-error)
@@ -247,6 +346,77 @@
             (should (eq romacs-browser-video--pending newer))
             (setq romacs-browser-video--pending nil)))
         (setq on-rpc nil)
+        ;; Auto blob fallback uses 'site; SPA top-URL change mid-wait is rejected, next tick downloads new URL.
+        (setq cur-snap (list :url cur-url :document 1 :sources []
+                             :playing [(:frame "f1" :url "blob:https://media.example/1" :main t
+                                        :frameUrl cur-url)]))
+        (setq on-rpc (lambda () (setq cur-url "https://media.example/2")))
+        (romacs-browser-video--poll-buffer b1)
+        (should-not starts)
+        (setq on-rpc nil
+              cur-snap (list :url cur-url :document 1 :sources []
+                             :playing [(:frame "f1" :url "blob:https://media.example/2" :main t
+                                        :frameUrl cur-url)]))
+        (romacs-browser-video--poll-buffer b1)
+        (should (equal (car starts) (list p1 "https://media.example/2" "Watch" nil 'site)))
+        ;; Manual page choice dedups automatic download of same playback, while choosing preloaded B does NOT suppress playing A (B-04).
+        (let ((cb nil))
+          (setq cur-url "https://media.example/3"
+                cur-snap (list :url cur-url :document 1
+                               :sources [(:frame "f1" :url "https://cdn.example/playing-a.m3u8" :kind "hls")
+                                         (:frame "f2" :url "https://cdn.example/preload-b.mp4" :kind "video")]
+                               :playing [(:frame "f1" :url "blob:https://media.example/3" :main t)]))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_p col &rest _)
+                       (or (cl-find-if (lambda (s) (string-search "preload-b.mp4" s)) (mapcar #'car col)) (caar col))))
+                    ((symbol-function 'romacs-browser-video-formats) (lambda (_u fn &optional _r) (setq cb fn))))
+            (with-current-buffer b1
+              (romacs-browser-video-choose)
+              (funcall cb '((:id "720" :label "720p")))))
+          (should (= (length starts) 2))
+          ;; Playing A was NOT marked attempted by choosing preloaded B, so auto still downloads A.
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length starts) 3))
+          (should (equal (nth 1 (car starts)) "https://cdn.example/playing-a.m3u8"))
+          ;; Now test manual Page choice for main-frame playback -> marks active main playback attempted.
+          (setq cur-url "https://media.example/4"
+                cur-snap (list :url cur-url :document 1
+                               :sources [(:frame "f1" :url "https://cdn.example/m4.m3u8" :kind "hls")]
+                               :playing [(:frame "f1" :url "blob:https://media.example/4" :main t)]))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_p col &rest _)
+                       (or (cl-find-if (lambda (s) (string-search "Page" s)) (mapcar #'car col)) (caar col))))
+                    ((symbol-function 'romacs-browser-video-formats) (lambda (_u fn &optional _r) (setq cb fn))))
+            (with-current-buffer b1
+              (romacs-browser-video-choose)
+              (funcall cb '((:id "720" :label "720p")))))
+          (should (= (length starts) 4))
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length starts) 4))
+          ;; Choosing Page while A plays, then playback switches to B during probe, must NOT mark B attempted.
+          (setq cur-url "https://media.example/5"
+                cur-snap (list :url cur-url :document 1
+                               :sources [(:frame "f1" :url "https://cdn.example/a5.m3u8" :kind "hls")]
+                               :playing [(:frame "f1" :url "blob:https://media.example/5a" :main t)]))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_p col &rest _)
+                       (or (cl-find-if (lambda (s) (string-search "Page" s)) (mapcar #'car col)) (caar col))))
+                    ((symbol-function 'romacs-browser-video-formats) (lambda (_u fn &optional _r) (setq cb fn))))
+            (with-current-buffer b1
+              (romacs-browser-video-choose)
+              (setq cur-snap (list :url cur-url :document 1
+                                   :sources [(:frame "f1" :url "https://cdn.example/b5.m3u8" :kind "hls")]
+                                   :playing [(:frame "f1" :url "blob:https://media.example/5b" :main t)]))
+              (funcall cb '((:id "720" :label "720p")))))
+          (should (= (length starts) 5))
+          (romacs-browser-video--poll-buffer b1)
+          (should (= (length starts) 6))
+          (should (equal (nth 1 (car starts)) "https://cdn.example/b5.m3u8")))
+        (setq cur-url "https://media.example/1"
+              cur-snap (list :url cur-url :document 1
+                             :sources [(:frame "f1" :url "https://cdn.example/a.m3u8" :kind "hls")]
+                             :playing [(:frame "f1" :url "blob:https://media.example/1")])
+              starts nil)
         ;; Failure surfaces once (sanitized) and never relaunches for same document.
         (setq fail t msgs nil)
         (romacs-browser-video--poll-buffer b1)
