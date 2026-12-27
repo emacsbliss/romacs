@@ -301,6 +301,16 @@ they show."
               (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) (list ask)))
         (romacs-agent-log-fit)
         (should (= 53 (romacs-agent-log-fit-known-width)))
+        ;; At twice the cell width in a tighter split, the outline must
+        ;; leave the diamond and trailing ellipsis room inside the card.
+        (setq width 20 cell 22)
+        (romacs-agent-log-fit-tests--zoom 4)
+        (goto-char (car (romacs-agent-log-activity-bounds)))
+        (search-forward "xxxx" romacs-agent-log--divider)
+        (let ((card (cdr (get-text-property (pos-eol) 'romacs-block)))
+              (row (cdr (nth 2 (romacs-agent-log-activity--row-at-point t)))))
+          (should (= (car (plist-get card :pad)) 10))
+          (should (= (car (plist-get row :bleed)) -5)))
         (pcase-dolist (`(,step ,cols ,pixels) '((2 38 15) (-2 72 8) (0 53 11)))
           (setq width cols cell pixels)
           (romacs-agent-log-fit-tests--zoom step)
