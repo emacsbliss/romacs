@@ -105,6 +105,22 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (should (assq 'simple-single package-archive-contents))
         (should-not romacs-package--refreshes)))))
 
+(ert-deftest romacs-package-refresh-preserves-unrecorded-selections ()
+  "A migrated package and its dependency survive a refresh before the first menu visit."
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (delete-file (romacs-package--selected-file))
+    (setq package-selected-packages nil)
+    (let ((isolate-boot 'source)
+          (isolate-zygotes nil)
+          (after-init-time t))
+      (romacs-package--settled (isolate-await (romacs-package--refresh) 30)))
+    (should-not (file-exists-p (romacs-package--selected-file)))
+    (should (package-installed-p 'simple-depend))
+    (should-not (package--removable-packages))
+    (should (package--user-selected-p 'simple-depend))
+    (should-not (package--user-selected-p 'simple-single))))
+
 (ert-deftest romacs-package-cold-refresh-outlives-a-waiter ()
   "Two callers share a refresh.  A failed refresh allows a new attempt."
   (romacs-package-tests--with-archive

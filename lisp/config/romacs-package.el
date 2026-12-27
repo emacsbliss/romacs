@@ -107,12 +107,17 @@ A package with a new directory activates and loads from it what the old one had
 loaded; a directory gone leaves `load-path'."
   (let ((before (cl-loop for (name desc) in package-alist
                          collect (cons name (package-desc-dir desc)))))
-    (when changes
+    (when (or (car changes) (cdr changes))
       (romacs-package--save-selected
        (romacs-package--merge-selection package-selected-packages changes)))
     (setq package-alist nil)
     (package-read-all-archive-contents)
     (package-load-all-descriptors)
+    ;; Autoremove can run before a menu status lookup infers the selection.
+    ;; For a migrated installation, infer it without creating a selection file.
+    (when (and package-alist (null package-selected-packages)
+               (not (file-exists-p (romacs-package--selected-file))))
+      (setq package-selected-packages (package--find-non-dependencies)))
     (pcase-dolist (`(,desc . ,old) (romacs-package--activations before package-alist))
       (package-activate-1 desc nil t)
       (when old (romacs-package--reload old desc)))
@@ -233,7 +238,9 @@ left, and say how it went."
     (error
      (ignore-errors (romacs-package--settled))
      (romacs-package--notify
-      (format "%s failed: %s" (if args (romacs-package--subject (car args)) command)
+      (format "%s failed: %s" (cond ((eq command 'package-menu--perform-transaction) "Package transaction")
+                                    (args (romacs-package--subject (car args)))
+                                    (t command))
               (error-message-string err))
       'error)))
   (romacs-package--next))
