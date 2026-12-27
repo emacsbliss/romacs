@@ -229,6 +229,21 @@ Append =*= to keep the previous prefix search, as in =from:ann@example.org*=.
 The star can also follow the closing quote, as in =from:"ann@example.org"*=.
 For a pasted =from:"Ann <ann@example.org>"= the final bracketed address
 identifies the mailbox, whatever display name the sender used.
+Words match whatever their case and accents, typed with them or without, in
+free words, phrases, =subject:=, =from:= and =to:=: =καφες= finds =καφές= and
+=ΚΑΦΕΣ=, =strasse= finds =Straße=.  The index keeps words as mails have them,
+less Latin accents, and nothing more for this: the daemon looks up which
+spellings of a word its list of words has and finds all of them, however many
+there are.  A phrase is found by where its words stand.  Hence:
+
+- =not= leaves out all of them too: =not καφες= hides mail that says =καφές=.
+- A word is split where the index splits it, at the marks that are no accents
+  and at some vowel points, as of pointed Hebrew.  It is found as it is
+  written there.  A newer emoji beside a word is part of it.
+- A phrase in several spellings, or a word in more than 16, takes longer the
+  more often its words occur, and up to 36 MB meanwhile.  A =search= stops at
+  =cancel=, however long its query is; no other request does.
+
 Partial names and addresses still match word by word, with an implicit
 prefix starting at three letters or digits.  Thus =from:kamen= finds
 Kamensky.  A name in quotes can include spaces.
@@ -243,10 +258,19 @@ drops the old full-text entry.  Restore file access and reopen the
 writer or explicitly index the Maildir to retry.  Periodic checks
 skip these retries.
 
+** cancel ={id}=
+→ ={}=.  Nobody waits any more for the =search= this connection asked with
+that =id=: the daemon stops work on it or never starts it, and answers it with
+an error of =kind= =given_up=, unless it was done.  Other searches go on, and
+any other =id= means nothing.  Lisp asks this of a view's search when the next
+one is typed.  A =search= waits its turn in the background, so its reply can
+come after those to later requests.  Without an =id= nothing is given up.
+
 ** release ={search}=
 → ={}=.  Drop the rows of the slot =search=, once this client's searches
 before are answered: nobody shows them any more.  A slot that is not this
-client's is left alone.
+client's is left alone.  As a connection ends, its searches are given up
+and its slots dropped.
 
 ** count ={query, utc_offset?}=
 → ={"count":N}=, threads.  =utc_offset= as in =search=.
@@ -258,7 +282,7 @@ query matches there, its sender (=author=, as =from_addr=) and the line of its b
 first a line its author wrote, else a quoted one, whitespace collapsed,
 cut to 160 characters around the first word (=…= where cut).  =spans=
 are character offsets of the words in =snippet=, whole words with case
-and accents folded (full text folds only Latin accents).  A thread whose
+and accents folded.  A thread whose
 match is in no body line (a header, the subject), and every thread of a
 query without text terms, is left out.  The reply comes when its files
 are read; the connection serves others meanwhile.

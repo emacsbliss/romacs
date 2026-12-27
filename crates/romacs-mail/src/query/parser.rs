@@ -1,7 +1,9 @@
 //! Pure recursive-descent parser for the notmuch query language subset.
 
+use crate::db::bitset::Bitset;
 use crate::db::name;
 use crate::model::MailError;
+use rustc_hash::FxHashSet;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 /// Parsed query AST.
@@ -44,6 +46,10 @@ pub enum Term {
     Text(String),
     /// `"quoted phrase"`.
     Phrase(String),
+    /// The FTS5 `MATCH` of a full-text term, as `db::spelling` has it: never typed.
+    Match(String),
+    /// The mails a text term finds, already looked up (`db::places`).
+    Found(Bitset),
 }
 
 impl Expr {
@@ -55,6 +61,8 @@ impl Expr {
     pub fn text_terms(&self) -> Vec<String> {
         let mut out = Vec::new();
         self.collect_text_terms(&mut out);
+        let mut had = FxHashSet::default();
+        out.retain(|term| had.insert(term.clone()));
         out
     }
 
@@ -78,7 +86,7 @@ impl Expr {
         match self {
             Self::Term(Term::Text(w) | Term::Phrase(w) | Term::Subject(w)) => {
                 let term = w.to_lowercase();
-                if term.chars().any(char::is_alphanumeric) && !out.contains(&term) {
+                if term.chars().any(char::is_alphanumeric) {
                     out.push(term);
                 }
             }
@@ -388,7 +396,7 @@ fn address_group(expr: &mut Expr, key: &str) -> Result<(), MailError> {
 
 /// Whether the index can find `c`: a letter or digit, as the full-text
 /// index's own older tables have them.
-fn is_searchable(c: char) -> bool {
+pub(crate) fn is_searchable(c: char) -> bool {
     matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)
         && !matches!(c, '\u{19B0}'..='\u{19C9}' | '\u{1CF2}' | '\u{1CF3}')
 }

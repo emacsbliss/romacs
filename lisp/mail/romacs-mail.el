@@ -15,7 +15,6 @@
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
 (require 'romacs-mail-look)
-(require 'romacs-mail-point)
 (require 'romacs-mail-runtime)
 
 (defgroup romacs-mail nil
@@ -593,49 +592,7 @@ so this asks before: a message it is sending could be cut short."
                                             'error)))
                    (romacs-mail-connect))))))
 
-;;; What views show
-
-(defvar-local romacs-mail-context-function nil
-  "Function of no argument returning what this mail view shows, for agents: a
-plist of its `:kind', a string, and what that kind has.")
-
-;;; What views ask
-
-(defvar-local romacs-mail-view--asked nil
-  "The newest request of each key whose reply this view takes, an alist.
-It is there until answered, and a change of mode forgets it.  A key is the
-request's method, or says too which of several of one method it is.")
-
-(defun romacs-mail-view-forget (key)
-  "Take no reply to what this view last asked by KEY."
-  (setf (alist-get key romacs-mail-view--asked nil t #'equal) nil))
-
-(defun romacs-mail-view-asked-p (method)
-  "Whether this view waits for the answer to what it last asked by METHOD."
-  (and (assoc method romacs-mail-view--asked) t))
-
-(defun romacs-mail-view-request (method params callback &optional key dropped)
-  "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
-A reply to a request before the last by KEY, METHOD unless given, or to a
-mode before this, is not for it: DROPPED, unless nil, gets that RESULT."
-  (let* ((view (current-buffer)) (key (or key method)) (request (list key)))
-    (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
-    (romacs-mail-request
-     method params
-     (lambda (result err)
-       (if (not (and (buffer-live-p view)
-                     (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal))))
-           (when dropped (funcall dropped result))
-         (with-current-buffer view
-           (romacs-mail-view-forget key)
-           (funcall callback result err)
-           (romacs-mail-point-drawn (and (not err) request))))))))
-
-(defun romacs-mail-view-await (method)
-  "Let the answer to what this view last asked by METHOD put another mail at
-point: the user's command asked, and acts next on what that shows."
-  (when-let* ((request (alist-get method romacs-mail-view--asked nil nil #'equal)))
-    (romacs-mail-point-await request)))
+;;; What the daemon says
 
 (defun romacs-mail--handle-hello (conn msg)
   "Process daemon welcome MSG on CONN: say this client gives no numbers.

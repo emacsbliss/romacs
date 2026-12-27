@@ -6,8 +6,9 @@
 use crate::db::bitset::Bitset;
 use crate::db::fast_index::FastIndex;
 use crate::db::name;
+use crate::db::spelling::spelled;
 use crate::model::MailError;
-use crate::query::compiler::{compute_excl_mask, exact_mailbox, try_pure_fts_match};
+use crate::query::compiler::{compute_excl_mask, exact_mailbox, fts_matches, try_pure_fts_match};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term};
 use rusqlite::Connection;
@@ -28,7 +29,7 @@ pub struct Clock {
 /// # Errors
 /// Returns `MailError::Query` on a bad date, `MailError::Db` on `SQLite` failure.
 pub fn matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock, exclude: bool) -> Result<Bitset, MailError> {
-    let mut set = eval(fi, conn, &mailbox_logic(expr), clock)?;
+    let mut set = eval(fi, conn, &spelled(conn, &mailbox_logic(expr))?, clock)?;
     if exclude {
         fi.remove_excluded(&mut set, compute_excl_mask(expr));
     }
@@ -285,14 +286,14 @@ fn eval_first_positive(
 /// The text terms of an `and` go to FTS5 as one `MATCH`; a `not` item
 /// removes its messages instead of adding its complement.
 fn eval_and(fi: &FastIndex, conn: &Connection, items: &[Expr], clock: Clock) -> Result<Bitset, MailError> {
-    let has_fts = items.iter().any(|e| try_pure_fts_match(e).is_some());
-    let (mut set, skip_idx) = if has_fts {
-        let fts: Vec<String> = items
-            .iter()
-            .filter_map(try_pure_fts_match)
-            .map(|m| format!("({m})"))
-            .collect();
-        (fts_messages(conn, &fts.join(" AND "))?, None)
+    let fts = fts_matches(items);
+    let has_fts = !fts.is_empty();
+    let (mut set, skip_idx) = if let Some((first, rest)) = fts.split_first() {
+        let mut set = fts_messages(conn, first)?;
+        for fts in rest {
+            set.and(&fts_messages(conn, fts)?);
+        }
+        (set, None)
     } else if let Some((s, idx)) = eval_first_positive(fi, conn, items, clock)? {
         (s, Some(idx))
     } else {
@@ -338,7 +339,8 @@ fn term_messages(fi: &FastIndex, conn: &Connection, term: &Term, clock: Clock) -
         }
         Term::Id(mid) => name::named(conn, mid)?.into_iter().filter_map(|(id, _)| usize::try_from(id).ok()).collect(),
         // A text term with no word in it finds nothing.
-        Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) => Bitset::default(),
+        Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) | Term::Match(_) => Bitset::default(),
+        Term::Found(mails) => mails.clone(),
     })
 }
 
@@ -365,21 +367,24 @@ fn thread_by_id(fi: &FastIndex, conn: &Connection, mid: &str) -> Result<Option<i
 
 /// Which of a few messages a query matches, each asked alone: full text
 /// with the message's rowid, so FTS5 seeks it instead of listing every
-/// match in the index (`emacs` has 560K).
+/// match in the index (`emacs` has 560K).  A phrase in several spellings, or a
+/// word in many, is looked up once for all.
 pub struct Scoped<'a> {
     fi: &'a FastIndex,
     conn: &'a Connection,
-    expr: Cow<'a, Expr>,
+    expr: Expr,
     clock: Clock,
     excl_mask: u8,
 }
 
 impl<'a> Scoped<'a> {
     /// Ask about `expr`, excluding as `matching` does with `exclude`.
-    #[must_use]
-    pub fn new(fi: &'a FastIndex, conn: &'a Connection, expr: &'a Expr, clock: Clock, exclude: bool) -> Self {
+    ///
+    /// # Errors
+    /// Returns `MailError::Db` on `SQLite` failure.
+    pub fn new(fi: &'a FastIndex, conn: &'a Connection, expr: &Expr, clock: Clock, exclude: bool) -> Result<Self, MailError> {
         let excl_mask = if exclude { compute_excl_mask(expr) } else { 0 };
-        Self { fi, conn, expr: mailbox_logic(expr), clock, excl_mask }
+        Ok(Self { fi, conn, expr: spelled(conn, &mailbox_logic(expr))?, clock, excl_mask })
     }
 
     /// Whether message `id` matches.
@@ -440,7 +445,8 @@ impl<'a> Scoped<'a> {
                 self.fi.date_within(i, range.start, range.end)
             }
             Term::Id(mid) => name::named(self.conn, mid)?.iter().any(|(message, _)| *message == id),
-            Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) => false,
+            Term::From(_) | Term::To(_) | Term::Subject(_) | Term::Text(_) | Term::Phrase(_) | Term::Match(_) => false,
+            Term::Found(mails) => mails.contains(i),
         })
     }
 

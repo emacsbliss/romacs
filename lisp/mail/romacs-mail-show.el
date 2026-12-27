@@ -15,12 +15,12 @@
 (require 'subr-x)
 (require 'keymap-popup)
 (require 'romacs-key-hint)
-(require 'romacs-mail)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
 (require 'romacs-mail-html)
 (require 'romacs-mail-message)
+(require 'romacs-mail-view)
 
 (declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
 (declare-function romacs-mail-reply "romacs-mail-send" (message &optional all))

@@ -62,4 +62,19 @@
     (should (equal (aref names #x2101) "ADDRESSED TO THE SUBJECT"))
     (should (equal (aref decompositions #x2101) '(compat ?a ?/ ?s)))))
 
+(ert-deftest romacs-unidata-normalize-combining-mark ()
+  "Check canonical ordering for U+16FF0 and Unicode 18 U+1AEE."
+  (require 'ucs-normalize)
+  (dolist (f '(ucs-normalize-NFC-string ucs-normalize-NFD-string
+               ucs-normalize-NFKC-string ucs-normalize-NFKD-string))
+    (should (equal (funcall f "a\u3099\u093c\U00016ff0b")
+                   "a\U00016ff0\u093c\u3099b"))
+    (should (equal (funcall f "a\u059a\u0316\u1dfa\u1aeeb")
+                   "a\u1dfa\u0316\u1aee\u059ab"))))
+
+(ert-deftest romacs-unidata-normalize-email ()
+  "Unicode 18 subscript w must still trigger the mail address warning."
+  (require 'textsec)
+  (should (textsec-email-address-suspicious-p "word\u209d@example.org")))
+
 ;;; romacs-unidata-tests.el ends here
