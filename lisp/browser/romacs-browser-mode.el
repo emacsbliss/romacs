@@ -42,7 +42,7 @@
 (require 'romacs-browser-pointer)
 (require 'romacs-browser-zoom)
 (require 'romacs-browser-desktop)
-(require 'romacs-browser-video)
+(autoload 'romacs-browser-video--on-event "romacs-browser-video")
 (require 'romacs-mode-buffers)
 
 (declare-function romacs-browser--go "prims/browser.rs" (id how))
