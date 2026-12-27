@@ -189,3 +189,21 @@ fn a_full_tile_keeps_the_last_letter_and_the_cursor() {
         }
     }
 }
+
+#[test]
+fn right_in_a_hebrew_tile_moves_to_the_previous_letter() {
+    use super::rooms::{ask, lay_out, plain};
+    use romacs_layout_input::{Query, Reply};
+    let mut engine = crate::test_fonts::engine();
+    let mut page = plain("Sun שלום Fog\n");
+    let shape = StripShape {
+        columns: 3, rows: 1, gap: 6, below: 0, pad: Sides::default(),
+        tiles: [0..3, 4..12, 13..16].into_iter().map(|r| std::iter::once(r).collect()).collect(),
+    };
+    page.strips.push(Strip { start: 0, shape: shape.into() });
+    let end = lay_out(&mut engine, &page);
+    for (pos, right, want) in [(8, true, 6), (8, false, 10), (6, true, 4)] {
+        let q = Query::Visual { pos, right, anchor: None };
+        assert!(matches!(ask(&mut engine, &page, end.body_height, q), Reply::Visual(at) if at == want));
+    }
+}

@@ -3,6 +3,7 @@
 use super::{Ask, Context, Lie, Mode, Op, Pointed, Restart, Row, Started, Standing, Walk, Walked};
 use crate::line::{LineText, strip::Strip};
 use crate::px;
+use crate::wrap::stops::BandStops;
 use romacs_display_protocol::display_rows::DisplayRow;
 use romacs_layout_input::{Goal, PointPlace, Room, RowCoverage, Spacing, StripShape};
 use std::ops::Range;
@@ -60,6 +61,7 @@ struct Bands {
     heights: Vec<f32>,
     point: Option<(usize, Pointed)>,
     tiles: Vec<Tile>,
+    stops: Option<BandStops>,
 }
 
 impl Walk<'_> {
@@ -92,7 +94,7 @@ impl Walk<'_> {
         let row = Row {
             restart: *restart, end: self.line.len(), horizon: usize::MAX, min_height: f32::INFINITY,
             height, raw_height: height, settled: None, continued: false, truncated: false, mixed: false,
-            pen: self.context.width, x0: self.context.x0, stops: None, lie: Some(Rc::new(lie)), ops: None,
+            pen: self.context.width, x0: self.context.x0, stops: bands.stops.map(|s| Rc::new(s.finish())), lie: Some(Rc::new(lie)), ops: None,
         };
         Ok(Walked::Row { row, next: None, point, started: Started::Row, unsettled: false })
     }
@@ -101,6 +103,7 @@ impl Walk<'_> {
         let mut heights = vec![self.default_metrics().1; usize::from(grid.shape.rows)];
         let mut result = None;
         let mut tiles = if keep { Vec::with_capacity(grid.shape.tiles.len()) } else { vec![] };
+        let mut stops = (keep && strip.reordered()).then(BandStops::default);
         let mut lines = strip.lines.iter();
         for (n, ranges) in grid.shape.tiles.iter().enumerate() {
             let mut tile = grid.tile(n, self.line.len());
@@ -109,8 +112,9 @@ impl Walk<'_> {
                 let end = ranges.get(i + 1).map_or(tile.bytes.end, |next| next.start);
                 let at = point.filter(|p| (range.start..end).contains(p)).map(|p| p.min(range.end) - range.start);
                 let mut ops = vec![];
-                let ask = Ask { point: at, ops: Some(&mut ops), ..Ask::default() };
+                let ask = Ask { point: at, keep_stops: stops.is_some(), ops: Some(&mut ops), ..Ask::default() };
                 let Walked::Row { row, point: cursor, .. } = self.band(line, &context, grid.mark, ask)? else { unreachable!() };
+                if let Some(stops) = &mut stops { stops.append(range.start, &line.text, row.stops.as_deref())?; }
                 heights[i] = heights[i].max(row.height);
                 if let Some(mut cursor) = cursor {
                     (cursor.offset, cursor.rect.2) = cursor.cursor(&row, &context);
@@ -124,7 +128,7 @@ impl Walk<'_> {
             }
             if keep { tiles.push(tile); }
         }
-        Ok(Bands { heights, point: result, tiles })
+        Ok(Bands { heights, point: result, tiles, stops })
     }
 
     /// Try the full width first. Only a band that overflows has to
@@ -137,7 +141,7 @@ impl Walk<'_> {
         if let Some(Goal::Window(x)) = ask.goal && x < context.width - mark {
             return walk.row(&from, &start, ask);
         }
-        let trial = Ask { point: ask.point, ops: ask.ops.as_deref_mut(), ..Ask::default() };
+        let trial = Ask { point: ask.point, keep_stops: ask.keep_stops, ops: ask.ops.as_deref_mut(), ..Ask::default() };
         let result = walk.row(&from, &start, trial)?;
         if !matches!(&result, Walked::Row { row, .. } if row.truncated) {
             return if ask.goal.is_some() { walk.row(&from, &start, ask) } else { Ok(result) };

@@ -10,6 +10,10 @@ pub(crate) struct Strip {
 }
 
 impl Strip {
+    pub(crate) fn reordered(&self) -> bool {
+        self.lines.iter().any(|line| line.levels.is_some())
+    }
+
     pub(super) fn bytes(&self) -> usize {
         size_of::<Self>() + size_of::<StripShape>() + size_of_val(self.shape.tiles.as_slice())
             + self.lines.len() * size_of::<Range<usize>>() + self.lines.iter().map(LineText::bytes).sum::<usize>()
