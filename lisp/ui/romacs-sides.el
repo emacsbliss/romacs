@@ -3,14 +3,23 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
+;; The centre owns what one reads and the order it is read in.  A side
+;; adds to it: places on the left, context on the right.  A drawer is
+;; there for a moment and comes first.  A side it would overlap hides,
+;; and shows again, as the page then is, once the drawer has gone.
+;; The centre keeps its rows, point and scroll through all of it.
+;;
 ;; A page owns its index.  Each window owns the small slice it shows,
 ;; as transparent layers.  Only the right side can replace something
-;; on the page, and only while the whole replacement fits.
+;; on the page, and only while the whole replacement shows.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'seq)
+(require 'romacs-floater)
 (require 'romacs-layer)
+(require 'romacs-popup-view)
 (require 'romacs-truncate)
 (require 'romacs-ui)
 
@@ -30,11 +39,16 @@ Call `romacs-sides-refresh' when either side changes.")
 (defconst romacs-sides-wide 30 "Free columns at which words replace ticks.")
 (defconst romacs-sides--gap 3 "Empty columns next to the page.")
 
+(defconst romacs-sides--fade 0.1
+  "Seconds after which nothing more is seen of a layer that was hidden.")
+
 (cl-defstruct (romacs-sides--view (:copier nil))
   window page left right cover low high)
 
 (defvar romacs-sides--views nil "Windows with sides, paired with their view.")
 (defvar romacs-sides--pending nil "Windows awaiting layout after redisplay.")
+(defvar romacs-sides--hold 0
+  "Time until which they wait for a drawer to fade out, or t before it begins.")
 (defvar-local romacs-sides--owner nil "The view owning this layer.")
 (defvar-local romacs-sides--geometry nil "Last placement of this layer.")
 
@@ -109,7 +123,7 @@ Call `romacs-sides-refresh' when either side changes.")
 
 (defun romacs-sides--layer (view)
   "Make a passive layer buffer for VIEW."
-  (let ((buffer (generate-new-buffer " *page side*" t)))
+  (let ((buffer (generate-new-buffer " *page side*")))
     (with-current-buffer buffer
       (setq-local romacs-sides--owner view mode-line-format nil header-line-format nil
                   cursor-type nil truncate-lines t buffer-read-only t
@@ -117,27 +131,48 @@ Call `romacs-sides-refresh' when either side changes.")
       (add-hook 'kill-buffer-hook #'romacs-sides--layer-gone nil t))
     buffer))
 
-(defun romacs-sides--place (view buffer text columns rows left ticks)
-  "Show TEXT in VIEW's BUFFER, COLUMNS by ROWS, on the LEFT or right.
-Centre TICKS vertically."
-  (pcase-let* ((window (romacs-sides--view-window view))
-               (root (window-frame window))
+(defun romacs-sides--spot (window columns rows left ticks)
+  "Where a side of COLUMNS by ROWS goes, on the LEFT or right of WINDOW's page.
+Centre TICKS vertically.  Return (LEFT TOP RIGHT BOTTOM) in pixels of the
+frame, or nil while a drawer is over any of it."
+  (pcase-let* ((root (window-frame window))
                (width (frame-char-width root))
                (height (max (frame-char-height root) (default-line-height)))
                (`(,x ,top ,right ,bottom) (window-edges window t nil t))
                (gap (+ (* romacs-sides--gap width) (if left (cadr (window-measure-room window t)) 0)))
-               (at (list 'pixel (if left (- x gap (* (1+ columns) width)) (+ right gap))
-                         (+ top (if ticks (/ (- bottom top (* rows height)) 2) (/ height 2)))))
-               (geometry (list at columns rows height width)))
+               ;; A layer keeps a column more, for a truncated line's mark.
+               (across (* (1+ columns) width)) (down (* rows height))
+               (x (if left (- x gap across) (+ right gap)))
+               (y (+ top (if ticks (/ (- bottom top down) 2) (/ height 2))))
+               (spot (list x y (+ x across) (+ y down))))
+    (unless (seq-some (lambda (drawer) (romacs-popup--rect-meets spot (frame-edges drawer)))
+                      (romacs-popup-drawers root))
+      spot)))
+
+(defun romacs-sides--place (view buffer text rows spot)
+  "Show TEXT, ROWS lines, in VIEW's BUFFER at SPOT, or hide BUFFER for no SPOT."
+  (if (not spot)
+      (progn (romacs-gesture-end buffer) (romacs-layer-hide buffer))
     (with-current-buffer buffer
       (unless (equal-including-properties (buffer-string) text)
         (let ((inhibit-read-only t)) (erase-buffer) (insert text) (goto-char (point-min))))
-      (unless (and (equal geometry romacs-sides--geometry) (romacs-layer--frame-of buffer root))
-        (setq-local line-spacing (- height (frame-char-height root)))
-        (romacs-layer-show buffer :root root :position at :columns (1+ columns) :lines rows :max-lines rows
-                           :parameters `((alpha-background . 0) (child-frame-border-width . 0)
-                                         (romacs-layer-anchor . ,window) (no-accept-focus . t)))
-        (setq romacs-sides--geometry geometry)))))
+      (romacs-sides--show-layer (romacs-sides--view-window view) rows spot))))
+
+(defun romacs-sides--show-layer (window rows spot)
+  "Show the current buffer's ROWS at SPOT beside WINDOW, under every other layer."
+  (pcase-let* ((root (window-frame window))
+               (width (frame-char-width root)) (line (frame-char-height root))
+               (`(,left ,top ,right ,bottom) spot)
+               (geometry (list spot rows width line))
+               (frame (romacs-layer--frame-of (current-buffer) root)))
+    (unless (and (equal geometry romacs-sides--geometry) frame (frame-visible-p frame))
+      (setq-local line-spacing (- (/ (- bottom top) rows) line))
+      (lower-frame
+       (romacs-layer-show (current-buffer) :root root :position (list 'pixel left top)
+                          :columns (/ (- right left) width) :lines rows :max-lines rows
+                          :parameters `((alpha-background . 0) (child-frame-border-width . 0)
+                                        (romacs-layer-anchor . ,window) (no-accept-focus . t))))
+      (setq romacs-sides--geometry geometry))))
 
 (defun romacs-sides--kill (buffer)
   "Retire BUFFER without asking for a replacement."
@@ -157,8 +192,8 @@ Centre TICKS vertically."
           (romacs-sides--view-high view) (and (< (1+ i) (length index)) (cdr (aref index (1+ i)))))
     (unless (buffer-live-p (romacs-sides--view-left view))
       (setf (romacs-sides--view-left view) (romacs-sides--layer view)))
-    (romacs-sides--place view (romacs-sides--view-left view) (string-join lines "\n")
-                         width (length lines) t (= width 2))))
+    (romacs-sides--place view (romacs-sides--view-left view) (string-join lines "\n") (length lines)
+                         (romacs-sides--spot window width (length lines) t (= width 2)))))
 
 (defun romacs-sides--cover-changed (view)
   "Tell VIEW's page that the rows showing in its window changed."
@@ -175,23 +210,25 @@ Centre TICKS vertically."
     (romacs-sides--cover-changed view)))
 
 (defun romacs-sides--right (view text room rows start end)
-  "Show TEXT in ROOM by ROWS beside VIEW instead of START through END."
+  "Show TEXT in ROOM by ROWS beside VIEW instead of START through END.
+Under a drawer it replaces nothing: the page shows those rows itself."
   (unless (buffer-live-p (romacs-sides--view-right view))
     (setf (romacs-sides--view-right view) (romacs-sides--layer view)))
-  (romacs-sides--place view (romacs-sides--view-right view) text room rows nil nil)
-  (if (not (and start end))
-      (romacs-sides--uncover view)
-    (let* ((window (romacs-sides--view-window view))
-           (cover (romacs-sides--view-cover view))
-           (inside (< start (window-point window) end)))
-      (unless (and cover (= start (overlay-start cover)) (= end (overlay-end cover)) (not inside))
-        (if cover (move-overlay cover start end)
-          (setq cover (make-overlay start end nil t nil))
-          (overlay-put cover 'window window)
-          (overlay-put cover 'invisible t)
-          (setf (romacs-sides--view-cover view) cover))
-        (when inside (set-window-point window end))
-        (romacs-sides--cover-changed view)))))
+  (let* ((window (romacs-sides--view-window view))
+         (spot (romacs-sides--spot window room rows nil nil)))
+    (romacs-sides--place view (romacs-sides--view-right view) text rows spot)
+    (if (not (and spot start end))
+        (romacs-sides--uncover view)
+      (let ((cover (romacs-sides--view-cover view))
+            (inside (< start (window-point window) end)))
+        (unless (and cover (= start (overlay-start cover)) (= end (overlay-end cover)) (not inside))
+          (if cover (move-overlay cover start end)
+            (setq cover (make-overlay start end nil t nil))
+            (overlay-put cover 'window window)
+            (overlay-put cover 'invisible t)
+            (setf (romacs-sides--view-cover view) cover))
+          (when inside (set-window-point window end))
+          (romacs-sides--cover-changed view))))))
 
 (defun romacs-sides--drop (view)
   "Release both sides of VIEW, even if its window has gone."
@@ -251,17 +288,45 @@ Centre TICKS vertically."
         (romacs-sides--uncover view)))))
 
 (defun romacs-sides--flush ()
-  "Apply one batch of changes outside redisplay."
-  (let ((windows romacs-sides--pending))
-    (setq romacs-sides--pending nil)
-    (dolist (window windows)
-      (when (window-live-p window)
-        (with-selected-window window (romacs-sides--show window))))))
+  "Apply one batch of changes outside redisplay, once no drawer fades out."
+  (when (eq romacs-sides--hold t) (setq romacs-sides--hold (time-add nil romacs-sides--fade)))
+  (if (time-less-p nil romacs-sides--hold)
+      (run-at-time romacs-sides--hold nil #'romacs-sides--flush)
+    (let ((windows romacs-sides--pending))
+      (setq romacs-sides--pending nil)
+      (dolist (window windows)
+        (when (window-live-p window)
+          (with-demoted-errors "Page sides: %S"
+            (with-selected-window window (romacs-sides--show window))))))))
 
 (defun romacs-sides--queue (window)
   "Update WINDOW after redisplay."
   (unless romacs-sides--pending (run-at-time 0 nil #'romacs-sides--flush))
   (cl-pushnew window romacs-sides--pending))
+
+(defun romacs-sides--make-way (hold)
+  "Place every side again, but not before HOLD, as `romacs-sides--hold'."
+  (setq romacs-sides--hold hold)
+  (setq romacs-sides--pending (seq-union romacs-sides--pending (mapcar #'car romacs-sides--views)))
+  (run-at-time 0 nil #'romacs-sides--flush))
+
+(defun romacs-sides--drawer-shown (_frame kind)
+  "Make room at once for a layer of KIND `drawer', new or moved."
+  (when (eq kind 'drawer) (romacs-sides--make-way 0)))
+
+(defun romacs-sides--drawer-gone (frame &rest _)
+  "Leave the room of FRAME, a drawer, empty until it has faded from there.
+A drawer that took its place needs room at once."
+  (when (eq (frame-parameter frame 'romacs-popup-kind) 'drawer)
+    (romacs-sides--make-way (if (remq frame (romacs-popup-drawers)) 0 t))))
+
+(defun romacs-sides--drawer-deleted (frame)
+  "FRAME dies.  One hidden before left its room when it hid."
+  (when (frame-visible-p frame) (romacs-sides--drawer-gone frame)))
+
+(add-hook 'romacs-floater-show-functions #'romacs-sides--drawer-shown)
+(add-hook 'romacs-floater-hide-functions #'romacs-sides--drawer-gone)
+(add-hook 'delete-frame-functions #'romacs-sides--drawer-deleted)
 
 (defun romacs-sides--layer-gone ()
   "A layer was killed independently of its owner."

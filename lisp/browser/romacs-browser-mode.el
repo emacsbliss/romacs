@@ -148,7 +148,7 @@ Defaults to nil so the web page fills the entire viewport."
                ("C-c C-j" . romacs-browser-passthrough)
                ("C-c C-a" . romacs-browser-toggle-adblock)
                ("C-c C-d" . romacs-browser-toggle-dark-mode)
-               ("C-c v" . romacs-browser-video-map)
+               ("C-c C-v" . romacs-browser-video-map)
                ("C-+" . romacs-browser-zoom-in) ("C-=" . romacs-browser-zoom-in)
                ("C--" . romacs-browser-zoom-out) ("C-0" . romacs-browser-zoom-reset)
                ("C-y" . romacs-browser-yank) ("M-y" . romacs-browser-yank-from-kill-ring)

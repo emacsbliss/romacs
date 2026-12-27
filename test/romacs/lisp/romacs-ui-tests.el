@@ -65,6 +65,18 @@
   (should (equal (romacs-ui-tests--display (romacs-ui-rule :align-to 40 :meta "ab"))
                  '(space :align-to (- 40 3) :rule hairline))))
 
+(ert-deftest romacs-ui-rule-unit-sizes-only-the-trailing-text ()
+  "A label and an absolute width keep their frame columns at any text size."
+  (should (equal (romacs-ui-tests--runs (romacs-ui-rule :label "L" :meta "m" :width 30 :unit '(15)) 'display)
+                 '((space :width 2 :rule hairline) (space :align-to (- 30 (2 15)) :rule hairline))))
+  (should (equal (romacs-ui-tests--display (romacs-ui-rule :align-to 40 :meta "ab" :unit '(8)))
+                 '(space :align-to (- 40 (3 8)) :rule hairline)))
+  (should (equal (romacs-ui-tests--display (romacs-ui-rule :meta "ab" :unit '(8)))
+                 '(space :align-to (- right (3 8)) :rule hairline)))
+  (should (equal-including-properties (romacs-ui-rule :width 12 :unit '(15)) (romacs-ui-rule :width 12)))
+  (should (equal-including-properties (romacs-ui-rule :width 30 :meta "m" :unit 1)
+                                      (romacs-ui-rule :width 30 :meta "m"))))
+
 ;;;; Pills and chips
 
 (ert-deftest romacs-ui-pill-and-chip-pad-and-face ()

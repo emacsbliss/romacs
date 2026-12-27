@@ -8,7 +8,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   wire JSON, the non-blocking socket (`romacs-mail-runtime.el` says where) and the read-only SQLite connection.
   Modes with `romacs-mail-keep-index-open` can still page rows after disconnect, but not a search's that the daemon keeps by number.
 - `lisp/mail/romacs-mail-look.el` owns `romacs-mail-glyphs`, dates, sender names, match marks,
-  tag chips, notices and theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar. `romacs-mail-author-palette` separates senders of one hue in a thread.
+  tags (a dot and a name), notices and theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar. `romacs-mail-author-palette` separates senders of one hue in a thread.
 - `lisp/mail/romacs-mail-commands.el`: shared commands (tags, `k`, `c` stash, raw,
   pipe, save, `s`, jump, sync); views set the buffer-local
   `romacs-mail-target-function`; `lisp/mail/romacs-mail-point.el`: the mail they act on;

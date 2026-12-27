@@ -89,6 +89,9 @@ highlighted excerpt.  Narrow rows give up tags and count for that excerpt."
     (vector id state (propertize (romacs-mail-compact-date newest) 'face 'romacs-mail-date)
             author body chips meta sql-key)))
 
+(defvar-local romacs-mail-search--fitted nil
+  "What this list's rows were last cut to, as `romacs-mail-find-buffer-metrics' has it.")
+
 (defun romacs-mail-search--format-page (page key-fn &optional buf hidden hits)
   "Return PAGE with its `:rows' formatted using KEY-FN for BUF and HIDDEN tags.
 HITS maps a thread id to why it matched."
@@ -101,6 +104,7 @@ HITS maps a thread id to why it matched."
          (first-key (plist-get page :first))
          ;; Measured as the list shows them.
          (formatted (with-current-buffer (if (buffer-live-p buf) buf (current-buffer))
+                      (setq romacs-mail-search--fitted metrics)
                       (vconcat
                        (seq-map-indexed
                         (lambda (raw idx)

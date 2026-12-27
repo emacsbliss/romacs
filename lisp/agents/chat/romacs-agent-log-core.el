@@ -214,6 +214,13 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   "The open call ID, or nil."
   (and id romacs-agent-log--blocks (gethash id romacs-agent-log--blocks)))
 
+(defun romacs-agent-log--call-start (worker)
+  "Where WORKER's call opens, if its harness gave it a call in this chat."
+  (when-let* ((call (romacs-agent-log--block worker))
+              (start (romacs-agent-log-call-start call))
+              ((eq (marker-buffer start) (current-buffer))))
+    start))
+
 (defun romacs-agent-log--block-subagent (block)
   "Normalized subagent metadata retained for open call BLOCK, or nil."
   (and block romacs-agent-log--subagents
@@ -739,6 +746,18 @@ Offer to open the full text only when this view has that command."
 (defun romacs-agent-log--navigating-p ()
   (and romacs-agent-log-navigation-predicate
        (funcall romacs-agent-log-navigation-predicate)))
+
+(defun romacs-agent-log--typing-command (command)
+  "Yield COMMAND to a modal navigation map, including on approval rows."
+  (unless (romacs-agent-log--navigating-p) command))
+
+(defun romacs-agent-log--text-key (map key command)
+  "Bind KEY in text-property MAP, yielding printable keys to navigation."
+  (keymap-set map key
+              (if (or (= (length key) 1) (equal key "SPC")
+                      (equal key "<remap> <self-insert-command>"))
+                  `(menu-item "" ,command :filter romacs-agent-log--typing-command)
+                command)))
 
 (defun romacs-agent-log--keys (&rest pairs)
   "PAIRS of COMMAND and WORD as the keys an approval offers, each the

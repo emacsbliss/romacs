@@ -11,6 +11,7 @@
 
 (require 'library)
 (require 'library-ui-look)
+(require 'romacs-page-draw)
 (require 'romacs-complete-state)
 (require 'romacs-truncate)
 (require 'romacs-ui-field-read)
@@ -201,10 +202,10 @@ IGNORED is what nothing is known by, unless it is still typed AT it."
     (cons (mapconcat (lambda (part) (library-ui-search--part text part ignored)) parts " ")
           (library-ui-search--words text ignored))))
 
-(defun library-ui-search--inner (width)
-  "The columns the search line has for text, WIDTH columns wide: without two
-at each side of its box, and the box's own room."
-  (- width 4 (ceiling (* 2 (romacs-ui-space 'l)) (* (library-ui-scale) (frame-char-width)))))
+(defun library-ui-search--end (width)
+  "The column at which a search line WIDTH columns wide ends: a column before its
+box does, as what is typed there has one for the cursor."
+  (1- (library-ui-inner width)))
 
 (defun library-ui-search--notes (ignored count width)
   "What stands at the right of the search line, WIDTH columns wide: the words
@@ -217,18 +218,17 @@ IGNORED and COUNT, a text."
 IGNORED and COUNT, a text.  UNEVEN says that wider windows show it as well
 \(`library-ui-uneven-p')."
   (let* ((right (library-ui-search--notes ignored count width))
-         (inner (library-ui-search--inner width))
+         (inner (library-ui-search--end width))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
          (left (romacs-truncate (concat (romacs-ui-field-mark) drawn) (max 10 room)))
          ;; Plain spaces where they do, as in the rows (`library-ui-results--joined'):
          ;; a display property makes each paint of the page several times slower.
          (end (cond ((string-empty-p right) "")
-                    (uneven (romacs-ui-field-at-right right (round (* (library-ui-margin) (frame-char-width)))))
+                    (uneven (romacs-ui-field-at-right right 0))
                     (t (concat (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s) right)))))
     (propertize
-     (romacs-ui-field (library-ui--stop (concat "  " left end "\n") '(search) "Search the Library")
-                      'library-search '(0 16 0 16) (library-ui-margin))
-     'keymap library-ui-search-line-map)))
+     (romacs-page-field-over (concat left end "\n"))
+     'keymap library-ui-search-line-map 'mouse-face 'highlight 'pointer 'hand 'help-echo "Search the Library")))
 
 (defun library-ui-search-head (text query width &optional at count uneven)
   "The search TEXT, whose QUERY is parsed, over what it finds, COUNT of them.
@@ -298,7 +298,7 @@ columns wide."
   (let ((counted (list count width text
                        ;; Where plain spaces have it at rest.
                        (unless (library-ui-uneven-p)
-                         (library-ui-search--inner width)))))
+                         (library-ui-search--end width)))))
     (setq library-ui-search--count counted)
     (pcase-dolist (`(,_ . ,minibuffer) romacs-ui-field-readings)
       (when (buffer-live-p minibuffer)

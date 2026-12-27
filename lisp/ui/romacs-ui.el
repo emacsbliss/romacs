@@ -55,30 +55,34 @@ covers whatever width it reaches."
     (add-face-text-property 0 (length text) face t text)
     text))
 
-(defun romacs-ui--rule-tail (style face align-to width meta)
-  "The rule run that ends a rule: to ALIGN-TO, else to column WIDTH, else
-to the right edge, leaving room for META's width and the space before it."
-  (let* ((room (if meta (1+ (string-width meta)) 0))
-         (target (cond (align-to (if (> room 0) `(- ,align-to ,room) align-to))
-                       (width (- width room))
-                       (t (if (> room 0) `(- right ,room) 'right)))))
+(defun romacs-ui--rule-tail (style face align-to width meta unit)
+  "End the rule at ALIGN-TO, WIDTH or the right edge, allowing META and
+its leading space one UNIT per column."
+  (let* ((edge (or align-to width 'right))
+         (room (and meta (1+ (string-width meta))))
+         (target (cond ((null room) edge)
+                       ((not (equal unit 1)) `(- ,edge (,room . ,unit)))
+                       ((and width (null align-to)) (- width room))
+                       (t `(- ,edge ,room)))))
     (romacs-ui--rule-run style face (list :align-to target))))
 
-(cl-defun romacs-ui-rule (&key label meta (style 'hairline) face align-to width)
+(cl-defun romacs-ui-rule (&key label meta (style 'hairline) face align-to width (unit 1))
   "A rule as a propertized string the GPU draws as a crisp 1px midline.
 STYLE is `hairline' (the default), `accent', `double' or `dashed'; FACE,
 by default `romacs-ui-rule' (`romacs-ui-rule-accent' for `accent'), gives
 its colour.  Plain, it spans the text area: WIDTH columns when given,
 else to the right edge.  ALIGN-TO, a `:align-to' position such as `right'
 or a column, makes it a trailing rule after text already on the line.
-LABEL makes it `── LABEL ─────', and META, right-aligned text, ends it."
+LABEL makes it `── LABEL ─────', and META, right-aligned text, ends it.
+UNIT is one column of META and its gap, as for `:align-to', by default
+one frame column.  WIDTH and numeric ALIGN-TO stay in frame columns."
   (let ((face (or face (if (eq style 'accent) 'romacs-ui-rule-accent 'romacs-ui-rule)))
         (meta (and meta (romacs-ui--muted meta 'romacs-ui-rule-label))))
     (concat
      (cond (label (concat (romacs-ui--rule-run style face '(:width 2) 2) " "
                           (romacs-ui--muted label 'romacs-ui-rule-label) " "
-                          (romacs-ui--rule-tail style face align-to width meta)))
-           ((or align-to meta) (romacs-ui--rule-tail style face align-to width meta))
+                          (romacs-ui--rule-tail style face align-to width meta unit)))
+           ((or align-to meta) (romacs-ui--rule-tail style face align-to width meta unit))
            (width (romacs-ui--rule-run style face (list :width width) width))
            (t (romacs-ui--rule-run style face '(:width text))))
      (if meta (concat " " meta) ""))))

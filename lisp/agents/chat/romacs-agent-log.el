@@ -48,13 +48,14 @@
   "Draw SESSION's EVENT in its chat, once: a record drawn already is not.
 Its header says what SESSION says after it, drawn or not, but in a chat
 not filled yet while SESSION replays (`romacs-agent--replaying-p')."
-  (when-let* ((buffer (gethash (romacs-agent-id session) romacs-agent-log--chats))
+  (when-let* ((id (romacs-agent-id session))
+              (buffer (gethash id romacs-agent-log--chats))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (cond ((eq romacs-agent-log--filled t) (romacs-agent-log--draw-live session event))
-            ;; Not drawn yet: its fill will draw this.  A copy a journal
-            ;; is replayed into names the same chat, and says nothing here;
-            ;; nor a replay, whose end's batch draws headers once.
+      (cond ((eq romacs-agent-log--filled t)
+             (when (or (eq session romacs-agent-log--session) (eq session (romacs-agent-loaded id)))
+               (romacs-agent-log--draw-live session event)))
+            ;; A replay's final batch draws the header once.
             ((and (eq romacs-agent-log--session session) (not (romacs-agent--replaying-p session)))
              (unless (memq (plist-get event :type) romacs-agent--increments)
                (romacs-agent-log--header-show)))))))
@@ -195,8 +196,8 @@ and its clock going while its turn runs."
     (romacs-agent-log--tick-start)))
 
 (defun romacs-agent-log--headers-refresh ()
-  "Refresh the activity view and header of every shown chat, and of any
-buried chat that still displays live activity."
+  "Refresh shown chats and their sides after a UI batch.
+Keep the activity and header of buried chats with live workers current."
   (let ((seen nil))
     (dolist (window (window-list-1 nil 'nomini 'visible))
       (let ((buffer (window-buffer window)))
@@ -205,7 +206,9 @@ buried chat that still displays live activity."
           (push buffer seen)
           (with-current-buffer buffer
             (romacs-agent-log--activity-refresh)
-            (romacs-agent-log--header-show)))))
+            (romacs-agent-log--header-show)
+            (when (and romacs-agent-log-sides (eq romacs-agent-log--source romacs-agent-log-local))
+              (romacs-sides-refresh))))))
     (dolist (buffer (romacs-agent-log-activity-buffers))
       (when (and (not (memq buffer seen))
                  (buffer-live-p buffer)
@@ -435,11 +438,19 @@ the session."
   (interactive "p" romacs-agent-log-mode)
   (romacs-agent-log-sides-move (- n)))
 
-(defun romacs-agent-log--open-delegated-thread (id)
-  "Open the delegated thread with ID in this window."
-  (if-let* ((child (romacs-agent-get id)))
-      (romacs-agent-show child)
-    (user-error "That delegated thread is no longer available")))
+(defun romacs-agent-log--visit-worker (worker)
+  "Visit WORKER's thread, open call or, for activity alone, its live row."
+  (if (consp worker)
+      (romacs-agent-show (or (romacs-agent-get (cdr worker))
+                             (user-error "That delegated thread is no longer available")))
+    (if-let* ((start (romacs-agent-log--call-start worker)))
+        (let ((head (romacs-agent-log-work-at start)))
+          (unless (= start head) (romacs-agent-log-work-toggle head))
+          (romacs-sides-jump start))
+      (if (equal worker (romacs-agent-log-activity--at-point))
+          (user-error "This subagent has no linked call to open")
+        (goto-char (or (romacs-agent-log-activity--resolve (list worker 0 t))
+                       (user-error "That subagent is no longer available")))))))
 
 (defun romacs-agent-log-copy-job-unit ()
   "Copy the full unit name from the watched job row at point."
@@ -521,12 +532,32 @@ When MODE is one of those symbols, set it directly."
     (romacs-agent-display buffer)
     buffer))
 
+(defun romacs-agent-log-worker-click (event)
+  "Open the worker or round menu only if EVENT releases on the pressed action."
+  (declare (completion ignore))
+  (interactive "e" romacs-agent-log-mode)
+  (let* ((pos (cadr event)) (window (posn-window pos))
+         (buffer (and (window-live-p window) (window-buffer window)))
+         (at (and buffer (not (posn-area pos)) (posn-point pos)))
+         (menu (and (integerp at) (get-text-property at 'romacs-agent-log-round-action buffer)))
+         (row (or menu (and (integerp at) (get-text-property at 'romacs-agent-log-worker buffer))))
+         (round (and menu (with-current-buffer buffer (romacs-agent-log-threads-since romacs-agent-log-activity--threads))))
+         (shown (list window buffer round)))
+    (if (memq 'down (event-modifiers event))
+        (when row
+          (romacs-gesture-hold event row shown)
+          (mouse-drag-region event))
+      (when (and (romacs-gesture-choose-p event row row shown)
+                 (or (not menu) (eql round (romacs-agent-round-at (buffer-local-value 'romacs-agent-log--session buffer)))))
+        (posn-set-point pos)
+        (call-interactively (or (command-remapping #'romacs-agent-log-open) #'romacs-agent-log-open))))))
+
 (defun romacs-agent-log-open ()
-  "Open the work, thread, earlier turns, journal, reasoning, tool or link at point."
+  "Open the work, worker, earlier turns, journal, reasoning, tool or link at point."
   (interactive nil romacs-agent-log-mode)
   (cond ((romacs-agent-log-work-toggle (point)))
-        ((romacs-agent-log-activity--at-point)
-         (romacs-agent-log--open-delegated-thread (romacs-agent-log-activity--at-point)))
+        ((when-let* ((worker (romacs-agent-log-activity--at-point)))
+           (romacs-agent-log--visit-worker worker) t))
         ((get-text-property (point) 'romacs-agent-log-earlier) (romacs-agent-log-earlier))
         ((get-text-property (point) 'romacs-agent-log-journal)
          (romacs-agent-log-open-journal romacs-agent-log--session))
@@ -658,18 +689,6 @@ it out."
 
 ;;; Keys and mode
 
-(defun romacs-agent-log--typing-command (command)
-  "Yield COMMAND to a modal navigation map, including on approval rows."
-  (unless (romacs-agent-log--navigating-p) command))
-
-(defun romacs-agent-log--text-key (map key command)
-  "Bind KEY in text-property MAP, yielding printable keys to navigation."
-  (keymap-set map key
-              (if (or (= (length key) 1) (equal key "SPC")
-                      (equal key "<remap> <self-insert-command>"))
-                  `(menu-item "" ,command :filter romacs-agent-log--typing-command)
-                command)))
-
 (dolist (binding
          '(("<remap> <self-insert-command>" . romacs-agent-log-type)
            ("<remap> <yank>" . romacs-agent-log-yank-to-composer)
@@ -768,7 +787,7 @@ On the transcript's text:
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)
   (romacs-agent-log-foot-setup)
   (romacs-agent-log-fit-setup)
-  (romacs-agent-log-sides-setup #'romacs-agent-log--open-delegated-thread)
+  (romacs-agent-log-sides-setup #'romacs-agent-log--visit-worker)
   (romacs-agent-log-attach-setup)
   (add-hook 'after-change-functions #'romacs-agent-log--composer-plain nil t)
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))
