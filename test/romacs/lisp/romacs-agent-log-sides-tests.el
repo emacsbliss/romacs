@@ -319,6 +319,30 @@
     (puthash "description" description (gethash "input" tool))
     out))
 
+(ert-deftest romacs-agent-log-sides-choose-second-unnamed-worker ()
+  "Imenu completion must resolve the second of two identical worker titles."
+  (romacs-agent-log-tests--with
+    (draw :type 'input :text "Audit")
+    (let ((rows '((:tool "alpha12345" :state "running" :subagent t :started 1)
+                  (:tool "bravo12345" :state "running" :subagent t :started 2)
+                  (:tool "bravo12367" :state "running" :subagent t :started 3)
+                  (:tool "other" :state "running" :subagent t :started 4 :title "Review")))
+          (imenu-use-popup-menu nil) (imenu-flatten nil) (last-nonmenu-event ?i)
+          choices)
+      (setf (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) rows))
+      (romacs-agent-log--activity-refresh)
+      (goto-char (point-min))
+      (let ((completing-read-function
+             (lambda (_ table &rest _)
+               (setq choices (all-completions "" table))
+               (if (member "Subagents" choices) "Subagents" (cadr choices)))))
+        (call-interactively #'imenu))
+      (should (equal (romacs-agent-log-activity--at-point) "bravo12345"))
+      (should (string-search "alpha123" (car choices)))
+      (should (string-search "bravo123" (cadr choices)))
+      (should-not (equal (cadr choices) (nth 2 choices)))
+      (should (equal (nth 3 choices) "Review")))))
+
 (ert-deftest romacs-agent-log-sides-stop-on-unnamed-workers ()
   "Motion in either direction and RET must reach the first worker, even without a title."
   (dolist (name '("" " \t "))
@@ -625,6 +649,21 @@
                                                                 (if tip (region-end) (+ title 5)))))
           (should (= (mark) (+ title anchor)))
           (should (= (point) (if tip (+ title tip) (point-max)))))))))
+
+(ert-deftest romacs-agent-log-sides-keep-focus-across-refill ()
+  "A background redraw must show focus without waiting for another command."
+  (romacs-agent-log-sides-tests--live
+    (let ((deliver (romacs-agent-log-sides-tests--delayed-call session)))
+      (romacs-agent-log-sides-tests--find "Subagents")
+      (execute-kbd-macro (kbd "C-n"))
+      (cl-flet ((focus ()
+                  (list (romacs-agent-log-activity--at-point) cursor-type
+                        (seq-some (lambda (ov) (plist-get (cdr (overlay-get ov 'romacs-block)) :id))
+                                  (overlays-at (point))))))
+        (let ((before (focus)))
+          (should (equal before '("measure" nil "measure")))
+          (funcall deliver t)
+          (should (equal (focus) before)))))))
 
 (ert-deftest romacs-agent-log-sides-keep-selection-across-refill ()
   "Keep both ends of a worker selection through a full ring redraw."

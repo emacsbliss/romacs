@@ -144,6 +144,8 @@ each window's scroll position and point, and the active mark on a surviving row.
     (romacs-agent-log--restore-windows saved)
     (when-let* ((pos (romacs-agent-log-activity--resolve selection)))
       (set-marker (mark-marker) pos))
+    (romacs-agent-log-activity--show-cursor)
+    (romacs-list-highlight)
     (romacs-agent-log--header-show)))
 
 (defun romacs-agent-log--fill-live (session)
