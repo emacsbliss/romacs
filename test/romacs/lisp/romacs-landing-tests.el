@@ -327,6 +327,28 @@
            (romacs-landing--draw)
            (should-not (car (window-margins child)))))))))
 
+;; Defect: a column lost at each split, as the odd one, in the right margin
+;; alone, was taken for the user's: a margin of 0 is told as nil.
+(ert-deftest romacs-landing-is-as-wide-after-each-split ()
+  (dolist (own '((nil) (nil . 1) (1)))
+    (romacs-landing-tests--visit
+     (lambda ()
+       (delete-other-windows)
+       (set-window-margins nil (car own) (cdr own))
+       (romacs-landing--draw)
+       (let ((width (window-body-width)) (odd nil))
+         (dotimes (_ 3)
+           (let ((new (split-window-right)))
+             (dotimes (_ 2) (romacs-landing--draw))
+             (dolist (window (list (selected-window) new))
+               (when (equal (window-margins window) '(nil . 1)) (setq odd t)))
+             (select-window new)
+             (delete-other-windows)
+             (dotimes (_ 2) (romacs-landing--draw))
+             (should (equal (window-margins) own))
+             (should (= (window-body-width) width))))
+         (when (equal own '(nil)) (should odd)))))))
+
 (ert-deftest romacs-landing-changing-pane-order-does-not-redraw-the-mark ()
   (romacs-landing-tests--visit
    (lambda ()

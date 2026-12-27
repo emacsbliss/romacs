@@ -488,7 +488,8 @@ What another has it say stays."
           (set-window-margins window (car desired) (cdr desired)))
         (romacs-landing--set-min-margins window (> pad 0))
         (when (> pad 0)
-          (push (list window base desired) romacs-landing--margins))))))
+          ;; As the window tells them: 0 as nil.
+          (push (list window base (window-margins window)) romacs-landing--margins))))))
 
 (defun romacs-landing--draw ()
   "Lay out the page once for all visible panes."
