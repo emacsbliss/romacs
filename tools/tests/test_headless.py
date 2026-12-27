@@ -19,17 +19,17 @@ CLI = ROOT / 'tools/romacs-headless'
 
 
 class XDisplayTests(unittest.TestCase):
-    def test_a_display_in_use_without_a_live_lock_is_named(self):
+    def test_a_display_labwc_could_take_without_a_live_lock_is_named(self):
         with tempfile.TemporaryDirectory() as root:
             tmp = Path(root)
             table = tmp / 'unix'
             table.write_text('Num RefCount Protocol Flags Type St Inode Path\n' + ''.join(
                 f'0: 2 0 10000 1 1 {n} {tmp}/.X11-unix/{name}\n'
-                for n, name in enumerate(('X0', 'X0_', 'X1', 'X2', 'X10'))))
+                for n, name in enumerate(('X0', 'X0_', 'X1', 'X2', 'X10', 'X32', 'X33'))))
             (tmp / '.X1-lock').write_text(f'{os.getpid():>10}\n')
             (tmp / '.X2-lock').write_text('4194999\n')  # Past the largest process id.
             (tmp / '.X10-lock').write_text(f'{os.getpid()}\0')
-            self.assertEqual(hl.unlocked_x_displays(tmp, table), [':0', ':2'])
+            self.assertEqual(hl.unlocked_x_displays(tmp, table), [':0', ':2', ':32'])
 
 
 class HeadlessPureTests(unittest.TestCase):
