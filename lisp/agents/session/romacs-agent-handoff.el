@@ -195,7 +195,8 @@ For a journal, SESSION supplies any imported history before the first turn."
   (when (file-exists-p (romacs-agent-host-socket session))
     (or (romacs-agent-ring-page (lambda (query then) (funcall then (romacs-agent--fetch-ring session query)))
                                 nil 200 #'identity)
-        (error "Could not read the latest turns from the session host"))))
+        (unless (romacs-agent--host-dead-p session)
+          (error "Could not read the latest turns from the session host")))))
 
 (defun romacs-agent-handoff--replay (session snap)
   "Decode the records of SNAP still waiting for SESSION's transcript."

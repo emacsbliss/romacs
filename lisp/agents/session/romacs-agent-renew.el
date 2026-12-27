@@ -227,7 +227,7 @@ RENEWED means the turns counted may all precede the last renewal."
                         (romacs-agent--native-id session)))
            (brief (if (plist-get target :clear) ""
                     (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
-                               (not (eq (plist-get (romacs-agent-driver-state session) :rolled-back) 'cleared)))
+                               (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
                       (user-error "No transcript or summary for renewal. The conversation is unchanged"))
                     (romacs-agent-handoff-brief
                      (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)

@@ -255,7 +255,11 @@
                    (write-region (concat (json-serialize row) "\n") nil
                                  (expand-file-name "journal.jsonl" (romacs-agent-dir s)) t 'silent)
                    (romacs-agent--record s row)))))
-      (romacs-agent--input session "check fixtures"))
+      (romacs-agent--input session "check fixtures")
+      ;; Resuming a cut turn adds a warning, not a new conversation.
+      (setf (romacs-agent-brief session) (romacs-agent--resume-brief session t))
+      (should (romacs-agent-brief session))
+      (romacs-agent--input session "go on"))
     (romacs-agent--raise session '(:type done))
     (romacs-agent-run-on session "codex" nil nil nil (lambda (answer) (setq outcome answer)))
     (funcall read-next)

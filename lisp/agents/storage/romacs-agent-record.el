@@ -124,14 +124,17 @@ A Codex steer belongs to the turn that was already in progress."
         ((and (romacs-agent--note-p record "cwd") (eq (gethash "lost" (gethash "note" record)) t))
          '(:rolled-back t :resume-at nil))
         ((romacs-agent--note-p record "renew")
-         (let ((prompt (gethash "continue" (gethash "note" record)))
-               (clear (equal (gethash "why" (gethash "note" record)) "clear")))
-           (list :rolled-back (if clear 'cleared t) :resume-at nil :renew-continuation (and (stringp prompt) prompt)
-                 :checkpoint-ready (romacs-agent--value (gethash "checkpoint" (gethash "note" record))))))
+         (let* ((note (gethash "note" record))
+                (prompt (gethash "continue" note)))
+           (list :rolled-back t :resume-at nil
+                 :renew-kind (cond ((stringp (gethash "harness" note)) 'switch)
+                                   ((equal (gethash "why" note) "clear") 'clear))
+                 :renew-continuation (and (stringp prompt) prompt)
+                 :checkpoint-ready (romacs-agent--value (gethash "checkpoint" note)))))
         ((romacs-agent--record-request record)
          (if (eq (gethash "romacsBrief" (gethash "in" record)) t)
-             '(:rolled-back nil :renew-continuation nil)
-           '(:rolled-back nil)))))
+             '(:rolled-back nil :renew-kind nil :renew-continuation nil)
+           '(:rolled-back nil :renew-kind nil)))))
 
 (defun romacs-agent--record-prompt (input kept)
   "Input event for a per-turn INPUT, recovering KEPT text for its prompt."
