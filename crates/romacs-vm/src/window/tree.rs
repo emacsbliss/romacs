@@ -293,8 +293,11 @@ impl Vm {
             (reference.buffer, reference.left_margin, reference.right_margin, reference.fringes)
         };
         let new = self.allocate_window_showing(buffer)?;
+        let frame = self.window(v)?.frame;
         {
             let n = self.window_mut(new)?;
+            // V's, which need not be the selected one.
+            n.frame = frame;
             n.set_rect(rect);
             n.new_pixel = pixels;
             n.left_margin = left_margin;
@@ -317,7 +320,7 @@ impl Vm {
         if !limit && w.parent != Value::NIL && self.window(w.parent)?.horizontal() == axis.is_horizontal() {
             return Ok(w.parent);
         }
-        let (normal_lines, normal_cols) = (w.normal_lines, w.normal_cols);
+        let (frame, normal_lines, normal_cols) = (w.frame, w.normal_lines, w.normal_cols);
         let old_size = rect.extent(axis);
         let p = self.allocate_window(Value::NIL)?;
         {
@@ -325,6 +328,7 @@ impl Vm {
             // Fsplit_window_internal gives the parent OLD's pixel and
             // total size and OLD's normal size as its new ones (window.c:5506-5511).
             let node = self.window_mut(p)?;
+            node.frame = frame;
             node.combination_limit = Value::from_bool(limit);
             node.set_rect(rect);
             node.kind = match axis {
