@@ -297,17 +297,17 @@ nothing moves."
 ;;;; Tiles, which each window has as many of side by side as it has room for
 
 (defconst romacs-ui-tile-kinds
-  '((card :columns 28 :rows 2 :sides l :ends m :gap m) (link :columns 24 :rows 1 :sides s :ends none :gap xs))
-  "What tiles there are: the least columns of one, its rows, the space beside
-its text and over and under that, and the one between two.")
+  '((card :columns 28 :most 3 :rows 2 :sides l :ends m :gap m) (link :columns 21 :most 5 :rows 1 :sides s :ends none :gap xs))
+  "What tiles there are: the least columns of one, the most side by side, its
+rows, the space beside its text and over and under that, and the one between two.")
 
 (defvar romacs-ui-tiles--runs (make-hash-table :test #'equal)
   "The `romacs-tiles' given out: a run of tiles has the very same all through.")
 
 (defun romacs-ui-tiles (id kind)
   "The `romacs-tiles' of the run ID of tiles of KIND, of `romacs-ui-tile-kinds'."
-  (pcase-let* (((map :columns :rows :sides :ends :gap) (alist-get kind romacs-ui-tile-kinds))
-               (look (list :min columns :gap (romacs-ui-space gap) :rows rows
+  (pcase-let* (((map :columns :most :rows :sides :ends :gap) (alist-get kind romacs-ui-tile-kinds))
+               (look (list :min columns :max most :gap (romacs-ui-space gap) :rows rows
                            :pad (cons (romacs-ui-space sides) (romacs-ui-space ends)))))
     (with-memoization (gethash (cons id look) romacs-ui-tiles--runs) look)))
 

@@ -101,6 +101,7 @@ fn tiles() -> Hosted {
     h.eval(r#"(progn (require 'romacs-page) (delete-other-windows) (romacs-page-mode)
       (setq mode-line-format nil)
       (modify-frame-parameters nil '((left-fringe . 0) (right-fringe . 0) (right-divider-width . 0)))
+      (setq window-resize-pixelwise t)
       (set-window-buffer (split-window nil 558 t t) (current-buffer))
       (romacs-page-show (list
         (romacs-page-section 'paths "Paths" 'cards (mapcar (lambda (n)

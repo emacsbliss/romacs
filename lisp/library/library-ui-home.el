@@ -111,9 +111,10 @@ places of the COUNT there are, or nil without any.  FIELD and HELP are
   "The sections of Home, of FACTS, `library-ui-home-read''s."
   (pcase-let (((map :total :types :items :tags :tag-count :manuals) facts) (sources (library-ui-home--sources facts)))
     (list
-     (romacs-page-section 'search nil 'field
-                          (list (romacs-page-item '(search) (library-ui-home--example facts) :help "Search the Library"
-                                                  :note (and (library-refreshing-p) "looking at your folders…"))))
+     (and (> total 0)
+          (romacs-page-section 'search nil 'field
+                               (list (romacs-page-item '(search) (library-ui-home--example facts) :help "Search the Library"
+                                                       :note (and (library-refreshing-p) "looking at your folders…")))))
      (if (= total 0) (romacs-page-section 'empty nil 'rows (list (library-ui-home--empty)))
        (romacs-page-section 'types nil 'chips
                             (cons (romacs-page-item '(type) "All" :note (romacs-grouped total) :tone 'accent :help "Show all items")

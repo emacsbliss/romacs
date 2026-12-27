@@ -209,21 +209,26 @@ rest, and the light at its edge is not to be the only sign."
         far)
     item))
 
+(defun romacs-page--told (item)
+  "ITEM, which its tile may cut, with its text as its help unless it has one."
+  (if (romacs-page-item-help item) item
+    (let ((told (copy-sequence item)))
+      (setf (romacs-page-item-help told) (substring-no-properties (romacs-page-item-text item)))
+      told)))
+
 (defun romacs-page--card (item)
   "ITEM as a card: its text over its note, each as much as its place has room
-for, so that the mouse is told all of the text."
+for."
   (let ((text (concat (romacs-page--title item 'strong) (propertize " " 'romacs-tile-break t) (romacs-page--note (romacs-page--far item)) "\n")))
-    (unless (romacs-page-item-help item)
-      (setf (romacs-page-item-help (setq item (copy-sequence item))) (substring-no-properties (romacs-page-item-text item))))
-    (romacs-ui-on-block (romacs-page--live text item) (romacs-ui-tile (romacs-page-item-id item) 'card))))
+    (romacs-ui-on-block (romacs-page--live text (romacs-page--told item)) (romacs-ui-tile (romacs-page-item-id item) 'card))))
 
 (defun romacs-page--link (item)
   "ITEM as a link, its note after its text.
 That is cut for the least place there is, as the note would go first."
-  (let* ((note (romacs-page--note item)) (note (if (string-empty-p note) "" (concat "  " note)))
-         (columns (plist-get (alist-get 'link romacs-ui-tile-kinds) :columns))
-         (item (romacs-page--cut item (max 8 (- columns 2 (string-width note))))))
-    (romacs-page--live (concat (romacs-page--title item) note "\n") item)))
+  (let ((note (romacs-page--note item)) (columns (plist-get (alist-get 'link romacs-ui-tile-kinds) :columns)))
+    (if (string-empty-p note) (romacs-page--live (concat (romacs-page--title item) "\n") (romacs-page--told item))
+      (setq item (romacs-page--cut item (max 8 (- columns 4 (string-width note)))))
+      (romacs-page--live (concat (romacs-page--title item) "  " note "\n") item))))
 
 (defun romacs-page--tiles (items key kind draw)
   "ITEMS as tiles of KIND of the section KEY, each as DRAW has it, and a line of
