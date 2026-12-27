@@ -11,6 +11,7 @@
 (defvar-local romacs-agent-research-view--search '(:op "search" :query ""))
 (defvar-local romacs-agent-research-view--page nil)
 (defvar-local romacs-agent-research-view--pending nil "Outstanding (REQUEST . CANCEL).")
+(defvar-local romacs-agent-research-view--draft nil "Last unsaved record request.")
 
 (defun romacs-agent-research-view--link (id label)
   (propertize label 'romacs-research-id id 'face 'link 'help-echo id))
@@ -26,11 +27,13 @@
 
 (defun romacs-agent-research-view--entry (page)
   (let ((case-fold-search nil)
+        (harness (plist-get page :harness))
+        (session (plist-get page :session))
         (old (plist-get page :supersedes))
         (new (plist-get page :supersededBy)))
     (concat (propertize (plist-get page :kind) 'face 'bold)
-            (propertize (format "  %s  %s / %s\n%s\n" (plist-get page :time)
-                                (plist-get page :harness) (plist-get page :session)
+            (propertize (format "  %s  %s\n%s\n" (plist-get page :time)
+                                (if (equal harness session) harness (concat harness " / " session))
                                 (plist-get page :id)) 'face 'shadow)
             (when new (romacs-agent-research-view--link new (concat "Superseded by " (substring new 0 10) "\n")))
             (when old (romacs-agent-research-view--link old (concat "Supersedes " (substring old 0 10) "\n")))
@@ -74,7 +77,9 @@
 
 (defun romacs-agent-research-view--receive (request result)
   (pcase (plist-get request :op)
-    ("record" (romacs-agent-research-view--request (list :op "read" :id (plist-get result :id))))
+    ("record"
+     (setq romacs-agent-research-view--draft nil)
+     (romacs-agent-research-view--request (list :op "read" :id (plist-get result :id))))
     ("search"
      (setq romacs-agent-research-view--search request)
      (romacs-agent-research-view--draw result))
@@ -98,9 +103,12 @@
               header-line-format (and failure (propertize failure 'face 'error)))
         (unless failure (romacs-agent-research-view--receive (car ticket) result))))))
 
-(defun romacs-agent-research-view--request (request)
+(defun romacs-agent-research-view--check-idle ()
   (when (equal (plist-get (car romacs-agent-research-view--pending) :op) "record")
-    (user-error "Saving journal entry"))
+    (user-error "Saving journal entry")))
+
+(defun romacs-agent-research-view--request (request)
+  (romacs-agent-research-view--check-idle)
   (romacs-agent-research-view--cancel)
   (let ((buffer (current-buffer))
         (ticket (cons request nil)))
@@ -163,15 +171,22 @@
     (romacs-agent-research-view--request (list :op "read" :id id))))
 
 (defun romacs-agent-research-view--record (entry)
-  (let* ((kind (completing-read "Kind: " '("finding" "decision" "failure") nil t
-                                nil nil (or (plist-get entry :kind) "finding")))
-         (text (read-string (if entry "Replacement: " "Entry: ") nil t))
-         (evidence (read-string "Evidence (revision, scope, method, references): " nil t)))
+  (romacs-agent-research-view--check-idle)
+  (let* ((id (plist-get entry :id))
+         (draft (when (equal id (plist-get romacs-agent-research-view--draft :supersedes))
+                  romacs-agent-research-view--draft))
+         (kind (completing-read "Kind: " '("finding" "decision" "failure") nil t
+                                nil nil (or (plist-get draft :kind) (plist-get entry :kind) "finding")))
+         (text (read-string (if entry "Replacement: " "Entry: ") (plist-get draft :text) t))
+         (evidence (read-string "Evidence (revision, scope, method, references): "
+                                (plist-get draft :evidence) t)))
+    (unless (and (string-blank-p text) (string-blank-p evidence))
+      (setq romacs-agent-research-view--draft
+            (append (list :op "record" :kind kind :text text :evidence evidence)
+                    (when id (list :supersedes id)))))
     (when (or (string-blank-p text) (string-blank-p evidence))
       (user-error "Both entry and evidence are required"))
-    (romacs-agent-research-view--request
-     (append (list :op "record" :kind kind :text text :evidence evidence)
-             (when entry (list :supersedes (plist-get entry :id)))))))
+    (romacs-agent-research-view--request romacs-agent-research-view--draft)))
 
 (defun romacs-agent-research-add ()
   "Record a new entry with evidence."
