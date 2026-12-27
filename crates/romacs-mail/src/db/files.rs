@@ -2,7 +2,7 @@
 //! cold page cache waits on the disk once per file.
 
 use crate::folder::{FolderRole, folder_role};
-use crate::maildir::{MaildirSubdir, is_archive_export_folder};
+use crate::maildir::{MaildirSubdir, is_archive_export_folder, split_maildir_info};
 use crate::model::MailError;
 use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -73,11 +73,52 @@ pub fn modified(path: &str) -> i64 {
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn only_in_archive_export_folders(conn: &Connection, msg_id: i64) -> Result<bool, MailError> {
-    let mut stmt = conn.prepare_cached("SELECT folder FROM files WHERE message_id = ?1")?;
-    let folders = stmt
-        .query_map([msg_id], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(!folders.is_empty() && folders.iter().all(|f| is_archive_export_folder(f)))
+    Ok(existing_copies(conn, msg_id, None)? == Copies::Exports)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Copies {
+    Exports,
+    Intact,
+    Other,
+}
+
+pub(super) fn maildir_file(path: &str) -> Option<(&Path, &str)> {
+    let path = Path::new(path);
+    Some((path.parent()?.parent()?, split_maildir_info(path.file_name()?.to_str()?).0))
+}
+
+/// Only a local scan needs to distinguish extra deliveries from flag renames.
+/// A missing old path may be a move even when the scan deferred its removal.
+pub(super) fn existing_copies(conn: &Connection, id: i64, incoming: Option<&str>) -> Result<Copies, MailError> {
+    let mut stmt = conn.prepare_cached("SELECT folder, path FROM files WHERE message_id = ?1")?;
+    let mut rows = stmt.query([id])?;
+    let incoming = incoming.and_then(maildir_file);
+    let mut copies = Copies::Other;
+    while let Some(row) = rows.next()? {
+        if is_archive_export_folder(&row.get::<_, String>(0)?) {
+            if copies != Copies::Intact {
+                copies = Copies::Exports;
+            }
+        } else if let Some(new) = incoming {
+            let path: String = row.get(1)?;
+            // A link followed by an unlink can expose both names of one file.
+            if maildir_file(&path) == Some(new) || !Path::new(&path).is_file() {
+                return Ok(Copies::Other);
+            }
+            copies = Copies::Intact;
+        } else {
+            return Ok(Copies::Other);
+        }
+    }
+    Ok(copies)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FileSource {
+    Rescan,
+    Sync,
+    Migration,
 }
 
 /// Return true when `msg_id` has managed copies, all in spam folders.

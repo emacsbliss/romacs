@@ -2,8 +2,8 @@
 
 use crate::db::authors::{drop_authors, drop_stored_authors};
 use crate::db::files::{
-    content_message_id, load_dir_mtimes, load_files_in_dir, only_in_archive_export_folders,
-    modified, save_dir_mtimes,
+    Copies, FileSource, content_message_id, existing_copies, load_dir_mtimes, load_files_in_dir,
+    maildir_file, modified, save_dir_mtimes,
 };
 use crate::db::name::{message_id, name};
 use crate::db::schema::{SECONDARY_INDEXES, expand_tilde};
@@ -11,7 +11,7 @@ use crate::db::tags::{add_tags_and_flags, sync_maildir_flag_tags, update_message
 use crate::db::threads::{rebuild_all_threads_in, refresh_one_thread, regroup_threads, resolve_incremental_thread};
 use crate::maildir::{
     IgnoreSet, MaildirSubdir, defer_stale_removals, discover_maildir_dirs, indexer_tags,
-    is_archive_export_folder, split_maildir_info, stale_sibling_dirs, tags_from_maildir_flags, try_list_maildir_files,
+    is_archive_export_folder, stale_sibling_dirs, tags_from_maildir_flags, try_list_maildir_files,
 };
 use crate::mime::{ParsedForIndex, normalize_address, parse_for_index};
 use crate::model::{MailConfig, MailError, excluded_mask_for_tags};
@@ -404,7 +404,7 @@ fn incremental_rescan<F: Fn(u64, u64) + Sync>(
     }
     let mut stats = IndexStats::default();
     let affected =
-        apply_incremental_changes(conn, parsed, &diff.removed_paths, &tagger, false, &mut stats)?;
+        apply_incremental_changes(conn, parsed, &diff.removed_paths, &tagger, FileSource::Rescan, &mut stats)?;
     let ok_subdirs: Vec<MaildirSubdir> =
         subdirs.into_iter().filter(|d| !diff.failed_dirs.contains(&d.dir_path)).collect();
     save_dir_mtimes(conn, &ok_subdirs, started)?;
@@ -455,7 +455,7 @@ pub fn index_files(
     });
     let tagger = Tagger::new(config, rule);
     let mut stats = IndexStats::default();
-    stats.changed_threads = apply_incremental_changes(conn, files, &[], &tagger, true, &mut stats)?;
+    stats.changed_threads = apply_incremental_changes(conn, files, &[], &tagger, FileSource::Sync, &mut stats)?;
     Ok(stats)
 }
 
@@ -499,7 +499,7 @@ fn apply_incremental_changes(
     parsed: Vec<ParsedFile>,
     removed_paths: &[String],
     tagger: &Tagger,
-    from_sync: bool,
+    source: FileSource,
     stats: &mut IndexStats,
 ) -> Result<Vec<i64>, MailError> {
     let mut affected_threads: FxHashSet<i64> = FxHashSet::default();
@@ -510,7 +510,7 @@ fn apply_incremental_changes(
     let mut arrived = FxHashSet::default();
     for mut item in parsed {
         stats.files_scanned += 1;
-        affected_threads.extend(insert_incremental_file(&tx, &mut item, tagger, from_sync, stats)?);
+        affected_threads.extend(insert_incremental_file(&tx, &mut item, tagger, source, stats)?);
         if !removed_paths.is_empty() {
             arrived.insert(item.path);
         }
@@ -533,11 +533,6 @@ fn apply_incremental_changes(
     }
     tx.commit()?;
     Ok(changed)
-}
-
-fn maildir_file(path: &str) -> Option<(&Path, &str)> {
-    let path = Path::new(path);
-    Some((path.parent()?.parent()?, split_maildir_info(path.file_name()?.to_str()?).0))
 }
 
 /// Forget the file at `path`.  Returns the thread of its message; one to group
@@ -604,20 +599,21 @@ pub(super) fn insert_incremental_file(
     tx: &Connection,
     item: &mut ParsedFile,
     tagger: &Tagger,
-    from_sync: bool,
+    source: FileSource,
     stats: &mut IndexStats,
 ) -> Result<Vec<i64>, MailError> {
     if let Some((msg_id, thread_id)) = mail_named(tx, &item.name)? {
-        let was_archive_only = only_in_archive_export_folders(tx, msg_id)?;
-        let is_export = !from_sync && is_archive_export_folder(&item.folder);
+        let is_export = source != FileSource::Sync && is_archive_export_folder(&item.folder);
+        let incoming = (source == FileSource::Rescan && !is_export).then_some(item.path.as_str());
+        let copies = existing_copies(tx, msg_id, incoming)?;
         insert_file_row(tx, item, msg_id)?;
         if is_export {
-            if was_archive_only {
+            if copies == Copies::Exports {
                 sync_maildir_flag_tags(tx, msg_id, &item.flag_tags)?;
             }
             return Ok(vec![thread_id]);
         }
-        if was_archive_only {
+        if copies == Copies::Exports {
             let tags = arrival_tags(tx, item, tagger)?;
             stats.existing_contacts_changed |= tags.contains(&"sent")
                 && !tx.prepare_cached("SELECT 1 FROM tags WHERE message_id = ?1 AND tag = 'sent'")?.exists([msg_id])?;
@@ -625,7 +621,7 @@ pub(super) fn insert_incremental_file(
             if tags.contains(&"sent") {
                 crate::spam::record_sent_recipients(tx, &item.parsed.to_addr, &item.parsed.cc_addr)?;
             }
-        } else {
+        } else if copies != Copies::Intact {
             sync_maildir_flag_tags(tx, msg_id, &item.flag_tags)?;
         }
         return Ok(vec![thread_id]);
