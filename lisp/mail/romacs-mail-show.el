@@ -276,11 +276,7 @@ Return nil once it is."
    (romacs-mail-show--header-line "(no subject)" (romacs-mail-show--window-width))
    `((romacs-mail-show--thread-id . ,thread) (romacs-mail-show--message-id . ,one)
      (romacs-mail-tag-visit . ,(list nil)) (romacs-mail-show--pending-refresh) (romacs-mail-show--number) (romacs-mail-show--messages) (romacs-mail-show--expanded)))
-  (when one
-    ;; The opening window chose ONE.  Other windows still saw the previous mail.
-    (romacs-mail-point-drawn)
-    (romacs-mail-point-chosen)
-    (romacs-mail-point-seen)))
+  (when one (romacs-mail-point-drawn)))
 
 (defun romacs-mail-show--render (&optional keep state)
   "Show this view's messages, point on the message KEEP, else where it was
@@ -787,6 +783,9 @@ TERMS marked (`romacs-mail-show-terms').  OPS is the plist of tree callbacks
     (when ops (setq romacs-mail-show--tree-ops ops))
     (unless (equal romacs-mail-show--message-id message)
       (romacs-mail-show--open message message))
+    ;; This window chose MESSAGE even when another window already opened it.
+    (romacs-mail-point-chosen)
+    (romacs-mail-point-seen)
     (romacs-mail-show--fetch t)))
 
 (provide 'romacs-mail-show)

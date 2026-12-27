@@ -88,7 +88,21 @@
            (lambda () (should-error (execute-kbd-macro (kbd "R")) :type 'user-error)))
           (let ((draft (car (romacs-mail-show-tests--deliver reply))))
             (should (equal (list 'sender second) (seq-take draft 2))))
-          (mapc #'funcall display))))))
+          (mapc #'funcall display)
+          ;; Step back in the first window, then explicitly open that same
+          ;; message from the tree in the second window.
+          (execute-kbd-macro (kbd "C-x o p"))
+          (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+          (execute-kbd-macro (kbd "C-x o"))
+          (should (equal (romacs-mail-point-saved (selected-window)) second))
+          (switch-to-buffer romacs-mail-show--tree)
+          (should (equal first (romacs-mail-point-name)))
+          (execute-kbd-macro (kbd "RET"))
+          (let (target)
+            (cl-letf (((symbol-function 'romacs-mail-reply)
+                       (lambda (msg) (setq target (romacs-mail-name msg)))))
+              (execute-kbd-macro (kbd "r"))
+              (should (romacs-mail-e2e--wait (lambda () (equal first target)))))))))))
 
 (ert-deftest romacs-mail-show-never-guesses-a-reply-target ()
   "Neither a loading thread nor a different view gives show a message."
