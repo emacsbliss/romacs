@@ -650,6 +650,21 @@
           (should (= (mark) (+ title anchor)))
           (should (= (point) (if tip (+ title tip) (point-max)))))))))
 
+(ert-deftest romacs-agent-log-sides-keep-focus-across-refill ()
+  "A background redraw must show focus without waiting for another command."
+  (romacs-agent-log-sides-tests--live
+    (let ((deliver (romacs-agent-log-sides-tests--delayed-call session)))
+      (romacs-agent-log-sides-tests--find "Subagents")
+      (execute-kbd-macro (kbd "C-n"))
+      (cl-flet ((focus ()
+                  (list (romacs-agent-log-activity--at-point) cursor-type
+                        (seq-some (lambda (ov) (plist-get (cdr (overlay-get ov 'romacs-block)) :id))
+                                  (overlays-at (point))))))
+        (let ((before (focus)))
+          (should (equal before '("measure" nil "measure")))
+          (funcall deliver t)
+          (should (equal (focus) before)))))))
+
 (ert-deftest romacs-agent-log-sides-keep-selection-across-refill ()
   "Keep both ends of a worker selection through a full ring redraw."
   (pcase-dolist (`(,anchor ,tip) '((1 5) (5 1) (1 nil) (nil 5)))
