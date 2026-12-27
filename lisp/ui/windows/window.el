@@ -502,10 +502,9 @@ its buffer, `(setq-local romacs-measure 72)'."
   :group 'windows)
 
 (defun romacs-set-page-default (columns)
-  "Request COLUMNS for this major mode if `romacs-page-defaults' is on.
-Keep any explicit `romacs-measure', including a local nil."
-  (when (and romacs-page-defaults (not (local-variable-p 'romacs-measure))
-             (null romacs-measure))
+  "Request COLUMNS at mode entry unless a default width was chosen.
+A derived mode, mode hook or file can still set `romacs-measure' to nil."
+  (when (and romacs-page-defaults (null romacs-measure))
     (setq-local romacs-measure columns)))
 
 (defun window-measure-room (&optional window measure)
