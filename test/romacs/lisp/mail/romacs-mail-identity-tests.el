@@ -106,10 +106,10 @@ a daemon with an empty index that the editor finds by itself."
        ,@body)))
 
 (defun romacs-mail-identity-tests--search (query count)
-  "The list of QUERY, shown with its COUNT rows."
+  "The list of QUERY, shown with its COUNT rows and none from before the answer."
   (romacs-mail-search query)
   (should (romacs-mail-e2e--wait
-           (lambda () (and romacs-mail-search--source (= count (length (romacs-list-shown-rows)))))))
+           (lambda () (and (not (romacs-mail-view-asked-p "search")) romacs-mail-search--source (= count (length (romacs-list-shown-rows)))))))
   (current-buffer))
 
 (defun romacs-mail-identity-tests--open (query &optional tree)
