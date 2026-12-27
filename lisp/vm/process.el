@@ -38,24 +38,32 @@ retired signals an error."
     (setq romacs-process-handlers (delq entry romacs-process-handlers)))
   (romacs--process-forget id))
 
+(defun romacs-process--deliver (ids state)
+  "Deliver IDS in order, updating STATE `(CHANGED . QUIT)'.
+One left early still lets the rest be delivered."
+  (unwind-protect
+      (while ids
+        (let* ((id (pop ids))
+               (entry (assq id romacs-process-handlers)))
+          (when entry
+            (setq romacs-process-handlers (delq entry romacs-process-handlers))
+            (unwind-protect
+                (condition-case err
+                    (save-current-buffer
+                      (when (funcall (cdr entry) (romacs--process-result id))
+                        (setcar state t)))
+                  (error (message "Background command: %s" err))
+                  (quit (setcdr state err)))
+              (romacs--process-forget id)))))
+    (when ids (romacs-process--deliver ids state))))
+
 (defun romacs-process-dispatch-ready ()
   "Apply completed callbacks; return non-nil only for visible changes.
 A callback's quit propagates after the other acknowledged completions settle."
-  (let ((changed nil) (quit-condition nil))
-    (dolist (id (romacs--process-ready))
-      (let ((entry (assq id romacs-process-handlers)))
-        (when entry
-          (setq romacs-process-handlers (delq entry romacs-process-handlers))
-          (unwind-protect
-              (condition-case err
-                  (save-current-buffer
-                    (when (funcall (cdr entry) (romacs--process-result id))
-                      (setq changed t)))
-                (error (message "Background command: %s" err))
-                (quit (setq quit-condition err)))
-            (romacs--process-forget id)))))
-    (when quit-condition (signal (car quit-condition) (cdr quit-condition)))
-    changed))
+  (let ((state (cons nil nil)))
+    (romacs-process--deliver (romacs--process-ready) state)
+    (when (cdr state) (signal (car (cdr state)) (cdr (cdr state))))
+    (car state)))
 
 (provide 'romacs-process)
 ;;; process.el ends here
