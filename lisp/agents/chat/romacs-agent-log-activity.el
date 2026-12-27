@@ -208,12 +208,14 @@ right edge, if it says."
 the TITLE of one without any.")
 
 (defvar-keymap romacs-agent-log-worker-map
-  :doc "Keys on a worker that opens a delegated thread or a subagent call."
-  :parent romacs-agent-log-transcript-map)
+  :doc "Keys on an activity row that opens a thread, call or menu."
+  :parent romacs-agent-log-transcript-map
+  "<down-mouse-1>" #'romacs-agent-log-worker-click
+  "<mouse-1>" #'romacs-agent-log-worker-click)
 
 (defvar-keymap romacs-agent-log-round-map
   :doc "Keys on a line that counts threads: the menu's, which offers them."
-  :parent romacs-agent-log-transcript-map)
+  :parent romacs-agent-log-worker-map)
 
 (defun romacs-agent-log-activity--thread-line (row)
   "The line of thread ROW."
@@ -512,7 +514,8 @@ Dead or stale entries are pruned."
            (more (romacs-agent-log-threads-more threads width)))
       (cl-flet ((counted (key text)
                   (list key (romacs-agent-log-activity--field
-                             'Threads (propertize text 'keymap romacs-agent-log-round-map 'romacs-agent-log-round-action key)))))
+                             'Threads (propertize text 'keymap romacs-agent-log-round-map 'romacs-agent-log-round-action key
+                                                  'mouse-face 'highlight 'pointer 'hand)))))
         (append (list (counted 'Threads (romacs-agent-log-threads-head threads width)))
                 (mapcar #'romacs-agent-log-activity--row-entry (romacs-agent-log-threads-shown threads))
                 (when more (list (counted 'more more))))))))

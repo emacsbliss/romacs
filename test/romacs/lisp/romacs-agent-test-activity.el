@@ -35,5 +35,24 @@ background commands in ROWS within WIDTH, from a cold read."
       (dolist (event events) (romacs-agent-ui-track-workers session event))
       events)))
 
+(defun romacs-agent-test-activity-pointer (button at &optional window)
+  "Decode BUTTON over AT in WINDOW with one pixel per character in batch."
+  (cl-letf (((symbol-function 'posn-at-x-y)
+             (lambda (x y &rest _)
+               (list (or window (selected-window)) x (cons x y) 0 nil x))))
+    (romacs--pointer-event (list 'romacs-pointer nil button at 5 1))))
+
+(defun romacs-agent-test-activity-click (at &optional between window)
+  "Click AT, running BETWEEN after the press and releasing in WINDOW."
+  (let* ((romacs--pointer-last nil) (romacs--pointer-pressed nil) (romacs--pointer-spent nil)
+         (romacs--gesture nil)
+         (post-command-hook
+          (cons (lambda ()
+                  (when (and between (eq (car-safe last-command-event) 'down-mouse-1))
+                    (funcall between)))
+                post-command-hook)))
+    (execute-kbd-macro (vector (romacs-agent-test-activity-pointer 'down-mouse-1 at)
+                               (romacs-agent-test-activity-pointer 'mouse-1 at window)))))
+
 (provide 'romacs-agent-test-activity)
 ;;; romacs-agent-test-activity.el ends here

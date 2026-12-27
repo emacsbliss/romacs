@@ -533,22 +533,24 @@ When MODE is one of those symbols, set it directly."
     buffer))
 
 (defun romacs-agent-log-worker-click (event)
-  "Visit a worker only if EVENT releases the button on the worker pressed."
+  "Open the worker or round menu only if EVENT releases on the pressed action."
   (declare (completion ignore))
   (interactive "e" romacs-agent-log-mode)
   (let* ((pos (cadr event))
          (window (posn-window pos))
          (buffer (and (window-live-p window) (window-buffer window)))
-         (at (and (not (posn-area pos)) (posn-point pos)))
-         (worker (and buffer (integerp at) (get-text-property at 'romacs-agent-log-worker buffer)))
-         (shown (list window buffer)))
+         (at (and buffer (not (posn-area pos)) (posn-point pos)))
+         (menu (and (integerp at) (get-text-property at 'romacs-agent-log-round-action buffer)))
+         (row (or menu (and (integerp at) (get-text-property at 'romacs-agent-log-worker buffer))))
+         (round (and menu (with-current-buffer buffer (romacs-agent-log-threads-since romacs-agent-log-activity--threads))))
+         (shown (list window buffer round)))
     (if (memq 'down (event-modifiers event))
-        (when worker
-          (romacs-gesture-hold event worker shown)
+        (when row
+          (romacs-gesture-hold event row shown)
           (mouse-drag-region event))
-      (when (romacs-gesture-choose-p event worker worker shown)
+      (when (romacs-gesture-choose-p event row row shown)
         (posn-set-point pos)
-        (romacs-agent-log--visit-worker worker)))))
+        (call-interactively (or (command-remapping #'romacs-agent-log-open) #'romacs-agent-log-open))))))
 
 (defun romacs-agent-log-open ()
   "Open the work, worker, earlier turns, journal, reasoning, tool or link at point."
@@ -708,8 +710,6 @@ it out."
            ("g" . romacs-agent-log-composer)))
   (romacs-agent-log--text-key romacs-agent-log-transcript-map (car binding) (cdr binding)))
 
-(keymap-set romacs-agent-log-worker-map "<down-mouse-1>" #'romacs-agent-log-worker-click)
-(keymap-set romacs-agent-log-worker-map "<mouse-1>" #'romacs-agent-log-worker-click)
 (romacs-agent-log--text-key romacs-agent-log-plan-map "y" #'romacs-agent-log-proceed)
 
 (dolist (binding

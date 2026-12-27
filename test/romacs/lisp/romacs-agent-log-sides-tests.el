@@ -249,25 +249,6 @@
         (should (string-prefix-p "Subagents" (buffer-substring (pos-bol) (pos-eol))))
         (should cursor-type)))))
 
-(defun romacs-agent-log-sides-tests--pointer (button at &optional window)
-  "Decode BUTTON over AT in WINDOW with one pixel per character in batch."
-  (cl-letf (((symbol-function 'posn-at-x-y)
-             (lambda (x y &rest _)
-               (list (or window (selected-window)) x (cons x y) 0 nil x))))
-    (romacs--pointer-event (list 'romacs-pointer nil button at 5 1))))
-
-(defun romacs-agent-log-sides-tests--click (at &optional between window)
-  "Click AT, running BETWEEN after the press and releasing in WINDOW."
-  (let* ((romacs--pointer-last nil) (romacs--pointer-pressed nil) (romacs--pointer-spent nil)
-         (romacs--gesture nil)
-         (post-command-hook
-          (cons (lambda ()
-                  (when (and between (eq (car-safe last-command-event) 'down-mouse-1))
-                    (funcall between)))
-                post-command-hook)))
-    (execute-kbd-macro (vector (romacs-agent-log-sides-tests--pointer 'down-mouse-1 at)
-                               (romacs-agent-log-sides-tests--pointer 'mouse-1 at window)))))
-
 (ert-deftest romacs-agent-log-sides-click-stays-with-the-pressed-worker ()
   (romacs-agent-log-tests--with
     (save-window-excursion
@@ -285,15 +266,15 @@
             (cl-flet ((change (row)
                         (romacs-agent-crew-change crew (list (cons (romacs-agent-crew-key row) row)))
                         (romacs-agent-log--activity-refresh)))
-              (romacs-agent-log-sides-tests--click at (lambda () (change (plist-put (copy-sequence a) :title "Alpha again"))))
+              (romacs-agent-test-activity-click at (lambda () (change (plist-put (copy-sequence a) :title "Alpha again"))))
               (should (equal opened '("A")))
               (setq opened nil)
-              (romacs-agent-log-sides-tests--click at (lambda () (change (plist-put (copy-sequence b) :key 'question))))
+              (romacs-agent-test-activity-click at (lambda () (change (plist-put (copy-sequence b) :key 'question))))
               (should (equal (get-text-property at 'romacs-agent-log-worker) '(session . "B")))
               (should-not opened)
-              (romacs-agent-log-sides-tests--click at nil (split-window))
+              (romacs-agent-test-activity-click at nil (split-window))
               (should-not opened)
-              (romacs-agent-log-sides-tests--click at)
+              (romacs-agent-test-activity-click at)
               (should (equal opened '("B"))))))))))
 
 (ert-deftest romacs-agent-log-sides-drag-selects-worker-text ()
@@ -306,7 +287,7 @@
             (romacs--pointer-last nil) (romacs--pointer-pressed nil) (romacs--pointer-spent nil)
             (romacs--gesture nil) (overriding-terminal-local-map nil))
         (cl-flet ((send (button offset)
-                    (execute-kbd-macro (vector (romacs-agent-log-sides-tests--pointer button (+ at offset))))))
+                    (execute-kbd-macro (vector (romacs-agent-test-activity-pointer button (+ at offset))))))
           (send 'down-mouse-1 0)
           (send 'mouse-movement 9)
           (send 'mouse-1 9)
@@ -432,7 +413,7 @@
             (should (get click 'completion-predicate))
             (should-not (funcall (get click 'completion-predicate) click (current-buffer)))
             (goto-char (point-max))
-            (romacs-agent-log-sides-tests--click at)
+            (romacs-agent-test-activity-click at)
             (should (= (point) start)))
           (should-not (invisible-p start))
           (imenu (cadr (assoc "Subagents" index)))
@@ -622,7 +603,7 @@
       (should (looking-at-p "Measure"))
       (let ((start (romacs-agent-log-call-start (romacs-agent-log--block "measure"))))
         (should (eq (get-text-property (point) 'pointer) 'hand))
-        (romacs-agent-log-sides-tests--click (point))
+        (romacs-agent-test-activity-click (point))
         (should (= (point) start))))))
 
 (ert-deftest romacs-agent-log-sides-keep-selection-across-delayed-call ()
