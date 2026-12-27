@@ -253,13 +253,13 @@ rows LISP names take Lisp."
       (should-not (get-text-property (1+ at) 'display header))
       (should (eq (get-text-property (1+ at) 'face header) 'tabulated-list-sort-indicator))
       (should (equal (get-text-property (+ 2 at) 'display header)
-                     '(space :align-to (+ header-line-indent-width 6)))))
+                     '(space :align-to (+ header-line-indent-width (6 . width))))))
     ;; Room for the indicator but not a space: the aligned one alone.
     (setq tabulated-list-format [("PID" 5 t :right-align t) ("Buffer" 22 t)])
     (tabulated-list-init-header)
     (let* ((header (nth 2 header-line-format)) (at (string-search "▼" header)))
       (should (equal (get-text-property (1+ at) 'display header)
-                     '(space :align-to (+ header-line-indent-width 4)))))
+                     '(space :align-to (+ header-line-indent-width (4 . width))))))
     ;; No room for it: the label alone, sorted by its face.
     (setq tabulated-list-format [("Count" 5 t :right-align t) ("Buffer" 22 t)]
           tabulated-list-sort-key '("Count"))

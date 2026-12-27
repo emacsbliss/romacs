@@ -611,15 +611,26 @@ impl Vm {
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;
         if let Some(cell) = self.face_table(table).cell.get() && cell.revision == revision { return cell.default; }
-        let default = self.face_table(table).face(FaceHandle(0));
-        let own = self.display_default_face().is_ok_and(|face| face.lays_out_as(&default));
-        let blank = self.measure_input(vec![default].into(), " ".into(), vec![]).and_then(|input| self.host_layout(&input));
-        let cell = blank.map_or(frame, |blank| {
-            let height = blank.face_heights[0].max(1);
-            if own && height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] }
-        });
+        let cell = self.face_cell(self.face_table(table).face(FaceHandle(0)), frame);
         self.face_table(table).cell.set(Some(super::faces::Cells { revision, default: cell, digit: None }));
         cell
+    }
+    /// A band's base font can stay fixed while the buffer zooms.
+    pub(super) fn band_column(&mut self, table: &TableRef, base: &str) -> Result<u32> {
+        let faces = self.face_table(table);
+        let face = faces.face(self.named(faces, base).ok_or("band face required")?);
+        if face.lays_out_as(&faces.face(FaceHandle(0))) { return Ok(self.default_cell(table)[1]); }
+        let frame = [self.window_state.line.max(1), self.window_state.column.max(1)];
+        if !self.ui.has_layout() { return Ok(frame[1]); }
+        Ok(self.face_cell(face, frame)[1])
+    }
+    fn face_cell(&mut self, face: romacs_layout_input::Face, frame: [u32; 2]) -> [u32; 2] {
+        let own = self.display_default_face().is_ok_and(|default| face.lays_out_as(&default));
+        let blank = self.measure_input(vec![face].into(), " ".into(), vec![]).and_then(|input| self.host_layout(&input));
+        blank.map_or(frame, |blank| {
+            let height = blank.face_heights[0].max(1);
+            if own && height == frame[0] { frame } else { [height, blank.glyphs[0].0.max(1)] }
+        })
     }
     /// WINDOW's chrome for its text from buffer byte BASE, which reaches
     /// the accessible end when `AT_ZV`: the boundary indicators' marks.

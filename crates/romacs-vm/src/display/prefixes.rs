@@ -90,7 +90,8 @@ impl Vm {
         if self.cons_pair_if(spec).is_some() {
             self.note_read(spec);
             let specs = self.list_value(&[spec]);
-            let widths = crate::prim::Leaf::new(self).band_stretches(window, specs).map_err(crate::forwarded::fault_text)?;
+            let font_width = self.default_cell(&shown.table)[1];
+            let widths = crate::prim::Leaf::new(self).band_stretches(window, specs, font_width).map_err(crate::forwarded::fault_text)?;
             if let Some(width) = widths.into_iter().next().flatten() { return Ok(Some(Prefix::Space(width))); }
         }
         let string = if self.str_view(spec).is_some() { spec } else { value };

@@ -72,8 +72,10 @@ pub(super) struct View {
     pub buffer: Value,
     pub begv: i64,
     pub zv: i64,
-    /// The column width in pixels, for `(N)` pixel display specs.
+    /// The frame column for bare numbers in pixel specifications.
     pub column: i64,
+    /// The remapped text or band cell for the explicit `width` unit.
+    pub font_width: i64,
     /// `window_box_width` (`TEXT_AREA`) and the margins, in pixels.
     pub box_width: i64,
     pub left_margin: i64,

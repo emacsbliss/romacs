@@ -271,7 +271,7 @@ impl Vm {
     pub(super) fn band_slices(&mut self, root: usize, table: &TableRef, bands: Bands, mode_face: &str, header_face: &str) -> Result<BandSlices> {
         let slice = |vm: &mut Vm, band: Option<mode_line::Band>, base: &str| -> Result<_> {
             let Some(band) = band else { return Ok((None, vec![], None)) };
-            let spaces = vm.band_spaces(root, &band)?;
+            let spaces = vm.band_spaces(root, &band, table, base)?;
             let (text, stretches, source) = band_slice(vm, vm.face_table(table), band, base, &spaces);
             Ok((Some(text), stretches, Some(source)))
         };
@@ -285,10 +285,11 @@ impl Vm {
     /// covers), its width as GNU's display of the band of the window ROOT
     /// holds computes it (`Leaf::band_stretch`). Another display shows the
     /// text.
-    fn band_spaces(&mut self, root: usize, band: &mode_line::Band) -> Result<Vec<(std::ops::Range<usize>, StretchWidth)>> {
+    fn band_spaces(&mut self, root: usize, band: &mode_line::Band, table: &TableRef, base: &str) -> Result<Ranged<StretchWidth>> {
         let mut props: Vec<&(std::ops::Range<usize>, mode_line::Projected)> = band.props.iter()
             .filter(|(_, projected)| projected.iter().any(|(name, _)| *name == "display")).collect();
         if props.is_empty() { return Ok(vec![]); }
+        let font_width = self.band_column(table, base)?;
         props.sort_by_key(|(range, _)| range.start);
         // A run is the adjacent pieces whose value is one object: a string's
         // own property is the object it carries (split at every face or
@@ -319,7 +320,7 @@ impl Vm {
             self.set_var(slot, cell);
         }
         let (window, specs) = (self.var(root), self.var(slot));
-        let widths = crate::prim::Leaf::new(self).band_stretches(window, specs).unwrap_or_default();
+        let widths = crate::prim::Leaf::new(self).band_stretches(window, specs, font_width).unwrap_or_default();
         self.set_var(slot, Value::UNBOUND);
         Ok(runs.into_iter().zip(widths).filter_map(|((range, _, _), width)| Some((range, width?))).collect())
     }

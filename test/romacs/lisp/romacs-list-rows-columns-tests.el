@@ -36,7 +36,7 @@
       (call-interactively (key-binding "}"))
       (let ((header (nth 2 header-line-format)))
         (should (equal (get-text-property (1- (string-search "Score" header)) 'display header)
-                       '(space :align-to (+ header-line-indent-width 13))))
+                       '(space :align-to (+ header-line-indent-width (13 . width)))))
         (should-not (get-text-property (string-search "Group" header) 'keymap header)))
       (should (equal (string-search "4 A" (buffer-string)) 17))
       (call-interactively (key-binding "{"))
@@ -214,13 +214,12 @@
         (should (= (count-lines (window-start one) (point-max)) (window-body-height one)))
         (should (= (get-text-property (window-point two) 'romacs-list-id) 200))))))
 
-(ert-deftest romacs-list-rows-table-zoom-remaps-both-lines ()
+(ert-deftest romacs-list-rows-table-header-inherits-the-zoomed-default ()
   (with-temp-buffer
     (romacs-list-rows-table-mode)
     (text-scale-set 2)
-    (should (assq 'header-line face-remapping-alist))
-    (should (equal (cadr (assq 'header-line face-remapping-alist))
-                   (cadr (assq 'default face-remapping-alist))))
+    (should (assq 'default face-remapping-alist))
+    (should-not (assq 'header-line face-remapping-alist))
     (should (eq bidi-paragraph-direction 'left-to-right))))
 
 (ert-deftest romacs-list-rows-hover-during-column-replacement ()

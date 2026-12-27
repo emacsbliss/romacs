@@ -22,6 +22,7 @@ mod publication;
 mod region;
 mod rows;
 mod spacing;
+mod stretch_units;
 mod tiles;
 mod scaling;
 mod scroll_pixels;
