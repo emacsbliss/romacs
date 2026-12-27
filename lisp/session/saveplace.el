@@ -311,7 +311,6 @@ file:
     (save-place--manage-timer)))
 
 (declare-function dired-get-filename "dired" (&optional localp no-error-if-not-filep))
-(declare-function hexl-current-address "hexl" (&optional validate))
 
 (defvar save-place--updates nil
   "During a batch save, map each visited name to its latest entry.
@@ -320,7 +319,6 @@ A nil value removes the place.  Absent names keep their old entries.")
 (defun save-place--position (directory)
   "Return the place to save in this buffer, using DIRECTORY for Dired."
   (cond
-   ((eq major-mode 'hexl-mode) (1+ (hexl-current-address)))
    (directory
     (if-let* ((filename (dired-get-filename nil t)))
         (list (cons 'dired-filename (if save-place-abbreviate-file-names

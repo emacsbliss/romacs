@@ -480,7 +480,7 @@ image as text, when opening such images in `image-mode'."
   :parent (make-composed-keymap image-map special-mode-map)
 
   "C-c C-c" #'image-toggle-display
-  "C-c C-x" #'image-toggle-hex-display
+  "C-c C-x" #'hex-view
 
   "+"       #'image-increase-size
   "="       #'image-increase-size
@@ -543,7 +543,7 @@ image as text, when opening such images in `image-mode'."
   '("Image"
     ["Show as Text" image-toggle-display :active t
      :help "Show image as text"]
-    ["Show as Hex" image-toggle-hex-display :active t
+    ["Show as Hex" hex-view :active t
      :help "Show image as hex"]
     "--"
     ["Fit Frame to Image" image-mode-fit-frame :active t
@@ -628,7 +628,7 @@ image as text, when opening such images in `image-mode'."
 (defvar-keymap image-minor-mode-map
   :doc "Mode keymap for `image-minor-mode'."
   "C-c C-c" #'image-toggle-display
-  "C-c C-x" #'image-toggle-hex-display)
+  "C-c C-x" #'hex-view)
 
 (defvar bookmark-make-record-function)
 
@@ -779,26 +779,6 @@ A non-image major mode displays an image file as text."
       ;; Show the image file as text.
       (image-toggle-display-text))))
 
-(defun image-mode-as-hex ()
-  "Set current buffer's modes be `hexl-mode' major mode, plus `image-minor-mode'.
-This will by default display an image file as hex.  `image-minor-mode'
-provides the key sequence \\<image-mode-map>\\[image-toggle-hex-display] to \
-switch back to `image-mode' to display
-an image file's buffer as an image.
-
-You can use `image-mode-as-hex' in `auto-mode-alist' when you want to
-display image files as hex by default.
-
-See commands `image-mode' and `image-minor-mode' for more information
-on these modes."
-  (interactive)
-  (image-mode-to-text)
-  (hexl-mode)
-  (image-minor-mode 1)
-  (message (substitute-command-keys
-            "Type \\[image-toggle-display] or \
-\\[image-toggle-hex-display] to view the image as an image")))
-
 (defun image-mode-as-text ()
   "Set a non-image mode as major mode in combination with image minor mode.
 A non-image major mode found from `auto-mode-alist' or Fundamental mode
@@ -940,29 +920,15 @@ Remove text properties that display the image."
     (when (called-interactively-p 'any)
       (message "Repeat this command to go back to displaying the file as text"))))
 
-(declare-function hexl-mode-exit "hexl" (&optional arg))
-
-(defun image-toggle-hex-display ()
-  "Toggle between image and hex display."
-  (interactive)
-  (cond ((or (image-get-display-property) ; in `image-mode'
-             (eq major-mode 'fundamental-mode))
-         (image-mode-as-hex))
-        ((eq major-mode 'hexl-mode)
-         (hexl-mode-exit))
-        (t (error "That command is invalid here"))))
-
 (defun image-toggle-display ()
   "Toggle between image and text display.
 
 If the current buffer is displaying an image file as an image,
-call `image-mode-as-text' to switch to text or hex display.
+call `image-mode-as-text' to switch to text display.
 Otherwise, display the image by calling `image-mode'."
   (interactive)
   (cond ((image-get-display-property) ; in `image-mode'
          (image-mode-as-text))
-        ((eq major-mode 'hexl-mode)
-         (hexl-mode-exit))
         ((image-mode))))
 
 (defun image-kill-buffer ()
