@@ -42,14 +42,12 @@
 
 ;;; Code:
 
-(require 'auth-source)
 (require 'nsm)
 (require 'puny)
 
-(eval-when-compile
-  (require 'epa)) ; for epa-suppress-error-buffer
+(defvar epa-suppress-error-buffer)
 
-
+(autoload 'auth-source-search "auth-source")
 (autoload 'gnutls-negotiate "gnutls")
 (autoload 'open-gnutls-stream "gnutls")
 
