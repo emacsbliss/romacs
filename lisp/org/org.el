@@ -11484,7 +11484,17 @@ as N.")
 (defvar org--matcher-tags-todo-only nil)
 
 (defvar org--scanner-entry nil
-  "Heading being tested by the tag matcher, or nil to look it up at point.")
+  "Pair of scanned heading and text modification tick, or nil.")
+
+(defun org--current-entry (entry)
+  "Use ENTRY's heading only if callbacks left point on it and the text unchanged.
+ENTRY is a pair of heading and text modification tick, or nil."
+  (let ((el (car entry)))
+    (if (and el (= (cdr entry) (buffer-chars-modified-tick))
+             (= (point) (org-element-begin el))
+             (eq (current-buffer) (org-element-property :buffer el))
+             (not (buffer-narrowed-p)))
+        el (point))))
 
 (defun org-scan-tags (action matcher todo-only &optional start-level)
   "Scan headline tags with inheritance and produce output ACTION.
@@ -11527,7 +11537,7 @@ headlines matching this string."
 				   (buffer-name (buffer-base-buffer)))))))
 	 (org-map-continue-from nil)
          (org-romacs-engine--read-only-cache-map t)
-         tags-list rtn rtn1 level category txt
+         tick tags-list rtn rtn1 level category txt
 	 todo marker priority
 	 ts-date ts-date-type ts-date-pair)
     (unless (or (member action '(agenda sparse-tree)) (functionp action))
@@ -11540,7 +11550,8 @@ headlines matching this string."
       (org-element-cache-map
        (lambda (el)
          (goto-char (org-element-begin el))
-         (setq todo (org-element-property :todo-keyword el)
+         (setq tick (buffer-chars-modified-tick)
+               todo (org-element-property :todo-keyword el)
                level (org-element-property :level el)
                tags-list (org-get-tags el)
                org-scanner-tags tags-list)
@@ -11558,7 +11569,8 @@ headlines matching this string."
                                  ;; Cached elements may carry edits absent from the index.
                                  (org--scanner-entry
                                   (and (fboundp 'org-romacs-engine--cache-empty-p)
-                                       (org-romacs-engine--cache-empty-p) el)))
+                                       (org-romacs-engine--cache-empty-p)
+                                       (cons el tick))))
 			     (funcall matcher todo tags-list level))
 			 matcher))
 
@@ -11854,9 +11866,9 @@ See also `org-scan-tags'."
 				   ("LEVEL"
                                     '(number-to-string level))
 				   ("CATEGORY"
-				    '(org-get-category (or org--scanner-entry (point))))
+				    '(org-get-category (org--current-entry org--scanner-entry)))
 				   ("TODO" 'todo)
-				   (p `(org-entry-get (or org--scanner-entry (point)) ,p 'selective))))
+				   (p `(org-entry-get (org--current-entry org--scanner-entry) ,p 'selective))))
 			     ;; Determine operand (aka. property
 			     ;; value).
 			     (pv (match-string 8 term))

@@ -6249,14 +6249,6 @@ deadline warnings.  Org evaluates all nonliteral timestamps itself."
     (re-search-forward regexp (line-end-position))
     (1- (match-beginning 1))))
 
-(defun org-agenda--planning-entry (el tick)
-  "Use EL only while still on the same heading after agenda callbacks."
-  (if (and (= tick (buffer-chars-modified-tick))
-           (= (point) (org-element-begin el))
-           (eq (current-buffer) (org-element-property :buffer el))
-           (not (buffer-narrowed-p)))
-      el (point)))
-
 (defun org-agenda--get-deadlines (&optional with-hour)
   "Return the deadline information for agenda display.
 When WITH-HOUR is non-nil, only return deadlines with an hour
@@ -6283,7 +6275,7 @@ specification like [h]h:mm."
        (when (org-agenda--planning-match-p (org-element-property :deadline el) with-hour)
          (goto-char (org-element-contents-begin el))
          (catch :skip
-           (let* ((tick (buffer-chars-modified-tick))
+           (let* ((entry (cons el (buffer-chars-modified-tick)))
                   (stamp (progn (org-agenda-skip el) (org-element-property :deadline el)))
                   (s (substring (org-element-property :raw-value stamp) 1 -1))
                   (pos (org-agenda--planning-position el regexp))
@@ -6357,7 +6349,7 @@ specification like [h]h:mm."
 	       (throw :skip nil))
 	     (save-excursion
                (goto-char (org-element-begin el))
-	       (let* ((category (org-get-category (org-agenda--planning-entry el tick)))
+	       (let* ((category (org-get-category (org--current-entry entry)))
                       (effort (save-match-data (or (get-text-property (point) 'effort)
                                                    (org-element-property (intern (concat ":" (upcase org-effort-property))) el))))
                       (effort-minutes (when effort (save-match-data (org-duration-to-minutes effort))))
@@ -6401,7 +6393,7 @@ specification like [h]h:mm."
 		      (face (org-agenda-deadline-face
 			     (- 1 (/ (float diff) (max warning-days 1)))))
 		      (upcoming? (and today? (> deadline today)))
-		      (warntime (org-entry-get (org-agenda--planning-entry el tick) "APPT_WARNTIME" 'selective)))
+		      (warntime (org-entry-get (org--current-entry entry) "APPT_WARNTIME" 'selective)))
 	         (org-add-props item props
 		   'org-marker (org-agenda-new-marker pos)
 		   'org-hd-marker (org-agenda-new-marker (line-beginning-position))
@@ -6477,7 +6469,7 @@ scheduled items with an hour specification like [h]h:mm."
        (when (org-agenda--planning-match-p (org-element-property :scheduled el) with-hour)
          (goto-char (org-element-contents-begin el))
          (catch :skip
-           (let* ((tick (buffer-chars-modified-tick))
+           (let* ((entry (cons el (buffer-chars-modified-tick)))
                   (stamp (progn (org-agenda-skip el) (org-element-property :scheduled el)))
                   (s (substring (org-element-property :raw-value stamp) 1 -1))
                   (pos (org-agenda--planning-position el regexp))
@@ -6592,7 +6584,7 @@ scheduled items with an hour specification like [h]h:mm."
 	       (throw :skip nil))
 	     (save-excursion
                (goto-char (org-element-begin el))
-	       (let* ((category (org-get-category (org-agenda--planning-entry el tick)))
+	       (let* ((category (org-get-category (org--current-entry entry)))
                       (effort (save-match-data
                                 (or (get-text-property (point) 'effort)
                                     (org-element-property (intern (concat ":" (upcase org-effort-property))) el))))
@@ -6646,7 +6638,7 @@ scheduled items with an hour specification like [h]h:mm."
 			          (todayp 'org-scheduled-today)
 			          (t 'org-scheduled)))
 		      (habitp (and habitp (org-habit-parse-todo (org-element-begin el))))
-		      (warntime (org-entry-get (org-agenda--planning-entry el tick) "APPT_WARNTIME" 'selective)))
+		      (warntime (org-entry-get (org--current-entry entry) "APPT_WARNTIME" 'selective)))
 	         (org-add-props item props
 		   'undone-face face
 		   'face (if donep 'org-agenda-done face)

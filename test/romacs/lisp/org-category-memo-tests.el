@@ -169,5 +169,22 @@
     (org-match-sparse-tree nil "Owner=\"Ada\"")
     (should (= (length org-occur-highlights) 1))))
 
+(ert-deftest org-tags-matcher-follows-point-and-edits ()
+  "A nested matcher may move to another heading or change the scanned one."
+  (org-category-memo-tests--with-org
+      "* TODO H1\n:PROPERTIES:\n:Owner: old\n:END:\n* H2\n:PROPERTIES:\n:Owner: b\n:END:\n"
+    (let ((matcher (cdr (org-make-tags-matcher "OWNER=\"b\""))))
+      (should (equal (org-scan-tags
+                      (lambda () (org-get-heading t t t t))
+                      (lambda (&rest args)
+                        (save-excursion
+                          (goto-char (point-max))
+                          (re-search-backward "^\\* H2")
+                          (apply matcher args)))
+                      nil)
+                     '("H1" "H2"))))
+    (let ((org-blocker-hook (list (lambda (_) (org-entry-put nil "OWNER" "new") t))))
+      (should (equal (org-map-entries #'point "OWNER=\"new\"+BLOCKED=\"\"+OWNER=\"old\"") '(1))))))
+
 (provide 'org-category-memo-tests)
 ;;; org-category-memo-tests.el ends here
