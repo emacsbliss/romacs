@@ -27,7 +27,7 @@ they show."
              romacs-agent-log--end (point-min-marker)
              romacs-agent-log--input (point-min-marker))
        (set-marker-insertion-type romacs-agent-log--end t)
-       (cl-letf (((symbol-function 'romacs-agent-log-fit--window-width) (lambda () width)))
+       (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) width)))
          (save-window-excursion
            (set-window-buffer (selected-window) (current-buffer))
            (cl-flet ((draw (&rest event) (romacs-agent-log-draw session event))
@@ -214,7 +214,7 @@ they show."
          (end (next-single-property-change start 'romacs-agent-log-thread-title))
          (title (string-width (buffer-substring-no-properties start end)))
          (inset (* 2 romacs-agent-log-message-pad))
-         (room (- (* 100 cell) inset (* cell (+ title 3 (string-width status))))))
+         (room (- (* (romacs-agent-log-fit-known-width) cell) inset (* cell (+ title 3 (string-width status))))))
     (should (<= (if (string-empty-p status) 0 (* 3 cell)) room))
     (unless (= cell (frame-char-width))
       (should (equal (get-text-property (1- start) 'display) `(space :align-to (,(* 3 cell)))))
@@ -222,6 +222,15 @@ they show."
         (should (equal (get-text-property end 'display) `(space :align-to (- right (,(* cell (string-width status)))))))))
     (should (equal (buffer-substring-no-properties (if (string-empty-p status) end (1+ end)) (pos-eol)) status))
     title))
+
+(defun romacs-agent-log-fit-tests--zoom (step)
+  "Scale by STEP and check that the current row fitter runs once."
+  (let* ((fit romacs-agent-log-fit-rows-function)
+         (calls 0)
+         (romacs-agent-log-fit-rows-function (lambda () (cl-incf calls) (funcall fit))))
+    (text-scale-set step)
+    (should (= step text-scale-mode-amount))
+    (should (= 1 calls))))
 
 (ert-deftest romacs-agent-log-fit-zoom-workers-on-an-unchanged-page ()
   (romacs-agent-log-fit-tests--with 100
@@ -241,7 +250,7 @@ they show."
           (let ((face-remapping-alist '((shadow italic))))
             (cl-letf (((symbol-function 'default-font-width) (lambda () (ert-fail "Measured an unscaled font"))))
               (romacs-agent-log--activity-refresh)))
-          (text-scale-set -2)
+          (romacs-agent-log-fit-tests--zoom -2)
           (should (= (romacs-agent-log-fit-known-width) 100))
           (should (< (romacs-agent-log-fit-tests--worker "Choose" 8 "Asks you") normal))
           (romacs-agent-log-fit-tests--worker "Check" 8 "")
@@ -249,8 +258,37 @@ they show."
             (romacs-agent-crew-change crew (list (cons (romacs-agent-crew-key agent) progress)))
             (romacs-agent-log--activity-refresh)
             (romacs-agent-log-fit-tests--worker "Check" 8 "Reading"))
-          (text-scale-set 0)
+          (romacs-agent-log-fit-tests--zoom 0)
           (should (= (romacs-agent-log-fit-tests--worker "Choose" 11 "Asks you") normal)))))))
+
+(ert-deftest romacs-agent-log-fit-zoom-after-split ()
+  "Scaling a split chat changes its available columns without a window resize."
+  (romacs-agent-log-fit-tests--with 53
+    (delete-other-windows)
+    (let ((narrow (selected-window)) (cell 11)
+          (ask (list :id "a" :key 'question :title (make-string 120 ?x) :started 1)))
+      (split-window-right 55)
+      ;; Reproduce the narrower pane's measurements on an 11px frame.
+      (cl-letf (((symbol-function 'window-max-chars-per-line)
+                 (lambda (window &rest _) (if (eq window narrow) width 90)))
+                ((symbol-function 'frame-char-width) (lambda (&rest _) 11))
+                ((symbol-function 'frame-char-height) (lambda (&rest _) 27))
+                ((symbol-function 'default-font-width) (lambda () cell)))
+        (romacs-agent-log--separator t)
+        (draw :type 'steps :steps `((:text ,(make-string 120 ?p) :status "doing")))
+        (setf (romacs-agent-round-at session) 1
+              (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) (list ask)))
+        (romacs-agent-log-fit)
+        (should (= 53 (romacs-agent-log-fit-known-width)))
+        (pcase-dolist (`(,step ,cols ,pixels) '((2 38 15) (-2 72 8) (0 53 11)))
+          (setq width cols cell pixels)
+          (romacs-agent-log-fit-tests--zoom step)
+          (should (= width (romacs-agent-log-fit-width)))
+          (should (= width (romacs-agent-log-fit-known-width)))
+          (should (= (1- width) (string-width (cadr (seen)))))
+          (let ((span (- width (ceiling (* 2 romacs-agent-log-message-pad) cell))))
+            (should (= (romacs-agent-log-fit-tests--worker "xxxx" cell "Asks you")
+                       (- span 3 3 (length "Asks you"))))))))))
 
 (provide 'romacs-agent-log-fit-tests)
 ;;; romacs-agent-log-fit-tests.el ends here
