@@ -10,13 +10,13 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - `lisp/library/library-scan.el`, in a worker, alone touches the items' disks, and writes nothing.
 - `lisp/library/library-query.el` is pure: the grammar of a search, its SQL as text
   and values, what completes it, and `library-types`.
-- `lisp/library/library-ui.el` is the screen, the other `library-ui` files its text.
+- `lisp/library/library-ui.el` is the screen, `library-ui-parts.el` a show's page, others its text.
 - A screen, an agent tool and Gnosis use the functions without `--`. The core
   knows none of them.
 
 ## Contracts
 
-- A new type is an entry of `library-types`, a new source a `:scan` in `library-sources`.
+- A type is an entry of `library-types`, with `:page` if it opens on one of its `:parts`; a source has a `:scan`.
 - The user's are tags that are `mine`, `place`, `opened`, `done` and `id`. A scan
   writes none of them, but a place where there is none. A tag may be both `mine`
   and `found`, and goes when it is neither.
@@ -36,25 +36,25 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
   a key waits, so it may be short or empty with `:more`. No turn looks at them all.
 - A title or year is read from a name only when its whole form is one of those
   in `library-scan-name`. Anything else stays as it is.
-- What a worker read counts only while `library--read-holds-p`: read last, nothing moved.
-- `library--awaited`, asked last, is what is shown. Each ends once, in `library--finish`.
+- A read counts only while `library--read-holds-p`. `library--awaited`, asked last, is shown. Each ends once, in `library--finish`.
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
 - A folder that is another source's own is not looked into: `library-scan--apart`.
-- A command of the screen takes its item's id before it asks anything.
+- A screen's command takes its item's id before it asks. Parts have one order, `library-parts-in-order`, and
+  one next, `library-part-to-go-on`. `library-part-after` alone says what becomes of one, and `library--reported` alone
+  what plays: only a player's report begins it or has a time, of when it was told. All saves go by `library--save-in-turn`, in order.
 
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/library-ui-tests.el`, the screen by its keys, and on
-`library-tests.el` and `library-moves-tests.el` in `test/romacs/lisp/library`. The last does
-random things to files during scans: `LIBRARY_SEED=N` runs the seed it tells alone. The probes
-`library-rows.el` and `library-scan.el` in `crates/romacs-vm-gui/harness/scaling/probes`
-hold the cost of a key and of a piece of a scan.
+those in `test/romacs/lisp/library`. `library-moves-tests.el` does random things during scans
+(`LIBRARY_SEED=N` for one seed), `library-places-tests.el` every short order of what opens, plays,
+saves and marks (`LIBRARY_PLACES=3` for longer ones). The probes `library-rows.el` and
+`library-scan.el` in `crates/romacs-vm-gui/harness/scaling/probes` hold the cost of a key and of a scan.
 
 ## Traps
 
 - Tags hang on paths, and a trigger moves them. `counts` is kept by triggers too:
   delete and update rows in SQL and never write `counts`.
 - A saved place holds `library-scan-mark` for the item's path, so it moves with it.
-- SQLite waits for the disk where one does not expect it: for what a statement may
-  undo (`temp_store`), in a checkpoint, in the first write after one, and to cut
-  the log then (`journal_size_limit`).
+- SQLite waits for the disk where one does not expect it: for what a statement may undo
+  (`temp_store`), in a checkpoint, in the first write after one, and to cut the log then (`journal_size_limit`).
