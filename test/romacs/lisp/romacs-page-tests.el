@@ -393,5 +393,15 @@ MARK is the bar of a row in a card, or whether another is outlined."
         (romacs-page-down 1)
         (should (> (window-start) (point-min)))))))
 
+;; Defect: the start of the page out of sight at its top, for the pixels its
+;; window was scrolled by.
+(ert-deftest romacs-page-goes-to-its-top-without-a-pixel-over ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2)))
+    (dolist (go (list (lambda () (romacs-page-up 1)) #'romacs-page-first))
+      (goto-char (romacs-page--stop-after (point-min)))
+      (set-window-vscroll nil 3 t)
+      (funcall go)
+      (should (equal (list (window-start) (window-vscroll nil t)) (list (point-min) 0))))))
+
 (provide 'romacs-page-tests)
 ;;; romacs-page-tests.el ends here

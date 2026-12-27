@@ -473,6 +473,11 @@ is written all the same, and stays so."
             (romacs-page--change-at (car at) (cdr at) texts))))
     (romacs-list-highlight)))
 
+(defun romacs-page-from-top (window &optional pixels)
+  "Show the page in WINDOW from its top, or PIXELS under that."
+  (set-window-start window (point-min) t)
+  (set-window-vscroll window (or pixels 0) t))
+
 (defun romacs-page-show (sections &optional end)
   "Have the current buffer show the page of SECTIONS, those that are not nil.
 Leave any text at END and beyond untouched.
@@ -484,7 +489,7 @@ A page shown for the first time has its first item selected."
       (goto-char (or (romacs-page--stop-after (point-min)) (point-min)))
       (dolist (window (get-buffer-window-list nil nil t))
         (set-window-point window (point))
-        (set-window-start window (point-min) t))
+        (romacs-page-from-top window))
       (romacs-list-highlight))))
 
 (defun romacs-page-replace (section)
@@ -572,7 +577,7 @@ From the last one show what is under it."
   (let ((column (romacs-page--column)) (step (if (< n 0) -1 1)))
     (dotimes (_ (abs n))
       (unless (romacs-page--step step column)
-        (cond ((< step 0) (set-window-start nil (point-min) t))
+        (cond ((< step 0) (romacs-page-from-top nil))
               ;; Its last line, and not the empty one after that.
               ((not (pos-visible-in-window-p (max (point-min) (1- (point-max))))) (scroll-up 1)))))
     (setq romacs-page--goal (cons column (point)))))
@@ -612,7 +617,7 @@ From the first one show the start of the page."
   "Move to the first item and show the start of the page."
   (interactive nil romacs-page-mode)
   (goto-char (or (romacs-page--stop-after (point-min)) (point-min)))
-  (set-window-start nil (point-min) t))
+  (romacs-page-from-top nil))
 
 (defun romacs-page--reach-field ()
   "Show the start of the page if its field is there and out of sight, which
