@@ -30,7 +30,7 @@ saying how many it holds.  A filtered list may go past it by a slice."
 row, :less and :more, whether rows come past them, :rows, how many it has,
 :stamp, the source's when it was last read, and :since and :read, its stamp
 when all of it was and the time: a row read anew alone tells nothing of the
-others.")
+others.  :fill keeps windows still short of rows after a sort.")
 (defvar-local romacs-list-rows--spots nil
   "What is to go to a row that has not come yet: each (WHERE . SPOT), WHERE a
 window, or for the mark a marker where the mark was left, SPOT as
@@ -242,6 +242,40 @@ EXHAUST, drop unfound windows once an unfiltered source has both `:more' and
                            (romacs-list-rows--put where spot at)) t)
                        (and done (windowp where) (romacs-list-rows--fall-back whole))))
                  romacs-list-rows--spots))))
+
+(defun romacs-list-rows--settle-windows (base-pos offsets)
+  "Have each waiting window of OFFSETS fall back, once its row is known to be no
+more, on the one as far from BASE-POS as its own was."
+  (romacs-list-rows--wait
+   (mapcar (lambda (spot)
+             (if-let* (((windowp (car spot))) (off (cdr (assq (car spot) offsets))))
+                 (append (take 6 spot)
+                         (list (save-excursion
+                                 (goto-char base-pos) (forward-line off)
+                                 (while (and (not (bobp)) (or (eobp) (not (get-text-property (pos-bol) 'romacs-list-row)))) (forward-line -1))
+                                 (copy-marker (pos-bol)))))
+               spot))
+           romacs-list-rows--spots))
+  (romacs-list-rows--settle (point-min) (point-min) t))
+
+(defun romacs-list-rows--filling ()
+  "Windows that have not moved since a sort left room for more rows."
+  (cl-loop for (window start pos) in (plist-get romacs-list-rows--ends :fill)
+           when (and (romacs-list-rows--here-p window) (= start (window-start window))
+                     (= pos (window-point window)))
+           collect window))
+
+(defun romacs-list-rows--fill-windows (windows)
+  "Fill WINDOWS after a sort, continuing as missing pages arrive."
+  (let* ((ends romacs-list-rows--ends)
+         (more (plist-get ends :more))
+         (waiting nil))
+    (dolist (window windows)
+      (when (and (romacs-list-rows--here-p window)
+                 (or (assq window romacs-list-rows--spots) (romacs-list-fill-window window more))
+                 (or more (plist-get ends :less)))
+        (push (list window (window-start window) (window-point window)) waiting)))
+    (setq romacs-list-rows--ends (plist-put ends :fill waiting))))
 
 (defun romacs-list-rows--marked (spots)
   "SPOTS, each (WHERE . SPOT), as `romacs-list-rows--spots' has them."

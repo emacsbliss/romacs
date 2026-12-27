@@ -212,6 +212,16 @@ rows LISP names take Lisp."
         (apply #'tabulated-list-print-entry entry))
       (should (equal (romacs-list-tabulated-tests--runs) whole)))))
 
+(ert-deftest romacs-list-tabulated-sort-fills-the-window ()
+  (save-window-excursion
+    (romacs-list-tabulated-tests--with (romacs-list-tabulated-tests--fruit)
+      (switch-to-buffer (current-buffer))
+      (setq tabulated-list-sort-key (list "Name"))
+      (tabulated-list-sort 0)
+      (should (eq (tabulated-list-get-id) 'apple))
+      (should (eq (tabulated-list-get-id (window-start)) 'lime))
+      (should (= (count-lines (window-start) (point-max)) 3)))))
+
 ;;; The header
 
 (ert-deftest romacs-list-tabulated-header-faces ()

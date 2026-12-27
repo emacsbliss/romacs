@@ -1039,13 +1039,9 @@ originally displayed in."
                       (< (gethash e1 tabulated-list--original-order)
                          (gethash e2 tabulated-list--original-order)))))
         (setq tabulated-list-sort-key nil)
-        (tabulated-list-init-header)
-        (tabulated-list-print t))
-    ;; Sort based on a column name.
-    (let ((name (if n
-		    (car (aref tabulated-list-format n))
-		  (get-text-property (point)
-				     'tabulated-list-column-name))))
+        (tabulated-list--print-sorted))
+    (let ((name (if n (car (aref tabulated-list-format n))
+                  (get-text-property (point) 'tabulated-list-column-name))))
       (if (nth 2 (assoc name (append tabulated-list-format nil)))
           (tabulated-list--sort-by-column-name name)
         (user-error "Cannot sort by %s" name)))))
@@ -1060,11 +1056,15 @@ originally displayed in."
                do (setf (gethash elem tabulated-list--original-order) i)))
     ;; Flip the sort order on a second click.
     (if (equal name (car tabulated-list-sort-key))
-	(setcdr tabulated-list-sort-key
-		(not (cdr tabulated-list-sort-key)))
+        (setcdr tabulated-list-sort-key (not (cdr tabulated-list-sort-key)))
       (setq tabulated-list-sort-key (cons name nil)))
-    (tabulated-list-init-header)
-    (tabulated-list-print t)))
+    (tabulated-list--print-sorted)))
+
+(defun tabulated-list--print-sorted ()
+  "Restore each window's row and fill the space around it after a sort."
+  (tabulated-list-init-header)
+  (prog1 (tabulated-list-print t)
+    (mapc #'romacs-list-fill-window (romacs-list-windows (current-buffer)))))
 
 (defun tabulated-list-widen-current-column (&optional n)
   "Widen the current tabulated-list column by N chars.

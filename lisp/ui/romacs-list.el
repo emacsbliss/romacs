@@ -372,6 +372,17 @@ frame shows nothing."
   (seq-filter (lambda (window) (frame-visible-p (window-frame window)))
               (get-buffer-window-list buffer nil t)))
 
+(defun romacs-list-fill-window (window &optional more)
+  "After sorting, show earlier lines if WINDOW would end with blank space.
+Keep point and a full window where they are.  With MORE, wait for the
+following rows first.  Return non-nil if more rows could still fit."
+  (save-excursion
+    (goto-char (point-max))
+    (let ((short (/= 0 (forward-line (- (max 1 (window-body-height window)))))))
+      (when (and (not more) (> (window-start window) (point)))
+        (set-window-start window (point) t))
+      (or short (and more (> (window-start window) (point)))))))
+
 (defun romacs-list-keep-places (at back draw)
   "Call DRAW, which draws the current buffer's list anew, and return its value.
 Each window showing the list stays at its place: AT, called with the window

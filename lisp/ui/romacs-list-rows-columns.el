@@ -27,7 +27,7 @@ With nil, return to the source's own order."
          (order (and key (list (cons key (if reverse 'desc 'asc))))))
     (when (and column (not key)) (user-error "Cannot sort by %s" (car column)))
     (romacs-list-rows--set-view (plist-put (copy-sequence view) :order order)
-                                (romacs-list-rows--window-spots t))))
+                                (romacs-list-rows--window-spots t) 'sort)))
 
 (defun romacs-list-rows--current-column ()
   "The column containing point, including its padding and gap."

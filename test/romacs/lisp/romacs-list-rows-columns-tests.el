@@ -79,6 +79,7 @@
         (should (string-search "▲" (nth 2 header-line-format)))
         (should (equal (plist-get (romacs-list-row) :id) 2))
         (romacs-list-rows-sort -1)
+        (should (equal (get-text-property (window-start) 'romacs-list-id) 1))
         (should (equal (romacs-list-rows-columns-tests--ids) '(1 2)))
         (should (equal (romacs-list-rows-filter-text) "red"))
         (setq romacs-list-rows-columns
@@ -108,6 +109,34 @@
           (should (equal (get-text-property (string-search "▼" drawn) 'tabulated-list-column-name drawn)
                          "Score")))
         (should (equal (plist-get (romacs-list-row) :id) 1))))))
+
+(ert-deftest romacs-list-rows-sort-fills-until-the-user-scrolls ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-list-rows-table-mode)
+      (setq romacs-list-rows-columns '(("Name" 1 6 :sort "name")))
+      (let (reply)
+        (romacs-list-rows-show
+         (romacs-rows-source
+          (lambda (view _anchor _n land)
+            (if (plist-get view :order) (progn (setq reply land) 'later)
+              '(:rows [[1 "Z"] [2 "Y"] [3 "X"] [4 "W"]] :first 1 :last 4)))
+          :key (lambda (_row first offset) (+ first offset))))
+        (let ((other (split-window-below)))
+          (set-window-point other (pos-bol 2))
+          (romacs-list-rows-sort 0)
+          (funcall reply '(:rows [[1 "Z"]] :first 4 :last 4 :less t))
+          (romacs-list-rows-grow)
+          (funcall reply '(:rows [[3 "X"] [2 "Y"]] :first 2 :last 3 :less t))
+          (should (= (get-text-property (window-start) 'romacs-list-id) 3))
+          (set-window-start nil (pos-bol 0))
+          (romacs-list-rows-grow)
+          (funcall reply '(:rows [[4 "W"]] :first 1 :last 1))
+          (should (= (get-text-property (window-start) 'romacs-list-id) 2))
+          (should (= (get-text-property (window-start other) 'romacs-list-id) 4))
+          (should (= (get-text-property (window-point other) 'romacs-list-id) 2))
+          (should (= (plist-get (romacs-list-row) :id) 1)))))))
 
 (provide 'romacs-list-rows-columns-tests)
 ;;; romacs-list-rows-columns-tests.el ends here
