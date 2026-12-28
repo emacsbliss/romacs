@@ -230,7 +230,12 @@ impl Leaf<'_> {
             items.push(self.vm.list_value(&[kind, number(segment as u64)?, number(offset)?, last]));
         }
         let items = self.vm.list_value(&items);
+        let before = match page.before {
+            Some((seg, off)) => self.vm.list_value(&[Value::NIL, number(seg as u64)?, number(off)?]),
+            None => Value::NIL,
+        };
         let fields = [
+            (":before", before),
             (":items", items),
             (":hole", Value::from_bool(more)),
             (":writing", Value::from_bool(page.writing)),
@@ -238,12 +243,7 @@ impl Leaf<'_> {
             (":unpaired", number(page.unpaired as u64)?),
             (":torn", number(page.torn as u64)?),
         ];
-        let mut plist = Vec::with_capacity(fields.len() * 2);
-        for (key, value) in fields {
-            plist.push(self.intern(key));
-            plist.push(value);
-        }
-        Ok(self.vm.list_value(&plist))
+        Ok(self.plist(&fields))
     }
 
     /// Parse an optional Lisp string.

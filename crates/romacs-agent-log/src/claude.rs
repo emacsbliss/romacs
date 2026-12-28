@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kind {
     User,
     Assistant,
@@ -22,11 +22,12 @@ pub(crate) enum Kind {
     /// above it was summarized.
     Boundary,
     /// Anything else: other system lines, attachments, snapshots.
+    #[default]
     Other,
 }
 
 /// What a page needs of one transcript line.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Record {
     pub kind: Kind,
     pub uuid: Option<String>,
@@ -40,6 +41,7 @@ pub(crate) struct Record {
     pub results: Vec<String>,
     /// A structural page candidate. The adapter decides what it says.
     pub prompt: bool,
+    pub reply: Option<(String, bool)>, // Codex id and whether this is the typed copy
 }
 
 impl Record {
@@ -87,7 +89,7 @@ impl Record {
             (Kind::Other, false)
         };
         let (calls, results) = tool_ids(kind, obj.pointer("/out/message/content"));
-        Some(Record { kind, uuid: None, parent: None, sidechain: false, meta: false, calls, results, prompt })
+        Some(Record { kind, calls, results, prompt, ..Self::default() })
     }
 
     /// The record of a Codex rollout line's BYTES, or None for what is not a
@@ -97,52 +99,42 @@ impl Record {
     }
 
     pub fn codex(obj: &Value) -> Option<Record> {
-        let map = obj.as_object()?;
-        let outer = map.get("type").and_then(Value::as_str);
-        let payload = map.get("payload").and_then(Value::as_object);
-        let inner = payload.and_then(|p| p.get("type")).and_then(Value::as_str);
-        let call_id = || {
-            payload
-                .and_then(|p| p.get("call_id"))
-                .and_then(Value::as_str)
-                .map(|id| vec![id.to_owned()])
-                .unwrap_or_default()
+        obj.as_object()?;
+        let p = &obj["payload"];
+        let item = &p["item"];
+        let call = || p["call_id"].as_str().map(str::to_owned).into_iter().collect();
+        let reply = |v: &Value, typed| v["id"].as_str().filter(|id| !id.is_empty()).map(|id| (id.to_owned(), typed));
+        let mut rec = Self::default();
+        rec.kind = match (obj["type"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default()) {
+            ("response_item", "message") if p["role"] == "assistant" => {
+                rec.reply = reply(p, false);
+                Kind::Assistant
+            }
+            ("response_item", "reasoning") if has_text(&p["summary"], true) => Kind::Assistant,
+            ("response_item", "function_call" | "custom_tool_call") => {
+                rec.calls = call();
+                Kind::Assistant
+            }
+            ("response_item", "function_call_output" | "custom_tool_call_output") => {
+                rec.results = call();
+                Kind::User
+            }
+            ("event_msg", "user_message") => Kind::User,
+            ("event_msg", "item_completed") => match item["type"].as_str() {
+                Some("UserMessage") => Kind::User,
+                Some("AgentMessage") if has_text(&item["content"], false) => {
+                    if item["delivery"].is_null() { rec.reply = reply(item, true); }
+                    Kind::Assistant
+                }
+                Some("CommandExecution" | "McpToolCall" | "FileChange") => Kind::Assistant,
+                _ => Kind::Other,
+            },
+            ("turn_context", _) | ("response_item", "local_shell_call" | "web_search_call")
+            | ("event_msg", "task_complete" | "turn_aborted" | "token_count") => Kind::Assistant,
+            _ => Kind::Other,
         };
-        let (kind, calls, results, prompt) = match (outer, inner) {
-            (Some("response_item"), Some("message")) => {
-                let role = payload.and_then(|p| p.get("role")).and_then(Value::as_str);
-                (if role == Some("assistant") { Kind::Assistant } else { Kind::Other }, Vec::new(), Vec::new(), false)
-            }
-            (Some("response_item"), Some("reasoning")) if codex_has_summary(obj) => {
-                (Kind::Assistant, Vec::new(), Vec::new(), false)
-            }
-            (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
-                (Kind::Assistant, call_id(), Vec::new(), false)
-            }
-            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
-                (Kind::User, Vec::new(), call_id(), false)
-            }
-            (Some("event_msg"), Some("user_message")) => {
-                (Kind::User, Vec::new(), Vec::new(), true)
-            }
-            (Some("event_msg"), Some("item_completed")) => {
-                let item = payload.and_then(|p| p.get("item")).and_then(Value::as_object);
-                let kind = match item.and_then(|i| i.get("type")).and_then(Value::as_str) {
-                    Some("UserMessage") => Kind::User,
-                    Some("CommandExecution" | "McpToolCall" | "FileChange") => Kind::Assistant,
-                    _ => Kind::Other,
-                };
-                let prompt = kind == Kind::User;
-                (kind, Vec::new(), Vec::new(), prompt)
-            }
-            (Some("turn_context"), _)
-            | (Some("response_item"), Some("local_shell_call" | "web_search_call"))
-            | (Some("event_msg"), Some("task_complete" | "turn_aborted" | "token_count")) => {
-                (Kind::Assistant, Vec::new(), Vec::new(), false)
-            }
-            _ => (Kind::Other, Vec::new(), Vec::new(), false),
-        };
-        Some(Record { kind, uuid: None, parent: None, sidechain: false, meta: false, calls, results, prompt })
+        rec.prompt = rec.kind == Kind::User && obj["type"] == "event_msg";
+        Some(rec)
     }
 
     /// The record of a transcript line's BYTES, or None for what is not a
@@ -167,18 +159,13 @@ impl Record {
         let prompt = kind == Kind::User && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
         let uuid = obj["uuid"].as_str().map(str::to_owned);
         let parent = obj["parentUuid"].as_str().map(str::to_owned);
-        Some(Record { kind, uuid, parent, sidechain, meta, calls, results, prompt })
+        Some(Record { kind, uuid, parent, sidechain, meta, calls, results, prompt, reply: None })
     }
 
     /// Whether the line is one the chat shows: a message of the session's
     /// own conversation.
     pub fn shown(&self) -> bool {
         matches!(self.kind, Kind::User | Kind::Assistant | Kind::Delta) && !self.meta && !self.sidechain
-    }
-
-    /// Whether the line is a streaming delta that should not consume turn-line budget.
-    pub fn is_delta(&self) -> bool {
-        self.kind == Kind::Delta
     }
 
     /// Whether it joins the window of the link before it rather than
@@ -202,13 +189,10 @@ impl Record {
     }
 }
 
-fn codex_has_summary(line: &Value) -> bool {
-    line.pointer("/payload/summary").and_then(Value::as_array).is_some_and(|parts| {
-        parts.iter().any(|part| {
-            part.get("type").and_then(Value::as_str) == Some("summary_text")
-                && part.get("text").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty())
-        })
-    })
+fn has_text(parts: &Value, summary: bool) -> bool {
+    parts.as_array().is_some_and(|parts| parts.iter().any(|part| {
+        (!summary || part["type"] == "summary_text") && part["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+    }))
 }
 
 fn tool_ids(kind: Kind, content: Option<&Value>) -> (Vec<String>, Vec<String>) {
