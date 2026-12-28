@@ -139,4 +139,14 @@
       (should (equal (compile-filter-and-rust-tests--first-message)
                      '(rust 2 "src/lib.rs" 24 3))))))
 
+(ert-deftest compile-header-shows-the-directory-and-saves-the-mode ()
+  "A saved run opens in its mode again, though only its directory shows."
+  (with-temp-buffer
+    (let ((default-directory "/tmp/")) (compilation--insert-header "grep" "grep -n x *"))
+    (should (equal (get-text-property (point-min) 'display) "/tmp/"))
+    (should-not (invisible-p (search-backward "grep -n x *")))
+    (should (invisible-p (search-backward " started at ")))
+    (goto-char (point-min))
+    (should (equal (alist-get 'mode (hack-local-variables-prop-line)) 'grep))))
+
 ;;; compile-filter-and-rust-tests.el ends here
