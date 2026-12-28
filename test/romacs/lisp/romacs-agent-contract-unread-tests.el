@@ -19,9 +19,15 @@
           (claude (expand-file-name (concat "projects/sample/" id ".jsonl") dir))
           (codex (expand-file-name (concat "sessions/2026/01/01/rollout-" id ".jsonl") dir))
           (romacs-agent--unread-seen (make-hash-table :test #'equal))
-          (romacs-agent-history-page '(1 1 65536)) issues)
+          (romacs-agent-history-page '(1 1 65536))
+          (schedule (symbol-function 'run-at-time))
+          romacs-agent-issues--pending timers issues)
      (unwind-protect
-         (cl-letf (((symbol-function 'romacs-agent-history--places)
+         (cl-letf (((symbol-function 'run-at-time)
+                    (lambda (time repeat fn &rest args)
+                      (if (eq fn #'romacs-agent-issues--publish) (push fn timers)
+                        (apply schedule time repeat fn args))))
+                   ((symbol-function 'romacs-agent-history--places)
                     (lambda () (list (list dir 'claude "c" nil) (list dir 'codex "x" nil))))
                    ((symbol-function 'romacs-agent--state-root) (lambda () dir))
                    ((symbol-function 'romacs-agent-issues-record) (lambda (&rest args) (push args issues))))
@@ -47,6 +53,7 @@
       (let ((handle (romacs--harness-log-open (list codex) 'codex)))
         (unwind-protect (romacs-agent-history-page 'codex handle)
           (romacs-agent-history-close handle)))
+      (while timers (funcall (pop timers)))
       (should (= (cl-count "FutureItem" issues :key (lambda (ev) (plist-get (cddr ev) :reason)) :test #'equal) 1))
       (let ((rows (romacs-agent-history-audit)))
         (dolist (row '((claude "queued_command" 1) (claude "invalid" 1)
@@ -55,6 +62,7 @@
         (should-not (string-match-p "SECRET\\|task_started\\|file-history-snapshot" (prin1-to-string rows)))))
     (should (= (cl-count "FutureItem" issues :key (lambda (ev) (plist-get (cddr ev) :reason)) :test #'equal) 1))
     (should-not (cl-some #'cadr issues))
+    (should-not timers)
     (should-not (string-match-p "SECRET" (prin1-to-string issues)))))
 
 (ert-deftest romacs-agent-contract-unread-agy ()
@@ -66,7 +74,7 @@
       (insert "{\"out\":{\"method\":\"session/update\",\"params\":{\"update\":"
               "{\"sessionUpdate\":\"future_update\",\"body\":\"SECRET\"}}}}\n"))
     (should (equal (romacs-agent-history-audit) '((agy "future_update" 1))))
-    (should-not issues)))
+    (should-not (or timers issues))))
 
 (ert-deftest romacs-agent-contract-unread-invalid ()
   (romacs-agent-unread--fixture
@@ -75,7 +83,7 @@
         (dolist (name (list "SECRET." "/SECRET" (make-string 65 ?a) nil "" id))
           (romacs-agent--unread harness name))
         (should (= (gethash (list harness "invalid") romacs-agent--audit-counts) 6)))
-      (should-not issues))))
+      (should-not (or timers issues)))))
 
 (defun romacs-agent-unread--many-names ()
   (dotimes (i 250)
@@ -90,11 +98,12 @@
       (romacs-agent-unread--many-names)
       (should (<= (hash-table-count romacs-agent--audit-counts) 200))
       (should (= (gethash '(claude "overflow") romacs-agent--audit-counts) 57))
-      (should-not issues))))
+      (should-not (or timers issues)))))
 
 (ert-deftest romacs-agent-contract-unread-bounded-issues ()
   (romacs-agent-unread--fixture
     (romacs-agent-unread--many-names)
+    (while timers (funcall (pop timers)))
     (should (<= (length issues) 200))
     (dolist (harness '(claude codex agy))
       (dolist (name '("invalid" "overflow"))
@@ -137,6 +146,7 @@
     (let ((rows (romacs-agent-history-audit)))
       (should (member '(codex "future-widget" 1) rows))
       (should (member '(codex "empty-widget" 1) rows)))
+    (should-not timers)
     (should-not (string-match-p "SECRET" (prin1-to-string issues)))))
 
 (ert-deftest romacs-agent-contract-unread-null ()
@@ -151,10 +161,11 @@
     (romacs-agent-codex-markup
      (concat "a :customer_acme{} b key:" id "{} a:hover{color=red} 3:4{} \\foo:bar{} "
              "key::word{} ::part/path{}"))
-    (should-not issues)
+    (should-not (or timers issues))
     (romacs-agent-codex-markup (concat "::" id "{}"))
     (romacs-agent--unknown 'agy (list :type 'unknown :method (concat "session/" id)))
     (romacs-agent--unknown 'claude (list :type 'unknown :raw (romacs-mcp--object "type" "part/path")))
+    (while timers (funcall (pop timers)))
     (should (equal (mapcar (lambda (ev) (plist-get (cddr ev) :reason)) issues) '("invalid" "invalid" "invalid")))))
 
 (ert-deftest romacs-agent-contract-unread-tool ()
@@ -209,6 +220,50 @@
       (dolist (line (cons "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"LiveBlock\"}]}}" lines))
         (funcall (plist-get (romacs-agent--driver-of 'claude) :decode) 'out (romacs-agent-transcript-parse line) nil))
       (should (gethash '(claude "LiveBlock") romacs-agent--unread-seen)))))
+
+(ert-deftest romacs-agent-contract-unread-defer ()
+  (let ((writer (symbol-function 'romacs-agent-issues-record)))
+    (romacs-agent-unread--fixture
+      (let ((line (romacs-agent-transcript-parse "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"NewBlock\"}]}}")))
+        (cl-letf (((symbol-function 'romacs-agent-issues-record) writer))
+          (dotimes (_ 2)
+            (funcall (plist-get (romacs-agent--driver-of 'claude) :decode) 'out line nil)
+            (romacs-agent-reply-text 'codex "::new-directive{}"))
+          (should-not (file-exists-p (romacs-agent-issues--file))))
+        (should (= (length timers) 1))
+        (cl-letf (((symbol-function 'romacs-agent-issues-record)
+                   (lambda (&rest args)
+                     (should inhibit-quit)
+                     (push args issues)
+                     ;; Another turn rediscovers one name and finds a new one.
+                     (romacs-agent--unread 'claude "NewBlock")
+                     (romacs-agent--unread 'agy "Next"))))
+          (funcall (pop timers))
+          (should (= (length issues) 2))
+          (funcall (pop timers))
+          (should-not timers)
+          (should (equal (sort (mapcar (lambda (ev) (plist-get (cddr ev) :reason)) issues) #'string<)
+                         '("NewBlock" "Next" "new-directive"))))))))
+
+(ert-deftest romacs-agent-contract-unread-live ()
+  (romacs-agent-unread--fixture
+    (let ((session (romacs-agent--make :id id :harness 'claude :state 'running :caught-up t)))
+      (dotimes (_ 2)
+        (run-hook-with-args 'romacs-agent-event-functions session
+                            (list :type 'unknown :raw (romacs-mcp--object "type" "Future" "text" "SECRET"))))
+      (while timers (funcall (pop timers)))
+      (should (equal issues '((unread nil :harness claude :reason "Future")))))))
+
+(ert-deftest romacs-agent-contract-unread-worker ()
+  (romacs-agent-unread--fixture
+    ;; As in renewal, replay a conversation with the issue hook loaded.
+    (cl-letf (((symbol-function 'isolate-main-p) #'ignore))
+      (romacs-agent-reply-text 'codex "::new-directive{}")
+      (should-not timers)
+      (should-not issues))
+    (romacs-agent-reply-text 'codex "::new-directive{}")
+    (while timers (funcall (pop timers)))
+    (should (equal issues '((unread nil :harness codex :reason "new-directive"))))))
 
 (provide 'romacs-agent-contract-unread-tests)
 ;;; romacs-agent-contract-unread-tests.el ends here

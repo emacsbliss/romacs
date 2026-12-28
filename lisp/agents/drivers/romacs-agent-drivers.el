@@ -331,7 +331,7 @@ that `require' can locate on `load-path'."
 
 (defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
 (defvar romacs-agent--audit-counts nil)
-(defvar romacs-agent-unread-function nil "Called with HARNESS and REASON on first sight of an unread construct.")
+(defvar romacs-agent-unread-function nil "Queue HARNESS and REASON on first sight, without waiting or doing I/O.")
 
 (defun romacs-agent--unread (harness reason &optional count method)
   "Count HARNESS's structural REASON in an audit or report its first sight."
@@ -348,9 +348,10 @@ that `require' can locate on `load-path'."
       (setq name "overflow" key (list harness name)))
     (if romacs-agent--audit-counts
         (cl-incf (gethash key romacs-agent--audit-counts 0) (or count 1))
-      (when (and romacs-agent-unread-function (not (gethash key romacs-agent--unread-seen)))
-        (puthash key t romacs-agent--unread-seen)
-        (funcall romacs-agent-unread-function harness name))))
+      (when (and romacs-agent-unread-function (not (gethash key table)) (isolate-main-p))
+        (let ((inhibit-quit t))
+          (funcall romacs-agent-unread-function harness name)
+          (puthash key t table)))))
   nil)
 
 (defun romacs-agent--unknown (harness event)

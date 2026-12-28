@@ -161,8 +161,18 @@ text is kept: only its size."
               (to (plist-get (plist-get event :to) :provider)))
           (unless (equal from to) (romacs-agent-issues-record 'moved session :from from :to to))))))))
 
+(defvar romacs-agent-issues--pending nil)
+
+(defun romacs-agent-issues--publish ()
+  ;; Detach before the first write can wait. New arrivals get their own timer.
+  (let ((inhibit-quit t))
+    (pcase-dolist (`(,harness . ,reason) (prog1 romacs-agent-issues--pending (setq romacs-agent-issues--pending nil)))
+      (romacs-agent-issues-record 'unread nil :harness harness :reason reason))))
+
 (setq romacs-agent-unread-function
-      (lambda (harness reason) (romacs-agent-issues-record 'unread nil :harness harness :reason reason)))
+      (lambda (harness reason)
+        (unless romacs-agent-issues--pending (run-at-time 0 nil #'romacs-agent-issues--publish))
+        (push (cons harness reason) romacs-agent-issues--pending)))
 (add-hook 'romacs-agent-event-functions #'romacs-agent-issues--on-event)
 
 ;;; Tool calls
