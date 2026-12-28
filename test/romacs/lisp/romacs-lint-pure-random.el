@@ -7,8 +7,8 @@
 ;; stores what it is given in values of its own and then changes something it
 ;; reaches through those.  One that changed its argument when run has to be
 ;; reported.  Most of the functions it calls are no list kept here: the machine
-;; is asked which there are, and each is called to see whether it changes an
-;; argument or returns a part of one.  Run it after a change of
+;; is asked which there are, and each that the rule lets a core call is called,
+;; to see whether it changes an argument or returns a part of one.  Run it after a change of
 ;; romacs-lint-fresh.el or romacs-lint-pure.el:
 ;;
 ;;     HOST -Q --batch -L lisp/elisp/tools \
@@ -70,19 +70,32 @@ Signal an error where there is no end of them."
   "For each function the calls (NAME FORM...) that do something of note.
 Each FORM is one of the values above, itself, or one of the atoms.")
 
+(defun romacs-lint-pure-random--findings (forms)
+  "What the rule says of FORMS, strings of a core, as (DEFINITION . KIND)."
+  (cl-loop for text in (apply #'romacs-lint-pure-tests--core "(require 'seq)" "(require 'cl-seq)" "(require 'cl-extra)" forms)
+           when (string-match "in \\([^ :]+\\).*?\\[purity-\\([a-z]+\\)\\]" text)
+           collect (cons (match-string 1 text) (match-string 2 text))))
+
 (defun romacs-lint-pure-random--function-p (name)
-  "Whether a core might call NAME, which leaves the machine as it is."
-  (and (functionp name) (not (string-match-p "\\`\\(?:romacs-\\|cl-\\(?:describe\\|pretty\\)\\)\\|--\\|[( ]" (symbol-name name)))
+  "Whether NAME says of itself that it is called for its value."
+  (and (functionp name) (not (string-match-p "\\`romacs-\\|--\\|[( ]" (symbol-name name)))
        (if (subrp (indirect-function name))
            (memq (romacs--subr-effect (indirect-function name)) '(pure reads calls mutates-args mutates-calls))
          (or (member (file-name-base (or (symbol-file name 'defun) "")) '("seq" "cl-seq" "cl-extra"))
              (function-get name 'side-effect-free) (function-get name 'important-return-value)))))
 
 (defun romacs-lint-pure-random--functions ()
-  "The names of the functions to try, in an order that a seed can count on."
-  (let (names)
+  "The functions to try, in an order that a seed can count on.
+The rule judges each before it is called: one that may do more than change
+its arguments could start a program, and its finding would hide others."
+  (let ((barred (make-hash-table :test #'equal)) names)
     (mapatoms (lambda (name) (when (romacs-lint-pure-random--function-p name) (push name names))))
-    (sort names #'string<)))
+    (pcase-dolist (`(,definition . ,kind)
+                   (romacs-lint-pure-random--findings
+                    (cl-loop for name in names
+                             collect (format "(defun trial-%s (x) %S)" name (cons name (make-list (car (func-arity name)) 'x))))))
+      (unless (member kind '("argument" "shared")) (puthash definition t barred)))
+    (sort (seq-remove (lambda (name) (gethash (format "trial-%s" name) barred)) names) #'string<)))
 
 (defun romacs-lint-pure-random--arguments (name)
   "Random arguments for NAME, as in `romacs-lint-pure-random--calls'."
@@ -196,9 +209,9 @@ In a longer one the rule may see one change and miss another."
 
 (defun romacs-lint-pure-random--safe ()
   "An alist from each function that programs call to a safe one.
-That signals an error for a value without end."
-  (cl-loop for name in (delete-dups (append '(nreverse nconc append last plist-put plist-get assq alist-get seq-group-by)
-                                            (mapcar #'caar romacs-lint-pure-random--calls)))
+That signals an error for a value without end.  `list' is a type too."
+  (cl-loop for name in (remq 'list (delete-dups (append '(nreverse nconc append last plist-put plist-get assq alist-get seq-group-by)
+                                            (mapcar #'caar romacs-lint-pure-random--calls))))
            for safe = (intern (format "romacs-lint-pure-random--safe-%s" name))
            do (let ((name name))
                 (defalias safe (lambda (&rest arguments) (romacs-lint-pure-random--objects arguments) (apply name arguments))))
@@ -220,7 +233,7 @@ That signals an error for a value without end."
 
 (defun romacs-lint-pure-random--changes-p (program safe)
   "Whether PROGRAM, run with the functions of SAFE, changes the value it is given."
-  (pcase-let* ((`(,given ,helper ,body) program) (given (eval given t)) (before (romacs-lint-pure-random--image given)))
+  (pcase-let* ((`(,given ,helper ,body) program) (given (eval given t)) (before (romacs-lint-pure-random--image given)) (inhibit-message t))
     (ignore-errors
       (defalias 'helper (eval `(lambda (a b) ,(romacs-lint-pure-random--runnable helper safe)) t))
       (funcall (eval `(lambda (x) ,(romacs-lint-pure-random--runnable body safe)) t) given))
@@ -229,42 +242,50 @@ That signals an error for a value without end."
 ;;;; Judging them
 
 (defun romacs-lint-pure-random--silent (programs)
-  "Those of PROGRAMS that the rule finds nothing wrong with."
-  (let ((reported (make-hash-table)))
-    (dolist (text (apply #'romacs-lint-pure-tests--core "(require 'seq)" "(require 'cl-seq)" "(require 'cl-extra)"
-                         (cl-loop for (_ helper body) in programs for i from 0
-                                  for name = (intern (format "helper-%d" i))
-                                  collect (format "(defun %s (a b) %S)\n(defun trial-%d (x) %S)" name (cl-subst name 'helper helper)
-                                                  i (cl-subst name 'helper body)))))
-      (when (string-match "in \\(?:trial\\|helper\\)-\\([0-9]+\\)" text)
-        (puthash (string-to-number (match-string 1 text)) t reported)))
-    (cl-loop for program in programs for i from 0 unless (gethash i reported) collect program)))
+  "Those of PROGRAMS that the rule does not say change what they are given."
+  (cl-loop
+   for some in (seq-partition programs 500) nconc
+   (let ((reported (make-hash-table :test #'equal)))
+     (pcase-dolist (`(,definition . ,kind)
+                    (romacs-lint-pure-random--findings
+                     (cl-loop for (_ helper body) in some for i from 0 for name = (intern (format "helper-%d" i))
+                              collect (format "(defun %s (a b) %S)\n(defun trial-%d (x) %S)" name (cl-subst name 'helper helper)
+                                              i (cl-subst name 'helper body)))))
+       (when (member kind '("argument" "shared")) (puthash (string-remove-prefix "helper-" (string-remove-prefix "trial-" definition)) t reported)))
+     (cl-loop for program in some for i from 0 unless (gethash (number-to-string i) reported) collect program))))
 
-(defun romacs-lint-pure-random--load (revision)
-  "Load the rule as it is at REVISION of this checkout."
-  (dolist (name '("romacs-lint-fresh" "romacs-lint-pure"))
-    (with-temp-buffer
-      (let ((default-directory romacs-lint-pure-random--root))
-        (unless (eq 0 (call-process "git" nil t nil "show" (format "%s:lisp/elisp/tools/%s.el" revision name)))
-          (error "No %s at %s: %s" name revision (buffer-string))))
-      (let ((file (make-temp-file name nil ".el" (buffer-string))))
-        (unwind-protect (load file nil t) (delete-file file))))))
+(defun romacs-lint-pure-random--rule (revision)
+  "The text of the rule's files as they are at REVISION of this checkout."
+  (let ((default-directory romacs-lint-pure-random--root)
+        (process-environment (append '("GIT_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE") process-environment)))
+    (cl-loop for name in '("romacs-lint-fresh" "romacs-lint-pure")
+             collect (with-temp-buffer
+                       (unless (eq 0 (call-process "git" nil t nil "show" (format "%s:lisp/elisp/tools/%s.el" revision name)))
+                         (error "No %s at %s: %s" name revision (buffer-string)))
+                       (buffer-string)))))
+
+(defun romacs-lint-pure-random--load (texts)
+  "Load TEXTS, the files of a rule, over the rule there is."
+  (dolist (text texts)
+    (let ((file (make-temp-file "romacs-lint-rule" nil ".el" text)))
+      (unwind-protect (load file nil t) (delete-file file)))))
 
 (defun romacs-lint-pure-random-run (seed count &optional revision)
   "Run the short programs of every call and COUNT longer ones.
 The string SEED chooses them.  Return those that the rule misses, with
 REVISION only those that it reported there."
   (random seed)
-  (setq romacs-lint-pure-random--calls (romacs-lint-pure-random--learn 150))
-  (let* ((safe (romacs-lint-pure-random--safe))
-         (programs (nconc (cl-loop for calls in romacs-lint-pure-random--calls nconc (mapcan #'romacs-lint-pure-random--short-programs calls))
+  (let* ((older (and revision (romacs-lint-pure-random--rule revision)))
+         (calls (setq romacs-lint-pure-random--calls (romacs-lint-pure-random--learn 150)))
+         (safe (romacs-lint-pure-random--safe))
+         (programs (nconc (cl-loop for some in calls nconc (mapcan #'romacs-lint-pure-random--short-programs some))
                           (cl-loop repeat count collect (romacs-lint-pure-random--program))))
          (changed (seq-filter (lambda (program) (romacs-lint-pure-random--changes-p program safe)) programs))
-         (missed (cl-loop for some in (seq-partition changed 500) nconc (romacs-lint-pure-random--silent some))))
+         (missed (romacs-lint-pure-random--silent changed)))
     (message "%d functions, %d programs, %d change what they are given, %d missed"
-             (length romacs-lint-pure-random--calls) (length programs) (length changed) (length missed))
-    (if (not (and revision missed)) missed
-      (romacs-lint-pure-random--load revision)
+             (length calls) (length programs) (length changed) (length missed))
+    (if (not older) missed
+      (romacs-lint-pure-random--load older)
       (cl-set-difference missed (romacs-lint-pure-random--silent missed) :test #'eq))))
 
 (defun romacs-lint-pure-random-batch ()
