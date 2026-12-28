@@ -627,12 +627,20 @@ and LONG, a file of a long name, staged."
                                          (string-width (buffer-substring (point) (pos-eol)))))
                        (romacs-section-children (vc-status-tests--section 'recent)))))
 
+(defun vc-status-tests--check-folded ()
+  "Check that the recent commits are folded, each row's every character unseen."
+  (let ((recent (vc-status-tests--section 'recent)))
+    (should (romacs-section-hidden recent))
+    (should-not (text-property-any (romacs-section-body recent) (romacs-section-end recent)
+                                   'invisible nil))))
+
 (ert-deftest vc-status-fits-its-windows-in-place ()
   "Split and whole again: its rows fit the narrower window, and folds, an
 unfolded patch and the sections stay, nothing read, nothing to undo."
   (vc-status-tests--with-wide-status
     (let* ((patch (vc-status-tests--expand 'unstaged "a.txt"))
            (wide (buffer-substring-no-properties (point-min) (point-max))) (sections (romacs-sections-roots)))
+      (romacs-sections-collapse (vc-status-tests--section 'recent))
       (vc-status-tests--goto-line patch "+changed")
       (set-window-point nil (point))
       (cl-letf (((symbol-function 'vc-git-status) (lambda (&rest _) (ert-fail "Read again"))))
@@ -642,11 +650,15 @@ unfolded patch and the sections stay, nothing read, nothing to undo."
           (should (looking-at-p "\\+changed$"))
           (should (eq (vc-status-tests--file 'unstaged "a.txt") patch))
           (should (cl-every #'eq (romacs-sections-roots) sections))
+          (vc-status-tests--check-folded)
           (let ((tick (buffer-chars-modified-tick)))
             (vc-status-tests--resized)
             (should (= (buffer-chars-modified-tick) tick)))
           (delete-window other)
           (vc-status-tests--resized)
+          (vc-status-tests--check-folded)
+          (romacs-sections-expand (vc-status-tests--section 'recent))
+          (should-not (invisible-p (romacs-section-body (vc-status-tests--section 'recent))))
           (should (equal wide (buffer-substring-no-properties (point-min) (point-max))))
           (should (eq buffer-undo-list undo)))))))
 
