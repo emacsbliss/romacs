@@ -104,17 +104,28 @@ Those after the first start with the `wrap-prefix' LINE has, if a string."
           (t (cons (car rows) (mapcar (lambda (row) (concat prefix row))
                                       (funcall wrap (string-join (cdr rows) " ") room)))))))
 
+(defun romacs-truncate-middle-part (name width)
+  "The part of NAME, (FROM . TO), that `romacs-truncate-middle' leaves out in
+WIDTH columns, nil when NAME fits."
+  (when (romacs--string-cut name width)
+    ;; By place in NAME: the file name functions drop its faces, ask remote
+    ;; hosts and leave out a version.  Words after a dot are no extension.
+    (let* ((dot (string-match-p "[^/]\\.[^./ ]*\\'" name))
+           (space (- width (string-width (truncate-string-ellipsis))))
+           (end (if (and dot (<= 2 (- space (string-width (substring name (1+ dot)))))) (1+ dot) (length name)))
+           (stem (substring name 0 end))
+           (room (- space (string-width (substring name end)))))
+      (if (< room 2)
+          (cons (romacs--string-cut name (- width (string-width (romacs-truncate--dots width)))) (length name))
+        (cons (romacs--string-cut stem (ceiling room 2)) (romacs--string-cut stem (/ room 2) t))))))
+
 ;;;###autoload
 (defun romacs-truncate-middle (name width)
-  "NAME in at most WIDTH columns, its middle elided and its extension kept."
-  (if (eq (romacs-truncate-head name width) name) name
-    (let* ((extension (file-name-extension name t))
-           (stem (file-name-sans-extension name))
-           (dots (truncate-string-ellipsis))
-           (room (- width (string-width extension) (string-width dots))))
-      (if (< room 2) (romacs-truncate name width)
-        (concat (romacs-truncate-head stem (ceiling room 2)) dots
-                (romacs-truncate--tail stem (/ room 2)) extension)))))
+  "NAME in at most WIDTH columns, its middle elided and its extension kept,
+unless that leaves no room for the rest."
+  (pcase (romacs-truncate-middle-part name width)
+    (`(,from . ,to) (concat (substring name 0 from) (romacs-truncate--dots width) (substring name to)))
+    (_ name)))
 
 ;;; One line of a longer text
 

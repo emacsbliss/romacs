@@ -54,7 +54,8 @@ your branch, as does `romacs_dev_guide` given a worktree.
   failure. Reuse an existing owner, remove the superseded path and check
   dynamic callers before deleting code. Make agent operations discoverable
   and composable from Lisp with structured results and clear errors.
-- Lisp owns commands, policy, hooks and customization. Use GNU Lisp where
+- Lisp owns commands, policy, hooks and customization. It is simple glue,
+  written mostly by agents. `lisp/AGENTS.md` says how. Use GNU Lisp where
   it supplies the behavior. Keep the API packages observe. Replace obsolete
   internals when a better implementation exists and real packages still work.
   A shim keeps old callers working without preserving the defect.

@@ -185,10 +185,11 @@ impl Leaf<'_> {
     }
 
     /// What AREA's window shows of BUFFER, in the host's pixels.
-    fn view(area: &TextArea, buffer: Value, begv: i64, zv: i64) -> View {
+    fn view(area: &TextArea, font_width: u32, begv: i64, zv: i64) -> View {
         let column = area.column;
         let [left_margin, right_margin] = area.sides.margins.map(i64::from);
-        View { window: area.window, buffer, begv, zv, column, box_width: area.body_width, left_margin, right_margin }
+        View { window: area.window, buffer: area.buffer, begv, zv, column, font_width: i64::from(font_width),
+               box_width: area.body_width, left_margin, right_margin }
     }
 
     /// The stretch each of SPECS, a list of `(space ...)' display
@@ -197,27 +198,27 @@ impl Leaf<'_> {
     /// calc_pixel_width_or_height computes it for the window's text area,
     /// an `:align-to' target from its left edge (VM2-MODE-LINE-STRETCH);
     /// None for another display. The window's geometry is read once.
-    pub(crate) fn band_stretches(&mut self, window: Value, specs: Value) -> std::result::Result<Vec<Option<romacs_layout_input::StretchWidth>>, Fault> {
+    pub(crate) fn band_stretches(&mut self, window: Value, specs: Value, font_width: u32) -> std::result::Result<Vec<Option<romacs_layout_input::StretchWidth>>, Fault> {
         let mut area = self.windows().text_area(window, "redisplay")?;
         area.hosted = true;
         let buffer = area.buffer;
         self.with_buffer(buffer, |leaf| {
             let (begv, zv) = leaf.accessible_positions(buffer)?;
             let specs = leaf.vm.list_values(specs).map_err(Fault::Error)?;
-            let mut source = Source::new(leaf, Self::view(&area, buffer, begv, zv), begv)?;
+            let mut source = Source::new(leaf, Self::view(&area, font_width, begv, zv), begv)?;
             Ok(specs.into_iter().map(|spec| source.band_stretch(spec)).collect())
         })
     }
 
     /// The elements WINDOW shows of its buffer from FROM, a line start,
     /// through TO, in the pixels of a window-system frame (VM2-WTPS1).
-    pub(crate) fn window_shown_elements(&mut self, window: Value, from: i64, to: i64, pixels: Option<u32>) -> std::result::Result<super::display_hosted::Elements, Fault> {
+    pub(crate) fn window_shown_elements(&mut self, window: Value, from: i64, to: i64, pixels: Option<u32>, font_width: u32) -> std::result::Result<super::display_hosted::Elements, Fault> {
         let mut area = self.windows().text_area(window, "redisplay")?;
         area.hosted = true;
         let buffer = area.buffer;
         self.with_buffer(buffer, |leaf| {
             let (begv, zv) = leaf.accessible_positions(buffer)?;
-            leaf.shown_elements(Self::view(&area, buffer, begv, zv), from, to, pixels)
+            leaf.shown_elements(Self::view(&area, font_width, begv, zv), from, to, pixels)
         })
     }
 
@@ -239,11 +240,11 @@ impl Leaf<'_> {
         Value::integer(moved).map_err(Fault::Error)
     }
 
-    /// Whether WINDOW's buffer bytes FROM..TO show other glyphs than their
-    /// characters (`text_shows_glyphs`).
-    pub(crate) fn window_text_shows_glyphs(&mut self, window: Value, from: usize, to: usize) -> std::result::Result<bool, Fault> {
-        let buffer = self.windows().text_area(window, "redisplay")?.buffer;
-        self.with_buffer(buffer, |leaf| leaf.text_shows_glyphs(from, to))
+    /// Read display settings in the buffer that supplied SPANS.
+    pub(crate) fn buffer_text_shows_glyphs(&mut self, buffer: Value, spans: &[std::ops::Range<usize>]) -> std::result::Result<bool, Fault> {
+        self.vm.require_live_buffer(buffer).map_err(Fault::Error)?;
+        self.vm.mirror_shown(buffer).map_err(Fault::Error)?;
+        self.with_buffer(buffer, |leaf| leaf.text_shows_glyphs(spans))
     }
 
     /// `Fvertical_motion` (indent.c:2207): move point LINES screen lines (or,

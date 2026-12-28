@@ -7,6 +7,7 @@
 (require 'cl-lib)
 (require 'romacs-agent-board)
 (require 'romacs-agent-ui)
+(require 'romacs-agent-remote)
 
 (defun romacs-agent-board-store-tests--row (id at &optional settled parent)
   "An unloaded session ID's store row, last active AT, SETTLED or not, of PARENT."
@@ -328,7 +329,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (romacs-agent-board--revert)
     (should (= compared 2))
     ;; Another machine's sessions are not in this store.
-    (cl-letf (((symbol-function 'romacs-agent-log-local-source-p) #'ignore))
+    (let ((romacs-agent-board-source (romacs-agent-remote--make)))
       (romacs-agent-board--compare))
     (should (= compared 2))))
 
@@ -458,17 +459,10 @@ over a listing of each view's own, or one for every view as a remote's is."
   (romacs-agent-board-store-tests--with
     (setq stored (list (romacs-agent-board-store-tests--row "old" 1e9)))
     ;; A remote board, disconnected, shows this editor's sessions again.
-    (let ((remote (make-symbol "remote")) (local (symbol-function 'romacs-agent-log-local-source-p)))
-      (cl-letf (((symbol-function 'romacs-agent-log-local-source-p)
-                 (lambda (source) (and (not (eq source remote)) (funcall local source))))
-                ((symbol-function 'romacs-agent-summary) #'ignore)
-                ((symbol-function 'romacs-agent-board-source-machine) #'ignore)
-                ((symbol-function 'romacs-agent-board-source-history) #'ignore))
-        (setq romacs-agent-board-source remote)
-        (romacs-agent-board--refresh))
-      (should-not asked)
-      (setq romacs-agent-board-source romacs-agent-log-local)
-      (romacs-agent-board--refresh))
+    (let ((romacs-agent-board-source (romacs-agent-remote--make)))
+      (romacs-agent-board--refresh)
+      (should-not asked))
+    (romacs-agent-board--refresh)
     (should (member "old" (romacs-agent-board-store-tests--ids)))))
 
 (ert-deftest romacs-agent-board-store-looks-leave-a-buffer-no-longer-a-board ()

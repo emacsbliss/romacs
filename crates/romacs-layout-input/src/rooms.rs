@@ -120,20 +120,20 @@ impl Rooms {
         starts.sort_unstable();
         starts.dedup();
         let mut rooms = Self { lines: Vec::with_capacity(starts.len()), outside: vec![Sides::default(); blocks.len()], inline };
-        let (mut to_come, mut on) = (lined.iter().peekable(), Vec::<&Lined>::new());
+        let mut to_come = lined.iter().peekable();
+        let mut here = Vec::<&Lined>::new();
+        let mut ended = Vec::new();
         for line in starts {
-            let (ended, mut here): (Vec<_>, Vec<_>) = on.drain(..).partition(|block| block.after <= line);
+            ended.clear();
+            here.retain(|&block| {
+                if block.after <= line { ended.push(block); }
+                block.after > line
+            });
             while let Some(block) = to_come.next_if(|block| block.first <= line) { here.push(block); }
             let shared = shared_gap(&ended, &here, line);
-            let less = |mut sides: Sides| { sides.top = sides.top.saturating_sub(shared); sides };
-            rooms.lines.push((line, less(added(&here, line, u8::MAX))));
-            for block in here.iter().filter(|block| block.first == line || block.last == line) {
-                let outside = less(added(&here, line, block.block.depth).and(own_gap(&here, line, block.block.depth)));
-                let kept = &mut rooms.outside[block.at];
-                // A block has its sides on any of its lines, its top on the first alone.
-                *kept = kept.with(outside, u16::max);
-            }
-            on = here;
+            here.sort_unstable_by_key(|block| block.block.depth);
+            let sides = line_sides(&here, line, shared, &mut rooms.outside);
+            rooms.lines.push((line, sides));
         }
         rooms
     }
@@ -220,32 +220,34 @@ fn lined<'a>(at: usize, block: &'a Block, text: &str) -> Lined<'a> {
     Lined { at, block, first: line_start(block.bytes.start), second: next_line(block.bytes.start), last: line_start(end), after: next_line(end) }
 }
 
-/// The room those of BLOCKS that nest less than DEPTH add to LINE: the most
-/// of any at each depth, as two may share a line.
-fn added(blocks: &[&Lined], line: usize, depth: u8) -> Sides {
-    let mut nested: Vec<(u8, Sides)> = vec![];
-    for block in blocks.iter().filter(|block| block.block.depth < depth) {
-        let adds = block.adds(line);
-        match nested.iter_mut().find(|(depth, _)| *depth == block.block.depth) {
-            Some((_, most)) => *most = most.with(adds, u16::max),
-            None => nested.push((block.block.depth, adds)),
+/// Walk LINE from the outside in. Boxes at one depth share the largest
+/// gap there, and add the largest combined padding and gap to deeper boxes.
+fn line_sides(blocks: &[&Lined], line: usize, shared: u16, outside: &mut [Sides]) -> Sides {
+    let less = |mut sides: Sides| { sides.top = sides.top.saturating_sub(shared); sides };
+    let mut total = Sides::default();
+    for level in blocks.chunk_by(|a, b| a.block.depth == b.block.depth) {
+        let mut gap = Sides::default();
+        let mut adds = Sides::default();
+        for block in level {
+            gap = gap.with(block.at_line(line, block.block.room.gap), u16::max);
+            adds = adds.with(block.adds(line), u16::max);
         }
+        let inset = less(total.and(gap));
+        for block in level.iter().filter(|block| block.first == line || block.last == line) {
+            let kept = &mut outside[block.at];
+            *kept = kept.with(block.at_line(line, inset), u16::max);
+        }
+        if level[0].block.depth < u8::MAX { total = total.and(adds); }
     }
-    nested.into_iter().fold(Sides::default(), |all, (_, sides)| all.and(sides))
-}
-
-/// The gap that a box of BLOCKS at DEPTH has at LINE, the most of any there: one
-/// that only paints, over the text of one that keeps room, has the gap of that.
-fn own_gap(blocks: &[&Lined], line: usize, depth: u8) -> Sides {
-    blocks.iter().filter(|block| block.block.depth == depth).fold(Sides::default(), |most, block| most.with(block.at_line(line, block.block.room.gap), u16::max))
+    less(total)
 }
 
 /// What the gap under the ENDED blocks and the one over those of HERE that
 /// open at LINE have in common, side by side in one block or in none.
 fn shared_gap(ended: &[&Lined], here: &[&Lined], line: usize) -> u16 {
     let outermost = |blocks: &mut dyn Iterator<Item = (u8, u16)>| blocks.min_by_key(|&(depth, gap)| (depth, std::cmp::Reverse(gap)));
-    let under = outermost(&mut ended.iter().filter(|block| !block.block.open[1]).map(|block| (block.block.depth, block.block.room.gap.bottom)));
-    let over = outermost(&mut here.iter().filter(|block| block.opens(line)).map(|block| (block.block.depth, block.block.room.gap.top)));
+    let under = outermost(&mut ended.iter().filter(|block| !block.block.paint_only && !block.block.open[1]).map(|block| (block.block.depth, block.block.room.gap.bottom)));
+    let over = outermost(&mut here.iter().filter(|block| !block.block.paint_only && block.opens(line)).map(|block| (block.block.depth, block.block.room.gap.top)));
     match (under, over) {
         (Some((a, under)), Some((b, over))) if a == b => under.min(over),
         _ => 0,
@@ -258,7 +260,7 @@ mod tests {
 
     fn block(bytes: std::ops::Range<usize>, depth: u8, room: BoxRoom) -> Block {
         Block { bytes, depth, room, face: None, edge: false, rail: None, extent: Extent::Full, radius: 0.0, left: 0.0, inset_right: 0.0,
-            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], moves: None }
+            bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], paint_only: false, moves: None }
     }
 
     fn pad(side: u16) -> BoxRoom { BoxRoom { pad: Sides { left: side, top: side, right: side, bottom: side }, ..BoxRoom::default() } }
@@ -273,6 +275,24 @@ mod tests {
         let expected = [(0, sides(0, 0, 0, 0)), (2, sides(8, 8, 8, 0)), (5, sides(11, 3, 11, 3)), (8, sides(8, 0, 8, 8)), (11, sides(0, 0, 0, 0)), (13, sides(0, 0, 0, 0))];
         for (line, sides) in expected { assert_eq!((rooms.at(line), rooms.at(line + 1)), (sides, sides), "line at {line}"); }
         assert_eq!((rooms.outside(0), rooms.outside(1)), (sides(0, 0, 0, 0), sides(8, 0, 8, 0)));
+    }
+
+    #[test]
+    fn a_box_spanning_two_others_takes_each_inset_at_its_own_end() {
+        let outer = |bytes, pad| block(bytes, 0, BoxRoom { pad, ..BoxRoom::default() });
+        let blocks = [
+            outer(0..2, Sides { left: 6, top: 2, right: 1, bottom: 8 }),
+            outer(2..4, Sides { left: 3, top: 9, right: 4, bottom: 3 }),
+            block(0..4, 1, pad(5)),
+        ];
+        let rooms = Rooms::of(&blocks, "a\nb\n");
+        // Two 25 px lines take 40 and 42 px. The inner box runs from y=2 to y=79.
+        assert_eq!(rooms.outside(2), Sides { left: 6, top: 2, right: 4, bottom: 3 });
+        let mut clipped = blocks;
+        for (open, top, bottom) in [([true, false], 0, 3), ([false, true], 2, 0)] {
+            clipped[2].open = open;
+            assert_eq!(Rooms::of(&clipped, "a\nb\n").outside(2), Sides { left: 6, top, right: 4, bottom });
+        }
     }
 
     /// Defect: a flash on the second of two cards in one was the outermost

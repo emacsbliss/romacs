@@ -210,6 +210,9 @@ there stops it from merging what another session saved.")
     (org-M-RET-may-split-line '((default . nil)))
     (org-imenu-depth 4)
     (org-src-preserve-indentation t)
+    ;; The match a list shows in another window stays marked until the next
+    ;; command.
+    (next-error-highlight-no-select t)
     (imenu-auto-rescan t)
     (imenu-flatten 'prefix)
     ;; `use-package' forms in a Lisp buffer's imenu, under "Packages".

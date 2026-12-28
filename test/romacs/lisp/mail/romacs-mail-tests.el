@@ -427,6 +427,7 @@ and `fake-toasts'."
            (when (or (string-prefix-p "*romacs-mail" (buffer-name b))
                      (string-prefix-p "*Mail: " (buffer-name b))
                      (string-prefix-p "*Message: " (buffer-name b))
+                     (string-prefix-p "*Thread: " (buffer-name b))
                      (string-prefix-p "*Mail HTML: " (buffer-name b))
                      (string-prefix-p "*unsent mail" (buffer-name b)))
              (let ((kill-buffer-query-functions nil)) (kill-buffer b))))
@@ -772,6 +773,12 @@ the one that took its number has its own.")
       (should (equal (with-temp-buffer (insert-file-contents victim) (buffer-string)) "mine"))
       (should (equal (with-temp-buffer (insert-file-contents (concat dir "victim")) (buffer-string)) "sent")))))
 
+(defun romacs-mail-tests--draft-failure (draft)
+  "Return what the header line of DRAFT says of its failure, or nil."
+  (let ((header (buffer-local-value 'header-line-format draft)))
+    (should (string-match-p "C-c C-c" header))
+    (and (string-match "Send failed: [^ ]+\\|May have been sent" header) (match-string-no-properties 0 header))))
+
 (ert-deftest romacs-mail-send-captures-pre-encode-draft-and-resends ()
   (let ((send-replies nil))
     (romacs-mail-tests--with-daemon
@@ -802,7 +809,8 @@ the one that took its number has its own.")
         (should (romacs-mail-tests--wait (lambda () send-replies)))
         (let* ((req (pop send-replies))
                (req-id (car req))
-               (spool (gethash "path" (cadr req))))
+               (spool (gethash "path" (cadr req)))
+               (draft nil))
           (should (file-readable-p spool))
           (let ((wire (with-temp-buffer (insert-file-contents spool) (buffer-string))))
             (should (string-match-p "SIMULATED-SIGNED-MARKER" wire))
@@ -819,17 +827,40 @@ the one that took its number has its own.")
                           (cl-some (lambda (b)
                                      (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
                                    (buffer-list))))))
-          (let ((draft (cl-find-if (lambda (b)
-                                     (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
-                                   (buffer-list))))
-            (should draft)
-            (with-current-buffer draft
-              (should (derived-mode-p 'message-mode))
-              (should (string-match-p "Send failed: 550 Rejected" (or header-line-format "")))
-              (should (string-match-p "Original editable body\\." (buffer-string)))
-              (should-not (string-match-p "SIMULATED-SIGNED-MARKER" (buffer-string)))))
-          ;; 2. Plain `romacs-mail-resend' retries the exact spooled wire file and toasts Sent.
+          (setq draft (cl-find-if (lambda (b)
+                                    (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
+                                  (buffer-list)))
+          (should draft)
+          (with-current-buffer draft
+            (should (derived-mode-p 'message-mode))
+            (should (string-match-p "Send failed: 550 Rejected" (or header-line-format "")))
+            (should (string-match-p "Original editable body\\." (buffer-string)))
+            (should-not (string-match-p "SIMULATED-SIGNED-MARKER" (buffer-string))))
+          ;; 2. That draft goes again, and fails for a reason of its own: the newer draft
+          ;; names it, whole, and the older one still says why it did not go.
+          (let ((first draft)
+                (message-confirm-send nil)
+                (message-kill-buffer-on-exit nil))
+            (with-current-buffer first (message-send-and-exit))
+            (should (romacs-mail-tests--wait (lambda () send-replies)))
+            (let ((again (pop send-replies)))
+              (setq spool (gethash "path" (cadr again)))
+              (romacs-agent-rpc-send
+               fake-peer (romacs-agent-rpc-error (car again) -32000 "smtp" "451 Full 90% %b")))
+            (should (romacs-mail-tests--wait
+                     (lambda () (plist-get romacs-mail-send--last-failed :buffer))))
+            (should (equal (romacs-mail-tests--draft-failure first) "Send failed: 550"))
+            (setq draft (plist-get romacs-mail-send--last-failed :buffer)))
+          (let* ((shown "Send failed: 451 Full 90%% %%b")
+                 (header (buffer-local-value 'header-line-format draft))
+                 (at (string-search shown header)))
+            (should at)
+            (dotimes (i (length shown))
+              (should (eq (get-text-property (+ at i) 'face header) 'error))
+              (should (equal (get-text-property (+ at i) 'help-echo header) "451 Full 90% %b"))))
+          ;; 3. Plain `romacs-mail-resend' retries the exact spooled wire file and toasts Sent.
           (romacs-mail-resend)
+          (should (equal (romacs-mail-tests--draft-failure draft) "Send failed: 451"))
           (should-error (romacs-mail-resend) :type 'user-error)
           (should (romacs-mail-tests--wait (lambda () send-replies)))
           (let* ((retry (pop send-replies))
@@ -840,7 +871,8 @@ the one that took its number has its own.")
              fake-peer
              (romacs-agent-rpc-result retry-id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>")))
             (should (romacs-mail-tests--wait
-                     (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))))))))
+                     (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))
+            (should-not (romacs-mail-tests--draft-failure draft))))))))
 
 ;; One send can run inside another, as while a signature is awaited.
 (ert-deftest romacs-mail-send-keeps-each-draft-its-own ()
@@ -887,8 +919,8 @@ the one that took its number has its own.")
 ;; A failed message can go again from its file or from its reopened draft.
 (ert-deftest romacs-mail-send-retries-a-failed-message-once ()
   (dolist (retry '(resend draft agent))
-    (dolist (kind '("smtp" "unconfirmed"))
-      (ert-info ((format "%s after %s" retry kind))
+    (pcase-dolist (`(,kind ,refused) '(("smtp" nil) ("smtp" t) ("unconfirmed" nil) ("unconfirmed" t)))
+      (ert-info ((format "%s after %s, refused: %s" retry kind refused))
         (ert-with-temp-directory dir
           :suffix "-rmail"
           (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
@@ -909,9 +941,11 @@ the one that took its number has its own.")
                 (romacs-mail-compose "a@example.org" "s")
                 (message-send-and-exit)
                 (funcall (cdar sent) nil (romacs-mail--error kind "why"))
-                (let ((draft (plist-get romacs-mail-send--last-failed :buffer))
-                      (unsure (equal kind "unconfirmed")))
+                (let* ((draft (plist-get romacs-mail-send--last-failed :buffer))
+                       (unsure (equal kind "unconfirmed"))
+                       (failure (if unsure "May have been sent" "Send failed: why")))
                   (should (buffer-live-p draft))
+                  (should (equal (romacs-mail-tests--draft-failure draft) failure))
                   (pcase retry
                     ('resend
                      (when unsure
@@ -938,7 +972,15 @@ the one that took its number has its own.")
                      (let ((send (lambda ()
                                    (romacs-agent-mail--send
                                     (romacs-agent-rpc-object "draft" (buffer-name draft))))))
-                       (if (not unsure) (funcall send)
+                       (if (not unsure)
+                           (progn
+                             ;; Nothing goes to no one, and why it did not go before still holds.
+                             (with-current-buffer draft (message-replace-header "To" ""))
+                             (should-error (funcall send) :type 'user-error)
+                             (should (= (length sent) 1))
+                             (should (equal (romacs-mail-tests--draft-failure draft) failure))
+                             (with-current-buffer draft (message-replace-header "To" "a@example.org"))
+                             (funcall send))
                          ;; It cannot be asked, so the user is left to.
                          (should-error (funcall send) :type 'user-error)
                          (should (= (length sent) 1))
@@ -947,7 +989,15 @@ the one that took its number has its own.")
                   (should (= (length sent) 2))
                   (should-error (romacs-mail-resend) :type 'user-error)
                   (should (= (length sent) 2))
-                  (kill-buffer draft))))))))))
+                  ;; Only the answer that it went takes back that it did not.
+                  (should (equal (romacs-mail-tests--draft-failure draft) failure))
+                  ;; An agent's draft goes once sent, but not with what was written since.
+                  (with-current-buffer draft (goto-char (point-max)) (insert "more"))
+                  (if refused (funcall (cdar sent) nil (romacs-mail--error "unavailable" "gone"))
+                    (funcall (cdar sent) (romacs-agent-rpc-object "message_id" "<1@example.org>") nil))
+                  (should (equal (romacs-mail-tests--draft-failure draft) (and refused failure)))
+                  (let ((next (plist-get romacs-mail-send--last-failed :buffer)))
+                    (mapc #'kill-buffer (delq nil (list draft next)))))))))))))
 
 ;; What is asked can wait, and the message can go again meanwhile.
 (ert-deftest romacs-mail-resend-sends-nothing-gone-while-it-asked ()
@@ -1327,7 +1377,7 @@ the one that took its number has its own.")
                (romacs-mail-show-mode)
                (substring-no-properties
                 (romacs-mail-show--header-line
-                 "[PATCH] Emacs hermes chat: open the command menu with /" 78)))))
+                 "[PATCH] Emacs hermes chat: open the command menu with /" 70)))))
     (should-not (string-match-p "· r\\'" hdr))
     ;; U4: a long subject gives up its end, with `…', so hints still show.
     (should (string-match-p "…   RET open or fold" hdr)))
@@ -1450,10 +1500,10 @@ the one that took its number has its own.")
                   (should (equal deferred-called (list asked asked))))))))
       (delete-directory tmp t)))
   ;; X1: send failure toast leads with outcome cleanly.
-  (should (equal (romacs-mail-send--format-error
+  (should (equal (romacs-mail-message-send-error
                   "recipients refused by ROMACS_MAIL_ALLOW_RCPT: blocked@example.invalid")
                  "Send failed: blocked@example.invalid refused (allowlist)"))
-  (should (equal (romacs-mail-send--format-error "550 Relay denied")
+  (should (equal (romacs-mail-message-send-error "550 Relay denied")
                  "Send failed: 550 Relay denied")))
 
 ;;; Thread tree
@@ -1933,6 +1983,34 @@ header line carries subject and hints without a redundant avatar letter."
         (romacs-mode-menu)
         (should (eq menu romacs-mail-compose-minor-mode-map))))))
 
+(defun romacs-mail-tests--draft-header-steps ()
+  "Check what a narrower window drops from the header line of a reply to all.
+In turn: attach, the subject, the kind's icon and name, and the words.  Of a
+draft not sent why comes in place of the subject and kind, and its icon stays
+beside the words.  No icon is read as part of a key."
+  (pcase-dolist (`(,icon ,failed . ,parts)
+                 '(("@" nil "attach" "ELPA submission" "Reply all" "discard")
+                   ("" nil "attach" "ELPA submission" "Reply all" "discard")
+                   ("@" "Send failed: refused" "attach" "refused" "Send failed" "discard")))
+    (cl-letf* (((symbol-function 'romacs-mail-icon) (lambda (&rest _) icon))
+               (draft (if failed (save-window-excursion (romacs-mail-send--reopen-draft (buffer-string) nil failed)) (current-buffer)))
+               (forms (with-current-buffer draft
+                        (cl-loop for line = (if failed header-line-format (romacs-mail-send--header-line))
+                                 then (get-text-property 0 'romacs-header-narrower line)
+                                 while line collect (substring-no-properties line)))))
+      (when failed
+        (with-current-buffer draft (set-buffer-modified-p nil))
+        (kill-buffer draft))
+      (should (equal (delete-dups (cl-loop for form in forms
+                                            collect (cl-loop for part in parts when (string-search part form) collect part)))
+                     (append (cl-maplist #'identity parts) '(nil))))
+      (dolist (form forms)
+        (should (string-match-p "C-c C-c.*C-c C-k" form))
+        (should-not (string-match-p (if failed "@ ?C-c" "@ *C-c") form)))
+      (should (eq (and failed t) (and (cl-some (lambda (form) (string-match-p "@  C-c C-c send" form)) forms) t)))
+      ;; What a pane of 40 columns has beside the tab of a draft with changes.
+      (should (<= (string-width (string-trim (car (last forms)))) 16)))))
+
 (ert-deftest romacs-mail-compose-ui-coherence ()
   "Reply buffers get Romacs Mail chrome, folded threading headers and nested quotes,
 clean Cc, and point on a dedicated blank reply line."
@@ -1952,6 +2030,7 @@ clean Cc, and point on a dedicated blank reply line."
                   (should-not (buffer-modified-p))
                   (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
                   (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
+                  (romacs-mail-tests--draft-header-steps)
                   (should (string-match-p "C-c \\? help"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))
@@ -4044,9 +4123,7 @@ search again, as for changed mail, keeps the row at point."
             (let ((html-before (cl-count "html" fake-requests :key #'car :test #'equal)))
               (romacs-mail-show "m31@example.org")
               (should (romacs-mail-tests--wait
-                       (lambda ()
-                         (when-let* ((b (get-buffer "*romacs-mail-thread: m31@example.org*")))
-                           (with-current-buffer b (= (length romacs-mail-show--messages) 1))))))
+                       (lambda () (with-current-buffer (window-buffer) (= (length romacs-mail-show--messages) 1)))))
               (accept-process-output nil 0.05)
               (should (= (cl-count "html" fake-requests :key #'car :test #'equal) html-before))
               (should (= opened 1)))
@@ -4056,9 +4133,7 @@ search again, as for changed mail, keeps the row at point."
                   (html-before (cl-count "html" fake-requests :key #'car :test #'equal)))
               (romacs-mail-show "m32@example.org")
               (should (romacs-mail-tests--wait
-                       (lambda ()
-                         (when-let* ((b (get-buffer "*romacs-mail-thread: m32@example.org*")))
-                           (with-current-buffer b (= (length romacs-mail-show--messages) 1))))))
+                       (lambda () (with-current-buffer (window-buffer) (= (length romacs-mail-show--messages) 1)))))
               (accept-process-output nil 0.05)
               (should (= (cl-count "html" fake-requests :key #'car :test #'equal) html-before))
               (should (= opened 1)))))))))

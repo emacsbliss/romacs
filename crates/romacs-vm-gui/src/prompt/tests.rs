@@ -170,7 +170,7 @@ fn a_c_g_off_its_queue_ends_no_lisp_of_the_displays() {
         let signal = vm.quit_signal();
         signal.set_busy(false);
         let delivery = InputDelivery::new().with_generation(cutoff.current());
-        let hook = crate::quit::QuitHook(signal, cutoff.clone());
+        let hook = crate::quit::QuitHook::new(signal, cutoff.clone(), false);
         assert!(!hook.interrupt(&crate::quit::quit_key(2), Some(&delivery.receipt())), "a key");
         take(&mut shared, InputEvent::Tracked { event: Box::new(crate::quit::quit_key(2)), delivery }, &cutoff);
         let ran = vm.eval_source("(romacs--host-lisp (lambda () (let ((end (+ (float-time) 0.6))) (while (< (float-time) end)))))");
@@ -218,6 +218,28 @@ fn waiting_launcher() -> (Shared, Count, Rc<std::cell::Cell<Option<u64>>>) {
         ..Shared::default()
     };
     (shared, replies, focus)
+}
+
+#[test]
+fn a_dismissed_launch_finishes_once_even_if_reopening_it_fails() {
+    let (mut shared, replies, focus) = waiting_launcher();
+    let settled = Count::default();
+    let count = settled.clone();
+    shared.after_paint = Some(Box::new(move || count.set(count.get() + 1)));
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: String::new() });
+    let input = crossbeam_channel::never();
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    shared.open_server(1, rx);
+    shared.finish_launch(&input).unwrap();
+    assert_eq!((settled.get(), replies.get()), (0, 0), "the close hook's window may still open");
+    tx.send(Err("surface failed".into())).unwrap();
+    assert!(!shared.poll_server());
+    shared.finish_launch(&input).unwrap();
+    assert_eq!((settled.get(), replies.get()), (1, 1));
+    shared.begin_window(ServerState::Shown);
+    focus.set(Some(1));
+    shared.finish_launch(&input).unwrap();
+    assert_eq!((settled.get(), replies.get()), (1, 1));
 }
 
 #[test]

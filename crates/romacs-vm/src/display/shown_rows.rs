@@ -353,7 +353,8 @@ impl Vm {
                 let Ok(b) = self.shown_text(buffer) else { return Err("Unicode display buffer required".into()) };
                 let pos = |byte: usize| b.char_of_byte(ByteOffset(byte)).map(CharOffset::position);
                 let (from, to) = (pos(shown.start)?, pos(shown.end)?);
-                match crate::prim::Leaf::new(self).window_shown_elements(window, from, to, pixels) {
+                let font_width = self.default_cell(table)[1];
+                match crate::prim::Leaf::new(self).window_shown_elements(window, from, to, pixels, font_width) {
                     Ok(elements) => {
                         if elements.end < to {
                             let end = CharOffset::from_position(elements.end).ok_or("invalid iterator end")?;

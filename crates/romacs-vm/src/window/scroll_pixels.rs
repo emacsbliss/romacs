@@ -82,8 +82,9 @@ impl Vm {
     fn window_travelled(&mut self, window: Value, buffer: Value, (start, vscroll): (usize, u32), travel: Travel, body: u32) -> Result<Option<Scrolled>> {
         let opts = QueryOpts { width: None, body_height: Some(px::of(body)), vscroll_px: Some(0), point_byte: None };
         let y = px::of(vscroll);
-        if self.is_plain_for_query(window, buffer)? {
-            return Ok(match self.query_plain(window, buffer, opts, Query::Scrolled { start, y, travel })? { Some(Reply::Scrolled(place)) => Some(place), _ => None });
+        if self.is_plain_for_query(window, buffer)?
+            && let Some(Reply::Scrolled(place)) = self.query_plain(window, buffer, opts, Query::Scrolled { start, y, travel })? {
+            return Ok(Some(place));
         }
         let ends = { let r = self.shown_text(buffer)?.accessible(); (r.start.0, r.end.0) };
         let (above, below, rows) = match travel {
@@ -147,8 +148,9 @@ impl Vm {
 
     fn window_row_within(&mut self, window: Value, buffer: Value, (start, vscroll): (usize, u32), (pos, margin): (usize, f32), body: u32) -> Result<usize> {
         let opts = QueryOpts { width: None, body_height: Some(px::of(body)), vscroll_px: Some(vscroll), point_byte: None };
-        if self.is_plain_for_query(window, buffer)? {
-            return Ok(match self.query_plain(window, buffer, opts, Query::Within { start, pos, margin })? { Some(Reply::PositionAt(to)) => to, _ => pos });
+        if self.is_plain_for_query(window, buffer)?
+            && let Some(Reply::PositionAt(to)) = self.query_plain(window, buffer, opts, Query::Within { start, pos, margin })? {
+            return Ok(to);
         }
         let rows = self.rows_held(window, body.saturating_add(vscroll))?.saturating_add(2);
         // With the row above, START is not the text's beginning, where no margin is.

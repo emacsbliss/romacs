@@ -122,10 +122,10 @@ shows nothing yet: an older one is never taken for the current."
               (file (if (consp newest) (car newest) newest))
               (attrs (file-attributes file))
               ((< 0 (file-attribute-size attrs)))
-              (read (romacs-agent-history-open-run run (romacs-agent-task-read--budget))))
+              (read (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget) :session session)))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
     (when-let* ((harness (plist-get run :harness))
-                (page (romacs-agent-history-enrich-session-page session (car read)))
+                (page (car read))
                 (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) page)))
       (let ((source (format "%s:%s:%s" file (file-attribute-device-number attrs) (file-attribute-inode-number attrs))))
         (cons (cons (append (list :source source) (car events)) (cdr events))
@@ -307,7 +307,7 @@ onto FOLD's items; return it."
                      (mapcar #'romacs-agent-handoff-sender messages)
                    (mapcar (lambda (item) (romacs-agent-task-read--from (plist-get item :from)))
                            (or (plist-get event :arrivals) (list event))))))
-    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (plist-get event :text))
+    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (romacs-agent-transcript-input-text event))
                                   :title (concat "From " (string-join (delete-dups senders) ", ")))))
 
 (defun romacs-agent-task-read--input (fold event)
@@ -315,9 +315,8 @@ onto FOLD's items; return it."
   (if (or (plist-get event :messages) (plist-get event :arrivals))
       (romacs-agent-task-read--arrival fold event)
     (let ((command (plist-get event :command)))
-      (when (or (not command) (romacs-agent-task-read--fold-activity fold))
-        (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
-                                      :title (and command "Command") :text (plist-get event :text))))))
+      (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
+                                    :title (and command "Command") :text (romacs-agent-transcript-input-text event)))))
 
 (defun romacs-agent-task-read--tool (fold event)
   "Fold tool EVENT into FOLD: a call started is an item, running; its end
@@ -421,10 +420,10 @@ reader ends a turn where the log ends, :provisional, though it may go on
       events)))
 
 (defun romacs-agent-task-read-items (events view)
-  "EVENTS, a history's in order, as items in VIEW, \"messages\" (the
-user's prompts, messages from other sessions, wakes and the assistant's
-messages) or \"activity\" (those with tool calls, turn ends and
-notices): chronological plists of :id :type :status :title :text :time.
+  "Read EVENTS in order as items in VIEW.
+\"messages\" includes prompts, command notices, messages from other sessions,
+wakes and assistant messages.  \"activity\" adds tool calls, turn ends and
+other notices.  Each item is a plist with :id :type :status :title :text :time.
 A message still streaming at the end is an item, its status streaming;
 a turn end only its harness's next event confirms is none yet."
   (let ((fold (romacs-agent-task-read--fold-make :activity (equal view "activity"))))

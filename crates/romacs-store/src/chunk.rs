@@ -151,7 +151,7 @@ pub(crate) fn append_expanded(raw: &[u8], mut len: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// Monoidal aggregate cached on each treap node of a [`crate::Text`].
+/// Monoidal aggregate cached on each tree node of a [`crate::Text`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextSummary {
     pub(crate) bytes: usize,

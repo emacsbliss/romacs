@@ -93,6 +93,22 @@ Even blue can signal an error, as in Omarchy Lumon."
             (setq found ink)))))
     (or found (romacs-color-rotate accent (if (and alarm (<= 240 alarm 320)) 200 280) 180))))
 
+(defun romacs-theme--alike-p (a b)
+  "Whether A and B are too close in Oklab to tell apart in running text."
+  (let ((a (romacs-color-oklab a)) (b (romacs-color-oklab b)) (sum 0))
+    (while a
+      (let ((apart (- (pop a) (pop b)))) (setq sum (+ sum (* apart apart)))))
+    (< (sqrt sum) 0.05)))
+
+(defun romacs-theme--link (get)
+  "The secondary accent, unless a reader would take it for an error, as in
+Omarchy Matte Black, whose magenta is its red: then the accent, or what
+headings have for one.  A theme whose errors are grey keeps grey links."
+  (let ((alarm (funcall get 'error)) (ink (funcall get 'accent-alt)) (accent (funcall get 'accent)))
+    (cond ((not (and (romacs-theme--document-hue alarm) (romacs-theme--alike-p ink alarm))) ink)
+          ((romacs-theme--alike-p accent alarm) (funcall get 'document-accent))
+          (t accent))))
+
 (defun romacs-theme--shared-aa-p (a b)
   "Whether one colour reads at WCAG AA's 4.5:1 on both A and B: black
 or white does, if any colour does."
@@ -178,7 +194,7 @@ tint leaves one.  GET reads a slot."
     (warning . yellow)
     (success . green)
     (info . blue)
-    (link . accent-alt)
+    (link call romacs-theme--link)
     ;; Font-lock roles.
     (keyword . magenta)
     (function . bright-magenta)

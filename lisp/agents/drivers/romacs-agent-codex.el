@@ -544,7 +544,7 @@ prefix. Giving it the future path now would start its cursor at zero."
              :archives romacs-agent-codex-history--archives
              :keep romacs-agent-codex-history--keep
              :events romacs-agent-codex-history--events
-             :page-events romacs-agent-codex-history--page-events
+             :page-records romacs-agent-codex-history--page-records
              :unavailable-note "Codex history unavailable"))
 
 (provide 'romacs-agent-codex)

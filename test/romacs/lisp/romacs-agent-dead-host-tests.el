@@ -74,7 +74,7 @@
     (prog1 (apply #'start-process "romacs-dead-host" nil host "--dir" dir "--socket" socket
                   "--note" (format "{\"type\":\"run\",\"harness\":\"%s\",\"provider\":\"%s\"}" harness harness)
                   (append (unless (or journal (eq harness 'agy)) '("--ring")) (list "--" "/bin/sh" "-c" shell)))
-      (romacs-agent-dead-host-tests--wait "host" (lambda () (file-exists-p socket))))))
+      (romacs-agent-dead-host-tests--wait "host.json" (lambda () (file-exists-p (expand-file-name "host.json" dir)))))))
 
 (defun romacs-agent-dead-host-tests--with (harness shell fn &optional journal)
   "Call FN with a run of HARNESS whose process is SHELL, attached, its
@@ -592,7 +592,7 @@ for none, or with a /compact ahead, nothing is told."
         (cl-flet ((resumed (&optional message)
                     (romacs-agent-resume session message)
                     (romacs-agent--attempt-over session)
-                    (list (romacs-agent-brief session)
+                    (list (romacs-agent-brief-text session)
                           (gethash "forMessage" (json-parse-string (romacs-agent--run-note session))))))
           (should (equal (resumed t) (list romacs-agent--cut-note t)))
           (romacs-agent--raise session (list :type 'unstarted :seq 3 :text "never came up"))

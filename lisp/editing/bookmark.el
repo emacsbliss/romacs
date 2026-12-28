@@ -1932,6 +1932,19 @@ Don't affect the buffer ring order."
         (save-window-excursion
           (bookmark-bmenu-list)))))
 
+(defun bookmark-bmenu--say-empty ()
+  "Say in a list with no bookmark how to make one, else say nothing.
+The words are no text of the buffer, so no command takes them for a row."
+  (remove-overlays (point-min) (point-max) 'bookmark-bmenu-empty t)
+  ;; A search binds `bookmark-alist' to what it found.
+  (unless (or tabulated-list-entries (default-toplevel-value 'bookmark-alist))
+    (require 'romacs-key-hint)
+    (let ((overlay (make-overlay (point-min) (point-min))))
+      (overlay-put overlay 'bookmark-bmenu-empty t)
+      (overlay-put overlay 'after-string
+                   (concat (make-string (+ tabulated-list-padding 2) ?\s)
+                           (romacs-key-hint "No bookmarks yet.  \\[bookmark-set] in a file makes one." 'romacs-ui-muted))))))
+
 (defun bookmark-bmenu--revert ()
   "Re-populate `tabulated-list-entries'."
   (let (entries)
@@ -1984,7 +1997,8 @@ Don't affect the buffer ring order."
     ;; indicator will be shown in the named column, but if it's
     ;; nil then the indicator will not be shown.
     (tabulated-list-init-header))
-  (tabulated-list-print t))
+  (tabulated-list-print t)
+  (bookmark-bmenu--say-empty))
 
 ;;;###autoload
 (defun bookmark-bmenu-get-buffer ()
@@ -2202,7 +2216,8 @@ If the annotation does not exist, do nothing."
   "Mark bookmark on this line to be displayed by \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-select]."
   (interactive nil bookmark-bmenu-mode)
   (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag ">" t))
+  (tabulated-list-put-tag ">" t)
+  (bookmark-bmenu-ensure-position))
 
 
 (defun bookmark-bmenu-mark-all ()
@@ -2383,7 +2398,8 @@ Optional BACKUP means move up."
   ;; well, we don't have this now, so maybe later.
   (bookmark-bmenu-ensure-position)
   (tabulated-list-put-tag " ")
-  (forward-line (if backup -1 1)))
+  (forward-line (if backup -1 1))
+  (bookmark-bmenu-ensure-position))
 
 
 (defun bookmark-bmenu-backup-unmark ()
@@ -2391,9 +2407,7 @@ Optional BACKUP means move up."
   (interactive nil bookmark-bmenu-mode)
   (forward-line -1)
   (bookmark-bmenu-ensure-position)
-  (bookmark-bmenu-unmark)
-  (forward-line -1)
-  (bookmark-bmenu-ensure-position))
+  (tabulated-list-put-tag " "))
 
 
 (defun bookmark-bmenu-unmark-all ()
@@ -2411,15 +2425,17 @@ Optional BACKUP means move up."
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
   (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag "D" t))
+  (tabulated-list-put-tag "D" t)
+  (bookmark-bmenu-ensure-position))
 
 
 (defun bookmark-bmenu-delete-backwards ()
   "Mark bookmark on this line to be deleted, then move up one line.
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-delete)
-  (forward-line -2))
+  (bookmark-bmenu-ensure-position)
+  (tabulated-list-put-tag "D")
+  (forward-line -1))
 
 
 (defun bookmark-bmenu-delete-all ()

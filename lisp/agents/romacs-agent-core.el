@@ -355,10 +355,10 @@ kept, not as the line is written.")
   ;; and the messages a per-turn harness's next prompt is, with its text
   ;; (:text :messages).
   received answering incoming
-  ;; A renewal's brief (romacs-agent-renew.el), carried by its next
-  ;; message to the new conversation: folded from the note, the message
-  ;; written clears it.  Until a run follows, renewing holds the target
-  ;; selection for a switch or t for a renewal on the current harness.
+  ;; Pending context and warnings for the next send.  Folded from notes,
+  ;; saved for retry as one value, cleared on write.  Until a run follows,
+  ;; renewing holds the target selection for a switch or t for a renewal
+  ;; on the current harness.
   brief renewing
   ;; What Romacs asked of it itself, when its last turn began with such a prompt
   ;; (`romacs-agent--input''s OWN, e.g. a renewal's note), whose end is no answer.

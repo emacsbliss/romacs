@@ -69,11 +69,10 @@ enum Part { Paint, Room, Both }
 impl Part {
     /// LOOK as this part has it, if it does.
     fn of(self, look: &Block) -> Option<Block> {
-        let paints = look.face.is_some() || look.rail.is_some() || look.rule.is_some();
         match self {
             Self::Both => Some(look.clone()),
-            Self::Paint => paints.then(|| Block { room: BoxRoom::default(), ..look.clone() }),
-            Self::Room => (look.room != BoxRoom::default()).then(|| Block { face: None, rail: None, rule: None, edge: false, columns: vec![], ..look.clone() }),
+            Self::Paint => look.paints().then(|| Block { paint_only: true, room: BoxRoom::default(), ..look.clone() }),
+            Self::Room => look.in_layout().then(|| Block { face: None, rail: None, rule: None, edge: false, columns: vec![], ..look.clone() }),
         }
     }
 }
@@ -105,7 +104,12 @@ impl Vm {
         if self.boxless(buffer) || !self.keeps_room(window, buffer, &seen(shown))? { return Ok(()); }
         let mut reader = self.block_reader(window, buffer)?;
         reader.part = Part::Room;
-        let found = self.pieces(&mut reader, shown)?;
+        let mut found = self.pieces(&mut reader, shown)?;
+        // Zero-room boxes affect a query only by separating vertical gaps.
+        // Without any, leave them out before sorting and projecting the pieces.
+        if !found.iter().any(|piece| piece.look.room.gap.top != 0 || piece.look.room.gap.bottom != 0) {
+            found.retain(|piece| piece.look.room != BoxRoom::default());
+        }
         shown.blocks = self.shown_blocks(&reader, found, shown)?;
         Ok(())
     }
@@ -300,7 +304,7 @@ impl Vm {
             None => (None, None, None),
         };
         (face.is_some() || rail.is_some() || rule.is_some() || room != BoxRoom::default()).then_some(Block {
-            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, room, columns, rule, open: [false; 2], moves: None,
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, room, columns, rule, open: [false; 2], paint_only: false, moves: None,
         })
     }
 
@@ -355,17 +359,19 @@ impl Vm {
         found.sort_by_key(|open| (open.look.lit().is_some(), open.depth));
         let mut blocks: Vec<Block> = Vec::with_capacity(found.len());
         // Where each block that only paints is, by its text and depth.
-        let mut painted = FxHashMap::<(usize, usize, usize), usize>::default();
+        let mut painted = FxHashMap::<_, usize>::default();
         for Open { depth, bytes, look } in found {
             let at = shown.display_byte(bytes.start)..shown.display_byte(bytes.end);
             if at.is_empty() || self.all_hidden(reader, &at, shown)? { continue; }
             // The box drawn on the text of one that keeps room is that one.
-            if look.room != BoxRoom::default() {
-                if let Some(twin) = painted.remove(&(at.start, at.end, depth)) && blocks[twin].open == look.open && blocks[twin].extent == look.extent {
+            let key = (at.start, at.end, depth, look.extent, look.open);
+            if look.in_layout() {
+                if let Some(twin) = painted.remove(&key) {
                     blocks[twin].room = look.room;
+                    blocks[twin].paint_only = false;
                     continue;
                 }
-            } else if look.moves.is_none() { painted.insert((at.start, at.end, depth), blocks.len()); }
+            } else if look.paint_only && look.moves.is_none() { painted.insert(key, blocks.len()); }
             blocks.push(Block { bytes: at, depth: u8::try_from(depth).unwrap_or(u8::MAX), ..look });
         }
         Ok(blocks)

@@ -43,6 +43,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-grid)
+(require 'keymap-popup-keys)
 
 (defgroup keymap-popup nil
   "Described keymaps with popup help."
@@ -409,20 +410,6 @@ the type-specific payload and optional predicates."
     (when (eq mode 'define)
       (keymap-popup--invalid context "definitions require a key string")))
    (t (keymap-popup--invalid context "invalid key or command %S" key))))
-
-(defun keymap-popup--key-events (key)
-  "Return native keymap events for key string KEY, or nil for nil.
-Expand Meta characters using `meta-prefix-char', as `define-key' does."
-  (when key
-    (cl-loop for event across (key-parse key)
-             if (and (integerp event) (/= 0 (logand event #x8000000)))
-             append (list meta-prefix-char (logand event (lognot #x8000000)))
-             else collect event)))
-
-(defun keymap-popup--same-key-p (a b)
-  "Return non-nil when key strings A and B name the same native events."
-  (and (stringp a) (stringp b)
-       (equal (keymap-popup--key-events a) (keymap-popup--key-events b))))
 
 (defun keymap-popup--parse-annotated-entry (key spec context runtime)
   "Parse annotated SPEC for command KEY in CONTEXT.
@@ -1449,9 +1436,8 @@ target.  Inapt-key handling is folded into the keep-pred via
                      (keymap-popup--resolve-descriptions
                       candidates (plist-get active :keymap)))
                  (plist-get active :descriptions)))
-         (exit (plist-get active :exit-key))
-         (controls (delq nil (mapcar #'keymap-popup--key-events
-                                     (cl-list* exit "C-u" (keymap-popup--paging-keys exit t))))))
+         (controls (delq nil (mapcar (lambda (control) (keymap-popup--key-events (car control)))
+                                     (keymap-popup--core-overrides (plist-get active :exit-key))))))
     ;; These keys are popup controls, regardless of their source bindings.
     ;; Do not advertise (or make clickable) an action they cannot execute.
     (keymap-popup--map-groups
@@ -2342,7 +2328,7 @@ recursive edit it opens (a minibuffer) sees none."
               keymap-popup--prefix-argument
               keymap-popup-next-page keymap-popup-previous-page
               describe-key describe-key-briefly)))
-     ((keymap-popup--same-key-p key-str (plist-get active :exit-key)) nil)
+     ((keymap-popup--exits-p key-str active) nil)
      ((eq this-command 'keyboard-quit) nil)
      ((keymap-popup--inapt-key-p buf key-str)
       ;; Lookup preceded earlier pre-command hooks.  Enforce the
@@ -2392,7 +2378,7 @@ remove the native exit hook while leaving its transient map installed."
 
 (defun keymap-popup--make-on-exit (buf)
   "Return an on-exit callback for `set-transient-map' closing BUF.
-Pops the sub-menu stack if exit-key or \\`C-g' caused the exit,
+Pops the sub-menu stack if exit-key, \\`<escape>' or \\`C-g' caused the exit,
 otherwise tears down completely."
   (lambda ()
     (when (buffer-live-p buf)
@@ -2403,7 +2389,7 @@ otherwise tears down completely."
         (unless (plist-get session :closing)
           (if (and stack
                    (not (keymap-popup--display-deleted-p session))
-                   (or (keymap-popup--same-key-p key-str (plist-get active :exit-key))
+                   (or (keymap-popup--exits-p key-str active)
                        (equal key-str "C-g")))
               (progn
                 (keymap-popup--set-session
@@ -2487,34 +2473,6 @@ subsequent digit and `negative-argument' keys refine the prefix."
       (keymap-popup--refresh buf)
       (when enabled
         (universal-argument--mode)))))
-
-(defun keymap-popup--paging-keys (exit-key &optional all)
-  "The keys that turn a popup's pages, those of C-v and M-v (with ALL,
-C-M-v and C-M-S-v too) that neither begin EXIT-KEY nor begin with it
-\(M-v is ESC v): the exit key wins."
-  (let ((exit (and exit-key (keymap-popup--key-events exit-key)))
-        (prefix-p (lambda (a b) (equal a (seq-take b (length a))))))
-    (seq-remove (lambda (key)
-                  (let ((events (keymap-popup--key-events key)))
-                    (and exit (or (funcall prefix-p events exit) (funcall prefix-p exit events)))))
-                (if all '("C-v" "M-v" "C-M-v" "C-M-S-v") '("C-v" "M-v")))))
-
-(defun keymap-popup--paging-hint (exit-key)
-  "The paging keys a footer names: the first left for each direction."
-  (let ((keys (keymap-popup--paging-keys exit-key t)))
-    (delq nil (list (seq-find (lambda (k) (member k '("C-v" "C-M-v"))) keys)
-                    (seq-find (lambda (k) (member k '("M-v" "C-M-S-v"))) keys)))))
-
-(defun keymap-popup--core-overrides (exit-key)
-  "Return alist of core overrides for EXIT-KEY and prefix toggle.
-The exit key is bound to `ignore'; the keep-pred exits on the key
-itself, so the binding only needs to exist and do nothing."
-  (cl-list* (cons exit-key #'ignore)
-            (cons "C-u" #'keymap-popup--prefix-argument)
-            (mapcar (lambda (key)
-                      (cons key (if (member key '("C-v" "C-M-v")) #'keymap-popup-next-page
-                                  #'keymap-popup-previous-page)))
-                    (keymap-popup--paging-keys exit-key t))))
 
 (defun keymap-popup--turn-page (step)
   "Show the active popup's page STEP pages on, 1 or -1, from its first to
@@ -2827,7 +2785,7 @@ Activates KEYMAP as a transient map.  Switch keys execute and re-render
 without closing.  Inapt keys are refused with \"Command unavailable\"
 and keep the popup open; outside a popup, `:inapt-if' does not block
 dispatch.  Sub-menu keys push a navigation stack.
-The exit key, \\[universal-argument], and C-v and M-v (and C-M-v and C-M-S-v:
+The exit key, Escape, \\[universal-argument], and C-v and M-v (and C-M-v and C-M-S-v:
 a popup too big for its room pages, its source keeping focus) are popup controls; source actions
 shadowed by those controls are omitted from the displayed entries.
 \\[universal-argument] toggles prefix mode.

@@ -61,6 +61,7 @@ A second one would then put the new log in place of the full one.")
   (let* ((id (if (stringp session) session (and session (romacs-agent-id session))))
          (object (romacs-mcp--object "t" (float-time) "kind" (symbol-name kind) "session" (or id :null)))
          (fields (romacs-mcp--object)))
+    ;; A label is optional. Logging must not load a session.
     (when-let* ((session (if (stringp session) (romacs-agent-loaded session) session))
                 (title (romacs-agent-title session)))
       (puthash "title" (romacs-agent-issues--value title) object))
@@ -188,28 +189,27 @@ text is kept: only its size."
   (setq romacs-agent-issues--seeded t))
 
 (defun romacs-agent-issues--publish ()
-  "Publish pending names once. Keep the queue attached while seeding it."
+  "Publish pending names together. Retry a failed batch once a minute."
+  ;; Keep the queue attached across waits. New names are pushed in front
+  ;; of BATCH and a nonempty queue already owns the one timer.
   (let (batch written)
     (unwind-protect
-        (progn
+        (with-demoted-errors "romacs-agent-issues: %S"
           (unless romacs-agent-issues--seeded (romacs-agent-issues--seed))
-          ;; Arrivals during the write get their own timer.
-          (let ((inhibit-quit t))
-            (setq batch romacs-agent-issues--pending romacs-agent-issues--pending nil))
+          (setq batch romacs-agent-issues--pending)
           (when-let* ((lines (cl-loop for (harness reason) in batch
                                       unless (eq (gethash (list harness reason) romacs-agent--unread-seen) 'logged)
                                       collect (romacs-agent-issues--line 'unread nil :harness harness :reason reason))))
-            (with-demoted-errors "romacs-agent-issues: %S"
-              (romacs-agent-issues--append (apply #'concat lines) t)
-              (setq written t))))
-      (cond
-       ;; A quit while seeding left the queue attached but consumed its timer.
-       ((not batch)
-        (when romacs-agent-issues--pending (run-at-time 0 nil #'romacs-agent-issues--publish)))
-       ;; A partial append may have saved some rows. Read them back on retry.
-       ((not written)
-        (dolist (key batch)
-          (when (romacs-agent--unread-retry key) (setq romacs-agent-issues--seeded nil))))))))
+            (romacs-agent-issues--append (apply #'concat lines) t))
+          (setq written t))
+      (if written
+          (setq romacs-agent-issues--pending
+                (cl-loop for tail on romacs-agent-issues--pending
+                         until (eq tail batch) collect (car tail)))
+        ;; An interrupted append may have saved some rows. Read them back on retry.
+        (setq romacs-agent-issues--seeded nil))
+      (when romacs-agent-issues--pending
+        (run-at-time (if written 0 60) nil #'romacs-agent-issues--publish)))))
 
 (setq romacs-agent-unread-function
       (lambda (harness reason)

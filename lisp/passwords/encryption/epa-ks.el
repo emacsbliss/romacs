@@ -118,7 +118,8 @@ setting the TAG parameter."
           (goto-char (point-min))
           (while (not (eobp))
             (tabulated-list-put-tag tag t))))
-    (tabulated-list-put-tag tag t)))
+    (tabulated-list-put-tag tag t)
+    (romacs-list-ensure-row)))
 
 (defun epa-ks-do-key-to-fetch ()
   "Fetch all marked keys from keyserver and import them.

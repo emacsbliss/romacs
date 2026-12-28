@@ -9,6 +9,8 @@ use romacs_display_protocol::{px, FrameGlyph, frame_glyphs::GlyphRowRole};
 use romacs_vm::Vm;
 
 mod affinity;
+mod band_hits;
+mod change_rows;
 mod chat_end;
 mod drag;
 mod elements;
@@ -21,6 +23,7 @@ mod publication;
 mod region;
 mod rows;
 mod spacing;
+mod stretch_units;
 mod tiles;
 mod scaling;
 mod scroll_pixels;

@@ -132,8 +132,8 @@ Binds `e2e-toasts' and `e2e-changed-events'."
          (when (and daemon-proc (process-live-p daemon-proc))
            (delete-process daemon-proc))
          (dolist (b (buffer-list))
-           (when (or (string-prefix-p "*romacs-mail" (buffer-name b))
-                     (string-prefix-p "*Mail HTML: " (buffer-name b))
+           ;; A view left open would be found by the next test's thread.
+           (when (or (string-match-p "\\`\\*\\(?:romacs-mail\\|Mail HTML: \\|Mail: \\|Thread: \\|Message: \\)" (buffer-name b))
                      (string-prefix-p "*unsent mail" (buffer-name b)))
              (let ((kill-buffer-query-functions nil))
                (kill-buffer b))))

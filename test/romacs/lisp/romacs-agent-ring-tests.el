@@ -356,7 +356,9 @@ be its last, after the reply."
                       host dir sock
                       (list "--ring" "--log" log)
                       (list "python3" script log control native)))
-          (romacs-agent-ring-tests--wait (lambda () (file-exists-p sock)) 5 "socket")
+          ;; The socket exists between bind and listen.  Load only once
+          ;; the new host has published its ring metadata.
+          (romacs-agent-ring-tests--wait (lambda () (file-exists-p (expand-file-name "host.json" dir))) 5 "host.json")
           (let ((session (romacs-agent--load dir)))
             (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")
             (funcall fn (list :id id :native native :dir dir :cfg cfg :log log
@@ -893,8 +895,16 @@ on: the reply is drawn as it comes, once, though that record is the last."
   (romacs-agent-ring-tests--with-live
    nil
    (lambda (ctx)
-     (let ((session (plist-get ctx :session)))
+     (let* ((session (plist-get ctx :session))
+            (before (romacs-agent-seq session)))
        (romacs-agent-ring-tests--send-prompt session "durable")
+       ;; The tool result must end the page.  A late write acknowledgment
+       ;; takes a sequence number but draws no row.
+       (romacs-agent-ring-tests--wait
+        (lambda ()
+          (cl-some (lambda (record) (> (gethash "written" record 0) before))
+                   (plist-get (romacs-agent--fetch-ring session) :records)))
+        5 "prompt written")
        (romacs-agent-ring-tests--action (plist-get ctx :control) "long-turn")
        (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "out-29a")) 5 "long turn")
        (funcall fn ctx)))))
@@ -1514,36 +1524,42 @@ drawn, where that is."
                   (string-search "❯ a second" (funcall said chat))))
        (should (equal (concat (romacs-agent-ring-tests--whole (plist-get ctx :id)) " ❯ a second") (funcall said chat)))))))
 
+(defun romacs-agent-ring-tests--hear-action (ctx action last)
+  "Run ACTION and wait for CTX's session to hear its LAST output.
+The harness marks the action done when it flushes stdout.  Until the
+host reads that output the session can be caught up with an older ring."
+  (let ((session (plist-get ctx :session)))
+    (romacs-agent-ring-tests--action (plist-get ctx :control) action)
+    (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session last)) 5 action)
+    (romacs-agent-ring-tests--caught-up session)))
+
 (ert-deftest romacs-agent-ring-chat-goes-on-above-a-sent-prompt ()
   "What a turn says before the record of a prompt sent in it is drawn above
 the prompt: the rest of a reply, unbroken, and a call's output, under
 its call; a gap or a chat drawn afresh changes nothing of that."
-  (pcase-dolist (`(,begun ,shown ,more ,came)
-                 '(("open-reply" "o199x" "more" "o199xo200x") ("call" "make-it" "call-fails" "it-failed")))
+  (pcase-dolist (`(,begun ,shown ,more ,last ,came)
+                 '(("open-reply" "o199x" "more" "o209x" "o199xo200x")
+                   ("call" "make-it" "call-fails" "it-failed" "it-failed")))
     (dolist (gap '(nil t))
       (romacs-agent-ring-tests--with-live
        nil
        (lambda (ctx)
-         (let* ((session (plist-get ctx :session)) (control (plist-get ctx :control)) (id (plist-get ctx :id)) chat
+         (let* ((session (plist-get ctx :session)) (id (plist-get ctx :id)) chat
                 (romacs-agent-log-ring-records 1000)
-                (go-on (lambda ()
-                         (romacs-agent-ring-tests--action control more)
-                         (romacs-agent-ring-tests--caught-up session)))
+                (go-on (lambda () (romacs-agent-ring-tests--hear-action ctx more last)))
                 (said (lambda () (romacs-agent-ring-tests--said chat)))
                 (check (lambda ()
                          (should (string-search came (funcall said)))
                          (should (equal (funcall said) (concat (romacs-agent-ring-tests--whole id) " ❯ ordinal"))))))
            (romacs-agent-ring-tests--send-prompt session "durable")
-           (romacs-agent-ring-tests--action control begun)
-           (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session shown)) 5 "begun")
-           (romacs-agent-ring-tests--caught-up session)
+           (romacs-agent-ring-tests--hear-action ctx begun shown)
            (setq chat (romacs-agent-ring-tests--board-open id))
            (romacs-agent-ring-tests--sends chat "ordinal" "d1")
            (if gap (romacs-agent-ring-tests--missed session go-on) (funcall go-on))
            (romacs-agent-ring-tests--drawn chat)
            (funcall check)
-           (romacs-agent-ring-tests--missed session (lambda () (romacs-agent-ring-tests--action control "ring-fuller")
-                                                      (romacs-agent-ring-tests--caught-up session)))
+           (romacs-agent-ring-tests--missed
+            session (lambda () (romacs-agent-ring-tests--hear-action ctx "ring-fuller" "actual suffix")))
            (romacs-agent-ring-tests--drawn chat)
            (funcall check)
            (with-current-buffer chat
@@ -1587,22 +1603,41 @@ records before it."
          (should (= 1 (romacs-agent-ring-tests--count once (romacs-agent-ring-tests--said chat)))))
        (should-not (buffer-local-value 'romacs-agent-log--drawn-ahead chat))))))
 
+(defun romacs-agent-ring-tests--attach-reply (client frames)
+  "Pick CLIENT's attachment decision out of the replay in FRAMES."
+  (dolist (line frames)
+    (let* ((record (json-parse-string (decode-coding-string line 'utf-8)))
+           (kind (romacs-agent--attachment-record-kind record nil)))
+      (when (memq kind '(attached refused))
+        (process-put client 'reply kind)
+        (set-process-filter client #'ignore)))))
+
 (defun romacs-agent-ring-tests--turns-while-detached (ctx texts)
   "Have CTX's session, detached, end a logged turn of each of TEXTS, sent by
 another client now; then attach it."
-  (let* ((session (plist-get ctx :session))
-         (client (make-network-process :name "ring-other" :family 'local :noquery t :filter #'ignore
-                                       :service (romacs-agent-host-socket session))))
+  (let ((session (plist-get ctx :session)) client)
     (unwind-protect
         (progn
-          (process-send-string client "{\"attach\":{\"from\":1}}\n")
+          ;; The host can still see the connection we just dropped.
+          (romacs-agent-ring-tests--wait
+           (lambda ()
+             (when (or (null client) (eq (process-get client 'reply) 'refused))
+               (when client (delete-process client))
+               (setq client (make-network-process :name "ring-other" :family 'local :noquery t
+                                                  :service (romacs-agent-host-socket session)
+                                                  :coding 'no-conversion
+                                                  :filter #'romacs-agent-ring-tests--attach-reply))
+               (romacs-agent--frame client)
+               (process-send-string client "{\"attach\":{\"from\":1}}\n"))
+             (eq (process-get client 'reply) 'attached))
+           5 "other client attached")
           (dolist (text texts)
             (romacs-agent-ring-tests--client-prompt client text nil nil (current-time))
             (romacs-agent-ring-tests--wait
              (lambda () (romacs-agent-ring-tests--snap-has session (concat "reply-" text))) 5 text)
             (dolist (action (list "result" (concat "flush-" text)))
               (romacs-agent-ring-tests--action (plist-get ctx :control) action))))
-      (delete-process client))
+      (when client (delete-process client)))
     (romacs-agent--attach session)
     (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")))
 

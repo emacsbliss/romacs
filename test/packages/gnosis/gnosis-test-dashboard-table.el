@@ -34,20 +34,22 @@ blanks as the columns they reach."
           (setq shown (concat shown
                               (pcase display
                                 ((pred stringp) display)
-                                (`(space :align-to ,(and (pred integerp) col))
+                                (`(space :align-to (,(and (pred integerp) col) . width))
                                  (make-string (max 0 (- col (string-width shown))) ?\s))
+                                (`(space :align-to ,_)
+                                 (ert-fail (format "Expected a width stop, got %S" display)))
                                 (_ (buffer-substring-no-properties at next))))
                 at next)))
       shown)))
 
 (defun gnosis-test-dashboard-table--stops (&optional pos)
-  "The `:align-to' columns of the line at POS, in order."
+  "The `:align-to' targets of the line at POS, including units, in order."
   (save-excursion
     (when pos (goto-char pos))
     (let ((at (pos-bol)) (stops nil))
       (while (< at (pos-eol))
         (pcase (get-text-property at 'display)
-          (`(space :align-to ,col) (push col stops)))
+          (`(space :align-to ,target) (push target stops)))
         (setq at (next-single-property-change at 'display nil (pos-eol))))
       (nreverse stops))))
 
@@ -139,14 +141,15 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
       (goto-char (point-min))
       (dotimes (row 5)
         (ert-info ((format "row %d" (1+ row)))
-          (should (equal '(50 73 98) (gnosis-test-dashboard-table--stops)))
+          (should (equal '((50 . width) (73 . width) (98 . width))
+                         (gnosis-test-dashboard-table--stops)))
           ;; Each column's first character follows the stop it starts at.
           (dolist (stop '(("Hypothesis" . 50) ("Answer" . 73) ("Due" . 98)))
             (let ((at (cl-loop for at from (pos-bol) below (pos-eol)
                                when (equal (car stop) (get-text-property
                                                        at 'tabulated-list-column-name))
                                return at)))
-              (should (equal `(space :align-to ,(cdr stop))
+              (should (equal `(space :align-to (,(cdr stop) . width))
                              (get-text-property (1- at) 'display))))))
         (forward-line 1))
       ;; A cell's own face is kept on the wide-glyph row.

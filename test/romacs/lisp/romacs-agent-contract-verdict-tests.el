@@ -270,7 +270,7 @@
                                    (romacs-agent-renew--target-fields target))))))
       (romacs-agent-tools--switch (romacs-mcp--object "provider" "new" "taskId" "v" "next" "Read it."))
       (apply #'romacs-agent-switch-harness task (cdr (gethash task romacs-agent-renew--wanted))))
-    (let ((copy (romacs-agent--make :id "v" :harness 'codex :state 'idle :brief "Context\n")))
+    (let ((copy (romacs-agent--make :id "v" :harness 'codex :state 'idle :brief '(:brief "Context\n"))))
       (setf (romacs-agent-driver-state copy) (romacs-agent--record-cursor
                                             (romacs-mcp--object "note" (json-parse-string (json-serialize note)))))
       (setf (romacs-agent-driver-state copy) (romacs-agent--driver-anew copy))
@@ -360,20 +360,20 @@
       (romacs-agent--write session item))
     input))
 
-(defun romacs-agent-verdict--disk (harness dir file)
+(defun romacs-agent-verdict--disk (harness dir file &optional budget)
   "Read FILE in a fresh session without a host or its ring."
   (let* ((session (romacs-agent--make :id "v" :dir dir :harness harness))
          (run (unless (eq harness 'agy) (list :kind 'paged :harness harness :paths (list file))))
-         (romacs-agent-history-page '(1 1000 100000))
+         (romacs-agent-history-page (or budget '(1 1000 100000)))
          (transcript (list :path file :session session))
-         (chat (if run (romacs-agent-history-enrich-session-page session (car (romacs-agent-history-open-run run)))
+         (chat (if run (car (romacs-agent-history-open-run run :session session))
                  (romacs-agent-handoff--replay session (list :records (romacs-agent-transcript-read
                                                                       file 0 (file-attribute-size (file-attributes file)) #'always)))))
          (task (cl-letf (((symbol-function 'romacs-agent-history-segment-plan) (lambda (_) (and run (list run)))))
                  (car (romacs-agent-task-read-events session))))
          (handoff (if run (romacs-agent-handoff--transcript harness transcript) chat)))
-    (list chat task handoff (if run (romacs-agent-history-first-request harness transcript)
-                              (romacs-agent-history--request chat)))))
+    (list chat task handoff (romacs-agent-history--request
+                             (if run (romacs-agent-history-opening harness transcript) chat)))))
 
 (defun romacs-agent-verdict--roundtrip (row route dir)
   (let* ((harness (car row)) (file (expand-file-name "journal.jsonl" dir))
@@ -387,11 +387,12 @@
          (text (romacs-agent-item-text item))
          (arrival (memq route '(notice renew default))))
     (when (memq route '(renew default edited))
-      (setf (romacs-agent-brief session)
-            (romacs-agent-handoff-brief '((:role assistant :text "Earlier thread.")) "first" "")))
-    (when (and (eq route 'renew) (eq harness 'agy))
-      (romacs-agent-verdict--save file (romacs-mcp--object "seq" 1 "note"
-                                                          (romacs-mcp--object "type" "renew" "brief" (romacs-agent-brief session)))))
+      (let* ((body "Assistant: Earlier thread.")
+             (note (romacs-mcp--object "type" "renew" "brief" (romacs-agent--frame-history "Context handoff" body)
+                                       "handoff" body)))
+        (romacs-agent--apply-renewed-event session (romacs-agent--record-renewal note))
+        (when (and (eq route 'renew) (eq harness 'agy))
+          (romacs-agent-verdict--save file (romacs-mcp--object "seq" 1 "note" note)))))
     (let ((live (romacs-agent-verdict--send session file item)))
       (romacs-agent-verdict--check row live arrival)
       (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk harness dir file)))
@@ -431,9 +432,9 @@
     merged))
 
 (defun romacs-agent-verdict--page (session file)
-  (let ((opened (romacs-agent-history-open-logs 'claude (list file) '(1 10 100000))))
+  (let ((opened (romacs-agent-history-open-logs 'claude (list file) :budget '(1 10 100000) :session session)))
     (unwind-protect
-        (romacs-agent-history-enrich-session-page session (car opened))
+        (car opened)
       (romacs-agent-history-close (cdr opened)))))
 
 (ert-deftest romacs-agent-verdict-merged ()
@@ -558,7 +559,7 @@
           (write-region "{\"type\":\"sent\"" nil sidecar t 'silent)
           (romacs-agent-verdict--save file '(:type "user" :uuid "bad" :mergedSendUuids 3 :message (:content "bad")))
           (romacs-agent-verdict--save file (romacs-agent-verdict--capture session (romacs-agent-item "healthy" :own "renew-note")))
-          (let* ((events (romacs-agent-history-enrich-session-page session (car (romacs-agent-history-events 'claude (list :path file)))))
+          (let* ((events (car (romacs-agent-history-events 'claude (list :path file :session session))))
                  (items (romacs-agent-task-read-items events "messages")))
             (should (equal (mapcar (lambda (i) (plist-get i :text)) items) '("old" "odd" "bad" "healthy")))
             (should (equal (mapcar (lambda (i) (plist-get i :type)) items) '("user" "user" "user" "message")))))
@@ -668,7 +669,7 @@
          (payload (romacs-mcp--object "type" "item_completed" "item" item))
          (record (romacs-mcp--object "type" "event_msg" "payload" payload))
          (events (romacs-agent-codex-history--events (list (cons '(0 . 0) record)))))
-    (should (equal (plist-get (car events) :text) "Look"))))
+    (should (equal (plist-get (car events) :text) "Look  [1 image]"))))
 
 (ert-deftest romacs-agent-verdict-tool-order ()
   (let ((events '((:type delta :text "Looking") (:type message-end :message "a")

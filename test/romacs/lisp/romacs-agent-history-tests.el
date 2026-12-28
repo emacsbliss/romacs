@@ -53,8 +53,8 @@
     (should (equal kept (list (cadr objects))))
     (should (equal (romacs-agent-codex-history--events kept)
                    '((:type thinking :text "First\n\nSecond") (:type message-end))))
-    (should (equal (romacs-agent-codex-history--page-events
-                    (list (list 'line 1 32 line) (list 'line 1 500 empty)) t t)
+    (should (equal (romacs-agent-history-decode-page
+                    'codex (list (list 'line 1 32 line) (list 'line 1 500 empty)) :above t :below t)
                    '((:type thinking :text "First\n\nSecond" :at (1 . 32))
                      (:type message-end :at (1 . 32)))))))
 
@@ -268,7 +268,7 @@ line going on from the one before."
             (push (car read) pages)
             (setq handle (cdr read))
             (while handle
-              (let ((page (romacs-agent-history-page 'claude handle budget t)))
+              (let ((page (romacs-agent-history-page 'claude handle :budget budget :below t)))
                 (push (car page) pages)
                 (unless (cdr page) (romacs--harness-log-close handle) (setq handle nil)))))
           (should (> (length pages) 5))
@@ -462,7 +462,7 @@ replacement prompt branching from the first."
             (setq handle (cdr read) events (car read)))
           (let ((more handle))
             (while more
-              (let ((page (romacs-agent-history-page 'claude handle budget t)))
+              (let ((page (romacs-agent-history-page 'claude handle :budget budget :below t)))
                 (setq more (cdr page) events (append (car page) events)))))
           (let ((tools (seq-filter (lambda (event) (eq (plist-get event :type) 'tool)) events)))
             (should (equal (mapcar (lambda (e) (plist-get e :state)) tools) '(started completed))))
@@ -614,7 +614,7 @@ replacement prompt branching from the first."
           (cl-letf (((symbol-function 'romacs--harness-log-open)
                      (lambda (logs &optional harness) (cl-incf opens) (funcall open logs harness))))
             (save-window-excursion
-              (cl-letf (((symbol-function 'romacs-agent-claude-history--page-events)
+              (cl-letf (((symbol-function 'romacs-agent-claude-history--page-records)
                          (lambda (&rest _)
                            (setq quit-flag t)
                            (romacs--maybe-quit))))
@@ -1367,8 +1367,8 @@ harness, else nil."
                                    :test #'equal)))
         (cl-letf (((symbol-function 'romacs--agent-romacs-lookup) (lambda (&rest _) (signal 'quit nil))))
           (should (eq (condition-case nil
-                          (romacs-agent-history-enrich-session-page
-                           (romacs-agent-get sid) (list (list :type 'input :uuid "u1" :text "hi")))
+                          (romacs-agent-history-decode-page
+                           'claude '((line 0 0 "{\"type\":\"user\",\"uuid\":\"u1\"}")) :session (romacs-agent-get sid))
                         (quit 'quit))
                       'quit)))))))
 
@@ -1577,7 +1577,7 @@ chat opens and it resumes with that."
         (let ((session (romacs-agent--make :id "s" :harness 'history-test :harness-session "custom" :cwd "/tmp")))
           (romacs-agent-define-harness 'history-test :config-default "/tmp"
                                        :history (list :find (lambda (_dir id) (and (equal id "custom") file))
-                                                      :page-events #'ignore))
+                                                      :page-records #'ignore))
           (should (equal (plist-get (romacs-agent-history--resolve-segment session '(:harness history-test :id "custom"))
                                     :path)
                          file))
@@ -1706,10 +1706,9 @@ chat opens and it resumes with that."
             (should (= (plist-get warm :scanned) 0))
             (should (equal (cdr (assoc "u2000" (plist-get warm :requests))) 2000))
             ;; Page enrichment attaches exact request and answer without full-file Elisp parse.
-            (let* ((raw (list (list :type 'input :uuid "u2000" :text "hi")
-                              (list :type 'done)))
-                   (enriched (romacs-agent-history-enrich-session-page session raw)))
-              (should (equal (plist-get (car enriched) :request) 2000))
+            (let* ((line (json-serialize '(:type "user" :uuid "u2000" :message (:content "hi"))))
+                   (enriched (romacs-agent-history-decode-page 'claude (list (list 'line 0 0 line)) :session session)))
+              (should (equal (plist-get (romacs-agent-history--request enriched) :request) 2000))
               (should (cl-some (lambda (e) (equal (plist-get e :reason) "deny 2000")) enriched)))
             ;; Absent UUID scans once to byte 0, then zero bytes on repeat.
             (let ((miss1 (romacs--agent-romacs-lookup rlog '("missing-1") 20))

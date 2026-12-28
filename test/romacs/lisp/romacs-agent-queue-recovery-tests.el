@@ -196,7 +196,7 @@
     (funcall read-next)
     (should-not (plist-get outcome :error))
     (should (eq (car outcome) :done))
-    (should (string-search "carry this request" (romacs-agent-brief session)))))
+    (should (string-search "carry this request" (romacs-agent-brief-text session)))))
 
 (defun romacs-agent-queue-recovery-tests--echo (session)
   "Echo held notes as a running ring host does, without a journal."
@@ -221,8 +221,8 @@
       (cl-letf (((symbol-function 'romacs-agent-handoff--ring) (lambda (_) snap)))
         (funcall read-next))
       (should (eq (car outcome) :done))
-      (should (string-search "latest answer" (romacs-agent-brief session)))
-      (should (= 2 (length (split-string (romacs-agent-brief session) "earlier request")))))))
+      (should (string-search "latest answer" (romacs-agent-brief-text session)))
+      (should (= 2 (length (split-string (romacs-agent-brief-text session) "earlier request")))))))
 
 (ert-deftest romacs-agent-queue-switch-after-ring-clear ()
   (romacs-agent-queue-recovery-tests--switch 'codex
@@ -258,14 +258,14 @@
       (romacs-agent--input session "check fixtures")
       ;; Resuming a cut turn adds a warning, not a new conversation.
       (setf (romacs-agent-brief session) (romacs-agent--resume-brief session t))
-      (should (romacs-agent-brief session))
+      (should (romacs-agent-brief-text session))
       (romacs-agent--input session "go on"))
     (romacs-agent--raise session '(:type done))
     (romacs-agent-run-on session "codex" nil nil nil (lambda (answer) (setq outcome answer)))
     (funcall read-next)
     (should (eq (car outcome) :done))
-    (should (string-search "check fixtures" (romacs-agent-brief session)))
-    (should (string-search "build parser" (romacs-agent-brief session)))))
+    (should (string-search "check fixtures" (romacs-agent-brief-text session)))
+    (should (string-search "build parser" (romacs-agent-brief-text session)))))
 
 (ert-deftest romacs-agent-queue-switch-ring-round-trip ()
   (romacs-agent-queue-recovery-tests--switch 'claude
@@ -289,7 +289,7 @@
       (should (eq (car outcome) :done))
       (should (eq (romacs-agent-harness session) 'codex))
       (should (equal (plist-get (romacs-agent-options session) :effort) "high"))
-      (should (string-search "build parser" (romacs-agent-brief session)))
+      (should (string-search "build parser" (romacs-agent-brief-text session)))
       (romacs-agent--note session (romacs-mcp--object "type" "run" "harness" "codex"))
       (setf (romacs-agent-brief session) nil)
       (romacs-agent--raise session '(:type session :harness-session "second"))
@@ -304,7 +304,7 @@
       (should (eq (car outcome) :done))
       (should (eq (romacs-agent-harness session) 'claude))
       (should (equal (romacs-agent-model session) "review"))
-      (should (string-search "verify parser" (romacs-agent-brief session)))
+      (should (string-search "verify parser" (romacs-agent-brief-text session)))
       (should (equal (romacs-agent-id session) id))
       (should (equal (mapcar (lambda (seg) (gethash "harness" seg))
                              (gethash "segments" (romacs-agent--manifest-of session)))

@@ -1,0 +1,150 @@
+;;; romacs-list-select-tests.el --- The row at point of a view of lines  -*- lexical-binding: t; -*-
+
+(require 'bookmark)
+(require 'cl-lib)
+(require 'dired)
+(require 'ert)
+(require 'ert-x)
+(require 'ibuffer)
+(require 'package)
+(require 'proced)
+(require 'wdired)
+
+;; A command shows the row it left point on.  A redraw runs none, so it has to
+;; show the row again itself: these tests run no `post-command-hook' after one.
+(defun romacs-list-select-tests--shown ()
+  "The rows shown, first to last: the text of each and the face it has."
+  (mapcar (lambda (overlay)
+            (cons (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
+                  (overlay-get overlay 'face)))
+          (sort (seq-filter (lambda (overlay) (overlay-get overlay 'romacs-block)) (overlays-in (point-min) (point-max)))
+                :key #'overlay-start)))
+
+(defun romacs-list-select-tests--rows (&rest rows)
+  "Check that ROWS alone are shown, each (WORD . FACE) with WORD in its line."
+  (let ((shown (romacs-list-select-tests--shown)))
+    (should (equal (mapcar #'cdr shown) (mapcar #'cdr rows)))
+    (cl-mapc (lambda (row line) (should (string-search (car row) (car line)))) rows shown)))
+
+(ert-deftest romacs-list-select-follows-dired-through-revert-and-wdired ()
+  (ert-with-temp-directory dir
+    :suffix ""
+    (dolist (name '("one" "two")) (write-region "" nil (expand-file-name name dir) nil 'silent))
+    (save-window-excursion
+      (delete-other-windows)
+      (let ((buffer (dired-noselect dir)))
+        (unwind-protect
+            (progn
+              (switch-to-buffer buffer)
+              (should (facep 'hl-line)) ; Without it the row has no colour to show.
+              (dired-goto-file (expand-file-name "one" dir))
+              (run-hooks 'post-command-hook)
+              (romacs-list-select-tests--rows '("one" . romacs-list-row))
+              (with-selected-window (split-window) (dired-goto-file (expand-file-name "two" dir)))
+              (revert-buffer)
+              (romacs-list-select-tests--rows '("one" . romacs-list-row) '("two" . romacs-list-row-inactive))
+              (delete-other-windows)
+              ;; A name being typed can end in half an escape.
+              (wdired-change-to-wdired-mode)
+              (goto-char (pos-eol))
+              (insert "\\")
+              (run-hooks 'post-command-hook)
+              (romacs-list-select-tests--rows '("one\\" . romacs-list-row))
+              (wdired-abort-changes)
+              (goto-char (point-min))
+              (run-hooks 'post-command-hook)
+              (romacs-list-select-tests--rows))
+          (kill-buffer buffer))))))
+
+(ert-deftest romacs-list-select-stays-through-a-redraw-without-a-command ()
+  (save-window-excursion
+    (dolist (view `((,#'ibuffer ,(lambda () (ibuffer-update nil t))) (,#'ibuffer ,#'ibuffer-redisplay)
+                    (,#'proced ,(lambda () (proced-update t t)))))
+      (delete-other-windows)
+      (funcall (car view))
+      (unwind-protect
+          (progn
+            (run-hooks 'post-command-hook)
+            (should (= (length (romacs-list-select-tests--shown)) 1))
+            (funcall (cadr view))
+            (pcase-let ((`((,text . ,face)) (romacs-list-select-tests--shown)))
+              (should (eq face 'romacs-list-row))
+              (should (equal text (buffer-substring-no-properties (pos-bol) (1+ (pos-eol)))))))
+        (kill-buffer)))))
+
+;; Its rows come from a process, after the command that asked for them.
+(ert-deftest romacs-list-select-shows-a-found-file-without-a-command ()
+  (ert-with-temp-directory dir
+    :suffix ""
+    (write-region "" nil (expand-file-name "found" dir) nil 'silent)
+    (save-window-excursion
+      (delete-other-windows)
+      (find-name-dired dir "found")
+      (unwind-protect
+          (let ((process (get-buffer-process (current-buffer))))
+            (while (accept-process-output process))
+            (romacs-list-select-tests--rows '("found" . romacs-list-row)))
+        (kill-buffer)))))
+
+(defun romacs-list-select-tests--press (key &optional count)
+  "Run KEY's command with the argument COUNT, in a run of line motion."
+  (let ((current-prefix-arg count) (last-command 'next-line) (this-command (key-binding (kbd key))))
+    (call-interactively this-command)))
+
+(ert-deftest romacs-list-select-line-motion-stays-on-the-rows ()
+  "No key that moves or marks leaves the last row for the empty line after it."
+  (ert-with-temp-directory dir
+    :suffix ""
+    (write-region "" nil (expand-file-name "last" dir) nil 'silent)
+    (save-window-excursion
+      (delete-other-windows)
+      (dolist (view `((,(lambda () (dired dir)) ,#'dired-move-to-filename "m" "d" "u")
+                      (,#'proced ,#'proced-pid-at-point "m" "u")
+                      (,(lambda ()
+                          (let ((bookmark-alist '(("one") ("two"))))
+                            (switch-to-buffer (generate-new-buffer "*bookmarks*"))
+                            (bookmark-bmenu-mode)
+                            (bookmark-bmenu--revert)))
+                       ,#'tabulated-list-get-id "m" "d" "u")
+                      (,(lambda ()
+                          (switch-to-buffer (generate-new-buffer "*packages*"))
+                          (package-menu-mode)
+                          (package-menu--generate nil '(ert seq)))
+                       ,#'tabulated-list-get-id "i" "d" "u")
+                      (,(lambda ()
+                          (switch-to-buffer (generate-new-buffer "*tabulated*"))
+                          (tabulated-list-mode)
+                          (setq tabulated-list-format [("Name" 9 t)]
+                                tabulated-list-groups '(("* One" (a ["a"]) (b ["bbb"])) ("* Two" (c ["ccc"]))))
+                          (tabulated-list-print))
+                       ,#'tabulated-list-get-id)))
+        (funcall (car view))
+        (unwind-protect
+            (pcase-dolist (`(,key ,count) `(("n" nil) ("C-n" nil) ("<down>" nil) ("n" 9999) ("p" -9999)
+                                            ,@(mapcar #'list (cddr view))))
+              (goto-char (point-max))
+              (romacs-list-select-tests--press "p")
+              (let ((last (pos-bol)))
+                (ert-info ((format "%s %s in %s" key count major-mode))
+                  (should (funcall (cadr view)))
+                  (when count (goto-char (point-min)))
+                  (romacs-list-select-tests--press key count)
+                  (should (= last (pos-bol)))))
+              ;; One repeated until it fails has to end.
+              (pcase-dolist (`(,key . ,end) `(("n" . end-of-buffer) ("p" . beginning-of-buffer)
+                                              ,@(when (derived-mode-p 'dired-mode)
+                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)))))
+                (goto-char (point-max))
+                (forward-line -1)
+                (ert-info ((format "%s in a macro in %s" key major-mode))
+                  (should-error (execute-kbd-macro key 999) :type end)))
+              (goto-char (point-min))
+              ;; A region takes the last row in from the line after it.
+              (let ((transient-mark-mode t))
+                (push-mark (point) t t)
+                (romacs-list-select-tests--press "n" 9999)
+                (should (eobp))
+                (deactivate-mark)))
+          (kill-buffer))))))
+
+;;; romacs-list-select-tests.el ends here

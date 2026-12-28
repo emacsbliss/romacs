@@ -265,11 +265,12 @@ instances) is derived again when it changes.")
       for a session run in CWD, a hint of where to look first, or nil
       when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
       (OBJECTS PATH) returns the description of a bounded head, or nil;
-      :events (OBJECTS) returns chat events in order.  :page-events
-      (ITEMS ABOVE BELOW), optional, reads a page `romacs--harness-log-fill'
-      gives as chat events, ABOVE when the transcript goes on above it
-      (its first turn may have begun there), BELOW when below it (its
-      last turn may go on); with it a view reads the transcript a page
+      :page-records (ITEMS), optional, returns (SEND-IDS . RECORDS)
+      for a page from `romacs--harness-log-fill'.  :events (RECORDS
+      &optional ABOVE BELOW REQUESTS) reads chat events in order.
+      REQUESTS holds this page's recorded sends.  ABOVE and BELOW indicate
+      the transcript goes on before or after a page, so a turn can span
+      pages.  A driver with :page-records reads the transcript a page
       at a time.  :unavailable-note, optional string or function of
       SESSION shown when an offline session has recorded segments but no
       readable transcript.  The
@@ -389,11 +390,6 @@ Only METHOD names may contain slashes."
           (puthash key t table)))))
   nil)
 
-(defun romacs-agent--unread-retry (key)
-  "Allow a new sighting of KEY after an unsuccessful write."
-  (unless (eq (gethash key romacs-agent--unread-seen) 'logged)
-    (remhash key romacs-agent--unread-seen) t))
-
 (defun romacs-agent--string-field (object key)
   "Read an optional string KEY from OBJECT, or nil."
   (let ((value (and (hash-table-p object) (gethash key object))))
@@ -404,6 +400,9 @@ Only METHOD names may contain slashes."
 PREDICATE defaults to `stringp'."
   (let ((value (and (hash-table-p object) (gethash key object))))
     (if (funcall (or predicate #'stringp) value) value (romacs-agent--unread harness key))))
+
+(defvar romacs-agent--journal-replay nil
+  "Session reading missing records off disk, even after an earlier attach.")
 
 ;; Native pages and journal replays skip one broken record and count it.
 ;; Two readers must see the error: discovery retries the file instead of
@@ -454,8 +453,10 @@ DRIVER, when given, is the driver whose records a probe of SESSION reads."
         (funcall decode direction object
                  (when-let* ((context (plist-get driver :decode-context)))
                    (funcall context session direction object)))
-      (error (if (romacs-agent--live-p session) (signal (car err) (cdr err))
-               (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
+      (error
+       (if (and (not (eq session romacs-agent--journal-replay)) (romacs-agent--live-p session))
+           (signal (car err) (cdr err))
+         (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
 
 (defun romacs-agent--decode-note (note)
   "Decode the journal's NOTE: its events, a harness it names as a symbol."

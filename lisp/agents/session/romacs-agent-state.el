@@ -453,8 +453,9 @@ A new run can be the first evidence that the earlier supervisor died."
     (setf (romacs-agent-input-seq session) nil (romacs-agent-interrupted session) nil))
   (setf (romacs-agent-harness-session session) (plist-get event :to)
         ;; A cleared conversation has no brief to carry.
-        (romacs-agent-brief session) (let ((brief (plist-get event :brief)))
-                                       (and (stringp brief) (not (string-empty-p brief)) brief))
+        (romacs-agent-brief session)
+        (when-let* ((brief (plist-get event :brief)) ((stringp brief)) ((not (string-empty-p brief))))
+          (list :brief brief :handoff (or (plist-get event :handoff) brief)))
         (romacs-agent-renewing session)
         (if-let* ((harness (plist-get event :harness)))
             (append (list :harness harness) (plist-get event :selection))
@@ -514,9 +515,6 @@ A missed steer retried by the driver has no new queue request."
           ('settled (romacs-agent-settled-p session))
           ((or 'exit 'unstarted 'renewed 'reparented 'rolled-back) t))
     (remhash session romacs-agent--contacts)))
-
-(defvar romacs-agent--journal-replay nil
-  "Session reading missing records off disk, even after an earlier attach.")
 
 (defvar romacs-agent--deferred-state nil
   "While delivering a held event, its (EVENT KEY LIVE) at the time raised.")

@@ -375,6 +375,10 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
       (unless (eql handle (car kept))
         (romacs-agent-history-close handle)))))
 
+(defun romacs-agent-log--open-run (session run)
+  "Open RUN with SESSION's recorded senders and model selections."
+  (romacs-agent-history-open-run run :session session :selections romacs-agent-log--selections))
+
 (defun romacs-agent-log--pop-earlier-segment (session)
   "Draw the newest remaining earlier segment of SESSION above the chat."
   (let* ((buffer (current-buffer))
@@ -382,14 +386,11 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
          (rev (reverse plan))
          (run (car rev))
          (harness (plist-get run :harness))
-         (selections romacs-agent-log--selections)
-         opened events)
+         opened)
     (unwind-protect
         (progn
           (when (romacs-agent-log--renderable-run-p run)
-            (setq opened (romacs-agent-history-open-run run))
-            (when opened
-              (setq events (romacs-agent-history-enrich-session-page session (car opened) selections))))
+            (setq opened (romacs-agent-log--open-run session run)))
           ;; Both opening and loading approval notes may wait. Another
           ;; reader may have consumed this segment or installed a new plan.
           (when (and (eq buffer (current-buffer)) (eq session romacs-agent-log--session)
@@ -400,7 +401,7 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
               (romacs-agent-log--draw-above
                session (and (or (cdr opened) romacs-agent-log--earlier-segments) 'transcript)
                (lambda ()
-                 (if events (romacs-agent-log--draw-page session harness events)
+                 (if (car opened) (romacs-agent-log--draw-page session harness (car opened))
                    (romacs-agent-log--draw-missing-segment run)))))))
       (romacs-agent-log-release-unclaimed buffer (cdr opened)))))
 
@@ -468,8 +469,8 @@ separate and may repeat the turns in the records."
 (defun romacs-agent-log--previous-page (session)
   "Read and insert one earlier page of SESSION's open native transcript."
   (pcase-let* ((`(,handle . ,harness) romacs-agent-log--transcript)
-               (`(,raw-events . ,more) (romacs-agent-history-page harness handle nil t))
-               (events (romacs-agent-history-enrich-session-page session raw-events romacs-agent-log--selections))
+               (`(,events . ,more) (romacs-agent-history-page harness handle :below t :session session
+                                                               :selections romacs-agent-log--selections))
                (first-at (romacs-agent-log--first-at))
                (late nil) (above nil)
                (inline-missing (and (not more) romacs-agent-log--earlier-segments
@@ -496,16 +497,15 @@ separate and may repeat the turns in the records."
 
 (defun romacs-agent-log--draw-opened-logs (session harness opened &optional more-before)
   "Draw tail page OPENED `(EVENTS . HANDLE)' of HARNESS logs for SESSION,
-enriching turns from `romacs.jsonl'.  MORE-BEFORE keeps an earlier button
+with turns already enriched.  MORE-BEFORE keeps an earlier button
 above even when HANDLE is nil.  Releases HANDLE on non-local exit."
-  (pcase-let ((`(,raw-events . ,handle) opened)
+  (pcase-let ((`(,events . ,handle) opened)
               (ready nil))
     (unwind-protect
         (progn
           (when handle
             (let ((inhibit-quit t)) (romacs-agent-log--keep-transcript handle harness)))
-          (let* ((events (romacs-agent-history-enrich-session-page session raw-events romacs-agent-log--selections))
-                 (has-more (or handle more-before)))
+          (let ((has-more (or handle more-before)))
             (setq romacs-agent-log--from (and has-more 'transcript))
             (when has-more
               (romacs-agent-log--writing
@@ -526,7 +526,7 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
           (and plan t))
       (pcase-let* ((`(,before ,last-run ,after) split)
                    (harness (plist-get last-run :harness))
-                   (opened (romacs-agent-history-open-run last-run)))
+                   (opened (romacs-agent-log--open-run session last-run)))
         (when (and opened (or (car opened) (cdr opened)))
           (let ((inline-before (and before (null (cdr opened))
                                     (cl-every (lambda (r) (not (romacs-agent-log--renderable-run-p r))) before))))

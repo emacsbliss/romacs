@@ -188,19 +188,12 @@ fn child_scissor(
     )
 }
 
-struct Shadow {
-    layers: u32,
-    offset: f32,
-    opacity: f32,
-}
-
 /// The child draws at full opacity into its own picture or directly into
 /// the root. The completed picture alone receives the lifecycle opacity.
 struct ChildChrome<'a> {
     child: &'a FrameGlyphBuffer,
     offset: (f32, f32),
     radius: f32,
-    shadow: Option<Shadow>,
 }
 
 enum Layer {
@@ -247,28 +240,6 @@ impl ChildChrome<'_> {
             );
         }
         (!light.is_empty()).then_some(Layer::Outline(light))
-    }
-
-    fn drop_shadow(&self, scissor: SurfaceScissor, scale: f32) -> Option<Layer> {
-        // These strips start at the outer edges. Most child clips stop
-        // there too. Keep strips when a fractional edge lets pixels through.
-        let shadow = self.shadow.as_ref()?;
-        let (x, y) = self.offset;
-        let (width, height) = (self.child.width, self.child.height);
-        let bounds = scissor.bounds();
-        if shadow.offset >= 0.0 && bounds.right() <= (x + width) * scale && bounds.bottom() <= (y + height) * scale {
-            return None;
-        }
-        let mut vertices = Vec::new();
-        for layer in (1..=shadow.layers).rev() {
-            let off = px::of(layer) * shadow.offset;
-            let opacity = shadow.opacity * (1.0 - px::of(layer - 1) / px::of(shadow.layers));
-            let shade = Color::new(0.0, 0.0, 0.0, opacity);
-            add_rect(&mut vertices, x + off, y + height, width, off, &shade);
-            add_rect(&mut vertices, x + width, y + off, off, height, &shade);
-            add_rect(&mut vertices, x + width, y + height, off, off, &shade);
-        }
-        Some(Layer::Solid(vertices))
     }
 
     fn rounded(&self, thickness: f32, color: &Color) -> Vec<RoundedRectVertex> {
@@ -319,7 +290,7 @@ impl ChildChrome<'_> {
 impl WgpuRenderer {
     /// Render a child frame as a floating overlay on top of the parent frame.
     ///
-    /// Draws shadow, background fill, and rounded border, then delegates all
+    /// Draws its light, background fill, and rounded border, then delegates all
     /// glyph rendering (text, cursors, images, etc.) to the glyph pass the
     /// root frame draws through (`render_child_content`).
     /// Uses `LoadOp::Load` to composite on top of whatever was rendered before.
@@ -346,10 +317,6 @@ impl WgpuRenderer {
         surface_height: u32,
         cursor_visible: bool,
         corner_radius: f32,
-        shadow_enabled: bool,
-        shadow_layers: u32,
-        shadow_offset: f32,
-        shadow_opacity: f32,
         alpha: f32,
     ) -> Result<(), super::BudgetExceeded> {
         let size = super::SnapshotSize::new(surface_width, surface_height)
@@ -376,10 +343,6 @@ impl WgpuRenderer {
             (glyph_atlas, None),
             cursor_visible,
             corner_radius,
-            shadow_enabled,
-            shadow_layers,
-            shadow_offset,
-            shadow_opacity,
         );
         Ok(())
     }
@@ -398,10 +361,6 @@ impl WgpuRenderer {
         (glyph_atlas, picture): (&mut WgpuGlyphAtlas, Option<&mut GlyphPicture>),
         cursor_visible: bool,
         corner_radius: f32,
-        shadow_enabled: bool,
-        shadow_layers: u32,
-        shadow_offset: f32,
-        shadow_opacity: f32,
     ) {
         let PreparedChildFrame { child, size, composition } = prepared;
         let target = match composition {
@@ -417,11 +376,6 @@ impl WgpuRenderer {
             child,
             offset,
             radius: corner_radius.max(child.layer.radius),
-            shadow: shadow_enabled.then_some(Shadow {
-                layers: shadow_layers,
-                offset: shadow_offset,
-                opacity: shadow_opacity,
-            }),
         };
         let logical = [px::of(size.width()) / self.scale_factor, px::of(size.height()) / self.scale_factor];
         let scissor = child_scissor(clip_in_root, self.scale_factor, size.width(), size.height());
@@ -511,7 +465,7 @@ impl WgpuRenderer {
             child.len(),
         );
         let beyond = [chrome.ground(self.scale_factor), chrome.lighting()];
-        let inside = [chrome.drop_shadow(scissor, self.scale_factor), chrome.background(), chrome.border()];
+        let inside = [chrome.background(), chrome.border()];
         if beyond.iter().chain(&inside).all(Option::is_none) { return; }
         let draw = self.parameters(logical);
         let mut drawing = self.color_drawing(view, wgpu::LoadOp::Load, None);

@@ -193,3 +193,76 @@ fn narrowed_and_indirect_buffers_keep_overlay_range_isolation() {
     vm.eval_source("(overlay-put (make-overlay 50 100 ind) 'face 'bold)").unwrap();
     assert!(!plain_ascii_check(&mut vm, 7..519));
 }
+
+fn glyph_validation_vm(motion: bool) -> (Vm, crate::Value) {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    let insert = if motion {
+        r#"(let ((n 64)) (while (> n 0) (insert (make-string 40 ?λ) "\n") (setq n (1- n))))"#
+    } else {
+        "(insert (make-string 50000 ?λ))"
+    };
+    vm.eval_source(&format!("(progn (setq truncate-lines nil truncate-partial-width-windows nil word-wrap nil
+                                          nobreak-char-display nil glyphless-char-display nil)
+                                    {insert} (goto-char 1))")).unwrap();
+    let window = vm.selected_window_value().unwrap();
+    (vm, window)
+}
+
+/// One read per line, omitting the newlines. No single read reaches a poll.
+fn check_short_lines(vm: &mut Vm, window: crate::Value) -> crate::Result<()> {
+    let spans = (0..64).map(|i| i * 81..i * 81 + 80).collect();
+    let buffer = vm.window(window)?.buffer;
+    vm.checked_reply(buffer, Some(Reply::PositionAt(63 * 81)), Some(std::cell::RefCell::new(spans)), None).map(|_| ())
+}
+
+/// Press C-g partway through validation, after the host has returned its
+/// answer. Neither rejecting the answer nor displaying literal text may
+/// turn a quit into a successful query.
+fn glyph_validation_quit(motion: bool) {
+    let (mut vm, window) = glyph_validation_vm(motion);
+    vm.enter_busy();
+    let (result, polls) = crate::quit::query_polls::press(&vm.quit_signal(), 2, || vm.inside_quit_scope(|vm| {
+        if motion {
+            check_short_lines(vm, window)
+        } else {
+            vm.window_text_kept(window, 0, Some(0..100_000), false, None).map(|_| ())
+        }
+    }));
+    let quit = vm.intern("quit");
+    assert!(result.is_err_and(|e| matches!(vm.rows_fault(e), crate::prim::Fault::Signal(s, _) if s == quit)),
+            "no quit after {polls} polls");
+    assert_eq!(polls, 2);
+}
+
+#[test]
+fn glyph_validation_quits_in_motion() { glyph_validation_quit(true); }
+
+#[test]
+fn glyph_validation_quits_in_shown_text() { glyph_validation_quit(false); }
+
+#[test]
+fn glyph_validation_stops_redisplay_outside_quit_scope() {
+    use romacs_layout_input::cancel;
+    let (mut vm, window) = glyph_validation_vm(true);
+    let result = cancel::with_probe(|| true, || check_short_lines(&mut vm, window));
+    assert_eq!(result.unwrap_err(), cancel::STOPPED);
+}
+
+#[test]
+fn glyph_validation_uses_the_read_buffer_and_refuses_a_detached_host() {
+    let (mut vm, window) = glyph_validation_vm(false);
+    let buffer = vm.window(window).unwrap().buffer;
+    vm.set_layout_host(Some(Box::new(ProjectProbe)));
+    vm.display_apply_layout(&[]).unwrap();
+    // The read buffer starts with λ, the current buffer with a control.
+    vm.eval_source(r#"(progn (set-buffer (get-buffer-create "other")) (insert "\001x"))"#).unwrap();
+    let other = vm.buffer_cell();
+    let span = 0..2;
+    let reads = std::slice::from_ref(&span);
+    assert_eq!(vm.glyph_substitution(other, reads).unwrap(), Some(true));
+    assert_eq!(vm.glyph_substitution(buffer, reads).unwrap(), Some(false));
+    assert_eq!(vm.buffer_cell(), other);
+    vm.set_layout_host(None);
+    assert_eq!(vm.glyph_substitution(buffer, reads).unwrap(), None);
+}

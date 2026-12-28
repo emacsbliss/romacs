@@ -222,7 +222,7 @@ fn a_film_clipped_away_in_a_child_frame_asks_for_no_frame() {
             h.renderer.render_frame_rows(&view, &root, &mut h.atlas, &mut RowCache::default(), mapping_for_scale(&root, W, H, scale), false);
             let clip = RootSurfaceRect::new(left, 10.0, 3.0, 20.0).unwrap();
             let prepared = PreparedChildFrame::new(&child, scale, SnapshotSize::new(W, H).unwrap(), None).unwrap();
-            h.renderer.render_child_frame_prepared(&view, prepared, 20.0, 10.0, clip, (&mut h.atlas, Some(&mut GlyphPicture::default())), false, 0.0, false, 0, 0.0, 0.0);
+            h.renderer.render_child_frame_prepared(&view, prepared, 20.0, 10.0, clip, (&mut h.atlas, Some(&mut GlyphPicture::default())), false, 0.0);
             h.renderer.finish_frame_submission();
             h.renderer.take_play_waits().films
         };
@@ -255,7 +255,7 @@ fn a_child_frame_ticks_with_its_root() {
         let size = SnapshotSize::new(W, H).unwrap();
         let clip = RootSurfaceRect::new(40.0, 30.0, 40.0, 20.0).unwrap();
         let prepared = PreparedChildFrame::new(&child, 1.0, size, None).unwrap();
-        h.renderer.render_child_frame_prepared(&view, prepared, 40.0, 30.0, clip, (&mut h.atlas, Some(picture)), false, 0.0, false, 0, 0.0, 0.0);
+        h.renderer.render_child_frame_prepared(&view, prepared, 40.0, 30.0, clip, (&mut h.atlas, Some(picture)), false, 0.0);
         h.renderer.finish_frame_submission();
         let after = counts();
         (read_tex(&h.renderer, &texture), [0, 1, 2].map(|at| after[at] - before[at]))
@@ -571,7 +571,7 @@ fn a_cursor_on_a_film_of_a_child_frame_is_as_in_the_root() {
     h.renderer.render_frame_rows(&view, &root, &mut h.atlas, &mut RowCache::default(), mapping_for(&root, W, H), false);
     let prepared = PreparedChildFrame::new(&child, 1.0, SnapshotSize::new(W, H).unwrap(), None).unwrap();
     let clip = RootSurfaceRect::new(40.0, 30.0, 40.0, 20.0).unwrap();
-    h.renderer.render_child_frame_prepared(&view, prepared, 40.0, 30.0, clip, (&mut h.atlas, None), true, 0.0, false, 0, 0.0, 0.0);
+    h.renderer.render_child_frame_prepared(&view, prepared, 40.0, 30.0, clip, (&mut h.atlas, None), true, 0.0);
     h.renderer.finish_frame_submission();
     let pixels = read_tex(&h.renderer, &texture);
     let other = (0..20).flat_map(|y| (0..40).map(move |x| (x, y))).find(|&(x, y)| px(&pixels, x + 40, y + 30) != px(&alone, x, y));
