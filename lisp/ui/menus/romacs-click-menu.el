@@ -269,7 +269,9 @@ A `window-scroll-functions' hook."
     (goto-char start)
     (unless (bobp) (romacs-click-menu--edge 'above))
     (forward-line (1- (window-body-height window)))
-    (unless (= (pos-eol) (point-max)) (romacs-click-menu--edge 'below))))
+    ;; A single row has room for one mark.
+    (unless (or (= (pos-eol) (point-max)) (and (= (point) start) (> start (point-min))))
+      (romacs-click-menu--edge 'below))))
 
 (defun romacs-click-menu--at (place width height)
   "Where a menu WIDTH by HEIGHT pixels goes, asked for at PLACE: below and
