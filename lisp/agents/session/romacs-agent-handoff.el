@@ -180,9 +180,10 @@ every sender."
   "Read TRANSCRIPT through HARNESS, keeping the first and latest requests."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
-    (append (and (cdr read)
-                 (when-let* ((first (romacs-agent-history-first-request harness transcript)))
-                   (list first (list :type 'gap :text "earlier turns of this thread left out"))))
+    (append (when-let* ((cut (cdr read))
+                        (prefix (if (integerp cut) (list :path (plist-get transcript :path) :size cut) transcript))
+                        (first (romacs-agent-history-first-request harness prefix)))
+              (list first (list :type 'gap :text "earlier turns of this thread left out")))
             (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
 
 (defun romacs-agent-handoff-thread (session journal-events)

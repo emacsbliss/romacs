@@ -310,26 +310,26 @@ in their order."
 
 ;;; Reading transcripts
 
+(defun romacs-agent-history--logs (imported)
+  (when-let* ((path (plist-get imported :path)) ((file-readable-p path)))
+    (list (cons path (plist-get imported :size)))))
+
 (defun romacs-agent-history-first-request (harness imported)
   "Read forward in IMPORTED for HARNESS's first request, or nil."
-  (let ((path (plist-get imported :path))
-        (size (plist-get imported :size)))
-    (when (file-readable-p path)
-      (if-let* ((decode (romacs-agent-history--get harness :page-events)))
-          (when-let* ((handle (romacs--harness-log-open (list (if size (cons path size) path)) harness)))
-            (unwind-protect
-                (let ((more t) above request)
-                  (while (and more (not request))
-                    (let ((page (apply #'romacs--harness-log-fill handle 'down romacs-agent-history-page)))
-                      (setq more (plist-get page :hole)
-                            request (romacs-agent-history--request (funcall decode (plist-get page :items) above more))
-                            above t)))
-                  request)
-              (romacs--harness-log-close handle)))
-        (let ((end (min (or size (file-attribute-size (file-attributes path)) 0) (* 512 1024))))
-          (romacs-agent-history--request
-           (funcall (romacs-agent-history--get harness :events)
-                    (romacs-agent-transcript-read path 0 end (romacs-agent-history--get harness :keep)))))))))
+  (if-let* ((decode (romacs-agent-history--get harness :page-events)))
+      (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
+        (unwind-protect
+            (cl-loop for above = nil then t
+                     for page = (apply #'romacs--harness-log-fill handle 'down romacs-agent-history-page)
+                     for more = (plist-get page :hole)
+                     thereis (romacs-agent-history--request (funcall decode (plist-get page :items) above more))
+                     while more)
+          (romacs--harness-log-close handle)))
+    (when-let* ((path (plist-get imported :path)) ((file-readable-p path))
+                (end (min (or (plist-get imported :size) (file-attribute-size (file-attributes path)) 0) (* 512 1024))))
+      (romacs-agent-history--request
+       (funcall (romacs-agent-history--get harness :events)
+                (romacs-agent-transcript-read path 0 end (romacs-agent-history--get harness :keep)))))))
 
 (defun romacs-agent-history--called (events)
   "EVENTS but a result whose call is not among them: it shows nothing."
@@ -561,11 +561,11 @@ the first matching input or arrival, even when one prompt has many arrivals."
   "The page above what is drawn of HANDLE's transcript, read by HARNESS's
 history within BUDGET (`romacs-agent-history-page' by default), BELOW
 when the transcript's lines below it are drawn: (EVENTS . MORE), MORE
-whether some of it is unread still."
+the byte offset of the page start in its segment if anything remains."
   (let* ((page (apply #'romacs--harness-log-fill handle 'up (or budget romacs-agent-history-page)))
          (more (plist-get page :hole)))
     (cons (funcall (romacs-agent-history--get harness :page-events) (plist-get page :items) more below)
-          more)))
+          (and more (nth 2 (plist-get page :before))))))
 
 (defun romacs-agent-history-open-logs (harness logs &optional budget)
   "The last page of HARNESS's LOGS (each PATH or (PATH . END), oldest
@@ -593,9 +593,8 @@ HARNESS's history within BUDGET: (EVENTS . HANDLE), HANDLE naming the
 rest of it, for `romacs-agent-history-page' and then
 `romacs--harness-log-close', nil when it was read whole; nil when the file
 is gone."
-  (let ((path (plist-get imported :path)))
-    (when (file-readable-p path)
-      (romacs-agent-history-open-logs harness (list (cons path (plist-get imported :size))) budget))))
+  (when-let* ((logs (romacs-agent-history--logs imported)))
+    (romacs-agent-history-open-logs harness logs budget)))
 
 (defun romacs-agent-history--window (harness imported)
   "The transcript IMPORTED names read whole by HARNESS's history: its last
@@ -617,14 +616,14 @@ CUT), CUT whether earlier turns were left out; nil when the file is gone."
 of it was the harness's before Romacs went on with it), read by HARNESS's
 history: its last `romacs-agent-history-view-bytes', from a prompt on
 where HARNESS reads it whole, its page of that many bytes otherwise.
-Return (EVENTS . CUT), CUT whether earlier turns were left out; nil when
-the file is gone."
+Return (EVENTS . CUT), CUT the start offset of a partial page, t for a
+cut window, nil for a whole file.  Return nil when the file is gone."
   (if (romacs-agent-history-paged-p harness)
-      (when-let* ((read (romacs-agent-history-open-page
-                         harness imported
-                         (list most-positive-fixnum romacs-agent-history-view-bytes romacs-agent-history-view-bytes))))
-        (unwind-protect (cons (car read) (and (cdr read) t))
-          (when (cdr read) (romacs--harness-log-close (cdr read)))))
+      (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
+        (unwind-protect
+            (romacs-agent-history-page harness handle
+                                       (list most-positive-fixnum romacs-agent-history-view-bytes romacs-agent-history-view-bytes))
+          (romacs--harness-log-close handle)))
     (romacs-agent-history--window harness imported)))
 
 (provide 'romacs-agent-history-read)
