@@ -51,10 +51,10 @@
 (defface vc-blame-stripe '((t :inherit hl-line :extend t))
   "Every other stretch of lines from one commit: only a background.")
 
-(defface vc-blame-hot '((t :inherit (bold warning)))
+(defface vc-blame-hot '((t :inherit (bold romacs-layer-glow)))
   "A blame heading's bar and age, for a commit of the last week.")
 
-(defface vc-blame-warm '((t :inherit warning))
+(defface vc-blame-warm '((t :inherit romacs-layer-glow))
   "A blame heading's bar and age, for a commit of the last two months.")
 
 (defface vc-blame-cool '((t :inherit font-lock-comment-face))
