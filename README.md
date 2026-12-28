@@ -21,7 +21,9 @@
 
 Romacs comes with a Chromium-based browser, a mail client, a PDF and EPUB reader, terminals, Org and a board for your coding agents. They all live in one Lisp session. If you don't like how one of them behaves, change its Lisp while it's running or ask an agent to do it.
 
-[![Mozart (Hardstyle Remix) playing on YouTube in the Romacs browser beside a staged Codex chat about rewriting the Linux kernel as a Romacs extension](https://romacs.org/screenshots/mozart-boot.webp)](https://romacs.org/screenshots/mozart-boot.webp)
+[![Romacs with an agent chat asking to rewrite the GC in Haskell, Modern Times playing beside it and "(it's alive)" typed in a buffer below](https://i.ytimg.com/vi/jAW_8jO5s2I/maxresdefault.jpg)](https://youtu.be/jAW_8jO5s2I)
+
+<p align="center"><a href="https://youtu.be/jAW_8jO5s2I">▶ Watch <strong>The Everything Program</strong></a> (2 min)</p>
 
 ## Agents
 
