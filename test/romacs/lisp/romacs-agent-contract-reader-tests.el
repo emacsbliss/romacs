@@ -73,6 +73,8 @@
   (romacs-agent-reader-tests--literal "  /clear"))
 
 (ert-deftest romacs-agent-reader-literal-output ()
+  (romacs-agent-reader-tests--literal "<local-command-stdout>Compacted </local-command-stdout>")
+  (romacs-agent-reader-tests--literal "<local-command-stderr>Failed</local-command-stderr>")
   (romacs-agent-reader-tests--literal "<local-command-stdout>ok</local-command-stdout>"))
 
 (ert-deftest romacs-agent-reader-literal-interruption ()

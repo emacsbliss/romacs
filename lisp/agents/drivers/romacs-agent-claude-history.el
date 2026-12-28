@@ -130,6 +130,24 @@ steers the current turn instead of starting another."
     (or (romacs-agent-claude-history--prompt line text (romacs-agent-transcript-attributed-p send) t)
         (list (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp))))))
 
+(defun romacs-agent-claude-history--output-p (line text)
+  "Whether LINE can be Claude's local command output with body TEXT.
+The output is a child of the command, without a turn of its own.
+Older logs lack rowSource.  Check sends and explicit authors first."
+  (and (string-match-p "\\`[ \t\n]*<local-command-" text)
+       (not (gethash "promptSource" line))
+       (not (gethash "turnAttributionKey" line))
+       (or (not (gethash "rowSource" line))
+           (and (equal (gethash "rowSource" line) "local")
+                (stringp (gethash "parentUuid" line))))))
+
+(defun romacs-agent-claude-history--output (text)
+  "Read the body of one stdout or stderr record from TEXT.
+Return nil for an unknown wrapper so the page counts it as unread."
+  (when (string-match (concat "\\`[ \t\n]*<local-command-\\(stdout\\|stderr\\)>"
+                              "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>[ \t\n]*\\'") text)
+    (list (list :type 'status :text (string-trim (match-string 2 text))))))
+
 (defun romacs-agent-claude-history--user (line turn &optional requests)
   "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics."
   (let* ((content (map-nested-elt line '("message" "content")))
@@ -154,8 +172,8 @@ steers the current turn instead of starting another."
      ((romacs-agent-claude-history--interrupted-p line content text)
       (list (list :type 'done :error t :interrupted t :reason text
                   :duration (romacs-agent-transcript-duration turn stamp))))
-     ((string-match-p "\\`[ \t\n]*<local-command-\\(stdout\\|stderr\\)>\\(?:.\\|\n\\)*</local-command-\\1>[ \t\n]*\\'" text)
-      (or (romacs-agent--claude-injected text nil) (list (list :type 'status :text text))))
+     ((romacs-agent-claude-history--output-p line text)
+      (romacs-agent-claude-history--output text))
      (t (romacs-agent-claude-history--input line text)))))
 
 (defun romacs-agent-claude-history--close-turn (events turn last provisional)

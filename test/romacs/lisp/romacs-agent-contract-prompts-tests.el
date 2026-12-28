@@ -633,6 +633,51 @@
         (romacs-agent-remote--draw-unit session (cdr pair) 'snapshot)))
     (romacs-agent-log-test-page)))
 
+(defun romacs-agent-prompts--output (dir output)
+  "Write Claude's /compact and the local user record it parents with OUTPUT."
+  (let* ((file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :state 'idle :harness 'claude))
+         (wire (romacs-agent-verdict--capture session (romacs-agent-item "/compact" :user t)))
+         (id (gethash "uuid" wire))
+         (command (concat "<command-name>/compact</command-name>\n            "
+                          "<command-message>compact</command-message>\n            <command-args></command-args>")))
+    (romacs-agent-prompts--write
+     file (romacs-agent-prompts--user command "uuid" id "rowSource" "local" "turnAttributionKey" id "promptId" "p")
+     (romacs-agent-prompts--user output "uuid" "out" "rowSource" "local" "parentUuid" id "promptId" "p")
+     (romacs-agent-prompts--user "Next request" "promptSource" "typed"))))
+
+(ert-deftest romacs-agent-contract-prompts-command-output ()
+  (pcase-dolist (`(,body ,expected) '(("<local-command-stdout>Compacted </local-command-stdout>" "Compacted")
+                                     ("<local-command-stderr>Failed</local-command-stderr>" "Failed")
+                                     ("<local-command-other>Unknown</local-command-other>" nil)
+                                     ("<local-command-stdout>Broken</local-command-stderr>" nil)))
+    (let* ((dir (make-temp-file "output" t))
+           (file (romacs-agent-prompts--output dir body))
+           (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (unwind-protect
+          (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file '(8 8192 100000))))
+            (dolist (page (list (romacs-agent-verdict--chat 'claude chat)
+                                (romacs-agent-prompts--released-chat 'claude dir file)))
+              (should (string-search "/compact" page))
+              (should-not (string-search "local-command-" page))
+              (when expected (should (string-search expected page))))
+            (should (equal "Next request" (romacs-agent-transcript-title first)))
+            (should (equal '((:role tool :text "/compact") (:role user :text "Next request"))
+                           (romacs-agent-handoff-items handoff)))
+            (let ((items (romacs-agent-task-read-items task "activity")))
+              (should (equal (and expected (list expected))
+                             (cl-loop for item in items when (equal (plist-get item :title) "status")
+                                      collect (plist-get item :text)))))
+            (should (eq (null expected) (> (hash-table-count romacs-agent--audit-counts) 0))))
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-contract-prompts-output-as-input ()
+  (let* ((body "<local-command-stdout>Compacted </local-command-stdout>")
+         (line (romacs-agent-prompts--user body "rowSource" "local" "parentUuid" "cmd" "uuid" "mine"
+                                          "turnAttributionKey" "mine" "promptSource" "sdk"))
+         (events (romacs-agent-claude-history--events (list line))))
+    (should (equal body (plist-get (romacs-agent-history--request events) :text)))))
+
 (defun romacs-agent-prompts--released-read (harness dir text author title)
   (let ((file (expand-file-name "log" dir)))
     (if (eq harness 'claude)
