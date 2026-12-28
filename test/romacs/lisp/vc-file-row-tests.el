@@ -39,6 +39,17 @@
                      (funcall function file (vc-file-row-tests--drawn start end) start end)))
                  sections files)))))
 
+(ert-deftest vc-file-rows-cut-a-name-that-has-an-ellipsis ()
+  "Its own dots are no sign of where the cut is."
+  (pcase-dolist (`(,dots ,name ,width ,shown)
+                 '(("…" "abcdef…ghijklmnopqrstuvwxyz.el" 15 "abcdef…vwxyz.el")
+                   ("..." "a.b.c.d.e.f.g.h.i.j.k.l.m.el" 12 "a.b...l.m.el")))
+    (let ((truncate-string-ellipsis dots) row)
+      ;; Two columns come before a row, then its icon and status, two each.
+      (vc-file-row-tests--rows (+ width 6) (lambda (_file drawn &rest _) (setq row drawn))
+                               `((:file ,name :status untracked)))
+      (should (equal (substring row 6) shown)))))
+
 (ert-deftest vc-file-rows-escape-control-characters ()
   "A name's line break is drawn escaped, or its row and all after it break."
   (dolist (columns '(30 90))

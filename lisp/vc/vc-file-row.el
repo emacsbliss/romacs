@@ -177,11 +177,8 @@ space: the counts never do."
 (defun vc-file-row--elided (name width)
   "The part of NAME to draw as an ellipsis for it to fit in WIDTH columns,
 \(FROM . TO), its middle, or all where no more fits; nil when it fits."
-  (let* ((dots (truncate-string-ellipsis)) (cut (romacs-truncate-middle name width)))
-    (cond ((equal cut name) nil)
-          ((<= width (string-width dots)) (cons 0 (length name)))
-          (t (let ((from (1- (abs (compare-strings name nil nil cut nil nil)))))
-               (cons from (- (length name) (max 0 (- (length cut) from (length dots))))))))))
+  (when-let* ((part (romacs-truncate-middle-part name width)))
+    (if (<= width (string-width (truncate-string-ellipsis))) (cons 0 (length name)) part)))
 
 (defun vc-file-row--path-cuts (entry width)
   "The parts of ENTRY's path to draw as an ellipsis for it to fit in WIDTH
