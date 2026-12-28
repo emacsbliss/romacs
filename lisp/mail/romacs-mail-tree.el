@@ -112,10 +112,11 @@
          (avail (max 0 (- width clear-w (if (< width 50) 4 6))))
          (min-f (romacs-mail-find-min-badge-width (or (romacs-mail-tree--filter) (romacs-list-rows-filter-text))
                                                   (romacs-mail-tree--only) romacs-mail-tree--query-matches avail))
-         (filter (romacs-mail-tree--header-filter (max min-f (min 32 (- avail 38)))))
-         ;; The first four keys come before the end of a subject and who wrote and when.
+         ;; The first four keys come before the end of a filter or subject and who wrote and when.
          (first (seq-difference (take 4 romacs-mail-tree--header-hints) (and clearable '(romacs-mail-tree-filter))))
          (keep (+ (if clearable 3 0) (string-width (romacs-key-hints first 'romacs-mail-muted))))
+         (beside (- avail keep 36)) ; Less than 20 would cut what narrows for keys that still do not fit.
+         (filter (romacs-mail-tree--header-filter (max min-f (min 32 (- avail 38) (if (< beside 20) 32 beside)))))
          (room (- avail (string-width filter)))
          (lead (romacs-mail-tree--header-title subject narrow parts keys (and romacs-mail-tree--truncated (length rows))
                                                (max (min 36 room) (- room keep))))

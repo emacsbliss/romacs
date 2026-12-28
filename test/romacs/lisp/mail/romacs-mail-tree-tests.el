@@ -119,6 +119,25 @@
           (let ((romacs-mail-tree--truncated t))
             (should (string-search "xxx" (header (make-string 90 ?x))))))))))
 
+(ert-deftest romacs-mail-tree-header-names-its-keys-beside-a-search-or-filter ()
+  "Neither a long filter nor a long search takes the room of the first keys."
+  (with-temp-buffer
+    (romacs-mail-tree-mode)
+    (let ((rows (romacs-mail-tests--tree-rows)) (romacs-mail--conn nil) (text "harbor run failed pull r"))
+      (puthash "subject" (make-string 90 ?x) (aref rows 0))
+      (romacs-mail-tree--take-reply (romacs-agent-rpc-object "thread" 7 "rows" rows) t nil)
+      (save-window-excursion
+        (set-window-buffer nil (current-buffer))
+        (pcase-dolist (`(,romacs-mail-tree--narrowing ,romacs-mail-tree--query ,clear)
+                       `(((,text nil nil) nil "L clear filter") (nil ,text "L unmark") ((,text nil nil) ,text "L clear filter")))
+          (let ((romacs-mail-tree--query-matches (and romacs-mail-tree--query (make-hash-table :test #'equal))))
+            (dolist (width '(114 120 140 177))
+              (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) width)))
+                (let ((line (romacs-mail-tree--header-line)))
+                  (should (<= (string-width line) width))
+                  (dolist (part (list "2 unread" "xx" "harbor run" clear "open message" "reply" "help"))
+                    (should (string-search part line))))))))))))
+
 (ert-deftest romacs-mail-tree-unread-fold-without-room-for-a-graph ()
   "A tiny split must keep the unread count and leave room for the snippet."
   (let* ((rows (romacs-mail-tests--tree-rows))
