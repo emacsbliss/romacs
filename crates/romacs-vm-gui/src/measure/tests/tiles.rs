@@ -251,7 +251,7 @@ fn vertical_motion_in_a_second_buffer_uses_its_own_run() {
 
 /// Keep ASCII and non-ASCII direct reads eligible except for the tile
 /// property. Both a wrapped and a truncated window must use the strip.
-fn greek(truncated: bool, numbers: bool) {
+fn greek(truncated: bool, numbers: bool) -> (Hosted, String, String) {
     let mut h = hosted_with(Some((558, 460)));
     h.eval(r#"(progn (delete-other-windows) (erase-buffer)
         (setq truncate-lines nil truncate-partial-width-windows nil ctl-arrow t nobreak-char-display nil glyphless-char-display nil)
@@ -263,6 +263,7 @@ fn greek(truncated: bool, numbers: bool) {
     let stride = columns(&mut h);
     assert!(stride > 2);
     h.eval(&format!("(progn (forward-line {}) (forward-char 1))", 6 * stride + 1));
+    let at = h.eval("(point)");
     let paint = h.paint();
     assert_eq!(h.eval("(window-start)"), "1");
     assert_eq!(h.eval("(pos-visible-in-window-p (point))"), "t");
@@ -272,6 +273,7 @@ fn greek(truncated: bool, numbers: bool) {
     assert_eq!(pos, here);
     h.eval("(vertical-motion 1)");
     assert_eq!(h.eval("(line-number-at-pos)"), (7 * stride + 1).to_string());
+    (h, at, here)
 }
 
 #[test]
@@ -281,7 +283,11 @@ fn greek_wrapped_strip_position() { greek(false, false); }
 fn greek_truncated_strip_position() { greek(true, false); }
 
 #[test]
-fn greek_strip_position_beside_numbers() { greek(false, true); }
+fn greek_strip_position_beside_numbers() {
+    let (mut h, at, here) = greek(false, true);
+    let _ = super::scaling::count_view(&mut h.vm, h.engine.clone(), true);
+    assert_eq!(h.eval(&format!("(posn-x-y (posn-at-point {at}))")), here);
+}
 
 /// An EOL annotation belongs to the last band, including in the last
 /// column where the newline itself must remain the strip separator.

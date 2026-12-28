@@ -437,7 +437,7 @@ non-nil means return old filename."
   "Change the mode back to Dired."
   (or (eq major-mode 'wdired-mode)
       (error "Not a Wdired buffer"))
-  (let ((inhibit-read-only t))
+  (with-silent-modifications
     (remove-text-properties
      (point-min) (point-max)
      '(front-sticky nil rear-nonsticky nil read-only nil keymap nil)))
@@ -449,7 +449,6 @@ non-nil means return old filename."
     ;; Restore dired hook
     (add-hook 'isearch-mode-hook #'dired-isearch-filenames-setup nil t))
   (use-local-map dired-mode-map)
-  (force-mode-line-update)
   (setq buffer-read-only t)
   (setq major-mode 'dired-mode)
   (dired-sort-set-mode-line)
@@ -461,7 +460,8 @@ non-nil means return old filename."
   (remove-hook 'kill-buffer-hook #'wdired-check-kill-buffer t)
   (remove-hook 'before-change-functions #'wdired--before-change-fn t)
   (remove-hook 'after-change-functions #'wdired--restore-properties t)
-  (remove-function (local 'revert-buffer-function) #'wdired-revert))
+  (remove-function (local 'revert-buffer-function) #'wdired-revert)
+  (run-hooks 'after-change-major-mode-hook))
 
 (defun wdired-abort-changes ()
   "Abort changes and return to `dired-mode'."
@@ -471,11 +471,11 @@ non-nil means return old filename."
     (erase-buffer)
     (insert wdired--old-content)
     (goto-char wdired--old-point))
-  (wdired-change-to-dired-mode)
-  ;; Update markers in `dired-subdir-alist'
+  ;; Update markers in `dired-subdir-alist', before the mode's hook asks.
   (dired-build-subdir-alist)
   (set-buffer-modified-p nil)
   (setq buffer-undo-list nil)
+  (wdired-change-to-dired-mode)
   (message "Changes aborted"))
 
 (defun wdired-finish-edit ()

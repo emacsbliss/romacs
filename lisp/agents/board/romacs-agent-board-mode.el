@@ -321,7 +321,7 @@ ABOVE holds ancestor IDs to guard against cycles."
   (unless (romacs-desktop-view-supersede)
     (setq romacs-agent-board--wanted nil)
     (romacs-agent-board--redraw listing-changed)
-    (romacs-agent-board--skip-heading)
+    (when (romacs-agent-board--skip-heading) (romacs-list-highlight))
     (romacs-agent-board--acknowledge)))
 
 (defun romacs-agent-board-filter ()
@@ -361,9 +361,7 @@ A parent:ID term matches threads directly delegated by session ID."
 
 (defun romacs-agent-board--skip-heading ()
   "Leave point on an entry when a change of view exposes a heading."
-  (when (romacs-agent-board--heading-p (romacs-list-row))
-    (romacs-list-next)
-    (romacs-list-highlight)))
+  (when (romacs-agent-board--heading-p (romacs-list-row)) (romacs-list-next)))
 
 (defun romacs-agent-board-toggle-fold ()
   "Fold this item's project, or show it again; on the row of the finished
@@ -700,12 +698,19 @@ those recorded by others that want it."
       (unless (romacs-desktop-view-refill)
         (romacs-agent-board--start-over)
         (romacs-agent-board--render buffer nil t)
+        (when window
+          (set-window-start window (point-min) t)
+          (unless (and (not (assq window romacs-agent-board--lost))
+                       (romacs-agent-board--stop-p (get-text-property (window-point window) 'romacs-list-row))
+                       (romacs-agent-board--fits-p window))
+            (with-selected-window window
+              (goto-char (point-min))
+              (romacs-agent-board--skip-heading)
+              (romacs-agent-board--show-entry window))
+            (romacs-list-highlight)))
         (romacs-agent-board--catch-up))
       (when window (romacs-agent-board--acknowledge window)))
     (when window
-      (with-selected-window window
-        (romacs-agent-board--skip-heading)
-        (set-window-start window (point-min) t))
       (unless (frame-parameter (window-frame window) 'no-accept-focus)
         (unless (eq (window-frame window) (selected-frame)) (select-frame-set-input-focus (window-frame window)))
         (select-window window)))))

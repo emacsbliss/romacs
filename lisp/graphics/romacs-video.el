@@ -34,11 +34,12 @@
   file)
 
 (defun romacs-video--finish (job result &optional failure)
-  (setf (plist-get job :result) result
-        (plist-get job :error) failure
-        (plist-get job :status) (if failure 'failed 'done))
-  (cond (failure (message "FilmCraft failed: %s" failure))
-        ((stringp result) (message "Saved %s" result)))
+  (unless (eq (plist-get job :status) 'cancelled)
+    (setf (plist-get job :result) result
+          (plist-get job :error) failure
+          (plist-get job :status) (if failure 'failed 'done))
+    (cond (failure (message "FilmCraft failed: %s" failure))
+          ((stringp result) (message "Saved %s" result))))
   (dolist (file (plist-get job :temporary))
     (when (file-exists-p file) (delete-file file)))
   (setf (plist-get job :temporary) nil))
@@ -55,6 +56,14 @@
     (kill-buffer err)))
 
 (defun romacs-video--run (job args success &optional input)
+  "Run FilmCraft with ARGS and INPUT, then call SUCCESS with its output.
+A JOB cancelled between two steps ends here."
+  (if (eq (plist-get job :status) 'cancelled)
+      (romacs-video--finish job nil)
+    (romacs-video--start job args success input))
+  job)
+
+(defun romacs-video--start (job args success input)
   (let ((out (generate-new-buffer " *FilmCraft output*" t))
         (err (generate-new-buffer " *FilmCraft errors*" t))
         proc)
@@ -76,16 +85,22 @@
        (when proc (set-process-sentinel proc #'ignore) (delete-process proc))
        (kill-buffer out)
        (kill-buffer err)
-       (romacs-video--finish job nil (error-message-string failure))))
-    job))
+       (romacs-video--finish job nil (error-message-string failure))))))
 
 (put 'romacs-video--run 'romacs-lint-cost '(process . "starts FilmCraft asynchronously"))
 
-(defun romacs-video--temporary (job)
+(defun romacs-video-cancel (job)
+  "Stop JOB if it still runs, leaving its :status cancelled."
+  (when (eq (plist-get job :status) 'running)
+    (setf (plist-get job :status) 'cancelled)
+    ;; The sentinel removes the buffers and temporary files.
+    (delete-process (plist-get job :process))))
+
+(defun romacs-video--temporary (job &optional suffix)
   ;; FilmCraft resolves media relative to the project directory.
   (let* ((output (plist-get job :output))
          (prefix (expand-file-name ".romacs-video-" (file-name-directory output)))
-         (file (make-temp-file prefix nil (file-name-extension output t))))
+         (file (make-temp-file prefix nil (or suffix (file-name-extension output t)))))
     (push file (plist-get job :temporary))
     file))
 
@@ -132,11 +147,16 @@
         (list :id "timeline.place"
               :params (list :item (aref items count) :track "A1" :seconds 0 :video :false))))
 
-(defun romacs-video--assembly (reply count narrated)
+(defun romacs-video--imported (reply count)
+  "The COUNT media IDs in REPLY, or an error if FilmCraft left one out."
   (let ((items (plist-get reply :items))
         (errors (plist-get reply :errors)))
-    (unless (and (zerop (length errors)) (= (length items) (+ count (if narrated 1 0))))
+    (unless (and (zerop (length errors)) (= (length items) count))
       (error "Incomplete FilmCraft import: %s" (mapconcat #'identity errors ", ")))
+    items))
+
+(defun romacs-video--assembly (reply count narrated)
+  (let ((items (romacs-video--imported reply (+ count (if narrated 1 0)))))
     (if narrated (romacs-video--narrated-cut items count)
       (list (list :id "file.newSequenceFromClip" :params (list :items items))))))
 
