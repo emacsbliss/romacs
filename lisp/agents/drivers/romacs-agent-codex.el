@@ -481,11 +481,14 @@ thread: its rollout, wherever its day put it, compressed or not."
             (romacs-agent-codex-history--files home thread))))
 
 (defun romacs-agent--codex-log-path (session)
-  "Existing Codex rollout JSONL path for SESSION, or nil for a fresh thread."
+  "Existing plain rollout for SESSION, or nil until Codex announces it.
+On resume from an archive the supervisor needs the size of the restored
+prefix. Giving it the future path now would start its cursor at zero."
   (when-let* ((thread (romacs-agent-harness-session session))
-              (home (romacs-agent--home 'codex (romacs-agent-config-dir session))))
-    (when-let* ((source (romacs-agent-codex-history--find home thread)))
-      (romacs-agent-codex-history--plain source))))
+              (home (romacs-agent--home 'codex (romacs-agent-config-dir session)))
+              (source (romacs-agent-codex-history--find home thread))
+              (plain (romacs-agent-codex-history--plain source)))
+    (and (file-regular-p plain) plain)))
 
 (romacs-agent-define-harness 'codex
   :display "Codex" :icon 'codex :t3-driver "codex"

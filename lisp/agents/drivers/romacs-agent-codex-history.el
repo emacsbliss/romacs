@@ -68,10 +68,10 @@ With COMPRESSED, look only for compressed files. Nil ID means all."
   "Count compressed rollouts without opening them."
   (length (romacs-agent-codex-history--rollouts dir nil nil t)))
 
-(defun romacs-agent-codex-history--files (dir id)
-  "The rollouts of ID to copy from DIR. Codex prefers plain files."
-  (or (romacs-agent-codex-history--rollouts dir id)
-      (romacs-agent-codex-history--rollouts dir id nil t)))
+(defun romacs-agent-codex-history--files (dir id &optional day)
+  "The rollouts of ID under DIR, optionally just for DAY. Prefer plain files."
+  (or (romacs-agent-codex-history--rollouts dir id day)
+      (romacs-agent-codex-history--rollouts dir id day t)))
 
 (defun romacs-agent-codex-history--unpack (source)
   "Wait for a private copy of SOURCE. Quit or closing the reader stops the worker."
@@ -133,7 +133,7 @@ With COMPRESSED, look only for compressed files. Nil ID means all."
 Its id tells its day: the others' folders are read only when it is not
 there."
   (let ((day (romacs-agent-codex-history--day id)))
-    (car (or (and day (romacs-agent-codex-history--rollouts dir id day))
+    (car (or (and day (romacs-agent-codex-history--files dir id day))
              (romacs-agent-codex-history--files dir id)))))
 
 (defun romacs-agent-codex-history--prompt (payload)

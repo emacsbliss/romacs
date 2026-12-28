@@ -251,20 +251,19 @@ its first line says so.  Return the position after that line."
       (dolist (event events) (romacs-agent-log-draw session event)))
     (romacs-agent-log--close-stream)))
 
-(defun romacs-agent-log--read-imported (session imported)
+(defun romacs-agent-log-prepare-imported (session imported)
   "Read for SESSION the end of the harness transcript IMPORTED names (:path,
 :size): a page of it where its harness reads it a page at a time
 \=(`romacs-agent-history-open-page'), its unread rest kept to draw above as
 asked; from a prompt on otherwise (`romacs-agent-history-events').
-Return (DRAW . KEPT): DRAW draws what was read into the current chat and
-returns its events, KEPT whether a rest was kept."
+Return (DRAW . REST) without changing the chat. DRAW returns the events
+it draws. REST is nil or (HANDLE . HARNESS). Close HANDLE if discarding it."
   (let* ((path (plist-get imported :path))
          (harness (or (plist-get imported :harness) (romacs-agent-harness session)))
          (paged (romacs-agent-history-paged-p harness))
          (read (if paged (romacs-agent-history-open-page harness imported)
                  (romacs-agent-history-events harness imported)))
-         (kept (and paged (cdr read) t)))
-    (when kept (let ((inhibit-quit t)) (romacs-agent-log--keep-transcript (cdr read) harness)))
+         (handle (and paged (cdr read))))
     (cons (lambda ()
             (if (null read)
                 (romacs-agent-log--line nil 'error (format "%s %s is gone" (romacs-agent-glyph 'denied) (abbreviate-file-name path)) 'romacs-agent-log-denied)
@@ -272,13 +271,23 @@ returns its events, KEPT whether a rest was kept."
                 (romacs-agent-log--note nil (format "earlier turns are in %s" (abbreviate-file-name path))))
               (romacs-agent-log--draw-page session harness (car read)))
             (car read))
-          kept)))
+          (and handle (cons handle harness)))))
+
+(defun romacs-agent-log--take-page (page)
+  "Keep PAGE's handle in the chat, even if its rows draw in a scratch buffer."
+  (when-let* ((rest (cdr page)))
+    (romacs-agent-log--keep-transcript (car rest) (cdr rest)))
+  page)
 
 (defun romacs-agent-log-draw-imported (session imported)
   "Draw the harness transcript IMPORTED names (:path, :size) for SESSION
-at the chat's end, as `romacs-agent-log--read-imported' reads it, the rest
+at the chat's end, as `romacs-agent-log-prepare-imported' reads it, the rest
 drawn above as asked.  Return the events drawn."
-  (pcase-let ((`(,draw . ,kept) (romacs-agent-log--read-imported session imported)))
+  (romacs-agent-log-draw-prepared (romacs-agent-log-prepare-imported session imported)))
+
+(defun romacs-agent-log-draw-prepared (read)
+  "Draw READ, the prepared page from `romacs-agent-log-prepare-imported'."
+  (pcase-let ((`(,draw . ,kept) (romacs-agent-log--take-page read)))
     (when kept
       (setq romacs-agent-log--from 'transcript)
       (romacs-agent-log--writing
@@ -360,18 +369,24 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 
 (defun romacs-agent-log--pop-earlier-segment (session)
   "Draw the newest remaining earlier segment of SESSION above the chat."
-  (let* ((rev (reverse romacs-agent-log--earlier-segments))
+  (let* ((buffer (current-buffer))
+         (plan romacs-agent-log--earlier-segments)
+         (rev (reverse plan))
          (run (car rev))
          (rest (nreverse (cdr rev)))
-         (renderable (romacs-agent-log--renderable-run-p run))
-         (opened (and renderable (romacs-agent-history-open-run run))))
-    (setq romacs-agent-log--earlier-segments rest)
-    (if (not renderable)
-        (romacs-agent-log--draw-above session (and rest 'transcript)
-                                      (lambda () (romacs-agent-log--draw-missing-segment run)))
-      (let* ((harness (plist-get run :harness))
-             (raw (car opened)) (handle (cdr opened))
-             (events (romacs-agent-history-enrich-session-page session raw romacs-agent-log--selections)))
+         (opened (and (romacs-agent-log--renderable-run-p run)
+                      (romacs-agent-history-open-run run)))
+         (handle (cdr opened))
+         (inhibit-quit t))
+    ;; Opening may wait for a worker. Another reader may have consumed
+    ;; this very segment, or a redraw may have installed a new plan.
+    (if (not (and (eq buffer (current-buffer)) (eq session romacs-agent-log--session)
+                  (eq plan romacs-agent-log--earlier-segments) (null romacs-agent-log--transcript)))
+        (romacs-agent-history-close handle)
+      (let ((harness (plist-get run :harness))
+            (events (and opened (romacs-agent-history-enrich-session-page
+                                 session (car opened) romacs-agent-log--selections))))
+        (setq romacs-agent-log--earlier-segments rest)
         (when handle (romacs-agent-log--keep-transcript handle harness))
         (romacs-agent-log--draw-above
          session (and (or handle rest) 'transcript)
@@ -382,6 +397,19 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 (defconst romacs-agent-log--journal-budget '(6 524288 4194304)
   "Rust pager budget `(LINES BYTES SCAN)' for tail-first `journal.jsonl' pages.")
 
+(defun romacs-agent-log--imported-prefix (session imported)
+  "Take IMPORTED before SESSION's first records, or leave it for Earlier.
+A driver that prepares a readable copy may wait. Open that segment on
+its own, outside the atomic journal read and with normal cancellation."
+  (let ((harness (or (plist-get imported :harness) (romacs-agent-harness session))))
+    (if (and (romacs-agent-history-paged-p harness)
+             (romacs-agent-history--get harness :read-path))
+        (let ((path (cons (plist-get imported :path) (plist-get imported :size))))
+          (setq romacs-agent-log--earlier-segments
+                (list (list :kind 'paged :harness harness :paths (list path))))
+          nil)
+      (romacs-agent-log--take-page (romacs-agent-log-prepare-imported session imported)))))
+
 (defun romacs-agent-log--journal-earlier (session handle)
   "Draw one earlier Rust-paged `journal.jsonl' page above the current chat."
   (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
@@ -391,7 +419,7 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
     (unless more (romacs-agent-log--close-handle))
     (let* ((imported (and (not more) (not sqlite-end) (not romacs-agent-log--earlier-segments)
                           (romacs-agent-imported session)))
-           (read (and imported (romacs-agent-log--read-imported session imported)))
+           (read (and imported (romacs-agent-log--imported-prefix session imported)))
            (next-from (cond (more 'transcript)
                             (sqlite-end sqlite-end)
                             ((or (cdr read) romacs-agent-log--earlier-segments) 'transcript))))
@@ -403,42 +431,44 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 
 (defun romacs-agent-log--transcript-earlier (session)
   "Draw the page of SESSION's harness transcript above what the chat shows."
-  ;; One page is atomic: bounded by its budget, so C-g still lands within
-  ;; one page without advancing the hole past rows never drawn.
-  (let ((inhibit-quit t))
-    (cond
-     ((null romacs-agent-log--transcript)
+  (if (null romacs-agent-log--transcript)
       (when romacs-agent-log--earlier-segments
-        (romacs-agent-log--pop-earlier-segment session)))
-     ((eq (cdr romacs-agent-log--transcript) 'journal)
-      (romacs-agent-log--journal-earlier session (car romacs-agent-log--transcript)))
-     (t
-      (pcase-let* ((`(,handle . ,harness) romacs-agent-log--transcript)
-                   (`(,raw-events . ,more) (romacs-agent-history-page harness handle nil t))
-                   (events (romacs-agent-history-enrich-session-page session raw-events romacs-agent-log--selections))
-                   (first-at (romacs-agent-log--first-at))
-                   (late nil) (above nil)
-                   (inline-missing (and (not more) romacs-agent-log--earlier-segments
-                                        (cl-every (lambda (r) (not (romacs-agent-log--renderable-run-p r)))
-                                                  romacs-agent-log--earlier-segments)
-                                        romacs-agent-log--earlier-segments)))
-        (dolist (event events)
-          (let ((at (and (eq (plist-get event :type) 'seam) (plist-get event :at))))
-            (if (and at first-at (romacs-agent-log--at<= first-at at) (romacs-agent-log--find-at at))
-                (push event late)
-              (push event above))))
-        (dolist (event (nreverse late))
-          (when-let* ((pos (romacs-agent-log--find-at (plist-get event :at))))
-            (romacs-agent-log--insert-seam event pos)))
-        (when inline-missing (setq romacs-agent-log--earlier-segments nil))
-        (let ((more-after (or more romacs-agent-log--earlier-segments)))
-          (romacs-agent-log--draw-above
-           session (and more-after 'transcript)
-           (lambda ()
-             (dolist (seg inline-missing) (romacs-agent-log--draw-missing-segment seg))
-             (romacs-agent-log--draw-page session harness (nreverse above)))))
-        (unless more
-          (romacs-agent-log--close-handle)))))))
+        (romacs-agent-log--pop-earlier-segment session))
+    ;; One page is atomic: bounded by its budget, so C-g still lands within
+    ;; one page without advancing the hole past rows never drawn.
+    (let ((inhibit-quit t))
+      (if (eq (cdr romacs-agent-log--transcript) 'journal)
+          (romacs-agent-log--journal-earlier session (car romacs-agent-log--transcript))
+        (romacs-agent-log--previous-page session)))))
+
+(defun romacs-agent-log--previous-page (session)
+  "Read and insert one earlier page of SESSION's open native transcript."
+  (pcase-let* ((`(,handle . ,harness) romacs-agent-log--transcript)
+               (`(,raw-events . ,more) (romacs-agent-history-page harness handle nil t))
+               (events (romacs-agent-history-enrich-session-page session raw-events romacs-agent-log--selections))
+               (first-at (romacs-agent-log--first-at))
+               (late nil) (above nil)
+               (inline-missing (and (not more) romacs-agent-log--earlier-segments
+                                    (cl-every (lambda (r) (not (romacs-agent-log--renderable-run-p r)))
+                                              romacs-agent-log--earlier-segments)
+                                    romacs-agent-log--earlier-segments)))
+    (dolist (event events)
+      (let ((at (and (eq (plist-get event :type) 'seam) (plist-get event :at))))
+        (if (and at first-at (romacs-agent-log--at<= first-at at) (romacs-agent-log--find-at at))
+            (push event late)
+          (push event above))))
+    (dolist (event (nreverse late))
+      (when-let* ((pos (romacs-agent-log--find-at (plist-get event :at))))
+        (romacs-agent-log--insert-seam event pos)))
+    (when inline-missing (setq romacs-agent-log--earlier-segments nil))
+    (let ((more-after (or more romacs-agent-log--earlier-segments)))
+      (romacs-agent-log--draw-above
+       session (and more-after 'transcript)
+       (lambda ()
+         (dolist (seg inline-missing) (romacs-agent-log--draw-missing-segment seg))
+         (romacs-agent-log--draw-page session harness (nreverse above)))))
+    (unless more
+      (romacs-agent-log--close-handle))))
 
 (defun romacs-agent-log--draw-opened-logs (session harness opened &optional more-before)
   "Draw tail page OPENED `(EVENTS . HANDLE)' of HARNESS logs for SESSION,
@@ -538,8 +568,8 @@ shows; reaching their start, an imported session's harness transcript
 above them, as a fill from the start draws it."
   (let* ((from (romacs-agent-tail-start session romacs-agent-log-turns romacs-agent-log-records end))
          (imported (and (null from) (romacs-agent-imported session)))
-         (read (and imported (romacs-agent-log--read-imported session imported))))
-    (romacs-agent-log--draw-above session (if (cdr read) 'transcript from)
+         (read (and imported (romacs-agent-log--imported-prefix session imported))))
+    (romacs-agent-log--draw-above session (if (or (cdr read) romacs-agent-log--earlier-segments) 'transcript from)
                                   (lambda ()
                                     (when read (funcall (car read)))
                                     (romacs-agent-log--replay session from end)))))
