@@ -77,6 +77,29 @@
         (should (= (gethash (list harness "invalid") romacs-agent--audit-counts) 6)))
       (should-not issues))))
 
+(defun romacs-agent-unread--many-names ()
+  (dotimes (i 250)
+    (romacs-agent--unread 'claude (format "kind%d" i)))
+  (dolist (harness '(claude codex agy))
+    (romacs-agent--unread harness "another")
+    (romacs-agent--unread harness nil)))
+
+(ert-deftest romacs-agent-contract-unread-bounded-audit ()
+  (romacs-agent-unread--fixture
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (romacs-agent-unread--many-names)
+      (should (<= (hash-table-count romacs-agent--audit-counts) 200))
+      (should (= (gethash '(claude "overflow") romacs-agent--audit-counts) 57))
+      (should-not issues))))
+
+(ert-deftest romacs-agent-contract-unread-bounded-issues ()
+  (romacs-agent-unread--fixture
+    (romacs-agent-unread--many-names)
+    (should (<= (length issues) 200))
+    (dolist (harness '(claude codex agy))
+      (dolist (name '("invalid" "overflow"))
+        (should (member (list 'unread nil :harness harness :reason name) issues))))))
+
 (ert-deftest romacs-agent-contract-unread-page-evidence ()
   (romacs-agent-unread--fixture
     (with-temp-file codex

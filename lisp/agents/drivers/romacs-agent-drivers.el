@@ -341,7 +341,11 @@ that `require' can locate on `load-path'."
                                                       (not (romacs-agent--uuid-p (downcase part)))))
                                   (if method (split-string reason "/" nil) (list reason))))
                    (substring-no-properties reason) "invalid"))
+         (table (or romacs-agent--audit-counts romacs-agent--unread-seen))
          (key (list harness name)))
+    ;; Reserve invalid and overflow for each of the three harnesses.
+    (unless (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
+      (setq name "overflow" key (list harness name)))
     (if romacs-agent--audit-counts
         (cl-incf (gethash key romacs-agent--audit-counts 0) (or count 1))
       (when (and romacs-agent-unread-function (not (gethash key romacs-agent--unread-seen)))

@@ -346,8 +346,8 @@ in their order."
             (romacs--harness-log-close handle))))
     (error (romacs-agent--unread harness "unreadable"))))
 
-;; Misses oversized unknown records (>4 MiB), system subtypes, blocks in
-;; tool results, Codex content parts and roles, and Agy chunk types.
+;; Misses unknown records >4 MiB, system subtypes, Claude progress, unknown stream events and blocks
+;; beside user text or in tool results, Codex content parts and roles, Agy chunk types and non-object updates.
 (defun romacs-agent-history-audit ()
   "Return (HARNESS REASON COUNT) rows for native histories and Agy journals.
 Read configured instances in batch. Count compressed rollouts unopened."
