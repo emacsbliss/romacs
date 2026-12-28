@@ -187,21 +187,33 @@ every sender."
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
 (declare-function romacs-agent-history-opening "romacs-agent-history-read" (harness imported))
 
-(defun romacs-agent-handoff--transcript (harness transcript)
+(defun romacs-agent-handoff--read-transcript (harness transcript)
   "Read TRANSCRIPT through HARNESS, preserving context and the first request."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
+    (unless read (signal 'romacs-agent-history-unreadable '("Transcript not found")))
     (append (when-let* ((cut (cdr read))
                         (prefix (if (integerp cut) (cons :size (cons cut transcript)) transcript))
                         (opening (romacs-agent-history-opening harness prefix)))
               (append opening '((:type gap :text "earlier turns of this thread left out"))))
             (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
 
+(defun romacs-agent-handoff--transcript (harness transcript &optional later)
+  "Read TRANSCRIPT, tolerating a gap only if LATER has a readable turn."
+  (let ((read (romacs-agent-history-read-segment
+               harness #'romacs-agent-handoff--read-transcript harness transcript)))
+    (if (and (romacs-agent-history-failure-p read)
+             (cl-some (lambda (item) (memq (plist-get item :role) '(user assistant)))
+                      (romacs-agent-handoff-items later)))
+        (car (romacs-agent-history-gap read 'gap))
+      (romacs-agent-history-require read))))
+
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then
 JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
   (append (when-let* ((imported (romacs-agent-imported session)))
-            (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session)) imported))
+            (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session))
+                                              imported journal-events))
           journal-events))
 
 (defun romacs-agent-handoff-conversation (events &optional session)
@@ -253,10 +265,7 @@ For a journal, SESSION supplies any imported history before the first turn."
                      (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)
                                                       (romacs-agent-cwd session)))))
          (logged (and path (not (eql end 0))
-                      (condition-case nil
-                          (romacs-agent-handoff--transcript harness (list :path path :size end :session session))
-                        (romacs-agent-history-unreadable
-                         (list (romacs-agent-history-gap harness 'gap))))))
+                      (romacs-agent-handoff--transcript harness (list :path path :size end :session session))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 

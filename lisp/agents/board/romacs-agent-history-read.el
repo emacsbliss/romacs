@@ -126,39 +126,40 @@ Read configured instances in batch, including compressed rollouts."
   (let ((read (romacs-agent-history--get harness :read-path)) files)
     (pcase-dolist (`(,path . ,end) sources)
       (let ((file (if read (funcall read path) path)))
-        (when (and read end (> end (or (file-attribute-size (file-attributes file)) 0)))
+        (when (and read end (> end (file-attribute-size (romacs-agent-history-attributes path file))))
           (signal 'romacs-agent-history-unreadable '("History is shorter than its recorded end")))
         (push (cons file (if limit (min limit (or end limit)) end)) files)))
-    (romacs--harness-log-open (nreverse files) harness)))
+    (setq files (nreverse files))
+    (condition-case err
+        (romacs--harness-log-open files harness)
+      (error
+       (cond ((cl-loop for (file) in files for (source) in sources
+                       thereis (and (not (equal file source)) (not (file-exists-p file))))
+              (signal 'romacs-agent-history-evicted (list (error-message-string err))))
+             (read (signal 'romacs-agent-history-unreadable (list (error-message-string err))))
+             ((cl-some (lambda (entry) (not (file-exists-p (car entry)))) sources) nil)
+             (t (signal (car err) (cdr err))))))))
 
 (defun romacs-agent-history-log-open (harness logs &optional limit)
   "Open HARNESS's LOGS for paging, optionally searching only LIMIT bytes.
 The writable name identifies a rollout. At open its driver prefers the
 plain file, else reads a private decoded copy. A named end counts decoded
 bytes in either form, zero means no prefix, and a shorter file cannot
-prove that boundary. Retry an open only when the source changed form."
+prove that boundary. Retry once for a changed form or eviction."
   (let ((sources (romacs-agent-history--source-logs harness logs)))
     (condition-case err
         (romacs-agent-history--open-files harness sources limit)
       (error
        (let ((now (romacs-agent-history--source-logs harness logs)))
-         (cond ((not (equal now sources)) (romacs-agent-history--open-files harness now limit))
-               ((eq (car err) 'romacs-agent-history-unreadable) (signal (car err) (cdr err)))
-               ((cl-some (lambda (src) (not (equal (car src) (romacs-agent-history-log-key harness (car src)))))
-                         sources)
-                (user-error "Compressed history unavailable, try opening it again"))
-               (t (signal (car err) (cdr err)))))))))
-
-(defun romacs-agent-history-gap (harness &optional kind)
-  "Count an unreadable HARNESS segment and return a visible gap of KIND."
-  (romacs-agent--unread harness "unreadable")
-  (list :type (or kind 'status) :text "Gap in history: unreadable log"))
+         (if (or (not (equal now sources)) (eq (car err) 'romacs-agent-history-evicted))
+             (romacs-agent-history--open-files harness now limit)
+           (signal (car err) (cdr err))))))))
 
 (defun romacs-agent-history--logs (harness imported)
   "Native logs of HARNESS for IMPORTED, with their recorded byte ends."
   (when-let* ((source (plist-get imported :path))
               (path (romacs-agent-history-path harness source))
-              ((file-readable-p path)))
+              ((or (file-readable-p path) (> (or (plist-get imported :size) 0) 0))))
     (list (cons path (plist-get imported :size)))))
 
 (defun romacs-agent-history-opening (harness imported)
@@ -511,13 +512,12 @@ when read whole."
     (list nil)))
 
 (cl-defun romacs-agent-history-open-run (run &key budget session selections)
-  "Open a `paged' segment RUN and return `(EVENTS . HANDLE)'."
+  "Open a paged RUN, returning (EVENTS . HANDLE) or a segment failure."
   (when (eq (plist-get run :kind) 'paged)
-    (condition-case err
-        (romacs-agent-history-open-logs (plist-get run :harness) (plist-get run :paths)
-                                       :budget budget :session session :selections selections)
-      (user-error (signal (car err) (cdr err)))
-      (error nil))))
+    (let ((harness (plist-get run :harness)))
+      (romacs-agent-history-read-segment
+       harness #'romacs-agent-history-open-logs harness (plist-get run :paths)
+       :budget budget :session session :selections selections))))
 
 (defun romacs-agent-history-open-page (harness imported &optional budget)
   "The last page of the transcript IMPORTED names (:path, and :size, how

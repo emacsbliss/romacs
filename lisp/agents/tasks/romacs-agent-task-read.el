@@ -123,7 +123,8 @@ shows nothing yet: an older one is never taken for the current."
               (file (romacs-agent-history-path harness (if (consp newest) (car newest) newest)))
               (attrs (file-attributes file))
               ((< 0 (file-attribute-size attrs)))
-              (read (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget) :session session)))
+              (read (romacs-agent-history-gap
+                     (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget) :session session))))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
     (when-let* ((page (car read))
                 (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) page)))

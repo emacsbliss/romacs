@@ -354,7 +354,14 @@ THEN receives the outcome."
 (defun romacs-agent-renew--read (session then fail)
   "Call THEN with SESSION's compaction summary, brief items and whether a
 prior renewal was found.  Call FAIL with why if the read failed.
-A worker VM reads the records to where they end now."
+Clearing carries nothing forward and needs no transcript."
+  (let ((token (romacs-agent-renew--holder session)))
+    (if (and token (plist-get (romacs-agent-renewal-target token) :clear))
+        (funcall then nil nil)
+      (romacs-agent-renew--read-worker session then fail))))
+
+(defun romacs-agent-renew--read-worker (session then fail)
+  "Read SESSION through its current end in a worker and call THEN or FAIL."
   (let ((future (condition-case err
                     (isolate-spawn 'romacs-agent-renew--thread (romacs-agent-dir session) (romacs-agent--journal-end session)
                                    :name "romacs-agent renew"
@@ -372,13 +379,30 @@ A worker VM reads the records to where they end now."
        (lambda (done)
          ;; Its own worker, done with: let go, answered or not.
          (when-let* ((worker (ignore-errors (isolate-future-isolate done)))) (ignore-errors (isolate-retire worker)))
-         (pcase (condition-case err (cons 'read (isolate-await done))
-                  (error (cons 'failed (error-message-string err))))
-           (`(read ,summary ,items ,renewed) (funcall then summary items renewed))
-           (`(failed . ,why) (funcall fail why))
-           (other (funcall fail (format "the worker answered %S" other)))))))))
+         (let ((answer (condition-case err (isolate-await done)
+                         (error (list :failed (error-message-string err))))))
+           (when (eq (car-safe answer) :unread)
+             (dolist (entry (cadr answer))
+               (romacs-agent--unread (car entry) "unreadable" (cdr entry)))
+             (setq answer (cddr answer)))
+           (pcase answer
+             (`(:failed ,why) (funcall fail why))
+             (`(,summary ,items ,renewed) (funcall then summary items renewed))
+             (other (funcall fail (format "the worker answered %S" other))))))))))
 
 (defun romacs-agent-renew--thread (dir end)
+  "Read DIR through END and return any unread segments for the main VM."
+  (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+         (result (condition-case err (romacs-agent-renew--history dir end)
+                   ((romacs-agent-history-unreadable file-error)
+                    (list :failed (concat (error-message-string err) ". The conversation is unchanged")))))
+         failures)
+    (maphash (lambda (key count)
+               (when (equal (cadr key) "unreadable") (push (cons (car key) count) failures)))
+             romacs-agent--audit-counts)
+    (if failures (cons :unread (cons failures result)) result)))
+
+(defun romacs-agent-renew--history (dir end)
   "In a worker VM, return (SUMMARY ITEMS RENEWED) through DIR's END."
   (let* ((load-path load-path)
          (romacs-agent--sessions (make-hash-table :test #'equal))

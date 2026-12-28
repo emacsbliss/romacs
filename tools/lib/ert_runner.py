@@ -71,7 +71,7 @@ MAIL_SETTING = 'ROMACS_MAIL_PROGRAM'
 CLEAR_SOCKETS = '--clear-sockets'
 CLEARING_SUITES = frozenset(('romacs-agent-marks-reap-tests.el',))
 COMPANION_SUITES = {program: frozenset(f'romacs-agent-{name}-tests.el' for name in names) for program, names in (
-    (AGENT_HOST, ('compressed', 'contract-unread', 'dead-host', 'dead-peer', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
+    (AGENT_HOST, ('compressed', 'compressed-read', 'contract-unread', 'dead-host', 'dead-peer', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
     ('romacs-mcp', ('dead-host', 'dead-peer', 'launch', 'refusals', 'relay', 'results')))}
 COMPANION_SUITES[MAIL] = frozenset(('romacs-agent-mail-tests.el', *(
     f'romacs-mail-{name}-tests.el' for name in ('cut', 'e2e', 'identity', 'place', 'place-window', 'search-field', 'seen', 'show'))))

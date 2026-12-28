@@ -71,7 +71,7 @@ an imported session's own turns know better."
            (let (read)
              (unwind-protect
                  (progn
-                   (setq read (romacs-agent-log-prepare-imported session (list :path path)))
+                   (setq read (romacs-agent-log-prepare-imported session (list :path path) t))
                    ;; Even a forced refresh installs a fresh stamp. Discard
                    ;; a read superseded while the worker was running.
                    (when (and (eq buffer (current-buffer)) (eq session romacs-agent-log--session)

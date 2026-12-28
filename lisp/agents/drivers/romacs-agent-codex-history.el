@@ -121,7 +121,9 @@ With COMPRESSED, look only for compressed files."
       (condition-case err
           (let ((copy (romacs-agent-codex-history--unpack source)))
             (if (file-exists-p plain) plain copy))
-        (error (if (file-exists-p plain) plain (signal (car err) (cdr err))))))))
+        (error (cond ((file-exists-p plain) plain)
+                     ((eq (car err) 'romacs-agent-history-unreadable) (signal (car err) (cdr err)))
+                     (t (signal 'romacs-agent-history-unreadable (list (error-message-string err))))))))))
 
 (defun romacs-agent-codex-history--day (id)
   "The folder of the day thread ID, a version 7 UUID, was made; else nil."

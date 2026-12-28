@@ -5,6 +5,7 @@
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
   (require 'romacs-agent-test-state)
+  (require 'romacs-agent-test-rollout)
   (require 'romacs-agent-test-stored))
 (require 'romacs-agent)
 (require 'romacs-agent-codex)
@@ -12,39 +13,6 @@
 (require 'romacs-agent-handoff)
 (require 'romacs-agent-task-read)
 (require 'romacs-agent-service-history)
-
-;; A resumed rollout can contain a start with no end. The supervisor must
-;; accept that prefix as history. Two synthetic prompt/reply pairs follow.
-(defconst romacs-agent-compressed--sample
-  (base64-decode-string
-   (concat
-    "KLUv/WBIAaUGAJLLIh5gS5sDgwZjS2SEhEYEHxPJqXR4g6RGiyVQhuApAQ9XcLBUQZibg4+esCfL4P"
-    "To4zreM2VeT42sVqP8hJy4WLqdqdUYwLMlgp6aOnGZVqg5k4AGhJoOFIZhCBSFcbdCuFKmE7EsPayQ"
-    "CVMCJj09EsKWvKaH3+6JFvJ+etxClGM1TaRCRzO4p2bK+xAbAFIzENgF9NRSJNXOQDDOA0OhcoAoi6"
-    "bWYbIQSBB7Wha4TP6mcJQWUSsTVxcnzBAKQuwkgBKWEg6XnLW1VJDpU+lnKJQT")))
-
-(defmacro romacs-agent-compressed--with (&rest body)
-  (declare (indent 0))
-  `(let* ((root (make-temp-file "rollouts" t))
-          (process-environment (copy-sequence process-environment))
-          (file-name-handler-alist nil) ; Write the fixture literally, even with jka-compr loaded.
-          (id "11111111-1111-4111-8111-111111111111")
-          (plain (expand-file-name (concat "sessions/2026/10/01/rollout-x-" id ".jsonl") root))
-          (archive (concat plain ".zst"))
-          (session (romacs-agent--make :id id :harness 'codex :title "Saved" :state 'stopped :cwd "/"
-                                       :config-dir root :harness-session id))
-          chat view)
-     (unwind-protect
-         (progn
-           (setenv "XDG_CACHE_HOME" (expand-file-name "cache" root))
-           (romacs-agent--set-segments session (list (list :harness 'codex :id id :config-dir root)))
-           (make-directory (file-name-directory plain) t)
-           (let ((coding-system-for-write 'no-conversion))
-             (write-region romacs-agent-compressed--sample nil archive nil 'silent))
-           ,@body)
-       (when (buffer-live-p view) (kill-buffer view))
-       (when (buffer-live-p chat) (kill-buffer chat))
-       (delete-directory root t))))
 
 (ert-deftest romacs-agent-compressed-board ()
   "Find and open an external archive, then prefer its resumed plain sibling."
@@ -221,10 +189,11 @@
           (romacs-agent--audit-counts (make-hash-table :test #'equal)))
       ;; A complete zstd frame holding zero bytes.
       (write-region (unibyte-string 40 181 47 253 32 0 1 0 0) nil archive nil 'silent)
-      (should-error (romacs-agent-task-read-events session) :type 'romacs-agent-history-unreadable)
+      (should (string-search "Gap in history" (prin1-to-string (romacs-agent-task-read-events session))))
+      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1))
       (setq chat (romacs-agent-log-chat session))
       (with-current-buffer chat (should (string-search "Gap in history" (buffer-string))))
-      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1)))))
+      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 2)))))
 
 (ert-deftest romacs-agent-compressed-resumed-before-unpack ()
   (romacs-agent-compressed--with
@@ -297,9 +266,7 @@
             (meta (romacs-mcp--object "logPath" plain "logEnd" 9000)))
         (should (string-search "Gap in history" (prin1-to-string (romacs-agent-log--open-run session (car plan)))))
         (cl-letf (((symbol-function 'romacs-agent-handoff--ring) (lambda (_) (list :meta meta))))
-          (let ((items (romacs-agent-handoff-native-items session t)))
-            (should (string-search "Gap in history" (prin1-to-string items)))
-            (should-not (string-search "Last reply" (prin1-to-string items))))
+          (should-error (romacs-agent-handoff-native-items session t) :type 'romacs-agent-history-unreadable)
           (puthash "logEnd" 0 meta)
           (should-not (romacs-agent-handoff-native-items session t)))
         (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 2))))))
@@ -348,7 +315,7 @@
       (let ((coding-system-for-write 'no-conversion))
         (write-region bytes nil archive nil 'silent))
       (should-error (romacs-agent-history-find 'codex root id) :type 'user-error)
-      (should-error (romacs-agent-task-read-events session) :type 'user-error))))
+      (should (string-search "Gap in history" (prin1-to-string (romacs-agent-task-read-events session)))))))
 
 (ert-deftest romacs-agent-compressed-eviction ()
   "A reader holds its snapshot across eviction. The next open rebuilds it."
@@ -374,9 +341,9 @@
     (let ((plan (romacs-agent-history-segment-plan session))
           (missing (expand-file-name "evicted" root)))
       (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack) (lambda (_) missing)))
-        (should-error (romacs-agent-service-history--indexed-runs plan) :type 'user-error)
+        (should (plist-get (car (romacs-agent-service-history--indexed-runs plan)) :gap))
         (should-error (romacs-agent-history-find 'codex root id) :type 'user-error)
-        (should-error (romacs-agent-history-open-run (car plan)) :type 'user-error)))))
+        (should (romacs-agent-history-failure-p (romacs-agent-history-open-run (car plan))))))))
 
 (ert-deftest romacs-agent-compressed-cancel ()
   "A quit or a closed reader stops even a worker waiting for the cache lock."
@@ -637,6 +604,18 @@ sys.stdin.read(1)" cache)))
     (with-current-buffer (romacs-agent-log-chat session)
       (while romacs-agent-log--transcript (romacs-agent-log-earlier))
       (current-buffer))))
+
+(ert-deftest romacs-agent-compressed-damaged-import ()
+  (romacs-agent-compressed--with
+    (with-temp-file archive (insert "corrupt"))
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (setq chat (romacs-agent-compressed--at-import id root archive))
+      (with-current-buffer chat
+        (romacs-agent-log-earlier)
+        (should-not romacs-agent-log--from)
+        (should (string-search "Gap in history" (buffer-string)))
+        (should (string-search "Question 1" (buffer-string)))
+        (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1))))))
 
 (ert-deftest romacs-agent-compressed-missing-prefix ()
   (romacs-agent-compressed--with

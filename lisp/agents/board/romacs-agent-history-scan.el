@@ -193,7 +193,8 @@ A file the harness cannot decode is listed without resume and retried next scan.
 (defun romacs-agent-history--walk (place cache consume &optional reader audit)
   "Rank PLACE once. Pass batches of heads absent from CACHE or cache
 references to CONSUME until it returns nil or READER is superseded.
-Include compressed rollouts without a plain sibling.  AUDIT includes archived sessions."
+Include compressed rollouts without a plain sibling.
+AUDIT includes archived sessions."
   (let ((next (append place (list (if audit 'audit t)))) (more t) batch)
     (unwind-protect
         (while (and next more (romacs-agent-history--current-p reader))
@@ -272,8 +273,9 @@ resumable transcript matches."
   (let ((path (and (funcall (or (plist-get (romacs-agent--driver-of harness) :native-id-p) #'stringp) id)
                    (funcall (romacs-agent-history--get harness :find) (romacs-agent--home harness config-dir) id))))
     (when path
-      (let* ((file (romacs-agent-history-path harness path t))
-             (attributes (romacs-agent-history-attributes path file))
+      (let* ((info (romacs-agent-history-required-file harness path))
+             (file (car info))
+             (attributes (cdr info))
              (size (file-attribute-size attributes))
              (mtime (float-time (file-attribute-modification-time attributes)))
              (romacs-agent-history--descriptions
