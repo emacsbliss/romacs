@@ -19,6 +19,7 @@
 (require 'romacs-agent-transport)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
+(require 'romacs-agent-incoming)
 (require 'romacs-agent-asks)
 (require 'romacs-agent-checkpoint)
 (require 'romacs-agent-status)
@@ -619,10 +620,21 @@ caught up with counts as seen, not news."
                                                          (romacs-agent-harness session))
                                   (plist-get event :models))))))
 
+(defun romacs-agent--journal-input (event)
+  "Recover arrivals for EVENT from before Romacs recorded notices."
+  (if-let* (((not (or (plist-get event :messages) (plist-get event :own) (plist-get event :command))))
+            (text (plist-get event :text)) ((stringp text))
+            (arrivals (if (plist-get event :queued) (when-let* ((note (romacs-agent--notice-of text))) (list note))
+                        (romacs-agent-incoming-of text))))
+      (plist-put event :arrivals arrivals)
+    event))
+
 (defun romacs-agent--apply-record-event (session event &optional next)
-  "Apply EVENT's bookkeeping and return its public event, if any.
-SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
+  "Apply EVENT to SESSION.  NEXT gives a delta its parent."
   (pcase (plist-get event :type)
+    ('input (if-let* ((notice (car (plist-get event :arrivals))))
+                (plist-put event :arrivals (list (cl-list* :full (plist-get event :text) notice)))
+              (if (plist-member event :arrivals) event (romacs-agent--journal-input event))))
     ('record-state (romacs-agent--apply-record-state session (plist-get event :state) (plist-get next :parent)) nil)
     ('stopped (romacs-agent--stop-note session (plist-get event :turn)))
     ('record-status (list :type 'status :text (romacs-agent--format-record-status event)))
@@ -772,7 +784,7 @@ FROM to place END (`romacs-agent--journal-end'), each when given.
 Records in SQLite are read a page of seqs at a time
 \(`romacs-agent--events-page')."
   (let* ((scratch (romacs-agent--scratch session)) (events nil)
-         (romacs-agent-event-functions (list (lambda (_ event) (push event events))))
+         (romacs-agent-event-functions (list (lambda (s e) (push (romacs-agent-reply-author (romacs-agent-harness s) e) events))))
          (fold (lambda (record) (romacs-agent--record-from-disk scratch record))))
     (if (not (romacs-agent-events-p session))
         (romacs-agent--read-journal session fold from end)

@@ -73,15 +73,7 @@ FROM is the seq records begin at, or nil when at the session's start."
                   "seq" upto "epoch" epoch
                   "adapter" (funcall (plist-get ops :adapter) (romacs-agent-harness session)))
          :reset reset
-         :units (and (not reset)
-                     (delq nil (mapcar (lambda (unit)
-                                         (unless (equal (cdr unit) [])
-                                           (let ((object (romacs-agent-rpc-object "seq" (car unit))))
-                                             (if (eq (cdr unit) 'oversize)
-                                                 (progn (puthash "events" [] object) (puthash "oversize" t object))
-                                               (puthash "events" (cdr unit) object))
-                                             object)))
-                                       units))))))
+         :units (unless reset (mapcar #'cdr units)))))
 
 (defun romacs-agent-service-history--units-page (rpc state)
   "Page STATE (:ops :from :cursor :reset :units) into one bounded reply."
@@ -148,10 +140,10 @@ until they are its :limit bytes in all."
           (let ((sent (funcall bounded-fn (nreverse unit) copy)))
             (setq unit nil)
             (unless (equal sent [])
-              (let ((bytes (+ (plist-get state :bytes)
-                              (if (vectorp sent) (string-bytes (json-serialize sent)) 0))))
+              (let* ((object (romacs-agent-service--unit seq (romacs-agent-harness copy) sent))
+                     (bytes (+ (plist-get state :bytes) (string-bytes (json-serialize object)))))
                 (plist-put state :bytes bytes)
-                (plist-put state :units (cons (cons seq sent) (plist-get state :units)))
+                (push (cons seq object) (plist-get state :units))
                 (when (>= bytes (plist-get state :limit))
                   (plist-put state :done t)
                   (plist-put state :stopped seq))))))))))
@@ -226,13 +218,14 @@ called with their units and gives (UNITS . REPORT-FROM), the reply's."
          (error (fail (error-message-string err)))))
      #'fail)))
 
-(defun romacs-agent-service-history--replay-respond (rpc ops session pager start-place from upto after epoch report-from)
-  "Return an async responder replaying PAGER from START-PLACE into a reply."
+(defun romacs-agent-service-history--replay-respond (rpc ops session pager start-place from upto after epoch compose)
+  "Return an async responder replaying PAGER from START-PLACE into a reply.
+COMPOSE is as `romacs-agent-service-history--replay-reply' takes it."
   (lambda (respond)
     (condition-case err
         (romacs-agent-service-history--replay-reply
          rpc ops session (romacs-agent-service-history--paged-records pager start-place)
-         from upto (or after (1- from)) epoch respond (lambda (units) (cons units report-from)))
+         from upto (or after (1- from)) epoch respond compose)
       (error (funcall respond (list 'error -32603 "internal" (error-message-string err)))))))
 
 ;;; SQLite and plain journal backends
@@ -250,13 +243,16 @@ called with their units and gives (UNITS . REPORT-FROM), the reply's."
       (romacs-agent-service-history--replay-respond
        rpc ops session (romacs-agent-events-pager session from)
        (cons (1- from) most-positive-fixnum) from upto after epoch
-       (and (not after) (> from 0) from)))))
+       (lambda (units) (cons units (and (not after) (> from 0) from)))))))
 
 (defun romacs-agent-service-history--journal-range (session journal size upto after turns records)
   "Compute replay bounds for plain JOURNAL (SIZE bytes).
 Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
   (cond
-   ((and after (> (- upto after) romacs-agent-service--catch-up)) 'reset)
+   ((and after (or (> (- upto after) romacs-agent-service--catch-up)
+                   ;; What came before its first record is in no journal.
+                   (< (1+ after) (or (romacs-agent-events--first-seq journal) 1))))
+    'reset)
    (after
     (let* ((from (or (romacs-agent-service-history--turn-start session (+ after 2)) 0))
            (start (or (car (romacs-agent-events--past journal from)) 0)))
@@ -284,7 +280,11 @@ Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
         (`(,from-seq ,start-byte ,report-from)
          (let ((pager (cons (lambda (offset) (romacs-agent--journal-lines journal offset size)) #'ignore)))
            (romacs-agent-service-history--replay-respond
-            rpc ops session pager start-byte from-seq upto after epoch report-from)))))))
+            rpc ops session pager start-byte from-seq upto after epoch
+            (lambda (units)
+              (if (or after report-from (romacs-agent-events-journal-whole-p session))
+                  (cons units report-from)
+                (romacs-agent-service-history--after-logs ops session nil upto units))))))))))
 
 ;;; Ring host and native harness transcript backend
 
@@ -333,32 +333,26 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
       (setq idx (1+ idx)))
     (+ sum off)))
 
-(defun romacs-agent-service-history--pack-events (ops session events base-seq max-seq)
-  "Encode transcript EVENTS as bounded `(SEQ . SENT)' units from BASE-SEQ."
+(defun romacs-agent-service-history--pack-events (ops session harness events base-seq max-seq)
+  "Encode HARNESS transcript EVENTS of SESSION as bounded units from BASE-SEQ."
   (let ((bounded-fn (plist-get ops :bounded)) (units nil) (idx 0) (bytes 0) (stop nil))
     (dolist (event events)
       (unless stop
         (let ((sent (funcall bounded-fn (list event) session)))
           (unless (equal sent [])
             (let* ((seq (min max-seq (+ base-seq idx)))
-                   (add (if (vectorp sent) (string-bytes (json-serialize sent)) 0)))
-              (setq bytes (+ bytes add) idx (1+ idx))
-              (push (cons seq sent) units)
+                   (object (romacs-agent-service--unit seq harness sent)))
+              (setq bytes (+ bytes (string-bytes (json-serialize object))) idx (1+ idx))
+              (push (cons seq object) units)
               (when (>= bytes romacs-agent-service--history-bytes) (setq stop t)))))))
     (nreverse units)))
 
 (defun romacs-agent-service-history--fill-up (handle)
-  "The next page up of HANDLE that has items.
-A record longer than a fill scans gives a page with a hole and no items;
-only HANDLE knows how far into it that read, so it is filled again.
-A record past `romacs-agent-service--transcript-fills' fills ends the
-history of that run."
-  (let ((page nil) (fills 0))
-    (while (progn (setq page (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page)
-                        fills (1+ fills))
-                  (and (plist-get page :hole) (null (plist-get page :items))
-                       (< fills romacs-agent-service--transcript-fills))))
-    page))
+  "Read up from HANDLE until a row, the start, or the per-request bound."
+  (cl-loop repeat romacs-agent-service--transcript-fills
+           for page = (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page)
+           while (and (plist-get page :hole) (null (plist-get page :items)))
+           finally return page))
 
 (defun romacs-agent-service-history--read-run-page (ops session slice below max-seq)
   "Read one tail page from SLICE for SESSION, returning (:units :from :next-end)."
@@ -372,31 +366,29 @@ history of that run."
           (let* ((page (romacs-agent-service-history--fill-up handle))
                  (items (plist-get page :items))
                  (hole (plist-get page :hole))
-                 (first-pos (if items (+ run-start (romacs-agent-service-history--item-offset files (car items))) run-start))
-                 (raw (funcall (romacs-agent-history--get harness :page-events) items hole below))
+                 (first-pos (+ run-start (romacs-agent-service-history--item-offset files (plist-get page :before))))
+                 (raw (if (and hole (null items))
+                          (list '(:type status :text "Gap in history: oversized record or hidden entries"))
+                        (funcall (romacs-agent-history--get harness :page-events) items hole below)))
                  (events (romacs-agent-history-enrich-session-page session raw))
                  (next-end (cond ((and hole (> first-pos 0)) first-pos)
                                  ((> run-start 0) run-start)))
                  (from-seq (and next-end (- next-end romacs-agent-service--transcript-zero)))
                  (base-seq (or from-seq (- first-pos romacs-agent-service--transcript-zero)))
-                 (units (romacs-agent-service-history--pack-events ops session events base-seq max-seq)))
+                 (units (romacs-agent-service-history--pack-events ops session harness events base-seq max-seq)))
             (list :units units :from from-seq :next-end next-end))
         (romacs-agent-history-close handle)))))
 
 (defun romacs-agent-service-history--read-transcript (ops session runs end-byte below max-seq)
   "Read a non-empty transcript page from RUNS ending at END-BYTE."
-  (let ((cursor end-byte) (tries 0) (result (list :units nil :from nil :next-end nil)))
-    (while (< tries romacs-agent-service--transcript-empty-cap)
-      (setq tries (1+ tries))
-      (let ((slice (romacs-agent-service-history--slice-run runs cursor)))
-        (if (not slice)
-            (setq tries romacs-agent-service--transcript-empty-cap)
-          (setq result (romacs-agent-service-history--read-run-page ops session slice below max-seq))
-          (if (or (plist-get result :units) (null (plist-get result :next-end))
-                  (and cursor (>= (plist-get result :next-end) cursor)))
-              (setq tries romacs-agent-service--transcript-empty-cap)
-            (setq cursor (plist-get result :next-end))))))
-    result))
+  (cl-loop repeat romacs-agent-service--transcript-empty-cap
+           for cursor = end-byte then next
+           for slice = (romacs-agent-service-history--slice-run runs cursor)
+           while slice
+           for page = (romacs-agent-service-history--read-run-page ops session slice below max-seq)
+           for next = (plist-get page :next-end)
+           while (and (null (plist-get page :units)) next (or (null cursor) (< next cursor)))
+           finally return page))
 
 (defun romacs-agent-service-history--ring-snapshot (session query respond then)
   "Call THEN with SESSION's ring snapshot QUERY bounds, once its host has
@@ -442,12 +434,17 @@ at the logs' end: where its ring's records begin, by its META, if any."
           ops session runs (and earlier (+ upto romacs-agent-service--transcript-zero 1))
           earlier (if earlier upto -1)))))
 
+(defun romacs-agent-service-history--after-logs (ops session meta upto units)
+  "UNITS, from the first record SESSION's ring of META or its journal
+holds, after the last page of the harness logs before it: (UNITS . FROM)."
+  (let ((page (romacs-agent-service-history--log-page ops session meta upto)))
+    (cons (append (plist-get page :units) units) (plist-get page :from))))
+
 (defun romacs-agent-service-history--latest (units)
   "The last of UNITS, as many as `romacs-agent-service--history-bytes' hold."
   (let ((bytes 0) (kept nil) (left (reverse units)))
     (while (and left (< bytes romacs-agent-service--history-bytes))
-      (let ((sent (cdar left)))
-        (when (vectorp sent) (cl-incf bytes (string-bytes (json-serialize sent)))))
+      (cl-incf bytes (string-bytes (json-serialize (cdar left))))
       (push (pop left) kept))
     kept))
 
@@ -485,8 +482,7 @@ when given, else after the end of SESSION's harness logs."
      (let ((kept (romacs-agent-service-history--latest units)))
        (cond ((length< kept (length units)) (cons kept (caar kept)))
              (after (cons units (1+ after)))
-             (t (let ((page (romacs-agent-service-history--log-page ops session (plist-get snap :meta) upto)))
-                  (cons (append (plist-get page :units) units) (plist-get page :from)))))))))
+             (t (romacs-agent-service-history--after-logs ops session (plist-get snap :meta) upto units)))))))
 
 (defun romacs-agent-service-history--log-reply (rpc ops session meta upto epoch)
   "A reply with SESSION's page of harness logs through UPTO, its ring's META
@@ -539,7 +535,11 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
       (romacs-agent-service-history--transcript rpc ops session upto after records epoch))
      ((and journal (file-readable-p journal) (not (file-directory-p journal))
            ;; Beside a ring host's logs it can be a few late notes, or empty.
+           ;; A harness that keeps no log has its turns here alone, after the
+           ;; logs of those the session switched from: UPTO may be in those.
            (or (romacs-agent-events-journal-whole-p session)
+               (and (not (romacs-agent-history-paged-p (romacs-agent-harness session)))
+                    (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto))
                (not (romacs-agent-history-segment-plan session))))
       (romacs-agent-service-history--journal rpc ops session journal upto after turns records epoch))
      (t

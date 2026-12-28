@@ -122,6 +122,13 @@ its login and its client's instance as it said them."
 
 ;;; Paging
 
+(defun romacs-agent-service--unit (seq harness sent)
+  "One record at SEQ from HARNESS, with bounded events SENT."
+  (let ((unit (romacs-agent-rpc-object "seq" seq "harness" (symbol-name harness))))
+    (if (eq sent 'oversize) (progn (puthash "events" [] unit) (puthash "oversize" t unit))
+      (puthash "events" sent unit))
+    unit))
+
 (defun romacs-agent-service--page-units (units budget &optional started)
   "Take whole JSON UNITS up to BUDGET bytes, in order.
 Take at least one unless the page already STARTED with other units.

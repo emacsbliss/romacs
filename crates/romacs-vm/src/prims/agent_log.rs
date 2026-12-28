@@ -18,7 +18,8 @@ fn agent_log_open(cx, logs: Value; optional harness: Value) {
 // of HANDLE's transcript from its end (DIRECTION `up') or its start
 // (`down'), about LINES lines and BYTES bytes shown and SCAN bytes read, no
 // fill reading past the crate's cap. Return (:items ITEMS :hole MORE
-// :writing W :scanned N :unpaired N :torn N): ITEMS in the file's order,
+// :writing W :scanned N :unpaired N :torn N :before START). START is
+// (nil SEGMENT OFFSET) for resuming up, nil down. ITEMS in file order,
 // each (line SEGMENT OFFSET TEXT), TEXT a log line's JSON; (seam SEGMENT
 // OFFSET KIND), KIND `earlier' or `summarized', before the line at OFFSET
 // (one a later fill tells may sit below lines an earlier page gave);
@@ -176,18 +177,19 @@ fn agent_owner_lock(cx, root: Value, action: Value) {
     cx.agent_owner_lock(root, action)
 }}
 
-// (romacs--agent-transcript-describe PATH SIZE HARNESS): incrementally read up
-// to 1 MiB of Claude/Codex transcript PATH and return (:unreadable BOOL :id ID
-// :cwd CWD :prompt PROMPT).
+// (romacs--agent-transcript-describe PATH SIZE HARNESS &optional START):
+// read one candidate from the first MiB. Return (:id ID :cwd CWD :record
+// JSON :end NEXT-BYTE :scanned BYTES :reason SYMBOL). Identity comes from the first read.
 defsubr! { name = "romacs--agent-transcript-describe", gnu = "romacs:agent-log", effect = Global,
-fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value) {
-    cx.agent_transcript_describe(path, size.0, harness)
+fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value; optional start: Value) {
+    cx.agent_transcript_describe(path, size.0, harness, start)
 }}
 
 // (romacs--agent-transcripts-scan PLACES LIMIT CACHE): scan PLACES (list of
 // (DIR HARNESS PROVIDER CONFIG-DIR) for `claude' and `codex'), up to LIMIT
 // newest transcripts per place. CACHE is a list of (PATH SIZE MTIME) entries
-// already described so unchanged files are not opened. The scan runs on a
+// already described so unchanged files are not opened. Changed entries include
+// the fields of romacs--agent-transcript-describe. The scan runs on a
 // worker while the caller's turn waits parked; C-g gives it up.
 defsubr! { name = "romacs--agent-transcripts-scan", gnu = "romacs:agent-log", effect = Global,
 fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) -> Next {

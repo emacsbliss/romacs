@@ -109,8 +109,8 @@ STRATEGY is `blocked', `file', `text', `indirect', `handler' or `dropped'."
         regenerable left-out)
     (cond
      (blocker (cons 'blocked blocker))
-     ((setq left-out (warm-restart-kept-out-reason)) (cons 'dropped left-out))
      ((string-prefix-p " " (buffer-name)) nil)
+     ((setq left-out (warm-restart-kept-out-reason)) (cons 'dropped left-out))
      (base (cond ((memq (car (with-current-buffer base (warm-restart--classify))) '(file text))
                   (cons 'indirect (format "indirect buffer of %s" (buffer-name base))))
                  ((and (not (with-current-buffer base (warm-restart-kept-out-reason))) (warm-restart--text-at-risk-p))
@@ -365,6 +365,41 @@ aside (`warm-restart--while-live')."
 \(`warm-restart-unsaved-p'), or a file's whose file is gone
 \(`warm-restart--file-gone-p')."
   (or (warm-restart-unsaved-p) (warm-restart--file-gone-p)))
+
+(defun warm-restart--secret-spans ()
+  "The ranges that would be starred, independent of display properties."
+  (save-restriction
+    (widen)
+    (let ((end (point-min)) start spans char-property-alias-alist default-text-properties)
+      (while (setq start (romacs-secret-in end (point-max)))
+        (setq end (or (text-property-any start (point-max) 'romacs-secret nil) (point-max)))
+        (push (cons start end) spans))
+      spans)))
+
+(defun warm-restart--text-loss (strategy)
+  "What STRATEGY loses of the current buffer's unsaved text, or nil.
+Ask once for shared text, through the base when it reports the risk.
+A handler carries its own data, not the text of the view."
+  (let* ((base (buffer-base-buffer))
+         (shared (and base (eq strategy 'dropped)
+                      (not (string-prefix-p " " (buffer-name base)))
+                      (with-current-buffer base (warm-restart--text-at-risk-p))))
+         (source (warm-restart--contents))
+         (spans (and (memq strategy '(file text))
+                     (with-current-buffer source (warm-restart--secret-spans)))))
+    (when (and (not shared) (or spans (eq strategy 'dropped)) (warm-restart--text-at-risk-p))
+      (list :name (buffer-name) :buffer (current-buffer)
+            :reason (if spans "unsaved secrets replaced by *" "unsaved text left out")
+            :tick (buffer-chars-modified-tick source) :spans spans))))
+
+(defun warm-restart--losses (plan approved)
+  "Text PLAN would lose without approval for this buffer and this edit."
+  (cl-loop for entry in (plist-get plan :buffers)
+           for loss = (warm-restart--while-live
+                       (plist-get entry :buffer)
+                       (lambda (buffer)
+                         (with-current-buffer buffer (warm-restart--text-loss (plist-get entry :strategy)))))
+           when (and loss (not (member loss approved))) collect loss))
 
 (defun warm-restart--failure (condition)
   "CONDITION as an image or a refusal may name it: its kind's message,

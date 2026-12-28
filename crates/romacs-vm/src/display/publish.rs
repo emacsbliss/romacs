@@ -381,11 +381,12 @@ impl Vm {
             Some(segments) => { self.display_state.segments.insert(id, segments); }
             None => { self.display_state.segments.remove(&id); }
         }
-        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, strips, blocks, films, marks, region: _ } = shown;
+        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, indicators, wrap_flips, prefixes, strips, blocks, films, marks, region: _ } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
-        let chrome = self.text_chrome(window, &table, range.start, at_zv)?;
+        let mut chrome = self.text_chrome(window, &table, range.start, at_zv)?;
+        chrome.indicators.rows = indicators;
         let snapshot = WindowSnapshot {
             bidi,
             id, width, height, start_byte, point_byte,

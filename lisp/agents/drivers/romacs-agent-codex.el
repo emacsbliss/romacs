@@ -23,6 +23,7 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-codex-history)
+(require 'romacs-agent-codex-markup)
 (require 'romacs-agent-codex-models)
 (require 'romacs-agent-codex-title)
 (require 'romacs-agent-codex-decode)
@@ -328,7 +329,7 @@ left to (`romacs-agent--codex-owed-turns')."
 
 (defun romacs-agent--codex-owed-turns (session)
   "The messages SESSION's harness is owed as turns of their own (missed
-steers): each (TEXT IMAGES MESSAGES), oldest first."
+steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
   (cl-loop for owed in (plist-get (romacs-agent-driver-state session) :owed)
            when (eq (car owed) :turn) collect (cddr owed)))
 
@@ -426,6 +427,16 @@ steers): each (TEXT IMAGES MESSAGES), oldest first."
                       (unless (romacs-agent--codex-other-thread-p own method params)
                         (romacs-agent--codex-notification-context session method params))))))))
 
+(defun romacs-agent--codex-feedback (session category text logs)
+  "Build a Codex feedback upload for SESSION with CATEGORY, TEXT and optional LOGS."
+  (let ((thread (romacs-agent-harness-session session)))
+    (unless (and thread (equal thread (plist-get (romacs-agent-driver-state session) :thread)))
+      (user-error "Resume this Codex thread before sending feedback"))
+    (romacs-agent-driver-rpc-request
+     "feedback/upload" (romacs-agent-request-id session)
+     (romacs-mcp--object "threadId" thread "classification" category "reason" text
+                         "includeLogs" (if logs t :false)))))
+
 ;;; Account usage
 
 (defun romacs-agent--codex-usage-timeout (session id)
@@ -494,6 +505,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :renew #'ignore
   :manual-renew-only t
   :credentials-stamp #'romacs-agent--codex-credentials-stamp
+  :feedback #'romacs-agent--codex-feedback
   :usage-request #'romacs-agent--codex-usage-request
   :select #'romacs-agent--codex-select
   :skills-probe #'romacs-agent--codex-skills-probe
@@ -511,6 +523,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :held-messages #'romacs-agent--codex-held-messages
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event
+  :reply-text #'romacs-agent-codex-markup
   :decode #'romacs-agent--codex-decode
   :decode-context #'romacs-agent--codex-decode-context
   :native-id-p #'romacs-agent--uuid-p

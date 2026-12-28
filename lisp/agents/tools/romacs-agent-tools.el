@@ -177,8 +177,9 @@ known: a harness not asked yet in this run is asked in the background."
                           (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session)))
                           (romacs-agent-mark id 'wake nil)))
      :failed (and session (lambda (why)
-                            (romacs-agent-tools--deliver session (format "Romacs restart did not start, this session goes on: %s" why)
-                                                         #'ignore))))
+                            (romacs-agent-tools--deliver
+                             session (propertize (format "Romacs restart did not start, this session goes on: %s" why)
+                                                 'romacs-agent-notice (list :from "Romacs" :state "failed" :text (concat "It did not restart: " why))) #'ignore))))
     (let ((state (warm-restart-request-state)))
       (romacs-mcp--object
        "status" (symbol-name (plist-get state :status))
@@ -220,8 +221,9 @@ record before it starts or when it is refused."
   "Which build this process runs, for the restarted sessions' message."
   (let* ((root (getenv "ROMACS_RUNTIME_ROOT"))
          (label (and root (romacs-build-label root))))
-    (if label (format "Romacs restarted into %s (%s)" label root)
-      (format "Romacs restarted into the build at %s" (or root invocation-directory)))))
+    (propertize (if label (format "Romacs restarted into %s (%s)" label root)
+                  (format "Romacs restarted into the build at %s" (or root invocation-directory)))
+                'romacs-agent-notice (list :from "Romacs" :state "restarted" :text (format "Running %s." (or label root invocation-directory))))))
 
 (defun romacs-agent-tools--restart-wakes ()
   "After a restart: tell each session that asked for it, once.  One whose

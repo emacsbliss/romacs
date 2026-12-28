@@ -1,6 +1,7 @@
 //! The display replacement shared by the iterator and point adjustment.
-use super::{R, Replacement, Syms};
+use super::{Fault, R, Replacement, Syms, View};
 use crate::Value;
+use crate::fringe::Indicator;
 use crate::prim::Leaf;
 
 impl Leaf<'_> {
@@ -10,14 +11,14 @@ impl Leaf<'_> {
         if spec == Value::NIL { return false; }
         if self.vm.str_view(spec).is_some() { return true; }
         let syms = Syms::new(self);
-        self.display_spec(&syms, spec, false, false).is_ok_and(|r| r.is_some())
+        self.display_spec(&syms, spec, None).is_ok_and(|r| r.is_some())
     }
 
-    pub(super) fn display_spec(&mut self, s: &Syms, spec: Value, in_string: bool, nested: bool) -> R<Option<Replacement>> {
+    pub(super) fn display_spec(&mut self, s: &Syms, spec: Value, overlay: Option<&View>) -> R<Option<Replacement>> {
         let mut spec = spec;
-        let mut eval = true;
+        let mut conditions = true;
         if let Some((head, tail)) = self.pair(spec) && head == s.disable_eval {
-            eval = false;
+            conditions = false;
             spec = self.pair(tail).map_or(Value::NIL, |(first, _)| first);
         }
         let simple = |leaf: &Leaf<'_>, head: Value| {
@@ -33,35 +34,55 @@ impl Leaf<'_> {
         let mut slice = Value::NIL;
         for item in items {
             if let Some((head, tail)) = self.pair(item) && head == s.slice { slice = tail; }
-            if let Some(r) = self.single_display_spec(s, item, eval, nested)? {
-                if found.is_none() { found = Some(r); }
-                if in_string { break; }
+            let Some(r) = self.single_display_spec(s, item, conditions, overlay.is_some())? else { continue };
+            if let Some(view) = overlay {
+                // Keep the placeholder out of the text even when the
+                // requested side has no room and no alternative follows.
+                if let Replacement::Indicator(indicator) = r && !self.indicator_fits(view, indicator)? {
+                    found.get_or_insert(r);
+                    continue;
+                }
+                found = Some(r);
+                break;
             }
+            found.get_or_insert(r);
         }
         Ok(found.map(|r| match r { Replacement::Image(spec, text_area, _) => Replacement::Image(spec, text_area, slice), r => r }))
     }
 
-    /// A spec we cannot interpret leaves its text to the iterator. It
-    /// must not refuse the window's other replacements.
-    fn single_display_spec(&mut self, s: &Syms, spec: Value, eval: bool, nested: bool) -> R<Option<Replacement>> {
+    fn indicator_fits(&self, view: &View, indicator: Indicator) -> R<bool> {
+        Ok(match indicator {
+            Indicator::Fringe { right, .. } => self.vm.window_fringe_widths(view.window).map_err(Fault::Error)?[usize::from(right)] > 0,
+            Indicator::Margin { right, .. } => [view.left_margin, view.right_margin][usize::from(right)] > 0,
+        })
+    }
+
+    /// A leaf cannot invoke Lisp. For unknown conditions only accept a
+    /// side indicator on an overlay string. Never hide buffer text or
+    /// choose an inline replacement on the strength of an unevaluated form.
+    fn single_display_spec(&mut self, s: &Syms, spec: Value, conditions: bool, overlay: bool) -> R<Option<Replacement>> {
         let mut spec = spec;
+        let mut conditional = false;
         if let Some((head, rest)) = self.pair(spec) && head == s.when {
             let Some((form, value)) = self.pair(rest) else { return Ok(None) };
-            let form = if eval { form } else { Value::NIL };
-            if form != Value::TRUE { return Ok(None); }
+            if !conditions || form == Value::NIL { return Ok(None); }
+            conditional = form != Value::TRUE;
+            if conditional && !overlay { return Ok(None); }
             spec = value;
         }
-        if nested { return Ok(None); }
         if let Some((head, rest)) = self.pair(spec) {
             let has_arg = self.pair(rest).is_some();
             if has_arg && [s.height, s.space_width, s.raise].contains(&head) { return Ok(None); }
             if head == s.slice || head == s.min_width { return Ok(None); }
-            if has_arg && (head == s.left_fringe || head == s.right_fringe) { return Ok(Some(Replacement::Nothing)); }
+            if (head == s.left_fringe || head == s.right_fringe) && let Some((bitmap, tail)) = self.pair(rest) {
+                let face = self.pair(tail).map_or(Value::NIL, |p| p.0);
+                return Ok(Some(Replacement::Indicator(Indicator::Fringe { right: head == s.right_fringe, bitmap, face })));
+            }
         }
-        self.display_replacement(s, spec)
+        self.display_replacement(s, spec, conditional)
     }
 
-    fn display_replacement(&mut self, s: &Syms, spec: Value) -> R<Option<Replacement>> {
+    fn display_replacement(&mut self, s: &Syms, spec: Value, side_only: bool) -> R<Option<Replacement>> {
         // `(margin LOCATION)': a nil or absent LOCATION is the text area.
         let (value, location) = match self.pair(spec) {
             Some((head, rest)) if let Some((h, tail)) = self.pair(head) && h == s.margin => {
@@ -73,7 +94,11 @@ impl Leaf<'_> {
             _ => (spec, Value::NIL),
         };
         let text_area = location == Value::NIL;
-        Ok(if self.vm.str_view(value).is_some() { Some(Replacement::String(value, text_area)) }
+        if !text_area && self.vm.str_view(value).is_some() {
+            return Ok(Some(Replacement::Indicator(Indicator::Margin { right: location == s.right_margin, string: value })));
+        }
+        if side_only { return Ok(None); }
+        Ok(if self.vm.str_view(value).is_some() { Some(Replacement::String(value)) }
             else if self.pair(value).is_some_and(|(h, _)| h == s.space) { Some(Replacement::Space(value, text_area)) }
             // valid_image_p, on a window-system frame only: elsewhere the text shows.
             // A live native surface (a model) shows as an image does.

@@ -72,7 +72,9 @@ END where the chat began when they were asked for.")
 
 (defun romacs-agent-remote--draw-unit (session unit &optional source)
   "Draw UNIT from the service.  SOURCE is `live', `snapshot', or nil for history."
-  (let ((seq (gethash "seq" unit)))
+  (let ((seq (gethash "seq" unit))
+        (romacs-agent-log--page-harness (or (and-let* ((name (gethash "harness" unit)) ((stringp name)))
+                                               (intern-soft name)) :unknown)))
     (when (or (not (eq source 'live)) (> seq romacs-agent-log--seq))
       (if (eq (gethash "oversize" unit) t)
           (romacs-agent-log--writing (romacs-agent-log--note nil "a record too large to send"))
