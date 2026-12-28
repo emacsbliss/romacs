@@ -139,6 +139,10 @@ instances) is derived again when it changes.")
       Romacs records the reason either way.
   :request-event (ID REQUEST)   optional: recover the approval event
       shown for a pending REQUEST in a new view;
+  :reply-text (TEXT)   optional: pure projection of a finished reply,
+      never of a delta.  Return nonoverlapping (START END MARKDOWN)
+      replacements in descending order of zero-based character offsets,
+      END exclusive, nil for no changes.  See `romacs-agent-reply-text';
   :decode (DIRECTION OBJECT CONTEXT)   decode a journaled object in
       direction `in' (written to the harness) or `out' (written by it);
   :decode-context (SESSION DIRECTION OBJECT)   optional: read the values
@@ -224,9 +228,8 @@ instances) is derived again when it changes.")
       :rollback's), or nil for its start: kept in the rollback's note, so
       a resume reads it from the fold (`:resume-at' of
       `romacs-agent-driver-state'), never from the records;
-  :owed-turns (SESSION)   optional: the messages SESSION's harness is owed
-      as turns of their own, each (TEXT IMAGES), that its next run would
-      lose (a missed steer's): a renewal sends them to the new one;
+  :owed-turns (SESSION)   optional: missed steers for a renewal to requeue,
+      each (TEXT IMAGES MESSAGES ARRIVALS);
   :renew (SESSION)   present when SESSION can go on in a new conversation
       (romacs-agent-renew.el): the id its next run begins it under, or
       nil when the harness names it as it starts.  A driver may fold
@@ -326,6 +329,26 @@ that `require' can locate on `load-path'."
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
 
+(defun romacs-agent--reply-projector (harness)
+  "Return HARNESS's function for finished replies, if any."
+  (plist-get (cdr (gethash harness romacs-agent--driver-table)) :reply-text))
+
+(defun romacs-agent-reply-author (harness event)
+  "Keep HARNESS with a reply EVENT when collecting history across runs."
+  (if (memq (plist-get event :type) '(delta message-end done)) (cl-list* :harness harness event) event))
+
+(defun romacs-agent-reply-text (harness text)
+  "Return finished reply TEXT from HARNESS as Markdown."
+  (let* ((project (romacs-agent--reply-projector harness))
+         (edits (and project (funcall project text))))
+    (if (not edits) text
+      (let ((end (length text)) parts)
+        (pcase-dolist (`(,from ,to ,markdown) edits)
+          (push (substring text to end) parts)
+          (push markdown parts)
+          (setq end from))
+        (apply #'concat (substring text 0 end) parts)))))
+
 (defun romacs-agent--decode-driver-record (session direction object &optional driver)
   "Decode OBJECT in DIRECTION with SESSION's context: its driver's events,
 nil for a driver without :decode.
@@ -343,10 +366,10 @@ DRIVER, when given, is the driver whose records a probe of SESSION reads."
       (when-let* ((harness (plist-get event :harness)))
         (plist-put event :harness (intern harness))))))
 
-(defun romacs-agent--compaction-events (active &optional notice)
-  "Report whether compaction is ACTIVE, followed by any transcript NOTICE."
+(defun romacs-agent--compaction-events (active &optional completed)
+  "Report whether compaction is ACTIVE and mark its COMPLETED item once."
   (cons (list :type 'handshake :state (list :compaction active))
-        (when notice (list (list :type 'status :text notice)))))
+        (when completed (list (list :type 'compacted)))))
 
 (defun romacs-agent--compact-command-p (text own messages)
   "Whether TEXT asks for compaction, excluding OWN prompts and delivered MESSAGES."

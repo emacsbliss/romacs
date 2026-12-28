@@ -230,7 +230,12 @@ impl Leaf<'_> {
             items.push(self.vm.list_value(&[kind, number(segment as u64)?, number(offset)?, last]));
         }
         let items = self.vm.list_value(&items);
+        let before = match page.before {
+            Some((seg, off)) => self.vm.list_value(&[Value::NIL, number(seg as u64)?, number(off)?]),
+            None => Value::NIL,
+        };
         let fields = [
+            (":before", before),
             (":items", items),
             (":hole", Value::from_bool(more)),
             (":writing", Value::from_bool(page.writing)),
@@ -238,12 +243,7 @@ impl Leaf<'_> {
             (":unpaired", number(page.unpaired as u64)?),
             (":torn", number(page.torn as u64)?),
         ];
-        let mut plist = Vec::with_capacity(fields.len() * 2);
-        for (key, value) in fields {
-            plist.push(self.intern(key));
-            plist.push(value);
-        }
-        Ok(self.vm.list_value(&plist))
+        Ok(self.plist(&fields))
     }
 
     /// Parse an optional Lisp string.
@@ -367,15 +367,26 @@ impl Leaf<'_> {
     }
 
     /// Incrementally describe one Claude/Codex transcript file up to 1 MiB.
-    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value) -> Out {
+    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value, start: Value) -> Out {
         gated()?;
         let path = self.file_name_path(path)?;
         let size = u64::try_from(size.max(0)).unwrap_or(0);
-        let head = transcripts::describe_file(&path, size, self.parse_transcript_harness(harness)?);
-        let id = self.opt_str(head.id.as_deref());
-        let cwd = self.opt_str(head.cwd.as_deref());
-        let prompt = self.opt_str(head.prompt.as_deref());
-        Ok(self.plist(&[(":unreadable", Value::from_bool(head.unreadable)), (":id", id), (":cwd", cwd), (":prompt", prompt)]))
+        let start = if start == Value::NIL { 0 } else {
+            start.as_integer().ok().and_then(|n| u64::try_from(n).ok()).ok_or_else(|| Fault::Wrong("natnump", start))?
+        };
+        let head = transcripts::describe_file(&path, size, self.parse_transcript_harness(harness)?, start);
+        let fields = self.transcript_head(&head)?;
+        Ok(self.plist(&fields))
+    }
+
+    fn transcript_head(&mut self, head: &transcripts::HeadResult) -> Result<[(&'static str, Value); 6]> {
+        Ok([
+            (":id", self.opt_str(head.id.as_deref())),
+            (":cwd", self.opt_str(head.cwd.as_deref())),
+            (":record", self.opt_str(head.record.as_deref())), (":end", number(head.end)?),
+            (":scanned", number(head.scanned)?),
+            (":reason", head.reason.map_or(Value::NIL, |name| self.intern(name))),
+        ])
     }
 
     fn decode_transcript_places(&self, places: Value) -> Result<Vec<TranscriptPlace>> {
@@ -413,14 +424,15 @@ impl Leaf<'_> {
     }
 
     fn encode_scanned_transcript(&mut self, item: &ScannedTranscript) -> Out {
-        let fields = [
-            (":cached", Value::from_bool(item.cached)), (":unreadable", Value::from_bool(item.unreadable)),
+        let mut fields = vec![
+            (":cached", Value::from_bool(item.cached)),
             (":path", self.string(&item.path)), (":size", number(item.size)?),
             (":mtime", self.float(item.mtime)), (":harness", self.intern(item.harness.as_str())),
             (":provider", self.string(&item.provider)), (":config-dir", self.opt_str(item.config_dir.as_deref())),
-            (":id", self.opt_str(item.id.as_deref())), (":cwd", self.opt_str(item.cwd.as_deref())),
-            (":prompt", self.opt_str(item.prompt.as_deref())),
         ];
+        if !item.cached {
+            fields.extend(self.transcript_head(&item.head)?);
+        }
         Ok(self.plist(&fields))
     }
 

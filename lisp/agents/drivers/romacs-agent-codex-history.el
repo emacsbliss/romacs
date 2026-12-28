@@ -45,7 +45,8 @@
        ((or "user_message" "task_complete" "turn_aborted" "token_count") t)
        ("item_completed"
         (let ((type (romacs-agent-codex-history--field object "payload" "item" "type")))
-          (or (equal type "UserMessage") (assoc type romacs-agent-codex-history--tools))))))))
+          (or (member type '("UserMessage" "AgentMessage" "ContextCompaction"))
+              (assoc type romacs-agent-codex-history--tools))))))))
 
 (defun romacs-agent-codex-history--rollouts (dir id &optional day)
   "Return all rollout files for thread ID under DIR, or those of DAY,
@@ -79,7 +80,8 @@ there."
     ("user_message" (romacs-agent--value (gethash "message" payload)))
     ("item_completed"
      (when (equal (romacs-agent-codex-history--field payload "item" "type") "UserMessage")
-       (romacs-agent--text-of (gethash "content" (gethash "item" payload)))))))
+       (let ((content (gethash "content" (gethash "item" payload))))
+         (and (or (stringp content) (vectorp content)) (romacs-agent--text-of content)))))))
 
 (defun romacs-agent-codex-history--input (payload)
   (let ((arguments (gethash "arguments" payload)) (input (gethash "input" payload)))
@@ -110,18 +112,21 @@ there."
 (defun romacs-agent-codex-history--response (type payload message)
   "Events of TYPE and PAYLOAD at MESSAGE, a rollout coordinate or ordinal."
   (pcase type
+    ("ContextCompaction" (list (list :type 'compacted)))
     ("reasoning"
      (when-let* ((parts (romacs-agent-codex-history--summary payload)))
        (list (list :type 'thinking :text (mapconcat #'identity parts "\n\n"))
              (list :type 'message-end))))
-    ("message"
-     (when (equal (gethash "role" payload) "assistant")
+    ((or "message" "AgentMessage")
+     (when (or (equal type "AgentMessage") (equal (gethash "role" payload) "assistant"))
        (let ((id (if (consp message) (format "history:%d:%d" (car message) (cdr message))
                    (format "history:%d" message)))
              (text (romacs-agent--text-of (gethash "content" payload))))
          (unless (string-blank-p text)
-           (list (list :type 'delta :text (concat text "\n") :message id)
-                 (romacs-agent--codex-message-end id payload))))))
+           (if (and (equal type "AgentMessage") (romacs-agent--value (gethash "delivery" payload)))
+               (list (list :type 'status :text text))
+             (list (list :type 'delta :text (concat text "\n") :message id)
+                   (romacs-agent--codex-message-end id payload)))))))
     ((or "function_call" "custom_tool_call")
      (let ((name (gethash "name" payload)))
        (list (list :type 'tool :state 'started :id (gethash "call_id" payload)
@@ -148,8 +153,7 @@ there."
   (when-let* ((prompt (romacs-agent-codex-history--prompt payload)))
     (if-let* ((incoming (romacs-agent-incoming-of prompt)))
         (mapcar (lambda (note) (append (list :type 'arrival :time (romacs-agent-transcript-time stamp)) note)) incoming)
-      (when (romacs-agent-transcript-title prompt)
-        (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp)))))))
+      (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp))))))
 
 (defun romacs-agent-codex-history--tag (event at)
   "Attach transcript coordinate AT to EVENT when AT is non-nil."
@@ -169,17 +173,6 @@ there."
         (when-let* ((value (gethash saved item))) (puthash key value live)))
       (romacs-agent--codex-tool-events id live t nil))))
 
-(defun romacs-agent-codex-history--direct-calls (lines)
-  "IDs drawn by direct calls or their results anywhere on this page of LINES."
-  (let ((ids (make-hash-table :test #'equal)))
-    (pcase-dolist (`(,_ ,_ ,payload ,kind ,type ,_) lines)
-      (when (and (equal kind "response_item")
-                 (member type '("function_call" "function_call_output" "local_shell_call" "custom_tool_call")))
-        (let ((id (or (romacs-agent--value (gethash "call_id" payload))
-                      (and (equal type "local_shell_call") (gethash "id" payload)))))
-          (when (stringp id) (puthash id t ids)))))
-    ids))
-
 (defun romacs-agent-codex-history--unwrap (events payload)
   "Replace an exec wrapper by its represented tool in reversed EVENTS.
 Only consume a complete pair on this page enclosing the same result.
@@ -196,20 +189,25 @@ on another.  Draw both in that case to avoid losing a distinct result."
                          (romacs-agent-codex-history--output (gethash "output" payload))))
          (cons end (cons start rest)))))))
 
-(defun romacs-agent-codex-history--line (entry)
-  "Return (AT LINE PAYLOAD KIND TYPE TIME) for a saved ENTRY."
+(defun romacs-agent-codex-history--line (entry direct)
+  "Normalize ENTRY for projection and index its direct tool ID in DIRECT."
   (let* ((tagged (and (consp entry) (hash-table-p (cdr entry))))
          (line (if tagged (cdr entry) entry))
-         (payload (and (hash-table-p line) (gethash "payload" line))))
-    (if (hash-table-p payload)
-        (list (and tagged (car entry)) line payload (gethash "type" line)
-              (gethash "type" payload) (gethash "timestamp" line))
-      (list nil line nil nil nil nil))))
-
-(defun romacs-agent-codex-history--model (payload previous)
-  "Return the new model in PAYLOAD if it differs from PREVIOUS."
-  (let ((name (gethash "model" payload)))
-    (and (stringp name) (not (equal name previous)) name)))
+         (at (and tagged (car entry)))
+         (payload (and (hash-table-p line) (gethash "payload" line)))
+         (type (romacs-agent-codex-history--field payload "type"))
+         (kind (and (hash-table-p payload) (gethash "type" line)))
+         (time (and kind (gethash "timestamp" line))))
+    (when (and (equal kind "response_item")
+               (member type '("function_call" "function_call_output" "local_shell_call" "custom_tool_call")))
+      (let ((id (or (romacs-agent--value (gethash "call_id" payload))
+                    (and (equal type "local_shell_call") (gethash "id" payload)))))
+        (when (stringp id) (puthash id t direct))))
+    (if-let* (((and (equal kind "event_msg") (equal type "item_completed")))
+              (item (romacs-agent-codex-history--field payload "item" "type"))
+              ((member item '("AgentMessage" "ContextCompaction"))))
+        (list at line (gethash "item" payload) "response_item" item time)
+      (list at line payload kind type time))))
 
 (defun romacs-agent-codex-history--complete (payload at)
   "Return failure flags for a `task_complete' PAYLOAD at AT, or nil."
@@ -226,8 +224,8 @@ on another.  Draw both in that case to avoid losing a distinct result."
   "Read OBJECTS, possibly tagged with (SEGMENT . OFFSET), as chat events.
 ABOVE and BELOW indicate earlier and later pages.  A turn still open
 at the end of the last page closes provisionally."
-  (let* ((lines (mapcar #'romacs-agent-codex-history--line objects))
-         (direct (romacs-agent-codex-history--direct-calls lines))
+  (let* ((direct (make-hash-table :test #'equal))
+         (lines (mapcar (lambda (entry) (romacs-agent-codex-history--line entry direct)) objects))
          (events nil) (turn (and above 'above)) last model completed (messages 0))
     (cl-flet ((close (&optional flags)
                 (when (or (plist-get flags :interrupted) (romacs-agent-codex-history--open-p turn events))
@@ -239,7 +237,7 @@ at the end of the last page closes provisionally."
         (setq last (or time last))
         (pcase kind
           ("turn_context"
-           (when-let* ((name (romacs-agent-codex-history--model payload model)))
+           (when-let* ((name (gethash "model" payload)) ((and (stringp name) (not (equal name model)))))
              (push (list :type 'meta :model (setq model name)) events)))
           ("event_msg"
            (pcase type
@@ -254,7 +252,7 @@ at the end of the last page closes provisionally."
                     (setq turn time)
                     (emit begun at))))))
           ("response_item"
-           (when (and (equal type "message") (equal (gethash "role" payload) "assistant")) (cl-incf messages))
+           (when (member type '("message" "AgentMessage")) (cl-incf messages))
            (if-let* ((unwrapped (and (eq events completed) (equal type "custom_tool_call_output")
                                      (romacs-agent-codex-history--unwrap events payload))))
                (setq events unwrapped)
