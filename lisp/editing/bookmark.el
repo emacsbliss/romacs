@@ -1943,7 +1943,7 @@ The words are no text of the buffer, so no command takes them for a row."
       (overlay-put overlay 'bookmark-bmenu-empty t)
       (overlay-put overlay 'after-string
                    (concat (make-string (+ tabulated-list-padding 2) ?\s)
-                           (romacs-key-hint "No bookmarks yet.  \\[bookmark-set] in a file makes one." 'shadow))))))
+                           (romacs-key-hint "No bookmarks yet.  \\[bookmark-set] in a file makes one." 'romacs-ui-muted))))))
 
 (defun bookmark-bmenu--revert ()
   "Re-populate `tabulated-list-entries'."
