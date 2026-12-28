@@ -2,12 +2,21 @@
 
 ;;; Commentary:
 
-;; A host can die after its socket took a connection and before the first
-;; write to it.  Run: tools/test ert --file FILE.
+;; A host can die after its socket took a connection, before the first
+;; write to it or just after.  Run: tools/test ert --file FILE.
 
 ;;; Code:
 
 (require 'romacs-agent-dead-host-tests)
+
+(defun romacs-agent-dead-peer-tests--closed-p (pid)
+  "Whether PID and all its threads are gone, so its socket is closed.
+A zombie's other threads can still hold it open.  Where /proc lists no
+threads, a zombie is taken for closed."
+  (let ((state (alist-get 'state (process-attributes pid))))
+    (or (null state)
+        (and (equal state "Z")
+             (null (cdr (ignore-errors (directory-files (format "/proc/%d/task" pid) nil "\\`[0-9]"))))))))
 
 ;; Called as each connection is made, before a word is sent on it.
 (defun romacs-agent-dead-peer-tests--dying (run seen fn)
@@ -21,9 +30,23 @@
                      (if seen (romacs-agent-dead-host-tests--wait "end" (lambda () (not (process-live-p process))))
                        ;; Nothing read, or its end would be.
                        (let ((end (+ (float-time) 15)))
-                         (while (not (member (alist-get 'state (process-attributes (process-id host))) '(nil "Z")))
+                         (while (not (romacs-agent-dead-peer-tests--closed-p (process-id host)))
                            (when (> (float-time) end) (ert-fail "the host lives on"))))))))))
       (funcall fn))))
+
+(defun romacs-agent-dead-peer-tests--dying-after-write (run fn)
+  "Call FN, RUN's host killed once the first write to it went through.
+Stopped before, it takes the connection and the write and reads neither."
+  (let ((send (symbol-function 'process-send-string)) (host (romacs-agent-dead-host-tests--host run)) (written nil))
+    (signal-process host 'SIGSTOP)
+    (cl-letf (((symbol-function 'process-send-string)
+               (lambda (process string)
+                 (prog1 (funcall send process string)
+                   (unless written
+                     (setq written t)
+                     (signal-process host 'SIGKILL))))))
+      (funcall fn))
+    (should written)))
 
 (ert-deftest romacs-agent-dead-peer-between-connection-and-first-write ()
   "A host that dies once connected to, before it is asked to attach, is
@@ -53,6 +76,42 @@ one not reached: no error leaves the attempt, and its turn ends once."
          (romacs-agent-dead-peer-tests--dying run nil (lambda () (romacs-agent--notes-connect session 0)))
          (should-not (gethash id romacs-agent--note-hosts))
          (should (= again 1)))))))
+
+(ert-deftest romacs-agent-dead-peer-after-first-write ()
+  "A host that dies once asked to attach is let go when its end is read,
+and its turn ends once."
+  (romacs-agent-dead-host-tests--with
+   'claude "exec sleep 600"
+   (lambda (run)
+     (let ((session (romacs-agent-dead-host-tests--session run)))
+       (romacs-agent-dead-host-tests--prompt run 'claude)
+       (delete-process (romacs-agent-connection session))
+       (romacs-agent-dead-peer-tests--dying-after-write run (lambda () (romacs-agent--attach session 0)))
+       (romacs-agent-dead-host-tests--settle)
+       (should-not (process-live-p (romacs-agent-connection session)))
+       (should (= (romacs-agent-dead-host-tests--exits run) 1))
+       (should (= (romacs-agent-dead-host-tests--told run) 1))))))
+
+(ert-deftest romacs-agent-dead-peer-after-first-notes-write ()
+  "A notes-only host that dies so is let go, and another writes the note once."
+  (romacs-agent-dead-host-tests--with
+   'claude "exec sleep 600"
+   (lambda (run)
+     (let* ((session (romacs-agent-dead-host-tests--session run)) (id (romacs-agent-id session)) (first nil)
+            (romacs-agent--note-hosts (make-hash-table :test #'equal))
+            (romacs-agent--held-notes (make-hash-table :test #'equal)))
+       (delete-process (romacs-agent-connection session))
+       (puthash id t romacs-agent--note-hosts)
+       (puthash id (list (romacs-mcp--object "type" "title" "title" "kept" "romacsNote" "held")) romacs-agent--held-notes)
+       (romacs-agent-dead-peer-tests--dying-after-write run (lambda () (romacs-agent--notes-connect session 0)))
+       (setq first (gethash id romacs-agent--note-hosts))
+       (romacs-agent-dead-host-tests--wait "the note" (lambda () (null (gethash id romacs-agent--held-notes))))
+       (should-not (process-live-p first))
+       (romacs-agent-dead-host-tests--wait "the second host's end" (lambda () (null (gethash id romacs-agent--note-hosts))))
+       (with-temp-buffer
+         (insert-file-contents (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
+         (should (= (how-many "\"romacsNote\":\"held\"" (point-min)) 1)))))
+   t))
 
 (ert-deftest romacs-agent-dead-peer-resumed-ring-exits-before-replay ()
   "An accepted follow-up survives a ring exit reported only by status."
