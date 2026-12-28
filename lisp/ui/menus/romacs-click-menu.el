@@ -307,7 +307,7 @@ first row one can choose.  Its frame, or nil."
                         :anchor (romacs-click-menu--at romacs-click-menu--place
                                                        (+ edges (* columns (frame-char-width root)))
                                                        (+ edges (* lines (frame-char-height root))))))
-                (window (frame-root-window frame)))
+                (window (get-buffer-window (current-buffer) frame)))
       ;; Its text is new, its start may not be.
       (romacs-click-menu--edges window (window-start window))
       frame)))
