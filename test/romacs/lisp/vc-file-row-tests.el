@@ -1,0 +1,75 @@
+;;; vc-file-row-tests.el --- Files' rows in their window  -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+(require 'ert)
+(require 'cl-lib)
+(require 'vc-change)
+
+(defun vc-file-row-tests--drawn (start end)
+  "The text between START and END as it is drawn, its `display' applied."
+  (let ((column 0) (pieces nil))
+    (while (< start end)
+      (let* ((next (next-single-property-change start 'display nil end))
+             (piece (pcase (get-text-property start 'display)
+                      ((and (pred stringp) shown) shown)
+                      (`(space :align-to ,to) (make-string (max 0 (- to column)) ?\s))
+                      (_ (buffer-substring-no-properties start next)))))
+        (setq pieces (cons piece pieces) column (+ column (string-width piece)) start next)))
+    (string-join (nreverse pieces))))
+
+(defconst vc-file-row-tests--files
+  '((:file "src/a/deeply/nested/module/renamed.py" :old "src/a/deeply/nested/handler.py"
+     :status renamed :added 12000 :deleted 34567)
+    (:file "src/a/deeply/nested/module/long_handler_implementation.py" :status modified :added 5 :deleted 17)
+    (:file "README" :status modified :added 1 :deleted 0)
+    (:file "a_scratch_file_of_a_name_long_enough_to_be_cut_in_a_narrow_window.txt" :status untracked))
+  "A moved file of a long bar, others of one, and one without counts.")
+
+(defun vc-file-row-tests--rows (columns function)
+  "Call FUNCTION with each file, its row as drawn in COLUMNS, start and end."
+  (with-temp-buffer
+    (vc-change-mode)
+    (cl-letf (((symbol-function 'vc-fit-columns) (lambda () columns)))
+      (let ((sections (vc-change-insert-files nil vc-file-row-tests--files)) (inhibit-read-only t))
+        (jit-lock-fontify-now)
+        (cl-mapc (lambda (section file)
+                   (let* ((start (romacs-section-start section)) (end (save-excursion (goto-char start) (pos-eol))))
+                     (funcall function file (vc-file-row-tests--drawn start end) start end)))
+                 sections vc-file-row-tests--files)))))
+
+(ert-deftest vc-file-rows-keep-their-counts-in-any-window ()
+  "Bars give way first, then the paths; a count that wraps is a count misread.
+A row's own text, and what is copied from it, stay whole."
+  (dolist (columns '(26 33 45 60 84 160))
+    (let (aligned)
+      (vc-file-row-tests--rows
+       columns
+       (lambda (file row start end)
+         (let ((cut (string-search "…" row)) (path (substring-no-properties (vc-file-row-path file)))
+               (copied (filter-buffer-substring start (1+ end))) (added (plist-get file :added)))
+           ;; A bar's glyph is drawn up to two columns wide.
+           (should (<= (+ (string-width row) (cl-count ?■ row)) columns))
+           (should (eq (not cut) (and (string-search path row) t)))
+           (should (string-search path copied))
+           (dolist (name '(display romacs-tiles)) (should-not (text-property-not-all 0 (length copied) name nil copied)))
+           (when cut
+             (should (<= (cl-count ?■ row) 3))
+             (should (equal (get-text-property (+ start 6) 'help-echo) path)))
+           ;; No icon here, so its two columns stay.
+           (if (null added) (should (or (not cut) (>= (string-width row) (- columns 3))))
+             (let ((counts (substring-no-properties (vc-file-row-counts added (plist-get file :deleted)))))
+               (should (string-search counts row))
+               ;; By its column, not by blanks: a font may draw an arrow wider.
+               (push (get-text-property (text-property-any start end 'vc-file-part 'pad) 'display) aligned))))))
+      (should (eq (car-safe (car aligned)) 'space))
+      (should (length= (delete-dups aligned) 1)))))
+
+(ert-deftest vc-file-rows-scale-their-bars-together ()
+  "In a narrower window the longest bar still says it is the longest."
+  (let (bars)
+    (vc-file-row-tests--rows 90 (lambda (_file row &rest _) (push (cl-count ?■ row) bars)))
+    (should (equal (nreverse bars) '(3 1 1 0)))))
+
+(provide 'vc-file-row-tests)
+;;; vc-file-row-tests.el ends here
