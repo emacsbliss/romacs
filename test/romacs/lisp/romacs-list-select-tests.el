@@ -131,9 +131,12 @@
                   (romacs-list-select-tests--press key count)
                   (should (= last (pos-bol)))))
               ;; One repeated until it fails has to end.
-              (unless (derived-mode-p 'dired-mode)
-                (goto-char (point-min))
-                (should-error (execute-kbd-macro "n" 9999) :type 'end-of-buffer))
+              (dolist (key (if (derived-mode-p 'dired-mode) '("n" "p" ">" "<" "m") '("n" "p")))
+                (goto-char (point-max))
+                (forward-line -1)
+                (ert-info ((format "%s in a macro in %s" key major-mode))
+                  (should-error (execute-kbd-macro key 999))))
+              (goto-char (point-min))
               ;; A region takes the last row in from the line after it.
               (let ((transient-mark-mode t))
                 (push-mark (point) t t)
