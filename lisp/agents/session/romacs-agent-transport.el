@@ -265,8 +265,22 @@ received its brief from a supervisor whose records are gone."
   (when-let* ((dir (romacs-agent-dir session))
               ((file-directory-p dir)))
     (ignore-errors
-      (write-region (concat (json-serialize object) "\n") nil
+      ;; Isolate the next record even after a torn append.
+      (write-region (concat "\n" (json-serialize object) "\n") nil
                     (expand-file-name "romacs.jsonl" dir) t 'silent))))
+
+(defun romacs-agent--log-input (session wire request text)
+  "Keep REQUEST under WIRE's id before sending it to SESSION.
+Lengths count Lisp characters, like substring.  Keep TEXT only if changed."
+  (when-let* ((id (or (gethash "uuid" wire) (map-nested-elt wire '("params" "clientUserMessageId"))))
+              ((stringp id))
+              (body (romacs-agent--text-of (or (map-nested-elt wire '("message" "content"))
+                                                (map-nested-elt wire '("params" "input")))))
+              (data (romacs-mcp--object "length" (length body))))
+    (romacs-agent--decorate-input-record data request t)
+    (unless (equal text body) (puthash "text" text data))
+    (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" data "uuid" id))
+    id))
 
 (defun romacs-agent--actor (by)
   "BY, who answers (`romacs-agent-respond'), as an actor: this editor's

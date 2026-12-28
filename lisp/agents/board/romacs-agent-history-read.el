@@ -87,8 +87,7 @@ first instance of that harness, run with the default directory)."
 
 (defun romacs-agent-history--request (events)
   "First user request in EVENTS, excluding commands and arrivals."
-  (cl-find-if (lambda (ev) (and (eq (plist-get ev :type) 'input)
-                                (not (or (plist-get ev :command) (plist-get ev :messages))))) events))
+  (cl-find-if #'romacs-agent-transcript-request-p events))
 
 (defun romacs-agent-history--native-desc (harness path size mtime head)
   "Decode HEAD and ask for another candidate only while the title needs it."
@@ -325,7 +324,8 @@ in their order."
             (cl-loop for above = nil then t
                      for page = (apply #'romacs--harness-log-fill handle 'down romacs-agent-history-page)
                      for more = (plist-get page :hole)
-                     thereis (romacs-agent-history--request (funcall decode (plist-get page :items) above more))
+                     for raw = (funcall decode (plist-get page :items) above more)
+                     thereis (romacs-agent-history--request (romacs-agent-history-enrich-session-page (plist-get imported :session) raw))
                      while more)
           (romacs--harness-log-close handle)))
     (when-let* ((path (plist-get imported :path)) ((file-readable-p path))
@@ -452,42 +452,71 @@ when SESSION has recorded segments but no readable transcript."
 (defconst romacs-agent-history-page-answers-limit 20
   "Maximum approval answer notes from `romacs.jsonl' shown on one page.")
 
-(defun romacs-agent-history-page-uuids (events)
-  "Distinct turn UUIDs in EVENTS that `romacs-agent-history-enrich-page' looks up."
-  (let ((seen (make-hash-table :test #'equal)) (uuids nil))
-    (dolist (event events)
-      (when (memq (plist-get event :type) '(input arrival))
-        (let ((uuid (plist-get event :uuid)))
-          (when (and (stringp uuid) (not (gethash uuid seen)))
-            (puthash uuid t seen)
-            (push uuid uuids)))))
-    (nreverse uuids)))
+(defun romacs-agent-history--ids (event)
+  "All the send ids of EVENT in wire order."
+  (when (memq (plist-get event :type) '(input arrival))
+    (append (plist-get event :merged) (list (plist-get event :uuid)))))
 
 (defun romacs-agent-history--decode-request (value)
-  "Decode a `romacs--agent-romacs-lookup' request VALUE."
-  (if (and (consp value) (eq (car value) 'json))
-      (ignore-errors
-        (json-parse-string (cdr value) :object-type 'hash-table :null-object :null :false-object :false))
-    value))
+  "Decode one lookup VALUE.  A malformed record supplies no attribution."
+  (if (not (consp value)) value
+    (when-let* ((data (romacs-agent-transcript-parse (cdr value)))
+                ((integerp (gethash "romacsRequest" data)))
+                ((natnump (gethash "length" data)))
+                ((stringp (gethash "text" data "")))
+                (context (ignore-errors (romacs-agent--record-input-context data nil (romacs-agent--driver-sender-fields)))))
+      (let ((notice (car (plist-get context :arrivals))))
+        (when (and (or (not notice) (and (stringp (plist-get notice :from)) (stringp (plist-get notice :state))
+                                         (stringp (plist-get notice :text))))
+                   (cl-every (lambda (m) (and (stringp (plist-get m :text)) (stringp (plist-get m :kind))
+                                             (stringp (plist-get (plist-get m :from) :name))
+                                             (or (not (plist-get m :wake)) (stringp (plist-get (plist-get m :wake) :state)))))
+                             (plist-get context :messages)))
+          (append (list :length (gethash "length" data) :original (gethash "text" data)) context))))))
 
-(defun romacs-agent-history--decode-answers (lines)
-  "Decode raw `romacs.jsonl' answer JSON LINES into attributed events."
-  (delq nil
-        (mapcar (lambda (line)
-                  (when-let* ((rec (ignore-errors
-                                     (json-parse-string line :object-type 'hash-table
-                                                        :null-object :null :false-object :false)))
-                              ((hash-table-p rec)))
-                    (romacs-agent--record-answer rec)))
-                lines)))
+(defun romacs-agent-history--sender (send)
+  "The single non-user author of SEND, if known."
+  (when (consp send)
+    (or (and (plist-get send :arrivals) 'romacs)
+        (let ((senders (delete-dups (mapcar (lambda (m) (plist-get m :from)) (plist-get send :messages)))))
+          (unless (cdr senders) (car senders))))))
+
+(defun romacs-agent-history--whole (sends text)
+  "Keep TEXT whole when SENDS disagree on its length or lack a record."
+  (let ((authors (delete-dups (mapcar #'romacs-agent-history--sender sends))))
+    (when (and (car authors) (not (cdr authors)))
+      (list :arrivals (list (list :from (if (eq (car authors) 'romacs) "Romacs" (plist-get (car authors) :name))
+                                  :text text))))))
+
+(defun romacs-agent-history--inputs (event requests)
+  "Recover the inputs in EVENT by id from REQUESTS, never by wording."
+  (let* ((ids (romacs-agent-history--ids event))
+         (sends (mapcar (lambda (id) (and requests (stringp id) (gethash id requests))) ids))
+         (send (car sends))
+         (body (if (plist-member event :body) (plist-get event :body) (plist-get event :text)))
+         (where (list :time (plist-get event :time) :at (plist-get event :at))))
+    (cond
+     ((and (not (cdr ids)) (not (consp send)))
+      (list (if send (append event (list :request send)) event)))
+     ((not body) nil)
+     ((and (cdr ids)
+           (or (not (cl-every #'consp sends))
+               (/= (length body) (+ (length (cdr ids)) (cl-loop for s in sends sum (plist-get s :length))))))
+      (list (append event (romacs-agent-history--whole sends body))))
+     (t
+      (cl-loop for id in ids for s in sends
+               for start = 0 then (1+ end)
+               for end = (if (cdr ids) (+ start (plist-get s :length)) (length body))
+               for text = (or (plist-get s :original) (substring body start end))
+               collect (romacs-agent--record-notice (append (list :type 'input :text text :uuid id) where s)))))))
 
 (defun romacs-agent-history-romacs-index (session &optional uuids)
   "Read SESSION's `romacs.jsonl' into `(REQUESTS . ANSWERS)', or nil.
 When UUIDS is non-nil, look up only those turn UUIDs via the incremental
 native index (`romacs--agent-romacs-lookup').
-REQUESTS maps turn uuid to `romacsRequest'; ANSWERS maps turn uuid to
-`(TOTAL . LIST)' holding at most `romacs-agent-history-page-answers-limit'
-decoded `attributed' events."
+REQUESTS maps each send id to its context or legacy request id.
+ANSWERS maps each turn uuid to `(TOTAL . LIST)' of decoded `attributed'
+events, up to `romacs-agent-history-page-answers-limit'."
   (when-let* ((dir (romacs-agent-dir session))
               (file (expand-file-name "romacs.jsonl" dir))
               (found (romacs--agent-romacs-lookup file uuids romacs-agent-history-page-answers-limit)))
@@ -497,7 +526,9 @@ decoded `attributed' events."
         (when-let* ((decoded (romacs-agent-history--decode-request val)))
           (puthash uuid decoded requests)))
       (pcase-dolist (`(,uuid ,total . ,lines) (plist-get found :answers))
-        (puthash uuid (cons total (romacs-agent-history--decode-answers lines)) answers))
+        (puthash uuid (cons total (cl-loop for line in lines
+                                          for note = (romacs-agent-transcript-parse line)
+                                          when note collect (romacs-agent--record-answer note))) answers))
       (cons requests answers))))
 
 (defun romacs-agent-history-enrich-session-page (session events &optional selections)
@@ -505,8 +536,8 @@ decoded `attributed' events."
 Look up only UUIDs on this page and consume their SELECTIONS, if any.  A
 file that cannot be read is said, and the page is shown without it: its
 events are read already."
-  (let* ((uuids (romacs-agent-history-page-uuids events))
-         (index (and uuids
+  (let* ((uuids (delete-dups (seq-filter #'stringp (mapcan #'romacs-agent-history--ids events))))
+         (index (and session uuids
                      (condition-case err (romacs-agent-history-romacs-index session uuids)
                        (error (message "Shown without its approval notes: %s" (error-message-string err))
                               nil)))))
@@ -532,18 +563,17 @@ the first matching input or arrival, even when one prompt has many arrivals."
     (let ((requests (car index)) (answers (cdr index))
           (remaining romacs-agent-history-page-answers-limit)
           (result nil) (pending nil) (omitted 0))
-      (dolist (event events)
+      (dolist (event (mapcan (lambda (e) (romacs-agent-history--inputs e requests)) events))
         (cond
          ((memq (plist-get event :type) '(input arrival))
           (setq result (romacs-agent-history--flush-answers pending omitted result)
                 pending nil omitted 0)
           (let* ((uuid (plist-get event :uuid))
-                 (req (and requests (stringp uuid) (gethash uuid requests)))
                  (cell (and answers (stringp uuid) (gethash uuid answers))))
             (when-let* ((notes (and selections (gethash uuid selections))))
               (dolist (note notes) (push note result))
               (remhash uuid selections))
-            (push (if req (append event (list :request req)) event) result)
+            (push event result)
             (when cell
               (let ((take (min remaining (length (cdr cell)))))
                 (setq pending (seq-take (cdr cell) take)

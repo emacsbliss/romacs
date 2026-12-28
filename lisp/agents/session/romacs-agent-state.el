@@ -17,6 +17,7 @@
 (require 'romacs-agent-room)
 (require 'romacs-agent-round)
 (require 'romacs-agent-transport)
+(require 'romacs-agent-transcript)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-incoming)
@@ -227,9 +228,11 @@ separator says it (`romacs-agent-log--doing')."
           (romacs-agent-turn-start session) (plist-get event :time)
           (romacs-agent-input-seq session) (plist-get transition :seq))
     (unless own
-      (setf (romacs-agent-brief session) nil (romacs-agent-plan-offer session) nil)
-      (when (eq (romacs-agent-title-auto session) t)
-        (romacs-agent--title-from session (plist-get event :text))))))
+      (setf (romacs-agent-brief session) nil (romacs-agent-plan-offer session) nil))
+    (when-let* (((eq (romacs-agent-title-auto session) t)) ((romacs-agent-transcript-request-p event))
+                (title (romacs-agent-transcript-title event)))
+      (setf (romacs-agent-title session) title (romacs-agent-title-auto session) 'prompt)
+      (romacs-agent--manifest-soon session))))
 
 (defun romacs-agent--apply-completed-turn (session completed &optional told)
   "Apply COMPLETED to SESSION and keep its outcome for its parent, TOLD
@@ -574,14 +577,6 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
 
 (setq romacs-agent--stop-event-function #'romacs-agent--raise)
 
-(defun romacs-agent--title-from (session text)
-  "Name SESSION, whose title was generated, after its first prompt TEXT."
-  (let ((line (romacs-agent--task-line text)))
-    (unless (string-empty-p line)
-      (setf (romacs-agent-title session) (truncate-string-to-width line 60 nil nil t)
-            (romacs-agent-title-auto session) 'prompt)
-      (romacs-agent--manifest-soon session))))
-
 (defun romacs-agent--apply-title-event (session event)
   "Apply a harness-supplied title in EVENT when SESSION's title is automatic."
   (when (romacs-agent-title-auto session)
@@ -632,9 +627,8 @@ caught up with counts as seen, not news."
 (defun romacs-agent--apply-record-event (session event &optional next)
   "Apply EVENT to SESSION.  NEXT gives a delta its parent."
   (pcase (plist-get event :type)
-    ('input (if-let* ((notice (car (plist-get event :arrivals))))
-                (plist-put event :arrivals (list (cl-list* :full (plist-get event :text) notice)))
-              (if (plist-member event :arrivals) event (romacs-agent--journal-input event))))
+    ('input (if (plist-member event :arrivals) (romacs-agent--record-notice event)
+              (romacs-agent--journal-input event)))
     ('record-state (romacs-agent--apply-record-state session (plist-get event :state) (plist-get next :parent)) nil)
     ('stopped (romacs-agent--stop-note session (plist-get event :turn)))
     ('record-status (list :type 'status :text (romacs-agent--format-record-status event)))
