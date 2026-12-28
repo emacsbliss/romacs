@@ -8,19 +8,39 @@ use romacs_display_runtime::host_types::FrontendKey;
 use romacs_display_runtime::thread_comm::{InputCutoff, InputEvent, InputInterrupt};
 use romacs_vm::{CommandEvent, QUIT_CHAR, QuitSignal};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Takes the quit character out of band while the evaluator is busy, and
 /// stamps queued user input against the shared `discard-input` cutoff.
-pub struct QuitHook(pub Arc<QuitSignal>, pub Arc<InputCutoff>);
+pub struct QuitHook {
+    pub signal: Arc<QuitSignal>,
+    cutoff: Arc<InputCutoff>,
+    launching_server: AtomicBool,
+}
+
+impl QuitHook {
+    #[must_use]
+    pub fn new(signal: Arc<QuitSignal>, cutoff: Arc<InputCutoff>, launching_server: bool) -> Self {
+        Self { signal, cutoff, launching_server: AtomicBool::new(launching_server) }
+    }
+
+    pub fn enter_command_loop(&self) {
+        self.launching_server.store(false, Ordering::Release);
+    }
+}
 
 impl InputInterrupt for QuitHook {
     fn interrupt(&self, event: &InputEvent, receipt: Option<&InputReceipt>) -> bool {
-        is_quit_char(event) && self.0.interrupt_from(crate::native::event_root(event), receipt)
+        is_quit_char(event) && self.signal.interrupt_from(crate::native::event_root(event), receipt)
     }
-    fn input_generation(&self) -> u64 { self.1.current() }
-    fn window_closed(&self) { self.0.close_terminal(); }
+    fn input_generation(&self) -> u64 { self.cutoff.current() }
+    fn window_closed(&self) {
+        // The ordered event still reaches a startup prompt or the loop.
+        // Interrupting bootstrap would abort the server before it listens.
+        if !self.launching_server.load(Ordering::Acquire) { self.signal.close_terminal(); }
+    }
     fn busy_marks(&self, now: romacs_display_protocol::frame_time::EventTime) -> Vec<romacs_display_protocol::busy_logo::BusyMark> {
-        self.0.busy_marks(now)
+        self.signal.busy_marks(now)
     }
 }
 
@@ -73,7 +93,7 @@ mod tests {
     fn redisplay_yields_to_a_queued_quit_without_taking_it() {
         let vm = romacs_vm::Vm::new();
         let signal = vm.quit_signal();
-        let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));
+        let hook = QuitHook::new(signal.clone(), Arc::new(InputCutoff::default()), false);
         signal.set_busy(false);
         let stop = vm.redisplay_probe();
         assert!(!hook.interrupt(&key('x', 0), None));
@@ -89,9 +109,24 @@ mod tests {
     }
 
     #[test]
+    fn server_launch_close_spares_bootstrap_and_does_not_replay() {
+        let mut vm = romacs_vm::Vm::new();
+        let hook = QuitHook::new(vm.quit_signal(), Arc::new(InputCutoff::default()), true);
+        vm.share_quit_signal(hook.signal.clone());
+        let poll = "(let ((n 20000)) (while (> n 0) (setq n (1- n)) (cons n n)))";
+        hook.window_closed();
+        assert!(vm.eval_source(poll).is_ok());
+        hook.enter_command_loop();
+        assert!(vm.eval_source(poll).is_ok());
+        hook.window_closed();
+        let stopped = vm.eval_source(poll).err();
+        assert!(stopped.is_some_and(|reason| reason.contains("quit")));
+    }
+
+    #[test]
     fn the_hook_takes_it_only_from_a_busy_evaluator() {
         let signal = Arc::new(QuitSignal::new());
-        let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));
+        let hook = QuitHook::new(signal.clone(), Arc::new(InputCutoff::default()), false);
         signal.set_busy(false);
         assert!(!hook.interrupt(&quit_key(1), None), "waiting: queued as a key");
         signal.set_busy(true);
@@ -113,7 +148,7 @@ mod tests {
         assert!(!is_quit_char(&wrap(InputEvent::WindowClose { emacs_frame_id: 1 })));
 
         let signal = Arc::new(QuitSignal::new());
-        let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));
+        let hook = QuitHook::new(signal.clone(), Arc::new(InputCutoff::default()), false);
         signal.set_busy(true);
         assert!(hook.interrupt(&wrap(quit_key(1)), None));
         assert_eq!(signal.set_busy(false), 1);

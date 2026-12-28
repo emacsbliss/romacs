@@ -482,10 +482,22 @@ last told of a newer one.")
 
 (defvar romacs-checkpoint--inhibit-recovery)
 
+(defvar romacs-gui-pending)
+(defvar romacs-gui-quit-requested)
+(declare-function romacs-gui-quit "romacs-startup" ())
+(declare-function romacs-gui-answer-no "romacs-startup" ())
+
 (defun romacs-server-window-closed ()
   "The server's window was closed: non-nil when the session should end."
   (if romacs-server-exit-with-last-frame
-      (progn (romacs-gui-quit) romacs-gui-quit-requested)
+      (progn
+        (romacs-gui-quit)
+        ;; A window closed while it opened is gone: nobody can answer there.
+        (when (and romacs-gui-pending
+                   (or (romacs--native-window 'opening) (not (romacs--native-window 'query))))
+          (romacs-gui-answer-no)
+          (message "Server still running: quitting would lose unsaved text, a running terminal or outgoing mail"))
+        romacs-gui-quit-requested)
     (romacs--native-window 'hide)
     (run-hooks 'romacs-server-window-closed-hook)
     nil))

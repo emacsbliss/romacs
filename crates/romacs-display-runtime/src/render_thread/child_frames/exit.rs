@@ -26,7 +26,8 @@ use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use super::reveal::{Look, ease_out_cubic};
 use super::{ChildFrameEntry, ChildFrameManager};
 
-/// How long an exit takes.
+/// How long an exit takes.  `romacs-sides--fade` (romacs-sides.el) must be
+/// longer: a page's sides come back to where a drawer was once it is over.
 pub(crate) const EXIT: Duration = Duration::from_millis(90);
 
 /// How far below its place an exiting frame ends, in logical pixels.
