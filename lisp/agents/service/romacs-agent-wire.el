@@ -17,6 +17,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(autoload 'romacs-agent--journal-input "romacs-agent-state")
 
 (defconst romacs-agent-wire-events
   '((input text (images list) steer own (messages list) request command (arrivals list))
@@ -215,8 +216,13 @@ a vector of objects, those of a type not sent left out."
         (t value)))
 
 (defun romacs-agent-wire-decode (object)
-  "The event, as raised, that OBJECT, an event the protocol sent, is: a
-plist of its type, :seq, :time and its fields; nil when its type is none
+  "Decode OBJECT, recovering incoming text only from older servers."
+  (let ((event (romacs-agent-wire--event object)))
+    (if (and (eq (plist-get event :type) 'input) (eq (gethash "arrivals" object :absent) :absent))
+        (romacs-agent--journal-input event) event)))
+
+(defun romacs-agent-wire--event (object)
+  "Read OBJECT as an event plist, nil for types outside those
 `romacs-agent-wire-events' names.  A field it does not name is passed
 over, and one missing is nil."
   (when-let* ((type (and (stringp (gethash "type" object)) (intern-soft (gethash "type" object))))

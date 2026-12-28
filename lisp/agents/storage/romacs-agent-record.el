@@ -35,16 +35,11 @@ the image's, not the message's text.")
   "The text of a message CONTENT: a string or a vector of blocks, images'
 captions left out."
   (if (stringp content) content
-    (let (parts previous)
-      (mapc (lambda (block)
-              (let ((text (and (hash-table-p block) (gethash "text" block))))
-                (when (and previous (hash-table-p block) (member (gethash "type" block) '("image" "localImage"))
-                           (string-match-p romacs-agent--image-caption-regexp previous))
-                  (pop parts))
-                (when (stringp text) (push text parts))
-                (setq previous (and (stringp text) text))))
-            content)
-      (apply #'concat (nreverse parts)))))
+    (let ((attached (seq-some (lambda (block) (and (hash-table-p block) (not (gethash "text" block)))) content)))
+      (mapconcat (lambda (block)
+                   (let ((text (and (hash-table-p block) (gethash "text" block))))
+                     (if (and (stringp text) (not (and attached (string-match-p romacs-agent--image-caption-regexp text))))
+                         text ""))) content ""))))
 
 (defun romacs-agent--message-sender-of (from sender-fields)
   "Decode a journal message's FROM object into a plist.
@@ -155,9 +150,8 @@ A Codex steer belongs to the turn that was already in progress."
 STEER is non-nil when the journal already records a turn under way.
 SENDER-FIELDS as for `romacs-agent--message-sender-of'."
   (let ((request (gethash "romacsRequest" input))
-        (messages (or (romacs-agent--messages-of (gethash "romacsMessages" input) sender-fields)
-                      (when-let* ((old (gethash "romacsMessage" input)) ((hash-table-p old)))
-                        (list (romacs-agent--message-of old sender-fields)))))
+        (messages (romacs-agent--messages-of (gethash "romacsMessages" input) sender-fields))
+        (notice (gethash "romacsNotice" input))
         (own (romacs-agent--value (gethash "romacsOwn" input)))
         (queued (romacs-agent--value (gethash "romacsQueued" input)))
         (uuid (romacs-agent--value (gethash "uuid" input))))
@@ -166,6 +160,9 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
               (when-let* ((brief (gethash "romacsHandoff" input)) ((stringp brief))) (list :handoff brief))
               (and (stringp queued) (list :queued queued))
               (and (stringp uuid) (list :uuid uuid))
+              (and notice (list :arrivals (when (hash-table-p notice)
+                                            (list (list :from (gethash "from" notice) :state (gethash "state" notice)
+                                                        :text (gethash "text" notice))))))
               (and messages (list :messages messages))
               (and own (list :own own))
               (and steer (list :steer t))))))

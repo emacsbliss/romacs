@@ -300,27 +300,23 @@ onto FOLD's items; return it."
         ((consp from) (or (plist-get from :name) (plist-get from :id) "another session"))
         (t "another session")))
 
-(defun romacs-agent-task-read--arrival (fold event arrival)
-  "Push ARRIVAL from EVENT onto FOLD."
-  (romacs-agent-task-read--push
-   fold "message" event :status "completed" :text (or (plist-get arrival :full) (plist-get arrival :text))
-   :title (concat "From " (romacs-agent-task-read--from (plist-get arrival :from)))))
+(defun romacs-agent-task-read--arrival (fold event)
+  "Keep EVENT's full text, including the task and reply ids of old wakes."
+  (let ((senders (if-let* ((messages (plist-get event :messages)))
+                     (mapcar #'romacs-agent-handoff-sender messages)
+                   (mapcar (lambda (item) (romacs-agent-task-read--from (plist-get item :from)))
+                           (or (plist-get event :arrivals) (list event))))))
+    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (plist-get event :text))
+                                  :title (concat "From " (string-join (delete-dups senders) ", ")))))
 
 (defun romacs-agent-task-read--input (fold event)
-  "Push input EVENT onto FOLD as an item: other sessions' messages, a
-delegated task's wake, or the user's own prompt."
-  (let ((text (plist-get event :text)) (messages (plist-get event :messages)))
-    (cond (messages
-           (romacs-agent-task-read--push
-            fold "message" event :status "completed" :text text
-            :title (concat "From " (string-join (delete-dups (mapcar #'romacs-agent-handoff-sender messages)) ", "))))
-          ((plist-get event :arrivals)
-           (dolist (arrival (plist-get event :arrivals))
-             (romacs-agent-task-read--arrival fold event arrival)))
-          ((plist-get event :command)
-           (when (romacs-agent-task-read--fold-activity fold)
-             (romacs-agent-task-read--push fold "notice" event :status "completed" :title "Command" :text text)))
-          (t (romacs-agent-task-read--push fold "user" event :status "completed" :text text)))))
+  "Push EVENT onto FOLD with its published origin."
+  (if (or (plist-get event :messages) (plist-get event :arrivals))
+      (romacs-agent-task-read--arrival fold event)
+    (let ((command (plist-get event :command)))
+      (when (or (not command) (romacs-agent-task-read--fold-activity fold))
+        (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
+                                      :title (and command "Command") :text (plist-get event :text))))))
 
 (defun romacs-agent-task-read--tool (fold event)
   "Fold tool EVENT into FOLD: a call started is an item, running; its end
@@ -384,7 +380,7 @@ view, so is the end, failed or interrupted as it says."
       ('input (romacs-agent-task-read--flush fold "completed")
               (setf (romacs-agent-task-read--fold-replied fold) nil)
               (when (plist-get event :text) (romacs-agent-task-read--input fold event)))
-      ('arrival (when top (romacs-agent-task-read--arrival fold event event)))
+      ('arrival (when top (romacs-agent-task-read--arrival fold event)))
       ('delta (when (and top (stringp (plist-get event :text)))
                 (unless (romacs-agent-task-read--fold-stream fold) (setf (romacs-agent-task-read--fold-start fold) event))
                 (push (plist-get event :text) (romacs-agent-task-read--fold-stream fold))))

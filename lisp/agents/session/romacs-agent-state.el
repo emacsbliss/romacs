@@ -621,20 +621,19 @@ caught up with counts as seen, not news."
                                   (plist-get event :models))))))
 
 (defun romacs-agent--journal-input (event)
-  "Recover arrivals in journal EVENT.  Queued inputs have explicit
-senders except for Romacs notices.  Older inputs kept only text."
+  "Recover arrivals for EVENT from before Romacs recorded notices."
   (if-let* (((not (or (plist-get event :messages) (plist-get event :own) (plist-get event :command))))
             (text (plist-get event :text)) ((stringp text))
             (arrivals (if (plist-get event :queued) (when-let* ((note (romacs-agent--notice-of text))) (list note))
                         (romacs-agent-incoming-of text))))
-      (append event (list :arrivals arrivals))
+      (plist-put event :arrivals arrivals)
     event))
 
 (defun romacs-agent--apply-record-event (session event &optional next)
   "Apply EVENT's bookkeeping and return its public event, if any.
 SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
   (pcase (plist-get event :type)
-    ('input (romacs-agent--journal-input event))
+    ('input (if (plist-member event :arrivals) event (romacs-agent--journal-input event)))
     ('record-state (romacs-agent--apply-record-state session (plist-get event :state) (plist-get next :parent)) nil)
     ('stopped (romacs-agent--stop-note session (plist-get event :turn)))
     ('record-status (list :type 'status :text (romacs-agent--format-record-status event)))

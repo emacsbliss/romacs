@@ -18,14 +18,19 @@
 
 (defconst romacs-agent-verdict--quotes
   '("Delegated task 11111111-0000-4000-8000-000000000000 (child) [completed, 4 chars]:\ndone"
-    "<romacs-message id=\"m-1\" kind=\"parent\" from=\"lead\">\nGo\n</romacs-message>\nYour turn's reply answers this message from your parent."))
+    "<romacs-message id=\"m-1\" kind=\"parent\" from=\"lead\">\nGo\n</romacs-message>\nYour turn's reply answers this message from your parent."
+    "Unit build.service ended: exit 1 (romacs_task_watch).\nLast lines of /tmp/build:\nfailed\nWhy did it fail?"))
 
 (defun romacs-agent-verdict--input (row text source)
   (let* ((session (romacs-agent--make :id "v" :harness (car row)))
          (in (funcall (cadr row) session text 1)))
-    (when source (romacs-agent--decorate-input-record in source nil))
-    (when-let* ((legacy (plist-get source :legacy)))
-      (puthash "romacsMessage" (romacs-agent--message-json legacy) in))
+    (cond ((memq source '(user notice))
+           (setf (romacs-agent-state session) 'idle)
+           (cl-letf (((symbol-function 'romacs-agent--line)
+                      (lambda (_ _wire record) (setq in (json-parse-string (json-serialize record))))))
+             (romacs-agent--write session (romacs-agent-item text :id "q" :user (eq source 'user)))))
+          ((eq source 'legacy) (puthash "romacsRequest" 1 in))
+          (source (romacs-agent--decorate-input-record in source nil)))
     (cl-find 'input (romacs-agent-handoff--replay session (list :records (list (romacs-mcp--object "seq" 1 "in" in))))
              :key (lambda (event) (plist-get event :type)))))
 
@@ -46,12 +51,12 @@
   (should (equal (plist-get (car (romacs-agent-handoff-conversation (list input))) :role)
                  (if arrival 'tool 'user)))
   (let ((kind (plist-get (car (romacs-agent-task-read-items (list input) "messages")) :type)))
-    (if arrival (should (member kind '("wake" "message"))) (should (equal kind "user")))))
+    (should (equal kind (if arrival "message" "user")))))
 
 (ert-deftest romacs-agent-verdict-literal-prompts ()
   (dolist (row romacs-agent-verdict--rows)
     (dolist (text romacs-agent-verdict--quotes)
-      (dolist (source '((:id 1 :own t) (:id 1 :queued "q")))
+      (dolist (source '((:id 1 :own t) user))
         (let ((input (romacs-agent-verdict--input row text source)))
           (should (equal (plist-get input :text) text))
           (romacs-agent-verdict--check row input nil))))))
@@ -67,11 +72,45 @@
      t)))
 
 (ert-deftest romacs-agent-verdict-before-message-lists ()
+  (let ((wake "Delegated task 11111111-0000-4000-8000-000000000000 (child) [completed, 4 chars, re m-12]:\ndone"))
+    (dolist (row romacs-agent-verdict--rows)
+      (let ((input (romacs-agent-verdict--input row wake 'legacy)))
+        (romacs-agent-verdict--check row input t)
+        (should (equal (plist-get (car (romacs-agent-task-read-items (list input) "messages")) :text) wake))))))
+
+(ert-deftest romacs-agent-verdict-written-notice ()
   (dolist (row romacs-agent-verdict--rows)
-    (romacs-agent-verdict--check row (romacs-agent-verdict--input row (car romacs-agent-verdict--quotes) '(:id 1)) t)
-    (romacs-agent-verdict--check row
-     (romacs-agent-verdict--input row "Go" '(:id 1 :legacy (:id "m-1" :kind "parent" :from (:name "lead"))))
-     t)))
+    (romacs-agent-verdict--check row (romacs-agent-verdict--input row (nth 2 romacs-agent-verdict--quotes) 'notice) t)))
+
+(ert-deftest romacs-agent-verdict-wire-absent-versus-null ()
+  (let* ((text (car romacs-agent-verdict--quotes))
+         (object (romacs-agent-wire-event (list :type 'input :text text))))
+    (romacs-agent-verdict--check '(claude) (romacs-agent-wire-decode object) nil)
+    (remhash "arrivals" object)
+    (romacs-agent-verdict--check '(claude) (romacs-agent-wire-decode object) t)))
+
+(ert-deftest romacs-agent-verdict-saved-image ()
+  (let* ((content (vector (romacs-mcp--object "type" "text" "text" "Look")
+                          (romacs-mcp--object "type" "text" "text" "[Attached image saved at: /example]")
+                          (romacs-mcp--object "type" "local_image" "path" "/example")))
+         (item (romacs-mcp--object "type" "UserMessage" "content" content))
+         (payload (romacs-mcp--object "type" "item_completed" "item" item))
+         (record (romacs-mcp--object "type" "event_msg" "payload" payload))
+         (events (romacs-agent-codex-history--events (list (cons '(0 . 0) record)))))
+    (should (equal (plist-get (car events) :text) "Look"))))
+
+(ert-deftest romacs-agent-verdict-tool-order ()
+  (let ((events '((:type delta :text "Looking") (:type message-end :message "a")
+                  (:type tool :state started :name "Read")
+                  (:type delta :text "Partial") (:type message-end :message "b")
+                  (:type done :message "b" :text "Found"))))
+    (should (equal (romacs-agent-handoff-items events)
+                   '((:role assistant :text "Looking") (:role tool :text "Read") (:role assistant :text "Found"))))))
+
+(ert-deftest romacs-agent-verdict-layout-without-id ()
+  (let ((events '((:type delta :text "\n Reply\n") (:type message-end) (:type done :text "Reply"))))
+    (should (equal (romacs-agent-handoff-items events) '((:role assistant :text "Reply"))))
+    (should (= (length (romacs-agent-task-read-items events "messages")) 1))))
 
 (ert-deftest romacs-agent-verdict-caption-as-prompt ()
   (let ((text "[Attached image saved at: /example]"))

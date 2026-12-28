@@ -409,9 +409,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
   "Decode notification METHOD with PARAMS and prior CONTEXT."
   (let ((state (plist-get context :state)))
     (pcase method
-      ("turn/started"
-       (cons '(:type record-state :state (:reply nil :driver-state (:reply-msg nil)))
-             (romacs-agent--codex-turn-ack context params)))
+      ("turn/started" (cons '(:type record-state :state (:reply nil)) (romacs-agent--codex-turn-ack context params)))
       ("turn/completed" (romacs-agent--codex-turn-completed-events state (plist-get context :reply) params))
       ((or "item/started" "item/completed")
        (let ((item (gethash "item" params)) (completed (equal method "item/completed")))
@@ -514,7 +512,7 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
          (info (and (hash-table-p error) (gethash "codexErrorInfo" error)))
          (reason (or (romacs-agent--codex-error turn) (and interrupted "Interrupted")))
          (ms (gethash "durationMs" turn)))
-    (list :type 'done :native-turn (gethash "id" turn) :message message :text reply :error (not (equal status "completed"))
+    (list :type 'done :native-turn (gethash "id" turn) :message (and reply message) :text reply :error (not (equal status "completed"))
           :interrupted interrupted :reason reason :duration (and (numberp ms) (/ ms 1000.0))
           :limit (equal info "usageLimitExceeded")
           :failure (and (equal info "unauthorized") 'authentication)

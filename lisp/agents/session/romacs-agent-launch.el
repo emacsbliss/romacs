@@ -149,14 +149,14 @@ prompt as SESSION's harness reads it."
     (unless (= id (romacs-agent--next-request-id session)) (throw 'defer-input t)))
   (setf (romacs-agent-requests session) id))
 
-(defun romacs-agent--input (session text &optional images messages own queued joined skills)
+(defun romacs-agent--input (session text &optional images messages own queued joined skills user)
   "Write TEXT to SESSION's persistent harness, with the attached IMAGES.
 MESSAGES, when given, are deliveries from other sessions.  OWN names a
 prompt Romacs supplies.  QUEUED names the persisted queue entry, JOINED
 those joined with it (`romacs-agent--write-queue-group').
 The harness reads the delivery envelopes and any renewal brief.  The
 journal keeps the original text, file paths, and metadata for replay.
-SKILLS lists names to invoke only on the wire.
+SKILLS lists names to invoke only on the wire.  USER marks a human draft.
 Both encodings use the same request id and turn uuid."
   (let* ((connection (romacs-agent-connection session))
          (romacs-agent--message-uuid (romacs-agent--uuid))
@@ -167,9 +167,9 @@ Both encodings use the same request id and turn uuid."
          (id (romacs-agent--next-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
-         (brief (and (romacs-agent--work-turn-p own)
-                     (romacs-agent-brief session)))
-         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief))
+         (brief (and (romacs-agent--work-turn-p own) (romacs-agent-brief session)))
+         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief
+                        :notice (unless (or user messages own) (romacs-agent--notice-of text))))
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
          (turn-uuid nil))
