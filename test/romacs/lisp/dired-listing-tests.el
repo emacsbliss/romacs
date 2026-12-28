@@ -255,4 +255,20 @@
           (kill-buffer))
       (delete-directory dir t))))
 
+;; The search for a first file is also how an entry is put into a listing:
+;; stopping above an empty one's end put it into the parent's.
+(ert-deftest dired-entry-added-to-an-empty-subdirectory-stays-in-it ()
+  (let ((dir (file-name-as-directory (make-temp-file "dired-sub" t))))
+    (unwind-protect
+        (let ((new (expand-file-name "sub/created" dir)))
+          (make-directory (expand-file-name "sub" dir))
+          (with-current-buffer (dired-noselect dir "-lA")
+            (dired-insert-subdir (expand-file-name "sub/" dir))
+            (goto-char (point-min))
+            (dired-create-empty-file new)
+            (dired-build-subdir-alist)
+            (should (dired-goto-file new))
+            (kill-buffer)))
+      (delete-directory dir t))))
+
 ;;; dired-listing-tests.el ends here

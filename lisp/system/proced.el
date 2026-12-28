@@ -2049,6 +2049,7 @@ After updating a displayed Proced buffer run the normal hook
                                 (nth 1 grammar)))
                     "")))
     (force-mode-line-update)
+    (romacs-list-highlight)
     ;; run `proced-post-display-hook' only for a displayed buffer.
     (if (get-buffer-window) (run-hooks 'proced-post-display-hook))
     ;; done

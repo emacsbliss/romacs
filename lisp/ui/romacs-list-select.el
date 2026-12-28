@@ -57,6 +57,7 @@ A view that draws itself anew without a command then calls
 `romacs-list-highlight'.  Leaving the major mode ends it, and so does a
 FUNCTION of nil.  Returns the one there was, for who has this for a while."
   (require 'romacs-ui-card)
+  (require 'hl-line)              ; The row's colours are derived from its face.
   (pcase-dolist (`(,hook . ,shows) romacs-list--selection-hooks)
     (if function (add-hook hook shows nil t) (remove-hook hook shows t)))
   (unless function (romacs-list--clear-selection))

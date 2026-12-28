@@ -2247,7 +2247,8 @@ If optional arg SILENT is non-nil, do not display progress messages."
     (setq header-line-format
           (and ibuffer-use-header-line
                ibuffer-filtering-qualifiers
-               ibuffer-header-line-format))))
+               ibuffer-header-line-format)))
+  (romacs-list-highlight))
 
 (defun ibuffer-sort-bufferlist (bmarklist)
   (unless ibuffer-sorting-functions-alist

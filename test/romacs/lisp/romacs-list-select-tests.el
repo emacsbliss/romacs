@@ -1,35 +1,72 @@
 ;;; romacs-list-select-tests.el --- The row at point of a view of lines  -*- lexical-binding: t; -*-
 
+(require 'cl-lib)
 (require 'dired)
 (require 'ert)
 (require 'ert-x)
+(require 'ibuffer)
+(require 'proced)
+(require 'wdired)
 
+;; A command shows the row it left point on.  A redraw runs none, so it has to
+;; show the row again itself: these tests run no `post-command-hook' after one.
 (defun romacs-list-select-tests--shown ()
-  "The lines shown as rows, each (TEXT-AT-POINT . FACE)."
-  (run-hooks 'post-command-hook)
-  (delq nil (mapcar (lambda (overlay)
-                      (when (overlay-get overlay 'romacs-block)
-                        (cons (save-excursion (goto-char (overlay-start overlay)) (dired-get-filename 'no-dir t))
-                              (overlay-get overlay 'face))))
-                    (overlays-in (point-min) (point-max)))))
+  "The rows shown, first to last: the text of each and the face it has."
+  (mapcar (lambda (overlay)
+            (cons (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
+                  (overlay-get overlay 'face)))
+          (sort (seq-filter (lambda (overlay) (overlay-get overlay 'romacs-block)) (overlays-in (point-min) (point-max)))
+                :key #'overlay-start)))
 
-(ert-deftest romacs-list-select-shows-a-dired-file-and-no-heading ()
+(defun romacs-list-select-tests--rows (&rest rows)
+  "Check that ROWS alone are shown, each (WORD . FACE) with WORD in its line."
+  (let ((shown (romacs-list-select-tests--shown)))
+    (should (equal (mapcar #'cdr shown) (mapcar #'cdr rows)))
+    (cl-mapc (lambda (row line) (should (string-search (car row) (car line)))) rows shown)))
+
+(ert-deftest romacs-list-select-follows-dired-through-revert-and-wdired ()
   (ert-with-temp-directory dir
-    (write-region "" nil (expand-file-name "one" dir) nil 'silent)
-    (write-region "" nil (expand-file-name "two" dir) nil 'silent)
+    :suffix ""
+    (dolist (name '("one" "two")) (write-region "" nil (expand-file-name name dir) nil 'silent))
     (save-window-excursion
+      (delete-other-windows)
       (let ((buffer (dired-noselect dir)))
         (unwind-protect
             (progn
               (switch-to-buffer buffer)
+              (should (facep 'hl-line)) ; Without it the row has no colour to show.
               (dired-goto-file (expand-file-name "one" dir))
-              (should (equal (romacs-list-select-tests--shown) '(("one" . romacs-list-row))))
-              (dired-next-line 1)
-              (should (equal (romacs-list-select-tests--shown) '(("two" . romacs-list-row))))
+              (run-hooks 'post-command-hook)
+              (romacs-list-select-tests--rows '("one" . romacs-list-row))
+              (with-selected-window (split-window) (dired-goto-file (expand-file-name "two" dir)))
               (revert-buffer)
-              (should (equal (romacs-list-select-tests--shown) '(("two" . romacs-list-row))))
+              (romacs-list-select-tests--rows '("one" . romacs-list-row) '("two" . romacs-list-row-inactive))
+              (delete-other-windows)
+              ;; A name being typed can end in half an escape.
+              (wdired-change-to-wdired-mode)
+              (goto-char (pos-eol))
+              (insert "\\")
+              (run-hooks 'post-command-hook)
+              (romacs-list-select-tests--rows '("one\\" . romacs-list-row))
+              (wdired-abort-changes)
               (goto-char (point-min))
-              (should-not (romacs-list-select-tests--shown)))
+              (run-hooks 'post-command-hook)
+              (romacs-list-select-tests--rows))
           (kill-buffer buffer))))))
+
+(ert-deftest romacs-list-select-stays-through-a-redraw-without-a-command ()
+  (save-window-excursion
+    (dolist (view `((,#'ibuffer ,(lambda () (ibuffer-update nil t))) (,#'proced ,(lambda () (proced-update t t)))))
+      (delete-other-windows)
+      (funcall (car view))
+      (unwind-protect
+          (progn
+            (run-hooks 'post-command-hook)
+            (should (= (length (romacs-list-select-tests--shown)) 1))
+            (funcall (cadr view))
+            (pcase-let ((`((,text . ,face)) (romacs-list-select-tests--shown)))
+              (should (eq face 'romacs-list-row))
+              (should (equal text (buffer-substring-no-properties (pos-bol) (1+ (pos-eol)))))))
+        (kill-buffer)))))
 
 ;;; romacs-list-select-tests.el ends here

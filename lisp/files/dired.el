@@ -2307,6 +2307,7 @@ ARG and NOCONFIRM, passed from `revert-buffer', are ignored."
     (unless modflag (restore-buffer-modified-p nil))
     (hack-dir-local-variables-non-file-buffer)
     (dired--align-all-files))
+  (romacs-list-highlight)
   ;; outside of the let scope
 ;;;  Might as well not override the user if the user changed this.
 ;;;  (setq buffer-read-only t)
@@ -2950,7 +2951,9 @@ Keybindings:
   (when (eq buffer-invisibility-spec t)
     (setq buffer-invisibility-spec (list t)))
   (romacs-set-page-default 120)
-  (romacs-list-select-lines (lambda () (and (dired-move-to-filename) (dired-get-filename nil t))))
+  ;; The name as it stands: in Wdired it can be half a name.
+  (romacs-list-select-lines
+   (lambda () (when-let* ((start (dired-move-to-filename))) (buffer-substring-no-properties start (pos-eol)))))
   (setq-local revert-buffer-function #'dired-revert)
   (setq-local buffer-stale-function #'dired-buffer-stale-p)
   (setq-local buffer-auto-revert-by-notification t)
@@ -3974,11 +3977,7 @@ instead of `dired-actual-switches'."
                                   (file-name-nondirectory
                                    (or (dired-get-filename nil t) ""))))
 	(forward-line 1)
-	(dired-move-to-filename)))
-  ;; None in an empty directory: its last entry, the parent's.
-  (unless (dired-move-to-filename)
-    (forward-line -1)
-    (dired-move-to-filename)))
+	(dired-move-to-filename))))
 
 (defun dired-goto-next-file ()
   (let ((max (1- (dired-subdir-max))))
@@ -4074,7 +4073,12 @@ Runs the hook `dired-initial-position-hook'."
   (end-of-line)
   (and (featurep 'dired-x) dired-find-subdir
        (dired-goto-subdir dirname))
-  (if dired-trivial-filenames (dired-goto-next-nontrivial-file))
+  (when dired-trivial-filenames
+    (dired-goto-next-nontrivial-file)
+    ;; An empty directory has none: its last entry, the parent's.
+    (unless (save-excursion (dired-move-to-filename))
+      (when-let* ((parent (save-excursion (forward-line -1) (dired-move-to-filename))))
+        (goto-char parent))))
   (run-hooks 'dired-initial-position-hook))
 
 ;; These are hooks which make tree dired work.
