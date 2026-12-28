@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'subr-x)
 (require 'romacs-browser-downloads)
 
 (defconst romacs-browser-video-jobs--command
@@ -39,12 +40,20 @@
 
 (defun romacs-browser-video-jobs--name (title)
   "Suggest a bounded file name from public TITLE, rejecting URL-like text."
-  (let ((stem (and (stringp title) (<= (length title) 512)
-                   (string-match-p "\\`[[:alnum:]]" title)
-                   (not (string-match-p "[[:cntrl:].:/\\\\@%?=&#]\\|[[:alnum:]_-]\\{32\\}" title))
-                   (replace-regexp-in-string "[^[:alnum:]_-]+" " "
-                                             (substring-no-properties title 0 (min 56 (length title)))))))
-    (concat (if stem (string-trim-right stem) "Video") ".mkv")))
+  (let ((stem
+         (when (and (stringp title) (<= (length title) 512)
+                    ;; Check the whole title before removing punctuation or truncating.
+                    (not (string-match-p
+                          "[[:cntrl:]/\\\\@=]\\|[.:?%#][^[:space:]]\\|[[:alnum:]_-]\\{32\\}"
+                          title)))
+           (string-trim (replace-regexp-in-string "[^[:alnum:]_$&'’()!,-]+" " "
+                                                  (substring-no-properties title))))))
+    (if (and stem (string-match-p "\\`[[:alnum:]($]" stem)
+             (string-match-p "[[:alnum:]]" stem))
+        ;; Leave room for the extension and a collision suffix.
+        (concat (string-trim-right (decode-coding-string (string-limit stem 224 nil 'utf-8) 'utf-8))
+                ".mkv")
+      "Video.mkv")))
 
 (defun romacs-browser-video-jobs--id-p (id)
   "Whether ID is a literal format ID safe inside a selector."

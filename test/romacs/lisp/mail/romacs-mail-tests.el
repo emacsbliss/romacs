@@ -1542,10 +1542,10 @@ the one that took its number has its own.")
       (should (= (plist-get sum :unread) 2))
       (should (equal (plist-get sum :authors) '("Ann" "Bo" "Cy")))
       (should (= (plist-get sum :others) 0))
-      (should (equal (substring-no-properties (car parts)) "5 messages · 2 unread"))
-      (should (string-prefix-p "Ann, Bo, Cy" (cdr parts))))
+      (should (equal (seq-take parts 2) '("2 unread" "5 messages")))
+      (should (string-prefix-p "Ann, Bo, Cy" (caddr parts))))
     (should (equal (substring-no-properties
-                    (car (romacs-mail-tree--summary-parts (romacs-mail-tree--summary (vector (aref rows 0))))))
+                    (cadr (romacs-mail-tree--summary-parts (romacs-mail-tree--summary (vector (aref rows 0))))))
                    "1 message"))))
 
 (ert-deftest romacs-mail-tree-formats-only-the-rows-shown ()
@@ -1732,7 +1732,7 @@ last reply; a selected row lights the rails and branches up to its root."
          (ctx (list :now 1764990000 :common '("inbox") :root 1 :room 80 :step 12))
          (root (romacs-mail-tree--format-row (aref rows 0) ctx (aref places 0)))
          (reply (romacs-mail-tree--format-row (aref rows 2) ctx (aref places 2)))
-         (side (romacs-mail-tree--format-row (aref rows 3) (plist-put (copy-sequence ctx) :terms '("side")) (aref places 3) 1))
+         (side (romacs-mail-tree--format-row (aref rows 3) (plist-put (copy-sequence ctx) :terms '("side")) (aref places 3) '(1 . 0)))
          (context (romacs-mail-tree--format-row (aref rows 1) ctx (aref places 1) nil t))
          (narrow (romacs-mail-tree--format-row (aref rows 2) (plist-put (copy-sequence ctx) :narrow t) nil)))
     (should (= (aref root 0) 1))
@@ -1781,8 +1781,7 @@ last reply; a selected row lights the rails and branches up to its root."
           (should (<= (+ (romacs-mail-find-pixel-width before-anchor) 11)
                       (* romacs-mail-tree--graph-col 11)))
           (should (memq 'romacs-mail-match (ensure-list (get-text-property 0 'face auth)))))))
-    ;; S6: when a cramped split suppresses the graph (step nil), unread context
-    ;; rows fall back to showing the unread dot in the gutter even if flagged/narrow.
+    ;; A flagged context row keeps its dot even in a split too small for the graph.
     (let* ((cramped-ctx (list :now 1764990000 :common '("inbox") :root 1 :room 7 :step nil :narrow t))
            (flagged-unread (romacs-mail-tests--tree-row 88 1 1 "Bo <bo@x>" '("inbox" "unread" "flagged") "hi" "T" nil))
            (ctx-unread (romacs-mail-tree--format-row flagged-unread cramped-ctx (aref places 2) nil t)))
@@ -1795,9 +1794,8 @@ last reply; a selected row lights the rails and branches up to its root."
                           :node-face romacs-mail-unread-mark)))
     (should (eq (get-text-property 0 'romacs-mail-graph (aref reply 4)) t))
     (should (= (romacs-mail-tree--graph-width (aref reply 4) 8) 5))
-    (should (eq (get-text-property (- (length (aref reply 4)) 1) 'face (aref reply 4)) 'romacs-mail-snippet))
-    ;; Unread is signalled by the filled tree node, not duplicated in the gutter.
-    (should-not (string-match-p (concat (romacs-mail-glyph 'unread)) (aref reply 1)))
+    (should (memq 'bold (get-text-property (1- (length (aref reply 4))) 'face (aref reply 4))))
+    (should (equal (string-search (romacs-mail-glyph 'unread) (aref reply 1)) 1))
     ;; Tags not on every message chip at the right edge; state/common tags do not.
     (should (string-match-p "\\`╰─● ▸ 1 Side topic · Side\\. +• project\\'" (substring-no-properties (aref side 4))))
     ;; The chips sit at the window's right edge, whatever the graph's width.
@@ -1813,15 +1811,15 @@ last reply; a selected row lights the rails and branches up to its root."
     (should (eq (get-text-property (- (length (aref context 4)) 1) 'face (aref context 4)) 'romacs-mail-context))
     ;; Narrow: first name without redundant initial chip; fixed state slots.
     (should (equal (substring-no-properties (aref narrow 3)) "Ann"))
-    (should (= (string-width (aref narrow 1)) 3))
+    (should (= (string-width (aref narrow 1)) 7))
     ;; The Thread cell fits itself to its room: the list never cuts it.
     (let ((cell (romacs-mail-tree--thread-cell "○ " nil (make-string 200 ?x) nil 40)))
       (should (= (string-width cell) 40))
       (should (string-suffix-p "…" cell)))
     (should-not (nth 2 (car (last romacs-mail-tree--columns))))
-    (should-not (nth 2 (car (last romacs-mail-tree--narrow-columns))))
-    (should (= (string-width (aref reply 1)) 5))
-    (should (= (string-width (aref context 1)) 5))
+    (should (= (string-width (aref narrow 1)) (nth 2 (car romacs-mail-tree--columns))))
+    (should (= (string-width (aref reply 1)) 7))
+    (should (= (string-width (aref context 1)) 7))
     ;; Same sender, same colour, wherever it shows.
     (should (equal (romacs-mail-author-face "Ann <ann@example.org>")
                    (romacs-mail-author-face "Ann <ann@example.org>")))
@@ -2369,12 +2367,16 @@ change, and a message buffer acts on its stepped message before its body comes."
             (should (eq (current-buffer) tree))
             (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
             (let* ((win (get-buffer-window tree))
-                   (was (with-current-buffer tree
-                          (setq romacs-list-rows-columns romacs-mail-tree--columns))))
+                   (was (cl-letf (((symbol-function 'romacs-list-columns) (lambda (&rest _) 120)))
+                          (romacs-mail-tree--resized win)
+                          (should (= romacs-mail-tree--width 120))
+                          romacs-mail-tree--format)))
               (should (romacs-mail-tree--narrow-p (window-body-width win)))
               (romacs-mail-tree--resized win)
               (with-current-buffer tree
-                (should-not (eq romacs-list-rows-columns was))
+                (should-not (eq romacs-mail-tree--format was))
+                (should (romacs-mail-tree--narrow-p romacs-mail-tree--width))
+                (should (eq romacs-list-rows-columns romacs-mail-tree--columns))
                 (should (equal (save-excursion (goto-char (window-point win))
                                                (romacs-mail-tree--id-at-point))
                                "m5@example.org"))))
