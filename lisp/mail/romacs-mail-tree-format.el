@@ -244,9 +244,8 @@ each CHAR-PX wide."
                                    'help-echo (concat (romacs-counted total "reply" "replies") " folded")))))
     (cond ((null label) fold)
           ((< room (+ (string-width fold) (string-width label) 8))
-           (concat (romacs-mail-glyph 'closed 'romacs-mail-count) " "
-                   (romacs-mail-tree--unread-badge (propertize (number-to-string unread)
-                                                               'face 'romacs-mail-unread-mark)) " "))
+           (concat fold (romacs-mail-tree--unread-badge (propertize (number-to-string unread)
+                                                  'face 'romacs-mail-unread-mark)) " "))
           (t (concat fold " " (romacs-mail-tree--unread-badge label) "  ")))))
 
 (defun romacs-mail-tree--snippet-face (searching context unread)
@@ -376,7 +375,7 @@ TRUNCATED is the number of messages shown in an incomplete thread."
                       ((<= (string-width full) room) full)
                       ((<= (string-width unread) room) unread)
                       (t "")))
-         (lead (if (and (length> keys 0) (<= (+ (string-width badge) 8 (string-width keys)) room))
+         (lead (if (and (length> badge 0) (length> keys 0) (<= (+ (string-width badge) 8 (string-width keys)) room))
                    (concat badge "  " keys) badge))
          (spare (- room (string-width lead)))
          (margin (if (string-empty-p lead) "" (make-string (min 2 (max 0 spare)) ?\s)))
