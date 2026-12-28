@@ -44,24 +44,34 @@ no glyph, directory or payload, for a view with room for a few words."
        ((equal key "Bash") (romacs-first-line (romacs-agent-shell-title input) romacs-agent-rows--widest))
        (t (let ((what (said "description" "title" "skill" "query" "url")))
             (concat (string-replace "_" " " (string-remove-prefix "romacs_" (romacs-agent-rows-name name t)))
-                    (when what (concat " · " (romacs-first-line what 48))))))))))
+                    (when what (concat " " (romacs-first-line what 48))))))))))
 
 ;;; The calls of a turn
 
 (defvar romacs-agent-now--calls (make-hash-table :test #'eq :weakness 'key)
   "Each session's calls of its turn (`romacs-agent-now--after').")
 
+(defun romacs-agent-now--last-line (output)
+  "The last line of OUTPUT that says something, bounded, or nil."
+  (when (stringp output)
+    (let ((lines (split-string (substring output (- (min (length output) 400))) "\n" t "[ \t\r]+")))
+      (when lines (romacs-first-line (car (last lines)) 200)))))
+
 (defun romacs-agent-now--after (calls event)
   "CALLS once EVENT happened: (OPEN . LAST), or nil for none this turn.
 OPEN are those running, newest first, each (ID NAME . INPUT); LAST is the
-one that ended last, (STATE NAME . INPUT).  A subagent's do not count."
+one that ended last, (STATE SAID NAME . INPUT), SAID the last line of a
+failed one.  A subagent's do not count."
   (pcase (plist-get event :type)
     ((or 'done 'exit 'run 'unstarted) nil)
     ((and 'tool (guard (not (plist-get event :parent))))
      (let* ((id (plist-get event :id)) (open (car calls)) (ended (assoc id open)))
        (cond ((eq (plist-get event :state) 'started)
               (cons (cons (cl-list* id (plist-get event :name) (plist-get event :input)) (remq ended open)) (cdr calls)))
-             (ended (cons (remq ended open) (cons (plist-get event :state) (cdr ended))))
+             (ended (let ((state (plist-get event :state)))
+                      (cons (remq ended open)
+                            (cl-list* state (and (eq state 'failed) (romacs-agent-now--last-line (plist-get event :output)))
+                                      (cdr ended)))))
              (t calls))))
     (_ calls)))
 
@@ -79,8 +89,12 @@ one that ended last, (STATE NAME . INPUT).  A subagent's do not count."
 STATE is `started' while the call runs, else how it ended, `completed'
 or `failed'; TEXT is `romacs-agent-now-brief''s."
   (when-let* ((calls (gethash session romacs-agent-now--calls))
-              (call (if (car calls) (cons 'started (cdaar calls)) (cdr calls))))
-    (cons (car call) (romacs-agent-now-brief (cadr call) (cddr call)))))
+              (call (if (car calls) (cl-list* 'started nil (cdaar calls)) (cdr calls))))
+    (cons (car call) (romacs-agent-now-brief (nth 2 call) (nthcdr 3 call)))))
+
+(defun romacs-agent-now-error (session)
+  "What SESSION's last call said as it failed, nil while another runs."
+  (pcase (gethash session romacs-agent-now--calls) (`(nil failed ,said . ,_) said)))
 
 (provide 'romacs-agent-now)
 ;;; romacs-agent-now.el ends here

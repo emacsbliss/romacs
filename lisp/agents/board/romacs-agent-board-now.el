@@ -38,6 +38,10 @@ STATE is nil where only a tool's name is known, as of another machine's."
     (or (when-let* ((session (romacs-agent-board--loaded (plist-get row :id)))) (romacs-agent-now session))
         (when-let* ((tool (romacs-agent-summary-active-tool summary))) (cons nil (romacs-agent-rows-name tool t))))))
 
+(defun romacs-agent-board-call-error (row)
+  "What the last call of ROW's thread said as it failed, or nil."
+  (when-let* ((session (romacs-agent-board--loaded (plist-get row :id)))) (romacs-agent-now-error session)))
+
 (defun romacs-agent-board--call-mark (state)
   "How a call that is over went by its STATE, or nil for one that runs."
   (pcase state ('completed "✓") ('failed "✗")))

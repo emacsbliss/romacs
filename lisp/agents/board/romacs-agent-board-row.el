@@ -151,17 +151,25 @@ line of small text."
 
 ;;; What a thread's line says
 
-(defun romacs-agent-board-state (row)
-  "ROW's mark, its word on hover: its state's (`romacs-agent-ui--marks'), but
-a solid dot while at work or held up and a hollow one at rest.
-A worker waiting for the user lends its mark to ROW.  Empty without glyphs."
-  (let* ((key (romacs-agent-board--row-priority row)) (kind (romacs-agent-ui--chip-kind key)))
+(defun romacs-agent-board-mark (key)
+  "The mark of state KEY, its word on hover: its state's (`romacs-agent-ui--marks'),
+but a solid dot while at work, a small hollow one while it waits on others
+and a circle at rest.  Empty without glyphs."
+  (let ((kind (romacs-agent-ui--chip-kind key)))
     (cond ((not romacs-agent-glyphs) "")
-          ((eq (plist-get row :kind) 'history) (propertize (romacs-agent-glyph 'board-history) 'face 'romacs-agent-dim))
           ((not (memq kind '(idle working limited))) (romacs-agent-ui--mark kind))
-          (t (propertize (romacs-agent-glyph (if (eq kind 'idle) 'chip-rests 'board-mark))
+          (t (propertize (romacs-agent-glyph (cond ((eq kind 'idle) 'chip-rests)
+                                                   ((memq key '(waiting watching queued)) 'board-waits)
+                                                   (t 'board-mark)))
                          'face (nth 2 (assq kind romacs-agent-ui--marks))
                          'help-echo (nth 2 (romacs-agent-ui--state-of key)))))))
+
+(defun romacs-agent-board-state (row)
+  "ROW's mark (`romacs-agent-board-mark').
+A worker waiting for the user lends its mark to ROW."
+  (if (and romacs-agent-glyphs (eq (plist-get row :kind) 'history))
+      (propertize (romacs-agent-glyph 'board-history) 'face 'romacs-agent-dim)
+    (romacs-agent-board-mark (romacs-agent-board--row-priority row))))
 
 (defun romacs-agent-board-title (row)
   "ROW's title: in the text's own colour, dim at rest.  On hover it is
@@ -255,12 +263,17 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
           ((and (memq key '(failed unstarted))
                 (or (romacs-agent-summary-failure-reason summary) (romacs-agent-board--reply row))))
           ((and (cddr ask) (not (string-blank-p (cddr ask))))
-           (let* ((text (cddr ask)) (more (cl-count ?\n text)))
-             (if (zerop more) text
-               (format "+%d %s · %s" more (if (= more 1) "line" "lines") (romacs-first-line text)))))
+           (if (string-search "\n" (cddr ask)) (romacs-first-line (cddr ask)) (cddr ask)))
           ((cadr ask) (romacs-agent-rows-name (cadr ask) t))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "Review plan")
           (t (nth 2 (romacs-agent-ui--state-of key))))))
+
+(defun romacs-agent-board--ask-more (row)
+  "How many lines more than its first ROW's own request has, in words, or nil."
+  (when-let* (((memq (plist-get row :key) '(approval question)))
+              (text (cddr (romacs-agent-summary-ask (plist-get row :summary))))
+              (more (cl-count ?\n text)) ((> more 0)))
+    (concat "+" (romacs-counted more "line"))))
 
 (defun romacs-agent-board--about (row)
   "What ROW is about: while it goes on what it is after, once over what it
@@ -278,13 +291,15 @@ last said, or nil."
 
 (defun romacs-agent-board--handoff-line (row width tone)
   "Keep ROW's project at the right of WIDTH and shorten the request or model.
-TONE marks a request or failure.  A result keeps its review label."
+TONE marks a request or failure.  A result keeps its review label, a
+request how many lines more it has."
   (let* ((project (plist-get row :project))
          (right (romacs-agent-board--cut (romacs-agent-board--small project 'romacs-ui-card-note) (/ width 3)))
          (room (- (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)) (string-width right) 2))
          (main (if tone (romacs-agent-board--small (romacs-agent-board--one-line (romacs-agent-board--ask row)))
                  (romacs-agent-board--model row)))
-         (label (and (not tone) (romacs-agent-board-doing row)))
+         (label (if tone (when-let* ((more (romacs-agent-board--ask-more row))) (propertize more 'face 'romacs-agent-board-meta))
+                  (romacs-agent-board-doing row)))
          (suffix (when label (concat (propertize " · " 'face 'romacs-agent-board-meta)
                                      (romacs-agent-board--cut label (max 1 (- room 4))))))
          (left (romacs-agent-board--cut main (max 1 (- room (string-width (or suffix ""))))))

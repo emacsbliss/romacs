@@ -36,6 +36,18 @@
     (should (equal (now '(started "a") '(started "b" "a")) '(("a"))))
     (dolist (over '(done exit run)) (should (equal (now '(started "a") over) '(nil))))))
 
+;; Defect: a failed call says why no more, or its reason stays over the next call.
+(ert-deftest romacs-agent-now-keeps-why-a-call-failed ()
+  (cl-flet ((after (calls state id &optional output)
+              (romacs-agent-now--after calls (list :type 'tool :state state :id id :name "Bash" :output output))))
+    (let ((session (list 'session)) (failed (after (after nil 'started "a") 'failed "a" "ran 14\nleft 2, right 3\n\n")))
+      (cl-letf (((gethash session romacs-agent-now--calls) failed))
+        (should (equal (romacs-agent-now-error session) "left 2, right 3"))
+        (puthash session (after failed 'started "b") romacs-agent-now--calls)
+        (should-not (romacs-agent-now-error session))
+        (puthash session (after (after failed 'started "b") 'completed "b" "fine") romacs-agent-now--calls)
+        (should-not (romacs-agent-now-error session))))))
+
 ;; Defect: a harness's way to give a call its input leaves only the tool's name.
 (ert-deftest romacs-agent-now-says-a-call-in-words ()
   (cl-loop for (name input words) in
