@@ -914,43 +914,47 @@ width and the longest string in LIST."
       (if (= eventpt (point))
 	  (goto-char origpt)))))
 
+(defun ibuffer--line-has-p (props)
+  "Whether the text at point has any of the text properties PROPS."
+  (seq-some (lambda (prop) (get-text-property (point) prop)) props))
+
 (defun ibuffer-skip-properties (props direction)
-  (while (and (not (eobp))
-	      (let ((hit nil))
-		(dolist (prop props hit)
-		  (when (get-text-property (point) prop)
-		    (setq hit t)))))
-    (forward-line direction)
-    (beginning-of-line)))
+  "Move by lines in DIRECTION, 1 or -1, past those with any of PROPS.
+Stop at the first or last line even if it has one."
+  (let ((from nil))
+    (while (and (not (eobp)) (not (eql from (point))) (ibuffer--line-has-p props))
+      (setq from (point))
+      (forward-line direction)
+      (beginning-of-line))))
 
 (defun ibuffer-customize ()
   "Begin customizing Ibuffer interactively."
   (interactive)
   (customize-group 'ibuffer))
 
+(defun ibuffer--previous-line (props)
+  "Move to the nearest line above without any of PROPS, and return non-nil.
+Without one, return nil and leave point where it is."
+  (let ((start (point)))
+    (forward-line -1)
+    (ibuffer-skip-properties props -1)
+    (or (and (< (point) start) (not (ibuffer--line-has-p props)))
+        (progn (goto-char start) nil))))
+
 (defun ibuffer-backward-line (&optional arg skip-group-names)
   "Move backwards ARG lines, wrapping around the list if necessary."
   (interactive "P")
   (or arg (setq arg 1))
   (beginning-of-line)
-  (while (> arg 0)
-    (forward-line -1)
-    (when (and ibuffer-movement-cycle
-	       (or (get-text-property (point) 'ibuffer-title)
-		   (and skip-group-names
-			(get-text-property (point)
-					   'ibuffer-filter-group-name))))
-      (goto-char (point-max))
-      (beginning-of-line))
-    (ibuffer-skip-properties (append '(ibuffer-summary)
-				     (when skip-group-names
-				       '(ibuffer-filter-group-name)))
-			     -1)
-    ;; Handle the special case of no buffers.
-    (when (get-text-property (point) 'ibuffer-title)
-      (forward-line 1)
-      (setq arg 1))
-    (decf arg)))
+  (let ((props `(ibuffer-title ibuffer-summary ,@(and skip-group-names '(ibuffer-filter-group-name))))
+        (start nil))
+    (while (> arg 0)
+      (setq start (point))
+      (unless (or (ibuffer--previous-line props)
+                  (and ibuffer-movement-cycle
+                       (progn (goto-char (point-max)) (ibuffer--previous-line props))))
+        (goto-char start))
+      (decf arg))))
 
 (defun ibuffer-forward-line (&optional arg skip-group-names)
   "Move forward ARG lines, wrapping around the list if necessary."

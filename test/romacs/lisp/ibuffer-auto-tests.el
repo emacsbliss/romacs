@@ -1,6 +1,7 @@
 ;;; ibuffer-auto-tests.el --- Independent automatic views  -*- lexical-binding: t -*-
 
 (require 'ert)
+(require 'cl-lib)
 (require 'ibuf-ext)
 
 (ert-deftest ibuffer-auto-isolates-broken-filters ()
@@ -31,5 +32,44 @@
                            (concat (format-mode-line mode-line-process) (format-mode-line header-line-format)))))
               (should (= 2 (length (split-string shown "zzz")))))
           (kill-buffer "*ibuffer filters*"))))))
+
+(defmacro ibuffer-auto-tests--moving (qualifiers &rest body)
+  "Run BODY in an Ibuffer of QUALIFIERS, failing where it moves without end."
+  (declare (indent 1))
+  `(save-window-excursion
+     (ibuffer nil "*ibuffer moving*" ,qualifiers)
+     (unwind-protect
+         ;; No timer runs in a loop that never waits, so count its steps.
+         (let ((look (symbol-function 'get-text-property)) (steps 0))
+           (cl-letf (((symbol-function 'get-text-property)
+                      (lambda (&rest args)
+                        (when (> (cl-incf steps) 1000) (ert-fail "The movement does not end"))
+                        (apply look args))))
+             ,@body))
+       (kill-buffer "*ibuffer moving*"))))
+
+(ert-deftest ibuffer-backward-line-wraps-at-the-top ()
+  "Whether the list's first line follows the column titles or is the buffer's."
+  (dolist (ibuffer-use-header-line '(title nil))
+    (with-temp-buffer
+      (rename-buffer "ibuffer-moving" t)
+      (let ((only (current-buffer)))
+        (ibuffer-auto-tests--moving '((name . "\\`ibuffer-moving"))
+          (goto-char (point-min))
+          (ibuffer-forward-line 0)
+          (let ((top (point)))
+            (should-not (ibuffer-current-buffer)) ; Its group's heading.
+            (ibuffer-backward-line)
+            (should (eq only (ibuffer-current-buffer)))
+            (ibuffer-backward-line)
+            (should (= top (point)))))))))
+
+(ert-deftest ibuffer-backward-line-ends-in-an-empty-list ()
+  (ibuffer-auto-tests--moving '((name . "no such buffer"))
+    (dolist (start (list (point-min) (point-max)))
+      (dolist (skip-group-names '(t nil))
+        (goto-char start)
+        (ibuffer-backward-line 1 skip-group-names)
+        (should-not (ibuffer-current-buffer))))))
 
 ;;; ibuffer-auto-tests.el ends here
