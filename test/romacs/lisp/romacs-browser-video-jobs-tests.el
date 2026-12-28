@@ -147,6 +147,21 @@
           (should-not calls))
       (delete-directory romacs-browser-download-directory t))))
 
+(ert-deftest romacs-browser-video-jobs-literal-suggestion ()
+  "Accepting the suggested file must keep dollar signs literal."
+  (let* ((romacs-browser-download-prompt t)
+         (romacs-browser-download-directory temporary-file-directory)
+         (romacs-browser-downloads--live (make-hash-table))
+         (process-environment (append '("PRIZE=/other" "100K=changed") process-environment))
+         (file-name-history nil)
+         (insert-default-directory t)
+         (name (romacs-browser-video-jobs--name "$PRIZE & $100K")))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt _table _pred _match initial &rest _) (car initial))))
+      (should (equal (romacs-browser-downloads-destination
+                      (list :download -1 :name name :exclusive t))
+                     (expand-file-name "$PRIZE & $100K.mkv" romacs-browser-download-directory))))))
+
 (ert-deftest romacs-browser-video-jobs-public-title ()
   "Keep recognizable episodes without copying private or path-like metadata."
   (let ((title "The $100K Game Challenge & Behind the Scenes at Alex's Studio - Episode 12"))
