@@ -297,7 +297,8 @@
     (vc-log-graph--feed-add feed (append (mapcar #'vc-log-graph-tests--line (number-sequence 0 29)) '("|")))
     (vc-log-graph--feed-end feed nil)
     (let ((source (vc-log-graph-source feed))
-          (cells (mapcar #'cadr (vc-log-graph--columns 9))))
+          ;; Too narrow to show the author, which matches all the same.
+          (cells (mapcar #'cadr (vc-log-graph--columns 9 40))))
       (cl-flet ((found (filter)
                   (let ((page (romacs-rows-ask source (list :filter filter :cells cells) 'first 100 #'ignore)))
                     (mapcar (lambda (row) (aref row 0)) (plist-get page :rows)))))
