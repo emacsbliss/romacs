@@ -419,9 +419,9 @@ fn a_drawer_hides_only_the_side_it_is_over() {
             assert_eq!(printed(vm, "(fl-drawer 'right)"), "((\"One\" \"Two\" \"Three\") nil)");
             assert_eq!(printed(vm, "(progn (romacs-popup-dismiss \"fl-menu\") (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         }
-        // One opened as another goes, whether it was closed first or not, makes its own room at once.
-        for (between, name) in [("(romacs-popup-dismiss \"fl-menu\")", "fl-menu"), ("nil", "fl-other")] {
-            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'left) {between} (fl-drawer 'right nil \"{name}\"))")), "(nil nil)");
+        // One opened as another goes makes its own room at once. The same one opened again elsewhere fades nowhere.
+        for (between, name, left) in [("(romacs-popup-dismiss \"fl-menu\")", "fl-menu", "(\"One\" \"Two\" \"Three\")"), ("nil", "fl-other", "nil")] {
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'left) {between} (fl-drawer 'right nil \"{name}\"))")), format!("({left} nil)"));
             assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") nil)");
             vm.eval_source(&format!("(romacs-popup-dismiss \"{name}\")")).unwrap();
         }

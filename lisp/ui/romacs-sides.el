@@ -49,7 +49,7 @@ It must outlast the renderer's `EXIT' (child_frames/exit.rs), 90 ms.")
 (defvar romacs-sides--views nil "Windows with sides, paired with their view.")
 (defvar romacs-sides--pending nil "Windows awaiting layout after redisplay.")
 (defvar romacs-sides--fading nil
-  "The room of each drawer that still fades out, as (ROOT . EDGES).")
+  "The room of each drawer that still fades out, as (DRAWER ROOT . EDGES).")
 (defvar-local romacs-sides--owner nil "The view owning this layer.")
 (defvar-local romacs-sides--geometry nil "Last placement of this layer.")
 
@@ -148,7 +148,7 @@ frame, or nil while a drawer, or one fading out, is over any of it."
                (spot (list x y (+ x across) (+ y down))))
     (unless (or (seq-some (lambda (drawer) (romacs-popup--rect-meets spot (frame-edges drawer)))
                           (romacs-popup-drawers root))
-                (seq-some (lambda (room) (and (eq (car room) root) (romacs-popup--rect-meets spot (cdr room))))
+                (seq-some (lambda (room) (and (eq (cadr room) root) (romacs-popup--rect-meets spot (cddr room))))
                           romacs-sides--fading))
       spot)))
 
@@ -308,14 +308,17 @@ Under a drawer it replaces nothing: the page shows those rows itself."
   "Place every side again."
   (mapc #'romacs-sides--queue (mapcar #'car romacs-sides--views)))
 
-(defun romacs-sides--drawer-shown (_frame kind)
-  "Make room for a layer of KIND `drawer', new or moved."
-  (when (eq kind 'drawer) (romacs-sides--queue-all)))
+(defun romacs-sides--drawer-shown (frame kind)
+  "Make room for FRAME, a layer of KIND `drawer', new or moved.
+One shown again no longer fades where it was."
+  (when (eq kind 'drawer)
+    (setq romacs-sides--fading (assq-delete-all frame romacs-sides--fading))
+    (romacs-sides--queue-all)))
 
 (defun romacs-sides--drawer-gone (frame &rest _)
   "Leave the room of FRAME, a drawer, empty until it has faded from there."
   (when (eq (frame-parameter frame 'romacs-popup-kind) 'drawer)
-    (let ((room (cons (frame-parent frame) (frame-edges frame))))
+    (let ((room (cl-list* frame (frame-parent frame) (frame-edges frame))))
       (push room romacs-sides--fading)
       ;; It fades from the next picture on, which slow work may put off.
       (run-at-time 0 nil #'run-at-time romacs-sides--fade nil #'romacs-sides--faded room))))
