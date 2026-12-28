@@ -16,6 +16,7 @@
 (require 'keymap-popup)
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-agent-board-card)
 (require 'romacs-agent-board-view)
 (require 'romacs-agent-session)
 (require 'romacs-agent-settle)
@@ -629,6 +630,7 @@ it, and how full the thread's context is."
   (add-hook 'post-command-hook #'romacs-agent-board--select nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--show-whole nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
+  (add-hook 'post-command-hook #'romacs-agent-board-card-follow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-board--know-stop nil t)
@@ -706,6 +708,7 @@ those recorded by others that want it."
       (with-selected-window window
         (romacs-agent-board--skip-heading)
         (set-window-start window (point-min) t))
+      (romacs-agent-board-card-follow)
       (unless (frame-parameter (window-frame window) 'no-accept-focus)
         (unless (eq (window-frame window) (selected-frame)) (select-frame-set-input-focus (window-frame window)))
         (select-window window)))))

@@ -146,7 +146,7 @@ so on the user's state root a test would reach their real ones."
         (should (= (length lines) 2))
         (should (= (string-width (car lines)) (1- width)))
         (should (string-match-p "\\` +Port the theme +now\\'" (car lines)))
-        (should (string-match-p "\\` +claude · opus-5-6 +working\\'" (cadr lines)))))
+        (should (string-match-p "\\` +claude working *\\'" (cadr lines)))))
     ;; What it is about is on hover; over, how it ended: its reply's first line, plain.
     (setf (romacs-agent-reply (romacs-agent-get "b")) "\n**Done.** It is `in`.\nMore")
     (cl-flet ((hover (row) (get-text-property 0 'help-echo (romacs-agent-board-title row))))
@@ -506,7 +506,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (mk "rest" "rest" 'idle 10)
     (let ((solo (cl-find "solo" (rows) :key (lambda (r) (plist-get r :id)) :test #'equal))
           (rest (cl-find "rest" (rows) :key (lambda (r) (plist-get r :id)) :test #'equal)))
-      (should (equal (substring-no-properties (romacs-agent-board-doing solo)) "romacs_eval"))
+      (should (equal (romacs-agent-board-activity solo) '(nil . "romacs_eval")))
       (should (equal (substring-no-properties (romacs-agent-board-time solo)) "1m"))
       ;; Its state's word stands for a mark, where marks are off.
       (should (equal (substring-no-properties (romacs-agent-board-doing rest)) "Idle"))
@@ -644,7 +644,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (let ((span (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                   (overlay-end romacs-list--selection-ov))))
         (should (string-search "Beta" span))
-        (should (string-search "opus-5-6" span))))))
+        (should (string-search "claude working" span))))))
 
 ;; Defects: a box lost while a drawer over the board has the keys, or left
 ;; twice as a key goes to the board alone.

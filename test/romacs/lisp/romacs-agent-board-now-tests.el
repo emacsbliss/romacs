@@ -1,0 +1,75 @@
+;;; romacs-agent-board-now-tests.el --- What the board says goes on  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'ert)
+(require 'romacs-agent-test-state)
+(require 'romacs-agent-board)
+
+(defun romacs-agent-board-now-tests--input (&rest pairs)
+  (let ((table (make-hash-table :test #'equal)))
+    (cl-loop for (key value) on pairs by #'cddr do (puthash key value table))
+    table))
+
+(defun romacs-agent-board-now-tests--calls (&rest events)
+  "What is kept of the calls after EVENTS, each (STATE ID &optional PARENT) or a type."
+  (cl-reduce #'romacs-agent-now--after
+             (mapcar (lambda (event)
+                       (if (symbolp event) (list :type event)
+                         (pcase-let ((`(,state ,id ,parent) event))
+                           (list :type 'tool :state state :id id :name id :parent parent))))
+                     events)
+             :initial-value nil))
+
+;; Defects: a call that ended still said to run; of two calls at once, the
+;; one still running lost as the other ends; a subagent's taken for the
+;; session's own; the last turn's shown in the next.
+(ert-deftest romacs-agent-now-tells-open-calls-from-ended ()
+  (cl-flet ((now (&rest events)
+              (let ((calls (apply #'romacs-agent-board-now-tests--calls events)))
+                (cons (mapcar #'car (car calls)) (cadr calls)))))
+    (should (equal (now '(started "a")) '(("a"))))
+    (should (equal (now '(started "a") '(completed "a")) '(nil . completed)))
+    (should (equal (now '(started "a") '(failed "a")) '(nil . failed)))
+    (should (equal (now '(started "a") '(started "b") '(completed "b")) '(("a") . completed)))
+    (should (equal (now '(started "a") '(started "b" "a")) '(("a"))))
+    (dolist (over '(done exit run)) (should (equal (now '(started "a") over) '(nil))))))
+
+;; Defect: a harness's way to give a call its input leaves only the tool's name.
+(ert-deftest romacs-agent-now-says-a-call-in-words ()
+  (cl-loop for (name input words) in
+           `(("Read" ("file_path" "/w/lisp/ui/list.el") "Read list.el")
+             ("Read" ("file_path" "/home/u/.claude/skills/tidy/SKILL.md") "Read skill tidy")
+             ("Edit" ("changes" ,(vector (romacs-agent-board-now-tests--input "path" "/w/a.el")
+                                         (romacs-agent-board-now-tests--input "path" "/w/b.el")))
+              "Edit a.el +1")
+             ("Bash" ("read_paths" ["/w/a.el"]) "Read a.el")
+             ("Bash" ("command" "cargo test") "cargo test")
+             ("Grep" ("pattern" "defun" "path" "/w/") "Search defun")
+             ("mcp__romacs__romacs_wait_idle" ("instance" "1:2") "wait idle"))
+           do (should (equal (romacs-agent-now-brief name (apply #'romacs-agent-board-now-tests--input input)) words)))
+  (should (equal (romacs-agent-now-brief "Read" nil) "Read")))
+
+;; Defect: a long call cut together with the mark that it is over reads as running.
+(ert-deftest romacs-agent-board-keeps-the-mark-of-an-ended-call ()
+  (let ((text (romacs-agent-board--call-text (cons 'failed (make-string 90 ?x)) 20)))
+    (should (string-suffix-p "✗" text))
+    (should (<= (string-width text) 20))))
+
+;; Defect: a card clamped over the drawer, or off the frame, where there is no room.
+(ert-deftest romacs-agent-board-card-stays-beside-its-drawer ()
+  (let ((root '(1400 880 10 25)))
+    (pcase-let ((`(,left ,top ,columns ,lines) (romacs-agent-board-card--place root '(left 6 40 590) 12)))
+      (should (>= left 590))
+      (should (= top 40))
+      (should (<= (+ left 24 (* 10 columns)) 1400))
+      (should (<= (+ top 24 (* 25 lines)) 880)))
+    (pcase-let ((`(,left ,_ ,columns ,_) (romacs-agent-board-card--place root '(right 810 40 1394) 12)))
+      (should (>= left 0))
+      (should (<= (+ left 24 (* 10 columns)) 810)))
+    (should-not (romacs-agent-board-card--place '(900 880 10 25) '(left 6 40 590) 12))
+    (should-not (romacs-agent-board-card--place '(1400 150 10 25) '(left 6 40 590) 12))))
+
+(provide 'romacs-agent-board-now-tests)
+;;; romacs-agent-board-now-tests.el ends here
