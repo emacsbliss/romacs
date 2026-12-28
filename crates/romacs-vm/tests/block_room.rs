@@ -33,6 +33,20 @@ fn drawn(vm: &mut Vm) -> (WindowSnapshot, WindowEnd) {
 fn sides(vm: &mut Vm) -> Vec<Sides> { drawn(vm).0.blocks.iter().map(|block: &Block| block.room.pad).filter(|pad| !pad.is_none()).collect() }
 
 #[test]
+fn distinct_outer_boxes_without_padding_keep_the_inner_gaps_apart() {
+    let mut vm = session();
+    eval(&mut vm, r#"(dotimes (i 2)
+        (insert (propertize "a\n" 'romacs-block
+          (list (list 'romacs-block :id i :face 'room-card)
+                (list 'romacs-block :id i :face 'room-card :pad 5 :gap 5)))))"#);
+    let asked = eval(&mut vm, "(cdr (window-text-pixel-size nil 1 4))");
+    let (_, end) = drawn(&mut vm);
+    let painted = (end.rows[0].height + end.rows[1].height).to_string();
+    assert_eq!(painted, "90");
+    assert_eq!(asked, painted);
+}
+
+#[test]
 fn a_pad_is_given_for_every_side_for_two_or_for_each() {
     let mut vm = session();
     let four = |left, top, right, bottom| Sides { left, top, right, bottom };

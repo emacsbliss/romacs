@@ -56,7 +56,8 @@
 
 (ert-deftest romacs-list-select-stays-through-a-redraw-without-a-command ()
   (save-window-excursion
-    (dolist (view `((,#'ibuffer ,(lambda () (ibuffer-update nil t))) (,#'proced ,(lambda () (proced-update t t)))))
+    (dolist (view `((,#'ibuffer ,(lambda () (ibuffer-update nil t))) (,#'ibuffer ,#'ibuffer-redisplay)
+                    (,#'proced ,(lambda () (proced-update t t)))))
       (delete-other-windows)
       (funcall (car view))
       (unwind-protect
@@ -67,6 +68,20 @@
             (pcase-let ((`((,text . ,face)) (romacs-list-select-tests--shown)))
               (should (eq face 'romacs-list-row))
               (should (equal text (buffer-substring-no-properties (pos-bol) (1+ (pos-eol)))))))
+        (kill-buffer)))))
+
+;; Its rows come from a process, after the command that asked for them.
+(ert-deftest romacs-list-select-shows-a-found-file-without-a-command ()
+  (ert-with-temp-directory dir
+    :suffix ""
+    (write-region "" nil (expand-file-name "found" dir) nil 'silent)
+    (save-window-excursion
+      (delete-other-windows)
+      (find-name-dired dir "found")
+      (unwind-protect
+          (let ((process (get-buffer-process (current-buffer))))
+            (while (accept-process-output process))
+            (romacs-list-select-tests--rows '("found" . romacs-list-row)))
         (kill-buffer)))))
 
 ;;; romacs-list-select-tests.el ends here

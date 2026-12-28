@@ -174,6 +174,13 @@
     (should (equal (cdr (assq 'glow pinned)) "#7aa2f7")))
   (should-error (romacs-theme-resolve (append '((glow accent) (accent glow)) (cdr romacs-theme-test-dark)))))
 
+;; Seen in Omarchy Matte Black, whose links read as errors.
+(ert-deftest romacs-theme-a-link-is-no-error ()
+  (dolist (accent '("#e68e0d" "#d35f5f"))
+    (let ((resolved (romacs-theme-resolve
+                     `((accent ,accent) (red "#d35f5f") (magenta "#d35f5f") (blue ,accent) ,@romacs-theme-test-dark))))
+      (should-not (romacs-theme--alike-p (cdr (assq 'link resolved)) (cdr (assq 'error resolved)))))))
+
 (defconst romacs-theme-test-coverage
   '(default cursor region highlight hl-line fringe window-divider vertical-border minibuffer-prompt
     mode-line mode-line-inactive mode-line-buffer-id header-line line-number line-number-current-line

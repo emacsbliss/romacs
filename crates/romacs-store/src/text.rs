@@ -1,4 +1,4 @@
-//! A buffer's text: a persistent treap of bounded immutable shared chunks.
+//! A buffer's text: a persistent tree of bounded immutable shared chunks.
 //!
 //! Positions are GNU internal byte offsets (`crate::internal`). In a unibyte
 //! buffer every byte has GNU width 1; in a multibyte buffer raw bytes above
@@ -32,7 +32,7 @@ pub struct Work {
     pub tree_steps: usize,
 }
 
-/// The characters of a buffer, backed by a persistent treap of chunks.
+/// The characters of a buffer, backed by a persistent tree of chunks.
 #[derive(Clone)]
 pub struct Text {
     tree: Tree<Chunk>,

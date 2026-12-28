@@ -8,8 +8,8 @@ use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 const LIMIT: usize = 16;
-const MIN_RUNS: usize = 32;
-const SLOTS: u32 = 8192;
+const MIN_RUNS: usize = 16;
+const MAX_ENTRIES: usize = 8192;
 
 type Part<'a, V> = Branch<'a, Run<PropSet<V>>>;
 type WeakPart<V> = WeakBranch<Run<PropSet<V>>>;
@@ -20,7 +20,24 @@ struct Entry<V> {
     nodes: Box<[WeakPart<V>]>,
 }
 
-type Entries<V> = FxHashMap<u32, Entry<V>>;
+type Entries<V> = FxHashMap<usize, Entry<V>>;
+
+// Snapshots can keep every entry alive. Taking a prefix on each sweep
+// packs the far end of the table with old entries and starves new buffers.
+// Spread the excess over the entire traversal, one removal per full share.
+fn prune<V>(cache: &mut Entries<V>) {
+    cache.retain(|_, entry| entry.branch.is_live());
+    let live = cache.len();
+    let target = MAX_ENTRIES * 7 / 8;
+    if live <= target { return; }
+    let mut due = 0;
+    cache.retain(|_, _| {
+        due += live - target;
+        if due < live { return true; }
+        due -= live;
+        false
+    });
+}
 
 /// Disposable evidence for a reader of property runs. Neither a mapped
 /// face nor a property value survives a query. An empty reader allocates
@@ -70,25 +87,19 @@ impl<V: Value, F: FnMut() -> bool> Query<'_, V, F> {
     fn visit(&mut self, into: &mut Inputs<V>, node: &Part<'_, V>) -> Option<()> {
         if node.summary().changed_mask & keys_mask(&into.keys) == 0 { return into.add(node); }
         if node.count() < MIN_RUNS { return self.collect(into, node); }
-        // The priority selects a slot. Only the exact allocation is a hit.
-        let slot = node.id() % SLOTS;
-        if let Some(entry) = self.cache.0.as_ref().and_then(|c| c.get(&slot))
-            && entry.keys == into.keys && entry.branch.matches(node) {
+        // A weak reference in the entry prevents reuse of this address.
+        let address = node.address();
+        if let Some(entry) = self.cache.0.as_ref().and_then(|c| c.get(&address))
+            && entry.keys == into.keys {
             // The matching root owns every representative, even after a shift.
             return entry.nodes.iter().try_for_each(|rep| rep.visit(|part| into.add(&part)));
         }
         let mut here = Inputs::new(into.keys);
         self.collect(&mut here, node)?;
-        // A later small subtree must not evict a large sibling. After a
-        // change along the opposite spine that sibling may be needed whole.
         let cache = self.cache.0.get_or_insert_with(Box::default);
-        // A shorter revision of the same root can replace a snapshot.
-        // Equal priorities allow eviction, never a cache hit.
-        let prior = cache.get(&slot).and_then(|old| old.branch.priority_and_count());
-        if prior.is_none_or(|(id, count)| id == node.id() || count <= node.count()) {
-            let nodes = here.sets.iter().map(|(_, rep)| rep.clone()).collect();
-            cache.insert(slot, Entry { branch: node.weak(), keys: here.keys, nodes });
-        }
+        if cache.len() == MAX_ENTRIES { prune(cache); }
+        let nodes = here.sets.iter().map(|(_, rep)| rep.clone()).collect();
+        cache.insert(address, Entry { branch: node.weak(), keys: here.keys, nodes });
         here.sets.into_iter().try_for_each(|(set, rep)| into.insert(&set, || rep))
     }
 

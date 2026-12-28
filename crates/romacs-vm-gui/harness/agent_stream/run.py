@@ -38,7 +38,7 @@ def gnu_tree(work, gnu):
     for path in root.rglob('*.el'):
         if path.is_relative_to(root / 'agents'):
             agents.append(path.name)
-        elif not (path.name.startswith('romacs-') or path.name == 'keymap-popup.el'):
+        elif not path.name.startswith(('romacs-', 'keymap-popup')):
             continue
         if (lisp / path.name).exists():
             raise SystemExit(f'Duplicate GNU stream library: {path.name}')

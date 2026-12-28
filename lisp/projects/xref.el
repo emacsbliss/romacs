@@ -675,7 +675,7 @@ If SELECT is non-nil, select the target window."
 (defconst xref-buffer-name "*xref*"
   "The name of the buffer to show xrefs.")
 
-(defface xref-file-header '((t :inherit compilation-info))
+(defface xref-file-header '((t :inherit bold))
   "Face used to highlight file header in the xref buffer."
   :version "27.1")
 
@@ -1187,6 +1187,14 @@ The window showing the xref buffer will be selected."
         (remove-text-properties pos (+ pos xref-truncation-width) '(invisible))
         (put-text-property (+ pos xref-truncation-width) eol 'invisible 'ellipsis))))))
 
+(defun xref--indent-wrapped (start columns)
+  "Have the lines from START to point go on COLUMNS in where they wrap.
+That is under their text, not their numbers.  An overlay says so: text
+copied from here does not take it along."
+  (let ((overlay (make-overlay start (point) nil t)))
+    (overlay-put overlay 'evaporate t)
+    (overlay-put overlay 'wrap-prefix (make-string columns ?\s))))
+
 (defun xref--insert-xrefs (xref-alist)
   "Insert XREF-ALIST in the current buffer.
 XREF-ALIST is of the form ((GROUP . (XREF ...)) ...), where
@@ -1202,6 +1210,7 @@ GROUP is a string for decoration purposes and XREF is an
                                   (format
                                    #("%%%dd:" 0 4 (face xref-line-number) 5 6 (face shadow))
                                    (1+ (floor (log max-line 10)))))
+           for start = (point)
            with item-text-props = (list 'mouse-face 'highlight
                                         'keymap xref--button-map
                                         'help-echo
@@ -1233,7 +1242,8 @@ GROUP is a string for decoration purposes and XREF is an
                                            prefix summary)
                  (setq prev-line line
                        prev-group group))))
-           (insert "\n"))
+           (insert "\n")
+           (xref--indent-wrapped start (if line-format (length (format line-format 1)) 2)))
   (add-to-invisibility-spec '(ellipsis . t))
   (save-excursion
     (goto-char (point-min))

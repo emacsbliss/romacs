@@ -2127,7 +2127,7 @@ all.  Then insert COMMAND."
       (compilation-insert-annotation "-*- mode: " mode "; default-directory: " (prin1-to-string directory) " -*-")
       (let ((shown (make-overlay start (point))))
         (overlay-put shown 'evaporate t)
-        (overlay-put shown 'display (propertize directory 'face 'shadow)))
+        (overlay-put shown 'display (propertize directory 'face '(romacs-ui-muted shadow))))
       (compilation-insert-annotation "\n")))
   (let ((start (point)))
     (compilation-insert-annotation (format "%s started at %s\n\n" mode-name (substring (current-time-string) 0 19)))

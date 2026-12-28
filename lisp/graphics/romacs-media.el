@@ -98,13 +98,13 @@ a bookmark can no longer be made.")
     (unless (get-text-property (point-min) 'display)
       (romacs-media--fit (or (get-buffer-window (current-buffer) t) (selected-window)))))
    (t
-    (romacs-media-bar-close)
-    (let ((text (cond
-                 ((alist-get 'track-error status)
-                  (format "Cannot play track: %s" (alist-get 'track-error status)))
-                 ((romacs-media--track (alist-get 'audio status))
-                  (file-name-nondirectory romacs-media--source))
-                 ((get-text-property (point-min) 'display) "Opening…"))))
+    (let* ((failure (alist-get 'track-error status))
+           (audio (and (not failure) (romacs-media--track (alist-get 'audio status))))
+           (text (cond
+                  (failure (format "Cannot play track: %s" failure))
+                  (audio (file-name-nondirectory romacs-media--source))
+                  ((get-text-property (point-min) 'display) "Opening…"))))
+      (if audio (romacs-media-bar-status status) (romacs-media-bar-close))
       (when (and text (not (equal text (buffer-string))))
         (romacs-media--show text))))))
 
@@ -279,12 +279,12 @@ While it is on its way to another place, or still to be, that is from there."
     (message "%s" romacs-media--playback)))
 
 (defun romacs-media-cycle-bar ()
-  "Cycle the current video's timeline through always, hidden and automatic."
+  "Cycle the current timeline through always, hidden and automatic."
   (interactive nil romacs-media-mode)
   (setq-local romacs-media-bar-visibility
               (pcase romacs-media-bar-visibility ('auto 'always) ('always 'hidden) (_ 'auto)))
   (romacs-media-bar-reveal)
-  (message "Video timeline %s" romacs-media-bar-visibility))
+  (message "Timeline %s" romacs-media-bar-visibility))
 
 (defun romacs-media-quit ()
   "Stop playback and kill the media buffer."

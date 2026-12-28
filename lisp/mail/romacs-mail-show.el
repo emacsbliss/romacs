@@ -237,7 +237,7 @@ SUBJECT is cut for the first of them alone."
          (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width first)))))
          (room (- avail (string-width subject) 3))
          (hints (if (> room 6) (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room) "")))
-    (romacs-mail-find-page-header
+    (romacs-mail-view-header
      (concat prefix (romacs-mail-message-subject-heading subject) (unless (string-empty-p hints) "   ") hints))))
 
 (defun romacs-mail-show--text (state width)
@@ -272,6 +272,7 @@ Return nil once it is."
    (propertize (if one "Loading message...\n" "Loading thread...\n") 'face 'romacs-mail-muted)
    (romacs-mail-show--header-line "(no subject)" (romacs-mail-show--window-width))
    `((romacs-mail-show--thread-id . ,thread) (romacs-mail-show--message-id . ,one)
+     (romacs-mail-desktop-members . ,(unless one (cl-adjoin thread romacs-mail-desktop-members :test #'equal)))
      (romacs-mail-tag-visit . ,(list nil)) (romacs-mail-show--pending-refresh) (romacs-mail-show--number) (romacs-mail-show--messages) (romacs-mail-show--expanded)))
   (when one (romacs-mail-point-drawn)))
 
@@ -325,6 +326,7 @@ stay where they were in their own message while it is there."
     `((romacs-mail-show--messages . ,msgs)
       (romacs-mail-show--thread-id . ,(or (car (member romacs-mail-show--thread-id names)) (car names)))
       (romacs-mail-show--message-id . ,(and romacs-mail-show--message-id (car names)))
+      (romacs-mail-desktop-members . ,(unless romacs-mail-show--message-id names))
       (romacs-mail-show--number . ,(gethash "thread" (car msgs)))
       (romacs-mail-show--expanded . ,(cond (how (romacs-mail-desktop-expanded how))
                                            (romacs-mail-show--expanded)
@@ -384,7 +386,9 @@ stay where they were in their own message while it is there."
      ((romacs-mail-show--render nil (romacs-mail-show--state msgs how))
       (when how (romacs-mail-desktop-goto how))
       (romacs-desktop-view-settle)
-      (romacs-mail-rename-for-subject "*romacs-mail-message:" "Message" (gethash "subject" (car msgs)))
+      (apply #'romacs-mail-rename-for-subject
+             `(,@(if romacs-mail-show--message-id '("*romacs-mail-message:" "Message") '("*romacs-mail-thread:" "Thread"))
+               ,(gethash "subject" (car msgs))))
       (when (and (car visit) (eq visit romacs-mail-tag-visit))
         (setcar visit nil)
         (romacs-mail-show--mark-read msgs)
@@ -766,7 +770,8 @@ tree view; SINGLE (one message) opens flat with TERMS."
   "Display the thread of the mail THREAD whole in `romacs-mail-show-mode'.
 With KEEP-UNREAD leave unread messages unread; mark TERMS when non-nil."
   (interactive "sMessage-ID: ")
-  (let ((buf (get-buffer-create (format "*romacs-mail-thread: %s*" thread))))
+  (let ((buf (or (romacs-mail-desktop-buffer 'romacs-mail-show-mode thread)
+                 (get-buffer-create (format "*romacs-mail-thread: %s*" thread)))))
     (with-current-buffer buf
       (romacs-mail-desktop-enter 'romacs-mail-show-mode)
       (setq romacs-mail-show-terms terms

@@ -120,6 +120,20 @@
       (should (equal (funcall (key-binding (kbd "SPC"))) '("cycle" "pause")))
       (should (equal (funcall (key-binding (kbd "<left>"))) '("seek" "-5" "relative"))))))
 
+(ert-deftest romacs-media-audio-has-the-timeline ()
+  (with-temp-buffer
+    (romacs-media-mode)
+    (setq romacs-media--source "/tmp/take.wav")
+    (romacs-media--ready 17)
+    (let ((noninteractive nil))
+      (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'run-at-time) #'ignore))
+        (romacs-media--status '((audio . "1") (time . 3) (duration . 16)))
+        (should (equal (buffer-string) "take.wav"))
+        (should (equal (alist-get 'duration (romacs-media-bar--status romacs-media-bar--current)) 16))
+        (romacs-media--status '((audio . "1") (track-error . "broken")))
+        (should-not romacs-media-bar--current)))))
+
 (ert-deftest romacs-media-literal-revisit ()
   (let ((file (make-temp-file "romacs-media" nil ".mp4" "original bytes"))
         (find-file-viewer-functions '(romacs-media-visit))
