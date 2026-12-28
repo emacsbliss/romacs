@@ -494,21 +494,23 @@ when SESSION has recorded segments but no readable transcript."
          (sends (mapcar (lambda (id) (and requests (stringp id) (gethash id requests))) ids))
          (send (car sends))
          (body (if (plist-member event :body) (plist-get event :body) (plist-get event :text)))
-         (where (list :time (plist-get event :time) :at (plist-get event :at))))
+         (where (list :time (plist-get event :time) :at (plist-get event :at)
+                      :command (plist-get event :command))))
     (cond
      ((and (not (cdr ids)) (not (consp send)))
       (list (if send (append event (list :request send)) event)))
      ((not body) nil)
-     ((and (cdr ids)
-           (or (not (cl-every #'consp sends))
-               (/= (length body) (+ (length (cdr ids)) (cl-loop for s in sends sum (plist-get s :length))))))
-      (list (append event (romacs-agent-history--whole sends body))))
      (t
-      (cl-loop for id in ids for s in sends
-               for start = 0 then (1+ end)
-               for end = (if (cdr ids) (+ start (plist-get s :length)) (length body))
-               for text = (or (plist-get s :original) (substring body start end))
-               collect (romacs-agent--record-notice (append (list :type 'input :text text :uuid id) where s)))))))
+      (or (cl-loop for id in ids for (s . rest) on sends
+                   for start = 0 then (1+ end)
+                   for end = (and (consp s) (if (cdr ids) (+ start (plist-get s :length)) (length body)))
+                   unless (and end (if rest (and (< end (length body)) (eq (aref body end) ?\n))
+                                     (= end (length body))))
+                   return nil
+                   collect (romacs-agent--record-notice
+                            (append (list :type 'input :text (or (plist-get s :original) (substring body start end))
+                                          :uuid id) where s)))
+          (list (append event (romacs-agent-history--whole sends body))))))))
 
 (defun romacs-agent-history-romacs-index (session &optional uuids)
   "Read SESSION's `romacs.jsonl' into `(REQUESTS . ANSWERS)', or nil.
