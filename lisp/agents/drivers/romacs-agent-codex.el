@@ -535,7 +535,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :history '(:find romacs-agent-codex-history--find
              :keep romacs-agent-codex-history--keep
              :events romacs-agent-codex-history--events
-             :page-events romacs-agent-codex-history--page-events
+             :page-records romacs-agent-codex-history--page-records
              :unavailable-note "Codex history unavailable"))
 
 (provide 'romacs-agent-codex)

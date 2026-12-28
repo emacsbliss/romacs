@@ -447,7 +447,7 @@
   (let* ((body (romacs-agent-log-tests--input "type" "output_text" "text" text))
          (payload (romacs-agent-log-tests--input "type" "message" "role" "assistant" "phase" phase "content" (vector body)))
          (line (json-serialize (romacs-agent-log-tests--input "type" "response_item" "payload" payload))))
-    (dolist (event (romacs-agent-codex-history--page-events (list (list 'line 0 offset line)) t t))
+    (dolist (event (romacs-agent-history-decode-page 'codex (list (list 'line 0 offset line)) :above t :below t))
       (romacs-agent-log-draw romacs-agent-log--session event))))
 
 (ert-deftest romacs-agent-log-work-keeps-short-finals-around-a-steer ()

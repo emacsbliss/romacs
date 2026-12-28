@@ -361,7 +361,7 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 (defun romacs-agent-log--open-run (session run)
   "Open RUN with SESSION's recorded senders and model selections."
   (condition-case nil
-      (romacs-agent-history-open-run run nil session romacs-agent-log--selections)
+      (romacs-agent-history-open-run run :session session :selections romacs-agent-log--selections)
     (error nil)))
 
 (defun romacs-agent-log--pop-earlier-segment (session)
@@ -418,7 +418,8 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
       (romacs-agent-log--journal-earlier session (car romacs-agent-log--transcript)))
      (t
       (pcase-let* ((`(,handle . ,harness) romacs-agent-log--transcript)
-                   (`(,events . ,more) (romacs-agent-history-page harness handle nil t session romacs-agent-log--selections))
+                   (`(,events . ,more) (romacs-agent-history-page harness handle :below t :session session
+                                                                     :selections romacs-agent-log--selections))
                    (first-at (romacs-agent-log--first-at))
                    (late nil) (above nil)
                    (inline-missing (and (not more) romacs-agent-log--earlier-segments

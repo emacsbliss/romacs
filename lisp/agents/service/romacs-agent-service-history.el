@@ -368,7 +368,7 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
                  (first-pos (+ run-start (romacs-agent-service-history--item-offset files (plist-get page :before))))
                  (events (if (and hole (null items))
                              (list '(:type status :text "Gap in history: oversized record or hidden entries"))
-                           (romacs-agent-history-decode-page harness items hole below session)))
+                           (romacs-agent-history-decode-page harness items :above hole :below below :session session)))
                  (next-end (cond ((and hole (> first-pos 0)) first-pos)
                                  ((> run-start 0) run-start)))
                  (from-seq (and next-end (- next-end romacs-agent-service--transcript-zero)))

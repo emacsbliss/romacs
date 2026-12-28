@@ -123,7 +123,7 @@ shows nothing yet: an older one is never taken for the current."
               (attrs (file-attributes file))
               ((< 0 (file-attribute-size attrs)))
               (read (condition-case nil
-                        (romacs-agent-history-open-run run (romacs-agent-task-read--budget) session)
+                        (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget) :session session)
                       (error nil))))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
     (when-let* ((harness (plist-get run :harness))

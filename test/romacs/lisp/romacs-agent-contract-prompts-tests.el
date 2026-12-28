@@ -130,7 +130,7 @@
           (let* ((handle (romacs--harness-log-open (list file) 'claude))
                  (tail (romacs-agent-history-page 'claude handle))
                  (events (unwind-protect
-                             (append (car (romacs-agent-history-page 'claude handle nil t)) (car tail))
+                             (append (car (romacs-agent-history-page 'claude handle :below t)) (car tail))
                            (romacs--harness-log-close handle)))
                  (first (romacs-agent-history-first-request 'claude item)))
             (should (cdr tail))

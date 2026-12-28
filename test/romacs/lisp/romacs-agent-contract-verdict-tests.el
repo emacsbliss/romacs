@@ -366,7 +366,7 @@
          (run (unless (eq harness 'agy) (list :kind 'paged :harness harness :paths (list file))))
          (romacs-agent-history-page (or budget '(1 1000 100000)))
          (transcript (list :path file :session session))
-         (chat (if run (car (romacs-agent-history-open-run run nil session))
+         (chat (if run (car (romacs-agent-history-open-run run :session session))
                  (romacs-agent-handoff--replay session (list :records (romacs-agent-transcript-read
                                                                       file 0 (file-attribute-size (file-attributes file)) #'always)))))
          (task (cl-letf (((symbol-function 'romacs-agent-history-segment-plan) (lambda (_) (and run (list run)))))
@@ -432,9 +432,9 @@
     merged))
 
 (defun romacs-agent-verdict--page (session file)
-  (let ((opened (romacs-agent-history-open-logs 'claude (list file) '(1 10 100000))))
+  (let ((opened (romacs-agent-history-open-logs 'claude (list file) :budget '(1 10 100000) :session session)))
     (unwind-protect
-        (romacs-agent-history-enrich-session-page session (car opened))
+        (car opened)
       (romacs-agent-history-close (cdr opened)))))
 
 (ert-deftest romacs-agent-verdict-merged ()
@@ -559,7 +559,7 @@
           (write-region "{\"type\":\"sent\"" nil sidecar t 'silent)
           (romacs-agent-verdict--save file '(:type "user" :uuid "bad" :mergedSendUuids 3 :message (:content "bad")))
           (romacs-agent-verdict--save file (romacs-agent-verdict--capture session (romacs-agent-item "healthy" :own "renew-note")))
-          (let* ((events (romacs-agent-history-enrich-session-page session (car (romacs-agent-history-events 'claude (list :path file)))))
+          (let* ((events (car (romacs-agent-history-events 'claude (list :path file :session session))))
                  (items (romacs-agent-task-read-items events "messages")))
             (should (equal (mapcar (lambda (i) (plist-get i :text)) items) '("old" "odd" "bad" "healthy")))
             (should (equal (mapcar (lambda (i) (plist-get i :type)) items) '("user" "user" "user" "message")))))

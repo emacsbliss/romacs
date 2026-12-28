@@ -204,13 +204,12 @@ both forms of one send.  We do not scan other pages for duplicates."
                   (or (romacs-agent-claude-history--queued-peer (gethash "origin" attachment) id stamp text)
                       (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp)))))))))
 
-(defun romacs-agent-claude-history--page-events (items above below &optional lookup)
-  "Read ITEMS between ABOVE and BELOW, using LOOKUP for recorded sends."
+(defun romacs-agent-claude-history--page-records (items)
+  "The send ids and deduplicated records of Claude page ITEMS."
   (let* ((objects (romacs-agent-transcript-page items))
          (seen (romacs-agent-claude-history--user-ids objects))
-         (entries (delq nil (mapcar (lambda (entry) (romacs-agent-claude-history--page-entry entry seen)) objects)))
-         (requests (and lookup (funcall lookup (hash-table-keys seen)))))
-    (romacs-agent-claude-history--events entries above below requests)))
+         (records (delq nil (mapcar (lambda (entry) (romacs-agent-claude-history--page-entry entry seen)) objects))))
+    (cons (hash-table-keys seen) records)))
 
 (provide 'romacs-agent-claude-history)
 ;;; romacs-agent-claude-history.el ends here

@@ -225,7 +225,7 @@ on another.  Draw both in that case to avoid losing a distinct result."
       (cl-some (lambda (ev) (not (eq (plist-get ev :type) 'meta))) events)
     turn))
 
-(defun romacs-agent-codex-history--events (objects &optional above below)
+(defun romacs-agent-codex-history--events (objects &optional above below _requests)
   "Read OBJECTS, possibly tagged with (SEGMENT . OFFSET), as chat events.
 ABOVE and BELOW indicate earlier and later pages.  A turn still open
 at the end of the last page closes provisionally."
@@ -269,12 +269,13 @@ at the end of the last page closes provisionally."
       (unless below (close '(:provisional t))))
     (nreverse events)))
 
-(defun romacs-agent-codex-history--page-events (items above below &optional _lookup)
-  "Convert a Rust page's ITEMS from a Codex rollout into chat events.
-ABOVE and BELOW indicate unread content before or after this page."
-  (romacs-agent-codex-history--events
-   (romacs-agent-transcript-page items)
-   above below))
+(defun romacs-agent-codex-history--page-records (items)
+  "The send ids and records of Codex page ITEMS."
+  (let* ((records (romacs-agent-transcript-page items))
+         (ids (cl-loop for entry in records
+                       for id = (romacs-agent-codex-history--field (cdr entry) "payload" "item" "client_id")
+                       when (stringp id) collect id)))
+    (cons ids records)))
 
 (provide 'romacs-agent-codex-history)
 ;;; romacs-agent-codex-history.el ends here
