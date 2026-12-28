@@ -194,9 +194,11 @@ tree has not read it, or found it gone."
       (unless (gethash romacs-mail-tree--thread-id by-id)
         (setq romacs-mail-tree--thread-id (and (> (length rows) 0) (gethash "id" (aref rows 0)))))
       (setq romacs-mail-tree--rows rows
+            romacs-mail-desktop-members (mapcar #'romacs-mail-name rows)
             romacs-mail-tree--by-id by-id
             romacs-mail-tree--descendant-counts (romacs-mail-tree--descendant-counts rows)
             romacs-mail-tree--summary-cache nil)
+      (romacs-mail-desktop-only)
       (when (> (length rows) 0)
         (romacs-mail-rename-for-subject "*romacs-mail-tree:" "Mail" (gethash "subject" (aref rows 0))))
       (setq-local romacs-mail-author-palette (romacs-mail-author-palette rows))
@@ -744,7 +746,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (when romacs-mail-tree--thread-id
     (list (list romacs-mail-tree--thread-id)
           :query romacs-mail-tree--query :filter (romacs-mail-tree--filter) :only (romacs-mail-tree--only)
-          :row (romacs-mail-point-saved))))
+          :row (romacs-mail-point-saved) :members romacs-mail-desktop-members)))
 
 (defun romacs-mail-tree--fill (thread how)
   "Fetch this restored tree of THREAD, HOW's search marked."
@@ -765,8 +767,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 
 (defun romacs-mail-tree--find-buffer (thread)
   "Return the tree buffer whose thread the mail THREAD is in, or nil."
-  (romacs-mail-desktop-buffer 'romacs-mail-tree-mode thread
-                              (lambda () (and romacs-mail-tree--by-id (gethash thread romacs-mail-tree--by-id)))))
+  (romacs-mail-desktop-buffer 'romacs-mail-tree-mode thread))
 
 ;;;###autoload
 (defun romacs-mail-tree (thread &optional query)
@@ -778,6 +779,7 @@ QUERY, the search it was found by, marks the messages it matches."
     (with-current-buffer buf
       (romacs-mail-desktop-enter 'romacs-mail-tree-mode)
       (setq romacs-mail-tree--thread-id thread
+            romacs-mail-desktop-members (cl-adjoin thread romacs-mail-desktop-members :test #'equal)
             romacs-mail-tree--query (and query (not (member (string-trim query) '("" "*"))) query)
             romacs-mail-tree--query-matches nil romacs-mail-tree--query-terms nil)
       ;; Opened anew, a buried tree forgets how it was narrowed.

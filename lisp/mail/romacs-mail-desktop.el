@@ -7,7 +7,8 @@
 ;; query, a thread or a message, never its text.  Mail goes by its name,
 ;; which an index built again since has too:
 ;;
-;;   ((THREAD) :row NAME ...)          a thread, by one of its messages
+;;   ((THREAD) :row NAME ...)          a thread, by one of its messages, and
+;;                                     the names of all as :members
 ;;   ((THREAD NAME) :row ... )         one message
 ;;
 ;; A view whose mail is gone says so.  Reading a restored view changes no tag.
@@ -37,15 +38,50 @@ One saved before 2026-12-22 has their Message-IDs."
                            (seq-find (lambda (name) (equal (romacs-mail-message-id name) id)) names))))
     `(:open ,(mapcar #'name (plist-get how :open)) :row ,(or (name (plist-get how :row)) (plist-get how :row)) ,@how)))
 
-(defun romacs-mail-desktop-buffer (mode thread shows)
-  "The MODE buffer of all the thread that the mail THREAD is in, or nil.
-It goes by THREAD, or SHOWS, called in it, is non-nil: that mail is there."
-  (cl-find-if (lambda (buffer)
-                (with-current-buffer buffer
-                  (and (derived-mode-p mode)
-                       (pcase-let ((`(,of . ,one) (romacs-mail-desktop-names (car (romacs-desktop-view-current)))))
-                         (and (not one) (or (equal thread of) (funcall shows)))))))
-              (buffer-list)))
+;;; The thread a view is all of
+
+(defvar-local romacs-mail-desktop-members nil
+  "Names of the mails known to be in the thread this view is all of, or nil.
+The last good reply gives them.  They outlast a view opened anew or restored,
+so that any of them finds it (`romacs-mail-desktop-buffer').")
+
+(defun romacs-mail-desktop--known ()
+  "The names of the mails known to be in the thread this view is all of."
+  (pcase (romacs-desktop-view-recipe)
+    ('nil romacs-mail-desktop-members)
+    (`(,what . ,how) (pcase (romacs-mail-desktop-names what)
+                       (`(,thread) (cons thread (plist-get how :members)))))))
+
+(defun romacs-mail-desktop--member-p (thread names)
+  "Whether the mail THREAD, a name or a Message-ID, is one of NAMES."
+  (let ((of (romacs-mail-reference thread)))
+    (or (member thread names) (member of names)
+        (and (string-match "\\`<\\(.*\\)>\\'" of)
+             (let ((id (match-string 1 of)))
+               (seq-some (lambda (name) (and (string-prefix-p id name) (equal id (romacs-mail-message-id name)))) names))))))
+
+(defun romacs-mail-desktop--buffer-if (mode test)
+  "The first MODE buffer all of a thread whose known mails pass TEST, or nil."
+  (seq-find (lambda (buffer)
+              (with-current-buffer buffer
+                (and (derived-mode-p mode)
+                     (when-let* ((known (romacs-mail-desktop--known))) (funcall test known)))))
+            (buffer-list)))
+
+(defun romacs-mail-desktop-buffer (mode thread)
+  "The MODE buffer of all the thread that the mail THREAD is in, or nil."
+  (romacs-mail-desktop--buffer-if mode (lambda (known) (romacs-mail-desktop--member-p thread known))))
+
+(defun romacs-mail-desktop-only ()
+  "Kill another view of this thread that no window shows.
+Nothing tells that two mails are of one thread until a reply has both."
+  (let ((view (current-buffer)) (names romacs-mail-desktop-members))
+    (when-let* ((names)
+                (other (romacs-mail-desktop--buffer-if
+                        major-mode (lambda (known)
+                                     (not (or (eq (current-buffer) view) (get-buffer-window nil t)
+                                              (not (romacs-mail-desktop--member-p (car known) names))))))))
+      (kill-buffer other))))
 
 (defun romacs-mail-desktop-failed (err shown)
   "Say that this view's mail could not be read, by ERR.
@@ -62,7 +98,9 @@ gone, or it has none SHOWN."
 (defun romacs-mail-desktop-enter (mode)
   "Open mail in this buffer, in MODE: anew unless it is a live view already."
   (unless (and (derived-mode-p mode) (not (romacs-desktop-view-recipe)))
-    (funcall mode)))
+    (let ((known (romacs-mail-desktop--known)))
+      (funcall mode)
+      (setq romacs-mail-desktop-members known))))
 
 ;;; Threads in a list
 
@@ -161,11 +199,13 @@ Where one of these is gone, it stays where it is then."
   (if-let* ((at (romacs-mail-desktop-at position))) (lambda () (romacs-mail-desktop-find at)) (lambda () position)))
 
 (defun romacs-mail-desktop-place (messages expanded)
-  "How MESSAGES show here: (:open NAMES :row NAME :line N), those
-the table EXPANDED has open, then the message seen at point and its line there."
+  "How MESSAGES show here: (:open NAMES :row NAME :line N :members NAMES),
+those the table EXPANDED has open, then the message seen at point and its line
+there, and `romacs-mail-desktop-members'."
   (pcase-let ((`(,at ,line . ,_) (romacs-mail-desktop-at (point))) (name (romacs-mail-point-saved)))
     (list :open (and expanded (seq-filter (lambda (name) (gethash name expanded)) (mapcar #'romacs-mail-name messages)))
-          :row name :line (and (equal at name) line))))
+          :row name :line (and (equal at name) line)
+          :members romacs-mail-desktop-members)))
 
 (defun romacs-mail-desktop-expanded (place)
   "The table of the messages PLACE (`romacs-mail-desktop-place') has open."

@@ -940,7 +940,34 @@ of it then stays, whatever is heard, until it is asked for again."
         (romacs-mail-show-message-in one "m2@example.org" nil)
         (should (romacs-mail-tests--wait (lambda () (string-prefix-p "*Message: " (buffer-name one)))))
         (should (eq (flat "m2@example.org") buffer))
-        (should (eq (romacs-mail-desktop-tests--restart buffer) (flat "m2@example.org")))))))
+        ;; Restored, or asked for and not answered yet, it knows them still.
+        (let ((restored (romacs-mail-desktop-tests--restart buffer)))
+          (should (eq (flat "m3@example.org") restored))
+          (let ((romacs-mail-desktop-tests--deaf t))
+            (romacs-mail-show-flat "m1@example.org" t)
+            (romacs-mail-show-flat "m2@example.org" t)
+            (should (eq (window-buffer) restored))))))))
+
+(ert-deftest romacs-mail-desktop-a-restored-tree-is-found-by-any-of-its-mails ()
+  (romacs-mail-desktop-tests--with
+    (let ((restored (romacs-mail-desktop-tests--restart (romacs-mail-desktop-tests--tree))))
+      (should (eq (romacs-mail-tree "m3@example.org") restored)))))
+
+(ert-deftest romacs-mail-desktop-two-mails-of-a-thread-opened-at-once-leave-one-view ()
+  "Which thread the second is in is not known before a reply."
+  (romacs-mail-desktop-tests--with
+    (pcase-dolist (`(,open ,mode ,shown) '((romacs-mail-show-flat romacs-mail-show-mode romacs-mail-show--messages)
+                                           (romacs-mail-tree romacs-mail-tree-mode romacs-mail-tree--rows)))
+      (funcall open "m1@example.org")
+      (let ((first (window-buffer)))
+        (funcall open "m2@example.org")
+        (let ((second (window-buffer)))
+          (should-not (eq first second))
+          (should (romacs-mail-tests--wait (lambda () (and (buffer-local-value shown second) (not (buffer-live-p first))))))
+          (should (eq (window-buffer) second))
+          (should (equal (list second)
+                         (seq-filter (lambda (b) (provided-mode-derived-p (buffer-local-value 'major-mode b) mode))
+                                     (buffer-list)))))))))
 
 (ert-deftest romacs-mail-desktop-one-message-is-verified-by-its-message-id ()
   (romacs-mail-desktop-tests--with
