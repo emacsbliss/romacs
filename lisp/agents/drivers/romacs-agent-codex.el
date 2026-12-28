@@ -23,6 +23,7 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-codex-history)
+(require 'romacs-agent-codex-markup)
 (require 'romacs-agent-codex-models)
 (require 'romacs-agent-codex-title)
 (require 'romacs-agent-codex-decode)
@@ -522,6 +523,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :held-messages #'romacs-agent--codex-held-messages
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event
+  :reply-text #'romacs-agent-codex-markup
   :decode #'romacs-agent--codex-decode
   :decode-context #'romacs-agent--codex-decode-context
   :native-id-p #'romacs-agent--uuid-p

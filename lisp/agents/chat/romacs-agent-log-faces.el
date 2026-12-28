@@ -19,8 +19,10 @@
 
 ;;; Code:
 
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-links)
 (require 'romacs-agent-log-tables)
 (require 'romacs-agent-log-thinking)
 (require 'romacs-markdown)
@@ -54,6 +56,9 @@ start.")
 (defvar-local romacs-agent-log-faces--end nil
   "A marker at where the reply's text ended when it was last faced, or
 nil.")
+
+(defvar-local romacs-agent-log-faces--grids nil
+  "Whether any tables have been drawn in the streaming reply.")
 
 (defvar-local romacs-agent-log-faces--whole nil
   "Whether the streaming reply defines a link reference, so it is read
@@ -169,6 +174,7 @@ at its end."
   (unless romacs-agent-log-faces--whole
     (when-let* ((drawn (with-demoted-errors "The chat's table is shown as written: %S"
                          (romacs-agent-log-tables-draw romacs-agent-log-faces--current romacs-agent-log-faces--end t))))
+      (setq romacs-agent-log-faces--grids t)
       (set-marker romacs-agent-log-faces--current drawn))))
 
 (defun romacs-agent-log-faces--batch (buffer)
@@ -248,7 +254,8 @@ have failed, a line under it that says why."
   (when romacs-agent-log-faces--end (set-marker romacs-agent-log-faces--end nil))
   (setq romacs-agent-log-faces--current nil romacs-agent-log-faces--end nil
         romacs-agent-log-faces--fence nil
-        romacs-agent-log-faces--failed nil romacs-agent-log-faces--whole nil))
+        romacs-agent-log-faces--failed nil romacs-agent-log-faces--whole nil
+        romacs-agent-log-faces--grids nil))
 
 (defun romacs-agent-log--heading-line (text mark)
   "Join short bold headings in TEXT separated by paragraph MARK, whatever
@@ -290,6 +297,33 @@ the width: what folds a thought cuts them to it."
           (delete-region (match-beginning 2) (match-end 2))
           (delete-region (match-beginning 1) (match-end 1)))))))
 
+(defun romacs-agent-log-faces--replace (beg end markdown)
+  "Replace BEG..END by MARKDOWN, keeping point and markers on surviving words.
+The entry and round mark one character, the coordinate the entire span."
+  (let ((marks (text-properties-at 0 (romacs-agent-log--sealed markdown)))
+        (first nil))
+    (dolist (key '(romacs-agent-log-entry romacs-agent-log-round))
+      (when-let* ((value (get-text-property beg key))) (setq first (plist-put first key value))))
+    (dolist (key '(romacs-agent-log-at romacs-agent-log-seq))
+      (when-let* ((value (get-text-property beg key))) (setq marks (plist-put marks key value))))
+    (replace-region-contents beg end markdown)
+    (set-text-properties beg (+ beg (length markdown)) marks)
+    (when first (add-text-properties beg (1+ beg) first))))
+
+(defun romacs-agent-log-faces--reply (start at)
+  "Project a finished reply START..AT before its last Markdown pass."
+  (when-let* ((session (or romacs-agent-log--replaying romacs-agent-log--session))
+              (harness (romacs-agent-harness session))
+              (project (romacs-agent--reply-projector harness))
+              (text (if romacs-agent-log-faces--grids (car (romacs-agent-log-links--mapped-source start at t))
+                      (buffer-substring-no-properties start at)))
+              (edits (funcall project text)))
+    (when romacs-agent-log-faces--grids (romacs-agent-log-tables-restore start at))
+    (romacs-agent-log-faces-drop)
+    (romacs-agent-log--writing
+      (pcase-dolist (`(,from ,to ,markdown) edits)
+        (romacs-agent-log-faces--replace (+ start from) (+ start to) markdown)))))
+
 (defun romacs-agent-log--close-stream (&optional discard)
   "Close the current stream and release its markers.
 Finish rendering a reply's Markdown unless DISCARD is non-nil."
@@ -302,6 +336,7 @@ Finish rendering a reply's Markdown unless DISCARD is non-nil."
           (romacs-agent-log--compact-headings start at)
           (romacs-agent-log--bare-headings start at))
         (when (eq (romacs-agent-log-stream-kind stream) 'text)
+          (romacs-agent-log-faces--reply start at)
           (romacs-agent-log-faces-end start at)
           (romacs-agent-log-tables-draw start at)))
       (set-marker start nil)
