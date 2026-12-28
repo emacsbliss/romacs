@@ -43,13 +43,10 @@ newline when END is the file's end."
           (goto-char (if newline newline (point-max)))))
       (nreverse objects))))
 
-(defun romacs-agent-transcript-title (text)
-  "TEXT's first line, as a title (`romacs-agent--task-line'); nil for
-none, or for a harness's own injected context (a <tag>, AGENTS.md's
-instructions)."
-  (let ((text (and (stringp text) (string-trim text))))
-    (unless (or (null text) (string-empty-p text) (string-prefix-p "<" text)
-                (string-prefix-p "# AGENTS.md instructions" text))
+(defun romacs-agent-transcript-title (event)
+  "Format the title of EVENT without changing its text."
+  (let ((text (or (plist-get event :title) (plist-get event :text))))
+    (when (and (stringp text) (not (string-blank-p text)))
       (truncate-string-to-width (romacs-agent--task-line text) 60 nil nil t))))
 
 (defun romacs-agent-transcript-time (stamp)

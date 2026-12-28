@@ -229,14 +229,14 @@ outside this process's unit."
           (error "systemd-run could not start the restart's supervisor"))
       (call-process program nil 0 nil "--restart-supervise" plan))))
 
-(defun romacs-restart--summary (record)
-  "One line saying how RECORD's restart ended."
-  (let* ((plan (gethash "plan" record))
-         (phases (gethash "phases" record))
-         (seconds (and (> (length phases) 0) (gethash "at" (aref phases (1- (length phases)))))))
+(defun romacs-restart--summary (record &optional brief)
+  "Summarize RECORD's restart.  BRIEF omits build details on success."
+  (let* ((plan (gethash "plan" record)) (phases (gethash "phases" record))
+         (seconds (or (and (> (length phases) 0) (gethash "at" (aref phases (1- (length phases))))) 0)))
     (pcase (gethash "verdict" record)
-      ("verified" (format "Romacs restart %s verified: %s, up in %.1f s" (gethash "id" plan)
-                          (gethash "exe" (gethash "target" plan)) (or seconds 0)))
+      ("verified" (if brief (format "The new build is running, up in %.1f s." seconds)
+                    (format "Romacs restart %s verified: %s, up in %.1f s" (gethash "id" plan)
+                            (gethash "exe" (gethash "target" plan)) seconds)))
       ("rolled-back" (format "Romacs restart %s rolled back to %s: %s" (gethash "id" plan)
                              (gethash "exe" (gethash "old" plan)) (gethash "failed" record)))
       (verdict (format "Romacs restart %s: %s %s" (gethash "id" plan) (or verdict (gethash "state" record))

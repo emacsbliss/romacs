@@ -16,6 +16,8 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-browser-mode)
+(require 'romacs-mode-menu)
+(require 'keymap-popup)
 
 (declare-function romacs-browser--key "prims/browser.rs" (id event &optional editing))
 (declare-function romacs-browser--text "prims/browser.rs" (id string))
@@ -325,7 +327,7 @@ page's line stays."
 (ert-deftest romacs-browser-keymaps-route-keys ()
   "Normal binds the command keys, C-q quotes one key and unbound keys go
 to the page; Insert sends printing and editing keys and keeps C-x, M-x,
-C-h, C-g, C-q and ESC; Passthrough sends ESC and keeps C-c C-j."
+C-h, C-;, C-g, C-q and ESC; Passthrough sends ESC and keeps C-c C-j."
   (let ((insert (car (romacs-browser--route-maps)))
         (pass (cdr (romacs-browser--route-maps))))
     (should (eq (lookup-key romacs-browser-mode-map "f") 'romacs-browser-follow-hint))
@@ -391,6 +393,27 @@ C-h, C-g, C-q and ESC; Passthrough sends ESC and keeps C-c C-j."
     (should (eq (lookup-key pass (kbd "C-/")) 'romacs-browser-send-key))
     (should (eq (lookup-key pass (kbd "C-S-z")) 'romacs-browser-send-key))
     (should (eq (lookup-key pass (kbd "C-c C-j")) 'romacs-browser-passthrough))))
+
+;; The mode menu.
+
+(ert-deftest romacs-browser-mode-menu-opens-in-normal-and-insert ()
+  "The mode menu's key opens the browser's own menu, with its keys, from
+Normal and from Insert, where a page's text field has the focus."
+  (dolist (state '(normal insert))
+    (with-temp-buffer
+      (romacs-browser-mode)
+      (romacs-browser--set-key-state state)
+      (romacs-browser--use-state-map)
+      (should-not (lookup-key (current-local-map) (kbd "C-;")))
+      (let ((keymap-popup-backend
+             (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+        (unwind-protect
+            (progn
+              (romacs-mode-menu)
+              (with-current-buffer (keymap-popup--popup-buffer)
+                (should (string-match-p "Follow link" (buffer-string)))
+                (should (string-match-p "Find" (buffer-string)))))
+          (keymap-popup-dismiss))))))
 
 (ert-deftest romacs-browser-normal-exits-insert-before-blur ()
   "`romacs-browser-normal' switches state and keymap immediately, even if

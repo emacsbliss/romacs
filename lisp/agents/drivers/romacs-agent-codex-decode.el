@@ -119,7 +119,8 @@ A retry carries the original steer's id, text and sender."
            (romacs-agent--codex-steer state (gethash "id" object) client input
                                       (romacs-agent--record-input-context object t sender-fields)
                                       (gethash "expectedTurnId" params)))
-          (owed (cons (append input (list :messages (nth 4 owed))) (romacs-agent-driver-paid (plist-get state :owed) retry)))
+          (owed (cons (append input (list :messages (nth 4 owed) :arrivals (nth 5 owed)))
+                      (romacs-agent-driver-paid (plist-get state :owed) retry)))
           ((eq (gethash "romacsCompact" object) t)
            (list input (list :type 'handshake :state (list :compact-turn (gethash "id" object)))))
           (t (list input)))))
@@ -127,7 +128,7 @@ A retry carries the original steer's id, text and sender."
 (defun romacs-agent--codex-steer (state id client input context turn)
   "Track ID for retry and CLIENT for placement of INPUT in TURN.
 Old journals lack CLIENT.  They keep their input at write time."
-  (let* ((entry (list id (plist-get input :text) (plist-get input :images) (plist-get context :messages)))
+  (let* ((entry (list id (plist-get input :text) (plist-get input :images) (plist-get context :messages) (plist-get context :arrivals)))
          (patch (list :steers (cons entry (plist-get state :steers)))))
     (if client
         (let ((event (append input context (list :client-id client :native-turn turn))))
@@ -490,7 +491,7 @@ Only an ordinary turn carries a change of effort."
                            :state (append (list :turn nil :ended (seq-take (cons id ended) 8) :thinking nil)
                                           (and (plist-get state :deferred-steers) (list :deferred-steers pending))
                                           (and (plist-get state :compact-turn) '(:compact-turn nil))))
-                     (romacs-agent--codex-done turn reply (plist-get state :window))))))))
+                     (romacs-agent--codex-done turn reply (plist-get state :window) (plist-get state :reply-msg))))))))
 
 (defun romacs-agent--codex-split-steers (state)
   "Split STATE's held steers into unanswered RPCs and unconfirmed inputs.
@@ -504,15 +505,15 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
           (push event unconfirmed)))
       (cons (nreverse pending) (nreverse unconfirmed)))))
 
-(defun romacs-agent--codex-done (turn reply window)
-  "Decode the end of TURN using the prior REPLY and context WINDOW."
+(defun romacs-agent--codex-done (turn reply window &optional message)
+  "Decode the end of TURN with REPLY from MESSAGE and context WINDOW."
   (let* ((status (gethash "status" turn))
          (interrupted (equal status "interrupted"))
          (error (gethash "error" turn))
          (info (and (hash-table-p error) (gethash "codexErrorInfo" error)))
          (reason (or (romacs-agent--codex-error turn) (and interrupted "Interrupted")))
          (ms (gethash "durationMs" turn)))
-    (list :type 'done :native-turn (gethash "id" turn) :text reply :error (not (equal status "completed"))
+    (list :type 'done :native-turn (gethash "id" turn) :message (and reply message) :text reply :error (not (equal status "completed"))
           :interrupted interrupted :reason reason :duration (and (numberp ms) (/ ms 1000.0))
           :limit (equal info "usageLimitExceeded")
           :failure (and (equal info "unauthorized") 'authentication)
@@ -603,14 +604,9 @@ plans, MONTHLY the plans whose first is a month."
 (defun romacs-agent--codex-decode-item (type id item completed shown)
   "Decode ITEM of TYPE by ID, given whether COMPLETED and what was SHOWN."
   (pcase type
-    ("agentMessage"
-     (when completed
-       (let ((text (gethash "text" item)))
-         (list (list :type 'record-state :state (list :reply text))
-               (list :type 'delta :text (if shown "\n" (concat text "\n")) :message id)
-               (romacs-agent--codex-message-end id item)))))
+    ("agentMessage" (when completed (romacs-agent--codex-completed-message id item shown)))
     ("reasoning" (when completed (romacs-agent--codex-summary-end id item shown)))
-    ("contextCompaction" (romacs-agent--compaction-events (not completed) (and completed "Context compacted")))
+    ("contextCompaction" (romacs-agent--compaction-events (not completed) completed))
     ;; A plan proposed (plan mode): the completed item is the plan, no
     ;; request; proceeding with it is leaving plan mode (:proceed).
     ("plan" (when (and completed (stringp (gethash "text" item)))
@@ -623,6 +619,20 @@ plans, MONTHLY the plans whose first is a month."
              (and completed (romacs-agent--codex-collab-events item))))
     ((or "userMessage" "hookPrompt" "todo_list" "error") nil)
     (_ (romacs-agent--codex-tool-events id item completed shown))))
+
+(defun romacs-agent--codex-delivery-p (item)
+  "Whether ITEM reports a separate delivery to the user."
+  (romacs-agent--value (gethash "delivery" item)))
+
+(defun romacs-agent--codex-completed-message (id item shown)
+  "Finish ITEM under ID, leaving the text already SHOWN in place."
+  (let ((text (gethash "text" item)))
+    (if (romacs-agent--codex-delivery-p item)
+        (if shown (list (list :type 'message-end :message id :commentary t :delivery t))
+          (list (list :type 'status :text text)))
+      (list (list :type 'record-state :state (list :reply text :driver-state (list :reply-msg id)))
+            (list :type 'delta :text (if shown "\n" (concat text "\n")) :message id)
+            (romacs-agent--codex-message-end id item)))))
 
 (defun romacs-agent--codex-message-delta (params)
   "Emit the reply text in PARAMS and mark the message as streamed."

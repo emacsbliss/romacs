@@ -23,6 +23,7 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-codex-history)
+(require 'romacs-agent-codex-markup)
 (require 'romacs-agent-codex-models)
 (require 'romacs-agent-codex-title)
 (require 'romacs-agent-codex-decode)
@@ -328,7 +329,7 @@ left to (`romacs-agent--codex-owed-turns')."
 
 (defun romacs-agent--codex-owed-turns (session)
   "The messages SESSION's harness is owed as turns of their own (missed
-steers): each (TEXT IMAGES MESSAGES), oldest first."
+steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
   (cl-loop for owed in (plist-get (romacs-agent-driver-state session) :owed)
            when (eq (car owed) :turn) collect (cddr owed)))
 
@@ -522,6 +523,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :held-messages #'romacs-agent--codex-held-messages
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event
+  :reply-text #'romacs-agent-codex-markup
   :decode #'romacs-agent--codex-decode
   :decode-context #'romacs-agent--codex-decode-context
   :native-id-p #'romacs-agent--uuid-p
