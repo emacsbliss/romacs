@@ -117,10 +117,6 @@ of: its files are recorded under it, for the row to count them.")
 (defvar-local vc-change-extra-hints nil
   "More commands for the view's header line, as `romacs-key-hints' takes them.
 They lead the line: the view's own hints drop first in a narrow window.")
-(defvar-local vc-change--refined nil "Hunks refined, or `queued' for refining.")
-(defvar-local vc-change--refine-timer nil "The idle timer refining the queued hunks.")
-(defvar-local vc-change--refine-queue nil
-  "Hunks waiting to be refined, and slices of their code to color, oldest last.")
 (defvar-local vc-change-patch-functions nil
   "Functions called with a file section once its patch is its body.")
 (defvar-local vc-change--writing nil
@@ -825,8 +821,8 @@ the whole refresh sees one state of the repository, however its refs move."
     (when (romacs-sections-roots)
       (setq vc-change--keep (vc-change--place)))
     (vc-change-stop)
-    (setq vc-change--files nil vc-change--commit nil vc-change--error nil vc-change--ids nil vc-change--refine-queue nil
-          vc-change--refined (make-hash-table :test #'eq :weakness 'key))
+    (setq vc-change--files nil vc-change--commit nil vc-change--error nil vc-change--ids nil)
+    (vc-change-forget-refined)
     (if revisions (vc-change--resolve revisions) (vc-change--list-files))
     (vc-change--render)))
 
@@ -859,7 +855,7 @@ and status buffers.
 \\{vc-change-files-mode-map}"
   (setq-local romacs-sections-fill-many-function #'vc-change--fetch-patches)
   (setq-local filter-buffer-substring-function #'vc-change--filter-substring)
-  (setq vc-change--refined (make-hash-table :test #'eq :weakness 'key))
+  (vc-change-forget-refined)
   (jit-lock-register #'vc-change--fontify)
   (jit-lock-register #'vc-change--draw-rows)
   (buffer-disable-undo)                 ; What a view shows is made, never typed.

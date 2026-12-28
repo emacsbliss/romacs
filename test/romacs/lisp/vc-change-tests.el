@@ -148,28 +148,45 @@ configured only there; views made are killed after."
         (should-not (vc-change-busy-p))
         (should (= (length (romacs-section-children a)) 1))))))
 
+(defun vc-change-tests--counts-column ()
+  "The column the files' counts are drawn at, once the window's size is told."
+  (run-hook-with-args 'window-size-change-functions (selected-window))
+  (jit-lock-fontify-now)
+  (nth 2 (get-text-property (text-property-any (point-min) (point-max) 'vc-file-part 'pad) 'display)))
+
+(defmacro vc-change-tests--with-wide-rows (&rest body)
+  "BODY in the only window, showing a.txt, c.txt and a file of a long name."
+  (declare (indent 0))
+  `(vc-change-tests--with-repo
+     (vc-change-tests--edit root)
+     (vc-change-tests--write root (concat (make-string 60 ?d) ".txt") "new\n")
+     (switch-to-buffer (vc-change-show root "HEAD" :worktree))
+     (delete-other-windows)
+     (vc-change-tests--settle)
+     ,@body))
+
 (ert-deftest vc-change-refreshed-while-hidden-fits-the-window-it-left ()
   "Nothing fits its rows again when it is shown at the same width."
-  (vc-change-tests--with-repo
-    (vc-change-tests--edit root)
-    (vc-change-tests--write root (concat (make-string 60 ?d) ".txt") "new\n")
-    (let* ((view (vc-change-show root "HEAD" :worktree))
-           (sized (lambda () (run-hook-with-args 'window-size-change-functions (selected-window))))
-           (counts (lambda ()
-                     (jit-lock-fontify-now)
-                     (get-text-property (text-property-any (point-min) (point-max) 'vc-file-part 'pad) 'display)))
-           shown)
-      (switch-to-buffer view)
-      (delete-other-windows)
-      (with-selected-window (split-window-right) (switch-to-buffer "*scratch*"))
-      (vc-change-tests--settle)
-      (funcall sized)
-      (should (setq shown (funcall counts)))
+  (vc-change-tests--with-wide-rows
+    (with-selected-window (split-window-right) (switch-to-buffer "*scratch*"))
+    (let ((view (current-buffer)) (shown (vc-change-tests--counts-column)))
       (switch-to-buffer "*scratch*")
       (with-current-buffer view (vc-change-refresh) (vc-change-tests--settle))
       (switch-to-buffer view)
-      (funcall sized)
-      (should (equal (funcall counts) shown)))))
+      (should (= (vc-change-tests--counts-column) shown)))))
+
+(ert-deftest vc-change-narrowed-fits-all-its-rows ()
+  "Those outside the narrowing too, and it stays."
+  (vc-change-tests--with-wide-rows
+    (should (> (vc-change-tests--counts-column) (/ (window-body-width) 2)))
+    (let ((second (nth 1 (romacs-sections-roots))))
+      (narrow-to-region (romacs-section-start second) (romacs-section-end second))
+      (split-window-right)
+      (run-hook-with-args 'window-size-change-functions (selected-window))
+      (should (= (point-min) (romacs-section-start second)))
+      (should (= (point-max) (romacs-section-end second)))
+      (widen)
+      (should (< (vc-change-tests--counts-column) (window-body-width))))))
 
 (ert-deftest vc-change-expand-all-in-one-call ()
   (vc-change-tests--with-repo

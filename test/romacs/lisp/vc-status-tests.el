@@ -6,6 +6,7 @@
 (require 'cl-lib)
 (require 'vc-status)
 (require 'vc-git)
+(require 'vc-blame)
 
 (defmacro vc-status-tests--with-repo (&rest body)
   "BODY with `root', a repository of one commit (a.txt of ten lines,
@@ -720,6 +721,39 @@ draw takes the width that the draw began with."
       (vc-status-tests--resized)
       (should (equal (funcall columns) shown))
       (should (equal (buffer-substring-no-properties (point-min) (point-max)) text)))))
+
+(ert-deftest vc-status-narrowed-fits-all-its-rows ()
+  "Those outside the narrowing too, whatever it is to, and it stays."
+  (vc-status-tests--with-wide-status
+    (let ((columns (lambda () (vc-status-tests--counts-columns '(unstaged "a.txt") (list 'staged long)))) narrow)
+      (split-window-right)
+      (vc-status-tests--resized)
+      (setq narrow (list (funcall columns) (vc-status-tests--widest)))
+      (dolist (kind '(staged recent))
+        (delete-other-windows)
+        (vc-status-tests--resized)
+        (should-not (equal (funcall columns) (car narrow)))
+        (let ((section (vc-status-tests--section kind)))
+          (narrow-to-region (romacs-section-start section) (romacs-section-end section))
+          (split-window-right)
+          (vc-status-tests--resized)
+          (should (= (point-min) (romacs-section-start section)))
+          (should (= (point-max) (romacs-section-end section))))
+        (widen)
+        (should (equal (list (funcall columns) (vc-status-tests--widest)) narrow))))))
+
+(ert-deftest vc-status-fits-its-window-after-a-blame-it-refused ()
+  "Blame has nothing of its own to undo there, asked for or turned off."
+  (vc-status-tests--with-wide-status
+    (should-error (vc-blame-mode 1) :type 'user-error)
+    (should-not vc-blame-mode)
+    (split-window-right)
+    (vc-status-tests--resized)
+    (should (<= (vc-status-tests--widest) (window-body-width)))
+    (vc-blame-mode -1)
+    (delete-other-windows)
+    (vc-status-tests--resized)
+    (should (> (vc-status-tests--widest) (/ (window-body-width) 2)))))
 
 (ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
   "Point, the mark and another window's point, in the header or in a row, are

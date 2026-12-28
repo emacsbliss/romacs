@@ -34,9 +34,12 @@ error stops is called for again."
     (prog1 (funcall function columns) (setq vc-fit--drawn columns))))
 
 (defun vc-fit--again ()
-  "Fit the buffer's text again if a window shows it in other columns."
+  "Fit the buffer's text again if a window shows it in other columns: all of
+it, what a narrowing leaves out too."
   (when (and vc-fit--function vc-fit--drawn (not (eql vc-fit--drawn (vc-fit-columns))))
-    (vc-fit-draw vc-fit--function)))
+    (save-restriction
+      (widen)
+      (vc-fit-draw vc-fit--function))))
 
 (defun vc-fit--sized (window)
   "Fit the buffer's text again if WINDOW, whose size or buffer changed, shows it."
