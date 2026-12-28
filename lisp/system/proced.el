@@ -1031,7 +1031,7 @@ specified via `proced-auto-update-interval'."
     (beginning-of-line)
     (while (not (or (zerop (setq count (1- count))) (eobp)))
       (proced-insert-mark mark backward))
-    (when (and (eobp) (not backward)) (forward-line -1)) ; Stay on the last row.
+    (unless backward (romacs-list-ensure-row))
     (proced-move-to-goal-column)))
 
 (defun proced-toggle-marks ()

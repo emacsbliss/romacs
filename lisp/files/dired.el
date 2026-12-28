@@ -3063,7 +3063,9 @@ to move; the default is one line.
 Whether to skip empty lines and how to move from last line
 is controlled by `dired-movement-style'."
   (interactive "^p" dired-mode)
-  (if dired-movement-style
+  (if (and dired-movement-style
+           ;; An active region takes the last file in from the line after it.
+           (not (and (eq dired-movement-style 'bounded) (region-active-p) (> arg 0))))
       (dired--move-to-next-line arg #'dired--trivial-next-line)
     (dired--trivial-next-line arg)))
 

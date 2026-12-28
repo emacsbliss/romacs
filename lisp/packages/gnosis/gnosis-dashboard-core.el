@@ -562,7 +562,8 @@ shown, refuse."
 		      (remove id gnosis-dashboard--selected-ids)))
             (push id gnosis-dashboard--selected-ids)
             (gnosis-dashboard--mark-row))
-	  (forward-line))
+          (forward-line)
+          (romacs-list-ensure-row))
       (message "No entry at point"))))
 
 (defun gnosis-dashboard-unmark-all ()
@@ -585,7 +586,8 @@ shown, refuse."
                 (remove id gnosis-dashboard--selected-ids)))
         (remove-overlays (line-beginning-position) (gnosis-dashboard--row-end)
                          'gnosis-mark t)
-        (forward-line 1))
+        (forward-line 1)
+        (romacs-list-ensure-row))
     (message "No entry at point")))
 
 (defun gnosis-dashboard-mark-all ()
