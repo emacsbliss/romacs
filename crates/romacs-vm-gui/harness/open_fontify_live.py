@@ -442,7 +442,7 @@ def session_pids(name, run_root):
     found = []
     for pid in filter(str.isdigit, os.listdir('/proc')):
         try:
-            if name is not None and Path(f'/proc/{pid}/comm').read_text().strip() != name:
+            if name is not None and Path(f'/proc/{pid}/comm').read_text(errors='replace').strip() != name:
                 continue
             if f'XDG_RUNTIME_DIR={run_root}'.encode() in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0'):
                 found.append(int(pid))

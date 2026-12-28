@@ -103,10 +103,12 @@ them inherits."
             romacs-agent-log--end (point-min-marker)
             romacs-agent-log--input (point-min-marker))
       (set-marker-insertion-type romacs-agent-log--end t)
-      (romacs-agent-log-draw session (list :type 'input
-                                           :text (concat "<romacs-message id=\"m-1\" kind=\"child\" from=\"lane x\">\n"
-                                                         "**Done:** the `fix` landed.\n\n- next\n</romacs-message>\n"
-                                                         "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...).")))
+      (romacs-agent-log-draw
+       session (romacs-agent--journal-input
+                (list :type 'input :text
+                      (concat "<romacs-message id=\"m-1\" kind=\"child\" from=\"lane x\">\n"
+                              "**Done:** the `fix` landed.\n\n- next\n</romacs-message>\n"
+                              "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...)."))))
       (let ((text (substring-no-properties (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))))
         (should (string-search "← lane x  child\nDone: the fix landed.\n- next" text))
         ;; Its Markdown faces: bold reads bold, dim as all that is not
@@ -224,10 +226,12 @@ them inherits."
   ;; subagent calls) re-render cleanly without duplicating or losing indentation
   ;; and preserve point/markers inside surviving text.
   (romacs-agent-eye-tests--chat
-    (draw :type 'input
-          :text (concat "<romacs-message id=\"m-2\" kind=\"child\" from=\"lane y\">\n"
-                        "Please read [docs](https://example.org/docs).\n</romacs-message>\n"
-                        "Reply to this message with romacs_task_reply(messageId=\"m-2\", text=...)."))
+    (romacs-agent-log-draw
+     session (romacs-agent--journal-input
+              (list :type 'input :text
+                    (concat "<romacs-message id=\"m-2\" kind=\"child\" from=\"lane y\">\n"
+                            "Please read [docs](https://example.org/docs).\n</romacs-message>\n"
+                            "Reply to this message with romacs_task_reply(messageId=\"m-2\", text=...)."))))
     (draw :type 'tool :id "sub-1" :name "Agent" :state 'started :input '((description . "dig")))
     (draw :type 'arrival :parent "sub-1" :from "worker" :state "done"
           :at 50 :seq 7 :request 2

@@ -494,9 +494,9 @@ says so, and its harness runs anew on it.  Once: its new run's note ends it."
         (progn (romacs-agent-renew--commit session native (romacs-agent-renew--pending-target session))
                ;; Keep missed steers ahead of queued messages across the new run.
                (when-let* ((owed (or (romacs-agent-renew--owed-now session) (gethash session romacs-agent-renew--owed))))
-                 (dolist (turn (reverse owed))
-                   (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn)
-                                                                           :messages (nth 2 turn) :kind 'next))))
+                 (cl-loop for (text images messages arrivals) in (reverse owed) do
+                   (when arrivals (setq text (propertize text 'romacs-agent-notice (car arrivals))))
+                   (romacs-agent--enqueue-first session (romacs-agent-item text :images images :messages messages :kind 'next))))
                (remhash session romacs-agent-renew--owed)
                (let ((token (romacs-agent-renew--holder session)))
                  ;; A queued message promises a resume.  An explicit renewal

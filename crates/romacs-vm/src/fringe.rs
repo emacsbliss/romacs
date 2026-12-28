@@ -47,6 +47,13 @@ const STANDARD: [(&[u16], BitmapAlign, u8); 24] = {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side { Left = 0, Right = 1 }
 
+/// A side display decoded by the iterator before faces are realized.
+#[derive(Clone, Copy)]
+pub(crate) enum Indicator {
+    Fringe { right: bool, bitmap: Value, face: Value },
+    Margin { right: bool, string: Value },
+}
+
 impl Vm {
     /// WINDOW's margins and fringes as its snapshot publishes them, faces
     /// from TABLE: the face its fringes' background is painted in, the

@@ -410,3 +410,38 @@ fn displayed_window_answers_what_the_host_paints() {
         }
     }
 }
+
+#[test]
+fn diagnostic_indicators_stay_beside_the_source() {
+    let mut h = windowed();
+    h.eval(r#"(progn
+        (require 'romacs-problems-display)
+        (set-window-fringes nil 8 0)
+        (set-window-margins nil 2 0)
+        (insert "impl Store {\npub fn remove()")
+        (let ((flymake-indicator-type 'auto))
+          (overlay-put (make-overlay 1 5) 'before-string (romacs-problems--indicator :warning)))
+        (overlay-put (make-overlay 21 22) 'before-string
+          (propertize "!" 'display '(when (pred) . (left-fringe exclamation-mark))))
+        (goto-char 1))"#);
+    let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let source = "impl Store {\npub fn remove()";
+    assert_eq!(snapshot.windows[0].snapshot.text.utf8, source);
+    let (frame, _) = h.engine.borrow_mut().layout_frame(&Rc::new(snapshot), 1, None).unwrap();
+    let bitmaps = frame.glyph_list().into_iter().filter(|g| matches!(g, FrameGlyph::FringeBitmap { bitmap_index: 2, .. }));
+    assert_eq!(bitmaps.count(), 2);
+
+    h.eval(r#"(progn (set-window-fringes nil 0 0)
+        (overlay-put (make-overlay 21 22) 'before-string
+          (propertize "!" 'display '(when (pred) . ((margin left-margin) "M"))))
+        (overlay-put (make-overlay 1 5) 'after-string
+          (propertize "N" 'display '(when nil . (left-fringe exclamation-mark))))
+        (overlay-put (make-overlay 1 6) 'after-string
+          (propertize "D" 'display '(disable-eval (when (pred) . ((margin left-margin) "M"))))))"#);
+    let painted = h.paint();
+    let text = &h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.text.utf8;
+    assert_eq!(text, "implN DStore {\npub fn remove()");
+    let left = painted.cursor.unwrap().0;
+    let labels: String = painted.glyphs.iter().filter(|g| g.5 == GlyphRowRole::Text && g.1 < left).map(|g| g.0).collect();
+    assert_eq!(labels, "!M");
+}

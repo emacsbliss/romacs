@@ -554,6 +554,33 @@ state root of its own: a board reads and settles what is on disk too."
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (delete-file file)))))
 
+(ert-deftest romacs-agent-board-quit-help-stays-in-workspace ()
+  (save-window-excursion
+    (with-temp-buffer
+      (romacs-agent-board-mode)
+      (let* ((romacs-agent-board--name (buffer-name))
+             (home (selected-window))
+             (old (window-buffer home))
+             (drawer (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+                       (romacs-popup-drawer-display-buffer (current-buffer) nil))))
+        (unwind-protect
+            (progn
+              (romacs-floater--menu-key "?")
+              (should (eq (window-buffer home) (get-buffer "*Help*")))
+              (should-not (frame-visible-p (window-frame drawer)))
+              (call-interactively (key-binding "q"))
+              (should (eq (window-buffer home) old))
+              (should (frame-visible-p (selected-frame)))
+              (should (eq (selected-window) home))
+              ;; Even an already stranded board must let the user out.
+              (select-window drawer)
+              (should-not (frame-visible-p (selected-frame)))
+              (call-interactively (key-binding "q"))
+              (should (eq (selected-window) home)))
+          (select-window home)
+          (romacs-popup-dismiss romacs-agent-board--name)
+          (when (get-buffer "*Help*") (kill-buffer "*Help*")))))))
+
 (ert-deftest romacs-agent-board-pointer-follows-its-window ()
   (romacs-agent-board-update-tests--with
     (let ((board (selected-window)) (chat (split-window)) opened)

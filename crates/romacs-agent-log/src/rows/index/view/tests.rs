@@ -64,9 +64,9 @@ fn a_window_holds_the_first_matches_and_counts_the_rest() {
 #[test]
 fn the_urgent_are_first_and_a_filter_brings_what_is_open_under_them() {
     let sessions = Sessions::new();
-    sessions.write("idle", 300, &json!({"title": "match"}));
+    sessions.write("idle", 300, &json!({"title": "match", "seenSeq": 0}));
     sessions.write("news", 100, &json!({"title": "match", "seenSeq": 1}));
-    sessions.done("news");
+    status(sessions.0.path(), "news", "codex", "idle", 100.0, &json!({}));
     sessions.write("kid", 50, &json!({"title": "other", "options": {"parent": "news"}}));
     sessions.write("done-kid", 40, &json!({"title": "other", "settledSeq": -1, "options": {"parent": "news"}}));
     let store = sessions.store();

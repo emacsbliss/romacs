@@ -1,6 +1,6 @@
 //! keyboard.c `adjust_point_for_property`, invisible text. Only a completed
 //! command adjusts point. A Lisp motion within that command sees the text.
-use super::{Known, get, step};
+use super::{Known, get};
 use crate::Value;
 use crate::prim::{Fault, Leaf};
 
@@ -73,19 +73,22 @@ pub(super) fn after_command(cx: &mut Leaf<'_>, buffer: Value, tick: Value, old: 
     let old = old.as_integer().map_err(Fault::Error)?;
     let positions @ [point, _, _] = cx.point_positions()?;
     if point == old { return Ok(()); }
-    let Some(run) = cx.quittable(|cx| hidden(cx, buffer, window, key, positions))? else { return Ok(()) };
+    let changes = cx.buffer_modification(Value::NIL)?;
+    let tick = tick.as_integer().map_err(Fault::Error)?.cast_unsigned();
+    let edited = changes.chars_modiff > tick;
+    let Some(run) = cx.quittable(|cx| hidden(cx, buffer, window, key, positions, edited))? else { return Ok(()) };
     let display = cx.known_symbol(Known::Display);
     let spec = cx.vm_mut().get_char_property_values(position(run.start)?, display, window).map_err(Fault::Error)?;
     if cx.display_replaces(spec) { return Ok(()); }
-    let modified = step::modified_tick(cx.vm_mut())? != tick;
-    let target = run.landing(cx, window, positions, old, modified)?;
+    let target = run.landing(cx, window, positions, old, changes.modiff != tick)?;
     if target != point { cx.goto_char_position(target)?; }
     Ok(())
 }
 
-/// Walk only the relevant property and overlay boundaries, joining
-/// adjacent hidden runs even when different properties hide them.
-fn hidden(cx: &mut Leaf<'_>, buffer: Value, window: Value, key: Value, [point, low, high]: [i64; 3]) -> R<Option<Hidden>> {
+/// Motion crosses adjacent hidden runs together. After an edit, only
+/// cross a fold with a visible marker. Hidden markup beside it stays
+/// editable even when it touches the fold.
+fn hidden(cx: &mut Leaf<'_>, buffer: Value, window: Value, key: Value, [point, low, high]: [i64; 3], edited: bool) -> R<Option<Hidden>> {
     cx.vm_mut().mirror_shown(buffer).map_err(Fault::Error)?;
     let keys = cx.vm_mut().deciding_keys(key).map_err(Fault::Error)?;
     let mut run = Hidden { start: point, end: point, ellipsis: false };
@@ -99,7 +102,9 @@ fn hidden(cx: &mut Leaf<'_>, buffer: Value, window: Value, key: Value, [point, l
             if prop == Value::NIL { break; }
             let kind = cx.invisible_kind(prop)?;
             if kind == 0 { break; }
-            run.ellipsis |= kind > 1 || overlay_strings(cx, overlay)?;
+            let ellipsis = kind > 1 || overlay_strings(cx, overlay)?;
+            if edited && !ellipsis { break; }
+            run.ellipsis |= ellipsis;
             *edge = if forward {
                 cx.vm_mut().next_keys_change(buffer, (*edge, limit), &keys)
             } else {

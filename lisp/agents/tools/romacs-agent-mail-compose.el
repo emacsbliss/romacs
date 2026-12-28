@@ -17,7 +17,7 @@
 (declare-function romacs-mail-account-from "romacs-mail" (entry))
 (declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
 (declare-function romacs-mail-reply "romacs-mail-send" (msg &optional all))
-(declare-function romacs-mail-forward "romacs-mail-send" (msg))
+(declare-function romacs-mail-compose-forward "romacs-mail-send" (msg paths))
 (declare-function romacs-mail-send-extract-from "romacs-mail-send" (buf))
 (declare-function romacs-mail-send-spool-buffer "romacs-mail-send" (buf))
 (declare-function romacs-mail-send-forget-failed "romacs-mail-send" (&optional buffer))
@@ -30,12 +30,15 @@
 (declare-function message-remove-header "message" (header &optional is-regexp first reverse))
 (declare-function message-narrow-to-headers "message" ())
 (declare-function mml-attach-file "mml" (file &optional type description disposition))
+(declare-function mml-quote-region "mml" (beg end))
+(declare-function mml-read-tag "mml" ())
 (declare-function mml-secure-message-sign-pgpmime "mml-sec" ())
 (declare-function mml-secure-message-encrypt-pgpmime "mml-sec" (&optional dontsign))
 (declare-function mm-default-file-type "mm-encode" (file))
 (declare-function mail-header-parse-addresses "mail-parse" (string &optional noerror))
 
 (defvar mail-header-separator)
+(defvar mml-syntax-table)
 (defvar message-sent-message-via)
 (defvar message-confirm-send)
 (defvar message-interactive)
@@ -74,6 +77,10 @@
               abs))
           paths))
 
+(defun romacs-agent-mail--header-value (value)
+  "Flatten newlines in header VALUE so it cannot split the header block."
+  (and value (replace-regexp-in-string "[\r\n]+[ \t]*" " " value)))
+
 (defun romacs-agent-mail--replace-or-remove-header (arguments key header)
   "Update HEADER from ARGUMENTS KEY: set value when nonempty, remove when empty."
   (let ((raw (gethash key arguments :absent)))
@@ -81,7 +88,7 @@
       (let ((joined (romacs-agent-mail--join-addrs arguments key)))
         (save-excursion
           (if joined
-              (message-replace-header header joined)
+              (message-replace-header header (romacs-agent-mail--header-value joined))
             (save-restriction
               (message-narrow-to-headers)
               (message-remove-header header))))))))
@@ -89,43 +96,42 @@
 (defun romacs-agent-mail--apply-headers (arguments)
   "Apply explicit header overrides from ARGUMENTS in the current compose buffer."
   (when-let* ((from (romacs-mcp-arg arguments "from")))
-    (save-excursion (message-replace-header "From" (romacs-agent-mail--resolve-from from))))
+    (save-excursion (message-replace-header "From" (romacs-agent-mail--header-value
+                                                    (romacs-agent-mail--resolve-from from)))))
   (romacs-agent-mail--replace-or-remove-header arguments "to" "To")
   (romacs-agent-mail--replace-or-remove-header arguments "cc" "Cc")
   (romacs-agent-mail--replace-or-remove-header arguments "bcc" "Bcc")
   (when-let* ((subject (romacs-mcp-arg arguments "subject")))
-    (save-excursion (message-replace-header "Subject" subject)))
+    (save-excursion (message-replace-header "Subject" (romacs-agent-mail--header-value subject))))
   (when-let* ((extra (romacs-mcp-arg arguments "headers")))
     (unless (hash-table-p extra)
       (user-error "headers must be a JSON object of header name to string value"))
     (maphash (lambda (k v)
                (unless (and (stringp k) (stringp v))
                  (user-error "Extra header %S must map to a string" k))
-               (save-excursion (message-replace-header k v)))
+               (unless (string-match-p "\\`[A-Za-z0-9-]+\\'" k)
+                 (user-error "Invalid extra header name %S" k))
+               (save-excursion (message-replace-header k (romacs-agent-mail--header-value v))))
              extra)))
+
+(defun romacs-agent-mail--insert-text (text)
+  "Insert literal TEXT into the compose body, quoting any MML tags."
+  (require 'mml)
+  (let ((start (point)))
+    (insert text)
+    (mml-quote-region start (point))
+    (unless (bolp) (insert "\n"))))
 
 (defun romacs-agent-mail--insert-body (mode body quote)
   "Insert BODY into the current compose buffer for MODE and QUOTE flag."
-  (when (and (stringp body) (not (string-empty-p body)))
-    (pcase mode
-      ((or "reply" "reply_all")
-       (unless quote
-         (message-goto-body)
-         (delete-region (point) (point-max)))
-       (insert body)
-       (unless (string-suffix-p "\n" body) (insert "\n")))
-      ("forward"
-       (message-goto-body)
-       (insert body (if (string-suffix-p "\n" body) "\n" "\n\n")))
-      (_
-       (message-goto-body)
-       (delete-region (point) (point-max))
-       (insert body)
-       (unless (string-suffix-p "\n" body) (insert "\n")))))
-  (when (and (member mode '("reply" "reply_all")) (not quote)
-             (or (null body) (string-empty-p body)))
-    (message-goto-body)
-    (delete-region (point) (point-max))))
+  (let ((reply (member mode '("reply" "reply_all"))))
+    (unless (and reply quote)
+      (message-goto-body)
+      (when (or reply (and (equal mode "compose") (stringp body) (not (string-empty-p body))))
+        (delete-region (point) (point-max))))
+    (when (and (stringp body) (not (string-empty-p body)))
+      (romacs-agent-mail--insert-text body)
+      (when (equal mode "forward") (insert "\n")))))
 
 (defun romacs-agent-mail--attach-files (paths)
   "Attach validated file PATHS as MML parts in the current compose buffer."
@@ -151,20 +157,24 @@
 (defun romacs-agent-mail--compose-new (arguments)
   "Build a fresh compose buffer from ARGUMENTS without changing windows."
   (require 'romacs-mail-send)
-  (let* ((to (romacs-agent-mail--join-addrs arguments "to"))
-         (subject (or (romacs-mcp-arg arguments "subject") ""))
-         (from (romacs-agent-mail--resolve-from (romacs-mcp-arg arguments "from")))
+  (let* ((to (romacs-agent-mail--header-value (romacs-agent-mail--join-addrs arguments "to")))
+         (subject (romacs-agent-mail--header-value (or (romacs-mcp-arg arguments "subject") "")))
+         (from (romacs-agent-mail--header-value
+                (romacs-agent-mail--resolve-from (romacs-mcp-arg arguments "from"))))
          (other (delq nil
                       (list (and from (cons "From" from))
                             (when-let* ((cc (romacs-agent-mail--join-addrs arguments "cc")))
-                              (cons "Cc" cc))
+                              (cons "Cc" (romacs-agent-mail--header-value cc)))
                             (when-let* ((bcc (romacs-agent-mail--join-addrs arguments "bcc")))
-                              (cons "Bcc" bcc)))))
+                              (cons "Bcc" (romacs-agent-mail--header-value bcc))))))
          (buf nil))
     (save-window-excursion
       (romacs-mail-compose to subject other)
       (setq buf (current-buffer)))
     buf))
+
+(defvar romacs-agent-mail--forward-paths nil
+  "Attachment paths fetched for the message being forwarded.")
 
 (defun romacs-agent-mail--build-compose (mode arguments &optional orig-msg)
   "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG."
@@ -185,7 +195,7 @@
          (setq buf (current-buffer)))
         ("forward"
          (unless orig-msg (user-error "forward requires a target message or thread"))
-         (romacs-mail-forward orig-msg)
+         (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths)
          (setq buf (current-buffer)))
         ("compose"
          (setq buf (romacs-agent-mail--compose-new arguments)))
@@ -199,13 +209,21 @@
 
 (defun romacs-agent-mail--compose-attachments (buf)
   "Return vector of attachment file paths found in MML tags of BUF."
+  (require 'mml)
   (with-current-buffer buf
     (save-excursion
-      (goto-char (point-min))
-      (let (files)
-        (while (re-search-forward "<#part[^>]*filename=\"\\([^\"]+\\)\"" nil t)
-          (push (match-string-no-properties 1) files))
-        (vconcat (nreverse files))))))
+      (message-goto-body)
+      (with-syntax-table mml-syntax-table
+        (let ((case-fold-search t) files)
+          (while (re-search-forward "<#part\\b" nil t)
+            (goto-char (match-beginning 0))
+            (let* ((tag (ignore-errors (mml-read-tag)))
+                   (file (and tag (not (equal (cdr (assq 'nofile tag)) "yes"))
+                              (cdr (assq 'filename tag)))))
+              (if tag
+                  (when (stringp file) (push file files))
+                (forward-char 2))))
+          (vconcat (nreverse files)))))))
 
 (defun romacs-agent-mail--header-field (name)
   "Fetch header NAME strictly from the current compose buffer's header block."
@@ -376,12 +394,20 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
 
 (defun romacs-agent-mail--extract-mml-parts ()
   "Extract and remove existing MML `<#part ...><#/part>' blocks from body."
-  (let (parts)
+  (require 'mml)
+  (let ((case-fold-search t) parts)
     (save-excursion
       (message-goto-body)
-      (while (re-search-forward "^<#part\\b[^>]*>\\(?:.\\|\n\\)*?<#/part>[ \t]*\n?" nil t)
-        (push (match-string-no-properties 0) parts)
-        (delete-region (match-beginning 0) (match-end 0))))
+      (with-syntax-table mml-syntax-table
+        (while (re-search-forward "^<#part\\b" nil t)
+          (let ((beg (match-beginning 0)))
+            (goto-char beg)
+            (if (and (ignore-errors (mml-read-tag))
+                     (re-search-forward "<#/part>[ \t]*\n?" nil t))
+                (progn
+                  (push (buffer-substring-no-properties beg (point)) parts)
+                  (delete-region beg (point)))
+              (goto-char (+ beg 2)))))))
     (nreverse parts)))
 
 (defun romacs-agent-mail--extract-mml-secure ()
@@ -407,8 +433,8 @@ Preserves existing attachments unless `attachments' is explicitly passed."
         (when (stringp body)
           (message-goto-body)
           (delete-region (point) (point-max))
-          (insert body)
-          (unless (or (string-empty-p body) (string-suffix-p "\n" body)) (insert "\n")))
+          (unless (string-empty-p body)
+            (romacs-agent-mail--insert-text body)))
         (when kept-secure
           (save-excursion (message-goto-body) (insert kept-secure)))
         (if has-atts

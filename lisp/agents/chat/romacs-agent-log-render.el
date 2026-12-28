@@ -31,7 +31,6 @@
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-log-steps)
 (require 'romacs-agent-log-work)
-(require 'romacs-agent-incoming)
 (require 'romacs-ui-card)
 
 ;;; Approvals and events
@@ -325,7 +324,7 @@ unless a note said who gave it, that it was answered."
 (defun romacs-agent-log--incomings (event)
   "What input EVENT brought from elsewhere, as plists of :from :state
 :text (`romacs-agent-log-rounds-incoming'), or nil for the user's own
-words: the messages Romacs delivered, else what its text says it is."
+words.  Older journal inputs carry their decoded arrivals."
   (if-let* ((messages (plist-get event :messages)))
       ;; Each as Romacs delivered it: whom from, a wake's state or the
       ;; message's kind, its own body.
@@ -333,7 +332,7 @@ words: the messages Romacs delivered, else what its text says it is."
                                 :state (or (plist-get (plist-get m :wake) :state) (plist-get m :kind))
                                 :text (or (plist-get m :text) (plist-get event :text))))
               messages)
-    (romacs-agent-incoming-of (plist-get event :text))))
+    (plist-get event :arrivals)))
 
 (defun romacs-agent-log--prompt (event)
   "Draw input EVENT: the user's message, opening a round, or what came
@@ -444,13 +443,14 @@ anything, and FULL on RET from anywhere in the entry."
           (t (romacs-agent-log--note event text)))))
 
 (defun romacs-agent-log--compacted (event)
-  "Draw EVENT, the context compacted: its summary's first lines, all of it
-on RET from anywhere in the entry."
-  (let* ((summary (or (plist-get event :text) ""))
-         (lines (romacs-agent-log--lines summary romacs-agent-log-output-lines)))
-    (romacs-agent-log--excerpt event (concat "context compacted\n" (car lines))
-                               (romacs-agent-log--more (cdr lines) romacs-agent-log-output-lines summary)
-                               summary)))
+  "Preview EVENT's summary, keeping the whole text on RET."
+  (if-let* ((summary (plist-get event :text)))
+      (let* ((start (plist-get event :preview-start))
+             (preview (if (and (natnump start) (<= start (length summary))) (substring summary start) summary))
+             (lines (romacs-agent-log--lines preview romacs-agent-log-output-lines)))
+        (romacs-agent-log--excerpt event (concat "context compacted\n" (car lines))
+                                   (romacs-agent-log--more (cdr lines) romacs-agent-log-output-lines summary) summary))
+    (romacs-agent-log--note event "context compacted")))
 
 (defun romacs-agent-log--exit (session event)
   "Draw EVENT, SESSION's harness exited: a turn it cut is a round ended,

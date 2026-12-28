@@ -131,7 +131,7 @@ def children(pgid):
     found = []
     for entry in Path('/proc').iterdir():
         try:
-            fields = (entry / 'stat').read_text().rsplit(')', 1)[1].split()
+            fields = (entry / 'stat').read_text(errors='replace').rsplit(')', 1)[1].split()
         except (OSError, IndexError):
             continue
         if fields[0] != 'Z' and int(fields[2]) == pgid:
