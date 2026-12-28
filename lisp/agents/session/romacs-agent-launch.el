@@ -169,7 +169,7 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
                         :brief brief :notice notice :handoff (and brief (plist-get (romacs-agent-brief session) :handoff))))
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
-         (turn-uuid nil))
+         (logged nil))
     (romacs-agent--decorate-input-record record request (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'switch))
     (let ((wire (if (functionp compact) (funcall compact record)
                   (let* ((body (if brief (concat brief (car prompt)) (car prompt)))
@@ -178,7 +178,7 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
                           (when (and skills (not (or own messages)))
                             (romacs-agent--skill-spans body (length brief) skills))))
                     (funcall encode session body id)))))
-      (setq turn-uuid (romacs-agent--log-input session wire request text))
+      (setq logged (romacs-agent--log-input session wire request text))
       (romacs-agent--owe-input session own)
       (let ((fence (romacs-agent-checkpoint-before-input session)))
         (unwind-protect
@@ -187,9 +187,11 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
       (romacs-agent--sent (lambda () (romacs-agent--line session wire record)) t))
     ;; Written: what fails after is said, never a failed write.
     (when (eq connection (romacs-agent-connection session))
-      (when (stringp turn-uuid) (puthash session turn-uuid romacs-agent--turn-uuids))
+      (when logged (puthash session (car logged) romacs-agent--turn-uuids))
       (romacs-agent--after-write "romacs-agent--input-sent"
-                                 (lambda () (romacs-agent--input-sent session request answering))))))
+                                 (lambda () (romacs-agent--input-sent session request answering))))
+    (when (and logged (not (cdr logged)))
+      (romacs-agent--after-write "Sender notice" (lambda () (romacs-agent--warn-attribution session))))))
 
 (defun romacs-agent--turn (session text &optional images messages)
   "Run one turn of SESSION's per-turn harness on prompt TEXT with the

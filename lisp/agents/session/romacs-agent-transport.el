@@ -269,16 +269,19 @@ when the renewal note may be gone.  A recovery warning carries none."
   "Each live session's active turn UUID, for `romacs.jsonl' answer pairing.")
 
 (defun romacs-agent--romacs-log (session object)
-  "Append JSON OBJECT as one line to SESSION's `romacs.jsonl'."
+  "Append JSON OBJECT to SESSION's `romacs.jsonl'.  Return t on success."
   (when-let* ((dir (romacs-agent-dir session))
               ((file-directory-p dir)))
     (ignore-errors
       ;; Isolate the next record even after a torn append.
       (write-region (concat "\n" (json-serialize object) "\n") nil
-                    (expand-file-name "romacs.jsonl" dir) t 'silent))))
+                    (expand-file-name "romacs.jsonl" dir) t 'silent)
+      t)))
 
 (defun romacs-agent--log-input (session wire request text)
   "Keep REQUEST under WIRE's id before sending it to SESSION.
+Return (ID . SAVED) or nil when no record is needed.  Without a record,
+the input reads back as it does for older sessions.
 Lengths count Lisp characters, like substring.  Keep TEXT only if changed."
   (when-let* ((id (or (gethash "uuid" wire) (map-nested-elt wire '("params" "clientUserMessageId"))))
               ((stringp id))
@@ -287,8 +290,8 @@ Lengths count Lisp characters, like substring.  Keep TEXT only if changed."
               (data (romacs-mcp--object "length" (length body))))
     (romacs-agent--decorate-input-record data request t)
     (unless (equal text body) (puthash "text" text data))
-    (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" data "uuid" id))
-    id))
+    (cons id (or (not (romacs-agent-dir session))
+                 (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" data "uuid" id))))))
 
 (defun romacs-agent--actor (by)
   "BY, who answers (`romacs-agent-respond'), as an actor: this editor's

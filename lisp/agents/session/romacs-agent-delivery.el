@@ -332,6 +332,16 @@ group began one, or nil: (BEFORE . BEGAN).")
 (defvar romacs-agent--input-echo-function nil
   "Function of SESSION and INPUT confirming a queue group's write.")
 
+(defvar romacs-agent--attribution-warnings (make-hash-table :test #'eq :weakness 'key)
+  "Sessions already told that the sender could not be recorded.")
+
+(defun romacs-agent--warn-attribution (session)
+  "Show one notice in SESSION after a send without its attribution."
+  (unless (gethash session romacs-agent--attribution-warnings)
+    (puthash session t romacs-agent--attribution-warnings)
+    (romacs-agent--raise session '(:type status :text "Romacs could not record who sent this message. \
+It may show under another sender when you reopen the chat."))))
+
 (defun romacs-agent--write-line (session connection line journal)
   "Reserve SESSION's JOURNAL group before sending LINE on CONNECTION.
 Its echo may arrive before the send returns."
