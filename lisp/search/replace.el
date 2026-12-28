@@ -3298,31 +3298,36 @@ and END."
 
 (defun replace--question (backward delimited regexp)
   "The question of each match, a format of what is replaced and with what.
-BACKWARD, DELIMITED and REGEXP are how `perform-replace' looks for it.  The
-keys that answer have a line of their own."
-  (concat (apply #'propertize
-                 (concat "Replace "
-                         (if backward "backward " "")
-                         (if delimited
-                             (or (and (symbolp delimited) (get delimited 'isearch-message-prefix))
-                                 "word ")
-                           "")
-                         (if regexp "regexp " "")
-                         "%s with %s?")
-                 minibuffer-prompt-properties)
-          "\n"
-          (mapconcat (pcase-lambda (`(,answer . ,label))
-                       (concat (propertize (replace--answer-key answer) 'face 'help-key-binding)
+BACKWARD, DELIMITED and REGEXP are how `perform-replace' looks for it."
+  (apply #'propertize
+         (concat "Replace "
+                 (if backward "backward " "")
+                 (if delimited
+                     (or (and (symbolp delimited) (get delimited 'isearch-message-prefix))
+                         "word ")
+                   "")
+                 (if regexp "regexp " "")
+                 "%s with %s?")
+         minibuffer-prompt-properties))
+
+(defun replace--answers (map)
+  "The line under a question: the keys of MAP that answer it."
+  (concat "\n"
+          (mapconcat (pcase-lambda (`(,key . ,label))
+                       (concat (propertize key 'face 'help-key-binding)
                                (propertize (concat " " label) 'face '(romacs-ui-muted shadow))))
-                     '((act . "replace") (skip . "skip") (help . "help"))
+                     (seq-filter #'car (list (cons (replace--answer-key 'act map) "replace")
+                                             (cons (replace--answer-key 'skip map) "skip")
+                                             (cons (replace--answer-key 'help map) "help")))
                      (propertize " · " 'face '(romacs-ui-muted shadow)))))
 
-(defun replace--answer-key (answer)
-  "The key of `query-replace-map' that gives ANSWER, best one typed alone:
-no space, capital or control character."
-  (let ((case-fold-search nil) (keys (where-is-internal answer query-replace-map)))
-    (key-description (or (seq-find (lambda (key) (string-match-p "\\`[!-@[-~]\\'" (key-description key))) keys)
-                         (car keys)))))
+(defun replace--answer-key (answer map)
+  "The key of MAP that gives ANSWER, or nil.  Best is one typed alone: no
+space, capital or control character."
+  (let* ((case-fold-search nil) (keys (where-is-internal answer map))
+         (key (or (seq-find (lambda (key) (string-match-p "\\`[!-@[-~]\\'" (key-description key))) keys)
+                  (car keys))))
+    (and key (key-description key))))
 
 (defun replace--read-answer (prompt map)
   "Read the key that answers PROMPT, as a key of MAP.
@@ -3610,10 +3615,10 @@ characters."
 							      nocasify literal))
 			    next-replacement))
 			 (prompt
-			  (format message
-                                  (query-replace-descr from-string)
-                                  (query-replace-descr
-                                   replacement-presentation))))
+			  (concat (format message
+                                          (query-replace-descr from-string)
+                                          (query-replace-descr replacement-presentation))
+                                  (replace--answers map))))
 		    (setq key (replace--read-answer prompt map)))
 		  ;; Necessary in case something happens during
 		  ;; read-event that clobbers the match data.
