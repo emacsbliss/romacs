@@ -8539,7 +8539,7 @@ only these files will be asked to be saved."
 (defun restart-emacs ()
   "Restart Romacs with `romacs-restart', which carries this session over."
   (interactive)
-  (romacs-restart))
+  (if (called-interactively-p 'interactive) (call-interactively #'romacs-restart) (romacs-restart)))
 
 
 ;; We use /: as a prefix to "quote" a file name

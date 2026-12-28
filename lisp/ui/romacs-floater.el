@@ -135,13 +135,7 @@ window selected (`romacs-floater--menu-run').")
 in, else the selected frame."
   (if (frame-live-p romacs-floater--logical-frame) romacs-floater--logical-frame (selected-frame)))
 
-(defun romacs-floater-frame-shown-p (frame)
-  "Non-nil when FRAME is live and it and each of its ancestors is visible."
-  (and (frame-live-p frame)
-       (let ((shown t))
-         (while (and shown frame)
-           (setq shown (eq (frame-visible-p frame) t) frame (frame-parent frame)))
-         shown)))
+(defalias 'romacs-floater-frame-shown-p #'romacs-frame-shown-p)
 
 (defun romacs-floater-window-shown-p (window)
   "Non-nil when WINDOW is live on a shown frame (`romacs-floater-frame-shown-p')."

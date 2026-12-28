@@ -930,7 +930,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
                  (lambda (task item &rest _) (push (cons task (romacs-agent-item-text item)) told))))
         (romacs-agent-watch--run-due late)
         (romacs-agent-watch--run-due late)
-        (should (equal told (list (cons child "[Scheduled prompt]\n(error \"data\")"))))
+        (should (equal told (list (cons child "[Scheduled prompt]\n(error \"data\")\n\n[End of Romacs notice]"))))
         (should (= (+ late 1800) (gethash "nextAt" (romacs-agent-watch-tests--schedule "status"))))
         (setf (romacs-agent-state child) 'running)
         (romacs-agent-watch-tests--schedule "runNow")

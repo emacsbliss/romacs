@@ -41,7 +41,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
     let rooms = romacs_layout_input::Rooms::of(&snapshot.blocks, &snapshot.text.utf8);
     let chrome = Chrome { snapshot, rooms: &rooms, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
     let (end, marks, rect) = walk::layout(&chrome, frame, resolver, padding, no_font)?;
-    chrome.paint(frame, &end.rows, &marks, end.end == snapshot.text.utf8.len(), (cursor, rect), (oy, header))?;
+    chrome.paint(frame, &end, &marks, end.end == snapshot.text.utf8.len(), (cursor, rect), (oy, header))?;
     Ok(end)
 }
 
@@ -76,6 +76,7 @@ fn window_faces(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, re
         for face in [numbers.face, numbers.current] { face_text[face.0 as usize].push_str("0123456789 "); }
     }
     // A display table's truncation and continuation glyphs show in the default face.
+    for (ch, face) in fringe::margin_glyphs(&snapshot.chrome) { face_text[face].push(ch); }
     face_text[0].extend(snapshot.chrome.line_glyphs.iter().flatten());
     if !snapshot.strips.is_empty() { face_text[0].push('…'); }
     // Each band's own face sets its height even where no character uses it.

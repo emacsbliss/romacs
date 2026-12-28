@@ -170,6 +170,19 @@ loaded, and those that wait on the user or a worker with all above them."
   (skip-unless (/= (user-uid) 0))
   (romacs-agent-index-window-tests--compare-stores nil 24))
 
+(ert-deftest romacs-agent-index-window-ready-before-fresh ()
+  "An older result, including one whose host is gone, survives the first page."
+  (romacs-agent-test-index-with-no-sqlite
+    (dotimes (n 64)
+      (romacs-agent-test-index-seed root n 'codex 'idle :status "idle" :input 0 :done 0 :seen 0))
+    (cl-loop for state in '("idle" "ended" "detached" "detached" "unstarted") for n from 64
+             do (romacs-agent-test-index-seed root n 'claude 'idle :status state :at (+ 1600000000 n)
+                                              :seen (if (= n 67) 0 6)))
+    (let ((page (romacs-agent-index-window-tests--drawn 64 nil nil)))
+      (should (= (cdr page) 5))
+      (should (equal (mapcar #'car (seq-take (car page) 5))
+                     (mapcar #'romacs-agent-test-index-id '(68 67 64 66 65)))))))
+
 ;;; The board as it opens
 
 (defun romacs-agent-index-window-tests--fill (first now &optional reading)

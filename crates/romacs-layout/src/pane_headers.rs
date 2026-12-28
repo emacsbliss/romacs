@@ -1,7 +1,7 @@
 //! Each window's pane header, painted in its tab-line slot: a marked band
 //! per window, all of them in faces published once from their shared
 //! palette, each row owned by its window (`GlyphRowRole::TabLine`).
-use crate::bars::{Marked, band_chars, band_pills, bind_band_chars, paint_band_glyphs, paint_ground, publish_band_faces};
+use crate::bars::{Marked, PillFace, band_chars, band_pills, bind_band_chars, paint_band_glyphs, paint_ground, publish_band_faces};
 use crate::{Backend, Store, color, faces, px, validate_runs};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole, RuleStyle, StretchLook};
 use romacs_display_protocol::{DisplayWindowId, FaceId, Rect};
@@ -20,7 +20,7 @@ type Laid = (std::ops::Range<usize>, Vec<Option<(f32, f32)>>, Vec<Option<usize>>
 
 /// Every header's characters `(byte, shown, face)` in one list, as
 /// `band_chars` collects them, with what `publish_band_faces` reads of them.
-struct Collected { chars: Vec<(usize, char, usize)>, laid: Vec<Laid>, pill_keys: Vec<(usize, [u8; 3])>, glyphless: bool }
+struct Collected { chars: Vec<(usize, char, usize)>, laid: Vec<Laid>, pill_keys: Vec<PillFace>, glyphless: bool }
 
 /// Paint HEADERS into FRAME. Every face is painted on its band's
 /// background, so the palette is realised once per distinct header
@@ -98,12 +98,7 @@ fn lay_out(frame: &mut FrameGlyphBuilder<'_>, band: &Marked, window: DisplayWind
     frame.set_draw_context(window, GlyphRowRole::TabLine, Some(band.bounds));
     if band.shape != HeaderShape::Float { paint_ground(frame, band); }
     let mut char_pill = vec![None; collected.chars.len() - start];
-    let own = band_pills(frame, band, &collected.chars[start..], &places, &mut char_pill);
-    let keys = &mut collected.pill_keys;
-    for slot in char_pill.iter_mut().flatten() {
-        let key = own[*slot];
-        *slot = keys.iter().position(|k| *k == key).unwrap_or_else(|| { keys.push(key); keys.len() - 1 });
-    }
+    band_pills(frame, band, &collected.chars[start..], &places, &mut char_pill, &mut collected.pill_keys);
     collected.laid.push((start..collected.chars.len(), places, char_pill));
 }
 

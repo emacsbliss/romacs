@@ -33,7 +33,7 @@ use super::{
     TextSlice, Value, Vm, WindowFaces, decorated, films, mini_window,
 };
 use crate::coordinates::{CharOffset, text_count};
-use romacs_layout_input::{Extend, FilmRun, InlineImage, Stretch};
+use romacs_layout_input::{Extend, FilmRun, InlineImage, RowIndicator, Stretch};
 use std::collections::HashMap;
 
 /// What converting a window's rows reads besides the rows: its key with
@@ -98,6 +98,8 @@ pub(super) struct Walk {
     segments: Vec<mini_window::Segment>,
     stretches: Vec<Stretch>,
     images: Vec<InlineImage>,
+    /// Anchored in buffer bytes until a question slices the walk.
+    indicators: Vec<RowIndicator>,
     wrap_flips: Vec<usize>,
     films: Vec<FilmRun>,
     relative: Vec<Relative>,
@@ -211,6 +213,7 @@ impl Walk {
         }
         self.segments.extend(segments);
         self.stretches.extend(more.stretches.iter().map(|s| Stretch { byte: s.byte + shift, ..*s }));
+        self.indicators.extend(more.indicators);
         self.images.extend(more.images.iter().map(|i| InlineImage { byte: i.byte + shift, ..*i }));
         self.wrap_flips.extend(more.wrap_flips.iter().map(|&w| w + shift));
         self.films.extend(more.films.into_iter().map(|run| FilmRun { bytes: run.bytes.start + shift..run.bytes.end + shift, ..run }));
@@ -325,7 +328,7 @@ impl Vm {
         let mut shown = ShownText {
             text: walk.text, start_byte: 0, point_byte: len, faces, base: 0, range: question.shown.clone(),
             at_zv: question.at_zv, table, merged: walk.merged.into_iter().collect(), segments: Some(walk.segments),
-            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: walk.films, marks: None, region: None,
+            stretches: vec![], images: vec![], indicators: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: walk.films, marks: None, region: None,
         };
         if question.shown.contains(&question.point_byte) { shown.point_byte = shown.display_byte(question.point_byte); }
         Ok(shown)
@@ -353,8 +356,8 @@ impl Vm {
                 let font_width = self.default_cell(table)[1];
                 match crate::prim::Leaf::new(self).window_shown_elements(window, from, to, pixels, font_width) {
                     Ok(elements) => {
-                        if elements.3 < to {
-                            let end = CharOffset::from_position(elements.3).ok_or("invalid iterator end")?;
+                        if elements.end < to {
+                            let end = CharOffset::from_position(elements.end).ok_or("invalid iterator end")?;
                             let end = self.shown_text(buffer)?.byte_of_char(end)?.0;
                             self.display_state.stats.text_bytes -= (shown.end - end) as u64;
                             shown.end = end;
@@ -372,11 +375,43 @@ impl Vm {
             Highlight::Laid => sources.lit = Some(region_face),
             Highlight::Merged(range) => sources.add_region(range.clone(), region_face),
         }
+        let indicators = match &elements {
+            Some(e) if !e.indicators.is_empty() => self.row_indicators(window, table, shown.end, &e.indicators, &mut sources.merged)?,
+            _ => vec![],
+        };
         let (mut walk, marks) = self.rows_in(buffer, table, shown, elements, highlight, sources)?;
+        walk.indicators = indicators;
         walk.films = self.film_runs(buffer, marks, &walk.text.utf8)?;
         // Only the lists are kept (`note_read'): a named face is free.
         for &face in &walk.faces { self.note_read(Value(face)); }
         Ok(Some(walk))
+    }
+
+    /// Resolve side decorations while the iterator's Lisp values are live.
+    fn row_indicators(&mut self, window: Value, table: &TableRef, end: usize,
+                      specs: &[(usize, crate::fringe::Indicator)], merged: &mut HashMap<u64, FaceHandle>) -> Result<Vec<RowIndicator>> {
+        use crate::fringe::Indicator;
+        let w = self.window(window)?;
+        let width = w.width as usize;
+        let at_end = end == self.shown_text(w.buffer)?.accessible().end.0;
+        let mut out = vec![];
+        for &(byte, spec) in specs {
+            if byte > end || (byte == end && !at_end) { break; }
+            self.native_poll_text()?;
+            let (right, indicator) = match spec {
+                Indicator::Fringe { right, bitmap, face } => {
+                    let handle = self.face_handle(self.face_table(table), merged, face);
+                    let Ok(Some(bitmap)) = self.fringe_bitmap(bitmap, handle, table) else { continue };
+                    (right, romacs_layout_input::Indicator::Fringe(bitmap))
+                }
+                Indicator::Margin { right, string } => {
+                    let Some(text) = self.decoration_text(string, width, table, merged)? else { continue };
+                    (right, romacs_layout_input::Indicator::Margin(text))
+                }
+            };
+            out.push(RowIndicator { byte, right, indicator });
+        }
+        Ok(out)
     }
 
     /// The display iterator's FAULT: Ok where it only refused the text,
@@ -418,7 +453,7 @@ impl Vm {
             escape: self.named(ft, "escape-glyph"), terminal_faces: HashMap::new(), region_faces: HashMap::new(), faces };
         let mut walk = match elements {
             None => rows.characters(shown, !matches!(highlight, Highlight::Merged(_)) && styles.is_empty(), &mut sources)?,
-            Some((elements, images, trees, _)) => rows.elements(shown, &elements, (&images, &trees), &mut sources)?,
+            Some(e) => rows.elements(shown, &e.shown, (&e.images, &e.trees), &mut sources)?,
         };
         let (own, lit) = rows.painted.runs(highlight);
         own.put(&mut walk.text);
@@ -451,7 +486,7 @@ impl Vm {
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
+                segments: None, stretches: vec![], images: vec![], indicators: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
         }
         let marks = &walk.marks[first..last];
         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
@@ -467,8 +502,10 @@ impl Vm {
             let published = faces.published(ft);
             self.relative_stretches(relative, published, &mut stretches)?;
         }
+        let indicators = walk.indicators.iter().filter(|i| question.shown.contains(&i.byte) || (question.at_zv && i.byte == question.shown.end))
+            .map(|i| RowIndicator { byte: super::shown_text::display_at(Some(&segments), 0, len, i.byte), ..i.clone() }).collect();
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
-            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(Published { first, last, from }), region })
+            segments: Some(segments), stretches, images, indicators, wrap_flips, prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(Published { first, last, from }), region })
     }
 }
 
@@ -608,7 +645,7 @@ impl Rows<'_> {
         }
         let open = utf8.ends_with('\n');
         Ok(Walk { key: None, table: self.table.clone(), elements: false, from: shown.start, to: shown.end, open, text: TextSlice { utf8, face_runs: vec![], raw, extends: vec![] }, lit: None,
-            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows, merged: vec![], faces: vec![] })
+            segments: vec![], stretches: vec![], images: vec![], indicators: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows, merged: vec![], faces: vec![] })
     }
 
     /// ELEMENTS, the display elements of the buffer's bytes SHOWN with the
@@ -618,7 +655,7 @@ impl Rows<'_> {
     fn elements(&mut self, shown: std::ops::Range<usize>, elements: &[crate::prim::Shown], placed: (&[InlineImage], &[Stretch]), sources: &mut ElementFaces) -> Result<Walk> {
         let mut walk = Walk { key: None, table: self.table.clone(), elements: true, from: shown.start, to: shown.end, open: false,
             text: TextSlice { utf8: String::new(), face_runs: vec![], raw: vec![], extends: vec![] }, lit: None,
-            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows: vec![], merged: vec![], faces: vec![] };
+            segments: vec![], stretches: vec![], images: vec![], indicators: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows: vec![], merged: vec![], faces: vec![] };
         for e in elements {
             if let crate::prim::ShownKind::Run { byte, len } = e.kind {
                 self.run(&mut walk, e.charpos, byte..byte + len, sources)?;

@@ -556,7 +556,7 @@ fn header_face_or_pill_change_rerealizes() {
     assert_eq!(themed.faces.len(), first.faces.len());
     assert_eq!(face_of(&themed, ' ').background, romacs_display_protocol::Color::from_pixel(0x3c_4650));
     assert_eq!(face_of(&themed, ' ').foreground, romacs_display_protocol::Color::from_pixel(0xfa_f0e6));
-    assert_eq!(face_of(&themed, 'a').background, romacs_display_protocol::Color::from_pixel(0x3c_4650));
+    assert_eq!(face_of(&themed, 'a').background, romacs_display_protocol::Color::from_pixel(0x5a_1414));
     assert_eq!(face_of(&themed, 'a').foreground, romacs_display_protocol::Color::from_pixel(0x01_0203));
     let (recoloured, _) = engine.layout_frame(&std::rc::Rc::new(make([250, 240, 230], [60, 70, 80], [9, 8, 7])), 3, None).unwrap();
     assert_eq!(recoloured.faces.len(), first.faces.len());

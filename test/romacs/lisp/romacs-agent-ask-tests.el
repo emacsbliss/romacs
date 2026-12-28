@@ -3,6 +3,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
 (require 'cl-lib)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'romacs-mcp)
 
 (let ((romacs-mcp-call-function romacs-mcp-call-function)
@@ -323,6 +325,42 @@
             (should (equal sent '(:answers (("New?" . "later")) :chosen (("New?" "later")))))
             (should (= (length romacs-agent-log--asks) 1)))
         (romacs-agent-ask-close-all session)))))
+
+(ert-deftest romacs-agent-ask-reopened-layer-keys-follow-the-highlight ()
+  (romacs-agent-ask-tests--with-chat session
+    (romacs-agent-ask-tests--init-chat session)
+    (puthash "q" t (romacs-agent-approvals session))
+    (let ((romacs-agent-approval-policy 'ask) sent)
+      (romacs-agent-log-draw session (list :type 'approval :request-id "q"
+                                           :questions romacs-agent-ask-tests--questions))
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (goto-char (point-max))
+        (unwind-protect
+            (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                      ((symbol-function 'display-graphic-p) #'always)
+                      ((symbol-function 'romacs-agent-respond)
+                       (lambda (_session _id answer &rest _) (setq sent answer))))
+              (romacs-agent-log-allow)
+              (romacs-floater--menu-key (kbd "C-g"))
+              (should-not romacs-floater--keys-buffer)
+              (romacs-agent-log-allow)
+              (let* ((layer romacs-floater--keys-buffer)
+                     (window (get-buffer-window layer t))
+                     (first (overlay-start (buffer-local-value 'romacs-agent-ask--row layer))))
+                (should (equal (get-text-property first 'romacs-agent-ask layer) '(0 . "Tail")))
+                (should (= (window-point window) first))
+                (romacs-floater--menu-key [down])
+                (should (> (window-point window) first))
+                (romacs-floater--menu-key [up])
+                (let ((start (window-start window)))
+                  (romacs-floater--menu-key " ")
+                  (should (= (window-start window) start)))
+                (should (eq romacs-floater--keys-buffer layer))
+                (should (= (window-point window) first))
+                (romacs-floater--menu-key (kbd "RET"))
+                (should (equal (plist-get sent :chosen) '(("Which way?" "Tail"))))))
+          (romacs-agent-ask-close-all session))))))
 
 (defun romacs-agent-ask-tests--refit (heights expected)
   (romacs-agent-ask-tests--with-chat session

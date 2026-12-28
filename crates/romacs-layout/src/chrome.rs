@@ -25,13 +25,16 @@ impl Chrome<'_> {
     /// Fringes and line numbers precede the cursor. The header and mode
     /// line then span the window including its margins and fringes.
     /// Return the first id after the faces added above the window's table.
-    pub(crate) fn paint(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row], marks: &[RowMarks], reached_end: bool,
+    pub(crate) fn paint(&self, frame: &mut FrameGlyphBuilder<'_>, end: &romacs_layout_input::WindowEnd, marks: &[RowMarks], reached_end: bool,
                         (cursor, rect): (Option<(bool, Color)>, Option<CursorRect>), (top, header): (f32, f32)) -> Result<u32, String> {
         let (ox, oy, body_height) = (self.area.x, self.area.y, self.area.height);
         let snapshot = self.snapshot;
+        let rows = &end.rows;
+        let limit = end.end.saturating_add(usize::from(reached_end));
         fringe::paint(frame, snapshot, rows, marks, &fringe::Area {
-            ox, oy, body_height, line: spaced(snapshot.spacing, self.metrics[0]).1, text_len: snapshot.text.utf8.len(), reached_end, face_base: self.face_base,
+            ox, oy, body_height, limit, line: spaced(snapshot.spacing, self.metrics[0]).1, text_len: snapshot.text.utf8.len(), reached_end, face_base: self.face_base,
         })?;
+        self.margins(frame, rows, limit);
         self.line_numbers(frame, rows);
         add_cursor(frame, snapshot, (ox, oy, body_height), cursor, rect);
         let (left, right) = snapshot.chrome.insets();
@@ -59,6 +62,39 @@ impl Chrome<'_> {
 
     /// Where the text of a row of BYTE's line starts.
     pub(crate) fn text_left(&self, byte: usize) -> f32 { f32::from(self.sides(byte).left) }
+
+    /// Clip margin strings to their own column, outside the line numbers.
+    fn margins(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row], limit: usize) {
+        let chrome = &self.snapshot.chrome;
+        if chrome.indicators.rows.is_empty() { return; }
+        let numbers = self.snapshot.line_numbers.as_ref().map_or(0, |n| n.width);
+        let widths = [chrome.left_margin.saturating_sub(numbers), chrome.right_margin];
+        let (left, right) = if chrome.outside_margins { (0, 0) } else { (chrome.left_fringe, chrome.right_fringe) };
+        let xs = [self.area.x - px::of(chrome.left_margin + left), self.area.x + self.area.width + px::of(right)];
+        for (i, row) in rows.iter().enumerate() {
+            if row.y >= self.area.height || row.y + row.height <= 0.0 { continue; }
+            let mut used = [false; 2];
+            for entry in fringe::row_indicators(&chrome.indicators, rows, i, limit) {
+                let romacs_layout_input::Indicator::Margin(text) = &entry.indicator else { continue };
+                let side = usize::from(entry.right);
+                if used[side] || widths[side] == 0 { continue; }
+                used[side] = true;
+                let mut x = xs[side];
+                let bounds = Rect { x, width: px::of(widths[side]), ..self.area };
+                frame.set_draw_context(self.window, GlyphRowRole::Text, Some(bounds));
+                for &(ch, face) in text {
+                    if x >= bounds.x + bounds.width { break; }
+                    let id = FaceId::new(self.face_base + face.0);
+                    let (ascent, height, cell, _) = spaced(self.snapshot.spacing, self.metrics[face.0 as usize]);
+                    let width = advance(frame, id, ch, cell);
+                    let y = self.area.y + row.y + (row.height - height) * ascent / height;
+                    glyph_of(frame, ch, x, y, width, (ascent, height), id);
+                    x += width;
+                }
+            }
+        }
+        frame.set_draw_context(self.window, GlyphRowRole::Text, Some(self.area));
+    }
 
     /// Each row's number, right-aligned beside the text.
     fn line_numbers(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row]) {

@@ -12,8 +12,9 @@ import urllib.parse
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent)]
 
+import agent_runner  # noqa: E402
 from fixture_server import FixtureServer  # noqa: E402
 import readme  # noqa: E402
 import report  # noqa: E402
@@ -158,6 +159,18 @@ class Processes(unittest.TestCase):
         finally:
             watch.stop()
             session_lib.GRACE = grace
+
+    def test_a_name_cut_inside_a_letter(self):
+        import subprocess
+        # The kernel cuts a name at 15 bytes: here after half of the eighth letter.
+        script = 'import sys; open("/proc/self/comm", "w").write("α" * 8); print(flush=True); sys.stdin.read()'
+        with subprocess.Popen([sys.executable, '-c', script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              start_new_session=True) as process:
+            process.stdout.readline()
+            self.assertIn(process.pid, session_lib.processes())
+            self.assertEqual(session_lib.comm(process.pid), 'α' * 7 + '\ufffd')
+            self.assertEqual(agent_runner.group(process.pid), [process.pid])
+            process.stdin.close()
 
     def test_reused_pids_are_not_the_session(self):
         import subprocess

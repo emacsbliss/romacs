@@ -16,7 +16,7 @@ pub use strips::{Strip, StripShape, strip_at};
 mod spacing;
 pub use films::FilmRun;
 pub use line_numbers::{Count, LineNumbers};
-pub use prefix::{Prefix, PrefixRun};
+pub use prefix::{Indicator, Prefix, PrefixRun, RowIndicator};
 pub use inline::{End, Inline, InlineBox, left_beside};
 pub use rooms::{BoxRoom, Inlined, NO_ROOMS, Room, Rooms, Sides};
 pub use spacing::Spacing;
@@ -559,6 +559,7 @@ impl WindowChrome {
 /// boundary indicators mark.
 #[derive(Clone, Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub struct Indicators {
+    pub rows: Vec<RowIndicator>,
     pub truncation: [Option<FringeBitmap>; 2],
     pub continuation: [Option<FringeBitmap>; 2],
     pub top: [Option<FringeBitmap>; 2],

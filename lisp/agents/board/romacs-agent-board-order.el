@@ -50,18 +50,22 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
   "The rank of KEY's group: all that asks is one, and all at work."
   (romacs-agent-ui--rank (pcase key
                            ('question 'approval)
+                           ('unstarted 'failed)
                            ((or 'waiting 'queued 'watching) 'working)
                            ('nil 'settled)
                            (_ key))))
 
+(defun romacs-agent-board--group-rank (key summary)
+  "Group rank of KEY for SUMMARY, stable across reads and redraws."
+  (romacs-agent-board--rank (or (and (memq key '(idle ended detached)) (romacs-agent-board--result summary)) key)))
+
 (defun romacs-agent-board--group (row)
-  "The rank of ROW's group: a thread and its workers at work are one."
-  (romacs-agent-board--rank (romacs-agent-board--row-priority row)))
+  "The group rank of ROW, independent of whether it has been read."
+  (romacs-agent-board--group-rank (romacs-agent-board--row-priority row) (plist-get row :summary)))
 
 (defun romacs-agent-board--grouped (rows)
   "ROWS by group, each group's in the order they have."
-  (sort (copy-sequence rows)
-        (lambda (a b) (< (romacs-agent-board--group a) (romacs-agent-board--group b)))))
+  (sort rows :key #'romacs-agent-board--group :lessp #'<))
 
 (defun romacs-agent-board--held (rows ids)
   "ROWS in the order of IDS, one not in IDS after the row it follows in ROWS."
@@ -94,6 +98,17 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
       (and (>= (- (float-time) moved-at) romacs-agent-board-still-seconds)
            (not (romacs-agent-board--picking-p)))))
 
+(defun romacs-agent-board--turn-finished-p (summary)
+  "Whether SUMMARY has a result for the latest prompt."
+  (and summary (not (romacs-agent-summary-cancelled summary))
+       (>= (or (romacs-agent-summary-done-seq summary) 0)
+           (max 1 (or (romacs-agent-summary-input-seq summary) 0)))))
+
+(defun romacs-agent-board--result (summary)
+  "The result of SUMMARY's latest prompt, if it ended and belongs to the user."
+  (when (and (romacs-agent-board--turn-finished-p summary) (not (romacs-agent-summary-parent summary)))
+    (if (romacs-agent-summary-failed summary) 'failed 'completed)))
+
 (defun romacs-agent-board--handoff (row)
   "Why ROW needs the user, independent of whether the reply was read.
 A delegated thread hands its result to its parent."
@@ -101,11 +116,7 @@ A delegated thread hands its result to its parent."
     (pcase (romacs-agent-board--row-priority row)
       ((and key (or 'approval 'question 'failed 'unstarted)) key)
       ('completed (unless (and summary (romacs-agent-summary-parent summary)) 'completed))
-      ('idle
-       (when (and summary (not (romacs-agent-summary-parent summary))
-                  (>= (or (romacs-agent-summary-done-seq summary) 0)
-                      (max 1 (or (romacs-agent-summary-input-seq summary) 0))))
-         (if (romacs-agent-summary-failed summary) 'failed 'completed))))))
+      ((or 'idle 'ended 'detached) (romacs-agent-board--result summary)))))
 
 (defun romacs-agent-board--needs-you-p (row)
   "Whether ROW waits for the user's next decision."
@@ -130,13 +141,13 @@ it follows in ROWS; what needs the user is always first."
                (held (and places (equal held-view view)))
                (was (make-hash-table :test #'equal))
                (still (if held (romacs-agent-board--held rows (mapcar #'car places)) rows))
-               (grouped (if held (romacs-agent-board--grouped still) rows)))
+               (grouped (if held (romacs-agent-board--grouped still) still)))
     (when held (pcase-dolist (`(,id . ,section) places) (puthash id section was)))
     (cl-flet ((own (row) (romacs-agent-board--own-section row))
-              (kept (row) (gethash (plist-get row :id) was (romacs-agent-board--own-section row))))
-      (let* ((moves (not (and (cl-every #'eq still grouped)
-                              (cl-every (lambda (row) (equal (own row) (kept row))) still))))
-             (move (and moves (romacs-agent-board--may-move-p moved-at)))
+              (kept (row) (or (gethash (plist-get row :id) was) (romacs-agent-board--own-section row))))
+      (let* ((moves (and held (or (not (cl-every #'eq still grouped))
+                                  (cl-some (lambda (row) (not (equal (own row) (kept row)))) still))))
+             (move (or (not held) (and moves (romacs-agent-board--may-move-p moved-at))))
              (shown (mapcar (lambda (row) (append row (list :section (if move (own row) (kept row)))))
                             (if move grouped still))))
         (when (and moves (not move)) (romacs-agent-board--move-later))

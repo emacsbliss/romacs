@@ -196,11 +196,19 @@ impl LayoutEngine {
     }
 }
 
-/// Paint pill fills in the band's text box (`Marked::insets`), fill
-/// `char_pill` slots, and return distinct `(face_index, pill_foreground)` keys.
+/// Glyph coverage uses the fill beneath the text, even when two pills share their ink.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PillFace {
+    index: usize,
+    foreground: [u8; 3],
+    background: [u8; 3],
+}
+
+/// Paint pill fills in the band's text box and assign each recoloured
+/// character a slot in the headers' shared pill palette.
 pub(crate) fn band_pills(frame: &mut FrameGlyphBuffer, band: &Marked, chars: &[(usize, char, usize)],
-              places: &[Option<(f32, f32)>], char_pill: &mut [Option<usize>]) -> Vec<(usize, [u8; 3])> {
-    let (mut pill_keys, bounds) = (vec![], band.text_box());
+              places: &[Option<(f32, f32)>], char_pill: &mut [Option<usize>], pill_keys: &mut Vec<PillFace>) {
+    let bounds = band.text_box();
     for segment in &band.marks.segments {
         let Some(pill) = segment.pill else { continue };
         let first = chars.partition_point(|c| c.0 < segment.bytes.start);
@@ -217,17 +225,16 @@ pub(crate) fn band_pills(frame: &mut FrameGlyphBuffer, band: &Marked, chars: &[(
         for (i, &(_, ch, index)) in chars[first..end].iter().enumerate() {
             let own = band.faces[index].foreground;
             if is_icon(ch) && own != band.faces[band.face].foreground && contrast(own, pill.background) >= 3.0 { continue; }
-            let key = (index, foreground);
+            let key = PillFace { index, foreground, background: pill.background };
             let slot = pill_keys.iter().position(|k| *k == key).unwrap_or_else(|| { pill_keys.push(key); pill_keys.len() - 1 });
             char_pill[first + i] = Some(slot);
         }
     }
-    pill_keys
 }
 
 /// Publish a band's base faces, any glyphless faces, and pill-recoloured copies.
 pub(crate) fn publish_band_faces(frame: &mut FrameGlyphBuffer, realized: &[std::rc::Rc<faces::Realized>], chars: &[(usize, char, usize)],
-                      pill_keys: &[(usize, [u8; 3])], pills: &mut Vec<(usize, [u8; 3], FaceId)>, has_glyphless: bool,
+                      pill_keys: &[PillFace], pills: &mut Vec<FaceId>, has_glyphless: bool,
                       (faces, fonts): (&mut faces::Faces, &mut faces::Fonts<'_>)) -> Result<(u32, Glyphless), String> {
     let face_base = frame.faces.keys().map(|id| id.get() + 1).max().unwrap_or(0);
     let len = u32::try_from(realized.len()).map_err(|e| e.to_string())?;
@@ -247,27 +254,26 @@ pub(crate) fn publish_band_faces(frame: &mut FrameGlyphBuffer, realized: &[std::
             }
         }
     }
-    let mut next = face_base.saturating_add(len).max(glyphless.end);
+    let first_pill = face_base.saturating_add(len).max(glyphless.end);
     pills.reserve(pill_keys.len());
-    for &(index, foreground) in pill_keys {
-        let Some(mut copied) = frame.faces.get(&id_of(index)).cloned() else { continue };
+    for (next, &PillFace { index, foreground, background }) in (first_pill..).zip(pill_keys) {
+        let mut copied = frame.faces.get(&id_of(index)).cloned().ok_or("missing pill base face")?;
         let id = FaceId::new(next);
-        next += 1;
-        (copied.id, copied.foreground) = (id, color(foreground));
+        (copied.id, copied.foreground, copied.background) = (id, color(foreground), color(background));
         frame.faces.insert(id, copied);
-        pills.push((index, foreground, id));
+        pills.push(id);
     }
     Ok((face_base, glyphless))
 }
 
 /// Bind non-ASCII, icon and per-glyph chars into their final faces.
-pub(crate) fn bind_band_chars(frame: &mut FrameGlyphBuffer, base: u32, pills: &[(usize, [u8; 3], FaceId)], realized: &[std::rc::Rc<faces::Realized>],
+pub(crate) fn bind_band_chars(frame: &mut FrameGlyphBuffer, base: u32, pills: &[FaceId], realized: &[std::rc::Rc<faces::Realized>],
                    chars: &[(usize, char, usize)], char_pill: &[Option<usize>], (faces, fonts): (&mut faces::Faces, &mut faces::Fonts<'_>)) {
     let id_of = |i: usize| FaceId::new(base + u32::try_from(i).unwrap_or(0));
     for (i, &(_, shown, index)) in chars.iter().enumerate() {
         let real = &realized[index];
         if shown.is_ascii() && !real.binds_ascii() { continue; }
-        let id = char_pill[i].map_or_else(|| id_of(index), |s| pills[s].2);
+        let id = char_pill[i].map_or_else(|| id_of(index), |s| pills[s]);
         real.bind(frame, id, shown, faces, fonts);
     }
 }
@@ -319,7 +325,7 @@ fn emit_band_items(
 
 /// Emit BAND's glyphs and box-run edges into FRAME.
 pub(crate) fn paint_band_glyphs(frame: &mut FrameGlyphBuilder<'_>, band: &Marked, chars: &[(usize, char, usize)], places: &[Option<(f32, f32)>],
-                     char_pill: &[Option<usize>], pills: &[(usize, [u8; 3], FaceId)],
+                     char_pill: &[Option<usize>], pills: &[FaceId],
                      (base, realized, glyphless): (u32, &[std::rc::Rc<faces::Realized>], &Glyphless)) {
     let (text, face, bounds, background) = (band.text, band.face, band.bounds, band.faces[band.face].background);
     let [_, centre_marker, _, right_marker, _] = band.marks.zones(text);
@@ -346,7 +352,7 @@ pub(crate) fn paint_band_glyphs(frame: &mut FrameGlyphBuilder<'_>, band: &Marked
         let Some((x, width)) = *place else { continue };
         if centre_marker.contains(&i) || right_marker.contains(&i) { continue; }
         let (y, ascent, height) = if boxes { (bounds.y, row_ascent + top, bounds.height) } else { (bounds.y + top, realized[index].metrics.0, realized[index].metrics.1) };
-        let (left, id) = (bounds.x + x, char_pill[i].map_or_else(|| id_of(index), |s| pills[s].2));
+        let (left, id) = (bounds.x + x, char_pill[i].map_or_else(|| id_of(index), |s| pills[s]));
         push_fill(&mut items, &mut run, filled, left);
         let own = box_of(index);
         if own.is_none() && band_box.is_some() { push_fill(&mut items, &mut run, left, left + width); }

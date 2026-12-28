@@ -241,6 +241,7 @@ what the turn it goes on from answered; any other its MESSAGES' own
   "Attach REQUEST's metadata to RECORD.  A SWITCHED session can have
 received its brief from a supervisor whose records are gone."
   (puthash "romacsRequest" (plist-get request :id) record)
+  (puthash "romacsNotice" (or (plist-get request :notice) :null) record)
   (cl-loop for (key . field) in '((:own . "romacsOwn") (:queued . "romacsQueued"))
            for value = (plist-get request key)
            when value do (puthash field value record))

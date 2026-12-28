@@ -2,6 +2,20 @@
 
 (require 'ert)
 (require 'em-ls)
+(require 'esh-var)
+
+(ert-deftest romacs-eshell-exports-zoomed-window-dimensions ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local face-remapping-alist '((default (:height 2.0) default)))
+      (insert " ")
+      (let ((process-environment (eshell-environment-variables))
+            (cell (window-text-pixel-size nil (point-min) (point-max))))
+        (should (= (string-to-number (getenv "COLUMNS"))
+                   (/ (window-body-width nil t) (car cell))))
+        (should (= (string-to-number (getenv "LINES"))
+                   (/ (window-body-height nil t) (cdr cell))))))))
 
 (defun romacs-eshell-columns-tests--layout (width names)
   "Lay out NAMES as Eshell ls entries in a window WIDTH columns wide."

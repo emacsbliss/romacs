@@ -165,6 +165,7 @@ impl<'a> Pass<'a> {
             }
             // A display table's truncation and continuation glyphs show in
             // the default face, from whichever font has them.
+            for (ch, face) in fringe::margin_glyphs(&snapshot.chrome) { shown[face].add_char(ch); }
             for glyph in snapshot.chrome.line_glyphs.into_iter().flatten() { shown[0].add_char(glyph); }
             self.shown = shown;
         }
@@ -437,7 +438,7 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
         }
     }
     let chrome = crate::chrome::Chrome { snapshot, rooms: &pass.rooms, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
-    let above = chrome.paint(frame, &view.end.rows, &view.marks, view.reached_end, (cursor, view.cursor), (top, header))?;
+    let above = chrome.paint(frame, &view.end, &view.marks, view.reached_end, (cursor, view.cursor), (top, header))?;
     *next_face = next.max(above);
     Ok(view.end)
 }

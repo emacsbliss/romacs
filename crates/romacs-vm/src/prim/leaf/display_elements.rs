@@ -9,6 +9,7 @@
 use super::{Fault, Leaf, Value};
 use crate::coordinates::{ByteOffset, CharOffset, text_count};
 use crate::data::Object;
+use crate::fringe::Indicator;
 use crate::overlay_order::{display_order, OverlayEntry};
 mod glyphs;
 mod spec;
@@ -108,6 +109,7 @@ pub(super) struct Source<'l, 'a> {
     look: Look,
     syms: Syms,
     slots: Vec<Elem>,
+    pub(super) indicators: Vec<(usize, Indicator)>,
     /// Next buffer position to deliver, and its byte.
     next: i64,
     byte: usize,
@@ -145,7 +147,7 @@ pub(super) fn unsupported(what: &str) -> Fault { Fault::unsupported(format_args!
 /// A replacing display specification (`handle_single_display_spec`).
 /// A margin's string or space shows outside the text area.
 #[derive(Clone, Copy)]
-enum Replacement { String(Value, bool), Space(Value, bool), Nothing, Tree(Value, bool),
+enum Replacement { String(Value), Space(Value, bool), Indicator(Indicator), Tree(Value, bool),
     /// An image spec on a window-system frame, with the `(slice ...)` plist
     /// tail beside it (else nil).
     Image(Value, bool, Value) }
@@ -170,7 +172,7 @@ impl<'l, 'a> Source<'l, 'a> {
         let look = Look::new(leaf)?;
         let byte = leaf.buffer_byte(view.buffer, start)?;
         let rule = leaf.vm.width_rule().map_err(Fault::Error)?;
-        Ok(Source { leaf, view, look, syms, slots: vec![], next: start, byte, run_end: start, stop_due: true,
+        Ok(Source { leaf, view, look, syms, slots: vec![], indicators: vec![], next: start, byte, run_end: start, stop_due: true,
             ended: false, rule, images: vec![], trees: vec![], polls: 0, plain: None, bidi_enabled: None, word_wrap: None })
     }
 
@@ -515,16 +517,21 @@ impl<'l, 'a> Source<'l, 'a> {
             }
             _ => self.leaf.vm.note_read(spec),
         }
-        self.leaf.display_spec(&self.syms, spec, in_string, nested)
+        if nested { return Ok(None); }
+        self.leaf.display_spec(&self.syms, spec, in_string.then_some(&self.view))
     }
 
     fn replacement(&mut self, replacement: Replacement, origin: Origin) -> R<()> {
         match replacement {
-            Replacement::Nothing => Ok(()),
+            Replacement::Indicator(indicator) => {
+                let byte = self.leaf.buffer_byte(self.view.buffer, origin.charpos)?;
+                self.indicators.push((byte, indicator));
+                Ok(())
+            }
             Replacement::Tree(spec, text_area) => self.tree_replacement(spec, text_area, origin),
-            Replacement::String(string, text_area) => {
+            Replacement::String(string) => {
                 if self.leaf.vm.str_view(string).is_some_and(|v| v.chars == 0) { return Ok(()); }
-                self.string(string, Origin { string, strpos: None, from_display: true, text_area, ..origin })
+                self.string(string, Origin { string, strpos: None, from_display: true, ..origin })
             }
             Replacement::Image(spec, text_area, slice) => {
                 let image = if self.leaf.pair(spec).is_some_and(|(h, _)| h == self.syms.surface) {

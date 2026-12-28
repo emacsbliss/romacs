@@ -73,20 +73,23 @@ pub(super) fn text(row: &SessionRow) -> String {
         .into_iter().flatten().collect::<Vec<_>>().join(" "))
 }
 
-/// How much ROW wants its user when it does not wait on them, as the board
-/// ranks states (`romacs-agent-ui--states`), the most the highest: completed,
-/// idle, then those with nothing to go on with. A root is completed until
-/// seen; a child whose parent is KNOWN stays so, but not once it ended.
+/// The board's opening order for rows outside the always-shown set.
+/// Never started, then unread, then read results, then the rest. Within
+/// each group preserve the board's idle, detached, ended order.
 pub(super) fn urgency(row: &SessionRow, known: bool) -> u8 {
+    if row.state == SessionState::Unstarted { return 7; }
+    let finished = row.parent.is_none() && row.done_seq >= row.input_seq.unwrap_or(0).max(1);
     let news = row.parent.is_none() && row.seen_seq.is_some_and(|seen| row.done_seq > seen);
-    match row.state {
-        SessionState::Detached => 2,
-        SessionState::Unstarted => 1,
-        _ if news => 4,
-        SessionState::Ended => 0,
-        _ if known && row.done_seq > 0 => 4,
-        _ => 3,
+    if news && (row.state != SessionState::Detached || finished)
+        || known && row.state == SessionState::Idle && row.done_seq > 0 {
+        return 6;
     }
+    let state = match row.state {
+        SessionState::Ended => 0,
+        SessionState::Detached => 1,
+        _ => 2,
+    };
+    if finished { state + 3 } else { state }
 }
 
 impl Entry {

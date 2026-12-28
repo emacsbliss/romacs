@@ -173,14 +173,14 @@ so on the user's state root a test would reach their real ones."
 (ert-deftest romacs-agent-board-parent-drilldown-lists-children-flat ()
   (romacs-agent-board-tests--with
     (dotimes (i 5)
-      (mk (format "c%02d" i) (format "link %d" i) 'idle (- 100 i)
+      (mk (format "c%02d" i) (format "link %d" i) 'idle (- 100 i) :done-seq (if (= i 4) 2 0)
           :options (and (> i 0) (list :parent (format "c%02d" (1- i))))))
     (should (equal (romacs-agent-board-tests--ids (rows)) '("c00")))
     (let* ((child-rows (rows :words '("parent:c03")))
            (lines (split-string (substring-no-properties (romacs-agent-board--line (car child-rows) 80)) "\n")))
       (should (equal (romacs-agent-board-tests--ids child-rows) '("c04")))
       (should (= (string-width (car lines)) 79))
-      (should (string-search "link 4" (car lines))))))
+      (should (and (string-search "link 4" (car lines)) (string-search "Completed" (cadr lines)))))))
 
 (ert-deftest romacs-agent-board-a-thread-shows-in-its-own-section ()
   (romacs-agent-board-tests--with
@@ -412,7 +412,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board
-          (should (string-match-p "one · make\\_>.* Bash" (buffer-string)))
+          (should (string-match-p "make  +one" (buffer-string)))
           (ask "r2" "rm -r build")
           (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
             (romacs-agent-board-approve)
@@ -447,7 +447,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (romacs-agent--summary-stale "p")
           (romacs-agent-board--redraw t)
           (should (string-search "make install" (buffer-string)))
-          (should-not (string-search "a worker asks" (buffer-string)))
+          (should-not (string-search "worker: " (buffer-string)))
           (romacs-agent-board-approve))
         (should (equal answered '("r")))))))
 
@@ -542,9 +542,9 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (let* ((ask-row (funcall by-id "ask"))
                (lines (split-string (substring-no-properties (romacs-agent-board--line ask-row 54)) "\n")))
           (should (string-match-p (concat "\\` +" (romacs-agent-glyph 'chip-you) " +Approve build") (car lines)))
-          (should (string-match-p "\\` +one · Needs approval" (cadr lines)))
-          ;; A long name leaves room for what `a' would allow.
-          (should (string-search "Needs" (romacs-agent-board--line (plist-put (copy-sequence ask-row) :project (make-string 60 ?p)) 36))))
+          (should (string-match-p "\\` +Needs approval  +one" (cadr lines)))
+          ;; A long project name leaves room for what `a' would allow.
+          (should (string-search "Needs approval" (romacs-agent-board--line (plist-put (copy-sequence ask-row) :project (make-string 60 ?p)) 36))))
         ;; News has a mark in its colour; what rests a quiet one.
         (should (eq (get-text-property 0 'face (romacs-agent-board-state (funcall by-id "done"))) 'romacs-agent-done))
         (dolist (row (list (funcall by-id "seen") (funcall by-id "archived" t)))
@@ -726,7 +726,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (should (eq (romacs-agent-board-tests--box-face (overlay-get romacs-list--selection-ov 'romacs-block))
                       (romacs-ui-selected-face 'warning))))
         ;; The card says which worker waits.
-        (should (string-search "a worker asks: Worker" (buffer-substring (point) (cdr (romacs-list-row-bounds)))))
+        (should (string-search "worker: Worker" (buffer-substring (point) (cdr (romacs-list-row-bounds)))))
         (romacs-list-goto "b")
         (romacs-list-highlight)
         ;; One that asks for nothing has the same card, unseen: a light on
