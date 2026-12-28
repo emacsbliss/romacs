@@ -469,14 +469,17 @@
     (should (= 6 (mark t)))))
 
 (ert-deftest romacs-search-a-short-window-shows-the-current-row ()
+  "The rows and the line above them take at most half of it, one row at least."
   (romacs-search-tests--with romacs-search-tests--text
-    (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 8)))
-      (romacs-search-tests--session "foo"
-        (dotimes (_ 12) (isearch-repeat-forward))
-        (romacs-search-floater--scroll session)
-        (let ((rows (romacs-search-floater-rows session 40)))
-          (should (= 3 (length rows)))
-          (should (cl-some #'romacs-search-floater-row-current rows)))))))
+    (pcase-dolist (`(,height . ,most) '((2 . 1) (8 . 3) (9 . 3) (10 . 4) (11 . 4) (12 . 5)))
+      (goto-char (point-min))
+      (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) height)))
+        (romacs-search-tests--session "foo"
+          (dotimes (_ 12) (isearch-repeat-forward))
+          (romacs-search-floater--scroll session)
+          (let ((rows (romacs-search-floater-rows session 40)))
+            (should (equal (cons height most) (cons height (length rows))))
+            (should (cl-some #'romacs-search-floater-row-current rows))))))))
 
 (ert-deftest romacs-search-a-hidden-row-keeps-its-match ()
   (romacs-search-tests--with "abcdefghijklmnopqrstuvwxyz z1\n"
