@@ -170,10 +170,11 @@ pub fn launch_bootstrap(page: u64) {
     let target = state::with(|helper| {
         let entry = helper.pages.get_mut(&page)?;
         let url = entry.loads.launch()?;
-        Some((entry.browser.clone()?, url))
+        Some((entry.browser.clone()?, url, entry.video.frames.clone()))
     })
     .flatten();
-    let Some((browser, url)) = target else { return };
+    let Some((browser, url, frames)) = target else { return };
+    if let Some(frame) = browser.main_frame() { frames.bootstrap(&frame); }
     if adblock_cef::is_web_url(&url)
         && let Ok(url_json) = serde_json::to_string(&url)
         && let Some(host) = browser.host()
