@@ -193,11 +193,14 @@
                    (romacs-mcp--object "type" "assistant" "uuid" id "message" message))) "\n")))))
 
 (defconst romacs-agent-markup-tests--citations
-  (concat ":codex-file-citation{line=3 path=/a.el line=6} and "
+  (concat ":codex-file-citation{path=https://nbn-resolving.org/urn:nbn:de:101:1-201} beside "
+          ":codex-file-citation{line=3 path=/a.el line=6} and "
           ":codex-file-citation{path=\"https://example.org/deck?q=2#here\" mode=live page_id=abc}"))
 
 (defun romacs-agent-markup-tests--check-citations ()
-  (should (string-search "a.el line=3 line=6 and deck (example.org) page_id=abc" (romacs-agent-log-work-tests--page)))
+  (should (string-search (concat "urn:nbn:de:101:1-201 (nbn-resolving.org) beside "
+                                 "a.el line=3 line=6 and deck (example.org) page_id=abc")
+                         (romacs-agent-log-work-tests--page)))
   (goto-char (point-min))
   (search-forward "deck")
   (let (opened)
@@ -222,6 +225,9 @@
           (setf (romacs-agent-imported session) (list :harness 'codex :path file :size (file-attribute-size (file-attributes file))))
           (if handoff
               (let ((text (plist-get (car (romacs-agent-handoff-items (romacs-agent-handoff-thread session nil))) :text)))
+                (should (string-search (concat "[urn:nbn:de:101:1-201 (nbn-resolving.org)]"
+                                               "(https://nbn-resolving.org/urn:nbn:de:101:1-201)")
+                                       text))
                 (should (string-search "[a.el](/a.el) line=3 line=6" text))
                 (should (string-search "[deck (example.org)](https://example.org/deck?q=2#here)" text))
                 (should-not (string-search "mode=live" text))
@@ -259,6 +265,16 @@
   (dolist (path '("https://example.org?q=@team" "https://example.org/a?x=5&amp;y=6" "HTTPS://example.org/deck" "/a&copy;.pdf"))
     (let ((text (romacs-agent-reply-text 'codex (concat ":codex-file-citation{path=" path "}"))))
       (should (equal (mapcar (lambda (link) (nth 3 link)) (romacs-markdown-links-in-string text)) (list path))))))
+
+(ert-deftest romacs-agent-markup-citation-path-is-text ()
+  (pcase-dolist (`(,path ,label)
+                 '(("/urn:nbn:de" "urn:nbn:de")
+                   ("/foo:h:/x/" "x")
+                   ("https://e.org/ssh:h:" "ssh:h: (e.org)")
+                   ("https://e.org/File:Report:v2.pdf" "File:Report:v2.pdf (e.org)")
+                   ("https://e.org/sudo::/x" "x (e.org)")))
+    (should (equal (romacs-agent-reply-text 'codex (format ":codex-file-citation{path=%s}" path))
+                   (format "[%s](%s)" label path)))))
 
 (ert-deftest romacs-agent-markup-citation-shows-host ()
   (let ((raw (concat ":codex-file-citation{path=HTTPS://evil.example:8443/accounts.google.com page_number=2}"

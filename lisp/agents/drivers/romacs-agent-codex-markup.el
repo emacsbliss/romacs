@@ -51,12 +51,15 @@
   (let* ((case-fold-search t)
          (https "\\`https://\\([^@/?#[:space:]]+\\)\\(/[^?#[:space:]]*\\)?\\(?:[?#][^[:space:]]*\\)?\\'")
          (host (and path (string-match https path) (match-string 1 path)))
-         (file (if host (or (match-string 2 path) "") path)))
+         (pathname (if host (or (match-string 2 path) "") path)))
     (when (and path (not (string-blank-p path)) (not (string-match-p "[<>[:cntrl:]\\\\]" path))
                (or host (not (string-match-p "#\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path))))
       (let* ((target (string-replace "&" "&amp;" (concat path (unless (string-search "#" path) fragment))))
-             (name (file-name-nondirectory (directory-file-name file)))
-             (label (if (string-empty-p name) (or host path) (concat name (and host (format " (%s)" host))))))
+             ;; File-name operations would interpret /ssh:h: as a remote prefix.
+             (name (car (last (split-string pathname "/" t))))
+             (label (cond ((not name) (or host path))
+                          (host (format "%s (%s)" name host))
+                          (t name))))
         (format "[%s](%s)" (romacs-agent-codex-markup--literal (concat label place))
                 (if (string-match-p "[ ()]" target) (concat "<" target ">") target))))))
 
