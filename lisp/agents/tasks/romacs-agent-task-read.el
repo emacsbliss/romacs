@@ -369,7 +369,7 @@ view, so is the end, failed or interrupted as it says."
         (romacs-agent-task-read--push fold "assistant" event :status "completed" :text text))))
   (when (romacs-agent-task-read--fold-activity fold)
     (romacs-agent-task-read--push
-     fold "turn" event :status (cond ((plist-get event :error) "failed") ((plist-get event :interrupted) "interrupted")
+     fold "turn" event :status (cond ((plist-get event :interrupted) "interrupted") ((plist-get event :error) "failed")
                                      (t "completed"))
      :title "Turn ended" :text (and (plist-get event :error) (or (plist-get event :reason) (plist-get event :text)))))
   (setf (romacs-agent-task-read--fold-replied fold) nil))

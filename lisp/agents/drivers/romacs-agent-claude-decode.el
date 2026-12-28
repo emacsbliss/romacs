@@ -303,6 +303,9 @@ cache, it reports none) or does not say."
   "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag."
   (list (list :type 'done :cost (gethash "total_cost_usd" line)
               :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
+              :interrupted (and (equal (gethash "subtype" line) "error_during_execution")
+                                (let ((reason (gethash "terminal_reason" line)))
+                                  (and (stringp reason) (string-prefix-p "aborted_" reason))))
               ;; Its account's sign-in refused.
               :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
                             'authentication)

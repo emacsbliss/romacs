@@ -84,10 +84,11 @@ Saved lines are native records or the symbol journal for replay."
                    ;; No Agy prompt error was found in the journals.
                    (agy (ask ,(obj "id" "session/prompt:1" "error" err)) journal))
         (interruption (done work tool "turn" "Interrupted")
-                      (claude (,(obj "type" "control_response" "response" (obj "request_id" "init" "subtype" "success")))
+                      (claude (,(obj "type" "result" "subtype" "error_during_execution" "is_error" t
+                                     "terminal_reason" "aborted_tools" "errors" ["Stopped by operator"]))
                               (,(funcall user (vector (obj "type" "text" "text" "[Request interrupted by user]"))
                                          "promptId" "u"))
-                              (done turn tool "turn" "Cut short when Claude Code stopped")
+                              (done turn tool "turn" "Stopped by operator")
                               (done turn tool "turn" "[Request interrupted by user]"))
                       (codex (,(turn "interrupted")) (,(funcall event "turn_aborted")))
                       (agy (ask ,(obj "id" "session/prompt:1" "result" (obj "stopReason" "cancelled"))) journal))
@@ -135,6 +136,7 @@ Saved lines are native records or the symbol journal for replay."
       (should-not brief))
     (let ((items (if (eq fact 'compaction) activity (cl-remove-if-not match activity))))
       (should (equal (mapcar (lambda (item) (plist-get item :type)) items) (list type)))
+      (when (eq fact 'interruption) (should (equal (plist-get (car items) :status) "interrupted")))
       (when (eq fact 'api-error) (should (equal (plist-get (car items) :status) "failed"))))))
 
 (defun romacs-agent-table--history (harness saved records)
@@ -156,14 +158,25 @@ Saved lines are native records or the symbol journal for replay."
                (records (unless (stringp live) (romacs-agent-table--records session live))))
     (when records
       (ert-info ("live")
-        (when (and (eq fact 'interruption) (eq harness 'claude))
-          (setf (romacs-agent-interrupted session) t (romacs-agent-driver-state session) '(:initialize "init" :for-message t)))
         (let* (events (romacs-agent-event-functions (list (lambda (_ e) (push (romacs-agent-reply-author harness e) events)))))
           (dolist (record records) (romacs-agent--record session record))
           (romacs-agent-table--check harness fact want (nreverse events)))))
     (ert-info ("history")
       (romacs-agent-table--check harness fact (or history want)
                                  (romacs-agent-table--history harness saved records)))))
+
+(ert-deftest romacs-agent-contract-table-claude-abort ()
+  "Only the execution result's terminal reason identifies an interruption."
+  (pcase-dolist (`(,subtype ,reason ,status)
+                 '(("error_during_execution" nil "failed")
+                   ("error_max_turns" "aborted_tools" "failed")
+                   ("error_during_execution" "aborted_streaming" "interrupted")))
+    (let* ((result (apply #'romacs-mcp--object "type" "result" "subtype" subtype "is_error" t "errors" ["Interrupted"]
+                          (when reason (list "terminal_reason" reason))))
+           (events (romacs-agent-table--history 'claude 'journal (list (romacs-mcp--object "seq" 1 "out" result))))
+           (turn (car (romacs-agent-task-read-items events "activity"))))
+      (should (equal (plist-get turn :status) status))
+      (should (equal (plist-get turn :text) "Interrupted")))))
 
 (ert-deftest romacs-agent-contract-table ()
   (should (> (hash-table-count romacs-agent--driver-table) 0))
