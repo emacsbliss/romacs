@@ -131,17 +131,20 @@
                   (romacs-list-select-tests--press key count)
                   (should (= last (pos-bol)))))
               ;; One repeated until it fails has to end.
-              (dolist (key (if (derived-mode-p 'dired-mode) '("n" "p" ">" "<" "m") '("n" "p")))
+              (pcase-dolist (`(,key . ,end) `(("n" . end-of-buffer) ("p" . beginning-of-buffer)
+                                              ,@(when (derived-mode-p 'dired-mode)
+                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)))))
                 (goto-char (point-max))
                 (forward-line -1)
                 (ert-info ((format "%s in a macro in %s" key major-mode))
-                  (should-error (execute-kbd-macro key 999))))
+                  (should-error (execute-kbd-macro key 999) :type end)))
               (goto-char (point-min))
               ;; A region takes the last row in from the line after it.
               (let ((transient-mark-mode t))
                 (push-mark (point) t t)
                 (romacs-list-select-tests--press "n" 9999)
-                (should (eobp))))
+                (should (eobp))
+                (deactivate-mark)))
           (kill-buffer))))))
 
 ;;; romacs-list-select-tests.el ends here
