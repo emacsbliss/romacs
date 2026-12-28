@@ -1,6 +1,13 @@
-//! The pane headers' surface for Lisp: what a click on a header finds, and
+//! The window bands' surface for Lisp: what a click on a band finds, and
 //! a header's segments as a mode line's text (VM2-PANE-HEADER).
 use super::Value;
+
+// The (STRING . INDEX) at X from WINDOW's left on the painted mode line
+// or, when HEADER is non-nil, its header line. Nil outside the text.
+defsubr! { name = "romacs--window-line-string-at", gnu = "romacs:frame", effect = Reads,
+fn romacs_window_line_string_at(cx, window: Value, header: Value, x: Value) {
+    cx.windows().line_string_at(window, header != Value::NIL, x)
+}}
 
 // The text WINDOW's pane header shows as last painted, with the properties a click there
 // reads (`local-map', `keymap', `help-echo', and `romacs-pane-header-piece', the segment, or

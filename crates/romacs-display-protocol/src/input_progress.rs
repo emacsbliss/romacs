@@ -15,7 +15,7 @@ pub struct InputReceipt(Arc<AtomicBool>);
 
 /// The queued event's half: dropping its last copy marks the receipt taken.
 #[derive(Clone, Debug)]
-pub struct InputDelivery(Arc<Delivery>, Option<EventTime>, u64);
+pub struct InputDelivery(Arc<Delivery>, Option<EventTime>, u64, bool);
 
 #[derive(Debug)]
 struct Delivery(Arc<AtomicBool>);
@@ -35,7 +35,7 @@ impl InputDelivery {
     /// The delivery of a native key, with its platform arrival when known.
     #[must_use]
     pub fn with_ingress(ingress: Option<EventTime>) -> Self {
-        Self(Arc::new(Delivery(Arc::default())), ingress, 0)
+        Self(Arc::new(Delivery(Arc::default())), ingress, 0, false)
     }
 
     /// Tag this delivery with its ingress discard generation (1-based; 0 when untagged).
@@ -56,6 +56,19 @@ impl InputDelivery {
     #[must_use]
     pub fn ingress(&self) -> Option<EventTime> {
         self.1
+    }
+
+    /// Say whether this press is a held key's REPEAT.
+    #[must_use]
+    pub fn with_repeat(mut self, repeat: bool) -> Self {
+        self.3 = repeat;
+        self
+    }
+
+    /// Whether the platform repeats a held key with this press.
+    #[must_use]
+    pub fn is_repeat(&self) -> bool {
+        self.3
     }
 
     #[must_use]

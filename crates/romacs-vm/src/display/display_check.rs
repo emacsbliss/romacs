@@ -313,7 +313,7 @@ mod tests {
             romacs_layout_input::cancel::check()?;
             Ok(frame.windows.iter().map(|placed| {
                 let (shown, end) = (&placed.snapshot, placed.snapshot.text.utf8.len());
-                crate::WindowEnd { id: shown.id, end, visible_end: end + 1, body_height: 280.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }
+                crate::WindowEnd { publication: placed.publication, id: shown.id, end, visible_end: end + 1, body_height: 280.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }
             }).collect())
         }
         fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply> {

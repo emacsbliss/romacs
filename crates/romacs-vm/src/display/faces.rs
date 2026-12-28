@@ -17,12 +17,14 @@ pub(crate) use tables::{TableRef, Tables};
 pub(super) use attributes::face_of_attrs;
 
 /// Measurements shared by windows with the same realised face table.
-/// Numbered windows ask for the digit width on first use.
+/// Numbered windows ask for the digit width on first use, and bands with
+/// their own font cache their column width alongside it.
 #[derive(Clone, Copy, romacs_snapshot::Snapshot)]
 pub(super) struct Cells {
     pub revision: u64,
     pub default: [u32; 2],
     pub digit: Option<u32>,
+    pub bands: [Option<(u32, u32)>; 4],
 }
 
 /// Table and band handles are 32-bit indices. An exhausted palette cannot

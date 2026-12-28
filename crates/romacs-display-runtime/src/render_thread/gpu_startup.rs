@@ -12,12 +12,14 @@ type Reply<T> = Receiver<Result<T, String>>;
 struct WorkerReply<T> {
     sender: Option<Sender<Result<T, String>>>,
     proxy: EventLoopProxy,
+    active: Option<Arc<()>>,
 }
 
 impl<T> Drop for WorkerReply<T> {
     fn drop(&mut self) {
         // Panic/disconnection must become visible before the native-loop wake.
         drop(self.sender.take());
+        drop(self.active.take());
         self.proxy.wake_up();
     }
 }
@@ -32,19 +34,28 @@ impl<T> Drop for WorkerReply<T> {
 /// returns while one is still inside a driver.  Cancelling a startup drops
 /// only the reply, and blocks nothing.
 #[derive(Default)]
-pub(super) struct GpuWorkers(Vec<std::thread::JoinHandle<()>>);
+pub(super) struct GpuWorkers {
+    threads: Vec<std::thread::JoinHandle<()>>,
+    active: Arc<()>,
+}
 
 impl GpuWorkers {
+    /// Each worker releases its guard after sending or dropping the result
+    /// and before waking the event loop, even if its window was cancelled.
+    pub(super) fn idle(&mut self) -> bool {
+        Arc::get_mut(&mut self.active).is_some()
+    }
+
     fn keep(&mut self, worker: std::thread::JoinHandle<()>) {
-        let (done, running) = std::mem::take(&mut self.0).into_iter().partition(std::thread::JoinHandle::is_finished);
+        let (done, running) = std::mem::take(&mut self.threads).into_iter().partition(std::thread::JoinHandle::is_finished);
         Self::join(done);
-        self.0 = running;
-        self.0.push(worker);
+        self.threads = running;
+        self.threads.push(worker);
     }
 
     /// Waits for every worker to leave its driver call.
     pub(super) fn join_all(&mut self) {
-        Self::join(std::mem::take(&mut self.0));
+        Self::join(std::mem::take(&mut self.threads));
     }
 
     fn join(workers: Vec<std::thread::JoinHandle<()>>) {
@@ -70,6 +81,7 @@ fn spawn<T: Send + 'static>(
     let (sender, receiver) = crossbeam_channel::bounded(1);
     let reply = WorkerReply {
         sender: Some(sender),
+        active: Some(workers.active.clone()),
         proxy,
     };
     let worker = std::thread::Builder::new()

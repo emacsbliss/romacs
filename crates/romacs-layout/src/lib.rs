@@ -56,6 +56,7 @@ use romacs_display_protocol::{
 };
 use romacs_font::{FontRequest, FontResolver};
 use std::rc::Rc;
+use romacs_layout_input::bands::line::{BoxStep, box_step, face_at};
 use romacs_layout_input::{BandStretches, CursorKinds, Hscroll, UnderlineRules, WindowChrome, Columns, NoFont, PlacedWindowSnapshot, TextSlice, WindowSnapshot, FrameSnapshot, Face, FaceHandle, MeasureInput, Measured, LineWrap, WindowEnd, StretchWidth};
 
 /// Resolve the default character height and width before window sizing.
@@ -283,7 +284,9 @@ impl LayoutEngine {
         let store = &mut self.store;
         store.frame_rules(snapshot);
         snapshot.windows.first().ok_or("empty frame")?;
-        store.pass(|store| placed_windows(&snapshot.windows, (snapshot.width, snapshot.height)).map(|placed| placed.and_then(|placed| store.window(&placed.snapshot, None, ((px::of(placed.x), px::of(placed.y)), ink::Room::default()), None, &snapshot.no_font, columns))).collect())
+        let mut ends: Vec<_> = store.pass(|store| placed_windows(&snapshot.windows, (snapshot.width, snapshot.height)).map(|placed| placed.and_then(|placed| store.window(&placed.snapshot, None, ((px::of(placed.x), px::of(placed.y)), ink::Room::default()), None, &snapshot.no_font, columns))).collect())?;
+        snapshot.bind_ends(&mut ends);
+        Ok(ends)
     }
     /// What the layouts so far did (`Counts`), and how often a layout
     /// checked against the whole one differed from it.
@@ -431,44 +434,6 @@ fn color(rgb: [u8; 3]) -> Color {
 /// Returns an error if font discovery or [`LayoutEngine::layout`] fails.
 pub fn layout(snapshot: &WindowSnapshot, presentation: u64) -> Result<FrameGlyphBuffer, String> {
     LayoutEngine::new()?.layout(snapshot, presentation)
-}
-
-/// A box run at one character (xdisp.c `start_of_box_run_p`,
-/// `end_of_box_run_p`), a TAB's or a stretch's too: whether its face (DEFAULT
-/// where TEXT names none; INDEX, the character's) has a box; for a character PADS (text, not a TAB
-/// or a stretch, whose widths GNU keeps: `IT_APPLY_FACE_BOX`), the side spacers before it (a run
-/// starts where the glyph before, OPEN or not, was not in one) and after
-/// it (the run ends where the next character's face has none, at a
-/// newline, or at the text's end unless TAIL continues it); the side and
-/// top widths outside the text; whether the run goes on past it.
-struct BoxStep { boxed: bool, lead: f32, trail: f32, side: f32, top: f32, ends: bool, open: bool }
-
-impl BoxStep {
-    fn new(boxed: romacs_layout_input::BoxLine, pads: bool, open: bool, ends: bool) -> Self {
-        let side = f32::from(boxed.vertical.max(0));
-        BoxStep {
-            boxed: true,
-            lead: if open || !pads { 0.0 } else { side },
-            trail: if ends && pads { side } else { 0.0 },
-            side,
-            top: f32::from(boxed.horizontal.max(0)),
-            ends,
-            open: !ends,
-        }
-    }
-
-    /// A character outside any box run.
-    const NONE: BoxStep = BoxStep { boxed: false, lead: 0.0, trail: 0.0, side: 0.0, top: 0.0, ends: false, open: false };
-}
-
-fn box_step(faces: &[Face], text: &TextSlice, (default, index): (u32, usize), (byte, ch): (usize, char), pads: bool, open: bool, tail: bool) -> BoxStep {
-    let Some(boxed) = faces[index].decor.boxed else { return BoxStep::NONE };
-    let next = byte + ch.len_utf8();
-    let utf8 = &text.utf8;
-    let ends = if next >= utf8.len() { !tail } else {
-        utf8[next..].starts_with('\n') || faces[face_at(text, next, default) as usize].decor.boxed.is_none()
-    };
-    BoxStep::new(boxed, pads, open, ends)
 }
 
 /// A normal window owns a cursor. The minibuffer owns one only while
@@ -726,13 +691,6 @@ fn publish_selected_glyph(frame: &mut FrameGlyphBuffer, resolver: &mut FontResol
     let glyph = romacs_display_protocol::font::ResolvedGlyph { resolved_font_id: font.id, glyph_id, x: 0.0, y: 0.0, x_advance,
         cluster_start: 0, cluster_end };
     frame.shaped_clusters.entry(id).or_default().insert(cluster.into(), vec![glyph]);
-}
-
-/// The face table index painting SLICE's character at BYTE.
-fn face_at(slice: &TextSlice, byte: usize, default: u32) -> u32 {
-    // Runs are ordered and disjoint (`validate_runs`).
-    let at = slice.face_runs.partition_point(|run| run.bytes.end <= byte);
-    slice.face_runs.get(at).filter(|run| run.bytes.contains(&byte)).map_or(default, |run| run.face.0)
 }
 
 /// Where FACE's underline goes in FONT, and how thick it is, as xterm.c

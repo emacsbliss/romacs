@@ -182,7 +182,9 @@ impl Vm {
     fn window_band_height(&mut self, window: Value) -> Result<u32> {
         let mode = self.window_wants_mode_line(window)?;
         let header = crate::window::Windows::new(self).header_line_format_beside(window, mode).map_err(crate::forwarded::fault_text)?;
-        Ok(self.window_state.line * (u32::from(mode) + u32::from(header != Value::NIL)))
+        let has_header = header != Value::NIL;
+        let rule = self.header_line_has_rule(window, has_header)?;
+        Ok(self.window_state.line * (u32::from(mode) + u32::from(has_header)) + u32::from(rule))
     }
     fn redisplay_window_inner(&mut self, root: usize, buffer_slot: usize, height: u32, layout: bool) -> Result<Bands> {
         if self.window(self.var(root))?.mini {
