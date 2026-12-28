@@ -1207,7 +1207,37 @@ the one that took its number has its own.")
           (should (= drawn 0))
           (setq width 60)
           (dotimes (_ 2) (run-hook-with-args 'window-size-change-functions (selected-window)))
-          (should (= drawn 1)))))))
+          (should (= drawn 1))
+          ;; A narrower window left: the size of this one is the same.
+          (setq width 80)
+          (run-hooks 'romacs-window-left-hook)
+          (should (= drawn 2)))))))
+
+;; Defect: each of two windows has the message cut to itself, the last one winning.
+(ert-deftest romacs-mail-show-is-cut-to-its-narrowest-window ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (set-window-buffer nil (current-buffer))
+      (let* ((narrow (split-window nil 30 t)) (wide (next-window narrow)))
+        (when (< (window-body-width wide) (window-body-width narrow)) (cl-rotatef wide narrow))
+        (dolist (window (list wide narrow))
+          (with-selected-window window
+            (should (= (romacs-mail-show--window-width) (max 20 (- (window-max-chars-per-line narrow) 4))))))))))
+
+;; Defect: a hidden frame's window was left out, and showing it again refits nothing.
+(ert-deftest romacs-mail-show-is-cut-to-a-hidden-frames-window-too ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let* ((buffer (current-buffer)) (frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 40) (height . 10)))))
+        (unwind-protect
+            (progn
+              (set-window-buffer nil buffer)
+              (set-window-buffer (frame-selected-window frame) buffer)
+              (make-frame-invisible frame t)
+              (should (= (romacs-mail-show--window-width)
+                         (- (window-max-chars-per-line (frame-selected-window frame)) 4))))
+          (delete-frame frame))))))
 
 (ert-deftest romacs-mail-test-materialized-search-refreshes-on-changed ()
   "Materialized search buffers re-run `search' with `replace' on `changed'."
@@ -2159,8 +2189,8 @@ clean Cc, and point on a dedicated blank reply line."
                 (select-window right)
                 (romacs-mail-tree--goto "m5@example.org" t)
                 (romacs-mail-point-seen)
-                (setq romacs-mail-tree--width (1+ (or romacs-mail-tree--width 80)))
-                (romacs-mail-tree--resized right)
+                (setq romacs-mail-tree--fitted nil)
+                (romacs-mail-tree--fit)
                 (should (equal (save-excursion (goto-char (window-point left)) (romacs-mail-tree--id-at-point)) "m4@example.org"))
                 (should (equal (save-excursion (goto-char (window-point right)) (romacs-mail-tree--id-at-point)) "m5@example.org"))))
             ;; S10 on a 200-row thread with romacs-list-rows-limit = 100: both windows keep their rows.
@@ -2188,8 +2218,8 @@ clean Cc, and point on a dedicated blank reply line."
                     (romacs-mail-tree--goto 4 t)
                     (romacs-mail-point-seen)
                     (select-window right)
-                    (setq romacs-mail-tree--width (1+ (or romacs-mail-tree--width 80)))
-                    (romacs-mail-tree--resized right)
+                    (setq romacs-mail-tree--fitted nil)
+                    (romacs-mail-tree--fit)
                     (should (eql (save-excursion (goto-char (window-point left)) (romacs-mail-tree--id-at-point)) 4))
                     (should (eql (save-excursion (goto-char (window-point right)) (romacs-mail-tree--id-at-point)) 80))))))
             (romacs-mail-tree--goto "m3@example.org" t)
@@ -2367,15 +2397,16 @@ change, and a message buffer acts on its stepped message before its body comes."
             (should (eq (current-buffer) tree))
             (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
             (let* ((win (get-buffer-window tree))
-                   (was (cl-letf (((symbol-function 'romacs-list-columns) (lambda (&rest _) 120)))
-                          (romacs-mail-tree--resized win)
-                          (should (= romacs-mail-tree--width 120))
-                          romacs-mail-tree--format)))
+                   (was (with-current-buffer tree
+                          (cl-letf (((symbol-function 'romacs-list-columns) (lambda (&rest _) 120)))
+                            (romacs-mail-tree--fit)
+                            (should (= (car romacs-mail-tree--fitted) 120))
+                            romacs-mail-tree--format))))
               (should (romacs-mail-tree--narrow-p (window-body-width win)))
-              (romacs-mail-tree--resized win)
+              (with-current-buffer tree (romacs-mail-tree--fit))
               (with-current-buffer tree
                 (should-not (eq romacs-mail-tree--format was))
-                (should (romacs-mail-tree--narrow-p romacs-mail-tree--width))
+                (should (romacs-mail-tree--narrow-p (car romacs-mail-tree--fitted)))
                 (should (eq romacs-list-rows-columns romacs-mail-tree--columns))
                 (should (equal (save-excursion (goto-char (window-point win))
                                                (romacs-mail-tree--id-at-point))
@@ -2596,7 +2627,7 @@ filters, and a delayed tree refresh does not resurrect cleared match dimming."
         (should (equal (romacs-mail-tree--filter) "very-long-filter-expression-for-narrow-tree"))
         (should-not romacs-list-rows--view)
         (romacs-mail-tree--narrow (romacs-mail-tree--filter) "Maximilian Alexander Featherstonehaugh <max@example.org>")
-        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 64)))
+        (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 64)))
           (let ((hdr (substring-no-properties (romacs-mail-tree--header-line))))
             (should (<= (string-width hdr) 64))
             (should (string-match-p "/ " hdr))
@@ -2795,19 +2826,19 @@ refresh, and legacy row-view clearing."
         (dolist (r (nreverse held-replies)) (romacs-agent-rpc-send fake-peer r))
         (romacs-mail-tests--wait #'romacs-mail-tree--found)
         ;; S15 (tree) + S9: `%80b' in subject stays literal; 39-col `/` + `O` and 34-col `O` fit.
-        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 80)))
+        (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 80)))
           (let ((hdr (funcall fmt-hdr)))
             (should (<= (string-width hdr) 80))
             (should (string-match-p "%80b" hdr))))
         (romacs-mail-tree--narrow "very-long-filter-expression" "Maximilian Alexander Featherstonehaugh <max@example.org>")
-        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 39)))
+        (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 39)))
           (let ((hdr (funcall fmt-hdr)))
             (should (<= (string-width hdr) 39))
             (should (string-match-p "/" hdr))
             (should (string-match-p "only \\|@" hdr))
             (should (string-match-p "L clear filter" hdr))))
         (romacs-mail-tree--narrow nil (romacs-mail-tree--only))
-        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 34)))
+        (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 34)))
           (let ((hdr (funcall fmt-hdr)))
             (should (<= (string-width hdr) 34))
             (should (string-match-p "only \\|@" hdr))
@@ -3494,8 +3525,9 @@ words go to the daemon and its lines replace the snippets."
           (should (eq (current-buffer) tree)))
         (romacs-mail-tree-previous-matching)
         (should (equal (romacs-mail-tree--id-at-point) "m2@example.org"))
-        (should (string-match-p "reply or last · 2 marked" (romacs-mail-tree--header-line)))
-        (should (string-match-p "L unmark" (substring-no-properties (romacs-mail-tree--header-line))))
+        (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 80)))
+          (should (string-match-p "reply or last · 2 marked" (romacs-mail-tree--header-line)))
+          (should (string-match-p "L unmark" (substring-no-properties (romacs-mail-tree--header-line)))))
         (should (equal (romacs-mail-tree--marked-terms) '("reply")))
         ;; A filter asks the daemon and shows its line.
         (romacs-mail-tree--set-filter "dee")

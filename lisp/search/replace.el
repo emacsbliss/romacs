@@ -2029,6 +2029,7 @@ for this is to reveal context in an outline mode when the occurrence is hidden."
 Alternatively, click \\[occur-mode-mouse-goto] on an item to go to it.
 
 \\{occur-mode-map}"
+  (romacs-set-page-default 160)         ; Code after its line's number.
   (setq-local revert-buffer-function #'occur-revert-function)
   (add-hook 'kill-buffer-hook #'occur--garbage-collect-revert-args nil t)
   (setq next-error-function #'occur-next-error))

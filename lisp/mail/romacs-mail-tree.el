@@ -98,7 +98,7 @@
   "Build the header line of a tree buffer."
   (let* ((rows romacs-mail-tree--rows)
          (win (get-buffer-window (current-buffer)))
-         (width (if win (window-body-width win) (frame-width)))
+         (width (if win (window-max-chars-per-line win) (frame-width)))
          (narrow (romacs-mail-tree--narrow-p width))
          (clearable (romacs-mail-tree--clearable-p))
          (clear-w (if clearable (string-width (romacs-mail-tree--clear-hint)) 0))
@@ -121,7 +121,8 @@
          (details (if (<= (+ used (string-width details) (max 24 (+ clear-w 6))) width) details ""))
          (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details))))
          (line (concat lead filter details (unless (string-empty-p hints) (concat "   " hints)))))
-    (romacs-mail-find-escape-header (concat line (make-string (max 0 (- width (string-width line))) ?\s)))))
+    ;; At the page's edge, as the rows.
+    (romacs-mail-find-escape-header (concat (propertize " " 'display '(space :align-to 0)) line))))
 
 ;;; Loading
 
@@ -714,6 +715,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-rows-columns romacs-mail-tree--columns
+              romacs-list-fit-function #'romacs-mail-tree--fit
               romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-tree-filter
               truncate-string-ellipsis "…"
@@ -723,14 +725,11 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               romacs-pane-header 'below header-line-format '(:eval (romacs-mail-tree--header-line))
               romacs-list-empty-function (lambda () (propertize "Loading thread..." 'face 'romacs-mail-muted))
               revert-buffer-function (lambda (&rest _) (romacs-mail-tree-refresh)))
-  (setq-local romacs-mail-point-row-function
-              (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
-  (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
-  (face-remap-set-base 'romacs-mail-hit-mark '(:height 0.75) 'romacs-mail-muted)
-  (face-remap-set-base 'romacs-mail-match '(:underline t) 'bold)
+  (setq-local romacs-mail-point-row-function (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
+  (romacs-mail-tree--remap-faces)
   (romacs-mail-point-guard #'romacs-mail-tree--at-point)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-point-drawn nil t)
-  (add-hook 'window-size-change-functions #'romacs-mail-tree--resized nil t)
+  (romacs-set-page-default romacs-mail-find-measure)
   (romacs-mail-find-track-row)
   (add-hook 'post-command-hook #'romacs-mail-tree--mark-ancestors nil t)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-tree--mark-ancestors nil t))
