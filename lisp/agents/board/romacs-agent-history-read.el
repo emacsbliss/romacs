@@ -313,6 +313,62 @@ in their order."
 
 ;;; Reading transcripts
 
+(defun romacs-agent-history--fill (harness handle direction budget)
+  (let ((page (apply #'romacs--harness-log-fill handle direction budget)))
+    (pcase-dolist (`(,name . ,count) (plist-get page :unread))
+      (romacs-agent--unread harness name count))
+    (dolist (key '(:unpaired :torn))
+      (when (> (plist-get page key) 0)
+        (romacs-agent--unread harness (substring (symbol-name key) 1) (plist-get page key))))
+    (when (and (plist-get page :writing) (not (plist-get page :hole))) (romacs-agent--unread harness "writing"))
+    page))
+
+(defun romacs-agent-history--audit-file (harness path)
+  (condition-case nil
+      (let* ((journal (eq harness 'agy))
+             (handle (romacs--harness-log-open (list path) (if journal 'journal harness))))
+        (when handle
+          (unwind-protect
+              (cl-loop for above = nil then t
+                       for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
+                       for items = (plist-get page :items)
+                       for more = (plist-get page :hole)
+                       do (if journal
+                              (pcase-dolist (`(,kind ,_ ,_ ,text) items)
+                                (when-let* (((eq kind 'line)) (row (romacs-agent-transcript-parse text))
+                                            (out (gethash "out" row)) ((hash-table-p out)) ((gethash "method" out)))
+                                  (dolist (ev (funcall (plist-get (romacs-agent--driver-of harness) :decode) 'out out nil))
+                                    (romacs-agent--unknown harness ev))))
+                            (dolist (ev (funcall (romacs-agent-history--get harness :page-events) items above more))
+                              (when (eq (plist-get ev :type) 'delta)
+                                (romacs-agent-reply-text harness (plist-get ev :text)))))
+                       while more)
+            (romacs--harness-log-close handle))))
+    (error (romacs-agent--unread harness "unreadable"))))
+
+(defun romacs-agent-history-audit ()
+  "Return (HARNESS REASON COUNT) rows for native histories and Agy journals.
+For batch use. Count compressed rollouts without opening them."
+  (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+        (places (cl-remove-if-not (lambda (p) (memq (cadr p) '(claude codex))) (romacs-agent-history--places)))
+        rows)
+    (dolist (entry (romacs--agent-transcripts-scan places most-positive-fixnum nil))
+      (let ((harness (plist-get entry :harness)) (reason (plist-get entry :reason)))
+        (when reason (romacs-agent--unread harness (symbol-name reason)))
+        (unless (memq reason '(child unreadable))
+          (romacs-agent-history--audit-file harness (plist-get entry :path)))))
+    (pcase-dolist (`(,dir ,harness . ,_) places)
+      (when (eq harness 'codex)
+        (dolist (pattern '("sessions/*/*/*/rollout-*.jsonl.zst" "archived_sessions/rollout-*.jsonl.zst"))
+          (when-let* ((files (file-expand-wildcards (expand-file-name pattern dir))))
+            (romacs-agent--unread harness "compressed" (length files))))))
+    (dolist (file (file-expand-wildcards (expand-file-name "*/journal.jsonl" (romacs-agent--state-root))))
+      (when-let* ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" (file-name-directory file))))
+                  ((and (hash-table-p manifest) (equal (gethash "harness" manifest) "agy"))))
+        (romacs-agent-history--audit-file 'agy file)))
+    (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
+    rows))
+
 (defun romacs-agent-history--logs (imported)
   (when-let* ((path (plist-get imported :path)) ((file-readable-p path)))
     (list (cons path (plist-get imported :size)))))
@@ -323,7 +379,7 @@ in their order."
       (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
         (unwind-protect
             (cl-loop for above = nil then t
-                     for page = (apply #'romacs--harness-log-fill handle 'down romacs-agent-history-page)
+                     for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
                      for more = (plist-get page :hole)
                      thereis (romacs-agent-history--request (funcall decode (plist-get page :items) above more))
                      while more)
@@ -565,7 +621,7 @@ the first matching input or arrival, even when one prompt has many arrivals."
 history within BUDGET (`romacs-agent-history-page' by default), BELOW
 when the transcript's lines below it are drawn: (EVENTS . MORE), MORE
 the byte offset of the page start in its segment if anything remains."
-  (let* ((page (apply #'romacs--harness-log-fill handle 'up (or budget romacs-agent-history-page)))
+  (let* ((page (romacs-agent-history--fill harness handle 'up (or budget romacs-agent-history-page)))
          (more (plist-get page :hole)))
     (cons (funcall (romacs-agent-history--get harness :page-events) (plist-get page :items) more below)
           (and more (nth 2 (plist-get page :before))))))

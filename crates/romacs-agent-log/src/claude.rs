@@ -30,6 +30,7 @@ pub(crate) enum Kind {
 #[derive(Debug, Default)]
 pub(crate) struct Record {
     pub kind: Kind,
+    pub unread: Option<String>,
     pub uuid: Option<String>,
     /// The line before it in its conversation, by `parentUuid`.
     pub parent: Option<String>,
@@ -42,6 +43,11 @@ pub(crate) struct Record {
     /// A structural page candidate. The adapter decides what it says.
     pub prompt: bool,
     pub reply: Option<(String, bool)>, // Codex id and whether this is the typed copy
+}
+
+fn name(value: &Value) -> String {
+    value.as_str().filter(|s| (1..=64).contains(&s.len()) && !s.starts_with('/')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_/-".contains(&b))).unwrap_or("invalid").to_owned()
 }
 
 impl Record {
@@ -127,11 +133,16 @@ impl Record {
                     Kind::Assistant
                 }
                 Some("CommandExecution" | "McpToolCall" | "FileChange" | "ContextCompaction") => Kind::Assistant,
-                _ => Kind::Other,
+                Some("Reasoning" | "SubAgentActivity") => Kind::Other,
+                _ => { rec.unread = Some(name(&item["type"])); Kind::Other }
             },
             ("turn_context", _) | ("response_item", "local_shell_call" | "web_search_call")
             | ("event_msg", "task_complete" | "turn_aborted" | "token_count") => Kind::Assistant,
-            _ => Kind::Other,
+            ("session_meta" | "compacted" | "inter_agent_communication_metadata", _)
+            | ("event_msg", "task_started" | "item_started" | "thread_settings_applied" | "agent_message")
+            | ("response_item", "message" | "reasoning" | "additional_tools" | "configuration_update") => Kind::Other,
+            ("event_msg" | "response_item", _) => { rec.unread = Some(name(&p["type"])); Kind::Other }
+            _ => { rec.unread = Some(name(&obj["type"])); Kind::Other }
         };
         rec.prompt = rec.kind == Kind::User && obj["type"] == "event_msg";
         Some(rec)
@@ -159,7 +170,20 @@ impl Record {
         let prompt = kind == Kind::User && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
         let uuid = obj["uuid"].as_str().map(str::to_owned);
         let parent = obj["parentUuid"].as_str().map(str::to_owned);
-        Some(Record { kind, uuid, parent, sidechain, meta, calls, results, prompt, reply: None })
+        let unread = match obj["type"].as_str() {
+            Some("attachment") => match obj["attachment"]["type"].as_str() {
+                Some("date" | "session_context" | "skill_listing" | "agent_listing_delta" | "deferred_tools_delta"
+                    | "deferred_tools_record" | "auto_mode" | "total_tokens_reminder" | "environment") => None,
+                _ => Some(name(&obj["attachment"]["type"])),
+            },
+            Some("file-history-snapshot" | "queue-operation" | "last-prompt" | "system" | "summary" | "custom-title"
+                | "ai-title" | "api-request" | "api-request-blob" | "api-request-route" | "api-request-shape" | "atis-latch"
+                | "call-started" | "cost-state" | "data-flow-incomplete" | "data-flow-records" | "derived-from" | "mode"
+                | "permission-mode" | "pr-link" | "session-owner" | "tools-used") => None,
+            _ if kind == Kind::Other => Some(name(&obj["type"])),
+            _ => None,
+        };
+        Some(Record { kind, unread, uuid, parent, sidechain, meta, calls, results, prompt, reply: None })
     }
 
     /// Whether the line is one the chat shows: a message of the session's

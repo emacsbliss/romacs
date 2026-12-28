@@ -2,7 +2,7 @@
 //! its end first, the rest on demand.  What is not yet read is one hole,
 //! named by its caller's token for as long as any of it is left.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
@@ -117,6 +117,7 @@ pub struct Page {
     /// Lines passed over that are no JSON object, or a log's last line cut
     /// short before a later log began.
     pub torn: usize,
+    pub unread: BTreeMap<String, usize>,
     /// The snapshot ends in a line still being written (the session's last
     /// log's, never read): the chat says one is coming.  Every fill says
     /// it, whichever way and wherever it reads.
@@ -460,6 +461,8 @@ struct Edge {
     /// Physical record, shown row, id and typed flag. Codex has neither seams nor deltas.
     replies: Vec<(usize, usize, String, bool)>,
     twins: Vec<(usize, usize)>, // raw, typed in read order
+    unread: BTreeMap<String, usize>,
+    saved: BTreeMap<String, usize>,
     cut: Option<(usize, u64, usize)>, // shown rows, offset and torn count before looking ahead
 }
 
@@ -486,6 +489,7 @@ impl Edge {
     fn stop(&mut self, at: u64, end: bool, limit: bool, torn: usize) -> Option<u64> {
         if self.cut.is_none() && limit && self.open.is_empty() {
             if self.pending(self.shown) == 0 { return Some(at); }
+            self.saved.clone_from(&self.unread);
             self.cut = Some((self.shown, at, torn));
         }
         let (rows, pos, _) = self.cut?;
@@ -510,13 +514,24 @@ impl Edge {
         self.show(len, rec.kind == Kind::Delta, wants, meets);
     }
 
+    fn note(&mut self, reason: Option<String>) {
+        if let Some(mut name) = reason {
+            if self.unread.len() >= 198 && name != "invalid" && !self.unread.contains_key(&name) {
+                "overflow".clone_into(&mut name);
+            }
+            *self.unread.entry(name).or_default() += 1;
+        }
+    }
+
     fn finish(self, page: &mut Page, capped: bool) {
         page.scanned = self.read;
         if let Some((rows, _, torn)) = self.cut.filter(|_| !capped) {
             page.items.truncate(rows);
             page.torn = torn;
+            page.unread = self.saved;
         } else {
             page.unpaired += self.open.len() + if capped { self.pending(self.shown) } else { 0 };
+            page.unread = self.unread;
         }
         if self.twins.is_empty() { return; }
         for (raw, typed) in self.twins {
@@ -664,6 +679,7 @@ impl Up {
             self.hold(Check { target: place, parent: Some(parent.to_owned()) });
         }
         self.turn = rec.prompt;
+        self.edge.note(rec.unread);
     }
 
     /// Take the record too long to read at SPAN of SEGMENT, by its HEAD:
@@ -731,6 +747,7 @@ impl Down {
             self.edge.line(line.bytes.len() as u64, &rec, Direction::Down);
             self.page.items.extend(shown_line(segment, line));
         }
+        self.edge.note(rec.unread);
     }
 
     /// Take the record too long to read at SPAN of SEGMENT, by its HEAD:

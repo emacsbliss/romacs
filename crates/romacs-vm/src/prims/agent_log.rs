@@ -18,7 +18,8 @@ fn agent_log_open(cx, logs: Value; optional harness: Value) {
 // of HANDLE's transcript from its end (DIRECTION `up') or its start
 // (`down'), about LINES lines and BYTES bytes shown and SCAN bytes read, no
 // fill reading past the crate's cap. Return (:items ITEMS :hole MORE
-// :writing W :scanned N :unpaired N :torn N :before START). START is
+// :writing W :scanned N :unpaired N :torn N :unread COUNTS :before START).
+// COUNTS is an alist of unread record type names and counts. START is
 // (nil SEGMENT OFFSET) for resuming up, nil down. ITEMS in file order,
 // each (line SEGMENT OFFSET TEXT), TEXT a log line's JSON; (seam SEGMENT
 // OFFSET KIND), KIND `earlier' or `summarized', before the line at OFFSET
