@@ -3745,6 +3745,14 @@ function.  The args ARG and NOCONFIRM, passed from
                    (1+ (line-end-position))
                    'pkg-menu-ov t))
 
+(defun package-menu--put-mark (mark)
+  "Put MARK, a string, on this line for the one it has, and go to the next."
+  (package-menu--remove-overlay)
+  (pcase mark
+    ("D" (package-menu--overlay-line 'package-mark-delete-line))
+    ("I" (package-menu--overlay-line 'package-mark-install-line)))
+  (tabulated-list-put-tag mark t))
+
 (defun package-menu-hide-package ()
   "Hide in Package Menu packages that match a regexp.
 Prompt for the regexp to match against package names.
@@ -3800,8 +3808,7 @@ The current package is the package at point."
   (package--ensure-package-menu-mode)
   (if (member (package-menu-get-status)
               '("installed" "source" "dependency" "obsolete" "unsigned"))
-      (progn (package-menu--overlay-line 'package-mark-delete-line)
-             (tabulated-list-put-tag "D" t))
+      (package-menu--put-mark "D")
     (forward-line)))
 
 (defun package-menu-mark-install (&optional _num)
@@ -3810,8 +3817,7 @@ The current package is the package at point."
   (interactive "p" package-menu-mode)
   (package--ensure-package-menu-mode)
   (if (member (package-menu-get-status) '("available" "avail-obso" "new" "dependency"))
-      (progn (package-menu--overlay-line 'package-mark-install-line)
-             (tabulated-list-put-tag "I" t))
+      (package-menu--put-mark "I")
     (forward-line)))
 
 (defun package-menu-mark-unmark (&optional _num)
@@ -3819,16 +3825,14 @@ The current package is the package at point."
 The current package is the package at point."
   (interactive "p" package-menu-mode)
   (package--ensure-package-menu-mode)
-  (package-menu--remove-overlay)
-  (tabulated-list-put-tag " " t))
+  (package-menu--put-mark " "))
 
 (defun package-menu-backup-unmark ()
   "Back up one line and clear any marks on that line's package."
   (interactive nil package-menu-mode)
   (package--ensure-package-menu-mode)
   (forward-line -1)
-  (package-menu--remove-overlay)
-  (tabulated-list-put-tag " "))
+  (save-excursion (package-menu--put-mark " ")))
 
 (defun package-menu-mark-obsolete-for-deletion ()
   "Mark all obsolete packages for deletion."
@@ -3838,8 +3842,7 @@ The current package is the package at point."
     (goto-char (point-min))
     (while (not (eobp))
       (if (equal (package-menu-get-status) "obsolete")
-          (progn (package-menu--overlay-line 'package-mark-delete-line)
-                 (tabulated-list-put-tag "D" t))
+          (package-menu--put-mark "D")
         (forward-line 1)))))
 
 (defvar package--quick-help-keys
@@ -4541,7 +4544,7 @@ Unlike other filters, this leaves the marks intact."
             (goto-char (point-min))
             (while (not (eobp))
               (setq mark (cdr (assq (tabulated-list-get-id) marks)))
-              (tabulated-list-put-tag (char-to-string mark) t)))
+              (package-menu--put-mark (char-to-string mark))))
         (user-error "No packages found")))))
 
 (defun package-menu-filter-upgradable ()
