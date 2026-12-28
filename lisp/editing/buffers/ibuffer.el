@@ -1673,13 +1673,11 @@ If point is on a group name, this function operates on that group."
 			    ibuffer-filter-format-alist))
 		   (and ibuffer-filter-format-alist
 			(null ibuffer-compiled-filter-formats))))
-      (message "Formats have changed, recompiling...")
       (ibuffer-recompile-formats)
       (setq ibuffer-cached-formats ibuffer-formats
 	    ibuffer-cached-eliding-string ibuffer-eliding-string)
       (when ext-loaded
-	(setq ibuffer-cached-filter-formats ibuffer-filter-format-alist))
-      (message "Formats have changed, recompiling...done"))))
+	(setq ibuffer-cached-filter-formats ibuffer-filter-format-alist)))))
 
 (defvar ibuffer-inline-columns nil)
 
@@ -2436,27 +2434,14 @@ FORMATS is the value to use for `ibuffer-formats'.
 	  (setq ibuffer-filter-groups filter-groups))
 	(when formats
 	  (setq-local ibuffer-formats formats))
-	(ibuffer-update nil)
+	(ibuffer-update nil t)
 	;; Skip the group name by default.
 	(ibuffer-forward-line 0 t)
 	(unwind-protect
 	    (progn
 	      (setq buffer-read-only nil)
 	      (run-hooks 'ibuffer-hook))
-	  (setq buffer-read-only t))
-	(unless ibuffer-expert
-          (message (substitute-command-keys
-                    (concat "Commands: \\[ibuffer-mark-forward], "
-                            "\\[ibuffer-unmark-forward], "
-                            "\\[ibuffer-toggle-marks], "
-                            "\\[ibuffer-visit-buffer], "
-                            "\\[ibuffer-update], "
-                            "\\[ibuffer-do-kill-lines], "
-                            "\\[ibuffer-do-save], "
-                            "\\[ibuffer-do-delete], "
-                            "\\[ibuffer-do-query-replace]; "
-                            "\\[quit-window] to quit; "
-                            "\\[describe-mode] for help"))))))))
+	  (setq buffer-read-only t))))))
 
 ;;;###autoload
 (defun ibuffer-jump (&optional other-window)

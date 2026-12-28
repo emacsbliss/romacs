@@ -2019,29 +2019,6 @@ so that the documentation can show the right key bindings."
   :group 'help
   :version "24.3")
 
-(defun help-window-display-message (quit-part window &optional scroll)
-  "Display message telling how to quit and scroll help window.
-QUIT-PART is a string telling how to quit the help window WINDOW.
-Optional argument SCROLL non-nil means tell how to scroll WINDOW.
-SCROLL equal `other' means tell how to scroll the \"other\"
-window."
-  (let ((scroll-part
-	 (cond
-	  ;; If we don't have QUIT-PART we probably reuse a window
-	  ;; showing the same buffer so we don't show any message.
-	  ((not quit-part) nil)
-	  ((pos-visible-in-window-p
-	    (with-current-buffer (window-buffer window)
-	      (point-max)) window t)
-	   ;; Buffer end is at least partially visible, no need to talk
-	   ;; about scrolling.
-	   ".")
-	  ((eq scroll 'other)
-	   ", \\[scroll-other-window] to scroll help.")
-          (scroll ", \\[scroll-up-command] to scroll help."))))
-    (message "%s"
-     (substitute-command-keys (concat quit-part scroll-part)))))
-
 (defun help-window-setup (window &optional value)
   "Set up help window WINDOW for `with-help-window'.
 WINDOW is the window used for displaying the help buffer.
@@ -2068,54 +2045,17 @@ Return VALUE."
 	(select-window window)
 	(select-frame-set-input-focus frame))
 
-      (cond
-       ((or (eq window (selected-window))
-	    ;; If the help window is on the selected frame, select
-	    ;; it if `help-window-select' is t or `help-window-select'
-	    ;; is 'other, the frame contains at least three windows, and
-	    ;; the help window did show another buffer before.  See also
-	    ;; Bug#11039.
-	    (and (eq frame (selected-frame))
-		 (or (eq help-window-select t)
-		     (and (eq help-window-select 'other)
-			  (> (length (window-list nil 'no-mini)) 2)
-			  (not (eq help-setup 'same))))
-		 (select-window window)))
-	;; The help window is or gets selected ...
-	(help-window-display-message
-	 (cond
-	  ((eq help-setup 'window)
-	   ;; ... and is new, ...
-           "Type \\<help-map>\\[help-quit] to delete help window")
-	  ((eq help-setup 'frame)
-	   ;; ... on a new frame, ...
-           "Type \\<help-map>\\[help-quit] to quit the help frame")
-	  ((eq help-setup 'other)
-	   ;; ... or displayed some other buffer before.
-           "Type \\<help-map>\\[help-quit] to restore previous buffer"))
-	 window t))
-       ((and (eq (window-frame window) help-window-old-frame)
-	     (= (length (window-list nil 'no-mini)) 2))
-	;; There are two windows on the help window's frame and the
-	;; other one is the selected one.
-	(help-window-display-message
-	 (cond
-	  ((eq help-setup 'window)
-	   "Type \\[delete-other-windows] to delete the help window")
-	  ((eq help-setup 'other)
-           "Type \\<help-map>\\[help-quit] in help window to restore its previous buffer"))
-	 window 'other))
-       (t
-	;; The help window is not selected ...
-	(help-window-display-message
-	 (cond
-	  ((eq help-setup 'window)
-	   ;; ... and is new, ...
-           "Type \\<help-map>\\[help-quit] in help window to delete it")
-	  ((eq help-setup 'other)
-	   ;; ... or displayed some other buffer before.
-           "Type \\<help-map>\\[help-quit] in help window to restore previous buffer"))
-	 window))))
+      ;; If the help window is on the selected frame, select it if
+      ;; `help-window-select' is t, or is `other', the frame has at least
+      ;; three windows and the help window showed another buffer before.
+      ;; See also Bug#11039.
+      (when (and (not (eq window (selected-window)))
+                 (eq frame (selected-frame))
+                 (or (eq help-window-select t)
+                     (and (eq help-window-select 'other)
+                          (> (length (window-list nil 'no-mini)) 2)
+                          (not (eq help-setup 'same)))))
+        (select-window window)))
     ;; Return VALUE.
     value))
 
