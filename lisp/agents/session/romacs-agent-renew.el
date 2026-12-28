@@ -256,6 +256,7 @@ RENEWED means the turns counted may all precede the last renewal."
 (defun romacs-agent-renew--target-fields (target)
   "TARGET (`romacs-agent-renew''s) as a renew note's fields."
   (list "userContinue" (or (plist-get target :user) :false)
+        "continueFrom" (if-let* ((sender (plist-get target :sender))) (romacs-agent--message-json sender) :null)
         "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
         "model" (or (plist-get target :model) :null) "effort" (or (plist-get target :effort) :null)))
 
@@ -334,18 +335,18 @@ run's note says so to every replay (`romacs-agent--run-note')."
   "The prompt sent when a switch has no next request.")
 
 (defun romacs-agent-switch-harness (session provider &optional model effort next then)
-  "Go on with SESSION under instance PROVIDER of another harness (a
-harness's symbol: the account its pool draws on,
-`romacs-agent-pool-pick'), on MODEL at EFFORT (nil: the harness's own):
-the same session, its id, chat,
-task, parent and records, in a new conversation of that harness briefed
-on this one (`romacs-agent-renew').  NEXT is its next prompt if no
-message waits; THEN is told the outcome as `romacs-agent-renew' says."
+  "Continue SESSION in a new conversation under PROVIDER on MODEL at EFFORT.
+A harness symbol selects its pool (`romacs-agent-pool-pick').  Nil model
+or effort uses its default.  Keep the id, chat, task, parent and records.
+Brief the new conversation on this one (`romacs-agent-renew').  NEXT is
+an item with its sender or a Romacs prompt if no message waits.
+THEN receives the outcome."
   (let* ((instance (or (if (symbolp provider) (romacs-agent-pool-pick provider) (romacs-agent--configured provider))
                        (user-error "No agent provider %s" provider)))
-         (provider (plist-get instance :name)))
-    (romacs-agent-renew session "switch" then (or next romacs-agent-switch-default)
-                        (list :harness (plist-get instance :harness) :provider provider :user (and next t)
+         (item (if (consp next) next (romacs-agent-item (or next romacs-agent-switch-default)))))
+    (romacs-agent-renew session "switch" then (romacs-agent-item-text item)
+                        (list :harness (plist-get instance :harness) :provider (plist-get instance :name)
+                              :user (romacs-agent-item-user item) :sender (car (romacs-agent-item-messages item))
                               :model model :effort effort))))
 
 (defun romacs-agent-renew--read (session then fail)

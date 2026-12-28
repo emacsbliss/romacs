@@ -115,6 +115,7 @@ the turn it was sent into.  The driver decides when it can steer."
               (item (romacs-agent-item
                      prompt :kind 'next :own romacs-agent--renew-continuation
                      :user (plist-get (romacs-agent-driver-state session) :renew-user)
+                     :messages (plist-get (romacs-agent-driver-state session) :renew-messages)
                      :valid (lambda ()
                               (and (not (romacs-agent-queue session))
                                    (equal prompt (romacs-agent--pending-renewal-input session))))))

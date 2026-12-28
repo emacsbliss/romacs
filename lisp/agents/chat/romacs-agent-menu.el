@@ -360,7 +360,8 @@ it runs on, and what it switches to meanwhile."
                    (romacs-agent--read-effort efforts (if (member current efforts) current default) default))))
     (list provider model
           (unless same
-            (let ((next (read-string (format "Go on with (default %s): " romacs-agent-switch-default))))
+            (let ((next (read-from-minibuffer (format "Go on with (default %s): " romacs-agent-switch-default)
+                                              nil nil nil nil romacs-agent-switch-default)))
               (unless (string-empty-p next) next)))
           effort)))
 
@@ -406,7 +407,7 @@ when it is idle, else once its turn ends (`romacs-agent-run-on')."
   (when romacs-agent-log-queue--editing
     (user-error "Finish editing the queued message before switching harnesses"))
   (let ((when (romacs-agent-run-on
-               session provider model effort next
+               session provider model effort (and next (romacs-agent-item next :user t))
                (lambda (outcome)
                  (when-let* ((message (plist-get outcome :error)))
                    (message "Switching %s failed: %s" (romacs-agent-title session) message))))))

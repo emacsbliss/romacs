@@ -450,7 +450,11 @@ on this one (`romacs-agent-switch-harness-soon')."
                      record)
             record))
       ;; Another harness: the same task, in a new conversation there.
-      (let* ((when (romacs-agent-switch-harness-soon task (romacs-agent-pool-name provider) model effort next))
+      (let* ((sender (and next caller (romacs-agent-get caller)))
+             (kind (if (eq sender task) "self" (romacs-agent-tools--kind sender task)))
+             (message (and next (romacs-agent-sent-numbered task (romacs-agent-tools--message kind sender))))
+             (item (and next (romacs-agent-item next :messages (list message))))
+             (when (romacs-agent-switch-harness-soon task (romacs-agent-pool-name provider) model effort item))
              (record (romacs-agent-tools--ack task)))
         (puthash "next" (cond ((equal id caller) "You switch once this turn ends: end your turn now. Your next turn there starts on a brief of this one.")
                               ((eq when 'now) "It switches now: the same task, a new conversation there on a brief of this one; its next end wakes you as before.")

@@ -114,7 +114,8 @@ prompt as SESSION's harness reads it."
                                                           :text (or (plist-get m :text) text))
                                                :time time))
                         messages)))
-    (cons (if stamped (romacs-agent--messages-text stamped text session) text) stamped)))
+    (cons (if (or (not stamped) (equal (plist-get (car stamped) :kind) "self")) text
+            (romacs-agent--messages-text stamped text session)) stamped)))
 
 (defun romacs-agent--input-sent (session request answering)
   "Commit a written REQUEST to SESSION, with its ANSWERING message id."

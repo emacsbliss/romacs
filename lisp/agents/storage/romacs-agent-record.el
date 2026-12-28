@@ -132,10 +132,12 @@ A Codex steer belongs to the turn that was already in progress."
                                    ((equal (gethash "why" note) "clear") 'clear))
                  :renew-continuation (and (stringp prompt) prompt)
                  :renew-user (eq (gethash "userContinue" note) t)
+                 :renew-messages (when-let* ((sender (gethash "continueFrom" note)) ((hash-table-p sender)))
+                                   (list (plist-put (romacs-agent--message-of sender nil) :text prompt)))
                  :checkpoint-ready (romacs-agent--value (gethash "checkpoint" note)))))
         ((romacs-agent--record-request record)
          (if (eq (gethash "romacsBrief" (gethash "in" record)) t)
-             '(:rolled-back nil :renew-kind nil :renew-continuation nil :renew-user nil)
+             '(:rolled-back nil :renew-kind nil :renew-continuation nil :renew-user nil :renew-messages nil)
            '(:rolled-back nil :renew-kind nil)))))
 
 (defun romacs-agent--record-prompt (input kept)

@@ -176,10 +176,14 @@ Lisp caller's string can hold) goes to no harness and no store."
 
 (defun romacs-agent-item-notice (item)
   "The report marked on all of ITEM, never a user's draft."
-  (unless (romacs-agent-item-user item)
+  (unless (or (romacs-agent-item-user item) (romacs-agent-item-messages item))
     (let ((text (romacs-agent-item-text item)))
       (if-let* ((own (romacs-agent-item-own item)))
-          (list :from "Romacs" :state own :text text)
+          (list :from "Romacs" :text text
+                :state (pcase own
+                         ("renew-note" "handoff note")
+                         ("limit-continue" "continues after the usage limit")
+                         (_ "continues after renewal")))
         (unless (next-single-property-change 0 'romacs-agent-notice text)
           (get-text-property 0 'romacs-agent-notice text))))))
 
