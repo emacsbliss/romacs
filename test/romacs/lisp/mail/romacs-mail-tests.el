@@ -1732,7 +1732,7 @@ last reply; a selected row lights the rails and branches up to its root."
          (ctx (list :now 1764990000 :common '("inbox") :root 1 :room 80 :step 12))
          (root (romacs-mail-tree--format-row (aref rows 0) ctx (aref places 0)))
          (reply (romacs-mail-tree--format-row (aref rows 2) ctx (aref places 2)))
-         (side (romacs-mail-tree--format-row (aref rows 3) (plist-put (copy-sequence ctx) :terms '("side")) (aref places 3) 1))
+         (side (romacs-mail-tree--format-row (aref rows 3) (plist-put (copy-sequence ctx) :terms '("side")) (aref places 3) '(1 . 0)))
          (context (romacs-mail-tree--format-row (aref rows 1) ctx (aref places 1) nil t))
          (narrow (romacs-mail-tree--format-row (aref rows 2) (plist-put (copy-sequence ctx) :narrow t) nil)))
     (should (= (aref root 0) 1))
@@ -1781,8 +1781,7 @@ last reply; a selected row lights the rails and branches up to its root."
           (should (<= (+ (romacs-mail-find-pixel-width before-anchor) 11)
                       (* romacs-mail-tree--graph-col 11)))
           (should (memq 'romacs-mail-match (ensure-list (get-text-property 0 'face auth)))))))
-    ;; S6: when a cramped split suppresses the graph (step nil), unread context
-    ;; rows fall back to showing the unread dot in the gutter even if flagged/narrow.
+    ;; A flagged context row keeps its dot even in a split too small for the graph.
     (let* ((cramped-ctx (list :now 1764990000 :common '("inbox") :root 1 :room 7 :step nil :narrow t))
            (flagged-unread (romacs-mail-tests--tree-row 88 1 1 "Bo <bo@x>" '("inbox" "unread" "flagged") "hi" "T" nil))
            (ctx-unread (romacs-mail-tree--format-row flagged-unread cramped-ctx (aref places 2) nil t)))
@@ -1812,13 +1811,13 @@ last reply; a selected row lights the rails and branches up to its root."
     (should (eq (get-text-property (- (length (aref context 4)) 1) 'face (aref context 4)) 'romacs-mail-context))
     ;; Narrow: first name without redundant initial chip; fixed state slots.
     (should (equal (substring-no-properties (aref narrow 3)) "Ann"))
-    (should (= (string-width (aref narrow 1)) 5))
+    (should (= (string-width (aref narrow 1)) 7))
     ;; The Thread cell fits itself to its room: the list never cuts it.
     (let ((cell (romacs-mail-tree--thread-cell "○ " nil (make-string 200 ?x) nil 40)))
       (should (= (string-width cell) 40))
       (should (string-suffix-p "…" cell)))
     (should-not (nth 2 (car (last romacs-mail-tree--columns))))
-    (should-not (nth 2 (car (last romacs-mail-tree--narrow-columns))))
+    (should (= (string-width (aref narrow 1)) (nth 2 (car romacs-mail-tree--columns))))
     (should (= (string-width (aref reply 1)) 7))
     (should (= (string-width (aref context 1)) 7))
     ;; Same sender, same colour, wherever it shows.

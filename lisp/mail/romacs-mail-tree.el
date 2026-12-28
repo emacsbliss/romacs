@@ -34,8 +34,7 @@
 
 (defconst romacs-mail-tree--header-hints
   '(romacs-mail-tree-show-message romacs-mail-tree-filter romacs-mail-tree-reply-sender
-    romacs-mail-tree-help romacs-mail-tree-toggle-subtree
-    romacs-mail-tree-toggle-view)
+    romacs-mail-tree-help romacs-mail-tree-toggle-subtree romacs-mail-tree-toggle-view)
   "Commands the tree header line names as space permits, in order.")
 
 (defvar-local romacs-mail-tree--thread-id nil "Name of a mail in the thread this tree is of.")
@@ -106,18 +105,18 @@
          (subject (or (and (> (length rows) 0) (gethash "subject" (aref rows 0))) "Loading thread..."))
          (parts (and (> (length rows) 0) (romacs-mail-tree--summary-parts (romacs-mail-tree--thread-summary))))
          (unread (car parts))
-         (keys (and unread (romacs-key-hints '(((romacs-mail-tree-previous-unread romacs-mail-tree-next-unread) . "")))))
-         (counts (concat (if parts (concat "  " (cadr parts)) "")
-                         (if romacs-mail-tree--truncated
-                             (propertize (format " · first %d shown" (length rows)) 'face 'romacs-mail-count) "")))
+         (keys (and unread (not narrow) (= (length rows) (length romacs-mail-tree--visible))
+                    (romacs-key-hints '((romacs-mail-tree-previous-unread . "prev")
+                                        (romacs-mail-tree-next-unread . "next")) 'romacs-mail-muted)))
+         (counts (cond (romacs-mail-tree--truncated
+                        (propertize (format "  first %d shown" (length rows)) 'face 'romacs-mail-count))
+                       (parts (concat "  " (cadr parts))) (t "")))
          (avail (max 0 (- width clear-w 4)))
          (min-f (romacs-mail-find-min-badge-width (or (romacs-mail-tree--filter) (romacs-list-rows-filter-text))
                                                   (romacs-mail-tree--only) romacs-mail-tree--query-matches avail))
-         (icon (romacs-mail-icon 'mail 'romacs-mail-section))
-         (icon-str (if (or (string-empty-p icon) narrow) " " (concat " " icon " ")))
-         (lead (romacs-mail-tree--header-lead subject icon-str unread keys
-                                              (min (if narrow 32 76) (- avail min-f))))
-         (counts (if (> (+ (string-width lead) (string-width counts) min-f) avail) "" counts))
+         (room (- avail min-f))
+         (counts (if (<= (+ (string-width counts) (string-width (or unread ""))) room) counts ""))
+         (lead (romacs-mail-tree--header-lead subject narrow unread keys (- room (string-width counts))))
          (filter (romacs-mail-tree--header-filter (- avail (string-width lead) (string-width counts))))
          (details (if (and parts (not narrow) (not clearable)) (concat "  " (caddr parts)) ""))
          (used (+ (string-width lead) (string-width counts) (string-width filter)))
@@ -276,7 +275,7 @@ tree has not read it, or found it gone."
   (setq romacs-mail-tree--summary-cache nil)
   (if (and restore (member "tag:unread" (romacs-mail-tree--terms (romacs-mail-tree--filter))))
       (romacs-mail-tree--refresh-filter)
-    (romacs-mail-tree--refresh-in-place (list (gethash "id" row)))))
+    (romacs-mail-tree--refresh-in-place (list (romacs-mail-tree--visible-parent row)))))
 
 (defun romacs-mail-tree--mark-viewer ()
   "Mark the words of `romacs-mail-tree--marked-terms' in the message buffer."
@@ -723,7 +722,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               romacs-mail-target-function #'romacs-mail-tree--target
               romacs-mail-context-function #'romacs-mail-tree--view-context
               romacs-mail-next-function #'romacs-mail-tree--next
-              header-line-format '(:eval (romacs-mail-tree--header-line))
+              romacs-pane-header 'below header-line-format '(:eval (romacs-mail-tree--header-line))
               romacs-list-empty-function (lambda () (propertize "Loading thread..." 'face 'romacs-mail-muted))
               revert-buffer-function (lambda (&rest _) (romacs-mail-tree-refresh)))
   (setq-local romacs-mail-point-row-function
