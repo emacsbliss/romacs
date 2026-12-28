@@ -88,10 +88,17 @@ fn queued_steers_are_visible_and_only_rejected_shapes_stay_unread() {
     let path = dir.path().join("steers");
     let prompt = json!({"type":"queued_command", "commandMode":"prompt", "source_uuid":"id", "prompt":"go"});
     let mut records = vec![prompt.clone()];
+    for body in [json!([{"type":"image"}]), json!([{"type":"text", "text":"go"}])] {
+        let mut blocks = prompt.clone();
+        blocks["prompt"] = body;
+        records.push(blocks);
+    }
     for (field, value) in [
         ("source_uuid", json!(false)),
         ("source_uuid", json!("")),
         ("prompt", json!([])),
+        ("prompt", json!([42])),
+        ("prompt", json!([{"type":"text", "text":42}])),
         ("commandMode", json!("task-notification")),
         ("origin", json!({"kind":"task-notification"})),
     ] {
@@ -105,7 +112,7 @@ fn queued_steers_are_visible_and_only_rejected_shapes_stay_unread() {
         let log = Log { path: path.clone(), end: None };
         let (mut transcript, _) = Transcript::open_with(&[log], 1, Format::Claude).unwrap();
         let page = transcript.fill(1, direction, Budget { lines: 20, bytes: 8192, scan: 65536 }).unwrap();
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(page.unread.get("queued_command"), Some(&5));
+        assert_eq!(page.items.len(), 3);
+        assert_eq!(page.unread.get("queued_command"), Some(&7));
     }
 }

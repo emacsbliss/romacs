@@ -58,7 +58,13 @@ fn queued_prompt(attachment: &Value) -> bool {
         && attachment["commandMode"] == "prompt"
         && attachment["origin"]["kind"] != "task-notification"
         && attachment["source_uuid"].as_str().is_some_and(|id| !id.is_empty())
-        && attachment["prompt"].is_string()
+        && match &attachment["prompt"] {
+            Value::String(_) => true,
+            Value::Array(blocks) => blocks.iter().any(|block| {
+                block["type"] == "image" || (block["type"] == "text" && block["text"].is_string())
+            }),
+            _ => false,
+        }
 }
 
 impl Record {

@@ -173,6 +173,20 @@ at the end of the last page closes provisionally."
           (when-let* ((merged (gethash "mergedSendUuids" line)) ((vectorp merged)))
             (mapc (lambda (id) (puthash id t seen)) merged)))))))
 
+(defun romacs-agent-claude-history--queued-peer (origin id stamp text)
+  "Use the peer projector only for a complete structured ORIGIN.
+Keep ID and STAMP from the queued send, and TEXT for a recorded send."
+  (when (and (hash-table-p origin) (equal (gethash "kind" origin) "peer")
+             (cl-every (lambda (key)
+                         (let ((field (gethash key origin)))
+                           (and (stringp field) (not (string-blank-p field)))))
+                       '("name" "from" "body")))
+    (let ((line (make-hash-table :test #'equal)))
+      (puthash "origin" origin line)
+      (puthash "uuid" id line)
+      (puthash "timestamp" stamp line)
+      (cl-list* :body text (car (romacs-agent--claude-peer line "" t))))))
+
 (defun romacs-agent-claude-history--page-entry (entry seen)
   "Project a queued prompt in ENTRY unless its send is already in SEEN.
 The pager only passes attachments with a prompt body and a source id.
@@ -182,11 +196,13 @@ both forms of one send.  We do not scan other pages for duplicates."
     (if (not (and (hash-table-p line) (equal (gethash "type" line) "attachment"))) entry
       (let* ((attachment (gethash "attachment" line))
              (id (gethash "source_uuid" attachment))
-             (text (gethash "prompt" attachment))
-             (time (romacs-agent-transcript-time (gethash "timestamp" line))))
+             (stamp (gethash "timestamp" line))
+             (text (romacs-agent-transcript-body (gethash "prompt" attachment))))
         (unless (gethash id seen)
           (puthash id t seen)
-          (append (list :steer t :at (car entry)) (romacs-agent-transcript-unknown id text time)))))))
+          (append (list :steer t :at (car entry))
+                  (or (romacs-agent-claude-history--queued-peer (gethash "origin" attachment) id stamp text)
+                      (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp)))))))))
 
 (defun romacs-agent-claude-history--page-events (items above below &optional lookup)
   "Read ITEMS between ABOVE and BELOW, using LOOKUP for recorded sends."

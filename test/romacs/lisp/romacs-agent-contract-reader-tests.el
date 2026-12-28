@@ -77,7 +77,7 @@
    file (list :type "attachment" :attachment
               (list :type "queued_command" :commandMode (or mode "prompt") :source_uuid id :prompt text))))
 
-(defun romacs-agent-reader-tests--images (harness dir text)
+(defun romacs-agent-reader-tests--images (harness dir text queued)
   "Check image labels through the send, journal and native transcript."
   (let* ((file (expand-file-name "journal.jsonl" dir))
          (session (romacs-agent--make :id "v" :dir dir :harness harness :state 'idle :title-auto t))
@@ -85,20 +85,23 @@
                           collect (make-temp-file (expand-file-name "photo" dir) nil ".png" "image")))
          (item (romacs-agent-item (or text "") :user t :images images))
          (expected (if text "Look here  [2 images]" "[1 image]")))
-    (unless text (setf (romacs-agent-brief session) '(:brief "Old thread\n" :handoff "Old thread")))
-    (let ((live (romacs-agent-verdict--send session file item)))
-      (should (string-search expected (romacs-agent-verdict--chat harness (list live))))
-      (should (equal expected (romacs-agent-transcript-title live))))
+    (unless (or text queued) (setf (romacs-agent-brief session) '(:brief "Old thread\n" :handoff "Old thread")))
+    (if queued
+        (let ((wire (romacs-agent-verdict--capture session item)))
+          (romacs-agent-reader-tests--queue file (gethash "uuid" wire) (map-nested-elt wire '("message" "content"))))
+      (let ((live (romacs-agent-verdict--send session file item)))
+        (should (string-search expected (romacs-agent-verdict--chat harness (list live))))
+        (should (equal expected (romacs-agent-transcript-title live)))))
     (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk harness dir file '(20 8192 100000))))
       (should (equal expected (romacs-agent-transcript-title first)))
       (should (string-search expected (romacs-agent-verdict--chat harness chat)))
       (should (equal expected (plist-get (car (romacs-agent-task-read-items task "messages")) :text)))
       (should (equal expected (plist-get (car (romacs-agent-handoff-items handoff)) :text))))))
 
-(defun romacs-agent-reader-tests--attachments (harness)
+(defun romacs-agent-reader-tests--attachments (harness &optional queued)
   (dolist (text '(nil "Look here"))
     (let ((dir (make-temp-file "images" t)))
-      (unwind-protect (romacs-agent-reader-tests--images harness dir text)
+      (unwind-protect (romacs-agent-reader-tests--images harness dir text queued)
         (delete-directory dir t)))))
 
 (ert-deftest romacs-agent-reader-claude-images ()
@@ -109,6 +112,9 @@
 
 (ert-deftest romacs-agent-reader-agy-images ()
   (romacs-agent-reader-tests--attachments 'agy))
+
+(ert-deftest romacs-agent-reader-queued-images ()
+  (romacs-agent-reader-tests--attachments 'claude t))
 
 (ert-deftest romacs-agent-reader-queued-steers ()
   (let* ((dir (make-temp-file "steer" t)) (file (expand-file-name "log" dir))
@@ -159,6 +165,24 @@
                 (should (equal "From Sender unknown" (plist-get (car items) :title)))
                 (should (equal text (plist-get (car items) :text))))
               (should (equal (list (list :role 'tool :text text)) (romacs-agent-handoff-items handoff))))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-reader-queued-peer ()
+  (let* ((dir (make-temp-file "peer" t)) (file (expand-file-name "log" dir)))
+    (unwind-protect
+        (progn
+          (dolist (name '("Lead" 42))
+            (romacs-agent-verdict--save
+             file (list :type "attachment" :attachment
+                        (list :type "queued_command" :commandMode "prompt" :source_uuid (format "id-%s" name)
+                              :prompt "Whole" :origin (list :kind "peer" :from "addr" :name name :body "Go")))))
+          (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file '(20 8192 100000))))
+            (should-not first)
+            (should (string-search "← Lead" (romacs-agent-verdict--chat 'claude chat)))
+            (let ((items (romacs-agent-task-read-items task "messages")))
+              (should (equal (mapcar (lambda (item) (plist-get item :text)) items) '("Go" "Whole")))
+              (should (equal (plist-get (cadr items) :title) "From Sender unknown")))
+            (should (string-search "Lead (external)" (romacs-agent-handoff-history (romacs-agent-handoff-items handoff))))))
       (delete-directory dir t))))
 
 (ert-deftest romacs-agent-reader-queued-duplicates ()

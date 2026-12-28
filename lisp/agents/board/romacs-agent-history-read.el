@@ -345,7 +345,7 @@ in their order."
             (romacs--harness-log-close handle))))
     (error (romacs-agent--unread harness "unreadable"))))
 
-;; Misses unknown records >4 MiB, system subtypes, Claude progress, unknown stream events and blocks
+;; Misses unknown records and queued prompts >4 MiB, system subtypes, Claude progress, unknown stream events and blocks
 ;; beside user text or in tool results, Codex content parts and roles, Agy chunk types and non-object updates.
 (defun romacs-agent-history-audit ()
   "Return (HARNESS REASON COUNT) rows for native histories and Agy journals.
