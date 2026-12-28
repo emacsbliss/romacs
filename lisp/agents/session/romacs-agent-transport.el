@@ -212,9 +212,9 @@ is said as WHAT's, never taken for a failed write that sends it again."
 
 (defun romacs-agent--answered (messages)
   "The id of the message among MESSAGES, one input's, its turn answers:
-its parent's last, as its end goes to its parent; else the first."
-  (plist-get (or (car (last (cl-remove-if-not (lambda (m) (equal (plist-get m :kind) "parent")) messages)))
-                 (car messages))
+its parent's last, else the first from someone other than itself."
+  (plist-get (or (cl-find-if (lambda (m) (equal (plist-get m :kind) "parent")) messages :from-end t)
+                 (cl-find-if-not (lambda (m) (equal (plist-get m :kind) "self")) messages))
              :id))
 
 (defconst romacs-agent--renew-continuation "renew-continue"

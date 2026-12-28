@@ -240,6 +240,18 @@
               ((symbol-function 'romacs-agent--may-write-p) #'always))
       (romacs-agent--renewal-item session))))
 
+(defun romacs-agent-verdict--switch-wake (task input message)
+  (romacs-agent--apply-input-event task input)
+  (setf (romacs-agent-reply task) "Done")
+  (romacs-agent--note-end task)
+  (let* ((end (car (romacs-agent-ends task)))
+         (summary (romacs-agent-summary--make :id (romacs-agent-id task) :title "Task"))
+         (wake (romacs-agent-tools--wake-text summary end))
+         (reply (and (equal (plist-get message :kind) "parent") (plist-get message :id))))
+    (if reply (should (string-search (concat ", re " reply) wake))
+      (should-not (string-search ", re " wake)))
+    (should (equal reply (plist-get (romacs-agent-tools--wake-message summary end) :in-reply-to)))))
+
 (defun romacs-agent-verdict--agent-switch (caller kind)
   (let* ((parent (romacs-agent--make :id "p" :title "Lead" :harness 'claude))
          (task (romacs-agent--make :id "v" :options '(:parent "p") :harness 'claude :state 'running))
@@ -273,6 +285,7 @@
             (should (equal caller (plist-get (plist-get message :from) :session)))
             (should (eq (and (romacs-agent-round-begins-p item) t) (equal kind "parent")))
             (should (equal "Read it." (plist-get message :text)))
+            (romacs-agent-verdict--switch-wake task input message)
             (romacs-agent-verdict--check '(codex) input t)))))))
 
 (ert-deftest romacs-agent-verdict-agent-switch ()
