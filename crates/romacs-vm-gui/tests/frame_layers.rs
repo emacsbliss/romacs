@@ -425,6 +425,10 @@ fn a_drawer_hides_only_the_side_it_is_over() {
             assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") nil)");
             vm.eval_source(&format!("(romacs-popup-dismiss \"{name}\")")).unwrap();
         }
+        // Closed again before the next picture, it does fade where it was last seen.
+        assert_eq!(printed(vm, "(progn (fl-sides) (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\")
+            (romacs-popup-drawer-display-buffer (get-buffer \"fl-menu\") '((side . right))) (romacs-popup-dismiss \"fl-menu\") (fl-sides t))"), "(nil nil)");
+        assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         assert_eq!(printed(vm, "(progn (fl-sides) (equal fl-was (fl-state)))"), "t");
         // A page shown under an open drawer, whose buffer then dies.
         vm.eval_source("(fl-drawer 'left)").unwrap();

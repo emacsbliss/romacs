@@ -291,9 +291,12 @@ Under a drawer it replaces nothing: the page shows those rows itself."
         (romacs-sides--uncover view)))))
 
 (defun romacs-sides--flush ()
-  "Apply one batch of changes outside redisplay."
+  "Apply one batch of changes outside redisplay.
+A drawer in view again by then no longer fades where it was."
   (let ((windows romacs-sides--pending))
-    (setq romacs-sides--pending nil)
+    (setq romacs-sides--pending nil
+          romacs-sides--fading (seq-remove (lambda (room) (and (frame-live-p (car room)) (frame-visible-p (car room))))
+                                           romacs-sides--fading))
     (dolist (window windows)
       (when (window-live-p window)
         (with-demoted-errors "Page sides: %S"
@@ -308,27 +311,26 @@ Under a drawer it replaces nothing: the page shows those rows itself."
   "Place every side again."
   (mapc #'romacs-sides--queue (mapcar #'car romacs-sides--views)))
 
-(defun romacs-sides--drawer-shown (frame kind)
-  "Make room for FRAME, a layer of KIND `drawer', new or moved.
-One shown again no longer fades where it was."
-  (when (eq kind 'drawer)
-    (setq romacs-sides--fading (assq-delete-all frame romacs-sides--fading))
-    (romacs-sides--queue-all)))
+(defun romacs-sides--drawer-shown (_frame kind)
+  "Make room for a layer of KIND `drawer', new or moved."
+  (when (eq kind 'drawer) (romacs-sides--queue-all)))
 
 (defun romacs-sides--drawer-gone (frame &rest _)
   "Leave the room of FRAME, a drawer, empty until it has faded from there."
   (when (eq (frame-parameter frame 'romacs-popup-kind) 'drawer)
     (let ((room (cl-list* frame (frame-parent frame) (frame-edges frame))))
-      (push room romacs-sides--fading)
       ;; It fades from the next picture on, which slow work may put off.
-      (run-at-time 0 nil #'run-at-time romacs-sides--fade nil #'romacs-sides--faded room))))
+      ;; The timer comes first: a quit must not leave a room that nothing ends.
+      (run-at-time 0 nil #'run-at-time romacs-sides--fade nil #'romacs-sides--faded room)
+      (push room romacs-sides--fading))))
 
 (defun romacs-sides--faded (room)
-  "Let the sides have ROOM, of `romacs-sides--fading', back."
-  (setq romacs-sides--fading (delq room romacs-sides--fading))
-  (romacs-sides--queue-all)
-  ;; A timer is outside redisplay already.  A page left waiting would refuse a click.
-  (romacs-sides--flush))
+  "Let the sides have ROOM back, if it is still in `romacs-sides--fading'."
+  (when (memq room romacs-sides--fading)
+    (setq romacs-sides--fading (delq room romacs-sides--fading)
+          romacs-sides--pending (seq-union romacs-sides--pending (mapcar #'car romacs-sides--views)))
+    ;; A timer is outside redisplay already.  A page left waiting would refuse a click.
+    (romacs-sides--flush)))
 
 (defun romacs-sides--drawer-deleted (frame)
   "FRAME dies.  One hidden before left its room when it hid."
