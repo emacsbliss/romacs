@@ -55,6 +55,19 @@
                    (romacs-org-test--capture "Original\n" 'plain nil 0 nil
                                              '(a b save-a abort-b))))))
 
+(ert-deftest romacs-org-read-only-tab-before-first-heading ()
+  "TAB above the first heading of a read-only text goes to it."
+  (cl-flet ((tab (text)
+              (with-temp-buffer
+                (org-mode)
+                (insert text)
+                (goto-char 2)
+                (setq buffer-read-only t)
+                (org-cycle)
+                (point))))
+    (should (= (tab "Intro\n* One\n") 7))
+    (should (= (tab "Intro\n") 2))))
+
 (ert-deftest romacs-org-entry-capture-edit-at-end ()
   (save-window-excursion
     (let ((original "* H\n* T\n"))

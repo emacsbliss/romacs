@@ -284,6 +284,16 @@ STATE should be one of the symbols listed in the docstring of
              (when (< beg end)
                (org-fold--hide-drawers beg end)))))))
 
+(defun org-cycle--to-heading ()
+  "Go to this entry's heading, or to the first one from the text above it.
+Stay when there is no heading."
+  (if (org-before-first-heading-p)
+      (let ((heading (save-excursion
+                       (and (re-search-forward org-outline-regexp-bol nil t)
+                            (match-beginning 0)))))
+        (when heading (goto-char heading)))
+    (org-back-to-heading)))
+
 ;;;###autoload
 (defun org-cycle (&optional arg)
   "TAB-action and visibility cycling for Org mode.
@@ -423,7 +433,7 @@ Use `\\[org-edit-special]' to edit table.el tables"))
 		 (or (bolp) (not (eq org-cycle-emulate-tab 'exc-hl-bol))))
 	    (org-cycle-internal-local))
 	   ;; From there: TAB emulation and template completion.
-	   (buffer-read-only (org-back-to-heading))
+	   (buffer-read-only (org-cycle--to-heading))
 	   ((run-hook-with-args-until-success
 	     'org-tab-after-check-for-cycling-hook))
 	   ((run-hook-with-args-until-success
