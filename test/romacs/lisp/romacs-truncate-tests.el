@@ -139,7 +139,9 @@
       (should (<= (string-width (romacs-truncate-middle romacs-truncate-tests--long width)) width)))
     (should (equal (romacs-truncate-middle romacs-truncate-tests--long 14) "abcd...nop.txt"))
     (dolist (row '(("a-long-backup-name.txt.~123~" . "a-lon....txt.~123~")
-                   ("12.11 notes about the first" . "12.11 no...he first")))
+                   ("12.11 notes about the first" . "12.11 no...he first")
+                   ;; An extension as wide as the room is cut as the rest is.
+                   ("release.2026-12-28T16-27-30Z" . "release....-27-30Z")))
       (should (equal (romacs-truncate-middle (car row) (length (cdr row))) (cdr row))))))
 
 (ert-deftest romacs-layer-error-toast-keeps-its-look-on-another-frame ()

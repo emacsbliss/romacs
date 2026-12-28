@@ -106,14 +106,17 @@ Those after the first start with the `wrap-prefix' LINE has, if a string."
 
 ;;;###autoload
 (defun romacs-truncate-middle (name width)
-  "NAME in at most WIDTH columns, its middle elided and its extension kept."
+  "NAME in at most WIDTH columns, its middle elided and its extension kept,
+unless that leaves no room for the rest."
   (if (eq (romacs-truncate-head name width) name) name
     ;; By place in NAME: the file name functions drop its faces, ask remote
     ;; hosts and leave out a version.  Words after a dot are no extension.
     (let* ((dot (string-match-p "[^/]\\.[^./ ]*\\'" name))
-           (end (if dot (1+ dot) (length name)))
-           (stem (substring name 0 end)) (extension (substring name end))
            (dots (truncate-string-ellipsis))
+           (end (if (and dot (<= 2 (- width (string-width dots) (string-width (substring name (1+ dot))))))
+                    (1+ dot)
+                  (length name)))
+           (stem (substring name 0 end)) (extension (substring name end))
            (room (- width (string-width extension) (string-width dots))))
       (if (< room 2) (romacs-truncate name width)
         (concat (romacs-truncate-head stem (ceiling room 2)) dots
