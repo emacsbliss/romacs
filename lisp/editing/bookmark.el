@@ -1932,6 +1932,19 @@ Don't affect the buffer ring order."
         (save-window-excursion
           (bookmark-bmenu-list)))))
 
+(defun bookmark-bmenu--say-empty ()
+  "Say in a list with no bookmark how to make one, else say nothing.
+The words are no text of the buffer, so no command takes them for a row."
+  (remove-overlays (point-min) (point-max) 'bookmark-bmenu-empty t)
+  ;; A search binds `bookmark-alist' to what it found.
+  (unless (or tabulated-list-entries (default-toplevel-value 'bookmark-alist))
+    (require 'romacs-key-hint)
+    (let ((overlay (make-overlay (point-min) (point-min))))
+      (overlay-put overlay 'bookmark-bmenu-empty t)
+      (overlay-put overlay 'after-string
+                   (concat (make-string (+ tabulated-list-padding 2) ?\s)
+                           (romacs-key-hint "No bookmarks yet.  \\[bookmark-set] in a file makes one." 'shadow))))))
+
 (defun bookmark-bmenu--revert ()
   "Re-populate `tabulated-list-entries'."
   (let (entries)
@@ -1984,7 +1997,8 @@ Don't affect the buffer ring order."
     ;; indicator will be shown in the named column, but if it's
     ;; nil then the indicator will not be shown.
     (tabulated-list-init-header))
-  (tabulated-list-print t))
+  (tabulated-list-print t)
+  (bookmark-bmenu--say-empty))
 
 ;;;###autoload
 (defun bookmark-bmenu-get-buffer ()
