@@ -1958,7 +1958,9 @@ clean Cc, and point on a dedicated blank reply line."
                                         while line collect (substring-no-properties line))))
                     (should (string-search "ELPA submission" (car forms)))
                     (should-not (string-search "ELPA" (car (last forms))))
-                    (dolist (form forms) (should (string-match-p "Reply all.*C-c C-c.*C-c C-k" form))))
+                    (dolist (form forms) (should (string-match-p "C-c C-c.*C-c C-k" form)))
+                    ;; What a pane of 54 columns has beside its tab.
+                    (should (<= (string-width (string-trim (car (last forms)))) 22)))
                   (should (string-match-p "C-c \\? help"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))

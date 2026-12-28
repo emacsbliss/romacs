@@ -339,6 +339,26 @@ Each time it is back as it was left: unmodified, under its name, sent."
     (romacs-mail-restart-tests--restart dir)
     (should (string-search "Save 50%% now" header-line-format))))
 
+(ert-deftest romacs-mail-draft-header-line-names-the-keys-bound-now ()
+  "Also where it says that the draft was not sent, which no edit takes away."
+  (romacs-mail-restart-tests--with-drafts
+    (dolist (failed '(nil "Send failed: refused"))
+      (with-current-buffer
+          (if failed (romacs-mail-send--reopen-draft (concat "Subject: Hi\n" mail-header-separator "\nbody") nil failed)
+            (romacs-mail-restart-tests--compose "reader@example.org"))
+        (should (string-search "C-c C-c" header-line-format))
+        (let ((map (copy-keymap romacs-mail-compose-minor-mode-map)))
+          (keymap-set map "C-c C-c" #'ignore)
+          (keymap-set map "C-c z" #'message-send-and-exit)
+          (setq-local minor-mode-overriding-map-alist `((romacs-mail-compose-minor-mode . ,map))))
+        (run-hook-with-args 'pre-redisplay-functions (selected-window))
+        (should (string-search "C-c z" header-line-format))
+        (should-not (string-search "C-c C-c" header-line-format))
+        (message-replace-header "Subject" "Other")
+        (should (string-search (or failed "Other") header-line-format))
+        (set-buffer-modified-p nil)
+        (kill-buffer)))))
+
 (ert-deftest romacs-mail-restart-sent-mail-is-no-unsaved-draft ()
   "A message sent from a draft never saved comes back sent, not unsaved."
   (romacs-mail-restart-tests--sent))
