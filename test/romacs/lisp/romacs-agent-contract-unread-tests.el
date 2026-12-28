@@ -66,21 +66,16 @@
       (insert "{\"out\":{\"method\":\"session/update\",\"params\":{\"update\":"
               "{\"sessionUpdate\":\"future_update\",\"body\":\"SECRET\"}}}}\n"))
     (should (equal (romacs-agent-history-audit) '((agy "future_update" 1))))
-    (should-not (string-match-p "SECRET" (prin1-to-string issues)))))
+    (should-not issues)))
 
-(ert-deftest romacs-agent-contract-unread-bounded ()
+(ert-deftest romacs-agent-contract-unread-invalid ()
   (romacs-agent-unread--fixture
     (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
-      (dotimes (i 250)
-        (romacs-agent--unread 'claude (format "kind%d" i)))
       (dolist (harness '(claude codex agy))
-        (dolist (name (list "future" "SECRET." "/SECRET" (make-string 65 ?a) nil ""))
+        (dolist (name (list "SECRET." "/SECRET" (make-string 65 ?a) nil "" id))
           (romacs-agent--unread harness name))
-        (should (= (gethash (list harness "invalid") romacs-agent--audit-counts) 5))
-        (should (> (gethash (list harness "overflow") romacs-agent--audit-counts) 0)))
-      (should (<= (hash-table-count romacs-agent--audit-counts) 200))
-      (should (<= (length issues) 200))
-      (should-not (string-match-p "SECRET" (prin1-to-string issues))))))
+        (should (= (gethash (list harness "invalid") romacs-agent--audit-counts) 6)))
+      (should-not issues))))
 
 (ert-deftest romacs-agent-contract-unread-page-evidence ()
   (romacs-agent-unread--fixture
@@ -127,6 +122,70 @@
       (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\","
               "\"item\":{\"type\":\"UserMessage\",\"content\":null}}}\n"))
     (should (member '(codex "UserMessage" 1) (romacs-agent-history-audit)))))
+
+(ert-deftest romacs-agent-contract-unread-private ()
+  (romacs-agent-unread--fixture
+    (romacs-agent-codex-markup
+     (concat "a :customer_acme{} b key:" id "{} a:hover{color=red} 3:4{} \\foo:bar{} "
+             "key::word{} ::part/path{}"))
+    (should-not issues)
+    (romacs-agent-codex-markup (concat "::" id "{}"))
+    (romacs-agent--unknown 'agy (list :type 'unknown :method (concat "session/" id)))
+    (romacs-agent--unknown 'claude (list :type 'unknown :raw (romacs-mcp--object "type" "part/path")))
+    (should (equal (mapcar (lambda (ev) (plist-get (cddr ev) :reason)) issues) '("invalid" "invalid" "invalid")))))
+
+(ert-deftest romacs-agent-contract-unread-tool ()
+  (romacs-agent-unread--fixture
+    (with-temp-file codex
+      (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\","
+              "\"item\":{\"type\":\"CommandExecution\",\"id\":\"tool\",\"command\":\"echo\"}}}\n"))
+    (should-not (member '(codex "CommandExecution" 1) (romacs-agent-history-audit)))
+    (cl-letf (((symbol-function 'romacs-agent-codex-history--tool) #'ignore))
+      (should (member '(codex "CommandExecution" 1) (romacs-agent-history-audit))))
+    (let ((romacs-agent-history-page '(50 65536 65536)))
+      (write-region "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"call_id\":\"tool\",\"name\":\"exec\"}}\n"
+                    nil codex t 'silent)
+      (should-not (assoc "CommandExecution" (mapcar #'cdr (romacs-agent-history-audit)))))))
+
+(ert-deftest romacs-agent-contract-unread-empty-reply ()
+  (romacs-agent-unread--fixture
+    (with-temp-file codex
+      (insert "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"r\",\"content\":[]}}\n"
+              "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\","
+              "\"item\":{\"type\":\"AgentMessage\",\"id\":\"r\",\"content\":[]}}}\n"))
+    (let ((rows (romacs-agent-history-audit)))
+      (should (= 1 (cl-loop for (_ name count) in rows when (member name '("message" "AgentMessage")) sum count))))))
+
+(ert-deftest romacs-agent-contract-unread-neighbours ()
+  (romacs-agent-unread--fixture
+    (let ((romacs-agent-history-page '(1000 65536 65536)) lines)
+      (dolist (value '("null" "false" "true" "42" "1.5" "\"scalar\"" "{}" "[]"))
+        (dolist (format '("{\"type\":\"assistant\",\"message\":%s}"
+                          "{\"type\":\"user\",\"message\":%s}"
+                          "{\"type\":\"user\",\"isCompactSummary\":true,\"message\":%s}"
+                          "{\"type\":\"user\",\"message\":{\"content\":%s}}"
+                          "{\"type\":\"assistant\",\"message\":{\"content\":%s}}"
+                          "{\"type\":\"user\",\"message\":{\"content\":[%s,{\"type\":\"tool_result\",\"tool_use_id\":\"t\"}]}}"
+                          "{\"type\":\"assistant\",\"message\":{\"content\":[],\"usage\":{\"input_tokens\":%s}}}"
+                          "{\"type\":\"assistant\",\"message\":{\"content\":[],\"usage\":{\"cache_read_input_tokens\":%s}}}"
+                          "{\"type\":\"assistant\",\"message\":{\"content\":[],\"usage\":{\"cache_creation_input_tokens\":%s}}}"))
+          (push (format format value) lines)))
+      (with-temp-file claude
+        (insert "{\"type\":\"user\",\"message\":{\"content\":\"Before\"}}\n")
+        (dolist (line lines) (insert line "\n"))
+        (insert "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"AfterBlock\"}]}}\n"
+                "{\"type\":\"user\",\"message\":{\"content\":\"After\"}}\n"))
+      (should (member '(claude "AfterBlock" 1) (romacs-agent-history-audit)))
+      (let ((buffer (save-window-excursion (romacs-agent-history-open (list :path claude :harness 'claude)))))
+        (unwind-protect
+            (with-current-buffer buffer
+              (should (string-search "Before" (buffer-string)))
+              (should (string-search "After" (buffer-string))))
+          (kill-buffer buffer)))
+      (setq issues nil romacs-agent--unread-seen (make-hash-table :test #'equal))
+      (dolist (line (cons "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"LiveBlock\"}]}}" lines))
+        (funcall (plist-get (romacs-agent--driver-of 'claude) :decode) 'out (romacs-agent-transcript-parse line) nil))
+      (should (gethash '(claude "LiveBlock") romacs-agent--unread-seen)))))
 
 (provide 'romacs-agent-contract-unread-tests)
 ;;; romacs-agent-contract-unread-tests.el ends here

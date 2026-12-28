@@ -14,7 +14,7 @@
 (require 'romacs-agent-drivers)
 
 (defconst romacs-agent-codex-markup--open
-  (rx (or (seq ":" (opt ":") (+ (in "a-zA-Z0-9_/-")) "{")
+  (rx (or ":codex-file-citation{" (seq "::" (+ (in "a-zA-Z0-9_-")) "{")
           (group bol "<oai-mem-citation>\n<citation_entries>\n" (* (not "<")) "</citation_entries>" (+ "\n")
                  "<rollout_ids>\n" (* (not "<")) "</rollout_ids>\n</oai-mem-citation>" (* space) eos)))
   "Desktop directive starts or a complete trailing memory citation.")
@@ -99,7 +99,8 @@
                      (romacs-agent-codex-markup--literal (concat file place)))
                  "\n\n" (romacs-agent-codex-markup--comment-body beg body))))
       ("::browser-complete{" (and title (not (string-empty-p title)) title))
-      (_ (romacs-agent--unread 'codex (substring open (if (string-prefix-p "::" open) 2 1) -1))))))
+      (_ (when (memq (char-before beg) '(nil ?\s ?\t ?\n))
+           (romacs-agent--unread 'codex (substring open 2 -1)))))))
 
 (defun romacs-agent-codex-markup (text)
   "Replacements for desktop directives in finished Codex reply TEXT.

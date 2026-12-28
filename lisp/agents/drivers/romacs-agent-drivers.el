@@ -333,28 +333,26 @@ that `require' can locate on `load-path'."
 (defvar romacs-agent--audit-counts nil)
 (defvar romacs-agent-unread-function nil "Called with HARNESS and REASON on first sight of an unread construct.")
 
-(defun romacs-agent--unread (harness reason &optional count)
-  "Count HARNESS's structural REASON in this audit. Report only its first sight."
+(defun romacs-agent--unread (harness reason &optional count method)
+  "Count HARNESS's structural REASON in an audit or report its first sight."
   (let* ((case-fold-search nil)
-         (name (if (and (stringp reason) (<= 1 (length reason) 64) (not (string-prefix-p "/" reason))
-                        (string-match-p "\\`[A-Za-z0-9_/-]+\\'" reason)) (substring-no-properties reason) "invalid"))
+         (name (if (and (stringp reason) (<= 1 (length reason) 64)
+                        (cl-every (lambda (part) (and (string-match-p "\\`[A-Za-z0-9_-]+\\'" part)
+                                                      (not (romacs-agent--uuid-p (downcase part)))))
+                                  (if method (split-string reason "/" nil) (list reason))))
+                   (substring-no-properties reason) "invalid"))
          (key (list harness name)))
-    (dolist (table (list romacs-agent--audit-counts romacs-agent--unread-seen))
-      (when table
-        ;; Reserve invalid and overflow for each of the three harnesses.
-        (let ((bucket (if (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
-                          key (list harness "overflow"))))
-          (if (eq table romacs-agent--audit-counts)
-              (cl-incf (gethash bucket table 0) (or count 1))
-            (when (and (not (gethash bucket table)) romacs-agent-unread-function)
-              (puthash bucket t table)
-              (funcall romacs-agent-unread-function harness (cadr bucket))))))))
+    (if romacs-agent--audit-counts
+        (cl-incf (gethash key romacs-agent--audit-counts 0) (or count 1))
+      (when (and romacs-agent-unread-function (not (gethash key romacs-agent--unread-seen)))
+        (puthash key t romacs-agent--unread-seen)
+        (funcall romacs-agent-unread-function harness name))))
   nil)
 
 (defun romacs-agent--unknown (harness event)
   (when (and (eq (plist-get event :type) 'unknown) (memq harness '(claude codex agy)))
-    (let ((raw (plist-get event :raw)))
-      (romacs-agent--unread harness (or (plist-get event :method) (and (hash-table-p raw) (gethash "type" raw)))))))
+    (let ((raw (plist-get event :raw)) (method (plist-get event :method)))
+      (romacs-agent--unread harness (or method (and (hash-table-p raw) (gethash "type" raw))) nil method))))
 
 (defun romacs-agent--reply-projector (harness)
   "Return HARNESS's function for finished replies, if any."

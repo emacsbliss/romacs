@@ -46,8 +46,9 @@ pub(crate) struct Record {
 }
 
 fn name(value: &Value) -> String {
-    value.as_str().filter(|s| (1..=64).contains(&s.len()) && !s.starts_with('/')
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_/-".contains(&b))).unwrap_or("invalid").to_owned()
+    value.as_str().filter(|s| (1..=64).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && (s.len() != 36 || !crate::transcripts::is_uuid(&s.to_ascii_lowercase()))).unwrap_or("invalid").to_owned()
 }
 
 impl Record {
@@ -133,13 +134,13 @@ impl Record {
                     Kind::Assistant
                 }
                 Some("CommandExecution" | "McpToolCall" | "FileChange" | "ContextCompaction") => Kind::Assistant,
-                Some("Reasoning" | "SubAgentActivity") => Kind::Other,
+                Some("AgentMessage" | "Reasoning" | "SubAgentActivity") => Kind::Other,
                 _ => { rec.unread = Some(name(&item["type"])); Kind::Other }
             },
             ("turn_context", _) | ("response_item", "local_shell_call" | "web_search_call")
             | ("event_msg", "task_complete" | "turn_aborted" | "token_count") => Kind::Assistant,
-            ("session_meta" | "compacted" | "inter_agent_communication_metadata", _)
-            | ("event_msg", "task_started" | "item_started" | "thread_settings_applied" | "agent_message")
+            ("session_meta" | "compacted" | "inter_agent_communication_metadata" | "world_state" | "token_usage_record", _)
+            | ("event_msg", "task_started" | "item_started" | "thread_settings_applied")
             | ("response_item", "message" | "reasoning" | "additional_tools" | "configuration_update") => Kind::Other,
             ("event_msg" | "response_item", _) => { rec.unread = Some(name(&p["type"])); Kind::Other }
             _ => { rec.unread = Some(name(&obj["type"])); Kind::Other }
@@ -173,7 +174,9 @@ impl Record {
         let unread = match obj["type"].as_str() {
             Some("attachment") => match obj["attachment"]["type"].as_str() {
                 Some("date" | "session_context" | "skill_listing" | "agent_listing_delta" | "deferred_tools_delta"
-                    | "deferred_tools_record" | "auto_mode" | "total_tokens_reminder" | "environment") => None,
+                    | "deferred_tools_record" | "auto_mode" | "total_tokens_reminder" | "environment"
+                    | "prompt_snapshot" | "model" | "credential_org" | "mcp_instructions_delta" | "instructions"
+                    | "advisor_tool" | "silent_turn_reminder" | "critical_system_reminder" | "thinking_drop") => None,
                 _ => Some(name(&obj["attachment"]["type"])),
             },
             Some("file-history-snapshot" | "queue-operation" | "last-prompt" | "system" | "summary" | "custom-title"

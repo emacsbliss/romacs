@@ -346,12 +346,14 @@ in their order."
             (romacs--harness-log-close handle))))
     (error (romacs-agent--unread harness "unreadable"))))
 
+;; Misses oversized unknown records (>4 MiB), system subtypes, blocks in
+;; tool results, Codex content parts and roles, and Agy chunk types.
 (defun romacs-agent-history-audit ()
   "Return (HARNESS REASON COUNT) rows for native histories and Agy journals.
-For batch use. Count compressed rollouts without opening them."
+Read configured instances in batch. Count compressed rollouts unopened."
   (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
         (places (cl-remove-if-not (lambda (p) (memq (cadr p) '(claude codex))) (romacs-agent-history--places)))
-        rows)
+        romacs-agent-unread-function rows)
     (dolist (entry (romacs--agent-transcripts-scan places most-positive-fixnum nil))
       (let ((harness (plist-get entry :harness)) (reason (plist-get entry :reason)))
         (when reason (romacs-agent--unread harness (symbol-name reason)))
