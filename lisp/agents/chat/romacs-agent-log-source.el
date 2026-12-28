@@ -14,6 +14,7 @@
 (require 'seq)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-faces)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-steps)
@@ -243,6 +244,13 @@ its first line says so.  Return the position after that line."
         (when from (insert (romacs-agent-log--earlier-line from)))
         (point)))))
 
+(defun romacs-agent-log--draw-page (session harness events)
+  "Draw EVENTS from HARNESS in SESSION, including the end of a partial reply."
+  (let ((romacs-agent-log--page-harness harness))
+    (romacs-agent-log-work-at-once
+      (dolist (event events) (romacs-agent-log-draw session event)))
+    (romacs-agent-log--close-stream)))
+
 (defun romacs-agent-log--read-imported (session imported)
   "Read for SESSION the end of the harness transcript IMPORTED names (:path,
 :size): a page of it where its harness reads it a page at a time
@@ -262,9 +270,7 @@ returns its events, KEPT whether a rest was kept."
                 (romacs-agent-log--line nil 'error (format "%s %s is gone" (romacs-agent-glyph 'denied) (abbreviate-file-name path)) 'romacs-agent-log-denied)
               (when (and (cdr read) (not paged))
                 (romacs-agent-log--note nil (format "earlier turns are in %s" (abbreviate-file-name path))))
-              (romacs-agent-log-work-at-once
-                (dolist (event (car read)) (romacs-agent-log-draw session event)))
-              (romacs-agent-log--close-stream))
+              (romacs-agent-log--draw-page session harness (car read)))
             (car read))
           kept)))
 
@@ -369,7 +375,7 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
         (romacs-agent-log--draw-above
          session (and (or handle rest) 'transcript)
          (lambda ()
-           (if events (dolist (ev events) (romacs-agent-log-draw session ev))
+           (if events (romacs-agent-log--draw-page session harness events)
              (romacs-agent-log--draw-missing-segment run))))))))
 
 (defconst romacs-agent-log--journal-budget '(6 524288 4194304)
@@ -429,7 +435,7 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
            session (and more-after 'transcript)
            (lambda ()
              (dolist (seg inline-missing) (romacs-agent-log--draw-missing-segment seg))
-             (dolist (event (nreverse above)) (romacs-agent-log-draw session event)))))
+             (romacs-agent-log--draw-page session harness (nreverse above)))))
         (unless more
           (romacs-agent-log--close-handle)))))))
 
@@ -451,9 +457,7 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
                 (save-excursion
                   (goto-char (point-min))
                   (insert (romacs-agent-log--earlier-line 'transcript)))))
-            (romacs-agent-log-work-at-once
-              (dolist (event events) (romacs-agent-log-draw session event)))
-            (romacs-agent-log--close-stream)
+            (romacs-agent-log--draw-page session harness events)
             (setq ready t)
             events))
       (unless ready (romacs-agent-log--close-transcript)))))

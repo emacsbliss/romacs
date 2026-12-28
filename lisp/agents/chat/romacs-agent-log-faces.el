@@ -310,10 +310,13 @@ The entry and round mark one character, the coordinate the entire span."
     (set-text-properties beg (+ beg (length markdown)) marks)
     (when first (add-text-properties beg (1+ beg) first))))
 
+(defvar romacs-agent-log--page-harness nil
+  "Harness of the history page being drawn, which may predate a switch.")
+
 (defun romacs-agent-log-faces--reply (start at)
   "Project a finished reply START..AT before its last Markdown pass."
   (when-let* ((session (or romacs-agent-log--replaying romacs-agent-log--session))
-              (harness (romacs-agent-harness session))
+              (harness (or romacs-agent-log--page-harness (romacs-agent-harness session)))
               (project (romacs-agent--reply-projector harness))
               (text (if romacs-agent-log-faces--grids (car (romacs-agent-log-links--mapped-source start at t))
                       (buffer-substring-no-properties start at)))

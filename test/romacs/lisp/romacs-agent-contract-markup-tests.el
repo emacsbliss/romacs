@@ -125,5 +125,103 @@
     (should (equal (cdr (get-text-property (1- (point)) 'romacs-markdown-link-target)) "/a/b.pdf#page=4"))
     (should (search-forward "After"))))
 
+(defun romacs-agent-markup-tests--visible (text)
+  "Show TEXT from a saved Codex response and return what the reader sees."
+  (romacs-agent-log-tests--with
+    (setf (romacs-agent-harness session) 'codex)
+    (draw :type 'input :text "Look")
+    (romacs-agent-log-work-tests--codex 300 "final_answer" text)
+    (draw :type 'done)
+    (romacs-agent-log-work-tests--page)))
+
+(ert-deftest romacs-agent-markup-optional-page ()
+  (let ((text (concat ":codex-file-citation{path=\"/a.pdf\" purpose=\"output\"} and "
+                      ":codex-file-citation{path=\"/a/b/\"}.")))
+    (should (string-search "a.pdf and b." (romacs-agent-markup-tests--visible text)))))
+
+(ert-deftest romacs-agent-markup-workbook-locators ()
+  (let ((text (concat ":codex-file-citation{path=\"/a.xlsx\" artifact_kind=\"workbook\" sheet=\"Revenue Model\" range=\"C27\"}"
+                      " and :codex-file-citation{path=\"/b.xlsx\" sheet=\"Costs\" object_id=\"Chart 2\"}.")))
+    (should (string-search "a.xlsx, Revenue Model C27 and b.xlsx, Costs, Chart 2."
+                           (romacs-agent-markup-tests--visible text)))))
+
+(ert-deftest romacs-agent-markup-unshown-locator-stays ()
+  (dolist (text '(":codex-file-citation{path=\"/a.xlsx\" range=\"A2\" range=\"B1\"}"
+                  ":codex-file-citation{path=\"/a.docx\" paragraph=\"12\"}"))
+    (should (string-search text (romacs-agent-markup-tests--visible text)))))
+
+(ert-deftest romacs-agent-markup-bracketed-file ()
+  (romacs-agent-log-tests--with
+    (setf (romacs-agent-harness session) 'codex)
+    (draw :type 'input :text "Look")
+    (romacs-agent-log-work-tests--codex
+     300 "final_answer" "::code-comment{title=\"Check\" body=\"Why.\" file=\"/a/[slug]/[page].tsx\" start=10}")
+    (should (string-search "Check [page].tsx:10\n\nWhy." (romacs-agent-log-work-tests--page)))
+    (goto-char (point-min))
+    (search-forward "page")
+    (should (equal (nth 3 (romacs-markdown-link-at (point))) "/a/[slug]/[page].tsx#L10"))))
+
+(ert-deftest romacs-agent-markup-unlinkable-comment ()
+  (let ((text "::code-comment{title=\"Check\" body=\"Why.\" file=\"/a/#one.py\" start=10}"))
+    (should (string-search "Check /a/#one.py:10\n\nWhy." (romacs-agent-markup-tests--visible text)))))
+
+(ert-deftest romacs-agent-markup-literal-file-name ()
+  (let ((text "::code-comment{title=\"Check\" body=\"Why.\" file=\"/a/__init__.py\" start=10}"))
+    (should (string-search "Check __init__.py:10" (romacs-agent-markup-tests--visible text)))))
+
+(ert-deftest romacs-agent-markup-list-comment ()
+  (let ((text "1. ::code-comment{title=\"Check\" body=\"Why.\nMore.\" file=\"/a.py\" start=2}\n2. Next"))
+    (should (string-search "\n\n   Why.\n   More.\n2. Next" (romacs-agent-markup-tests--visible text)))))
+
+(defun romacs-agent-markup-tests--write-log (file harness)
+  "Write two replies from HARNESS to FILE, one per page."
+  (with-temp-file file
+    (dolist (id '("old" "new"))
+      (let* ((codex (eq harness 'codex))
+             (block (romacs-mcp--object "type" (if codex "output_text" "text")
+                                       "text" (concat id " " romacs-agent-markup-tests--raw)))
+             (message (romacs-mcp--object "role" "assistant" "id" id "content" (vector block))))
+        (when codex (puthash "type" "message" message))
+        (insert (json-serialize
+                 (if codex (romacs-mcp--object "type" "response_item" "payload" message)
+                   (romacs-mcp--object "type" "assistant" "uuid" id "message" message))) "\n")))))
+
+(defun romacs-agent-markup-tests--switched (from now expected)
+  "Draw pages FROM a different harness than NOW and check EXPECTED."
+  (let ((file (make-temp-file "markup" nil ".jsonl"))
+        (romacs-agent-history-page '(1 500 1)))
+    (unwind-protect
+        (progn
+          (romacs-agent-markup-tests--write-log file from)
+          (dolist (entry '(segment imported opened))
+            (romacs-agent-log-tests--with
+              (setf (romacs-agent-harness session) now)
+              (let ((run (list :kind 'paged :harness from :paths (list file))))
+                (pcase entry
+                  ('segment
+                   (setq romacs-agent-log--from 'transcript romacs-agent-log--earlier-segments (list run))
+                   (romacs-agent-log--pop-earlier-segment session))
+                  ('imported
+                   (romacs-agent-log-draw-imported
+                    session (list :harness from :path file :size (file-attribute-size (file-attributes file)))))
+                  ('opened (romacs-agent-log--draw-opened-logs session from (romacs-agent-history-open-run run)))))
+              (should (string-search (concat "new " expected) (romacs-agent-log-test-page)))
+              (should romacs-agent-log--transcript)
+              (romacs-agent-log--transcript-earlier session)
+              (should (string-search (concat "old " expected) (romacs-agent-log-test-page)))
+              (should (eq (romacs-agent-harness session) now))
+              (draw :type 'input :text "Continue")
+              (draw :type 'delta :text (concat "live " romacs-agent-markup-tests--raw))
+              (draw :type 'message-end)
+              (should (string-search (concat "live " (romacs-agent-reply-text now romacs-agent-markup-tests--raw))
+                                     (romacs-agent-log-test-page))))))
+      (delete-file file))))
+
+(ert-deftest romacs-agent-markup-old-codex-in-claude ()
+  (romacs-agent-markup-tests--switched 'codex 'claude romacs-agent-markup-tests--link))
+
+(ert-deftest romacs-agent-markup-old-claude-in-codex ()
+  (romacs-agent-markup-tests--switched 'claude 'codex romacs-agent-markup-tests--raw))
+
 (provide 'romacs-agent-contract-markup-tests)
 ;;; romacs-agent-contract-markup-tests.el ends here
