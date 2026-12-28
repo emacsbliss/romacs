@@ -188,7 +188,7 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
     (romacs-mail-message-draft-header
      (romacs-mail-icon role 'romacs-mail-section) (propertize label 'face 'romacs-mail-muted)
      (romacs-mail-send--live-subject) romacs-mail-send--header-hints
-     '((message-send-and-exit . "✓") (message-kill-buffer . "✗")))))
+     '((message-send-and-exit . "✔") (message-kill-buffer . "✖")))))
 
 (defvar-local romacs-mail-send--header #'romacs-mail-send--header-line
   "Function returning this draft's header line.")

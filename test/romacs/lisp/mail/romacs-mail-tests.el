@@ -1953,14 +1953,21 @@ clean Cc, and point on a dedicated blank reply line."
                   (should-not (buffer-modified-p))
                   (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
                   (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
-                  ;; In a narrow window the subject gives way to the keys that end the draft.
-                  (let ((forms (cl-loop for line = header-line-format then (get-text-property 0 'romacs-header-narrower line)
-                                        while line collect (substring-no-properties line))))
-                    (should (string-search "ELPA submission" (car forms)))
-                    (should-not (string-search "ELPA" (car (last forms))))
+                  ;; What a narrower window drops, in turn: attach, the subject, the kind's name, the words.
+                  (let ((forms (cl-letf (((symbol-function 'romacs-mail-icon) (lambda (&rest _) "@")))
+                                 (cl-loop for line = (romacs-mail-send--header-line) then (get-text-property 0 'romacs-header-narrower line)
+                                          while line collect (substring-no-properties line)))))
+                    (should (equal (delete-dups
+                                    (mapcar (lambda (form)
+                                              (seq-filter (lambda (part) (string-search part form))
+                                                          '("attach" "ELPA submission" "Reply all" "discard")))
+                                            forms))
+                                   '(("attach" "ELPA submission" "Reply all" "discard") ("ELPA submission" "Reply all" "discard")
+                                     ("Reply all" "discard") ("discard") nil)))
                     (dolist (form forms) (should (string-match-p "C-c C-c.*C-c C-k" form)))
-                    ;; What a pane of 54 columns has beside its tab.
-                    (should (<= (string-width (string-trim (car (last forms)))) 22)))
+                    (dolist (form (butlast forms)) (should (string-match-p " · C-c C-k" form)))
+                    ;; What a pane of 44 columns has beside the tab of a draft with changes.
+                    (should (<= (string-width (string-trim (car (last forms)))) 19)))
                   (should (string-match-p "C-c \\? help"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))

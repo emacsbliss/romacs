@@ -42,15 +42,15 @@
 show: SUBJECT, or nil, then the keys of HINTS.
 Its first character names the line for a narrower window
 \(`romacs-header-narrower'), and so does that one's.  The keys of ENDS, which
-end the draft, ((COMMAND . GLYPH) ...), are in all.  The subject goes first,
-the label last."
+end the draft, ((COMMAND . GLYPH) ...), are in all.  What goes, in this order:
+the last of HINTS, the others, the subject, the label, the words for a GLYPH,
+the icon, and the dot between the keys."
   (let* ((commands (mapcar #'car ends)) (bare (string-empty-p icon)) line
          (short (concat " " (if bare label icon)))
          (lead (concat " " icon (unless bare " ") label)))
     (pcase-dolist (`(,lead ,columns ,hints ,gap ,separator)
-                   ;; One space: what two part goes piece by piece from a tab too narrow.
-                   `((,short nil ,ends " " " ") (,lead nil ,ends "  " "  ") (,lead nil ,commands "  ") (,lead nil ,hints "  ")
-                     (,lead 30 ,commands "  ") (,lead 56 ,commands "  ") (,lead 56 ,hints "  "))
+                   `(("" nil ,ends " " " ") ("" nil ,ends " ") (,short nil ,ends " ") (,short nil ,commands " ") (,lead nil ,commands "  ")
+                     (,lead 30 ,commands "  ") (,lead 56 ,commands "  ") (,lead 56 ,(butlast hints) "  ") (,lead 56 ,hints "  "))
                    line)
       (let ((text (romacs-mail-find-escape-header
                    (concat lead (and columns (propertize " · " 'face 'romacs-mail-muted))
