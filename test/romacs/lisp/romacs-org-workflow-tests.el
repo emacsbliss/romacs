@@ -76,9 +76,13 @@
            (org-capture-mode-hook
             (list (lambda () (setq-local minor-mode-overriding-map-alist (list (cons 'org-capture-mode map)))))))
       (org-capture-mode 1)
+      ;; The header, and the two shorter ones a narrower window shows.
       (let ((header header-line-format))
-        (should (string-search "<f9>" header))
-        (should-not (string-search "C-c C-k" header)))
+        (dotimes (_ 3)
+          (should (string-search "<f9>" header))
+          (should-not (string-search "C-c C-k" header))
+          (setq header (get-text-property 0 'romacs-header-narrower header)))
+        (should-not header))
       (org-capture-mode -1)
       (should-not (local-variable-p 'header-line-format)))))
 
