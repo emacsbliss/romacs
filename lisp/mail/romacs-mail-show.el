@@ -228,7 +228,8 @@ and tag chips when collapsed."
   "Commands the thread header line names as space permits, in order.")
 
 (defun romacs-mail-show--header-line (subject max-w)
-  "Build the header line for SUBJECT, cut to MAX-W with the first key hint, and those there is room for."
+  "The header line for SUBJECT and the key hints there is room for in MAX-W.
+SUBJECT is cut for the first of them alone."
   (let* ((icon (romacs-mail-icon 'mail 'romacs-mail-section))
          (prefix (if (string-empty-p icon) " " (concat " " icon " ")))
          (avail (- max-w (string-width prefix)))
