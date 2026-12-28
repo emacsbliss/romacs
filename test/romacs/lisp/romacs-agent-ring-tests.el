@@ -893,8 +893,16 @@ on: the reply is drawn as it comes, once, though that record is the last."
   (romacs-agent-ring-tests--with-live
    nil
    (lambda (ctx)
-     (let ((session (plist-get ctx :session)))
+     (let* ((session (plist-get ctx :session))
+            (before (romacs-agent-seq session)))
        (romacs-agent-ring-tests--send-prompt session "durable")
+       ;; The tool result must end the page.  A late write acknowledgment
+       ;; takes a sequence number but draws no row.
+       (romacs-agent-ring-tests--wait
+        (lambda ()
+          (cl-some (lambda (record) (> (gethash "written" record 0) before))
+                   (plist-get (romacs-agent--fetch-ring session) :records)))
+        5 "prompt written")
        (romacs-agent-ring-tests--action (plist-get ctx :control) "long-turn")
        (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "out-29a")) 5 "long turn")
        (funcall fn ctx)))))
