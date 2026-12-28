@@ -499,7 +499,7 @@ to nil: a pipe using `zcat' or `gunzip -c' will be used."
                  (string :tag "Switches"))
   :version "29.1")
 
-(defcustom dired-movement-style nil
+(defcustom dired-movement-style 'bounded
   "Non-nil means point skips empty lines when moving in Dired buffers.
 This affects only `dired-next-line', `dired-previous-line',
 `dired-next-dirline', `dired-prev-dirline'.
@@ -3063,9 +3063,13 @@ to move; the default is one line.
 Whether to skip empty lines and how to move from last line
 is controlled by `dired-movement-style'."
   (interactive "^p" dired-mode)
-  (if dired-movement-style
+  (if (and dired-movement-style
+           ;; An active region takes the last file in from the line after it.
+           (not (and (eq dired-movement-style 'bounded) (region-active-p) (> arg 0))))
       (dired--move-to-next-line arg #'dired--trivial-next-line)
-    (dired--trivial-next-line arg)))
+    (let ((start (point)))
+      (dired--trivial-next-line arg)
+      (when (= start (point)) (romacs-list-stop arg)))))
 
 (defun dired--move-to-next-line (arg jumpfun)
   (let ((wrapped nil)
@@ -3111,7 +3115,8 @@ is controlled by `dired-movement-style'."
           (setq arg (if (and (dired-between-files)
                              (or (eq dired-movement-style 'bounded-files)
                                  (not (dired-get-subdir))))
-                        0 moving-down)))))
+                        0 moving-down))
+          (romacs-list-stop moving-down))))
       (unless (and (dired-between-files)
                    (or (memq dired-movement-style '(cycle-files bounded-files))
                        (not (dired-get-subdir))))
@@ -4871,7 +4876,7 @@ this subdir."
     (save-excursion (dired-mark-subdir-files)))
    ;; Mark the current (or next ARG) files.
    (t
-    (let ((inhibit-read-only t))
+    (let ((inhibit-read-only t) (start (point)))
       (dired-repeat-over-lines
        (prefix-numeric-value arg)
        (lambda ()
@@ -4884,7 +4889,12 @@ this subdir."
                      (eq (char-after (match-beginning 1)) ?l))
                    (not (equal dired-marker-char dired-del-marker)))
            (delete-char 1)
-           (insert dired-marker-char))))))))
+           (insert dired-marker-char))))
+      ;; Past the last file, back to it, as the movement commands do.  A
+      ;; keyboard macro stays there, and fails at its next mark.
+      (when (and interactive (eobp))
+        (cond ((= start (point)) (romacs-list-stop (prefix-numeric-value arg)))
+              ((and dired-movement-style (not executing-kbd-macro)) (dired-previous-line 1))))))))
 
 (defun dired-unmark (arg &optional interactive)
   "Unmark the file at point in the Dired buffer.

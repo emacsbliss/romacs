@@ -626,6 +626,8 @@ Important: the match ends just after the marker.")
   "S-SPC"     #'previous-line
   "<down>"    #'next-line
   "<up>"      #'previous-line
+  "<remap> <next-line>" #'romacs-list-next-line
+  "<remap> <previous-line>" #'romacs-list-previous-line
   ;; marking
   "d"         #'proced-mark ; Dired compatibility ("delete")
   "m"         #'proced-mark
@@ -1029,6 +1031,7 @@ specified via `proced-auto-update-interval'."
     (beginning-of-line)
     (while (not (or (zerop (setq count (1- count))) (eobp)))
       (proced-insert-mark mark backward))
+    (unless backward (romacs-list-ensure-row))
     (proced-move-to-goal-column)))
 
 (defun proced-toggle-marks ()

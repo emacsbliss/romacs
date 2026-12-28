@@ -675,7 +675,7 @@ If SELECT is non-nil, select the target window."
 (defconst xref-buffer-name "*xref*"
   "The name of the buffer to show xrefs.")
 
-(defface xref-file-header '((t :inherit compilation-info))
+(defface xref-file-header '((t :inherit bold))
   "Face used to highlight file header in the xref buffer."
   :version "27.1")
 

@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
 (require 'romacs-mail-point)
@@ -20,7 +21,7 @@ plist of its `:kind', a string, and what that kind has.")
 
 (defun romacs-mail-view-header (line)
   "LINE as a header line that starts at the page's edge, as the rows under it."
-  (romacs-mail-find-escape-header (concat (propertize " " 'display '(space :align-to 0)) line)))
+  (romacs-key-hint-escape-percent (concat (propertize " " 'display '(space :align-to 0)) line)))
 
 ;;; What they ask
 
