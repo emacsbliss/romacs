@@ -356,17 +356,11 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
     (nreverse units)))
 
 (defun romacs-agent-service-history--fill-up (handle)
-  "The next page up of HANDLE that has items.
-A record longer than a fill scans gives a page with a hole and no items;
-only HANDLE knows how far into it that read, so it is filled again.
-A record past `romacs-agent-service--transcript-fills' fills ends the
-history of that run."
-  (let ((page nil) (fills 0))
-    (while (progn (setq page (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page)
-                        fills (1+ fills))
-                  (and (plist-get page :hole) (null (plist-get page :items))
-                       (< fills romacs-agent-service--transcript-fills))))
-    page))
+  "Read up from HANDLE until a row, the start, or the per-request bound."
+  (cl-loop repeat romacs-agent-service--transcript-fills
+           for page = (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page)
+           while (and (plist-get page :hole) (null (plist-get page :items)))
+           finally return page))
 
 (defun romacs-agent-service-history--read-run-page (ops session slice below max-seq)
   "Read one tail page from SLICE for SESSION, returning (:units :from :next-end)."
@@ -380,8 +374,10 @@ history of that run."
           (let* ((page (romacs-agent-service-history--fill-up handle))
                  (items (plist-get page :items))
                  (hole (plist-get page :hole))
-                 (first-pos (if items (+ run-start (romacs-agent-service-history--item-offset files (car items))) run-start))
-                 (raw (funcall (romacs-agent-history--get harness :page-events) items hole below))
+                 (first-pos (+ run-start (romacs-agent-service-history--item-offset files (plist-get page :before))))
+                 (raw (if (and hole (null items))
+                          (list '(:type status :text "Gap in history: oversized record or hidden entries"))
+                        (funcall (romacs-agent-history--get harness :page-events) items hole below)))
                  (events (romacs-agent-history-enrich-session-page session raw))
                  (next-end (cond ((and hole (> first-pos 0)) first-pos)
                                  ((> run-start 0) run-start)))
@@ -393,18 +389,14 @@ history of that run."
 
 (defun romacs-agent-service-history--read-transcript (ops session runs end-byte below max-seq)
   "Read a non-empty transcript page from RUNS ending at END-BYTE."
-  (let ((cursor end-byte) (tries 0) (result (list :units nil :from nil :next-end nil)))
-    (while (< tries romacs-agent-service--transcript-empty-cap)
-      (setq tries (1+ tries))
-      (let ((slice (romacs-agent-service-history--slice-run runs cursor)))
-        (if (not slice)
-            (setq tries romacs-agent-service--transcript-empty-cap)
-          (setq result (romacs-agent-service-history--read-run-page ops session slice below max-seq))
-          (if (or (plist-get result :units) (null (plist-get result :next-end))
-                  (and cursor (>= (plist-get result :next-end) cursor)))
-              (setq tries romacs-agent-service--transcript-empty-cap)
-            (setq cursor (plist-get result :next-end))))))
-    result))
+  (cl-loop repeat romacs-agent-service--transcript-empty-cap
+           for cursor = end-byte then next
+           for slice = (romacs-agent-service-history--slice-run runs cursor)
+           while slice
+           for page = (romacs-agent-service-history--read-run-page ops session slice below max-seq)
+           for next = (plist-get page :next-end)
+           while (and (null (plist-get page :units)) next (or (null cursor) (< next cursor)))
+           finally return page))
 
 (defun romacs-agent-service-history--ring-snapshot (session query respond then)
   "Call THEN with SESSION's ring snapshot QUERY bounds, once its host has
