@@ -11,15 +11,16 @@
 ;; A place is a number, how far into a value one looks: 0 the object itself, 1
 ;; the conses after it too, 2 an object that those hold, 3 the conses after that,
 ;; and so on.  An origin is (PARAMETER . PLACE), what a parameter has at that
-;; place, or (lambda . PLACE) for one of a function inside it, the name of a
+;; place, or (:lambda . PLACE) for one of a function inside it, the name of a
 ;; variable from outside the function, a string or a #'NAME that the code holds,
 ;; or t where nobody can tell.  A value without origins was made here.
 ;;
 ;; Not seen: that two variables hold one value, when each took it from a place
 ;; of its own.  What is stored through one is not known to be in the other.
 ;;
-;; Each list that `nconc' adds to one is told of every later one, so appending
-;; N named lists to a list costs N cubed steps.  Other stores in it cost N.
+;; Each store after the conses of a list, as `nconc' and `setcdr' make, is looked
+;; into for every other: N in one list cost N squared steps, and N cubed when what
+;; is appended is named.  Other stores in a value cost N.
 ;;
 ;; After a change here, run test/romacs/lisp/romacs-lint-pure-random.el: it
 ;; looks for programs that change what they are given and pass.
@@ -45,14 +46,18 @@ function returns by (NAME PLACE ARRAY-WRITE), and OPEN those still being found."
 
 (defconst romacs-lint-fresh--makers
   '(concat substring-no-properties mapconcat string-join make-string string propertize number-to-string
-    char-to-string make-hash-table make-bool-vector number-sequence
+    char-to-string make-hash-table make-bool-vector
     json-parse-string error user-error signal throw)
   "Functions whose value is new, as is all it holds, or that never return.")
 
 (defconst romacs-lint-fresh--holders
-  '((make-vector . 1) (make-list . 1) (make-sparse-keymap . 0) (split-string . 0))
+  '((make-vector . 1) (make-list . 1) (make-sparse-keymap . 0) (split-string . 0) (number-sequence . 0))
   "Functions whose value is new and holds that argument.
 A string that nothing splits is the one part `split-string' gives.")
+
+(defconst romacs-lint-fresh--mixers
+  '(cl-nsubst cl-nsubst-if cl-nsubst-if-not cl-nsublis cl-subst-if cl-subst-if-not cl-sublis)
+  "Functions whose value may be, or hold anywhere, any of their arguments.")
 
 (defconst romacs-lint-fresh--copies
   '((copy-sequence . 0) (substring . 0) (reverse . 0) (copy-hash-table . 0) (copy-alist . 0) (cl-copy-list . 0)
@@ -91,7 +96,7 @@ A string that nothing splits is the one part `split-string' gives.")
   "Each (FORM . SCOPE) that gives FORM its value in SCOPE of CODE.
 Variables and branches are followed, up to a parameter, a call or a constant,
 and a parameter to what it is set to as well.  A variable in SEEN is not.
-VISIT is called with the cell of any other, and gives more to follow."
+VISIT is called with the cell of each variable, and gives more to follow."
   (let ((pending (list (cons form scope))) (seen (or seen (make-hash-table :test #'eq))) found)
     (while pending
       (pcase-let* ((`(,form . ,scope) (pop pending))
@@ -162,7 +167,7 @@ SCOPE, PLACE, CODE and ARRAY-WRITE are as in `romacs-lint-fresh-origins'."
     ((pred symbolp)
      (let* ((bound (assq form scope)) (cell (cdr bound)))
        (list (cond ((not bound) form)
-                   ((and cell (eq (romacs-lint-fresh-cell-parameter cell) 'lambda)) (cons 'lambda place))
+                   ((and cell (eq (romacs-lint-fresh-cell-parameter cell) 'lambda)) (cons :lambda place))
                    (t (cons form place))))))
     (`(,(and head (pred symbolp)) . ,arguments)
      (romacs-lint-fresh--call head arguments place (lambda (form place) (list (vector form scope place))) code array-write))
@@ -197,6 +202,7 @@ OF gives the step to an argument at a place.  CODE and ARRAY-WRITE are as in
        ((memq head '(list vector record)) (and held (all arguments held)))
        ((assq head romacs-lint-fresh--holders) (and held (funcall of (argument romacs-lint-fresh--holders) held)))
        ((eq head 'append) (all (if held arguments (last arguments)) place))
+       ((memq head romacs-lint-fresh--mixers) (list t))
        ;; Nobody notes whose a key is.
        ((eq head 'hash-table-keys) (and held (list t)))
        ;; The groups are new, what is in them is not.

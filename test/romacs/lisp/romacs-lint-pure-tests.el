@@ -284,6 +284,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             "(x) (let ((z (list nil))) (setcar (trial-same z) x) (setcar (car z) 9))"
             "(x) (setcar (car (trial-set (list 0) x)) 9)"
             "(x) (setcar (car (trial-shadow nil (list x))) 9)"
+            "(x) (setcar (car (trial-lambda (list 0) (list x))) 9)"
             ;; What a spread list holds may be any argument.
             "(x) (nreverse (apply #'cons (list 1 x)))"
             "(x) (setcar (apply #'trial-second (list 1 x)) 9)"
@@ -294,6 +295,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             "(x) (let ((b (list 2))) (nconc nil b x) (nreverse b))"
             "(x) (let* ((z (list 1)) (y (cons x z))) (nreverse y) (setcar (cadr z) 9))"
             "(x) (let* ((z (list 1)) (y (cons x z))) (sort y #'trial-less) (setcar (car z) 9))"
+            "(x) (let* ((z (list 1)) (y (cons x z))) (cl-sort y #'trial-less) (setcar (car z) 9))"
             "(x) (let ((y (list 1 2))) (setcar (sort y :in-place t) x) (nreverse (car y)))"
             "(x) (let ((k :in-place)) (sort x k t))"
             ;; What a new value holds.
@@ -309,6 +311,11 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             "(x) (let ((v (list 1))) (cl-nsubstitute x 1 v) (setcar (car v) 9))"
             "(x) (let ((v (list 1))) (cl-nsubst x 1 v) (setcar (car v) 9))"
             "(x) (let ((v (list 1))) (setf (seq-elt v 0) x) (setcar (car v) 9))"
+            "(x) (let ((v (list 1))) (cl-nsubst-if x #'numberp v) (setcar (car v) 9))"
+            "(x) (let ((v (list 1))) (cl-nsublis (list (cons 1 x)) v) (setcar (car v) 9))"
+            "(x) (setcar (cl-nsubst x 1 1) 9)"
+            "(x) (setcar (car (number-sequence x)) 9)"
+            "(x) (subst-char-in-string ?a ?b (remove ?z x) t)"
             "(x) (setf (seq-elt x 0) 9)"
             "(x) (cl-nsubst-if 1 #'null x)"
             "(x) (cl-nsublis '((1 . 2)) x)"))
@@ -317,7 +324,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
                        "(defun trial-wrap (a) (list a))" "(defun trial-second (_ b) b)" "(defun trial-less (_ _) t)"
                        (append (cl-loop for code in planted for i from 0 collect (format "(defun trial-planted-%d %s)" i code))
                                '("(defun trial-same (a) a)" "(defun trial-set (a b) (setq a b) (list a))"
-                                 "(defun trial-shadow (a b) (ignore a) (mapcar (lambda (a) a) b))")))))
+                                 "(defun trial-shadow (a b) (ignore a) (mapcar (lambda (a) a) b))"
+                                 "(defun trial-lambda (lambda b) (ignore lambda) (mapcar (lambda (z) z) b))")))))
     (cl-loop for code in planted for i from 0
              do (ert-info (code)
                   (should (cl-some (lambda (text) (string-match-p (format "in trial-planted-%d: \\[purity-\\(?:argument\\|shared\\)\\]" i) text))
@@ -336,13 +344,14 @@ Two functions that store through each other are both judged."
     "(defun trial-filled (x) (let ((v (make-vector 2 x))) (fillarray v x) v))"
     "(defun trial-ordered (x) (list (sort x :in-place nil) (sort x :key #'car :reverse t)))"
     "(defun trial-gathered (xs) (let (out) (dolist (x xs) (push x out)) (sort (nreverse out) #'<)))"
+    "(defun trial-swapped (x) (let ((v (list 1 2))) (cl-nsubst x 1 v) v))"
     "(defun trial-map (x) (let ((map (make-sparse-keymap x))) (setcdr map nil) map))"
     "(defun trial-named (x) (let ((name (apply #'concat x))) (aset name 0 ?a) name))"
     "(defun trial-numbered (plist key) (let ((new (copy-sequence plist))) (plist-put new key 1) new))")))
 
 (ert-deftest romacs-lint-pure-tests-many-stores ()
   "Four times the stores in one value take no more than four times the steps."
-  (dolist (store '("(setcar y x)" "(puthash x x z)" "(plist-put y x x)" "(push x (cdr y))" "(setcar (identity y) x)" "(setcar (trial-one y) x)"))
+  (dolist (store '("(setcar y x)" "(puthash x x z)" "(plist-put y x x)" "(push x (cdr y))" "(setcar (identity y) x)" "(setcar (trial-one y) x)" "(cl-nsubst x 1 y)"))
     (cl-flet ((steps (count)
                 (let ((steps 0) (step (symbol-function 'romacs-lint-fresh--branches)))
                   (cl-letf (((symbol-function 'romacs-lint-fresh--branches) (lambda (form) (cl-incf steps) (funcall step form))))
@@ -367,6 +376,23 @@ Two functions that store through each other are both judged."
                                   "\\`warning: in trial-a: \\[purity-unresolved\\].*romacs-trial-other\\.el")
                                 (car found)))
         (should (= (length found) (if marker 1 2)))))))
+
+(ert-deftest romacs-lint-pure-tests-other-files-stores ()
+  "A core that calls the file judged back is known by what that stores later."
+  (romacs-lint-pure-tests--with-tree
+    (romacs-lint-pure-tests--write "romacs-trial-other" ";; Purity: core"
+                                   "(defun romacs-trial-other-back (x) (let ((z (list nil))) (setcar (trial-a nil z nil) x) z))")
+    (let ((found (romacs-lint-pure-tests--lint
+                  (romacs-lint-pure-tests--write
+                   "romacs-trial-core" ";; Purity: core" "(require 'romacs-trial-other)"
+                   "(defun trial-a (mode p x)
+                      (let ((w (list nil)))
+                        (setcar w p)
+                        (when (eq mode 'ping) (setcar (romacs-trial-other-back x) 1))
+                        (if (eq mode 'go) (romacs-trial-other-back x) (car w))))"
+                   "(defun trial-c (x) (setcar (car (trial-a 'go nil x)) 9))"))))
+      (unload-feature 'romacs-trial-other t)
+      (should (cl-some (lambda (text) (string-search "in trial-c: [purity-argument] `setcar' changes the argument `x'" text)) found)))))
 
 (ert-deftest romacs-lint-pure-tests-marker ()
   "A file that drops its marker says so against the base, whatever it does."
