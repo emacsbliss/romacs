@@ -475,7 +475,8 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
     (romacs-mail-send--transport-mode 1)))
 
 (defun romacs-mail-send--restore-compose (locals)
-  "Restore compose keys and the draft style recorded in LOCALS."
+  "Restore compose keys, and the failure and draft style recorded in LOCALS."
+  (setq romacs-mail-send--failure (alist-get 'romacs-mail-send--failure locals)) ; The style's header says it.
   (if-let* ((kind (alist-get 'romacs-mail-send--kind locals)))
       (romacs-mail-send--style-buffer kind)
     (romacs-mail-compose-minor-mode 1)))
@@ -493,11 +494,10 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   "Configure the current `message-mode' buffer to send through `romacs-mail'.
 KIND is `compose', `reply', `reply-all', or `forward'."
   (romacs-mail-send--transport-mode 1)
-  (make-local-variable 'desktop-locals-to-save)
-  (dolist (var '(message-send-mail-function romacs-mail-send--kind
-                 message-romacs-mail-replied-id message-sent-message-via
-                 warm-restart-text-elsewhere))
-    (cl-pushnew var desktop-locals-to-save))
+  (setq-local desktop-locals-to-save
+              (seq-union desktop-locals-to-save
+                         '(message-send-mail-function romacs-mail-send--kind romacs-mail-send--failure
+                           message-romacs-mail-replied-id message-sent-message-via warm-restart-text-elsewhere)))
   (save-excursion
     (save-restriction
       (message-narrow-to-headers)

@@ -331,8 +331,23 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (should (string-match-p "Already sent" asked)))))
 
 ;; Its string is made as the draft is dressed, before the text a restart brings back.
-(ert-deftest romacs-mail-restart-a-draft-s-header-line-has-its-subject ()
+(ert-deftest romacs-mail-restart-a-draft-s-header-line-has-its-subject-or-failure ()
+  "One that may have gone says so after each restart, until the answer that it went."
   (romacs-mail-restart-tests--with-drafts
+    (cl-letf (((symbol-function 'romacs-mail--notify) #'ignore)
+              (romacs-mail-send--last-failed nil) (inhibit-message t))
+      (romacs-mail-send--failed (list :draft (concat "Subject: Hi\n" mail-header-separator "\nbody"))
+                                (romacs-mail--error "unconfirmed" "No answer 50%"))
+      (set-buffer (plist-get romacs-mail-send--last-failed :buffer)))
+    (dotimes (_ 2)
+      (should-not (romacs-mail-restart-tests--restart dir))
+      (let ((at (string-search "May have been sent" header-line-format)))
+        (should at)
+        (should (string-search "No answer 50%" (get-text-property at 'help-echo header-line-format)))))
+    (romacs-mail-send-draft-went (current-buffer))
+    (should (string-search "Compose" header-line-format))
+    (set-buffer-modified-p nil)
+    (kill-buffer)
     (romacs-mail-restart-tests--compose "reader@example.org")
     (message-replace-header "Subject" "Save 50% now")
     (should (string-search "Save 50%% now" header-line-format))
