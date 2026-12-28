@@ -4207,7 +4207,7 @@ Eval list buffer commands:
 
 Global commands prefixed by `edebug-global-prefix':
 \\{edebug-global-map}"
-  (setq-local romacs-measure nil))
+  (romacs-set-page-default nil))
 
 ;;; Interface with standard debugger.
 

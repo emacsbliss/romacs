@@ -739,6 +739,7 @@ A document no longer at FILE opens where it was opened since
 \\{documents-mode-map}"
   :interactive nil
   (buffer-disable-undo)
+  (romacs-set-page-default nil)
   (documents--guard)
   (setq-local desktop-save-buffer #'documents--desktop-data
               imenu-create-index-function #'documents--imenu

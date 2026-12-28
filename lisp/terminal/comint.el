@@ -742,6 +742,7 @@ to continue it.
 Entry to this mode runs the hooks on `comint-mode-hook'."
   (setq mode-line-process
         (list (propertize ":%s" 'help-echo "Process status")))
+  (romacs-set-page-default 120)
   (setq-local window-point-insertion-type t)
   (setq-local comint-last-input-start (point-min-marker))
   (setq-local comint-last-input-end (point-min-marker))

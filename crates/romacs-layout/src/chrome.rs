@@ -152,7 +152,7 @@ impl Chrome<'_> {
             stretches: (&[Stretch], f32), role: GlyphRowRole, base: u32) -> Result<u32, String> {
         let background = color(self.snapshot.faces[face.0 as usize].background);
         frame.add_background(bounds.x, bounds.y, bounds.width, bounds.height, background);
-        frame.set_draw_context(self.window, role, Some(bounds));
+        frame.set_draw_context(self.window, role, Some(pane_headers::above_rule(self.snapshot, role, bounds)));
         let next = bars::clone_band_faces(frame, text, face.0, (self.face_base, base), background)?;
         self.band_text(frame, (text, face), bounds, stretches, (base, background));
         pane_headers::column_header_rule(frame, self.snapshot, role, bounds);

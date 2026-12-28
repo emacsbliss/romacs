@@ -575,6 +575,24 @@ leaves its line.  The selected window's point is the print's to move."
       (move-to-column column))
     (set-window-start window (save-excursion (forward-line (- above)) (pos-bol)) t)))
 
+(defvar-local tabulated-list--page nil
+  "The page this table's mode asked for and the one it got: (ASKED . WIDENED).")
+
+(defun tabulated-list--widen-page ()
+  "Make this table's page, if it has one, wide enough for its columns.
+The last may be of no set width: it gets 60 columns at least."
+  (when romacs-measure
+    (unless (eql romacs-measure (cdr tabulated-list--page))
+      (setq tabulated-list--page (cons romacs-measure nil)))
+    (let ((last (1- (length tabulated-list-format))))
+      (setq-local romacs-measure
+                  (cl-loop for col across tabulated-list-format for n from 0
+                           sum (if (= n last) (max 60 (nth 1 col))
+                                 (+ (nth 1 col) (or (plist-get (nthcdr 3 col) :pad-right) 1)))
+                           into columns
+                           finally return (max (car tabulated-list--page) (+ tabulated-list-padding columns)))))
+    (setcdr tabulated-list--page romacs-measure)))
+
 (defun tabulated-list-print (&optional remember-pos update)
   "Populate the current Tabulated List mode buffer.
 This sorts the `tabulated-list-entries' list if sorting is
@@ -602,6 +620,7 @@ changing `tabulated-list-sort-key'."
 	(entries (if (functionp tabulated-list-entries)
 		     (funcall tabulated-list-entries)
 		   tabulated-list-entries)))
+    (tabulated-list--widen-page)
     (prog1 (if remember-pos
                (romacs-list-keep-places #'tabulated-list--place #'tabulated-list--to-place
                                         (lambda () (tabulated-list--print groups entries t update)))

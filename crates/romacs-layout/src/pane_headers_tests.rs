@@ -243,11 +243,12 @@ fn a_column_header_line_is_ruled_off_the_body() {
     assert_eq!(rules.len(), 1, "{rules:?}");
     let (x, y, width) = rules[0];
     assert_eq!((x, width), (0.0, 300.0));
-    let row = painted.glyph_list().iter().find_map(|glyph| match glyph {
-        FrameGlyph::Char { row_role: GlyphRowRole::HeaderLine, y, height, window_id, .. } if *window_id == DisplayWindowId::new(1) => Some(y + height),
+    let (row, clip) = painted.glyph_list().iter().find_map(|glyph| match glyph {
+        FrameGlyph::Char { row_role: GlyphRowRole::HeaderLine, y, height, window_id, clip_rect, .. } if *window_id == DisplayWindowId::new(1) => Some((y + height, clip_rect.unwrap())),
         _ => None,
     }).unwrap();
     assert!(y >= row - 1.0 && y < 20.0 + 40.0, "the rule at the header line's bottom: {y}, its text ends at {row}");
+    assert!(clip.y + clip.height <= y, "the text's ground stops above the rule at {y}: {clip:?}");
 }
 
 /// An unfocused pane's floating header at X, Y: a lone tab pill outlined in
