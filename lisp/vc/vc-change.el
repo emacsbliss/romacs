@@ -967,7 +967,7 @@ Interactively, the revision at point in a log, else one read."
                        (cond (error (message "%s" error))
                              ((null (car ids)) (message "No revision %s" revision))
                              (t (vc-change-show root (cadr ids) (car ids)
-                                                (or title (concat (unless (equal revision (car ids)) (concat revision " ")) (vc-change-short (car ids)))))))))))
+                                                (or title (substring-no-properties (vc-change--endpoint-label revision (car ids)))))))))))
 
 ;;;###autoload
 (defun vc-change-show-range (base target)
