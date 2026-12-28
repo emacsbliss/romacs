@@ -80,7 +80,8 @@ there."
     ("user_message" (romacs-agent--value (gethash "message" payload)))
     ("item_completed"
      (when (equal (romacs-agent-codex-history--field payload "item" "type") "UserMessage")
-       (romacs-agent--text-of (gethash "content" (gethash "item" payload)))))))
+       (let ((content (gethash "content" (gethash "item" payload))))
+         (and (or (stringp content) (vectorp content)) (romacs-agent--text-of content)))))))
 
 (defun romacs-agent-codex-history--input (payload)
   (let ((arguments (gethash "arguments" payload)) (input (gethash "input" payload)))

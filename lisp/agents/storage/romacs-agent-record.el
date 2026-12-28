@@ -33,8 +33,8 @@ the image's, not the message's text.")
 
 (defun romacs-agent--text-of (content)
   "The text of a message CONTENT: a string or a vector of blocks, images'
-captions left out."
-  (if (stringp content) content
+captions left out. Other shapes give the empty string."
+  (if (not (vectorp content)) (if (stringp content) content "")
     (let ((attached (seq-some (lambda (block) (and (hash-table-p block) (not (gethash "text" block)))) content)))
       (mapconcat (lambda (block)
                    (let ((text (and (hash-table-p block) (gethash "text" block))))

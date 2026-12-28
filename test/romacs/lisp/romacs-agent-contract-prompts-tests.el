@@ -47,6 +47,50 @@
         "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":\"context\"}}"
         (romacs-mcp--object "type" "event_msg" "payload" (romacs-mcp--object "type" "user_message" "message" text)))))))
 
+(ert-deftest romacs-agent-contract-prompts-foreign-content ()
+  (let* ((root (make-temp-file "content-" t))
+         (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+         (romacs-agent-history--listing nil)
+         (places (list (list root 'codex "test" root))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-history--places) (lambda () places)))
+          (romacs-agent-prompts--fixture root 'codex 1 "Sibling" nil)
+          (cl-loop for odd in '(",\"content\":null" ",\"content\":7" ",\"content\":{}" "") for i from 2
+                   for path = (romacs-agent-prompts--fixture root 'codex i "old" nil)
+                   do (romacs-agent-prompts--write
+                       path (format "{\"type\":\"session_meta\",\"payload\":{\"id\":\"c1c1c1c1-2222-4333-8444-%012d\",\"cwd\":\"/tmp\"}}" i)
+                       (format "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\"%s}}}" odd)
+                       "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"content\":[{\"text\":\"Later\"}]}}}"))
+          (let ((rows (romacs-agent-history-list)))
+            (should (= (length rows) 5))
+            (dolist (row rows)
+              (should (member (plist-get row :title) '("Sibling" "Later")))
+              (should (equal (plist-get row :title) (plist-get (romacs-agent-history-first-request 'codex row) :text))))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-contract-prompts-failed-decoder ()
+  (let* ((root (make-temp-file "sibling-" t))
+         (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+         (romacs-agent-history--listing nil)
+         (places (list (list root 'codex "test" root)))
+         (path (romacs-agent-prompts--fixture root 'codex 1 "Retry" nil))
+         (other (romacs-agent-prompts--fixture root 'codex 2 "Sibling" nil))
+         (parse (symbol-function 'romacs-agent-codex-history--prompt)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-history--places) (lambda () places)))
+          (cl-flet ((row (file rows) (cl-find file rows :key (lambda (item) (plist-get item :path)) :test #'equal)))
+            (cl-letf (((symbol-function 'romacs-agent-codex-history--prompt)
+                       (lambda (payload)
+                         (if (equal (gethash "message" payload) "Retry") (error "Decode failed") (funcall parse payload)))))
+              (let ((rows (romacs-agent-history-list)))
+                (should (equal (plist-get (row other rows) :title) "Sibling"))
+                (should (eq (plist-get (row path rows) :reason) 'unreadable))
+                (should-not (gethash path romacs-agent-history--descriptions))))
+            (cl-letf (((symbol-function 'romacs-agent-codex-history--prompt) (lambda (_) (signal 'quit nil))))
+              (should (eq (condition-case nil (romacs-agent-history-list) (quit 'cancelled)) 'cancelled)))
+            (should (equal (plist-get (row path (romacs-agent-history-list)) :title) "Retry"))))
+      (delete-directory root t))))
+
 (defun romacs-agent-prompts--preview (item text)
   (let ((buffer (save-window-excursion (romacs-agent-history-open item))))
     (unwind-protect
