@@ -138,7 +138,8 @@ a subagent, else nil."
       ((not (vectorp content)) (romacs-agent--unread 'claude "assistant"))
       (t (cl-loop for block across content
                   for btype = (romacs-agent--claude-block-type block)
-                  when (equal btype "text") do (setq text t)
+                  ;; Even an unreadable text block ends the streamed reply.
+                  when (equal (romacs-agent--string-field block "type") "text") do (setq text t)
                   when (and (equal btype "thinking") (not streamed))
                   collect (list :type 'thinking :text (gethash "thinking" block) :parent parent)
                   when (and (equal btype "text") (not streamed))
@@ -150,7 +151,8 @@ a subagent, else nil."
                                     (when-let* ((sub (romacs-agent--claude-subagent-tool name input)))
                                       (list :subagent sub)))))))
      ;; The message's text is whole: its view may render it once.
-     (when text (list (list :type 'message-end :message id :parent parent))))))
+     (when (or text (and streamed (not (vectorp content))))
+       (list (list :type 'message-end :message id :parent parent))))))
 
 (defun romacs-agent--claude-tool-result-p (blocks)
   "Return non-nil if BLOCKS include a tool result, even among text blocks."

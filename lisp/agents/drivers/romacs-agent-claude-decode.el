@@ -255,12 +255,12 @@ cache, it reports none) or does not say."
                (unless parent
                  (list (list :type 'cache :ttl (romacs-agent--claude-cache-ttl (gethash "usage" message))))))))
       ("content_block_delta"
-       (let ((delta (gethash "delta" event)))
+       (let ((delta (romacs-agent--required-field event "delta" 'claude #'hash-table-p)))
          (cons (list :type 'record-state :state (list :streamed id))
                (pcase (romacs-agent--string-field delta "type")
-                 ("text_delta" (when-let* ((text (romacs-agent--string-field delta "text" 'claude)))
+                 ("text_delta" (when-let* ((text (romacs-agent--required-field delta "text" 'claude)))
                                  (list (list :type 'delta :text text :parent parent :message id))))
-                 ("thinking_delta" (when-let* ((text (romacs-agent--string-field delta "thinking" 'claude)))
+                 ("thinking_delta" (when-let* ((text (romacs-agent--required-field delta "thinking" 'claude)))
                                      (list (list :type 'thinking :text text :parent parent)))))))))))
 
 (defun romacs-agent--claude-assistant-events (line parent streamed)
@@ -307,7 +307,8 @@ cache, it reports none) or does not say."
          (interrupted (and (equal (gethash "subtype" line) "error_during_execution")
                            (stringp reason) (string-prefix-p "aborted_" reason))))
     (list (list :type 'done :cost (gethash "total_cost_usd" line)
-                :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
+                :error (eq (gethash "is_error" line) t)
+                :text (and (gethash "result" line) (romacs-agent--required-field line "result" 'claude))
                 :interrupted interrupted
                 ;; Its account's sign-in refused.
                 :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")

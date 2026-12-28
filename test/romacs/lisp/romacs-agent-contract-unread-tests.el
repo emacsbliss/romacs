@@ -493,5 +493,87 @@
     (while timers (funcall (pop timers)))
     (should (= 2 (length issues)))))
 
+(defun romacs-agent-unread--replay (harness lines)
+  "Replay LINES of HARNESS exactly as a journal's outgoing records."
+  (let* ((session (romacs-agent--make :id "replay" :harness harness))
+         (copy (romacs-agent-replay-copy session nil harness))
+         (seq 0) events
+         (romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+    (dolist (line lines)
+      (romacs-agent-replay-record copy (romacs-mcp--object "seq" (cl-incf seq) "out"
+                                                          (romacs-agent-transcript-parse line))))
+    (nreverse events)))
+
+(ert-deftest romacs-agent-contract-unread-claude-stream-end ()
+  (romacs-agent-unread--fixture
+    (dolist (content '("[{\"type\":\"text\",\"text\":null}]" "[{\"type\":\"text\"}]" "null"))
+      (let* ((start "{\"type\":\"stream_event\",\"event\":{\"type\":\"message_start\",\"message\":{\"id\":\"%s\"}}}")
+             (delta "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"%s\"}}}")
+             (end "{\"type\":\"assistant\",\"message\":{\"id\":\"%s\",\"content\":%s}}")
+             (events (romacs-agent-unread--replay
+                      'claude (list (format start "m1") (format delta "First") (format end "m1" content)
+                                    (format start "m2") (format delta "Second")
+                                    (format end "m2" "[{\"type\":\"text\",\"text\":\"Second\"}]")))))
+        (should (equal (mapcar (lambda (ev) (plist-get ev :text)) (romacs-agent-handoff-items events))
+                       '("First" "Second")))))))
+
+(ert-deftest romacs-agent-contract-unread-broken-journal ()
+  (pcase-dolist
+      (`(,harness ,reply . ,bad)
+       '((claude "{\"type\":\"assistant\",\"message\":{\"id\":\"%s\",\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}"
+                 "{\"type\":\"assistant\",\"message\":null}")
+         (codex "{\"method\":\"item/completed\",\"params\":{\"item\":{\"id\":\"%s\",\"type\":\"agentMessage\",\"text\":\"%s\"}}}"
+                "{\"method\":\"item/completed\",\"params\":null}"
+                "{\"method\":\"item/completed\",\"params\":{\"item\":null}}")))
+    (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+           (events (romacs-agent-unread--replay
+                    harness (append (list (format reply "m1" "Before")) bad (list (format reply "m2" "After"))))))
+      (should (equal (mapcar (lambda (ev) (plist-get ev :text)) (romacs-agent-handoff-items events))
+                     (if (eq harness 'codex) '("Before\n" "After\n") '("Before" "After"))))
+      (should (= (gethash (list harness "unreadable") romacs-agent--audit-counts 0) (length bad))))))
+
+(ert-deftest romacs-agent-contract-unread-live-error ()
+  (let* ((session (romacs-agent--make :id "live" :harness 'claude :caught-up t))
+         (romacs-agent--sessions (make-hash-table :test #'equal)))
+    (puthash "live" session romacs-agent--sessions)
+    (should-error (romacs-agent--decode-driver-record session 'out
+                                                     (romacs-agent-transcript-parse "{\"type\":\"assistant\",\"message\":null}")))))
+
+(ert-deftest romacs-agent-contract-unread-tool-names ()
+  (dolist (item '("{\"id\":\"a\",\"type\":42}" "{\"id\":\"a\",\"type\":\"dynamicToolCall\",\"tool\":42}"))
+    (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+           (events (romacs-agent-unread--replay
+                    'codex (list (format "{\"method\":\"item/completed\",\"params\":{\"item\":%s}}" item)))))
+      (romacs-agent-handoff-items events)
+      (should (= (hash-table-count romacs-agent--audit-counts) 1)))))
+
+(ert-deftest romacs-agent-contract-unread-malformed-fields ()
+  (pcase-dolist
+      (`(,harness ,field ,wire)
+       '((claude "delta" "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":42}}")
+         (claude "result" "{\"type\":\"result\",\"result\":42}")
+         (codex "message" "{\"id\":\"turn/start:1\",\"error\":{\"message\":42}}")
+         (codex "error" "{\"method\":\"error\",\"params\":{\"error\":42}}")
+         (codex "plan" "{\"method\":\"turn/plan/updated\",\"params\":{\"plan\":42}}")
+         (agy "entries" "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"plan\",\"entries\":42}}}")
+         (codex "step" "{\"method\":\"turn/plan/updated\",\"params\":{\"plan\":[{\"step\":42}]}}")
+         (codex "agentsStates" "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"collabAgentToolCall\",\"id\":\"a\",\"tool\":\"wait\",\"agentsStates\":42}}}")
+         (codex "kind" "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"subAgentActivity\",\"id\":\"a\",\"kind\":42}}}")
+         (codex "message" "{\"method\":\"warning\",\"params\":{\"message\":42}}")
+         (codex "message" "{\"method\":\"error\",\"params\":{\"error\":{\"message\":42}}}")
+         (codex "message" "{\"type\":\"error\",\"message\":42}")
+         (agy "content" "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":42}}}")
+         (agy "content" "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"plan\",\"entries\":[{\"content\":42}]}}}")
+         (agy "toolCallId" "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":42}}}")))
+    (ert-info (wire)
+      (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+             (events (romacs-agent-unread--replay harness (list wire))))
+        (romacs-agent-handoff-items events)
+        (should (= (gethash (list harness field) romacs-agent--audit-counts 0) 1)))))
+  (romacs-agent-unread--fixture
+    (with-temp-file codex
+      (insert "{\"type\":\"response_item\",\"payload\":{\"type\":\"reasoning\",\"summary\":42}}\n"))
+    (should (member '(codex "summary" 1) (romacs-agent-history-audit)))))
+
 (provide 'romacs-agent-contract-unread-tests)
 ;;; romacs-agent-contract-unread-tests.el ends here

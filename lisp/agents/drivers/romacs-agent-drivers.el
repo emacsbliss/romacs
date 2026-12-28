@@ -373,11 +373,20 @@ Only METHOD names may contain slashes."
   (unless (eq (gethash key romacs-agent--unread-seen) 'logged)
     (remhash key romacs-agent--unread-seen) t))
 
-(defun romacs-agent--string-field (object key &optional harness)
-  "Read KEY as a string. Count a missing or invalid field required by HARNESS."
+(defun romacs-agent--string-field (object key)
+  "Read an optional string KEY from OBJECT, or nil."
   (let ((value (and (hash-table-p object) (gethash key object))))
-    (if (stringp value) value (when harness (romacs-agent--unread harness key)))))
+    (and (stringp value) value)))
 
+(defun romacs-agent--required-field (object key harness &optional predicate)
+  "Read KEY of OBJECT or count it as unread by HARNESS.
+PREDICATE defaults to `stringp'."
+  (let ((value (and (hash-table-p object) (gethash key object))))
+    (if (funcall (or predicate #'stringp) value) value (romacs-agent--unread harness key))))
+
+;; Native pages and journal replays skip one broken record and count it.
+;; Two readers must see the error: discovery retries the file instead of
+;; caching a bad title, and the live driver reports the failure in the chat.
 (defvar romacs-agent--reading-head nil
   "Non-nil during discovery, so a failed decode leaves the file retryable.")
 
@@ -420,9 +429,12 @@ nil for a driver without :decode.
 DRIVER, when given, is the driver whose records a probe of SESSION reads."
   (when-let* ((driver (or driver (romacs-agent--driver session)))
               (decode (plist-get driver :decode)))
-    (funcall decode direction object
-             (when-let* ((context (plist-get driver :decode-context)))
-               (funcall context session direction object)))))
+    (condition-case err
+        (funcall decode direction object
+                 (when-let* ((context (plist-get driver :decode-context)))
+                   (funcall context session direction object)))
+      (error (if (romacs-agent--live-p session) (signal (car err) (cdr err))
+               (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
 
 (defun romacs-agent--decode-note (note)
   "Decode the journal's NOTE: its events, a harness it names as a symbol."

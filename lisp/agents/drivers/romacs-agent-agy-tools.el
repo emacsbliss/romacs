@@ -186,11 +186,11 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
   (cond
    ((stringp content) content)
    ((hash-table-p content)
-    (or (and (gethash "text" content) (romacs-agent--string-field content "text" 'agy))
+    (or (and (gethash "text" content) (romacs-agent--required-field content "text" 'agy))
         (romacs-agent--agy-content-text (gethash "content" content))))
    ((vectorp content)
     (mapconcat #'romacs-agent--agy-content-text content ""))
-   (t "")))
+   (t (when content (romacs-agent--unread 'agy "content")) "")))
 
 (defun romacs-agent--agy-output (update)
   "Extract tool output string from ACP tool_call_update UPDATE."

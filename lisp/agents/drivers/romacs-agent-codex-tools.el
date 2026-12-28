@@ -60,7 +60,8 @@
        (when-let* ((path (romacs-agent--value (gethash "savedPath" item)))) (puthash "file_path" path input))
        (when-let* ((prompt (romacs-agent--value (gethash "revisedPrompt" item)))) (puthash "prompt" prompt input))
        (list "imageGeneration" input)))
-    ("dynamicToolCall" (list (gethash "tool" item) (gethash "arguments" item)))
+    ("dynamicToolCall" (list (or (romacs-agent--required-field item "tool" 'codex) "dynamicToolCall")
+                             (gethash "arguments" item)))
     ("fileChange" (list "Edit" (romacs-mcp--object "changes" (gethash "changes" item))))
     ("webSearch" (list "WebSearch" (romacs-mcp--object "query" (gethash "query" item))))
     ("collabAgentToolCall"
@@ -70,7 +71,7 @@
              ("closeAgent" "Close subagent") (_ "Subagent action"))
            (romacs-mcp--object "prompt" (gethash "prompt" item :null)
                                "receivers" (gethash "receiverThreadIds" item []))))
-    (type (list type nil))))
+    (_ (list (or (romacs-agent--required-field item "type" 'codex) "tool") nil))))
 
 (defun romacs-agent--codex-output (item)
   (let ((output (if (equal (gethash "type" item) "imageGeneration")
@@ -89,18 +90,18 @@
 
 (defun romacs-agent--codex-tool-events (id item completed shown)
   "Decode tool ITEM by ID, whose start is already SHOWN and whose end is COMPLETED."
-  (let ((started (unless shown
-                   (pcase-let ((`(,name ,input) (romacs-agent--codex-tool item)))
-                     (list (list :type 'tool :state 'started :id id :name name :input input)))))
-        (failed (or (member (gethash "status" item) '("failed" "declined"))
-                    (eq (gethash "success" item) :false)
-                    (let ((exit (gethash "exitCode" item))) (and (integerp exit) (/= 0 exit))))))
+  (let* ((tool (romacs-agent--codex-tool item))
+         (started (unless shown
+                    (list (list :type 'tool :state 'started :id id :name (car tool) :input (cadr tool)))))
+         (failed (or (member (gethash "status" item) '("failed" "declined"))
+                     (eq (gethash "success" item) :false)
+                     (let ((exit (gethash "exitCode" item))) (and (integerp exit) (/= 0 exit))))))
     (append started
             (when completed
               (list (list :type 'tool :state (if failed 'failed 'completed) :id id
                           ;; Its input as it ended: some items fill theirs in
                           ;; only then (a web search's query).
-                          :input (cadr (romacs-agent--codex-tool item))
+                          :input (cadr tool)
                           :output (romacs-agent--codex-output item)))))))
 
 (defun romacs-agent--codex-agent-event (id state &optional title activity)
@@ -111,11 +112,11 @@
 
 (defun romacs-agent--codex-collab-events (item)
   "Worker state snapshots from a completed collaboration ITEM."
-  (let ((states (gethash "agentsStates" item))
+  (let ((states (romacs-agent--required-field item "agentsStates" 'codex #'hash-table-p))
         (tool (gethash "tool" item))
         (title (and (equal (gethash "tool" item) "spawnAgent")
                     (romacs-agent--value (gethash "prompt" item)))))
-    (when (hash-table-p states)
+    (when states
       (cl-loop for id in (sort (hash-table-keys states) #'string<)
                for snapshot = (gethash id states)
                for state = (and (hash-table-p snapshot)
@@ -128,10 +129,9 @@
                for event = (romacs-agent--codex-agent-event id state title)
                when event collect event))))
 
-(defun romacs-agent--codex-activity-events (item)
-  "Worker lifecycle events of an app-server activity ITEM, if known."
+(defun romacs-agent--codex-activity-events (item kind)
+  "Worker lifecycle events of an app-server activity ITEM of KIND, if known."
   (let* ((id (gethash "agentThreadId" item))
-         (kind (gethash "kind" item))
          (path (romacs-agent--value (gethash "agentPath" item)))
          (title (and (stringp path) (file-name-nondirectory path))))
     (pcase kind
@@ -178,13 +178,14 @@
   "Return why Codex OBJECT failed, preferring its message over codexErrorInfo."
   (let ((err (romacs-agent--value (gethash "error" object))))
     (cond ((hash-table-p err)
-           (let ((msg (romacs-agent--value (gethash "message" err)))
+           (let ((msg (and (gethash "message" err) (romacs-agent--required-field err "message" 'codex)))
                  (info (or (romacs-agent--value (gethash "codexErrorInfo" err))
                            (romacs-agent--value (gethash "codex_error_info" err)))))
              (cond ((and (stringp msg) (not (string-blank-p msg))) msg)
                    ((and (stringp info) (not (string-blank-p info))) info)
                    (t "error"))))
-          ((and (stringp err) (not (string-blank-p err))) err))))
+          ((stringp err) (unless (string-blank-p err) err))
+          (err (romacs-agent--unread 'codex "error") "error"))))
 
 (provide 'romacs-agent-codex-tools)
 ;;; romacs-agent-codex-tools.el ends here

@@ -29,7 +29,7 @@
                (result (romacs-agent--value (gethash "result" line)))
                (event (list :type 'maintenance :purpose purpose :id id :method method :direction direction)))
     (cons (if request (append event (list :params (gethash "params" line)))
-            (append event (list :result result :error (romacs-agent-driver-rpc-error line))))
+            (append event (list :result result :error (romacs-agent--codex-error line))))
           (when (and (eq purpose 'stage) (equal method "thread/start")
                      (or request (equal id (plist-get state :codex-starting))))
             (let* ((thread (and (hash-table-p result) (gethash "thread" result)))
@@ -277,7 +277,7 @@ gives none."
 MODEL is the configured fallback.  INTERRUPTED says a prior turn was cut.
 MODE overrides the thread mode.  CONTEXT supplies liveness and options."
   (let ((result (romacs-agent--value (gethash "result" object)))
-        (error (romacs-agent-driver-rpc-error object))
+        (error (romacs-agent--codex-error object))
         (method (romacs-agent-driver-rpc-method id)))
     (pcase method
       ((or "initialize" "thread/start" "thread/resume" "thread/fork")
@@ -427,9 +427,9 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
       ("item/commandExecution/outputDelta" (romacs-agent--codex-delta params 'tool))
       ("item/reasoning/summaryTextDelta" (romacs-agent--codex-summary-delta params (plist-get context :shown)))
       ("item/mcpToolCall/progress"
-       (when-let* ((message (romacs-agent--string-field params "message" 'codex)))
+       (when-let* ((message (romacs-agent--required-field params "message" 'codex)))
          (list (list :type 'tool-output :id (gethash "itemId" params) :text (concat message "\n")))))
-      ("turn/plan/updated" (romacs-agent-driver-steps (gethash "plan" params) "step" (gethash "explanation" params)))
+      ("turn/plan/updated" (romacs-agent-driver-steps 'codex params "plan" "step" (gethash "explanation" params)))
       ("skills/changed" '((:type skills-changed)))
       ("account/updated" '((:type record-state :state (:driver-state (:usage-read nil :usage-account nil)))))
       ("account/rateLimits/updated"
@@ -442,7 +442,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
       ((and (or "thread/goal/updated" "thread/goal/cleared") (guard (hash-table-p params)))
        (romacs-agent--codex-goal-events method params))
       ("error"
-       (let ((text (romacs-agent-driver-rpc-error params)))
+       (let ((text (or (romacs-agent--codex-error params) "error")))
          (if (eq (gethash "willRetry" params) t) (list (list :type 'status :text (format "Retrying: %s" text)))
            (list (list :type 'error :text text)))))
       (_ (romacs-agent--codex-notice context method params)))))
@@ -461,7 +461,8 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
                                                 (and (stringp why) (concat " — " why))))))))
     ("item/autoApprovalReview/completed" (romacs-agent--codex-review params))
     ((or "warning" "configWarning" "deprecationNotice" "guardianWarning")
-     (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
+     (when-let* ((text (romacs-agent--required-field params (if (gethash "message" params) "message" "summary") 'codex)))
+       (list (list :type 'status :text text))))
     ("thread/settings/updated"
      (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params) context)))
        (list (list :type 'handshake :state patch))))
@@ -549,7 +550,7 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
          (known (plist-get state :usage-account)))
     (when (equal (plist-get state :usage-read)
                  (list id (plist-get context :provider) (plist-get context :thread)))
-      (let* ((error (or (romacs-agent-driver-rpc-error line)
+      (let* ((error (or (romacs-agent--codex-error line)
                         (and known (not (equal account known)) "Codex usage account changed")))
              (allowed (and (hash-table-p result) (gethash "ordinaryUsageAllowed" result)))
              (report (and (not error) (hash-table-p result) (car (romacs-agent--codex-rate-limits-events result)))))
@@ -612,11 +613,12 @@ plans, MONTHLY the plans whose first is a month."
     ("contextCompaction" (romacs-agent--compaction-events (not completed) completed))
     ;; A plan proposed (plan mode): the completed item is the plan, no
     ;; request; proceeding with it is leaving plan mode (:proceed).
-    ("plan" (when-let* ((text (and completed (romacs-agent--string-field item "text" 'codex))))
+    ("plan" (when-let* ((text (and completed (romacs-agent--required-field item "text" 'codex))))
               (list (list :type 'plan :text text :proceed t))))
     ("subAgentActivity"
-     (when (or completed (equal (gethash "kind" item) "started"))
-       (romacs-agent--codex-activity-events item)))
+     (when-let* ((kind (romacs-agent--required-field item "kind" 'codex))
+                 ((or completed (equal kind "started"))))
+       (romacs-agent--codex-activity-events item kind)))
     ("collabAgentToolCall"
      (append (romacs-agent--codex-tool-events id item completed shown)
              (and completed (romacs-agent--codex-collab-events item))))
@@ -629,7 +631,7 @@ plans, MONTHLY the plans whose first is a month."
 
 (defun romacs-agent--codex-delta (params kind)
   "Read a message or tool delta of KIND from PARAMS."
-  (when-let* ((text (romacs-agent--string-field params "delta" 'codex)))
+  (when-let* ((text (romacs-agent--required-field params "delta" 'codex)))
     (let ((id (gethash "itemId" params)))
       (pcase kind
         ('tool (list (list :type 'tool-output :id id :text text)))
@@ -639,7 +641,7 @@ plans, MONTHLY the plans whose first is a month."
 
 (defun romacs-agent--codex-completed-message (id item shown)
   "Finish ITEM under ID, leaving the text already SHOWN in place."
-  (let ((text (romacs-agent--string-field item "text" 'codex))
+  (let ((text (romacs-agent--required-field item "text" 'codex))
         (delivery (romacs-agent--codex-delivery-p item)))
     (cond ((and delivery shown) (list (list :type 'message-end :message id :commentary t :delivery t)))
           ((not text) (when shown (list (romacs-agent--codex-message-end id item))))
@@ -651,7 +653,7 @@ plans, MONTHLY the plans whose first is a month."
 (defun romacs-agent--codex-summary-delta (params stream)
   "Emit the public summary delta in PARAMS.  STREAM is (ID PART . CHUNKS),
 with the chunks newest first until completion."
-  (when-let* ((delta (romacs-agent--string-field params "delta" 'codex))
+  (when-let* ((delta (romacs-agent--required-field params "delta" 'codex))
               ((not (string-empty-p delta))))
     (let* ((part (gethash "summaryIndex" params 0))
            (text (if (and stream (not (equal part (cadr stream)))) (concat "\n\n" delta) delta))
@@ -691,7 +693,7 @@ with the chunks newest first until completion."
       ("turn.failed"
        (let ((reason (or (romacs-agent--codex-error line) "turn failed")))
          (list (list :type 'done :error t :text reason :reason reason))))
-      ("error" (list (list :type 'error :text (gethash "message" line))))
+      ("error" (list (list :type 'error :text (or (romacs-agent--required-field line "message" 'codex) "error"))))
       (_ (list (list :type 'unknown :raw line))))))
 
 (defun romacs-agent--codex-exec-item (item)
