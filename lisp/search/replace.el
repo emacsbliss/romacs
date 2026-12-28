@@ -3294,6 +3294,17 @@ and END."
                  region-bounds)))))
 
 (defvar overriding-text-conversion-style)
+(declare-function romacs-layer-question "romacs-layer" (text))
+
+(defun replace--read-answer (prompt map)
+  "Read the key that answers PROMPT, as a key of MAP.
+PROMPT shows until the key comes or \\`C-g' quits."
+  (when (fboundp 'romacs-layer-question) (romacs-layer-question prompt))
+  (unwind-protect
+      ;; `read-key' maps escape sequences back to the intended key.
+      (romacs-key-or-latin (read-key prompt)
+                           (lambda (key) (lookup-key map (vector key) t)))
+    (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))))
 
 (defun perform-replace (from-string replacements
 		        query-flag regexp-flag delimited-flag
@@ -3581,9 +3592,7 @@ characters."
                                   (query-replace-descr from-string)
                                   (query-replace-descr
                                    replacement-presentation))))
-                    ;; Use `read-key' so that escape sequences on TTYs
-                    ;; are properly mapped back to the intended key.
-		    (setq key (romacs-key-or-latin (read-key prompt) (lambda (key) (lookup-key map (vector key) t)))))
+		    (setq key (replace--read-answer prompt map)))
 		  ;; Necessary in case something happens during
 		  ;; read-event that clobbers the match data.
 		  (set-match-data real-match-data)
