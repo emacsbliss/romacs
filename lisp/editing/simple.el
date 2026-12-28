@@ -3410,15 +3410,9 @@ the minibuffer contents."
 A redo record for an undo in region maps to `undo-in-region'.
 A redo record for ordinary undo maps to the following (earlier) undo.
 A redo record that undoes to the beginning of the undo list maps to t.
-In the rare case where there are (erroneously) consecutive nil's in
-`buffer-undo-list', `undo' maps the previous valid undo record to
-`empty', if the previous record is a redo record, `undo' doesn't change
-its mapping.
-
-To be clear, a redo record is just an undo record, the only difference
-is that it is created by an undo command (instead of an ordinary buffer
-edit).  Since a record used to undo ordinary change is called undo
-record, a record used to undo an undo is called redo record.
+Consecutive boundaries can make an undo that changes nothing.  Unless
+the previous record already has a mapping, `undo' maps it to `empty'
+to continue the undo sequence without making that record redoable.
 
 `undo' uses this table to make sure the previous command is `undo'.
 `undo-redo' uses this table to set the correct `pending-undo-list'.
@@ -3449,10 +3443,16 @@ undo record: if we undo from 4, `pending-undo-list' will be at 3,
   "Within a run of consecutive undo commands, list remaining to be undone.
 If t, we undid all the way to the end of it.")
 
-(defun undo--last-change-was-undo-p (undo-list)
-  (while (and (consp undo-list) (eq (car undo-list) nil))
-    (setq undo-list (cdr undo-list)))
-  (gethash undo-list undo-equiv-table))
+(defun undo--skip-boundaries (undo-list)
+  "Return the tail of UNDO-LIST after any leading boundaries."
+  (while (and (consp undo-list) (null (car undo-list))) (pop undo-list))
+  undo-list)
+
+(defun undo--last-change-was-undo-p (undo-list &optional include-empty)
+  "Return the redo mapping at the head of UNDO-LIST, if any.
+With INCLUDE-EMPTY, also recognize empty steps when continuing `undo'."
+  (let ((equiv (gethash (undo--skip-boundaries undo-list) undo-equiv-table)))
+    (unless (and (eq equiv 'empty) (not include-empty)) equiv)))
 
 (defun undo (&optional arg)
   "Undo some previous changes.
@@ -3491,7 +3491,7 @@ as an argument limits undo to changes within the current region."
 		 (or (eq pending-undo-list t)
 		     ;; If something (a timer or filter?) changed the buffer
 		     ;; since the previous command, don't continue the undo seq.
-		     (undo--last-change-was-undo-p buffer-undo-list)))
+		     (undo--last-change-was-undo-p buffer-undo-list t)))
       (setq undo-in-region
 	    (and (or (region-active-p) (and arg (not (numberp arg))))
                  (not inhibit-region)))
@@ -3502,9 +3502,7 @@ as an argument limits undo to changes within the current region."
       (undo-more 1))
     ;; If we got this far, the next command should be a consecutive undo.
     (setq this-command 'undo)
-    ;; Check to see whether we're hitting a redo record, and if
-    ;; so, ask the user whether she wants to skip the redo/undo pair.
-    (let ((equiv (gethash pending-undo-list undo-equiv-table)))
+    (let ((equiv (undo--last-change-was-undo-p pending-undo-list)))
       (or (eq (selected-window) (minibuffer-window))
 	  (setq message (format "%s%s"
                                 (if (or undo-no-redo (not equiv))
@@ -3512,29 +3510,17 @@ as an argument limits undo to changes within the current region."
                                 (if undo-in-region " in region" "")))))
     (let ((steps (if (numberp arg) (prefix-numeric-value arg) 1)))
       (if undo-no-redo (undo--more-without-redo steps) (undo-more steps)))
-    ;; Record the fact that the just-generated undo records come from an
-    ;; undo operation--that is, they are redo records.
-    ;; In the ordinary case (not within a region), map the redo
-    ;; record to the following undos.
-    ;; I don't know how to do that in the undo-in-region case.
-    (let ((list buffer-undo-list))
-      ;; Strip any leading undo boundaries there might be, like we do
-      ;; above when checking.
-      (while (eq (car list) nil)
-	(setq list (cdr list)))
-      (puthash list
-               (cond
-                (undo-in-region 'undo-in-region)
-                ;; Prevent identity mapping.  This can happen if
-                ;; consecutive nils are erroneously in undo list.  It
-                ;; has to map to _something_ so that the next `undo'
-                ;; command recognizes that the previous command is
-                ;; `undo' and doesn't break the undo chain.
-                ((eq list pending-undo-list)
-                 (or (gethash list undo-equiv-table)
-                     'empty))
-                (t pending-undo-list))
-	       undo-equiv-table))
+    ;; An empty step can leave different numbers of boundaries in
+    ;; front of the same record.  Preserve any existing redo mapping.
+    (let ((record (undo--skip-boundaries buffer-undo-list)))
+      (when (consp record)
+        (puthash record
+                 (cond
+                  (undo-in-region 'undo-in-region)
+                  ((eq record (undo--skip-boundaries pending-undo-list))
+                   (or (gethash record undo-equiv-table) 'empty))
+                  (t pending-undo-list))
+                 undo-equiv-table)))
     ;; Don't specify a position in the undo record for the undo command.
     ;; Instead, undoing this should move point to where the change is.
     (let ((tail buffer-undo-list)
@@ -3587,24 +3573,23 @@ Contrary to `undo', this will not redo a previous undo."
   (let ((undo-no-redo t)) (undo arg)))
 
 (defun undo-redo (&optional arg)
-  "Undo the last ARG undos, i.e., redo the last ARG changes.
-Interactively, ARG is the prefix numeric argument and defaults to 1."
+  "Redo up to ARG consecutive undos, stopping before ordinary edits.
+ARG defaults to 1.  A nonpositive ARG does nothing."
   (interactive "*p")
-  (cond
-   ((not (undo--last-change-was-undo-p buffer-undo-list))
-    (user-error "No undone changes to redo"))
-   (t
-    (let* ((ul buffer-undo-list)
-           (new-ul
-            (let ((undo-in-progress t))
-              (while (and (consp ul) (eq (car ul) nil))
-                (setq ul (cdr ul)))
-              (primitive-undo (or arg 1) ul)))
-           (new-pul (undo--last-change-was-undo-p new-ul)))
+  (setq arg (or arg 1))
+  (when (> arg 0)
+    (let* ((tail (undo--skip-boundaries buffer-undo-list))
+           (equiv (undo--last-change-was-undo-p tail)))
+      (unless equiv (user-error "No undone changes to redo"))
+      (let ((undo-in-progress t))
+        (while (and equiv (> arg 0))
+          (setq tail (undo--skip-boundaries (primitive-undo 1 tail))
+                equiv (undo--last-change-was-undo-p tail)
+                arg (1- arg))))
       (message "Redo%s" (if undo-in-region " in region" ""))
-      (setq this-command 'undo)
-      (setq pending-undo-list new-pul)
-      (setq buffer-undo-list new-ul)))))
+      (setq this-command (if equiv 'undo 'undo-redo)
+            pending-undo-list equiv
+            buffer-undo-list tail))))
 
 (defvar undo-in-progress nil
   "Non-nil while performing an undo.

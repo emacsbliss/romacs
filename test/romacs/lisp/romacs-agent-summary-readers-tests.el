@@ -117,13 +117,13 @@
 (defconst romacs-agent-summary-readers--golden-board
   '(("approval" approval
      "    approval                                                                                    now"
-     "    one · Needs approval")
+     "    Needs approval                                                                              one")
     ("question" question
      "    question                                                                                    now"
-     "    one · Asks you")
+     "    Asks you                                                                                    one")
     ("failed" failed
      "    failed                                                                                      now"
-     "    one · Failed")
+     "    Failed                                                                                      one")
     ("working" working
      "    working                                                                                     now"
      "    claude · reported                                                                          Read")

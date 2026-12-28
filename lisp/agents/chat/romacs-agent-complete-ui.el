@@ -214,7 +214,8 @@ The selection stays on its candidate while that is shown."
   "Whether ROW already names a complete submitted command at point."
   (let* ((name (car row)) (start (- (point) (length name))))
     (and (>= start (point-min)) (string-prefix-p "/" name)
-         (romacs-agent-composer-slash-spec (substring name 1))
+         (or (romacs-agent-composer-slash-spec (substring name 1))
+             (assoc (substring name 1) (bound-and-true-p romacs-agent-slash-commands)))
          (equal name (buffer-substring-no-properties start (point))))))
 
 (defun romacs-agent-complete-ui-update ()

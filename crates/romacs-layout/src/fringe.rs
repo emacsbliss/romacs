@@ -5,7 +5,7 @@
 use crate::{color, px};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, FringeBitmapData, FringeSide, GlyphRowRole};
 use romacs_display_protocol::{DisplayWindowId, FaceId, Rect};
-use romacs_layout_input::{BitmapAlign, FringeBitmap, Indicators, Row, WindowChrome, WindowSnapshot};
+use romacs_layout_input::{BitmapAlign, FringeBitmap, Indicator, Indicators, Row, RowIndicator, WindowChrome, WindowSnapshot};
 
 /// A row can show at most one break indicator on each side. Horizontal
 /// truncation takes precedence over continuation at the window start.
@@ -40,6 +40,7 @@ pub(crate) struct Area {
     pub body_height: f32,
     pub line: f32,
     pub text_len: usize,
+    pub limit: usize,
     pub reached_end: bool,
     pub face_base: u32,
 }
@@ -52,7 +53,26 @@ fn sides(indicators: &Indicators) -> [&[Option<FringeBitmap>; 2]; 8] {
 /// The faces of the bitmaps CHROME's fringes may show, as indexes into the
 /// window's face table.
 pub(crate) fn bitmap_faces(chrome: &WindowChrome) -> impl Iterator<Item = usize> + '_ {
-    sides(&chrome.indicators).into_iter().flatten().flatten().map(|bitmap| bitmap.face.0 as usize)
+    let explicit = chrome.indicators.rows.iter().filter_map(|i| match &i.indicator {
+        Indicator::Fringe(bitmap) => Some(bitmap),
+        Indicator::Margin(_) => None,
+    });
+    sides(&chrome.indicators).into_iter().flatten().flatten().chain(explicit).map(|bitmap| bitmap.face.0 as usize)
+}
+
+pub(crate) fn margin_glyphs(chrome: &WindowChrome) -> impl Iterator<Item = (char, usize)> + '_ {
+    chrome.indicators.rows.iter().filter_map(|i| match &i.indicator {
+        Indicator::Margin(text) => Some(text),
+        Indicator::Fringe(_) => None,
+    }).flatten().map(|&(ch, face)| (ch, face.0 as usize))
+}
+
+/// Decorations in the half-open display range of one visual row.
+pub(crate) fn row_indicators<'a>(ind: &'a Indicators, rows: &[Row], i: usize, limit: usize) -> &'a [RowIndicator] {
+    let first = ind.rows.partition_point(|entry| entry.byte < rows[i].start);
+    let limit = rows.get(i + 1).map_or(limit, |row| row.start);
+    let entries = &ind.rows[first..];
+    &entries[..entries.partition_point(|entry| entry.byte < limit)]
 }
 
 /// Paint SNAPSHOT's fringes beside its text area at AREA, the border at
@@ -122,6 +142,9 @@ fn row_bitmaps<'a>(chrome: &'a WindowChrome, rows: &[Row], marks: &[RowMarks], a
     let mut out = vec![];
     for (i, (row, mark)) in rows.iter().zip(marks).enumerate().filter(|(_, (row, _))| visible(row)) {
         let pick = |side: usize| -> Option<&'a FringeBitmap> {
+            for entry in row_indicators(ind, rows, i, area.limit) {
+                if usize::from(entry.right) == side && let Indicator::Fringe(bitmap) = &entry.indicator { return Some(bitmap); }
+            }
             let mark = mark.0[side];
             let at_top = bob == Some(i) && ind.top[side].is_some();
             let at_bottom = eob == Some(i) && ind.bottom[side].is_some();
@@ -159,7 +182,7 @@ fn truncation_precedes_the_buffer_start_then_continuation() {
     indicators.continuation = [bitmap(2), bitmap(3)];
     indicators.truncation = [bitmap(4), bitmap(5)];
     let rows = [Row { start: 0, y: 0.0, height: 10.0 }];
-    let area = Area { ox: 0.0, oy: 0.0, body_height: 10.0, line: 10.0, text_len: 1, reached_end: true, face_base: 0 };
+    let area = Area { ox: 0.0, oy: 0.0, body_height: 10.0, line: 10.0, text_len: 1, limit: 2, reached_end: true, face_base: 0 };
     let numbers = |mark| row_bitmaps(&chrome, &rows, &[mark], &area)[0].1.map(|opt| opt.map(|b| b.number));
     assert_eq!(numbers(RowMarks::last(true, true, true)), [Some(4), Some(5)]);
     assert_eq!(numbers(RowMarks::wrapped(true)), [Some(1), Some(3)]);

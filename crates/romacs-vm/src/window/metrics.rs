@@ -258,18 +258,16 @@ impl Windows<'_> {
 
     pub(crate) fn window_body_size(&mut self, window: Value, pixelwise: Value, width: bool) -> Out {
         let w = self.live(window)?;
-        let (column, line) = (i64::from(self.vm.window_state.column), i64::from(self.vm.window_state.line));
-        let remap = pixelwise == self.vm.intern("remap");
-        if remap {
-            let slot = self.vm.slot("face-remapping-alist");
-            let alist = self.vm.variable_value(slot).map_err(internal)?;
-            if alist != Value::NIL && alist != Value::UNBOUND {
-                return Err(Fault::Error("Romacs VM window body sizes in remapped face characters are unsupported".into()));
-            }
-        }
         let px = self.text_area_pixels(w, width, true)?;
-        let chars = pixelwise == Value::NIL || remap;
-        Self::int((if chars { px / if width { column } else { line } } else { px }).max(0))
+        let [line, column] = if pixelwise == Value::NIL {
+            [self.vm.window_state.line, self.vm.window_state.column]
+        } else if pixelwise == self.vm.intern("remap") {
+            let table = self.vm.window_faces(w).map_err(internal)?;
+            self.vm.default_cell(&table)
+        } else {
+            return Self::int(px.max(0));
+        };
+        Self::int(px.max(0) / i64::from(if width { column } else { line }))
     }
 
     /// `Fwindow_text_width` and `Fwindow_text_height` (window.c:7459, 7481).

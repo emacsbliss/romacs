@@ -18,3 +18,17 @@ pub struct PrefixRun {
     pub line: Option<std::sync::Arc<Prefix>>,
     pub wrap: Option<std::sync::Arc<Prefix>>,
 }
+
+/// Decoration beside the row containing this display byte, with no text advance.
+#[derive(Clone, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
+pub struct RowIndicator {
+    pub byte: usize,
+    pub right: bool,
+    pub indicator: Indicator,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
+pub enum Indicator {
+    Fringe(crate::FringeBitmap),
+    Margin(Vec<(char, FaceHandle)>),
+}

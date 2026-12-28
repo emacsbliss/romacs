@@ -55,11 +55,13 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
                            ('nil 'settled)
                            (_ key))))
 
+(defun romacs-agent-board--group-rank (key summary)
+  "Group rank of KEY for SUMMARY, stable across reads and redraws."
+  (romacs-agent-board--rank (or (and (memq key '(idle ended detached)) (romacs-agent-board--result summary)) key)))
+
 (defun romacs-agent-board--group (row)
-  "Keep a read result at its former rank while the board stays open."
-  (romacs-agent-board--rank
-   (or (and (memq (plist-get row :key) '(idle ended detached)) (romacs-agent-board--handoff row))
-       (romacs-agent-board--row-priority row))))
+  "The group rank of ROW, independent of whether it has been read."
+  (romacs-agent-board--group-rank (romacs-agent-board--row-priority row) (plist-get row :summary)))
 
 (defun romacs-agent-board--grouped (rows)
   "ROWS by group, each group's in the order they have."
@@ -139,7 +141,7 @@ it follows in ROWS; what needs the user is always first."
                (held (and places (equal held-view view)))
                (was (make-hash-table :test #'equal))
                (still (if held (romacs-agent-board--held rows (mapcar #'car places)) rows))
-               (grouped (romacs-agent-board--grouped still)))
+               (grouped (if held (romacs-agent-board--grouped still) still)))
     (when held (pcase-dolist (`(,id . ,section) places) (puthash id section was)))
     (cl-flet ((own (row) (romacs-agent-board--own-section row))
               (kept (row) (or (gethash (plist-get row :id) was) (romacs-agent-board--own-section row))))

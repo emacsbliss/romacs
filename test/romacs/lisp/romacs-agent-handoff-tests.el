@@ -66,7 +66,8 @@
   (require 'romacs-agent-tools)
   (let* ((child (romacs-agent-summary--make :id "11111111-0000-4000-8000-000000000000" :title "t"))
          (wake (romacs-agent-tools--wake-text child '(1 "done" nil)))
-         (items (romacs-agent-handoff-items (list '(:type input :text "do it") (list :type 'input :text wake)))))
+         (input (romacs-agent--journal-input (list :type 'input :text wake)))
+         (items (romacs-agent-handoff-items (list '(:type input :text "do it") input))))
     (should (equal (mapcar (lambda (i) (plist-get i :role)) items) '(user tool)))
     ;; The last request is the user's, not the wake.
     (should (string-match-p "User: do it" (romacs-agent-handoff-brief items "x" "Go." 40)))))

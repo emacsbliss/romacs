@@ -105,6 +105,23 @@
           (should (eq (selected-window) focus))
           (should (eq (window-buffer beside) buffer)))))))
 
+(ert-deftest romacs-unsupported-layout-commands-preserve-windows ()
+  (save-window-excursion
+    (delete-other-windows)
+    (split-window-right)
+    (split-window-below)
+    (let ((windows (window-list))
+          (edges (mapcar #'window-pixel-edges (window-list))))
+      (dolist (command '(window-layout-transpose rotate-windows rotate-windows-back
+                         window-layout-rotate-clockwise window-layout-rotate-anticlockwise
+                         window-layout-flip-leftright window-layout-flip-topdown))
+        (let ((failure (should-error (call-interactively command))))
+          (should (equal windows (window-list)))
+          (should (equal edges (mapcar #'window-pixel-edges windows)))
+          (should (eq (car failure) 'user-error)))))
+    (dolist (key '("t" "o" "r" "f"))
+      (should-not (keymap-lookup window-prefix-map key)))))
+
 (ert-deftest romacs-delete-other-windows-preserves-subtree-height ()
   (save-window-excursion
     (delete-other-windows)

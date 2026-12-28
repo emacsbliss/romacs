@@ -73,7 +73,7 @@
                 (should (= (line-number-at-pos) 3)))
               ;; RET on relative link resolves against session cwd.
               (goto-char (point-min))
-              (search-forward "rel")
+              (search-forward "), [rel]")
               (backward-char 1)
               (should (equal (romacs-agent-log-links-local-file (point)) file))
               (save-window-excursion
@@ -83,7 +83,7 @@
               (let (browsed)
                 (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq browsed url))))
                   (goto-char (point-min))
-                  (search-forward "web")
+                  (search-forward "[web]")
                   (backward-char 1)
                   (romacs-agent-log-open)
                   (should (equal browsed "https://example.org"))))
@@ -95,7 +95,7 @@
                           ((symbol-function 'romacs-agent-show)
                            (lambda (s &rest _) (setq shown s))))
                   (goto-char (point-min))
-                  (search-forward "other")
+                  (search-forward "[other]")
                   (backward-char 1)
                   (romacs-agent-log-open)
                   (should (eq shown target)))))))

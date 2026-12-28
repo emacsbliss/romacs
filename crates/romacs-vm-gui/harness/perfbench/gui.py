@@ -214,7 +214,7 @@ def tree_cpu(pid):
     for entry in Path('/proc').iterdir():
         if entry.name.isdigit():
             try:
-                fields = (entry / 'stat').read_text().rpartition(')')[2].split()
+                fields = (entry / 'stat').read_text(errors='replace').rpartition(')')[2].split()
             except OSError:
                 continue
             parents[int(entry.name)] = int(fields[1])

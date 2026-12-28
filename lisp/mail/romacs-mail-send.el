@@ -20,6 +20,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-address)
+(require 'romacs-mail-commands)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
 (require 'romacs-mail-tag)
@@ -27,6 +28,8 @@
 (require 'romacs-ui)
 
 (declare-function mml-attach-file "mml" (file &optional type description disposition))
+(declare-function mml-insert-empty-tag "mml" (name &rest plist))
+(declare-function mml-quote-region "mml" (beg end))
 (declare-function mml-secure-message-sign-pgpmime "mml-sec" ())
 (declare-function mml-secure-message-encrypt-pgpmime "mml-sec" (&optional dontsign))
 
@@ -510,63 +513,59 @@ YANK-ACTION, SEND-ACTIONS and RETURN-ACTION follow `compose-mail'."
       (romacs-mail-send--setup-buffer 'compose)
       (set-buffer-modified-p modified))))
 
-(defun romacs-mail-send--set-from (acc)
-  "Set the compose buffer's `From' header from account entry ACC."
-  (when acc
-    (save-excursion
-      (message-replace-header "From" (romacs-mail-account-from acc)))))
+(defun romacs-mail-send--answer (msg command kind fill)
+  "Compose a KIND of answer to MSG by COMMAND, then FILL its body."
+  (let* ((orig (romacs-mail-message-original msg))
+         (acc (romacs-mail-send--buffer-account orig))
+         (user-mail-address (or (and acc (plist-get (cdr acc) :address)) user-mail-address))
+         (user-full-name (or (and acc (plist-get (cdr acc) :name)) user-full-name)))
+    (unwind-protect
+        (progn
+          (set-buffer (with-current-buffer orig (funcall command) (current-buffer)))
+          (when acc (save-excursion (message-replace-header "From" (romacs-mail-account-from acc))))
+          (funcall fill)
+          (romacs-mail-send--setup-buffer kind)
+          (set-buffer-modified-p nil))
+      (when (buffer-live-p orig) (kill-buffer orig)))))
 
 ;;;###autoload
 (defun romacs-mail-reply (msg &optional all)
   "Compose a reply to message hash table MSG using `message-reply'.
 When ALL is non-nil, compose a wide reply."
-  (let* ((orig (romacs-mail-message-original msg))
-         (acc (romacs-mail-send--buffer-account orig))
-         (user-mail-address (or (and acc (plist-get (cdr acc) :address)) user-mail-address))
-         (user-full-name (or (and acc (plist-get (cdr acc) :name)) user-full-name))
-         (message-dont-reply-to-names (romacs-mail-send--dont-reply-regexp romacs-mail-accounts))
-         (message-alter-recipients-function
-          (apply-partially #'romacs-mail-address-reply message-alter-recipients-function))
-         (reply-buf nil))
-    (unwind-protect
-        (progn
-          (with-current-buffer orig
-            (if all (message-wide-reply) (message-reply))
-            (setq reply-buf (current-buffer)))
-          (when (buffer-live-p reply-buf)
-            (set-buffer reply-buf)
-            (romacs-mail-send--set-from acc)
-            (romacs-mail-send--normalize-addresses)
-            (let ((inhibit-message t)) (message-yank-original))
-            (romacs-mail-send--pad-reply-body)
-            (romacs-mail-send--setup-buffer (if all 'reply-all 'reply))
-            (let ((mid (romacs-mail-name msg)))
-              (when (and (stringp mid) (not (string-empty-p mid)))
-                (setq-local message-romacs-mail-replied-id mid)))
-            (set-buffer-modified-p nil)))
-      (when (buffer-live-p orig) (kill-buffer orig)))))
+  (let ((message-dont-reply-to-names (romacs-mail-send--dont-reply-regexp romacs-mail-accounts))
+        (message-alter-recipients-function
+         (apply-partially #'romacs-mail-address-reply message-alter-recipients-function)))
+    (romacs-mail-send--answer
+     msg (if all #'message-wide-reply #'message-reply) (if all 'reply-all 'reply)
+     (lambda ()
+       (romacs-mail-send--normalize-addresses)
+       (let ((inhibit-message t)) (message-yank-original))
+       (romacs-mail-send--pad-reply-body)
+       (let ((mid (romacs-mail-name msg)))
+         (when (and (stringp mid) (not (string-empty-p mid)))
+           (setq-local message-romacs-mail-replied-id mid)))))))
 
 ;;;###autoload
 (defun romacs-mail-forward (msg)
   "Compose a forwarded message for message hash table MSG using `message-forward'."
-  (let* ((orig (romacs-mail-message-original msg))
-         (acc (romacs-mail-send--buffer-account orig))
-         (user-mail-address (or (and acc (plist-get (cdr acc) :address)) user-mail-address))
-         (user-full-name (or (and acc (plist-get (cdr acc) :name)) user-full-name))
-         (message-forward-as-mime nil)
-         (message-forward-decoded-p t)
-         (fwd-buf nil))
-    (unwind-protect
-        (progn
-          (with-current-buffer orig
-            (message-forward)
-            (setq fwd-buf (current-buffer)))
-          (when (buffer-live-p fwd-buf)
-            (set-buffer fwd-buf)
-            (romacs-mail-send--set-from acc)
-            (romacs-mail-send--setup-buffer 'forward)
-            (set-buffer-modified-p nil)))
-      (when (buffer-live-p orig) (kill-buffer orig)))))
+  (romacs-mail-with-attachments msg #'romacs-mail-compose-forward))
+
+(defun romacs-mail-compose-forward (msg paths)
+  "Forward the text of MSG and the attachment files in PATHS, in message order."
+  (let ((message-forward-as-mime nil) (message-forward-decoded-p t))
+    (romacs-mail-send--answer
+     msg #'message-forward 'forward
+     (lambda ()
+       (when paths
+         (save-excursion
+           (goto-char (point-max)) (unless (bolp) (insert "\n"))
+           (cl-loop for path in paths for part across (gethash "attachments" msg)
+                    for type = (gethash "type" part)
+                    for ctype = (if (and (stringp type) (not (string-empty-p type))) type "application/octet-stream")
+                    do (mml-insert-empty-tag
+                        'part 'type ctype 'filename path
+                        'recipient-filename (romacs-mail-attachment-name (or (gethash "name" part) (format "part-%s" (gethash "part" part))))
+                        'disposition "attachment" 'raw "t" 'encoding (unless (string-equal-ignore-case ctype "message/rfc822") "base64")))))))))
 
 ;;; Async spool delivery and retry
 
@@ -627,11 +626,12 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
             (insert draft-text)
           (insert-file-contents spool-path)
           (goto-char (point-min))
-          (if (re-search-forward "^$" nil t)
-              (insert mail-header-separator)
+          (unless (re-search-forward "^$" nil t)
             (goto-char (point-max))
-            (insert "\n" mail-header-separator "\n")))
+            (insert "\n\n") (backward-char))
+          (insert mail-header-separator))
         (message-mode)
+        (unless (stringp draft-text) (mml-quote-region (message-goto-body) (point-max)))
         (romacs-mail-send--setup-buffer)
         (when (and (stringp short-error) (not (string-empty-p short-error)))
           (let* ((icon (romacs-mail-icon 'error 'error))

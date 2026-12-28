@@ -73,6 +73,8 @@ coordinate AT when given."
                           (let* ((beg (point)) (folded (and thinking (not first) (romacs-agent-log--thinking-tail-p beg))))
                             (when folded (add-text-properties 0 (length chunk) (romacs-agent-log--tail-properties beg) chunk))
                             (insert (romacs-agent-log--sealed chunk))
+                            (when (and first romacs-agent-log--page-harness)
+                              (put-text-property beg (1+ beg) 'romacs-agent-log-writer romacs-agent-log--page-harness))
                             (cond ((not thinking) (romacs-agent-log--part-paragraphs stream beg (point)))
                                   ((not folded)
                                    (romacs-agent-log--fold-thought (marker-position (romacs-agent-log-stream-start stream)) (point)

@@ -3,6 +3,74 @@
 (require 'elec-pair)
 (require 'ert)
 
+(defun electric-pair-tests--type (keys)
+  "Type KEYS with electric pairing, fontifying between commands."
+  (let ((electric-pair-mode t)
+        (post-self-insert-hook '(electric-pair-post-self-insert-function)))
+    (mapc (lambda (key)
+            (execute-kbd-macro (if (integerp key) (vector key) key))
+            (font-lock-ensure))
+          keys)))
+
+(defun electric-pair-tests--type-link (mode link &optional keys)
+  "Type LINK in MODE, fontifying between commands.
+KEYS, if given, edits the text up to the final closing delimiter."
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (funcall mode)
+      (electric-pair-tests--type (or keys (substring link 0 -1)))
+      ;; The final key should step over the hidden, auto-inserted closer.
+      (should (equal (buffer-string) link))
+      (should (invisible-p (point)))
+      (electric-pair-tests--type (substring link -1))
+      (should (equal (buffer-string) link))
+      (should (eobp))
+      (should (invisible-p (1- (point))))
+      (execute-kbd-macro "\C-b")
+      (should (eq (char-after) ?s))
+      (execute-kbd-macro "\C-f\C-f")
+      (should (eobp)))))
+
+(ert-deftest electric-pair-type-descriptive-markdown-link ()
+  (require 'romacs-markdown-mode)
+  (electric-pair-tests--type-link #'romacs-markdown-mode "[Romacs](https://romacs.org)"))
+
+(ert-deftest electric-pair-type-link-before-outline-fold ()
+  (require 'romacs-markdown-mode)
+  (require 'outline)
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (insert "# H \nbody\n# Next\n")
+      (romacs-markdown-mode)
+      (outline-minor-mode 1)
+      (goto-char (point-min))
+      (outline-hide-subtree)
+      (end-of-line)
+      (should (eq (invisible-p (point)) 2))
+      (electric-pair-tests--type "[R](https://r)")
+      (should (equal (buffer-string) "# H [R](https://r)\nbody\n# Next\n"))
+      (should (eq (char-before) ?\)))
+      (should (eq (invisible-p (point)) 2)))))
+
+(ert-deftest electric-pair-correct-descriptive-markdown-link ()
+  (require 'romacs-markdown-mode)
+  (dolist (keys (list "[Romacs](htx\177tps://romacs.org"
+                      (vconcat "[Romacs](ht" ["\C-qt"] "ps://romacs.org")
+                      (vconcat "[Romacs](https://romacs.net" ["\M-\177"] "org")))
+    (ert-info ((format "Editing with %S" keys))
+      (electric-pair-tests--type-link #'romacs-markdown-mode "[Romacs](https://romacs.org)" keys))))
+
+(ert-deftest electric-pair-type-descriptive-org-link ()
+  (require 'org)
+  (electric-pair-tests--type-link #'org-mode "[[https://romacs.org][Romacs]]"))
+
+(ert-deftest electric-pair-replace-org-link-description ()
+  (require 'org)
+  (electric-pair-tests--type-link #'org-mode "[[https://romacs.org][Romacs]]"
+                                  "[[https://romacs.org][r\177Romacs]"))
+
 (ert-deftest electric-pair-ordinary-letter-leaves-syntax-lazy ()
   (with-temp-buffer
     (emacs-lisp-mode)

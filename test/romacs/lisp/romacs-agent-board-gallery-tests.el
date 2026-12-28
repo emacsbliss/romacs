@@ -50,6 +50,32 @@ WIDTH columns wide."
                     (should (string-match-p "[[:alnum:]]" (cadr lines)))
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
 
+(ert-deftest romacs-agent-board-opens-incomplete-commands-for-review ()
+  (romacs-agent-board-gallery-tests--with
+    (let ((session (gethash "approval" romacs-agent--sessions))
+          shown answered)
+      (cl-letf (((symbol-function 'romacs-agent-show)
+                 (lambda (chat &rest _) (push chat shown)))
+                ((symbol-function 'romacs-agent-respond)
+                 (lambda (&rest args) (push args answered))))
+        (dolist (command '("git status --short --branch --untracked-files=all"
+                           "git status --short --branch --untracked-files=all\ngit diff\ngit log"))
+          (romacs-agent--apply-approval-event
+           session (list :type 'approval :request-id command :user t :tool "Bash"
+                         :input (romacs-mcp--object "command" command)))
+          (romacs-agent--summary-stale "approval")
+          (setq romacs-agent-board--listing nil)
+          (dolist (width (if (string-search "\n" command) '(36 120) '(36)))
+            (draw width)
+            (romacs-list-goto "approval")
+            (romacs-agent-board-approve)
+            (should-not answered)
+            (should (eq (pop shown) session))
+            (let ((lines (romacs-agent-board-gallery-tests--lines (romacs-list-row))))
+              (should (= (length lines) 2))
+              (when (string-search "\n" command)
+                (should (string-search "+2 lines" (cadr lines)))))))))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with
@@ -57,7 +83,7 @@ WIDTH columns wide."
     (romacs-list-goto "approval-long")
     (dolist (width '(30 32 36 55))
       (let ((footer (romacs-agent-board--footer-string width (romacs-list-row))))
-        (should (string-search "approve" footer))
+        (should (string-search "review" footer))
         (when (<= width 36) (should-not (string-search "ctx" footer)))
         (when (>= width 32) (should (string-search "settle" footer)))))
     (let ((note (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))

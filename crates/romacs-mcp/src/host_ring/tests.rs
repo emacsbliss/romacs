@@ -239,6 +239,30 @@ fn read_status(dir: &Path) -> Json {
 }
 
 #[test]
+fn claude_status_replaces_only_abort_diagnostics() {
+    let dir = temp_dir("claude-abort");
+    let mut store = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    let diagnostic = "[ede_diagnostic] result_type=sample";
+    for (seq, subtype, reason, expected) in [
+        (1, "error_during_execution", "tool_error", diagnostic),
+        (3, "error_max_turns", "aborted_tools", diagnostic),
+        (5, "error_during_execution", "aborted_tools", "Interrupted"),
+        (7, "error_during_execution", "aborted_streaming", "Interrupted"),
+        (9, "error_during_execution", "aborted_sample", "Interrupted"),
+    ] {
+        keep_one(&mut store, seq, "in", &json!({"type": "user", "uuid": format!("u-{seq}")}));
+        keep_one(&mut store, seq + 1, "out", &json!({
+            "type": "result", "subtype": subtype, "is_error": true,
+            "terminal_reason": reason, "errors": [diagnostic]
+        }));
+        let saved = read_status(&dir);
+        assert_eq!(saved["doneSeq"], seq + 1);
+        assert_eq!(saved["failed"], expected, "{subtype} {reason}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn codex_and_agy_status_tracker_writes_status_json() {
     let dir = temp_dir("codex-status");
     let mut codex = RingStore::open(&dir, None, 0, "codex".into(), "run-c".into()).unwrap();

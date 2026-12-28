@@ -17,8 +17,8 @@
   (require 'romacs-agent-menu)
   (require 'romacs-agent-board))
 
-(defmacro romacs-agent-log-tests--with (&rest body)
-  "BODY in a chat of `session', its events drawn by `draw'."
+(defmacro romacs-agent-log-tests--chat (&rest body)
+  "Run BODY in a chat of `session'."
   (declare (indent 0))
   `(let ((session (romacs-agent--make :id "L" :harness 'claude :state 'running
                                       :tools (make-hash-table :test #'equal)
@@ -34,8 +34,13 @@
              romacs-agent-log--input (point-min-marker))
        (set-marker-insertion-type romacs-agent-log--end t)
        (romacs-agent-log--separator t)
-       (cl-flet ((draw (&rest event) (romacs-agent-log-draw session event) (romacs-agent-log--separator)))
-         ,@body))))
+       ,@body)))
+
+(defmacro romacs-agent-log-tests--with (&rest body)
+  (declare (indent 0))
+  `(romacs-agent-log-tests--chat
+     (cl-flet ((draw (&rest event) (romacs-agent-log-draw session event) (romacs-agent-log--separator)))
+       ,@body)))
 
 ;; What runs before a redisplay: a batch session has no host to run it.
 (unless (fboundp 'romacs--run-window-change-functions)
@@ -43,6 +48,10 @@
          (lisp (or (locate-dominating-file (file-name-directory agent) "bundled.json")
                    (error "No bundled.json above %s" agent))))
     (load (expand-file-name "vm/window-change.el" lisp) nil t)))
+
+(defun romacs-agent-log-tests--received (n text)
+  (romacs-agent--journal-input
+   (list :type 'input :text (format "<romacs-message id=\"m-%d\" kind=\"parent\" from=\"lead\">\n%s\n</romacs-message>\nReply to this message with romacs_task_reply(messageId=\"m-%d\", text=...)." n text n))))
 
 (defun romacs-agent-log-tests--transcript ()
   (romacs-agent-log-test-page))
@@ -308,7 +317,7 @@ them inherits."
           (should (= (- (point) romacs-agent-log--input) 3)))))))
 
 (ert-deftest romacs-agent-log-clears-buried-chat-activity-when-workers-end ()
-  (romacs-agent-log-tests--with
+  (romacs-agent-log-tests--chat
     (let ((romacs-agent-ui--children-changed (make-hash-table :test #'eq))
           (romacs-agent-ui--children-timer 'coalesced)
           (chat (current-buffer))
@@ -332,14 +341,14 @@ them inherits."
 (ert-deftest romacs-agent-log-watched-job-names-the-transcript-binding ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))
         (row '(:id "worker" :title "Review" :key watching :unit "build.service")))
-    (keymap-set romacs-agent-log-transcript-map "C-c d" #'romacs-agent-log-copy-job-unit)
+    (keymap-set romacs-agent-log-transcript-map "C-c C-d" #'romacs-agent-log-copy-job-unit)
     (let ((line (romacs-agent-log-activity-delegated-line row 80)))
       (should (equal "build.service" (get-text-property 0 'romacs-agent-log-job-unit line)))
-      (should (equal "Review · build.service (C-c d copies unit)"
+      (should (equal "Review · build.service (C-c C-d copies unit)"
                      (get-text-property 0 'help-echo line))))))
 
 (ert-deftest romacs-agent-log-opens-an-inline-delegated-thread ()
-  (romacs-agent-log-tests--with
+  (romacs-agent-log-tests--chat
     (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
            (romacs-agent--children (make-hash-table :test #'equal))
            (child (romacs-agent--make :id "worker" :title "Review the patch"
@@ -1462,7 +1471,7 @@ whether that is the chat's end."
 ;; Sol review round 2.
 
 (ert-deftest romacs-agent-log-a-recovered-question-is-still-asked ()
-  (romacs-agent-log-tests--with
+  (romacs-agent-log-tests--chat
     (let ((request (make-hash-table :test #'equal)))
       (puthash "tool_name" "AskUserQuestion" request)
       (puthash "input" (json-parse-string "{\"questions\":[{\"question\":\"Colour?\",\"header\":\"C\",\"options\":[{\"label\":\"Red\"},{\"label\":\"Blue\"}]}]}")
@@ -1560,7 +1569,7 @@ whether that is the chat's end."
     (should (string-match-p "· tool_progress" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-a-shown-running-chat-keeps-its-clock ()
-  (romacs-agent-log-tests--with
+  (romacs-agent-log-tests--chat
     (let ((romacs-agent-log--ticker nil) started)
       (setq romacs-agent-log--filled t)
       (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) (setq started t) 'timer))
@@ -1645,7 +1654,7 @@ whether that is the chat's end."
 (ert-deftest romacs-agent-log-interrupt-and-send-asks-the-live-session ()
   ;; A restored chat shows its row, idle; its session, loaded, runs a
   ;; turn: the text waits first, then that turn is interrupted, last.
-  (romacs-agent-log-tests--with
+  (romacs-agent-log-tests--chat
     (let ((live (romacs-agent--make :id "L" :harness 'claude :state 'running)) (calls nil))
       (setf (romacs-agent-state session) 'idle)
       (cl-letf (((symbol-function 'romacs-agent-loaded) (lambda (_) nil))
@@ -1927,11 +1936,10 @@ whether that is the chat's end."
                  '((:from "lead" :state "parent" :text "Go on"))))
   (should-not (romacs-agent-incoming-of "my own words"))
   (romacs-agent-log-tests--with
-    ;; The user's message: its surface.
     (draw :type 'input :text "do it" :request 1)
-    ;; A delegated task's result, written as a turn: from elsewhere.
-    (draw :type 'input :text (concat "Delegated task 19a4803e-9e10-44f0-bf91-824484dcfb8c (lane x) [completed, 4 chars]:\n"
-                                     "done\n\nReply to this result with romacs_task_reply(messageId=\"m-x\", text=...)."))
+    (apply #'draw (romacs-agent--journal-input
+                   (list :type 'input :text (concat "Delegated task 19a4803e-9e10-44f0-bf91-824484dcfb8c (lane x) [completed, 4 chars]:\n"
+                                                   "done\n\nReply to this result with romacs_task_reply(messageId=\"m-x\", text=...)."))))
     ;; Claude Code's own notice of a background task.
     (dolist (event (romacs-agent--claude-injected "<task-notification>\n<status>completed</status>\n<summary>Build done</summary>\n</task-notification>" nil))
       (romacs-agent-log-draw session event))
@@ -2152,28 +2160,20 @@ none when dropped.")
     (forward-line 0)
     (should (looking-at "❯ second\n\nthird\n"))))
 
-;;; From elsewhere, on a card
-
 (ert-deftest romacs-agent-log-rounds-card-what-came-from-elsewhere ()
-  ;; Its head, its lines, a blank line after; the card is no part of what
-  ;; one copies.
+  ;; The card is no part of what one copies.
   (romacs-agent-log-tests--with
-    (draw :type 'input :text (concat "<romacs-message id=\"m-1\" kind=\"parent\" from=\"lead\">\nGo on\nand on\n</romacs-message>\n"
-                                     "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...)."))
+    (apply #'draw (romacs-agent-log-tests--received 1 "Go on\nand on"))
     (draw :type 'delta :text "On it.")
     (let ((text (romacs-agent-log-tests--transcript)))
       (should (string-match-p "← lead  parent\nGo on\nand on\n\nOn it." text)))
     ;; Two in a row: a blank line between their cards.
-    (draw :type 'input :text (concat "<romacs-message id=\"m-2\" kind=\"parent\" from=\"lead\">\nAgain\n</romacs-message>\n"
-                                     "Reply to this message with romacs_task_reply(messageId=\"m-2\", text=...)."))
-    (draw :type 'input :text (concat "<romacs-message id=\"m-3\" kind=\"parent\" from=\"lead\">\nThird\n</romacs-message>\n"
-                                     "Reply to this message with romacs_task_reply(messageId=\"m-3\", text=...)."))
+    (apply #'draw (romacs-agent-log-tests--received 2 "Again"))
+    (apply #'draw (romacs-agent-log-tests--received 3 "Third"))
     (should (string-match-p "Again\n\n← lead  parent\nThird" (romacs-agent-log-tests--transcript)))
     ;; A line cut short: RET shows the rest.
     (let ((truncate-string-ellipsis "…"))
-      (draw :type 'input :text (concat "<romacs-message id=\"m-4\" kind=\"parent\" from=\"lead\">\n"
-                                       (make-string (1+ romacs-agent-log-quote--width) ?x) "\n</romacs-message>\n"
-                                       "Reply to this message with romacs_task_reply(messageId=\"m-4\", text=...).")))
+      (apply #'draw (romacs-agent-log-tests--received 4 (make-string (1+ romacs-agent-log-quote--width) ?x))))
     (should (string-match-p "x+…\n… [^\n]* shows all" (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "Go on")
@@ -2464,7 +2464,7 @@ none when dropped.")
       (delete-directory warm-restart-directory t))))
 
 (ert-deftest romacs-agent-log-shows-thinking-only-while-working ()
-  (romacs-agent-log-tests--with
+  (romacs-agent-log-tests--chat
     (romacs-agent--apply-driver-state session '(:thinking "r"))
     (should (equal (romacs-agent-log--doing session) '(working . "Thinking")))
     (setf (romacs-agent-state session) 'idle)

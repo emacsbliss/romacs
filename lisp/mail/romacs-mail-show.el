@@ -242,7 +242,7 @@ and tag chips when collapsed."
          (hints (if (> room 6)
                     (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room)
                   "")))
-    (if (string-empty-p hints) subj-str (concat subj-str "   " hints))))
+    (romacs-mail-find-escape-header (if (string-empty-p hints) subj-str (concat subj-str "   " hints)))))
 
 (defun romacs-mail-show--text (state width)
   "The text this view has as STATE (`romacs-mail-show--render'), WIDTH wide.
