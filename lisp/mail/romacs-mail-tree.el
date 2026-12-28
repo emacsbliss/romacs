@@ -123,7 +123,7 @@
          (details (if (<= (+ used (string-width details) keep) avail) details ""))
          (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details))))
          (line (concat lead filter details (unless (string-empty-p hints) (concat "   " hints)))))
-    (romacs-mail-find-page-header line)))
+    (romacs-mail-view-header line)))
 
 ;;; Loading
 

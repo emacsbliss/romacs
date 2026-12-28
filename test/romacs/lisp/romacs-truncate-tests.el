@@ -137,7 +137,10 @@
     (dotimes (width 24)
       (should (<= (string-width (romacs-truncate-middle "abcdef.txt" width)) width))
       (should (<= (string-width (romacs-truncate-middle romacs-truncate-tests--long width)) width)))
-    (should (equal (romacs-truncate-middle romacs-truncate-tests--long 14) "abcd...nop.txt"))))
+    (should (equal (romacs-truncate-middle romacs-truncate-tests--long 14) "abcd...nop.txt"))
+    (dolist (row '(("a-long-backup-name.txt.~123~" . "a-lon....txt.~123~")
+                   ("12.11 notes about the first" . "12.11 no...he first")))
+      (should (equal (romacs-truncate-middle (car row) (length (cdr row))) (cdr row))))))
 
 (ert-deftest romacs-layer-error-toast-keeps-its-look-on-another-frame ()
   (let ((romacs-layer--toasts nil) (romacs-layer--toast-lasting nil)

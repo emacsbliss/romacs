@@ -237,7 +237,7 @@ SUBJECT is cut for the first of them alone."
          (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width first)))))
          (room (- avail (string-width subject) 3))
          (hints (if (> room 6) (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room) "")))
-    (romacs-mail-find-page-header
+    (romacs-mail-view-header
      (concat prefix (romacs-mail-message-subject-heading subject) (unless (string-empty-p hints) "   ") hints))))
 
 (defun romacs-mail-show--text (state width)

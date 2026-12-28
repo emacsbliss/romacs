@@ -3640,12 +3640,13 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "31.1")
 
 (defface package-mark-install-line
-  '((t :inherit (romacs-ui-row-marked highlight) :extend t))
-  "Face used for highlighting in package-menu packages marked to be installed."
+  '((t :inherit romacs-ui-row-marked :extend t))
+  "Face used for highlighting in package-menu packages marked to be installed.
+A background alone, so each column keeps its face."
   :version "31.1")
 
 (defface package-mark-delete-line
-  '((t :inherit (romacs-ui-error package-mark-install-line) :extend t))
+  '((t :inherit package-mark-install-line :extend t))
   "Face used for highlighting in package-menu packages marked to be deleted."
   :version "31.1")
 
@@ -3749,7 +3750,9 @@ function.  The args ARG and NOCONFIRM, passed from
   "Put MARK, a string, on this line for the one it has, and go to the next."
   (package-menu--remove-overlay)
   (pcase mark
-    ("D" (package-menu--overlay-line 'package-mark-delete-line))
+    ("D" (package-menu--overlay-line 'package-mark-delete-line)
+     ;; The letter alone is red: red text on the row's band is hard to read.
+     (setq mark (propertize mark 'font-lock-face '(romacs-ui-error error))))
     ("I" (package-menu--overlay-line 'package-mark-install-line)))
   (tabulated-list-put-tag mark t))
 
