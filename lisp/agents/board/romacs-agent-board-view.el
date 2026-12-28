@@ -521,24 +521,26 @@ to the row ID, while point is still on the row AT, nil for none.")
       (_ id))))
 
 (defun romacs-agent-board--fits-p (window)
-  "Whether WINDOW's entry fits from the top.  Measure only near the fold."
-  (when-let* ((end (cdr (romacs-list-row-bounds (window-point window))))
-              (line (line-number-at-pos (1- end))) (frame (window-frame window)))
-    ;; First paint has yet to count the header's tall space.  Every entry
-    ;; ends on a tall line, and the other lines are no taller.
-    (cl-flet ((height (face) (if-let* ((font (face-font face frame))) (aref (font-info font frame) 3) (frame-char-height frame))))
-      (let ((room (- (+ (window-body-height window t) (window-header-line-height window)) (height 'romacs-agent-board-header-air)))
-            (tall (height 'romacs-ui-row-tall)))
-        (or (<= (* line tall) room)
-            (and (<= (+ (* (1- line) (frame-char-height frame)) tall) room)
-                 (<= (cdr (window-text-pixel-size window (point-min) (1- end) nil (1+ room))) room)))))))
+  "Whether WINDOW shows its entire entry from its current start."
+  (when-let* ((start (window-start window))
+              (at (window-point window))
+              ((<= start at))
+              (end (cdr (romacs-list-row-bounds at))))
+    ;; Before first paint the header height omits its tall space.  Give
+    ;; the footer back its nominal height and measure it at this zoom.
+    (let* ((frame (window-frame window))
+           (header (window-header-line-height window))
+           (font (and (> header 0) (face-font 'romacs-agent-board-header-air frame)))
+           (room (- (+ (window-body-height window t) (window-mode-line-height window) header)
+                    (if font (aref (font-info font frame) 3) header))))
+      (<= (cdr (window-text-pixel-size window start (1- end) nil (1+ room) 'mode-line)) room))))
 
 (defun romacs-agent-board--return (id)
   "Go to the row ID here and in the windows; nil when it does not show."
   (when-let* ((at (romacs-list-goto id)))
     (romacs-desktop-view-goto at)
     (dolist (window (romacs-list-windows (current-buffer)))
-      (set-window-start window (if (romacs-agent-board--fits-p window) (point-min) at) t))
+      (unless (romacs-agent-board--fits-p window) (set-window-start window at t)))
     (romacs-list-highlight)
     at))
 

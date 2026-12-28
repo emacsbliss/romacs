@@ -128,6 +128,7 @@ WIDTH columns wide."
     (save-window-excursion
       (let ((romacs-agent-board--name (buffer-name))
             (romacs-agent-board-display 'window))
+        (switch-to-buffer (current-buffer))
         (draw 55)
         ;; Fourteen lines between header and footer.  Only half of "unstarted" fits.
         (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 14)))
@@ -142,6 +143,7 @@ WIDTH columns wide."
                       (should (<= (count-lines (window-start) (cdr (romacs-list-row-bounds))) 14))))
             (dolist (id '("failed" "unstarted" "plan"))
               (should (romacs-list-goto id))
+              (set-window-start nil (point) t)
               (when (equal id "plan") (remhash id romacs-agent--sessions))
               (romacs-agents)
               (should (= (window-start) (point-min)))
